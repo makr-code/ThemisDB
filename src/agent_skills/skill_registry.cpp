@@ -390,7 +390,7 @@ struct ParsedFrontmatter {
             "frontmatter name and description must be strings");
     }
 
-    if (!isValidSkillName(name) || name != package_root.filename().string()) {
+    if (!isValidSkillName(name) || fs::path(name) != package_root.filename()) {
         return skillError<ParsedFrontmatter>(
             ErrorCode::ERR_LLM_SKILL_INVALID_METADATA,
             "skill name must be a lowercase package name matching its directory");
@@ -503,6 +503,13 @@ std::shared_ptr<const SkillRegistry::Snapshot> SkillRegistry::snapshot() const {
             ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
             "at least one root and positive file-size limits are required");
     }
+    if (options_.max_instruction_bytes >
+        std::numeric_limits<std::size_t>::max() - options_.max_frontmatter_bytes) {
+        return skillError<std::size_t>(
+            ErrorCode::ERR_UTIL_INVALID_ARGUMENT, "configured size limits overflow");
+    }
+    const auto maximum_manifest_bytes =
+        options_.max_frontmatter_bytes + options_.max_instruction_bytes;
 
     std::map<std::string, SkillDescriptor> discovered;
     for (const auto& configured_root : options_.roots) {
@@ -569,27 +576,22 @@ std::shared_ptr<const SkillRegistry::Snapshot> SkillRegistry::snapshot() const {
                     if (!header) {
                         return ::tl::unexpected(header.error());
                     }
-                    auto parsed = parseFrontmatter(
+                    auto preliminary = parseFrontmatter(
                         *header, package_root, options_.max_frontmatter_bytes);
-                    if (!parsed) {
-                        return ::tl::unexpected(parsed.error());
+                    if (!preliminary) {
+                        return ::tl::unexpected(preliminary.error());
                     }
-                    if (options_.max_instruction_bytes >
-                        std::numeric_limits<std::size_t>::max() -
-                            options_.max_frontmatter_bytes) {
-                        return skillError<std::size_t>(
-                            ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
-                            "configured size limits overflow");
-                    }
-                    const auto maximum_manifest_bytes =
-                        options_.max_frontmatter_bytes +
-                        options_.max_instruction_bytes;
                     auto manifest_contents = readLimitedFile(
                         canonical_manifest,
                         maximum_manifest_bytes,
                         ErrorCode::ERR_LLM_SKILL_SIZE_LIMIT);
                     if (!manifest_contents) {
                         return ::tl::unexpected(manifest_contents.error());
+                    }
+                    auto parsed = parseFrontmatter(
+                        *manifest_contents, package_root, options_.max_frontmatter_bytes);
+                    if (!parsed) {
+                        return ::tl::unexpected(parsed.error());
                     }
                     auto revision = sha256Hex(*manifest_contents);
                     if (!revision) {

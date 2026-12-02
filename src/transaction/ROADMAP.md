@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -110,32 +110,23 @@ The source tree contains local transaction lifecycle, MVCC-backed operations, sa
   savepoint/rollback, commit failure, recovery, event identity and ownership.
   Validate committed versus aborted operations, retry and process crash with
   real RocksDB; no external exactly-once guarantee is implied.
-- [ ] **P0: Make failed entity mutations safe to commit** (Target: v2.5.0).
-  `Transaction::putEntity` and `eraseEntity` in
-  `src/transaction/transaction_manager.cpp` stage primary changes before
-  history and secondary-index operations; a later error returns without
-  explicitly rolling back those staged changes. Define operation savepoint
-  rollback or a fail-closed transaction state, including history/index work
-  and previously successful operations. Do not silently change the public
-  transaction contract. Acceptance: unique-index conflict, history failure and
-  injected index/storage failures followed by an attempted commit cannot
-  persist partial failed operations; prior valid operations follow the chosen
-  documented policy. Test put and delete, explicit rollback, repeated
-  commit and real RocksDB reopen; exercise the gRPC caller as well.
-- [ ] **P0: Make read-only state account for every mutation**
-  (Target: v2.5.0). `setReadOnly(true)` rejects transitions based on
-  `write_set_`, but `bulkPutEntities`, `bulkEraseEntities`, `optimisticPut`
-  and `optimisticErase` stage writes without `trackWrite`. A successful
-  mutation followed by `setReadOnly(true)` can therefore enter the read-only
-  `commit()` branch, which rolls back the underlying transaction and reports
-  success. `hasWrites()` and `explain()` also use this incomplete write set.
-  Make the mutation and read-only state invariant independent of the chosen
-  entry point; preserve an explicit contract for savepoint rollback and
-  successful read-only commits. Test all four APIs plus normal entity/edge
-  operations, staged failure, rollback-to-savepoint and both read-only
-  transitions. After a successful write, switching to read-only must fail or
-  follow an explicitly approved non-lossy contract; reopen real RocksDB and
-  verify the reported commit result matches persisted state.
+- [~] **P0: Verify failed entity mutation fail-closed behavior**
+  (Target: v2.5.0). `stageEntityPut` and `stageEntityErase` now call
+  transaction rollback when OCC-marker/entity/history/secondary-index staging
+  fails, and the public normal, bulk and optimistic entity paths share these
+  helpers. Preserve the fail-closed public contract for previously successful
+  operations; current source inspection does not replace execution evidence.
+  Acceptance: run unique-index conflict, history failure and injected
+  index/storage failures followed by commit, rollback and reopen; verify the
+  HTTP and gRPC callers and that no partial failed operation persists.
+- [~] **P0: Verify read-only state across every mutation path**
+  (Target: v2.5.0). Normal, bulk and optimistic entity mutations now converge
+  on staging helpers that call `trackWrite`, so `setReadOnly(true)` observes a
+  successful staged entity write. Savepoint rollback still does not rebuild
+  `write_set_`, which can conservatively block a later read-only transition.
+  Verify all entity/edge/bulk/OCC APIs, staged failure, rollback-to-savepoint
+  and both read-only transitions with real RocksDB reopen; the source
+  correction is not a passing-test claim.
 - [~] **P0: Bind OCC versions to every supported entity mutation**
   (Target: v2.5.0). `optimisticPut/Erase` use `occ:ver:table:pk`, but ordinary
   and bulk entity mutations did not maintain it. Transaction-managed normal,
@@ -154,16 +145,15 @@ The source tree contains local transaction lifecycle, MVCC-backed operations, sa
   concurrent writers, corruption and read failure, delete/recreate ABA,
   rollback, restart and HTTP transaction/version endpoints. Assert stale
   conditions never overwrite a later supported mutation.
-- [ ] **P0: Align bulk and OCC mutation bookkeeping** (Target: v2.5.0).
-  Unlike `putEntity/eraseEntity`, the inspected bulk and OCC methods do not
-  call `HistoryManager::recordPut/recordDel`, populate `base_values_`/
-  `our_values_` or call `trackWrite`. Therefore configured history,
-  commit-conflict records and `explain()` cannot be assumed equivalent across
-  these paths. Define which audit/history/conflict evidence each mutation
-  contract requires; implement shared domain behavior without forwarding-only
-  wrappers, and document any approved exclusions. Test enabled/disabled
-  history, successful put/delete, injected history/commit failure, conflicts,
-  rollback, savepoints and reopen for single, bulk and OCC operations.
+- [~] **P0: Verify shared bulk and OCC mutation bookkeeping**
+  (Target: v2.5.0). Bulk and optimistic entity paths now delegate each put or
+  delete to the same staging helpers as ordinary entity mutations, including
+  OCC marker, history, secondary-index, base/ours and write-set updates. This
+  removes the previously separate bookkeeping paths without adding a
+  forwarding-only domain layer. Test enabled/disabled history, successful
+  put/delete, injected history/commit failure, conflicts, rollback, savepoints
+  and reopen for single, bulk and OCC operations; source presence remains
+  distinct from a passing CTest result.
 - [ ] **P0: Unify savepoint stack and rollback bookkeeping**
   (Target: v2.5.0). The named and unnamed APIs share the RocksDB savepoint
   stack, but only named entries appear in `savepoints_`. For example, after
@@ -206,6 +196,14 @@ The source tree contains local transaction lifecycle, MVCC-backed operations, sa
   rollback loses a race or the ID is no longer active. The background sweep
   also makes a single-owner consumer insufficient by itself to establish
   safe mutation-versus-timeout behavior.
+  The HTTP aggregate `POST /transaction` endpoint also calls
+  `Transaction::rollback()` directly after an operation error. It therefore
+  marks the handle finished while leaving it in the manager's active map;
+  manager abort statistics, helper abort logging and completed-map movement
+  do not occur. The standalone rollback endpoint does use the manager method.
+  It discards the returned false for an absent/already-completed ID and still
+  emits an HTTP success response, unlike wire protocol and core gRPC error
+  identities.
   Separately, a storage prepare/commit error can leave the wrapper active:
   `Transaction::commit()` marks the handle finished and returns an error
   without explicitly rolling back that wrapper; the manager stores the

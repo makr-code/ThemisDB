@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -46,6 +46,10 @@ derived wiki. This is a source review, not runtime or performance evidence.
 - [Core CMake](CMakeLists.txt) lines 17–31 builds the C++20 static
   `themis_agent_skills` target, linking yaml-cpp, spdlog, nlohmann_json and
   OpenSSL::Crypto.
+  Standalone development installs export `ThemisAgentSkills::themis_agent_skills`
+  through a relocatable CMake config that discovers these dependencies. The
+  host supplies the shared error-registry implementation when needed; the
+  root-build install does not export this standalone package.
   The root [build](../../cmake/CMakeLists.txt) lines 3809–3814 adds it when
   `yaml-cpp::yaml-cpp` exists and errors if required by enabled LLM without
   that target. The monolithic LLM-enabled core links it at lines 4183–4185;
@@ -75,12 +79,16 @@ root, scans immediate children (not recursively), ignores non-directories
 and directories without a manifest, and rejects symlinked entries. It reads
 `R/weather/SKILL.md` frontmatter, parses YAML and validates unique scalar
 keys, a 1–64-byte lowercase alphanumeric/hyphen name matching the directory,
-and a nonempty UTF-8 description of at most 1,024 bytes. Unknown metadata
-fields are not execution declarations or validated dependency contracts.
+and a nonempty UTF-8 description of at most 1,024 bytes. Non-ASCII package
+directory names do not match valid skill names and return a metadata error;
+comparison does not depend on the host's narrow-character code page. Unknown
+metadata fields are not execution declarations or validated dependency contracts.
 Output is `Result<size_t>{count}` and a published map of
 `SkillDescriptor{name, description, canonical package_root, revision_sha256}`.
 Discovery separately reads the entire manifest within the combined
-frontmatter/instruction byte limit and hashes those bytes.
+frontmatter/instruction byte limit, then derives both published metadata and
+the digest from that same read. This does not make file opening or concurrent
+filesystem replacement atomic.
 See the [parser and refresh implementation](skill_registry.cpp).
 
 The candidate is built outside the mutex and published under an exclusive

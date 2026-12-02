@@ -17,6 +17,7 @@
 #include <limits>
 #include <memory>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -746,8 +747,29 @@ TEST(RedundancyDetectionTest, SimilarityBased) {
     std::vector<const BaseTensorSummary*> ptrs = {&s1, &s2, &s3};
     auto metrics = detector.detect(ptrs, 0.05f);
 
-    EXPECT_GT(metrics.redundant_count, 0);  // s1 and s2 are redundant
-    EXPECT_LT(metrics.unique_count, summaries.size());
+    EXPECT_EQ(metrics.total_candidates, 3u);
+    EXPECT_EQ(metrics.redundant_count, 1u);
+    EXPECT_EQ(metrics.unique_count, 2u);
+    EXPECT_NEAR(metrics.redundancy_ratio, 1.0f / 3.0f, 1e-6f);
+}
+
+TEST(RedundancyDetectionTest, DenseSimilarityMatchesCountCandidatesNotPairs) {
+    SimilarityBasedDetector detector;
+    std::vector<BaseTensorSummary> summaries(4);
+    std::vector<const BaseTensorSummary*> ptrs;
+    ptrs.reserve(summaries.size());
+    for (std::size_t i = 0; i < summaries.size(); ++i) {
+        summaries[i].similarity_score = 0.5f + static_cast<float>(i) * 0.01f;
+        ptrs.push_back(&summaries[i]);
+    }
+
+    const auto metrics = detector.detect(ptrs, 0.1f);
+
+    EXPECT_EQ(metrics.total_candidates, 4u);
+    EXPECT_EQ(metrics.redundant_count, 3u);
+    EXPECT_EQ(metrics.unique_count, 1u);
+    EXPECT_EQ(metrics.redundant_count + metrics.unique_count,
+              metrics.total_candidates);
 }
 
 TEST(RedundancyDetectionTest, ContentHashDetector) {
@@ -791,6 +813,25 @@ TEST(RedundancyDetectionTest, EmbeddingBased) {
     auto metrics = detector.detect(ptrs, 0.1f);
 
     EXPECT_EQ(metrics.total_candidates, 2);
+    EXPECT_EQ(metrics.redundant_count, 1u);
+    EXPECT_EQ(metrics.unique_count, 1u);
+}
+
+TEST(RedundancyDetectionTest, DenseEmbeddingMatchesCountCandidatesNotPairs) {
+    EmbeddingBasedDetector detector;
+    std::vector<BaseTensorSummary> summaries(4);
+    std::vector<const BaseTensorSummary*> ptrs;
+    ptrs.reserve(summaries.size());
+    for (auto& summary : summaries) {
+        summary.domain = "legal";
+        ptrs.push_back(&summary);
+    }
+
+    const auto metrics = detector.detect(ptrs, 0.1f);
+
+    EXPECT_EQ(metrics.total_candidates, 4u);
+    EXPECT_EQ(metrics.redundant_count, 3u);
+    EXPECT_EQ(metrics.unique_count, 1u);
 }
 
 TEST(RedundancyDetectionTest, MetadataBased) {
@@ -806,6 +847,25 @@ TEST(RedundancyDetectionTest, MetadataBased) {
     s2.tenant_id = "t1";
 
     EXPECT_TRUE(detector.areRedundant(s1, s2, 0.0f));
+
+    std::vector<BaseTensorSummary> summaries(4);
+    for (std::size_t i = 0; i < 3; ++i) {
+        summaries[i].domain = "legal";
+        summaries[i].tenant_id = "t1";
+    }
+    summaries[3].domain = "finance";
+    summaries[3].tenant_id = "t1";
+    std::vector<const BaseTensorSummary*> ptrs;
+    ptrs.reserve(summaries.size());
+    for (const auto& summary : summaries) {
+        ptrs.push_back(&summary);
+    }
+
+    const auto metrics = detector.detect(ptrs, 0.0f);
+
+    EXPECT_EQ(metrics.total_candidates, 4u);
+    EXPECT_EQ(metrics.redundant_count, 2u);
+    EXPECT_EQ(metrics.unique_count, 2u);
 }
 
 TEST(RedundancyDetectionTest, CompositeDetector) {
@@ -819,6 +879,52 @@ TEST(RedundancyDetectionTest, CompositeDetector) {
 
     auto removed = composite->deduplicate(summaries, 0.0f);
     // Should handle gracefully even if no duplicates
+}
+
+TEST(RedundancyDetectionTest, CompositeRejectsInvalidStrategiesAndWeights) {
+    CompositeDetector composite;
+
+    EXPECT_THROW(composite.addDetector(nullptr), std::invalid_argument);
+    EXPECT_THROW(
+        composite.addDetector(std::make_unique<SimilarityBasedDetector>(), -0.01f),
+        std::invalid_argument);
+    EXPECT_THROW(
+        composite.addDetector(std::make_unique<SimilarityBasedDetector>(), 1.01f),
+        std::invalid_argument);
+    EXPECT_THROW(
+        composite.addDetector(
+            std::make_unique<SimilarityBasedDetector>(),
+            std::numeric_limits<float>::quiet_NaN()),
+        std::invalid_argument);
+    EXPECT_THROW(
+        composite.addDetector(
+            std::make_unique<SimilarityBasedDetector>(),
+            std::numeric_limits<float>::infinity()),
+        std::invalid_argument);
+
+    composite.addDetector(std::make_unique<SimilarityBasedDetector>(), 0.0f);
+    composite.addDetector(std::make_unique<SimilarityBasedDetector>(), 1.0f);
+}
+
+TEST(RedundancyDetectionTest, CompositeMetricsStayBoundedForDenseMatches) {
+    CompositeDetector composite;
+    composite.addDetector(std::make_unique<SimilarityBasedDetector>(), 1.0f);
+
+    std::vector<BaseTensorSummary> summaries(4);
+    std::vector<const BaseTensorSummary*> ptrs;
+    ptrs.reserve(summaries.size());
+    for (std::size_t i = 0; i < summaries.size(); ++i) {
+        summaries[i].similarity_score = 0.5f + static_cast<float>(i) * 0.01f;
+        ptrs.push_back(&summaries[i]);
+    }
+
+    const auto metrics = composite.detect(ptrs, 0.1f);
+
+    EXPECT_EQ(metrics.total_candidates, 4u);
+    EXPECT_EQ(metrics.redundant_count, 3u);
+    EXPECT_EQ(metrics.unique_count, 1u);
+    EXPECT_EQ(metrics.redundant_count + metrics.unique_count,
+              metrics.total_candidates);
 }
 
 TEST(RedundancyFactoryTest, CreateDetectors) {

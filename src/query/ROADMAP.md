@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -27,7 +27,7 @@ Related milestone: `v2.5.0 → v3.0.0 module rollout`
 # Query Module Roadmap
 
 ## Current Status
-Production-ready multi-model query stack with parser, optimizer, execution, federation, caching, and compatibility layers in active use.
+Read-query parser, optimizer, execution, federation, caching, and compatibility layers are in active use. AQL mutation parsing and executor scaffolding are not production-ready; the P0 DML storage and atomicity gate below remains open.
 
 **Wave Alignment (see root ROADMAP.md § Program Execution Model):**
 - **Wave A (Q3–Q4 2026):** Query planning determinism, timeout behavior consistency, cancellation semantics, distributed write stress
@@ -44,6 +44,105 @@ Production-ready multi-model query stack with parser, optimizer, execution, fede
 - Rollout risk detail: `ai_working/HYBRID_RETRIEVAL_ROLLOUT_PLAN.md §7`
 
 ## In Progress
+- [ ] **P0: Make query terminal outcomes include storage, truncation and cancellation**
+  (Target: v2.5.0). `QueryEngine`, `ParallelExecutor`, `AQLRunner` and
+  `QueryApiHandler` currently have different completion/error mappings.
+  Key hydration can skip read/deserialize failures and return `OK`;
+  1,000,000-key/entity caps and post-fetch limits can return successful output
+  without a complete-candidate flag; timeout task groups can merge completed
+  buckets and report success. `QueryApiHandler::handleQuery` receives a
+  request `RequestContext`, but its ordinary optimized and non-optimized
+  branches call requestless execution methods and check the deadline only
+  before and after the synchronous operation; only the full-scan fallback
+  forwards the request context. Adopt one status-bearing terminal contract:
+  `exhausted_complete`, `not_found`, `cancelled`, `deadline_exceeded`,
+  `row_limit`, `truncated_by_cap`, `backend_error`, `corrupt/invalid_result`
+  and `partial` must not be flattened into empty success or ordinary success.
+  Acceptance: real HTTP/AQL and direct-engine cases cover closed/corrupt DB,
+  injected read/iterator failure, one-million-key boundary, deserialize failure,
+  timeout/callback stop, skipped morsels and concurrent mutation. HTTP
+  `/query` cases must cover both `optimize` settings, `allow_full_scan` paths,
+  all return modes and a multi-entry delayed scan; cancellation/deadline must
+  be observed at documented cooperative checkpoints, while an in-flight
+  backend operation may finish. No incomplete result may be reported complete.
+  A response
+  may contain delivered rows only as an explicitly partial result or after
+  exhaustive completion accounting. Test count, `truncated`, cursor
+  continuation, status code and reopen behavior, not only JSON `count`.
+  Coordinate checked reads with [storage](../storage/ROADMAP.md), index
+  lifecycle/iterator status with [index](../index/ROADMAP.md), and ingress
+  resource limits with [server](../server/ROADMAP.md).
+
+- [ ] **P0: Unify HTTP AQL and AQLRunner dispatch semantics**
+  (Target: v2.5.0). `QueryApiHandler::handleQueryAql` directly parses,
+  translates and dispatches while `AQLRunner` implements parallel forms with
+  separate limits/cancellation/error paths. Optimizer failures can replace
+  original codes, and request-aware versus optimized branches do not propagate
+  stop/context consistently. The HTTP handler checks `max_rows` after query
+  entities or JOIN output have been materialized; `max_memory_bytes` bounds
+  only response serialization after result JSON construction, not candidate
+  work or peak query memory. Its early two-`FOR` JOIN source queries call
+  requestless `executeAndEntities()` unless full-scan fallback is enabled, so
+  cancellation cannot reach those scans before they return.
+  The HTTP handler calls query-only `AQLParser::parse` (which requires a `FOR`
+  query); DML is parsed and dispatched by the separate
+  `executeMultiStatementAql` transaction-block path and is not wired to this
+  route. Keep `/query/aql` read-only unless a separately authorized write API is
+  explicitly designed. Acceptance: one read-query fixture matrix covers
+  ordinary, optimized, range/full-scan, vector/geo, JOIN/OR, cursor and graph
+  traversal through both public entrypoints. DML fixtures cover the transaction
+  runner with a storage context; the HTTP endpoint rejects INSERT/UPDATE/DELETE/
+  REMOVE/REPLACE/UPSERT and leaves storage unchanged. For graph AQL, verify
+  `SHORTEST_PATH` honors
+  the target and returns the canonical path shape; `OUTBOUND`/`INBOUND`/
+  `ANY` preserve parsed `GRAPH` and `TYPE` constraints through translation and
+  execution regardless of adjacency-cache state. Equivalent input must
+  produce equivalent completion, partial/truncated, 400/403/404/429/500/503/504
+  and cancellation outcomes. Verify configured row/byte limits against both
+  output and materialization costs, and ensure the early JOIN propagates the
+  request context into both source scans. Compare graph responses to the
+  canonical runner and persisted edge/vertex state after reopen; a parser-only
+  assertion or non-negative result count is insufficient. Shared helper use is
+  allowed but must not become a pass-through wrapper: preserve one
+  authoritative parser/planner/executor contract and map transport errors only
+  at the ingress boundary. Coordinate graph storage/read-status and incremental
+  edge notification behavior with [graph](../graph/ROADMAP.md) and
+  [server](../server/ROADMAP.md).
+
+- [x] **QRY-05: Run AQL WITH-clause parser tests in mandatory CI** (Target:
+  M3) — the stale root-level disabled legacy copy was removed and the
+  current module-local `test_aql_with_clause_AqlFocusedTests` target is built
+  and run explicitly by the Linux PR build-components gate. Strict CTest
+  evidence rejects zero-case or skipped executions, and the gate publishes
+  JUnit evidence. (Delivered: 2026-12-02)
+- [ ] **P0: Complete production AQL mutation execution and storage atomicity**
+  (Target: v2.5.0). Mutation parsing and executor scaffolding exist, but
+  `MutationExecutionPlan` carries the mutation type, collection, ordered steps,
+  and planning metadata, but not parsed document values, target keys, or
+  executable predicate operands. `MutationExecutor` writes `"{}"` for puts,
+  uses `"_current"` for deletes, and treats serialization, predicate
+  validation, locks, and index updates as no-ops. The transaction runner
+  accepts an injected `StorageContext`, but no in-tree RocksDB-backed
+  implementation was found.
+  `MutationTransactionContext` writes through immediately and performs
+  best-effort undo; rollback ignores storage failures, and success has no
+  storage-native commit. Existing mutation tests use mocks and do not verify
+  persisted documents or indexes.
+  Acceptance: carry parsed documents, target keys, predicates, and affected-row
+  semantics in the plan; execute all mutation types through a concrete
+  RocksDB-backed path with checked storage results; atomically publish data,
+  WAL, and index changes; propagate commit and rollback failures. Parser-to-
+  runner tests against a temporary RocksDB database must verify exact stored
+  values and keys for INSERT/UPDATE/REPLACE/REMOVE/UPSERT, affected counts,
+  index consistency, failure rollback, and state after close/reopen. A mock
+  success result or non-negative affected count is insufficient. Keep
+  `POST /query/aql` read-only and verify mutation requests leave storage
+  unchanged; do not expose DML through a network endpoint before operation-
+  specific authorization is designed and tested. On documented representative
+  hardware, measure single-insert latency (<5 ms), 1,000-document batch latency
+  (<500 ms), and transaction overhead (<2x the non-transactional baseline),
+  reporting latency distributions; revise these proposed targets only with
+  reproducible baseline evidence.
 - [ ] **P0: Respect secondary-index generation availability**
   (Target: v2.5.0). Equality query paths in `query_engine.cpp` consult
   `hasIndex` and `scanKeysEqual`; for regular indexes metadata presence does
@@ -117,15 +216,12 @@ Production-ready multi-model query stack with parser, optimizer, execution, fede
     - ✅ SLA validation: All 8 tests pass; performance targets confirmed met
     - ✅ Detailed results: PHASE_6B_SLA_VALIDATION_REPORT.md
   - Historical consolidation audit: [AQL_CONSOLIDATION_AUDIT_2026_06_18.md](../../docs/ARCHIVED/ai-working-history/reports/root_cleanup/AQL_CONSOLIDATION_AUDIT_2026_06_18.md)
-- [x] **AQL Mutations Language Extension** — Phase 1-5 Complete (v2.0.0, 2026-07-15)
-  - INSERT, UPDATE, REPLACE, REMOVE, UPSERT statements implemented and tested
-  - Transaction block integration (BEGIN...COMMIT) with atomic multi-statement batching
-  - Full detailed roadmap + delivery evidence: [AQL_MUTATIONS_ROADMAP.md](./AQL_MUTATIONS_ROADMAP.md)
-  - [x] Phase 1: Parser & Tokenizer Enhancement ✅ 2026-07-15
-  - [x] Phase 2: Safety & Semantic Validation ✅ 2026-07-15
-  - [x] Phase 3: Translation & Execution Plan ✅ 2026-07-15
-  - [x] Phase 4: Transaction Support & Atomicity ✅ 2026-07-15
-  - [x] Phase 5: Testing, Performance & Documentation ✅ 2026-07-15
+- [!] **AQL Mutations Language Extension** — parser and validation phases exist; production DML and transaction guarantees remain blocked (Target: v2.5.0; see P0 acceptance above and [detailed roadmap](./AQL_MUTATIONS_ROADMAP.md))
+  - [x] Phase 1: Parser and tokenizer scaffolding
+  - [x] Phase 2: Safety and structural validation
+  - [!] Phase 3: Translation/executor scaffolding exists; data-bearing plans and RocksDB integration are incomplete
+  - [!] Phase 4: Write-through undo-log prototype exists; storage-native atomicity is not implemented
+  - [!] Phase 5: Mock-based tests and documentation exist; production integration and benchmark evidence are open
   - Open: migration guide (Target: Q4 2026), security audit (Target: Q4 Week 1), production checklist final sign-off
 - [~] **AQL v2.0.0 Remaining Work** — Geospatial + FTS wiring (Target: Q3–Q4 2026)
   - Full language roadmap: [AQL_V2_0_0_COMPLETE_ROADMAP.md](./AQL_V2_0_0_COMPLETE_ROADMAP.md)
@@ -336,7 +432,7 @@ Performance and scalability optimization with measurable, gated performance impr
 ### Short-term (3-6 months)
 - [x] Replace `makeNotImplemented()`/stub-backed process-mining AQL gaps with context-backed trace, pattern-match, and ideal-comparison execution in `src/query/functions/process_mining_functions.cpp` (Target: Q4 2026) — delivered 2026-08-31
 - [x] Replace the three generic runtime-error paths in `src/query/functions/ethics_functions.cpp` (`ETHICS_GET_ARGUMENTS`, `ETHICS_FIND_SIMILAR_DILEMMAS`, `ETHICS_TRAVERSE_CHAIN`) with collection/graph/vector-backed execution over `FunctionContext` scanners (Target: Q4 2026) — delivered 2026-08-31
-- [x] **AQL Mutations** — INSERT/UPDATE/REPLACE/REMOVE/UPSERT for data manipulation (UPSERT/INSERT/UPDATE/REMOVE/REPLACE nodes already in include/query/aql_parser.h; DML in parse loop)
+- [ ] **AQL Mutations:** complete production INSERT/UPDATE/REPLACE/REMOVE/UPSERT execution and atomic storage integration; parser and executor scaffolding alone are not production support (Target: v2.5.0; see P0 acceptance above).
 - [ ] Harden optimizer decision quality under skewed statistics and changing workloads (Target: Q4 2026)
 - [ ] Expand federated query failure handling with deterministic partial-result policies (Target: Q4 2026)
 - [ ] Strengthen query resource-limit enforcement diagnostics and operator-facing observability (Target: Q4 2026)

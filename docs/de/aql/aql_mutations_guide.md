@@ -1,20 +1,44 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-07-15"
+Last Updated: "2026-12-02"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "unknown"
+Source_Level: "level1"
+SOT_Domain: "module-behavior"
+Canonical_References:
+  - "../../../src/query/ARCHITECTURE.md"
+  - "../../../src/query/ROADMAP.md"
+  - "../../../src/query/AQL_MUTATIONS_ROADMAP.md"
+  - "../../../src/query/aql_parser.cpp"
+  - "../../../src/query/aql_mutation_translator.cpp"
+  - "../../../src/query/mutation_executor.cpp"
+---
+
+> Exact model backend not verifiable from final document text alone.
+
 # AQL Mutations Guide
 
-**Version:** 2.0.0 (EPIC-004 Phase 5)  
-**Status:** ✅ Production-ready  
-**Target Release:** ThemisDB v2.0.0 (Q3 2026)
+**Status:** Prototype syntax reference only; AQL DML is not production-ready.
+**Target Release:** Deferred; gated by the P0 acceptance in `src/query/ROADMAP.md`.
 
 ---
 
 ## Overview
 
-AQL 2.0.0 extends the query language with full DML (Data Manipulation Language) support.
-You can now use `INSERT`, `UPDATE`, `REPLACE`, `REMOVE`, and `UPSERT` statements alongside
-existing read queries (`FOR`, `FILTER`, `RETURN`) — including within multi-statement
-transaction blocks.
+AQL mutation syntax and AST parsing exist for `INSERT`, `UPDATE`, `REPLACE`,
+`REMOVE`, and `UPSERT`, but the current translator/executor does not preserve
+the parsed document values, keys, or predicates for storage execution. The
+examples below describe intended syntax, not a supported production write
+path. Do not use this prototype to modify production data.
 
-**Backward compatibility:** All AQL v1 read queries work unchanged.
-DML keywords are only active when `ValidationMode::AllowMutations` is set on the parser.
+**Read-query boundary:** `AQLParser::parse()` remains query-only; DML parsing
+uses separate parser methods. The existence of those methods does not imply
+that mutation execution is complete or authorized.
 
 ---
 
@@ -97,7 +121,9 @@ IN users
 
 ## Transaction Blocks
 
-Multiple statements — including mutations — can be grouped in an atomic transaction block.
+Transaction-block parsing can represent multiple statements, including
+mutations. The current runner's write-through undo log does not provide
+storage-native or crash-atomic transactions.
 
 ```aql
 BEGIN
@@ -106,9 +132,10 @@ BEGIN
 COMMIT
 ```
 
-All statements in a `BEGIN … COMMIT` block are executed atomically:
-- If any statement fails, **all previously applied mutations are rolled back** via the undo log.
-- Ending with `ROLLBACK` discards all changes without execution.
+The current mutation path is not production-safe: writes are applied
+immediately, rollback is best-effort, and failures during rollback are not
+reported. A `ROLLBACK` terminator returns transaction metadata without
+executing the block body. These behaviors are not ACID guarantees.
 
 ```aql
 BEGIN
@@ -151,6 +178,10 @@ for (const auto& warn : result.warnings) {
 ---
 
 ## C++ Integration — Quick Start
+
+The following is an API-shape example only. The current executor writes
+placeholder values/keys and has no in-tree RocksDB-backed `StorageContext`;
+this example is not a production integration recipe.
 
 ```cpp
 #include "query/aql_parser.h"
@@ -196,14 +227,18 @@ MutationTransactionContext txn(underlying);
 // Execute mutations through txn instead of directly through underlying
 auto result = executor.execute(plan, txn);
 if (!result.success) {
-    txn.rollback();    // Reverses all mutations applied through txn
+    txn.rollback();    // Best-effort compensating writes; failures are not returned
 }
-// On success: no explicit commit needed — changes are already in underlying.
+// Writes are already visible in underlying storage; no native commit occurs.
 ```
 
 ---
 
-## Performance Targets (Phase 5)
+## Proposed Performance Targets (unmeasured)
+
+These are planning targets, not measured RocksDB performance. The production
+storage adapter and WriteBatch path have not been implemented; mock benchmarks
+do not establish persistence latency or transaction overhead.
 
 | Operation | Target Latency | Notes |
 |-----------|---------------|-------|
@@ -215,7 +250,8 @@ if (!result.success) {
 | Batch INSERT 1 000 docs | < 500 ms | RocksDB WriteBatch |
 | Transaction overhead | < 2x non-transactional | Undo log recording |
 
-See `benchmarks/aql/bench_aql_mutations.cpp` for the full benchmark suite.
+See `benchmarks/aql/bench_aql_mutations.cpp` for prototype benchmark cases;
+they are not production RocksDB evidence.
 
 ---
 

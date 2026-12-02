@@ -76,6 +76,12 @@ private:
         if (provide_payload_) {
             result.compressed_data = "payload";
             result.compressed_size = result.compressed_data.size();
+        } else {
+            result.original_size = 100;
+            result.compressed_size = 25;
+            result.compression_ratio = 4.0f;
+            result.achieved_error = 0.25f;
+            result.achieved_rank = 7;
         }
         return result;
     }
@@ -197,13 +203,52 @@ TEST_F(TensorMidLayerIntegrationTest, ErrorHandlingRecovery) {
     const auto unexecuted = guard->getResultOrFallback();
     EXPECT_FALSE(unexecuted.success);
     EXPECT_TRUE(unexecuted.compressed_data.empty());
+    EXPECT_EQ(unexecuted.error_message, "Not executed");
+    EXPECT_FLOAT_EQ(unexecuted.compression_ratio, 0.0f);
 
-    guard->execute(nullptr, 0, {}, {});
+    const auto execution = guard->execute(nullptr, 0, {}, {});
+    EXPECT_FALSE(execution.success);
+    EXPECT_EQ(execution.error_message,
+              "Compression reported success without a serialized payload");
     EXPECT_FALSE(guard->isHealthy());
-    EXPECT_TRUE(guard->getResultOrFallback().compressed_data.empty());
+    const auto failed_result = guard->getResultOrFallback(12.0f);
+    EXPECT_FALSE(failed_result.success);
+    EXPECT_TRUE(failed_result.compressed_data.empty());
+    EXPECT_EQ(failed_result.error_message,
+              "Compression reported success without a serialized payload");
+    EXPECT_EQ(failed_result.original_size, 0u);
+    EXPECT_EQ(failed_result.compressed_size, 0u);
+    EXPECT_FLOAT_EQ(failed_result.compression_ratio, 0.0f);
+    EXPECT_FLOAT_EQ(failed_result.achieved_error, 0.0f);
+    EXPECT_EQ(failed_result.achieved_rank, 0u);
+    EXPECT_TRUE(failed_result.compression_metadata.empty());
 
     auto monitor = error_handler_->getResilienceMonitor();
     EXPECT_NE(monitor, nullptr);
+}
+
+TEST_F(TensorMidLayerIntegrationTest, CompressionGuardPreservesMeasuredFailure) {
+    auto strategy = std::make_shared<TTDecompositionStrategy>();
+    CompressionGuard guard(strategy, error_handler_);
+    const float data[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+    CompressionConfig config;
+    config.tt_epsilon = 1e-8f;
+    config.max_tt_rank = 1;
+
+    const auto execution = guard.execute(data, 10, {2, 5}, config);
+    ASSERT_FALSE(execution.success);
+    ASSERT_FALSE(execution.compressed_data.empty());
+    EXPECT_GT(execution.achieved_error, config.tt_epsilon);
+
+    const auto preserved = guard.getResultOrFallback(100.0f);
+    EXPECT_FALSE(preserved.success);
+    EXPECT_EQ(preserved.compressed_data, execution.compressed_data);
+    EXPECT_EQ(preserved.original_size, execution.original_size);
+    EXPECT_EQ(preserved.compressed_size, execution.compressed_size);
+    EXPECT_FLOAT_EQ(preserved.compression_ratio, execution.compression_ratio);
+    EXPECT_FLOAT_EQ(preserved.achieved_error, execution.achieved_error);
+    EXPECT_EQ(preserved.achieved_rank, execution.achieved_rank);
+    EXPECT_EQ(preserved.error_message, execution.error_message);
 }
 
 // ============================================================================

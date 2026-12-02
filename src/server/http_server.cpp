@@ -7139,8 +7139,9 @@ http::response<http::string_body> HttpServer::routeRequest(
                 }
 
                 if (path_only == "/api/v1/llm/lora/adapters" && method == http::verb::post) {
-                    // The standalone orchestrator and snapshot keys are not tenant-scoped.
-                    // Do not submit until identity, dataset and job ownership are fenced.
+                    // Snapshot keys are scoped, but the standalone orchestrator's
+                    // adapter and job ownership are not. Do not submit until
+                    // trusted identity and lifecycle authorization are fenced.
                     auto response = makeErrorResponse(http::status::service_unavailable,
                         "LoRA training is unavailable on this HTTP server", req);
                     applyGovernanceHeaders(req, response);

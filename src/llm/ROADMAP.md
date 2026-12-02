@@ -379,9 +379,15 @@ envelope or silently emulate unsupported provider capabilities.
   composition separately, including base compatibility, cache validity,
   in-flight lifecycle and explicit required-adapter failure
   (Target: Q2 2027 proposal).
-  - The superseded HTTP push receiver has been removed. The retained standalone
-    `AdapterSyncManager` still targets it and cannot deliver to upgraded nodes;
-    Raft-bound adapter distribution remains unimplemented.
+  - [~] Scope MVCC training snapshots to an explicit tenant and reject
+    unscoped selectors. This does not authorize callers or isolate the adapter
+    registry; regeneration and HTTP training remain blocked until trusted
+    principal propagation and tenant-scoped adapter lifecycle are implemented.
+  - Breaking change (2026-12): the removed HTTP push receiver's standalone
+    `AdapterSyncManager` sender and the in-memory sharding distribution path
+    are retired, with no shim or migration fallback. Generic secure transport,
+    local adapter storage and consistency checking remain. Raft-bound adapter
+    distribution is not implemented; cross-shard publication is unavailable.
   - Providers/consumers: training orchestrator, HTTP ingress, manifest/transport
     and Multi-LoRA runtime. Invariant: a tenant/domain/model has one fenced
     owner and consumers serve only a verified, committed compatible digest;

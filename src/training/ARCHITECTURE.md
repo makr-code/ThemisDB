@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -179,9 +179,9 @@ is not implemented by this path and remains a deployment gate.
    text/identity byte limit is 64 MiB, not a bound on all model/logit memory.
    The synchronous API has no cancellation input. It checks the base GGUF
    digest, trains only output shards, writes a version-2 checkpoint and exports
-   F32 `output.weight.lora_a/b` to GGUF. By default it then requests a local
-   load; a load failure can therefore leave the checkpoint and export on disk.
-   There is no signed cluster publication in this path.
+   F32 `output.weight.lora_a/b` to GGUF. It does not load the exported artifact
+   into the serving model. A failed export can leave the checkpoint on disk;
+   there is no signed cluster publication in this path.
    Sources: [provider](docs_db_training_sample_provider.cpp),
    [consumer](adalora_training_pipeline.cpp), and
    [configuration](../../include/training/adalora_training_pipeline.h).
@@ -233,10 +233,10 @@ proof that training embeds all database knowledge or removes context limits.
 
 The current native pipeline targets block-sharded `output.weight`, using
 frozen-model hidden states/logits and bounded source-neutral batches. Do not
-describe it as full-model or arbitrary-layer training. Its optional
-`load_for_inference` handoff calls the wrapper and reports rejected loading;
-successful loading is not a measured quality gate, signed production promotion,
-or proof of concurrent multi-adapter composition.
+describe it as full-model or arbitrary-layer training. Training exports a GGUF
+artifact only and does not load or promote it into serving. Export success is
+not signed admission, Raft publication, replica reconciliation, serving
+activation, proof of quality, or proof of concurrent multi-adapter composition.
 
 ### AdaLoRA identity and checkpoint boundary (source-verified; 2026-11-30)
 
@@ -333,12 +333,11 @@ does not include dataset revision/sample IDs, query, tokenizer identity,
 training configuration, or loss/count metrics. The result reports success,
 error text, paths, read/trained counts, target-token count, update count,
 final rank, mean loss, and model fingerprint, but has no durable job ID or
-stage-specific publication state. If export or the default same-wrapper
-`loadLoRA()` handoff fails, the result is unsuccessful even though the
-checkpoint—and, for load failure, the GGUF file—can remain on disk. A retry
-with that existing final output path fails rather than deduplicating the
-request. `loadLoRA()` is local model activation, not signed artifact admission,
-cluster registration, or serving readiness evidence.
+stage-specific publication state. If export fails, the result is unsuccessful even though the checkpoint can
+remain on disk. A retry with that existing final output path fails rather than
+deduplicating the request. The pipeline does not perform local model activation;
+artifact admission, cluster registration, and serving readiness remain separate
+integration responsibilities.
 
 For AdaLoRA result counts, `samples_read` is the accepted tokenizable sample
 count after preparation, while `samples_trained` and `optimizer_steps`

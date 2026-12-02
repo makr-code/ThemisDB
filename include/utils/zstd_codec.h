@@ -96,6 +96,18 @@ Result<std::vector<uint8_t>> zstd_compress_safe(const uint8_t* data, size_t size
  */
 Result<std::vector<uint8_t>> zstd_decompress_safe(const std::vector<uint8_t>& compressed);
 
+/**
+ * @brief Safely decompress with an explicit caller-provided output limit.
+ * @param compressed ZSTD-compressed bytes.
+ * @param max_output_bytes Hard upper bound for decompressed payload bytes.
+ * @return Result containing decompressed data or an error when the decoded
+ *         frame would exceed either @p max_output_bytes or the global codec
+ *         safety cap.
+ */
+Result<std::vector<uint8_t>> zstd_decompress_safe(
+    const std::vector<uint8_t>& compressed,
+    size_t max_output_bytes);
+
 // ---------------------------------------------------------------------------
 // Streaming compression API
 // ---------------------------------------------------------------------------

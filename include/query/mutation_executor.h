@@ -2,8 +2,8 @@
  * @file mutation_executor.h
  * @brief MutationExecutor — executes MutationExecutionPlans against storage.
  * @version 1.1.0
- * @note Maturity: 🟢 PRODUCTION-READY
- * @note Status: Phase 4 implementation (EPIC-004) — StorageContext::get() added for rollback support.
+ * @note Maturity: Prototype only; production readiness has not been demonstrated.
+ * @note Status: Mutation plan/executor scaffolding; production storage binding and durable atomicity are not implemented.
  */
 
 #pragma once

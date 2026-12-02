@@ -11,6 +11,7 @@
  * @date January 2025
  */
 
+#include "../bench_fixtures.h"
 #include <benchmark/benchmark.h>
 #if defined(THEMIS_ENABLE_VOICE_ASSISTANT)
 #include "voice/voice_assistant.h"
@@ -68,7 +69,7 @@ static void withBenchmarkDirectory(::benchmark::State& state, Workload&& workloa
 
 std::vector<uint8_t> generateMockAudio(size_t size) {
     std::vector<uint8_t> audio(size);
-    std::random_device rd = {};
+    std::mt19937 rd{themis::bench::kCanonicalRngSeed};
     std::mt19937 gen(rd());
     std::uniform_int_distribution<> dis(0, 255);
     std::generate(audio.begin(), audio.end(), [&]() { return static_cast<uint8_t>(dis(gen)); });

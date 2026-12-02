@@ -674,19 +674,27 @@ public:
                 }
             }
 
+            if (!all_finite(logits)) {
+                throw std::runtime_error("AdaLoRAAdapter::trainCausalLmBatch: non-finite logits");
+            }
             const float max_logit = *std::max_element(logits.begin(), logits.end());
             const float row_weight = sample_weights.empty() ? 1.0f : sample_weights[row];
             const float batch_scale = static_cast<float>(static_cast<double>(row_weight) / weight_sum);
             double exp_sum = 0.0;
             for (const float logit : logits) {
-                exp_sum += std::exp(static_cast<double>(logit - max_logit));
+                exp_sum += std::exp(static_cast<double>(logit) - max_logit);
             }
             if (!std::isfinite(exp_sum) || exp_sum <= 0.0) {
                 throw std::runtime_error("AdaLoRAAdapter::trainCausalLmBatch: invalid softmax normalization");
             }
             const size_t target = target_token_ids[row];
-            result.loss += static_cast<float>(
-                (static_cast<double>(max_logit) + std::log(exp_sum) - logits[target]) * batch_scale);
+            const double row_loss =
+                (static_cast<double>(max_logit) + std::log(exp_sum) - logits[target]) * batch_scale;
+            const double total_loss = static_cast<double>(result.loss) + row_loss;
+            if (!std::isfinite(total_loss) || total_loss > std::numeric_limits<float>::max()) {
+                throw std::runtime_error("AdaLoRAAdapter::trainCausalLmBatch: non-finite loss");
+            }
+            result.loss = static_cast<float>(total_loss);
 
             for (size_t shard = 0; shard < insertion_order_.size(); ++shard) {
                 auto& layer = layers_.at(insertion_order_[shard]);
@@ -696,7 +704,8 @@ public:
                 std::vector<float> grad_hidden(rank, 0.0f);
                 for (size_t output = 0; output < layer.out_dim; ++output) {
                     const size_t token = shard_offset + output;
-                    const double probability = std::exp(static_cast<double>(logits[token] - max_logit)) / exp_sum;
+                    const double probability =
+                        std::exp(static_cast<double>(logits[token]) - max_logit) / exp_sum;
                     const float grad_logit = static_cast<float>(
                         (probability - (token == target ? 1.0 : 0.0)) * batch_scale);
                     for (size_t component = 0; component < rank; ++component) {
@@ -729,20 +738,57 @@ public:
                 }
             }
         }
-        result.gradient_norm = static_cast<float>(std::sqrt(squared_norm));
+        const double gradient_norm = std::sqrt(squared_norm);
+        if (!std::isfinite(gradient_norm) ||
+            gradient_norm > std::numeric_limits<float>::max()) {
+            throw std::runtime_error("AdaLoRAAdapter::trainCausalLmBatch: non-finite gradient norm");
+        }
+        result.gradient_norm = static_cast<float>(gradient_norm);
         const float clip_scale = result.gradient_norm > max_gradient_norm
             ? max_gradient_norm / result.gradient_norm
             : 1.0f;
+        const auto updatedWeight = [learning_rate, clip_scale](float weight, float gradient) {
+            return weight - learning_rate * clip_scale * gradient;
+        };
+        for (size_t shard = 0; shard < insertion_order_.size(); ++shard) {
+            const auto& layer = layers_.at(insertion_order_[shard]);
+            float importance = 0.0f;
+            for (size_t component = 0; component < layer.active_rank; ++component) {
+                float norm_a = 0.0f;
+                float norm_b = 0.0f;
+                for (size_t output = 0; output < layer.out_dim; ++output) {
+                    const size_t index = component * layer.out_dim + output;
+                    const float value = updatedWeight(layer.A[index], grad_a[shard][index]);
+                    if (!std::isfinite(value)) {
+                        throw std::runtime_error("AdaLoRAAdapter::trainCausalLmBatch: non-finite weight update");
+                    }
+                    norm_a += value * value;
+                }
+                for (size_t feature = 0; feature < input_dim; ++feature) {
+                    const size_t index = feature * layer.max_rank + component;
+                    const float value = updatedWeight(layer.B[index], grad_b[shard][index]);
+                    if (!std::isfinite(value)) {
+                        throw std::runtime_error("AdaLoRAAdapter::trainCausalLmBatch: non-finite weight update");
+                    }
+                    norm_b += value * value;
+                }
+                importance += norm_b * norm_a;
+                if (!std::isfinite(norm_a) || !std::isfinite(norm_b) ||
+                    !std::isfinite(importance)) {
+                    throw std::runtime_error("AdaLoRAAdapter::trainCausalLmBatch: non-finite importance");
+                }
+            }
+        }
         for (size_t shard = 0; shard < insertion_order_.size(); ++shard) {
             auto& layer = layers_.at(insertion_order_[shard]);
             for (size_t component = 0; component < layer.active_rank; ++component) {
                 for (size_t output = 0; output < layer.out_dim; ++output) {
                     const size_t index = component * layer.out_dim + output;
-                    layer.A[index] -= learning_rate * clip_scale * grad_a[shard][index];
+                    layer.A[index] = updatedWeight(layer.A[index], grad_a[shard][index]);
                 }
                 for (size_t feature = 0; feature < input_dim; ++feature) {
                     const size_t index = feature * layer.max_rank + component;
-                    layer.B[index] -= learning_rate * clip_scale * grad_b[shard][index];
+                    layer.B[index] = updatedWeight(layer.B[index], grad_b[shard][index]);
                 }
             }
         }

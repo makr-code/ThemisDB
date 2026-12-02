@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -363,13 +363,20 @@ outcome and the shared DB watermark commit in one synchronous-WAL transaction;
 corruption or unknown commands stop apply. `getOwnerState()` reads the state
 and watermark from the same local DB snapshot.
 
-This is **not** a quorum-bound read, a cross-group ownership authority, a lease,
-or authorization. Independent groups can project conflicting owners. No
-training or publication path enforces the epoch; no exclusivity or fencing is
-claimed. Selecting one authoritative group, wiring admission and use-site
-fencing, and coordinating DB/Raft/2PC snapshots and crash recovery remain
-required. Compacted DB boundaries still fail closed; this projection does not
-add a snapshot restore path.
+`getOwnerState()` remains a local snapshot read. The manager additionally
+provides `readOwnerStateWithQuorum(group, key)`: it appends a recognized no-op
+barrier bound to the mandatory tenant/domain/base-model digest to that group's
+Raft log, waits for quorum commit and local DB apply, then returns the owner
+projection only when the persisted watermark reaches the barrier index. Its
+result marks `QUORUM_COMMITTED` and includes that index. The barrier consumes a
+durable log entry and should be used for lifecycle decisions, not hot-path reads.
+This is freshness evidence for the specified group only, not a cross-group
+ownership authority, lease, or authorization. Independent groups can still
+project conflicting owners. No training or publication path enforces the
+epoch; no exclusivity or fencing is claimed. Selecting one authoritative group,
+wiring admission and use-site fencing, and coordinating DB/Raft/2PC snapshots
+and crash recovery remain required. Compacted DB boundaries still fail closed;
+this projection does not add a snapshot restore path.
 
 An isolated Windows MSVC run compiled the changed applier and test source and
 linked existing archives: 28 selected Raft DB tests passed, including owner
@@ -378,6 +385,10 @@ owner compaction test first failed once with Windows `Access is denied` during
 atomic journal replacement; five isolated repetitions and the later selected
 suite passed. The intermittent failure's cause is unconfirmed. This is not a
 clean build, CTest, multi-process test or crash-atomicity proof.
+The later isolated MSVC barrier run compiled the current Raft consensus, DB
+applier, shard manager and test source against existing dependencies: three
+focused leader-change, missing-local-apply and malformed-barrier tests passed.
+This does not qualify network transport, full E2E or a clean build.
 
 Secondary-index metadata is scoped to the DB wrapper. Same-wrapper managers
 share invalidations; close clears the cache and move transfers ownership.
@@ -811,7 +822,9 @@ that machine's durable watermark. The value alone does not establish a
 crash-atomic DB/Raft/2PC snapshot boundary.
 The separate payload boundary `RaftSnapshotManager::installTransferredSnapshot()`
 validates a complete serialized snapshot file, enforces
-`Config::max_transfer_bytes`, and installs it atomically. The RPC caller must
+`Config::max_transfer_bytes`, enforces
+`Config::max_uncompressed_snapshot_bytes` before accepting decoded payload
+bytes, and installs the file atomically. The RPC caller must
 coordinate the file with journal installation and application-state restoration.
 Its chunk overload rejects inconsistent indices/counts, missing or misplaced
 final markers, empty chunks, oversized aggregate input, and per-chunk SHA-256
@@ -865,6 +878,14 @@ limited to 16 MiB. Startup replay fails closed after 100,000 records or 256 MiB
 of physical value bytes by default. Eviction alone does not invalidate callback
 state. These limits bound accepted replay input and the raw cache, not the
 total heap used by callback-maintained transaction maps.
+`MetadataShard` startup also stages the physical metadata WAL replay before
+publishing state; evicted serving-cache entries do not alone prevent startup.
+An existing unbound snapshot or incomplete replay blocks startup. Explicit
+`recoverFromWAL()` still requires the complete cached prefix. Persistent
+strong-consistency mode and shard snapshot creation remain disabled until
+their respective durable consensus and snapshot-anchor contracts exist.
+`MetadataWAL::initialize` now accepts an optional synchronous replay callback;
+this is a C++ ABI change, so consumers must rebuild with matching libraries.
 `hasCompleteRecoveryReplay()` remains fail-closed for a missing
 sequence prefix, LSN gaps, non-complete storage recovery, explicit truncation,
 an append with an ambiguous failure outcome, or an unsuccessful durability

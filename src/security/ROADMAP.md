@@ -66,6 +66,19 @@ Production-grade security stack with transport/auth/access-control, encryption/k
       - Policy expiration enforcement validated via time-mocking tests
     - **CI Gate**: `.github/workflows/gate-pr-rag-security.yml` validates security guardrail compliance on security/RAG changes
 
+- [ ] **P0: Provide a read-only group-DEK lookup for decryption** (Target: v2.5.0).
+  `PKIKeyProvider::getGroupDEK()` currently loads or creates a group DEK; on a
+  missing key, it generates a key and attempts to persist both key material and
+  metadata. Its statusless storage read also maps backend read failures to the
+  same empty result as absence, so a failed read can enter that create path.
+  Add a distinct existing-key lookup for read/decrypt consumers that never
+  creates or writes key state and distinguishes confirmed absence from storage,
+  format and cryptographic failures. Coordinate its contract with the
+  [server read-decryption task](../server/ROADMAP.md). Acceptance: focused
+  tests cover existing, absent, backend-read-error and malformed key records;
+  absent or failed lookups make no key/metadata writes, and valid existing keys
+  remain usable after reopen.
+
 ## Planned Features
 
 ### Short-term (3-6 months)

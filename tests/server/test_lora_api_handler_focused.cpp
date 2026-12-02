@@ -211,13 +211,15 @@ TEST_F(LoraApiTrainingTest, LA7_InlineSamplesWithoutBackend_Returns503) {
     EXPECT_FALSE(orch_->getAdapter("a1").has_value());
 }
 
-// LA8: dataset_id goes through the snapshot path; without a reader → 503.
-TEST_F(LoraApiTrainingTest, LA8_DatasetWithoutSnapshotReader_Returns503) {
+// LA8: the direct handler lacks a verified tenant and must not create a job.
+TEST_F(LoraApiTrainingTest, LA8_DatasetWithoutVerifiedTenant_Returns503) {
     auto resp = handler_->handleRequest(makeRequest(
         http::verb::post, "/api/v1/llm/lora/adapters", R"({"adapter_id":"a1","dataset_id":"qa_pairs"})"));
     EXPECT_EQ(resp.result(), http::status::service_unavailable);
     const auto j = bodyOf(resp);
-    EXPECT_NE(j.value("error", std::string{}).find("snapshot reader"), std::string::npos);
+    EXPECT_NE(j.value("error", std::string{}).find("Tenant-bound"), std::string::npos);
+    EXPECT_FALSE(j.contains("job_id"));
+    EXPECT_TRUE(orch_->listJobs().empty());
 }
 
 TEST_F(LoraApiTrainingTest, UpdateFailsClosedWithoutFabricatingJobOrVersion) {

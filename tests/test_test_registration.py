@@ -98,7 +98,7 @@ class TestRegistrationGuardTests(unittest.TestCase):
         )
         ctest_command = [
             "ctest", "--test-dir", str(self.root), "--verbose",
-            "--no-tests=error", "-L", "^llm_rag_doku$",
+            "--no-tests=error", "--output-on-failure", "-L", "^llm_rag_doku$",
         ]
         ctest = subprocess.run(ctest_command, capture_output=True, text=True, env=environment)
         self.assertEqual(ctest.returncode, 0, ctest.stderr)
@@ -124,6 +124,15 @@ class TestRegistrationGuardTests(unittest.TestCase):
         result = subprocess.run(checker, capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("skip budget exceeded", result.stderr)
+        environment["THEMIS_CTEST_STRICT_EVIDENCE"] = "1"
+        strict_ctest = subprocess.run(
+            ctest_command, capture_output=True, text=True, env=environment
+        )
+        self.assertNotEqual(strict_ctest.returncode, 0)
+        self.assertIn(
+            "Strict evidence rejects empty or skipped",
+            strict_ctest.stdout + strict_ctest.stderr,
+        )
 
     def write_compilation_database(
         self, sources: list[Path], targets: list[str] | None = None

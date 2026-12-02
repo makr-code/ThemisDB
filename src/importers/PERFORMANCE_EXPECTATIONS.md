@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-02"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -46,12 +46,12 @@ Related_Reference: "makr-code/ThemisDB#7353"
 
 | Target ID | Expectation | Benchmark case |
 |---|---|---|
-| BM_Importer_Postgres | Synthetic PostgreSQL-like dump scan (counts INSERT statements and COPY declarations, not individual COPY data rows) | 10,000 and 100,000 generated rows |
-| BM_Importer_Sqlite | Synthetic SQLite-like dump scan | 10,000 and 100,000 rows |
-| BM_Importer_MongoNdjson / BM_Importer_MongoJsonArray | Synthetic payload line scan | 10,000 and 100,000 docs |
-| BM_Importer_Mysql | Synthetic MySQL-like dump scan | See source arguments |
-| BM_Importer_KafkaJsonParse | JSON parsing of generated payload | See source arguments |
-| BM_Importer_ConflictResolve | In-memory parity check over generated row IDs; does not invoke `ConflictResolver` | See source arguments |
+| IMPP-1 | Synthetic PostgreSQL-like dump scan (counts INSERT statements and COPY declarations, not individual COPY data rows) | BM_Importer_Postgres |
+| IMPP-2 | Synthetic SQLite-like dump scan over generated dump text | BM_Importer_Sqlite |
+| IMPP-3 | Synthetic MongoDB NDJSON and JSON-array payload line scans | BM_Importer_MongoNdjson, BM_Importer_MongoJsonArray |
+| IMPP-4 | Synthetic MySQL-like dump scan over generated dump text | BM_Importer_Mysql |
+| IMPP-5 | Generated Kafka JSON payload parsing | BM_Importer_KafkaJsonParse |
+| IMPP-6 | In-memory conflict-resolution parity check over generated row IDs; this does not invoke `ConflictResolver` | BM_Importer_ConflictResolve |
 
 These are not connector execution benchmarks: PostgreSQL/SQLite/MySQL and
 Mongo cases scan generated text rather than invoking the production importer.

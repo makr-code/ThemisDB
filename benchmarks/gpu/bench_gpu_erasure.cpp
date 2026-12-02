@@ -4,6 +4,7 @@
  * Benchmarks comparing CPU vs GPU performance for erasure coding operations
  */
 
+#include "../bench_fixtures.h"
 #include <benchmark/benchmark.h>
 #include "sharding/gpu_erasure_coder.h"
 #include "sharding/redundancy_strategy.h"
@@ -33,7 +34,7 @@ using namespace themis::sharding;
 
 static std::vector<uint8_t> generateRandomData(size_t size) {
     std::vector<uint8_t> data(size);
-    std::random_device rd = {};
+    std::mt19937 rd{themis::bench::kCanonicalRngSeed};
     std::mt19937 gen(rd());
     std::uniform_int_distribution<> dis(0, 255);
     

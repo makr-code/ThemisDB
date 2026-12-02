@@ -2,6 +2,7 @@
 """Focused tests for the generated benchmark module evidence matrix."""
 
 import sys
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,6 +14,35 @@ import audit_benchmark_coverage
 
 
 class BenchmarkModuleMatrixTests(unittest.TestCase):
+    def test_benchmark_sources_avoid_nondeterministic_random_device_seeds(self):
+        violations = []
+        for source in (REPO_ROOT / "benchmarks").rglob("*"):
+            if source.suffix not in {".cpp", ".cc", ".cxx"}:
+                continue
+            code = re.sub(
+                r"/\*.*?\*/|//[^\n]*",
+                "",
+                source.read_text(encoding="utf-8"),
+                flags=re.DOTALL,
+            )
+            if "std::random_device" in code:
+                violations.append(str(source.relative_to(REPO_ROOT)))
+
+        self.assertFalse(violations, f"nondeterministic benchmark seeds: {violations}")
+
+    def test_active_repository_benchmark_targets_have_ctest_coverage(self):
+        findings, stats, _ = audit_benchmark_coverage.audit_coverage(REPO_ROOT)
+
+        self.assertEqual(
+            stats["cmake_targets"],
+            stats["ctest_registered"],
+            "every active benchmark target must have a CTest smoke registration",
+        )
+        self.assertFalse(
+            [finding for finding in findings
+             if finding.code == "MISSING_CTEST_REGISTRATION"],
+        )
+
     def test_maps_sources_targets_and_unassessed_modules(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             repo = Path(temp_dir)

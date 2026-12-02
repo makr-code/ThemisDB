@@ -86,6 +86,17 @@ inline GpuInfo probeGpu() noexcept {
     return {true, free_bytes};
 }
 
+[[nodiscard]] double statisticsEstimateConfidence(const TableStats& stats) noexcept {
+    if (stats.row_count == 0) {
+        return 0.0;
+    }
+    const double coverage = stats.sample_size == 0
+        ? 1.0
+        : std::min(1.0, static_cast<double>(stats.sample_size) /
+                             static_cast<double>(stats.row_count));
+    return std::clamp(0.5 + (0.5 * coverage), 0.0, 1.0);
+}
+
 /**
  * @brief Infer Workload Type.
  * @param[in] q Input parameter.
@@ -198,6 +209,7 @@ QueryOptimizer::Plan QueryOptimizer::chooseOrderForAndQueryImpl_(
 			return stopped(plan);
 		}
 		std::string provenance = capped ? "secondary_index_capped" : "secondary_index";
+		double confidence = capped ? 0.5 : 1.0;
 
 		// If the secondary index has no data for this predicate, fall back to
 		// StatisticsCollector cardinality so the ordering remains meaningful.
@@ -237,6 +249,7 @@ QueryOptimizer::Plan QueryOptimizer::chooseOrderForAndQueryImpl_(
 				used_planner_fallback = true;
 				fallback_reason = "statistics_selectivity";
 				provenance = "statistics_selectivity";
+				confidence = statisticsEstimateConfidence(*table_stats_ptr);
 			}
 		}
 
@@ -246,9 +259,11 @@ QueryOptimizer::Plan QueryOptimizer::chooseOrderForAndQueryImpl_(
 		}
 		if (cnt == 0 && !capped && provenance != "statistics_selectivity") {
 			provenance = "missing_statistics_fallback";
+			confidence = 0.0;
 		}
 
-		plan.details.push_back(Estimation{p, cnt, capped, std::move(provenance)});
+		plan.details.push_back(
+		    Estimation{p, cnt, capped, std::move(provenance), confidence});
 	}
 
 	// Sortiere Prädikate nach (capped? maxProbe : count) aufsteigend
@@ -319,6 +334,11 @@ QueryOptimizer::Plan QueryOptimizer::chooseOrderForAndQueryImpl_(
 		double cost_estimate = plan.details.empty() ? 0.0
 		    : static_cast<double>(plan.details[idx[0]].estimatedCount);
 		metrics_collector_->observeHistogram("query.optimizer.cost_estimate", cost_estimate);
+		for (const auto& detail : plan.details) {
+			metrics_collector_->observeHistogram(
+			    "query.optimizer.estimate_confidence", detail.confidence,
+			    {{"provenance", detail.provenance}});
+		}
 		if (used_planner_fallback) {
 			metrics_collector_->addCounter(
 			    "query_planner_fallback_total", 1,
@@ -624,12 +644,22 @@ QueryOptimizer::VectorGeoCostResult QueryOptimizer::chooseVectorGeoPlan(const Ve
 
 	double dimScale = static_cast<double>(safeDim) / 128.0;
 	double C_vec = C_vec_base * dimScale;
-	std::size_t universe = in.spatialIndexEntries ? in.spatialIndexEntries : 100000; // fallback
-	if (in.prefilterSize > 0 && in.prefilterSize < universe) {
-	  universe = in.prefilterSize;
+	const bool has_spatial_estimate = in.spatialIndexEntries > 0;
+	const bool has_prefilter_estimate = in.prefilterSize > 0;
+	std::size_t universe = has_spatial_estimate ? in.spatialIndexEntries : 100000;
+	std::string estimate_provenance = has_spatial_estimate
+	    ? "spatial_index_entries"
+	    : "bounded_default";
+	double estimate_confidence = has_spatial_estimate ? 1.0 : 0.0;
+	if (has_prefilter_estimate && (!has_spatial_estimate || in.prefilterSize < universe)) {
+		universe = in.prefilterSize;
+		estimate_provenance = "equality_prefilter";
+		estimate_confidence = 1.0;
 	}
 
-	std::size_t spatialCandidates = static_cast<std::size_t>(universe * in.bboxRatio);
+	const double bounded_bbox_ratio = std::clamp(in.bboxRatio, 0.0, 1.0);
+	std::size_t spatialCandidates =
+	    static_cast<std::size_t>(static_cast<double>(universe) * bounded_bbox_ratio);
 	if (spatialCandidates == 0) {
 	  spatialCandidates = 1;
 	}
@@ -656,7 +686,8 @@ QueryOptimizer::VectorGeoCostResult QueryOptimizer::chooseVectorGeoPlan(const Ve
 	}
 
 	VectorGeoPlan plan = costVectorFirst < costSpatialFirst ? VectorGeoPlan::VectorThenSpatial : VectorGeoPlan::SpatialThenVector;
-	return {plan, costSpatialFirst, costVectorFirst};
+	return {plan, costSpatialFirst, costVectorFirst, universe,
+	        std::move(estimate_provenance), estimate_confidence};
 }
 
 /**

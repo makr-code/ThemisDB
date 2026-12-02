@@ -2,14 +2,17 @@
 
 > **Author:** ThemisDB Team  
 > **Created:** 2025-12-22  
-> **Last Updated:** 2026-10-26  
+> **Last Updated:** 2026-12-02
+> <br>
 > **Kategorie:** Core API  
 > **Seit Version:** 1.3.0  
-> **Status:** stable  
+> **Status:** review
+> <br>
 > **AI_Used:** true  
 > **AI_Models:** unknown  
 > **AI_Contributor:** GitHub Copilot  
-> **Human_Review:** true  
+> **Human_Review:** false
+> <br>
 > **Human_Author:** ThemisDB Team
 
 Exact model backend not verifiable from final document text alone.
@@ -101,7 +104,7 @@ type Mutation {
   # Graph-Kante erstellen
   createEdge(source: ID!, target: ID!, type: String!, properties: JSON): Edge!
 
-  # AQL Mutation ausführen
+  # Schema deklariert eine Mutation; Runtime verwendet derzeit den Query-Resolver
   aqlMutation(query: String!, variables: JSON): JSON
 }
 ```
@@ -109,6 +112,12 @@ type Mutation {
 Hinweis: Für `aql`/`aqlMutation` muss `variables` (falls gesetzt) ein JSON-Objekt sein.
 Skalar-/Objekt-/Array-Werte werden vor AQL-Ausführung in `@name`-Platzhalter eingesetzt;
 Kollektion-Bindings über `@@name` erwarten einen String-Eintrag mit Schlüssel `@name`.
+Laufzeitgrenze: Das Schema deklariert `aqlMutation` als DML, der Resolver delegiert
+aktuell jedoch an denselben query-only AQL-Pfad wie `aql`. Der Pfad verwendet den
+normalen Query-Parser und startet weder den Transaktionsblock-Runner noch einen
+persistierenden DML-Commit. AQL-DML über dieses GraphQL-Feld ist daher nicht als
+unterstützt oder dauerhaft ausgeführt zu behandeln, bis Implementierung,
+Autorisierung und Persistenztests dafür vorliegen.
 
 ### Document Type
 

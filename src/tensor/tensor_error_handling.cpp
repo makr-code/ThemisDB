@@ -171,6 +171,7 @@ CompressionGuard::CompressionGuard(
     : strategy_(std::move(strategy)),
       error_handler_(std::move(error_handler)) {
 
+    result_.compression_ratio = 0.0f;
     result_.error_message =
         strategy_ ? "Not executed" : "No compression strategy available";
 }
@@ -195,15 +196,24 @@ CompressionResult CompressionGuard::execute(
 
     if (!strategy_) {
         result_.success = false;
+        result_.compression_ratio = 0.0f;
         result_.error_message = "No compression strategy available";
         return result_;
     }
 
     executed_ = true;
+    result_ = CompressionResult{};
+    result_.compression_ratio = 0.0f;
     try {
         result_ = strategy_->compress(data, dim, mode_sizes, config);
         if (result_.success && result_.compressed_data.empty()) {
             result_.success = false;
+            result_.original_size = 0;
+            result_.compressed_size = 0;
+            result_.compression_ratio = 0.0f;
+            result_.achieved_error = 0.0f;
+            result_.achieved_rank = 0;
+            result_.compression_metadata.clear();
             result_.error_message =
                 "Compression reported success without a serialized payload";
         }
@@ -232,18 +242,8 @@ CompressionResult CompressionGuard::execute(
 
 CompressionResult CompressionGuard::getResultOrFallback(
     float fallback_ratio) const noexcept {
-
-    if (result_.success) {
-        return result_;
-    }
-
-    CompressionResult fallback;
-    fallback.compression_ratio = 1.0f;
-    fallback.error_message = result_.error_message.empty()
-        ? "Compression did not execute or did not produce a payload"
-        : result_.error_message;
     (void)fallback_ratio;
-    return fallback;
+    return result_;
 }
 
 // ============================================================================

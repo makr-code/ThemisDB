@@ -2,38 +2,55 @@
 
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-11-09
+Last Updated: 2026-12-02
 Status: active
 AI_Used: true
 AI_Models: unknown
-AI_Contributor: GitHub Copilot
+AI_Contributor: GitHub Copilot coding agent
 Human_Review: false
-Human_Author: ThemisDB Team
+Human_Author: ThemisDB Contributors
+Source_Level: level1
+SOT_Domain: module-behavior
+Canonical_References: include/server/; src/server/; tests/server/; benchmarks/server/
+source: include/server/; src/server/; tests/server/; benchmarks/server/
+source_class: generated
+source_weight: 60
 
-Exact model backend not verifiable from final document text alone.
+> Exact model backend not verifiable from final document text alone.
 
 ## Source
 - This file is generated from module-scoped Doxygen XML.
-- XML is generated in CI by the [Module Doxygen XML workflow](../../.github/workflows/gate-pr-module-doxygen-xml.yml).
-  Retrieve `module-doxygen-xml-<run>` from that workflow's artifacts; retention is 21 days.
+- XML index (relative to the artifact output root): `server/xml/index.xml`
+- Warnings log (relative to the artifact output root): `server/doxygen-warnings.log`
 
 ## Structure Metrics
-- C/C++ Files (scanned): 294
-- Compounds: 768
-- Classes/Structs: 353
-- Namespaces: 109
-- File Compounds: 294
+- C/C++ Files (scanned): 312
+- Compounds: 824
+- Classes/Structs: 374
+- Namespaces: 126
+- File Compounds: 312
 
 ## Namespaces
 - @001243107271305333106373000112247060210275224324
+- @053001372260176172215040056303027035103013272210
+- @054364142263027161010161020132113335364117115361
 - @064327253005116260162204221044164362113357070141
 - @076377025365015227122267172265255257152165331245
+- @114172304350157053261162063371100262265062144037
 - @115303372032072075075335231120320145102055050313
+- @125151177345110256044351302167154344213177134221
+- @146131101033061250142076057235272024276160036157
 - @156021215160376024334174140107123247036057240115
+- @161253102241232072052126276271242165034223357277
 - @166036321276033044076003220053260075003242130106
 - @240151026175257021040232003042371001155171201325
+- @247004157333311312110371030355373133324307256276
 - @261333044175114041233115253152050257200212046152
-- benchmark
+- @310377320263332002051146011020060257116054043032
+- @327101332214366336062016330251340104263265223330
+- @346261061326240350350267333134015257226240036231
+- @364002116312053056265236136044223350376266167061
+- @375073264043351247332247140313256227243032306132
 - cdc
 - httplib
 - importers
@@ -55,6 +72,7 @@ Exact model backend not verifiable from final document text alone.
 - themis::core
 - themis::core::@315310245333136035012213166246123276111235122157
 - themis::core::test
+- themis::detail
 - themis::governance
 - themis::index
 - themis::llm
@@ -77,11 +95,13 @@ Exact model backend not verifiable from final document text alone.
 - themis::server
 - themis::server::@022363170006041163147145274320034103131021213173
 - themis::server::@026256351107346207000346006206130330344367214365
+- themis::server::@032264310355154134326211172113151373145147316306
 - themis::server::@042071347335024106026353134047123361150032122231
 - themis::server::@046102313325315155170172175241064247272323254130
 - themis::server::@047074113263033046006365332067251151317123114161
 - themis::server::@047226215323137162170016160147263000025173117012
 - themis::server::@053277305252114030105225026006334171331266152156
+- themis::server::@056160073275147266325262210024237055056267066345
 - themis::server::@056257371150361112334140340052040210373004021111
 - themis::server::@062231206377132335065247112127052053245273066301
 - themis::server::@076171156030003041341350227261313030154270255275
@@ -98,9 +118,11 @@ Exact model backend not verifiable from final document text alone.
 - themis::server::@152044160255247041142346350122177100352016136315
 - themis::server::@167332175225350332237001077205223115255303272300
 - themis::server::@173333276256262234117355356127221045131041223111
+- themis::server::@212364130034265336136113164237205120305030047377
 - themis::server::@222225233353241246221275314333070016076015213337
 - themis::server::@223211264325003173237023103365052077352151143004
 - themis::server::@225060042205107217157220204300204057235100061066
+- themis::server::@236056125220042272025074377043106311274117242010
 - themis::server::@252211255326065320267167307371022371067313307111
 - themis::server::@260345154130240244055102157033162171265260172020
 - themis::server::@270030144300141051377017357261156125221067312106
@@ -120,6 +142,7 @@ Exact model backend not verifiable from final document text alone.
 - themis::server::@374256075322277356350133014261101276254145170365
 - themis::server::APIHeaders
 - themis::server::auth_scope_mapper
+- themis::server::detail
 - themis::server::perf
 - themis::server::perf::test
 - themis::server::rpc
@@ -139,16 +162,20 @@ Exact model backend not verifiable from final document text alone.
 ### Classes
 - APIGatewayTest
 - ApiIntegrationTest
+- ApiUnauthenticatedCrudDeniedTest
+- AuthenticatedApiIntegrationTest
 - ChaosFailureInjectionTests
 - FaultRecoveryTests
 - GracefulShutdownTests
 - HttpShutdownTest
 - LoraApiHandlerTest
+- LoraApiTrainingTest
 - OpenApiDriftTest
 - RateLimitMiddlewareIntegrationTest
 - RateLimiterUnitIntegrationTest
 - RetryExhaustionTests
 - RetryGate
+- ScopedEnvironmentVariable
 - ServerAuthEnforcementTest
 - ServerEndpointBreadthTest
 - ServerRateLimitLiveTest
@@ -238,6 +265,7 @@ Exact model backend not verifiable from final document text alone.
 - themis::server::LoadShedder
 - themis::server::MaintenanceApiHandler
 - themis::server::MergeApiHandler
+- themis::server::ModelArtifactApiHandler
 - themis::server::ModelIntegrityVerifier
 - themis::server::MonitoringApiHandler
 - themis::server::MqttCDCTransport
@@ -298,6 +326,9 @@ Exact model backend not verifiable from final document text alone.
 - themis::server::WalGrpcService::Impl
 - themis::server::WasmHandlerRegistry
 - themis::server::WorkloadFingerprintEngine
+- themis::server::detail::McpSubscription
+- themis::server::detail::McpSubscriptionManager
+- themis::server::detail::McpSubscriptionStream
 - themis::server::perf::ConnectionGuard
 - themis::server::perf::ExportStreamingBuffer
 - themis::server::perf::GenericConnectionPool
@@ -312,7 +343,6 @@ Exact model backend not verifiable from final document text alone.
 - themis::server::perf::test::IntegrationTest
 - themis::server::perf::test::MockConnection
 - themis::server::perf::test::RopeFrameCacheTest
-- themis::server::perf::test::ServerPhase2Benchmark
 - themis::server::rpc::ThemisRPCService
 - themis::server::test::ModelIntegrityVerifierTest
 - themis::server::test::Wave4aServerHardeningTest
@@ -333,6 +363,7 @@ Exact model backend not verifiable from final document text alone.
 - RetryConfig
 - RetryResult
 - ServerConfig
+- ServerListenCliOverrides
 - ShutdownState
 - StubFrameValidator
 - StubRetryEngine::Config
@@ -415,6 +446,8 @@ Exact model backend not verifiable from final document text alone.
 - themis::server::ExportApiHandler::ExportJob
 - themis::server::GatewayNode
 - themis::server::GatewayRouteConfig
+- themis::server::GrpcListenResolution
+- themis::server::GrpcListenSettings
 - themis::server::GrpcWebProxyHandler::Config
 - themis::server::HealthErrorService::Config
 - themis::server::Http3ConnectionMetrics
@@ -423,9 +456,13 @@ Exact model backend not verifiable from final document text alone.
 - themis::server::Http3ProductionConfig
 - themis::server::HttpServer::AuthContext
 - themis::server::HttpServer::Config
+- themis::server::HttpServer::RagResourceLifetimeState
+- themis::server::HttpServer::RagResourceLifetimeState::Lease
 - themis::server::HttpServer::RateState
 - themis::server::HttpServer::RegisteredEndpoint
 - themis::server::LoadShedder::Config
+- themis::server::McpHttpTestAccess
+- themis::server::McpServerTestAccess
 - themis::server::MqttClientConfig
 - themis::server::OAuth2Provider::Config
 - themis::server::OAuth2Provider::PendingEntry
@@ -456,6 +493,7 @@ Exact model backend not verifiable from final document text alone.
 - themis::server::RequestValidationMiddleware::ValidationResult
 - themis::server::Response
 - themis::server::RetentionQueryFilter
+- themis::server::RouteAuthPolicy
 - themis::server::RouteEntry
 - themis::server::RouteOperation
 - themis::server::RouteParam
@@ -466,7 +504,12 @@ Exact model backend not verifiable from final document text alone.
 - themis::server::SamlAuthProvider::Config
 - themis::server::SchemaFieldDescriptor
 - themis::server::ScraperPluginApiHandler::ScraperJobRecord
+- themis::server::ServerAuthorizationTestAccess
 - themis::server::ServerBuildCapabilities
+- themis::server::ServerListenCliOverrides
+- themis::server::ServerListenDefaults
+- themis::server::ServerListenResolution
+- themis::server::ServerListenSettings
 - themis::server::ServerProfileValidationResult
 - themis::server::ServerRuntimeFeatureRequests
 - themis::server::ServerlessFunction
@@ -476,6 +519,7 @@ Exact model backend not verifiable from final document text alone.
 - themis::server::SseConnectionManager::Connection
 - themis::server::SseConnectionManager::ConnectionConfig
 - themis::server::SseConnectionManager::ConnectionStats
+- themis::server::StdioTransportTestAccess
 - themis::server::TenantWorkloadStats
 - themis::server::TokenBucketRateLimiter::Bucket
 - themis::server::TokenBucketRateLimiter::Config
@@ -495,62 +539,108 @@ Exact model backend not verifiable from final document text alone.
 
 ## Notes
 - This is a derived artifact. Do not manually edit semantic content.
-- Regenerate via scripts/generate_module_doxygen_xml.py --write-module-markdown.
+- Exact model backend is not verifiable from the generated document.
+- Regenerate with `python3 scripts/generate_module_doxygen_xml.py --repo-root . --modules server --output-root build/module-doxygen --manifest build/module-doxygen/manifest.json --summary-md build/module-doxygen/summary.md --write-module-markdown`.
 
 ## Detailed Function Documentation (Soll-Ist)
-- Functions extracted: 2767
+- Functions extracted: 2925
 
 ### APIGatewayTest
 
 #### `void SetUp() override`
-- Source: `tests/server/test_api_gateway.cpp`:29
+- Source: `tests/server/test_api_gateway.cpp`:30
 - Brief: n/a
 - Parameters: none
 
 #### `void TearDown() override`
-- Source: `tests/server/test_api_gateway.cpp`:52
+- Source: `tests/server/test_api_gateway.cpp`:53
 - Brief: n/a
 - Parameters: none
 
 ### ApiIntegrationTest
 
 #### `void SetUp() override`
-- Source: `tests/server/test_api_integration.cpp`:55
+- Source: `tests/server/test_api_integration.cpp`:107
 - Brief: n/a
 - Parameters: none
 
 #### `void TearDown() override`
-- Source: `tests/server/test_api_integration.cpp`:84
+- Source: `tests/server/test_api_integration.cpp`:138
 - Brief: n/a
 - Parameters: none
 
 #### `http::response< http::string_body > del(const std::string &target, const std::string &auth="")`
-- Source: `tests/server/test_api_integration.cpp`:172
+- Source: `tests/server/test_api_integration.cpp`:289
 - Brief: n/a
 - Parameters:
   - `target` (const std::string &): n/a
   - `auth` (const std::string &): n/a
 
+#### `bool enableWebSocket() const`
+- Source: `tests/server/test_api_integration.cpp`:97
+- Brief: n/a
+- Parameters: none
+
 #### `http::response< http::string_body > get(const std::string &target, const std::string &auth="")`
-- Source: `tests/server/test_api_integration.cpp`:96
+- Source: `tests/server/test_api_integration.cpp`:181
 - Brief: n/a
 - Parameters:
   - `target` (const std::string &): n/a
   - `auth` (const std::string &): n/a
 
 #### `bool isRedirectStatus(http::status status)`
-- Source: `tests/server/test_api_integration.cpp`:48
+- Source: `tests/server/test_api_integration.cpp`:100
 - Brief: n/a
 - Parameters:
   - `status` (http::status): n/a
 
 #### `http::response< http::string_body > post(const std::string &target, const json &body, const std::string &auth="")`
-- Source: `tests/server/test_api_integration.cpp`:132
+- Source: `tests/server/test_api_integration.cpp`:217
 - Brief: n/a
 - Parameters:
   - `target` (const std::string &): n/a
   - `body` (const json &): n/a
   - `auth` (const std::string &): n/a
+
+#### `http::response< http::string_body > postNdjson(const std::string &target, const std::string &body, const std::string &auth="")`
+- Source: `tests/server/test_api_integration.cpp`:147
+- Brief: n/a
+- Parameters:
+  - `target` (const std::string &): n/a
+  - `body` (const std::string &): n/a
+  - `auth` (const std::string &): n/a
+
+#### `http::response< http::string_body > put(const std::string &target, const json &body, const std::string &auth="")`
+- Source: `tests/server/test_api_integration.cpp`:257
+- Brief: n/a
+- Parameters:
+  - `target` (const std::string &): n/a
+  - `body` (const json &): n/a
+  - `auth` (const std::string &): n/a
+
+#### `bool trustedSingleTenantCrud() const`
+- Source: `tests/server/test_api_integration.cpp`:98
+- Brief: n/a
+- Parameters: none
+
+### ApiUnauthenticatedCrudDeniedTest
+
+#### `bool trustedSingleTenantCrud() const override`
+- Source: `tests/server/test_api_integration.cpp`:336
+- Brief: n/a
+- Parameters: none
+
+### AuthenticatedApiIntegrationTest
+
+#### `void SetUp() override`
+- Source: `tests/server/test_api_integration.cpp`:341
+- Brief: n/a
+- Parameters: none
+
+#### `void TearDown() override`
+- Source: `tests/server/test_api_integration.cpp`:371
+- Brief: n/a
+- Parameters: none
 
 ### BenchQuicConnState
 
@@ -618,31 +708,38 @@ Exact model backend not verifiable from final document text alone.
 ### LoraApiHandlerTest
 
 #### `void SetUp() override`
-- Source: `tests/server/test_lora_api_handler_focused.cpp`:41
+- Source: `tests/server/test_lora_api_handler_focused.cpp`:43
+- Brief: n/a
+- Parameters: none
+
+### LoraApiTrainingTest
+
+#### `void SetUp() override`
+- Source: `tests/server/test_lora_api_handler_focused.cpp`:191
 - Brief: n/a
 - Parameters: none
 
 ### OpenApiDriftTest
 
 #### `void SetUp() override`
-- Source: `tests/server/test_server_openapi_drift_focused.cpp`:63
+- Source: `tests/server/test_server_openapi_drift_focused.cpp`:64
 - Brief: n/a
 - Parameters: none
 
 #### `void TearDown() override`
-- Source: `tests/server/test_server_openapi_drift_focused.cpp`:66
+- Source: `tests/server/test_server_openapi_drift_focused.cpp`:67
 - Brief: n/a
 - Parameters: none
 
 #### `RouteRegistry & registry()`
-- Source: `tests/server/test_server_openapi_drift_focused.cpp`:70
+- Source: `tests/server/test_server_openapi_drift_focused.cpp`:71
 - Brief: n/a
 - Parameters: none
 
 ### RateLimitMiddlewareIntegrationTest
 
 #### `RateLimitingMiddleware::Config defaultConfig(size_t capacity=5, double refill=1.0) const`
-- Source: `tests/server/test_server_integration_complete.cpp`:496
+- Source: `tests/server/test_server_integration_complete.cpp`:552
 - Brief: n/a
 - Parameters:
   - `capacity` (size_t): n/a
@@ -651,7 +748,7 @@ Exact model backend not verifiable from final document text alone.
 ### RateLimiterUnitIntegrationTest
 
 #### `RateLimitConfig makeConfig(size_t cap=5, double refill=1.0) const`
-- Source: `tests/server/test_server_integration_complete.cpp`:678
+- Source: `tests/server/test_server_integration_complete.cpp`:734
 - Brief: n/a
 - Parameters:
   - `cap` (size_t): n/a
@@ -697,27 +794,53 @@ Exact model backend not verifiable from final document text alone.
 - Return: Retry count (0 if the first attempt succeeded).
 - Details: Retry count (0 if the first attempt succeeded).
 
+### ScopedEnvironmentVariable
+
+#### `ScopedEnvironmentVariable(const ScopedEnvironmentVariable &)=delete`
+- Source: `tests/server/test_api_integration.cpp`:76
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const ScopedEnvironmentVariable &): n/a
+
+#### `ScopedEnvironmentVariable(std::string name, std::string value)`
+- Source: `tests/server/test_api_integration.cpp`:48
+- Brief: n/a
+- Parameters:
+  - `name` (std::string): n/a
+  - `value` (std::string): n/a
+
+#### `ScopedEnvironmentVariable & operator=(const ScopedEnvironmentVariable &)=delete`
+- Source: `tests/server/test_api_integration.cpp`:77
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const ScopedEnvironmentVariable &): n/a
+
+#### `~ScopedEnvironmentVariable()`
+- Source: `tests/server/test_api_integration.cpp`:64
+- Brief: n/a
+- Parameters: none
+
 ### ServerAuthEnforcementTest
 
 #### `void SetUp() override`
-- Source: `tests/server/test_server_integration_complete.cpp`:271
+- Source: `tests/server/test_server_integration_complete.cpp`:272
 - Brief: n/a
 - Parameters: none
 
 #### `void TearDown() override`
-- Source: `tests/server/test_server_integration_complete.cpp`:278
+- Source: `tests/server/test_server_integration_complete.cpp`:279
 - Brief: n/a
 - Parameters: none
 
 #### `http::response< http::string_body > get(const std::string &path, const std::string &auth="")`
-- Source: `tests/server/test_server_integration_complete.cpp`:283
+- Source: `tests/server/test_server_integration_complete.cpp`:284
 - Brief: n/a
 - Parameters:
   - `path` (const std::string &): n/a
   - `auth` (const std::string &): n/a
 
 #### `http::response< http::string_body > post(const std::string &path, const json &body, const std::string &auth="")`
-- Source: `tests/server/test_server_integration_complete.cpp`:287
+- Source: `tests/server/test_server_integration_complete.cpp`:288
 - Brief: n/a
 - Parameters:
   - `path` (const std::string &): n/a
@@ -727,17 +850,17 @@ Exact model backend not verifiable from final document text alone.
 ### ServerEndpointBreadthTest
 
 #### `void SetUp() override`
-- Source: `tests/server/test_server_integration_complete.cpp`:1055
+- Source: `tests/server/test_server_integration_complete.cpp`:1111
 - Brief: n/a
 - Parameters: none
 
 #### `void TearDown() override`
-- Source: `tests/server/test_server_integration_complete.cpp`:1060
+- Source: `tests/server/test_server_integration_complete.cpp`:1116
 - Brief: n/a
 - Parameters: none
 
 #### `void expectReachable(const std::string &path, const std::string &auth="")`
-- Source: `tests/server/test_server_integration_complete.cpp`:1075
+- Source: `tests/server/test_server_integration_complete.cpp`:1131
 - Brief: n/a
 - Parameters:
   - `path` (const std::string &): n/a
@@ -745,7 +868,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: Run GET and verify the response is valid HTTP and the body (if non-empty) is parseable JSON.
 
 #### `bool isLiveServerResponse(const http::response< http::string_body > &res)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1067
+- Source: `tests/server/test_server_integration_complete.cpp`:1123
 - Brief: n/a
 - Parameters:
   - `res` (const http::response< http::string_body > &): n/a
@@ -754,17 +877,17 @@ Exact model backend not verifiable from final document text alone.
 ### ServerRateLimitLiveTest
 
 #### `void SetUp() override`
-- Source: `tests/server/test_server_integration_complete.cpp`:956
+- Source: `tests/server/test_server_integration_complete.cpp`:1012
 - Brief: n/a
 - Parameters: none
 
 #### `void TearDown() override`
-- Source: `tests/server/test_server_integration_complete.cpp`:966
+- Source: `tests/server/test_server_integration_complete.cpp`:1022
 - Brief: n/a
 - Parameters: none
 
 #### `http::response< http::string_body > timedRequest()`
-- Source: `tests/server/test_server_integration_complete.cpp`:972
+- Source: `tests/server/test_server_integration_complete.cpp`:1028
 - Brief: n/a
 - Parameters: none
 
@@ -1061,169 +1184,169 @@ Exact model backend not verifiable from final document text alone.
 ### bench_api_endpoints.cpp
 
 #### `BENCHMARK(BM_CorrelationId_Generate_UUIDv4)`
-- Source: `benchmarks/server/bench_api_endpoints.cpp`:393
+- Source: `benchmarks/server/bench_api_endpoints.cpp`:406
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_CorrelationId_Generate_UUIDv4): n/a
 
 #### `BENCHMARK(BM_CorrelationId_Header_Check)`
-- Source: `benchmarks/server/bench_api_endpoints.cpp`:417
+- Source: `benchmarks/server/bench_api_endpoints.cpp`:430
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_CorrelationId_Header_Check): n/a
 
 #### `BENCHMARK(BM_GraphQL_Execute_MockResolver)`
-- Source: `benchmarks/server/bench_api_endpoints.cpp`:378
+- Source: `benchmarks/server/bench_api_endpoints.cpp`:391
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_GraphQL_Execute_MockResolver): n/a
 
 #### `BENCHMARK(BM_GraphQL_Parse_Complex_Uncached)`
-- Source: `benchmarks/server/bench_api_endpoints.cpp`:312
+- Source: `benchmarks/server/bench_api_endpoints.cpp`:325
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_GraphQL_Parse_Complex_Uncached): n/a
 
 #### `BENCHMARK(BM_GraphQL_Parse_Invalid)`
-- Source: `benchmarks/server/bench_api_endpoints.cpp`:327
+- Source: `benchmarks/server/bench_api_endpoints.cpp`:340
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_GraphQL_Parse_Invalid): n/a
 
 #### `BENCHMARK(BM_GraphQL_Parse_Simple_Cached)`
-- Source: `benchmarks/server/bench_api_endpoints.cpp`:296
+- Source: `benchmarks/server/bench_api_endpoints.cpp`:309
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_GraphQL_Parse_Simple_Cached): n/a
 
 #### `BENCHMARK(BM_GraphQL_Parse_Simple_Uncached)`
-- Source: `benchmarks/server/bench_api_endpoints.cpp`:278
+- Source: `benchmarks/server/bench_api_endpoints.cpp`:291
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_GraphQL_Parse_Simple_Uncached): n/a
 
 #### `BENCHMARK(BM_HttpMessage_Build_GetRequest)`
-- Source: `benchmarks/server/bench_api_endpoints.cpp`:521
+- Source: `benchmarks/server/bench_api_endpoints.cpp`:534
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_HttpMessage_Build_GetRequest): n/a
 
 #### `BENCHMARK(BM_HttpMessage_Build_PostRequest)`
-- Source: `benchmarks/server/bench_api_endpoints.cpp`:545
+- Source: `benchmarks/server/bench_api_endpoints.cpp`:558
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_HttpMessage_Build_PostRequest): n/a
 
 #### `BENCHMARK(BM_HttpServer_Documents_List_Persistent)`
-- Source: `benchmarks/server/bench_api_endpoints.cpp`:606
+- Source: `benchmarks/server/bench_api_endpoints.cpp`:619
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_HttpServer_Documents_List_Persistent): n/a
 
 #### `BENCHMARK(BM_HttpServer_Health_Endpoint)`
-- Source: `benchmarks/server/bench_api_endpoints.cpp`:564
+- Source: `benchmarks/server/bench_api_endpoints.cpp`:577
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_HttpServer_Health_Endpoint): n/a
 
 #### `BENCHMARK(BM_Json_Deserialize_PutRequest)`
-- Source: `benchmarks/server/bench_api_endpoints.cpp`:501
+- Source: `benchmarks/server/bench_api_endpoints.cpp`:514
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_Json_Deserialize_PutRequest): n/a
 
 #### `BENCHMARK(BM_Json_Serialize_PaginatedList) -> Arg(10) ->Arg(100) ->Arg(1000)`
-- Source: `benchmarks/server/bench_api_endpoints.cpp`:482
+- Source: `benchmarks/server/bench_api_endpoints.cpp`:495
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_Json_Serialize_PaginatedList): n/a
 
 #### `BENCHMARK(BM_Json_Serialize_SingleDocument)`
-- Source: `benchmarks/server/bench_api_endpoints.cpp`:449
+- Source: `benchmarks/server/bench_api_endpoints.cpp`:462
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_Json_Serialize_SingleDocument): n/a
 
 #### `void BM_CorrelationId_Generate_UUIDv4(benchmark::State &state)`
-- Source: `benchmarks/server/bench_api_endpoints.cpp`:384
+- Source: `benchmarks/server/bench_api_endpoints.cpp`:397
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_CorrelationId_Header_Check(benchmark::State &state)`
-- Source: `benchmarks/server/bench_api_endpoints.cpp`:399
+- Source: `benchmarks/server/bench_api_endpoints.cpp`:412
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_GraphQL_Execute_MockResolver(benchmark::State &state)`
-- Source: `benchmarks/server/bench_api_endpoints.cpp`:333
+- Source: `benchmarks/server/bench_api_endpoints.cpp`:346
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_GraphQL_Parse_Complex_Uncached(benchmark::State &state)`
-- Source: `benchmarks/server/bench_api_endpoints.cpp`:302
+- Source: `benchmarks/server/bench_api_endpoints.cpp`:315
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_GraphQL_Parse_Invalid(benchmark::State &state)`
-- Source: `benchmarks/server/bench_api_endpoints.cpp`:318
+- Source: `benchmarks/server/bench_api_endpoints.cpp`:331
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_GraphQL_Parse_Simple_Cached(benchmark::State &state)`
-- Source: `benchmarks/server/bench_api_endpoints.cpp`:284
+- Source: `benchmarks/server/bench_api_endpoints.cpp`:297
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_GraphQL_Parse_Simple_Uncached(benchmark::State &state)`
-- Source: `benchmarks/server/bench_api_endpoints.cpp`:265
+- Source: `benchmarks/server/bench_api_endpoints.cpp`:278
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_HttpMessage_Build_GetRequest(benchmark::State &state)`
-- Source: `benchmarks/server/bench_api_endpoints.cpp`:507
+- Source: `benchmarks/server/bench_api_endpoints.cpp`:520
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_HttpMessage_Build_PostRequest(benchmark::State &state)`
-- Source: `benchmarks/server/bench_api_endpoints.cpp`:527
+- Source: `benchmarks/server/bench_api_endpoints.cpp`:540
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_HttpServer_Documents_List_Persistent(benchmark::State &state)`
-- Source: `benchmarks/server/bench_api_endpoints.cpp`:570
+- Source: `benchmarks/server/bench_api_endpoints.cpp`:583
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_HttpServer_Health_Endpoint(benchmark::State &state)`
-- Source: `benchmarks/server/bench_api_endpoints.cpp`:551
+- Source: `benchmarks/server/bench_api_endpoints.cpp`:564
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_Json_Deserialize_PutRequest(benchmark::State &state)`
-- Source: `benchmarks/server/bench_api_endpoints.cpp`:488
+- Source: `benchmarks/server/bench_api_endpoints.cpp`:501
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_Json_Serialize_PaginatedList(benchmark::State &state)`
-- Source: `benchmarks/server/bench_api_endpoints.cpp`:455
+- Source: `benchmarks/server/bench_api_endpoints.cpp`:468
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_Json_Serialize_SingleDocument(benchmark::State &state)`
-- Source: `benchmarks/server/bench_api_endpoints.cpp`:423
+- Source: `benchmarks/server/bench_api_endpoints.cpp`:436
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
@@ -1340,17 +1463,41 @@ Exact model backend not verifiable from final document text alone.
 
 ### bench_postgres_e2e.cpp
 
+#### `BENCHMARK(BM_PostgresWireUnavailable)`
+- Source: `benchmarks/server/bench_postgres_e2e.cpp`:342
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BM_PostgresWireUnavailable): n/a
+
 #### `BENCHMARK_MAIN()`
-- Source: `benchmarks/server/bench_postgres_e2e.cpp`:340
+- Source: `benchmarks/server/bench_postgres_e2e.cpp`:346
 - Brief: n/a
 - Parameters: none
+
+#### `void BM_PostgresWireUnavailable(benchmark::State &state)`
+- Source: `benchmarks/server/bench_postgres_e2e.cpp`:339
+- Brief: n/a
+- Parameters:
+  - `state` (benchmark::State &): n/a
 
 ### bench_postgres_protocol.cpp
 
+#### `BENCHMARK(BM_PostgresWireUnavailable)`
+- Source: `benchmarks/server/bench_postgres_protocol.cpp`:357
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BM_PostgresWireUnavailable): n/a
+
 #### `BENCHMARK_MAIN()`
-- Source: `benchmarks/server/bench_postgres_protocol.cpp`:355
+- Source: `benchmarks/server/bench_postgres_protocol.cpp`:361
 - Brief: n/a
 - Parameters: none
+
+#### `void BM_PostgresWireUnavailable(benchmark::State &state)`
+- Source: `benchmarks/server/bench_postgres_protocol.cpp`:354
+- Brief: n/a
+- Parameters:
+  - `state` (benchmark::State &): n/a
 
 ### bench_postgres_transactions.cpp
 
@@ -1472,10 +1619,18 @@ Exact model backend not verifiable from final document text alone.
 - Parameters:
   - `<unnamed>` (4): n/a
 
+### bench_wal_apply_grpc.cpp
+
+#### `BENCHMARK(BM_WalApplyGrpcUnavailable)`
+- Source: `benchmarks/server/bench_wal_apply_grpc.cpp`:191
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BM_WalApplyGrpcUnavailable): n/a
+
 ### http_server.cpp
 
 #### `void portable_gmtime_r_impl(const time_t *t, std::tm *out)`
-- Source: `src/server/http_server.cpp`:149
+- Source: `src/server/http_server.cpp`:164
 - Brief: Portable gmtime r impl.
 - Parameters:
   - `t` (const time_t *): Input parameter.
@@ -1483,7 +1638,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: t Input parameter. out Input/output parameter. Calls: gmtime_s(), gmtime_r().
 
 #### `time_t portable_mkgmtime_impl(std::tm const *tmin)`
-- Source: `src/server/http_server.cpp`:136
+- Source: `src/server/http_server.cpp`:151
 - Brief: Portable wrappers for tm <-> time_t conversions.
 - Parameters:
   - `tmin` (std::tm const *): Input parameter.
@@ -1493,57 +1648,64 @@ Exact model backend not verifiable from final document text alone.
 ### test_api_gateway.cpp
 
 #### `TEST_F(APIGatewayTest, BasicInitialization)`
-- Source: `tests/server/test_api_gateway.cpp`:65
+- Source: `tests/server/test_api_gateway.cpp`:66
 - Brief: Test basic gateway initialization.
 - Parameters:
   - `<unnamed>` (APIGatewayTest): n/a
   - `<unnamed>` (BasicInitialization): n/a
 
 #### `TEST_F(APIGatewayTest, DeprecationHeadersMatchVersionedPath)`
-- Source: `tests/server/test_api_gateway.cpp`:604
+- Source: `tests/server/test_api_gateway.cpp`:617
 - Brief: Versioned URL routing: deprecated endpoint registered without version prefix is matched when called with /v1/ prefix.
 - Parameters:
   - `<unnamed>` (APIGatewayTest): n/a
   - `<unnamed>` (DeprecationHeadersMatchVersionedPath): n/a
 
 #### `TEST_F(APIGatewayTest, DeprecationHeadersOnDeprecatedEndpoint)`
-- Source: `tests/server/test_api_gateway.cpp`:268
+- Source: `tests/server/test_api_gateway.cpp`:281
 - Brief: Test that Deprecation and Sunset headers appear for deprecated endpoints.
 - Parameters:
   - `<unnamed>` (APIGatewayTest): n/a
   - `<unnamed>` (DeprecationHeadersOnDeprecatedEndpoint): n/a
 
 #### `TEST_F(APIGatewayTest, DeprecationHeadersWithQueryString)`
-- Source: `tests/server/test_api_gateway.cpp`:385
+- Source: `tests/server/test_api_gateway.cpp`:398
 - Brief: Regression test: deprecation headers must fire even when the request contains a query string (e.g. /api/v1/old-endpoint?page=1).
 - Parameters:
   - `<unnamed>` (APIGatewayTest): n/a
   - `<unnamed>` (DeprecationHeadersWithQueryString): n/a
 - Details: Bug: addDeprecationHeaders() used req.target() directly without stripping '?...', so the deprecation registry lookup returned nullopt for requests with query params.
 
+#### `TEST_F(APIGatewayTest, FederatedQueryDisabled)`
+- Source: `tests/server/test_api_gateway.cpp`:142
+- Brief: Test that disabled federation rejects queries.
+- Parameters:
+  - `<unnamed>` (APIGatewayTest): n/a
+  - `<unnamed>` (FederatedQueryDisabled): n/a
+
 #### `TEST_F(APIGatewayTest, FederatedQueryWithoutRouter)`
-- Source: `tests/server/test_api_gateway.cpp`:141
-- Brief: Test query federation (without shard router).
+- Source: `tests/server/test_api_gateway.cpp`:152
+- Brief: n/a
 - Parameters:
   - `<unnamed>` (APIGatewayTest): n/a
   - `<unnamed>` (FederatedQueryWithoutRouter): n/a
 
 #### `TEST_F(APIGatewayTest, GetStatistics)`
-- Source: `tests/server/test_api_gateway.cpp`:77
+- Source: `tests/server/test_api_gateway.cpp`:78
 - Brief: Test gateway statistics.
 - Parameters:
   - `<unnamed>` (APIGatewayTest): n/a
   - `<unnamed>` (GetStatistics): n/a
 
 #### `TEST_F(APIGatewayTest, HandleLocalRequest)`
-- Source: `tests/server/test_api_gateway.cpp`:94
+- Source: `tests/server/test_api_gateway.cpp`:95
 - Brief: Test local request handling.
 - Parameters:
   - `<unnamed>` (APIGatewayTest): n/a
   - `<unnamed>` (HandleLocalRequest): n/a
 
 #### `TEST_F(APIGatewayTest, HealthStatusWithErrors)`
-- Source: `tests/server/test_api_gateway.cpp`:202
+- Source: `tests/server/test_api_gateway.cpp`:215
 - Brief: Test health status with errors.
 - Parameters:
   - `<unnamed>` (APIGatewayTest): n/a
@@ -1551,14 +1713,14 @@ Exact model backend not verifiable from final document text alone.
 - Details: Verifies that getHealthStatus() transitions from "healthy" to "degraded" (>10% error rate) and to "unhealthy" (>50% error rate) as failed requests accumulate. Failed requests are produced by local handlers that throw.
 
 #### `TEST_F(APIGatewayTest, NoDeprecationHeaderForFreshEndpoint)`
-- Source: `tests/server/test_api_gateway.cpp`:243
+- Source: `tests/server/test_api_gateway.cpp`:256
 - Brief: Test that no deprecation headers appear for non-deprecated endpoints.
 - Parameters:
   - `<unnamed>` (APIGatewayTest): n/a
   - `<unnamed>` (NoDeprecationHeaderForFreshEndpoint): n/a
 
 #### `TEST_F(APIGatewayTest, RegisterHandler)`
-- Source: `tests/server/test_api_gateway.cpp`:160
+- Source: `tests/server/test_api_gateway.cpp`:173
 - Brief: Test handler registration.
 - Parameters:
   - `<unnamed>` (APIGatewayTest): n/a
@@ -1566,21 +1728,21 @@ Exact model backend not verifiable from final document text alone.
 - Details: Verifies that registerHandler() stores the handler without throwing and that the gateway remains healthy after registration. Also verifies that the gateway still processes subsequent requests correctly once a pattern is registered.
 
 #### `TEST_F(APIGatewayTest, ShardRouteWithInvalidUrnFallsBackToLocal)`
-- Source: `tests/server/test_api_gateway.cpp`:344
+- Source: `tests/server/test_api_gateway.cpp`:357
 - Brief: Test that non-URN entity paths fall back to local execution.
 - Parameters:
   - `<unnamed>` (APIGatewayTest): n/a
   - `<unnamed>` (ShardRouteWithInvalidUrnFallsBackToLocal): n/a
 
 #### `TEST_F(APIGatewayTest, ShardRouteWithoutRouterFallsBackToLocal)`
-- Source: `tests/server/test_api_gateway.cpp`:305
+- Source: `tests/server/test_api_gateway.cpp`:318
 - Brief: Test that entity paths without a shard router fall back to local execution.
 - Parameters:
   - `<unnamed>` (APIGatewayTest): n/a
   - `<unnamed>` (ShardRouteWithoutRouterFallsBackToLocal): n/a
 
 #### `TEST_F(APIGatewayTest, TrustedProxyDisabledIgnoresForwardedHeaders)`
-- Source: `tests/server/test_api_gateway.cpp`:498
+- Source: `tests/server/test_api_gateway.cpp`:511
 - Brief: Trusted proxy disabled: X-Real-IP and X-Forwarded-For headers are ignored when enable_trusted_proxy_headers is false (the default).
 - Parameters:
   - `<unnamed>` (APIGatewayTest): n/a
@@ -1588,14 +1750,14 @@ Exact model backend not verifiable from final document text alone.
 - Details: The request must still succeed; ThemisDB simply does not use the forwarded IP as the rate-limit key.
 
 #### `TEST_F(APIGatewayTest, TrustedProxyXForwardedForAccepted)`
-- Source: `tests/server/test_api_gateway.cpp`:459
+- Source: `tests/server/test_api_gateway.cpp`:472
 - Brief: Trusted proxy: the leftmost IP in X-Forwarded-For is used when X-Real-IP is absent and enable_trusted_proxy_headers is true.
 - Parameters:
   - `<unnamed>` (APIGatewayTest): n/a
   - `<unnamed>` (TrustedProxyXForwardedForAccepted): n/a
 
 #### `TEST_F(APIGatewayTest, TrustedProxyXRealIpAccepted)`
-- Source: `tests/server/test_api_gateway.cpp`:423
+- Source: `tests/server/test_api_gateway.cpp`:436
 - Brief: Trusted proxy: X-Real-IP header is used as the client identifier for rate limiting when enable_trusted_proxy_headers is true.
 - Parameters:
   - `<unnamed>` (APIGatewayTest): n/a
@@ -1603,28 +1765,28 @@ Exact model backend not verifiable from final document text alone.
 - Details: Verifies that a gateway configured with enable_trusted_proxy_headers=true accepts requests that carry an X-Real-IP header without error.
 
 #### `TEST_F(APIGatewayTest, UpdateConfig)`
-- Source: `tests/server/test_api_gateway.cpp`:126
+- Source: `tests/server/test_api_gateway.cpp`:127
 - Brief: Test config update.
 - Parameters:
   - `<unnamed>` (APIGatewayTest): n/a
   - `<unnamed>` (UpdateConfig): n/a
 
 #### `TEST_F(APIGatewayTest, VersionedPathPreservesQueryString)`
-- Source: `tests/server/test_api_gateway.cpp`:577
+- Source: `tests/server/test_api_gateway.cpp`:590
 - Brief: Versioned URL routing: query string is preserved when stripping the prefix.
 - Parameters:
   - `<unnamed>` (APIGatewayTest): n/a
   - `<unnamed>` (VersionedPathPreservesQueryString): n/a
 
 #### `TEST_F(APIGatewayTest, VersionedPathStripsVersionPrefixForHandler)`
-- Source: `tests/server/test_api_gateway.cpp`:551
+- Source: `tests/server/test_api_gateway.cpp`:564
 - Brief: Versioned URL routing: the local handler receives the path WITHOUT the /v{N}/ prefix so it can work with the same routing logic for all versions.
 - Parameters:
   - `<unnamed>` (APIGatewayTest): n/a
   - `<unnamed>` (VersionedPathStripsVersionPrefixForHandler): n/a
 
 #### `TEST_F(APIGatewayTest, VersionedPathV1SetsApiVersionHeader)`
-- Source: `tests/server/test_api_gateway.cpp`:523
+- Source: `tests/server/test_api_gateway.cpp`:536
 - Brief: Versioned URL routing: /v1/{path} sets the API-Version response header to the latest resolved v1 version (not v1.0.0 specifically).
 - Parameters:
   - `<unnamed>` (APIGatewayTest): n/a
@@ -1929,366 +2091,490 @@ Exact model backend not verifiable from final document text alone.
 ### test_api_integration.cpp
 
 #### `TEST_F(ApiIntegrationTest, AqlQuery_AlternativeEndpoint_ApiAql)`
-- Source: `tests/server/test_api_integration.cpp`:411
+- Source: `tests/server/test_api_integration.cpp`:760
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (AqlQuery_AlternativeEndpoint_ApiAql): n/a
 
 #### `TEST_F(ApiIntegrationTest, AqlQuery_EmptyCollection_ReturnsZeroResults)`
-- Source: `tests/server/test_api_integration.cpp`:355
+- Source: `tests/server/test_api_integration.cpp`:704
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (AqlQuery_EmptyCollection_ReturnsZeroResults): n/a
 
 #### `TEST_F(ApiIntegrationTest, AqlQuery_InsertedEntities_CanBeQueried)`
-- Source: `tests/server/test_api_integration.cpp`:382
+- Source: `tests/server/test_api_integration.cpp`:731
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (AqlQuery_InsertedEntities_CanBeQueried): n/a
 
 #### `TEST_F(ApiIntegrationTest, AqlQuery_InvalidSyntax_Returns400)`
-- Source: `tests/server/test_api_integration.cpp`:368
+- Source: `tests/server/test_api_integration.cpp`:717
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (AqlQuery_InvalidSyntax_Returns400): n/a
 
 #### `TEST_F(ApiIntegrationTest, AqlQuery_MissingQueryField_Returns400)`
-- Source: `tests/server/test_api_integration.cpp`:376
+- Source: `tests/server/test_api_integration.cpp`:725
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (AqlQuery_MissingQueryField_Returns400): n/a
 
 #### `TEST_F(ApiIntegrationTest, ConfigGet_ReturnsValidJson)`
-- Source: `tests/server/test_api_integration.cpp`:613
+- Source: `tests/server/test_api_integration.cpp`:988
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (ConfigGet_ReturnsValidJson): n/a
 
 #### `TEST_F(ApiIntegrationTest, ConfigPost_InvalidTimeout_Returns400)`
-- Source: `tests/server/test_api_integration.cpp`:631
+- Source: `tests/server/test_api_integration.cpp`:1006
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (ConfigPost_InvalidTimeout_Returns400): n/a
 
 #### `TEST_F(ApiIntegrationTest, ConfigPost_UpdateLogging_Returns200)`
-- Source: `tests/server/test_api_integration.cpp`:623
+- Source: `tests/server/test_api_integration.cpp`:998
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (ConfigPost_UpdateLogging_Returns200): n/a
 
 #### `TEST_F(ApiIntegrationTest, ConfigPost_ValidTimeout_UpdatesRuntimeValue)`
-- Source: `tests/server/test_api_integration.cpp`:640
+- Source: `tests/server/test_api_integration.cpp`:1015
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (ConfigPost_ValidTimeout_UpdatesRuntimeValue): n/a
 
 #### `TEST_F(ApiIntegrationTest, EntityBatch_ValidOperations_Returns200)`
-- Source: `tests/server/test_api_integration.cpp`:338
+- Source: `tests/server/test_api_integration.cpp`:667
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (EntityBatch_ValidOperations_Returns200): n/a
 
 #### `TEST_F(ApiIntegrationTest, EntityCreate_InvalidKeyFormat_Returns400)`
-- Source: `tests/server/test_api_integration.cpp`:302
+- Source: `tests/server/test_api_integration.cpp`:631
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (EntityCreate_InvalidKeyFormat_Returns400): n/a
 
 #### `TEST_F(ApiIntegrationTest, EntityCreate_MissingBlob_Returns400)`
-- Source: `tests/server/test_api_integration.cpp`:296
+- Source: `tests/server/test_api_integration.cpp`:625
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (EntityCreate_MissingBlob_Returns400): n/a
 
 #### `TEST_F(ApiIntegrationTest, EntityCreate_MissingKey_Returns400)`
-- Source: `tests/server/test_api_integration.cpp`:290
+- Source: `tests/server/test_api_integration.cpp`:619
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (EntityCreate_MissingKey_Returns400): n/a
 
 #### `TEST_F(ApiIntegrationTest, EntityCreate_ValidBlob_Returns200)`
-- Source: `tests/server/test_api_integration.cpp`:280
+- Source: `tests/server/test_api_integration.cpp`:477
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (EntityCreate_ValidBlob_Returns200): n/a
 
 #### `TEST_F(ApiIntegrationTest, EntityDelete_ExistingEntity_Returns200)`
-- Source: `tests/server/test_api_integration.cpp`:325
+- Source: `tests/server/test_api_integration.cpp`:654
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (EntityDelete_ExistingEntity_Returns200): n/a
 
 #### `TEST_F(ApiIntegrationTest, EntityGet_ExistingEntity_Returns200)`
-- Source: `tests/server/test_api_integration.cpp`:308
+- Source: `tests/server/test_api_integration.cpp`:637
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (EntityGet_ExistingEntity_Returns200): n/a
 
 #### `TEST_F(ApiIntegrationTest, EntityGet_NonExistentEntity_Returns404)`
-- Source: `tests/server/test_api_integration.cpp`:320
+- Source: `tests/server/test_api_integration.cpp`:649
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (EntityGet_NonExistentEntity_Returns404): n/a
 
+#### `TEST_F(ApiIntegrationTest, EntityHandlerDirectEntryFailsClosedWithoutCollectionPolicy)`
+- Source: `tests/server/test_api_integration.cpp`:531
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ApiIntegrationTest): n/a
+  - `<unnamed>` (EntityHandlerDirectEntryFailsClosedWithoutCollectionPolicy): n/a
+
+#### `TEST_F(ApiIntegrationTest, EntityHandlerDirectEntryRejectsUntrustedUnauthenticatedWrite)`
+- Source: `tests/server/test_api_integration.cpp`:513
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ApiIntegrationTest): n/a
+  - `<unnamed>` (EntityHandlerDirectEntryRejectsUntrustedUnauthenticatedWrite): n/a
+
+#### `TEST_F(ApiIntegrationTest, EntityPut_RejectsBodyKeyMismatchBeforeMutation)`
+- Source: `tests/server/test_api_integration.cpp`:487
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ApiIntegrationTest): n/a
+  - `<unnamed>` (EntityPut_RejectsBodyKeyMismatchBeforeMutation): n/a
+
 #### `TEST_F(ApiIntegrationTest, GraphEdgeCreate_MissingRequiredFields_Returns400)`
-- Source: `tests/server/test_api_integration.cpp`:484
+- Source: `tests/server/test_api_integration.cpp`:859
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (GraphEdgeCreate_MissingRequiredFields_Returns400): n/a
 
 #### `TEST_F(ApiIntegrationTest, GraphEdgeCreate_ValidEdge_Returns200)`
-- Source: `tests/server/test_api_integration.cpp`:473
+- Source: `tests/server/test_api_integration.cpp`:848
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (GraphEdgeCreate_ValidEdge_Returns200): n/a
 
 #### `TEST_F(ApiIntegrationTest, GraphEdgeDelete_ExistingEdge_Returns200)`
-- Source: `tests/server/test_api_integration.cpp`:511
+- Source: `tests/server/test_api_integration.cpp`:886
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (GraphEdgeDelete_ExistingEdge_Returns200): n/a
 
 #### `TEST_F(ApiIntegrationTest, GraphTraverse_MissingRequiredFields_Returns400)`
-- Source: `tests/server/test_api_integration.cpp`:505
+- Source: `tests/server/test_api_integration.cpp`:880
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (GraphTraverse_MissingRequiredFields_Returns400): n/a
 
 #### `TEST_F(ApiIntegrationTest, GraphTraverse_ValidStartVertex_Returns200)`
-- Source: `tests/server/test_api_integration.cpp`:490
+- Source: `tests/server/test_api_integration.cpp`:865
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (GraphTraverse_ValidStartVertex_Returns200): n/a
 
 #### `TEST_F(ApiIntegrationTest, HealthEndpointReturns200)`
-- Source: `tests/server/test_api_integration.cpp`:221
+- Source: `tests/server/test_api_integration.cpp`:418
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (HealthEndpointReturns200): n/a
 
 #### `TEST_F(ApiIntegrationTest, HealthLivenessProbeReturns200)`
-- Source: `tests/server/test_api_integration.cpp`:227
+- Source: `tests/server/test_api_integration.cpp`:424
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (HealthLivenessProbeReturns200): n/a
 
 #### `TEST_F(ApiIntegrationTest, HealthReadinessProbeReturns200)`
-- Source: `tests/server/test_api_integration.cpp`:235
+- Source: `tests/server/test_api_integration.cpp`:432
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (HealthReadinessProbeReturns200): n/a
 
 #### `TEST_F(ApiIntegrationTest, IndexCreate_ValidRequest_Returns200)`
-- Source: `tests/server/test_api_integration.cpp`:447
+- Source: `tests/server/test_api_integration.cpp`:796
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (IndexCreate_ValidRequest_Returns200): n/a
 
+#### `TEST_F(ApiIntegrationTest, IndexStats_EmptyQueryTable_Returns400)`
+- Source: `tests/server/test_api_integration.cpp`:834
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ApiIntegrationTest): n/a
+  - `<unnamed>` (IndexStats_EmptyQueryTable_Returns400): n/a
+
+#### `TEST_F(ApiIntegrationTest, IndexStats_NearMatchPath_Returns404)`
+- Source: `tests/server/test_api_integration.cpp`:839
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ApiIntegrationTest): n/a
+  - `<unnamed>` (IndexStats_NearMatchPath_Returns404): n/a
+
+#### `TEST_F(ApiIntegrationTest, IndexStats_QueryPreservesTableAndColumn)`
+- Source: `tests/server/test_api_integration.cpp`:816
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ApiIntegrationTest): n/a
+  - `<unnamed>` (IndexStats_QueryPreservesTableAndColumn): n/a
+
 #### `TEST_F(ApiIntegrationTest, IndexStats_Returns200)`
-- Source: `tests/server/test_api_integration.cpp`:458
+- Source: `tests/server/test_api_integration.cpp`:807
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (IndexStats_Returns200): n/a
 
 #### `TEST_F(ApiIntegrationTest, MalformedJson_Returns400)`
-- Source: `tests/server/test_api_integration.cpp`:659
+- Source: `tests/server/test_api_integration.cpp`:1034
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (MalformedJson_Returns400): n/a
 
 #### `TEST_F(ApiIntegrationTest, QueryEndpoint_InvalidTimeoutType_Returns400)`
-- Source: `tests/server/test_api_integration.cpp`:419
+- Source: `tests/server/test_api_integration.cpp`:768
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (QueryEndpoint_InvalidTimeoutType_Returns400): n/a
 
 #### `TEST_F(ApiIntegrationTest, QueryEndpoint_TimeoutTooLarge_Returns400)`
-- Source: `tests/server/test_api_integration.cpp`:431
+- Source: `tests/server/test_api_integration.cpp`:780
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (QueryEndpoint_TimeoutTooLarge_Returns400): n/a
 
 #### `TEST_F(ApiIntegrationTest, StatsEndpointReturnsServerSection)`
-- Source: `tests/server/test_api_integration.cpp`:259
+- Source: `tests/server/test_api_integration.cpp`:456
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (StatsEndpointReturnsServerSection): n/a
 
 #### `TEST_F(ApiIntegrationTest, StatsEndpointReturnsStorageSection)`
-- Source: `tests/server/test_api_integration.cpp`:268
+- Source: `tests/server/test_api_integration.cpp`:465
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (StatsEndpointReturnsStorageSection): n/a
 
 #### `TEST_F(ApiIntegrationTest, Stats_RequestCountIncreasesAfterRequests)`
-- Source: `tests/server/test_api_integration.cpp`:696
+- Source: `tests/server/test_api_integration.cpp`:1071
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (Stats_RequestCountIncreasesAfterRequests): n/a
 
 #### `TEST_F(ApiIntegrationTest, TransactionBeginCommit_RoundTrip)`
-- Source: `tests/server/test_api_integration.cpp`:541
+- Source: `tests/server/test_api_integration.cpp`:916
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (TransactionBeginCommit_RoundTrip): n/a
 
 #### `TEST_F(ApiIntegrationTest, TransactionBeginRollback_RoundTrip)`
-- Source: `tests/server/test_api_integration.cpp`:557
+- Source: `tests/server/test_api_integration.cpp`:932
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (TransactionBeginRollback_RoundTrip): n/a
 
 #### `TEST_F(ApiIntegrationTest, TransactionBegin_ReturnsTransactionId)`
-- Source: `tests/server/test_api_integration.cpp`:522
+- Source: `tests/server/test_api_integration.cpp`:897
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (TransactionBegin_ReturnsTransactionId): n/a
 
 #### `TEST_F(ApiIntegrationTest, TransactionCommit_MissingId_Returns400)`
-- Source: `tests/server/test_api_integration.cpp`:571
+- Source: `tests/server/test_api_integration.cpp`:946
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (TransactionCommit_MissingId_Returns400): n/a
 
 #### `TEST_F(ApiIntegrationTest, TransactionExecute_InvalidTablePathTraversal_ReturnsConflict)`
-- Source: `tests/server/test_api_integration.cpp`:581
+- Source: `tests/server/test_api_integration.cpp`:956
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (TransactionExecute_InvalidTablePathTraversal_ReturnsConflict): n/a
 
 #### `TEST_F(ApiIntegrationTest, TransactionExecute_KeyTooLong_ReturnsConflict)`
-- Source: `tests/server/test_api_integration.cpp`:591
+- Source: `tests/server/test_api_integration.cpp`:966
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (TransactionExecute_KeyTooLong_ReturnsConflict): n/a
 
 #### `TEST_F(ApiIntegrationTest, TransactionRollback_MissingId_Returns400)`
-- Source: `tests/server/test_api_integration.cpp`:576
+- Source: `tests/server/test_api_integration.cpp`:951
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (TransactionRollback_MissingId_Returns400): n/a
 
 #### `TEST_F(ApiIntegrationTest, TransactionStats_Returns200)`
-- Source: `tests/server/test_api_integration.cpp`:602
+- Source: `tests/server/test_api_integration.cpp`:977
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (TransactionStats_Returns200): n/a
 
 #### `TEST_F(ApiIntegrationTest, UnknownRoute_Returns404OrMethodNotAllowed)`
-- Source: `tests/server/test_api_integration.cpp`:686
+- Source: `tests/server/test_api_integration.cpp`:1061
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (UnknownRoute_Returns404OrMethodNotAllowed): n/a
 
 #### `TEST_F(ApiIntegrationTest, VersionEndpointReturnsValidJson)`
-- Source: `tests/server/test_api_integration.cpp`:247
+- Source: `tests/server/test_api_integration.cpp`:444
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ApiIntegrationTest): n/a
   - `<unnamed>` (VersionEndpointReturnsValidJson): n/a
 
+#### `TEST_F(ApiUnauthenticatedCrudDeniedTest, EntityCrudRequiresExplicitTrustedMode)`
+- Source: `tests/server/test_api_integration.cpp`:557
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ApiUnauthenticatedCrudDeniedTest): n/a
+  - `<unnamed>` (EntityCrudRequiresExplicitTrustedMode): n/a
+
+#### `TEST_F(AuthenticatedApiIntegrationTest, EntityCrudRequiresTenantAndExactCollectionGrant)`
+- Source: `tests/server/test_api_integration.cpp`:566
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (AuthenticatedApiIntegrationTest): n/a
+  - `<unnamed>` (EntityCrudRequiresTenantAndExactCollectionGrant): n/a
+
+#### `TEST_F(AuthenticatedApiIntegrationTest, MixedBatchDenialAndRawDocumentImportHaveNoMutation)`
+- Source: `tests/server/test_api_integration.cpp`:598
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (AuthenticatedApiIntegrationTest): n/a
+  - `<unnamed>` (MixedBatchDenialAndRawDocumentImportHaveNoMutation): n/a
+
 ### test_lora_api_handler_focused.cpp
 
 #### `TEST(LoraApiHandlerFocused, LA1_NullOrchestrator_ConstructDoesNotThrow)`
-- Source: `tests/server/test_lora_api_handler_focused.cpp`:51
+- Source: `tests/server/test_lora_api_handler_focused.cpp`:53
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoraApiHandlerFocused): n/a
   - `<unnamed>` (LA1_NullOrchestrator_ConstructDoesNotThrow): n/a
 
+#### `TEST(LoraApiHandlerFocused, NullOrchestratorRejectsSubmissionAndJobLookup)`
+- Source: `tests/server/test_lora_api_handler_focused.cpp`:59
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LoraApiHandlerFocused): n/a
+  - `<unnamed>` (NullOrchestratorRejectsSubmissionAndJobLookup): n/a
+
+#### `TEST(LoraApiHandlerFocused, RemovedReceiveRouteDoesNotStoreOrRegisterAdapter)`
+- Source: `tests/server/test_lora_api_handler_focused.cpp`:73
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LoraApiHandlerFocused): n/a
+  - `<unnamed>` (RemovedReceiveRouteDoesNotStoreOrRegisterAdapter): n/a
+
+#### `TEST_F(LoraApiHandlerTest, LA11_AdminEndpointsWithoutAuthorizer_Return403)`
+- Source: `tests/server/test_lora_api_handler_focused.cpp`:267
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LoraApiHandlerTest): n/a
+  - `<unnamed>` (LA11_AdminEndpointsWithoutAuthorizer_Return403): n/a
+
 #### `TEST_F(LoraApiHandlerTest, LA2_HealthEndpoint_ReturnsResponse)`
-- Source: `tests/server/test_lora_api_handler_focused.cpp`:58
+- Source: `tests/server/test_lora_api_handler_focused.cpp`:115
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoraApiHandlerTest): n/a
   - `<unnamed>` (LA2_HealthEndpoint_ReturnsResponse): n/a
 
 #### `TEST_F(LoraApiHandlerTest, LA3_UnknownRoute_Returns4xx)`
-- Source: `tests/server/test_lora_api_handler_focused.cpp`:67
+- Source: `tests/server/test_lora_api_handler_focused.cpp`:124
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoraApiHandlerTest): n/a
   - `<unnamed>` (LA3_UnknownRoute_Returns4xx): n/a
 
 #### `TEST_F(LoraApiHandlerTest, LA4_PostModelsNoJWT_Returns401)`
-- Source: `tests/server/test_lora_api_handler_focused.cpp`:75
+- Source: `tests/server/test_lora_api_handler_focused.cpp`:132
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoraApiHandlerTest): n/a
   - `<unnamed>` (LA4_PostModelsNoJWT_Returns401): n/a
 
 #### `TEST_F(LoraApiHandlerTest, LA5_QueryWithoutEngine_Returns501)`
-- Source: `tests/server/test_lora_api_handler_focused.cpp`:87
+- Source: `tests/server/test_lora_api_handler_focused.cpp`:144
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoraApiHandlerTest): n/a
   - `<unnamed>` (LA5_QueryWithoutEngine_Returns501): n/a
 
 #### `TEST_F(LoraApiHandlerTest, LA6_SetNullEngine_NoThrow)`
-- Source: `tests/server/test_lora_api_handler_focused.cpp`:100
+- Source: `tests/server/test_lora_api_handler_focused.cpp`:157
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoraApiHandlerTest): n/a
   - `<unnamed>` (LA6_SetNullEngine_NoThrow): n/a
 
+#### `TEST_F(LoraApiTrainingTest, LA10_JobStatusEndpoint)`
+- Source: `tests/server/test_lora_api_handler_focused.cpp`:253
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LoraApiTrainingTest): n/a
+  - `<unnamed>` (LA10_JobStatusEndpoint): n/a
+
+#### `TEST_F(LoraApiTrainingTest, LA12_AdminEndpointsUseAdminAuthorization)`
+- Source: `tests/server/test_lora_api_handler_focused.cpp`:277
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LoraApiTrainingTest): n/a
+  - `<unnamed>` (LA12_AdminEndpointsUseAdminAuthorization): n/a
+
+#### `TEST_F(LoraApiTrainingTest, LA13_RegenerateAdapter)`
+- Source: `tests/server/test_lora_api_handler_focused.cpp`:290
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LoraApiTrainingTest): n/a
+  - `<unnamed>` (LA13_RegenerateAdapter): n/a
+
+#### `TEST_F(LoraApiTrainingTest, LA7_InlineSamplesWithoutBackend_Returns503)`
+- Source: `tests/server/test_lora_api_handler_focused.cpp`:202
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LoraApiTrainingTest): n/a
+  - `<unnamed>` (LA7_InlineSamplesWithoutBackend_Returns503): n/a
+
+#### `TEST_F(LoraApiTrainingTest, LA8_DatasetWithoutSnapshotReader_Returns503)`
+- Source: `tests/server/test_lora_api_handler_focused.cpp`:215
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LoraApiTrainingTest): n/a
+  - `<unnamed>` (LA8_DatasetWithoutSnapshotReader_Returns503): n/a
+
+#### `TEST_F(LoraApiTrainingTest, LA9_InvalidInput_Returns400)`
+- Source: `tests/server/test_lora_api_handler_focused.cpp`:235
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LoraApiTrainingTest): n/a
+  - `<unnamed>` (LA9_InvalidInput_Returns400): n/a
+
+#### `TEST_F(LoraApiTrainingTest, UpdateFailsClosedWithoutFabricatingJobOrVersion)`
+- Source: `tests/server/test_lora_api_handler_focused.cpp`:223
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LoraApiTrainingTest): n/a
+  - `<unnamed>` (UpdateFailsClosedWithoutFabricatingJobOrVersion): n/a
+
 #### `http::request< http::string_body > makeRequest(http::verb method, const std::string &target, const std::string &body="")`
-- Source: `tests/server/test_lora_api_handler_focused.cpp`:21
+- Source: `tests/server/test_lora_api_handler_focused.cpp`:23
 - Brief: n/a
 - Parameters:
   - `method` (http::verb): n/a
   - `target` (const std::string &): n/a
   - `body` (const std::string &): n/a
-
-### test_mcp_kg_tools.cpp
-
-#### `TEST(McpKgTools, RequiresMcpBuildFlag)`
-- Source: `tests/server/test_mcp_kg_tools.cpp`:22
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (McpKgTools): n/a
-  - `<unnamed>` (RequiresMcpBuildFlag): n/a
 
 ### test_mcp_search_tools.cpp
 
@@ -2868,885 +3154,942 @@ Exact model backend not verifiable from final document text alone.
 
 ### test_server_integration_complete.cpp
 
+#### `TEST(HttpServerJwtBootstrapTest, RequiresIssuerAndAudienceWhenJwksIsConfigured)`
+- Source: `tests/server/test_server_integration_complete.cpp`:384
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (HttpServerJwtBootstrapTest): n/a
+  - `<unnamed>` (RequiresIssuerAndAudienceWhenJwksIsConfigured): n/a
+
 #### `TEST_F(RateLimitMiddlewareIntegrationTest, AllowedRequest_HasRateLimitHeaders)`
-- Source: `tests/server/test_server_integration_complete.cpp`:592
+- Source: `tests/server/test_server_integration_complete.cpp`:648
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RateLimitMiddlewareIntegrationTest): n/a
   - `<unnamed>` (AllowedRequest_HasRateLimitHeaders): n/a
 
 #### `TEST_F(RateLimitMiddlewareIntegrationTest, BelowCapacity_AllAllowed)`
-- Source: `tests/server/test_server_integration_complete.cpp`:515
+- Source: `tests/server/test_server_integration_complete.cpp`:571
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RateLimitMiddlewareIntegrationTest): n/a
   - `<unnamed>` (BelowCapacity_AllAllowed): n/a
 
 #### `TEST_F(RateLimitMiddlewareIntegrationTest, ConcurrentClients_AllSafe)`
-- Source: `tests/server/test_server_integration_complete.cpp`:651
+- Source: `tests/server/test_server_integration_complete.cpp`:707
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RateLimitMiddlewareIntegrationTest): n/a
   - `<unnamed>` (ConcurrentClients_AllSafe): n/a
 
 #### `TEST_F(RateLimitMiddlewareIntegrationTest, DifferentClients_IndependentBuckets)`
-- Source: `tests/server/test_server_integration_complete.cpp`:533
+- Source: `tests/server/test_server_integration_complete.cpp`:589
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RateLimitMiddlewareIntegrationTest): n/a
   - `<unnamed>` (DifferentClients_IndependentBuckets): n/a
 
 #### `TEST_F(RateLimitMiddlewareIntegrationTest, EndpointOverride_PrefixMatching)`
-- Source: `tests/server/test_server_integration_complete.cpp`:580
+- Source: `tests/server/test_server_integration_complete.cpp`:636
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RateLimitMiddlewareIntegrationTest): n/a
   - `<unnamed>` (EndpointOverride_PrefixMatching): n/a
 
 #### `TEST_F(RateLimitMiddlewareIntegrationTest, EndpointOverride_TighterLimit)`
-- Source: `tests/server/test_server_integration_complete.cpp`:568
+- Source: `tests/server/test_server_integration_complete.cpp`:624
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RateLimitMiddlewareIntegrationTest): n/a
   - `<unnamed>` (EndpointOverride_TighterLimit): n/a
 
 #### `TEST_F(RateLimitMiddlewareIntegrationTest, ExceedCapacity_Rejected)`
-- Source: `tests/server/test_server_integration_complete.cpp`:523
+- Source: `tests/server/test_server_integration_complete.cpp`:579
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RateLimitMiddlewareIntegrationTest): n/a
   - `<unnamed>` (ExceedCapacity_Rejected): n/a
 
 #### `TEST_F(RateLimitMiddlewareIntegrationTest, FirstRequest_Allowed)`
-- Source: `tests/server/test_server_integration_complete.cpp`:509
+- Source: `tests/server/test_server_integration_complete.cpp`:565
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RateLimitMiddlewareIntegrationTest): n/a
   - `<unnamed>` (FirstRequest_Allowed): n/a
 
 #### `TEST_F(RateLimitMiddlewareIntegrationTest, NonWhitelistedIP_IsLimited)`
-- Source: `tests/server/test_server_integration_complete.cpp`:555
+- Source: `tests/server/test_server_integration_complete.cpp`:611
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RateLimitMiddlewareIntegrationTest): n/a
   - `<unnamed>` (NonWhitelistedIP_IsLimited): n/a
 
 #### `TEST_F(RateLimitMiddlewareIntegrationTest, RejectedRequest_HasRetryAfter)`
-- Source: `tests/server/test_server_integration_complete.cpp`:600
+- Source: `tests/server/test_server_integration_complete.cpp`:656
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RateLimitMiddlewareIntegrationTest): n/a
   - `<unnamed>` (RejectedRequest_HasRetryAfter): n/a
 
 #### `TEST_F(RateLimitMiddlewareIntegrationTest, Reset_ClearsStats)`
-- Source: `tests/server/test_server_integration_complete.cpp`:641
+- Source: `tests/server/test_server_integration_complete.cpp`:697
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RateLimitMiddlewareIntegrationTest): n/a
   - `<unnamed>` (Reset_ClearsStats): n/a
 
 #### `TEST_F(RateLimitMiddlewareIntegrationTest, Reset_RestoresBuckets)`
-- Source: `tests/server/test_server_integration_complete.cpp`:633
+- Source: `tests/server/test_server_integration_complete.cpp`:689
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RateLimitMiddlewareIntegrationTest): n/a
   - `<unnamed>` (Reset_RestoresBuckets): n/a
 
 #### `TEST_F(RateLimitMiddlewareIntegrationTest, Stats_CountAllowed)`
-- Source: `tests/server/test_server_integration_complete.cpp`:613
+- Source: `tests/server/test_server_integration_complete.cpp`:669
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RateLimitMiddlewareIntegrationTest): n/a
   - `<unnamed>` (Stats_CountAllowed): n/a
 
 #### `TEST_F(RateLimitMiddlewareIntegrationTest, Stats_CountRejected)`
-- Source: `tests/server/test_server_integration_complete.cpp`:623
+- Source: `tests/server/test_server_integration_complete.cpp`:679
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RateLimitMiddlewareIntegrationTest): n/a
   - `<unnamed>` (Stats_CountRejected): n/a
 
 #### `TEST_F(RateLimitMiddlewareIntegrationTest, WhitelistedIP_AlwaysAllowed)`
-- Source: `tests/server/test_server_integration_complete.cpp`:544
+- Source: `tests/server/test_server_integration_complete.cpp`:600
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RateLimitMiddlewareIntegrationTest): n/a
   - `<unnamed>` (WhitelistedIP_AlwaysAllowed): n/a
 
 #### `TEST_F(RateLimiterUnitIntegrationTest, AllowRequest_BelowLimit)`
-- Source: `tests/server/test_server_integration_complete.cpp`:689
+- Source: `tests/server/test_server_integration_complete.cpp`:745
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RateLimiterUnitIntegrationTest): n/a
   - `<unnamed>` (AllowRequest_BelowLimit): n/a
 
 #### `TEST_F(RateLimiterUnitIntegrationTest, AnomalyCallback_FiredOnBlacklist)`
-- Source: `tests/server/test_server_integration_complete.cpp`:770
+- Source: `tests/server/test_server_integration_complete.cpp`:826
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RateLimiterUnitIntegrationTest): n/a
   - `<unnamed>` (AnomalyCallback_FiredOnBlacklist): n/a
 
 #### `TEST_F(RateLimiterUnitIntegrationTest, Blacklist_AlwaysBlocked)`
-- Source: `tests/server/test_server_integration_complete.cpp`:711
+- Source: `tests/server/test_server_integration_complete.cpp`:767
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RateLimiterUnitIntegrationTest): n/a
   - `<unnamed>` (Blacklist_AlwaysBlocked): n/a
 
 #### `TEST_F(RateLimiterUnitIntegrationTest, DenyRequest_OverLimit)`
-- Source: `tests/server/test_server_integration_complete.cpp`:694
+- Source: `tests/server/test_server_integration_complete.cpp`:750
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RateLimiterUnitIntegrationTest): n/a
   - `<unnamed>` (DenyRequest_OverLimit): n/a
 
 #### `TEST_F(RateLimiterUnitIntegrationTest, GetRetryAfter_NonZeroWhenLimited)`
-- Source: `tests/server/test_server_integration_complete.cpp`:744
+- Source: `tests/server/test_server_integration_complete.cpp`:800
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RateLimiterUnitIntegrationTest): n/a
   - `<unnamed>` (GetRetryAfter_NonZeroWhenLimited): n/a
 
 #### `TEST_F(RateLimiterUnitIntegrationTest, GetRetryAfter_ZeroWhenAllowed)`
-- Source: `tests/server/test_server_integration_complete.cpp`:739
+- Source: `tests/server/test_server_integration_complete.cpp`:795
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RateLimiterUnitIntegrationTest): n/a
   - `<unnamed>` (GetRetryAfter_ZeroWhenAllowed): n/a
 
 #### `TEST_F(RateLimiterUnitIntegrationTest, IsWhitelisted_False)`
-- Source: `tests/server/test_server_integration_complete.cpp`:734
+- Source: `tests/server/test_server_integration_complete.cpp`:790
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RateLimiterUnitIntegrationTest): n/a
   - `<unnamed>` (IsWhitelisted_False): n/a
 
 #### `TEST_F(RateLimiterUnitIntegrationTest, IsWhitelisted_True)`
-- Source: `tests/server/test_server_integration_complete.cpp`:727
+- Source: `tests/server/test_server_integration_complete.cpp`:783
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RateLimiterUnitIntegrationTest): n/a
   - `<unnamed>` (IsWhitelisted_True): n/a
 
 #### `TEST_F(RateLimiterUnitIntegrationTest, PerUserBucket_Independent)`
-- Source: `tests/server/test_server_integration_complete.cpp`:782
+- Source: `tests/server/test_server_integration_complete.cpp`:838
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RateLimiterUnitIntegrationTest): n/a
   - `<unnamed>` (PerUserBucket_Independent): n/a
 
 #### `TEST_F(RateLimiterUnitIntegrationTest, Reset_ClearsAllBuckets)`
-- Source: `tests/server/test_server_integration_complete.cpp`:762
+- Source: `tests/server/test_server_integration_complete.cpp`:818
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RateLimiterUnitIntegrationTest): n/a
   - `<unnamed>` (Reset_ClearsAllBuckets): n/a
 
 #### `TEST_F(RateLimiterUnitIntegrationTest, Statistics_Tracked)`
-- Source: `tests/server/test_server_integration_complete.cpp`:751
+- Source: `tests/server/test_server_integration_complete.cpp`:807
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RateLimiterUnitIntegrationTest): n/a
   - `<unnamed>` (Statistics_Tracked): n/a
 
 #### `TEST_F(RateLimiterUnitIntegrationTest, Unblacklist_ResumesNormal)`
-- Source: `tests/server/test_server_integration_complete.cpp`:718
+- Source: `tests/server/test_server_integration_complete.cpp`:774
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RateLimiterUnitIntegrationTest): n/a
   - `<unnamed>` (Unblacklist_ResumesNormal): n/a
 
 #### `TEST_F(RateLimiterUnitIntegrationTest, Whitelist_AlwaysAllowed)`
-- Source: `tests/server/test_server_integration_complete.cpp`:701
+- Source: `tests/server/test_server_integration_complete.cpp`:757
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RateLimiterUnitIntegrationTest): n/a
   - `<unnamed>` (Whitelist_AlwaysAllowed): n/a
 
 #### `TEST_F(ServerAuthEnforcementTest, AdminShardsGet_NoAuth_Returns401)`
-- Source: `tests/server/test_server_integration_complete.cpp`:458
+- Source: `tests/server/test_server_integration_complete.cpp`:514
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerAuthEnforcementTest): n/a
   - `<unnamed>` (AdminShardsGet_NoAuth_Returns401): n/a
 
 #### `TEST_F(ServerAuthEnforcementTest, AdminShardsPost_NoAuth_Returns401)`
-- Source: `tests/server/test_server_integration_complete.cpp`:451
+- Source: `tests/server/test_server_integration_complete.cpp`:507
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerAuthEnforcementTest): n/a
   - `<unnamed>` (AdminShardsPost_NoAuth_Returns401): n/a
 
 #### `TEST_F(ServerAuthEnforcementTest, AdminStorageStats_NoAuth_Returns401)`
-- Source: `tests/server/test_server_integration_complete.cpp`:464
+- Source: `tests/server/test_server_integration_complete.cpp`:520
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerAuthEnforcementTest): n/a
   - `<unnamed>` (AdminStorageStats_NoAuth_Returns401): n/a
 
 #### `TEST_F(ServerAuthEnforcementTest, AdminStorageStats_ValidToken_NotUnauthorized)`
-- Source: `tests/server/test_server_integration_complete.cpp`:470
+- Source: `tests/server/test_server_integration_complete.cpp`:526
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerAuthEnforcementTest): n/a
   - `<unnamed>` (AdminStorageStats_ValidToken_NotUnauthorized): n/a
 
 #### `TEST_F(ServerAuthEnforcementTest, AuthMiddleware_Authorize_ScopeMissing)`
-- Source: `tests/server/test_server_integration_complete.cpp`:438
+- Source: `tests/server/test_server_integration_complete.cpp`:494
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerAuthEnforcementTest): n/a
   - `<unnamed>` (AuthMiddleware_Authorize_ScopeMissing): n/a
 
 #### `TEST_F(ServerAuthEnforcementTest, AuthMiddleware_Authorize_ScopePresent)`
-- Source: `tests/server/test_server_integration_complete.cpp`:427
+- Source: `tests/server/test_server_integration_complete.cpp`:483
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerAuthEnforcementTest): n/a
   - `<unnamed>` (AuthMiddleware_Authorize_ScopePresent): n/a
 
 #### `TEST_F(ServerAuthEnforcementTest, AuthMiddleware_ExtractBearer_Invalid)`
-- Source: `tests/server/test_server_integration_complete.cpp`:402
+- Source: `tests/server/test_server_integration_complete.cpp`:458
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerAuthEnforcementTest): n/a
   - `<unnamed>` (AuthMiddleware_ExtractBearer_Invalid): n/a
 
 #### `TEST_F(ServerAuthEnforcementTest, AuthMiddleware_ExtractBearer_Valid)`
-- Source: `tests/server/test_server_integration_complete.cpp`:396
+- Source: `tests/server/test_server_integration_complete.cpp`:452
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerAuthEnforcementTest): n/a
   - `<unnamed>` (AuthMiddleware_ExtractBearer_Valid): n/a
 
 #### `TEST_F(ServerAuthEnforcementTest, AuthMiddleware_ValidateToken_KnownToken)`
-- Source: `tests/server/test_server_integration_complete.cpp`:408
+- Source: `tests/server/test_server_integration_complete.cpp`:464
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerAuthEnforcementTest): n/a
   - `<unnamed>` (AuthMiddleware_ValidateToken_KnownToken): n/a
 
 #### `TEST_F(ServerAuthEnforcementTest, AuthMiddleware_ValidateToken_UnknownToken)`
-- Source: `tests/server/test_server_integration_complete.cpp`:421
+- Source: `tests/server/test_server_integration_complete.cpp`:477
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerAuthEnforcementTest): n/a
   - `<unnamed>` (AuthMiddleware_ValidateToken_UnknownToken): n/a
 
 #### `TEST_F(ServerAuthEnforcementTest, EmptyBearerToken_Returns401)`
-- Source: `tests/server/test_server_integration_complete.cpp`:391
+- Source: `tests/server/test_server_integration_complete.cpp`:447
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerAuthEnforcementTest): n/a
   - `<unnamed>` (EmptyBearerToken_Returns401): n/a
 
 #### `TEST_F(ServerAuthEnforcementTest, MalformedAuthHeader_Returns401)`
-- Source: `tests/server/test_server_integration_complete.cpp`:385
+- Source: `tests/server/test_server_integration_complete.cpp`:441
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerAuthEnforcementTest): n/a
   - `<unnamed>` (MalformedAuthHeader_Returns401): n/a
 
 #### `TEST_F(ServerAuthEnforcementTest, PiiReveal_BadToken_NotGranted)`
-- Source: `tests/server/test_server_integration_complete.cpp`:378
+- Source: `tests/server/test_server_integration_complete.cpp`:434
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerAuthEnforcementTest): n/a
   - `<unnamed>` (PiiReveal_BadToken_NotGranted): n/a
 
 #### `TEST_F(ServerAuthEnforcementTest, PiiReveal_NoAuthHeader_Returns401or503)`
-- Source: `tests/server/test_server_integration_complete.cpp`:360
+- Source: `tests/server/test_server_integration_complete.cpp`:416
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerAuthEnforcementTest): n/a
   - `<unnamed>` (PiiReveal_NoAuthHeader_Returns401or503): n/a
 
 #### `TEST_F(ServerAuthEnforcementTest, PublicHealthLive_NoAuth_Returns200)`
-- Source: `tests/server/test_server_integration_complete.cpp`:312
+- Source: `tests/server/test_server_integration_complete.cpp`:313
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerAuthEnforcementTest): n/a
   - `<unnamed>` (PublicHealthLive_NoAuth_Returns200): n/a
 
 #### `TEST_F(ServerAuthEnforcementTest, PublicHealthReady_NoAuth_Returns200)`
-- Source: `tests/server/test_server_integration_complete.cpp`:317
+- Source: `tests/server/test_server_integration_complete.cpp`:318
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerAuthEnforcementTest): n/a
   - `<unnamed>` (PublicHealthReady_NoAuth_Returns200): n/a
 
 #### `TEST_F(ServerAuthEnforcementTest, PublicHealth_NoAuth_Returns200)`
-- Source: `tests/server/test_server_integration_complete.cpp`:297
+- Source: `tests/server/test_server_integration_complete.cpp`:298
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerAuthEnforcementTest): n/a
   - `<unnamed>` (PublicHealth_NoAuth_Returns200): n/a
 
 #### `TEST_F(ServerAuthEnforcementTest, PublicStats_NoAuth_Returns200)`
-- Source: `tests/server/test_server_integration_complete.cpp`:307
+- Source: `tests/server/test_server_integration_complete.cpp`:308
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerAuthEnforcementTest): n/a
   - `<unnamed>` (PublicStats_NoAuth_Returns200): n/a
 
 #### `TEST_F(ServerAuthEnforcementTest, PublicVersion_NoAuth_Returns200)`
-- Source: `tests/server/test_server_integration_complete.cpp`:302
+- Source: `tests/server/test_server_integration_complete.cpp`:303
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerAuthEnforcementTest): n/a
   - `<unnamed>` (PublicVersion_NoAuth_Returns200): n/a
 
+#### `TEST_F(ServerAuthEnforcementTest, Rag_InvalidToken_Returns401)`
+- Source: `tests/server/test_server_integration_complete.cpp`:369
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ServerAuthEnforcementTest): n/a
+  - `<unnamed>` (Rag_InvalidToken_Returns401): n/a
+
+#### `TEST_F(ServerAuthEnforcementTest, Rag_NoAuthorization_Returns401BeforeParsingBody)`
+- Source: `tests/server/test_server_integration_complete.cpp`:361
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ServerAuthEnforcementTest): n/a
+  - `<unnamed>` (Rag_NoAuthorization_Returns401BeforeParsingBody): n/a
+
+#### `TEST_F(ServerAuthEnforcementTest, Rag_ValidTokenWithoutLlmScope_Returns403)`
+- Source: `tests/server/test_server_integration_complete.cpp`:377
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ServerAuthEnforcementTest): n/a
+  - `<unnamed>` (Rag_ValidTokenWithoutLlmScope_Returns403): n/a
+
 #### `TEST_F(ServerAuthEnforcementTest, SessionCreate_BadToken_Returns401)`
-- Source: `tests/server/test_server_integration_complete.cpp`:330
+- Source: `tests/server/test_server_integration_complete.cpp`:331
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerAuthEnforcementTest): n/a
   - `<unnamed>` (SessionCreate_BadToken_Returns401): n/a
 
 #### `TEST_F(ServerAuthEnforcementTest, SessionCreate_NoAuthHeader_Returns401)`
-- Source: `tests/server/test_server_integration_complete.cpp`:324
+- Source: `tests/server/test_server_integration_complete.cpp`:325
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerAuthEnforcementTest): n/a
   - `<unnamed>` (SessionCreate_NoAuthHeader_Returns401): n/a
 
 #### `TEST_F(ServerAuthEnforcementTest, SessionCreate_ValidToken_NotUnauthorized)`
-- Source: `tests/server/test_server_integration_complete.cpp`:336
+- Source: `tests/server/test_server_integration_complete.cpp`:337
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerAuthEnforcementTest): n/a
   - `<unnamed>` (SessionCreate_ValidToken_NotUnauthorized): n/a
 
 #### `TEST_F(ServerAuthEnforcementTest, SessionList_BadToken_Returns401)`
-- Source: `tests/server/test_server_integration_complete.cpp`:348
+- Source: `tests/server/test_server_integration_complete.cpp`:349
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerAuthEnforcementTest): n/a
   - `<unnamed>` (SessionList_BadToken_Returns401): n/a
 
 #### `TEST_F(ServerAuthEnforcementTest, SessionList_NoAuthHeader_Returns401)`
-- Source: `tests/server/test_server_integration_complete.cpp`:343
+- Source: `tests/server/test_server_integration_complete.cpp`:344
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerAuthEnforcementTest): n/a
   - `<unnamed>` (SessionList_NoAuthHeader_Returns401): n/a
 
 #### `TEST_F(ServerAuthEnforcementTest, SessionList_ValidToken_NotUnauthorized)`
-- Source: `tests/server/test_server_integration_complete.cpp`:353
+- Source: `tests/server/test_server_integration_complete.cpp`:354
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerAuthEnforcementTest): n/a
   - `<unnamed>` (SessionList_ValidToken_NotUnauthorized): n/a
 
 #### `TEST_F(ServerAuthEnforcementTest, WalApply_BadToken_Returns401)`
-- Source: `tests/server/test_server_integration_complete.cpp`:484
+- Source: `tests/server/test_server_integration_complete.cpp`:540
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerAuthEnforcementTest): n/a
   - `<unnamed>` (WalApply_BadToken_Returns401): n/a
 
 #### `TEST_F(ServerAuthEnforcementTest, WalApply_NoAuth_Returns401)`
-- Source: `tests/server/test_server_integration_complete.cpp`:478
+- Source: `tests/server/test_server_integration_complete.cpp`:534
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerAuthEnforcementTest): n/a
   - `<unnamed>` (WalApply_NoAuth_Returns401): n/a
 
 #### `TEST_F(ServerEndpointBreadthTest, AdminStatus_Reachable)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1168
+- Source: `tests/server/test_server_integration_complete.cpp`:1224
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerEndpointBreadthTest): n/a
   - `<unnamed>` (AdminStatus_Reachable): n/a
 
 #### `TEST_F(ServerEndpointBreadthTest, AsyncJobsApiV1_Reachable)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1152
+- Source: `tests/server/test_server_integration_complete.cpp`:1208
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerEndpointBreadthTest): n/a
   - `<unnamed>` (AsyncJobsApiV1_Reachable): n/a
 
 #### `TEST_F(ServerEndpointBreadthTest, AsyncJobsList_Reachable)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1148
+- Source: `tests/server/test_server_integration_complete.cpp`:1204
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerEndpointBreadthTest): n/a
   - `<unnamed>` (AsyncJobsList_Reachable): n/a
 
 #### `TEST_F(ServerEndpointBreadthTest, ChangefeedList_Reachable)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1210
+- Source: `tests/server/test_server_integration_complete.cpp`:1266
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerEndpointBreadthTest): n/a
   - `<unnamed>` (ChangefeedList_Reachable): n/a
 
 #### `TEST_F(ServerEndpointBreadthTest, ConfigGet_Returns200)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1228
+- Source: `tests/server/test_server_integration_complete.cpp`:1284
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerEndpointBreadthTest): n/a
   - `<unnamed>` (ConfigGet_Returns200): n/a
 
 #### `TEST_F(ServerEndpointBreadthTest, ConfigPost_Returns2xxOr3xxOr4xx)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1234
+- Source: `tests/server/test_server_integration_complete.cpp`:1290
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerEndpointBreadthTest): n/a
   - `<unnamed>` (ConfigPost_Returns2xxOr3xxOr4xx): n/a
 
 #### `TEST_F(ServerEndpointBreadthTest, DiffEndpoint_Reachable)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1198
+- Source: `tests/server/test_server_integration_complete.cpp`:1254
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerEndpointBreadthTest): n/a
   - `<unnamed>` (DiffEndpoint_Reachable): n/a
 
 #### `TEST_F(ServerEndpointBreadthTest, ExportEndpoint_Reachable)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1118
+- Source: `tests/server/test_server_integration_complete.cpp`:1174
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerEndpointBreadthTest): n/a
   - `<unnamed>` (ExportEndpoint_Reachable): n/a
 
 #### `TEST_F(ServerEndpointBreadthTest, GraphQL_SimpleQuery_Reachable)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1182
+- Source: `tests/server/test_server_integration_complete.cpp`:1238
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerEndpointBreadthTest): n/a
   - `<unnamed>` (GraphQL_SimpleQuery_Reachable): n/a
 
 #### `TEST_F(ServerEndpointBreadthTest, ImportEndpoint_Reachable)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1122
+- Source: `tests/server/test_server_integration_complete.cpp`:1178
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerEndpointBreadthTest): n/a
   - `<unnamed>` (ImportEndpoint_Reachable): n/a
 
 #### `TEST_F(ServerEndpointBreadthTest, KeysStatus_Reachable)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1216
+- Source: `tests/server/test_server_integration_complete.cpp`:1272
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerEndpointBreadthTest): n/a
   - `<unnamed>` (KeysStatus_Reachable): n/a
 
 #### `TEST_F(ServerEndpointBreadthTest, MergeEndpoint_Reachable)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1190
+- Source: `tests/server/test_server_integration_complete.cpp`:1246
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerEndpointBreadthTest): n/a
   - `<unnamed>` (MergeEndpoint_Reachable): n/a
 
 #### `TEST_F(ServerEndpointBreadthTest, MonitoringMetrics_Reachable)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1092
+- Source: `tests/server/test_server_integration_complete.cpp`:1148
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerEndpointBreadthTest): n/a
   - `<unnamed>` (MonitoringMetrics_Reachable): n/a
 
 #### `TEST_F(ServerEndpointBreadthTest, MonitoringStatus_Reachable)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1096
+- Source: `tests/server/test_server_integration_complete.cpp`:1152
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerEndpointBreadthTest): n/a
   - `<unnamed>` (MonitoringStatus_Reachable): n/a
 
 #### `TEST_F(ServerEndpointBreadthTest, MvccRevisions_Reachable)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1222
+- Source: `tests/server/test_server_integration_complete.cpp`:1278
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerEndpointBreadthTest): n/a
   - `<unnamed>` (MvccRevisions_Reachable): n/a
 
 #### `TEST_F(ServerEndpointBreadthTest, OpenApiSpec_Reachable)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1158
+- Source: `tests/server/test_server_integration_complete.cpp`:1214
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerEndpointBreadthTest): n/a
   - `<unnamed>` (OpenApiSpec_Reachable): n/a
 
 #### `TEST_F(ServerEndpointBreadthTest, OpenApiYaml_Reachable)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1162
+- Source: `tests/server/test_server_integration_complete.cpp`:1218
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerEndpointBreadthTest): n/a
   - `<unnamed>` (OpenApiYaml_Reachable): n/a
 
 #### `TEST_F(ServerEndpointBreadthTest, PolicyList_Reachable)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1204
+- Source: `tests/server/test_server_integration_complete.cpp`:1260
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerEndpointBreadthTest): n/a
   - `<unnamed>` (PolicyList_Reachable): n/a
 
 #### `TEST_F(ServerEndpointBreadthTest, RetentionGet_Reachable)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1112
+- Source: `tests/server/test_server_integration_complete.cpp`:1168
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerEndpointBreadthTest): n/a
   - `<unnamed>` (RetentionGet_Reachable): n/a
 
 #### `TEST_F(ServerEndpointBreadthTest, SchemaGet_Reachable)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1102
+- Source: `tests/server/test_server_integration_complete.cpp`:1158
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerEndpointBreadthTest): n/a
   - `<unnamed>` (SchemaGet_Reachable): n/a
 
 #### `TEST_F(ServerEndpointBreadthTest, SchemaList_Reachable)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1106
+- Source: `tests/server/test_server_integration_complete.cpp`:1162
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerEndpointBreadthTest): n/a
   - `<unnamed>` (SchemaList_Reachable): n/a
 
 #### `TEST_F(ServerEndpointBreadthTest, SnapshotList_Reachable)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1128
+- Source: `tests/server/test_server_integration_complete.cpp`:1184
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerEndpointBreadthTest): n/a
   - `<unnamed>` (SnapshotList_Reachable): n/a
 
 #### `TEST_F(ServerEndpointBreadthTest, TimeseriesQuery_Reachable)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1174
+- Source: `tests/server/test_server_integration_complete.cpp`:1230
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerEndpointBreadthTest): n/a
   - `<unnamed>` (TimeseriesQuery_Reachable): n/a
 
 #### `TEST_F(ServerEndpointBreadthTest, UnknownRoute_Returns404or405)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1246
+- Source: `tests/server/test_server_integration_complete.cpp`:1302
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerEndpointBreadthTest): n/a
   - `<unnamed>` (UnknownRoute_Returns404or405): n/a
 
 #### `TEST_F(ServerEndpointBreadthTest, VectorSearch_Reachable)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1140
+- Source: `tests/server/test_server_integration_complete.cpp`:1196
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerEndpointBreadthTest): n/a
   - `<unnamed>` (VectorSearch_Reachable): n/a
 
 #### `TEST_F(ServerEndpointBreadthTest, WalStatus_Reachable)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1134
+- Source: `tests/server/test_server_integration_complete.cpp`:1190
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerEndpointBreadthTest): n/a
   - `<unnamed>` (WalStatus_Reachable): n/a
 
 #### `TEST_F(ServerRateLimitLiveTest, DifferentIPs_IndependentBuckets)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1032
+- Source: `tests/server/test_server_integration_complete.cpp`:1088
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerRateLimitLiveTest): n/a
   - `<unnamed>` (DifferentIPs_IndependentBuckets): n/a
 
 #### `TEST_F(ServerRateLimitLiveTest, FirstRequest_IsAllowed)`
-- Source: `tests/server/test_server_integration_complete.cpp`:981
+- Source: `tests/server/test_server_integration_complete.cpp`:1037
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerRateLimitLiveTest): n/a
   - `<unnamed>` (FirstRequest_IsAllowed): n/a
 
 #### `TEST_F(ServerRateLimitLiveTest, LocalhostNotRateLimited)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1023
+- Source: `tests/server/test_server_integration_complete.cpp`:1079
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerRateLimitLiveTest): n/a
   - `<unnamed>` (LocalhostNotRateLimited): n/a
 
 #### `TEST_F(ServerRateLimitLiveTest, RateLimitResponse_ContainsRetryAfter)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1002
+- Source: `tests/server/test_server_integration_complete.cpp`:1058
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerRateLimitLiveTest): n/a
   - `<unnamed>` (RateLimitResponse_ContainsRetryAfter): n/a
 
 #### `TEST_F(ServerRateLimitLiveTest, RateLimitResponse_HasJsonBody)`
-- Source: `tests/server/test_server_integration_complete.cpp`:1013
+- Source: `tests/server/test_server_integration_complete.cpp`:1069
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerRateLimitLiveTest): n/a
   - `<unnamed>` (RateLimitResponse_HasJsonBody): n/a
 
 #### `TEST_F(ServerRateLimitLiveTest, SecondRequest_IsAllowed)`
-- Source: `tests/server/test_server_integration_complete.cpp`:987
+- Source: `tests/server/test_server_integration_complete.cpp`:1043
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerRateLimitLiveTest): n/a
   - `<unnamed>` (SecondRequest_IsAllowed): n/a
 
 #### `TEST_F(ServerRateLimitLiveTest, ThirdRequest_IsRateLimited)`
-- Source: `tests/server/test_server_integration_complete.cpp`:994
+- Source: `tests/server/test_server_integration_complete.cpp`:1050
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ServerRateLimitLiveTest): n/a
   - `<unnamed>` (ThirdRequest_IsRateLimited): n/a
 
 #### `TEST_F(TLSAndHttpConfigTest, AuditRateLimitDefault)`
-- Source: `tests/server/test_server_integration_complete.cpp`:940
+- Source: `tests/server/test_server_integration_complete.cpp`:996
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TLSAndHttpConfigTest): n/a
   - `<unnamed>` (AuditRateLimitDefault): n/a
 
 #### `TEST_F(TLSAndHttpConfigTest, CdcFeatureDisabledByDefault)`
-- Source: `tests/server/test_server_integration_complete.cpp`:864
+- Source: `tests/server/test_server_integration_complete.cpp`:920
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TLSAndHttpConfigTest): n/a
   - `<unnamed>` (CdcFeatureDisabledByDefault): n/a
 
 #### `TEST_F(TLSAndHttpConfigTest, FeatureFlagsCanBeEnabled)`
-- Source: `tests/server/test_server_integration_complete.cpp`:880
+- Source: `tests/server/test_server_integration_complete.cpp`:936
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TLSAndHttpConfigTest): n/a
   - `<unnamed>` (FeatureFlagsCanBeEnabled): n/a
 
 #### `TEST_F(TLSAndHttpConfigTest, GracefulShutdownTimeoutDefault)`
-- Source: `tests/server/test_server_integration_complete.cpp`:908
+- Source: `tests/server/test_server_integration_complete.cpp`:964
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TLSAndHttpConfigTest): n/a
   - `<unnamed>` (GracefulShutdownTimeoutDefault): n/a
 
 #### `TEST_F(TLSAndHttpConfigTest, HealthErrorServiceBindAddressDefault)`
-- Source: `tests/server/test_server_integration_complete.cpp`:930
+- Source: `tests/server/test_server_integration_complete.cpp`:986
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TLSAndHttpConfigTest): n/a
   - `<unnamed>` (HealthErrorServiceBindAddressDefault): n/a
 
 #### `TEST_F(TLSAndHttpConfigTest, HealthErrorServiceEnabledByDefault)`
-- Source: `tests/server/test_server_integration_complete.cpp`:922
+- Source: `tests/server/test_server_integration_complete.cpp`:978
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TLSAndHttpConfigTest): n/a
   - `<unnamed>` (HealthErrorServiceEnabledByDefault): n/a
 
 #### `TEST_F(TLSAndHttpConfigTest, HealthErrorServicePortDefault)`
-- Source: `tests/server/test_server_integration_complete.cpp`:926
+- Source: `tests/server/test_server_integration_complete.cpp`:982
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TLSAndHttpConfigTest): n/a
   - `<unnamed>` (HealthErrorServicePortDefault): n/a
 
 #### `TEST_F(TLSAndHttpConfigTest, Http2CanBeEnabled)`
-- Source: `tests/server/test_server_integration_complete.cpp`:806
+- Source: `tests/server/test_server_integration_complete.cpp`:862
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TLSAndHttpConfigTest): n/a
   - `<unnamed>` (Http2CanBeEnabled): n/a
 
 #### `TEST_F(TLSAndHttpConfigTest, Http2DisabledByDefault)`
-- Source: `tests/server/test_server_integration_complete.cpp`:802
+- Source: `tests/server/test_server_integration_complete.cpp`:858
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TLSAndHttpConfigTest): n/a
   - `<unnamed>` (Http2DisabledByDefault): n/a
 
 #### `TEST_F(TLSAndHttpConfigTest, Http2InitialWindowSizeDefault)`
-- Source: `tests/server/test_server_integration_complete.cpp`:816
+- Source: `tests/server/test_server_integration_complete.cpp`:872
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TLSAndHttpConfigTest): n/a
   - `<unnamed>` (Http2InitialWindowSizeDefault): n/a
 
 #### `TEST_F(TLSAndHttpConfigTest, Http2MaxConcurrentStreamsCanBeSet)`
-- Source: `tests/server/test_server_integration_complete.cpp`:820
+- Source: `tests/server/test_server_integration_complete.cpp`:876
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TLSAndHttpConfigTest): n/a
   - `<unnamed>` (Http2MaxConcurrentStreamsCanBeSet): n/a
 
 #### `TEST_F(TLSAndHttpConfigTest, Http2MaxConcurrentStreamsDefault)`
-- Source: `tests/server/test_server_integration_complete.cpp`:812
+- Source: `tests/server/test_server_integration_complete.cpp`:868
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TLSAndHttpConfigTest): n/a
   - `<unnamed>` (Http2MaxConcurrentStreamsDefault): n/a
 
 #### `TEST_F(TLSAndHttpConfigTest, Http3DisabledByDefault)`
-- Source: `tests/server/test_server_integration_complete.cpp`:828
+- Source: `tests/server/test_server_integration_complete.cpp`:884
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TLSAndHttpConfigTest): n/a
   - `<unnamed>` (Http3DisabledByDefault): n/a
 
 #### `TEST_F(TLSAndHttpConfigTest, Http3MaxIdleTimeoutDefault)`
-- Source: `tests/server/test_server_integration_complete.cpp`:832
+- Source: `tests/server/test_server_integration_complete.cpp`:888
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TLSAndHttpConfigTest): n/a
   - `<unnamed>` (Http3MaxIdleTimeoutDefault): n/a
 
 #### `TEST_F(TLSAndHttpConfigTest, Http3PortDefaultIsZero)`
-- Source: `tests/server/test_server_integration_complete.cpp`:836
+- Source: `tests/server/test_server_integration_complete.cpp`:892
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TLSAndHttpConfigTest): n/a
   - `<unnamed>` (Http3PortDefaultIsZero): n/a
 
 #### `TEST_F(TLSAndHttpConfigTest, LLMStoreFeatureDisabledByDefault)`
-- Source: `tests/server/test_server_integration_complete.cpp`:876
+- Source: `tests/server/test_server_integration_complete.cpp`:932
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TLSAndHttpConfigTest): n/a
   - `<unnamed>` (LLMStoreFeatureDisabledByDefault): n/a
 
 #### `TEST_F(TLSAndHttpConfigTest, MaxConnectionsCanBeSet)`
-- Source: `tests/server/test_server_integration_complete.cpp`:898
+- Source: `tests/server/test_server_integration_complete.cpp`:954
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TLSAndHttpConfigTest): n/a
   - `<unnamed>` (MaxConnectionsCanBeSet): n/a
 
 #### `TEST_F(TLSAndHttpConfigTest, MaxConnectionsDefaultIsUnlimited)`
-- Source: `tests/server/test_server_integration_complete.cpp`:894
+- Source: `tests/server/test_server_integration_complete.cpp`:950
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TLSAndHttpConfigTest): n/a
   - `<unnamed>` (MaxConnectionsDefaultIsUnlimited): n/a
 
 #### `TEST_F(TLSAndHttpConfigTest, MaxHeaderSizeDefault)`
-- Source: `tests/server/test_server_integration_complete.cpp`:912
+- Source: `tests/server/test_server_integration_complete.cpp`:968
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TLSAndHttpConfigTest): n/a
   - `<unnamed>` (MaxHeaderSizeDefault): n/a
 
 #### `TEST_F(TLSAndHttpConfigTest, MaxRequestSizeDefault)`
-- Source: `tests/server/test_server_integration_complete.cpp`:916
+- Source: `tests/server/test_server_integration_complete.cpp`:972
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TLSAndHttpConfigTest): n/a
   - `<unnamed>` (MaxRequestSizeDefault): n/a
 
 #### `TEST_F(TLSAndHttpConfigTest, PIIManagerFeatureDisabledByDefault)`
-- Source: `tests/server/test_server_integration_complete.cpp`:872
+- Source: `tests/server/test_server_integration_complete.cpp`:928
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TLSAndHttpConfigTest): n/a
   - `<unnamed>` (PIIManagerFeatureDisabledByDefault): n/a
 
 #### `TEST_F(TLSAndHttpConfigTest, RequestTimeoutDefault)`
-- Source: `tests/server/test_server_integration_complete.cpp`:904
+- Source: `tests/server/test_server_integration_complete.cpp`:960
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TLSAndHttpConfigTest): n/a
   - `<unnamed>` (RequestTimeoutDefault): n/a
 
 #### `TEST_F(TLSAndHttpConfigTest, SSEMaxEventsPerSecondDefaultIsUnlimited)`
-- Source: `tests/server/test_server_integration_complete.cpp`:936
+- Source: `tests/server/test_server_integration_complete.cpp`:992
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TLSAndHttpConfigTest): n/a
   - `<unnamed>` (SSEMaxEventsPerSecondDefaultIsUnlimited): n/a
 
 #### `TEST_F(TLSAndHttpConfigTest, SemanticCacheFeatureDisabledByDefault)`
-- Source: `tests/server/test_server_integration_complete.cpp`:860
+- Source: `tests/server/test_server_integration_complete.cpp`:916
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TLSAndHttpConfigTest): n/a
   - `<unnamed>` (SemanticCacheFeatureDisabledByDefault): n/a
 
 #### `TEST_F(TLSAndHttpConfigTest, TimeseriesFeatureDisabledByDefault)`
-- Source: `tests/server/test_server_integration_complete.cpp`:868
+- Source: `tests/server/test_server_integration_complete.cpp`:924
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TLSAndHttpConfigTest): n/a
   - `<unnamed>` (TimeseriesFeatureDisabledByDefault): n/a
 
 #### `TEST_F(TLSAndHttpConfigTest, WebSocketCdcPollIntervalDefault)`
-- Source: `tests/server/test_server_integration_complete.cpp`:854
+- Source: `tests/server/test_server_integration_complete.cpp`:910
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TLSAndHttpConfigTest): n/a
   - `<unnamed>` (WebSocketCdcPollIntervalDefault): n/a
 
 #### `TEST_F(TLSAndHttpConfigTest, WebSocketDisabledByDefault)`
-- Source: `tests/server/test_server_integration_complete.cpp`:842
+- Source: `tests/server/test_server_integration_complete.cpp`:898
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TLSAndHttpConfigTest): n/a
   - `<unnamed>` (WebSocketDisabledByDefault): n/a
 
 #### `TEST_F(TLSAndHttpConfigTest, WebSocketMaxMessageSizeDefault)`
-- Source: `tests/server/test_server_integration_complete.cpp`:846
+- Source: `tests/server/test_server_integration_complete.cpp`:902
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TLSAndHttpConfigTest): n/a
   - `<unnamed>` (WebSocketMaxMessageSizeDefault): n/a
 
 #### `TEST_F(TLSAndHttpConfigTest, WebSocketPingIntervalDefault)`
-- Source: `tests/server/test_server_integration_complete.cpp`:850
+- Source: `tests/server/test_server_integration_complete.cpp`:906
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TLSAndHttpConfigTest): n/a
   - `<unnamed>` (WebSocketPingIntervalDefault): n/a
 
+### test_server_listen_settings.cpp
+
+#### `std::optional< std::string > resolveServerConfigPath(const std::optional< std::string > &cli_config, const EnvLookupFn &env)`
+- Source: `tests/server/test_server_listen_settings.cpp`:11
+- Brief: Resolve the explicit config file path.
+- Parameters:
+  - `cli_config` (const std::optional< std::string > &): Value of --config, if given.
+  - `env` (const EnvLookupFn &): Environment lookup; may be empty. Empty values are treated as unset.
+- Return: Explicit config path, or std::nullopt when none was requested. An explicit path that cannot be read must be treated as a startup error by the caller (fail fast instead of silently using defaults).
+- Details: Precedence: --config CLI value > THEMIS_CONFIG environment variable. When neither is set, the caller falls back to its default search paths. cli_config Value of --config, if given. env Environment lookup; may be empty. Empty values are treated as unset. Explicit config path, or std::nullopt when none was requested. An explicit path that cannot be read must be treated as a startup error by the caller (fail fast instead of silently using defaults).
+
+#### `ServerListenResolution resolveServerListenSettings(const ServerListenCliOverrides &cli, const EnvLookupFn &env, const std::optional< nlohmann::json > &config, const ServerListenDefaults &defaults={})`
+- Source: `tests/server/test_server_listen_settings.cpp`:12
+- Brief: Resolve host, port, data directory and worker threads for themis_server.
+- Parameters:
+  - `cli` (const ServerListenCliOverrides &): Values explicitly provided on the command line.
+  - `env` (const EnvLookupFn &): Environment lookup; may be empty to ignore the environment. Empty variable values are treated as unset.
+  - `config` (const std::optional< nlohmann::json > &): Parsed config file (JSON or YAML converted to JSON), if any.
+  - `defaults` (const ServerListenDefaults &): Built-in defaults used when no other source supplies a value.
+- Return: Resolution with effective settings and per-value source labels (cli, env.<NAME>, config.<path>, default). ok is false and error names the offending source when a port is outside 1..65535, a numeric value is malformed, or a config value has the wrong type.
+- Details: Precedence per value: CLI > environment > config file > built-in default. This lets container images ship a default config file while operators still override individual values with -e THEMIS_PORT=... or --port. Value CLI Environment Config key host --host THEMIS_HOST server.host port --port THEMIS_PORT server.port data directory --data-dir THEMIS_DATA_DIR storage.rocksdb_path worker threads --threads THEMIS_WORKER_THREADS server.worker_threads cli Values explicitly provided on the command line. env Environment lookup; may be empty to ignore the environment. Empty variable values are treated as unset. config Parsed config file (JSON or YAML converted to JSON), if any. defaults Built-in defaults used when no other source supplies a value. Resolution with effective settings and per-value source labels (cli, env.<NAME>, config.<path>, default). ok is false and error names the offending source when a port is outside 1..65535, a numeric value is malformed, or a config value has the wrong type. Pure function; does not throw for malformed input and is thread-safe as long as env is thread-safe.
+
 ### test_server_openapi_drift_focused.cpp
 
+#### `TEST_F(OpenApiDriftTest, MonitoringRegistrationBatchesPreserveRoutesAndAreRepeatable)`
+- Source: `tests/server/test_server_openapi_drift_focused.cpp`:278
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (OpenApiDriftTest): n/a
+  - `<unnamed>` (MonitoringRegistrationBatchesPreserveRoutesAndAreRepeatable): n/a
+
 #### `TEST_F(OpenApiDriftTest, SOD01_NoDriftBaseline)`
-- Source: `tests/server/test_server_openapi_drift_focused.cpp`:76
+- Source: `tests/server/test_server_openapi_drift_focused.cpp`:77
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (OpenApiDriftTest): n/a
   - `<unnamed>` (SOD01_NoDriftBaseline): n/a
 
 #### `TEST_F(OpenApiDriftTest, SOD02_ChangedRouteDetected)`
-- Source: `tests/server/test_server_openapi_drift_focused.cpp`:96
+- Source: `tests/server/test_server_openapi_drift_focused.cpp`:97
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (OpenApiDriftTest): n/a
   - `<unnamed>` (SOD02_ChangedRouteDetected): n/a
 
 #### `TEST_F(OpenApiDriftTest, SOD03_RemovedRouteDetected)`
-- Source: `tests/server/test_server_openapi_drift_focused.cpp`:119
+- Source: `tests/server/test_server_openapi_drift_focused.cpp`:120
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (OpenApiDriftTest): n/a
   - `<unnamed>` (SOD03_RemovedRouteDetected): n/a
 
 #### `TEST_F(OpenApiDriftTest, SOD04_OperationIdChangedDetected)`
-- Source: `tests/server/test_server_openapi_drift_focused.cpp`:143
+- Source: `tests/server/test_server_openapi_drift_focused.cpp`:144
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (OpenApiDriftTest): n/a
   - `<unnamed>` (SOD04_OperationIdChangedDetected): n/a
 
 #### `TEST_F(OpenApiDriftTest, SOD05_NewUnannotatedPathDetected)`
-- Source: `tests/server/test_server_openapi_drift_focused.cpp`:160
+- Source: `tests/server/test_server_openapi_drift_focused.cpp`:161
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (OpenApiDriftTest): n/a
   - `<unnamed>` (SOD05_NewUnannotatedPathDetected): n/a
 
 #### `TEST_F(OpenApiDriftTest, SOD06_DriftResolvesAfterAnnotation)`
-- Source: `tests/server/test_server_openapi_drift_focused.cpp`:181
+- Source: `tests/server/test_server_openapi_drift_focused.cpp`:182
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (OpenApiDriftTest): n/a
   - `<unnamed>` (SOD06_DriftResolvesAfterAnnotation): n/a
 
 #### `TEST_F(OpenApiDriftTest, SOD07_ThreadSafeConcurrentRegistrationAndSnapshot)`
-- Source: `tests/server/test_server_openapi_drift_focused.cpp`:203
+- Source: `tests/server/test_server_openapi_drift_focused.cpp`:204
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (OpenApiDriftTest): n/a
   - `<unnamed>` (SOD07_ThreadSafeConcurrentRegistrationAndSnapshot): n/a
 
 #### `TEST_F(OpenApiDriftTest, SOD08_SpecRoundtripSnapshotEquality)`
-- Source: `tests/server/test_server_openapi_drift_focused.cpp`:247
+- Source: `tests/server/test_server_openapi_drift_focused.cpp`:248
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (OpenApiDriftTest): n/a
   - `<unnamed>` (SOD08_SpecRoundtripSnapshotEquality): n/a
 
 #### `RouteEntry makeEntry(const std::string &path, const std::string &method, const std::string &operation_id, const std::string &summary="", bool deprecated=false)`
-- Source: `tests/server/test_server_openapi_drift_focused.cpp`:45
+- Source: `tests/server/test_server_openapi_drift_focused.cpp`:46
 - Brief: Build a minimal RouteEntry for use in tests.
 - Parameters:
   - `path` (const std::string &): n/a
@@ -4033,7 +4376,7 @@ Exact model backend not verifiable from final document text alone.
 ### test_server_phase2_focused.cpp
 
 #### `int main(int argc, char **argv)`
-- Source: `tests/server/test_server_phase2_focused.cpp`:532
+- Source: `tests/server/test_server_phase2_focused.cpp`:542
 - Brief: n/a
 - Parameters:
   - `argc` (int): n/a
@@ -4480,7 +4823,7 @@ Exact model backend not verifiable from final document text alone.
 ### themis
 
 #### `void emitPolicyAudit(utils::AuditLogger *logger, const std::string &action, const std::string &policy_id, const std::string &detail={})`
-- Source: `src/server/policy_engine.cpp`:40
+- Source: `src/server/policy_engine.cpp`:41
 - Brief: n/a
 - Parameters:
   - `logger` (utils::AuditLogger *): n/a
@@ -4489,7 +4832,7 @@ Exact model backend not verifiable from final document text alone.
   - `detail` (const std::string &): n/a
 
 #### `bool starts_with(const std::string &s, const std::string &prefix)`
-- Source: `src/server/policy_engine.cpp`:33
+- Source: `src/server/policy_engine.cpp`:34
 - Brief: Starts with.
 - Parameters:
   - `s` (const std::string &): Input parameter.
@@ -4500,26 +4843,26 @@ Exact model backend not verifiable from final document text alone.
 ### themis::AuthMiddleware
 
 #### `AuthMiddleware()`
-- Source: `include/server/auth_middleware.h`:98
+- Source: `include/server/auth_middleware.h`:127
 - Brief: n/a
 - Parameters: none
 
 #### `void addApiKeyCredential(const auth::ApiKeyCredential &credential)`
-- Source: `include/server/auth_middleware.h`:126
+- Source: `include/server/auth_middleware.h`:155
 - Brief: Add Api Key Credential.
 - Parameters:
   - `credential` (const auth::ApiKeyCredential &): Input parameter.
 - Details: credential Input parameter. credential Input parameter. Calls: lock(), THEMIS_WARN(), addCredential().
 
 #### `void addToken(const TokenConfig &config)`
-- Source: `include/server/auth_middleware.h`:143
+- Source: `include/server/auth_middleware.h`:172
 - Brief: Add Token.
 - Parameters:
   - `config` (const TokenConfig &): Input parameter.
 - Details: config Input parameter. config Input parameter. Calls: lock(), THEMIS_INFO(), size().
 
 #### `AuthResult authorize(std::string_view token, std::string_view required_scope) const`
-- Source: `include/server/auth_middleware.h`:163
+- Source: `include/server/auth_middleware.h`:192
 - Brief: Authorize an access control context.
 - Parameters:
   - `token` (std::string_view): Input parameter.
@@ -4528,7 +4871,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: token Input parameter. required_scope Input parameter. True when the context is authorized.
 
 #### `AuthResult authorizeViaApiKey(std::string_view combined_token, std::string_view required_scope) const`
-- Source: `include/server/auth_middleware.h`:293
+- Source: `include/server/auth_middleware.h`:325
 - Brief: Authorize Via Api Key.
 - Parameters:
   - `combined_token` (std::string_view): Input parameter.
@@ -4537,7 +4880,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: combined_token Input parameter. required_scope Input parameter. Return value.
 
 #### `AuthResult authorizeViaJWT(std::string_view token, std::string_view required_scope) const`
-- Source: `include/server/auth_middleware.h`:269
+- Source: `include/server/auth_middleware.h`:301
 - Brief: Authorize Via JWT.
 - Parameters:
   - `token` (std::string_view): Input parameter.
@@ -4546,7 +4889,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: token Input parameter. required_scope Input parameter. Return value.
 
 #### `AuthResult authorizeViaKerberos(std::string_view token, std::string_view required_scope) const`
-- Source: `include/server/auth_middleware.h`:277
+- Source: `include/server/auth_middleware.h`:309
 - Brief: Authorize Via Kerberos.
 - Parameters:
   - `token` (std::string_view): Input parameter.
@@ -4555,7 +4898,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: token Input parameter. required_scope Input parameter. Return value.
 
 #### `AuthResult authorizeViaMTLS(std::string_view cert_pem, std::string_view required_scope) const`
-- Source: `include/server/auth_middleware.h`:285
+- Source: `include/server/auth_middleware.h`:317
 - Brief: Authorize Via MTLS.
 - Parameters:
   - `cert_pem` (std::string_view): Input parameter.
@@ -4564,41 +4907,41 @@ Exact model backend not verifiable from final document text alone.
 - Details: cert_pem Input parameter. required_scope Input parameter. Return value.
 
 #### `void clearTokens()`
-- Source: `include/server/auth_middleware.h`:152
+- Source: `include/server/auth_middleware.h`:181
 - Brief: Clear Tokens.
 - Parameters: none
 - Details: Calls: lock(), clear().
 
 #### `void enableApiKeyAuth(const ApiKeyConfig &config=ApiKeyConfig::defaults())`
-- Source: `include/server/auth_middleware.h`:120
+- Source: `include/server/auth_middleware.h`:149
 - Brief: Enable Api Key Auth.
 - Parameters:
   - `config` (const ApiKeyConfig &): Input parameter.
 - Details: config Input parameter. Calls: lock(), THEMIS_INFO().
 
 #### `void enableJWT(const JWTConfig &config)`
-- Source: `include/server/auth_middleware.h`:106
+- Source: `include/server/auth_middleware.h`:135
 - Brief: Enable JWT.
 - Parameters:
   - `config` (const JWTConfig &): Input parameter.
 - Details: config Input parameter. config Input parameter. Calls: lock(), empty(), loadRoleScopeMapping(), THEMIS_INFO().
 
 #### `void enableKerberos(const auth::KerberosConfig &config)`
-- Source: `include/server/auth_middleware.h`:112
+- Source: `include/server/auth_middleware.h`:141
 - Brief: Enable Kerberos.
 - Parameters:
   - `config` (const auth::KerberosConfig &): Input parameter.
 - Details: config Input parameter. config Input parameter. Calls: lock(), initialize(), THEMIS_ERROR(), reset(), loadRoleScopeMapping(), THEMIS_INFO().
 
 #### `void enableMTLS(const auth::MTLSAuthenticator::Config &config)`
-- Source: `include/server/auth_middleware.h`:118
+- Source: `include/server/auth_middleware.h`:147
 - Brief: Enable MTLS.
 - Parameters:
   - `config` (const auth::MTLSAuthenticator::Config &): Input parameter.
 - Details: config Input parameter. config Input parameter. Calls: lock(), THEMIS_INFO().
 
 #### `void enableUSBAdminAuth(const std::string &mount_path="/mnt/themis-admin", const std::vector< std::string > &protected_scopes={})`
-- Source: `include/server/auth_middleware.h`:134
+- Source: `include/server/auth_middleware.h`:163
 - Brief: Enable USBAdmin Auth.
 - Parameters:
   - `mount_path` (const std::string &): Path to the mount.
@@ -4606,7 +4949,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: mount_path Path to the mount. protected_scopes Input parameter. Calls: lock(), empty(), initialize(), THEMIS_INFO(), size().
 
 #### `std::optional< std::string > extractBearerToken(std::string_view auth_header)`
-- Source: `include/server/auth_middleware.h`:184
+- Source: `include/server/auth_middleware.h`:213
 - Brief: Extract Bearer Token.
 - Parameters:
   - `auth_header` (std::string_view): Input parameter.
@@ -4614,7 +4957,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: auth_header Input parameter. Return value. auth_header Input parameter. Return value. Calls: size(), substr(), token(), find_first_not_of(), find_last_not_of().
 
 #### `std::optional< AuthContext > extractContext(std::string_view token) const`
-- Source: `include/server/auth_middleware.h`:177
+- Source: `include/server/auth_middleware.h`:206
 - Brief: Extract Context.
 - Parameters:
   - `token` (std::string_view): Input parameter.
@@ -4622,12 +4965,12 @@ Exact model backend not verifiable from final document text alone.
 - Details: token Input parameter. Return value.
 
 #### `const Metrics & getMetrics() const`
-- Source: `include/server/auth_middleware.h`:194
+- Source: `include/server/auth_middleware.h`:224
 - Brief: n/a
 - Parameters: none
 
 #### `bool isAdminScope(std::string_view scope) const`
-- Source: `include/server/auth_middleware.h`:252
+- Source: `include/server/auth_middleware.h`:284
 - Brief: Is Admin Scope.
 - Parameters:
   - `scope` (std::string_view): Input parameter.
@@ -4635,40 +4978,40 @@ Exact model backend not verifiable from final document text alone.
 - Details: scope Input parameter. True when the operation succeeds.
 
 #### `bool isEnabled() const`
-- Source: `include/server/auth_middleware.h`:200
+- Source: `include/server/auth_middleware.h`:230
 - Brief: Is Enabled.
 - Parameters: none
 - Return: True when the operation succeeds.
 - Details: True when the operation succeeds.
 
 #### `bool isUSBAdminReady() const`
-- Source: `include/server/auth_middleware.h`:206
+- Source: `include/server/auth_middleware.h`:236
 - Brief: Is USBAdmin Ready.
 - Parameters: none
 - Return: True when the operation succeeds.
 - Details: True when the operation succeeds.
 
 #### `void loadRoleScopeMapping()`
-- Source: `include/server/auth_middleware.h`:298
+- Source: `include/server/auth_middleware.h`:330
 - Brief: Load Role Scope Mapping.
 - Parameters: none
 
 #### `void removeApiKeyCredential(const std::string &key_id)`
-- Source: `include/server/auth_middleware.h`:132
+- Source: `include/server/auth_middleware.h`:161
 - Brief: Remove Api Key Credential.
 - Parameters:
   - `key_id` (const std::string &): Identifier of the key.
 - Details: key_id Identifier of the key. key_id Identifier of the key. Calls: lock(), removeCredential().
 
 #### `void removeToken(std::string_view token)`
-- Source: `include/server/auth_middleware.h`:148
+- Source: `include/server/auth_middleware.h`:177
 - Brief: Remove Token.
 - Parameters:
   - `token` (std::string_view): Input parameter.
 - Details: token Input parameter. token Input parameter. Calls: lock(), erase(), std::string().
 
 #### `bool roleGrantsScope(const std::vector< std::string > &roles, std::string_view required_scope) const`
-- Source: `include/server/auth_middleware.h`:260
+- Source: `include/server/auth_middleware.h`:292
 - Brief: Role Grants Scope.
 - Parameters:
   - `roles` (const std::vector< std::string > &): Input parameter.
@@ -4677,35 +5020,40 @@ Exact model backend not verifiable from final document text alone.
 - Details: roles Input parameter. required_scope Input parameter. True when the operation succeeds.
 
 #### `void setJWKSForTesting(const nlohmann::json &jwks)`
-- Source: `include/server/auth_middleware.h`:212
+- Source: `include/server/auth_middleware.h`:242
 - Brief: Set JWKSFor Testing.
 - Parameters:
   - `jwks` (const nlohmann::json &): Input parameter.
 - Details: jwks Input parameter.
 
 #### `void setRoleScopeMapping(std::unordered_map< std::string, std::vector< std::string > > mapping)`
-- Source: `include/server/auth_middleware.h`:154
+- Source: `include/server/auth_middleware.h`:183
 - Brief: n/a
 - Parameters:
   - `mapping` (std::unordered_map< std::string, std::vector< std::string > >): n/a
 
 #### `AuthResult validateToken(std::string_view token) const`
-- Source: `include/server/auth_middleware.h`:170
+- Source: `include/server/auth_middleware.h`:199
 - Brief: Validate Token.
 - Parameters:
   - `token` (std::string_view): Input parameter.
 - Return: Return value.
 - Details: token Input parameter. Return value.
 
+#### `AuthResult validatorUnavailable() const`
+- Source: `include/server/auth_middleware.h`:246
+- Brief: Record a sanitized outage event and return a fail-closed decision.
+- Parameters: none
+
 #### `~AuthMiddleware()`
-- Source: `include/server/auth_middleware.h`:100
+- Source: `include/server/auth_middleware.h`:129
 - Brief: n/a
 - Parameters: none
 
 ### themis::AuthMiddleware::ApiKeyConfig
 
 #### `ApiKeyConfig defaults()`
-- Source: `include/server/auth_middleware.h`:95
+- Source: `include/server/auth_middleware.h`:124
 - Brief: Defaults.
 - Parameters: none
 - Return: Return value.
@@ -4714,20 +5062,34 @@ Exact model backend not verifiable from final document text alone.
 ### themis::AuthMiddleware::AuthResult
 
 #### `AuthResult Denied(std::string msg)`
-- Source: `include/server/auth_middleware.h`:62
+- Source: `include/server/auth_middleware.h`:71
 - Brief: Denied.
 - Parameters:
   - `msg` (std::string): Input parameter.
 - Return: Return value.
 - Details: msg Input parameter. Return value. Calls: std::move().
 
+#### `AuthResult InvalidToken()`
+- Source: `include/server/auth_middleware.h`:78
+- Brief: Reject invalid credentials without exposing validator details.
+- Parameters: none
+- Return: Denied decision classified as InvalidCredentials (HTTP 401).
+- Details: Denied decision classified as InvalidCredentials (HTTP 401).
+
 #### `AuthResult OK(std::string_view uid, std::string_view tid="", std::vector< std::string > grps={})`
-- Source: `include/server/auth_middleware.h`:53
+- Source: `include/server/auth_middleware.h`:62
 - Brief: n/a
 - Parameters:
   - `uid` (std::string_view): n/a
   - `tid` (std::string_view): n/a
   - `grps` (std::vector< std::string >): n/a
+
+#### `unsigned httpStatus() const noexcept`
+- Source: `include/server/auth_middleware.h`:86
+- Brief: HTTP status for the decision, including retryable fail-closed outages.
+- Parameters: none
+- Return: 200 on success, 401 for invalid credentials, 403 for denied scope, or 503 when validation could not be completed.
+- Details: 200 on success, 401 for invalid credentials, 403 for denied scope, or 503 when validation could not be completed.
 
 ### themis::OpaAdapter
 
@@ -4835,17 +5197,33 @@ Exact model backend not verifiable from final document text alone.
 - Details: p Input parameter. p Input parameter. std::length_error if an error occurs. Calls: lock(), size(), std::to_string(), push_back(), emitPolicyAudit().
 
 #### `Decision authorize(const std::string &user_id, const std::string &action, const std::string &resource_path, const std::optional< std::string > &client_ip=std::nullopt, const std::optional< std::string > &user_agent=std::nullopt) const`
-- Source: `include/server/policy_engine.h`:136
-- Brief: n/a
+- Source: `include/server/policy_engine.h`:146
+- Brief: Authorizes a request using the existing empty-policy default.
 - Parameters:
-  - `user_id` (const std::string &): n/a
-  - `action` (const std::string &): n/a
-  - `resource_path` (const std::string &): n/a
-  - `client_ip` (const std::optional< std::string > &): n/a
-  - `user_agent` (const std::optional< std::string > &): n/a
+  - `user_id` (const std::string &): Authenticated user identifier.
+  - `action` (const std::string &): Requested action.
+  - `resource_path` (const std::string &): Requested resource path.
+  - `client_ip` (const std::optional< std::string > &): Optional client IP used by policy conditions.
+  - `user_agent` (const std::optional< std::string > &): Optional user agent used by policy conditions.
+- Return: The matching policy decision, or the legacy default-allow decision when no local policies are configured.
+- Details: user_id Authenticated user identifier. action Requested action. resource_path Requested resource path. client_ip Optional client IP used by policy conditions. user_agent Optional user agent used by policy conditions. The matching policy decision, or the legacy default-allow decision when no local policies are configured.
+
+#### `Decision authorizeWithEmptyPolicyDefault(const std::string &user_id, const std::string &action, const std::string &resource_path, const std::optional< std::string > &client_ip, const std::optional< std::string > &user_agent, bool allow_when_empty, bool exact_resource_match=false) const`
+- Source: `include/server/policy_engine.h`:167
+- Brief: Authorizes a request with an explicit empty-policy decision.
+- Parameters:
+  - `user_id` (const std::string &): Authenticated user identifier.
+  - `action` (const std::string &): Requested action.
+  - `resource_path` (const std::string &): Requested resource path.
+  - `client_ip` (const std::optional< std::string > &): Optional client IP used by policy conditions.
+  - `user_agent` (const std::optional< std::string > &): Optional user agent used by policy conditions.
+  - `allow_when_empty` (bool): When false, an unavailable OPA evaluator and empty local policy set produce a denial.
+  - `exact_resource_match` (bool): When true, a local rule must list the resource exactly or use "*" instead of relying on prefix matching.
+- Return: The external or local policy decision. OPA decisions take precedence; unavailable OPA falls back to local rules and then applies the requested empty-policy behavior.
+- Details: user_id Authenticated user identifier. action Requested action. resource_path Requested resource path. client_ip Optional client IP used by policy conditions. user_agent Optional user agent used by policy conditions. allow_when_empty When false, an unavailable OPA evaluator and empty local policy set produce a denial. exact_resource_match When true, a local rule must list the resource exactly or use "*" instead of relying on prefix matching. The external or local policy decision. OPA decisions take precedence; unavailable OPA falls back to local rules and then applies the requested empty-policy behavior.
 
 #### `std::optional< Policy > fromJson(const nlohmann::json &j)`
-- Source: `include/server/policy_engine.h`:170
+- Source: `include/server/policy_engine.h`:204
 - Brief: From Json.
 - Parameters:
   - `j` (const nlohmann::json &): Input parameter.
@@ -4853,7 +5231,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: j Input parameter. Return value. j Input parameter. Return value. Calls: value(), contains(), insert(), push_back(), std::string(), THEMIS_WARN().
 
 #### `const Metrics & getMetrics() const`
-- Source: `include/server/policy_engine.h`:142
+- Source: `include/server/policy_engine.h`:176
 - Brief: n/a
 - Parameters: none
 
@@ -4874,7 +5252,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: path Input parameter. err Input/output parameter. True when the operation succeeds. Calls: size(), compare(), ends_with(), YAML::LoadFile(), insert(), push_back(), THEMIS_WARN(), IsSequence().
 
 #### `bool matchAction(const Policy &p, const std::string &action) const`
-- Source: `include/server/policy_engine.h`:186
+- Source: `include/server/policy_engine.h`:220
 - Brief: Match Action.
 - Parameters:
   - `p` (const Policy &): Input parameter.
@@ -4883,7 +5261,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: p Input parameter. action Input parameter. True when the operation succeeds.
 
 #### `bool matchConditions(const Policy &p, const std::optional< std::string > &client_ip, const std::optional< std::string > &user_agent) const`
-- Source: `include/server/policy_engine.h`:201
+- Source: `include/server/policy_engine.h`:235
 - Brief: Match Conditions.
 - Parameters:
   - `p` (const Policy &): Input parameter.
@@ -4893,7 +5271,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: p Input parameter. client_ip Input parameter. user_agent Input parameter. True when the operation succeeds.
 
 #### `bool matchResource(const Policy &p, const std::string &resource_path) const`
-- Source: `include/server/policy_engine.h`:193
+- Source: `include/server/policy_engine.h`:227
 - Brief: Match Resource.
 - Parameters:
   - `p` (const Policy &): Input parameter.
@@ -4902,7 +5280,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: p Input parameter. resource_path Path to the resource. True when the operation succeeds.
 
 #### `bool matchSubject(const Policy &p, const std::string &user_id) const`
-- Source: `include/server/policy_engine.h`:179
+- Source: `include/server/policy_engine.h`:213
 - Brief: Match Subject.
 - Parameters:
   - `p` (const Policy &): Input parameter.
@@ -4934,14 +5312,14 @@ Exact model backend not verifiable from final document text alone.
   - `err` (std::string *): n/a
 
 #### `void setAuditLogger(utils::AuditLogger *logger)`
-- Source: `include/server/policy_engine.h`:149
+- Source: `include/server/policy_engine.h`:183
 - Brief: Set Audit Logger.
 - Parameters:
   - `logger` (utils::AuditLogger *): Input/output parameter.
 - Details: logger Input/output parameter. Implements setAuditLogger without additional internal calls.
 
 #### `void setOpaEvaluator(IPolicyEvaluator *evaluator)`
-- Source: `include/server/policy_engine.h`:156
+- Source: `include/server/policy_engine.h`:190
 - Brief: Set Opa Evaluator.
 - Parameters:
   - `evaluator` (IPolicyEvaluator *): Input/output parameter.
@@ -4955,7 +5333,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: policies Input parameter. policies Input parameter. Calls: size(), lock(), std::move(), emitPolicyAudit(), std::to_string().
 
 #### `nlohmann::json toJson(const Policy &p)`
-- Source: `include/server/policy_engine.h`:164
+- Source: `include/server/policy_engine.h`:198
 - Brief: To Json.
 - Parameters:
   - `p` (const Policy &): Input parameter.
@@ -5618,127 +5996,138 @@ Exact model backend not verifiable from final document text alone.
 ### themis::core::test
 
 #### `TEST(GrpcCoreService, AQLEngineAlias_CompilesAsIQueryEngine)`
-- Source: `tests/server/test_grpc_core_service.cpp`:260
+- Source: `tests/server/test_grpc_core_service.cpp`:268
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GrpcCoreService): n/a
   - `<unnamed>` (AQLEngineAlias_CompilesAsIQueryEngine): n/a
 
 #### `TEST(GrpcCoreService, Constructor_ThrowsWhenFnReturnsNullptr)`
-- Source: `tests/server/test_grpc_core_service.cpp`:141
+- Source: `tests/server/test_grpc_core_service.cpp`:149
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GrpcCoreService): n/a
   - `<unnamed>` (Constructor_ThrowsWhenFnReturnsNullptr): n/a
 
 #### `TEST(GrpcCoreService, Constructor_ThrowsWhenFnThrows)`
-- Source: `tests/server/test_grpc_core_service.cpp`:155
+- Source: `tests/server/test_grpc_core_service.cpp`:163
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GrpcCoreService): n/a
   - `<unnamed>` (Constructor_ThrowsWhenFnThrows): n/a
 
 #### `TEST(GrpcCoreService, Constructor_ThrowsWhenNoFnAndNoStubs)`
-- Source: `tests/server/test_grpc_core_service.cpp`:128
+- Source: `tests/server/test_grpc_core_service.cpp`:136
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GrpcCoreService): n/a
   - `<unnamed>` (Constructor_ThrowsWhenNoFnAndNoStubs): n/a
 
 #### `TEST(GrpcCoreService, ServiceInstanceFn_Overwrite)`
-- Source: `tests/server/test_grpc_core_service.cpp`:170
+- Source: `tests/server/test_grpc_core_service.cpp`:178
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GrpcCoreService): n/a
   - `<unnamed>` (ServiceInstanceFn_Overwrite): n/a
 
 #### `TEST(GrpcCoreService, ServiceInstanceFn_RoundTrip)`
-- Source: `tests/server/test_grpc_core_service.cpp`:113
+- Source: `tests/server/test_grpc_core_service.cpp`:121
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GrpcCoreService): n/a
   - `<unnamed>` (ServiceInstanceFn_RoundTrip): n/a
 
 #### `TEST(GrpcCoreService, Source_AQLHandlersPresent)`
-- Source: `tests/server/test_grpc_core_service.cpp`:229
+- Source: `tests/server/test_grpc_core_service.cpp`:237
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GrpcCoreService): n/a
   - `<unnamed>` (Source_AQLHandlersPresent): n/a
 
 #### `TEST(GrpcCoreService, Source_BatchHandlersPresent)`
-- Source: `tests/server/test_grpc_core_service.cpp`:208
+- Source: `tests/server/test_grpc_core_service.cpp`:216
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GrpcCoreService): n/a
   - `<unnamed>` (Source_BatchHandlersPresent): n/a
 
 #### `TEST(GrpcCoreService, Source_CRUDHandlersPresent)`
-- Source: `tests/server/test_grpc_core_service.cpp`:197
+- Source: `tests/server/test_grpc_core_service.cpp`:205
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GrpcCoreService): n/a
   - `<unnamed>` (Source_CRUDHandlersPresent): n/a
 
 #### `TEST(GrpcCoreService, Source_GetStatusPresent)`
-- Source: `tests/server/test_grpc_core_service.cpp`:249
+- Source: `tests/server/test_grpc_core_service.cpp`:257
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GrpcCoreService): n/a
   - `<unnamed>` (Source_GetStatusPresent): n/a
 
 #### `TEST(GrpcCoreService, Source_ScanCollectionPresent)`
-- Source: `tests/server/test_grpc_core_service.cpp`:238
+- Source: `tests/server/test_grpc_core_service.cpp`:246
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GrpcCoreService): n/a
   - `<unnamed>` (Source_ScanCollectionPresent): n/a
 
 #### `TEST(GrpcCoreService, Source_StubNoteRemoved)`
-- Source: `tests/server/test_grpc_core_service.cpp`:182
+- Source: `tests/server/test_grpc_core_service.cpp`:190
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GrpcCoreService): n/a
   - `<unnamed>` (Source_StubNoteRemoved): n/a
 
 #### `TEST(GrpcCoreService, Source_TransactionHandlersPresent)`
-- Source: `tests/server/test_grpc_core_service.cpp`:219
+- Source: `tests/server/test_grpc_core_service.cpp`:227
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GrpcCoreService): n/a
   - `<unnamed>` (Source_TransactionHandlersPresent): n/a
 
 #### `TEST(GrpcCoreService, StorageKey_BasicJoin)`
-- Source: `tests/server/test_grpc_core_service.cpp`:86
+- Source: `tests/server/test_grpc_core_service.cpp`:94
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GrpcCoreService): n/a
   - `<unnamed>` (StorageKey_BasicJoin): n/a
 
 #### `TEST(GrpcCoreService, StorageKey_EmptyCollectionPrefix)`
-- Source: `tests/server/test_grpc_core_service.cpp`:97
+- Source: `tests/server/test_grpc_core_service.cpp`:105
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GrpcCoreService): n/a
   - `<unnamed>` (StorageKey_EmptyCollectionPrefix): n/a
 
 #### `TEST(GrpcCoreService, StorageKey_Injectivity)`
-- Source: `tests/server/test_grpc_core_service.cpp`:103
+- Source: `tests/server/test_grpc_core_service.cpp`:111
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GrpcCoreService): n/a
   - `<unnamed>` (StorageKey_Injectivity): n/a
 
 #### `std::string readFile(const std::filesystem::path &p)`
-- Source: `tests/server/test_grpc_core_service.cpp`:75
+- Source: `tests/server/test_grpc_core_service.cpp`:83
 - Brief: n/a
 - Parameters:
   - `p` (const std::filesystem::path &): n/a
 
 #### `std::filesystem::path repoRoot()`
-- Source: `tests/server/test_grpc_core_service.cpp`:73
+- Source: `tests/server/test_grpc_core_service.cpp`:81
 - Brief: n/a
 - Parameters: none
+
+### themis::detail
+
+#### `AuthMiddleware::AuthResult authorizeKerberosPrincipal(const std::string &principal, const std::vector< std::string > &roles, std::string_view required_scope, const std::unordered_map< std::string, std::vector< std::string > > &role_scope_map)`
+- Source: `src/server/kerberos_scope_decision.h`:11
+- Brief: n/a
+- Parameters:
+  - `principal` (const std::string &): n/a
+  - `roles` (const std::vector< std::string > &): n/a
+  - `required_scope` (std::string_view): n/a
+  - `role_scope_map` (const std::unordered_map< std::string, std::vector< std::string > > &): n/a
 
 ### themis::pitr::PITRServiceImpl
 
@@ -6437,7 +6826,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: op Input parameter. Return value. Implements defaultCostFor without additional internal calls.
 
 #### `std::string extractContentFsPk(const http::request< http::string_body > &req)`
-- Source: `src/server/http_server.cpp`:16262
+- Source: `src/server/http_server.cpp`:18000
 - Brief: ── ContentFS HTTP handlers ───────────────────────────────────────────────── These wrap ContentFS (binary blob storage) over HTTP: PUT /api/v1/content/fs/{pk} — store blob (body = raw bytes, Content-Type header used as MIME) GET /api/v1/content/fs/{pk} — retrieve blob HEAD /api/v1/content/fs/{pk} — metadata only (no body) DELETE /api/v1/content/fs/{pk} — remove blob
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -6471,6 +6860,22 @@ Exact model backend not verifiable from final document text alone.
 - Return: Return value.
 - Details: req Input parameter. auth Input parameter. Return value. Calls: isEnabled(), empty(), AuthMiddleware::extractBearerToken(), std::string_view(), data(), size(), validateToken().
 
+#### `const RouteAuthPolicy * findRouteAuthPolicy(std::string_view name) noexcept`
+- Source: `include/server/route_auth_policy.h`:49
+- Brief: Look up a registered policy by dispatcher identifier.
+- Parameters:
+  - `name` (std::string_view): Exact, case-sensitive enum identifier.
+- Return: Borrowed immutable policy, or nullptr for an unknown identifier.
+- Details: name Exact, case-sensitive enum identifier. Borrowed immutable policy, or nullptr for an unknown identifier.
+
+#### `const RouteAuthPolicy * http2StreamAuthPolicy(std::string_view path) noexcept`
+- Source: `include/server/route_auth_policy.h`:85
+- Brief: Find an exact native HTTP/2 CDC subscription policy.
+- Parameters:
+  - `path` (std::string_view): Request target; query strings and descendants are not aliases.
+- Return: Borrowed immutable policy, or nullptr for an unregistered target.
+- Details: path Request target; query strings and descendants are not aliases. Borrowed immutable policy, or nullptr for an unregistered target.
+
 #### `bool isBase64(unsigned char c)`
 - Source: `src/server/wasm_handler_registry.cpp`:129
 - Brief: Is Base64.
@@ -6478,6 +6883,14 @@ Exact model backend not verifiable from final document text alone.
   - `c` (unsigned char): Input parameter.
 - Return: True when the operation succeeds.
 - Details: c Input parameter. True when the operation succeeds. Calls: isalnum().
+
+#### `bool isMaintenanceResource(std::string_view resource) noexcept`
+- Source: `include/server/route_auth_policy.h`:61
+- Brief: Test whether a resource belongs to the maintenance policy boundary.
+- Parameters:
+  - `resource` (std::string_view): Canonical path without a query string.
+- Return: True only for the maintenance root or its descendants, not lookalikes.
+- Details: resource Canonical path without a query string. True only for the maintenance root or its descendants, not lookalikes.
 
 #### `bool isServerFailClosedClass(ServerErrorClass ec) noexcept`
 - Source: `include/server/server_api_contract.h`:243
@@ -6508,7 +6921,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: s Input parameter. Return value. Calls: std::transform(), begin(), end(), std::tolower().
 
 #### `nlohmann::json makeStartupCapabilityReport(ServerActivationProfile profile, const ProfileResolutionResult &profile_resolution, const ServerBuildCapabilities &build_capabilities, const ServerRuntimeFeatureRequests &runtime_requests, const ServerProfileValidationResult &validation, bool allow_degraded_build, bool production_mode)`
-- Source: `include/server/server_activation_profile.h`:394
+- Source: `include/server/server_activation_profile.h`:393
 - Brief: Build machine-readable startup capability report payload.
 - Parameters:
   - `profile` (ServerActivationProfile): Active profile.
@@ -6522,7 +6935,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: The report captures selected profile, build capabilities, runtime requests, validation status, and startup mode flags and is intended for structured logs. profile Active profile. profile_resolution Profile resolution metadata. build_capabilities Compile-time capabilities. runtime_requests Runtime feature requests. validation Validation output for the current startup stage. allow_degraded_build Whether degraded override was requested. production_mode Whether production mode detection is active. JSON object suitable for structured startup logging.
 
 #### `bool nearly_equal(double lhs, double rhs, double abs_epsilon=1e-12, double rel_epsilon=1e-9)`
-- Source: `src/server/query_api_handler.cpp`:111
+- Source: `src/server/query_api_handler.cpp`:151
 - Brief: n/a
 - Parameters:
   - `lhs` (double): n/a
@@ -6583,7 +6996,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: plan Input parameter. explanation Input parameter. Return value.
 
 #### `void portable_gmtime_r_impl(const time_t *t, std::tm *out)`
-- Source: `src/server/query_api_handler.cpp`:103
+- Source: `src/server/query_api_handler.cpp`:143
 - Brief: Portable gmtime r impl.
 - Parameters:
   - `t` (const time_t *): Input parameter.
@@ -6591,12 +7004,26 @@ Exact model backend not verifiable from final document text alone.
 - Details: t Input parameter. out Input/output parameter. Calls: gmtime_s(), gmtime_r().
 
 #### `time_t portable_mkgmtime_impl(std::tm const *tmin)`
-- Source: `src/server/query_api_handler.cpp`:89
+- Source: `src/server/query_api_handler.cpp`:129
 - Brief: Portable time conversion helpers (static).
 - Parameters:
   - `tmin` (std::tm const *): Input parameter.
 - Return: Return value.
 - Details: tmin Input parameter. Return value. Calls: _mkgmtime(), timegm().
+
+#### `std::optional< std::string > processEnvLookup(std::string_view name)`
+- Source: `include/server/server_listen_settings.h`:68
+- Brief: Default EnvLookupFn backed by std::getenv.
+- Parameters:
+  - `name` (std::string_view): n/a
+
+#### `GrpcListenResolution resolveGrpcListenSettings(const EnvLookupFn &env)`
+- Source: `include/server/server_listen_settings.h`:308
+- Brief: Resolve the gRPC listener and the gRPC-Web proxy backend from the environment.
+- Parameters:
+  - `env` (const EnvLookupFn &): Environment lookup; may be empty. Empty values are treated as unset.
+- Return: ok == false with an error naming the variable when the port is not an integer in 1..65535. Pure function; never throws for bad input.
+- Details: Value Environment Default bind host THEMIS_WAL_GRPC_HOST 0.0.0.0 port THEMIS_WAL_GRPC_PORT 50051 gRPC-Web backend THEMIS_GRPC_WEB_BACKEND 127.0.0.1:<port> The gRPC-Web proxy (POST /grpc-web/* on the HTTP port) forwards to the in-process gRPC server, so its default backend follows THEMIS_WAL_GRPC_PORT. When the gRPC host is a concrete address (not a wildcard), the proxy targets that address instead of loopback. env Environment lookup; may be empty. Empty values are treated as unset. ok == false with an error naming the variable when the port is not an integer in 1..65535. Pure function; never throws for bad input.
 
 #### `ProfileResolutionResult resolveServerActivationProfile(const std::optional< std::string > &cli_profile, const std::optional< nlohmann::json > &config, const std::optional< std::string > &env_profile, const std::string &default_profile)`
 - Source: `include/server/server_activation_profile.h`:182
@@ -6608,6 +7035,26 @@ Exact model backend not verifiable from final document text alone.
   - `default_profile` (const std::string &): Compile-time default profile from build configuration.
 - Return: Resolution metadata with source/value or a descriptive error.
 - Details: Resolution precedence is: CLI argument > config file > environment variable > compile-time default profile. cli_profile Optional CLI profile override (e.g. server-profile). config Optional parsed runtime config. env_profile Optional profile from THEMIS_SERVER_PROFILE. default_profile Compile-time default profile from build configuration. Resolution metadata with source/value or a descriptive error.
+
+#### `std::optional< std::string > resolveServerConfigPath(const std::optional< std::string > &cli_config, const EnvLookupFn &env)`
+- Source: `include/server/server_listen_settings.h`:262
+- Brief: Resolve the explicit config file path.
+- Parameters:
+  - `cli_config` (const std::optional< std::string > &): Value of --config, if given.
+  - `env` (const EnvLookupFn &): Environment lookup; may be empty. Empty values are treated as unset.
+- Return: Explicit config path, or std::nullopt when none was requested. An explicit path that cannot be read must be treated as a startup error by the caller (fail fast instead of silently using defaults).
+- Details: Precedence: --config CLI value > THEMIS_CONFIG environment variable. When neither is set, the caller falls back to its default search paths. cli_config Value of --config, if given. env Environment lookup; may be empty. Empty values are treated as unset. Explicit config path, or std::nullopt when none was requested. An explicit path that cannot be read must be treated as a startup error by the caller (fail fast instead of silently using defaults).
+
+#### `ServerListenResolution resolveServerListenSettings(const ServerListenCliOverrides &cli, const EnvLookupFn &env, const std::optional< nlohmann::json > &config, const ServerListenDefaults &defaults={})`
+- Source: `include/server/server_listen_settings.h`:151
+- Brief: Resolve host, port, data directory and worker threads for themis_server.
+- Parameters:
+  - `cli` (const ServerListenCliOverrides &): Values explicitly provided on the command line.
+  - `env` (const EnvLookupFn &): Environment lookup; may be empty to ignore the environment. Empty variable values are treated as unset.
+  - `config` (const std::optional< nlohmann::json > &): Parsed config file (JSON or YAML converted to JSON), if any.
+  - `defaults` (const ServerListenDefaults &): Built-in defaults used when no other source supplies a value.
+- Return: Resolution with effective settings and per-value source labels (cli, env.<NAME>, config.<path>, default). ok is false and error names the offending source when a port is outside 1..65535, a numeric value is malformed, or a config value has the wrong type.
+- Details: Precedence per value: CLI > environment > config file > built-in default. This lets container images ship a default config file while operators still override individual values with -e THEMIS_PORT=... or --port. Value CLI Environment Config key host --host THEMIS_HOST server.host port --port THEMIS_PORT server.port data directory --data-dir THEMIS_DATA_DIR storage.rocksdb_path worker threads --threads THEMIS_WORKER_THREADS server.worker_threads cli Values explicitly provided on the command line. env Environment lookup; may be empty to ignore the environment. Empty variable values are treated as unset. config Parsed config file (JSON or YAML converted to JSON), if any. defaults Built-in defaults used when no other source supplies a value. Resolution with effective settings and per-value source labels (cli, env.<NAME>, config.<path>, default). ok is false and error names the offending source when a port is outside 1..65535, a numeric value is malformed, or a config value has the wrong type. Pure function; does not throw for malformed input and is thread-safe as long as env is thread-safe.
 
 #### `std::string timePointToISO8601(std::chrono::system_clock::time_point tp)`
 - Source: `src/server/session_api_handler.cpp`:70
@@ -6640,7 +7087,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: body Input parameter. True when the operation succeeds. Calls: validateStringLength(), std::string().
 
 #### `ServerProfileValidationResult validateHsmRuntimeForProfile(ServerActivationProfile profile, bool stub_provider_active, bool explicit_stub_opt_in)`
-- Source: `include/server/server_activation_profile.h`:358
+- Source: `include/server/server_activation_profile.h`:357
 - Brief: Enforce HSM runtime policy for the selected profile.
 - Parameters:
   - `profile` (ServerActivationProfile): Selected activation profile.
@@ -6676,6 +7123,14 @@ Exact model backend not verifiable from final document text alone.
   - `table` (std::string_view): Input parameter.
 - Return: True when the operation succeeds.
 - Details: table Input parameter. True when the operation succeeds. Calls: validateTxnField(), validatePathSegment(), std::string().
+
+#### `const RouteAuthPolicy * websocketAuthPolicy(std::string_view path) noexcept`
+- Source: `include/server/route_auth_policy.h`:73
+- Brief: Registered WebSocket handshake boundaries (plain and TLS).
+- Parameters:
+  - `path` (std::string_view): Canonical upgrade path without a query string.
+- Return: Immutable policy or nullptr for an unregistered upgrade path.
+- Details: path Canonical upgrade path without a query string. Immutable policy or nullptr for an unregistered upgrade path.
 
 ### themis::server::APIGateway
 
@@ -6751,8 +7206,8 @@ Exact model backend not verifiable from final document text alone.
   - `auth_context` (const AuthContext &): Input parameter.
 - Return: Return value.
 - Throws:
-  - Error: if an error occurs.
-- Details: query Input parameter. auth_context Input parameter. Return value. query Input parameter. auth_context Input parameter. Return value. Error if an error occurs. Calls: spdlog::info(), executeQuery(), spdlog::error(), what().
+  - ApiGatewayError: if federation is disabled or no shard router is configured.
+- Details: query Input parameter. auth_context Input parameter. Return value. query Input parameter. auth_context Input parameter. Return value. ApiGatewayError if federation is disabled or no shard router is configured. Calls: spdlog::info(), executeQuery(), spdlog::error(), what().
 
 #### `http::response< http::string_body > executeLocal(const http::request< http::string_body > &req, std::function< http::response< http::string_body >(const http::request< http::string_body > &)> handler)`
 - Source: `include/server/api_gateway.h`:206
@@ -7745,26 +8200,26 @@ Exact model backend not verifiable from final document text alone.
 ### themis::server::AuthMiddleware
 
 #### `AuthMiddleware()`
-- Source: `include/server/auth_middleware.h`:98
+- Source: `include/server/auth_middleware.h`:127
 - Brief: n/a
 - Parameters: none
 
 #### `void addApiKeyCredential(const auth::ApiKeyCredential &credential)`
-- Source: `include/server/auth_middleware.h`:126
+- Source: `include/server/auth_middleware.h`:155
 - Brief: Add Api Key Credential.
 - Parameters:
   - `credential` (const auth::ApiKeyCredential &): Input parameter.
 - Details: credential Input parameter. credential Input parameter. Calls: lock(), THEMIS_WARN(), addCredential().
 
 #### `void addToken(const TokenConfig &config)`
-- Source: `include/server/auth_middleware.h`:143
+- Source: `include/server/auth_middleware.h`:172
 - Brief: Add Token.
 - Parameters:
   - `config` (const TokenConfig &): Input parameter.
 - Details: config Input parameter. config Input parameter. Calls: lock(), THEMIS_INFO(), size().
 
 #### `AuthResult authorize(std::string_view token, std::string_view required_scope) const`
-- Source: `include/server/auth_middleware.h`:163
+- Source: `include/server/auth_middleware.h`:192
 - Brief: Authorize an access control context.
 - Parameters:
   - `token` (std::string_view): Input parameter.
@@ -7773,7 +8228,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: token Input parameter. required_scope Input parameter. True when the context is authorized.
 
 #### `AuthResult authorizeViaApiKey(std::string_view combined_token, std::string_view required_scope) const`
-- Source: `include/server/auth_middleware.h`:293
+- Source: `include/server/auth_middleware.h`:325
 - Brief: Authorize Via Api Key.
 - Parameters:
   - `combined_token` (std::string_view): Input parameter.
@@ -7782,7 +8237,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: combined_token Input parameter. required_scope Input parameter. Return value.
 
 #### `AuthResult authorizeViaJWT(std::string_view token, std::string_view required_scope) const`
-- Source: `include/server/auth_middleware.h`:269
+- Source: `include/server/auth_middleware.h`:301
 - Brief: Authorize Via JWT.
 - Parameters:
   - `token` (std::string_view): Input parameter.
@@ -7791,7 +8246,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: token Input parameter. required_scope Input parameter. Return value.
 
 #### `AuthResult authorizeViaKerberos(std::string_view token, std::string_view required_scope) const`
-- Source: `include/server/auth_middleware.h`:277
+- Source: `include/server/auth_middleware.h`:309
 - Brief: Authorize Via Kerberos.
 - Parameters:
   - `token` (std::string_view): Input parameter.
@@ -7800,7 +8255,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: token Input parameter. required_scope Input parameter. Return value.
 
 #### `AuthResult authorizeViaMTLS(std::string_view cert_pem, std::string_view required_scope) const`
-- Source: `include/server/auth_middleware.h`:285
+- Source: `include/server/auth_middleware.h`:317
 - Brief: Authorize Via MTLS.
 - Parameters:
   - `cert_pem` (std::string_view): Input parameter.
@@ -7809,41 +8264,41 @@ Exact model backend not verifiable from final document text alone.
 - Details: cert_pem Input parameter. required_scope Input parameter. Return value.
 
 #### `void clearTokens()`
-- Source: `include/server/auth_middleware.h`:152
+- Source: `include/server/auth_middleware.h`:181
 - Brief: Clear Tokens.
 - Parameters: none
 - Details: Calls: lock(), clear().
 
 #### `void enableApiKeyAuth(const ApiKeyConfig &config=ApiKeyConfig::defaults())`
-- Source: `include/server/auth_middleware.h`:120
+- Source: `include/server/auth_middleware.h`:149
 - Brief: Enable Api Key Auth.
 - Parameters:
   - `config` (const ApiKeyConfig &): Input parameter.
 - Details: config Input parameter. Calls: lock(), THEMIS_INFO().
 
 #### `void enableJWT(const JWTConfig &config)`
-- Source: `include/server/auth_middleware.h`:106
+- Source: `include/server/auth_middleware.h`:135
 - Brief: Enable JWT.
 - Parameters:
   - `config` (const JWTConfig &): Input parameter.
 - Details: config Input parameter. config Input parameter. Calls: lock(), empty(), loadRoleScopeMapping(), THEMIS_INFO().
 
 #### `void enableKerberos(const auth::KerberosConfig &config)`
-- Source: `include/server/auth_middleware.h`:112
+- Source: `include/server/auth_middleware.h`:141
 - Brief: Enable Kerberos.
 - Parameters:
   - `config` (const auth::KerberosConfig &): Input parameter.
 - Details: config Input parameter. config Input parameter. Calls: lock(), initialize(), THEMIS_ERROR(), reset(), loadRoleScopeMapping(), THEMIS_INFO().
 
 #### `void enableMTLS(const auth::MTLSAuthenticator::Config &config)`
-- Source: `include/server/auth_middleware.h`:118
+- Source: `include/server/auth_middleware.h`:147
 - Brief: Enable MTLS.
 - Parameters:
   - `config` (const auth::MTLSAuthenticator::Config &): Input parameter.
 - Details: config Input parameter. config Input parameter. Calls: lock(), THEMIS_INFO().
 
 #### `void enableUSBAdminAuth(const std::string &mount_path="/mnt/themis-admin", const std::vector< std::string > &protected_scopes={})`
-- Source: `include/server/auth_middleware.h`:134
+- Source: `include/server/auth_middleware.h`:163
 - Brief: Enable USBAdmin Auth.
 - Parameters:
   - `mount_path` (const std::string &): Path to the mount.
@@ -7851,7 +8306,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: mount_path Path to the mount. protected_scopes Input parameter. Calls: lock(), empty(), initialize(), THEMIS_INFO(), size().
 
 #### `std::optional< std::string > extractBearerToken(std::string_view auth_header)`
-- Source: `include/server/auth_middleware.h`:184
+- Source: `include/server/auth_middleware.h`:213
 - Brief: Extract Bearer Token.
 - Parameters:
   - `auth_header` (std::string_view): Input parameter.
@@ -7859,7 +8314,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: auth_header Input parameter. Return value. auth_header Input parameter. Return value. Calls: size(), substr(), token(), find_first_not_of(), find_last_not_of().
 
 #### `std::optional< AuthContext > extractContext(std::string_view token) const`
-- Source: `include/server/auth_middleware.h`:177
+- Source: `include/server/auth_middleware.h`:206
 - Brief: Extract Context.
 - Parameters:
   - `token` (std::string_view): Input parameter.
@@ -7867,12 +8322,12 @@ Exact model backend not verifiable from final document text alone.
 - Details: token Input parameter. Return value.
 
 #### `const Metrics & getMetrics() const`
-- Source: `include/server/auth_middleware.h`:194
+- Source: `include/server/auth_middleware.h`:224
 - Brief: n/a
 - Parameters: none
 
 #### `bool isAdminScope(std::string_view scope) const`
-- Source: `include/server/auth_middleware.h`:252
+- Source: `include/server/auth_middleware.h`:284
 - Brief: Is Admin Scope.
 - Parameters:
   - `scope` (std::string_view): Input parameter.
@@ -7880,40 +8335,40 @@ Exact model backend not verifiable from final document text alone.
 - Details: scope Input parameter. True when the operation succeeds.
 
 #### `bool isEnabled() const`
-- Source: `include/server/auth_middleware.h`:200
+- Source: `include/server/auth_middleware.h`:230
 - Brief: Is Enabled.
 - Parameters: none
 - Return: True when the operation succeeds.
 - Details: True when the operation succeeds.
 
 #### `bool isUSBAdminReady() const`
-- Source: `include/server/auth_middleware.h`:206
+- Source: `include/server/auth_middleware.h`:236
 - Brief: Is USBAdmin Ready.
 - Parameters: none
 - Return: True when the operation succeeds.
 - Details: True when the operation succeeds.
 
 #### `void loadRoleScopeMapping()`
-- Source: `include/server/auth_middleware.h`:298
+- Source: `include/server/auth_middleware.h`:330
 - Brief: Load Role Scope Mapping.
 - Parameters: none
 
 #### `void removeApiKeyCredential(const std::string &key_id)`
-- Source: `include/server/auth_middleware.h`:132
+- Source: `include/server/auth_middleware.h`:161
 - Brief: Remove Api Key Credential.
 - Parameters:
   - `key_id` (const std::string &): Identifier of the key.
 - Details: key_id Identifier of the key. key_id Identifier of the key. Calls: lock(), removeCredential().
 
 #### `void removeToken(std::string_view token)`
-- Source: `include/server/auth_middleware.h`:148
+- Source: `include/server/auth_middleware.h`:177
 - Brief: Remove Token.
 - Parameters:
   - `token` (std::string_view): Input parameter.
 - Details: token Input parameter. token Input parameter. Calls: lock(), erase(), std::string().
 
 #### `bool roleGrantsScope(const std::vector< std::string > &roles, std::string_view required_scope) const`
-- Source: `include/server/auth_middleware.h`:260
+- Source: `include/server/auth_middleware.h`:292
 - Brief: Role Grants Scope.
 - Parameters:
   - `roles` (const std::vector< std::string > &): Input parameter.
@@ -7922,35 +8377,40 @@ Exact model backend not verifiable from final document text alone.
 - Details: roles Input parameter. required_scope Input parameter. True when the operation succeeds.
 
 #### `void setJWKSForTesting(const nlohmann::json &jwks)`
-- Source: `include/server/auth_middleware.h`:212
+- Source: `include/server/auth_middleware.h`:242
 - Brief: Set JWKSFor Testing.
 - Parameters:
   - `jwks` (const nlohmann::json &): Input parameter.
 - Details: jwks Input parameter.
 
 #### `void setRoleScopeMapping(std::unordered_map< std::string, std::vector< std::string > > mapping)`
-- Source: `include/server/auth_middleware.h`:154
+- Source: `include/server/auth_middleware.h`:183
 - Brief: n/a
 - Parameters:
   - `mapping` (std::unordered_map< std::string, std::vector< std::string > >): n/a
 
 #### `AuthResult validateToken(std::string_view token) const`
-- Source: `include/server/auth_middleware.h`:170
+- Source: `include/server/auth_middleware.h`:199
 - Brief: Validate Token.
 - Parameters:
   - `token` (std::string_view): Input parameter.
 - Return: Return value.
 - Details: token Input parameter. Return value.
 
+#### `AuthResult validatorUnavailable() const`
+- Source: `include/server/auth_middleware.h`:246
+- Brief: Record a sanitized outage event and return a fail-closed decision.
+- Parameters: none
+
 #### `~AuthMiddleware()`
-- Source: `include/server/auth_middleware.h`:100
+- Source: `include/server/auth_middleware.h`:129
 - Brief: n/a
 - Parameters: none
 
 ### themis::server::AuthMiddleware::ApiKeyConfig
 
 #### `ApiKeyConfig defaults()`
-- Source: `include/server/auth_middleware.h`:95
+- Source: `include/server/auth_middleware.h`:124
 - Brief: Defaults.
 - Parameters: none
 - Return: Return value.
@@ -7959,20 +8419,34 @@ Exact model backend not verifiable from final document text alone.
 ### themis::server::AuthMiddleware::AuthResult
 
 #### `AuthResult Denied(std::string msg)`
-- Source: `include/server/auth_middleware.h`:62
+- Source: `include/server/auth_middleware.h`:71
 - Brief: Denied.
 - Parameters:
   - `msg` (std::string): Input parameter.
 - Return: Return value.
 - Details: msg Input parameter. Return value. Calls: std::move().
 
+#### `AuthResult InvalidToken()`
+- Source: `include/server/auth_middleware.h`:78
+- Brief: Reject invalid credentials without exposing validator details.
+- Parameters: none
+- Return: Denied decision classified as InvalidCredentials (HTTP 401).
+- Details: Denied decision classified as InvalidCredentials (HTTP 401).
+
 #### `AuthResult OK(std::string_view uid, std::string_view tid="", std::vector< std::string > grps={})`
-- Source: `include/server/auth_middleware.h`:53
+- Source: `include/server/auth_middleware.h`:62
 - Brief: n/a
 - Parameters:
   - `uid` (std::string_view): n/a
   - `tid` (std::string_view): n/a
   - `grps` (std::vector< std::string >): n/a
+
+#### `unsigned httpStatus() const noexcept`
+- Source: `include/server/auth_middleware.h`:86
+- Brief: HTTP status for the decision, including retryable fail-closed outages.
+- Parameters: none
+- Return: 200 on success, 401 for invalid credentials, 403 for denied scope, or 503 when validation could not be completed.
+- Details: 200 on success, 401 for invalid credentials, 403 for denied scope, or 503 when validation could not be completed.
 
 ### themis::server::BackendEndpoint
 
@@ -8199,15 +8673,15 @@ Exact model backend not verifiable from final document text alone.
   - `graph_manager` (std::shared_ptr< PropertyGraphManager >): n/a
 
 #### `http::response< http::string_body > handleBufferFlush(const http::request< http::string_body > &req)`
-- Source: `include/server/buffer_api_handler.h`:92
-- Brief: Handle Buffer Flush.
+- Source: `include/server/buffer_api_handler.h`:103
+- Brief: Flush selected buffers.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
-- Return: Return value.
-- Details: req Input parameter. Return value.
+- Return: HTTP 500 on a vector flush failure, including reported partial progress; otherwise HTTP 200. Previously committed batches are not rolled back, and queued vector operations may already have committed.
+- Details: Handle Buffer Flush. req Borrowed JSON request optionally specifying buffer. HTTP 500 on a vector flush failure, including reported partial progress; otherwise HTTP 200. Previously committed batches are not rolled back, and queued vector operations may already have committed. Success is not an ANN consistency guarantee. req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleBufferStats(const http::request< http::string_body > &req)`
-- Source: `include/server/buffer_api_handler.h`:84
+- Source: `include/server/buffer_api_handler.h`:92
 - Brief: Handle Buffer Stats.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -8215,7 +8689,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleGraphAddBuffered(const http::request< http::string_body > &req)`
-- Source: `include/server/buffer_api_handler.h`:76
+- Source: `include/server/buffer_api_handler.h`:84
 - Brief: Handle Graph Add Buffered.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -8231,15 +8705,15 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleVectorAddBuffered(const http::request< http::string_body > &req)`
-- Source: `include/server/buffer_api_handler.h`:68
-- Brief: Handle Vector Add Buffered.
+- Source: `include/server/buffer_api_handler.h`:76
+- Brief: Enqueue a validated embedding in the vector buffer.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
-- Return: Return value.
-- Details: req Input parameter. Return value.
+- Return: HTTP 400 for invalid input, 503 for an unavailable index, 200 on enqueue, or 500 on a buffer error. A size-triggered flush failure may already have enqueued or committed the operation; do not resubmit it. An error stating "not enqueued" rejects the new operation before enqueue; a capacity flush may still have committed earlier operations.
+- Details: Handle Vector Add Buffered. req Borrowed JSON request with non-empty string pk and a finite numeric embedding array matching the initialized dimension. Explicit model_id is unsupported at request or metadata level. HTTP 400 for invalid input, 503 for an unavailable index, 200 on enqueue, or 500 on a buffer error. A size-triggered flush failure may already have enqueued or committed the operation; do not resubmit it. An error stating "not enqueued" rejects the new operation before enqueue; a capacity flush may still have committed earlier operations. Enqueue success is not a storage commit, ANN visibility, or a model-identity guarantee. This handler does not itself enforce auth. req Input parameter. Return value.
 
 #### `http::response< http::string_body > makeErrorResponse(http::status status, const std::string &message, const http::request< http::string_body > &req)`
-- Source: `include/server/buffer_api_handler.h`:126
+- Source: `include/server/buffer_api_handler.h`:137
 - Brief: Make Error Response.
 - Parameters:
   - `status` (http::status): Input parameter.
@@ -8249,7 +8723,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: status Input parameter. message Input parameter. req Input parameter. Return value.
 
 #### `http::response< http::string_body > makeResponse(http::status status, const json &body, const http::request< http::string_body > &req)`
-- Source: `include/server/buffer_api_handler.h`:114
+- Source: `include/server/buffer_api_handler.h`:125
 - Brief: Make Response.
 - Parameters:
   - `status` (http::status): Input parameter.
@@ -9002,7 +9476,7 @@ Exact model backend not verifiable from final document text alone.
 ### themis::server::ContentApiHandler
 
 #### `ContentApiHandler(std::shared_ptr< RocksDBWrapper > storage, std::shared_ptr< content::ContentManager > content_manager, std::shared_ptr< content::ContentProcessor > content_processor, std::shared_ptr< themis::AuthMiddleware > auth, std::shared_ptr< SecondaryIndexManager > secondary_index, std::shared_ptr< VectorIndexManager > vector_index)`
-- Source: `include/server/content_api_handler.h`:39
+- Source: `include/server/content_api_handler.h`:40
 - Brief: n/a
 - Parameters:
   - `storage` (std::shared_ptr< RocksDBWrapper >): n/a
@@ -9013,7 +9487,7 @@ Exact model backend not verifiable from final document text alone.
   - `vector_index` (std::shared_ptr< VectorIndexManager >): n/a
 
 #### `http::response< http::string_body > handleConfigGet(const http::request< http::string_body > &req)`
-- Source: `include/server/content_api_handler.h`:102
+- Source: `include/server/content_api_handler.h`:138
 - Brief: Handle Config Get.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -9021,7 +9495,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), get(), s(), begin(), end(), nlohmann::json::parse(), nlohmann::json::array(), setStatus().
 
 #### `http::response< http::string_body > handleConfigPut(const http::request< http::string_body > &req)`
-- Source: `include/server/content_api_handler.h`:109
+- Source: `include/server/content_api_handler.h`:145
 - Brief: Handle Config Put.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -9029,7 +9503,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), nlohmann::json::parse(), body(), get(), s(), begin(), end(), nlohmann::json::array().
 
 #### `http::response< http::string_body > handleContentFilterSchemaGet(const http::request< http::string_body > &req)`
-- Source: `include/server/content_api_handler.h`:116
+- Source: `include/server/content_api_handler.h`:152
 - Brief: Handle Content Filter Schema Get.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -9037,7 +9511,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: get(), s(), begin(), end(), nlohmann::json::parse(), nlohmann::json::object(), makeResponse(), dump().
 
 #### `http::response< http::string_body > handleContentFilterSchemaPut(const http::request< http::string_body > &req)`
-- Source: `include/server/content_api_handler.h`:123
+- Source: `include/server/content_api_handler.h`:159
 - Brief: Handle Content Filter Schema Put.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -9045,7 +9519,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: nlohmann::json::parse(), body(), is_object(), contains(), makeErrorResponse(), dump(), bytes(), begin().
 
 #### `http::response< http::string_body > handleEdgeWeightConfigGet(const http::request< http::string_body > &req)`
-- Source: `include/server/content_api_handler.h`:130
+- Source: `include/server/content_api_handler.h`:166
 - Brief: Handle Edge Weight Config Get.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -9053,7 +9527,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: get(), s(), begin(), end(), nlohmann::json::parse(), makeResponse(), dump(), makeErrorResponse().
 
 #### `http::response< http::string_body > handleEdgeWeightConfigPut(const http::request< http::string_body > &req)`
-- Source: `include/server/content_api_handler.h`:137
+- Source: `include/server/content_api_handler.h`:173
 - Brief: Handle Edge Weight Config Put.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -9061,7 +9535,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: nlohmann::json::parse(), body(), is_object(), contains(), makeErrorResponse(), begin(), end(), value().
 
 #### `http::response< http::string_body > handleEncryptionSchemaGet(const http::request< http::string_body > &req)`
-- Source: `include/server/content_api_handler.h`:144
+- Source: `include/server/content_api_handler.h`:180
 - Brief: Handle Encryption Schema Get.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -9069,7 +9543,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: get(), nlohmann::json::object(), makeResponse(), dump(), schema_json(), begin(), end(), nlohmann::json::parse().
 
 #### `http::response< http::string_body > handleEncryptionSchemaPut(const http::request< http::string_body > &req)`
-- Source: `include/server/content_api_handler.h`:151
+- Source: `include/server/content_api_handler.h`:187
 - Brief: Handle Encryption Schema Put.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -9077,23 +9551,41 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: nlohmann::json::parse(), body(), contains(), is_object(), makeErrorResponse(), items(), validateStringLength(), validatePathSegment().
 
 #### `http::response< http::string_body > handleFulltextSearch(const http::request< http::string_body > &req)`
-- Source: `include/server/content_api_handler.h`:95
-- Brief: Handle Fulltext Search.
+- Source: `include/server/content_api_handler.h`:119
+- Brief: Performs an unbounded BM25 full-text search for legacy callers.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
-- Return: Return value.
-- Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), nlohmann::json::parse(), body(), contains(), is_string(), validateStringLength(), validatePathSegment(), THEMIS_ERROR().
+- Return: JSON results, a validation/index error, or a backend error response.
+- Details: Handle Fulltext Search. req HTTP request containing table, column, query, and optional limit. JSON results, a validation/index error, or a backend error response. req Input parameter. Return value. Calls: makeErrorResponse(), nlohmann::json::parse(), body(), contains(), is_string(), validateStringLength(), validatePathSegment(), THEMIS_ERROR().
+
+#### `http::response< http::string_body > handleFulltextSearch(const http::request< http::string_body > &req, const ::themis::query::RequestContext &request)`
+- Source: `include/server/content_api_handler.h`:129
+- Brief: Performs BM25 full-text search with a cooperative request stop context.
+- Parameters:
+  - `req` (const http::request< http::string_body > &): HTTP request containing table, column, query, and optional limit.
+  - `request` (const ::themis::query::RequestContext &): Deadline/cancellation source propagated through index retrieval.
+- Return: JSON results on success; HTTP 504 with no partial results when stopped.
+- Details: req HTTP request containing table, column, query, and optional limit. request Deadline/cancellation source propagated through index retrieval. JSON results on success; HTTP 504 with no partial results when stopped. Synchronous storage reads and result sorting are checkpoint-only; no work continues after this synchronous handler returns.
 
 #### `http::response< http::string_body > handleFusionSearch(const http::request< http::string_body > &req)`
-- Source: `include/server/content_api_handler.h`:88
-- Brief: Handle Fusion Search.
+- Source: `include/server/content_api_handler.h`:101
+- Brief: Performs an unbounded text/vector fusion search for legacy callers.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
-- Return: Return value.
-- Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), nlohmann::json::parse(), body(), contains(), is_string(), validateStringLength(), validatePathSegment(), THEMIS_ERROR().
+- Return: Fused JSON results or a validation/backend error response.
+- Details: Handle Fusion Search. req HTTP request containing table and text/vector query fields. Fused JSON results or a validation/backend error response. req Input parameter. Return value. Calls: makeErrorResponse(), nlohmann::json::parse(), body(), contains(), is_string(), validateStringLength(), validatePathSegment(), THEMIS_ERROR().
+
+#### `http::response< http::string_body > handleFusionSearch(const http::request< http::string_body > &req, const ::themis::query::RequestContext &request)`
+- Source: `include/server/content_api_handler.h`:110
+- Brief: Performs text/vector fusion search under a cooperative request stop context.
+- Parameters:
+  - `req` (const http::request< http::string_body > &): HTTP request containing table and text/vector query fields.
+  - `request` (const ::themis::query::RequestContext &): Deadline/cancellation source propagated to BM25 and KNN stages.
+- Return: Fused results on success; HTTP 504 without partial output when stopped.
+- Details: req HTTP request containing table and text/vector query fields. request Deadline/cancellation source propagated to BM25 and KNN stages. Fused results on success; HTTP 504 without partial output when stopped. Synchronous storage reads, ANN calls, and sorting are checkpoint-only.
 
 #### `http::response< http::string_body > handleGet(const http::request< http::string_body > &req)`
-- Source: `include/server/content_api_handler.h`:60
+- Source: `include/server/content_api_handler.h`:61
 - Brief: Handle Get.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -9101,7 +9593,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), extractPathParam(), std::string(), target(), empty(), getContentMeta(), makeResponse(), toJson().
 
 #### `http::response< http::string_body > handleGetBlob(const http::request< http::string_body > &req)`
-- Source: `include/server/content_api_handler.h`:67
+- Source: `include/server/content_api_handler.h`:68
 - Brief: Handle Get Blob.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -9109,7 +9601,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), std::string(), target(), find(), substr(), size(), extractUserId(), getContentBlob().
 
 #### `http::response< http::string_body > handleGetChunks(const http::request< http::string_body > &req)`
-- Source: `include/server/content_api_handler.h`:74
+- Source: `include/server/content_api_handler.h`:75
 - Brief: Handle Get Chunks.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -9117,15 +9609,24 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), std::string(), target(), find(), substr(), size(), getContentChunks(), nlohmann::json::array().
 
 #### `http::response< http::string_body > handleHybridSearch(const http::request< http::string_body > &req)`
-- Source: `include/server/content_api_handler.h`:81
-- Brief: Handle Hybrid Search.
+- Source: `include/server/content_api_handler.h`:82
+- Brief: Performs unbounded graph-expanded vector search for legacy callers.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
-- Return: Return value.
-- Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), nlohmann::json::parse(), body(), value(), contains(), is_object(), nlohmann::json::object(), searchWithExpansion().
+- Return: JSON results, a validation/backend error response, or a successful empty result.
+- Details: Handle Hybrid Search. req HTTP request containing query, top-k, expansion, and filter fields. JSON results, a validation/backend error response, or a successful empty result. req Input parameter. Return value. Calls: makeErrorResponse(), nlohmann::json::parse(), body(), value(), contains(), is_object(), nlohmann::json::object(), searchWithExpansion().
+
+#### `http::response< http::string_body > handleHybridSearch(const http::request< http::string_body > &req, const ::themis::query::RequestContext &request)`
+- Source: `include/server/content_api_handler.h`:92
+- Brief: Performs graph-expanded vector search with cooperative deadline/cancellation.
+- Parameters:
+  - `req` (const http::request< http::string_body > &): HTTP request containing query, top-k, expansion, and filter fields.
+  - `request` (const ::themis::query::RequestContext &): Absolute deadline and cancellation state propagated to retrieval.
+- Return: JSON results on success; HTTP 504 without partial results when stopped.
+- Details: req HTTP request containing query, top-k, expansion, and filter fields. request Absolute deadline and cancellation state propagated to retrieval. JSON results on success; HTTP 504 without partial results when stopped. Embedding, graph neighbor/Dijkstra reads, whitelist scans, and sorting are checkpoint-only; no work continues after this synchronous handler returns.
 
 #### `http::response< http::string_body > handleImport(const http::request< http::string_body > &req)`
-- Source: `include/server/content_api_handler.h`:53
+- Source: `include/server/content_api_handler.h`:54
 - Brief: Handle Import.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -9133,7 +9634,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), nlohmann::json::parse(), body(), contains(), reserve(), size(), push_back(), std::move().
 
 #### `http::response< http::string_body > makeErrorResponse(http::status status, const std::string &message, const http::request< http::string_body > &req)`
-- Source: `include/server/content_api_handler.h`:168
+- Source: `include/server/content_api_handler.h`:204
 - Brief: Make Error Response.
 - Parameters:
   - `status` (http::status): Input parameter.
@@ -9143,7 +9644,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: status Input parameter. message Input parameter. req Input parameter. Return value. status Input parameter. message Input parameter. req Input parameter. Return value. Calls: makeResponse(), dump().
 
 #### `http::response< http::string_body > makeResponse(http::status status, const std::string &body, const http::request< http::string_body > &req)`
-- Source: `include/server/content_api_handler.h`:177
+- Source: `include/server/content_api_handler.h`:213
 - Brief: Make Response.
 - Parameters:
   - `status` (http::status): Input parameter.
@@ -9486,7 +9987,7 @@ Exact model backend not verifiable from final document text alone.
   - `<unnamed>` (const DistributedGateway &): n/a
 
 #### `bool applyConfigEntry(const std::string &entry_json)`
-- Source: `include/server/distributed_gateway.h`:299
+- Source: `include/server/distributed_gateway.h`:303
 - Brief: Apply Config Entry.
 - Parameters:
   - `entry_json` (const std::string &): Input parameter.
@@ -9494,28 +9995,28 @@ Exact model backend not verifiable from final document text alone.
 - Details: entry_json Input parameter. True when the operation succeeds. entry_json Input parameter. True when the operation succeeds. Calls: empty(), nlohmann::json::parse(), ClusterGatewayConfig::fromJson(), lock(), std::move(), size(), spdlog::info(), spdlog::error().
 
 #### `themisdb::sharding::RaftConsensus::Config buildRaftConfig() const`
-- Source: `include/server/distributed_gateway.h`:347
+- Source: `include/server/distributed_gateway.h`:351
 - Brief: Build Raft Config.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `nlohmann::json getClusterStatus() const`
-- Source: `include/server/distributed_gateway.h`:288
+- Source: `include/server/distributed_gateway.h`:292
 - Brief: Get Cluster Status.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `ClusterGatewayConfig getCurrentConfig() const`
-- Source: `include/server/distributed_gateway.h`:240
+- Source: `include/server/distributed_gateway.h`:244
 - Brief: Get Current Config.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `std::string getLeaderId() const`
-- Source: `include/server/distributed_gateway.h`:282
+- Source: `include/server/distributed_gateway.h`:286
 - Brief: Get Leader Id.
 - Parameters: none
 - Return: Return value.
@@ -9529,21 +10030,21 @@ Exact model backend not verifiable from final document text alone.
   - `local_handler` (std::function< http::response< http::string_body >(const http::request< http::string_body > &)>): n/a
 
 #### `bool hasQuorum() const`
-- Source: `include/server/distributed_gateway.h`:276
+- Source: `include/server/distributed_gateway.h`:280
 - Brief: Has Quorum.
 - Parameters: none
 - Return: True when the operation succeeds.
 - Details: True when the operation succeeds.
 
 #### `bool isLeader() const`
-- Source: `include/server/distributed_gateway.h`:270
+- Source: `include/server/distributed_gateway.h`:274
 - Brief: Is Leader.
 - Parameters: none
 - Return: True when the operation succeeds.
 - Details: True when the operation succeeds.
 
 #### `bool isTransientError(unsigned status) noexcept`
-- Source: `include/server/distributed_gateway.h`:307
+- Source: `include/server/distributed_gateway.h`:311
 - Brief: Is Transient Error.
 - Parameters:
   - `status` (unsigned): Input parameter.
@@ -9551,7 +10052,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: status Input parameter. True when the operation succeeds. Exception safety: noexcept.
 
 #### `bool needsSessionAffinity(const http::request< http::string_body > &req) const`
-- Source: `include/server/distributed_gateway.h`:366
+- Source: `include/server/distributed_gateway.h`:370
 - Brief: Needs Session Affinity.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -9565,21 +10066,21 @@ Exact model backend not verifiable from final document text alone.
   - `<unnamed>` (const DistributedGateway &): n/a
 
 #### `bool proposeConfig(const ClusterGatewayConfig &new_config)`
-- Source: `include/server/distributed_gateway.h`:234
-- Brief: Propose Config.
+- Source: `include/server/distributed_gateway.h`:238
+- Brief: Commit and apply a gateway configuration through local Raft.
 - Parameters:
   - `new_config` (const ClusterGatewayConfig &): Input parameter.
-- Return: True when the operation succeeds.
-- Details: new_config Input parameter. True when the operation succeeds. new_config Input parameter. True when the operation succeeds. Calls: isLeader(), spdlog::warn(), hasQuorum(), spdlog::error(), toJson(), dump(), propose(), wait_for().
+- Return: True only when the Raft proposal commits and local application succeeds. Returns false when this node is not leader, quorum is unavailable, or the proposal does not commit before the configured timeout.
+- Details: Propose Config. new_config Configuration to serialize and propose. True only when the Raft proposal commits and local application succeeds. Returns false when this node is not leader, quorum is unavailable, or the proposal does not commit before the configured timeout. Multi-node proposals fail closed until a real peer transport and a healthy local Raft journal are configured; an in-process callback is not replication. new_config Input parameter. True when the operation succeeds. Calls: isLeader(), spdlog::warn(), hasQuorum(), spdlog::error(), toJson(), dump(), propose(), wait_for().
 
 #### `void rebuildHashRing()`
-- Source: `include/server/distributed_gateway.h`:352
+- Source: `include/server/distributed_gateway.h`:356
 - Brief: Rebuild Hash Ring.
 - Parameters: none
 - Details: Calls: addNode().
 
 #### `void registerDeprecation(const std::string &endpoint, const APIDeprecationInfo &info)`
-- Source: `include/server/distributed_gateway.h`:257
+- Source: `include/server/distributed_gateway.h`:261
 - Brief: Register Deprecation.
 - Parameters:
   - `endpoint` (const std::string &): Input parameter.
@@ -9587,7 +10088,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: endpoint Input parameter. info Input parameter.
 
 #### `void registerHandler(const std::string &pattern, std::function< http::response< http::string_body >(const http::request< http::string_body > &)> handler)`
-- Source: `include/server/distributed_gateway.h`:246
+- Source: `include/server/distributed_gateway.h`:250
 - Brief: n/a
 - Parameters:
   - `pattern` (const std::string &): n/a
@@ -9602,7 +10103,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: session_key Input parameter. Return value.
 
 #### `std::chrono::milliseconds retryDelay(uint32_t attempt, uint32_t base_ms, uint32_t max_ms) noexcept`
-- Source: `include/server/distributed_gateway.h`:317
+- Source: `include/server/distributed_gateway.h`:321
 - Brief: Retry Delay.
 - Parameters:
   - `attempt` (uint32_t): Input parameter.
@@ -9612,7 +10113,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: attempt Input parameter. base_ms Input parameter. max_ms Input parameter. Return value. Exception safety: noexcept.
 
 #### `std::string sessionKey(const http::request< http::string_body > &req) const`
-- Source: `include/server/distributed_gateway.h`:359
+- Source: `include/server/distributed_gateway.h`:363
 - Brief: Session Key.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -9810,7 +10311,7 @@ Exact model backend not verifiable from final document text alone.
 ### themis::server::EntityApiHandler
 
 #### `EntityApiHandler(std::shared_ptr< RocksDBWrapper > storage, std::shared_ptr< SecondaryIndexManager > secondary_index, std::shared_ptr< GraphIndexManager > graph_index, std::shared_ptr< TransactionManager > tx_manager, std::shared_ptr< FieldEncryption > field_encryption, std::shared_ptr< KeyProvider > key_provider, std::shared_ptr< themis::AuthMiddleware > auth, const EntityApiConfig &config=EntityApiConfig{}, index::SpatialIndexManager *spatial_index=nullptr, std::shared_ptr< Changefeed > changefeed=nullptr, std::shared_ptr< sharding::WALManager > wal_manager=nullptr, std::shared_ptr< sharding::ReplicationCoordinator > replication_coordinator=nullptr, std::shared_ptr< sharding::MultiPrimaryCoordinator > multi_primary_coordinator=nullptr, std::shared_ptr< sharding::CollectionRedundancyManager > redundancy_manager=nullptr, std::shared_ptr< sharding::ConsistentHashRing > hash_ring=nullptr, std::shared_ptr< sharding::ShardTopology > shard_topology=nullptr)`
-- Source: `include/server/entity_api_handler.h`:71
+- Source: `include/server/entity_api_handler.h`:102
 - Brief: n/a
 - Parameters:
   - `storage` (std::shared_ptr< RocksDBWrapper >): n/a
@@ -9831,7 +10332,7 @@ Exact model backend not verifiable from final document text alone.
   - `shard_topology` (std::shared_ptr< sharding::ShardTopology >): n/a
 
 #### `AuthContext extractAuthContext(const http::request< http::string_body > &req) const`
-- Source: `include/server/entity_api_handler.h`:182
+- Source: `include/server/entity_api_handler.h`:242
 - Brief: Extract Auth Context.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -9839,7 +10340,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `std::string extractPathParam(const std::string &target, const std::string &prefix)`
-- Source: `include/server/entity_api_handler.h`:156
+- Source: `include/server/entity_api_handler.h`:216
 - Brief: Extract Path Param.
 - Parameters:
   - `target` (const std::string &): Input parameter.
@@ -9847,16 +10348,23 @@ Exact model backend not verifiable from final document text alone.
 - Return: Return value.
 - Details: target Input parameter. prefix Input parameter. Return value. target Input parameter. prefix Input parameter. Return value. Calls: rfind(), substr(), length(), find().
 
+#### `std::shared_ptr< sharding::ShardRPCClient > getRaidRpcClient(const std::string &shard_id, const std::string &endpoint)`
+- Source: `include/server/entity_api_handler.h`:207
+- Brief: n/a
+- Parameters:
+  - `shard_id` (const std::string &): n/a
+  - `endpoint` (const std::string &): n/a
+
 #### `http::response< http::string_body > handleBatch(const http::request< http::string_body > &req)`
-- Source: `include/server/entity_api_handler.h`:116
+- Source: `include/server/entity_api_handler.h`:164
 - Brief: Handle Batch.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
 - Return: Return value.
-- Details: req Input parameter. Return value. req Input parameter. Return value. Calls: isEnabled(), requireAccess(), Tracer::startSpan(), json::parse(), body(), contains(), is_array(), setStatus().
+- Details: req Input parameter. Return value. req Input parameter. Return value. Calls: requireTenantAccess(), requireCollectionPolicy(), Tracer::startSpan(), json::parse(), body(), contains(), is_array(), setStatus().
 
 #### `http::response< http::string_body > handleBulkNdjson(const http::request< http::string_body > &req)`
-- Source: `include/server/entity_api_handler.h`:123
+- Source: `include/server/entity_api_handler.h`:171
 - Brief: Handle Bulk Ndjson.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -9864,31 +10372,39 @@ Exact model backend not verifiable from final document text alone.
 - Details: ------------------------------------------------------------------------ POST /v2/documents – bulk insert from newline-delimited JSON (NDJSON) ------------------------------------------------------------------------ req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleDelete(const http::request< http::string_body > &req)`
-- Source: `include/server/entity_api_handler.h`:109
+- Source: `include/server/entity_api_handler.h`:157
 - Brief: Handle Delete.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
 - Return: Return value.
-- Details: req Input parameter. Return value. req Input parameter. Return value. Calls: isEnabled(), std::string(), target(), find(), substr(), requireAccess(), Tracer::startSpan(), extractPathParam().
+- Details: req Input parameter. Return value. req Input parameter. Return value. Calls: requireTenantAccess(), requireCollectionPolicy(), Tracer::startSpan(), extractPathParam().
 
 #### `http::response< http::string_body > handleGet(const http::request< http::string_body > &req)`
-- Source: `include/server/entity_api_handler.h`:95
+- Source: `include/server/entity_api_handler.h`:126
 - Brief: Handle Get.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
 - Return: Return value.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: std::string(), empty(), std::chrono::system_clock::now(), time_since_epoch(), count(), std::to_string(), fetch_add(), isEnabled().
 
-#### `http::response< http::string_body > handlePut(const http::request< http::string_body > &req)`
-- Source: `include/server/entity_api_handler.h`:102
-- Brief: Handle Put.
+#### `http::response< http::string_body > handlePost(const http::request< http::string_body > &req)`
+- Source: `include/server/entity_api_handler.h`:135
+- Brief: Creates an entity using the canonical entity write path.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
-- Return: Return value.
-- Details: req Input parameter. Return value. req Input parameter. Return value. Calls: isEnabled(), std::string(), target(), find(), substr(), requireAccess(), Tracer::startSpan(), json::parse().
+- Return: HTTP 201 on success, HTTP 400 for invalid input, or an authorization/storage error.
+- Details: Handle Post. req POST request with a string key in table:primary-key form and a JSON blob. HTTP 201 on success, HTTP 400 for invalid input, or an authorization/storage error. The request is routed through the same tenant, collection, encryption, index, and replication checks as a keyed entity write. req Input parameter. Return value. Calls: requireTenantAccess(), requireCollectionPolicy(), Tracer::startSpan(), json::parse().
+
+#### `http::response< http::string_body > handlePut(const http::request< http::string_body > &req)`
+- Source: `include/server/entity_api_handler.h`:150
+- Brief: Validates and upserts one entity, then applies configured MIRROR redundancy.
+- Parameters:
+  - `req` (const http::request< http::string_body > &): Input parameter.
+- Return: HTTP 201 after the primary write and configured RAID operation succeed. MIRROR with write concern ALL returns HTTP 503 when any target does not acknowledge; because the primary may already be committed, that response describes an indeterminate partial write.
+- Details: Handle Put. req PUT request whose URL contains the table:primary-key entity key and whose JSON body contains the blob. An optional body key must exactly match the URL key; mismatch or a non-string key returns HTTP 400 before any entity mutation. HTTP 201 after the primary write and configured RAID operation succeed. MIRROR with write concern ALL returns HTTP 503 when any target does not acknowledge; because the primary may already be committed, that response describes an indeterminate partial write. Replica writes use the post-encryption BaseEntity representation and persist through the replica's SecondaryIndexManager. req Input parameter. Return value. Calls: requireTenantAccess(), requireCollectionPolicy(), Tracer::startSpan(), json::parse().
 
 #### `http::response< http::string_body > makeErrorResponse(http::status status, const std::string &message, const http::request< http::string_body > &req)`
-- Source: `include/server/entity_api_handler.h`:164
+- Source: `include/server/entity_api_handler.h`:224
 - Brief: Make Error Response.
 - Parameters:
   - `status` (http::status): Input parameter.
@@ -9898,7 +10414,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: status Input parameter. message Input parameter. req Input parameter. Return value. status Input parameter. message Input parameter. req Input parameter. Return value. Calls: makeResponse(), dump().
 
 #### `http::response< http::string_body > makeResponse(http::status status, const std::string &body, const http::request< http::string_body > &req)`
-- Source: `include/server/entity_api_handler.h`:173
+- Source: `include/server/entity_api_handler.h`:233
 - Brief: Make Response.
 - Parameters:
   - `status` (http::status): Input parameter.
@@ -9907,16 +10423,32 @@ Exact model backend not verifiable from final document text alone.
 - Return: Return value.
 - Details: status Input parameter. body Input parameter. req Input parameter. Return value. status Input parameter. body Input parameter. req Input parameter. Return value. Calls: version(), set(), keep_alive(), body(), prepare_payload().
 
-#### `std::optional< http::response< http::string_body > > requireAccess(const http::request< http::string_body > &req, const std::string &scope, const std::string &action, const std::string &resource)`
-- Source: `include/server/entity_api_handler.h`:191
-- Brief: Require Access.
+#### `std::optional< http::response< http::string_body > > requireCollectionPolicy(const http::request< http::string_body > &req, const AuthContext &context, const std::string &action, const std::string &collection)`
+- Source: `include/server/entity_api_handler.h`:263
+- Brief: Requires an explicit exact collection policy for an authenticated request.
+- Parameters:
+  - `req` (const http::request< http::string_body > &): Original request used to construct an HTTP error response.
+  - `context` (const AuthContext &): Verified identity from requireTenantAccess().
+  - `action` (const std::string &): One of read, write, or delete.
+  - `collection` (const std::string &): Logical entity collection name from the canonical key.
+- Return: An HTTP 403 response if the policy engine or an exact grant is unavailable.
+- Details: req Original request used to construct an HTTP error response. context Verified identity from requireTenantAccess(). action One of read, write, or delete. collection Logical entity collection name from the canonical key. An HTTP 403 response if the policy engine or an exact grant is unavailable.
+
+#### `std::optional< http::response< http::string_body > > requireTenantAccess(const http::request< http::string_body > &req, const std::string &scope, AuthContext &context)`
+- Source: `include/server/entity_api_handler.h`:250
+- Brief: Validates the request scope and the database's configured single-tenant identity.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
   - `scope` (const std::string &): Input parameter.
-  - `action` (const std::string &): Input parameter.
-  - `resource` (const std::string &): Input parameter.
-- Return: Return value.
-- Details: req Input parameter. scope Input parameter. action Input parameter. resource Input parameter. Return value. req Input parameter. scope Input parameter. param Input parameter. param Input parameter. Return value. Calls: isEnabled(), empty(), makeErrorResponse(), themis::AuthMiddleware::extractBearerToken(), std::string_view(), data(), size(), authorize().
+  - `context` (AuthContext &): Receives the verified identity.
+- Return: An HTTP error response when authentication or tenant validation fails.
+- Details: Require Tenant Access. req Input parameter. scope Input parameter. context Receives the verified identity when authentication is enabled. An HTTP error response when authentication or tenant validation fails. req Input parameter. scope Input parameter. context Receives the verified identity. An HTTP error response when authentication or tenant validation fails.
+
+#### `void setPolicyEngine(PolicyEngine *policy_engine) noexcept`
+- Source: `include/server/entity_api_handler.h`:176
+- Brief: n/a
+- Parameters:
+  - `policy_engine` (PolicyEngine *): n/a
 
 ### themis::server::ErrorApiHandler
 
@@ -10591,8 +11123,16 @@ Exact model backend not verifiable from final document text alone.
 - Return: Return value.
 - Details: req Input parameter. Return value.
 
+#### `std::shared_ptr< graphql::Value > jsonToGraphQLValue(const nlohmann::json &value)`
+- Source: `include/server/graphql_api_handler.h`:65
+- Brief: Convert a JSON value into the internal GraphQL value representation.
+- Parameters:
+  - `value` (const nlohmann::json &): JSON value from an HTTP GraphQL request (for example variable payloads).
+- Return: GraphQL value tree preserving scalar, list, and object structure.
+- Details: value JSON value from an HTTP GraphQL request (for example variable payloads). GraphQL value tree preserving scalar, list, and object structure. Integer values outside signed 64-bit range are converted to Float to avoid lossy or undefined integer coercion.
+
 #### `http::response< http::string_body > makeErrorResponse(http::status status, const std::string &message, const http::request< http::string_body > &req)`
-- Source: `include/server/graphql_api_handler.h`:79
+- Source: `include/server/graphql_api_handler.h`:90
 - Brief: Make Error Response.
 - Parameters:
   - `status` (http::status): Input parameter.
@@ -10602,7 +11142,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: status Input parameter. message Input parameter. req Input parameter. Return value.
 
 #### `http::response< http::string_body > makeResponse(http::status status, const std::string &body, const http::request< http::string_body > &req)`
-- Source: `include/server/graphql_api_handler.h`:67
+- Source: `include/server/graphql_api_handler.h`:78
 - Brief: Make Response.
 - Parameters:
   - `status` (http::status): Input parameter.
@@ -10612,7 +11152,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: status Input parameter. body Input parameter. req Input parameter. Return value.
 
 #### `nlohmann::json serializeValue(const std::shared_ptr< graphql::Value > &val) const`
-- Source: `include/server/graphql_api_handler.h`:89
+- Source: `include/server/graphql_api_handler.h`:100
 - Brief: Serialize Value.
 - Parameters:
   - `val` (const std::shared_ptr< graphql::Value > &): Input parameter.
@@ -10629,12 +11169,12 @@ Exact model backend not verifiable from final document text alone.
 ### themis::server::GrpcWebProxyHandler
 
 #### `GrpcWebProxyHandler()`
-- Source: `include/server/grpc_web_proxy_handler.h`:52
+- Source: `include/server/grpc_web_proxy_handler.h`:54
 - Brief: n/a
 - Parameters: none
 
 #### `GrpcWebProxyHandler(Config config)`
-- Source: `include/server/grpc_web_proxy_handler.h`:58
+- Source: `include/server/grpc_web_proxy_handler.h`:60
 - Brief: Grpc Web Proxy Handler.
 - Parameters:
   - `config` (Config): Input parameter.
@@ -10642,26 +11182,26 @@ Exact model backend not verifiable from final document text alone.
 - Details: config Input parameter. Return value.
 
 #### `GrpcWebProxyHandler(GrpcWebProxyHandler &&) noexcept=default`
-- Source: `include/server/grpc_web_proxy_handler.h`:65
+- Source: `include/server/grpc_web_proxy_handler.h`:67
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GrpcWebProxyHandler &&): n/a
 
 #### `GrpcWebProxyHandler(const GrpcWebProxyHandler &)=delete`
-- Source: `include/server/grpc_web_proxy_handler.h`:63
+- Source: `include/server/grpc_web_proxy_handler.h`:65
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const GrpcWebProxyHandler &): n/a
 
 #### `void addCorsHeaders(http::response< http::string_body > &res) const`
-- Source: `include/server/grpc_web_proxy_handler.h`:132
+- Source: `include/server/grpc_web_proxy_handler.h`:134
 - Brief: Add Cors Headers.
 - Parameters:
   - `res` (http::response< http::string_body > &): Input/output parameter.
 - Details: res Input/output parameter.
 
 #### `void appendFrameHeader(std::string &out, uint8_t flags, uint32_t length)`
-- Source: `include/server/grpc_web_proxy_handler.h`:167
+- Source: `include/server/grpc_web_proxy_handler.h`:169
 - Brief: Append Frame Header.
 - Parameters:
   - `out` (std::string &): Input/output parameter.
@@ -10670,7 +11210,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: out Input/output parameter. flags Input parameter. length Input parameter.
 
 #### `bool decodeGrpcWebFrame(const std::string &body, std::string &out_msg)`
-- Source: `include/server/grpc_web_proxy_handler.h`:101
+- Source: `include/server/grpc_web_proxy_handler.h`:103
 - Brief: Decode Grpc Web Frame.
 - Parameters:
   - `body` (const std::string &): Input parameter.
@@ -10679,7 +11219,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: body Input parameter. out_msg Input/output parameter. True when the operation succeeds.
 
 #### `std::string encodeGrpcWebResponse(const std::string &proto_msg, int grpc_status, const std::string &grpc_message)`
-- Source: `include/server/grpc_web_proxy_handler.h`:111
+- Source: `include/server/grpc_web_proxy_handler.h`:113
 - Brief: Encode Grpc Web Response.
 - Parameters:
   - `proto_msg` (const std::string &): Input parameter.
@@ -10689,12 +11229,12 @@ Exact model backend not verifiable from final document text alone.
 - Details: proto_msg Input parameter. grpc_status Input parameter. grpc_message Input parameter. Return value.
 
 #### `void ensureChannel() const`
-- Source: `include/server/grpc_web_proxy_handler.h`:125
+- Source: `include/server/grpc_web_proxy_handler.h`:127
 - Brief: Ensure Channel.
 - Parameters: none
 
 #### `http::response< http::string_body > handleOptions(const http::request< http::string_body > &req)`
-- Source: `include/server/grpc_web_proxy_handler.h`:83
+- Source: `include/server/grpc_web_proxy_handler.h`:85
 - Brief: Handle Options.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -10702,7 +11242,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handlePost(const http::request< http::string_body > &req, const std::string &method)`
-- Source: `include/server/grpc_web_proxy_handler.h`:74
+- Source: `include/server/grpc_web_proxy_handler.h`:76
 - Brief: Handle Post.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -10711,7 +11251,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: ───────────────────────────────────────────────────────────────────────────── POST /grpc-web/<Service>/<Method> ───────────────────────────────────────────────────────────────────────────── req Input parameter. method Input parameter. Return value.
 
 #### `http::response< http::string_body > handleStatus(const http::request< http::string_body > &req)`
-- Source: `include/server/grpc_web_proxy_handler.h`:91
+- Source: `include/server/grpc_web_proxy_handler.h`:93
 - Brief: Handle Status.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -10719,7 +11259,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: ───────────────────────────────────────────────────────────────────────────── GET /api/v1/grpc-web/status ───────────────────────────────────────────────────────────────────────────── req Input parameter. Return value.
 
 #### `http::response< http::string_body > makeErrorResponse(http::status status, const std::string &message, const http::request< http::string_body > &req) const`
-- Source: `include/server/grpc_web_proxy_handler.h`:155
+- Source: `include/server/grpc_web_proxy_handler.h`:157
 - Brief: Make Error Response.
 - Parameters:
   - `status` (http::status): Input parameter.
@@ -10729,7 +11269,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: status Input parameter. message Input parameter. req Input parameter. Return value.
 
 #### `http::response< http::string_body > makeResponse(http::status status, const std::string &body, const std::string &content_type, const http::request< http::string_body > &req) const`
-- Source: `include/server/grpc_web_proxy_handler.h`:142
+- Source: `include/server/grpc_web_proxy_handler.h`:144
 - Brief: Make Response.
 - Parameters:
   - `status` (http::status): Input parameter.
@@ -10740,26 +11280,26 @@ Exact model backend not verifiable from final document text alone.
 - Details: status Input parameter. body Input parameter. content_type Input parameter. req Input parameter. Return value.
 
 #### `GrpcWebProxyHandler & operator=(GrpcWebProxyHandler &&) noexcept=default`
-- Source: `include/server/grpc_web_proxy_handler.h`:66
+- Source: `include/server/grpc_web_proxy_handler.h`:68
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GrpcWebProxyHandler &&): n/a
 
 #### `GrpcWebProxyHandler & operator=(const GrpcWebProxyHandler &)=delete`
-- Source: `include/server/grpc_web_proxy_handler.h`:64
+- Source: `include/server/grpc_web_proxy_handler.h`:66
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const GrpcWebProxyHandler &): n/a
 
 #### `void setBackendInvokeFn(BackendInvokeFn fn)`
-- Source: `include/server/grpc_web_proxy_handler.h`:50
+- Source: `include/server/grpc_web_proxy_handler.h`:52
 - Brief: Set Backend Invoke Fn.
 - Parameters:
   - `fn` (BackendInvokeFn): Input parameter.
 - Details: fn Input parameter.
 
 #### `~GrpcWebProxyHandler()=default`
-- Source: `include/server/grpc_web_proxy_handler.h`:60
+- Source: `include/server/grpc_web_proxy_handler.h`:62
 - Brief: n/a
 - Parameters: none
 
@@ -11018,7 +11558,7 @@ Exact model backend not verifiable from final document text alone.
 ### themis::server::HttpServer
 
 #### `HttpServer(const Config &config, std::shared_ptr< RocksDBWrapper > storage, std::shared_ptr< SecondaryIndexManager > secondary_index, std::shared_ptr< GraphIndexManager > graph_index, std::shared_ptr< VectorIndexManager > vector_index, std::shared_ptr< TransactionManager > tx_manager, std::shared_ptr< sharding::WALApplier > wal_applier, std::shared_ptr< sharding::WALManager > wal_manager, std::shared_ptr< sharding::ReplicationCoordinator > replication_coordinator, std::shared_ptr< sharding::MultiPrimaryCoordinator > multi_primary_coordinator=nullptr, std::shared_ptr< sharding::HealthMonitor > health_monitor=nullptr, std::shared_ptr< sharding::CollectionRedundancyManager > redundancy_manager=nullptr, std::shared_ptr< sharding::ConsistentHashRing > hash_ring=nullptr, std::shared_ptr< sharding::ShardTopology > shard_topology=nullptr)`
-- Source: `include/server/http_server.h`:306
+- Source: `include/server/http_server.h`:361
 - Brief: n/a
 - Parameters:
   - `config` (const Config &): n/a
@@ -11037,7 +11577,7 @@ Exact model backend not verifiable from final document text alone.
   - `shard_topology` (std::shared_ptr< sharding::ShardTopology >): n/a
 
 #### `HttpServer(const Config &config, std::shared_ptr< RocksDBWrapper > storage, std::shared_ptr< SecondaryIndexManager > secondary_index, std::shared_ptr< GraphIndexManager > graph_index, std::shared_ptr< VectorIndexManager > vector_index, std::shared_ptr< TransactionManager > tx_manager, std::shared_ptr< sharding::WALApplier > wal_applier=nullptr, std::shared_ptr< sharding::WALManager > wal_manager=nullptr, std::shared_ptr< sharding::ReplicationCoordinator > replication_coordinator=nullptr)`
-- Source: `include/server/http_server.h`:294
+- Source: `include/server/http_server.h`:349
 - Brief: n/a
 - Parameters:
   - `config` (const Config &): n/a
@@ -11051,15 +11591,23 @@ Exact model backend not verifiable from final document text alone.
   - `replication_coordinator` (std::shared_ptr< sharding::ReplicationCoordinator >): n/a
 
 #### `void applyGovernanceHeaders(const http::request< http::string_body > &req, http::response< http::string_body > &res)`
-- Source: `include/server/http_server.h`:1427
+- Source: `include/server/http_server.h`:1508
 - Brief: Apply Governance Headers.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
   - `res` (http::response< http::string_body > &): Input/output parameter.
 - Details: req Input parameter. res Input/output parameter. req Input parameter. res Input/output parameter. Calls: tolower(), std::string(), target(), find(), substr(), name_string(), beast::iequals(), to_lower().
 
+#### `std::optional< http::response< http::string_body > > authorizeMcpRequest(const http::request< http::string_body > &req, bool verified_peer, AuthContext *authenticated_identity=nullptr)`
+- Source: `include/server/http_server.h`:1586
+- Brief: n/a
+- Parameters:
+  - `req` (const http::request< http::string_body > &): n/a
+  - `verified_peer` (bool): n/a
+  - `authenticated_identity` (AuthContext *): n/a
+
 #### `std::optional< http::response< http::string_body > > checkRateLimit(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1936
+- Source: `include/server/http_server.h`:2076
 - Brief: Check whether a user exceeds the current rate limit.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11067,25 +11615,27 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. True when the user remains within the configured limit. req Input parameter. True when the user remains within the configured limit. Calls: extractClientIP(), isEnabled(), find(), end(), std::string(), size(), substr(), extractContext().
 
 #### `const themis::content::ContentManager::Metrics * contentMetrics() const`
-- Source: `include/server/http_server.h`:349
-- Brief: n/a
+- Source: `include/server/http_server.h`:415
+- Brief: Exposes metrics from the initialized content manager.
 - Parameters: none
+- Return: Borrowed pointer to the metrics, or nullptr when the content manager was not initialized.
+- Details: Borrowed pointer to the metrics, or nullptr when the content manager was not initialized. The pointer is valid only while this server retains its content manager. Metric fields provide their own atomic reads; this method does not return a snapshot. Test helper; this method is not a stable public API contract.
 
 #### `void doAccept()`
-- Source: `include/server/http_server.h`:1511
+- Source: `include/server/http_server.h`:1641
 - Brief: Do Accept.
 - Parameters: none
 - Details: Calls: async_accept(), net::make_strand(), beast::bind_front_handler().
 
 #### `void enableSaml(const SamlAuthProvider::Config &config)`
-- Source: `include/server/http_server.h`:392
+- Source: `include/server/http_server.h`:467
 - Brief: Enable Saml.
 - Parameters:
   - `config` (const SamlAuthProvider::Config &): Input parameter.
 - Details: config Input parameter. Implements enableSaml without additional internal calls.
 
 #### `std::optional< http::response< http::string_body > > enforceAuditRateLimit(const http::request< http::string_body > &req, std::string_view route_key)`
-- Source: `include/server/http_server.h`:1490
+- Source: `include/server/http_server.h`:1620
 - Brief: Enforce Audit Rate Limit.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11094,7 +11644,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. route_key Input parameter. Return value. req Input parameter. route_key Input parameter. Return value. Calls: std::string(), empty(), std::chrono::system_clock::now(), time_since_epoch(), count(), lk(), size(), begin().
 
 #### `void ensurePIIPseudonymizer()`
-- Source: `include/server/http_server.h`:1482
+- Source: `include/server/http_server.h`:1612
 - Brief: Ensure PIIPseudonymizer.
 - Parameters: none
 - Throws:
@@ -11102,7 +11652,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: Lazy initialization for PIIPseudonymizer (deferred from constructor to avoid RocksDB deadlock). std::runtime_error if an error occurs. Calls: lock(), std::getenv(), spdlog::error(), spdlog::info(), what().
 
 #### `AuthContext extractAuthContext(const http::request< http::string_body > &req) const`
-- Source: `include/server/http_server.h`:1469
+- Source: `include/server/http_server.h`:1599
 - Brief: Extract Auth Context.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11110,7 +11660,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `std::string extractClientIP(const http::request< http::string_body > &req) const`
-- Source: `include/server/http_server.h`:1929
+- Source: `include/server/http_server.h`:2069
 - Brief: Extract Client IP.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11118,7 +11668,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `std::string extractPathParam(const std::string &path, const std::string &prefix)`
-- Source: `include/server/http_server.h`:1477
+- Source: `include/server/http_server.h`:1607
 - Brief: Extract Path Param.
 - Parameters:
   - `path` (const std::string &): Input parameter.
@@ -11127,46 +11677,46 @@ Exact model backend not verifiable from final document text alone.
 - Details: path Input parameter. prefix Input parameter. Return value. path Input parameter. prefix Input parameter. Return value. Calls: rfind(), substr(), length(), find().
 
 #### `std::shared_ptr< themis::utils::AuditLogger > getAuditLogger() const`
-- Source: `include/server/http_server.h`:371
+- Source: `include/server/http_server.h`:446
 - Brief: n/a
 - Parameters: none
 
 #### `std::shared_ptr< core::concerns::ConcernsContext > getConcerns() const`
-- Source: `include/server/http_server.h`:367
+- Source: `include/server/http_server.h`:442
 - Brief: n/a
 - Parameters: none
 
 #### `modules::ModuleLoader * getModuleLoader() const`
-- Source: `include/server/http_server.h`:476
+- Source: `include/server/http_server.h`:551
 - Brief: n/a
 - Parameters: none
 
 #### `std::vector< RegisteredEndpoint > getRegisteredEndpoints() const`
-- Source: `include/server/http_server.h`:504
+- Source: `include/server/http_server.h`:579
 - Brief: Get Registered Endpoints.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `RequestValidationMiddleware * getRequestValidator()`
-- Source: `include/server/http_server.h`:380
+- Source: `include/server/http_server.h`:455
 - Brief: Get Request Validator.
 - Parameters: none
 - Return: Pointer to the result.
 - Details: Pointer to the result. Calls: get().
 
 #### `const RequestValidationMiddleware * getRequestValidator() const`
-- Source: `include/server/http_server.h`:383
+- Source: `include/server/http_server.h`:458
 - Brief: n/a
 - Parameters: none
 
 #### `sharding::ShardingManager * getShardingManager() const`
-- Source: `include/server/http_server.h`:463
+- Source: `include/server/http_server.h`:538
 - Brief: n/a
 - Parameters: none
 
 #### `http::response< http::string_body > handleApiKeyCreate(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1092
+- Source: `include/server/http_server.h`:1173
 - Brief: Handle Api Key Create.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11174,7 +11724,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), requireAccess(), body(), empty(), json::parse(), THEMIS_DEBUG(), createKey(), contains().
 
 #### `http::response< http::string_body > handleApiKeyDelete(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1116
+- Source: `include/server/http_server.h`:1197
 - Brief: Handle Api Key Delete.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11182,7 +11732,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), requireAccess(), extractPathParam(), std::string(), target(), empty(), validatePathSegment(), deleteKey().
 
 #### `http::response< http::string_body > handleApiKeyGet(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1104
+- Source: `include/server/http_server.h`:1185
 - Brief: Handle Api Key Get.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11190,7 +11740,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), requireAccess(), extractPathParam(), std::string(), target(), empty(), validatePathSegment(), getKey().
 
 #### `http::response< http::string_body > handleApiKeyList(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1098
+- Source: `include/server/http_server.h`:1179
 - Brief: Handle Api Key List.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11198,7 +11748,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), requireAccess(), listKeys(), makeResponse(), dump(), what().
 
 #### `http::response< http::string_body > handleApiKeyUpdate(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1110
+- Source: `include/server/http_server.h`:1191
 - Brief: Handle Api Key Update.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11206,7 +11756,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), requireAccess(), extractPathParam(), std::string(), target(), empty(), validatePathSegment(), body().
 
 #### `http::response< http::string_body > handleAuditExportCsv(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:913
+- Source: `include/server/http_server.h`:994
 - Brief: Handle Audit Export Csv.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11214,7 +11764,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: enforceAuditRateLimit(), requireAccess(), makeErrorResponse(), parseQuery(), std::string(), target(), find(), end().
 
 #### `http::response< http::string_body > handleAuditQuery(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:907
+- Source: `include/server/http_server.h`:988
 - Brief: Handle Audit Query.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11222,7 +11772,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: enforceAuditRateLimit(), requireAccess(), makeErrorResponse(), parseQuery(), std::string(), target(), find(), end().
 
 #### `http::response< http::string_body > handleChunkNavigation(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:748
+- Source: `include/server/http_server.h`:829
 - Brief: Handle Chunk Navigation.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11230,7 +11780,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleClassificationListRules(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1242
+- Source: `include/server/http_server.h`:1323
 - Brief: Handle Classification List Rules.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11238,7 +11788,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), listRules(), makeResponse(), dump(), what().
 
 #### `http::response< http::string_body > handleClassificationTest(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1248
+- Source: `include/server/http_server.h`:1329
 - Brief: Handle Classification Test.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11246,7 +11796,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), body(), empty(), json::parse(), testClassification(), makeResponse(), dump(), what().
 
 #### `http::response< http::string_body > handleConfig(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:651
+- Source: `include/server/http_server.h`:732
 - Brief: Handle Config.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11254,7 +11804,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: Monitoring endpoints (Health, Version, Stats, Capabilities) have been moved to MonitoringApiHandler for better code organization. req Input parameter. Return value. req Input parameter. Return value. Calls: isEnabled(), std::string(), target(), find(), substr(), method(), requireAccess(), logEvent().
 
 #### `http::response< http::string_body > handleContentAssemble(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:742
+- Source: `include/server/http_server.h`:823
 - Brief: Handle Content Assemble.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11262,7 +11812,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleContentConfigGet(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:817
+- Source: `include/server/http_server.h`:898
 - Brief: Handle Content Config Get.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11270,7 +11820,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), setStatus(), makeErrorResponse(), get(), s(), begin(), end(), json::parse().
 
 #### `http::response< http::string_body > handleContentConfigPut(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:823
+- Source: `include/server/http_server.h`:904
 - Brief: Handle Content Config Put.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11278,7 +11828,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), setStatus(), makeErrorResponse(), json::parse(), body(), get(), s(), begin().
 
 #### `http::response< http::string_body > handleContentFilterSchemaGet(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:805
+- Source: `include/server/http_server.h`:886
 - Brief: Handle Content Filter Schema Get.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11286,7 +11836,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), get(), s(), begin(), end(), json::parse(), json::object(), makeResponse().
 
 #### `http::response< http::string_body > handleContentFilterSchemaPut(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:811
+- Source: `include/server/http_server.h`:892
 - Brief: Handle Content Filter Schema Put.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11294,7 +11844,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), json::parse(), body(), is_object(), contains(), dump(), bytes(), begin().
 
 #### `http::response< http::string_body > handleContentFsDelete(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:976
+- Source: `include/server/http_server.h`:1057
 - Brief: Handle Content Fs Delete.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11302,7 +11852,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleContentFsGet(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:958
+- Source: `include/server/http_server.h`:1039
 - Brief: Handle Content Fs Get.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11310,7 +11860,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleContentFsHead(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:970
+- Source: `include/server/http_server.h`:1051
 - Brief: Handle Content Fs Head.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11318,7 +11868,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleContentFsPut(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:964
+- Source: `include/server/http_server.h`:1045
 - Brief: Handle Content Fs Put.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11326,7 +11876,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleContentImport(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:712
+- Source: `include/server/http_server.h`:793
 - Brief: Handle Content Import.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11334,7 +11884,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleContentSearch(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:718
+- Source: `include/server/http_server.h`:799
 - Brief: Handle Content Search.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11342,7 +11892,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleContentValidate(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:951
+- Source: `include/server/http_server.h`:1032
 - Brief: Handle Content Validate.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11350,7 +11900,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleCreateIndex(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:677
+- Source: `include/server/http_server.h`:758
 - Brief: Handle Create Index.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11358,7 +11908,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: json::parse(), body(), contains(), makeErrorResponse(), createRangeIndex(), makeResponse(), dump(), is_object().
 
 #### `http::response< http::string_body > handleDropIndex(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:683
+- Source: `include/server/http_server.h`:764
 - Brief: Handle Drop Index.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11366,7 +11916,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: json::parse(), body(), contains(), makeErrorResponse(), is_string(), dropRangeIndex(), makeResponse(), dump().
 
 #### `http::response< http::string_body > handleEdgeWeightConfigGet(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:829
+- Source: `include/server/http_server.h`:910
 - Brief: Handle Edge Weight Config Get.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11374,7 +11924,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), get(), s(), begin(), end(), json::parse(), makeResponse(), dump().
 
 #### `http::response< http::string_body > handleEdgeWeightConfigPut(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:835
+- Source: `include/server/http_server.h`:916
 - Brief: Handle Edge Weight Config Put.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11382,7 +11932,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), json::parse(), body(), is_object(), contains(), begin(), end(), value().
 
 #### `http::response< http::string_body > handleEncryptionSchemaGet(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:841
+- Source: `include/server/http_server.h`:922
 - Brief: Handle Encryption Schema Get.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11390,7 +11940,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: ===================== Encryption Schema Management ===================== req Input parameter. Return value. req Input parameter. Return value. Calls: isEnabled(), std::string(), target(), find(), substr(), requireAccess(), makeErrorResponse(), get().
 
 #### `http::response< http::string_body > handleEncryptionSchemaPut(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:847
+- Source: `include/server/http_server.h`:928
 - Brief: Handle Encryption Schema Put.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11398,7 +11948,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: isEnabled(), std::string(), target(), find(), substr(), requireAccess(), makeErrorResponse(), json::parse().
 
 #### `http::response< http::string_body > handleErrorApiCategories(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1275
+- Source: `include/server/http_server.h`:1356
 - Brief: Handle Error Api Categories.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11406,7 +11956,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: std::string(), http::to_string(), method(), target(), nlohmann::json::object(), handleGetCategories(), makeResponse(), dump().
 
 #### `http::response< http::string_body > handleErrorApiGetByCode(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1269
+- Source: `include/server/http_server.h`:1350
 - Brief: Handle Error Api Get By Code.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11414,7 +11964,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: std::string(), target(), find(), substr(), rfind(), size(), http::to_string(), method().
 
 #### `http::response< http::string_body > handleErrorApiList(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1263
+- Source: `include/server/http_server.h`:1344
 - Brief: Handle Error Api List.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11422,7 +11972,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: std::string(), target(), parseQueryParams(), http::to_string(), method(), nlohmann::json::object(), handleGetErrors(), makeResponse().
 
 #### `http::response< http::string_body > handleErrorApiSearch(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1281
+- Source: `include/server/http_server.h`:1362
 - Brief: Handle Error Api Search.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11430,7 +11980,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: std::string(), target(), parseQueryParams(), http::to_string(), method(), nlohmann::json::object(), handleSearchErrors(), makeResponse().
 
 #### `http::response< http::string_body > handleFilesystemDelete(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:768
+- Source: `include/server/http_server.h`:849
 - Brief: Handle Filesystem Delete.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11438,7 +11988,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleFilesystemGet(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:756
+- Source: `include/server/http_server.h`:837
 - Brief: Handle Filesystem Get.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11446,7 +11996,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleFilesystemList(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:774
+- Source: `include/server/http_server.h`:855
 - Brief: Handle Filesystem List.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11454,7 +12004,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleFilesystemMkdir(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:780
+- Source: `include/server/http_server.h`:861
 - Brief: Handle Filesystem Mkdir.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11462,7 +12012,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleFilesystemPut(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:762
+- Source: `include/server/http_server.h`:843
 - Brief: Handle Filesystem Put.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11470,7 +12020,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleFulltextSearch(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:799
+- Source: `include/server/http_server.h`:880
 - Brief: Handle Fulltext Search.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11478,7 +12028,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), json::parse(), body(), contains(), is_string(), value(), hasFulltextIndex(), scanFulltextWithScores().
 
 #### `http::response< http::string_body > handleFusionSearch(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:793
+- Source: `include/server/http_server.h`:874
 - Brief: Handle Fusion Search.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11486,7 +12036,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), json::parse(), body(), contains(), is_string(), value(), hasFulltextIndex(), scanFulltextWithScores().
 
 #### `http::response< http::string_body > handleGetContent(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:724
+- Source: `include/server/http_server.h`:805
 - Brief: Handle Get Content.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11494,7 +12044,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: ============================================================================ Entity Handlers (handleGetEntity, handlePutEntity, handleDeleteEntity, handleEntitiesBatch) These handlers (~980 lines) have been extracted to EntityApiHandler (entity_api_) and are no longer part of HttpServer. req Input parameter. Return value. req Input parameter. Return value. See: - include/server/entity_api_handler.h - src/server/entity_api_handler.cpp Routing delegated at lines 1951-1963 in this file. ============================================================================ Calls: makeErrorResponse(), extractPathParam(), std::string(), target(), empty(), getContentMeta(), makeResponse(), toJson().
 
 #### `http::response< http::string_body > handleGetContentBlob(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:730
+- Source: `include/server/http_server.h`:811
 - Brief: Handle Get Content Blob.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11502,7 +12052,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), std::string(), target(), find(), substr(), size(), extractAuthContext(), getContentBlob().
 
 #### `http::response< http::string_body > handleGetContentChunks(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:736
+- Source: `include/server/http_server.h`:817
 - Brief: Handle Get Content Chunks.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11510,7 +12060,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), std::string(), target(), find(), substr(), size(), getContentChunks(), json::array().
 
 #### `http::response< http::string_body > handleGraphEdgeCreate(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:663
+- Source: `include/server/http_server.h`:744
 - Brief: Handle Graph Edge Create.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11518,7 +12068,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleGraphEdgeDelete(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:669
+- Source: `include/server/http_server.h`:750
 - Brief: Handle Graph Edge Delete.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11526,7 +12076,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleGraphTraverse(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:657
+- Source: `include/server/http_server.h`:738
 - Brief: Handle Graph Traverse.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11534,7 +12084,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleHybridSearch(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:787
+- Source: `include/server/http_server.h`:868
 - Brief: Handle Hybrid Search.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11542,7 +12092,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), json::parse(), body(), value(), contains(), is_object(), json::object(), searchWithExpansion().
 
 #### `http::response< http::string_body > handleIndexClearPatterns(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:899
+- Source: `include/server/http_server.h`:980
 - Brief: Handle Index Clear Patterns.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11550,7 +12100,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), getPatternTracker(), size(), clear(), setAttribute(), setStatus(), makeResponse(), dump().
 
 #### `http::response< http::string_body > handleIndexPatterns(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:887
+- Source: `include/server/http_server.h`:968
 - Brief: Handle Index Patterns.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11558,7 +12108,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), std::string(), target(), find(), substr(), setAttribute(), getPatterns(), json::array().
 
 #### `http::response< http::string_body > handleIndexRebuild(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:695
+- Source: `include/server/http_server.h`:776
 - Brief: Handle Index Rebuild.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11566,7 +12116,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: json::parse(), body(), contains(), makeErrorResponse(), rebuildIndex(), getIndexStats(), makeResponse(), dump().
 
 #### `http::response< http::string_body > handleIndexRecordPattern(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:893
+- Source: `include/server/http_server.h`:974
 - Brief: Handle Index Record Pattern.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11574,7 +12124,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), json::parse(), body(), value(), int64_t(), empty(), makeErrorResponse(), setStatus().
 
 #### `http::response< http::string_body > handleIndexReindex(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:701
+- Source: `include/server/http_server.h`:782
 - Brief: Handle Index Reindex.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11582,7 +12132,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: json::parse(), body(), contains(), makeErrorResponse(), reindexTable(), getAllIndexStats(), size(), json::array().
 
 #### `http::response< http::string_body > handleIndexStats(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:689
+- Source: `include/server/http_server.h`:770
 - Brief: Handle Index Stats.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11590,7 +12140,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: body(), empty(), json::parse(), contains(), std::string(), target(), find(), substr().
 
 #### `http::response< http::string_body > handleIndexSuggestions(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:881
+- Source: `include/server/http_server.h`:962
 - Brief: Sprint B: Time-Series endpoints Note: Time-Series methods have been extracted to TimeSeriesApiHandler See: include/server/timeseries_api_handler.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11598,7 +12148,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: ============================================================================ Sprint C: Adaptive Indexing Endpoints ============================================================================ req Input parameter. Return value. h req Input parameter. Return value. Calls: Tracer::startSpan(), std::string(), target(), find(), substr(), iss(), std::getline(), std::stod().
 
 #### `http::response< http::string_body > handleKeysListKeys(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1079
+- Source: `include/server/http_server.h`:1160
 - Brief: Handle Keys List Keys.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11606,7 +12156,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: -------------------------------------------------------------------------- Keys / Classification / Reports API Handlers -------------------------------------------------------------------------- req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), listKeys(), makeResponse(), dump(), what().
 
 #### `http::response< http::string_body > handleKeysRotateKey(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1085
+- Source: `include/server/http_server.h`:1166
 - Brief: Handle Keys Rotate Key.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11614,7 +12164,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), body(), empty(), json::parse(), contains(), value(), THEMIS_DEBUG(), std::string().
 
 #### `http::response< http::string_body > handleLlmInteractionGet(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:866
+- Source: `include/server/http_server.h`:947
 - Brief: Handle Llm Interaction Get.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11622,7 +12172,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: load(), makeErrorResponse(), Tracer::startSpan(), setAttribute(), extractPathParam(), std::string(), target(), empty().
 
 #### `http::response< http::string_body > handleLlmInteractionList(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:860
+- Source: `include/server/http_server.h`:941
 - Brief: Handle Llm Interaction List.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11630,7 +12180,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: load(), makeErrorResponse(), Tracer::startSpan(), setAttribute(), std::string(), target(), find(), substr().
 
 #### `http::response< http::string_body > handleLlmInteractionPost(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:854
+- Source: `include/server/http_server.h`:935
 - Brief: Capabilities (Core/Enterprise) endpoint.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11638,15 +12188,22 @@ Exact model backend not verifiable from final document text alone.
 - Details: Handle Llm Interaction Post. req Input parameter. Return value. req Input parameter. Return value. Calls: load(), makeErrorResponse(), Tracer::startSpan(), setAttribute(), json::parse(), body(), value(), contains().
 
 #### `http::response< http::string_body > handleLlmInteractionUpdateMetadata(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:872
+- Source: `include/server/http_server.h`:953
 - Brief: Handle Llm Interaction Update Metadata.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
 - Return: Return value.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: load(), makeErrorResponse(), Tracer::startSpan(), setAttribute(), target(), rfind(), substr(), find().
 
+#### `http::response< http::string_body > handleMcpRequest(const http::request< http::string_body > &req, bool verified_peer)`
+- Source: `include/server/http_server.h`:1589
+- Brief: n/a
+- Parameters:
+  - `req` (const http::request< http::string_body > &): n/a
+  - `verified_peer` (bool): n/a
+
 #### `http::response< http::string_body > handleMetadataAuditLog(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1351
+- Source: `include/server/http_server.h`:1432
 - Brief: Handle Metadata Audit Log.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11654,7 +12211,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleMetadataBatchValidate(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1363
+- Source: `include/server/http_server.h`:1444
 - Brief: Handle Metadata Batch Validate.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11662,7 +12219,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleMetadataCollectStats(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1333
+- Source: `include/server/http_server.h`:1414
 - Brief: Handle Metadata Collect Stats.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11670,7 +12227,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleMetadataGetColumnLineage(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1369
+- Source: `include/server/http_server.h`:1450
 - Brief: Handle Metadata Get Column Lineage.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11678,7 +12235,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleMetadataGetConstraints(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1339
+- Source: `include/server/http_server.h`:1420
 - Brief: Handle Metadata Get Constraints.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11686,7 +12243,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleMetadataGetStats(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1327
+- Source: `include/server/http_server.h`:1408
 - Brief: Handle Metadata Get Stats.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11694,7 +12251,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleMetadataIndexRecommendations(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1345
+- Source: `include/server/http_server.h`:1426
 - Brief: Handle Metadata Index Recommendations.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11702,7 +12259,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleMetadataInformationSchema(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1321
+- Source: `include/server/http_server.h`:1402
 - Brief: Handle Metadata Information Schema.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11710,7 +12267,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleMetadataRecordLineageDerivation(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1375
+- Source: `include/server/http_server.h`:1456
 - Brief: Handle Metadata Record Lineage Derivation.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11718,7 +12275,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleMetadataSchemaImport(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1357
+- Source: `include/server/http_server.h`:1438
 - Brief: Handle Metadata Schema Import.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11726,7 +12283,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleMetrics(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:645
+- Source: `include/server/http_server.h`:726
 - Brief: Handle Metrics.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11734,7 +12291,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: -------------------------------------------------------------------------- Metrics exporter (Prometheus text exposition) -------------------------------------------------------------------------- req Input parameter. Return value. req Input parameter. Return value. Calls: getMetrics(), load(), getApplySuccessCount(), getApplyFailCount(), getApplyLatencyLe50ms(), getApplyLatencyLe200ms(), getApplyLatencyLe1000ms(), getApplyLatencyGt1000ms().
 
 #### `http::response< http::string_body > handlePiiCreateMapping(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1016
+- Source: `include/server/http_server.h`:1097
 - Brief: Handle Pii Create Mapping.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11742,7 +12299,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), method(), requireScope(), has_value(), nlohmann::json::parse(), body(), contains(), value().
 
 #### `http::response< http::string_body > handlePiiDeleteByUuid(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1034
+- Source: `include/server/http_server.h`:1115
 - Brief: Handle Pii Delete By Uuid.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11750,7 +12307,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), setAttribute(), std::string(), target(), find(), substr(), rfind(), makeErrorResponse().
 
 #### `http::response< http::string_body > handlePiiExportCsv(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1028
+- Source: `include/server/http_server.h`:1109
 - Brief: Handle Pii Export Csv.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11758,7 +12315,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), requireScope(), has_value(), std::string(), target(), find(), substr(), size().
 
 #### `http::response< http::string_body > handlePiiGetByUuid(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1022
+- Source: `include/server/http_server.h`:1103
 - Brief: Handle Pii Get By Uuid.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11766,7 +12323,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), requireScope(), has_value(), std::string(), target(), find(), substr(), rfind().
 
 #### `http::response< http::string_body > handlePiiListMappings(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1010
+- Source: `include/server/http_server.h`:1091
 - Brief: Handle Pii List Mappings.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11774,7 +12331,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), requireScope(), has_value(), std::string(), target(), find(), substr(), size().
 
 #### `http::response< http::string_body > handlePiiRevealByUuid(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1040
+- Source: `include/server/http_server.h`:1121
 - Brief: Handle Pii Reveal By Uuid.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11782,7 +12339,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), setAttribute(), ensurePIIPseudonymizer(), makeErrorResponse(), std::string(), what(), target(), find().
 
 #### `http::response< http::string_body > handlePkiCertificate(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1229
+- Source: `include/server/http_server.h`:1310
 - Brief: Handle Pki Certificate.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11790,7 +12347,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), requireAccess(), std::string(), target(), extractPathParam(), empty(), validatePathSegment(), getCertificate().
 
 #### `http::response< http::string_body > handlePkiCertificates(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1223
+- Source: `include/server/http_server.h`:1304
 - Brief: Handle Pki Certificates.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11798,7 +12355,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), requireAccess(), listCertificates(), contains(), value(), dump(), makeResponse(), what().
 
 #### `http::response< http::string_body > handlePkiEidasSign(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1211
+- Source: `include/server/http_server.h`:1292
 - Brief: Handle Pki Eidas Sign.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11806,7 +12363,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), requireAccess(), nlohmann::json::object(), body(), empty(), nlohmann::json::parse(), eidasSign(), contains().
 
 #### `http::response< http::string_body > handlePkiEidasVerify(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1217
+- Source: `include/server/http_server.h`:1298
 - Brief: Handle Pki Eidas Verify.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11814,7 +12371,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), requireAccess(), nlohmann::json::object(), body(), empty(), nlohmann::json::parse(), eidasVerify(), contains().
 
 #### `http::response< http::string_body > handlePkiHsmKeys(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1193
+- Source: `include/server/http_server.h`:1274
 - Brief: Handle Pki Hsm Keys.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11822,7 +12379,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), requireAccess(), hsmListKeys(), contains(), value(), dump(), makeResponse(), what().
 
 #### `http::response< http::string_body > handlePkiHsmSign(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1187
+- Source: `include/server/http_server.h`:1268
 - Brief: Handle Pki Hsm Sign.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11830,7 +12387,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: ============================================================================ New PKI HSM, TSA, eIDAS Handlers ============================================================================ req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), requireAccess(), nlohmann::json::object(), body(), empty(), nlohmann::json::parse(), hsmSign(), contains().
 
 #### `http::response< http::string_body > handlePkiSign(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1174
+- Source: `include/server/http_server.h`:1255
 - Brief: Handle Pki Sign.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11838,7 +12395,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), requireAccess(), std::string(), target(), extractPathParam(), size(), compare(), substr().
 
 #### `http::response< http::string_body > handlePkiStatus(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1235
+- Source: `include/server/http_server.h`:1316
 - Brief: Handle Pki Status.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11846,7 +12403,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), requireAccess(), getStatus(), contains(), value(), dump(), makeResponse(), what().
 
 #### `http::response< http::string_body > handlePkiTimestamp(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1199
+- Source: `include/server/http_server.h`:1280
 - Brief: Handle Pki Timestamp.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11854,7 +12411,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), requireAccess(), nlohmann::json::object(), body(), empty(), nlohmann::json::parse(), getTimestamp(), contains().
 
 #### `http::response< http::string_body > handlePkiTimestampVerify(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1205
+- Source: `include/server/http_server.h`:1286
 - Brief: Handle Pki Timestamp Verify.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11862,7 +12419,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), requireAccess(), nlohmann::json::object(), body(), empty(), nlohmann::json::parse(), verifyTimestamp(), contains().
 
 #### `http::response< http::string_body > handlePkiVerify(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1180
+- Source: `include/server/http_server.h`:1261
 - Brief: Handle Pki Verify.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11870,7 +12427,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), requireAccess(), std::string(), target(), extractPathParam(), size(), compare(), substr().
 
 #### `http::response< http::string_body > handleReportsCompliance(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1255
+- Source: `include/server/http_server.h`:1336
 - Brief: Handle Reports Compliance.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11878,7 +12435,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), std::string(), target(), find(), substr(), iss(), std::getline(), empty().
 
 #### `http::response< http::string_body > handleRetentionCreatePolicy(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1054
+- Source: `include/server/http_server.h`:1135
 - Brief: Handle Retention Create Policy.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11886,7 +12443,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleRetentionDeletePolicy(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1060
+- Source: `include/server/http_server.h`:1141
 - Brief: Handle Retention Delete Policy.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11894,7 +12451,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleRetentionGetHistory(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1066
+- Source: `include/server/http_server.h`:1147
 - Brief: Handle Retention Get History.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11902,7 +12459,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleRetentionGetPolicyStats(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1072
+- Source: `include/server/http_server.h`:1153
 - Brief: Handle Retention Get Policy Stats.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11910,7 +12467,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleRetentionListPolicies(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1048
+- Source: `include/server/http_server.h`:1129
 - Brief: Handle Retention List Policies.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11918,7 +12475,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleSagaBatchDetail(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:990
+- Source: `include/server/http_server.h`:1071
 - Brief: Handle Saga Batch Detail.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11926,7 +12483,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleSagaFlush(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1002
+- Source: `include/server/http_server.h`:1083
 - Brief: Handle Saga Flush.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11934,7 +12491,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleSagaListBatches(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:984
+- Source: `include/server/http_server.h`:1065
 - Brief: Handle Saga List Batches.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11942,7 +12499,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleSagaVerifyBatch(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:996
+- Source: `include/server/http_server.h`:1077
 - Brief: Handle Saga Verify Batch.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11950,7 +12507,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleSamlAcs(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1155
+- Source: `include/server/http_server.h`:1236
 - Brief: Handle Saml Acs.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11958,7 +12515,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), body(), empty(), iss(), std::getline(), find(), urlDecode(), substr().
 
 #### `http::response< http::string_body > handleSamlLogin(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1149
+- Source: `include/server/http_server.h`:1230
 - Brief: Handle Saml Login.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11966,7 +12523,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: -------------------------------------------------------------------------- SAML 2. req Input parameter. Return value. req Input parameter. Return value. 0 SP Handlers -------------------------------------------------------------------------- Calls: makeErrorResponse(), std::string(), target(), find(), substr(), iss(), std::getline(), urlDecode().
 
 #### `http::response< http::string_body > handleSamlMetadata(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1167
+- Source: `include/server/http_server.h`:1248
 - Brief: Handle Saml Metadata.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11974,7 +12531,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), buildMetadataXml(), version(), set(), keep_alive(), body(), prepare_payload(), what().
 
 #### `http::response< http::string_body > handleSamlSlo(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1161
+- Source: `include/server/http_server.h`:1242
 - Brief: Handle Saml Slo.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11982,7 +12539,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), body(), empty(), json::parse(), contains(), is_string(), THEMIS_DEBUG(), handleSlo().
 
 #### `http::response< http::string_body > handleSchemaCreateVersion(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1387
+- Source: `include/server/http_server.h`:1468
 - Brief: Handle Schema Create Version.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11990,7 +12547,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleSchemaDiff(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1393
+- Source: `include/server/http_server.h`:1474
 - Brief: Handle Schema Diff.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -11998,7 +12555,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleSchemaGetFull(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1289
+- Source: `include/server/http_server.h`:1370
 - Brief: Handle Schema Get Full.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -12006,7 +12563,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), handleGetSchema().
 
 #### `http::response< http::string_body > handleSchemaGetTable(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1301
+- Source: `include/server/http_server.h`:1382
 - Brief: Handle Schema Get Table.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -12014,7 +12571,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), handleGetTable().
 
 #### `http::response< http::string_body > handleSchemaGetTables(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1295
+- Source: `include/server/http_server.h`:1376
 - Brief: Handle Schema Get Tables.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -12022,7 +12579,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), handleGetTables().
 
 #### `http::response< http::string_body > handleSchemaPatch(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1313
+- Source: `include/server/http_server.h`:1394
 - Brief: Handle Schema Patch.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -12030,7 +12587,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), handlePatchSchema(), result_int(), triggerLoop3IndexLifecycle().
 
 #### `http::response< http::string_body > handleSchemaPut(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1307
+- Source: `include/server/http_server.h`:1388
 - Brief: Handle Schema Put.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -12038,7 +12595,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), handlePutSchema(), result_int(), triggerLoop3IndexLifecycle().
 
 #### `http::response< http::string_body > handleSchemaVersionHistory(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1381
+- Source: `include/server/http_server.h`:1462
 - Brief: Handle Schema Version History.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -12046,7 +12603,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleSecuritySignatureDelete(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:938
+- Source: `include/server/http_server.h`:1019
 - Brief: Handle Security Signature Delete.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -12054,7 +12611,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleSecuritySignatureGet(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:926
+- Source: `include/server/http_server.h`:1007
 - Brief: Handle Security Signature Get.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -12062,7 +12619,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleSecuritySignaturePost(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:932
+- Source: `include/server/http_server.h`:1013
 - Brief: Handle Security Signature Post.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -12070,7 +12627,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleSecuritySignaturesList(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:920
+- Source: `include/server/http_server.h`:1001
 - Brief: Handle Security Signatures List.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -12078,7 +12635,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleSecurityVerify(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:944
+- Source: `include/server/http_server.h`:1025
 - Brief: Handle Security Verify.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -12086,7 +12643,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleSessionCreate(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1124
+- Source: `include/server/http_server.h`:1205
 - Brief: Handle Session Create.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -12094,7 +12651,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), empty(), themis::AuthMiddleware::extractBearerToken(), std::string_view(), data(), size(), body(), json::parse().
 
 #### `http::response< http::string_body > handleSessionList(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1130
+- Source: `include/server/http_server.h`:1211
 - Brief: Handle Session List.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -12102,7 +12659,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), empty(), themis::AuthMiddleware::extractBearerToken(), std::string_view(), data(), size(), find(), end().
 
 #### `http::response< http::string_body > handleSessionRevokeById(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1136
+- Source: `include/server/http_server.h`:1217
 - Brief: Handle Session Revoke By Id.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -12110,25 +12667,31 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), empty(), themis::AuthMiddleware::extractBearerToken(), std::string_view(), data(), size(), extractPathParam(), std::string().
 
 #### `http::response< http::string_body > handleSessionRevokeOthers(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1142
+- Source: `include/server/http_server.h`:1223
 - Brief: Handle Session Revoke Others.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
 - Return: Return value.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: makeErrorResponse(), empty(), themis::AuthMiddleware::extractBearerToken(), std::string_view(), data(), size(), body(), json::parse().
 
+#### `bool isMcpOriginAllowed(const http::request< http::string_body > &req) const`
+- Source: `include/server/http_server.h`:1580
+- Brief: n/a
+- Parameters:
+  - `req` (const http::request< http::string_body > &): n/a
+
 #### `bool isRunning() const`
-- Source: `include/server/http_server.h`:340
+- Source: `include/server/http_server.h`:395
 - Brief: n/a
 - Parameters: none
 
 #### `bool isSamlEnabled() const`
-- Source: `include/server/http_server.h`:396
+- Source: `include/server/http_server.h`:471
 - Brief: n/a
 - Parameters: none
 
 #### `http::response< http::string_body > makeErrorResponse(http::status status, const std::string &message, const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1416
+- Source: `include/server/http_server.h`:1497
 - Brief: Make Error Response.
 - Parameters:
   - `status` (http::status): Input parameter.
@@ -12138,7 +12701,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: status Input parameter. message Input parameter. req Input parameter. Return value. status Input parameter. message Input parameter. req Input parameter. Return value. Calls: fetch_add(), makeResponse(), dump().
 
 #### `http::response< http::string_body > makePreflightResponse(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1945
+- Source: `include/server/http_server.h`:2085
 - Brief: Make Preflight Response.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -12146,7 +12709,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: find(), end(), std::string(), value(), empty(), version(), set(), keep_alive().
 
 #### `http::response< http::string_body > makeResponse(http::status status, const std::string &body, const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:1403
+- Source: `include/server/http_server.h`:1484
 - Brief: Make Response.
 - Parameters:
   - `status` (http::status): Input parameter.
@@ -12156,7 +12719,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: status Input parameter. body Input parameter. req Input parameter. Return value. status Input parameter. body Input parameter. req Input parameter. Return value. Calls: version(), set(), keep_alive(), body(), applyGovernanceHeaders(), prepare_payload().
 
 #### `void onAccept(beast::error_code ec, tcp::socket socket)`
-- Source: `include/server/http_server.h`:1517
+- Source: `include/server/http_server.h`:1647
 - Brief: On Accept.
 - Parameters:
   - `ec` (beast::error_code): Input parameter.
@@ -12164,7 +12727,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: ec Input parameter. socket Input parameter. ec Input parameter. socket Input parameter. Calls: THEMIS_ERROR(), message(), load(), compare_exchange_weak(), THEMIS_WARN(), shutdown(), close(), lock().
 
 #### `void recordContinuousLearningQueryTelemetry(const http::request< http::string_body > &req, const http::response< http::string_body > &res, std::chrono::steady_clock::time_point request_start, bool is_aql)`
-- Source: `include/server/http_server.h`:1501
+- Source: `include/server/http_server.h`:1631
 - Brief: Record Continuous Learning Query Telemetry.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -12174,39 +12737,67 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. res Input parameter. request_start Input parameter. is_aql Input parameter. req Input parameter. res Input parameter. request_start Input parameter. is_aql Input parameter. Calls: result_int(), body(), empty(), json::parse(), is_discarded(), json::object(), contains(), is_number_unsigned().
 
 #### `void recordLatency(std::chrono::microseconds duration)`
-- Source: `include/server/http_server.h`:1922
+- Source: `include/server/http_server.h`:2062
 - Brief: Record Latency.
 - Parameters:
   - `duration` (std::chrono::microseconds): Input parameter.
 - Details: duration Input parameter. duration Input parameter. Calls: count(), fetch_add().
 
 #### `void recordPageFetch(std::chrono::milliseconds duration_ms)`
-- Source: `include/server/http_server.h`:1978
+- Source: `include/server/http_server.h`:2119
 - Brief: Record Page Fetch.
 - Parameters:
   - `duration_ms` (std::chrono::milliseconds): Input parameter.
 - Details: duration_ms Input parameter. duration_ms Input parameter. Calls: count(), fetch_add().
 
 #### `bool reloadTls()`
-- Source: `include/server/http_server.h`:346
-- Brief: Reload Tls.
+- Source: `include/server/http_server.h`:404
+- Brief: Reload TLS credentials and security settings for new connections.
 - Parameters: none
-- Return: True when the operation succeeds.
-- Details: True when the operation succeeds. True when the operation succeeds. Calls: THEMIS_WARN(), empty(), THEMIS_ERROR(), THEMIS_INFO(), use_certificate_chain_file(), use_private_key_file(), SSL_CTX_set_cipher_list(), native_handle().
+- Return: True after the new context is installed; false if TLS is disabled or the configured credentials or settings cannot be loaded.
+- Details: Reload Tls. True after the new context is installed; false if TLS is disabled or the configured credentials or settings cannot be loaded. Failed reloads leave the previous context active. The context swap is synchronized with acceptance; existing connections retain their context. True when the operation succeeds. Calls: THEMIS_WARN(), empty(), THEMIS_ERROR(), THEMIS_INFO(), use_certificate_chain_file(), use_private_key_file(), SSL_CTX_set_cipher_list(), native_handle().
 
-#### `std::optional< http::response< http::string_body > > requireAccess(const http::request< http::string_body > &req, std::string_view required_scope, std::string_view action, std::string_view resource_path)`
-- Source: `include/server/http_server.h`:1451
+#### `uint64_t requestCountForTesting() const`
+- Source: `include/server/http_server.h`:424
+- Brief: Returns the number of HTTP requests that entered route dispatch.
+- Parameters: none
+- Return: Monotonic request count.
+- Details: Monotonic request count. Test helper; this method is not a stable public API contract.
+
+#### `std::optional< http::response< http::string_body > > requireAccess(const http::request< http::string_body > &req, std::string_view required_scope, std::string_view action, std::string_view resource_path, bool require_explicit_policy=false, AuthContext *auth_context=nullptr, std::optional< std::string_view > client_ip_override=std::nullopt, bool audit_token_validation=true)`
+- Source: `include/server/http_server.h`:1569
 - Brief: Require Access.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
   - `required_scope` (std::string_view): Input parameter.
   - `action` (std::string_view): Input parameter.
   - `resource_path` (std::string_view): Path to the resource.
+  - `require_explicit_policy` (bool): When true, authenticated non-admin requests are denied if no policy explicitly authorizes the resource. Maintenance resources always require explicit policy, including admin.
+  - `auth_context` (AuthContext *): Receives the identity from the same successful authorization decision; remains empty when authentication is disabled.
+  - `client_ip_override` (std::optional< std::string_view >): Trusted client IP for policy evaluation, if present; otherwise the existing forwarded-header behavior applies.
+  - `audit_token_validation` (bool): When false, skip the separate diagnostic token-validation audit record; the authorization decision still follows the normal security-event path when an audit logger exists.
 - Return: Return value.
-- Details: Combined scope + policy authorization. req Input parameter. required_scope Input parameter. action Input parameter. resource_path Path to the resource. Return value. req Input parameter. required_scope Input parameter. action Input parameter. resource_path Path to the resource. Return value. Calls: isEnabled(), std::string(), empty(), target(), find(), substr(), version(), set().
+- Details: Combined scope + policy authorization. req Input parameter. required_scope Input parameter. action Input parameter. resource_path Path to the resource. require_explicit_policy When true, authenticated non-admin requests are denied if no policy explicitly authorizes the resource. Maintenance resources always require explicit policy, including admin. auth_context Receives the identity from the same successful authorization decision; remains empty when authentication is disabled. client_ip_override Trusted client IP for policy evaluation, if present; otherwise the existing forwarded-header behavior applies. audit_token_validation When false, skip the separate diagnostic token-validation audit record; the authorization decision still follows the normal security-event path when an audit logger exists. Return value. req Input parameter. required_scope Input parameter. action Input parameter. resource_path Path to the resource. Return value. Calls: isEnabled(), std::string(), empty(), target(), find(), substr(), version(), set().
+
+#### `std::optional< http::response< http::string_body > > requireHttp2StreamAccess(const http::request< http::string_body > &req)`
+- Source: `include/server/http_server.h`:1542
+- Brief: Authorize exact GET-only native HTTP/2 CDC subscriptions.
+- Parameters:
+  - `req` (const http::request< http::string_body > &): Subscription request with headers and an unmodified target.
+- Return: Rejection response, or no value when subscription is permitted.
+- Details: req Subscription request with headers and an unmodified target. Rejection response, or no value when subscription is permitted. Must run before subscriber registration; unknown targets fail closed.
+
+#### `std::optional< http::response< http::string_body > > requireRegisteredAccess(const http::request< http::string_body > &req, bool websocket_upgrade=false)`
+- Source: `include/server/http_server.h`:1532
+- Brief: Enforce the registered ingress policy before dispatch or upgrade.
+- Parameters:
+  - `req` (const http::request< http::string_body > &): Request with its canonical target.
+  - `websocket_upgrade` (bool): Whether to use the exact WebSocket path registry.
+- Return: Rejection response, or no value when the ingress gate permits dispatch.
+- Details: req Request with its canonical target. websocket_upgrade Whether to use the exact WebSocket path registry. Rejection response, or no value when the ingress gate permits dispatch. Unknown policies fail closed even when authentication is disabled. Handler-owned resource and conditional authorization is not replaced.
 
 #### `std::optional< http::response< http::string_body > > requireScope(const http::request< http::string_body > &req, std::string_view scope)`
-- Source: `include/server/http_server.h`:1438
+- Source: `include/server/http_server.h`:1519
 - Brief: Require Scope.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -12214,103 +12805,150 @@ Exact model backend not verifiable from final document text alone.
 - Return: Return value.
 - Details: Metrics endpoint (Prometheus format) has been moved to MonitoringApiHandler for better code organization and maintainability. req Input parameter. scope Input parameter. Return value. req Input parameter. scope Input parameter. Return value. Calls: isEnabled(), empty(), version(), set(), keep_alive(), body(), applyGovernanceHeaders(), prepare_payload().
 
-#### `http::response< http::string_body > routeRequest(const http::request< http::string_body > &req)`
-- Source: `include/server/http_server.h`:637
+#### `http::response< http::string_body > routeRequest(const http::request< http::string_body > &req, const themis::query::RequestContext &connection_request={}, bool verified_peer=false)`
+- Source: `include/server/http_server.h`:715
 - Brief: Route Request.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
+  - `connection_request` (const themis::query::RequestContext &): Session-scoped peer cancellation probe.
+  - `verified_peer` (bool): True only when the session replaced the internal peer header with its accepted socket's address.
 - Return: Return value.
-- Details: req Input parameter. Return value. req Input parameter. Return value. Calls: emplace(), std::string(), name_string(), value(), Tracer::startSpanFromHeaders(), setAttribute(), http::to_string(), method().
+- Details: req Input parameter. connection_request Session-scoped peer cancellation probe. verified_peer True only when the session replaced the internal peer header with its accepted socket's address. Return value. req Input parameter. Return value. Calls: emplace(), std::string(), name_string(), value(), Tracer::startSpanFromHeaders(), setAttribute(), http::to_string(), method().
 
 #### `void setConcerns(std::shared_ptr< core::concerns::ConcernsContext > concerns)`
-- Source: `include/server/http_server.h`:358
+- Source: `include/server/http_server.h`:433
 - Brief: Set Concerns.
 - Parameters:
   - `concerns` (std::shared_ptr< core::concerns::ConcernsContext >): Input parameter.
 - Details: concerns Input parameter. Calls: std::move().
 
 #### `void setContinuousQueryEngine(std::shared_ptr< themis::query::ContinuousQueryEngine > engine)`
-- Source: `include/server/http_server.h`:484
+- Source: `include/server/http_server.h`:559
 - Brief: Set Continuous Query Engine.
 - Parameters:
   - `engine` (std::shared_ptr< themis::query::ContinuousQueryEngine >): Input parameter.
 - Details: engine Input parameter.
 
 #### `void setMcpServer(std::shared_ptr< themis::server::McpServer > mcp_server)`
-- Source: `include/server/http_server.h`:491
+- Source: `include/server/http_server.h`:566
 - Brief: Set Mcp Server.
 - Parameters:
   - `mcp_server` (std::shared_ptr< themis::server::McpServer >): Input parameter.
 - Details: mcp_server Input parameter.
 
 #### `void setModuleLoader(modules::ModuleLoader *loader)`
-- Source: `include/server/http_server.h`:472
+- Source: `include/server/http_server.h`:547
 - Brief: Set Module Loader.
 - Parameters:
   - `loader` (modules::ModuleLoader *): Input/output parameter.
 - Details: loader Input/output parameter. Implements setModuleLoader without additional internal calls.
 
 #### `void setShardRepairEngine(std::shared_ptr< sharding::ShardRepairEngine > engine)`
-- Source: `include/server/http_server.h`:429
+- Source: `include/server/http_server.h`:504
 - Brief: Set Shard Repair Engine.
 - Parameters:
   - `engine` (std::shared_ptr< sharding::ShardRepairEngine >): Input parameter.
 - Details: engine Input parameter. Calls: std::move(), setRepairEngine(), setPrometheusMetrics(), setShardingMetrics().
 
 #### `void setShardingManager(sharding::ShardingManager *mgr)`
-- Source: `include/server/http_server.h`:420
+- Source: `include/server/http_server.h`:495
 - Brief: Set Sharding Manager.
 - Parameters:
   - `mgr` (sharding::ShardingManager *): Input/output parameter.
 - Details: mgr Input/output parameter. Implements setShardingManager without additional internal calls.
 
 #### `void setupRoutes()`
-- Source: `include/server/http_server.h`:630
+- Source: `include/server/http_server.h`:705
 - Brief: Setup Routes.
 - Parameters: none
 
 #### `void start()`
-- Source: `include/server/http_server.h`:328
+- Source: `include/server/http_server.h`:383
 - Brief: Start.
 - Parameters: none
 - Details: Calls: THEMIS_WARN(), net::ip::make_address(), open(), protocol(), set_option(), net::socket_base::reuse_address(), bind(), listen().
 
 #### `void stop()`
-- Source: `include/server/http_server.h`:333
+- Source: `include/server/http_server.h`:388
 - Brief: Stop.
 - Parameters: none
 - Details: Calls: THEMIS_INFO(), is_auto_adapt_enabled(), disable_auto_adapt(), THEMIS_ERROR(), what(), close(), reset(), shutdown_mgr().
 
 #### `void wait()`
-- Source: `include/server/http_server.h`:338
+- Source: `include/server/http_server.h`:393
 - Brief: Wait.
 - Parameters: none
 - Details: Calls: joinable(), join().
 
 #### `~HttpServer()`
-- Source: `include/server/http_server.h`:323
+- Source: `include/server/http_server.h`:378
 - Brief: n/a
 - Parameters: none
 
 ### themis::server::HttpServer::Config
 
 #### `Config()=default`
-- Source: `include/server/http_server.h`:285
+- Source: `include/server/http_server.h`:340
 - Brief: n/a
 - Parameters: none
 
 #### `Config(std::string h, uint16_t p, size_t threads=0)`
-- Source: `include/server/http_server.h`:286
+- Source: `include/server/http_server.h`:341
 - Brief: n/a
 - Parameters:
   - `h` (std::string): n/a
   - `p` (uint16_t): n/a
   - `threads` (size_t): n/a
 
+### themis::server::HttpServer::RagResourceLifetimeState
+
+#### `RagResourceLifetimeState(std::shared_ptr< RocksDBWrapper > storage_in, std::shared_ptr< SecondaryIndexManager > secondary_index_in, std::shared_ptr< GraphIndexManager > graph_index_in, std::shared_ptr< VectorIndexManager > vector_index_in, std::shared_ptr< index::SpatialIndexManager > spatial_index_in)`
+- Source: `src/server/http_server.cpp`:356
+- Brief: n/a
+- Parameters:
+  - `storage_in` (std::shared_ptr< RocksDBWrapper >): n/a
+  - `secondary_index_in` (std::shared_ptr< SecondaryIndexManager >): n/a
+  - `graph_index_in` (std::shared_ptr< GraphIndexManager >): n/a
+  - `vector_index_in` (std::shared_ptr< VectorIndexManager >): n/a
+  - `spatial_index_in` (std::shared_ptr< index::SpatialIndexManager >): n/a
+
+#### `std::shared_ptr< void > acquire()`
+- Source: `src/server/http_server.cpp`:368
+- Brief: n/a
+- Parameters: none
+
+#### `void release()`
+- Source: `src/server/http_server.cpp`:402
+- Brief: n/a
+- Parameters: none
+
+#### `void requestShutdown()`
+- Source: `src/server/http_server.cpp`:379
+- Brief: n/a
+- Parameters: none
+
+#### `void shutdownWhenIdle()`
+- Source: `src/server/http_server.cpp`:384
+- Brief: n/a
+- Parameters: none
+
+### themis::server::HttpServer::RagResourceLifetimeState::Lease
+
+#### `Lease(std::shared_ptr< RagResourceLifetimeState > state_in)`
+- Source: `src/server/http_server.cpp`:343
+- Brief: n/a
+- Parameters:
+  - `state_in` (std::shared_ptr< RagResourceLifetimeState >): n/a
+
+#### `~Lease()`
+- Source: `src/server/http_server.cpp`:346
+- Brief: n/a
+- Parameters: none
+
 ### themis::server::HttpServer::Session
 
 #### `Session(tcp::socket socket, HttpServer *server, bool connection_slot_reserved=false)`
-- Source: `include/server/http_server.h`:510
+- Source: `include/server/http_server.h`:585
 - Brief: n/a
 - Parameters:
   - `socket` (tcp::socket): n/a
@@ -12318,31 +12956,31 @@ Exact model backend not verifiable from final document text alone.
   - `connection_slot_reserved` (bool): n/a
 
 #### `void armReadTimer()`
-- Source: `include/server/http_server.h`:546
+- Source: `include/server/http_server.h`:621
 - Brief: Arm Read Timer.
 - Parameters: none
 - Details: Calls: load(), expires_after(), std::chrono::milliseconds(), async_wait(), shared_from_this(), THEMIS_WARN(), boost::asio::write(), boost::asio::buffer().
 
 #### `void cancelReadTimer()`
-- Source: `include/server/http_server.h`:550
+- Source: `include/server/http_server.h`:625
 - Brief: Cancel Read Timer.
 - Parameters: none
 - Details: Calls: cancel().
 
 #### `void doRead()`
-- Source: `include/server/http_server.h`:521
+- Source: `include/server/http_server.h`:596
 - Brief: Do Read.
 - Parameters: none
 - Details: Calls: armReadTimer(), http::async_read(), beast::bind_front_handler(), shared_from_this().
 
 #### `void doWrite()`
-- Source: `include/server/http_server.h`:535
+- Source: `include/server/http_server.h`:610
 - Brief: Do Write.
 - Parameters: none
 - Details: Calls: armReadTimer(), need_eof(), http::async_write(), beast::bind_front_handler(), shared_from_this().
 
 #### `void onRead(beast::error_code ec, std::size_t bytes_transferred)`
-- Source: `include/server/http_server.h`:527
+- Source: `include/server/http_server.h`:602
 - Brief: On Read.
 - Parameters:
   - `ec` (beast::error_code): Input parameter.
@@ -12350,7 +12988,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: ec Input parameter. bytes_transferred Input parameter. ec Input parameter. bytes_transferred Input parameter. Calls: boost::ignore_unused(), cancelReadTimer(), shutdown(), THEMIS_ERROR(), message(), processRequest().
 
 #### `void onWrite(bool close, beast::error_code ec, std::size_t bytes_transferred)`
-- Source: `include/server/http_server.h`:542
+- Source: `include/server/http_server.h`:617
 - Brief: On Write.
 - Parameters:
   - `close` (bool): Input parameter.
@@ -12359,26 +12997,26 @@ Exact model backend not verifiable from final document text alone.
 - Details: close Input parameter. ec Input parameter. bytes_transferred Input parameter. close Input parameter. ec Input parameter. bytes_transferred Input parameter. Calls: cancelReadTimer(), boost::ignore_unused(), THEMIS_ERROR(), message(), shutdown(), doRead().
 
 #### `void processRequest()`
-- Source: `include/server/http_server.h`:531
+- Source: `include/server/http_server.h`:606
 - Brief: Process Request.
 - Parameters: none
 - Details: Calls: websocket::is_upgrade(), ws_target(), target(), find(), substr(), api::WsChangeHandler::isChangeStreamPath(), ws_handler(), get().
 
 #### `void start()`
-- Source: `include/server/http_server.h`:515
+- Source: `include/server/http_server.h`:590
 - Brief: Start.
 - Parameters: none
 - Details: Calls: doRead().
 
 #### `~Session()`
-- Source: `include/server/http_server.h`:511
+- Source: `include/server/http_server.h`:586
 - Brief: n/a
 - Parameters: none
 
 ### themis::server::HttpServer::SslSession
 
 #### `SslSession(tcp::socket socket, boost::asio::ssl::context &ssl_ctx, HttpServer *server, bool connection_slot_reserved=false)`
-- Source: `include/server/http_server.h`:563
+- Source: `include/server/http_server.h`:638
 - Brief: n/a
 - Parameters:
   - `socket` (tcp::socket): n/a
@@ -12387,50 +13025,50 @@ Exact model backend not verifiable from final document text alone.
   - `connection_slot_reserved` (bool): n/a
 
 #### `void armReadTimer()`
-- Source: `include/server/http_server.h`:612
+- Source: `include/server/http_server.h`:687
 - Brief: Arm Read Timer.
 - Parameters: none
 - Details: Calls: load(), expires_after(), std::chrono::milliseconds(), async_wait(), shared_from_this(), THEMIS_WARN(), boost::asio::write(), boost::asio::buffer().
 
 #### `void cancelReadTimer()`
-- Source: `include/server/http_server.h`:616
+- Source: `include/server/http_server.h`:691
 - Brief: Cancel Read Timer.
 - Parameters: none
 - Details: Calls: cancel().
 
 #### `void doHandshake()`
-- Source: `include/server/http_server.h`:574
+- Source: `include/server/http_server.h`:649
 - Brief: Do Handshake.
 - Parameters: none
 - Details: Calls: armReadTimer(), async_handshake(), beast::bind_front_handler(), shared_from_this().
 
 #### `void doRead()`
-- Source: `include/server/http_server.h`:583
+- Source: `include/server/http_server.h`:658
 - Brief: Do Read.
 - Parameters: none
 - Details: Calls: armReadTimer(), http::async_read(), beast::bind_front_handler(), shared_from_this().
 
 #### `void doShutdown()`
-- Source: `include/server/http_server.h`:608
+- Source: `include/server/http_server.h`:683
 - Brief: Do Shutdown.
 - Parameters: none
 - Details: Calls: armReadTimer(), async_shutdown(), beast::bind_front_handler(), shared_from_this(), cancelReadTimer(), THEMIS_ERROR(), message().
 
 #### `void doWrite()`
-- Source: `include/server/http_server.h`:597
+- Source: `include/server/http_server.h`:672
 - Brief: Do Write.
 - Parameters: none
 - Details: Calls: armReadTimer(), need_eof(), http::async_write(), beast::bind_front_handler(), shared_from_this().
 
 #### `void onHandshake(beast::error_code ec)`
-- Source: `include/server/http_server.h`:579
+- Source: `include/server/http_server.h`:654
 - Brief: On Handshake.
 - Parameters:
   - `ec` (beast::error_code): Input parameter.
 - Details: ec Input parameter. ec Input parameter. Calls: cancelReadTimer(), THEMIS_ERROR(), message(), SSL_get_peer_certificate(), native_handle(), X509_NAME_oneline(), X509_get_subject_name(), THEMIS_INFO().
 
 #### `void onRead(beast::error_code ec, std::size_t bytes_transferred)`
-- Source: `include/server/http_server.h`:589
+- Source: `include/server/http_server.h`:664
 - Brief: On Read.
 - Parameters:
   - `ec` (beast::error_code): Input parameter.
@@ -12438,7 +13076,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: ec Input parameter. bytes_transferred Input parameter. ec Input parameter. bytes_transferred Input parameter. Calls: boost::ignore_unused(), cancelReadTimer(), doShutdown(), THEMIS_ERROR(), message(), processRequest().
 
 #### `void onWrite(bool close, beast::error_code ec, std::size_t bytes_transferred)`
-- Source: `include/server/http_server.h`:604
+- Source: `include/server/http_server.h`:679
 - Brief: On Write.
 - Parameters:
   - `close` (bool): Input parameter.
@@ -12447,19 +13085,19 @@ Exact model backend not verifiable from final document text alone.
 - Details: close Input parameter. ec Input parameter. bytes_transferred Input parameter. close Input parameter. ec Input parameter. bytes_transferred Input parameter. Calls: cancelReadTimer(), boost::ignore_unused(), THEMIS_ERROR(), message(), doShutdown(), doRead().
 
 #### `void processRequest()`
-- Source: `include/server/http_server.h`:593
+- Source: `include/server/http_server.h`:668
 - Brief: Process Request.
 - Parameters: none
 - Details: Calls: websocket::is_upgrade(), ws_target(), target(), find(), substr(), api::WsChangeHandler::isChangeStreamPath(), ws_handler(), get().
 
 #### `void start()`
-- Source: `include/server/http_server.h`:568
+- Source: `include/server/http_server.h`:643
 - Brief: Start.
 - Parameters: none
 - Details: Calls: doHandshake().
 
 #### `~SslSession()`
-- Source: `include/server/http_server.h`:564
+- Source: `include/server/http_server.h`:639
 - Brief: n/a
 - Parameters: none
 
@@ -13461,21 +14099,21 @@ Exact model backend not verifiable from final document text alone.
 ### themis::server::LoRAApiHandler
 
 #### `LoRAApiHandler(std::shared_ptr< llm::lora::LoRAOrchestrator > orchestrator, std::optional< auth::JWTValidatorConfig > jwt_config=std::nullopt)`
-- Source: `include/server/lora_api_handler.h`:45
+- Source: `include/server/lora_api_handler.h`:46
 - Brief: n/a
 - Parameters:
   - `orchestrator` (std::shared_ptr< llm::lora::LoRAOrchestrator >): n/a
   - `jwt_config` (std::optional< auth::JWTValidatorConfig >): n/a
 
 #### `void configureJWT(const auth::JWTValidatorConfig &config)`
-- Source: `include/server/lora_api_handler.h`:53
+- Source: `include/server/lora_api_handler.h`:54
 - Brief: Configure JWT.
 - Parameters:
   - `config` (const auth::JWTValidatorConfig &): Input parameter.
 - Details: config Input parameter. config Input parameter. Implements configureJWT without additional internal calls.
 
 #### `http::response< http::string_body > createErrorResponse(http::status status, std::string_view error, std::string_view details="")`
-- Source: `include/server/lora_api_handler.h`:259
+- Source: `include/server/lora_api_handler.h`:313
 - Brief: Create Error Response.
 - Parameters:
   - `status` (http::status): Input parameter.
@@ -13485,7 +14123,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: status Input parameter. error Input parameter. details Input parameter. Return value. Calls: json::object(), std::string(), empty(), set(), body(), dump(), prepare_payload().
 
 #### `http::response< http::string_body > createJsonResponse(const json &data, http::status status=http::status::ok)`
-- Source: `include/server/lora_api_handler.h`:264
+- Source: `include/server/lora_api_handler.h`:318
 - Brief: Create Json Response.
 - Parameters:
   - `data` (const json &): Input parameter.
@@ -13494,7 +14132,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: data Input parameter. status Input parameter. Return value. Calls: Tracer::startSpan(), set(), body(), dump(), prepare_payload().
 
 #### `std::string extractPathParameter(std::string_view target, std::string_view prefix)`
-- Source: `include/server/lora_api_handler.h`:282
+- Source: `include/server/lora_api_handler.h`:336
 - Brief: Extract Path Parameter.
 - Parameters:
   - `target` (std::string_view): Input parameter.
@@ -13503,7 +14141,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: target Input parameter. prefix Input parameter. Return value. target Input parameter. prefix Input parameter. Return value. Calls: starts_with(), substr(), length(), find().
 
 #### `http::response< http::string_body > handleAdapterStatus(const http::request< http::string_body > &req)`
-- Source: `include/server/lora_api_handler.h`:166
+- Source: `include/server/lora_api_handler.h`:197
 - Brief: Handle Adapter Status.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -13511,7 +14149,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), target(), starts_with(), ends_with(), createErrorResponse(), substr(), length(), empty().
 
 #### `http::response< http::string_body > handleAttachProvenance(const http::request< http::string_body > &req)`
-- Source: `include/server/lora_api_handler.h`:224
+- Source: `include/server/lora_api_handler.h`:247
 - Brief: Handle Attach Provenance.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -13519,15 +14157,15 @@ Exact model backend not verifiable from final document text alone.
 - Details: POST /api/v1/llm/lora/adapters/{id}/provenance. req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), createErrorResponse(), target(), starts_with(), ends_with(), substr(), length(), empty().
 
 #### `http::response< http::string_body > handleCreateAdapter(const http::request< http::string_body > &req)`
-- Source: `include/server/lora_api_handler.h`:109
-- Brief: Handle Create Adapter.
+- Source: `include/server/lora_api_handler.h`:140
+- Brief: POST /api/v1/llm/lora/adapters: submit a real training job.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
-- Return: Return value.
-- Details: ═══════════════════════════════════════════════════════════ Adapter CRUD Endpoints ═══════════════════════════════════════════════════════════ req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), parseRequestBody(), createErrorResponse(), contains(), at(), value(), empty(), createAdapter().
+- Return: 202 with job id and status_url; 400 on invalid input; 503 if a required server component (backend, signer, snapshot reader) is not configured; 422 if the job failed on submission otherwise.
+- Details: ═══════════════════════════════════════════════════════════ Adapter CRUD Endpoints ═══════════════════════════════════════════════════════════ Body: adapter_id plus either dataset_id (+ optional limit, default 10000) — trained via LoRAOrchestrator::createAdapterFromSnapshot() on a pinned MVCC snapshot of lora_ds:<dataset_id>:* — or inline samples ([{input, output, context?}], ≥ 2; signed but without snapshot reference). Optional rank/alpha; base_model, if given, must equal the configured training base model. 202 with job id and status_url; 400 on invalid input; 503 if a required server component (backend, signer, snapshot reader) is not configured; 422 if the job failed on submission otherwise. req Input parameter. Return value. Calls: Tracer::startSpan(), parseRequestBody(), createErrorResponse(), contains(), at(), value(), empty(), createAdapter().
 
 #### `http::response< http::string_body > handleDeleteAdapter(const http::request< http::string_body > &req)`
-- Source: `include/server/lora_api_handler.h`:133
+- Source: `include/server/lora_api_handler.h`:164
 - Brief: Handle Delete Adapter.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -13535,7 +14173,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), extractPathParameter(), target(), empty(), createErrorResponse(), find(), substr(), deleteAdapter().
 
 #### `http::response< http::string_body > handleDeleteModel(const http::request< http::string_body > &req)`
-- Source: `include/server/lora_api_handler.h`:100
+- Source: `include/server/lora_api_handler.h`:123
 - Brief: Handle Delete Model.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -13543,7 +14181,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), extractPathParameter(), target(), empty(), createErrorResponse(), createJsonResponse(), json::object(), what().
 
 #### `http::response< http::string_body > handleGetAdapter(const http::request< http::string_body > &req)`
-- Source: `include/server/lora_api_handler.h`:117
+- Source: `include/server/lora_api_handler.h`:148
 - Brief: Handle Get Adapter.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -13551,15 +14189,21 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), extractPathParameter(), target(), empty(), createErrorResponse(), getAdapter(), toJSON(), std::chrono::system_clock::to_time_t().
 
 #### `http::response< http::string_body > handleGetAuditLog(const http::request< http::string_body > &req)`
-- Source: `include/server/lora_api_handler.h`:232
+- Source: `include/server/lora_api_handler.h`:255
 - Brief: Handle Get Audit Log.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
 - Return: Return value.
 - Details: GET /api/v1/llm/lora/adapters/{id}/audit. req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), createErrorResponse(), target(), starts_with(), ends_with(), substr(), length(), empty().
 
+#### `http::response< http::string_body > handleGetJob(const http::request< http::string_body > &req)`
+- Source: `include/server/lora_api_handler.h`:286
+- Brief: GET /api/v1/llm/lora/jobs/{job_id}: real job state (status, progress, error, metrics, snapshot lease) from the orchestrator.
+- Parameters:
+  - `req` (const http::request< http::string_body > &): n/a
+
 #### `http::response< http::string_body > handleGetModel(const http::request< http::string_body > &req)`
-- Source: `include/server/lora_api_handler.h`:84
+- Source: `include/server/lora_api_handler.h`:107
 - Brief: Handle Get Model.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -13567,7 +14211,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), extractPathParameter(), target(), empty(), createErrorResponse(), std::chrono::system_clock::now(), time_since_epoch(), count().
 
 #### `http::response< http::string_body > handleGetProvenance(const http::request< http::string_body > &req)`
-- Source: `include/server/lora_api_handler.h`:216
+- Source: `include/server/lora_api_handler.h`:239
 - Brief: Handle Get Provenance.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -13575,7 +14219,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: GET /api/v1/llm/lora/adapters/{id}/provenance. req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), createErrorResponse(), target(), starts_with(), ends_with(), substr(), length(), empty().
 
 #### `http::response< http::string_body > handleHotLoadStatus(const http::request< http::string_body > &req)`
-- Source: `include/server/lora_api_handler.h`:174
+- Source: `include/server/lora_api_handler.h`:205
 - Brief: Handle Hot Load Status.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -13583,7 +14227,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: ═══════════════════════════════════════════════════════════ Hot-Load Status Endpoint ═══════════════════════════════════════════════════════════ req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), target(), starts_with(), ends_with(), createErrorResponse(), substr(), length(), empty().
 
 #### `http::response< http::string_body > handleListAdapters(const http::request< http::string_body > &req)`
-- Source: `include/server/lora_api_handler.h`:141
+- Source: `include/server/lora_api_handler.h`:172
 - Brief: Handle List Adapters.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -13591,7 +14235,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), createErrorResponse(), target(), find(), substr(), std::stoul(), listAdapters(), empty().
 
 #### `http::response< http::string_body > handleListModels(const http::request< http::string_body > &req)`
-- Source: `include/server/lora_api_handler.h`:92
+- Source: `include/server/lora_api_handler.h`:115
 - Brief: Handle List Models.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -13599,7 +14243,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), target(), find(), substr(), std::stoul(), json::array(), createJsonResponse(), createErrorResponse().
 
 #### `http::response< http::string_body > handleListSnapshots(const http::request< http::string_body > &req)`
-- Source: `include/server/lora_api_handler.h`:240
+- Source: `include/server/lora_api_handler.h`:263
 - Brief: Handle List Snapshots.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -13607,7 +14251,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: GET /api/v1/llm/lora/adapters/{id}/snapshots. req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), createErrorResponse(), target(), starts_with(), ends_with(), substr(), length(), empty().
 
 #### `http::response< http::string_body > handleLoRAHealth(const http::request< http::string_body > &req)`
-- Source: `include/server/lora_api_handler.h`:208
+- Source: `include/server/lora_api_handler.h`:231
 - Brief: Handle Lo RAHealth.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -13615,7 +14259,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. param Input parameter. Return value. Calls: Tracer::startSpan(), createErrorResponse(), healthCheck(), createJsonResponse(), what().
 
 #### `http::response< http::string_body > handleLoRAQuery(const http::request< http::string_body > &req)`
-- Source: `include/server/lora_api_handler.h`:191
+- Source: `include/server/lora_api_handler.h`:214
 - Brief: Handle Lo RAQuery.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -13623,7 +14267,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: ═══════════════════════════════════════════════════════════ Inference Endpoint ═══════════════════════════════════════════════════════════ req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), parseRequestBody(), createErrorResponse(), value(), empty(), std::chrono::steady_clock::now(), std::chrono::milliseconds(), submit().
 
 #### `http::response< http::string_body > handleLoRAStats(const http::request< http::string_body > &req)`
-- Source: `include/server/lora_api_handler.h`:200
+- Source: `include/server/lora_api_handler.h`:223
 - Brief: Handle Lo RAStats.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -13631,31 +14275,36 @@ Exact model backend not verifiable from final document text alone.
 - Details: ═══════════════════════════════════════════════════════════ Health & Monitoring Endpoints ═══════════════════════════════════════════════════════════ req Input parameter. Return value. param Input parameter. Return value. Calls: Tracer::startSpan(), createErrorResponse(), getStats(), value(), createJsonResponse(), what().
 
 #### `http::response< http::string_body > handleLoadAdapter(const http::request< http::string_body > &req)`
-- Source: `include/server/lora_api_handler.h`:150
+- Source: `include/server/lora_api_handler.h`:181
 - Brief: Handle Load Adapter.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
 - Return: Return value.
 - Details: ═══════════════════════════════════════════════════════════ Adapter Lifecycle Endpoints ═══════════════════════════════════════════════════════════ req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), target(), starts_with(), ends_with(), createErrorResponse(), substr(), length(), empty().
 
-#### `http::response< http::string_body > handleReceiveAdapter(const http::request< http::string_body > &req)`
-- Source: `include/server/lora_api_handler.h`:182
-- Brief: Handle Receive Adapter.
+#### `http::response< http::string_body > handleRegenerateAdapter(const http::request< http::string_body > &req)`
+- Source: `include/server/lora_api_handler.h`:299
+- Brief: POST /api/v1/llm/lora/adapters/{source_id}/regenerate (admin): retrain the source adapter's pinned training snapshot on another base model via LoRAOrchestrator::regenerateAdapter().
 - Parameters:
-  - `req` (const http::request< http::string_body > &): Input parameter.
-- Return: Return value.
-- Details: ═══════════════════════════════════════════════════════════ Cross-Shard Sync Endpoint ═══════════════════════════════════════════════════════════ req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), parseRequestBody(), createErrorResponse(), contains(), at(), is_string(), utils::Cursor::base64Decode(), has_value().
+  - `req` (const http::request< http::string_body > &): n/a
+- Details: Body: {"target_adapter_id", "base_model", "base_model_gguf", "base_model_gguf_sha256"?, "rank"?, "alpha"?}. Returns 202 with the job id; 422/503 if the job failed before training (e.g. snapshot pruned or fingerprint mismatch, missing backend/signer).
 
 #### `http::response< http::string_body > handleRegisterModel(const http::request< http::string_body > &req)`
-- Source: `include/server/lora_api_handler.h`:76
+- Source: `include/server/lora_api_handler.h`:99
 - Brief: Handle Register Model.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
 - Return: Return value.
 - Details: ═══════════════════════════════════════════════════════════ Model Management Endpoints ═══════════════════════════════════════════════════════════ req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), parseRequestBody(), createErrorResponse(), contains(), at(), value(), std::chrono::system_clock::now(), time_since_epoch().
 
+#### `http::response< http::string_body > handleReleaseSnapshotPin(const http::request< http::string_body > &req)`
+- Source: `include/server/lora_api_handler.h`:306
+- Brief: DELETE /api/v1/llm/lora/snapshot-pins/{lease_id} (admin): release a training-snapshot retention pin. 404 if unknown.
+- Parameters:
+  - `req` (const http::request< http::string_body > &): n/a
+
 #### `http::response< http::string_body > handleRequest(const http::request< http::string_body > &req)`
-- Source: `include/server/lora_api_handler.h`:66
+- Source: `include/server/lora_api_handler.h`:89
 - Brief: Handle Request.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -13663,7 +14312,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), target(), method(), validateBearerToken(), THEMIS_INFO(), std::string(), method_string(), createErrorResponse().
 
 #### `http::response< http::string_body > handleUnloadAdapter(const http::request< http::string_body > &req)`
-- Source: `include/server/lora_api_handler.h`:158
+- Source: `include/server/lora_api_handler.h`:189
 - Brief: Handle Unload Adapter.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -13671,7 +14320,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), target(), starts_with(), ends_with(), createErrorResponse(), substr(), length(), empty().
 
 #### `http::response< http::string_body > handleUpdateAdapter(const http::request< http::string_body > &req)`
-- Source: `include/server/lora_api_handler.h`:125
+- Source: `include/server/lora_api_handler.h`:156
 - Brief: Handle Update Adapter.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -13679,7 +14328,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), extractPathParameter(), target(), empty(), createErrorResponse(), parseRequestBody(), contains(), at().
 
 #### `http::response< http::string_body > handleVerifyAuditChain(const http::request< http::string_body > &req)`
-- Source: `include/server/lora_api_handler.h`:248
+- Source: `include/server/lora_api_handler.h`:271
 - Brief: Handle Verify Audit Chain.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -13687,7 +14336,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: POST /api/v1/llm/lora/adapters/{id}/verify. req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), createErrorResponse(), target(), starts_with(), ends_with(), substr(), length(), empty().
 
 #### `std::optional< json > parseRequestBody(const http::request< http::string_body > &req)`
-- Source: `include/server/lora_api_handler.h`:273
+- Source: `include/server/lora_api_handler.h`:327
 - Brief: Parse Request Body.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -13695,14 +14344,28 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: json::parse(), body(), is_object(), THEMIS_DEBUG().
 
 #### `void setInferenceEngine(std::shared_ptr< llm::InferenceEngineEnhanced > engine)`
-- Source: `include/server/lora_api_handler.h`:59
+- Source: `include/server/lora_api_handler.h`:60
 - Brief: Set Inference Engine.
 - Parameters:
   - `engine` (std::shared_ptr< llm::InferenceEngineEnhanced >): Input parameter.
 - Details: engine Input parameter. engine Input parameter. Calls: std::move().
 
+#### `void setRequestAuthorizer(RequestAuthorizer authorizer)`
+- Source: `include/server/lora_api_handler.h`:82
+- Brief: Delegate authentication/authorization to the hosting server (e.g. HttpServer::requireAccess).
+- Parameters:
+  - `authorizer` (RequestAuthorizer): n/a
+- Details: When set, it replaces the handler-local JWT check. Without an authorizer, admin-only endpoints are always rejected (403) because the local JWT validator performs no role/scope check (fail closed).
+
+#### `http::response< http::string_body > submittedJobResponse(const std::string &adapter_id, const std::string &job_id)`
+- Source: `include/server/lora_api_handler.h`:310
+- Brief: 202 for a queued/running job, 503/422 for a job that failed on submission.
+- Parameters:
+  - `adapter_id` (const std::string &): n/a
+  - `job_id` (const std::string &): n/a
+
 #### `bool validateBearerToken(const http::request< http::string_body > &req)`
-- Source: `include/server/lora_api_handler.h`:257
+- Source: `include/server/lora_api_handler.h`:280
 - Brief: Validate Bearer Token.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -13865,6 +14528,228 @@ Exact model backend not verifiable from final document text alone.
 - Return: Return value.
 - Details: id Input parameter. body Input parameter. Return value. id Input parameter. body Input parameter. Return value. Calls: errorResponse(), empty(), isValidMaintenanceIdentifier(), maintenance::MaintenanceScheduleEntry::fromJson(), std::string(), what(), std::move(), error().
 
+### themis::server::McpHttpTestAccess
+
+#### `uint16_t boundPort(const HttpServer &server)`
+- Source: `tests/server/test_mcp_network.cpp`:76
+- Brief: n/a
+- Parameters:
+  - `server` (const HttpServer &): n/a
+
+#### `void clearAuth(HttpServer &server)`
+- Source: `tests/server/test_mcp_network.cpp`:80
+- Brief: n/a
+- Parameters:
+  - `server` (HttpServer &): n/a
+
+#### `void disablePolicyEngine(HttpServer &server)`
+- Source: `tests/server/test_mcp_http_approval.cpp`:55
+- Brief: n/a
+- Parameters:
+  - `server` (HttpServer &): n/a
+
+#### `nlohmann::json dispatch(HttpServer &server, const nlohmann::json &request)`
+- Source: `tests/server/test_mcp_network.cpp`:162
+- Brief: n/a
+- Parameters:
+  - `server` (HttpServer &): n/a
+  - `request` (const nlohmann::json &): n/a
+
+#### `nlohmann::json pendingApprovals(HttpServer &server)`
+- Source: `tests/server/test_mcp_network.cpp`:158
+- Brief: n/a
+- Parameters:
+  - `server` (HttpServer &): n/a
+
+#### `void registerApprovalTool(HttpServer &server)`
+- Source: `tests/server/test_mcp_network.cpp`:144
+- Brief: n/a
+- Parameters:
+  - `server` (HttpServer &): n/a
+
+#### `void registerPrompt(HttpServer &server)`
+- Source: `tests/server/test_mcp_network.cpp`:121
+- Brief: n/a
+- Parameters:
+  - `server` (HttpServer &): n/a
+
+#### `void registerTool(HttpServer &server)`
+- Source: `tests/server/test_mcp_network.cpp`:130
+- Brief: n/a
+- Parameters:
+  - `server` (HttpServer &): n/a
+
+#### `std::optional< http::response< http::string_body > > requireAccess(HttpServer &server, const http::request< http::string_body > &request, std::string_view required_scope, std::string_view action, std::string_view resource)`
+- Source: `tests/server/test_mcp_http_approval.cpp`:66
+- Brief: n/a
+- Parameters:
+  - `server` (HttpServer &): n/a
+  - `request` (const http::request< http::string_body > &): n/a
+  - `required_scope` (std::string_view): n/a
+  - `action` (std::string_view): n/a
+  - `resource` (std::string_view): n/a
+
+#### `std::optional< http::response< http::string_body > > requireScope(HttpServer &server, const http::request< http::string_body > &request, std::string_view scope)`
+- Source: `tests/server/test_mcp_http_approval.cpp`:59
+- Brief: n/a
+- Parameters:
+  - `server` (HttpServer &): n/a
+  - `request` (const http::request< http::string_body > &): n/a
+  - `scope` (std::string_view): n/a
+
+#### `void revokeAdmin(HttpServer &server)`
+- Source: `tests/server/test_mcp_network.cpp`:100
+- Brief: n/a
+- Parameters:
+  - `server` (HttpServer &): n/a
+
+#### `http::response< http::string_body > route(HttpServer &server, const http::request< http::string_body > &request, bool verified_peer=false)`
+- Source: `tests/server/test_mcp_http_approval.cpp`:80
+- Brief: n/a
+- Parameters:
+  - `server` (HttpServer &): n/a
+  - `request` (const http::request< http::string_body > &): n/a
+  - `verified_peer` (bool): n/a
+
+#### `auto routeWithVerifiedPeer(HttpServer &server, const boost::beast::http::request< boost::beast::http::string_body > &request)`
+- Source: `tests/server/test_mcp_network.cpp`:89
+- Brief: n/a
+- Parameters:
+  - `server` (HttpServer &): n/a
+  - `request` (const boost::beast::http::request< boost::beast::http::string_body > &): n/a
+
+#### `auto routeWithoutPeerContext(HttpServer &server, const boost::beast::http::request< boost::beast::http::string_body > &request)`
+- Source: `tests/server/test_mcp_network.cpp`:84
+- Brief: n/a
+- Parameters:
+  - `server` (HttpServer &): n/a
+  - `request` (const boost::beast::http::request< boost::beast::http::string_body > &): n/a
+
+#### `void setAddressPolicy(HttpServer &server, bool allow)`
+- Source: `tests/server/test_mcp_network.cpp`:104
+- Brief: n/a
+- Parameters:
+  - `server` (HttpServer &): n/a
+  - `allow` (bool): n/a
+
+#### `void setAddressPolicyPrefix(HttpServer &server, bool allow, std::string_view prefix)`
+- Source: `tests/server/test_mcp_network.cpp`:108
+- Brief: n/a
+- Parameters:
+  - `server` (HttpServer &): n/a
+  - `allow` (bool): n/a
+  - `prefix` (std::string_view): n/a
+
+#### `void setApprovalGuard(HttpServer &server)`
+- Source: `tests/server/test_mcp_network.cpp`:137
+- Brief: n/a
+- Parameters:
+  - `server` (HttpServer &): n/a
+
+#### `void setAuditLogger(HttpServer &server, std::shared_ptr< themis::utils::AuditLogger > audit_logger)`
+- Source: `tests/server/test_mcp_http_approval.cpp`:49
+- Brief: n/a
+- Parameters:
+  - `server` (HttpServer &): n/a
+  - `audit_logger` (std::shared_ptr< themis::utils::AuditLogger >): n/a
+
+#### `void setAuditLogger(HttpServer &server, std::shared_ptr< themis::utils::AuditLogger > audit_logger)`
+- Source: `tests/server/test_mcp_network.cpp`:95
+- Brief: n/a
+- Parameters:
+  - `server` (HttpServer &): n/a
+  - `audit_logger` (std::shared_ptr< themis::utils::AuditLogger >): n/a
+
+#### `void setAuth(HttpServer &server)`
+- Source: `tests/server/test_mcp_network.cpp`:40
+- Brief: n/a
+- Parameters:
+  - `server` (HttpServer &): n/a
+
+#### `void setAuth(HttpServer &server, bool enabled)`
+- Source: `tests/server/test_mcp_http_approval.cpp`:30
+- Brief: n/a
+- Parameters:
+  - `server` (HttpServer &): n/a
+  - `enabled` (bool): n/a
+
+### themis::server::McpServerTestAccess
+
+#### `bool approvalMutexAvailable(McpServer &server)`
+- Source: `tests/server/mcp_test_access.h`:32
+- Brief: n/a
+- Parameters:
+  - `server` (McpServer &): n/a
+
+#### `json approve(McpServer &server, const std::string &operation_id, const std::string &principal="test-operator")`
+- Source: `tests/server/mcp_test_access.h`:18
+- Brief: n/a
+- Parameters:
+  - `server` (McpServer &): n/a
+  - `operation_id` (const std::string &): n/a
+  - `principal` (const std::string &): n/a
+
+#### `void clearGuard(McpServer &server)`
+- Source: `tests/server/mcp_test_access.h`:54
+- Brief: n/a
+- Parameters:
+  - `server` (McpServer &): n/a
+
+#### `std::string clientInfo(McpServer &server)`
+- Source: `tests/server/mcp_test_access.h`:37
+- Brief: n/a
+- Parameters:
+  - `server` (McpServer &): n/a
+
+#### `json deny(McpServer &server, const std::string &operation_id, const std::string &principal="test-operator")`
+- Source: `tests/server/mcp_test_access.h`:23
+- Brief: n/a
+- Parameters:
+  - `server` (McpServer &): n/a
+  - `operation_id` (const std::string &): n/a
+  - `principal` (const std::string &): n/a
+
+#### `std::optional< json > guard(McpServer &server, const std::string &tool, const json &args)`
+- Source: `tests/server/mcp_test_access.h`:42
+- Brief: n/a
+- Parameters:
+  - `server` (McpServer &): n/a
+  - `tool` (const std::string &): n/a
+  - `args` (const json &): n/a
+
+#### `json handleAiRollback(McpServer &server, const std::string &snapshot_id, const std::string &principal="test-operator")`
+- Source: `tests/server/mcp_test_access.h`:13
+- Brief: n/a
+- Parameters:
+  - `server` (McpServer &): n/a
+  - `snapshot_id` (const std::string &): n/a
+  - `principal` (const std::string &): n/a
+
+#### `std::size_t maxPendingApprovals()`
+- Source: `tests/server/mcp_test_access.h`:9
+- Brief: n/a
+- Parameters: none
+
+#### `json pending(McpServer &server)`
+- Source: `tests/server/mcp_test_access.h`:28
+- Brief: n/a
+- Parameters:
+  - `server` (McpServer &): n/a
+
+#### `json query(McpServer &server, const json &args)`
+- Source: `tests/server/mcp_test_access.h`:46
+- Brief: n/a
+- Parameters:
+  - `server` (McpServer &): n/a
+  - `args` (const json &): n/a
+
+#### `void setGuard(McpServer &server, const security::AiOperationGuard::Config &config)`
+- Source: `tests/server/mcp_test_access.h`:50
+- Brief: n/a
+- Parameters:
+  - `server` (McpServer &): n/a
+  - `config` (const security::AiOperationGuard::Config &): n/a
+
 ### themis::server::MergeApiHandler
 
 #### `MergeApiHandler(MergeApiHandler &&) noexcept=default`
@@ -13969,6 +14854,53 @@ Exact model backend not verifiable from final document text alone.
 - Brief: n/a
 - Parameters: none
 
+### themis::server::ModelArtifactApiHandler
+
+#### `ModelArtifactApiHandler(std::shared_ptr< themis::RocksDBWrapper > storage, std::shared_ptr<::themis::AuthMiddleware > auth, uint64_t max_payload_bytes, std::size_t max_page_size)`
+- Source: `src/server/model_artifact_api_handler.h`:35
+- Brief: Creates a bounded adapter over the Analytics artifact store.
+- Parameters:
+  - `storage` (std::shared_ptr< themis::RocksDBWrapper >): Shared owner of an already-open RocksDB wrapper.
+  - `auth` (std::shared_ptr<::themis::AuthMiddleware >): Authentication middleware; requests fail closed if it is absent or disabled.
+  - `max_payload_bytes` (uint64_t): Maximum request and response payload size; must be positive.
+  - `max_page_size` (std::size_t): Maximum number of summaries returned by one list request; must be positive.
+- Throws:
+  - std::invalid_argument: if the storage is unavailable or a limit is zero.
+- Details: storage Shared owner of an already-open RocksDB wrapper. auth Authentication middleware; requests fail closed if it is absent or disabled. max_payload_bytes Maximum request and response payload size; must be positive. max_page_size Maximum number of summaries returned by one list request; must be positive. std::invalid_argument if the storage is unavailable or a limit is zero. This adapter derives tenant scope only from an authorized token result. It does not validate model serialization formats or make stored bytes serveable.
+
+#### `http::response< http::string_body > handle(const http::request< http::string_body > &req)`
+- Source: `src/server/model_artifact_api_handler.h`:49
+- Brief: Handles an authenticated artifact collection or item request.
+- Parameters:
+  - `req` (const http::request< http::string_body > &): HTTP request; item identifiers use URL-unreserved ASCII segments and PUT bodies must use application/octet-stream.
+- Return: JSON metadata/list response, verified binary payload, or an explicit HTTP error.
+- Details: req HTTP request; item identifiers use URL-unreserved ASCII segments and PUT bodies must use application/octet-stream. JSON metadata/list response, verified binary payload, or an explicit HTTP error. Payload transfer is buffered by Beast and bounded by max_payload_bytes. A list cursor is opaque and must be reused only with the same authenticated tenant.
+
+#### `http::response< http::string_body > makeErrorResponse(http::status status, const std::string &message, const http::request< http::string_body > &req) const`
+- Source: `src/server/model_artifact_api_handler.h`:58
+- Brief: n/a
+- Parameters:
+  - `status` (http::status): n/a
+  - `message` (const std::string &): n/a
+  - `req` (const http::request< http::string_body > &): n/a
+
+#### `http::response< http::string_body > makeResponse(http::status status, const std::string &body, const http::request< http::string_body > &req) const`
+- Source: `src/server/model_artifact_api_handler.h`:53
+- Brief: n/a
+- Parameters:
+  - `status` (http::status): n/a
+  - `body` (const std::string &): n/a
+  - `req` (const http::request< http::string_body > &): n/a
+
+#### `bool resolveTenant(const http::request< http::string_body > &req, std::string_view required_scope, std::string &tenant_id, http::response< http::string_body > &error) const`
+- Source: `src/server/model_artifact_api_handler.h`:63
+- Brief: n/a
+- Parameters:
+  - `req` (const http::request< http::string_body > &): n/a
+  - `required_scope` (std::string_view): n/a
+  - `tenant_id` (std::string &): n/a
+  - `error` (http::response< http::string_body > &): n/a
+
 ### themis::server::ModelIntegrityVerifier
 
 #### `void clearManifest()`
@@ -14013,7 +14945,7 @@ Exact model backend not verifiable from final document text alone.
 ### themis::server::MonitoringApiHandler
 
 #### `MonitoringApiHandler(std::shared_ptr< RocksDBWrapper > storage, std::shared_ptr< AuthMiddleware > auth, std::atomic< uint64_t > *request_count, std::atomic< uint64_t > *error_count, const std::chrono::steady_clock::time_point *start_time, std::shared_ptr< SecondaryIndexManager > secondary_index, ::themis::SchemaManager *schema_manager=nullptr, std::shared_ptr< ShardingMetricsHandler > sharding_metrics=nullptr, const std::atomic< bool > *is_running=nullptr, const std::atomic< uint64_t > *active_requests=nullptr, const std::atomic< uint64_t > *active_connections=nullptr, std::shared_ptr< core::concerns::ConcernsContext > concerns=nullptr)`
-- Source: `include/server/monitoring_api_handler.h`:63
+- Source: `include/server/monitoring_api_handler.h`:65
 - Brief: n/a
 - Parameters:
   - `storage` (std::shared_ptr< RocksDBWrapper >): n/a
@@ -14029,8 +14961,16 @@ Exact model backend not verifiable from final document text alone.
   - `active_connections` (const std::atomic< uint64_t > *): n/a
   - `concerns` (std::shared_ptr< core::concerns::ConcernsContext >): n/a
 
+#### `void applyGovernanceHeaders(const http::request< http::string_body > &req, http::response< http::string_body > &res)`
+- Source: `include/server/monitoring_api_handler.h`:315
+- Brief: Apply Governance Headers.
+- Parameters:
+  - `req` (const http::request< http::string_body > &): Input parameter.
+  - `res` (http::response< http::string_body > &): Input/output parameter.
+- Details: req Input parameter. res Input/output parameter.
+
 #### `json buildConcernsJson(const core::concerns::HealthStatus &status, bool &ok)`
-- Source: `include/server/monitoring_api_handler.h`:304
+- Source: `include/server/monitoring_api_handler.h`:325
 - Brief: Build Concerns Json.
 - Parameters:
   - `status` (const core::concerns::HealthStatus &): Input parameter.
@@ -14039,7 +14979,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: static status Input parameter. ok Input/output parameter. Return value.
 
 #### `http::response< http::string_body > handleCapabilities(const http::request< http::string_body > &req)`
-- Source: `include/server/monitoring_api_handler.h`:130
+- Source: `include/server/monitoring_api_handler.h`:132
 - Brief: Handle Capabilities.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -14047,7 +14987,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), themis::build_info::getBuildConfiguration(), THEMIS_WARN(), getCapabilitiesJSON(), contains(), makeResponse(), dump().
 
 #### `http::response< http::string_body > handleHealthCheck(const http::request< http::string_body > &req)`
-- Source: `include/server/monitoring_api_handler.h`:83
+- Source: `include/server/monitoring_api_handler.h`:85
 - Brief: Handle Health Check.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -14055,7 +14995,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), std::chrono::steady_clock::now(), count(), themis::license::getEmbeddedLicense(), length(), substr(), themis::license::isLicenseValid(), themis::license::getDaysUntilExpiry().
 
 #### `http::response< http::string_body > handleLicenseStatus(const http::request< http::string_body > &req)`
-- Source: `include/server/monitoring_api_handler.h`:208
+- Source: `include/server/monitoring_api_handler.h`:210
 - Brief: Handle License Status.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -14063,7 +15003,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: ============================================================================= GET /api/v1/license/status ============================================================================= req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), RuntimeLicenseGate::instance(), isInitialized(), licenseStatus(), graceDaysRemaining(), currentLicense(), getEmbeddedLicense(), size().
 
 #### `http::response< http::string_body > handleLiveness(const http::request< http::string_body > &req)`
-- Source: `include/server/monitoring_api_handler.h`:90
+- Source: `include/server/monitoring_api_handler.h`:92
 - Brief: Handle Liveness.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -14071,7 +15011,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), load(), healthCheck(), buildConcernsJson(), makeResponse(), dump().
 
 #### `http::response< http::string_body > handleMetrics(const http::request< http::string_body > &req)`
-- Source: `include/server/monitoring_api_handler.h`:137
+- Source: `include/server/monitoring_api_handler.h`:139
 - Brief: Handle Metrics.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -14079,7 +15019,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), std::chrono::steady_clock::now(), count(), load(), json::parse(), getStats(), THEMIS_DEBUG(), json::object().
 
 #### `http::response< http::string_body > handleMetricsHtml(const http::request< http::string_body > &req)`
-- Source: `include/server/monitoring_api_handler.h`:144
+- Source: `include/server/monitoring_api_handler.h`:146
 - Brief: Handle Metrics Html.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -14087,7 +15027,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: ------------------------------------------------------------------------ /metrics/html – lightweight human-readable metrics dashboard ------------------------------------------------------------------------ req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleObservabilityAlertSilence(const http::request< http::string_body > &req)`
-- Source: `include/server/monitoring_api_handler.h`:184
+- Source: `include/server/monitoring_api_handler.h`:186
 - Brief: Handle Observability Alert Silence.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -14095,7 +15035,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleObservabilityAlerts(const http::request< http::string_body > &req)`
-- Source: `include/server/monitoring_api_handler.h`:176
+- Source: `include/server/monitoring_api_handler.h`:178
 - Brief: Handle Observability Alerts.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -14103,7 +15043,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: ============================================================================ Operator Observability REST API (Q1) ============================================================================ req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleObservabilityHealth(const http::request< http::string_body > &req)`
-- Source: `include/server/monitoring_api_handler.h`:192
+- Source: `include/server/monitoring_api_handler.h`:194
 - Brief: Handle Observability Health.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -14111,7 +15051,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleObservabilityProvenance(const http::request< http::string_body > &req)`
-- Source: `include/server/monitoring_api_handler.h`:200
+- Source: `include/server/monitoring_api_handler.h`:202
 - Brief: Handle Observability Provenance.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -14119,7 +15059,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleOpenApi(const http::request< http::string_body > &req)`
-- Source: `include/server/monitoring_api_handler.h`:104
+- Source: `include/server/monitoring_api_handler.h`:106
 - Brief: Handle Open Api.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -14127,7 +15067,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), registerRoutes(), RouteRegistry::instance(), buildOpenApiSpec(), version(), set(), keep_alive(), body().
 
 #### `http::response< http::string_body > handlePluginMetrics(const http::request< http::string_body > &req)`
-- Source: `include/server/monitoring_api_handler.h`:151
+- Source: `include/server/monitoring_api_handler.h`:153
 - Brief: Handle Plugin Metrics.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -14135,15 +15075,15 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), themis::plugins::PluginManager::instance(), getMetrics(), getAllStats(), reserve(), size(), push_back(), std::sort().
 
 #### `http::response< http::string_body > handleReadiness(const http::request< http::string_body > &req)`
-- Source: `include/server/monitoring_api_handler.h`:97
+- Source: `include/server/monitoring_api_handler.h`:99
 - Brief: Handle Readiness.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
 - Return: Return value.
-- Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), load(), getRawDB(), what(), getrusage(), empty(), readinessCheck(), buildConcernsJson().
+- Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), load(), getRawDB(), getrusage(), readinessCheck(), buildConcernsJson(), transaction recovery provider.
 
 #### `http::response< http::string_body > handleSLOStatus(const http::request< http::string_body > &req)`
-- Source: `include/server/monitoring_api_handler.h`:165
+- Source: `include/server/monitoring_api_handler.h`:167
 - Brief: Handle SLOStatus.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -14151,7 +15091,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), makeErrorResponse(), getSLOStatus(), makeResponse(), std::string(), what().
 
 #### `http::response< http::string_body > handleShardingMetrics(const http::request< http::string_body > &req)`
-- Source: `include/server/monitoring_api_handler.h`:158
+- Source: `include/server/monitoring_api_handler.h`:160
 - Brief: Handle Sharding Metrics.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -14159,7 +15099,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: ==================== Phase 1. req Input parameter. Return value. req Input parameter. Return value. 5: Sharding and SLO Endpoints ==================== Calls: Tracer::startSpan(), makeErrorResponse(), getMetrics(), getSLOMetrics(), empty(), version(), set(), keep_alive().
 
 #### `http::response< http::string_body > handleStats(const http::request< http::string_body > &req)`
-- Source: `include/server/monitoring_api_handler.h`:123
+- Source: `include/server/monitoring_api_handler.h`:125
 - Brief: Handle Stats.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -14167,7 +15107,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), std::chrono::steady_clock::now(), count(), load(), getStats(), json::parse(), THEMIS_DEBUG(), serializeLoopContext().
 
 #### `http::response< http::string_body > handleVersion(const http::request< http::string_body > &req)`
-- Source: `include/server/monitoring_api_handler.h`:116
+- Source: `include/server/monitoring_api_handler.h`:118
 - Brief: Handle Version.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -14175,7 +15115,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), themis::build_info::getBuildConfiguration(), themis::license::getEmbeddedLicense(), length(), substr(), themis::license::isLicenseValid(), themis::license::getDaysUntilExpiry(), empty().
 
 #### `http::response< http::string_body > makeErrorResponse(http::status status, const std::string &message, const http::request< http::string_body > &req)`
-- Source: `include/server/monitoring_api_handler.h`:286
+- Source: `include/server/monitoring_api_handler.h`:298
 - Brief: Make Error Response.
 - Parameters:
   - `status` (http::status): Input parameter.
@@ -14185,7 +15125,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: status Input parameter. message Input parameter. req Input parameter. Return value. status Input parameter. message Input parameter. req Input parameter. Return value. Calls: makeResponse(), dump().
 
 #### `http::response< http::string_body > makeResponse(http::status status, const std::string &body, const http::request< http::string_body > &req)`
-- Source: `include/server/monitoring_api_handler.h`:295
+- Source: `include/server/monitoring_api_handler.h`:307
 - Brief: Make Response.
 - Parameters:
   - `status` (http::status): Input parameter.
@@ -14195,51 +15135,58 @@ Exact model backend not verifiable from final document text alone.
 - Details: status Input parameter. body Input parameter. req Input parameter. Return value. status Input parameter. body Input parameter. req Input parameter. Return value. Calls: version(), set(), keep_alive(), body(), prepare_payload().
 
 #### `void registerRoutes()`
-- Source: `include/server/monitoring_api_handler.h`:109
+- Source: `include/server/monitoring_api_handler.h`:111
 - Brief: Register Routes.
 - Parameters: none
-- Details: ============================================================================= registerRoutes() – populate the global RouteRegistry with all monitoring handler endpoint annotations so that handleOpenApi() can auto-generate the OpenAPI 3. 1.0 spec without duplicating path information. ============================================================================= Calls: RouteRegistry::instance(), registerRoute().
+- Details: Populate the global registry with monitoring handler OpenAPI annotations. Small registration batches bound MSVC compiler heap usage without changing route order or metadata. Repeated calls replace the same routes; allocation failures propagate to the caller.
 
 #### `void setAlertmanager(std::shared_ptr< observability::DefaultAlertmanager > alertmanager)`
-- Source: `include/server/monitoring_api_handler.h`:225
+- Source: `include/server/monitoring_api_handler.h`:227
 - Brief: Set Alertmanager.
 - Parameters:
   - `alertmanager` (std::shared_ptr< observability::DefaultAlertmanager >): Input parameter.
 - Details: alertmanager Input parameter. Calls: std::move().
 
 #### `void setConcerns(std::shared_ptr< core::concerns::ConcernsContext > concerns)`
-- Source: `include/server/monitoring_api_handler.h`:216
+- Source: `include/server/monitoring_api_handler.h`:218
 - Brief: Set Concerns.
 - Parameters:
   - `concerns` (std::shared_ptr< core::concerns::ConcernsContext >): Input parameter.
 - Details: concerns Input parameter. Calls: std::move().
 
 #### `void setContinuousLearningOrchestrator(std::shared_ptr< themis::rag::learning::ContinuousLearningOrchestrator > orchestrator)`
-- Source: `include/server/monitoring_api_handler.h`:256
+- Source: `include/server/monitoring_api_handler.h`:267
 - Brief: Set Continuous Learning Orchestrator.
 - Parameters:
   - `orchestrator` (std::shared_ptr< themis::rag::learning::ContinuousLearningOrchestrator >): Input parameter.
 - Details: orchestrator Input parameter. Calls: std::move().
 
 #### `void setProvenanceStore(std::shared_ptr< observability::IProvenanceStore > provenance_store)`
-- Source: `include/server/monitoring_api_handler.h`:234
+- Source: `include/server/monitoring_api_handler.h`:236
 - Brief: Set Provenance Store.
 - Parameters:
   - `provenance_store` (std::shared_ptr< observability::IProvenanceStore >): Input parameter.
 - Details: provenance_store Input parameter. Calls: std::move().
 
 #### `void setSchemaManager(::themis::SchemaManager *schema_manager)`
-- Source: `include/server/monitoring_api_handler.h`:247
+- Source: `include/server/monitoring_api_handler.h`:249
 - Brief: n/a
 - Parameters:
   - `schema_manager` (::themis::SchemaManager *): n/a
 
 #### `void setShardingMetrics(std::shared_ptr< ShardingMetricsHandler > sharding_metrics)`
-- Source: `include/server/monitoring_api_handler.h`:243
+- Source: `include/server/monitoring_api_handler.h`:245
 - Brief: Set Sharding Metrics.
 - Parameters:
   - `sharding_metrics` (std::shared_ptr< ShardingMetricsHandler >): Input parameter.
 - Details: sharding_metrics Input parameter. Calls: std::move().
+
+#### `void setTransactionRecoveryBlockerCountProvider(std::function< std::size_t()> provider)`
+- Source: `include/server/monitoring_api_handler.h`:258
+- Brief: Register the number of transactions that still block service readiness.
+- Parameters:
+  - `provider` (std::function< std::size_t()>): Thread-safe snapshot callback; zero means recovery is clear.
+- Details: provider Thread-safe snapshot callback; zero means recovery is clear. Exceptions from the callback make this handler report not-ready.
 
 ### themis::server::MqttCDCTransport
 
@@ -15862,9 +16809,9 @@ Exact model backend not verifiable from final document text alone.
 
 ### themis::server::QueryApiHandler
 
-#### `QueryApiHandler(std::shared_ptr< RocksDBWrapper > storage, std::shared_ptr< SecondaryIndexManager > secondary_index, std::shared_ptr< GraphIndexManager > graph_index, std::shared_ptr< FieldEncryption > field_encryption, std::shared_ptr< KeyProvider > key_provider, std::shared_ptr< SemanticCache > semantic_cache, std::shared_ptr< LLMInteractionStore > llm_store, std::shared_ptr< themis::prompt_engineering::PromptManager > prompt_manager, std::shared_ptr<::themis::AuthMiddleware > auth, bool feature_llm_query_enhancement, bool feature_llm_store)`
-- Source: `include/server/query_api_handler.h`:58
-- Brief: n/a
+#### `QueryApiHandler(std::shared_ptr< RocksDBWrapper > storage, std::shared_ptr< SecondaryIndexManager > secondary_index, std::shared_ptr< GraphIndexManager > graph_index, std::shared_ptr< FieldEncryption > field_encryption, std::shared_ptr< KeyProvider > key_provider, std::shared_ptr< SemanticCache > semantic_cache, std::shared_ptr< LLMInteractionStore > llm_store, std::shared_ptr< themis::prompt_engineering::PromptManager > prompt_manager, std::shared_ptr<::themis::AuthMiddleware > auth, bool feature_llm_query_enhancement, bool feature_llm_store, size_t full_scan_entry_limit=0, size_t max_rows=0, size_t max_memory_bytes=0)`
+- Source: `include/server/query_api_handler.h`:66
+- Brief: Construct a query handler with an immutable server-side scan cap.
 - Parameters:
   - `storage` (std::shared_ptr< RocksDBWrapper >): n/a
   - `secondary_index` (std::shared_ptr< SecondaryIndexManager >): n/a
@@ -15877,9 +16824,13 @@ Exact model backend not verifiable from final document text alone.
   - `auth` (std::shared_ptr<::themis::AuthMiddleware >): n/a
   - `feature_llm_query_enhancement` (bool): n/a
   - `feature_llm_store` (bool): n/a
+  - `full_scan_entry_limit` (size_t): Maximum entries per standard non-full-text single-FOR fallback scan, or 0 for unlimited. Request contexts can only tighten this limit. Other query paths are not bounded.
+  - `max_rows` (size_t): n/a
+  - `max_memory_bytes` (size_t): n/a
+- Details: full_scan_entry_limit Maximum entries per standard non-full-text single-FOR fallback scan, or 0 for unlimited. Request contexts can only tighten this limit. Other query paths are not bounded. The limit is fixed for the handler lifetime and safe for concurrent reads.
 
 #### `nlohmann::json applyMasking(const nlohmann::json &entities, const http::request< http::string_body > &req)`
-- Source: `include/server/query_api_handler.h`:182
+- Source: `include/server/query_api_handler.h`:228
 - Brief: Apply Masking.
 - Parameters:
   - `entities` (const nlohmann::json &): Input parameter.
@@ -15888,7 +16839,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: entities Input parameter. req Input parameter. Return value.
 
 #### `AuthContext extractAuthContext(const http::request< http::string_body > &req)`
-- Source: `include/server/query_api_handler.h`:174
+- Source: `include/server/query_api_handler.h`:220
 - Brief: Extract Auth Context.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -15896,23 +16847,41 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: isEnabled(), empty(), themis::AuthMiddleware::extractBearerToken(), std::string_view(), data(), size(), validateToken().
 
 #### `http::response< http::string_body > handleQuery(const http::request< http::string_body > &req)`
-- Source: `include/server/query_api_handler.h`:77
-- Brief: Handle Query.
+- Source: `include/server/query_api_handler.h`:86
+- Brief: Handle a structured query using the legacy unbounded execution path.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
-- Return: Return value.
-- Details: Implementation extracted from http_server. req Input parameter. Return value. req Input parameter. Return value. cpp (lines 5950-6222) Calls: isEnabled(), std::string(), target(), find(), substr(), requireAccess(), Tracer::startSpan(), setStatus().
+- Return: HTTP response; validation and query errors retain their existing statuses.
+- Details: Implementation extracted from http_server. req The validated HTTP query request. HTTP response; validation and query errors retain their existing statuses. req Input parameter. Return value. cpp (lines 5950-6222) Calls: isEnabled(), std::string(), target(), find(), substr(), requireAccess(), Tracer::startSpan(), setStatus().
+
+#### `http::response< http::string_body > handleQuery(const http::request< http::string_body > &req, const ::themis::query::RequestContext &request)`
+- Source: `include/server/query_api_handler.h`:100
+- Brief: Handle a structured query with server-owned deadline and cancellation.
+- Parameters:
+  - `req` (const http::request< http::string_body > &): The validated HTTP query request; an optional body timeout_ms may impose a stricter per-query bound but cannot extend request.
+  - `request` (const ::themis::query::RequestContext &): Server-derived deadline and cancellation context. Borrowed probe state must remain valid until this synchronous call returns.
+- Return: HTTP 504 when the server deadline/cancellation is observed, HTTP 408 when the stricter body timeout expires first, or the normal query response.
+- Details: req The validated HTTP query request; an optional body timeout_ms may impose a stricter per-query bound but cannot extend request. request Server-derived deadline and cancellation context. Borrowed probe state must remain valid until this synchronous call returns. HTTP 504 when the server deadline/cancellation is observed, HTTP 408 when the stricter body timeout expires first, or the normal query response. Full-scan fallback execution polls cooperatively and discards partial results. Other indexed backend operations are checked at their boundaries and may overrun until the synchronous operation returns.
 
 #### `http::response< http::string_body > handleQueryAql(const http::request< http::string_body > &req)`
-- Source: `include/server/query_api_handler.h`:84
+- Source: `include/server/query_api_handler.h`:110
 - Brief: Handle Query Aql.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
 - Return: Return value.
 - Details: Implementation extracted from http_server. req Input parameter. Return value. req Input parameter. Return value. cpp (lines 6223-8688) Calls: Tracer::startSpan(), setStatus(), makeErrorResponse(), json::parse(), body(), contains(), setAttribute(), themis::utils::Cursor::normalizePageSize().
 
+#### `http::response< http::string_body > handleQueryAql(const http::request< http::string_body > &req, const ::themis::query::RequestContext &request)`
+- Source: `include/server/query_api_handler.h`:124
+- Brief: Execute AQL with the server-derived request deadline and cancellation.
+- Parameters:
+  - `req` (const http::request< http::string_body > &): HTTP request; any body timeout remains an additional, stricter limit.
+  - `request` (const ::themis::query::RequestContext &): Server-owned deadline/cancellation context; caller input cannot extend it, and borrowed cancellation state must remain valid until return. Its optional full-scan entry limit applies only to the standard non-full-text single-FOR fallback scan, not the whole request.
+- Return: HTTP response; observed request stops return 504 with partial results discarded, while the existing body timeout continues to return 408.
+- Details: req HTTP request; any body timeout remains an additional, stricter limit. request Server-owned deadline/cancellation context; caller input cannot extend it, and borrowed cancellation state must remain valid until return. Its optional full-scan entry limit applies only to the standard non-full-text single-FOR fallback scan, not the whole request. HTTP response; observed request stops return 504 with partial results discarded, while the existing body timeout continues to return 408. Execution is cooperative. In-flight synchronous stages and client disconnects during synchronous dispatch cannot be interrupted.
+
 #### `http::response< http::string_body > handleQueryEnhanced(const http::request< http::string_body > &req)`
-- Source: `include/server/query_api_handler.h`:91
+- Source: `include/server/query_api_handler.h`:134
 - Brief: Handle Query Enhanced.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -15920,7 +16889,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: Implementation extracted from http_server. req Input parameter. Return value. req Input parameter. Return value. cpp (lines 12042-12167) Calls: makeErrorResponse(), Tracer::startSpan(), setAttribute(), json::parse(), body(), contains(), dump(), prepare_payload().
 
 #### `http::response< http::string_body > handleQueryStreamSse(const http::request< http::string_body > &req)`
-- Source: `include/server/query_api_handler.h`:98
+- Source: `include/server/query_api_handler.h`:141
 - Brief: Handle Query Stream Sse.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -15928,7 +16897,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: isEnabled(), std::string(), target(), find(), substr(), requireAccess(), Tracer::startSpan(), size().
 
 #### `http::response< http::string_body > makeErrorResponse(http::status status, const std::string &message, const http::request< http::string_body > &req)`
-- Source: `include/server/query_api_handler.h`:137
+- Source: `include/server/query_api_handler.h`:183
 - Brief: Make Error Response.
 - Parameters:
   - `status` (http::status): Input parameter.
@@ -15938,7 +16907,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: status Input parameter. message Input parameter. req Input parameter. Return value. status Input parameter. message Input parameter. req Input parameter. Return value. Calls: makeResponse(), dump().
 
 #### `http::response< http::string_body > makeResponse(http::status status, const std::string &body, const http::request< http::string_body > &req)`
-- Source: `include/server/query_api_handler.h`:146
+- Source: `include/server/query_api_handler.h`:192
 - Brief: Make Response.
 - Parameters:
   - `status` (http::status): Input parameter.
@@ -15948,7 +16917,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: status Input parameter. body Input parameter. req Input parameter. Return value. status Input parameter. body Input parameter. req Input parameter. Return value. Calls: version(), set(), keep_alive(), body(), prepare_payload().
 
 #### `std::optional< http::response< http::string_body > > requireAccess(const http::request< http::string_body > &req, const std::string &permission, const std::string &resource_type, const std::string &resource_id)`
-- Source: `include/server/query_api_handler.h`:158
+- Source: `include/server/query_api_handler.h`:204
 - Brief: Require Access.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -15959,19 +16928,19 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. permission Input parameter. resource_type Input parameter. resource_id Identifier of the resource. Return value. req Input parameter. param Input parameter. param Input parameter. param Input parameter. Return value. Calls: isEnabled(), empty(), version(), set(), keep_alive(), body(), prepare_payload(), themis::AuthMiddleware::extractBearerToken().
 
 #### `void setIndexRecommender(metadata::IndexRecommender *rec) noexcept`
-- Source: `include/server/query_api_handler.h`:104
+- Source: `include/server/query_api_handler.h`:147
 - Brief: n/a
 - Parameters:
   - `rec` (metadata::IndexRecommender *): n/a
 
 #### `void setQueryMaskingPolicy(std::shared_ptr< security::QueryMaskingPolicy > policy) noexcept`
-- Source: `include/server/query_api_handler.h`:108
+- Source: `include/server/query_api_handler.h`:151
 - Brief: n/a
 - Parameters:
   - `policy` (std::shared_ptr< security::QueryMaskingPolicy >): n/a
 
 #### `void setStatisticsCollector(StatisticsCollector *sc) noexcept`
-- Source: `include/server/query_api_handler.h`:100
+- Source: `include/server/query_api_handler.h`:143
 - Brief: n/a
 - Parameters:
   - `sc` (StatisticsCollector *): n/a
@@ -15979,7 +16948,7 @@ Exact model backend not verifiable from final document text alone.
 ### themis::server::QueryExecStatus
 
 #### `QueryExecStatus OK()`
-- Source: `src/server/query_api_handler.cpp`:78
+- Source: `src/server/query_api_handler.cpp`:118
 - Brief: OK.
 - Parameters: none
 - Return: Return value.
@@ -16792,7 +17761,7 @@ Exact model backend not verifiable from final document text alone.
 ### themis::server::RopeApiHandler
 
 #### `RopeApiHandler(std::shared_ptr< RocksDBWrapper > storage, std::shared_ptr< VectorIndexManager > vector_index, std::shared_ptr<::themis::AuthMiddleware > auth)`
-- Source: `include/server/rope_api_handler.h`:34
+- Source: `include/server/rope_api_handler.h`:35
 - Brief: n/a
 - Parameters:
   - `storage` (std::shared_ptr< RocksDBWrapper >): n/a
@@ -16800,19 +17769,19 @@ Exact model backend not verifiable from final document text alone.
   - `auth` (std::shared_ptr<::themis::AuthMiddleware >): n/a
 
 #### `void clearAuthorizeFn()`
-- Source: `include/server/rope_api_handler.h`:115
+- Source: `include/server/rope_api_handler.h`:132
 - Brief: Clear Authorize Fn.
 - Parameters: none
 - Details: Implements clearAuthorizeFn without additional internal calls.
 
 #### `void clearStatsQueryFn()`
-- Source: `include/server/rope_api_handler.h`:128
+- Source: `include/server/rope_api_handler.h`:145
 - Brief: Clear Stats Query Fn.
 - Parameters: none
 - Details: Implements clearStatsQueryFn without additional internal calls.
 
 #### `std::optional< std::string > extractIndexName(const std::string &path)`
-- Source: `include/server/rope_api_handler.h`:172
+- Source: `include/server/rope_api_handler.h`:189
 - Brief: Extract Index Name.
 - Parameters:
   - `path` (const std::string &): Input parameter.
@@ -16820,7 +17789,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: path Input parameter. Return value. path Input parameter. Return value. Calls: find(), length(), substr(), empty().
 
 #### `http::response< http::string_body > handleAddPost(const http::request< http::string_body > &req)`
-- Source: `include/server/rope_api_handler.h`:66
+- Source: `include/server/rope_api_handler.h`:67
 - Brief: Handle Add Post.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -16828,7 +17797,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: std::string(), target(), find(), substr(), requireAccess(), Tracer::startSpan(), setAttribute(), extractIndexName().
 
 #### `http::response< http::string_body > handleAddRelationalPost(const http::request< http::string_body > &req)`
-- Source: `include/server/rope_api_handler.h`:73
+- Source: `include/server/rope_api_handler.h`:74
 - Brief: Handle Add Relational Post.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -16836,7 +17805,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: std::string(), target(), find(), substr(), requireAccess(), Tracer::startSpan(), setAttribute(), extractIndexName().
 
 #### `http::response< http::string_body > handleBatchAddPost(const http::request< http::string_body > &req)`
-- Source: `include/server/rope_api_handler.h`:87
+- Source: `include/server/rope_api_handler.h`:104
 - Brief: Handle Batch Add Post.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -16844,7 +17813,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: std::string(), target(), find(), substr(), requireAccess(), Tracer::startSpan(), setAttribute(), extractIndexName().
 
 #### `http::response< http::string_body > handleConfigDelete(const http::request< http::string_body > &req)`
-- Source: `include/server/rope_api_handler.h`:59
+- Source: `include/server/rope_api_handler.h`:60
 - Brief: Handle Config Delete.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -16852,7 +17821,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: std::string(), target(), find(), substr(), requireAccess(), Tracer::startSpan(), setAttribute(), extractIndexName().
 
 #### `http::response< http::string_body > handleConfigGet(const http::request< http::string_body > &req)`
-- Source: `include/server/rope_api_handler.h`:52
+- Source: `include/server/rope_api_handler.h`:53
 - Brief: Handle Config Get.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -16860,7 +17829,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: std::string(), target(), find(), substr(), requireAccess(), Tracer::startSpan(), setAttribute(), extractIndexName().
 
 #### `http::response< http::string_body > handleConfigPost(const http::request< http::string_body > &req)`
-- Source: `include/server/rope_api_handler.h`:45
+- Source: `include/server/rope_api_handler.h`:46
 - Brief: Handle Config Post.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -16868,15 +17837,24 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: std::string(), target(), find(), substr(), requireAccess(), Tracer::startSpan(), setAttribute(), extractIndexName().
 
 #### `http::response< http::string_body > handleSearchPost(const http::request< http::string_body > &req)`
-- Source: `include/server/rope_api_handler.h`:80
-- Brief: Handle Search Post.
+- Source: `include/server/rope_api_handler.h`:83
+- Brief: Handle a RoPE search without a request deadline.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
-- Return: Return value.
-- Details: req Input parameter. Return value. req Input parameter. Return value. Calls: std::string(), target(), find(), substr(), requireAccess(), Tracer::startSpan(), setAttribute(), extractIndexName().
+- Return: HTTP response containing results or a validation/backend error.
+- Details: Handle Search Post. req Validated HTTP request body and target. HTTP response containing results or a validation/backend error. Preserves the legacy unbounded behavior; use the request-aware overload for server-dispatched searches. req Input parameter. Return value. Calls: std::string(), target(), find(), substr(), requireAccess(), Tracer::startSpan(), setAttribute(), extractIndexName().
+
+#### `http::response< http::string_body > handleSearchPost(const http::request< http::string_body > &req, const ::themis::query::RequestContext &request)`
+- Source: `include/server/rope_api_handler.h`:95
+- Brief: Handle a RoPE search while observing deadline and client cancellation.
+- Parameters:
+  - `req` (const http::request< http::string_body > &): Validated HTTP request body and target.
+  - `request` (const ::themis::query::RequestContext &): Request context borrowed for this synchronous call.
+- Return: HTTP 504 with no partial results when stopped, HTTP 413 when the body exceeds 2,000,000 bytes, or the ordinary validation/backend/search response.
+- Details: req Validated HTTP request body and target. request Request context borrowed for this synchronous call. HTTP 504 with no partial results when stopped, HTTP 413 when the body exceeds 2,000,000 bytes, or the ordinary validation/backend/search response. Positional rotation and synchronous ANN calls are checkpoint-only; JSON decoding is checkpoint-only but bounded by the body-size limit. Cooperative KNN scans poll the context. The request is not retained.
 
 #### `http::response< http::string_body > handleStatsGet(const http::request< http::string_body > &req)`
-- Source: `include/server/rope_api_handler.h`:94
+- Source: `include/server/rope_api_handler.h`:111
 - Brief: Handle Stats Get.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -16884,7 +17862,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: std::string(), target(), find(), substr(), requireAccess(), Tracer::startSpan(), setAttribute(), extractIndexName().
 
 #### `http::response< http::string_body > makeErrorResponse(http::status status, const std::string &message, const http::request< http::string_body > &req)`
-- Source: `include/server/rope_api_handler.h`:141
+- Source: `include/server/rope_api_handler.h`:158
 - Brief: Make Error Response.
 - Parameters:
   - `status` (http::status): Input parameter.
@@ -16894,7 +17872,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: status Input parameter. message Input parameter. req Input parameter. Return value. status Input parameter. message Input parameter. req Input parameter. Return value. Calls: makeResponse(), dump().
 
 #### `http::response< http::string_body > makeResponse(http::status status, const std::string &body, const http::request< http::string_body > &req)`
-- Source: `include/server/rope_api_handler.h`:150
+- Source: `include/server/rope_api_handler.h`:167
 - Brief: Make Response.
 - Parameters:
   - `status` (http::status): Input parameter.
@@ -16904,7 +17882,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: status Input parameter. body Input parameter. req Input parameter. Return value. status Input parameter. body Input parameter. req Input parameter. Return value. Calls: version(), set(), keep_alive(), body(), prepare_payload().
 
 #### `std::optional< http::response< http::string_body > > requireAccess(const http::request< http::string_body > &req, const std::string &permission, const std::string &resource, const std::string &path)`
-- Source: `include/server/rope_api_handler.h`:161
+- Source: `include/server/rope_api_handler.h`:178
 - Brief: Require Access.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -16915,14 +17893,14 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. permission Input parameter. resource Input parameter. path Input parameter. Return value.
 
 #### `void setAuthorizeFn(AuthorizeFn fn)`
-- Source: `include/server/rope_api_handler.h`:110
+- Source: `include/server/rope_api_handler.h`:127
 - Brief: Set Authorize Fn.
 - Parameters:
   - `fn` (AuthorizeFn): Input parameter.
 - Details: ============================================================================ AuthorizeFn + StatsQueryFn bridges (stubs #280, #307) ============================================================================ fn Input parameter. fn Input parameter. Calls: std::move().
 
 #### `void setStatsQueryFn(StatsQueryFn fn)`
-- Source: `include/server/rope_api_handler.h`:123
+- Source: `include/server/rope_api_handler.h`:140
 - Brief: Set Stats Query Fn.
 - Parameters:
   - `fn` (StatsQueryFn): Input parameter.
@@ -17218,15 +18196,23 @@ Exact model backend not verifiable from final document text alone.
 ### themis::server::SchemaApiHandler
 
 #### `SchemaApiHandler(std::shared_ptr< RocksDBWrapper > storage, std::shared_ptr< SecondaryIndexManager > secondary_index, SchemaManager *schema_mgr)`
-- Source: `include/server/schema_api_handler.h`:45
+- Source: `include/server/schema_api_handler.h`:48
 - Brief: n/a
 - Parameters:
   - `storage` (std::shared_ptr< RocksDBWrapper >): n/a
   - `secondary_index` (std::shared_ptr< SecondaryIndexManager >): n/a
   - `schema_mgr` (SchemaManager *): n/a
 
+#### `std::optional< http::response< http::string_body > > authorizeMetadataRequest(const http::request< http::string_body > &req) const`
+- Source: `include/server/schema_api_handler.h`:347
+- Brief: Apply optional provider authorization before handling a metadata request.
+- Parameters:
+  - `req` (const http::request< http::string_body > &): Request whose path, method, and bearer identity determine access.
+- Return: An HTTP error response when identity or permission is denied; std::nullopt when the request may proceed.
+- Details: req Request whose path, method, and bearer identity determine access. An HTTP error response when identity or permission is denied; std::nullopt when the request may proceed. A null provider preserves the existing unauthenticated handler behavior.
+
 #### `std::string extractAndValidateSchemaTableName(const std::string &target, std::string &table_name) const`
-- Source: `include/server/schema_api_handler.h`:289
+- Source: `include/server/schema_api_handler.h`:312
 - Brief: Extract And Validate Schema Table Name.
 - Parameters:
   - `target` (const std::string &): Input parameter.
@@ -17235,7 +18221,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: target Input parameter. table_name Name of the table. Return value.
 
 #### `std::string extractTableName(const std::string &target, const std::string &prefix, std::string &table_name) const`
-- Source: `include/server/schema_api_handler.h`:300
+- Source: `include/server/schema_api_handler.h`:323
 - Brief: Extract Table Name.
 - Parameters:
   - `target` (const std::string &): Input parameter.
@@ -17245,7 +18231,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: target Input parameter. prefix Input parameter. table_name Name of the table. Return value.
 
 #### `http::response< http::string_body > handleBatchConstraintValidation(const http::request< http::string_body > &req)`
-- Source: `include/server/schema_api_handler.h`:231
+- Source: `include/server/schema_api_handler.h`:254
 - Brief: Handle Batch Constraint Validation.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -17253,7 +18239,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleCollectStats(const http::request< http::string_body > &req)`
-- Source: `include/server/schema_api_handler.h`:171
+- Source: `include/server/schema_api_handler.h`:194
 - Brief: Handle Collect Stats.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -17261,7 +18247,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleCreateVersion(const http::request< http::string_body > &req)`
-- Source: `include/server/schema_api_handler.h`:251
+- Source: `include/server/schema_api_handler.h`:274
 - Brief: Handle Create Version.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -17269,7 +18255,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleGetAuditLog(const http::request< http::string_body > &req)`
-- Source: `include/server/schema_api_handler.h`:207
+- Source: `include/server/schema_api_handler.h`:230
 - Brief: Handle Get Audit Log.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -17277,7 +18263,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleGetCapabilities(const http::request< http::string_body > &req)`
-- Source: `include/server/schema_api_handler.h`:123
+- Source: `include/server/schema_api_handler.h`:144
 - Brief: Handle Get Capabilities.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -17285,7 +18271,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), version(), set(), keep_alive(), setStatus(), body(), dump(), result().
 
 #### `http::response< http::string_body > handleGetColumnLineage(const http::request< http::string_body > &req)`
-- Source: `include/server/schema_api_handler.h`:271
+- Source: `include/server/schema_api_handler.h`:294
 - Brief: Handle Get Column Lineage.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -17293,7 +18279,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleGetConstraints(const http::request< http::string_body > &req)`
-- Source: `include/server/schema_api_handler.h`:183
+- Source: `include/server/schema_api_handler.h`:206
 - Brief: Handle Get Constraints.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -17301,7 +18287,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleGetDiff(const http::request< http::string_body > &req)`
-- Source: `include/server/schema_api_handler.h`:259
+- Source: `include/server/schema_api_handler.h`:282
 - Brief: Handle Get Diff.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -17309,7 +18295,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleGetIndexRecommendations(const http::request< http::string_body > &req)`
-- Source: `include/server/schema_api_handler.h`:195
+- Source: `include/server/schema_api_handler.h`:218
 - Brief: Handle Get Index Recommendations.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -17317,7 +18303,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleGetInformationSchema(const http::request< http::string_body > &req)`
-- Source: `include/server/schema_api_handler.h`:151
+- Source: `include/server/schema_api_handler.h`:174
 - Brief: Handle Get Information Schema.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -17325,7 +18311,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleGetSchema(const http::request< http::string_body > &req)`
-- Source: `include/server/schema_api_handler.h`:99
+- Source: `include/server/schema_api_handler.h`:120
 - Brief: Handle Get Schema.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -17333,7 +18319,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), version(), set(), keep_alive(), setStatus(), body(), dump(), result().
 
 #### `http::response< http::string_body > handleGetStats(const http::request< http::string_body > &req)`
-- Source: `include/server/schema_api_handler.h`:163
+- Source: `include/server/schema_api_handler.h`:186
 - Brief: Handle Get Stats.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -17341,7 +18327,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleGetTable(const http::request< http::string_body > &req)`
-- Source: `include/server/schema_api_handler.h`:115
+- Source: `include/server/schema_api_handler.h`:136
 - Brief: Handle Get Table.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -17349,7 +18335,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), version(), set(), keep_alive(), setStatus(), body(), dump(), result().
 
 #### `http::response< http::string_body > handleGetTables(const http::request< http::string_body > &req)`
-- Source: `include/server/schema_api_handler.h`:107
+- Source: `include/server/schema_api_handler.h`:128
 - Brief: Handle Get Tables.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -17357,7 +18343,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), version(), set(), keep_alive(), setStatus(), body(), dump(), result().
 
 #### `http::response< http::string_body > handleGetVersionHistory(const http::request< http::string_body > &req)`
-- Source: `include/server/schema_api_handler.h`:243
+- Source: `include/server/schema_api_handler.h`:266
 - Brief: Handle Get Version History.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -17365,23 +18351,23 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handlePatchSchema(const http::request< http::string_body > &req)`
-- Source: `include/server/schema_api_handler.h`:139
+- Source: `include/server/schema_api_handler.h`:162
 - Brief: Handle Patch Schema.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
-- Return: Return value.
-- Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), version(), set(), keep_alive(), setStatus(), body(), dump(), result().
+- Return: HTTP 200 after persisted publication, HTTP 400 for malformed, invalid, or missing-table input, or HTTP 500 when persistence fails.
+- Details: req Input parameter. HTTP 200 after persisted publication, HTTP 400 for malformed, invalid, or missing-table input, or HTTP 500 when persistence fails. req Input parameter. Return value. Calls: Tracer::startSpan(), version(), set(), keep_alive(), setStatus(), body(), dump(), result().
 
 #### `http::response< http::string_body > handlePutSchema(const http::request< http::string_body > &req)`
-- Source: `include/server/schema_api_handler.h`:131
+- Source: `include/server/schema_api_handler.h`:153
 - Brief: Handle Put Schema.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
-- Return: Return value.
-- Details: req Input parameter. Return value. req Input parameter. Return value. Calls: Tracer::startSpan(), version(), set(), keep_alive(), setStatus(), body(), dump(), result().
+- Return: HTTP 201 after persisted publication, HTTP 400 for malformed or invalid input, or HTTP 500 when persistence fails.
+- Details: req Input parameter. HTTP 201 after persisted publication, HTTP 400 for malformed or invalid input, or HTTP 500 when persistence fails. req Input parameter. Return value. Calls: Tracer::startSpan(), version(), set(), keep_alive(), setStatus(), body(), dump(), result().
 
 #### `http::response< http::string_body > handleRecordLineageDerivation(const http::request< http::string_body > &req)`
-- Source: `include/server/schema_api_handler.h`:279
+- Source: `include/server/schema_api_handler.h`:302
 - Brief: Handle Record Lineage Derivation.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -17389,7 +18375,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleSchemaImport(const http::request< http::string_body > &req)`
-- Source: `include/server/schema_api_handler.h`:219
+- Source: `include/server/schema_api_handler.h`:242
 - Brief: Handle Schema Import.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -17397,7 +18383,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > makeError(const http::request< http::string_body > &req, http::status status, const std::string &message) const`
-- Source: `include/server/schema_api_handler.h`:312
+- Source: `include/server/schema_api_handler.h`:335
 - Brief: Make Error.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -17407,49 +18393,63 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. status Input parameter. message Input parameter. Return value.
 
 #### `void setAuditLog(SchemaAuditLog *audit_log)`
-- Source: `include/server/schema_api_handler.h`:82
+- Source: `include/server/schema_api_handler.h`:103
 - Brief: Set Audit Log.
 - Parameters:
   - `audit_log` (SchemaAuditLog *): Input/output parameter.
 - Details: audit_log Input/output parameter. audit_log Input/output parameter. Implements setAuditLog without additional internal calls.
 
+#### `void setAuthMiddleware(std::shared_ptr< AuthMiddleware > auth)`
+- Source: `include/server/schema_api_handler.h`:72
+- Brief: Configure the authenticator used to resolve metadata request principals.
+- Parameters:
+  - `auth` (std::shared_ptr< AuthMiddleware >): Shared AuthMiddleware retained for the handler lifetime.
+- Details: auth Shared AuthMiddleware retained for the handler lifetime. A null or disabled authenticator denies requests when a metadata security provider is configured.
+
 #### `void setColumnLineageTracker(themis::metadata::ColumnLineageTracker *tracker)`
-- Source: `include/server/schema_api_handler.h`:88
+- Source: `include/server/schema_api_handler.h`:109
 - Brief: Set Column Lineage Tracker.
 - Parameters:
   - `tracker` (themis::metadata::ColumnLineageTracker *): Input/output parameter.
 - Details: tracker Input/output parameter. tracker Input/output parameter. Implements setColumnLineageTracker without additional internal calls.
 
 #### `void setIndexRecommender(metadata::IndexRecommender *index_recommender)`
-- Source: `include/server/schema_api_handler.h`:76
+- Source: `include/server/schema_api_handler.h`:97
 - Brief: Set Index Recommender.
 - Parameters:
   - `index_recommender` (metadata::IndexRecommender *): Input/output parameter.
 - Details: index_recommender Input/output parameter. index_recommender Input/output parameter. Implements setIndexRecommender without additional internal calls.
 
+#### `void setMetadataSecurityProvider(std::shared_ptr< const metadata::IMetadataSecurityProvider > provider)`
+- Source: `include/server/schema_api_handler.h`:63
+- Brief: Configure optional RBAC enforcement for metadata HTTP handlers.
+- Parameters:
+  - `provider` (std::shared_ptr< const metadata::IMetadataSecurityProvider >): Shared provider retained for the handler lifetime; nullptr disables this additional metadata-specific gate.
+- Details: provider Shared provider retained for the handler lifetime; nullptr disables this additional metadata-specific gate. When configured, requests require an enabled AuthMiddleware and a valid bearer token; missing identity fails closed with HTTP 401.
+
 #### `void setSchemaConstraints(SchemaConstraints *schema_constraints)`
-- Source: `include/server/schema_api_handler.h`:64
+- Source: `include/server/schema_api_handler.h`:85
 - Brief: Set Schema Constraints.
 - Parameters:
   - `schema_constraints` (SchemaConstraints *): Input/output parameter.
 - Details: schema_constraints Input/output parameter. schema_constraints Input/output parameter. Implements setSchemaConstraints without additional internal calls.
 
 #### `void setSchemaVersionManager(SchemaVersionManager *version_mgr)`
-- Source: `include/server/schema_api_handler.h`:70
+- Source: `include/server/schema_api_handler.h`:91
 - Brief: Set Schema Version Manager.
 - Parameters:
   - `version_mgr` (SchemaVersionManager *): Input/output parameter.
 - Details: version_mgr Input/output parameter. version_mgr Input/output parameter. Implements setSchemaVersionManager without additional internal calls.
 
 #### `void setStatisticsCollector(StatisticsCollector *stats_collector)`
-- Source: `include/server/schema_api_handler.h`:58
+- Source: `include/server/schema_api_handler.h`:79
 - Brief: Set Statistics Collector.
 - Parameters:
   - `stats_collector` (StatisticsCollector *): Input/output parameter.
 - Details: stats_collector Input/output parameter. stats_collector Input/output parameter. Implements setStatisticsCollector without additional internal calls.
 
 #### `~SchemaApiHandler()`
-- Source: `include/server/schema_api_handler.h`:51
+- Source: `include/server/schema_api_handler.h`:54
 - Brief: n/a
 - Parameters: none
 
@@ -17547,6 +18547,43 @@ Exact model backend not verifiable from final document text alone.
 - Source: `include/server/scraper_plugin_api_handler.h`:65
 - Brief: n/a
 - Parameters: none
+
+### themis::server::ServerAuthorizationTestAccess
+
+#### `auto & auth(HttpServer &server)`
+- Source: `tests/server/test_route_authorization_ingress.cpp`:29
+- Brief: n/a
+- Parameters:
+  - `server` (HttpServer &): n/a
+
+#### `auto http2(HttpServer &server, const http::request< http::string_body > &request)`
+- Source: `tests/server/test_route_authorization_ingress.cpp`:30
+- Brief: n/a
+- Parameters:
+  - `server` (HttpServer &): n/a
+  - `request` (const http::request< http::string_body > &): n/a
+
+#### `auto ingress(HttpServer &server, const http::request< http::string_body > &request, bool upgrade=false)`
+- Source: `tests/server/test_route_authorization_ingress.cpp`:18
+- Brief: n/a
+- Parameters:
+  - `server` (HttpServer &): n/a
+  - `request` (const http::request< http::string_body > &): n/a
+  - `upgrade` (bool): n/a
+
+#### `auto maintenance(HttpServer &server, const http::request< http::string_body > &request, std::string_view resource={})`
+- Source: `tests/server/test_route_authorization_ingress.cpp`:23
+- Brief: n/a
+- Parameters:
+  - `server` (HttpServer &): n/a
+  - `request` (const http::request< http::string_body > &): n/a
+  - `resource` (std::string_view): n/a
+
+#### `auto & policies(HttpServer &server)`
+- Source: `tests/server/test_route_authorization_ingress.cpp`:34
+- Brief: n/a
+- Parameters:
+  - `server` (HttpServer &): n/a
 
 ### themis::server::ServerBuildCapabilities
 
@@ -17793,14 +18830,13 @@ Exact model backend not verifiable from final document text alone.
   - `manager` (std::shared_ptr< auth::SessionManager >): n/a
   - `audit_logger` (std::shared_ptr< utils::AuditLogger >): n/a
 
-#### `void auditAuthorizationDecision(const std::string &scope, const std::string &endpoint, const AuthMiddleware::AuthResult &auth_result)`
-- Source: `include/server/session_api_handler.h`:69
-- Brief: Audit Authorization Decision.
+#### `void auditAuthorizationDecision(const std::string &endpoint, const AuthMiddleware::AuthResult &auth_result)`
+- Source: `include/server/session_api_handler.h`:68
+- Brief: Audit an authorization decision without persisting the required scope.
 - Parameters:
-  - `scope` (const std::string &): Input parameter.
   - `endpoint` (const std::string &): Input parameter.
   - `auth_result` (const AuthMiddleware::AuthResult &): Input parameter.
-- Details: scope Input parameter. endpoint Input parameter. auth_result Input parameter. scope Input parameter. endpoint Input parameter. auth_result Input parameter. Calls: empty(), logSecurityEvent(), THEMIS_WARN(), what().
+- Details: endpoint Input parameter. auth_result Input parameter. endpoint Input parameter. auth_result Input parameter. Calls: empty(), logSecurityEvent(), THEMIS_WARN(), what().
 
 #### `nlohmann::json createSession(const std::string &bearer_token, const nlohmann::json &body, const std::string &client_ip={})`
 - Source: `include/server/session_api_handler.h`:35
@@ -17822,7 +18858,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: bearer_token Input parameter. current_session Input parameter. Return value. Calls: Tracer::startSpan(), isSafeHeaderLikeValue(), makeError(), empty(), isSafeSessionIdentifier(), authorize(), auditAuthorizationDecision(), THEMIS_WARN().
 
 #### `nlohmann::json makeError(int status_code, const std::string &message)`
-- Source: `include/server/session_api_handler.h`:81
+- Source: `include/server/session_api_handler.h`:79
 - Brief: Make Error.
 - Parameters:
   - `status_code` (int): Input parameter.
@@ -17849,7 +18885,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: bearer_token Input parameter. session_id Identifier of the session. Return value. bearer_token Input parameter. session_id Identifier of the session. Return value. Calls: Tracer::startSpan(), isSafeHeaderLikeValue(), makeError(), empty(), isSafeSessionIdentifier(), authorize(), auditAuthorizationDecision(), THEMIS_WARN().
 
 #### `nlohmann::json sessionToJson(const auth::SessionManager::SessionInfo &s)`
-- Source: `include/server/session_api_handler.h`:88
+- Source: `include/server/session_api_handler.h`:86
 - Brief: Session To Json.
 - Parameters:
   - `s` (const auth::SessionManager::SessionInfo &): Input parameter.
@@ -18447,6 +19483,22 @@ Exact model backend not verifiable from final document text alone.
 - Source: `include/server/sse_connection_manager.h`:76
 - Brief: n/a
 - Parameters: none
+
+### themis::server::StdioTransportTestAccess
+
+#### `void handleLine(StdioTransport &transport, const std::string &line)`
+- Source: `tests/server/test_mcp_graph_query.cpp`:44
+- Brief: n/a
+- Parameters:
+  - `transport` (StdioTransport &): n/a
+  - `line` (const std::string &): n/a
+
+#### `json responseForLine(StdioTransport &transport, const std::string &line)`
+- Source: `tests/server/test_mcp_graph_query.cpp`:47
+- Brief: n/a
+- Parameters:
+  - `transport` (StdioTransport &): n/a
+  - `line` (const std::string &): n/a
 
 ### themis::server::TaskSchedulerApiHandler
 
@@ -19186,7 +20238,7 @@ Exact model backend not verifiable from final document text alone.
 ### themis::server::VectorApiHandler
 
 #### `VectorApiHandler(std::shared_ptr< RocksDBWrapper > storage, std::shared_ptr< VectorIndexManager > vector_index, std::shared_ptr<::themis::AuthMiddleware > auth, std::shared_ptr< FieldEncryption > field_encryption=nullptr, std::shared_ptr< KeyProvider > key_provider=nullptr)`
-- Source: `include/server/vector_api_handler.h`:43
+- Source: `include/server/vector_api_handler.h`:44
 - Brief: n/a
 - Parameters:
   - `storage` (std::shared_ptr< RocksDBWrapper >): n/a
@@ -19195,8 +20247,16 @@ Exact model backend not verifiable from final document text alone.
   - `field_encryption` (std::shared_ptr< FieldEncryption >): n/a
   - `key_provider` (std::shared_ptr< KeyProvider >): n/a
 
+#### `void applyGovernanceHeaders(const http::request< http::string_body > &req, http::response< http::string_body > &res)`
+- Source: `include/server/vector_api_handler.h`:182
+- Brief: Apply Governance Headers.
+- Parameters:
+  - `req` (const http::request< http::string_body > &): Input parameter.
+  - `res` (http::response< http::string_body > &): Input/output parameter.
+- Details: req Input parameter. res Input/output parameter.
+
 #### `AuthContext extractAuthContext(const http::request< http::string_body > &req) const`
-- Source: `include/server/vector_api_handler.h`:160
+- Source: `include/server/vector_api_handler.h`:205
 - Brief: Extract Auth Context.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -19204,15 +20264,15 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value.
 
 #### `http::response< http::string_body > handleBatchInsert(const http::request< http::string_body > &req)`
-- Source: `include/server/vector_api_handler.h`:63
-- Brief: Handle Batch Insert.
+- Source: `include/server/vector_api_handler.h`:99
+- Brief: Insert vectors with no model-identity guarantee.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
-- Return: Return value.
-- Details: req Input parameter. Return value. req Input parameter. Return value. Calls: std::string(), target(), find(), substr(), requireAccess(), Tracer::startSpan(), setAttribute(), isBodyWithinLimit().
+- Return: HTTP 400 when model_id is present; HTTP 500 on metadata encryption or manager batch failure. Individual invalid items are counted as errors; accepted items are committed together.
+- Details: Handle Batch Insert. req Borrowed request; model_id is unsupported at request, item and item fields levels. HTTP 400 when model_id is present; HTTP 500 on metadata encryption or manager batch failure. Individual invalid items are counted as errors; accepted items are committed together. Encryption schema/read/key failures occur before the batch write. A post-commit publication failure may still leave the writes durable and invalidates the manager. Other managers and raw writers are not fenced. req Input parameter. Return value. Calls: std::string(), target(), find(), substr(), requireAccess(), Tracer::startSpan(), setAttribute(), isBodyWithinLimit().
 
 #### `http::response< http::string_body > handleDeleteByFilter(const http::request< http::string_body > &req)`
-- Source: `include/server/vector_api_handler.h`:70
+- Source: `include/server/vector_api_handler.h`:106
 - Brief: Handle Delete By Filter.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -19220,7 +20280,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: std::string(), target(), find(), substr(), requireAccess(), Tracer::startSpan(), setAttribute(), body().
 
 #### `http::response< http::string_body > handleIncrementalReindex(const http::request< http::string_body > &req)`
-- Source: `include/server/vector_api_handler.h`:112
+- Source: `include/server/vector_api_handler.h`:148
 - Brief: Handle Incremental Reindex.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -19228,7 +20288,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: std::string(), target(), find(), substr(), requireAccess(), Tracer::startSpan(), setAttribute(), body().
 
 #### `http::response< http::string_body > handleIndexConfigGet(const http::request< http::string_body > &req)`
-- Source: `include/server/vector_api_handler.h`:91
+- Source: `include/server/vector_api_handler.h`:127
 - Brief: Handle Index Config Get.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -19236,7 +20296,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: getMetric(), getObjectName(), getDimension(), getEfSearch(), getM(), getEfConstruction(), isHnswEnabled(), makeResponse().
 
 #### `http::response< http::string_body > handleIndexConfigPut(const http::request< http::string_body > &req)`
-- Source: `include/server/vector_api_handler.h`:98
+- Source: `include/server/vector_api_handler.h`:134
 - Brief: Handle Index Config Put.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -19244,7 +20304,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: json::parse(), body(), contains(), makeErrorResponse(), setEfSearch(), makeResponse(), dump(), std::string().
 
 #### `http::response< http::string_body > handleIndexLoad(const http::request< http::string_body > &req)`
-- Source: `include/server/vector_api_handler.h`:84
+- Source: `include/server/vector_api_handler.h`:120
 - Brief: Handle Index Load.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -19252,7 +20312,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: json::parse(), body(), contains(), makeErrorResponse(), loadIndex(), makeResponse(), dump(), std::string().
 
 #### `http::response< http::string_body > handleIndexSave(const http::request< http::string_body > &req)`
-- Source: `include/server/vector_api_handler.h`:77
+- Source: `include/server/vector_api_handler.h`:113
 - Brief: Handle Index Save.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -19260,7 +20320,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: json::parse(), body(), value(), saveIndex(), makeErrorResponse(), makeResponse(), dump(), std::string().
 
 #### `http::response< http::string_body > handleIndexStats(const http::request< http::string_body > &req)`
-- Source: `include/server/vector_api_handler.h`:105
+- Source: `include/server/vector_api_handler.h`:141
 - Brief: Handle Index Stats.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -19268,15 +20328,24 @@ Exact model backend not verifiable from final document text alone.
 - Details: req Input parameter. Return value. req Input parameter. Return value. Calls: getMetric(), getObjectName(), getDimension(), getVectorCount(), getEfSearch(), getM(), getEfConstruction(), isHnswEnabled().
 
 #### `http::response< http::string_body > handleSearch(const http::request< http::string_body > &req)`
-- Source: `include/server/vector_api_handler.h`:56
-- Brief: Handle Search.
+- Source: `include/server/vector_api_handler.h`:67
+- Brief: Search nearest neighbors, optionally using cursor pagination.
 - Parameters:
-  - `req` (const http::request< http::string_body > &): Input parameter.
-- Return: Return value.
-- Details: req Input parameter. Return value. req Input parameter. Return value. Calls: std::string(), target(), find(), substr(), requireAccess(), Tracer::startSpan(), setAttribute(), isBodyWithinLimit().
+  - `req` (const http::request< http::string_body > &): Borrowed JSON request; filter must be absent or {}.
+- Return: HTTP 200 with results, k, and count, or cursor-mode items, batch_size, has_more, and optional next_cursor. HTTP 400 for invalid input, including a supplied model_id or null, scalar, array, or nonempty object filter values; authorization/policy errors and index failures retain their error responses.
+- Details: Search nearest neighbors with optional cursor pagination. req Borrowed HTTP request with a JSON numeric array vector matching the index dimension and optional positive k (default 10). Optional filter must be an empty object (a no-op); metadata predicates are not supported. use_cursor enables pagination with an offset cursor. HTTP 200 with results, k, and count, or cursor-mode items, batch_size, has_more, and optional next_cursor. HTTP 400 for invalid input, including a supplied model_id or null, scalar, array, or nonempty object filter values; authorization/policy errors and index failures retain their error responses. Omitting filter or supplying {} performs the same unfiltered search, including on subsequent cursor pages. Without model_id, model identity is not checked either. req Borrowed JSON request; filter must be absent or {}. Search results or an HTTP error. Unsupported filter values return HTTP 400 before searching, including on cursor continuation requests. Calls: std::string(), target(), find(), substr(), requireAccess(), Tracer::startSpan(), setAttribute(), isBodyWithinLimit().
+
+#### `http::response< http::string_body > handleSearch(const http::request< http::string_body > &req, const ::themis::query::RequestContext &request)`
+- Source: `include/server/vector_api_handler.h`:84
+- Brief: Search nearest neighbors under a cooperative request deadline/cancellation context.
+- Parameters:
+  - `req` (const http::request< http::string_body > &): Borrowed HTTP request; same contract as the single-argument overload.
+  - `request` (const ::themis::query::RequestContext &): Server-derived absolute deadline and optional cancellation state. It is never derived from request headers or body. A context without a deadline (timeout 0) is unbounded. Not retained after return.
+- Return: Same responses as the single-argument overload, except HTTP 504 with an error body and no results when request stops before or during the search, or while results are sliced/serialized. Partial output is discarded.
+- Details: req Borrowed HTTP request; same contract as the single-argument overload. request Server-derived absolute deadline and optional cancellation state. It is never derived from request headers or body. A context without a deadline (timeout 0) is unbounded. Not retained after return. Same responses as the single-argument overload, except HTTP 504 with an error body and no results when request stops before or during the search, or while results are sliced/serialized. Partial output is discarded. The context is polled by VectorIndexManager::searchKnn (cache/storage scans poll; synchronous ANN backend calls are checkpoint-only) and between result serialization steps. Client-disconnect cancellation is NOT observed: dispatch is synchronous, so a disconnect cannot be seen concurrently by this handler. Validation, authorization and policy checks precede the search and keep their statuses.
 
 #### `http::response< http::string_body > makeErrorResponse(http::status status, const std::string &message, const http::request< http::string_body > &req)`
-- Source: `include/server/vector_api_handler.h`:129
+- Source: `include/server/vector_api_handler.h`:165
 - Brief: Make Error Response.
 - Parameters:
   - `status` (http::status): Input parameter.
@@ -19286,7 +20355,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: status Input parameter. message Input parameter. req Input parameter. Return value. status Input parameter. message Input parameter. req Input parameter. Return value. Calls: makeResponse(), dump().
 
 #### `http::response< http::string_body > makeResponse(http::status status, const std::string &body, const http::request< http::string_body > &req)`
-- Source: `include/server/vector_api_handler.h`:138
+- Source: `include/server/vector_api_handler.h`:174
 - Brief: Make Response.
 - Parameters:
   - `status` (http::status): Input parameter.
@@ -19296,7 +20365,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: status Input parameter. body Input parameter. req Input parameter. Return value. status Input parameter. body Input parameter. req Input parameter. Return value. Calls: version(), set(), keep_alive(), body(), prepare_payload().
 
 #### `std::optional< http::response< http::string_body > > requireAccess(const http::request< http::string_body > &req, const std::string &permission, const std::string &resource, const std::string &path)`
-- Source: `include/server/vector_api_handler.h`:149
+- Source: `include/server/vector_api_handler.h`:194
 - Brief: Require Access.
 - Parameters:
   - `req` (const http::request< http::string_body > &): Input parameter.
@@ -19764,30 +20833,33 @@ Exact model backend not verifiable from final document text alone.
 
 ### themis::server::WalGrpcService
 
-#### `WalGrpcService(std::shared_ptr< sharding::WALApplier > wal_applier)`
-- Source: `include/server/wal_grpc_service.h`:34
-- Brief: Wal Grpc Service.
+#### `WalGrpcService(std::shared_ptr< sharding::WALApplier > wal_applier, EntityWriteFn entity_write_fn={}, std::string local_shard_id={})`
+- Source: `include/server/wal_grpc_service.h`:46
+- Brief: Creates the registered shard gRPC service.
 - Parameters:
-  - `wal_applier` (std::shared_ptr< sharding::WALApplier >): Input parameter.
-- Return: Return value.
-- Details: wal_applier Input parameter. Return value.
+  - `wal_applier` (std::shared_ptr< sharding::WALApplier >): Applies WAL batches; may be null when only entity replication is configured.
+  - `entity_write_fn` (EntityWriteFn): Persists validated replicated entities through the node's normal index/storage path; an empty callback disables ReplicateData and causes it to return FAILED_PRECONDITION.
+  - `local_shard_id` (std::string): This server's configured shard ID. When non-empty, ReplicateData rejects requests addressed to another shard.
+- Throws:
+  - std::runtime_error: if the non-proto service bridge fails.
+- Details: wal_applier Applies WAL batches; may be null when only entity replication is configured. entity_write_fn Persists validated replicated entities through the node's normal index/storage path; an empty callback disables ReplicateData and causes it to return FAILED_PRECONDITION. local_shard_id This server's configured shard ID. When non-empty, ReplicateData rejects requests addressed to another shard. std::runtime_error if the non-proto service bridge fails.
 
 #### `void * service()`
-- Source: `include/server/wal_grpc_service.h`:41
+- Source: `include/server/wal_grpc_service.h`:56
 - Brief: Service.
 - Parameters: none
 - Return: Pointer to the result.
 - Details: Pointer to the result. Pointer to the result. Calls: get().
 
 #### `void setServiceFn(ServiceFn fn)`
-- Source: `include/server/wal_grpc_service.h`:47
+- Source: `include/server/wal_grpc_service.h`:62
 - Brief: Set Service Fn.
 - Parameters:
   - `fn` (ServiceFn): Input parameter.
 - Details: fn Input parameter. fn Input parameter. Calls: lock(), std::move().
 
 #### `~WalGrpcService()`
-- Source: `include/server/wal_grpc_service.h`:35
+- Source: `include/server/wal_grpc_service.h`:50
 - Brief: n/a
 - Parameters: none
 
@@ -20054,6 +21126,177 @@ Exact model backend not verifiable from final document text alone.
   - `required_role` (const std::string &): Input parameter.
 - Return: Return value.
 - Details: required_role Input parameter. Return value. Implements mapPolicyRoleToScope without additional internal calls.
+
+### themis::server::detail
+
+#### `const nlohmann::json * jsonAt(const std::optional< nlohmann::json > &config, std::string_view section, std::string_view key)`
+- Source: `include/server/server_listen_settings.h`:106
+- Brief: n/a
+- Parameters:
+  - `config` (const std::optional< nlohmann::json > &): n/a
+  - `section` (std::string_view): n/a
+  - `key` (std::string_view): n/a
+
+#### `std::optional< std::string > nonEmptyEnv(const EnvLookupFn &env, std::string_view name)`
+- Source: `include/server/server_listen_settings.h`:78
+- Brief: n/a
+- Parameters:
+  - `env` (const EnvLookupFn &): n/a
+  - `name` (std::string_view): n/a
+
+#### `sharding::RedundancyConfig parseRaidConfig(const nlohmann::json &input)`
+- Source: `src/server/raid_config.h`:8
+- Brief: n/a
+- Parameters:
+  - `input` (const nlohmann::json &): n/a
+
+#### `std::optional< std::uint64_t > parseUnsigned(const std::string &text)`
+- Source: `include/server/server_listen_settings.h`:89
+- Brief: n/a
+- Parameters:
+  - `text` (const std::string &): n/a
+
+### themis::server::detail::McpSubscription
+
+#### `void shutdown()=0`
+- Source: `src/server/mcp_subscription_stream.h`:35
+- Brief: n/a
+- Parameters: none
+
+#### `~McpSubscription()=default`
+- Source: `src/server/mcp_subscription_stream.h`:34
+- Brief: n/a
+- Parameters: none
+
+### themis::server::detail::McpSubscriptionManager
+
+#### `McpSubscriptionManager(Authorizer authorizer)`
+- Source: `src/server/mcp_subscription_stream.h`:43
+- Brief: n/a
+- Parameters:
+  - `authorizer` (Authorizer): n/a
+
+#### `void asyncAuthorize(const http::request< http::string_body > &request, net::any_io_executor executor, std::function< void(bool)> completion)`
+- Source: `src/server/mcp_subscription_stream.h`:46
+- Brief: n/a
+- Parameters:
+  - `request` (const http::request< http::string_body > &): n/a
+  - `executor` (net::any_io_executor): n/a
+  - `completion` (std::function< void(bool)>): n/a
+
+#### `bool attach(std::uint64_t id, const std::shared_ptr< McpSubscription > &session)`
+- Source: `src/server/mcp_subscription_stream.h`:81
+- Brief: n/a
+- Parameters:
+  - `id` (std::uint64_t): n/a
+  - `session` (const std::shared_ptr< McpSubscription > &): n/a
+
+#### `void invalidateAuthorizer()`
+- Source: `src/server/mcp_subscription_stream.h`:66
+- Brief: n/a
+- Parameters: none
+
+#### `void release(std::uint64_t id)`
+- Source: `src/server/mcp_subscription_stream.h`:91
+- Brief: n/a
+- Parameters:
+  - `id` (std::uint64_t): n/a
+
+#### `std::uint64_t reserve()`
+- Source: `src/server/mcp_subscription_stream.h`:71
+- Brief: n/a
+- Parameters: none
+
+#### `bool shutdown()`
+- Source: `src/server/mcp_subscription_stream.h`:97
+- Brief: n/a
+- Parameters: none
+
+### themis::server::detail::McpSubscriptionStream
+
+#### `McpSubscriptionStream(Stream stream, std::shared_ptr< McpSubscriptionManager > manager, std::uint64_t slot, json id, json filter, RevisionReader revisions, const http::request< http::string_body > &auth_request, bool secure)`
+- Source: `src/server/mcp_subscription_stream.h`:137
+- Brief: n/a
+- Parameters:
+  - `stream` (Stream): n/a
+  - `manager` (std::shared_ptr< McpSubscriptionManager >): n/a
+  - `slot` (std::uint64_t): n/a
+  - `id` (json): n/a
+  - `filter` (json): n/a
+  - `revisions` (RevisionReader): n/a
+  - `auth_request` (const http::request< http::string_body > &): n/a
+  - `secure` (bool): n/a
+
+#### `void cancelPeerWait()`
+- Source: `src/server/mcp_subscription_stream.h`:192
+- Brief: n/a
+- Parameters: none
+
+#### `void close()`
+- Source: `src/server/mcp_subscription_stream.h`:490
+- Brief: n/a
+- Parameters: none
+
+#### `void finishTransport(T &stream)`
+- Source: `src/server/mcp_subscription_stream.h`:411
+- Brief: n/a
+- Parameters:
+  - `stream` (T &): n/a
+
+#### `void peerClosed(beast::ssl_stream< NextLayer > &stream)`
+- Source: `src/server/mcp_subscription_stream.h`:433
+- Brief: n/a
+- Parameters:
+  - `stream` (beast::ssl_stream< NextLayer > &): n/a
+
+#### `void peerClosed(net::ip::tcp::socket &)`
+- Source: `src/server/mcp_subscription_stream.h`:406
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (net::ip::tcp::socket &): n/a
+
+#### `void poll()`
+- Source: `src/server/mcp_subscription_stream.h`:457
+- Brief: n/a
+- Parameters: none
+
+#### `void scheduleAuthorizationCheck()`
+- Source: `src/server/mcp_subscription_stream.h`:268
+- Brief: n/a
+- Parameters: none
+
+#### `void shutdown() override`
+- Source: `src/server/mcp_subscription_stream.h`:245
+- Brief: Request completion and transport shutdown on the stream executor.
+- Parameters: none
+- Details: A three-second deadline bounds the attempt; slow peers may be closed without receiving completion or TLS close-notify. If shutdown precedes start, completion waits for the response header and acknowledgment. Repeated calls are inert.
+
+#### `void start()`
+- Source: `src/server/mcp_subscription_stream.h`:205
+- Brief: n/a
+- Parameters: none
+
+#### `void watchPeerClose()`
+- Source: `src/server/mcp_subscription_stream.h`:171
+- Brief: n/a
+- Parameters: none
+
+#### `void writeCompletion()`
+- Source: `src/server/mcp_subscription_stream.h`:368
+- Brief: n/a
+- Parameters: none
+
+#### `void writeEvent(const json &message, bool reauthorize)`
+- Source: `src/server/mcp_subscription_stream.h`:301
+- Brief: n/a
+- Parameters:
+  - `message` (const json &): n/a
+  - `reauthorize` (bool): n/a
+
+#### `~McpSubscriptionStream() override`
+- Source: `src/server/mcp_subscription_stream.h`:167
+- Brief: n/a
+- Parameters: none
 
 ### themis::server::perf::ConnectionGuard
 
@@ -20362,26 +21605,8 @@ Exact model backend not verifiable from final document text alone.
 
 ### themis::server::perf::test
 
-#### `state SetLabel("Buffer append (32x 256-byte appends)")`
-- Source: `tests/server/test_server_phase2_focused.cpp`:504
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` ("Buffer append (32x 256-byte appends)"): n/a
-
-#### `state SetLabel("Pool acquire/release rate")`
-- Source: `tests/server/test_server_phase2_focused.cpp`:485
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` ("Pool acquire/release rate"): n/a
-
-#### `state SetLabel("Stream buffer accumulation (100x 512-byte appends)")`
-- Source: `tests/server/test_server_phase2_focused.cpp`:523
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` ("Stream buffer accumulation (100x 512-byte appends)"): n/a
-
 #### `TEST_F(BufferPreallocationTest, BufferAppendEfficiency)`
-- Source: `tests/server/test_server_phase2_focused.cpp`:220
+- Source: `tests/server/test_server_phase2_focused.cpp`:228
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BufferPreallocationTest): n/a
@@ -20389,7 +21614,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: Test 7: Buffer append efficiency (Gap S-003) Verifies no reallocation during appends within reserved capacity
 
 #### `TEST_F(BufferPreallocationTest, BufferExponentialGrowth)`
-- Source: `tests/server/test_server_phase2_focused.cpp`:245
+- Source: `tests/server/test_server_phase2_focused.cpp`:253
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BufferPreallocationTest): n/a
@@ -20397,7 +21622,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: Test 8: Buffer exponential growth factor (Gap S-004) Verifies exponential growth when exceeding capacity
 
 #### `TEST_F(BufferPreallocationTest, BufferPrereservationCapacity)`
-- Source: `tests/server/test_server_phase2_focused.cpp`:206
+- Source: `tests/server/test_server_phase2_focused.cpp`:214
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BufferPreallocationTest): n/a
@@ -20405,7 +21630,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: Test 6: Buffer pre-reservation prevents repeated allocation Verifies capacity is pre-reserved
 
 #### `TEST_F(ConnectionGuardTest, GuardCleanupOnDestruction)`
-- Source: `tests/server/test_server_phase2_focused.cpp`:154
+- Source: `tests/server/test_server_phase2_focused.cpp`:162
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ConnectionGuardTest): n/a
@@ -20413,7 +21638,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: Test 4: RAII connection guard cleanup on destruction Verifies automatic return to pool
 
 #### `TEST_F(ConnectionGuardTest, GuardExceptionSafety)`
-- Source: `tests/server/test_server_phase2_focused.cpp`:175
+- Source: `tests/server/test_server_phase2_focused.cpp`:183
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ConnectionGuardTest): n/a
@@ -20421,7 +21646,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: Test 5: RAII connection guard exception safety Verifies cleanup even when exception thrown
 
 #### `TEST_F(ConnectionPoolTest, AcquireAndReleaseEfficiency)`
-- Source: `tests/server/test_server_phase2_focused.cpp`:87
+- Source: `tests/server/test_server_phase2_focused.cpp`:93
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ConnectionPoolTest): n/a
@@ -20429,7 +21654,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: Test 2: Connection pool acquire and release (Gap S-001) Verifies efficient connection reuse without reallocation
 
 #### `TEST_F(ConnectionPoolTest, PoolExhaustionTimeout)`
-- Source: `tests/server/test_server_phase2_focused.cpp`:118
+- Source: `tests/server/test_server_phase2_focused.cpp`:124
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ConnectionPoolTest): n/a
@@ -20437,7 +21662,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: Test 3: Connection pool timeout (Gap S-008) Verifies timeout when pool is exhausted
 
 #### `TEST_F(ConnectionPoolTest, PoolPreallocationInitialization)`
-- Source: `tests/server/test_server_phase2_focused.cpp`:73
+- Source: `tests/server/test_server_phase2_focused.cpp`:79
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ConnectionPoolTest): n/a
@@ -20445,7 +21670,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: Test 1: Connection pool pre-allocation and initialization Verifies initial pool size and structure
 
 #### `TEST_F(ExportStreamingBufferTest, ExportBackpressureHandling)`
-- Source: `tests/server/test_server_phase2_focused.cpp`:331
+- Source: `tests/server/test_server_phase2_focused.cpp`:339
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ExportStreamingBufferTest): n/a
@@ -20453,7 +21678,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: Test 11: Export streaming buffer write with backpressure Verifies backpressure mechanism prevents buffer overflow
 
 #### `TEST_F(ExportStreamingBufferTest, ExportChunkedWrites)`
-- Source: `tests/server/test_server_phase2_focused.cpp`:355
+- Source: `tests/server/test_server_phase2_focused.cpp`:363
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ExportStreamingBufferTest): n/a
@@ -20461,7 +21686,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: Test 12: Export streaming buffer chunked writes Verifies automatic chunking when reaching chunk size
 
 #### `TEST_F(HTTP2StreamBufferTest, HTTP2FrameSerialization)`
-- Source: `tests/server/test_server_phase2_focused.cpp`:299
+- Source: `tests/server/test_server_phase2_focused.cpp`:307
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (HTTP2StreamBufferTest): n/a
@@ -20469,7 +21694,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: Test 10: HTTP/2 frame serialization (Gap H-003) Verifies efficient frame append with header + payload
 
 #### `TEST_F(HTTP2StreamBufferTest, StreamBufferAccumulationEfficiency)`
-- Source: `tests/server/test_server_phase2_focused.cpp`:272
+- Source: `tests/server/test_server_phase2_focused.cpp`:280
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (HTTP2StreamBufferTest): n/a
@@ -20477,7 +21702,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: Test 9: HTTP/2 stream buffer efficiency Verifies minimal reallocations during stream data accumulation
 
 #### `TEST_F(IntegrationTest, ConnectionPoolWithGuardPattern)`
-- Source: `tests/server/test_server_phase2_focused.cpp`:441
+- Source: `tests/server/test_server_phase2_focused.cpp`:449
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (IntegrationTest): n/a
@@ -20485,7 +21710,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: Test 15: End-to-end connection pool + guard pattern Verifies safe usage of pool with guards
 
 #### `TEST_F(RopeFrameCacheTest, RopeFrameCacheClear)`
-- Source: `tests/server/test_server_phase2_focused.cpp`:412
+- Source: `tests/server/test_server_phase2_focused.cpp`:420
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RopeFrameCacheTest): n/a
@@ -20493,54 +21718,27 @@ Exact model backend not verifiable from final document text alone.
 - Details: Test 14: Rope frame cache clear Verifies cache clearing functionality
 
 #### `TEST_F(RopeFrameCacheTest, RopeFrameCaching)`
-- Source: `tests/server/test_server_phase2_focused.cpp`:389
+- Source: `tests/server/test_server_phase2_focused.cpp`:397
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RopeFrameCacheTest): n/a
   - `<unnamed>` (RopeFrameCaching): n/a
 - Details: Test 13: Rope frame cache operations Verifies caching of serialized frames
 
-#### `std::vector< uint8_t > data(256, 0xFF)`
-- Source: `tests/server/test_server_phase2_focused.cpp`:494
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (256): n/a
-  - `<unnamed>` (0xFF): n/a
-
-#### `std::vector< uint8_t > data(512, 0x42)`
-- Source: `tests/server/test_server_phase2_focused.cpp`:513
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (512): n/a
-  - `<unnamed>` (0x42): n/a
-
-#### `for(auto _ :state)`
-- Source: `tests/server/test_server_phase2_focused.cpp`:477
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (auto _ :state): n/a
-
-#### `Pool pool(32, 256)`
-- Source: `tests/server/test_server_phase2_focused.cpp`:475
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (32): n/a
-  - `<unnamed>` (256): n/a
-
 ### themis::server::perf::test::MockConnection
 
 #### `MockConnection()`
-- Source: `tests/server/test_server_phase2_focused.cpp`:45
+- Source: `tests/server/test_server_phase2_focused.cpp`:51
 - Brief: n/a
 - Parameters: none
 
 #### `int getId() const`
-- Source: `tests/server/test_server_phase2_focused.cpp`:47
+- Source: `tests/server/test_server_phase2_focused.cpp`:53
 - Brief: n/a
 - Parameters: none
 
 #### `void reset()`
-- Source: `tests/server/test_server_phase2_focused.cpp`:49
+- Source: `tests/server/test_server_phase2_focused.cpp`:55
 - Brief: n/a
 - Parameters: none
 
@@ -21541,7 +22739,7 @@ Exact model backend not verifiable from final document text alone.
 ### themisdb::server::BufferBinaryProtocolHandler
 
 #### `BufferBinaryProtocolHandler(std::shared_ptr< themis::TSStore > tsstore, std::shared_ptr< themis::VectorIndexManager > vector_index, std::shared_ptr< themis::PropertyGraphManager > property_graph)`
-- Source: `include/server/buffer_binary_protocol.h`:53
+- Source: `include/server/buffer_binary_protocol.h`:54
 - Brief: n/a
 - Parameters:
   - `tsstore` (std::shared_ptr< themis::TSStore >): n/a
@@ -21549,7 +22747,7 @@ Exact model backend not verifiable from final document text alone.
   - `property_graph` (std::shared_ptr< themis::PropertyGraphManager >): n/a
 
 #### `std::vector< uint8_t > createErrorResponse(uint8_t status, const std::string &error_message)`
-- Source: `include/server/buffer_binary_protocol.h`:157
+- Source: `include/server/buffer_binary_protocol.h`:158
 - Brief: Create Error Response.
 - Parameters:
   - `status` (uint8_t): Input parameter.
@@ -21558,7 +22756,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: status Input parameter. error_message Input parameter. Return value. status Input parameter. error_message Input parameter. Return value. Calls: payload(), begin(), end(), createResponse().
 
 #### `std::vector< uint8_t > createResponse(uint8_t status, const std::vector< uint8_t > &payload={})`
-- Source: `include/server/buffer_binary_protocol.h`:150
+- Source: `include/server/buffer_binary_protocol.h`:151
 - Brief: Create Response.
 - Parameters:
   - `status` (uint8_t): Input parameter.
@@ -21567,7 +22765,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: status Input parameter. payload Input parameter. Return value. Calls: push_back(), size(), insert(), end(), begin().
 
 #### `std::vector< uint8_t > handleBufferFlush(const std::vector< uint8_t > &payload)`
-- Source: `include/server/buffer_binary_protocol.h`:147
+- Source: `include/server/buffer_binary_protocol.h`:148
 - Brief: Handle Buffer Flush.
 - Parameters:
   - `payload` (const std::vector< uint8_t > &): Input parameter.
@@ -21575,7 +22773,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: payload Input parameter. Return value. payload Input parameter. Return value. Calls: msgpack::unpack(), data(), size(), get(), convert(), flush(), packer(), pack_map().
 
 #### `std::vector< uint8_t > handleBufferStats(const std::vector< uint8_t > &payload)`
-- Source: `include/server/buffer_binary_protocol.h`:141
+- Source: `include/server/buffer_binary_protocol.h`:142
 - Brief: Handle Buffer Stats.
 - Parameters:
   - `payload` (const std::vector< uint8_t > &): Input parameter.
@@ -21583,7 +22781,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: payload Input parameter. Return value. param Input parameter. Return value. Calls: getStats(), packer(), pack_map(), pack(), load(), response_payload(), data(), size().
 
 #### `std::vector< uint8_t > handleGraphEdgeBuffered(const std::vector< uint8_t > &payload)`
-- Source: `include/server/buffer_binary_protocol.h`:135
+- Source: `include/server/buffer_binary_protocol.h`:136
 - Brief: Handle Graph Edge Buffered.
 - Parameters:
   - `payload` (const std::vector< uint8_t > &): Input parameter.
@@ -21591,7 +22789,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: payload Input parameter. Return value. param Input parameter. Return value. Calls: createResponse().
 
 #### `std::vector< uint8_t > handleGraphNodeBuffered(const std::vector< uint8_t > &payload)`
-- Source: `include/server/buffer_binary_protocol.h`:129
+- Source: `include/server/buffer_binary_protocol.h`:130
 - Brief: Handle Graph Node Buffered.
 - Parameters:
   - `payload` (const std::vector< uint8_t > &): Input parameter.
@@ -21599,7 +22797,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: payload Input parameter. Return value. payload Input parameter. Return value. Calls: msgpack::unpack(), data(), size(), get(), convert(), setPrimaryKey(), addNode(), createResponse().
 
 #### `std::vector< uint8_t > handleMessage(uint8_t opcode, const std::vector< uint8_t > &payload)`
-- Source: `include/server/buffer_binary_protocol.h`:77
+- Source: `include/server/buffer_binary_protocol.h`:78
 - Brief: Handle Message.
 - Parameters:
   - `opcode` (uint8_t): Input parameter.
@@ -21608,7 +22806,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: opcode Input parameter. payload Input parameter. Return value. opcode Input parameter. payload Input parameter. Return value. Calls: createErrorResponse(), handleTSPutBuffered(), handleTSPutBufferedBatch(), handleVectorAddBuffered(), handleVectorUpdateBuffered(), handleVectorRemoveBuffered(), handleGraphNodeBuffered(), handleGraphEdgeBuffered().
 
 #### `std::vector< uint8_t > handleTSPutBuffered(const std::vector< uint8_t > &payload)`
-- Source: `include/server/buffer_binary_protocol.h`:99
+- Source: `include/server/buffer_binary_protocol.h`:100
 - Brief: Handle TSPut Buffered.
 - Parameters:
   - `payload` (const std::vector< uint8_t > &): Input parameter.
@@ -21616,7 +22814,7 @@ Exact model backend not verifiable from final document text alone.
 - Details: payload Input parameter. Return value. payload Input parameter. Return value. Calls: msgpack::unpack(), data(), size(), get(), convert(), add(), has_value(), createResponse().
 
 #### `std::vector< uint8_t > handleTSPutBufferedBatch(const std::vector< uint8_t > &payload)`
-- Source: `include/server/buffer_binary_protocol.h`:105
+- Source: `include/server/buffer_binary_protocol.h`:106
 - Brief: Handle TSPut Buffered Batch.
 - Parameters:
   - `payload` (const std::vector< uint8_t > &): Input parameter.
@@ -21624,15 +22822,15 @@ Exact model backend not verifiable from final document text alone.
 - Details: payload Input parameter. Return value. payload Input parameter. Return value. Calls: msgpack::unpack(), data(), size(), get(), convert(), at(), add(), has_value().
 
 #### `std::vector< uint8_t > handleVectorAddBuffered(const std::vector< uint8_t > &payload)`
-- Source: `include/server/buffer_binary_protocol.h`:111
+- Source: `include/server/buffer_binary_protocol.h`:112
 - Brief: Handle Vector Add Buffered.
 - Parameters:
   - `payload` (const std::vector< uint8_t > &): Input parameter.
 - Return: Return value.
-- Details: payload Input parameter. Return value. payload Input parameter. Return value. Calls: msgpack::unpack(), data(), size(), get(), convert(), setPrimaryKey(), add(), createResponse().
+- Details: payload Input parameter. Return value. payload Input parameter. Return value. Fail closed until binary vector writes can be validated and applied safely.
 
 #### `std::vector< uint8_t > handleVectorRemoveBuffered(const std::vector< uint8_t > &payload)`
-- Source: `include/server/buffer_binary_protocol.h`:123
+- Source: `include/server/buffer_binary_protocol.h`:124
 - Brief: Handle Vector Remove Buffered.
 - Parameters:
   - `payload` (const std::vector< uint8_t > &): Input parameter.
@@ -21640,27 +22838,27 @@ Exact model backend not verifiable from final document text alone.
 - Details: payload Input parameter. Return value. payload Input parameter. Return value. Calls: msgpack::unpack(), data(), size(), get(), convert(), remove(), createResponse(), createErrorResponse().
 
 #### `std::vector< uint8_t > handleVectorUpdateBuffered(const std::vector< uint8_t > &payload)`
-- Source: `include/server/buffer_binary_protocol.h`:117
+- Source: `include/server/buffer_binary_protocol.h`:118
 - Brief: Handle Vector Update Buffered.
 - Parameters:
   - `payload` (const std::vector< uint8_t > &): Input parameter.
 - Return: Return value.
-- Details: payload Input parameter. Return value. param Input parameter. Return value. Calls: createResponse().
+- Details: payload Input parameter. Return value. param Input parameter. Return value. Fail closed until binary vector writes can be validated and applied safely.
 
 #### `void start()`
-- Source: `include/server/buffer_binary_protocol.h`:64
+- Source: `include/server/buffer_binary_protocol.h`:65
 - Brief: Start.
 - Parameters: none
 - Details: Calls: THEMIS_WARN(), std::chrono::milliseconds(), get(), THEMIS_INFO().
 
 #### `void stop()`
-- Source: `include/server/buffer_binary_protocol.h`:69
+- Source: `include/server/buffer_binary_protocol.h`:70
 - Brief: Stop.
 - Parameters: none
 - Details: Calls: THEMIS_INFO().
 
 #### `~BufferBinaryProtocolHandler()`
-- Source: `include/server/buffer_binary_protocol.h`:59
+- Source: `include/server/buffer_binary_protocol.h`:60
 - Brief: n/a
 - Parameters: none
 

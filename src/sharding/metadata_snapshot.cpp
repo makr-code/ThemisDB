@@ -233,6 +233,8 @@ std::vector<uint64_t> MetadataSnapshotManager::listSnapshots() const {
         
     } catch (const std::exception& e) {
         spdlog::error("Exception listing metadata snapshots: {}", e.what());
+        throw std::runtime_error(
+            std::string("failed to enumerate metadata snapshots: ") + e.what());
     }
     
     return snapshot_ids;

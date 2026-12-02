@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "draft"
 AI_Used: true
 AI_Models: "unknown"
@@ -225,6 +225,18 @@ Neither the source and revision IDs nor the locator establish existence,
 precision, source fidelity, rights or authorization. The host must resolve and
 check each separately before any review or publication. Full source and
 skill-binding schemas, publication and persistent storage remain open.
+
+[`checkExcerptDraftBindings`](../../include/excerpt/excerpt_draft.h) checks an
+excerpt draft against a bounded caller-supplied snapshot of
+`ExcerptSourceBindingSnapshot` rows. Each row selects one binding ID/revision
+and source ID/revision for a tenant/entity. The check rejects invalid or
+duplicate binding/source selectors, foreign entity scope, unresolved exact
+source revisions, more than 8192 rows or identifier fields longer than 256
+UTF-8 bytes.
+This only verifies consistency within the supplied snapshot; it does not prove
+the bindings were admitted, are current or authorized, or that a source exists,
+is usable, faithfully quoted or eligible for publication. The host remains
+responsible for source resolution and rights checks.
 The standalone CTest and the configured Community project focused target ran
 six draft cases alongside the seven base/profile cases. The standalone CTest
 also compiled and ran the installed, relocated package consumer.

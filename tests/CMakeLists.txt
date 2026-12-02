@@ -611,7 +611,6 @@ if(NOT THEMIS_ENABLE_LLM)
         ".*test_aql_schema_aware\\.cpp$"
         ".*test_claim_extractor\\.cpp$"
         ".*test_learning_metrics\\.cpp$"
-        ".*test_adapter_sync\\.cpp$"
         ".*test_cross_functional_voice_observability\\.cpp$"
         # voice/test_voice_assistant.cpp includes voice/voice_assistant.h which includes llm/llama_wrapper.h
         ".*test_voice_assistant\\.cpp$"
@@ -934,7 +933,6 @@ list(APPEND TEST_EXCLUDE_PATTERNS
     ".*test_cdc_ws_handler\\.cpp$"
     ".*test_tenant_buffer_manager\\.cpp$"
     ".*test_real_embeddings\\.cpp$"
-    ".*test_adapter_sync\\.cpp$"
     ".*test_fewshot_optimizer\\.cpp$"
     ".*test_flash_attention_correctness\\.cpp$"
     ".*test_geo_topology_api_handler\\.cpp$"
@@ -1761,8 +1759,8 @@ themis_register_test_target(
     NAME WALStorageFocusedTests
     TARGET test_wal_storage_focused
     LABELS storage wal focused unit
-    # Full suite includes 10,000 filesystem-backed corruption cases.
-    TIMEOUT 180
+    # Full suite includes two 10,000-case filesystem-backed corruption campaigns.
+    TIMEOUT 600
 )
 message(STATUS "  WALStorage: replay, rotation, fsync/write failure semantics")
 
@@ -5956,8 +5954,11 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/transaction/test_transaction_occ.cpp")
     )
 
     target_link_libraries(test_transaction_occ PRIVATE
-        ${TEST_LIBS}
-        themis_core
+        GTest::gtest
+        GTest::gtest_main
+        themis_transaction
+        themis_storage
+        themis_base
         RocksDB::rocksdb
         spdlog::spdlog
         Threads::Threads

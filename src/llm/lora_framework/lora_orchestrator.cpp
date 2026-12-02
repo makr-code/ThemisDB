@@ -12,6 +12,7 @@
 #include "llm/lora_framework/lora_orchestrator.h"
 #include "llm/lora_framework/lora_safetensors_package.h"
 #include "llm/lora_framework/lora_dataset_loader.h"
+#include "llm/llama_lora_adapter.h"
 #include "llm/decision_record_yaml_processor.h"
 
 #include <algorithm>
@@ -292,13 +293,63 @@ StoredArtifact storePackage(const std::string& artifact_root,
  * Verifies the GGUF at art.gguf, hashes it and writes the convenience manifest.
  * On failure the version directory is removed.
  */
-bool finalizeArtifact(StoredArtifact& art, const VerifiedPackage& pkg, const json& extra) {
+bool finalizeArtifact(StoredArtifact& art, const VerifiedPackage& pkg, const json& extra,
+                      const std::shared_ptr<AdapterProvenanceVerifier>& verifier,
+                      bool require_signed) {
     std::error_code ec;
     const auto size = fs::file_size(art.gguf, ec);
     if (ec || size == 0 || !hasGgufMagic(art.gguf)) {
         art.error = "GGUF adapter missing or not a GGUF file: " + art.gguf.string();
         fs::remove_all(art.version_dir, ec);
         return false;
+    }
+    const auto gguf = lora_gguf::readAdapterGgufMetadata(art.gguf.string());
+    if (!gguf.ok || gguf.tensor_count == 0 || gguf.adapter_type != "lora" ||
+        gguf.architecture.empty()) {
+        art.error = "GGUF output is not a structurally valid LoRA adapter: " +
+                    (gguf.error.empty() ? art.gguf.string() : gguf.error);
+        fs::remove_all(art.version_dir, ec);
+        return false;
+    }
+    const auto requireStringMatch = [&](const char* key, const std::string& expected) {
+        if (expected.empty()) {
+            return true;
+        }
+        const auto it = gguf.kv.find(key);
+        return it != gguf.kv.end() && it.value().is_string() &&
+               it.value().get<std::string>() == expected;
+    };
+    if (!requireStringMatch("themis.adapter.id",
+                            metaValue(pkg.inspection.metadata, "themis.adapter.id")) ||
+        !requireStringMatch("themis.base_model.name",
+                            metaValue(pkg.inspection.metadata, "themis.base_model.name")) ||
+        !requireStringMatch("themis.base_model.gguf",
+                            metaValue(pkg.inspection.metadata, "themis.base_model.gguf")) ||
+        !requireStringMatch("themis.base_model.sha256",
+                            metaValue(pkg.inspection.metadata, "themis.base_model.sha256"))) {
+        art.error = "GGUF output identity does not match the validated safetensors package";
+        fs::remove_all(art.version_dir, ec);
+        return false;
+    }
+    bool has_gguf_provenance = false;
+    for (auto it = gguf.kv.begin(); it != gguf.kv.end(); ++it) {
+        has_gguf_provenance = has_gguf_provenance ||
+                              it.key().rfind(provenance_keys::kPrefix, 0) == 0;
+    }
+    const bool package_is_signed =
+        pkg.inspection.metadata.count(provenance_keys::kSignature) != 0;
+    if (package_is_signed || has_gguf_provenance || require_signed) {
+        if (!verifier) {
+            art.error = "cannot verify GGUF provenance without a configured verifier";
+            fs::remove_all(art.version_dir, ec);
+            return false;
+        }
+        const auto provenance = verifier->verifyGgufKv(gguf.kv);
+        if (!provenance.acceptable(require_signed || package_is_signed)) {
+            art.error = "GGUF provenance rejected: " + provenance.error;
+            fs::remove_all(art.version_dir, ec);
+            return false;
+        }
     }
     const std::string gguf_sha = SafetensorsPackageValidator::sha256OfFile(art.gguf);
     if (gguf_sha.empty()) {
@@ -850,7 +901,14 @@ void LoRAOrchestrator::Impl::runJob(WorkItem& item) {
     if (item.snapshot_lease) {
         artifact_extra["snapshot_lease_id"] = *item.snapshot_lease;
     }
-    if (!finalizeArtifact(art, pkg, artifact_extra)) {
+    std::shared_ptr<AdapterProvenanceVerifier> verifier_snapshot;
+    bool require_signed_training = true;
+    {
+        std::shared_lock<std::shared_mutex> lock(state_mutex);
+        verifier_snapshot = verifier;
+        require_signed_training = signature_policy.require_signed_training;
+    }
+    if (!finalizeArtifact(art, pkg, artifact_extra, verifier_snapshot, require_signed_training)) {
         fail_job(art.error);
         return;
     }
@@ -1224,6 +1282,7 @@ json snapshotJobMetadata(const TrainingSnapshotFingerprint& fp, const std::optio
 
 std::string LoRAOrchestrator::createAdapterFromSnapshot(
     const std::string& adapter_id,
+    const std::string& tenant_id,
     const std::string& collection,
     std::size_t limit,
     const std::optional<LoRAHyperparameters>& hyperparameters,
@@ -1242,7 +1301,11 @@ std::string LoRAOrchestrator::createAdapterFromSnapshot(
     if (!reader) {
         return impl_->rejectJob(adapter_id, "no training snapshot reader configured", md);
     }
+    if (tenant_id.empty() || tenant_id != reader->tenantId()) {
+        return impl_->rejectJob(adapter_id, "training snapshot tenant mismatch", md);
+    }
     SnapshotSelector sel;
+    sel.tenant_id = tenant_id;
     sel.collection = collection;
     sel.limit = limit;
     TrainingSnapshotRead snap =
@@ -1271,81 +1334,12 @@ std::string LoRAOrchestrator::createAdapterFromSnapshot(
 std::string LoRAOrchestrator::regenerateAdapter(
     const std::string& source_adapter_id,
     const RegenerationTarget& target,
-    const std::optional<LoRAHyperparameters>& hyperparameters,
-    bool async) {
+    const std::optional<LoRAHyperparameters>& /*hyperparameters*/,
+    bool /*async*/) {
     json md = {{"operation", "regenerate"}, {"source_adapter_id", source_adapter_id},
                {"base_model", target.base_model}, {"base_model_gguf", target.base_model_gguf}};
-    const std::string& adapter_id = target.adapter_id;
-    if (!isValidAdapterId(adapter_id)) {
-        return impl_->rejectJob(adapter_id, "invalid target adapter_id", md);
-    }
-    std::shared_ptr<TrainingSnapshotReader> reader;
-    TrainingDefaults defaults;
-    AdapterSignaturePolicy policy;
-    std::string source_safetensors;
-    {
-        std::shared_lock<std::shared_mutex> lock(impl_->state_mutex);
-        reader = impl_->snapshot_reader;
-        defaults = impl_->config.training;
-        policy = impl_->signature_policy;
-        auto it = impl_->adapters.find(source_adapter_id);
-        if (it != impl_->adapters.end()) {
-            const json& cm = it->second.metadata.custom_metadata;
-            if (cm.is_object() && cm.contains("artifact") && cm["artifact"].is_object()) {
-                source_safetensors = cm["artifact"].value("safetensors_path", std::string{});
-            }
-        }
-    }
-    if (source_safetensors.empty()) {
-        return impl_->rejectJob(adapter_id, "source adapter '" + source_adapter_id +
-                                                "' has no stored safetensors package", md);
-    }
-    if (!reader) {
-        return impl_->rejectJob(adapter_id, "no training snapshot reader configured", md);
-    }
-    const SafetensorsInspection insp = SafetensorsPackageValidator::inspectFile(source_safetensors);
-    if (!insp.valid) {
-        return impl_->rejectJob(adapter_id, "source adapter package invalid: " + insp.error, md);
-    }
-    const std::string tensors_sha = SafetensorsPackageValidator::sha256OfTensorData(source_safetensors, insp);
-    if (tensors_sha.empty() || tensors_sha != toLowerCopy(metaValue(insp.metadata, provenance_keys::kTensorSha256))) {
-        return impl_->rejectJob(adapter_id, "source adapter tensor data does not match its metadata", md);
-    }
-    const ProvenanceVerification prov = impl_->verifyMetadataProvenance(insp.metadata);
-    if (!prov.acceptable(policy.require_signed_imports)) {
-        return impl_->rejectJob(adapter_id, "source adapter provenance rejected: " + prov.error, md);
-    }
-    std::string err;
-    auto fp = TrainingSnapshotFingerprint::fromMetadata(insp.metadata, &err);
-    if (!fp) {
-        return impl_->rejectJob(adapter_id, "source adapter has no usable training snapshot reference: " + err, md);
-    }
-    md["source_provenance"] = prov.status == ProvenanceVerification::Status::Verified ? "verified" : "unsigned";
-    // Pin first, then re-read at hlc_ts and compare: abort BEFORE training on any difference.
-    TrainingSnapshotRead snap = reader->verify(*fp, /*acquire_pin=*/true, "lora:" + adapter_id);
-    if (!snap.ok) {
-        if (snap.lease_id) md["snapshot_unreleased_lease_id"] = *snap.lease_id;
-        return impl_->rejectJob(adapter_id, "regeneration aborted before training: " + snap.error, md);
-    }
-    if (!snap.lease_durable) {
-        md.update(impl_->releaseLease(snap.lease_id, reader));
-        return impl_->rejectJob(adapter_id, "regeneration requires a durable retention pin", md);
-    }
-    DatasetLoadResult data = snapshotRowsToData(snap);
-    if (!data.success) {
-        md.update(impl_->releaseLease(snap.lease_id, reader));
-        return impl_->rejectJob(adapter_id, "training snapshot unusable: " + data.error, md);
-    }
-    defaults.base_model = target.base_model;
-    defaults.base_model_gguf = target.base_model_gguf;
-    defaults.base_model_gguf_sha256 = target.base_model_gguf_sha256;
-    defaults.seed = fp->split_seed;
-    defaults.holdout_fraction = fp->holdout_fraction;
-    TrainingSnapshotFingerprint carried = *fp;
-    carried.pinned = snap.lease_id.has_value();
-    md["snapshot"] = snapshotJobMetadata(carried, snap.lease_id);
-    return impl_->submitTraining(adapter_id, data.data, hyperparameters.value_or(LoRAHyperparameters{}),
-                                 async, md, &defaults, carried, snap.lease_id, reader);
+    return impl_->rejectJob(target.adapter_id,
+                            "regeneration unavailable: tenant-scoped adapter registry not configured", md);
 }
 
 json LoRAOrchestrator::JobInfo::toJSON() const {
@@ -1431,9 +1425,13 @@ LoRAOrchestrator::ImportResult LoRAOrchestrator::importAdapterPackage(
         return r;
     }
     AdapterConverter conv;
+    std::shared_ptr<AdapterProvenanceVerifier> verifier;
+    bool require_signed_imports = true;
     {
         std::shared_lock<std::shared_mutex> lock(impl_->state_mutex);
         conv = impl_->converter;
+        verifier = impl_->verifier;
+        require_signed_imports = impl_->signature_policy.require_signed_imports;
     }
     if (!conv) {
         r.error = "no safetensors->GGUF converter configured";
@@ -1447,17 +1445,14 @@ LoRAOrchestrator::ImportResult LoRAOrchestrator::importAdapterPackage(
     {
         // Provenance: signature over the canonical themis.* payload incl. the
         // (already re-hashed) tensor digest; fail closed per policy.
-        bool require_signed = true;
-        {
-            std::shared_lock<std::shared_mutex> lock(impl_->state_mutex);
-            require_signed = impl_->signature_policy.require_signed_imports;
-        }
         const ProvenanceVerification prov = impl_->verifyMetadataProvenance(pkg.inspection.metadata);
-        if (!prov.acceptable(require_signed)) {
+        if (!prov.acceptable(require_signed_imports)) {
             r.error = "adapter provenance rejected: " + prov.error;
             return r;
         }
-        const bool has_snapshot = pkg.inspection.metadata.count(snapshot_keys::kMerkleRoot) != 0;
+        const bool has_snapshot = std::any_of(
+            pkg.inspection.metadata.begin(), pkg.inspection.metadata.end(),
+            [](const auto& entry) { return entry.first.rfind("themis.training.snapshot.", 0) == 0; });
         std::string snap_err;
         if (has_snapshot && !TrainingSnapshotFingerprint::fromMetadata(pkg.inspection.metadata, &snap_err)) {
             r.error = "malformed training snapshot metadata: " + snap_err;
@@ -1496,7 +1491,8 @@ LoRAOrchestrator::ImportResult LoRAOrchestrator::importAdapterPackage(
     }
     const std::string source_version = metaValue(pkg.inspection.metadata, "themis.adapter.version");
     if (!finalizeArtifact(art, pkg, json{{"import", {{"source_path", source_path},
-                                                     {"source_version", source_version}}}})) {
+                                                     {"source_version", source_version}}}},
+                          verifier, require_signed_imports)) {
         r.error = art.error;
         return r;
     }

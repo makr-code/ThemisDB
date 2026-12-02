@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -24,10 +24,17 @@ Canonical_References:
   - "../../include/sharding/cross_shard_transaction.h"
   - "../../include/sharding/wal_manager.h"
   - "../../include/sharding/auto_rebalancer.h"
+  - "../../include/sharding/shard_transfer_executor.h"
+  - "../../include/sharding/shard_transfer_store.h"
+  - "../../include/sharding/data_migrator.h"
+  - "../../include/sharding/shard_rpc_server.h"
   - "../../include/sharding/consistent_hash.h"
   - "../../include/sharding/raft_consensus.h"
   - "../../include/sharding/raft_shard_manager.h"
   - "../../include/sharding/raft_state.h"
+  - "../../include/sharding/README.md"
+  - "../../include/sharding/ROADMAP.md"
+  - "../llm/ARCHITECTURE.md"
   - "../../include/sharding/raft_db_state_machine.h"
   - "../../include/sharding/raft_two_phase_commit_decision_store.h"
   - "../../include/storage/mvcc_store.h"
@@ -43,6 +50,12 @@ Canonical_References:
   - "../../src/sharding/raft_two_phase_commit_decision_store.cpp"
   - "../../src/sharding/shard_artifact_fragment_store.cpp"
   - "../../src/main_server.cpp"
+  - "../../src/sharding/admin_operations.cpp"
+  - "../../src/sharding/auto_rebalancer.cpp"
+  - "../../src/sharding/data_migrator.cpp"
+  - "../../src/sharding/shard_rpc_client.cpp"
+  - "../../src/sharding/shard_rpc_server.cpp"
+  - "../../src/sharding/shard_transfer_store.cpp"
   - "../../src/storage/mvcc_store.cpp"
   - "../../tests/sharding/test_dis03_routing_contract_focused.cpp"
   - "../../tests/storage/test_mvcc_range_export.cpp"
@@ -82,6 +95,13 @@ sources, not a current pass.
 **Target:** Domain operations exposed through the
 [server plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md) must retain
 the explicit shard/ACK and recovery contracts in [ROADMAP.md](ROADMAP.md).
+
+No runtime provider/consumer contract for LoRA artifact distribution is
+established: the former in-memory distribution/receipt API has been removed,
+and generic `SecureTransportClient` is not wired as a LoRA artifact provider.
+The Raft manifest, verified blob pull and reconciliation path remain planned;
+see the [LLM publication boundary](../llm/ARCHITECTURE.md#adalora-publication-and-consumption-boundary)
+and [sharding README](../../include/sharding/README.md#adapter-distribution).
 
 The cloud backup coordinator currently uploads one local checkpoint under
 each requested shard identifier and its restore path downloads without
@@ -526,6 +546,69 @@ Handles ist daher eine neue Migration-Sicht nötig; es gibt keine
 Source-Restart-Resume-Garantie. Die Storage- und Routingbausteine sind noch
 nicht mit dem gRPC-Transferadapter, einem dauerhaften Assignment oder einem
 Fencing-/Quieszenzmechanismus verbunden.
+
+<a id="sh-transfer-cutover-path-2026-12-01"></a>
+#### Tatsächlicher Transfer-/Cutover-Pfad (Quellprüfung 2026-12-01)
+
+1. **Planung und Status:** [`AutoRebalancer`](../../include/sharding/auto_rebalancer.h)
+   verlangt einen synchronen `MigrationExecutor`, erzeugt den
+   `MigrationRequest`, führt über [`RebalanceOperation`](rebalance_operation.cpp)
+   nur die formale Nichtleer-Admission aus und markiert `COMPLETED` ausschließlich
+   bei `OWNERSHIP_COMMITTED`; alle anderen Executor-Ergebnisse einschließlich
+   `TRANSFER_VERIFIED`, Exceptions und verlorener Antworten werden `FAILED`.
+   Laufzeitfortschritt des Transfers wird dabei nicht in `RebalanceProgress`
+   eingespeist. Die parametrisierten Lifecycle-Tests decken diese Statusabbildung
+   ab ([`test_adaptive_shard_rebalancer.cpp`](../../tests/test_adaptive_shard_rebalancer.cpp)).
+2. **Quelle und Transport:** [`makeShardTransferExecutor()`](../../include/sharding/shard_transfer_executor.h)
+   verlangt einen externen, vertrauenswürdigen Exportadapter. Er prüft den
+   Manifest-Rahmen gegen den freigegebenen Move, ruft
+   [`ShardRPCClient::transferShard()`](shard_rpc_client.cpp) auf und kann
+   höchstens `TRANSFER_VERIFIED` liefern. `materializeShardRangeSnapshot()`
+   materialisiert einen unveränderlichen Export bis 64 MiB, öffnet und pinnt aber
+   keinen RocksDB-Snapshot und besitzt kein Source-Restart-Resume. Im Baum wird
+   dieser Executor nur in
+   [`test_shard_transfer_grpc.cpp`](../../tests/sharding/test_shard_transfer_grpc.cpp)
+   komponiert; ein Produktionsadapter für Scanner, Assignment, `ShardRPCClient`
+   und AutoRebalancer ist in `src/`/`include/` nicht verdrahtet.
+3. **Zielstaging:** Der gRPC-Server verlangt für Transfer-RPCs einen
+   [`ShardTransferStore`](shard_transfer_store.cpp), verifizierte mTLS sowie
+   explizite X.509-zu-Quelle-Bindungen. PREPARE, geordnete Chunks, Resume und
+   SHA-256-Verifikation werden synchron in einer dedizierten RocksDB persistiert
+   und nach Prozessneustart wieder aufgenommen; das Store-Prädikat bindet jede
+   Operation an die aktuell zugewiesene Identität. Verification kann
+   `readVerified()` freigeben, publiziert aber weder sichtbare Daten noch
+   Topologie. Der Linux-Prozesstest belegt Staging-Resume, identisches Replay,
+   Principal-/Epoch-Ablehnung und Reopen; das ist Testquellen- beziehungsweise
+   bei Ausführung Staging-Evidenz, kein Cutover-Beleg
+   ([`test_shard_transfer_grpc.cpp`](../../tests/sharding/test_shard_transfer_grpc.cpp)).
+4. **Writer-Fencing und Authority:** Der vorhandene
+   [`EpochFencingManager`](epoch_fencing.cpp) sperrt tokengeprüfte
+   2PC-Write-Callbacks pro Prozess und vor Epochwechseln. Er ist in diesem
+   Transferpfad weder als Range-Quieszenz noch als clusterweite
+   Ownership-Authority verbunden. `ShardTopology::addShard()` ist ein einzelner
+   mutexgeschützter Map-Upsert, keine durable oder atomare Zwei-Schard-Entscheidung.
+5. **Legacy-`liveMigrate`:** [`DataMigrator::liveMigrate()`](data_migrator.cpp)
+   kopiert über HTTP, wartet optional auf `WALShipper`-Lag und mutiert anschließend
+   Source- und Target-Eintrag mit zwei separaten `addShard()`-Aufrufen. Fehlende
+   Topologieeinträge werden trotzdem als Erfolg zurückgegeben; es gibt weder
+   Writer-Drain/Fence noch durable Authority-Transaktion, Lost-ACK-Reconciliation
+   oder Restart-Recovery dieses Cutovers. Im analysierten Produktivbaum existiert
+   kein Aufrufer dieser Methode; sie ist nicht der Executor von `AutoRebalancer`.
+6. **Server-/Admin-Pfad:** `main_server.cpp` startet `ShardRPCServer` für
+   Tensor-Fragmente und konfiguriert dabei weder `transfer_store` noch
+   Transfer-Identitäten, Snapshotexport oder AutoRebalancer.
+   [`AdminOperations`](admin_operations.cpp) wird ebenfalls nicht vom
+   produktiven HTTP-Server geroutet. Sein `/admin/rebalance`-Handler erzeugt
+   lediglich eine prozesslokale ID und zeitbasierte Scheinprogression; er ruft
+   weder `AutoRebalancer` noch Planung, Executor, Transfer oder Cutover auf und
+   kann deshalb keinen echten Rebalance-Status behaupten.
+
+Damit existiert ein implementierter und durch fokussierte Testquellen
+beschriebener **Staging-Vertrag**, aber kein verdrahteter
+End-to-End-Ownership-Cutover und kein in diesem Audit ausgeführter Nachweis.
+Der gRPC-„verified“-Status,
+`AutoRebalancer::TRANSFER_VERIFIED` und die Legacy-Topologiemutation dürfen
+nicht als kommittierte neue Ownership interpretiert werden.
 
 #### Explizite Löschsemantik und isolierter Import
 

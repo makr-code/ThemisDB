@@ -120,7 +120,11 @@ Related milestone: DOC-WEEKLY-2026-W49
 - `MVCCSnapshotPinRegistry` construction fails if persisted pins cannot be
   scanned completely; an empty or partial registry must not be used for GC.
   Persistent lease acquisition and release use synchronous WAL transactions,
-  independently of the wrapper's default write options.
+  independently of the wrapper's default write options. `releaseIfOwnerStartsWith`
+  compares a nonempty owner prefix and deletes under the same registry lock
+  (durably for persistent registries); false includes mismatch, absence, and
+  storage failure. Owner tags are not authentication; direct registry access,
+  including unrestricted `release`, remains privileged.
 - Bind the snapshot pin registry before readers or GC access any store on the
   same RocksDB wrapper. Its first binding or observation fixes that registry,
   including a null binding, for the wrapper's lifetime; replacement or

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-17"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -13,7 +13,7 @@ Human_Author: "ThemisDB Contributors"
 Exact model backend not verifiable from final document text alone.
 
 ---
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
@@ -28,7 +28,7 @@ Human_Author: "unknown"
 # Server Module Roadmap
 
 ## Current Status
-The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL wire protocol, gRPC, and GraphQL components. Native MCP networking is opt-in and wired into `HttpServer` startup, but MCP is not production-ready and remains disabled by default until its security, cancellation, transport, and interoperability gates pass.
+The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL wire, gRPC, and GraphQL components. PostgreSQL wire is currently only an opt-in session implementation: the inspected host composition has no listener or `PostgresSession` construction, and its existing tests do not establish end-to-end database behavior; see [SVR-PG-01](#in-progress). Native MCP networking is opt-in and wired into `HttpServer` startup, but MCP is not production-ready and remains disabled by default until its security, cancellation, transport, and interoperability gates pass.
 
 **Wave Alignment (see root ROADMAP.md § Program Execution Model):**
 - **Wave A (Q3–Q4 2026):** HTTP timeout patterns, graceful-shutdown drain semantics, wire-protocol retry
@@ -45,6 +45,84 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   have a complete static inventory, not runtime transport qualification.
   Measured coverage and full enabled-transport CI evidence remain acceptance
   requirements; do not infer them from registration or workflow changes.
+
+- [ ] **P0: Propagate one verified principal and tenant through every HTTP handler**
+  (Target: v2.5.0). Route dispatch currently authenticates or applies scope
+  policy at separate locations, while handlers reparse auth headers or use
+  caller-selected tenant/user identity. Build one immutable request context
+  from the successful trusted ingress decision and pass it to entity/query/AQL/
+  GraphQL, transaction, vector, temporal, timeseries, CDC, graph, RAG and admin
+  paths. In particular, GraphQL `POST` currently gates on `data:read` while
+  the schema declares `Mutation.aqlMutation` as DML; its resolver currently
+  aliases the query-only AQL runner and does not dispatch transaction-block
+  writes. Correct this schema/runtime mismatch, and do not let route scope alone
+  authorize any actual GraphQL write path. Coordinate operation-aware
+  authorization and execution limits with the [API Wave 2 tasks](../api/ROADMAP.md).
+  `QueryAqlPost` is also statically scoped to `data:read`; its AQL table names
+  must be authorized as read resources before query execution, not inferred
+  from route scope. This handler uses the query-only AQL parser; DML is not
+  dispatched by this endpoint. GraphQL's `aqlMutation` is separately named and
+  declared as DML in the schema, but currently uses the query-only resolver too.
+  Header/body values may affect operation parameters only; they must not replace
+  verified identity, tenant, provider or scopes.
+  Acceptance: cross-principal/tenant resource reads and writes, revoked
+  credentials, tenant mismatch, missing context, auth-disabled behavior and
+  admin bypass are tested through real HTTP dispatch. Denied or invalid
+  requests perform no RocksDB read/scan/write and do not alter CDC, rate-limit,
+  quota or in-flight counters. Collection/table/series/vector/CDC partition
+  authorization is part of the selected handler contract; route scope alone is
+  not sufficient for a resource denial.
+
+- [ ] **P0: Move tenant quota admission behind verified principal resolution**
+  (Target: v2.5.0). The HTTP gateway may acquire a tenant connection/query
+  quota before bearer/auth policy has resolved the caller. A forged or denied
+  `X-Tenant-ID` can therefore consume another tenant's quota or receive a
+  quota/admission response before 401/403 identity mapping.
+  Acceptance: missing, malformed and foreign tenant headers, invalid/expired
+  tokens and exhausted/available tenant quotas are permuted through real
+  ingress. No denied request increments connection/query counters or creates
+  a retained tenant/session entry; denied identity and quota outcomes are
+  stable and observable. Coordinate the implementation with
+  [SEC-13](#in-progress) and add a 2xx/4xx/503 response matrix.
+
+- [ ] **SVR-PG-01: Complete the PostgreSQL wire path from listener to storage**
+  (Target: v2.5.0). `THEMIS_ENABLE_POSTGRES_WIRE` only conditionally compiles
+  `postgres_session.cpp`; no production acceptor or session construction was
+  found in the inspected host composition. Close the gap by wiring an opt-in
+  listener with an explicitly owned session lifetime and verified
+  authentication/principal context; reject unauthenticated startup rather than
+  trusting a supplied username. Route Simple Query and extended Parse/Bind/
+  Execute through the same validated query and transaction services.
+  Implement actual mutation execution and TransactionManager-backed
+  BEGIN/COMMIT/ROLLBACK semantics; do not return success-shaped `SELECT 0`
+  results for unexecuted statements. Replace literal placeholder substitution
+  with parser-aware typed binding. Bound message, parameter, COPY and result
+  memory; honor portal `maxRows`, and propagate deadline/cancellation and
+  backend errors without converting failures into empty success results.
+  Acceptance: enabled-feature socket integration tests exercise startup and
+  auth rejection, simple and extended reads/writes, parameter edge cases,
+  transaction commit/rollback visibility, SQL/backend errors, `maxRows`,
+  COPY bounds, cancellation, disconnect and shutdown; verify persisted results
+  through the storage/query API after reconnect. Existing string-shape tests
+  alone do not satisfy this gate.
+
+### RocksDB startup configuration
+
+- [ ] **P0: Wire storage durability settings through server bootstrap (SVR-DB-01)**
+  (Target: v2.5.0). `main_server.cpp` constructs `RocksDBWrapper::Config`
+  directly and currently maps only part of `storage`; it omits
+  `force_sync_on_write` and `wal_bytes_per_sync`. Edition YAML files declare a
+  1 MiB periodic WAL-sync threshold, but the inspected server path leaves the
+  wrapper defaults (`force_sync_on_write=false`, `wal_bytes_per_sync=0`) in
+  effect. Define and validate the supported config keys, units, ranges and
+  precedence, then pass the resolved values to the wrapper before opening the
+  database. Remove or implement the unsupported `THEMIS_ROCKSDB_SYNC=1`
+  suggestion in the wrapper warning; do not silently default malformed
+  durability settings. Add focused startup/configuration tests that cover an
+  explicitly selected config file, effective wrapper options, invalid values
+  and default behavior. Coordinate the write/commit guarantees and recovery
+  evidence with the [storage roadmap](../storage/ROADMAP.md).
+
 ### Process worker and storage shutdown
 
 - [ ] **P1: Quiesce process-owned database workers before storage teardown (SVR-LIFE-01)**
@@ -217,8 +295,13 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   actual configured HTTP route with undiscovered/missing, invalid and valid
   plugins, missing/unbound policy, forged body identity and denied collection;
   assert discovery/activation state, zero unauthorized scans or output,
-  output bytes and truthful failure responses. Handler-only validation tests
-  do not establish plugin discovery or successful HTTP publication.
+  output bytes and truthful failure responses. Reconcile the advertised
+  `GET /api/v1/export/{id}/status` contract with the current synchronous POST:
+  either populate and retire job state with explicit in-progress/completed/
+  failed transitions or remove the unsupported asynchronous contract. Assert
+  the selected status behavior during and after a request. Handler-only
+  validation tests do not establish plugin discovery or successful HTTP
+  publication.
   Coordinate with the
   [plugins](../plugins/ROADMAP.md) and
   [exporters](../exporters/ROADMAP.md#provider-consumer-follow-up-proposed)
@@ -335,6 +418,47 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   storage, event value and snapshots, WAL payload and response; denied
   protected writes leave no partial mutation. Exercise authorized consumers,
   restart and retention/redaction; preserve explicitly approved contracts.
+- [ ] **P0: Authorize and fail closed for HTTP field decryption** (Target: v2.5.0).
+  `EntityApiHandler::handleGet` and `QueryApiHandler` derive group-key lookup
+  from the stored `<field>_group` marker without comparing it to verified
+  request groups. Their `data:read` route policy does not express field-level
+  group membership, and `PKIKeyProvider::getGroupDEK()` has no caller context
+  and may create a key on a read. Both paths catch per-field decrypt errors and
+  can still return HTTP 200 with `"decrypted": true`; missing injected crypto
+  dependencies also lack a fail-closed preflight. Define the authorization,
+  failure and response contract with [security](../security/ROADMAP.md), using
+  its non-mutating existing-key lookup for reads. Acceptance: real HTTP
+  dispatch tests cover authorized and unauthorized group members, stored-group
+  mismatch, user-context reads, absent/corrupt keys, backend read errors,
+  unavailable dependencies, malformed ciphertext and multi-field partial
+  failure. Unauthorized plaintext is never returned, no read creates key state,
+  and a success/decrypted response is emitted only when every requested field
+  satisfies the contract.
+- [ ] **P0: Preserve filters and ordering in optimized collection queries**
+  (Target: v2.5.0). `QueryApiHandler::handleQuery` parses `range` and
+  `order_by` into `ConjunctiveQuery`, but the default `optimize=true` branches
+  call `QueryOptimizer::executeOptimized*`, which forwards only
+  `plan.orderedPredicates` to equality-only sequential execution. A query with
+  equality plus range predicates can therefore return rows outside the range;
+  requested ordering is not applied. The range-aware `optimize=false` and
+  `allow_full_scan=true` paths have different semantics. Coordinate execution
+  support with [query](../query/ROADMAP.md). Acceptance: real HTTP `POST /query`
+  tests compare optimized and non-optimized results against an exact oracle for
+  equality-plus-range, range-only and order-by asc/desc/limit cases across
+  `entities`, `keys` and `count`; unsupported combinations must fail explicitly,
+  never return success-shaped incorrect candidates.
+- [ ] **P1: Bound and incrementally write collection-query responses**
+  (Target: v2.5.0). The `stream` branch first materializes query entities and
+  JSON, then copies items for `ChunkedResponseWriter::fromJsonVector`, which
+  builds fragment strings and the complete encoded `string_body` before the
+  server writes it. Chunked transfer encoding alone does not bound peak memory
+  or deliver the first result before full materialization. Use an incremental
+  HTTP response-body path with bounded batching and backpressure, preserving
+  ordering, error and cancellation outcomes. Acceptance: a real HTTP client
+  receives the first batch before query exhaustion, disconnect stops further
+  work at the next cooperative checkpoint, and a 10x result-count test keeps
+  peak response buffering within the configured batch/write window rather than
+  growing with total serialized result size.
 - [ ] **P0: Bind HTTP spatial side effects to the committed entity**
   (Target: v2.5.0). With geo enabled, single PUT performs a best-effort
   spatial hook after primary commit, whereas batch PUT invokes it before
@@ -595,7 +719,19 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
 - [~] Residual runtime gap: make aggregate and retention providers first-class production dependencies for the time-series metadata endpoints in `timeseries_api_handler.cpp`; explicit `source`/`degraded_mode` signaling is now delivered, but full DI wiring remains open (Target: Q4 2026)
 - [x] Residual runtime gap: `DELETE /api/v1/vector-index/{index}/rope/config` now disables rotary embeddings at runtime, and the stats path already uses real rotation metrics from `VectorIndexManager` (Target: Q4 2026 → Completed 2026-08-31)
 - [x] Residual request-validation gap: replace `validateJsonStub()` in `http_server.cpp` for content-import, PKI-sign, and PKI-verify routes with explicit schema validation entrypoints (Target: Q4 2026)
-- [~] Residual SQL-wire safety gap: tighten prepared-statement parameter handling in `postgres_session.cpp` with typed validation and placeholder-safe binding while deeper protocol-level bind execution remains open (Target: Q4 2026)
+- [ ] **SVR-VECTOR-QUERY-01: Bound direct `/vector/search` work and pagination**
+  (Target: v2.5.0). The route expands cursor requests to `k + offset + 1`,
+  reruns the manager search for every page, and has no checked upper bound or
+  arithmetic-overflow contract for `k` or the offset. Cursor parse exceptions
+  reset to offset zero, and `stoull` is not checked for a fully numeric input.
+  Define bounded `k`, cursor and result-memory limits, reject
+  malformed/overflowing cursors, and document snapshot/stability semantics
+  across repeated searches. Acceptance: focused HTTP tests cover maximum and
+  oversized `k`, invalid and overflowing cursors, stable page
+  membership, backend/manager errors, expired deadlines and cancellation during
+  search and serialization. Coordinate backend fallback and empty-cache
+  completeness with [index](../index/ROADMAP.md). Measure p50/p95/p99 and peak
+  response materialization before claiming a pagination performance improvement.
 - [x] Residual deployment gap: unsupported non-Linux MCP stdio transport in `mcp_server.cpp` is now explicitly self-disabled and documented unless a `StdioReadFn` is injected; native platform implementation still remains future work (Target: Q4 2026 → Completed 2026-08-31)
 - [ ] Plugin-based server adapter loading with signature validation and rollback guardrails (Target: Q4 2026)
 - [ ] Cluster-wide distributed rate-limit state hardening for mixed-node latency profiles (Target: Q4 2026)

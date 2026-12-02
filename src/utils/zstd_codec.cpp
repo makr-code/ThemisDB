@@ -174,7 +174,17 @@ Result<std::vector<uint8_t>> zstd_compress_safe(const uint8_t* data, size_t size
  * @return Return value.
  * @details Calls: empty(), Ok(), size(), THEMIS_ERROR(), ZSTD_getFrameContentSize(), data(), std::string(), logErrorWithContext().
  */
-Result<std::vector<uint8_t>> zstd_decompress_safe(const std::vector<uint8_t>& compressed) {
+Result<std::vector<uint8_t>> zstd_decompress_safe(
+    const std::vector<uint8_t>& compressed,
+    size_t max_output_bytes) {
+    const size_t effective_max_output_bytes = std::min(
+        compression::MAX_DECOMPRESSED_SIZE,
+        max_output_bytes);
+    if (effective_max_output_bytes == 0) {
+        return Err<std::vector<uint8_t>>(
+            errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+            "Maximum decompressed size must be greater than zero");
+    }
 #ifdef THEMIS_HAS_ZSTD
     // Step 1: Handle empty input
     if (compressed.empty()) {
@@ -215,13 +225,13 @@ Result<std::vector<uint8_t>> zstd_decompress_safe(const std::vector<uint8_t>& co
     }
     
     // Step 4: Validate decompressed size
-    if (decompressed_size > compression::MAX_DECOMPRESSED_SIZE) {
-        THEMIS_ERROR("Decompressed size too large: {} bytes (max: {})", 
-                    decompressed_size, compression::MAX_DECOMPRESSED_SIZE);
+    if (decompressed_size > effective_max_output_bytes) {
+        THEMIS_ERROR("Decompressed size too large: {} bytes (max: {})",
+                    decompressed_size, effective_max_output_bytes);
         return Err<std::vector<uint8_t>>(
             errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
             fmt::format("Decompressed size {} exceeds maximum {}",
-                       decompressed_size, compression::MAX_DECOMPRESSED_SIZE)
+                       decompressed_size, effective_max_output_bytes)
         );
     }
     
@@ -344,17 +354,22 @@ Result<std::vector<uint8_t>> zstd_decompress_safe(const std::vector<uint8_t>& co
             );
         }
         output.insert(output.end(), static_cast<size_t>(count), value);
-        if (output.size() > compression::MAX_DECOMPRESSED_SIZE) {
+        if (output.size() > effective_max_output_bytes) {
             return Err<std::vector<uint8_t>>(
                 errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
                 fmt::format("Decompressed size {} exceeds maximum {}",
-                            output.size(), compression::MAX_DECOMPRESSED_SIZE)
+                            output.size(), effective_max_output_bytes)
             );
         }
     }
 
     return Ok(std::move(output));
 #endif
+}
+
+Result<std::vector<uint8_t>> zstd_decompress_safe(
+    const std::vector<uint8_t>& compressed) {
+    return zstd_decompress_safe(compressed, compression::MAX_DECOMPRESSED_SIZE);
 }
 
 /**
@@ -625,4 +640,3 @@ void ZstdStreamDecompressor::reset() {
 
 } // namespace utils
 } // namespace themis
-

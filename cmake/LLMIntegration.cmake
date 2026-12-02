@@ -102,9 +102,8 @@ if(THEMIS_ENABLE_LLM)
         ../src/rag/onnx_model_loader.cpp
         ../src/rag/http_metrics_client.cpp
         
-        # LoRA Cross-Shard Synchronization (Automatic Replication & Consistency)
+        # Local LoRA artifact consistency checks
         ../src/llm/lora_framework/adapter_consistency_checker.cpp
-        ../src/llm/lora_framework/adapter_sync_manager.cpp
 
         # LoRA Adapter Provenance, Snapshots, and Merkle-chained Audit Log
         ../src/llm/lora_framework/lora_provenance.cpp

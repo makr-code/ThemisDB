@@ -1160,7 +1160,7 @@ Diese Dokumentation zeigt für **jedes Modul in `src/`**:
 - **Security Notes:** [SECURITY](./sharding/SECURITY.md)
 - **Public Header Count:** 87
 - **Implementation File Count:** 80
-- **Consumer Modules (Include-basiert):** aql, llm, main_server.cpp, query, server, storage, tests:integration, tests:query, tests:test_adapter_sync.cpp, tests:test_adaptive_shard_rebalancer.cpp, tests:test_adaptive_shard_router.cpp, tests:test_capability_matcher.cpp
+- **Consumer Modules (Include-basiert):** aql, llm, main_server.cpp, query, server, storage, tests:integration, tests:query, tests:test_adaptive_shard_rebalancer.cpp, tests:test_adaptive_shard_router.cpp, tests:test_capability_matcher.cpp
 
 ### Symbol References (Funktion -> Nutzung)
 

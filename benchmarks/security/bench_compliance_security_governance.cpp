@@ -15,6 +15,7 @@
  * @date January 2025
  */
 
+#include "../bench_fixtures.h"
 #include <benchmark/benchmark.h>
 #include "governance/policy_engine.h"
 #include "governance/ccpa_rules.h"
@@ -41,7 +42,7 @@ using json = nlohmann::json;
 
 std::vector<uint8_t> generateTestData(size_t size) {
     std::vector<uint8_t> data(size);
-    std::random_device rd = {};
+    std::mt19937 rd{themis::bench::kCanonicalRngSeed};
     std::mt19937 gen(rd());
     std::uniform_int_distribution<> dis(0, 255);
     std::generate(data.begin(), data.end(), [&]() { return static_cast<uint8_t>(dis(gen)); });
@@ -55,7 +56,7 @@ std::string generateRandomString(size_t length) {
         "abcdefghijklmnopqrstuvwxyz";
     std::string result = {};
     result.reserve(length);
-    std::random_device rd = {};
+    std::mt19937 rd{themis::bench::kCanonicalRngSeed};
     std::mt19937 gen(rd());
     std::uniform_int_distribution<> dis(0, sizeof(alphanum) - 2);
     for (size_t i = 0; i < length; ++i) {

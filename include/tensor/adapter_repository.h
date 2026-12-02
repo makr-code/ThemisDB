@@ -172,31 +172,79 @@ public:
      * @return true on success; false for invalid identifiers or tensor shape,
      *         or if serialization or the backend write failed. Non-empty
      *         metadata is rejected rather than silently discarded.
-     * @throws std::runtime_error if the backend cannot read an existing record.
+     * @throws std::exception if serialization, backend, or graph operations
+     *         throw; an incomplete graph rollback throws std::runtime_error.
      */
     [[nodiscard]] bool store(const std::string&      domain,
                               const std::string&      base_model_id,
                               const storage::TTTrain& adapter_train,
                               const AdapterMetadata&  meta = {});
 
-    // Backwards-compatible overloads used by older tests and adapters.
-    // Legacy call-site: store(tenant_id, domain, adapter_key, core_descriptor);
+    /**
+     * @brief Store a TT core through the explicit-tenant adapter contract.
+     * @param tenant_id Must exactly match the repository's configured tenant.
+     * @param domain Domain tag; must not be empty.
+     * @param adapter_key Base-model identifier; must not be empty.
+     * @param core TT-format adapter weights; validated and stored by the
+     *        canonical TTTrain overload.
+     * @return True when stored; false when the tenant mismatches or canonical
+     *         validation/storage rejects the adapter.
+     * @throws std::exception if canonical serialization, backend, or graph
+     *         operations throw; an incomplete graph rollback throws
+     *         std::runtime_error.
+     * @note The tenant argument selects no namespace and conveys no
+     *       authentication; the repository remains fixed to tenantId().
+     */
     [[nodiscard]] bool store(const std::string& tenant_id,
                               const std::string& domain,
                               const std::string& adapter_key,
                               const TensorTrainCore& core) {
-        // Ignore tenant_id for now (repository constructed per-tenant in tests);
-        (void)tenant_id;
+        if (tenant_id != tenant_id_) {
+            return false;
+        }
         return store(domain, adapter_key, static_cast<const storage::TTTrain&>(core), AdapterMetadata{});
     }
 
+    /**
+     * @brief Decode and store a serialized TTTrain through the explicit-tenant
+     *        adapter contract.
+     * @param tenant_id Must exactly match the repository's configured tenant.
+     * @param domain Domain tag; must not be empty.
+     * @param adapter_key Base-model identifier; must not be empty.
+     * @param serialized_train Complete binary TTTrain serialization.
+     * @return True when decoded and stored; false for tenant mismatch,
+     *         malformed serialization, or canonical validation/storage
+     *         rejection.
+     * @throws std::bad_alloc if copying or decoding the serialized bytes cannot
+     *         allocate.
+     * @throws std::exception if canonical storage or graph operations throw;
+     *         an incomplete graph rollback throws std::runtime_error.
+     * @note The tenant argument selects no namespace and conveys no
+     *       authentication; the repository remains fixed to tenantId().
+     */
     [[nodiscard]] bool store(const std::string& tenant_id,
                               const std::string& domain,
                               const std::string& adapter_key,
                               const std::string& serialized_train) {
-        // If tests pass a serialized string, treat it as a no-op placeholder and fail gracefully.
-        (void)tenant_id; (void)domain; (void)adapter_key; (void)serialized_train;
-        return false;
+        if (tenant_id != tenant_id_ || serialized_train.empty()) {
+            return false;
+        }
+
+        std::vector<std::uint8_t> bytes;
+        if (serialized_train.size() > bytes.max_size()) {
+            return false;
+        }
+        bytes.reserve(serialized_train.size());
+        for (const char byte : serialized_train) {
+            bytes.push_back(static_cast<std::uint8_t>(
+                static_cast<unsigned char>(byte)));
+        }
+
+        const auto train = storage::TTTrain::deserialize(bytes);
+        if (!train) {
+            return false;
+        }
+        return store(domain, adapter_key, *train, AdapterMetadata{});
     }
 
     /**

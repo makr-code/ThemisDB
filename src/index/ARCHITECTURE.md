@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-09"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -80,6 +80,17 @@ a `WriteBatchWrapper` and delegate to these batch overloads. Consequently the
 same isolation boundary applies to single entity writes, including the HTTP
 `EntityApiHandler` path; the existence of transaction overloads does not mean
 those host calls use them.
+Both batch overloads obtain the prior entity through statusless
+`RocksDBWrapper::get()`, which maps any non-OK read (including a backend error)
+to `nullopt`. A put then skips removal of old index keys when the read fails or
+the prior entity cannot be decoded, and may commit new primary/index values
+alongside stale entries. An erase treats the same result or a deserialize
+failure as an unknown prior entity: its fallback scan removes
+regular/composite, range and partial entries, but returns success without
+handling sparse, geo, TTL or fulltext entries. The fallback uses void
+`scanPrefix()`, which logs and discards checked-scan errors. Thus a failed read
+or cleanup scan can be mistaken for absence or successful cleanup before the
+primary mutation is committed.
 These are source-derived risks, not reproduced violations;
 the [index roadmap](ROADMAP.md) and [server roadmap](../server/ROADMAP.md)
 define the pending real-RocksDB and ingress evidence.
@@ -128,6 +139,22 @@ prove that every stored candidate was considered. The search and mutation
 paths use the manager's state mutex. Scan cost and lock contention are
 workload-dependent risks, not measured regressions. See
 [`vector_index.cpp`](vector_index.cpp) and the [storage boundary](../storage/ARCHITECTURE.md).
+
+`POST /vector/search` is not an `AnnFrontdoor` route: `HttpServer` composes the
+manager directly through `VectorApiHandler` and passes no whitelist. Current
+`searchKnn` selection is therefore manager-local: HNSW when enabled,
+otherwise ScaNN/DiskANN when `ann_backend_` is configured, otherwise cache or
+storage brute force. A selected HNSW or ANN exception is returned as an error;
+it is not automatically retried through another backend. The current KNN
+implementation does not dispatch to `advanced_index_`, even when a
+FAISS-backed `AdvancedVectorIndex` was initialized, so that configuration is
+not evidence that this HTTP query route is using the advanced ANN backend.
+Cooperative cancellation/deadline polling is available on this direct route,
+but synchronous backend calls and individual storage/deserialization/distance
+operations are checkpoint-only. See
+[`include/server/vector_api_handler.h`](../../include/server/vector_api_handler.h),
+[`src/server/vector_api_handler.cpp`](../server/vector_api_handler.cpp), and
+the [server integration boundary](../server/ARCHITECTURE.md#critical-integration-vector-and-rag-http-apis).
 
 ### Graph storage boundary
 

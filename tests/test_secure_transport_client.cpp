@@ -216,7 +216,7 @@ TEST_F(SecureTransportClientIntegrationTest, TransferToEndpoint) {
     };
     
     // Attempt transfer
-    auto result = client.transfer(endpoint, "/api/v1/lora/receive", payload);
+    auto result = client.transfer(endpoint, "/api/v1/test/transfer", payload);
     
     // Check result (may fail if test server is not running)
     if (result.success) {

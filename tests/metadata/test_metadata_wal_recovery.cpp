@@ -245,10 +245,6 @@ TEST_F(MetadataWALTest, RecoveryFromWAL) {
         shard->put(MetadataPartitionKey::SCHEMA, "table2", {{"name", "t2"}});
         shard->put(MetadataPartitionKey::SCHEMA, "table3", {{"name", "t3"}});
         
-        // Force snapshot creation
-        shard->createPeriodicSnapshot();
-        // createPeriodicSnapshot() is synchronous (holds storage_mutex_ and
-        // writes the snapshot file before returning), so no sleep is needed.
         shard->stop();
     }
     

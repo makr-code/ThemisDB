@@ -155,6 +155,7 @@ public:
     /**
      * @brief List all available snapshots
      * @return Vector of snapshot IDs (sorted, newest first)
+     * @throws std::runtime_error if the snapshot directory cannot be enumerated.
      */
     std::vector<uint64_t> listSnapshots() const;
     

@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-04-19"
+Last Updated: "2026-12-02"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Raft Consensus & Network Partition Handling Design
 
 ## Overview
@@ -21,6 +35,21 @@ This document describes the implementation of Raft-based consensus, quorum-enfor
 - **Backward Compatibility**: Quorum enforcement OFF by default (RC1)
 
 ## Raft Consensus Protocol
+
+### Proposal and shutdown lifecycle
+
+`RaftConsensus` permits proposals before its first `start()` call, preserving
+the existing direct-use behavior. Calling `stop()` closes proposal admission:
+new proposals are rejected before log append or replication. A later `start()`
+reopens admission.
+
+Shutdown fences new proposals, drains already-admitted proposals, and joins
+each consensus worker before returning. An admitted proposal may finish while
+shutdown drains, but none can commit or report success after `stop()` returns.
+Worker and proposal transport/apply callbacks therefore must enforce finite
+per-call deadlines and must not call `start()` or `stop()` on the same consensus
+object; shutdown blocks until those callbacks return rather than detaching
+workers that still reference the object.
 
 ### States
 

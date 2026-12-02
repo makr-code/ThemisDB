@@ -2,7 +2,9 @@
 
 ## Overview
 
-This guide provides comprehensive instructions for testing ThemisDB's LoRA (Low-Rank Adaptation) storage system. The test suite covers storage operations, cross-shard distribution, RAID configurations, encryption, failure scenarios, and versioning.
+This guide covers existing local LoRA storage tests. It does not establish
+cross-shard distribution: the former push/distribution tests and components
+have been removed, and Raft manifest/reconciliation work is not implemented.
 
 ## Test Suites
 
@@ -27,31 +29,6 @@ This guide provides comprehensive instructions for testing ThemisDB's LoRA (Low-
 cd build
 ctest -R LoRAStorageIntegrationTests -V
 ```
-
-### 2. Cross-Shard Distribution (`test_cross_shard_distribution`)
-
-**Purpose:** Tests LoRA distribution across multiple shards with network simulation.
-
-**Test Coverage:**
-- ✅ LoRA serialization/deserialization
-- ✅ Cross-shard transfer
-- ✅ Network latency simulation
-- ✅ Packet loss handling
-- ✅ Shard failure detection
-- ✅ Multi-shard replication
-- ✅ Network partitions
-- ✅ Performance benchmarks (<100ms for 1KB transfers)
-
-**Running Tests:**
-```bash
-ctest -R CrossShardDistributionTests -V
-```
-
-**Key Features:**
-- Mock shard cluster with 3 shards
-- Configurable network latency (default: 1-5ms)
-- Packet loss injection (0-100%)
-- Network partition simulation
 
 ### 3. RAID Mode Integration (`test_raid_lora_integration`)
 

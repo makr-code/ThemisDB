@@ -1,0 +1,12 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(yaml-cpp CONFIG)
+if(NOT TARGET yaml-cpp::yaml-cpp AND TARGET yaml-cpp)
+    add_library(yaml-cpp::yaml-cpp ALIAS yaml-cpp)
+endif()
+find_dependency(spdlog CONFIG)
+find_dependency(nlohmann_json CONFIG)
+find_dependency(OpenSSL)
+include("${CMAKE_CURRENT_LIST_DIR}/ThemisAgentSkillsTargets.cmake")
+check_required_components(ThemisAgentSkills)

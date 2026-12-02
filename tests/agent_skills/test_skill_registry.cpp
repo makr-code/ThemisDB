@@ -4,10 +4,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <barrier>
 #include <cctype>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -106,6 +108,7 @@ TEST(SkillRegistryTest, ManifestChangesRejectStaleSelectedRevision) {
     TemporaryDirectory temporary;
     const auto root = temporary.path() / "skills";
     const auto package = writeSkill(root, "docs");
+    writeFile(package / "guide.md", "Resource.\n");
 
     SkillRegistry registry(optionsFor(root));
     ASSERT_TRUE(registry.refresh());
@@ -119,6 +122,53 @@ TEST(SkillRegistryTest, ManifestChangesRejectStaleSelectedRevision) {
     ASSERT_FALSE(changed);
     EXPECT_EQ(changed.error().code(),
               ErrorCode::ERR_LLM_SKILL_INVALID_METADATA);
+    const auto stale_resource = registry.readResourceWithRevision("docs", "guide.md");
+    ASSERT_FALSE(stale_resource);
+    EXPECT_EQ(stale_resource.error().code(),
+              ErrorCode::ERR_LLM_SKILL_INVALID_METADATA);
+    const auto stale_content = registry.readResource("docs", "guide.md");
+    ASSERT_FALSE(stale_content);
+    EXPECT_EQ(stale_content.error().code(),
+              ErrorCode::ERR_LLM_SKILL_INVALID_METADATA);
+
+    ASSERT_TRUE(registry.refresh());
+    const auto refreshed = registry.load("docs");
+    ASSERT_TRUE(refreshed);
+    EXPECT_EQ(refreshed->instructions, "Changed instructions.\n");
+    EXPECT_NE(refreshed->descriptor.revision_sha256,
+              original->descriptor.revision_sha256);
+    const auto refreshed_resource = registry.readResourceWithRevision("docs", "guide.md");
+    ASSERT_TRUE(refreshed_resource);
+    EXPECT_EQ(refreshed_resource->manifest_sha256, refreshed->descriptor.revision_sha256);
+
+    writeFile(package / "SKILL.md",
+              "---\nname: docs\ndescription: New description.\n---\nChanged instructions.\n");
+    const auto changed_description = registry.load("docs");
+    ASSERT_FALSE(changed_description);
+    EXPECT_EQ(changed_description.error().code(),
+              ErrorCode::ERR_LLM_SKILL_INVALID_METADATA);
+    const auto description_resource = registry.readResource("docs", "guide.md");
+    ASSERT_FALSE(description_resource);
+    EXPECT_EQ(description_resource.error().code(),
+              ErrorCode::ERR_LLM_SKILL_INVALID_METADATA);
+}
+
+TEST(SkillRegistryTest, MissingManifestRejectsLoadAndResource) {
+    TemporaryDirectory temporary;
+    const auto root = temporary.path() / "skills";
+    const auto package = writeSkill(root, "docs");
+    writeFile(package / "guide.md", "Resource.\n");
+
+    SkillRegistry registry(optionsFor(root));
+    ASSERT_TRUE(registry.refresh());
+    ASSERT_TRUE(fs::remove(package / "SKILL.md"));
+
+    const auto document = registry.load("docs");
+    ASSERT_FALSE(document);
+    EXPECT_EQ(document.error().code(), ErrorCode::ERR_LLM_SKILL_NOT_FOUND);
+    const auto resource = registry.readResourceWithRevision("docs", "guide.md");
+    ASSERT_FALSE(resource);
+    EXPECT_EQ(resource.error().code(), ErrorCode::ERR_LLM_SKILL_NOT_FOUND);
 }
 
 TEST(SkillRegistryTest, ResourceRevisionIsReportedForOpenedBytes) {
@@ -133,15 +183,18 @@ TEST(SkillRegistryTest, ResourceRevisionIsReportedForOpenedBytes) {
         "docs", "references/format.md");
     ASSERT_TRUE(selected);
     EXPECT_EQ(selected->content, "Use Celsius.\n");
-    EXPECT_EQ(selected->manifest_sha256.size(), 64u);
-    EXPECT_EQ(selected->resource_sha256.size(), 64u);
+    EXPECT_EQ(selected->manifest_sha256,
+              "9487b897f11fae40d0b25d6a973f11bc56c8bb79041261ab19bae76c1649cc08");
+    EXPECT_EQ(selected->resource_sha256,
+              "8fc79a961f1ccd9ddfd99b681b0d8c3c4c92c939ada3177d044ca4ce305c3cc8");
 
     writeFile(package / "references" / "format.md", "Use Fahrenheit.\n");
     const auto changed = registry.readResourceWithRevision(
         "docs", "references/format.md");
     ASSERT_TRUE(changed);
     EXPECT_EQ(changed->content, "Use Fahrenheit.\n");
-    EXPECT_NE(changed->resource_sha256, selected->resource_sha256);
+    EXPECT_EQ(changed->resource_sha256,
+              "8c944318dbe2a3ebcd1b702d3ef735a3175a2df95a68adc709f02874fd822208");
     EXPECT_EQ(changed->manifest_sha256, selected->manifest_sha256);
 }
 
@@ -176,6 +229,132 @@ TEST(SkillRegistryTest, DiscoveryRejectsManifestExceedingCombinedLimit) {
 
     ASSERT_FALSE(refreshed);
     EXPECT_EQ(refreshed.error().code(), ErrorCode::ERR_LLM_SKILL_SIZE_LIMIT);
+}
+
+TEST(SkillRegistryTest, FrontmatterLimitIncludesClosingDelimiter) {
+    const std::string header = "---\nname: docs\ndescription: Guide for docs.\n---\n";
+    for (const int adjustment : {-1, 0, 1}) {
+        SCOPED_TRACE(adjustment);
+        TemporaryDirectory temporary;
+        const auto root = temporary.path() / "skills";
+        writeFile(root / "docs" / "SKILL.md", header + "Body.\n");
+        auto options = optionsFor(root);
+        options.max_frontmatter_bytes =
+            static_cast<std::size_t>(static_cast<int>(header.size()) + adjustment);
+        SkillRegistry registry(std::move(options));
+        const auto refreshed = registry.refresh();
+        if (adjustment < 0) {
+            ASSERT_FALSE(refreshed);
+            EXPECT_EQ(refreshed.error().code(), ErrorCode::ERR_LLM_SKILL_SIZE_LIMIT);
+        } else {
+            ASSERT_TRUE(refreshed);
+            EXPECT_EQ(*refreshed, 1u);
+            ASSERT_TRUE(registry.load("docs"));
+        }
+    }
+}
+
+TEST(SkillRegistryTest, ManifestAndInstructionByteLimitsRespectBoundaries) {
+    const std::string header = "---\nname: docs\ndescription: Guide for docs.\n---\n";
+    for (const std::size_t length : {7u, 8u, 9u}) {
+        SCOPED_TRACE(length);
+        TemporaryDirectory temporary;
+        const auto root = temporary.path() / "skills";
+        writeFile(root / "docs" / "SKILL.md", header + std::string(length, 'x'));
+        auto options = optionsFor(root);
+        options.max_frontmatter_bytes = header.size();
+        options.max_instruction_bytes = 8;
+        SkillRegistry registry(options);
+        const auto refreshed = registry.refresh();
+        if (length > options.max_instruction_bytes) {
+            ASSERT_FALSE(refreshed);
+            EXPECT_EQ(refreshed.error().code(), ErrorCode::ERR_LLM_SKILL_SIZE_LIMIT);
+        } else {
+            ASSERT_TRUE(refreshed);
+            const auto document = registry.load("docs");
+            ASSERT_TRUE(document);
+            EXPECT_EQ(document->instructions, std::string(length, 'x'));
+        }
+
+        options.max_frontmatter_bytes += 10;
+        SkillRegistry relaxed_manifest(std::move(options));
+        ASSERT_TRUE(relaxed_manifest.refresh());
+        const auto document = relaxed_manifest.load("docs");
+        if (length > 8) {
+            ASSERT_FALSE(document);
+            EXPECT_EQ(document.error().code(), ErrorCode::ERR_LLM_SKILL_SIZE_LIMIT);
+        } else {
+            ASSERT_TRUE(document);
+            EXPECT_EQ(document->instructions, std::string(length, 'x'));
+        }
+    }
+}
+
+TEST(SkillRegistryTest, ResourceByteLimitRespectsBoundaries) {
+    TemporaryDirectory temporary;
+    const auto root = temporary.path() / "skills";
+    const auto package = writeSkill(root, "docs");
+    auto options = optionsFor(root);
+    options.max_resource_bytes = 8;
+    SkillRegistry registry(std::move(options));
+    ASSERT_TRUE(registry.refresh());
+
+    for (const std::size_t length : {7u, 8u, 9u}) {
+        SCOPED_TRACE(length);
+        writeFile(package / "resource.txt", std::string(length, 'x'));
+        const auto resource = registry.readResourceWithRevision("docs", "resource.txt");
+        if (length > 8) {
+            ASSERT_FALSE(resource);
+            EXPECT_EQ(resource.error().code(), ErrorCode::ERR_LLM_SKILL_SIZE_LIMIT);
+        } else {
+            ASSERT_TRUE(resource);
+            EXPECT_EQ(resource->content, std::string(length, 'x'));
+        }
+    }
+}
+
+TEST(SkillRegistryTest, RejectsOverflowingManifestLimit) {
+    TemporaryDirectory temporary;
+    const auto root = temporary.path() / "skills";
+    fs::create_directories(root);
+    auto options = optionsFor(root);
+    options.max_instruction_bytes = std::numeric_limits<std::size_t>::max();
+    SkillRegistry registry(options);
+
+    auto refreshed = registry.refresh();
+    ASSERT_FALSE(refreshed);
+    EXPECT_EQ(refreshed.error().code(), ErrorCode::ERR_UTIL_INVALID_ARGUMENT);
+    ASSERT_FALSE(registry.list());
+
+    writeSkill(root, "docs");
+    refreshed = registry.refresh();
+    ASSERT_FALSE(refreshed);
+    EXPECT_EQ(refreshed.error().code(), ErrorCode::ERR_UTIL_INVALID_ARGUMENT);
+    ASSERT_FALSE(registry.list());
+
+    options.max_instruction_bytes =
+        std::numeric_limits<std::size_t>::max() - options.max_frontmatter_bytes;
+    SkillRegistry valid_registry(std::move(options));
+    ASSERT_TRUE(valid_registry.refresh());
+    ASSERT_TRUE(valid_registry.load("docs"));
+}
+
+TEST(SkillRegistryTest, DiscoversThousandPackages) {
+    TemporaryDirectory temporary;
+    const auto root = temporary.path() / "skills";
+    for (int index = 0; index < 1000; ++index) {
+        writeSkill(root, "skill-" + std::to_string(index), "Body.\n");
+    }
+    SkillRegistry registry(optionsFor(root));
+    const auto refreshed = registry.refresh();
+    ASSERT_TRUE(refreshed);
+    EXPECT_EQ(*refreshed, 1000u);
+    const auto listed = registry.list();
+    ASSERT_TRUE(listed);
+    ASSERT_EQ(listed->size(), 1000u);
+    const auto selected = registry.load("skill-999");
+    ASSERT_TRUE(selected);
+    EXPECT_EQ(selected->instructions, "Body.\n");
 }
 
 TEST(SkillRegistryTest, RejectsOversizedFrontmatterDuringDiscovery) {
@@ -222,6 +401,76 @@ TEST(SkillRegistryTest, InvalidManifestDoesNotReplacePreviousSnapshot) {
     EXPECT_EQ(listed->front().name, "valid");
 }
 
+TEST(SkillRegistryTest, FailedSecondRootRefreshRetainsSnapshotUntilRecovery) {
+    TemporaryDirectory temporary;
+    const auto first_root = temporary.path() / "first";
+    const auto second_root = temporary.path() / "second";
+    const auto alpha = writeSkill(first_root, "alpha", "Original instructions.\n");
+    writeSkill(second_root, "beta");
+    writeFile(alpha / "guide.md", "Original resource.\n");
+
+    auto options = optionsFor(first_root);
+    options.roots.push_back(second_root);
+    SkillRegistry registry(std::move(options));
+    ASSERT_TRUE(registry.refresh());
+    const auto original = registry.list();
+    ASSERT_TRUE(original);
+    ASSERT_EQ(original->size(), 2u);
+
+    writeSkill(first_root, "gamma");
+    const auto duplicate = writeSkill(second_root, "alpha");
+    const auto rejected_duplicate = registry.refresh();
+    ASSERT_FALSE(rejected_duplicate);
+    EXPECT_EQ(rejected_duplicate.error().code(), ErrorCode::ERR_LLM_SKILL_DUPLICATE_NAME);
+    auto retained = registry.list();
+    ASSERT_TRUE(retained);
+    ASSERT_EQ(retained->size(), original->size());
+    for (std::size_t i = 0; i < original->size(); ++i) {
+        EXPECT_EQ((*retained)[i].name, (*original)[i].name);
+        EXPECT_EQ((*retained)[i].description, (*original)[i].description);
+        EXPECT_EQ((*retained)[i].package_root, (*original)[i].package_root);
+        EXPECT_EQ((*retained)[i].revision_sha256, (*original)[i].revision_sha256);
+    }
+    ASSERT_TRUE(fs::remove(duplicate / "SKILL.md"));
+
+    writeFile(second_root / "broken" / "SKILL.md", "not frontmatter\n");
+    const auto rejected_manifest = registry.refresh();
+    ASSERT_FALSE(rejected_manifest);
+    EXPECT_EQ(rejected_manifest.error().code(), ErrorCode::ERR_LLM_SKILL_INVALID_METADATA);
+    retained = registry.list();
+    ASSERT_TRUE(retained);
+    ASSERT_EQ(retained->size(), 2u);
+    EXPECT_EQ((*retained)[0].name, "alpha");
+    EXPECT_EQ((*retained)[1].name, "beta");
+
+    ASSERT_TRUE(fs::remove(alpha / "SKILL.md"));
+    const auto unavailable = registry.load("alpha");
+    ASSERT_FALSE(unavailable);
+    EXPECT_EQ(unavailable.error().code(), ErrorCode::ERR_LLM_SKILL_NOT_FOUND);
+    const auto unavailable_resource = registry.readResource("alpha", "guide.md");
+    ASSERT_FALSE(unavailable_resource);
+    EXPECT_EQ(unavailable_resource.error().code(), ErrorCode::ERR_LLM_SKILL_NOT_FOUND);
+    retained = registry.list();
+    ASSERT_TRUE(retained);
+    ASSERT_EQ(retained->size(), 2u);
+    EXPECT_EQ((*retained)[0].revision_sha256, (*original)[0].revision_sha256);
+
+    writeSkill(first_root, "alpha", "Original instructions.\n");
+    ASSERT_TRUE(fs::remove(second_root / "broken" / "SKILL.md"));
+    const auto recovered = registry.refresh();
+    ASSERT_TRUE(recovered);
+    EXPECT_EQ(*recovered, 3u);
+    const auto published = registry.list();
+    ASSERT_TRUE(published);
+    ASSERT_EQ(published->size(), 3u);
+    EXPECT_EQ((*published)[0].name, "alpha");
+    EXPECT_EQ((*published)[1].name, "beta");
+    EXPECT_EQ((*published)[2].name, "gamma");
+    const auto loaded = registry.load("alpha");
+    ASSERT_TRUE(loaded);
+    EXPECT_EQ(loaded->instructions, "Original instructions.\n");
+}
+
 TEST(SkillRegistryTest, ConcurrentRefreshAndReadersObserveCompleteSnapshots) {
     TemporaryDirectory temporary;
     const auto root = temporary.path() / "skills";
@@ -231,14 +480,18 @@ TEST(SkillRegistryTest, ConcurrentRefreshAndReadersObserveCompleteSnapshots) {
     ASSERT_TRUE(registry.refresh());
     writeSkill(root, "beta", "New instructions.\n");
 
-    std::atomic<bool> start{false};
+    std::barrier start{2};
+    std::barrier first_published{2};
     std::atomic<bool> finished{false};
     std::atomic<bool> failed{false};
     std::thread refresher([&] {
-        while (!start.load()) {
-            std::this_thread::yield();
+        start.arrive_and_wait();
+        const auto first = registry.refresh();
+        if (!first || *first != 2u) {
+            failed.store(true);
         }
-        for (int attempt = 0; attempt < 32; ++attempt) {
+        first_published.arrive_and_wait();
+        for (int attempt = 0; attempt < 31 && !failed.load(); ++attempt) {
             const auto refreshed = registry.refresh();
             if (!refreshed || *refreshed != 2u) {
                 failed.store(true);
@@ -248,10 +501,19 @@ TEST(SkillRegistryTest, ConcurrentRefreshAndReadersObserveCompleteSnapshots) {
         finished.store(true);
     });
 
-    start.store(true);
-    while (!finished.load()) {
+    const auto old_snapshot = registry.list();
+    const bool observed_old = old_snapshot && old_snapshot->size() == 1u &&
+        (*old_snapshot)[0].name == "alpha";
+    start.arrive_and_wait();
+    first_published.arrive_and_wait();
+    const auto new_snapshot = registry.list();
+    const bool observed_new = new_snapshot && new_snapshot->size() == 2u &&
+        (*new_snapshot)[0].name == "alpha" && (*new_snapshot)[1].name == "beta";
+    do {
         const auto listed = registry.list();
-        if (!listed || (listed->size() != 1u && listed->size() != 2u)) {
+        if (!listed || (listed->size() != 1u && listed->size() != 2u) ||
+            (*listed)[0].name != "alpha" ||
+            (listed->size() == 2u && (*listed)[1].name != "beta")) {
             failed.store(true);
             break;
         }
@@ -261,9 +523,11 @@ TEST(SkillRegistryTest, ConcurrentRefreshAndReadersObserveCompleteSnapshots) {
             break;
         }
         std::this_thread::yield();
-    }
+    } while (!finished.load());
     refresher.join();
 
+    EXPECT_TRUE(observed_old);
+    EXPECT_TRUE(observed_new);
     EXPECT_FALSE(failed.load());
     const auto listed = registry.list();
     ASSERT_TRUE(listed);
@@ -281,6 +545,26 @@ TEST(SkillRegistryTest, DuplicateFrontmatterKeysAreRejected) {
     ASSERT_FALSE(refreshed);
     EXPECT_EQ(refreshed.error().code(),
               ErrorCode::ERR_LLM_SKILL_INVALID_METADATA);
+}
+
+TEST(SkillRegistryTest, NonAsciiPackageNameReturnsMetadataError) {
+    TemporaryDirectory temporary;
+    const auto root = temporary.path() / "skills";
+    writeSkill(root, "valid");
+    SkillRegistry registry(optionsFor(root));
+    ASSERT_TRUE(registry.refresh());
+
+    const auto non_ascii = fs::path(u8"\U0001F600");
+    writeFile(root / non_ascii / "SKILL.md",
+              "---\nname: docs\ndescription: Guide.\n---\nBody.\n");
+
+    const auto refreshed = registry.refresh();
+    ASSERT_FALSE(refreshed);
+    EXPECT_EQ(refreshed.error().code(), ErrorCode::ERR_LLM_SKILL_INVALID_METADATA);
+    const auto retained = registry.list();
+    ASSERT_TRUE(retained);
+    ASSERT_EQ(retained->size(), 1u);
+    EXPECT_EQ(retained->front().name, "valid");
 }
 
 TEST(SkillRegistryTest, InvalidUtf8InIgnoredFrontmatterTextIsRejected) {

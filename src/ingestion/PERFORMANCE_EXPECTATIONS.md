@@ -31,7 +31,11 @@
 | INGP-1 | core single and batch key-value ingestion throughput remains bounded | IngestionBenchFixture/SingleIngest, IngestionBenchFixture/BatchIngest |
 | INGP-2 | quality-judge evaluation and observer/config paths remain bounded | BM_QJ01_EvaluateNullBackend, BM_QJ02_EvaluateSingleDimension, BM_QJ04_EvaluateSparseContext, BM_QJ05_EvaluateEntityScaling, BM_QJ06_EvaluateBulletListParsing, BM_QJ07_ObserverDispatch_Zero, BM_QJ08_ObserverDispatch_N, BM_QJ09_SetConfig, BM_QJ10_ConstructDestruct, BM_QJ11_FeedbackLoopJudgeOnly |
 | INGP-3 | extraction and adapter helper paths remain bounded | DeonticExtractionFixture/BatchExtraction_Scaling, LlmAdapterFixture/ExtractorFn_Throughput, BM_DetectBinaryMimeType, BM_CheckpointStore |
-| INGP-4 | TODO: no timeseries benchmark source is present in `benchmarks/ingestion/`; do not treat timeseries results as this module's benchmark coverage. | None in this module |
+
+INGP-4 is retained as a coverage gap rather than a comparator target: there is
+no timeseries benchmark source under `benchmarks/ingestion/`, so no performance
+case exists to map. Timeseries results must not be normalized as ingestion
+coverage.
 
 ## Source-declared thresholds (not a verified release result)
 

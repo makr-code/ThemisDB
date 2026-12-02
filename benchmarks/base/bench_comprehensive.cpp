@@ -1,3 +1,4 @@
+#include "../bench_fixtures.h"
 #include <benchmark/benchmark.h>
 #include <memory>
 #include <vector>
@@ -19,7 +20,7 @@ using namespace themis;
 
 // Utility: Generate random vectors of different dimensions
 std::vector<float> genVec(size_t dim, int seed = 0) {
-    static thread_local std::mt19937 gen(std::random_device{}() + seed);
+    static thread_local std::mt19937 gen(themis::bench::kCanonicalRngSeed + static_cast<uint64_t>(seed));
     std::uniform_real_distribution<float> dis(-1.0f, 1.0f);
     std::vector<float> v(dim);
     for (auto& x : v) {
@@ -42,7 +43,7 @@ std::vector<float> genVec(size_t dim, int seed = 0) {
 // Generate random string of given length
 std::string randStr(size_t len) {
     static const char charset[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-    static thread_local std::mt19937 gen(std::random_device{}());
+    static thread_local std::mt19937 gen(static_cast<unsigned int>(themis::bench::kCanonicalRngSeed));
     std::uniform_int_distribution<int> dis(0, sizeof(charset) - 2);
     std::string s = {};
     s.reserve(len);

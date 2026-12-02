@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -126,12 +126,27 @@ closed. `THEMIS_MAX_BODY_BYTES` bounds buffered request/response payloads, and
 These limits do not establish a model-size SLO or per-tenant storage quota.
 The adapter treats the bytes as opaque: it does not validate serializer
 format/schema and stored `ACTIVE` means readable, not approved for inference.
-`AutoMLModel::serialize()` currently saves metadata without model weights, so
-its output is not an inference-ready model snapshot. `ModelServingEngine`
-rejects model instances without a trained implementation and rejects these
-metadata-only snapshots on load, including when their SHA-256 matches. This
-changes the previous behavior that registered unusable snapshots; it does not
-implement model serialization, tenant authorization or serving activation.
+`AutoMLModel::serialize()` stores versioned inference snapshots for trained
+`LINEAR_REGRESSION`, `LOGISTIC_REGRESSION`, `DECISION_TREE`, `RANDOM_FOREST`
+and `KNN` models. Gradient-boosting snapshots preserve the base value,
+every weighted regression-tree stage, and task/class identity; the existing
+implementation supports regression and binary classification, so multiclass
+gradient-boosting snapshots are rejected. Logistic-regression snapshots retain
+the class weight matrix, biases, label order and training parameters; the
+existing binary regression-proxy task is also preserved. Decision-tree
+snapshots preserve split/leaf nodes and class probabilities; random-forest
+snapshots retain every constituent tree and the forest's task/class identity.
+KNN snapshots retain the normalized training matrix, classification and
+regression targets, and `k`; consequently payload size grows with the number
+of training rows and features.
+These snapshots preserve feature names, polynomial-expansion state, scaler
+values and feature importance; deserialization validates dimensions, tree
+topology, boosting stages, KNN row/target consistency, task/class identity
+and finite values before restoring them. Unsupported algorithms and legacy
+metadata-only snapshots remain untrained and are rejected by
+`ModelServingEngine`, even when their SHA-256 matches. The HTTP adapter does not
+validate snapshot compatibility or automatically activate artifacts in the
+serving registry.
 Direct AutoML prediction and explanation also throw `std::logic_error` for
 untrained or moved-from instances, including empty batch requests.
 Inference maps the original feature names by their training positions; a
@@ -142,7 +157,8 @@ Generated feature labels can still duplicate literal names (for example,
 `x^2`); explanation labels are ambiguous and the feature-importance map
 merges entries with the same label.
 There is no durable lineage, alias/promotion, retention/purge, or recovery
-contract yet; MCP, AQL, and Skill integrations remain unimplemented. See the
+contract yet; AQL and Skill integrations remain unimplemented, and MCP is
+explicitly out of scope. See the
 [roadmap acceptance plan](./ROADMAP.md#in-progress) and
 [target data flow](./ARCHITECTURE.md#ml-artifact-lifecycle-implemented-core-and-proposed-target).
 
@@ -173,8 +189,10 @@ Integrity/schema failures never fall back to an older or unverified version.
 **Transport target:** HTTP owns management and model-payload transfer with
 explicit size/duration bounds. Streaming is conditional on the selected blob
 provider; otherwise enforce a configured maximum and bounded buffering. MCP
-exposes bounded metadata/lifecycle operations, not model bytes; it may accept
-an authorized opaque upload reference if a shared upload flow is implemented.
+integration is outside this artifact-lifecycle scope. Skills orchestrate
+authorized transports but grant no access. AQL may expose bounded, read-only
+inference against an authorized collection and pinned model version, but not
+artifact mutation.
 Skills are caller-side orchestration, not a provider or security boundary. Do
 not expose artifact mutation as AQL side effects. Any future AQL inference
 function must pin a model version, enforce collection access, define

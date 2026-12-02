@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "draft"
 AI_Used: true
 AI_Models: "unknown"
@@ -16,12 +16,15 @@ Exact model backend not verifiable from final document text alone.
 
 ## Status and scope
 
-**PROPOSED: first contract slice implemented; gate evidence incomplete.** On
-2026-11-30 the user instructed “weiter, freigabe erteilt” for this ADR.
-Treat this as authorization to continue toward implementation using the
-proposed architecture, not as evidence that the gate conditions have passed
-or as approval of an unspecified private move, deployed-data conversion or
-production rollout. The version-1 base/profile codec is implemented; the
+**Hard-cutover direction approved; execution blocked by open gates.** On
+2026-12-02 the user instructed “Wiki/Legacy-`llm_wiki` hart nach excerpt
+migrieren”. This confirms Excerpt as the destination and a coordinated breaking
+cutover without a compatibility alias, dual-write or legacy fallback. It does
+not establish operation-by-operation replacements, close any G1–G6 gate, or
+provide evidence for deployed-data conversion, plugin relocation or production
+rollout. The 2026-11-30 instruction “weiter, freigabe erteilt” authorized
+continuation toward the proposed architecture, not evidence that gate
+conditions passed. The version-1 base/profile codec is implemented; the
 remaining operations below are not implemented APIs or authorization guarantees.
 
 **Module-boundary decision for planning:** Agent Skills and Excerpt are
@@ -29,7 +32,7 @@ separate modules. This boundary is accepted for planning; public contracts,
 data migration, implementation and release gates remain subject to the
 approvals below.
 
-The proposed product name is **Themis Excerpt**, with technical module name
+The target product name is **Themis Excerpt**, with technical module name
 `excerpt`. A persistent **knowledge entity**, either **Domain Entity** or
 **Personal Entity**, is the functional center. Excerpting, synthesis, retrieval
 and review are its capabilities; an LLM is an optional implementation dependency,
@@ -37,8 +40,8 @@ not the entity's identity.
 
 The [root roadmap](../../ROADMAP.md) remains authoritative for release status.
 The [module roadmap](../../src/llm_wiki/ROADMAP.md#excerpt-migration-proposal)
-owns delivery tasks. The existing module and SDK keep their current names until
-the coordinated cutover is approved.
+owns delivery tasks. The existing module and SDK remain unchanged until a
+coordinated, evidence-complete cutover can replace all classified consumers.
 
 ## Context and verified boundaries
 
@@ -402,22 +405,45 @@ import, repository wiki publication and the excerpt product.
 ### Initial classified cutover inventory
 
 This is a source-backed starting inventory, not proof that all in-tree,
-external, deployed or private consumers have been found. The C++ semantic
-reference service was still parsing during this pass; symbol-level completeness
-must be established before EXC-01 closes. Names in the target column remain
+external, deployed or private consumers have been found. Earlier C++ language
+service searches reported 32 `WikiIngestOptions`, 30 `WikiQueryOptions` and 12
+`ILLMWikiPlugin` references; current lookups return zero for selected legacy
+symbols and the `KnowledgeBaseEntity` control symbol. The contradictory
+results are not complete consumer coverage. Names in the target column remain
 subject to the contract/ABI decisions.
 
 | Existing surface and evidence | Classification / intended treatment | Outstanding evidence |
 |---|---|---|
 | [`ILLMWikiPlugin`, request/result types, IDs and factory constants](../../include/llm_wiki/llm_wiki_plugin_interface.h) and [factory definition](../../src/llm_wiki/wikipedia/llm_wiki_plugin_factory.cpp) | Public SDK/ABI and plugin identity; coordinate client recompilation and factory/plugin ID cutover, not a filename-only change. | Actual external consumers, binary exports, supported version pairs and private implementation ownership. Header examples and declared guarantees are not proof of deployed wiring. |
-| [`themis_llm_wiki`](../../src/llm_wiki/CMakeLists.txt), [focused test links](../../tests/llm/CMakeLists.txt) and [top-level target check](../../cmake/CMakeLists.txt) | Build and test ownership; establish independent `themis_excerpt` and migrate only classified consumers. Current target is static. | Core/private test source separation, edition matrix and exact installed targets. |
-| [Edition gate](../../src/llm_wiki/edition_gate.cpp), [`WITH_PRIVATE_LLM_WIKI` registration](../../cmake/PrivatePlugins.cmake) and [option](../../cmake/features/PrivatePluginFeatures.cmake) | Compile-time feature and private plugin build boundaries; no automatic change to entitlements. | Runtime license behavior, actual submodule/gitlink and provisioned private destination. No private implementation is moved into Community/Minimal. |
+| [`themis_llm_wiki`](../../src/llm_wiki/CMakeLists.txt), [private plugin build](../../plugins/themisdb_llm_wiki/CMakeLists.txt), [focused test links](../../tests/llm/CMakeLists.txt) and [top-level target check](../../cmake/CMakeLists.txt) | Build and test ownership; establish independent `themis_excerpt` and migrate only classified consumers. The root build creates a static `themis_llm_wiki`; the separately tracked plugin directory defines a static implementation library and shared plugin with its own source tree. | Both source trees are tracked and their same-named implementation, workspace-orchestrator and factory files differ. Classify each target's intended deployment role, designate authoritative source ownership, and map test translation units/link inputs per build profile before consolidating or removing either tree. Confirm edition matrix and exact installed targets. |
+| [Edition gate](../../src/llm_wiki/edition_gate.cpp), [`WITH_PRIVATE_LLM_WIKI` registration](../../cmake/PrivatePlugins.cmake) and [option](../../cmake/features/PrivatePluginFeatures.cmake) | Compile-time feature and private plugin build boundaries; no automatic change to entitlements. | In this checkout `plugins/themisdb_llm_wiki/` is a normal tracked directory, not a Git submodule (no `.gitmodules` entry or gitlink), although its implementation header describes `plugins/private/themisdb_llm_wiki`; `cmake/PrivatePlugins.cmake` and the plugin table use the root `plugins/themisdb_llm_wiki/` path, while the architecture diagram places it under `plugins/private/`. `plugins/private/README.md` does not provision this plugin. Resolve repository and implementation ownership, authoritative source tree, and approved destination with the owners before moving, deleting or packaging any implementation. No private implementation is moved into Community/Minimal. |
 | [Skill registry](../../src/agent_skills/skill_registry.cpp), [LLM adapter](../../src/llm/skill_tool_adapter.cpp) and [focused target source list](../../tests/llm/CMakeLists.txt) | Registry core and adapter have separate source ownership; the public namespace is retained and header paths change. | Verify configured build variants, external consumers and installed artifacts; revision identity remains open. |
 | [Wiki record schema](../../src/llm_wiki/schema/llm_wiki_entity.schema.json), [workspace code](../../src/llm_wiki/wikipedia/wiki_workspace_orchestrator.cpp) and [data contracts](EXCERPT_DATA_CONTRACTS.md) | Persisted record identity, files and proposed entity contracts are different migration surfaces. Preserve IDs or explicit mappings; quarantine unknown ownership/locators. | Inventory real deployments, formats, readers, backups and restoration; do not infer owner/kind from filenames. |
-| [Generator](../../tools/architecture-generator/generate_architecture.py) and [validator](../../tools/architecture-generator/validate_architecture.py) | Model schema `1.0.0` uses `llm_wiki` for Developer Wiki metadata and validator requires it; separately classify module graph relationships and wiki links. | Find all generated-model consumers and schema-version policy; no blanket replacement of runtime module or Wikipedia terms. |
+| [Generator](../../tools/architecture-generator/generate_architecture.py), [validator](../../tools/architecture-generator/validate_architecture.py) and [model README](../../tools/architecture-generator/README.md) | Architecture-model schema `2.0.0` uses `developer_wiki` for Developer Wiki metadata; `llm_wiki` remains only where it identifies the runtime module and dependency edges. | The in-repository generator, validator, documentation and model are migrated together. External consumers of the generated JSON remain unknown; schema version 2.0.0 is a breaking change, with no v1 alias. |
+| [Developer Wiki generator](../../tools/architecture-generator/generate_architecture.py) and [maintenance workflow](../../.github/workflows/maintenance-docs.yml) | `_parse_llm_wiki` and `llm_wiki_*` workflow inputs refer to `ai_context/developer_llm_wiki/`, not the runtime plugin. | Keep these paths out of the product ABI cutover; any future naming cleanup is a separate schema/workflow migration. |
+| [`src/llm_l_wiki/README.md`](../../src/llm_l_wiki/README.md) and [architecture](../../src/llm_l_wiki/ARCHITECTURE.md) | Documentation-only planning path; no public header, build target or direct tests are established. | Do not treat this similarly named path as the runtime successor, an Excerpt provider or a fallback. |
 
 This inventory contributes to G1 but does not approve names, complete
 consumer discovery, change the public API or satisfy a build/test gate.
+
+### Legacy API operation crosswalk (G1/G2)
+
+The following crosswalk interprets the declared public contract in
+[`llm_wiki_plugin_interface.h`](../../include/llm_wiki/llm_wiki_plugin_interface.h)
+against the current Excerpt module. It is not proof that each declared behavior
+is implemented or deployed. Every operation must receive an explicit
+replacement or retirement disposition before the breaking SDK/build cutover;
+no method is safely migrated by renaming its symbol.
+
+| Legacy surface | Intended provider / consumer after cutover | Excerpt coverage and required disposition |
+|---|---|---|
+| Plugin identity, `initialize`, `shutdown`, factory symbols and edition gate | Build/package and trusted host own module loading, configuration and lifecycle. | `themis_excerpt` is currently a static contract library, not a plugin. Choose and test the host integration/package boundary; remove the old plugin ABI only with classified consumer rebuilds. |
+| `ingest`, `wikiIngest` | Source adapter supplies a captured source revision; host admits the source/binding, authorizes entity use and coordinates persistence; Excerpt owns entity-scoped evidence contracts. | Draft codecs can represent attributed quotation/paraphrase, but ingestion, authoritative source revision, rights, binding admission and storage are absent. Define partial-failure and retry semantics; do not convert Wiki chunks to excerpts without source/locator validation. |
+| `query`, `wikiQuery`, including `save_as_page` | Retrieval/index provider returns candidates to a host that authorizes disclosure and selects an entity; Excerpt may represent reviewed synthesis as a draft. | No Excerpt query/retrieval API exists. Candidate retrieval is not synthesis or publication. Decide the separate retrieval provider and whether saved results become draft-only synthesis; never preserve automatic page writes as implicit publication. |
+| `wikiInit` and workspace file layout | Host/storage provider creates the entity and matching profile atomically and owns durable workspace association. | The base/profile codec only checks JSON shape. It provides no storage, lifecycle, transaction, path ownership or readiness operation. |
+| `wikiLint` | Excerpt validation may check evidence/reference consistency; host and source providers resolve staleness, policy, review tasks and operational diagnostics. | Current bounded checkers validate only supplied snapshots. Orphan/backlink checks, source freshness, re-anchoring and contradiction-task lifecycle have no equivalent; assign each explicitly or document its retirement. |
+| `ingestWikipediaDump` and `WikiDumpIngestOptions` | A source-specific Wikipedia importer/provider, with separately authorized source admission and edition packaging. | This is not a generic Excerpt operation. Decide whether the importer remains a separate provider or is retired; preserve checkpoint, article-limit, projection and failure semantics only if explicitly in scope. |
+| `stats` and retrieval evaluation metrics | Host/service telemetry owns operational and quality metrics, with privacy/retention policy. | Excerpt has no statistics API. Identify required metric owners and consumers; do not add index or evaluation state to entity records by renaming fields. |
 
 ### Data migration discovery and reconciliation contract
 
@@ -479,16 +505,18 @@ decisions; these are acceptance requirements, not implemented migration code.
 
 ### Build, plugin and test ownership: observed snapshot
 
-The following observations were made from this worktree on 2026-11-30.
+The following observations were made from this worktree on 2026-12-02.
 They classify source/build declarations, not the contents of deployed
 artifacts or the legal ownership of any repository. No build was run as part
 of this inventory.
 
 | Surface | Observed boundary and migration decision needed |
 |---|---|
-| Core library | [Core CMake](../../src/llm_wiki/CMakeLists.txt) puts the core factory, implementation and workspace code in static `themis_llm_wiki`; [root CMake](../../cmake/CMakeLists.txt) adds it when present. Its build alone is not evidence that a shared plugin is published. |
-| Plugin build | [Plugin CMake](../../plugins/themisdb_llm_wiki/CMakeLists.txt) defines a separate static implementation target and a shared plugin target with its own factory and install rules. It is not the core target. Decide source and artifact ownership, edition admission and ABI migration independently; do not treat one target's test result as evidence for the other. |
-| Git boundary | [Private-plugin registration](../../cmake/PrivatePlugins.cmake) describes `plugins/themisdb_llm_wiki` as an optional private submodule, but [`.gitmodules`](../../.gitmodules) declares no such entry and `git ls-files --stage` lists files in that path with mode `100644`, not a `160000` gitlink. This observation does not establish provenance or authorization to relocate code. A maintainer must determine ownership, approved private destination and Community/Minimal packaging boundaries before cutover. |
+| Core library and header SDK | [Core CMake](../../src/llm_wiki/CMakeLists.txt) puts the core factory, implementation and workspace code in static `themis_llm_wiki`; [root CMake](../../cmake/CMakeLists.txt) adds it when present. The root install copies the full `include/` tree, but `themis_llm_wiki` is not in `THEMIS_ALL_MODULES`, the list used for modular target installation. Thus the public header can be installed without evidence that this static target is installed as an SDK library. Confirm actual package contents and supported consumer contract. |
+| Plugin build and implementation divergence | [Plugin CMake](../../plugins/themisdb_llm_wiki/CMakeLists.txt) defines a separate static implementation target and shared plugin with install rules. Byte-level comparison confirms that its implementation, workspace-orchestrator and factory source files differ from same-named files in `src/llm_wiki/`. It is not the core target. Decide authoritative source, artifact ownership, edition admission and ABI migration independently; do not treat one target's test result as evidence for the other. |
+| Excerpt package | [Excerpt CMake](../../src/excerpt/CMakeLists.txt) builds and installs `themis_excerpt`, its public headers and a `ThemisExcerpt` CMake package, but only the current contracts/codecs and bounded checks. It is not currently a plugin or replacement runtime. The packaging boundary is distinct from both legacy Wiki targets. |
+| Source/runtime package boundary | [`scripts/archive-version.sh`](../../scripts/archive-version.sh) uses `git archive`; root CPack uses `CPACK_SOURCE_IGNORE_FILES`; runtime install and ZIP staging copy directories from `THEMIS_RELEASE_RUNTIME_DIRS`. Community/Minimal now exclude the tracked Wiki plugin source path from source archives and runtime packages; other editions keep their prior behavior. Temporary-repository source ZIP probes and a build-free CMake regression test verified the local packaging rules; neither probe proves published package contents. An ignored local Community ZIP dated 2026-08-21 contains the plugin source tree, but its provenance is unverified and it is not evidence of a current or published package. |
+| Git and workflow boundary | [Private-plugin registration](../../cmake/PrivatePlugins.cmake) describes `plugins/themisdb_llm_wiki` as an optional private submodule, but [`.gitmodules`](../../.gitmodules) declares no such entry and `git ls-files --stage` lists files in that path with mode `100644`, not a `160000` gitlink. The submodule pin gate, reusable validation setup and cleanup workflow still name this plugin. These declarations do not establish provenance or authorization to relocate code. A maintainer must determine ownership, approved private destination and Community/Minimal packaging boundaries before cutover. |
 | Plugin location probe | At the current `plugins/themisdb_llm_wiki` location, the plugin's `../../../include/llm/wiki_chunk_splitter.h` probe resolves outside this repository's root and was absent; the root header exists. Its optional test switch also points to a `tests` subdirectory without a `CMakeLists.txt` in the current worktree. These are configuration observations, not proof of a configured-build failure or behavior in a provisioned private checkout. Verify supported placement and build modes separately. |
 | Wiki focused tests | [LLM test registration](../../tests/llm/CMakeLists.txt) can link the core target or compile fallback core sources and, in selected cases, link the plugin target or add the plugin workspace source. Record the exact source list per test/configuration and resolve overlapping definitions before comparing outcomes; presence of a target is not a pass. |
 | Skill focused tests | [Modular LLM test registration](../../tests/llm/CMakeLists.txt) compiles the skill registry with the orchestrator; the [root test registration](../../tests/CMakeLists.txt) also has a conditional direct-source path and may alias a canonical target. [Root build sources](../../cmake/CMakeLists.txt) include the registry in the LLM build. Inventory each selected configuration before moving registry tests to `agent_skills` and retaining separate LLM adapter tests. |
@@ -636,12 +664,11 @@ decisions below before the affected contract is implemented or cut over.
 ### Decision packet for design review
 
 The table separates the user's required direction (dedicated domain/personal
-knowledge base and host-coordinated, separate skill module) from unresolved
-design details. The user has authorized proceeding with the proposed
-architecture; the first-slice choices are the starting direction, not
-evidence that every listed alternative or operational parameter has been
-decided. Each row remains **open** for its missing specifics and evidence.
-Roles are proposed, not named or appointed approvers.
+knowledge base, host-coordinated separate skill module, and hard migration to
+Excerpt) from unresolved design details. The first-slice choices are the
+starting direction, not evidence that every listed alternative or operational
+parameter has been decided. Each row remains **open** for its missing
+specifics and evidence. Roles are proposed, not named or appointed approvers.
 
 | Decision / review owners | Proposed first-slice choice | Alternatives and decision evidence |
 |---|---|---|
@@ -650,7 +677,7 @@ Roles are proposed, not named or appointed approvers.
 | D3: publication and revocation — storage, policy and security owners | Publish only an exact reviewed revision fenced against all contributing entity, source, policy and skill state. Define a disclosure boundary for cached and streaming reads. | Choose one transaction covering the full dependency set, or a separately proven equivalent fencing protocol; independent prechecks are insufficient. Document policy-store consistency, revocation bound and unavailable-policy behavior; race and crash tests must validate the chosen mechanism. |
 | D4: retries and recovery — storage and operations owners | Tenant/operation/resource-scoped retry identity tied to a request digest and durable outcome; ambiguous commits are resolved before replay. | Approve retention window, behavior after expiry, transaction/recovery boundary and reconciliation for post-cutover writes. Provide lost-ack, changed-payload, interruption and restore scenarios; no unsupported exactly-once claim. |
 | D5: skill revision and delegated execution — skill, host and security owners | Host resolves an admitted binding and verifies the actual instruction/resource snapshot; Excerpt stores only the reference. Exact grants and finite budgets are attenuated per operation. | Approve canonical manifest/digest coverage, snapshot and concurrent-change handling, resource identity and admission. Define budget scope for retries, workers and restarts; current registry and in-process delegation do not supply these guarantees. |
-| D6: SDK, provider and data cutover — SDK, build, operations and consumer owners | Coordinated breaking cutover with explicit versioned mapping, offline conversion and tested restore; no silent alias, dual-write or legacy fallback. Developer Wiki model migration is separate. | Inventory real consumers and deployed formats, choose exact names/version pairs and supported source adapters, and approve private plugin ownership, placement and edition packaging. A temporary compatibility path needs separate human approval, owner and removal target. |
+| D6: SDK, provider and data cutover — SDK, build, operations and consumer owners | Hard, coordinated breaking cutover to `excerpt`; no compatibility alias, dual-write or legacy fallback. The user confirmed this destination and direction on 2026-12-02. Developer Wiki model migration is separate. | Map every existing operation to an Excerpt/host contract or explicitly retire it; inventory real consumers and deployed formats; choose exact names/version pairs and supported source adapters; and resolve private plugin ownership, placement and edition packaging. The direction does not close these gates. A temporary compatibility path needs separate human approval, owner and removal target. |
 | D7: source rights and evidence — product, domain and security owners | Preserve source revision and precise locator; distinguish quotation, paraphrase and annotation; generated output is draft-only. | Approve source types, locator stability, licensing/usage checks, reviewer rules and handling of missing originals. Exercise changed/revoked sources, unsupported formats, contradictory evidence and attribution after restart. |
 | D8: limits, disclosure and evaluation — host, security, operations and test owners | No implicit external model transfer; require separate provider/destination authorization and bounded work. Keep quality, security and latency evidence distinct. | Select actual finite limits, timeouts, supported hardware/corpus and telemetry retention. Record whether limits are per request or shared across jobs; measure the existing root thresholds without treating estimates or fixtures as passing evidence. |
 
@@ -662,9 +689,10 @@ dependencies and exceptions explicitly; no row is accepted merely because
 its proposed choice appears above.
 
 Review order: classify consumers and ownership for G1; prepare D1–D8 and
-EXC-E01's **contract design** with EXC-02 for G2. The user's continuation
-approval permits the standalone version-1 codec described below; it does not
-close the other G2 decisions or authorize their implementation by inference.
+EXC-E01's **contract design** with EXC-02 for G2. The user's direction to hard
+cut over to Excerpt does not close the other G2 decisions or authorize their
+implementation by inference. The standalone version-1 codec described below
+remains the only implemented Excerpt contract slice.
 G3–G6 separately require coordinated cutover, migration
 rehearsal, runtime integration and release evidence. G2 approval does not
 itself authorize migration, deployment or release. If a necessary owner or
@@ -732,7 +760,10 @@ of its selected translation units and link inputs, and execution confirming a
 nonzero expected test count. The current zero-test observations do not prove
 the cause or imply a failure in a fresh build. Private-enabled and additional
 edition configurations, deployed consumers and data remain unverified. C++
-semantic reference discovery also reported parsing in progress.
+semantic reference discovery remains partial and inconsistent: the earlier
+`ILLMWikiPlugin` pass returned 12 references, the latest returned zero;
+`WikiIngestOptions` returned 32 and `WikiQueryOptions` returned 30.
+Repository-wide, external and deployed consumer completeness is unverified.
 
 ## Acceptance scenarios and rollout gates
 

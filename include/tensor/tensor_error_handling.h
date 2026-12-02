@@ -218,9 +218,11 @@ public:
         const CompressionConfig&    config) noexcept;
 
     /**
-     * @brief Return the executed result, never a synthetic-success fallback.
-     * @param fallback_ratio Retained for source compatibility and ignored.
-     * @return The failed/not-executed result when no real payload was produced.
+     * @brief Return the stored result without substituting a fallback ratio.
+     * @param fallback_ratio Any supplied value is ignored; retained for source
+     *        compatibility.
+     * @return The exact stored result, preserving failure diagnostics and any
+     *         measured payload/metrics from a real compression attempt.
      * @note Callers must inspect `success` and `compressed_data`; a ratio is not
      *       evidence that compression or recovery executed.
      */

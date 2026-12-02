@@ -19,6 +19,7 @@
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
 #include "../benchmark_cleanup.h"
+#include "../bench_fixtures.h"
 #include "index/secondary_index.h"
 #include "index/graph_index.h"
 #include "index/vector_index.h"
@@ -959,7 +960,7 @@ BENCHMARK(BM_WriteOnlyEntitySerialization)->UseRealTime()->Unit(benchmark::kMicr
 // ============================================================================
 
 BENCHMARK_DEFINE_F(TransactionBenchmarkFixture, MixedTransaction)(benchmark::State& state) {
-    std::mt19937 rng(std::random_device{}());
+    std::mt19937 rng(themis::bench::kCanonicalRngSeed);
     std::uniform_int_distribution<int> user_dist(0, 999);
     std::uniform_real_distribution<double> amount_dist(-1000.0, 1000.0);
     uint64_t attempted = 0;
@@ -1025,7 +1026,7 @@ BENCHMARK_REGISTER_F(TransactionBenchmarkFixture, MixedTransaction)
 
 BENCHMARK_DEFINE_F(TransactionBenchmarkFixture, CommitLatency)(benchmark::State& state) {
     const int ops_per_txn = state.range(0);
-    std::mt19937 rng(std::random_device{}());
+    std::mt19937 rng(themis::bench::kCanonicalRngSeed);
     std::uniform_real_distribution<double> value_dist(0.0, 1000.0);
     size_t counter = 0;
     uint64_t attempted = 0;

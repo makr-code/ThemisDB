@@ -36,6 +36,53 @@ The maturity gap is primarily consistency across process failure, source integra
 
 ## In Progress
 
+### HTTP, SSE and tenant-bound delivery contract
+
+- [ ] **P0: Reconcile SSE replay, subscription, and acknowledged cursors**
+  (Target: v2.5.0). The HTTP async SSE path registers an event subscription
+  but does not replay the requested `from_seq` backlog; background polling
+  and async callback delivery have separate cursor and buffer ownership.
+  Queue overflow, disconnect, redelivery and acknowledged progress must produce
+  explicit gap/drop/redelivery outcomes rather than appearing as a normal
+  completed stream.
+  Acceptance: a request with `from_seq` receives backlog plus live events once
+  and may redeliver duplicates explicitly; overflow at the configured bound
+  returns fail-closed or a resumable cursor contract; disconnect/reconnect,
+  ACK timeout, process restart and concurrent callbacks cannot expose an
+  unverified cursor as complete. Add real HTTP/TCP or focused transport tests
+  for backlog, live handoff, overflow, heartbeat and teardown; retain logs or
+  artifacts for the exact test profile.
+
+- [ ] **P0: Bind CDC HTTP/SSE/WebSocket identity to tenant and consumer**
+  (Target: v2.5.0). Inspect `ChangefeedApiHandler`, `CdcWebSocketHandler`,
+  `SseConnectionManager` and auth middleware wiring. A caller-supplied
+  `consumer_id` must not grant access to another tenant's events or ACK state;
+  tenant identity must survive HTTP/WebSocket upgrade and partition lookup.
+  Acceptance: cross-tenant read and ACK denial, reconnect with stale
+  `consumer_id`, arbitrary ACK range, invalid tenant context and redacted
+  event fields fail closed or return an explicitly incomplete scope.
+  Add tenant/identity permutations to route authorization and CDC delivery tests.
+
+- [ ] **P1: Bound CDC HTTP replay and event polling**
+  (Target: v2.5.0). Apply shared, documented bounds to `limit`,
+  `long_poll_ms`, key/event filters and response size; reject overflow instead
+  of converting it to an implementation-specific `stoull/stoul` or large
+  RocksDB read. Define deadline behavior for exhausted polling and iterator
+  error, and ensure partial result cannot be labeled complete.
+  Acceptance: negative, overflow, missing, oversized and invalid filter values
+  have stable 4xx or explicit 503/partial outcomes; bounded polling and list
+  latency remain within the measured baseline without silent iterator gaps.
+
+- [ ] **P0: Complete source capture coverage matrix**
+  (Target: v3.0.0). HTTP entity and batch capture, direct entity APIs, RPC,
+  NDJSON/import, transactions and storage writes must have an explicit
+  supported or unsupported capture status. Do not claim universal CDC coverage
+  from `Changefeed::recordEvent` or individual server handlers.
+  Acceptance: a mutation matrix identifies primary commit, index outcome,
+  before/after images, CDC append, retry and response semantics; storage-wide
+  integration is source/transaction coordinated, not an unverified per-handler
+  convention.
+
 ### RocksDB-to-stream correctness (source review 2026-11-30)
 
 - [ ] **P0: Make published sequence and replay cursor consistent**

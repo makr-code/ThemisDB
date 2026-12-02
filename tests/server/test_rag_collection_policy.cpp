@@ -427,7 +427,7 @@ TEST(RagCollectionPolicyHttpTest, LoraTrainingFailsClosedThroughHttp) {
 
     EXPECT_EQ(postJsonRequest(body, false, path).result(), http::status::unauthorized);
     EXPECT_EQ(postJsonRequest(body, true, path, http::verb::post, "invalid-token").result(),
-              http::status::forbidden);
+              http::status::unauthorized);
     for (const auto& target : {path, path + "?source=test"}) {
         for (const auto& tenant : {std::optional<std::string>{},
                                    std::optional<std::string>{"untrusted-tenant"}}) {
@@ -463,7 +463,7 @@ TEST(RagCollectionPolicyHttpTest, LoraJobStatusFailsClosedThroughHttp) {
     EXPECT_EQ(postJsonRequest("", false, path, http::verb::get).result(),
               http::status::unauthorized);
     EXPECT_EQ(postJsonRequest("", true, path, http::verb::get, "invalid-token").result(),
-              http::status::forbidden);
+              http::status::unauthorized);
     const auto response = postJsonRequest("", true, path, http::verb::get);
     EXPECT_EQ(response.result(), http::status::service_unavailable) << response.body();
     const auto result = nlohmann::json::parse(response.body());
@@ -507,9 +507,15 @@ TEST(RagCollectionPolicyHttpTest, TenantBoundLoraRequestIsStillUnavailable) {
     const auto response = postJsonRequest(
         R"({"adapter_id":"a1","dataset_id":"data","tenant_id":"tenant-b"})",
         true, "/api/v1/llm/lora/adapters", http::verb::post,
-        RagPolicyHttpFixture::kToken, "tenant-b");
+        RagPolicyHttpFixture::kToken, "tenant-a");
     EXPECT_EQ(response.result(), http::status::service_unavailable) << response.body();
     EXPECT_FALSE(nlohmann::json::parse(response.body()).contains("job_id"));
+    const auto wrong_tenant = postJsonRequest(
+        R"({"adapter_id":"a1","dataset_id":"data","tenant_id":"tenant-b"})",
+        true, "/api/v1/llm/lora/adapters", http::verb::post,
+        RagPolicyHttpFixture::kToken, "tenant-b");
+    EXPECT_EQ(wrong_tenant.result(), http::status::forbidden) << wrong_tenant.body();
+    EXPECT_FALSE(nlohmann::json::parse(wrong_tenant.body()).contains("job_id"));
 }
 
 TEST(RagCollectionPolicyHttpTest, AqlMaskedEntitiesRemainValidJson) {

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -15,23 +15,37 @@ Canonical_References:
   - "API.md"
   - "../../include/server/graphql_api_handler.h"
   - "../../include/server/http_server.h"
+  - "../../include/server/route_auth_policy.inc"
   - "../../include/api/graphql.h"
   - "../../include/api/graphql_aql_resolver.h"
+  - "../../include/query/query_resource_limits.h"
+  - "../../include/query/aql_runner.h"
   - "../../include/api/grpc_server.h"
+  - "../../include/api/themisdb_grpc_service.h"
   - "../../include/api/ws_handler.h"
+  - "../../include/storage/rocksdb_wrapper.h"
+  - "../../include/transaction/transaction_manager.h"
   - "../../include/api/api_transport_policy.h"
   - "../../include/api/tracing_middleware.h"
   - "../../include/api/otlp_exporter.h"
+  - "../../proto/themisdb.proto"
   - "../server/http_server.cpp"
+  - "../main_server.cpp"
   - "../server/graphql_api_handler.cpp"
+  - "../storage/rocksdb_wrapper.cpp"
+  - "../transaction/transaction_manager.cpp"
+  - "../query/aql_runner.cpp"
   - "graphql.cpp"
   - "graphql_aql_resolver.cpp"
   - "grpc_server.cpp"
+  - "themisdb_grpc_service.cpp"
   - "ws_handler.cpp"
   - "tracing_middleware.cpp"
   - "otlp_exporter.cpp"
   - "../observability/opentelemetry_tracer.cpp"
   - "../../tests/aql/test_aql_graphql_integration.cpp"
+  - "../../tests/integration/test_graphql_e2e.cpp"
+  - "../../tests/server/test_route_authorization_ingress.cpp"
   - "../../tests/aql/CMakeLists.txt"
   - "../../tests/api/CMakeLists.txt"
 Related_Issue: "#7167 (closes #7091)"
@@ -107,9 +121,14 @@ order keeps the handler ahead of its provider during destruction
 [handler dispatch](../server/http_server.cpp#L9502)).
 
 For a configured engine, `handlePost()` parses the GraphQL document, converts
-request variables, injects AQL resolvers and executes the operation. Both
-`aql` and `aqlMutation` use the same resolver factory/runner path; this API
-surface does not itself add a distinct transaction or commit result.
+request variables, injects AQL resolvers and executes the operation. The schema
+declares `Mutation.aqlMutation` as DML, but
+`makeAqlMutationResolver()` delegates to `makeAqlQueryResolver()`. That resolver
+calls `executeAqlWithLimits()` and the query runner's `AQLParser::parse()` path;
+it does not dispatch the transaction-block parser or
+`executeMultiStatementAql()`. Consequently, this field currently does not
+execute transaction-block DML or persist mutation writes: the schema and runtime
+contract disagree. Both field names can reach the same query executor.
 Resolver AQL failures become executor errors; the normal executor-error
 response includes `errors` and `data` while retaining HTTP 200. In contrast,
 when the engine pointer is null, the resolver returns GraphQL `null` without
@@ -124,6 +143,33 @@ that test source is discovered and registered by the AQL focused-test CMake
 file; the API focused suite separately globs `tests/api/test_*.cpp`
 ([AQL test registration](../../tests/aql/CMakeLists.txt#L161),
 [API test discovery](../../tests/api/CMakeLists.txt#L3)).
+The separately named
+[`tests/integration/test_graphql_e2e.cpp`](../../tests/integration/test_graphql_e2e.cpp)
+uses a `MockGraphQLExecutor` with hard-coded user/product data; it does not
+exercise `GraphQLApiHandler`, the host route, or persisted database state.
+
+**Authorization boundary:** The host's static route policy assigns
+`GraphQLPost` the `data:read` scope, and `GraphQLApiHandler` does not pass a
+verified authorization context to the resolver. `aqlMutation` is currently
+query-only despite its schema declaration, so this field is not a demonstrated
+DML write path. The route still lacks operation/resource/tenant-aware checks;
+any GraphQL field that performs writes must require verified write and resource
+authorization before side effects. The route authorization integration test
+covers `/graphql/schema`, not a read-only principal attempting a field-level
+operation. See the [API Wave 2 authorization task](ROADMAP.md).
+
+**Query-budget boundary:** `handlePost()` calls `Parser::parse(query)` with
+the default `QueryLimits` profile; it does not select `QueryLimits::production()`,
+so the parser's default introspection setting remains enabled. The separate
+complexity score counts GraphQL fields/arguments and gives each AQL field a
+fixed surcharge; it does not score the AQL text itself. A single `aql` field
+with its query argument scores 52, below the low-complexity threshold where
+`max_rows` and `max_memory_bytes` are unlimited. The GraphQL resolver then
+calls `executeAqlWithLimits()`, which runs `executeAql()` before checking its
+timeout, row count, or serialized result size. The memory check serializes the
+already materialized result, so these checks do not bound peak execution
+work or memory and the timeout is not cancellation. The API Wave 2 task tracks
+production profile selection and preventive AQL resource enforcement.
 
 ### Correlation and OTLP export are separate compositions
 
@@ -162,6 +208,25 @@ represents inactive/read-failure cases. Transactional `CreateDocument` returns
 the mutation error to the client but does not itself resolve previously staged
 work. The transaction and protocol error contracts are tracked in
 [transaction ROADMAP](../transaction/ROADMAP.md) and [API ROADMAP](ROADMAP.md).
+
+The built-in host registers `ThemisDBGrpcService` with only the database and
+transaction manager. CRUD methods ignore their `grpc::ServerContext`; the
+service has no injected `AuthMiddleware` or principal-to-policy mapping. Host
+TLS/mTLS configuration protects the transport but does not itself authorize a
+collection, tenant, or operation. The proto document request carries collection,
+key, body and optional transaction ID, not a trusted tenant/principal. Do not
+infer application authorization from an encrypted channel or a client-supplied
+metadata value.
+
+Non-transactional gRPC create/update/delete use `collection/key` directly on
+`RocksDBWrapper`; they do not call `SecondaryIndexManager` or the observed CDC
+capture hook. Transactional paths instead call `putEntity`, `eraseEntity` and
+`readEntityJson` on the transaction object. These are distinct mutation paths,
+not equivalent wrappers over one committed entity contract. The direct path
+also writes version counters separately, as described below. Until host policy,
+index publication, CDC capture and cross-transport key identity are qualified,
+gRPC document success establishes only the selected storage operation—not
+HTTP-equivalent authorization, indexed visibility or changefeed delivery.
 
 For non-transactional reads, `GetDocument` first probes `collection/key`
 and then `entity:collection:key`; the transactional path reads the latter

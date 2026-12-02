@@ -19,6 +19,7 @@ RELEASE_BUILD_MATRIX_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release-b
 RELEASE_MAINLINE_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release-mainline.yml"
 RELEASE_NIGHTLY_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release-nightly.yml"
 REUSABLE_CMAKE_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "reusable-cmake-build.yml"
+PR_BUILD_COMPONENTS_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "reusable-pr-build-components-gate.yml"
 MAINLINE_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "build-mainline.yml"
 MAINLINE_VALIDATION_GATES = REPO_ROOT / ".github" / "workflows" / "reusable-mainline-validation-gates.yml"
 WORDPRESS_PRESS_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release-wordpress-press.yml"
@@ -92,6 +93,17 @@ def extract_release_matrix_lane_slice(workflow_text: str, lane_id: str) -> str:
 
 
 class PreflightReleasePolicyRegressionTests(unittest.TestCase):
+    def test_pr_gate_runs_with_clause_capability_tests_without_skips(self) -> None:
+        workflow = PR_BUILD_COMPONENTS_WORKFLOW.read_text(encoding="utf-8")
+        job = extract_yaml_job_block(workflow, "release-critical-tests")
+
+        self.assertIn("module_aql_test_aql_with_clause_focused", job)
+        self.assertIn("test_aql_with_clause", job)
+        self.assertIn('THEMIS_CTEST_STRICT_EVIDENCE: "1"', job)
+        self.assertIn('THEMIS_CTEST_DISABLE_ON_DEMAND_BUILD: "1"', job)
+        self.assertIn("aql-capability-tests.xml", job)
+        self.assertIn("--no-tests=error", job)
+
     @unittest.skipUnless(
         os.name == "posix" and all(shutil.which(tool) for tool in ("bash", "cmake", "ninja")),
         "requires Bash, CMake and Ninja",

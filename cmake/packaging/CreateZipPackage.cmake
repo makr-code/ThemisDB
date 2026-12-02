@@ -15,6 +15,10 @@ endif()
 if(NOT DEFINED THEMIS_PACKAGE_NAME)
     message(FATAL_ERROR "THEMIS_PACKAGE_NAME not defined")
 endif()
+if(NOT DEFINED THEMIS_EDITION
+    OR NOT THEMIS_EDITION MATCHES "^(MINIMAL|COMMUNITY|ENTERPRISE|MILITARY|HYPERSCALER)$")
+    message(FATAL_ERROR "THEMIS_EDITION must name the package edition")
+endif()
 if(NOT DEFINED THEMIS_INCLUDE_DEVELOPMENT)
     set(THEMIS_INCLUDE_DEVELOPMENT OFF)
 endif()
@@ -156,7 +160,12 @@ endif()
 if(DEFINED THEMIS_RELEASE_RUNTIME_DIRS)
     foreach(_runtime_dir IN LISTS THEMIS_RELEASE_RUNTIME_DIRS)
         if(EXISTS "${THEMIS_SOURCE_DIR}/${_runtime_dir}")
-            file(COPY "${THEMIS_SOURCE_DIR}/${_runtime_dir}" DESTINATION "${_package_root}")
+            themis_release_runtime_dir_excludes(
+                "${_runtime_dir}" _runtime_dir_copy_excludes)
+            file(COPY "${THEMIS_SOURCE_DIR}/${_runtime_dir}"
+                DESTINATION "${_package_root}"
+                ${_runtime_dir_copy_excludes}
+            )
         endif()
     endforeach()
 endif()

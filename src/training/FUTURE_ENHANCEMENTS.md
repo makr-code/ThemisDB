@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-26"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -37,6 +37,9 @@ Exact model backend not verifiable from final document text alone.
 - acceleration-dependent training behavior remains bounded and diagnosable.
 - selected-ID DB training filters before LIMIT and fails if any requested ID is duplicate, absent, malformed, or has empty input/output.
 - AdaLoRA-TT scaling is explicit, orthogonality metadata is measured rather than asserted, and storage writes fail when no engine is configured.
+- Native AdaLoRA training returns a finalized GGUF artifact only. It must not
+  admit, sign, publish, reconcile, or activate the artifact in the serving
+  runtime; those concerns stay behind explicit E2E gates.
 
 ## Required Interfaces
 
@@ -66,6 +69,9 @@ Exact model backend not verifiable from final document text alone.
 - verify the tensor-to-serving handoff with the real serving backend before claiming adapter activation, quality, or latency.
 - keep DB read/convert/train timing separate; never label deterministic synthetic fallback as DB-backed training.
 - preserve the source-neutral consumer contract: AQL and docs.db providers emit identical normalized records, and provider failures never switch to a synthetic or alternate source.
+- Keep signed admission, Raft publication, replica reconciliation, and serving
+  activation as independent acceptance stages rather than treating training
+  export as promotion.
 
 ### Wave B B3: Multi-Task LoRA Training Enablement
 **Priority:** High

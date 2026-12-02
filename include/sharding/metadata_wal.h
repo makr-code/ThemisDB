@@ -22,6 +22,7 @@
 #include <optional>
 #include <vector>
 #include <mutex>
+#include <functional>
 #include <nlohmann/json.hpp>
 
 namespace themisdb {
@@ -123,8 +124,15 @@ public:
     /** @brief Destructor for metadata WAL wrapper. */
     ~MetadataWAL();
     
-    /** @brief Initialize directories and underlying WAL manager instance. */
-    bool initialize();
+    /**
+     * @brief Initialize the WAL and synchronously replay its physical history.
+     * @param on_replay Optional callback for decoded records in WAL order;
+     *                  invoked only during this call, before cache eviction.
+     * @return False on initialization, decoding, or callback failure.
+     * @note Callback side effects are not rolled back; callers should stage
+     *       state until initialization succeeds.
+     */
+    bool initialize(std::function<void(const MetadataWALEntry&)> on_replay = {});
     
     /**
      * @brief Log a PUT operation
@@ -173,6 +181,9 @@ public:
      * @brief Read WAL entries starting from a given LSN
      * @param start_lsn Starting LSN (inclusive)
      * @return Vector of metadata WAL entries
+     * @throws std::runtime_error if the WAL is unavailable or cannot be
+     *         decoded as a complete metadata-domain replay from start_lsn.
+     *         An evicted prefix is an error, including start_lsn (0, 0).
      */
     std::vector<MetadataWALEntry> readEntries(const LSN& start_lsn);
     

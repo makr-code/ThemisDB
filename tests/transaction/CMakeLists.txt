@@ -276,8 +276,11 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_transaction_process_crash_recovery.cpp
         ${THEMIS_ROOT_DIR}/src
     )
 
+    set(_process_crash_test_libs ${TEST_LIBS})
+    list(REMOVE_ITEM _process_crash_test_libs
+        GTest::gtest_main GTest::gmock gmock::gmock)
     target_link_libraries(test_transaction_process_crash_recovery PRIVATE
-        ${TEST_LIBS}
+        ${_process_crash_test_libs}
         GTest::gtest
         RocksDB::rocksdb
         spdlog::spdlog
@@ -539,6 +542,10 @@ function(themis_register_transaction_autofocused_tests)
     foreach(_src IN LISTS _transaction_autogen_sources)
         if(_src MATCHES ".*/test_transaction_(chaos|stress|timeout_determinism)\\.cpp$" OR
            _src MATCHES ".*\\\\test_transaction_(chaos|stress|timeout_determinism)\\.cpp$")
+            continue()
+        endif()
+        if(_src MATCHES ".*/test_transaction_occ\\.cpp$" OR
+           _src MATCHES ".*\\\\test_transaction_occ\\.cpp$")
             continue()
         endif()
         if(_src MATCHES "test_transaction_isolation\\.cpp$")

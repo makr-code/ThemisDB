@@ -3031,7 +3031,6 @@ set(THEMIS_CORE_SOURCES
     ../src/sharding/operational_metrics.cpp
     ../src/sharding/sharding_manager_edition.cpp
     ../src/sharding/slo_monitor.cpp
-    ../src/sharding/lora_artifact_distribution.cpp
 
     # Hardware acceleration (core abstraction layer - always included)
     ../src/acceleration/compute_backend.cpp
@@ -6446,16 +6445,21 @@ install(DIRECTORY ${THEMIS_ROOT_DIR}/include/
 if(DEFINED THEMIS_RELEASE_RUNTIME_DIRS)
     foreach(_themis_runtime_dir IN LISTS THEMIS_RELEASE_RUNTIME_DIRS)
         if(EXISTS "${THEMIS_ROOT_DIR}/${_themis_runtime_dir}")
+            themis_release_runtime_dir_excludes(
+                "${_themis_runtime_dir}" _themis_runtime_dir_install_excludes)
+
             if(UNIX AND NOT APPLE AND _themis_runtime_dir STREQUAL "config")
                 install(DIRECTORY "${THEMIS_ROOT_DIR}/${_themis_runtime_dir}/"
                     DESTINATION etc/themisdb
                     COMPONENT runtime
+                    ${_themis_runtime_dir_install_excludes}
                     OPTIONAL
                 )
             else()
                 install(DIRECTORY "${THEMIS_ROOT_DIR}/${_themis_runtime_dir}/"
                     DESTINATION ${_themis_runtime_dir}
                     COMPONENT runtime
+                    ${_themis_runtime_dir_install_excludes}
                     OPTIONAL
                 )
             endif()

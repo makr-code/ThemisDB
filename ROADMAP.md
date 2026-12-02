@@ -15,10 +15,10 @@ Human_Author: "ThemisDB Contributors"
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] Issue  [P] PR  [?] blocked  [!] unclear -->
 
 **Version:** 2.4.0-alpha  
-**Last Updated:** 2026-12-01 (Agent Skills and Excerpt planned as separate modules with host-coordinated integration; source-backed status summary below reflects the 2026-11-09 reconciliation: STO-01/STO-10 source-backed implementation status synchronized; STO-07 and storage evidence gates remain open; TST-03 Geo, Timeseries, Process, Temporal, Storage, Index, Transaction, Query, Security, Metadata, Sharding, Performance, RAG, 66 LLM registrations, three remaining LLM provider variants, tensor shard-summary aliases, adaptive targets, 22 GPU targets, 13 exporter targets, GPU graph traversal, process-discovery, AdvancedCacheManager, process-mining-pattern, anomaly-detection, CEP, columnar-execution, expert-system, forecasting, LLM-process-analyzer, streaming-join, streaming-window, API interface/API-key authenticator, BaseEntity, Base reload-regression, 25 ingestion, 16 Network, 12 CDC, seven Auth targets, and two Plugin targets consolidated; Windows Debug profile multiple focused registrations reduced from 71 to 1 shared test runner; non-modular profile now has 278 multi-target sources and baseline review remains open; audit-derived production-readiness roadmap pointer and RotatE target clarification; Wave C evidence reviewed 2026-11-09; access_model Wave B and readiness claims reconciled to current source evidence)
+**Last Updated:** 2026-12-02 (Agent Skills and Excerpt planned as separate modules with host-coordinated integration; source-backed status summary below reflects the 2026-11-09 reconciliation: STO-01/STO-10 source-backed implementation status synchronized; STO-07 and storage evidence gates remain open; TST-03 Geo, Timeseries, Process, Temporal, Storage, Index, Transaction, Query, Security, Metadata, Sharding, Performance, RAG, 66 LLM registrations, three remaining LLM provider variants, tensor shard-summary aliases, adaptive targets, 22 GPU targets, 13 exporter targets, GPU graph traversal, process-discovery, AdvancedCacheManager, process-mining-pattern, anomaly-detection, CEP, columnar-execution, expert-system, forecasting, LLM-process-analyzer, streaming-join, streaming-window, API interface/API-key authenticator, BaseEntity, Base reload-regression, 25 ingestion, 16 Network, 12 CDC, seven Auth targets, and two Plugin targets consolidated; Windows Debug profile multiple focused registrations reduced from 71 to 1 shared test runner; non-modular profile now has 278 multi-target sources and baseline review remains open; audit-derived production-readiness roadmap pointer and RotatE target clarification; Wave C evidence reviewed 2026-11-09; access_model Wave B and readiness claims reconciled to current source evidence; AQL mutation DML reclassified as prototype pending the v2.5.0 production gate)
 **Distributed knowledge evidence update (2026-11-19):** 110 test declarations exist in 9 module test sources, but execution remains unverified; graph synchronization, durable recovery, and representative-hardware p95/p99 evidence are not implemented or established. See `src/distributed_knowledge/ROADMAP.md`.
 **Scope:** Aggregated roadmap across tracked modules in `src/` (improved scanner pipeline Phase 1–6 complete; Phase 1–6 execution contract evidence closure COMPLETE). Wave C (Security Production Validation) remains open: the 2026-10-01 manifest records C1/C2 as successful, C3 sustained-load evidence as pending, C4 compliance sign-off as in progress, and `overall_status` as open. The latest `gate-wave-closure.yml` develop run [41036260560](https://github.com/makr-code/ThemisDB/actions/runs/41036260560) succeeded structural manifest validation only; artifact `12967483854` (digest `sha256:159a15db1d236c2b6992b5ca8ede4c6f01289752bc0f76bb3d93746822f8b33e`, expires 2026-11-29) is not C3/C4 evidence. See `audit/evidence/waves/manifests/security_wave_c_integrated_evidence_chain_2026-10-01.md`. GA promotion also remains gated by unresolved Wave-A/B evidence and final human sign-off at `docs/governance/GA_PROMOTION_SIGN_OFF.md` §9. **The Q3 quarterly pentest workflow run 36261285860 produced simulated results only, not an executed pentest/vendor assessment; PENTEST-Q3-001 remains HIGH OPEN and PENTEST-Q3-002/003/004 remain OPEN without verified dispositions. See `security/pentest/GA_PENTEST_EVIDENCE_BUNDLE.md`.**
-**Documentation reconciliation:** 2026-11-30; prior inventory counts are historical and require refresh against the merged build.
+**Documentation reconciliation:** 2026-12-02; prior inventory counts are historical and require refresh against the merged build.
 <!--
 AI_Used: true
 AI_Models: unknown
@@ -948,6 +948,12 @@ Decision: `audit/ADR_DIS-05_CANONICAL_2PC_COORDINATOR.md` selects `TwoPhaseCommi
     Resolve whether optional local `CrashRecoveryManager` has a valid role
     before migrating it: its undo semantics are not interchangeable with
     RocksDB transaction recovery. Preserve Raft rewrite/truncation semantics.
+    The bounded MetadataShard WAL-U1 block now keeps `enable_persistence=false`
+    as the intentional volatile mode, while enabled persistence blocks
+    initialize/start/operations on configuration, WAL-domain, snapshot or replay
+    failure. Failed recovery does not delete or reinterpret existing files.
+    Real close/reopen and deterministic failure paths are registered as
+    `MetadataWALRecoveryFocusedTests`; wider migration remains open.
   - **Phase 4 — integration:** migrate consumers in separately reviewable
     batches, including 2PC participants and coordinators, Raft journal and
     term, replication/CDC and retention consumers. For every batch prove the
@@ -1666,15 +1672,15 @@ Audit method:
 
 ## § AQL 2.0.0 Feature Roadmap — Complete Language Standard
 
-**Status:** 🔵 **PLANNED** — Detailed implementation roadmaps ready; Phase 1 kickoff pending team assignment
-**Target Release:** Q4 2026 (18–23 weeks)  
+**Status:** [!] Parser/validation scaffolding and executor prototype exist; production DML and transaction guarantees remain blocked by the query-module P0 gate.
+**Target Release:** v2.5.0 after the production acceptance gate in `src/query/ROADMAP.md`  
 **Scope:** Full AQL standard coverage (Mutations, DDL, Geospatial, FTS)
 
 ### Master Roadmap & Feature Roadmaps
 
 | Feature | Duration | Roadmap | Status | Remarks |
 |---------|----------|---------|--------|---------|
-| **Mutations (INSERT/UPDATE/DELETE/REPLACE/REMOVE/UPSERT)** | 12–15 weeks | [src/query/AQL_MUTATIONS_ROADMAP.md](src/query/AQL_MUTATIONS_ROADMAP.md) | 🟡 Phase 1 Complete | Phase 1 (Parser + AST + Tokenizer + Safety) done 2026-07-15; Phases 2-5 pending |
+| **Mutations (INSERT/UPDATE/DELETE/REPLACE/REMOVE/UPSERT)** | P0 gate | [src/query/AQL_MUTATIONS_ROADMAP.md](src/query/AQL_MUTATIONS_ROADMAP.md) | [!] Prototype only; not production-ready | Plans omit mutation payloads/keys/predicates; executor uses placeholders/no-op steps; no in-tree RocksDB adapter or storage-native atomic commit; mock-only tests. See `src/query/ROADMAP.md`. |
 | **DDL (CREATE/DROP/ALTER COLLECTION/INDEX/VIEW)** | 4–6 weeks | [Pending] | 🔵 Planned | Team B assignment; depends on Phase 1 Mutations parser |
 | **Geospatial (ST_* parser integration)** | 2–3 weeks | [Pending] | 🔵 Planned | 70% existing functions; focus on parser integration (**-2 weeks vs. original estimate**) |
 | **FTS (Full-text search enhancement)** | 2–3 weeks | [Pending] | 🔵 Planned | Team C assignment; parallel with Geospatial |

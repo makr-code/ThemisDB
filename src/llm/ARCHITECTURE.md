@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -429,6 +429,19 @@ local artifact completion, runtime residency and cluster activation are
 different outcomes. Its worker count is bounded, but the inspected enqueue path
 has no queue-capacity check and queued items retain training data.
 
+Artifact finalization rejects malformed or empty GGUF, zero tensor descriptors,
+non-LoRA `adapter.type`, missing architecture, mismatched adapter/base identity,
+and provenance that fails the configured verification policy. The adapter ID
+and each base-model identity field present in the validated safetensors metadata
+must match the GGUF metadata. The GGUF parser
+reads metadata and tensor descriptors with `no_alloc=true`; it does not read or
+authenticate tensor bytes. The final GGUF file hash is recorded only in the
+local convenience manifest, so neither that hash nor signed GGUF metadata proves
+that converted tensor bytes are equivalent to the signed safetensors tensors.
+Any future Raft manifest must bind the downloaded file digest for transfer
+integrity, while converter-output equivalence remains a separate admission
+requirement.
+
 [MultiLoRAManager](multi_lora_manager.cpp) rejects same-ID registration
 conflicts using canonical path, SHA-256, base, scale and load options. It hashes
 the file under its mutex, including at model binding; the files and parent
@@ -444,23 +457,16 @@ similarity without an exact tenant/model/adapter metadata partition and
 requires external isolation. Cache-hit authorization and freshness across
 revoke/replacement remain requirements before wrapper caching can be restored.
 
-The standalone [AdapterSyncManager](lora_framework/adapter_sync_manager.cpp#L148)
-loads complete weights, sends a copied payload to peers, and counts successful
-transfers; it is not a Raft publication protocol. All peers fail when transport
-is unavailable rather than counting a localhost no-op as a successful sync.
-On shutdown timeout a detached join watcher may still be waiting for the worker
-that captured `this`, so worker lifetime after owner destruction needs
-verification. A successful transfer is not a cluster durability guarantee.
-No production construction was found in the inspected `src` references.
-The sharding [distribution manager](../sharding/lora_artifact_distribution.cpp#L421)
-records receipts, while `TransferBlob`/`VerifyBlob` are proto declarations with
-no implementation found in the inspected RPC client/server. Raft now has an
-optional DB committed-prefix callback
-([composition](../sharding/raft_shard_manager.cpp#L104)); this does not
-establish a LoRA manifest state machine or consumer reconciliation.
-The owner fencing, verified blob pull, activation and restart protocol remains
-the [roadmap](ROADMAP.md) target, not a deployed distributed knowledge path.
-No multi-node, restart, or throughput result is implied by this inspection.
+**LoRA distribution status:** the standalone HTTP push sender and the separate
+in-memory shard distribution path have been removed. The generic
+`SecureTransportClient` remains available to its non-LoRA transport consumers;
+`LoRAStorageService` and `AdapterConsistencyChecker` remain available for local
+workflows. No Raft manifest state machine, blob reconciler, or distributed
+activation path is implemented, so cross-shard LoRA distribution is
+unavailable. The planned owner fencing, verified blob pull, activation and
+restart protocol is tracked in the
+[AdaLoRA/Raft plan](../../ai_working/E2E_ADALORA_RAFT_SHARD_PLAN.md); this
+status is not evidence of multi-node, restart, or throughput behavior.
 
 ## Schnittstellen
 
@@ -538,16 +544,21 @@ submit through it.
 
 ## LoRA training-data snapshot provenance (WP H)
 
-Every LoRA/AdaLoRA adapter trained through
-`LoRAOrchestrator::createAdapterFromSnapshot()` or
-`LoRAOrchestrator::regenerateAdapter()` can carry a hash-only fingerprint
+LoRA/AdaLoRA adapters trained through
+`LoRAOrchestrator::createAdapterFromSnapshot()` carry a hash-only fingerprint
 of the records read for training. Signing depends on the configured policy.
 The training data itself is not written into adapter metadata. This is not
 yet a reproducible snapshot guarantee under concurrent writers.
 
 - **Snapshot source and guarantee**
   (`include/llm/lora_framework/training_snapshot.h`).
-  - Records live in `MVCCStore` under `lora_ds:<collection>:<record_key>`.
+  - Records live in `MVCCStore` under
+    `lora_tenant_ds:v2:<hex tenant_id>:<hex collection>:<record_key>`, where each
+    component is the lowercase hexadecimal encoding of its UTF-8 bytes.
+    Tenant IDs must be nonempty valid UTF-8, at most 256 bytes, without ASCII
+    control characters. No old unscoped key or selector fallback is provided.
+    The reader is constructed with an explicit tenant and rejects selectors
+    and fingerprints for another tenant before acquiring a pin.
     Each value is a JSON sample (`input`/`output`/`context`); an empty value
     is a tombstone.
   - `TrainingSnapshotReader::capture()` takes one fresh HLC tick T, pins T,
@@ -571,7 +582,7 @@ yet a reproducible snapshot guarantee under concurrent writers.
     `0x00‖len‖collection‖len‖key‖u64be(version_ts)‖sha256(value bytes)`,
     sorted by key. Inner nodes are `SHA256(0x01‖L‖R)`; an odd node is
     promoted unchanged.
-  - The fingerprint also includes `record_count`, the canonical selector JSON
+  - The fingerprint also includes `tenant_id`, `record_count`, the version 2 canonical selector JSON
     and its SHA-256, `split_seed` and `holdout_fraction`.
 - **GC retention** (`include/storage/mvcc_snapshot_pins.h`).
   - `MVCCSnapshotPinRegistry` stores leases durably under
@@ -605,13 +616,13 @@ yet a reproducible snapshot guarantee under concurrent writers.
     the guard themselves; the pruner holds it across selection and deletion.
   - A pin cannot bring back versions that were already pruned. New capture
     issues its timestamp and publishes its pin under the same GC interlock.
-    Snapshot-backed training and regeneration reject absent or in-memory
-    pins. Verification with `acquire_pin=true` fails when no registry is
+    Snapshot-backed training rejects absent or in-memory pins.
+    Verification with `acquire_pin=true` fails when no registry is
     bound. Persistent pin acquisition and release use synchronous WAL.
   - The lease of a successful job is kept and recorded in the artifact
     (`snapshot_lease_id`); `releaseSnapshotPin()` frees it.
 - **Metadata binding** (`include/llm/lora_framework/adapter_provenance.h`).
-  - The `themis.training.snapshot.*` keys are `collection`, `hlc_ts`,
+  - The `themis.training.snapshot.*` keys are `tenant_id`, `collection`, `hlc_ts`,
     `query`, `query_sha256`, `record_count`, `merkle_root`, `split_seed`,
     `holdout_fraction` and `pinned`.
   - These keys are written to the safetensors `__metadata__`, then signed in
@@ -635,17 +646,84 @@ yet a reproducible snapshot guarantee under concurrent writers.
     (`require_signed_hot_load`).
   - All policy flags default to `true` (fail closed). An invalid signature is
     always rejected.
-  - `regenerateAdapter(source, {base_model, ...})` first verifies the source
-    adapter. It then re-reads the data at `hlc_ts` under a new pin and
-    recomputes the Merkle root. It aborts **before training** with
-    `SnapshotUnavailable` (data pruned) or `FingerprintMismatch`, and has no
-    fallback.
+  - Regeneration always fails closed: the adapter registry is not tenant-scoped.
+    The artifact tenant is never accepted as a caller identity. HttpServer's
+    training route and the standalone handler's snapshot route remain
+    unavailable; the standalone handler still accepts inline samples.
 - **Known gaps.**
+  - The tenant argument is a namespace, not authentication or authorization.
+    Trusted callers must authorize collection and adapter access independently.
+    The adapter/job registry is not tenant-scoped; snapshot scoping alone does
+    not make the orchestrator safe for mutually untrusted tenants.
+  - Reader-generated pins use a prefix-disjoint, hex-encoded tenant owner
+    namespace; `releasePin(lease_id)` compares that prefix and deletes under
+    the registry lock (durably for persistent registries). Readers for the
+    same tenant share a namespace.
+    Owner tags are not authentication: caller authorization and privileged
+    direct registry access remain necessary. Old unmarked pins are not released
+    by readers and require separate privileged operational cleanup.
+    This change has not been built or tested.
   - Durable reproducibility across concurrent writes requires a commit barrier
     or an equivalent durable snapshot contract, including all writer paths.
   - GGUF tensor bytes are not covered by the signature; only the safetensors
     tensor hash is signed, and the manifest records `gguf_sha256`.
   - Adapters trained from inline/AQL datasets carry no snapshot reference.
+
+### Snapshot tenant change: local verification (2026-12-02)
+
+The shared worktree was not reset and no shared build directory was used.
+The scoped C++ impact search was textual, not semantic: CppTools and
+`tool_search` were unavailable. The search covered C/C++ sources, headers,
+tests, benchmarks and tools for `SnapshotSelector`, `TrainingSnapshotReader`,
+`createAdapterFromSnapshot`, and `regenerateAdapter`; generated Doxygen is
+not an API authority.
+
+The following commands use the existing vcpkg installation read-only and an
+isolated `F:` build. The Visual Studio setup printed environment errors;
+CMake applied its direct MSVC path fallback and configured successfully.
+
+```powershell
+& $env:ComSpec /c 'set VSCMD_SKIP_SENDTELEMETRY=1 && call "C:\Program Files\Microsoft Visual Studio\2022\Professional\VC\Auxiliary\Build\vcvars64.bat" & cmake --preset vscode-windows-release -B F:/themis-snapshot-tenant-20261202-1524 -DVCPKG_MANIFEST_MODE=OFF -DTHEMIS_AUTO_BOOTSTRAP_DEPS=OFF -DTHEMIS_ENABLE_COMPILER_CACHE=OFF -DTHEMIS_ENABLE_GPU=OFF -DTHEMIS_ENABLE_VULKAN=OFF -DTHEMIS_BUILD_TESTS=ON -DTHEMIS_BUILD_BENCHMARKS=OFF -DTHEMIS_TESTS_EXCLUDE_FROM_ALL=ON'
+& $env:ComSpec /c 'set VSCMD_SKIP_SENDTELEMETRY=1 && call "C:\Program Files\Microsoft Visual Studio\2022\Professional\VC\Auxiliary\Build\vcvars64.bat" & cmake --build F:/themis-snapshot-tenant-20261202-1524 --target module_llm_test_lora_training_snapshot_provenance_focused module_server_test_lora_api_handler_focused_focused --parallel 4'
+ctest --test-dir F:/themis-snapshot-tenant-20261202-1524 -R 'test_lora_training_snapshot_provenance_LlmFocusedTests|test_lora_api_handler_focused_server_FocusedTests' --output-on-failure --timeout 120
+& $env:ComSpec /c 'set VSCMD_SKIP_SENDTELEMETRY=1 && call "C:\Program Files\Microsoft Visual Studio\2022\Professional\VC\Auxiliary\Build\vcvars64.bat" & cmake --build F:/themis-snapshot-tenant-20261202-1524 --target module_llm_test_lora_training_snapshot_provenance_focused module_server_test_lora_api_handler_focused_focused --parallel 8'
+ctest --test-dir F:/themis-snapshot-tenant-20261202-1524 -R 'test_lora_training_snapshot_provenance_LlmFocusedTests|test_lora_api_handler_focused_server_FocusedTests' --output-on-failure --timeout 300
+```
+
+The first focused target build required 1,382 steps and was stopped; CTest then
+attempted its on-demand build and the first test timed out after 120 seconds
+before execution. The second test was stopped during its on-demand build.
+The resumed eight-worker build succeeded and CTest reported 2/2 targets passed.
+The server executable contained zero tests, so that target is not test
+evidence. The LLM process completed successfully, but its wrapper suppressed
+individual GoogleTest results. A subsequent direct filtered execution passed
+47 LLM cases, including cross-tenant isolation and rejection of unscoped or
+tampered selectors. A manually linked handler executable using a matching
+GoogleTest registry ran 16 tests successfully, including the missing-tenant
+503 case. Four HTTP tests against a separately linked mixed build yielded one
+pass and three failures; neither run is clean HTTP-server qualification.
+The five changed LLM/server implementation and
+test translation units were compiled directly from the isolated
+`compile_commands.json` with the following command (not a link or test):
+
+```powershell
+@'
+import json, os, subprocess, sys
+root = 'F:/themis-snapshot-tenant-20261202-1524'
+items = json.load(open(root + '/compile_commands.json', encoding='utf-8'))
+names = {'training_snapshot.cpp', 'lora_orchestrator.cpp', 'lora_api_handler.cpp', 'test_lora_training_snapshot_provenance.cpp', 'test_lora_api_handler_focused.cpp'}
+failed = False
+for item in items:
+    if item['file'].replace('\\', '/').rsplit('/', 1)[-1] not in names:
+        continue
+    os.makedirs(os.path.dirname(item['output']), exist_ok=True)
+    print('COMPILE', item['file'], flush=True)
+    rc = subprocess.call(item['command'], cwd=item['directory'], shell=True)
+    print('RESULT', rc, flush=True)
+    failed |= rc != 0
+sys.exit(1 if failed else 0)
+'@ | & $env:ComSpec /c 'set VSCMD_SKIP_SENDTELEMETRY=1 && call "C:\Program Files\Microsoft Visual Studio\2022\Professional\VC\Auxiliary\Build\vcvars64.bat" & python -'
+```
 
 ## Nicht-Ziele
 

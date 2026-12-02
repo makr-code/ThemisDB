@@ -62,7 +62,6 @@ tests/test_acceleration_regression.cpp
 tests/test_access_control_abac.cpp
 tests/test_access_control_injection.cpp
 tests/test_access_control.cpp
-tests/test_adapter_sync.cpp
 tests/test_adaptive_cache_fuzz.cpp
 tests/test_adaptive_cache_integration.cpp
 tests/test_adaptive_cache_phase1.cpp

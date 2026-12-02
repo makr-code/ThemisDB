@@ -1,7 +1,27 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-08-05"
+Last Updated: "2026-12-02"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "unknown"
+Source_Level: "level2"
+SOT_Domain: "module-behavior"
+Canonical_References:
+  - "../../src/query/ROADMAP.md"
+  - "../../src/query/AQL_MUTATIONS_ROADMAP.md"
+  - "../../src/query/ARCHITECTURE.md"
+---
+
+> Exact model backend not verifiable from final document text alone.
+
 # AQL v2.0.0 Complete Feature Roadmap — Consolidated
 
 **Document Type:** Level 2 (Aggregated Developer Summary)  
-**Last Updated:** 2026-08-05T17:19:39Z  
+**Last Updated:** 2026-12-02
 **Source Level & SOT Domain:** Module behavior & implementation status  
 **Canonical References:**
 - Level 0 (L0): `src/query/ROADMAP.md` (master query roadmap)
@@ -13,7 +33,7 @@
 
 ## Purpose
 
-This document consolidates **five feature-specific AQL roadmaps** into a single unified source of truth for v2.0.0 language delivery. It serves as the master index for all AQL enhancement work, dependency tracking, and release coordination.
+This Level 2 document aggregates **five feature-specific AQL roadmaps** for navigation and release coordination; module-local roadmaps remain the source of truth. The current mutation status below follows `src/query/ROADMAP.md` and `src/query/AQL_MUTATIONS_ROADMAP.md`, which supersede this document's original v2.0.0 delivery claims.
 
 **Unified Roadmaps Consolidated:**
 1. AQL Mutations (INSERT/UPDATE/REPLACE/REMOVE/UPSERT)
@@ -28,7 +48,7 @@ This document consolidates **five feature-specific AQL roadmaps** into a single 
 
 | Feature | Phase 1 | Phase 2 | Phase 3 | Phase 4 | Phase 5 | Phase 6+ | Status | v2.0.0 | Evidence Link |
 |---------|---------|---------|---------|---------|---------|----------|--------|--------|---|
-| **Mutations** (INSERT/UPDATE/REPLACE/REMOVE/UPSERT) | ✅ | ✅ | ✅ | ✅ | ✅ | — | ✅ COMPLETE | ✅ v2.0.0 | `src/query/AQL_MUTATIONS_ROADMAP.md` |
+| **Mutations** (INSERT/UPDATE/REPLACE/REMOVE/UPSERT) | ✅ | ✅ | [!] | [!] | [!] | — | [!] Prototype only; production gate open | ❌ Not production-verified | `src/query/AQL_MUTATIONS_ROADMAP.md` |
 | **DDL** (CREATE/DROP COLLECTION/INDEX/VIEW) | ✅ | ✅ | ✅ | ✅ | — | 📋 Phase 2 (optimizer hints) | ✅ COMPLETE | ✅ v2.0.0 | `src/query/AQL_DDL_ROADMAP.md` |
 | **Geospatial** (ST_Distance, ST_Contains, ST_Within) | ✅ P1 | 📋 P2 (optimizer) | 📋 P3 (advanced ops) | — | — | — | 🟡 PHASE 1 COMPLETE | 🟢 v1.0 | `src/query/AQL_GEOSPATIAL_ROADMAP.md` |
 | **LLM Integration** (NL → AQL) | ✅ | ✅ | 🔄 P3 in progress | 🔄 P4 in progress | — | — | 🟡 PHASE 2 COMPLETE | 📋 v2.0.0+ | `src/query/AQL_LLM_INTEGRATION_CONTRACT.md` |
@@ -44,29 +64,29 @@ This document consolidates **five feature-specific AQL roadmaps** into a single 
 
 **Canonical Source:** [`src/query/AQL_MUTATIONS_ROADMAP.md`](../../src/query/AQL_MUTATIONS_ROADMAP.md)
 
-**Status:** ✅ **COMPLETE** (v2.0.0, 2026-07-15)
+**Status:** [!] **Prototype only; not production-ready** (verified 2026-12-02)
 
 **Implementation Summary:**
-- All five DML statements implemented with full ACID semantics
-- Transaction block integration (BEGIN...COMMIT) with atomic multi-statement batching
-- Deterministic error handling with mutation-specific error codes
-- 72 test cases (parser, semantic, execution, transaction, performance)
-- Full backward compatibility with read-only AQL
+- Mutation AST parsing, validation, translator, and executor scaffolding exist.
+- The execution plan omits parsed documents, target keys, and predicate operands; executor paths use placeholder values/keys and no-op serialization, validation, locking, and index updates.
+- The transaction wrapper writes through immediately and has best-effort undo only; no in-tree RocksDB adapter or storage-native atomic commit was found.
+- Mutation execution and transaction tests use mocks and do not verify persisted RocksDB state, index consistency, or close/reopen behavior.
+- `POST /query/aql` remains query-only.
 
 **Delivery Evidence:**
-- Phase 1: Parser & Tokenizer enhancement ✅ 2026-07-15
-- Phase 2: Safety & Semantic Validation ✅ 2026-07-15
-- Phase 3: Translation & Execution Plan ✅ 2026-07-15
-- Phase 4: Transaction Support & Atomicity ✅ 2026-07-15
-- Phase 5: Testing, Performance & Documentation ✅ 2026-07-15
+- Phase 1: Parser and tokenizer scaffolding present.
+- Phase 2: Safety and structural validation scaffolding present.
+- Phase 3: Translation/executor prototype; production values and RocksDB integration remain open.
+- Phase 4: Undo-log prototype; durable atomicity and rollback-failure handling remain open.
+- Phase 5: Mock-based tests/docs present; production integration and measured performance remain open.
 
-**Next Steps:** Migration guide (Target: Q4 2026), security audit (Target: Q4 Week 1)
+**Next Steps:** Complete the P0 acceptance in `src/query/ROADMAP.md` before treating AQL mutations as a supported write API.
 
 **Cross-References:**
-- `src/query/mutation_executor.cpp` — executor implementation
-- `src/query/aql_mutation_validator.cpp` — validation logic
-- `tests/query/test_aql_ddl_phase2.cpp` — 32+ test cases
-- Transaction coordinator: `docs/architecture/transaction_coordinators.md`
+- `src/query/mutation_executor.cpp` — prototype executor; inspect placeholder and no-op steps
+- `src/query/aql_mutation_translator.cpp` — AST-to-plan translation
+- `tests/aql/test_aql_mutations_executor.cpp` — mock storage tests
+- `tests/aql/test_aql_mutations_phase4.cpp` and `test_aql_mutations_phase5.cpp` — mock-based transaction/executor tests
 
 ---
 
@@ -337,7 +357,7 @@ src/query/ ← src/aql/
 - [x] `src/query/AQL_CONSOLIDATION_INDEX.md` — Cross-module reference guide
 
 ### Level 1 (Module Documentation)
-- [x] `src/query/AQL_MUTATIONS_ROADMAP.md` — INSERT/UPDATE/REPLACE/REMOVE/UPSERT (✅ Complete)
+- [!] `src/query/AQL_MUTATIONS_ROADMAP.md` — parser/validation and prototype executor exist; production P0 gate remains open
 - [x] `src/query/AQL_GEOSPATIAL_ROADMAP.md` — ST_* spatial functions (✅ Phase 1, 📋 Phase 2 pending)
 - [x] `src/query/AQL_LLM_INTEGRATION_CONTRACT.md` — LLM integration boundary (✅ Complete)
 - [x] `src/query/AQL_DDL_ROADMAP.md` — Data Definition Language (✅ Complete)
@@ -389,7 +409,7 @@ src/query/ ← src/aql/
 - [x] Status for each feature clear and traceable to Phase 1-6 work
 - [x] Performance gates documented (GATE-OPT-01..06, GATE-VEC-01..02, GATE-FED-01, GATE-FTS-01)
 - [x] Per-roadmap checklist:
-  - [x] AQL_MUTATIONS_ROADMAP.md: Verified complete (Phase 1-5 ✅ 2026-07-15)
+  - [!] AQL_MUTATIONS_ROADMAP.md: parser/validation and prototype artifacts exist; production P0 gate remains open
   - [x] AQL_GEOSPATIAL_ROADMAP.md: Phase 1 ✅ (26 tests, 2026-07-27), Phase 2 pending (Q3 2026)
   - [x] AQL_LLM_INTEGRATION_CONTRACT.md: Phase 1-2 ✅ (2026-06-18), Phase 3-4 in progress
   - [x] AQL_DDL_ROADMAP.md: Planning phase documented (✅ Complete 2026-07-22)

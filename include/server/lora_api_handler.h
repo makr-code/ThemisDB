@@ -128,8 +128,7 @@ private:
      * @brief POST /api/v1/llm/lora/adapters: submit a real training job.
      *
      * Body: `adapter_id` plus either `dataset_id` (+ optional `limit`, default
-     * 10000) — trained via LoRAOrchestrator::createAdapterFromSnapshot() on a
-     * pinned MVCC snapshot of `lora_ds:<dataset_id>:*` — or inline `samples`
+     * 10000) — rejected because this handler lacks a verified tenant — or inline `samples`
      * (`[{input, output, context?}]`, ≥ 2; signed but without snapshot
      * reference).  Optional `rank`/`alpha`; `base_model`, if given, must equal
      * the configured training base model.
@@ -288,13 +287,11 @@ private:
 
     /**
      * @brief POST /api/v1/llm/lora/adapters/{source_id}/regenerate (admin):
-     *        retrain the source adapter's pinned training snapshot on another
-     *        base model via LoRAOrchestrator::regenerateAdapter().
+     *        fails closed until the adapter registry is tenant-scoped.
      *
      * Body: `{"target_adapter_id", "base_model", "base_model_gguf",
      * "base_model_gguf_sha256"?, "rank"?, "alpha"?}`.  Returns 202 with the
-     * job id; 422/503 if the job failed before training (e.g. snapshot pruned
-     * or fingerprint mismatch, missing backend/signer).
+     * job failure; no training is started.
      */
     http::response<http::string_body> handleRegenerateAdapter(
         const http::request<http::string_body>& req);

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-05-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -10,7 +10,7 @@ Human_Review: false
 Human_Author: "unknown"
 Source_Level: "level1"
 SOT_Domain: "module-behavior"
-Canonical_References: "include/timeseries/; src/timeseries/; tests/timeseries/CMakeLists.txt; benchmarks/timeseries/CMakeLists.txt"
+Canonical_References: "include/timeseries/; src/timeseries/; include/storage/rocksdb_wrapper.h; src/storage/rocksdb_wrapper.cpp; src/storage/ROADMAP.md; tests/timeseries/CMakeLists.txt; benchmarks/timeseries/CMakeLists.txt"
 ---
 
 > Exact model backend not verifiable from final document text alone.
@@ -51,13 +51,20 @@ readiness or end-to-end integration.
   only if a host instantiates that handler; no `TSStore::setAutoBuffer` call
   or production buffer-handler registration was found in `src/`. Do not
   describe this as a wired production path until a real owner is identified.
+  On its standard unbuffered path, TSStore writes through the borrowed raw
+  `TransactionDB` with fresh `rocksdb::WriteOptions`; it does not inherit the
+  wrapper's shared per-write options or `force_sync_on_write`. Coordinate
+  effective WAL/sync settings with the [storage durability task](../storage/ROADMAP.md).
+  Acceptance must distinguish successful `DB::Write`, explicit sync policy,
+  queue acceptance and post-restart persistence; an HTTP 201 or successful
+  `Result<void>` alone is not power-loss-durability evidence.
   Add registered tests for direct write failure, batch-flush failure,
   concurrent producers during stop, final-flush failure, and restart both
   with and without explicit WAL persistence; verify caller-visible outcomes,
-  retained/replayed points, the approved caller/tenant gate, and
-  configured/observable memory and time bounds. Verify a failed storage write
-  cannot move an enabled late-arrival watermark past data that was not
-  committed.
+  retained/replayed points, the approved caller/tenant gate, effective
+  configured write options, and configured/observable memory and time bounds.
+  Verify a failed storage write cannot move an enabled late-arrival watermark
+  past data that was not committed.
   Preserve existing HTTP responses unless compatibility is explicitly
   approved.
 

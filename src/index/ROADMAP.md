@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-02"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -62,6 +62,15 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   create a `WriteBatchWrapper` and delegate to these methods; this therefore
   affects single entity writes such as HTTP `EntityApiHandler::handlePut`,
   not only caller-created multi-item batches.
+  Both overloads read the previous entity through statusless `db_.get`, which
+  maps backend read failures to the same `nullopt` as confirmed absence. Put
+  then skips old-index cleanup when the read fails or the prior entity cannot
+  be decoded. Erase enters a fallback cleanup path on an absent or undecodable
+  entity, but that path scans only regular/composite,
+  range and partial keys; sparse, geo, TTL and fulltext entries are not
+  removed there. Its void `scanPrefix` calls also log and discard iterator
+  failures while the wrapper can still return success and commit the primary
+  deletion.
   Define one concurrency/uniqueness protocol across supported direct, batch,
   transaction and multi-manager writers, including failure and migration of
   existing inconsistent indexes. Account for staged deletes, duplicate keys,
@@ -74,6 +83,9 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   injected read/staging/commit errors and reopen preserve entity/index
   agreement and uniqueness. Use real RocksDB, inspect index entries and query
   results, and exercise both HTTP single-entity and batch callers.
+  Inject prior-entity read failures distinct from NotFound, undecodable prior
+  entities and fallback iterator errors; a primary PUT/DELETE must not commit
+  with stale index families or a reported-success cleanup that did not complete.
   Explicitly cover value reuse after an update or delete, a failed operation
   followed by a valid one, and commit after failure: either the rejected
   operation leaves no staged effects or the transaction is marked unusable
@@ -189,6 +201,19 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   claim; normal empty results, cancellation and valid candidates retain their
   specified behavior. Coordinate with the existing generation/publication
   work below; do not claim the prefix proves namespace ownership.
+- [ ] **P0: Make advanced vector KNN selection truthful on the direct HTTP path**
+  (Target: v2.5.0). `VectorApiHandler::handleSearch` composes
+  `VectorIndexManager::searchKnn` directly, but `searchKnnImpl_` does not
+  dispatch to `advanced_index_`; FAISS-backed IVF/HNSW/PQ initialization can
+  therefore be followed by cache/storage brute-force search rather than the
+  configured advanced backend. Define an explicit backend outcome and wire
+  `AdvancedVectorIndex` query execution, or reject query initialization when no
+  supported query implementation exists. Acceptance: each enabled backend and
+  unavailable build/runtime combination is tested through the real manager
+  and HTTP route, results and distances match the declared metric, backend
+  failure is explicit, and any configured fallback is observable rather than
+  inferred from an advanced-index object. Coordinate ingress wiring and
+  truthful configuration/status with [server](../server/ROADMAP.md).
 - [ ] **P1: Measure and bound search/write contention** (Target: v3.0.0).
   Using `benchmarks/ann/bench_vector_search.cpp` or a production-backed
   extension, compare warm-cache, empty-cache and enabled ANN paths under

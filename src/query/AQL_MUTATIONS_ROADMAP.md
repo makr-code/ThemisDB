@@ -1,15 +1,44 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-06-18"
+Last Updated: "2026-12-02"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "unknown"
+Source_Level: "level1"
+SOT_Domain: "module-behavior"
+Canonical_References:
+  - "ROADMAP.md"
+  - "ARCHITECTURE.md"
+  - "README.md"
+  - "API.md"
+  - "../../include/query/mutation_execution_plan.h"
+  - "../../include/query/mutation_executor.h"
+  - "../../include/query/mutation_transaction.h"
+  - "aql_mutation_translator.cpp"
+  - "mutation_executor.cpp"
+  - "aql_runner.cpp"
+  - "../../tests/aql/test_aql_mutations_executor.cpp"
+  - "../../tests/aql/test_aql_mutations_phase4.cpp"
+  - "../../tests/aql/test_aql_mutations_phase5.cpp"
+---
+
+> Exact model backend not verifiable from final document text alone.
+
 # AQL Mutations Implementation Roadmap
 
-**Status:** [~] In Progress — Phase 5 Complete  
-**Target Release:** v2.0.0 (Q3 2026)  
+**Status:** [!] Parser/executor prototype only; production readiness criteria are unmet
+**Target Release:** v2.5.0, gated by the P0 acceptance in `ROADMAP.md`
 **Owner:** query module  
-**Last Updated:** 2026-07-15
 
 ---
 
 ## Executive Summary
 
-Implement full DML (Data Manipulation Language) support in AQL to enable **INSERT, UPDATE, REPLACE, REMOVE, UPSERT** statements alongside existing read-only queries (FOR/FILTER/RETURN). This enables AQL to become a **complete data manipulation language** for ThemisDB, replacing the need for separate RPC mutation calls.
+This roadmap tracks the intended full DML (Data Manipulation Language) support for **INSERT, UPDATE, REPLACE, REMOVE, and UPSERT**. The source currently contains mutation parsing and executor scaffolding, but it does not provide production-ready DML or ACID transactions. Phase checkmarks below record implementation artifacts; they are not evidence that production acceptance criteria have passed.
 
 **Scope:**
 - Standalone mutation statements (e.g., `INSERT INTO collection VALUES {...}`)
@@ -28,27 +57,27 @@ Implement full DML (Data Manipulation Language) support in AQL to enable **INSER
 
 ## Overview
 
-### Current State (v1.3.0)
+### Source-Verified Current State (2026-12-02)
 
-| Feature | Status | Evidence |
-|---------|--------|----------|
-| Read-only queries (FOR/FILTER/RETURN) | ✅ Production | Parser + Translator + Engine complete |
-| Transaction blocks (BEGIN/COMMIT/ROLLBACK) | ✅ Implemented (2026-06-18) | Semicolon support + semantic validation |
-| Mutations (INSERT/UPDATE/DELETE/etc.) | ❌ Not Implemented | Keywords not in TokenType enum; no AST nodes; no translator paths |
-| Safety validator | ✅ Blocks mutations | aql_safety_validator.cpp detects mutation keywords |
+| Area | Current evidence | Production limitation |
+|------|------------------|-----------------------|
+| Read-only AQL | Parser, translator, and query engine paths exist. | This does not imply DML support. |
+| Mutation parsing | Mutation AST nodes and transaction-block parsing exist. | Parsing is not execution or authorization. |
+| Mutation plan | Translator emits mutation type, collection, and ordered steps. | The plan does not carry the parsed document values or executable key/predicate data. |
+| Mutation executor | Step dispatch calls the injected `StorageContext`. | `RocksDbPut` writes `"{}"` and uses a generated key or `"_current"`; delete uses `"_current"`. Serialization, predicate validation, lock handling, and index updates are no-ops. |
+| Storage binding | `StorageContext` is an abstraction used by the runner. | No in-tree RocksDB-backed implementation was found; current executor tests use mocks. |
+| Transaction handling | `MutationTransactionContext` records an undo log. | Writes are applied immediately; rollback ignores storage-operation failures, and success has no native WriteBatch/transaction commit. This is not crash-atomic. |
+| Test evidence | Parser, executor, and undo-log tests exist. | The mutation tests use mock storage and do not verify persisted values, indexes, or reopen behavior against RocksDB. |
 
-### Target State (v2.0.0)
+### Production Gate
 
-| Feature | Status | Target Phase |
-|---------|--------|--------------|
-| INSERT statements | 🔄 Phase 1-3 | Fully functional with validation |
-| UPDATE statements | 🔄 Phase 1-3 | Partial (simple predicates) |
-| REPLACE statements | 🔄 Phase 1-3 | Fully functional |
-| REMOVE/DELETE statements | 🔄 Phase 1-3 | Fully functional |
-| UPSERT statements | 🔄 Phase 1-3 | Conditional logic |
-| Transaction mutations | ✅ Phase 4 | BEGIN...COMMIT with multi-statement batching + atomicity + rollback |
-| Safety validator bypass | 🔄 Phase 1 | New flag: `enforce_mutations_allowed=true` |
-| Deterministic error semantics | ✅ Phase 3-4 | Per-mutation error codes + recovery |
+Do not treat mutation execution as production-ready until the P0 task in
+[`ROADMAP.md`](ROADMAP.md) passes. In particular, completion requires data-bearing
+plans, real key/predicate semantics, a RocksDB-backed storage path, atomic
+publication of data/WAL/index changes, propagated rollback failures, and
+end-to-end tests that reopen the database and verify persisted state. The HTTP
+`POST /query/aql` endpoint remains query-only and must not be used to imply DML
+availability.
 
 ---
 
@@ -296,7 +325,7 @@ TEST(AQLMutationParser, ParseInsertBasic) {
 
 **Duration:** 3-4 weeks  
 **Target:** Q3 2026 Week 3-4 and into Week 1 (adjusted)  
-**Status:** ✅ COMPLETE (2026-07-15)
+**Status:** [!] Translator/executor scaffolding exists; production mutation semantics and RocksDB integration are incomplete (verified 2026-12-02).
 
 #### 3.1 Mutation Translator
 
@@ -395,14 +424,14 @@ TEST(AQLMutationParser, ParseInsertBasic) {
 
 **Duration:** 2-3 weeks  
 **Target:** Q3 2026 Week 5-6 (adjusted)
-**Status:** ✅ Delivered 2026-07-15
+**Status:** [!] Undo-log prototype only; native storage atomicity and production rollback guarantees are not implemented (verified 2026-12-02).
 
 #### 4.1 Multi-Statement Mutation Runner
 
 **Tasks:**
 - [x] Enhance AqlRunner::executeTransactionBlock() (Target: Q3 Week 5)
   - Support mutations alongside queries via `ordered_statements`
-  - Execute all statements in order with atomicity
+  - Execute statements in order; the current undo-log path does not guarantee atomicity.
   - New 3-argument overload: `executeMultiStatementAql(aql, engine, storage)`
 
 - [x] Implement transactional mutation executor (Target: Q3 Week 5)
@@ -415,10 +444,10 @@ TEST(AQLMutationParser, ParseInsertBasic) {
 #### 4.2 Atomicity Guarantees
 
 **Tasks:**
-- [x] Implement all-or-nothing semantics (Target: Q3 Week 5-6)
-  - If any mutation fails: rollback all previous mutations via undo log
-  - If any query fails: rollback all mutations applied so far
-  - Error reporting: statement index + error code + message
+- [ ] Implement all-or-nothing semantics (Target: v2.5.0)
+  - Use a storage-native atomic transaction or WriteBatch for data, WAL, and indexes.
+  - Propagate commit and rollback failures; the current write-through undo log is best-effort and is not crash-atomic.
+  - Preserve statement index, error code, and message on failure.
 
 - [ ] Add savepoint support for nested transactions (Target: Phase 5)
   - Deferred: nested BEGIN/COMMIT support
@@ -443,12 +472,12 @@ TEST(AQLMutationParser, ParseInsertBasic) {
 
 **Tasks:**
 - [x] Create test_aql_mutations_phase4.cpp (Target: Q3 Week 6)
-  - 18 tests (P4-01..P4-18) covering all Phase 4 scenarios
+  - Focused mock-based tests covering parser dispatch and undo-log behavior
   - parseTransactionBlock: DML tokens, mixed query+mutation, semicolons
   - MutationTransactionContext: put/remove intercept, get() forwarding, rollback
-  - Atomicity: rollback on second INSERT failure, REMOVE restore, UPDATE restore
+  - Mock-only undo-log cases; these do not verify RocksDB persistence or atomicity
 
-**File:** `tests/aql/test_aql_mutations_transactions.cpp` (**NEW**)
+**File:** `tests/aql/test_aql_mutations_phase4.cpp`
 
 **Example Test:**
 ```cpp
@@ -491,33 +520,32 @@ TEST(AQLMutationTransaction, RollbackOnError) {
 
 **Duration:** 2-3 weeks  
 **Target:** Q3 2026 Week 7-8
+**Status:** [!] Mock-based test and documentation artifacts exist; production integration and performance acceptance remain open.
 
 #### 5.1 Unit & Integration Tests
 
 **Tasks:**
-- [x] Expand mutation test coverage (Target: Q3 Week 7)
+- [x] Expand mock-based mutation test coverage (Target: Q3 Week 7)
   - Edge cases: empty collections, duplicate keys, null values
   - Error cases: malformed predicates, missing fields, type violations
   - Performance tests: bulk insert/update/remove benchmarks
 
-- [x] Cross-feature tests (Target: Q3 Week 7)
-  - Mutations + graph indexes
-  - Mutations + vector indexes
-  - Mutations + full-text indexes
-  - Concurrent mutations (stress test)
+- [x] Add executor-plan cross-feature test cases (Target: Q3 Week 7)
+  - These cases use mock storage and do not verify graph, vector, or full-text index consistency.
+  - Concurrent mock execution is not evidence of concurrent RocksDB mutation safety.
 
 **Files:** `tests/aql/test_aql_mutations_phase5.cpp` (25 tests P5-01..P5-25) ✅
 
 #### 5.2 Performance Benchmarking
 
 **Tasks:**
-- [x] Create mutation benchmark suite (Target: Q3 Week 7-8)
+- [x] Create prototype mutation benchmark suite (Target: Q3 Week 7-8)
   - BM_InsertSingle, BM_InsertBatch(N=10, 100, 1000)
   - BM_ParseRemove, BM_ExecuteRemove
   - BM_TransactionBatch (N puts + rollback, N=10, 100, 1000)
   - BM_ParseTransactionBlock (N statements)
 
-- [x] Establish performance targets (Target: Q3 Week 8)
+- [x] Record proposed performance targets (Target: Q3 Week 8; not measured on a production RocksDB path)
   - INSERT single doc: < 5ms (RocksDB baseline)
   - INSERT batch 1000: < 500ms
   - UPDATE/REMOVE by predicate: < 50ms (assuming indexed predicate)
@@ -621,32 +649,29 @@ TEST(AQLMutationTransaction, RollbackOnError) {
 
 ## Known Issues & Limitations
 
-### Phase 1-3 (MVP)
+### Production limitations
 
-- **Complex Predicates:** UPDATE/REMOVE with complex WHERE clauses (OR, subqueries) deferred to Phase 1.5.
-  - MVP supports: simple equality/comparison and AND combinations
-  - Complex queries should decompose into multiple simpler mutations
+- **Mutation Semantics:** The executor does not evaluate mutation document values, keys, or predicates.
+  - No UPDATE/REMOVE predicate form is production-supported.
+  - Do not split writes into simpler DML statements as a workaround; the executor is not production-ready.
 
-- **Bulk Mutations:** Streaming/batching for high-volume inserts not yet optimized.
-  - Workaround: BEGIN...INSERT...INSERT...INSERT...COMMIT for atomic batches
-  - Phase 2 feature: async bulk insert API
+- **Bulk Mutations:** Streaming/batching and durable batch atomicity are not implemented.
+  - No safe DML batching workaround is available until the P0 storage gate passes.
 
-- **Partial Indexes:** Mutations don't support partial index updates yet.
-  - Workaround: rebuild index after bulk mutation
-  - Phase 2 feature: incremental index maintenance
+- **Index Maintenance:** The executor's index-update step is a no-op.
+  - Do not rely on a post-write rebuild to make prototype DML safe; use an established write path.
 
-- **Multi-Collection Mutations:** Single transaction cannot mutate multiple collections atomically.
-  - Workaround: separate transactions per collection
-  - Phase 2 feature: distributed transaction coordinator
+- **Multi-Collection Mutations:** No storage-native atomic transaction is wired.
+  - Do not rely on transaction blocks for atomic writes, including writes to a single collection.
 
 ### Known Risks
 
 | Risk | Mitigation |
 |------|-----------|
-| **Data Corruption** on crash during WriteBatch | WAL recovery + idempotent rollback |
-| **Lock Deadlock** in concurrent mutations | Consistent lock ordering + timeout detection |
-| **Index Inconsistency** after partial failure | Transaction coordinator ensures all-or-nothing |
-| **Performance Regression** in read queries | Separate index structures for mutations (no shared latches) |
+| **Data Corruption** after partial writes or process failure | No mitigation is verified; require storage-native transaction and reopen/recovery tests before release. |
+| **Concurrent mutation races** | Lock steps are currently no-ops; no write serialization guarantee exists. |
+| **Index Inconsistency** after a mutation | Index updates are currently no-ops; require atomic index/data publication and failure-injection tests. |
+| **Performance Regression** in read queries | No production DML benchmark evidence exists; measure against the existing read workload before release. |
 
 ---
 
@@ -654,14 +679,14 @@ TEST(AQLMutationTransaction, RollbackOnError) {
 
 ### For End Users
 
-- **Safe:** AQL mutations are additive; existing read-only queries unchanged
-- **Safe:** Safety validator defaults to `enforce_mutations_allowed=false`, blocking mutations by default
-- **Minor:** MCP tools/LLM agents using AQL must opt-in via `enforce_mutations_allowed=true` in config
+- Existing read-only AQL remains separate from the mutation parser/runner prototype.
+- Mutation syntax is not a production write contract; do not enable or expose it based on a parser or validator flag.
+- Any future write endpoint requires an explicit authorization contract and operation-specific tests.
 
 ### For API Consumers (C++)
 
 - **New Type:** `MutationNode` base class added to AST hierarchy (non-breaking, polymorphic)
-- **New Return Type:** `AQLParser::parse()` can now return either `Query` or `MutationNode` (requires type checking)
+- **Separate parse paths:** `AQLParser::parse()` remains query-only; DML uses separate mutation and transaction-block parser methods.
 - **New Methods:** `MutationExecutor::execute()` et al. (additions only, no removals)
 
 ### Deprecations
@@ -670,7 +695,7 @@ TEST(AQLMutationTransaction, RollbackOnError) {
 
 ---
 
-## Timeline & Milestones
+## Original Phase Timeline (historical; not a release commitment)
 
 | Phase | Target | Duration | Deliverable |
 |-------|--------|----------|-------------|
@@ -679,7 +704,7 @@ TEST(AQLMutationTransaction, RollbackOnError) {
 | 3: Translation | Q3 Week 3-4 + | 3-4 weeks | Executor + RocksDB integration + tests |
 | 4: Transactions | Q3 Week 5-6 + | 2-3 weeks | Multi-statement atomicity |
 | 5: Testing & Docs | Q3 Week 7-8 | 2-3 weeks | Benchmarks + guides + QA |
-| **Release** | Q3 2026 EOQ | — | v2.0.0-beta |
+| **Production release gate** | Deferred | — | Requires the P0 acceptance in `ROADMAP.md` |
 
 **Total Effort:** ~12-15 weeks (3+ calendar months, accounting for review/iteration cycles)
 

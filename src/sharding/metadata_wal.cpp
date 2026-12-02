@@ -36,7 +36,8 @@ MetadataWAL::~MetadataWAL() {
  * @return True when the operation succeeds.
  * @details Calls: std::filesystem::exists(), std::filesystem::create_directories(), spdlog::info(), spdlog::error(), what().
  */
-bool MetadataWAL::initialize() {
+bool MetadataWAL::initialize(
+    std::function<void(const MetadataWALEntry&)> on_replay) {
     try {
         // Create WAL directory if it doesn't exist
         if (!std::filesystem::exists(config_.wal_directory)) {
@@ -54,9 +55,24 @@ bool MetadataWAL::initialize() {
         wal_config.segment_size = config_.segment_size;
         wal_config.sync_on_write = config_.sync_on_write;
         wal_config.write_buffer_size = config_.write_buffer_size;
+        wal_config.reject_incomplete_tail = true;
+        if (on_replay) {
+            wal_config.recovery_callback =
+                [callback = std::move(on_replay)](const WALEntry& entry) {
+                    callback(MetadataWALEntry::fromWALEntry(entry));
+                    return true;
+                };
+        }
         
         wal_manager_ = std::make_unique<themis::sharding::WALManager>(
             wal_config, themis::sharding::WALTypeDomain::METADATA);
+
+        if (!wal_manager_->hasCompleteRecoveryReplay()) {
+            spdlog::error("MetadataWAL recovery replay is incomplete: wal_dir={}",
+                          config_.wal_directory);
+            wal_manager_.reset();
+            return false;
+        }
         
         spdlog::info("MetadataWAL initialized: wal_dir={}, snapshot_dir={}",
                     config_.wal_directory, config_.snapshot_directory);
@@ -159,12 +175,35 @@ std::vector<MetadataWALEntry> MetadataWAL::readEntries(const LSN& start_lsn) {
     std::vector<MetadataWALEntry> entries;
     
     if (!wal_manager_) {
-        spdlog::warn("WAL manager not initialized, cannot read entries");
-        return entries;
+        throw std::runtime_error("metadata WAL manager is not initialized");
     }
-    
+
     try {
-        // Read WAL entries from WALManager
+        if (!wal_manager_->hasCompleteRecoveryReplay()) {
+            throw std::runtime_error(
+                "metadata WAL startup replay is not provably complete");
+        }
+
+        const auto oldest_lsn = wal_manager_->getOldestLSN();
+        const auto current_lsn = wal_manager_->getCurrentLSN();
+        if (start_lsn > current_lsn) {
+            throw std::runtime_error("metadata WAL replay start is past the current tail");
+        }
+
+        // WALManager's serving cache is bounded. Recovery is complete only if
+        // the first required record is retained. LSN (0, 0) means "replay
+        // from sequence one" and is therefore not a special exemption.
+        // A snapshot at N requires N+1; replay remains inclusive so the
+        // already-snapshotted anchor may be applied idempotently when retained.
+        const auto first_required_lsn =
+            (start_lsn == LSN(0, 0))
+                ? LSN(1, 1)
+                : LSN(start_lsn.segment, start_lsn.offset + 1);
+        if (oldest_lsn > first_required_lsn) {
+            throw std::runtime_error(
+                "metadata WAL replay start precedes the retained in-memory history");
+        }
+
         auto wal_entries = wal_manager_->readRange(start_lsn, std::nullopt);
         
         // Convert to MetadataWALEntry
@@ -180,6 +219,8 @@ std::vector<MetadataWALEntry> MetadataWAL::readEntries(const LSN& start_lsn) {
                      entries.size(), start_lsn.segment, start_lsn.offset);
     } catch (const std::exception& e) {
         spdlog::error("Exception reading metadata WAL entries: {}", e.what());
+        throw std::runtime_error(
+            std::string("failed to read metadata WAL entries: ") + e.what());
     }
     
     return entries;
@@ -208,7 +249,7 @@ LSN MetadataWAL::writeEntry(const MetadataWALEntry& entry) {
     
     if (!wal_manager_) {
         spdlog::error("WAL manager not initialized");
-        return LSN(0, 0);
+        throw std::runtime_error("metadata WAL manager is not initialized");
     }
     
     try {
@@ -228,7 +269,7 @@ LSN MetadataWAL::writeEntry(const MetadataWALEntry& entry) {
         return lsn;
     } catch (const std::exception& e) {
         spdlog::error("Exception writing metadata WAL entry: {}", e.what());
-        return LSN(0, 0);
+        throw;
     }
 }
 
