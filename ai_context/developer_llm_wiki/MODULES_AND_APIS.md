@@ -19,6 +19,14 @@ Status: Active
 
 ## Curated module contexts
 
+### Audit diagnostic path contract (SEC-04)
+
+Audit persistence and verification errors identify the affected backend with a
+constant path-free label. Configured primary-log, chain-state, archive, and
+hash-chain-writer paths are not included in externally visible diagnostics.
+Focused regressions cover failure output and platform-independent separator
+forms; release-signoff evidence remains represented by the PR test gate.
+
 ### LLM Vision and LoRA API/test context (2026-12-02)
 
 `VisionEncoder(path)` now selects the default-configuration overload

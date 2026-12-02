@@ -188,10 +188,10 @@ TEST(AuditLoggerHardening, LogEventWritesToTempFileSuccessfully) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// AL-02: Backend unavailable – log_path in a non-creatable location
-//        throws with a fail-closed error (not silent drop).
+// AL-02: Backend unavailable – log_path in a non-creatable location emits a
+//        fail-closed diagnostic without propagating the backend path.
 // ─────────────────────────────────────────────────────────────────────────────
-TEST(AuditLoggerHardening, BackendUnavailableThrowsFailClosed) {
+TEST(AuditLoggerHardening, BackendUnavailableReportsFailClosedWithoutThrow) {
 #ifdef _WIN32
     GTEST_SKIP() << "/dev/null is a POSIX-only backend-unavailable fixture";
 #else
@@ -206,7 +206,19 @@ TEST(AuditLoggerHardening, BackendUnavailableThrowsFailClosed) {
 
     nlohmann::json ev;
     ev["type"] = "TEST";
-    EXPECT_NO_THROW(logger.logEvent(ev));
+    std::ostringstream spdlog_output;
+    std::string stderr_output;
+    {
+        ScopedSpdlogCapture spdlog_capture(spdlog_output);
+        ScopedCerrCapture capture;
+        EXPECT_NO_THROW(logger.logEvent(ev));
+        stderr_output = capture.output();
+    }
+
+    const auto diagnostic = spdlog_output.str() + stderr_output;
+    EXPECT_THAT(diagnostic, testing::HasSubstr("[redacted audit file]"));
+    EXPECT_EQ(diagnostic.find(invalid_path), std::string::npos);
+    EXPECT_FALSE(diagnostic.empty());
 #endif
 }
 
