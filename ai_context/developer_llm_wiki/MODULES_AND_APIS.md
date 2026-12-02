@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -18,6 +18,15 @@ Datum: 2026-12-01
 Status: Active
 
 ## Curated module contexts
+
+### LLM Vision and LoRA API/test context (2026-12-02)
+
+`VisionEncoder(path)` now selects the default-configuration overload
+unambiguously; explicit configuration requires
+`VisionEncoder(path, config, monitor, verbosity)`. Both missing-model paths are
+covered in the root and module-local LLM vision tests. LoRA registration,
+snapshot, unload, and same-adapter lifecycle tests exercise concurrency; the
+module-local suite is part of the nightly TSan lane.
 
 ### Server authorization ingress (#7543)
 
@@ -60,6 +69,8 @@ Explicit-path and OCI activation remain separate from manifest policy. Sources:
 - [Storage module context](STORAGE.md) — component boundaries, contract-vs-evidence gaps, and focused test/benchmark limits.
 - [Encrypted user storage module context](USER_STORAGE_ENCRYPTED.md) — runtime architecture, configuration, build/test boundaries, and scanner/Doxygen evidence limits.
 - [Maintenance module context](MAINTENANCE.md) — runtime API boundaries, schedule CRUD churn enforcement, persistence behavior, and benchmark evidence status.
+- [Toolbox module context](TOOLBOX.md) — utility compatibility contracts, explicit partial outcomes, bounded failure behavior, and release evidence gaps.
+- [Projects module context](PROJECTS.md) — lifecycle state/audit atomicity, checked degradation, configuration ownership, and remaining cross-instance evidence gaps.
 - [ai_working module context](AI_WORKING.md) — no runtime API; artifact lifecycle, structural checks, compactor failure behavior, test limits, and workflow evidence.
 - [Vector write validation](VECTOR_WRITE_VALIDATION.md) — manager-owned publication guarantees, rejected external writes, and remaining cache-coordination limits.
 - [Metadata module context](METADATA.md) — schema override lifecycle, failure outcomes, and evidence limits.

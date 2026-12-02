@@ -795,7 +795,7 @@ automatically delegated or authorized.
 - [x] API contracts for inference and streaming verified against tests and docs — `include/llm/llm_api_contract.h` + `tests/llm/test_llm_api_contract_hardening_focused.cpp`
 - [x] Security and policy checks verified on all externally reachable LLM entry points — Phase 4 security review complete; pentest evidence in `security/pentest/GA_PENTEST_EVIDENCE_BUNDLE.md`
 - [x] Performance expectations validated by reproducible release-profile benchmarks — `benchmarks/llm/bench_llm_hotpaths.cpp` (LLM-01..LLM-08)
-- [x] Failure handling validated for cancellation, timeout, and backend degradation cases — P5-L01 EXS tests cover exception propagation, RAII teardown, and timeout paths
+- [~] Failure handling validated for cooperative cancellation and timeout, with asynchronous backend-lifetime limits documented — `tests/llm/test_llm_timeout_cancellation.cpp` verifies prompt caller resolution, cooperative signal/deadline propagation, streaming cancellation, and success/boundary behavior. Non-cooperative synchronous plugins cannot be forcibly interrupted; backend-degradation evidence remains deployment-specific.
 - [x] Audit and changelog documentation synchronized with implementation delta — CHANGELOG.md P5-L01/P5-L02 entries present; `src/llm/ROADMAP.md` up to date
 
 ## Known Issues and Limitations
@@ -803,6 +803,7 @@ automatically delegated or authorized.
 - Some advanced distributed/remote execution optimizations depend on deployment wiring and are not universal defaults.
 - Runtime behavior can vary with enabled backend/plugin combinations and available hardware acceleration.
 - Not all benchmark targets currently represent transport- or topology-specific production mixes.
+- Async inference timeouts resolve the caller future promptly but do not hard-stop a non-cooperative synchronous plugin call. Shutdown or resource release can therefore occur later than the caller-observed timeout.
 
 ## Wave 3 Gap-Closure Tracking (2026-08-31)
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -13,6 +13,15 @@ Human_Author: "ThemisDB Team"
 > Exact model backend not verifiable from final document text alone.
 
 # Developer LLM Wiki — Build/Test/CI/Operations
+
+## AI-10 LLM sanitizer evidence
+
+The nightly TSan job builds
+`module_llm_test_lora_adapters_focused` and selects
+`test_lora_adapters_LlmFocusedTests` with the remaining transaction, sharding,
+and LLM hardening suites. The suite covers same-adapter load/unload races,
+snapshot/unload coordination, registry reads, and failure paths. This source
+wiring is not a substitute for a green workflow run on the target commit.
 
 Datum: 2026-12-01
 Status: Active

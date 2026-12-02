@@ -156,8 +156,10 @@ response contract cannot currently distinguish EOS, length and decode error.
 Async timeout monitoring can resolve a future while the plugin still runs
 ([monitor](async_inference_engine.cpp#L1350-L1383)); the
 [callback wrapper](async_inference_engine.cpp#L1014-L1047) drops later
-stream tokens rather than interrupting backend work, and does not attach its
-own token or deadline to the copied request. With optional dedup enabled, its
+stream tokens rather than interrupting non-cooperative backend work. The
+engine attaches its cancellation token and earliest deadline to the copied
+request, so plugins that poll the request context can stop; no thread-kill or
+hard synchronous deadline guarantee is provided. With optional dedup enabled, its
 [lookup](async_inference_engine.cpp#L1049-L1071) precedes prompt policy and
 plugin snapshot and keys only prompt, model ID and adapter ID: tenant, system
 text, generation parameters, policy revision and plugin/model generation are

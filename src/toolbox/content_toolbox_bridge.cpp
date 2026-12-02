@@ -14,12 +14,37 @@
 
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
 
 namespace themis {
 namespace toolbox {
+
+namespace {
+
+class OperationLatencyGuard {
+public:
+    explicit OperationLatencyGuard(std::function<void(uint64_t)> finish)
+        : started_at_(std::chrono::steady_clock::now())
+        , finish_(std::move(finish)) {}
+
+    ~OperationLatencyGuard() {
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - started_at_);
+        finish_(static_cast<uint64_t>(elapsed.count()));
+    }
+
+    OperationLatencyGuard(const OperationLatencyGuard&) = delete;
+    OperationLatencyGuard& operator=(const OperationLatencyGuard&) = delete;
+
+private:
+    std::chrono::steady_clock::time_point started_at_;
+    std::function<void(uint64_t)> finish_;
+};
+
+} // namespace
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ContentToolboxBridge::Impl
@@ -110,6 +135,19 @@ ContentToolboxBridge::~ContentToolboxBridge() = default;
 ContentToolboxBridge::ContentToolboxBridge(ContentToolboxBridge&&) noexcept = default;
 ContentToolboxBridge& ContentToolboxBridge::operator=(ContentToolboxBridge&&) noexcept = default;
 
+bool ContentToolboxBridge::BridgeResult::complete() const noexcept {
+    const auto successful_or_inapplicable = [](StageState state) {
+        return state == StageState::kSucceeded
+            || state == StageState::kNoData
+            || state == StageState::kNotConfigured;
+    };
+    return ok
+        && !degraded
+        && successful_or_inapplicable(extraction)
+        && successful_or_inapplicable(graph_write)
+        && successful_or_inapplicable(vector_write);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Helper: Record bridge operation latency
 // ─────────────────────────────────────────────────────────────────────────────
@@ -151,12 +189,21 @@ ContentToolboxBridge::BridgeResult ContentToolboxBridge::ingest(
     const std::string& collection,
     const std::string& user_context)
 {
-    auto t0 = std::chrono::steady_clock::now();
+    OperationLatencyGuard latency_guard(
+        [this](uint64_t latency_ms) { recordLatency(latency_ms); });
     BridgeResult out;
+
+    if (collection.empty()) {
+        out.degraded = true;
+        out.error = "ingest: collection must not be empty";
+        impl_->bridge_failures_total_.fetch_add(1);
+        return out;
+    }
 
     // Phase 2.3: Early validation for empty input
     if (data.empty()) {
         out.ok = false;
+        out.degraded = true;
         out.error = "ingest: data span is empty; cannot ingest zero-byte content";
         impl_->bridge_failures_total_.fetch_add(1);
         return out;
@@ -173,6 +220,7 @@ ContentToolboxBridge::BridgeResult ContentToolboxBridge::ingest(
     }
 
     if (!cm_result.success) {
+        out.degraded = true;
         out.error = "ContentManager::ingestRawBlob failed: " + cm_result.error_message;
         impl_->bridge_failures_total_.fetch_add(1);
         THEMIS_WARN("ContentToolboxBridge::ingest: ContentManager failed: {}", out.error);
@@ -184,6 +232,9 @@ ContentToolboxBridge::BridgeResult ContentToolboxBridge::ingest(
 
     // ── Step 2: Retrieve extracted text for Toolbox enrichment
     std::string extracted_text = {};
+    std::string effective_mime = mime_type;
+    std::string source_file_id;
+    uint64_t source_size_bytes = data.size();
     {
         std::lock_guard<std::mutex> lk(impl_->mutex_);
         auto assembly = impl_->content_manager_->assembleContent(
@@ -191,12 +242,30 @@ ContentToolboxBridge::BridgeResult ContentToolboxBridge::ingest(
         if (assembly && assembly->assembled_text) {
             extracted_text = *assembly->assembled_text;
         }
+        if (auto meta = impl_->content_manager_->getContentMeta(
+                cm_result.primary_content_id)) {
+            effective_mime = meta->mime_type;
+            if (!meta->hash_sha256.empty()) {
+                source_file_id = "sha256:" + meta->hash_sha256;
+            }
+            if (meta->size_bytes >= 0) {
+                source_size_bytes =
+                    static_cast<uint64_t>(meta->size_bytes);
+            }
+        }
     }
 
     if (extracted_text.empty()) {
         // No text available (binary-only content or extraction failed).
         // Return the content_id from ContentManager but skip enrichment.
         out.ok = true;
+        out.degraded = true;
+        out.extraction = StageState::kNoData;
+        out.graph_write = impl_->graph_writer_
+            ? StageState::kNoData : StageState::kNotConfigured;
+        out.vector_write = impl_->vector_writer_
+            ? StageState::kNoData : StageState::kNotConfigured;
+        out.error = "ingest: no assembled text available; enrichment skipped";
         return out;
     }
 
@@ -213,6 +282,8 @@ ContentToolboxBridge::BridgeResult ContentToolboxBridge::ingest(
     // Phase 2.5: Validate toolbox is available before enrichment
     if (!toolbox_ptr) {
         out.ok = false;
+        out.degraded = true;
+        out.extraction = StageState::kFailed;
         out.error = "toolbox not initialized; cannot enrich extracted content";
         impl_->bridge_failures_total_.fetch_add(1);
         THEMIS_ERROR("ContentToolboxBridge::ingest: toolbox null check failed for content_id '{}'",
@@ -220,44 +291,78 @@ ContentToolboxBridge::BridgeResult ContentToolboxBridge::ingest(
         return out;
     }
     
-    ingestion::BaseEntitySet entity_set =
-        toolbox_ptr->extractEntitySet(extracted_text, mime_type, filename);
-    out.entities = entity_set.nodes;
-    out.vectors  = entity_set.chunks;
+    auto extraction = toolbox_ptr->extractEntitySetResult(
+        extracted_text, effective_mime, filename, source_file_id,
+        source_size_bytes);
+    if (!extraction) {
+        out.degraded = true;
+        out.extraction = StageState::kFailed;
+        out.error = "toolbox extraction failed: " + extraction.error().message();
+        impl_->bridge_failures_total_.fetch_add(1);
+        THEMIS_WARN("ContentToolboxBridge: extraction failed for '{}': {}",
+                    out.content_id, out.error);
+        return out;
+    }
+    ingestion::BaseEntitySet entity_set = std::move(extraction.value());
+    out.entities   = entity_set.nodes;
+    out.relations  = entity_set.edges;
+    out.vectors    = entity_set.chunks;
+    out.extraction = StageState::kSucceeded;
 
     // ── Step 4: Write entities to graph store sink
     bool sinks_written = false;
-    if (impl_->graph_writer_ && !entity_set.nodes.empty()) {
-        auto res = impl_->graph_writer_->writeEntities(entity_set.nodes);
-        if (!res) {
+    if (!impl_->graph_writer_) {
+        out.graph_write = StageState::kNotConfigured;
+    } else if (entity_set.nodes.empty() && entity_set.edges.empty()) {
+        out.graph_write = StageState::kNoData;
+    } else {
+        auto nodes_res = entity_set.nodes.empty()
+            ? Result<void>{}
+            : impl_->graph_writer_->writeEntities(entity_set.nodes);
+        auto relations_res = entity_set.edges.empty() || !nodes_res
+            ? Result<void>{}
+            : impl_->graph_writer_->writeRelations(entity_set.edges);
+        if (!nodes_res || !relations_res) {
             impl_->graph_write_failures_total_.fetch_add(1);
+            out.graph_write = StageState::kFailed;
+            out.degraded = true;
+            const auto message = !nodes_res
+                ? nodes_res.error().message()
+                : relations_res.error().message();
+            out.error = "graph writer failed: " + message;
             THEMIS_WARN("ContentToolboxBridge: graph_writer failed for '{}': {}",
-                        out.content_id, res.error().message());
+                        out.content_id, message);
         } else {
             sinks_written = true;
+            out.graph_write = StageState::kSucceeded;
         }
     }
 
     // ── Step 5: Write vector records to vector store sink
-    if (impl_->vector_writer_ && !out.vectors.empty()) {
+    if (!impl_->vector_writer_) {
+        out.vector_write = StageState::kNotConfigured;
+    } else if (out.vectors.empty()) {
+        out.vector_write = StageState::kNoData;
+    } else {
         auto res = impl_->vector_writer_->writeVectors(out.vectors);
         if (!res) {
             impl_->vector_write_failures_total_.fetch_add(1);
+            out.vector_write = StageState::kFailed;
+            out.degraded = true;
+            if (!out.error.empty()) {
+                out.error += "; ";
+            }
+            out.error += "vector writer failed: " + res.error().message();
             THEMIS_WARN("ContentToolboxBridge: vector_writer failed for '{}': {}",
                         out.content_id, res.error().message());
         } else {
             sinks_written = true;
+            out.vector_write = StageState::kSucceeded;
         }
     }
 
     out.sinks_written = sinks_written;
     out.ok = true;
-    
-    // Phase 3: Record operation latency
-    auto t1 = std::chrono::steady_clock::now();
-    const uint64_t latency_ms = static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count());
-    recordLatency(latency_ms);
     
     return out;
 }
@@ -276,12 +381,22 @@ ContentToolboxBridge::BridgeResult ContentToolboxBridge::enrichExisting(
     const std::string& content_id,
     const std::string& collection)
 {
+    OperationLatencyGuard latency_guard(
+        [this](uint64_t latency_ms) { recordLatency(latency_ms); });
     BridgeResult out;
     out.content_id = content_id;
+
+    if (collection.empty()) {
+        out.degraded = true;
+        out.error = "enrichExisting: collection must not be empty";
+        impl_->bridge_failures_total_.fetch_add(1);
+        return out;
+    }
 
     // Phase 2.6: Validate input before processing
     if (content_id.empty()) {
         out.ok = false;
+        out.degraded = true;
         out.error = "enrichExisting: content_id must not be empty";
         impl_->bridge_failures_total_.fetch_add(1);
         THEMIS_WARN("ContentToolboxBridge::enrichExisting: empty content_id provided");
@@ -292,12 +407,15 @@ ContentToolboxBridge::BridgeResult ContentToolboxBridge::enrichExisting(
     std::string mime_type = {};
     std::string filename_hint = {};
     std::string extracted_text = {};
+    std::string source_file_id = {};
+    uint64_t source_size_bytes = 0;
 
     {
         std::lock_guard<std::mutex> lk(impl_->mutex_);
 
         auto meta = impl_->content_manager_->getContentMeta(content_id);
         if (!meta) {
+            out.degraded = true;
             out.error = "enrichExisting: content_id '" + content_id + "' not found in ContentManager";
             impl_->bridge_failures_total_.fetch_add(1);
             THEMIS_WARN("ContentToolboxBridge::enrichExisting: content '{}' not found", content_id);
@@ -305,6 +423,12 @@ ContentToolboxBridge::BridgeResult ContentToolboxBridge::enrichExisting(
         }
         mime_type     = meta->mime_type;
         filename_hint = meta->original_filename;
+        if (!meta->hash_sha256.empty()) {
+            source_file_id = "sha256:" + meta->hash_sha256;
+        }
+        if (meta->size_bytes >= 0) {
+            source_size_bytes = static_cast<uint64_t>(meta->size_bytes);
+        }
 
         auto assembly = impl_->content_manager_->assembleContent(
             content_id, /*include_text=*/true);
@@ -315,6 +439,13 @@ ContentToolboxBridge::BridgeResult ContentToolboxBridge::enrichExisting(
 
     if (extracted_text.empty()) {
         out.ok = true;  // No text — nothing to enrich
+        out.degraded = true;
+        out.extraction = StageState::kNoData;
+        out.graph_write = impl_->graph_writer_
+            ? StageState::kNoData : StageState::kNotConfigured;
+        out.vector_write = impl_->vector_writer_
+            ? StageState::kNoData : StageState::kNotConfigured;
+        out.error = "enrichExisting: no assembled text available; enrichment skipped";
         return out;
     }
 
@@ -328,6 +459,8 @@ ContentToolboxBridge::BridgeResult ContentToolboxBridge::enrichExisting(
     // Phase 2.7: Validate toolbox is available before enrichment
     if (!toolbox_ptr2) {
         out.ok = false;
+        out.degraded = true;
+        out.extraction = StageState::kFailed;
         out.error = "toolbox not initialized; cannot enrich existing content for '" + content_id + "'";
         impl_->bridge_failures_total_.fetch_add(1);
         THEMIS_ERROR("ContentToolboxBridge::enrichExisting: toolbox null check failed for content_id '{}'",
@@ -335,31 +468,71 @@ ContentToolboxBridge::BridgeResult ContentToolboxBridge::enrichExisting(
         return out;
     }
     
-    ingestion::BaseEntitySet entity_set =
-        toolbox_ptr2->extractEntitySet(extracted_text, mime_type, filename_hint);
+    auto extraction = toolbox_ptr2->extractEntitySetResult(
+        extracted_text, mime_type, filename_hint, source_file_id,
+        source_size_bytes);
+    if (!extraction) {
+        out.degraded = true;
+        out.extraction = StageState::kFailed;
+        out.error = "toolbox extraction failed: " + extraction.error().message();
+        impl_->bridge_failures_total_.fetch_add(1);
+        THEMIS_WARN("ContentToolboxBridge: existing-content extraction failed for '{}': {}",
+                    content_id, out.error);
+        return out;
+    }
+    ingestion::BaseEntitySet entity_set = std::move(extraction.value());
     out.entities = entity_set.nodes;
-    out.vectors  = entity_set.chunks;
+    out.relations = entity_set.edges;
+    out.vectors = entity_set.chunks;
+    out.extraction = StageState::kSucceeded;
 
     bool sinks_written = false;
-    if (impl_->graph_writer_ && !entity_set.nodes.empty()) {
-        auto res = impl_->graph_writer_->writeEntities(entity_set.nodes);
-        if (!res) {
+    if (!impl_->graph_writer_) {
+        out.graph_write = StageState::kNotConfigured;
+    } else if (entity_set.nodes.empty() && entity_set.edges.empty()) {
+        out.graph_write = StageState::kNoData;
+    } else {
+        auto nodes_res = entity_set.nodes.empty()
+            ? Result<void>{}
+            : impl_->graph_writer_->writeEntities(entity_set.nodes);
+        auto relations_res = entity_set.edges.empty() || !nodes_res
+            ? Result<void>{}
+            : impl_->graph_writer_->writeRelations(entity_set.edges);
+        if (!nodes_res || !relations_res) {
             impl_->graph_write_failures_total_.fetch_add(1);
+            out.graph_write = StageState::kFailed;
+            out.degraded = true;
+            const auto message = !nodes_res
+                ? nodes_res.error().message()
+                : relations_res.error().message();
+            out.error = "graph writer failed: " + message;
             THEMIS_WARN("ContentToolboxBridge::enrichExisting: graph_writer failed for '{}': {}",
-                        content_id, res.error().message());
+                        content_id, message);
         } else {
             sinks_written = true;
+            out.graph_write = StageState::kSucceeded;
         }
     }
 
-    if (impl_->vector_writer_ && !out.vectors.empty()) {
+    if (!impl_->vector_writer_) {
+        out.vector_write = StageState::kNotConfigured;
+    } else if (out.vectors.empty()) {
+        out.vector_write = StageState::kNoData;
+    } else {
         auto res = impl_->vector_writer_->writeVectors(out.vectors);
         if (!res) {
             impl_->vector_write_failures_total_.fetch_add(1);
+            out.vector_write = StageState::kFailed;
+            out.degraded = true;
+            if (!out.error.empty()) {
+                out.error += "; ";
+            }
+            out.error += "vector writer failed: " + res.error().message();
             THEMIS_WARN("ContentToolboxBridge::enrichExisting: vector_writer failed for '{}': {}",
                         content_id, res.error().message());
         } else {
             sinks_written = true;
+            out.vector_write = StageState::kSucceeded;
         }
     }
 

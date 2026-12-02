@@ -1,3 +1,15 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-08-17"
+Last Updated: "2026-12-02"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
 # LLM Module - Thread-Safety & Concurrency Model
 
 <!-- Status: audit preview | no real-model, TSan, or hardware validation evidence asserted -->
@@ -446,12 +458,16 @@ auto handle = mgr.switchModel("model_a", "model_b.gguf");
 Compile with thread sanitizer to detect data races:
 
 ```bash
-cmake --preset debug-tsan
-cmake --build --preset debug-tsan
-ctest --preset debug-tsan -R llm -V
+cmake --preset develop-tsan
+cmake --build --preset develop-tsan --target \
+  module_llm_test_lora_adapters_focused
+TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1" \
+  ctest --test-dir build-develop-tsan -R \
+  test_lora_adapters_LlmFocusedTests --output-on-failure
 ```
 
-**Evidence status:** This is a validation procedure only; no TSan result is asserted here.
+The sanitizer nightly workflow runs the LoRA lifecycle and concurrency suite
+alongside the existing transaction, sharding, and LLM hardening suites.
 
 ### Lock Checking
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -16,9 +16,9 @@ Human_Author: "ThemisDB Team"
 
 ## Implemented interfaces and constraints
 
-- Configure dependencies through `ToolboxBuilder` or inject an `IngestionToolbox`. A default toolbox uses a `NullTextGenerationBackend`; profile-load failures are logged and do not by themselves make `build()` fail.
+- Configure dependencies through `ToolboxBuilder` or inject an `IngestionToolbox`. A default toolbox uses a `NullTextGenerationBackend`; an explicitly requested profile or format-step registration failure aborts `build()` instead of returning an ambiguously configured toolbox.
 - `ToolboxBuilder` is single-use. The registry must be initialized before global access; `instance()` otherwise throws. Reinitialization replaces the current instance. Do not reset the registry while operations are active.
-- `ContentToolboxBridge` requires a toolbox and `ContentManager`; graph/vector writers are optional. A failed writer is logged and counted separately and does not necessarily change `BridgeResult::ok`.
+- `ContentToolboxBridge` requires a toolbox and `ContentManager`; graph/vector writers are optional. A failed writer is logged and counted separately and marks the result degraded without changing the legacy `ok` meaning for core content completion.
 - Toolbox metric methods return text for the owning objects. The toolbox does not implement an HTTP listener, `/metrics` route, exporter lifecycle, scrape interval, alert rules, or dashboard.
 - The module does not define worker pools, registry/cache size settings, a profile reload command, queue management, or a rollback CLI. No module-owned YAML keys for those controls are established here.
 
