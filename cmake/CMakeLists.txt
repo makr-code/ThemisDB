@@ -6452,15 +6452,15 @@ if(DEFINED THEMIS_RELEASE_RUNTIME_DIRS)
                 install(DIRECTORY "${THEMIS_ROOT_DIR}/${_themis_runtime_dir}/"
                     DESTINATION etc/themisdb
                     COMPONENT runtime
-                    ${_themis_runtime_dir_install_excludes}
                     OPTIONAL
+                    ${_themis_runtime_dir_install_excludes}
                 )
             else()
                 install(DIRECTORY "${THEMIS_ROOT_DIR}/${_themis_runtime_dir}/"
                     DESTINATION ${_themis_runtime_dir}
                     COMPONENT runtime
-                    ${_themis_runtime_dir_install_excludes}
                     OPTIONAL
+                    ${_themis_runtime_dir_install_excludes}
                 )
             endif()
 
