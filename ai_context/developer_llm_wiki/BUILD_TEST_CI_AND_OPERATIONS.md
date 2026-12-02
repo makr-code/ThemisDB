@@ -28,6 +28,12 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## C++ test source registration evidence (TST-03)
 
+- The reusable Linux PR components gate explicitly builds
+  `module_utils_test_utils_audit_logger_hardening_focused` and runs
+  `AuditLoggerPathRedactionFocusedTests` with `--no-tests=error`. The focused
+  target captures both structured/error-contract logging and `THEMIS_*` logger
+  diagnostics so SEC-04 path-redaction regressions cannot pass through an
+  uninitialized logging side path.
 - Server authorization's two focused CTests are explicitly selected with
   `--no-tests=error` in the PR build-components gate rather than relying on its
   broad release-critical selector, which excludes focused labels. The separate
