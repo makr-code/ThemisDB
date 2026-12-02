@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-11-29"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -80,7 +80,11 @@ these paths.
 
 ## Validation references
 
-Use `tests/query/test_aql_parser_service.cpp` and the focused test closest to the changed executor. Test targets are registered under `tests/query/CMakeLists.txt`.
+Use `tests/query/test_aql_parser_service.cpp` and the focused test closest to
+the changed executor. WITH/CTE parser coverage is registered by
+`tests/aql/CMakeLists.txt` as `test_aql_with_clause_AqlFocusedTests`; the PR
+build-components gate runs it with strict CTest evidence, so an empty or
+skipped executable is a CI failure rather than placeholder success.
 
 See `IMPLEMENTATION.md` for source locations and `MODULE_GUIDE.md` for maintainer workflow.
 
