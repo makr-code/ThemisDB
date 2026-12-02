@@ -1,5 +1,26 @@
 # Kapitel 25: DevOps & Infrastructure as Code
 
+[docs](../../README.md) > [compendium](../README.md) > [chapters](./README.md)
+
+- **Datum:** 2026-12-02
+- **Author:** ThemisDB Team
+- **Created:** 2026-11-07
+- **Last Updated:** 2026-12-02
+- **Status:** review
+- **Primary (Quelle der Wahrheit):** [ROADMAP.md](../../../ROADMAP.md), [FUTURE_ENHANCEMENTS.md](../../../FUTURE_ENHANCEMENTS.md)
+- **Bezug / Reference:** Issue #8135 — v2.4.0-alpha compendium sync
+- **AI_Used:** true
+- **AI_Models:** unknown
+- **AI_Contributor:** GitHub Copilot
+- **Human_Review:** false
+- **Human_Author:** ThemisDB Team
+
+> Exact model backend not verifiable from final document text alone.
+
+## v2.4.0-alpha operational status
+
+The v2.4.0-alpha line is not GA or production-ready. The infrastructure examples in this chapter describe reference deployment patterns; their presence does not establish that operator-readiness, resilience, security, or release gates have passed.
+
 ## v2.4.0-alpha roadmap alignment
 
 The current release baseline is v2.4.0-alpha. This chapter reflects the source-verified ROADMAP.md and FUTURE_ENHANCEMENTS.md posture and covers the active roadmap topics: DevOps, CI/CD, Docker, Kubernetes, infrastructure. 
@@ -2630,7 +2651,7 @@ spec:
   
   source:
     repoURL: https://github.com/themisdb/helm-charts
-    targetRevision: v1.3.5  # Neue Version
+    targetRevision: v2.4.0  # Neue Version
     path: themis-helm
   
   destination:
@@ -2736,11 +2757,11 @@ spec:
     metadata:
       labels:
         app: themis
-        version: v1.3.5
+        version: v2.4.0
     spec:
       containers:
       - name: themis
-        image: themisdb/server:1.3.5
+        image: themisdb/server:2.4.0
         ports:
         - containerPort: 8529
         

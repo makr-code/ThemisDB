@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (Next release in progress)
 
+### Fixed - Audit diagnostic path redaction
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- Audit persistence and verification diagnostics now use a constant path-free
+  label, preventing configured audit directories and filenames from appearing
+  in externally visible errors across primary logs, chain-state files, archives,
+  hash-chain writers, and verifier results.
+
+### Removed - LoRA HTTP push receiver
 ### Breaking - AdaLoRA training serving boundary (target: v3.0.0)
 
 <!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->

@@ -19,6 +19,49 @@ Status: Active
 
 ## Curated module contexts
 
+### Audit diagnostic path contract (SEC-04)
+
+Audit persistence and verification errors identify the affected backend with a
+constant path-free label. Configured primary-log, chain-state, archive, and
+hash-chain-writer paths are not included in externally visible diagnostics.
+Focused regressions cover failure output and platform-independent separator
+forms; release-signoff evidence remains represented by the PR test gate.
+
+### LLM Vision and LoRA API/test context (2026-12-02)
+
+`VisionEncoder(path)` now selects the default-configuration overload
+unambiguously; explicit configuration requires
+`VisionEncoder(path, config, monitor, verbosity)`. Both missing-model paths are
+covered in the root and module-local LLM vision tests. LoRA registration,
+snapshot, unload, and same-adapter lifecycle tests exercise concurrency; the
+module-local suite is part of the nightly TSan lane.
+
+### Server authorization ingress (#7543)
+
+The explicit dispatcher and WebSocket policy inventories now guard the shared
+HTTP route ingress and both upgrade adapters; missing policies deny access.
+Authenticated maintenance has no implicit admin/empty-policy bypass. Typed
+JWKS outages fail closed as 503 with a sanitized event/separate counter rather
+than an invalid-token 401. The generated inventory includes every tracked proto
+RPC declaration, but is static evidence, not native-service authorization or
+enabled-transport qualification. Scope provisioning, public exceptions and
+remaining boundaries: [server authorization matrix](../../src/server/AUTHORIZATION_MATRIX.md).
+Measured 70/60 coverage and runtime CI acceptance remain unverified until run.
+
+### Plugins extension contract (2026-12-01)
+
+Manifest-backed discovery rejects malformed type, visibility, dependency,
+edition, capability, hash, ABI, and version-range state before registry
+insertion. The native v2 contract uses `plugin-abi-v2`; compatibility metadata
+is optional for unchanged pre-v3 manifests. Capability escalation checks all
+seven public flags, including VRAM and shard policy grants. Health recovery has
+a finite manual/automatic attempt budget and explicit degraded outcomes, but
+its synchronous callbacks do not yet enforce configured timeout fields.
+Explicit-path and OCI activation remain separate from manifest policy. Sources:
+`include/plugins/plugin_interface.h`, `include/plugins/plugins_api_contract.h`,
+`src/plugins/plugin_manager.cpp`, `src/plugins/plugin_health_monitor.cpp`,
+`tests/plugins/`, and `src/plugins/ROADMAP.md`.
+
 - [AQL module context](AQL.md) — assistance API boundaries, validation behavior, and test/benchmark registration.
 - [Graph module context](GRAPH.md) — graph execution boundaries, RotatE evidence, focused tests, and archived artifacts.
 - [Ethics AI module context](ETHICS_AI.md) — in-tree API/runtime boundaries, LDM helper limits, test/benchmark registration, and canonical plugin source boundary.
