@@ -122,6 +122,7 @@ TEST(VisionConfigTest, DefaultResourceLimitsHavePositiveCPUThreads) {
 // VisionEncoder — constructor rejects missing model file
 // ============================================================================
 
+#if defined(THEMIS_ENABLE_VISION) && THEMIS_ENABLE_VISION
 TEST(VisionEncoderTest, DefaultConstructorThrowsOnMissingModelFile) {
     EXPECT_THROW(
         VisionEncoder(std::string{"missing-clip-model.gguf"}),
@@ -134,3 +135,4 @@ TEST(VisionEncoderTest, ConfiguredConstructorThrowsOnMissingModelFile) {
         VisionEncoder(std::string{"missing-clip-model.gguf"}, cfg, nullptr, 0),
         std::runtime_error);
 }
+#endif

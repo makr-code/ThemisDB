@@ -104,11 +104,11 @@ public:
         std::string failure_message = "injected graph failure")
         : fail_(fail), failure_message_(std::move(failure_message)) {}
 
-    Result<void> write(const BaseEntitySet& entity_set) override {
+    themis::Result<void> write(const BaseEntitySet& entity_set) override {
         ++write_calls;
         if (fail_) {
-            return ErrVoid(themis::errors::ErrorCode::ERR_WORKFLOW_SINK_FAILED,
-                           failure_message_);
+            return themis::ErrVoid(themis::errors::ErrorCode::ERR_WORKFLOW_SINK_FAILED,
+                                   failure_message_);
         }
         return InMemoryGraphWriter::write(entity_set);
     }
@@ -124,11 +124,11 @@ class RecordingVectorWriter : public InMemoryVectorWriter {
 public:
     explicit RecordingVectorWriter(bool fail = false) : fail_(fail) {}
 
-    Result<void> writeVectors(const std::vector<VectorRecord>& records) override {
+    themis::Result<void> writeVectors(const std::vector<VectorRecord>& records) override {
         ++write_calls;
         if (fail_) {
-            return ErrVoid(themis::errors::ErrorCode::ERR_WORKFLOW_SINK_FAILED,
-                           "injected vector failure");
+            return themis::ErrVoid(themis::errors::ErrorCode::ERR_WORKFLOW_SINK_FAILED,
+                                   "injected vector failure");
         }
         return InMemoryVectorWriter::writeVectors(records);
     }
@@ -143,7 +143,7 @@ class RecordingDocWriter : public InMemoryDocWriter {
 public:
     explicit RecordingDocWriter(bool fail = false) : fail_(fail) {}
 
-    Result<std::string> writeDocument(
+    themis::Result<std::string> writeDocument(
         const BaseEntitySet& entity_set,
         const std::string& collection) override {
         ++write_calls;

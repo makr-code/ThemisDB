@@ -163,6 +163,39 @@ else()
     message(STATUS "Transaction Manager focused tests not found at ${CMAKE_CURRENT_LIST_DIR}/test_transaction_manager.cpp")
 endif()
 
+add_executable(test_transaction_finalization_focused
+    test_transaction_finalization.cpp
+)
+
+target_include_directories(test_transaction_finalization_focused PRIVATE
+    ${THEMIS_ROOT_DIR}/include
+    ${THEMIS_ROOT_DIR}/src
+)
+
+target_link_libraries(test_transaction_finalization_focused PRIVATE
+    ${TEST_LIBS}
+    GTest::gtest
+    GTest::gtest_main
+    themis_core
+    RocksDB::rocksdb
+    spdlog::spdlog
+    Threads::Threads
+)
+
+target_compile_definitions(test_transaction_finalization_focused PRIVATE
+    THEMIS_TEST_BUILD=1
+)
+
+themis_register_module_test(
+    MODULE transaction
+    NAME TransactionFinalizationFocusedTests
+    TARGET test_transaction_finalization_focused
+    TIER unit
+    KIND focused
+    TIMEOUT 120
+    LABELS transaction finalization rollback concurrency timeout http
+)
+
 # Adaptive Deadlock Prevention Focused Tests (v1.9.0)
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_adaptive_deadlock_prevention.cpp")
     message(STATUS "Adding Adaptive Deadlock Prevention focused tests")

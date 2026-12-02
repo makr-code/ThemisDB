@@ -2154,17 +2154,32 @@ bool RocksDBWrapper::TransactionWrapper::commit() {
  * @details Calls: Rollback(), THEMIS_DEBUG(), THEMIS_ERROR(), what().
  */
 void RocksDBWrapper::TransactionWrapper::rollback() {
+    (void)rollbackWithStatus();
+}
+
+bool RocksDBWrapper::TransactionWrapper::rollbackWithStatus() {
     if (!txn_ || state_ != State::Active) {
-      return;
+      return false;
     }
     
     try {
-        txn_->Rollback();
+        const rocksdb::Status status = txn_->Rollback();
+        if (!status.ok()) {
+            THEMIS_ERROR("Transaction rollback failed: {}", status.ToString());
+            state_ = State::CreationFailed;
+            return false;
+        }
         state_ = State::Rolledback;
         THEMIS_DEBUG("MVCC Transaction rolled back");
+        return true;
     } catch (const std::exception& e) {
         THEMIS_ERROR("Exception during transaction rollback: {}", e.what());
         state_ = State::CreationFailed;
+        return false;
+    } catch (...) {
+        THEMIS_ERROR("Unknown exception during transaction rollback");
+        state_ = State::CreationFailed;
+        return false;
     }
 }
 

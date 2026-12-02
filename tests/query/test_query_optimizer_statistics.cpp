@@ -17,6 +17,7 @@
 
 #include "query/query_optimizer.h"
 #include "query/query_engine.h"
+#include "query/query_plan_visualizer.h"
 #include "metadata/statistics_collector.h"
 #include "observability/metrics_collector.h"
 #include "storage/rocksdb_wrapper.h"

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-02-24"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -100,6 +100,14 @@ address, and preserve tenant and failure semantics while migrating to
 composition; do not introduce a cache-wide service locator.
 
 - **Adaptive query cache:** callers create a fingerprint and pass it with query parameters and tenant context to `get()` / `put()`. Reads search the available L1/L2/L3 paths; L3 is absent when its path is empty or initialization fails. `enable_write_through` is opt-in. When a coordinator is configured, entry and invalidation events are published separately from local cache operations.
+  - **Tenant-key boundary (reviewed 2026-12-02):** L1 and the tenant-aware
+    map helpers use `tenant:<tenant_id>:<fingerprint>`. The inspected L3
+    RocksDB read/write helpers instead use `query_cache:<fingerprint>` and do
+    not apply `makeTenantKey()` at that storage boundary. Unless callers pass
+    an already tenant-qualified fingerprint, L3 entries are not an explicit
+    tenant isolation mechanism. Tenant invalidation and cross-instance cache
+    reuse must therefore be classified and tested before assuming
+    isolation across enabled tenant configurations.
 - **Semantic cache:** `query(prompt, params)` and `put(prompt, params, response, metadata, ttl)` use a key derived from SHA-256 of the prompt concatenated with serialized parameters and access the caller-supplied RocksDB `TransactionDB` and optional column family. This is an exact prompt/parameter key, not embedding-similarity lookup; the database and column-family handles are borrowed.
 - **Embedding cache:** callers supply the embedding vector. A configured vector index searches one nearest item and applies the configured similarity threshold; if no index is active, lookup scans the in-memory entries. The cache does not generate embeddings or establish application-level semantic equivalence.
 - **SLO monitor:** `evaluate(CacheMetrics)` evaluates supplied metrics; `recordLatency()` and `recordTenantEvictionRate()` are separate reporting calls. The monitor is not an implicit hook on every cache operation.

@@ -58,9 +58,9 @@ protected:
 TEST_F(LlmWikiRuntimeHardeningTest, InvalidLifecycleAndConfigurationAreExplicit) {
     LLMWikiPluginImpl plugin;
 
-    EXPECT_EQ(plugin.initialize("").code, Status::Code::InvalidArgument);
-    EXPECT_EQ(plugin.initialize("[]").code, Status::Code::InvalidArgument);
-    EXPECT_EQ(plugin.initialize(R"({"embedding_dim":0})").code,
+    EXPECT_EQ(plugin.initialize(std::string{}).code, Status::Code::InvalidArgument);
+    EXPECT_EQ(plugin.initialize(std::string{"[]"}).code, Status::Code::InvalidArgument);
+    EXPECT_EQ(plugin.initialize(std::string{R"({"embedding_dim":0})"}).code,
               Status::Code::InvalidArgument);
     EXPECT_EQ(plugin.query("anything").status.code, Status::Code::NotInitialized);
     EXPECT_EQ(plugin.ingest((root_ / "missing.md").string()).status.code,

@@ -569,6 +569,10 @@ public:
         /// @brief Roll back the transaction.
         void rollback();
 
+        /// @brief Roll back and expose the confirmed storage outcome.
+        /// @return true only when RocksDB confirmed Rollback() successfully.
+        bool rollbackWithStatus();
+
         /// @brief Prepare the transaction.
         /// @return true on success.
         bool prepare();

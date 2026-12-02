@@ -201,6 +201,9 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   controls: restrict these routes at a trusted ingress until the
   [cache roadmap](../cache/ROADMAP.md) fix and real-ingress authorization
   regressions demonstrate correct read/write scope and policy enforcement.
+  Also coordinate `CACHE-FUNC-05`: separate cache instances and L3 RocksDB
+  tenant-key composition must not be mistaken for one administratively
+  controlled or cross-tenant-isolated cache.
 - [ ] **P1: Design and migrate a composition-based HTTP/MCP server core**
   (Target: v3.0.0, subject to security and contract gates). Execute the
   phased [implementation and documentation rollout plan](MODULAR_SERVER_IMPLEMENTATION_PLAN.md):

@@ -45,6 +45,23 @@ namespace transaction { class SnapshotManager; }
 class TransactionManager {
 public:
     using TransactionId = uint64_t;
+
+    enum class FinalizationOutcome {
+        NotAttempted,
+        Committed,
+        RolledBack,
+        CommitFailedRolledBack,
+        CleanupFailedOrUnknown,
+        LostDecision
+    };
+
+    enum class RollbackOutcome {
+        RolledBack,
+        NotFound,
+        AlreadyCompleted,
+        CompetingDecision,
+        CleanupFailedOrUnknown
+    };
     
     struct Status {
         bool ok = true;
@@ -52,6 +69,7 @@ public:
         std::string conflict_id = {};
         std::string conflict_set_id;
         std::vector<std::string> affected_keys;
+        FinalizationOutcome finalization_outcome = FinalizationOutcome::NotAttempted;
         /**
          * @brief OK.
          * @return Return value.
@@ -108,7 +126,8 @@ public:
                     VectorIndexManager& vecIdx,
                     IsolationLevel isolation,
                     LockManager* lock_manager = nullptr,
-                    std::string_view tenant_id = {});
+                    std::string_view tenant_id = {},
+                    TransactionManager* owner = nullptr);
         ~Transaction();
 
         // Keine Kopie, aber Move
@@ -227,6 +246,7 @@ public:
          * @brief Rollback.
          */
         void rollback();
+        [[nodiscard]] RollbackOutcome rollbackOutcome();
 
 
         /**
@@ -368,9 +388,9 @@ public:
 
         Status setReadOnly(bool read_only = true);
 
-        bool isReadOnly() const { return read_only_; }
+        bool isReadOnly() const;
 
-        bool hasWrites() const { return !write_set_.empty(); }
+        bool hasWrites() const;
 
         // SAGA support
         /**
@@ -426,6 +446,7 @@ public:
         Status stageEntityErase(std::string_view table, std::string_view pk,
                                 uint64_t new_version);
         TransactionId id_;
+        TransactionManager* owner_{nullptr};
         RocksDBWrapper& db_;
         SecondaryIndexManager& secIdx_;
         GraphIndexManager& graphIdx_;
@@ -437,6 +458,7 @@ public:
         std::atomic<bool> finished_{false};  // Race condition fix: atomic to prevent double commit/rollback
         std::atomic<uint64_t> timeout_ms_{0}; ///< 0 = no timeout
         std::atomic<uint64_t> finished_duration_ms_{0}; ///< wall-clock duration captured at commit/rollback time
+        mutable std::recursive_mutex operation_mutex_; ///< serializes operations with terminal finalization
 
         LockManager* lock_manager_{nullptr};
 
@@ -452,6 +474,8 @@ public:
          * @note Exception safety: noexcept.
          */
         void captureDuration() noexcept;
+        Status commitOwned();
+        RollbackOutcome rollbackOwned();
 
         struct SavepointEntry {
             std::string name = {};
@@ -506,6 +530,14 @@ public:
      * @return True when the operation succeeds.
      */
     bool rollbackTransaction(TransactionId id);
+
+    /**
+     * @brief Rolls back a managed transaction and returns the exact outcome.
+     * @return RolledBack only after RocksDB confirms rollback. Unknown IDs,
+     *         completed transactions, competing decisions and cleanup errors
+     *         are distinct outcomes.
+     */
+    [[nodiscard]] RollbackOutcome rollbackTransactionOutcome(TransactionId id);
 
     /**
      * @brief Explain Transaction.
@@ -918,6 +950,7 @@ private:
      * @param[in] id Input parameter.
      */
     void moveToCompleted(TransactionId id);
+    void moveToCompletedLocked(TransactionId id);
     
     // Helper to update statistics with sequence lock protocol
     void updateStatsWithSeqLock(std::function<void()> update);

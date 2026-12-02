@@ -577,6 +577,18 @@ but not replace the verified identity or scope. Authentication-disabled and
 admin-bypass deployments require an explicit deployment contract; they must
 not be described as tenant-isolated or as evidence of per-resource policy.
 
+**Cache admin boundary:** `HttpServer` constructs a separate
+`AdaptiveQueryCache` for `CacheAdminApiHandler`, while `QueryCacheManager`
+may create another adaptive instance. The inspected cache-admin handler has
+local scope checks, but the host previously supplies its auth middleware
+before initialization and the cache-admin route cases do not add a
+`requireAccess` bridge. The composition and real-ingress auth behavior are
+therefore open P0 work. The AdaptiveQueryCache L3 key path also needs
+cross-tenant review; tenant isolation in L1/L2 does not by itself establish
+tenant isolation at the RocksDB cold tier. Track both boundaries in
+[`src/cache/ROADMAP.md`](../cache/ROADMAP.md) and
+[`src/server/ROADMAP.md`](ROADMAP.md).
+
 `QueryAqlPost` has a static `data:read` route scope, and `HttpServer` passes a
 cooperative `RequestContext` into `handleQueryAql`. That context carries
 deadline/cancellation, not the verified principal's resource grants. The
