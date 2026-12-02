@@ -86,6 +86,7 @@ public:
      * @return Training result; provider, model, checkpoint, and export failures are explicit.
     * @throws std::bad_alloc if bounded sample or model buffers cannot be allocated.
      * @note The caller remains responsible for authorizing the provider's source before use.
+     *       Success exports an artifact but does not load or activate it for serving.
      */
     [[nodiscard]] static AdaLoRATrainingResult trainFromProvider(
         ITrainingSampleProvider& provider,
@@ -106,6 +107,7 @@ public:
      * @note The database is opened read-only. Complete `chunk_` records are preferred;
      *       older databases fall back to `doc_` records containing a text preview.
      *       The caller must ensure the documentation database is authorized for training.
+     *       Success exports an artifact but does not load or activate it for serving.
      *       This method is synchronous; schedule it outside latency-sensitive request threads.
      */
     [[nodiscard]] static AdaLoRATrainingResult trainFromDocsDatabase(
