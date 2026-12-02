@@ -1,3 +1,4 @@
+#include "../bench_fixtures.h"
 #include <benchmark/benchmark.h>
 
 #include <memory>
@@ -30,7 +31,7 @@ namespace {
 
 std::string makeRandomString(size_t len) {
     static const char charset[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-    static thread_local std::mt19937 rng{std::random_device{}()};
+    static thread_local std::mt19937 rng{static_cast<unsigned int>(themis::bench::kCanonicalRngSeed)};
     static thread_local std::uniform_int_distribution<size_t> dist(0, sizeof(charset) - 2);
     std::string s; s.reserve(len);
     for (size_t i = 0; i < len; ++i) {

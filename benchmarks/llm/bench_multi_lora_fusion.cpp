@@ -9,6 +9,7 @@
  * - Cached vs uncached fusion
  */
 
+#include "../bench_fixtures.h"
 #include <benchmark/benchmark.h>
 #include "llm/multi_lora_manager.h"
 #include "llm/llm_plugin_interface.h"
@@ -162,7 +163,7 @@ BENCHMARK_F(MultiLoRAFusionFixture, DynamicFusionWeightUpdate)(benchmark::State&
     
     manager_->fuseLoRAsAdvanced("dynamic-bench", config);
     
-    std::random_device rd = {};
+    std::mt19937 rd{themis::bench::kCanonicalRngSeed};
     std::mt19937 gen(rd());
     std::uniform_real_distribution<float> dist(0.0f, 1.0f);
     

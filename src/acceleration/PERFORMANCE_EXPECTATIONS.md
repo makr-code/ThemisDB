@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-11-19"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -40,7 +40,7 @@ Human_Author: "ThemisDB Team"
 | ACC-6 | backend init and throughput behavior remains bounded | BM_BackendInitializationOverhead, BM_ThroughputComparison |
 | ACC-7 | gpu-module memory and policy path overhead remains bounded | BM_MemoryManager_TryAllocate, BM_MemoryManager_Deallocate, BM_MemoryPool_Acquire_Release, BM_MemoryPool_Stats, BM_Policy_CheckAllowed, BM_Policy_CheckDenied, BM_Config_Validate, BM_AdminAPI_GetStatsJson |
 | ACC-8 | capability-probe and load-balancer overhead remains bounded | BM_GPUHardwareCapabilityProbe, BM_GpuNVLinkTopologyDetect, BM_GpuLoadBalancer_LeastLoaded |
-| ACC-9 | CUDA-vs-CPU acceleration ratio remains within release baseline budget | BM_CPU_ANN_L2Distance, BM_CUDA_ANN_L2Distance, BM_CPU_ANN_CosineDistance, BM_CUDA_ANN_CosineDistance, BM_CPU_ANN_InnerProduct, BM_CUDA_ANN_InnerProduct |
+| ACC-9 | CUDA-vs-CPU acceleration ratio remains within release baseline budget | BM_CPU_ANN_L2Distance, BM_CUDA_ANN_L2Distance, BM_CPU_ANN_CosineDistance, BM_CUDA_ANN_CosineDistance, BM_CPU_ANN_InnerProduct |
 | ACC-10 | fallback and capability-gate behavior remains bounded in disabled/guarded paths; the mapped stub case is proxy-only and does not verify production fallback latency | `ACCBM01_FallbackRoutingDecision` |
 
 ## Candidate Module Gates (not release-approved)

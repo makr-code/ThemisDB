@@ -6,6 +6,7 @@
  * basic compression and dequantization patterns.
  */
 
+#include "../bench_fixtures.h"
 #include <benchmark/benchmark.h>
 #include <vector>
 #include <random>
@@ -18,7 +19,7 @@
 // ===== Basic Data Generation =====
 
 static std::vector<float> generateRandomVector(size_t size) {
-    static std::random_device rd;
+    static std::mt19937 rd{themis::bench::kCanonicalRngSeed};
     static std::mt19937 gen(rd());
     std::uniform_real_distribution<> dis(0.0, 100.0);
     

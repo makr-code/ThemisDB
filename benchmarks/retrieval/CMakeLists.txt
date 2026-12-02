@@ -20,6 +20,8 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bench_retrieval_dedicated_gates.cpp")
 endif()
 
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bench_dual_read_validator.cpp")
+    file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/dual_read_fixture.json"
+        THEMIS_RETRIEVAL_JUDGMENT_DIGEST)
     add_executable(bench_dual_read_validator
         bench_dual_read_validator.cpp
     )
@@ -36,5 +38,14 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bench_dual_read_validator.cpp")
     target_compile_definitions(bench_dual_read_validator PRIVATE
         THEMIS_TEST_BUILD=1
         THEMIS_RETRIEVAL_BENCH_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/dual_read_fixture.json"
+        THEMIS_RETRIEVAL_JUDGMENT_DIGEST="${THEMIS_RETRIEVAL_JUDGMENT_DIGEST}"
+    )
+
+    themis_register_benchmark_ctest(
+        NAME    "bench_dual_read_validator"
+        TARGET  "bench_dual_read_validator"
+        MODULE  "retrieval"
+        TIMEOUT 300
+        MIN_TIME "0.1s"
     )
 endif()

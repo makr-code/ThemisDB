@@ -28,6 +28,7 @@
  *   ./benchmarks/bench_api_endpoints --benchmark_format=json
  */
 
+#include "../bench_fixtures.h"
 #include <benchmark/benchmark.h>
 
 #include "api/graphql.h"
@@ -126,7 +127,7 @@ static const std::string kInvalidQuery =
 // ============================================================================
 
 static std::string generateUuidV4() {
-    static thread_local std::mt19937_64 rng{std::random_device{}()};
+    static thread_local std::mt19937_64 rng{static_cast<unsigned int>(themis::bench::kCanonicalRngSeed)};
     static thread_local std::uniform_int_distribution<uint64_t> dist;
 
     const uint64_t hi = dist(rng);

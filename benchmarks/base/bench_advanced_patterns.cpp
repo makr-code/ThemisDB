@@ -13,6 +13,7 @@
  * Run:   ./bench_advanced_patterns.exe
  */
 
+#include "../bench_fixtures.h"
 #include <benchmark/benchmark.h>
 #include <memory>
 #include <vector>
@@ -82,7 +83,7 @@ public:
     }
 
 private:
-    RandomGenerator() : rng_(std::random_device{}()) {}
+    RandomGenerator() : rng_(static_cast<unsigned int>(themis::bench::kCanonicalRngSeed)) {}
     std::mt19937 rng_;
 };
 
@@ -2126,7 +2127,7 @@ protected:
 protected:
     std::unique_ptr<DatabaseFixture> fixture_;
     std::unique_ptr<SecondaryIndexManager> sim_;
-    std::mt19937 rng_{std::random_device{}()};
+    std::mt19937 rng_{static_cast<unsigned int>(themis::bench::kCanonicalRngSeed)};
 };
 
 // Write Heavy: 80% Write, 20% Read
@@ -2947,7 +2948,7 @@ BENCHMARK_F(SelfProtectionBench, SustainedLoad_70W_30R)(benchmark::State& state)
     std::atomic<int> write_counter(0);
     std::uniform_int_distribution<int> ops(0, 99);
     std::uniform_int_distribution<int> read_id(0, 4999);
-    std::mt19937 rng{std::random_device{}()};
+    std::mt19937 rng{static_cast<unsigned int>(themis::bench::kCanonicalRngSeed)};
     
     for (auto _ : state) {
         for (int i = 0; i < 500; ++i) {
@@ -3177,7 +3178,7 @@ BENCHMARK_F(GapAnalysisBench, Gap_RandomVsSequential_AccessPattern)
     }
     
     std::uniform_int_distribution<int> dis(0, 9999);
-    std::mt19937 rng(std::random_device{}());
+    std::mt19937 rng(static_cast<unsigned int>(themis::bench::kCanonicalRngSeed));
     
     for (auto _ : state) {
         for (int i = 0; i < 100; ++i) {

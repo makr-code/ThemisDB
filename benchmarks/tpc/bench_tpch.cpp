@@ -1,3 +1,4 @@
+#include "../bench_fixtures.h"
 #include <benchmark/benchmark.h>
 #include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
@@ -68,7 +69,7 @@ namespace {
     constexpr int REGIONS_COUNT = 5;              // 5 regions
     
     // Random generators
-    std::mt19937 rng{std::random_device{}()};
+    std::mt19937 rng{static_cast<unsigned int>(themis::bench::kCanonicalRngSeed)};
     
     std::string makeRandomString(size_t min_len, size_t max_len) {
         static const char charset[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ";

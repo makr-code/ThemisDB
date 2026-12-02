@@ -9,6 +9,7 @@
  * @date January 2025
  */
 
+#include "../bench_fixtures.h"
 #include <benchmark/benchmark.h>
 #include "voice/voice_assistant.h"
 #include "voice/wake_word_detector.h"
@@ -30,7 +31,7 @@ using json = nlohmann::json;
 
 std::vector<uint8_t> generateMockAudio(size_t size_bytes) {
     std::vector<uint8_t> audio(size_bytes);
-    std::random_device rd = {};
+    std::mt19937 rd{themis::bench::kCanonicalRngSeed};
     std::mt19937 gen(rd());
     std::uniform_int_distribution<> dis(0, 255);
     

@@ -5,6 +5,7 @@
  * Simplified benchmarks for v1.3.0 with available APIs.
  */
 
+#include "../bench_fixtures.h"
 #include <benchmark/benchmark.h>
 #include <memory>
 #include <random>
@@ -13,7 +14,7 @@
 
 static void BM_VectorOperations_RandomAccess(benchmark::State& state) {
     std::vector<float> vec(state.range(0));
-    std::random_device rd = {};
+    std::mt19937 rd{themis::bench::kCanonicalRngSeed};
     std::mt19937 gen(rd());
     std::uniform_int_distribution<> dis(0, state.range(0) - 1);
     
@@ -99,7 +100,7 @@ static void BM_MapOperations_Lookup(benchmark::State& state) {
         data["key_" + std::to_string(i)] = i * 1.5;
     }
     
-    std::random_device rd = {};
+    std::mt19937 rd{themis::bench::kCanonicalRngSeed};
     std::mt19937 gen(rd());
     std::uniform_int_distribution<> dis(0, 999);
     
