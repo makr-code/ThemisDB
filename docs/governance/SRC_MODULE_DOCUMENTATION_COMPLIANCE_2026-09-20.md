@@ -2,7 +2,7 @@
 
 Author: ThemisDB Contributors
 Created: 2026-09-20
-Last Updated: 2026-11-09
+Last Updated: 2026-12-01
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -493,7 +493,7 @@ Legende: Y=vorhanden, N=fehlt. Score = Erfuellung des 10er Soll-Core-Sets in Pro
 | importers | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | index | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | ingestion | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
-| llama_cpp | Y | Y | Y | Y | Y | Y | Y | Y | N | Y | 90% | PARTIAL |
+| llama_cpp | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | llm | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | llm_streaming | Y | Y | Y | N | N | N | N | N | N | N | 30% | LOW |
 | llm_wiki | Y | Y | Y | N | N | Y | N | N | N | N | 40% | LOW |
@@ -501,7 +501,7 @@ Legende: Y=vorhanden, N=fehlt. Score = Erfuellung des 10er Soll-Core-Sets in Pro
 | metadata | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | network | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | observability | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
-| onnx_clip | Y | Y | Y | Y | Y | Y | Y | Y | N | Y | 90% | PARTIAL |
+| onnx_clip | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | performance | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | plugins | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | process | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |

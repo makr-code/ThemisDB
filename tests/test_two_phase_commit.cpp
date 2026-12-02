@@ -3676,8 +3676,8 @@ TEST(TwoPhaseCommitCoordinatorRecoveryTest,
     EXPECT_TRUE(wal.hasCompleteRecoveryReplay());
     EXPECT_THROW((void)wal.readCompleteHistory(), std::runtime_error);
 
-    wal.truncate(wal.getCurrentLSN());
-    EXPECT_FALSE(wal.hasCompleteRecoveryReplay());
+    EXPECT_THROW(wal.truncate(wal.getCurrentLSN()), std::runtime_error);
+    EXPECT_TRUE(wal.hasCompleteRecoveryReplay());
 }
 
 TEST(TwoPhaseCommitCoordinatorRecoveryTest, ServingCacheHonorsByteAndEntryLimits) {

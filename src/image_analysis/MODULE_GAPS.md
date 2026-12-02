@@ -12,7 +12,7 @@
 
 Exact model backend not verifiable from final document text alone.
 
-<!-- Status: source review: 2026-10-31; tests/benchmarks not run -->
+<!-- Status: source review: 2026-12-01; requested gates attempted without available artifacts -->
 <!-- Links: README.md · ARCHITECTURE.md · ROADMAP.md · AUDIT.md -->
 <!-- Source level: level 1 | SOT domain: module-behavior -->
 
@@ -37,7 +37,7 @@ The governance documents exist in this checkout; earlier status text incorrectly
 | `CHANGELOG.md` | Historical entries retained; current note corrected |
 | `FUTURE_ENHANCEMENTS.md` | Planned work distinguished from implemented behavior |
 | `AUDIT.md` | Evidence inventory and limitations corrected |
-| `DOXYGEN.md` | Generated 2026-09-20 inventory remains stale; Windows temp XML paths persist and regeneration is blocked because `doxygen` is not installed/on `PATH` |
+| Doxygen evidence | The stale 2026-09-20 generated snapshot was archived; CI/local regeneration must provide a current XML artifact |
 | `SECURITY.md` | Implemented controls separated from unresolved risks |
 | `MODULE_GAPS.md` | This source-backed gap record |
 | `PERFORMANCE_EXPECTATIONS.md` | Unsupported numeric claims explicitly marked unverified |
@@ -51,7 +51,7 @@ The governance documents exist in this checkout; earlier status text incorrectly
 - Root CMake now exposes opt-in Tesseract and YOLO build paths. The options
   default to `OFF`; real dependency-enabled build and performance evidence
   remain outstanding.
-- `DOXYGEN.md` is a generated 2026-09-20 snapshot that references a stale Windows temporary XML directory. The generator script is available, but `doxygen` is unavailable in this environment, so the generated file was left unchanged rather than hand-edited; its inventory counts and line references remain historical.
+- The generated 2026-09-20 Doxygen snapshot was archived because it references a stale Windows temporary XML directory. Current direct-symbol evidence requires regeneration with `scripts/generate_module_doxygen_xml.py`.
 
 ## Test Gaps
 
@@ -60,7 +60,7 @@ The governance documents exist in this checkout; earlier status text incorrectly
 - Focused sources now cover unavailable runtimes and invalid configuration.
   They still do not establish native malformed-input execution or manager
   capability routing.
-- `tests/CMakeLists.txt` auto-discovers the module test CMake file, which registers both test sources as focused unit executables. They compile plugin sources directly without enabling `HAVE_TESSERACT` or `HAVE_ONNXRUNTIME`; OpenCV is linked only when found. The integration soak has its own integration-test registration.
+- `tests/CMakeLists.txt` auto-discovers the module test CMake file, which registers both test sources as focused unit executables. They compile plugin sources directly and enable/link OpenCV, ONNX Runtime, or Tesseract when found. The integration soak has its own registration but uses stubs.
 
 ## Performance Evidence Gap
 

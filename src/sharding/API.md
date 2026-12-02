@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -33,6 +33,39 @@ The normative sharding behavior is specified in `include/sharding/sharding_api_c
 - **WAL:** ordered, durable append/replay contract; checksum corruption halts replay with `WAL_CORRUPTION`.
 - **Migration:** explicit state transitions, conflict rejection, and rollback/fault reporting for incomplete work.
 - **Router calls:** `ShardRouter` accepts resolver/executor dependencies and exposes point operations; `ShardResult.success` must be checked before consuming its data.
+
+### Sharding WAL type domains
+
+`WALManager` keeps the historical constructor and `WALEntry::deserialize(bytes)`
+canonical contract: only logical types 1 through 8 are accepted. Typed sharding
+facades must use the additive
+`WALManager(config, WALTypeDomain)` constructor with an exclusive domain:
+Paxos accepts only persisted values 110..116, metadata accepts 120..122, and
+the transaction facade accepts 130..137. The domain is checked before append
+and before a recovery callback is invoked during startup, so foreign and
+unknown bytes fail closed without reaching coordinator, participant, or
+cross-shard consumers that otherwise intentionally ignore unrelated canonical
+records. The one-byte on-disk format, directory names, and LSN encoding are
+unchanged. There is no migration fallback and WAL directories remain
+single-owner domain-specific; do not share one directory across facades.
+
+The explicit domain overload changes `WALManager` C++ object layout by adding
+an immutable domain selector. Rebuild all `WALManager` consumers together; the
+old constructor remains source-compatible and selects the canonical domain.
+Because canonical type 7 is the only `WALManager::checkpoint()` record, typed
+custom domains reject that operation rather than persisting a canonical record
+into a custom stream. Their backing storage may still be checkpointed through
+domain-specific maintenance. `PaxosWAL::compact()` is currently fail-closed:
+it returns false without writing a marker or deleting segments.
+`WALStorage::checkpoint(true)` is segment-granular, but a logical tail LSN
+alone cannot prove that an independently created snapshot is durable,
+installed, valid, and selected by startup. The Paxos snapshot path currently
+publishes a checksummed file, yet does not bind it to WAL cleanup through a
+durable manifest; either deletion-first or marker-first ordering exposes a
+crash/append-failure window. `WALManager::truncate()` therefore throws without
+changing cache or files until a crash-safe snapshot-install protocol exists.
+Metadata and transaction facades currently expose no logical or physical WAL
+checkpoint operation; their consumers own snapshots separately.
 
 `RaftConsensusAdapter::propose` returns the index assigned by the Raft proposal only
 when the existing quorum mechanism reports commit; it no longer guesses the next

@@ -106,7 +106,12 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_two_phase_commit.cpp")
     target_include_directories(test_two_phase_commit_focused PRIVATE ${THEMIS_ROOT_DIR}/include)
     # This suite does not use GMock; its Windows DLL can register tests in a
     # different GoogleTest instance than the one used by gtest_main.
-    target_link_libraries(test_two_phase_commit_focused PRIVATE GTest::gtest GTest::gtest_main themis_core spdlog::spdlog Threads::Threads)
+    if(THEMIS_BUILD_MODULAR AND TARGET themis_sharding)
+        set(_two_phase_commit_module themis_sharding)
+    else()
+        set(_two_phase_commit_module themis_core)
+    endif()
+    target_link_libraries(test_two_phase_commit_focused PRIVATE GTest::gtest GTest::gtest_main ${_two_phase_commit_module} spdlog::spdlog Threads::Threads)
     target_compile_definitions(test_two_phase_commit_focused PRIVATE THEMIS_TEST_BUILD=1)
     # Whole-suite CTest budget for variable durable-WAL and recovery runtimes;
     # this does not change RPC or election deadlines.
@@ -746,6 +751,44 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_sharding_thread_safety_lock_order_focu
 endif()
 
 
+
+# The typed-WAL restart suite intentionally links the provider modules directly.
+# This keeps focused WAL validation independent of unrelated aggregate-test
+# dependencies while still using production libraries and CMake's normal link.
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_wal_type_domains.cpp")
+    add_executable(test_sharding_wal_type_domains_focused
+        test_wal_type_domains.cpp
+    )
+    target_include_directories(test_sharding_wal_type_domains_focused PRIVATE
+        ${THEMIS_ROOT_DIR}/include
+        ${THEMIS_ROOT_DIR}/src
+    )
+    if(THEMIS_BUILD_MODULAR AND TARGET themis_sharding)
+        target_link_libraries(test_sharding_wal_type_domains_focused PRIVATE
+            themis_sharding
+            themis_storage
+        )
+    else()
+        target_link_libraries(test_sharding_wal_type_domains_focused PRIVATE
+            themis_core
+        )
+    endif()
+    target_link_libraries(test_sharding_wal_type_domains_focused PRIVATE
+        GTest::gtest
+        GTest::gtest_main
+        spdlog::spdlog
+        Threads::Threads
+        nlohmann_json::nlohmann_json
+    )
+    themis_register_module_focused_test(
+        MODULE sharding
+        NAME ShardingWALTypeDomainsFocusedTests
+        TARGET test_sharding_wal_type_domains_focused
+        TIER unit
+        TIMEOUT 120
+        LABELS sharding wal recovery restart type-domain security
+    )
+endif()
 
 # AUTOGEN PREFIX BLOCK: sharding
 file(GLOB SHARDING_AUTOGEN_PREFIX_TEST_SOURCES

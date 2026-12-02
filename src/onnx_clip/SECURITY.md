@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -32,11 +32,11 @@ See [`TRUST.md`](./TRUST.md) for a boundary-by-boundary trust model.
 
 | Risk | Current behavior | Required control / limitation |
 |---|---|---|
-| Large/untrusted payloads | The image path accepts opaque byte vectors; text is tokenized in memory. Empty inputs fail, but there is no maximum byte length, total batch count, or text length in this plugin. | Enforce per-request byte and count limits in the host/API layer. |
-| Oversized output allocation | Positive `model.embedding_dim` values and configured `max_batch_size` have no upper clamp. Batch chunking does not limit total result allocation. | Validate maximum dimension and request size before calling the plugin. |
+| Large/untrusted payloads | The image path accepts opaque byte vectors and text is tokenized in memory. Hard and configurable limits reject excessive bytes, dimensions, and total items before normal output work. | Keep host/API quotas below the configured plugin limits; plugin checks are not authentication or admission control. |
+| Oversized output allocation | Dimension and batch chunk size are capped, but accepted batch results still allocate per item. Chunking does not make total result storage constant. | Validate total request allocation at the host and set `limits.max_batch_items` for the deployment. |
 | Model path substitution | A configured file may be read for hashing or mapped read-only. Mapping does not make the file trusted and its bytes are not used in inference. | Use immutable, access-controlled paths and an artifact digest from a trusted deployment source. |
-| Digest check bypass | Digest checking requires both path and expected digest. OpenSSL builds compute SHA-256; non-OpenSSL builds call the injected `ModelHashFn`, but skip checking if no callback exists. | Hardened builds must ensure an active verifier; test the actual build configuration. |
-| Misleading model/backend labels | `model.name` is reported as a label. `AUTO` selects CPU; other backend enum values are stored but not used to select inference. | Do not infer model loading, provider use, or semantic capability from labels or `isReady()`. |
+| Digest check bypass | Digest checking requires a valid path and 64-character expected digest. OpenSSL builds compute SHA-256; non-OpenSSL builds require the injected `ModelHashFn`, otherwise activation fails. | Hardened builds must ensure an active verifier and test the actual build configuration. |
+| Misleading model/backend labels | `model.name` is reported as a label. `AUTO` selects CPU; other backend enum values reject activation and no provider is executed. | Do not infer model loading, provider use, or semantic capability from labels or `isReady()`. |
 | Sensitive input-derived data | Outputs are deterministic and depend on input bytes/text; repeated inputs yield repeatable vectors. | Treat derived vectors and inputs under the host's data-classification, access, encryption, and retention policies. Do not claim anonymity or non-biometric status. |
 | Reload timeout ambiguity | `reloadModel()` publishes a valid new state before waiting for old requests. A drain timeout returns false after the new state is active. | On false, inspect statistics/config before deciding whether to roll back. |
 
@@ -45,7 +45,7 @@ See [`TRUST.md`](./TRUST.md) for a boundary-by-boundary trust model.
 `model.expected_sha256` is compared byte-for-byte with the computed or injected
 digest. When OpenSSL is enabled, unreadable files or mismatches fail
 initialization/reload. Without OpenSSL, a registered `ModelHashFn` can provide
-the digest; if none is registered, the code proceeds without verification.
+the digest; if none is registered, candidate activation fails.
 There is no signature, trusted manifest, format validation, or provenance
 check.
 

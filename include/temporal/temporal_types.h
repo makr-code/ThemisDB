@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <string>
 #include <limits>
+#include <stdexcept>
 #include <nlohmann/json.hpp>
 
 namespace themisdb {
@@ -39,6 +40,10 @@ static constexpr Timestamp kMaxTimestamp = std::numeric_limits<int64_t>::max();
 /// Defined as -max() to avoid sign-overflow in arithmetic operations.
 static constexpr Timestamp kMinTimestamp = -std::numeric_limits<int64_t>::max();
 
+/// Maximum wall-clock skew tolerated between revisions. Same-millisecond
+/// transitions wait for the next tick; larger regressions fail closed.
+static constexpr Timestamp kMaxLogicalClockSkewMs = 1;
+
 /// Return the current wall-clock time in milliseconds since epoch
 inline Timestamp now() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -53,6 +58,12 @@ inline Timestamp now() {
 struct TimeRange {
     Timestamp start{kMinTimestamp};
     Timestamp end{kMaxTimestamp};
+
+    /// @brief Return whether this range is non-empty in half-open semantics.
+    /// @return true when `start < end`; false for empty or reversed ranges.
+    [[nodiscard]] bool isValid() const noexcept {
+        return start < end;
+    }
 
     bool contains(Timestamp t) const noexcept {
         return t >= start && t < end;
@@ -87,7 +98,14 @@ struct TimeRange {
     }
 
     static TimeRange fromJson(const nlohmann::json& j) {
-        return {j.at("start").get<Timestamp>(), j.at("end").get<Timestamp>()};
+        TimeRange range{
+            j.at("start").get<Timestamp>(),
+            j.at("end").get<Timestamp>()};
+        if (!range.isValid()) {
+            throw std::invalid_argument(
+                "TimeRange::fromJson: start must be less than end");
+        }
+        return range;
     }
 };
 

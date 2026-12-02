@@ -26,11 +26,14 @@ before enabling any update path; in particular:
 
 - Set install, download, backup, and history locations to deployment-owned
   directories with appropriate capacity and access controls.
-- Configure the system trust store and `PluginSecurityPolicy::trustedIssuers`
-  for release-signing certificates before enabling updates. Manifest signatures
-  are mandatory; `verify_signatures=false` is rejected and no unsigned-update
-  override is supported. Keep backups enabled unless a reviewed deployment
-  requirement explicitly changes that policy.
+- Configure the system trust store, approved
+  `PluginSecurityPolicy::trustedSignerFingerprints`, and
+  `PluginSecurityPolicy::trustedIssuers` for release-signing certificates
+  before enabling updates. Manifest signatures are mandatory;
+  `verify_signatures=false`, a verifier policy with signature checks disabled,
+  or missing signer pins is rejected and no unsigned-update override is
+  supported. Keep backups enabled unless a reviewed deployment requirement
+  explicitly changes that policy.
 - Configure approval timeout and critical-only behavior deliberately; a zero
   approval timeout has the special meaning documented by the configuration
   type.

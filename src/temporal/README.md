@@ -2,7 +2,7 @@
 
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-10-31
+Last Updated: 2026-12-01
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -30,7 +30,11 @@ readiness. Do not infer production approval from the presence of code or tests.
 - Implementations are under `src/temporal/`; see
   [`IMPLEMENTATION.md`](IMPLEMENTATION.md) for the source map.
 - Runtime `themisdb::temporal::Timestamp` values are milliseconds since epoch,
-  and `TimeRange` is half-open `[start, end)`.
+  and `TimeRange` is half-open `[start, end)`. Empty/reversed runtime ranges
+  are rejected at validated mutation, query, and JSON boundaries.
+- Current revisions use bounded monotonic system-time transitions; a
+  regression exceeding 1 ms fails closed. Repeated deletion reports
+  `false`, and exact migration backfill is batch-atomic.
 - `include/temporal/temporal_api_contract.h` declares a distinct
   `themis::temporal` contract surface. Its constants and written rules are not
   interchangeable with the runtime types or evidence that those rules are

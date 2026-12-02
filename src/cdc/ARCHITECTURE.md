@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -71,10 +71,15 @@ The HTTP entity PUT/DELETE path commits the primary/index change first and
 then calls `recordEvent` best-effort; an event-record error is logged and the
 request can still succeed. The batch path emits events after commit for every
 validated operation, including operations whose index staging returned an
-error. This is not an atomic commit-to-CDC contract. The target is to define
-one supported capture boundary per ingress, with a durable event intent tied
-to the actual committed operation set and an explicit failure/retry contract;
-the existing outbox API is a candidate, not proof of runtime wiring.
+error. These handlers read before images through `RocksDBWrapper::get()`,
+which collapses a confirmed missing key and a backend read failure to
+`nullopt`; the batch reads occur outside the `WriteBatch`. Consumers therefore
+cannot treat an absent snapshot as proof of absence at mutation time. This is
+not an atomic commit-to-CDC contract. The target is to define one supported
+capture boundary per ingress, with status-aware and mutation-consistent
+before-image semantics, a durable event intent tied to the actual committed
+operation set, and an explicit failure/retry contract; the existing outbox API
+is a candidate, not proof of runtime wiring.
 
 On the inspected HTTP PUT path, event value and after-snapshot are the original
 request blob even if configured field encryption succeeds on the primary

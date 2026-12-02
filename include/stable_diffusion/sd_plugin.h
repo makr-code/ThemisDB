@@ -29,10 +29,13 @@ namespace imggen {
  *  - ISDGenerator       (model inference – injected or SDStubGenerator)
  *  - SDPromptSanitizer  (content policy)
  *
- * All generated images receive mandatory provenance fields:
+ * Successful generated images receive provenance fields:
  *  - generation_timestamp (Unix epoch ms)
  *  - prompt_hash          (FNV-1a 64-bit hex of the sanitised prompt)
  *  - plugin_version       "2.3.0"
+ * Backend identity and degraded status are exposed by getBackendMode(),
+ * isDegraded(), and getStatistics(). Early failures do not fabricate
+ * completion-only fields such as timestamps or PNG data.
  *
  * Thread safety: generate(), generateBatch(), and generateImg2Img() are
  * serialised by an internal mutex.  Statistics counters are updated atomically
@@ -40,7 +43,11 @@ namespace imggen {
  */
 class SDPlugin : public IImageGenerationBackend {
 public:
-    /** Default constructor – uses SDStubGenerator (no model required). */
+    /**
+     * @brief Construct the build-selected strategy.
+     * Native builds select SDCppGenerator; default builds select the explicitly
+     * degraded SDStubGenerator.
+     */
     SDPlugin();
 
     /**
@@ -58,14 +65,16 @@ public:
     /**
      * @brief Initialize the plugin for stub or real-backend generation.
      *
-     * @param model_path Optional backend model path. Empty paths keep the
-     *        plugin in stub mode when the active generator supports it.
+     * @param model_path Backend model path. Empty paths are valid only for an
+     *        explicitly initialized stub/test strategy; non-empty paths require
+     *        model-loading capability.
      * @param config Runtime configuration. When `blocked_keywords_file` is
      *        present and non-empty, it overrides the constructor-provided
      *        sanitizer for this initialization cycle; otherwise the baseline
      *        sanitizer is restored.
      * @return true when the active generator initializes successfully;
-     *         false on integrity-check failure or generator init failure.
+     *         false on malformed config, policy loading failure, unavailable
+     *         model/digest capability, integrity failure, or generator init failure.
      */
     bool initialize(const std::string& model_path,
                     const nlohmann::json& config) override;
@@ -88,9 +97,9 @@ public:
     /**
      * @brief Modify an existing image guided by a text prompt (img2img).
      *
-     * In v2.1.0 the stub/in-memory generators ignore the input image and
-     * produce a normal generate() result.  SDCppGenerator will override this
-     * with real denoising in a future release.
+     * Native and test generators may opt into this operation. Stub pass-through
+     * is explicitly degraded; unsupported generators return success=false.
+     * Img2img masks are rejected until a backend capability is implemented.
      *
      * Both the positive prompt and the negative_prompt in cfg are screened
      * by SDPromptSanitizer before reaching the generator.
@@ -102,6 +111,8 @@ public:
 
     std::string getModelId() const override;
     std::string getPluginVersion() const override { return "2.3.0"; }
+    [[nodiscard]] std::string getBackendMode() const;
+    [[nodiscard]] bool isDegraded() const;
     nlohmann::json getStatistics() const override;
 
 private:
@@ -121,10 +132,16 @@ private:
     GeneratedImage generateImg2ImgLocked(const std::string& prompt,
                                          const Img2ImgConfig& cfg);
     static bool validateGenerationDimensions(int width, int height, std::string& error_out);
+    static bool validateGenerationRequest(const SDGenerationConfig& cfg, std::string& error_out);
     static bool validateRgbBufferShape(const std::vector<uint8_t>& rgb,
                                        int width,
                                        int height,
                                        std::string& error_out);
+    void populateBackendMetadata(GeneratedImage& img) const;
+    [[nodiscard]] bool supportsModelLoading() const;
+    [[nodiscard]] bool supportsImg2Img() const;
+    [[nodiscard]] bool supportsControlNet() const;
+    [[nodiscard]] bool supportsLoRA() const;
     static std::string normalizeLowerHex(const std::string& hex);
 
     static std::string sha256Hex(const std::string& input);

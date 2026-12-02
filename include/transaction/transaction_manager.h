@@ -157,17 +157,21 @@ public:
 
         // Relational
         /**
-         * @brief Put Entity.
-         * @param[in] table Input parameter.
-         * @param[in] entity Input parameter.
-         * @return Return value.
+         * @brief Stores an entity and advances its shared OCC version atomically.
+         * @param table Entity table name.
+         * @param entity Entity to store; its primary key must be non-empty.
+         * @return OK after the entity, indexes, history and version marker are
+         *         staged; an error if validation, storage, history or indexing
+         *         fails. A failure after staging aborts the transaction.
          */
         Status putEntity(std::string_view table, const BaseEntity& entity);
         /**
-         * @brief Erase Entity.
-         * @param[in] table Input parameter.
-         * @param[in] pk Input parameter.
-         * @return Return value.
+         * @brief Deletes an entity and retains a monotonic OCC tombstone.
+         * @param table Entity table name.
+         * @param pk Non-empty entity primary key.
+         * @return OK after the entity, indexes, history and version marker are
+         *         staged; an error if storage, history or indexing fails. A
+         *         failure after staging aborts the transaction.
          */
         Status eraseEntity(std::string_view table, std::string_view pk);
 
@@ -226,32 +230,40 @@ public:
 
 
         /**
-         * @brief Reads the OCC version marker for an entity.
+         * @brief Reads an entity's shared OCC version from this transaction snapshot.
          * @param table Entity table name.
          * @param pk Entity primary key.
-         * @return Version 0 when no marker exists; nullopt when the transaction
-         *         is inactive or the marker cannot be read or decoded.
+         * @return The live or tombstone version, or zero when neither entity nor
+         *         marker exists. Returns nullopt on read/decode failure or when
+         *         a legacy entity exists without a version marker; callers must
+         *         not treat nullopt as a create version.
          */
         [[nodiscard]] std::optional<uint64_t> getEntityVersion(
             std::string_view table, std::string_view pk);
 
         /**
-         * @brief Optimistic Put.
-         * @param[in] table Input parameter.
-         * @param[in] entity Input parameter.
-         * @param[in] expected_version Input parameter.
-         * @return Return value.
+         * @brief Stores an entity only when its shared live/tombstone version matches.
+         * @param table Entity table name.
+         * @param entity Entity to store; its primary key must be non-empty.
+         * @param expected_version Version previously observed in this transaction.
+         * @return OK after atomically advancing the version; an error for stale
+         *         versions, unversioned legacy entities, malformed markers,
+         *         overflow, or storage/index failures. A failure after staging
+         *         aborts the transaction.
          */
         [[nodiscard]] Status optimisticPut(std::string_view table,
                                            const BaseEntity& entity,
                                            uint64_t expected_version);
 
         /**
-         * @brief Optimistic Erase.
-         * @param[in] table Input parameter.
-         * @param[in] pk Input parameter.
-         * @param[in] expected_version Input parameter.
-         * @return Return value.
+         * @brief Deletes an entity only when its shared version matches.
+         * @param table Entity table name.
+         * @param pk Non-empty entity primary key.
+         * @param expected_version Version previously observed in this transaction.
+         * @return OK after storing a higher tombstone version; an error for
+         *         stale versions, missing/unversioned entities, malformed
+         *         markers, overflow, or storage/index failures. A failure after
+         *         staging aborts the transaction.
          */
         [[nodiscard]] Status optimisticErase(std::string_view table,
                                              std::string_view pk,
@@ -333,19 +345,21 @@ public:
         
 
         /**
-         * @brief Bulk Put Entities.
-         * @param[in] table Input parameter.
-         * @param[in] entities Input parameter.
-         * @return Return value.
+         * @brief Stores entities through the same versioned path as putEntity.
+         * @param table Entity table name.
+         * @param entities Entities with non-empty primary keys.
+         * @return OK when all entities are staged; an error on the first failure.
+         *         A partially staged batch is rolled back with its transaction.
          */
         Status bulkPutEntities(std::string_view table,
                                const std::vector<BaseEntity>& entities);
 
         /**
-         * @brief Bulk Erase Entities.
-         * @param[in] table Input parameter.
-         * @param[in] pks Input parameter.
-         * @return Return value.
+         * @brief Deletes entities through the same tombstone path as eraseEntity.
+         * @param table Entity table name.
+         * @param pks Non-empty entity primary keys.
+         * @return OK when all deletions are staged; an error on the first failure.
+         *         A partially staged batch is rolled back with its transaction.
          */
         Status bulkEraseEntities(std::string_view table,
                                  const std::vector<std::string>& pks);
@@ -401,6 +415,16 @@ public:
          * @param[in] operation Input parameter.
          */
         void trackWrite(std::string key, std::string operation);
+        /**
+         * @brief Stages a versioned entity put and its transaction-owned side effects.
+         */
+        Status stageEntityPut(std::string_view table, const BaseEntity& entity,
+                              uint64_t new_version);
+        /**
+         * @brief Stages an entity delete and preserves its version tombstone.
+         */
+        Status stageEntityErase(std::string_view table, std::string_view pk,
+                                uint64_t new_version);
         TransactionId id_;
         RocksDBWrapper& db_;
         SecondaryIndexManager& secIdx_;

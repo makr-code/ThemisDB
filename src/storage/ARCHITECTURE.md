@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -116,12 +116,38 @@ explicit durable constructor enables synchronous WAL for its own transaction;
 the separate replication WAL does not automatically make a RocksDB commit
 durable or replicated.
 
+`StorageEngine::open(db_path)` constructs a fresh `RocksDBWrapper::Config` and
+sets only `db_path` and `enable_wal` before opening it; this route leaves
+`force_sync_on_write` and `wal_bytes_per_sync` at their defaults. The edition
+YAML files declare `wal_bytes_per_sync`, but no in-repository mapping from
+those YAML values to the wrapper fields was found. Treat those settings as
+unverified until the active application bootstrap is traced.
+
+`WriteBatchWrapper::commit` delegates to `commitBatch`, and
+`WriteBatchWithIndexWrapper::commit` calls `DB::Write` directly; both use the
+wrapper's shared `write_options_`. This includes the normal
+`SecondaryIndexManager::put()` path used by HTTP entity PUT, which is a batch
+write rather than a `TransactionWrapper` transaction. Per-write sync is
+controlled by `force_sync_on_write`; `wal_bytes_per_sync` configures periodic
+WAL syncing and is not equivalent to syncing every acknowledged write. A
+successful batch return therefore establishes RocksDB write success under the
+selected options, not by itself power-loss durability.
+
 `TransactionWrapper::get` similarly collapses NotFound and read errors;
 `getChecked` distinguishes them. The transaction wrapper also borrows its
 database: its destructor intentionally releases the underlying transaction
 without destroying it if the database is already closed. Correct shutdown
 ordering and wrapper lifetime remain important; this is not evidence that
 closing a database with live transactions is safe.
+
+`WriteBatchWrapper::commit` and `WriteBatchWithIndexWrapper::commit` acquire
+`graph_write_mutex_` before the RocksDB write, including for non-graph keys;
+both batch APIs reject graph-prefixed writes. Consequently these wrapper
+commits serialize with one another and with the graph preflight/commit guard.
+The lock covers commit, not callers' earlier reads or index staging, so it does
+not provide transaction isolation or close uniqueness-check races. This is a
+source-level contention boundary; its throughput impact has not been measured.
+See the [storage roadmap](ROADMAP.md).
 
 ## Failure domains and edge cases
 

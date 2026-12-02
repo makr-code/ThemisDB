@@ -132,10 +132,54 @@ public:
         // Grace period expired, force kill
         kill(pid, SIGKILL);
 
-        // Ensure process is reaped
-        int status = 0;
-        waitpid(pid, &status, 0);
-        return status;
+        // Bound the final reap as well. A process that remains uninterruptible
+        // must not block the caller indefinitely.
+        const auto reap_deadline =
+            std::chrono::steady_clock::now() + std::chrono::seconds(1);
+        while (std::chrono::steady_clock::now() < reap_deadline) {
+            int status = 0;
+            const pid_t result = waitpid(pid, &status, WNOHANG);
+            if (result == pid) {
+                return status;
+            }
+            if (result < 0) {
+                return -1;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return -1;
+#endif
+    }
+
+    /**
+     * @brief Wait for @p pid without exceeding @p timeout.
+     * @return true when the child was reaped; false after bounded
+     *         termination on timeout.
+     */
+    static bool waitForProcess(
+        int pid,
+        std::chrono::milliseconds timeout,
+        int& status
+    ) {
+#ifdef _WIN32
+        (void)pid;
+        (void)timeout;
+        (void)status;
+        return false;
+#else
+        const auto deadline = std::chrono::steady_clock::now() + timeout;
+        while (std::chrono::steady_clock::now() < deadline) {
+            const pid_t result = waitpid(pid, &status, WNOHANG);
+            if (result == pid) {
+                return true;
+            }
+            if (result < 0) {
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        terminateProcess(pid);
+        return false;
 #endif
     }
     

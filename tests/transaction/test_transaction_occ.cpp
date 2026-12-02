@@ -126,6 +126,166 @@ TEST_F(OccTest, GetVersionAfterOptimisticPutIsOne) {
     mgr_->rollbackTransaction(id2);
 }
 
+TEST_F(OccTest, NormalAndBulkWritersAdvanceTheSharedOccVersion) {
+    {
+        const auto id = mgr_->beginTransaction();
+        const auto status = mgr_->getTransaction(id)->putEntity(
+            "users", makeEntity("u-normal", "first"));
+        ASSERT_TRUE(status.ok) << status.message;
+        ASSERT_TRUE(mgr_->commitTransaction(id).ok);
+    }
+
+    {
+        const auto id = mgr_->beginTransaction();
+        const std::vector<BaseEntity> updates{
+            makeEntity("u-normal", "bulk-update"),
+            makeEntity("u-bulk", "bulk-create")
+        };
+        const auto status = mgr_->getTransaction(id)->bulkPutEntities("users", updates);
+        ASSERT_TRUE(status.ok) << status.message;
+        ASSERT_TRUE(mgr_->commitTransaction(id).ok);
+    }
+
+    {
+        const auto id = mgr_->beginTransaction();
+        const std::vector<std::string> pks{"u-normal"};
+        const auto status = mgr_->getTransaction(id)->bulkEraseEntities("users", pks);
+        ASSERT_TRUE(status.ok) << status.message;
+        ASSERT_TRUE(mgr_->commitTransaction(id).ok);
+    }
+
+    const auto id = mgr_->beginTransaction();
+    const auto txn = mgr_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    const auto deleted_version = txn->getEntityVersion("users", "u-normal");
+    const auto live_version = txn->getEntityVersion("users", "u-bulk");
+    ASSERT_TRUE(deleted_version.has_value());
+    ASSERT_TRUE(live_version.has_value());
+    EXPECT_EQ(*deleted_version, 3u);
+    EXPECT_EQ(*live_version, 1u);
+    mgr_->rollbackTransaction(id);
+}
+
+TEST_F(OccTest, LegacyEntityWithoutMarkerFailsClosedUntilNormalRewrite) {
+    ASSERT_TRUE(db_->put(
+        "entity:users:legacy", makeEntity("legacy", "before-migration").serialize()));
+
+    {
+        const auto id = mgr_->beginTransaction();
+        auto txn = mgr_->getTransaction(id);
+        ASSERT_NE(txn, nullptr);
+        EXPECT_FALSE(txn->getEntityVersion("users", "legacy").has_value());
+        const auto status =
+            txn->optimisticPut("users", makeEntity("legacy", "unsafe"), 0);
+        EXPECT_FALSE(status.ok);
+        EXPECT_NE(status.message.find("no OCC version marker"), std::string::npos)
+            << status.message;
+        mgr_->rollbackTransaction(id);
+    }
+
+    {
+        const auto id = mgr_->beginTransaction();
+        const auto status =
+            mgr_->getTransaction(id)->putEntity("users", makeEntity("legacy", "migrated"));
+        ASSERT_TRUE(status.ok) << status.message;
+        ASSERT_TRUE(mgr_->commitTransaction(id).ok);
+    }
+
+    const auto id = mgr_->beginTransaction();
+    const auto version = mgr_->getTransaction(id)->getEntityVersion("users", "legacy");
+    ASSERT_TRUE(version.has_value());
+    EXPECT_EQ(*version, 1u);
+    mgr_->rollbackTransaction(id);
+}
+
+TEST_F(OccTest, BulkAndNormalWritersRejectStaleOptimisticUpdate) {
+    {
+        const auto id = mgr_->beginTransaction();
+        const auto status =
+            mgr_->getTransaction(id)->putEntity("users", makeEntity("u-stale", "v1"));
+        ASSERT_TRUE(status.ok) << status.message;
+        ASSERT_TRUE(mgr_->commitTransaction(id).ok);
+    }
+
+    const auto stale_id = mgr_->beginTransaction();
+    auto stale_txn = mgr_->getTransaction(stale_id);
+    ASSERT_NE(stale_txn, nullptr);
+    const auto observed_version = stale_txn->getEntityVersion("users", "u-stale");
+    ASSERT_TRUE(observed_version.has_value());
+    ASSERT_EQ(*observed_version, 1u);
+
+    {
+        const auto id = mgr_->beginTransaction();
+        const std::vector<BaseEntity> updates{makeEntity("u-stale", "v2")};
+        const auto status = mgr_->getTransaction(id)->bulkPutEntities("users", updates);
+        ASSERT_TRUE(status.ok) << status.message;
+        ASSERT_TRUE(mgr_->commitTransaction(id).ok);
+    }
+
+    const auto status =
+        stale_txn->optimisticPut("users", makeEntity("u-stale", "stale"), 1);
+    EXPECT_FALSE(status.ok) << "a stale transaction must not overwrite the bulk update";
+    mgr_->rollbackTransaction(stale_id);
+
+    const auto persisted = db_->get("entity:users:u-stale");
+    ASSERT_TRUE(persisted.has_value());
+    const std::string persisted_json(persisted->begin(), persisted->end());
+    EXPECT_NE(persisted_json.find("v2"), std::string::npos);
+}
+
+TEST_F(OccTest, DeleteAndRecreateRetainMonotonicVersion) {
+    {
+        const auto id = mgr_->beginTransaction();
+        const auto status =
+            mgr_->getTransaction(id)->optimisticPut("users", makeEntity("u-aba", "v1"), 0);
+        ASSERT_TRUE(status.ok) << status.message;
+        ASSERT_TRUE(mgr_->commitTransaction(id).ok);
+    }
+    {
+        const auto id = mgr_->beginTransaction();
+        const auto status =
+            mgr_->getTransaction(id)->optimisticErase("users", "u-aba", 1);
+        ASSERT_TRUE(status.ok) << status.message;
+        ASSERT_TRUE(mgr_->commitTransaction(id).ok);
+    }
+    {
+        const auto id = mgr_->beginTransaction();
+        auto txn = mgr_->getTransaction(id);
+        ASSERT_NE(txn, nullptr);
+        ASSERT_EQ(txn->getEntityVersion("users", "u-aba"), 2u);
+        const auto status =
+            txn->optimisticPut("users", makeEntity("u-aba", "recreated"), 2);
+        ASSERT_TRUE(status.ok) << status.message;
+        ASSERT_EQ(txn->getEntityVersion("users", "u-aba"), 3u);
+        ASSERT_TRUE(mgr_->commitTransaction(id).ok);
+    }
+}
+
+TEST_F(OccTest, EntityMutationEntryPointsPreventReadOnlyCommitAfterWrite) {
+    {
+        const auto id = mgr_->beginTransaction();
+        auto txn = mgr_->getTransaction(id);
+        ASSERT_TRUE(txn->putEntity("users", makeEntity("u-readonly")).ok);
+        EXPECT_FALSE(txn->setReadOnly().ok);
+        mgr_->rollbackTransaction(id);
+    }
+    {
+        const auto id = mgr_->beginTransaction();
+        auto txn = mgr_->getTransaction(id);
+        const std::vector<BaseEntity> entities{makeEntity("u-bulk-readonly")};
+        ASSERT_TRUE(txn->bulkPutEntities("users", entities).ok);
+        EXPECT_FALSE(txn->setReadOnly().ok);
+        mgr_->rollbackTransaction(id);
+    }
+    {
+        const auto id = mgr_->beginTransaction();
+        auto txn = mgr_->getTransaction(id);
+        ASSERT_TRUE(txn->optimisticPut("users", makeEntity("u-occ-readonly"), 0).ok);
+        EXPECT_FALSE(txn->setReadOnly().ok);
+        mgr_->rollbackTransaction(id);
+    }
+}
+
 // ── optimisticPut – new entity ────────────────────────────────────────────────
 
 TEST_F(OccTest, OptimisticPutCreateNewEntity) {
@@ -247,12 +407,12 @@ TEST_F(OccTest, OptimisticEraseSuccess) {
         EXPECT_TRUE(st.ok) << st.message;
         mgr_->commitTransaction(id);
     }
-    // Version should now be 0 (entity gone)
+    // Deleted entities retain an incremented version tombstone.
     {
         auto id = mgr_->beginTransaction();
         auto ver = mgr_->getTransaction(id)->getEntityVersion("items", "i1");
         ASSERT_TRUE(ver.has_value());
-        EXPECT_EQ(*ver, 0u);
+        EXPECT_EQ(*ver, 2u);
         mgr_->rollbackTransaction(id);
     }
 }

@@ -460,6 +460,24 @@ TEST(IntentDetectorPhase3, DetectUnknownIntent) {
     EXPECT_EQ(result.intent, IntentCategory::UNKNOWN);
 }
 
+TEST(IntentDetectorPhase3, EmptyInputFailsClosed) {
+    VoiceIntentDetector detector;
+    auto result = detector.detect("");
+    EXPECT_EQ(result.intent, IntentCategory::UNKNOWN);
+    EXPECT_FLOAT_EQ(result.confidence, 0.0f);
+    EXPECT_TRUE(result.requires_context);
+}
+
+TEST(IntentDetectorPhase3, RejectsInvalidConfiguration) {
+    IntentDetectorConfig invalid_confidence;
+    invalid_confidence.min_confidence_threshold = 1.1f;
+    EXPECT_THROW(VoiceIntentDetector detector(invalid_confidence), std::invalid_argument);
+
+    IntentDetectorConfig invalid_timeout;
+    invalid_timeout.detection_timeout_ms = 0;
+    EXPECT_THROW(VoiceIntentDetector detector(invalid_timeout), std::invalid_argument);
+}
+
 TEST(IntentDetectorPhase3, IntentToStringRoundTrip) {
     EXPECT_EQ(intentToString(IntentCategory::QUERY),    "QUERY");
     EXPECT_EQ(intentToString(IntentCategory::COMMAND),  "COMMAND");
@@ -996,6 +1014,37 @@ TEST(ErrorHandlerPhase8, RetryHandlerNonRetryableError) {
             throw VoiceException(VoiceErrorCode::SECURITY_VIOLATION, "not retryable");
         });
     }, VoiceException);
+}
+
+TEST(ErrorHandlerPhase8, RetryHandlerRejectsInvalidBounds) {
+    RetryConfig invalid_attempts;
+    invalid_attempts.max_attempts = 0;
+    EXPECT_THROW(VoiceRetryHandler handler(invalid_attempts), std::invalid_argument);
+
+    RetryConfig invalid_delay;
+    invalid_delay.initial_delay_ms = 10;
+    invalid_delay.max_delay_ms = 5;
+    EXPECT_THROW(VoiceRetryHandler handler(invalid_delay), std::invalid_argument);
+}
+
+TEST(ErrorHandlerPhase8, HalfOpenAllowsOnlyOneProbeUntilRecorded) {
+    CircuitBreakerConfig config;
+    config.failure_threshold = 1;
+    config.success_threshold = 2;
+    config.open_duration_ms = 0;
+    config.half_open_probe_interval_ms = 0;
+    VoiceCircuitBreaker breaker("bounded-recovery", config);
+
+    breaker.recordFailure();
+    ASSERT_EQ(breaker.getState(), CircuitState::OPEN);
+    EXPECT_TRUE(breaker.canCall());
+    EXPECT_EQ(breaker.getState(), CircuitState::HALF_OPEN);
+    EXPECT_FALSE(breaker.canCall());
+
+    breaker.recordSuccess();
+    EXPECT_TRUE(breaker.canCall());
+    breaker.recordSuccess();
+    EXPECT_EQ(breaker.getState(), CircuitState::CLOSED);
 }
 
 TEST(ErrorHandlerPhase8, ErrorHandlerGetHealthStatus) {

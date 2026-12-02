@@ -218,10 +218,11 @@ public:
         const CompressionConfig&    config) noexcept;
 
     /**
-     * @brief Get the result or a fallback value.
-     * 
-     * @param fallback_ratio Fallback compression ratio if failed.
-     * @return Result or fallback result.
+     * @brief Return the executed result, never a synthetic-success fallback.
+     * @param fallback_ratio Retained for source compatibility and ignored.
+     * @return The failed/not-executed result when no real payload was produced.
+     * @note Callers must inspect `success` and `compressed_data`; a ratio is not
+     *       evidence that compression or recovery executed.
      */
     [[nodiscard]] CompressionResult getResultOrFallback(
         float fallback_ratio = 1.0f) const noexcept;
@@ -244,6 +245,7 @@ private:
     std::shared_ptr<ICompressionStrategy> strategy_;
     std::shared_ptr<TensorErrorHandler> error_handler_;
     CompressionResult result_;
+    bool executed_ = false;
 };
 
 // ============================================================================
@@ -326,13 +328,15 @@ public:
      * @param mode_sizes Tensor shape passed to each candidate strategy.
      * @param config Compression settings passed to each candidate strategy.
      * @return The first successful result containing a serialized payload, or
-     *         an unsuccessful result with diagnostics if all candidates fail.
+     *         an unsuccessful result with diagnostics if all candidates fail
+     *         within the bounded eight-attempt budget.
      * @throws std::bad_alloc if candidate creation or diagnostic construction
      *         cannot allocate; exceptions from candidate strategies propagate.
      * @note Pushed strategies, when any are configured, replace the built-in
      *       fallback list and run in insertion order. Without pushed strategies,
      *       only the built-in TT-SVD strategy is tried because the other built-in
-     *       compressors do not currently produce serialized payloads.
+     *       compressors do not currently produce serialized payloads. At most
+     *       eight non-null configured strategies are attempted per call.
      */
     CompressionResult compress(
         const float*              data,
@@ -349,7 +353,8 @@ public:
      * @throws std::bad_alloc if candidate creation or diagnostic construction
      *         cannot allocate; exceptions from candidate strategies propagate.
      * @note No synthetic success or compression metrics are returned when every
-     *       available strategy rejects or omits a payload.
+     *       available strategy rejects or omits a payload. At most eight non-null
+     *       configured strategies are attempted per call.
      */
     CompressionResult compressTTTrain(
         const storage::TTTrain&   train,

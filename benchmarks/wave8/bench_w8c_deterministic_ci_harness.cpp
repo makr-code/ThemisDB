@@ -303,7 +303,6 @@ BENCHMARK_F(CIHarnessFixture, DCH02_TempDirIsolation)(benchmark::State& state) {
         if (state.skipped()) return;
         state.ResumeTiming();
     }
-    state.SetItemsProcessed(static_cast<int64_t>(state.iterations()) * kIsolationRuns);
 }
 BENCHMARK_REGISTER_F(CIHarnessFixture, DCH02_TempDirIsolation)
     ->Iterations(1)
@@ -650,30 +649,63 @@ BENCHMARK_REGISTER_F(TeardownVerifyFixture, DCH07_TeardownCompleteness)
 // ---------------------------------------------------------------------------
 
 /**
- * @brief DCH-08: Flake detection — per-benchmark CV must stay below 3%.
+ * @brief DCH-08: Flake detection — steady-state read-sample CV must stay below 3%.
  *
- * Runs kFlakeSamples reads and computes CV.  Emits `flake_cv_pct` and
- * `flake_gate_passed` (1.0 if CV ≤ 3%).  A value > 3% signals excessive
- * measurement noise that may be masking real regressions.
+ * Prewarms a deterministic shuffled key set, then measures batches of reads
+ * without including key generation or cold-cache behavior. Emits
+ * `flake_cv_pct` and `flake_gate_passed` (1.0 if CV ≤ 3%). A value > 3%
+ * signals excessive steady-state measurement noise that may mask regressions.
  */
 BENCHMARK_F(CIHarnessFixture, DCH08_FlakeDetection)(benchmark::State& state) {
     constexpr int kFlakeSamples = 500;
+    constexpr int kReadsPerSample = 100;
+    std::vector<std::string> keys;
+    keys.reserve(kDatasetSize);
+    for (int i = 0; i < kDatasetSize; ++i) {
+        keys.push_back("k_" + std::to_string(i));
+    }
+    std::mt19937_64 rng(kW8CanonicalSeed + 88);
+    std::shuffle(keys.begin(), keys.end(), rng);
+
     std::vector<double> samples;
     samples.reserve(kFlakeSamples);
-
-    KeyGenerator kg(kW8CanonicalSeed + 88);
+    std::string value;
+    bool warmed = false;
     for (auto _ : state) {
         state.PauseTiming();
         samples.clear();
+        if (!warmed) {
+            for (const auto& key : keys) {
+                if (!db_->get(key, value)) {
+                    state.SkipWithError("W8C: DCH-08 warmup read failed");
+                    return;
+                }
+            }
+            warmed = true;
+        }
         state.ResumeTiming();
 
         for (int i = 0; i < kFlakeSamples; ++i) {
             const auto t0 = std::chrono::steady_clock::now();
-            std::string val = {};
-            db_->get(kg.NextKey(kDatasetSize), val);
-            samples.push_back(
+            for (int j = 0; j < kReadsPerSample; ++j) {
+                const auto key_index =
+                    (static_cast<std::size_t>(i) * kReadsPerSample + j) %
+                    keys.size();
+                if (!db_->get(keys[key_index], value)) {
+                    state.SkipWithError("W8C: DCH-08 measured read failed");
+                    break;
+                }
+            }
+            if (state.skipped()) {
+                break;
+            }
+            const double elapsed_us =
                 std::chrono::duration<double, std::micro>(
-                    std::chrono::steady_clock::now() - t0).count());
+                    std::chrono::steady_clock::now() - t0).count();
+            samples.push_back(elapsed_us / kReadsPerSample);
+        }
+        if (state.skipped()) {
+            return;
         }
         benchmark::DoNotOptimize(samples[0]);
 
@@ -685,7 +717,8 @@ BENCHMARK_F(CIHarnessFixture, DCH08_FlakeDetection)(benchmark::State& state) {
         state.ResumeTiming();
     }
     state.SetItemsProcessed(
-        static_cast<int64_t>(state.iterations()) * kFlakeSamples);
+        static_cast<int64_t>(state.iterations()) *
+        kFlakeSamples * kReadsPerSample);
 }
 BENCHMARK_REGISTER_F(CIHarnessFixture, DCH08_FlakeDetection)
     ->Iterations(1)

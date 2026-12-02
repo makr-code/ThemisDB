@@ -65,21 +65,19 @@ TEST(SDPluginFocusedTests, A1_FromJsonDefaults) {
 
 TEST(SDPluginFocusedTests, A2_FromJsonCustomValues) {
     const json j = {{"model_path","/m.gguf"},{"width",768},{"height",512},
-                    {"steps",30},{"cfg_scale",8.5f},{"sampler","dpm++"},{"seed",42}};
+                    {"steps",30},{"cfg_scale",8.5f},{"sampler","dpm++2m"},{"seed",42}};
     const SDConfig cfg = SDConfig::fromJson(j);
     EXPECT_EQ(cfg.model_path, "/m.gguf");
     EXPECT_EQ(cfg.width, 768);
     EXPECT_EQ(cfg.steps, 30);
     EXPECT_FLOAT_EQ(cfg.cfg_scale, 8.5f);
-    EXPECT_EQ(cfg.sampler, "dpm++");
+    EXPECT_EQ(cfg.sampler, "dpm++2m");
     EXPECT_EQ(cfg.seed, 42);
 }
 
-TEST(SDPluginFocusedTests, A3_FromJsonClampsInvalidDimensions) {
-    const SDConfig cfg = SDConfig::fromJson({{"width",0},{"height",-1},{"steps",0}});
-    EXPECT_GE(cfg.width,  1);
-    EXPECT_GE(cfg.height, 1);
-    EXPECT_GE(cfg.steps,  1);
+TEST(SDPluginFocusedTests, A3_FromJsonRejectsInvalidDimensions) {
+    EXPECT_THROW(SDConfig::fromJson({{"width",0},{"height",-1},{"steps",0}}),
+                 std::invalid_argument);
 }
 
 // ── Group B – SDConfig::toJson round-trip ─────────────────────────────────────
@@ -87,7 +85,7 @@ TEST(SDPluginFocusedTests, A3_FromJsonClampsInvalidDimensions) {
 TEST(SDPluginFocusedTests, B1_ToJsonRoundTrip) {
     SDConfig orig;
     orig.model_path = "/models/sd.gguf"; orig.width = 768; orig.height = 512;
-    orig.steps = 30; orig.sampler = "dpm++"; orig.seed = 99;
+    orig.steps = 30; orig.sampler = "dpm++2m"; orig.seed = 99;
     const SDConfig r = SDConfig::fromJson(orig.toJson());
     EXPECT_EQ(r.model_path, orig.model_path);
     EXPECT_EQ(r.width,  orig.width);

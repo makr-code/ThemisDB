@@ -35,9 +35,13 @@ does not define the update engine API.
 
 - `DeltaUpdateEngine` explicitly is not thread-safe. See its header before
   sharing an instance or changing patch-application concurrency.
-- `HotReloadEngine::Config` controls signature verification, backups, dry-run,
-  health-check rollback, and optional history logging. The caller must inspect
-  operation results and retain rollback identifiers.
+- `HotReloadEngine::Config` controls signature-verification admission, backups,
+  dry-run, health-check rollback, and optional history logging. Release
+  manifests require a valid signature from a system-trusted certificate whose
+  issuer and SHA-256 fingerprint are pinned by verifier policy;
+  `verify_signatures=false` is rejected rather than permitting an unsigned
+  update. The caller must inspect operation results and retain rollback
+  identifiers.
 - `UpdatesConfig` defaults its update, auto-update, hot-reload, notification,
   canary, and telemetry enablement switches to `false`; inspect the declaration
   and parsing implementation for exact configuration behavior.

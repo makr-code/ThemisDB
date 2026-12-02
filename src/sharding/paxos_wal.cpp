@@ -20,6 +20,14 @@
 namespace themis {
 namespace sharding {
 
+static_assert(static_cast<uint8_t>(PaxosWALEntryType::PREPARE) + 100u == 110);
+static_assert(static_cast<uint8_t>(PaxosWALEntryType::PROMISE) + 100u == 111);
+static_assert(static_cast<uint8_t>(PaxosWALEntryType::ACCEPT) + 100u == 112);
+static_assert(static_cast<uint8_t>(PaxosWALEntryType::ACCEPTED) + 100u == 113);
+static_assert(static_cast<uint8_t>(PaxosWALEntryType::COMMIT) + 100u == 114);
+static_assert(static_cast<uint8_t>(PaxosWALEntryType::SNAPSHOT) + 100u == 115);
+static_assert(static_cast<uint8_t>(PaxosWALEntryType::CONFIG_CHANGE) + 100u == 116);
+
 // ============================================================================
 // PaxosWALEntry Implementation
 // ============================================================================
@@ -60,8 +68,10 @@ PaxosWALEntry PaxosWALEntry::fromWALEntry(const WALEntry& entry) {
     paxos_entry.timestamp = entry.timestamp;
     
     // Decode Paxos type from WAL type
-    uint8_t wal_type = static_cast<uint8_t>(entry.type);
-    if (wal_type < 100) {
+    const uint8_t wal_type = static_cast<uint8_t>(entry.type);
+    if (wal_type != 110 && wal_type != 111 && wal_type != 112 &&
+        wal_type != 113 && wal_type != 114 && wal_type != 115 &&
+        wal_type != 116) {
         throw std::runtime_error("Not a Paxos WAL entry");
     }
     paxos_entry.type = static_cast<PaxosWALEntryType>(wal_type - 100);
@@ -122,7 +132,8 @@ bool PaxosWAL::initialize() {
         wal_config.sync_on_write = config_.sync_on_write;
         wal_config.write_buffer_size = config_.write_buffer_size;
         
-        wal_manager_ = std::make_unique<WALManager>(wal_config);
+        wal_manager_ = std::make_unique<WALManager>(
+            wal_config, WALTypeDomain::PAXOS);
         
         spdlog::info("PaxosWAL initialized: wal_dir={}, snapshot_dir={}",
                      config_.wal_directory, config_.snapshot_directory);
@@ -270,13 +281,7 @@ std::vector<PaxosWALEntry> PaxosWAL::readEntries(const LSN& start_lsn,
     paxos_entries.reserve(wal_entries.size());
     
     for (const auto& wal_entry : wal_entries) {
-        try {
-            PaxosWALEntry paxos_entry = PaxosWALEntry::fromWALEntry(wal_entry);
-            paxos_entries.push_back(std::move(paxos_entry));
-        } catch (const std::exception& e) {
-            spdlog::warn("Skipping non-Paxos WAL entry at LSN {}: {}",
-                        wal_entry.lsn.toString(), e.what());
-        }
+        paxos_entries.push_back(PaxosWALEntry::fromWALEntry(wal_entry));
     }
     
     spdlog::debug("PaxosWAL: Read {} entries from LSN {} to {}",
@@ -342,35 +347,20 @@ bool PaxosWAL::shouldCreateSnapshot(size_t operations_since_last) const {
  */
 bool PaxosWAL::compact(const LSN& up_to_lsn, const std::string& node_id) {
     std::lock_guard<std::mutex> lock(mutex_);
+    (void)node_id;
 
-    if (!wal_manager_) {
-        spdlog::error("PaxosWAL::compact: WAL not initialized");
-        return false;
-    }
-
-    try {
-        // 1. Write a SNAPSHOT marker entry so replay code can detect the
-        //    compaction boundary.
-        nlohmann::json marker_data = {
-            {"compacted_up_to_lsn", up_to_lsn.toString()},
-            {"compaction_ts", std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::system_clock::now().time_since_epoch()).count()}
-        };
-        PaxosWALEntry marker = createEntry(
-            PaxosWALEntryType::SNAPSHOT, 0, 0, node_id, marker_data);
-        wal_manager_->append(marker.toWALEntry());
-
-        // 2. Delegate to WALManager for the actual segment truncation
-        wal_manager_->truncate(up_to_lsn);
-
-        spdlog::info("PaxosWAL: compacted WAL up to LSN={} node={}",
-                     up_to_lsn.toString(), node_id);
-        return true;
-
-    } catch (const std::exception& e) {
-        spdlog::error("PaxosWAL::compact: exception: {}", e.what());
-        return false;
-    }
+    // Snapshot files are written independently from this WAL facade. There is
+    // no durable manifest binding a successfully installed snapshot to
+    // up_to_lsn, no pre-delete validation at startup, and no atomic protocol
+    // ordering segment deletion with a snapshot marker. Deleting physical WAL
+    // history here could therefore leave a crash window with neither recoverable
+    // history nor a proven snapshot. Retain all records until such a protocol is
+    // implemented and verified.
+    spdlog::error(
+        "PaxosWAL::compact: destructive cleanup disabled; no verified durable "
+        "snapshot anchor is bound to LSN {}",
+        up_to_lsn.toString());
+    return false;
 }
 
 /**

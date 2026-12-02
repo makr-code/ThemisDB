@@ -127,15 +127,22 @@ credential belongs in Community/Minimal packaging or documentation.
 
 `main_server.cpp` creates a `HotReloadManager` and registers modules loaded
 from the startup directory, but only injects `ModuleLoader` into `HttpServer`.
-The HTTP admin routes call `ModuleLoader::loadModule` and
-`ModuleLoader::unloadModule` directly; they expose no reload operation, and
-modules loaded by those routes are not registered with the startup manager.
-The host comment describes this as zero-downtime swapping, but the current
+That injection occurs in HTTP-enabled builds regardless of `modules.directory`:
+the setting gates startup directory scanning, not the manual load-route
+dispatch. The load route accepts a caller-supplied path and calls
+`ModuleLoader::loadModule` subject to its admin check and verifier policy. The
+host log that says dynamic plugin loading is disabled without a directory
+therefore does not describe route availability; a successful load is not
+established by that dispatch. The HTTP admin routes call
+`ModuleLoader::loadModule` and `ModuleLoader::unloadModule` directly; they
+expose no reload operation, and modules loaded by those routes are not
+registered with the startup manager. The host comment describes this as
+zero-downtime swapping, but the current
 `HotReloadManager::reloadModule` unloads the old and temporary modules before
 the final canonical load and only attempts best-effort restoration if that
 load fails. This is a source-derived host-wiring and availability-contract
 gap, not evidence that the route is exposed in a deployed service. Track the
-decision, lifecycle contract and configured-ingress tests in
+explicit enablement decision, lifecycle contract and configured-ingress tests in
 [SVR-EXT-01](ROADMAP.md#in-progress); see the [base architecture](../base/ARCHITECTURE.md)
 for the manager's implementation boundary.
 
@@ -148,12 +155,21 @@ operation is `scanPluginDirectory`. No scan or auto-load of this manager was
 found in the `main_server.cpp` composition, while
 `plugins/exporters/jsonl_llm/plugin.json` declares `auto_load: false`.
 Consequently, the route's presence does not establish that the manager can
-resolve the exporter at request time. This native plugin path is distinct from
-the `themis::modules::ModuleLoader` admin endpoints and the export-format
-factory registry. The source-derived host contract and configured-ingress
-tests are tracked in [SVR-EXT-02](ROADMAP.md#in-progress); exporter completion
-and publication errors remain tracked separately by
-[EX-PUBLISH-2](../exporters/ROADMAP.md).
+resolve the exporter at request time. Separately, `HttpServer` constructs the
+handler with storage/index dependencies and installs the audit logger, but
+does not install an export policy engine: the server owns
+`themis::PolicyEngine`, while the handler expects
+`themis::governance::PolicyEngine`. The handler takes `requesting_user` from
+the request body, and its optional exporter guard runs only after it has
+materialized records from `scanAll`; the admin-token check does not establish
+per-collection authorization before that scan. This native plugin path is
+distinct from the `themis::modules::ModuleLoader` admin endpoints and the
+export-format factory registry. The source-derived bootstrap and
+configured-ingress tests are tracked in [SVR-EXT-02](ROADMAP.md#in-progress);
+trusted identity, policy-provider binding and pre-scan authorization belong
+to the [exporter follow-up](../exporters/ROADMAP.md#provider-consumer-follow-up-proposed),
+while exporter completion and publication errors remain tracked separately
+by [EX-PUBLISH-2](../exporters/ROADMAP.md).
 
 ### Current MCP plugin/model management publication
 
@@ -309,6 +325,25 @@ schema/handler snapshotting, supported-dialect validation, consistent
 invalid-params errors and handler-not-invoked tests in
 [SVR-MCP-TOOL-01](ROADMAP.md#short-term-3-6-months).
 
+### Current MCP query execution and output behavior
+
+The registered `query` handler calls `toolQuery`, which invokes
+`executeAql()` without a request context or `QueryResourceLimits` and embeds
+the complete query result in its success object. `handleToolsCall` then calls
+`result.dump()` to produce tool text before serializing the outer JSON-RPC
+response. No MCP-specific response-byte ceiling was found.
+
+The query module exposes `executeAqlWithLimits()` for row count, serialized
+result size and wall-clock checks, but its documented checks occur only after
+the underlying execution returns. Applying that helper alone would not
+constrain backend work or peak memory while materializing a large result.
+Distinguish provider-side work/deadline/cancellation budgets from the
+dispatcher-level serialized-output budget; over-budget output must be an
+explicit tool error, not a success-shaped truncation. Existing MCP tests
+exercise query errors and transport dispatch but do not assert row/byte limits
+for successful large results. See
+[SVR-MCP-QUERY-01](ROADMAP.md#short-term-3-6-months).
+
 ### Current MCP prompt argument behavior
 
 Prompt argument schemas are registered as JSON-Schema objects.
@@ -329,6 +364,42 @@ The HTTP conversion test registers a custom prompt and does not check parity
 with stdio or execution of the default prompt arguments. See
 [SVR-MCP-PROMPT-01](ROADMAP.md#short-term-3-6-months) for the canonical
 argument contract and ingress tests.
+
+### Current MCP handshake and capability behavior
+
+The `McpServer::start` transport callback dispatches through `handleRequest`.
+That path's legacy `initialize` hardcodes protocol version `2024-11-05` and
+sets tools/resources/prompts `listChanged` to false; its
+`server/discover` capabilities are empty objects. The stateless
+`handleProtocolRequest` path rejects `initialize`. HTTP `server/discover`
+then adds all three `listChanged=true` flags after dispatch, while the
+underlying standalone `server/discover` does not. These shapes are different
+contracts, not evidence that every adapter supports the same handshake or
+notification delivery. `test_mcp_network.cpp` verifies the HTTP flags, whereas
+`MCPIntegrationTest.ServerInitialization` checks only that a capabilities
+field exists. `MCPProtocolTest.ServerCapabilities` constructs a sample JSON
+object and does not exercise server behavior.
+
+The API specification's stdio/WebSocket initialize example does not explain
+the stateless HTTP/hosted-WebSocket contract or adapter-specific capabilities.
+See [SVR-MCP-CAP-01](ROADMAP.md#short-term-3-6-months): establish a supported
+handshake/capability matrix, align protocol-version sources and claims with
+actual notification delivery, add behavior tests for each ingress, and update
+the API spec with provenance metadata.
+
+### Current MCP registry-list behavior
+
+`handleToolsList`, `handleResourcesList` and `handlePromptsList` ignore their
+params and serialize every entry from the corresponding `unordered_map` under
+`registry_mutex_`. None returns `nextCursor`, and the public registration APIs
+have no configured registry-size limit. The current default resource and
+prompt sets are small, but tools and all registry types can be extended at
+runtime; large registries therefore increase response allocation and block
+registration/unregistration for the duration of list construction. The
+official MCP contract supports optional cursor pagination for these methods,
+recommends stable cursors and advises `-32602` for invalid cursors. See
+[SVR-MCP-PAGE-01](ROADMAP.md#short-term-3-6-months) for bounded pages,
+concurrent-mutation semantics and scale tests.
 
 ### Current MCP resource behavior
 
@@ -1177,17 +1248,21 @@ passed host policy, committed a mutation or produced a durable effect.
 |---|---|---|
 | Natural-language request -> AQL translation -> parser/schema checks -> caller | Translation accepts string inputs and returns a string plus diagnostics. The parser service reports parse success/errors, not a typed AST or execution result; optional schema checks are lexical. No source-backed connection was found from `translateNLToAQL()` to the direct HTTP query route. | [AQL-FUNC-01/02](../aql/ROADMAP.md) own consistent normal/streaming validation and a typed intent/result contract. Parser acceptance must remain distinct from authorization, semantic checks and execution; do not silently compose a translation into a write path. |
 | Streaming translation -> validator/retry -> partial and final chunks | The streaming path uses `AQLQueryValidator` even when a parser service is configured, and retries can forward partial chunks. Its validation and output contract therefore differs from ordinary translation. | [AQL-FUNC-01](../aql/ROADMAP.md) owns explicit validation parity/versioning, retry and partial-output behavior; caller cancellation and output bounds remain acceptance requirements. |
+| `POST /query/aql` -> AQL parser -> request limits/context -> QueryEngine -> storage/indexes | The host route parses the supplied query with `AQLParser`, applies request context and resource limits, maps parse/timeout/cancellation outcomes to HTTP status codes, and constructs `QueryEngine` from the host storage and secondary-index providers. This is a separate execution path from LLM-assisted translation; the reviewed route does not show NL translation or bind-variable extraction/binding. | [AQL-FUNC-03](../aql/ROADMAP.md) owns the assistance-versus-host-execution boundary and admission decision. Keep authorization, resource enforcement and commit outcomes host-owned; parser acceptance is not execution or durability evidence. |
 | Authenticated RAG HTTP request -> collection-restricted QueryEngine -> retrieval/generation response | The route checks access, applies request context and calls `executeRAG()`. This is retrieval and response generation, not NL-to-AQL translation followed by query execution. | Keep route authorization and retrieval outcomes host-owned; test route behavior separately from parser/translation. Existing focused test source is not evidence of a configured or passing runtime test. |
 | GraphQL `aql`/`aqlMutation` -> resolver -> host QueryEngine -> GraphQL body | The HTTP host conditionally creates the engine; without it, the resolver returns `null` without an error. Query errors can be represented in a GraphQL response body with HTTP 200. `aqlMutation` shares the resolver and does not establish a separate commit acknowledgement. | [API-FUNC-01](../api/ROADMAP.md) owns explicit missing-provider and effect/error semantics at this adapter boundary. Preserve host-owned engine composition; do not equate transport success, a GraphQL payload or shared query/mutation routing with committed mutation effects. |
+| gRPC CRUD/batch -> ServerContext -> transaction/storage | The service builds cancellation/deadline context, but document CRUD and batch handlers currently receive an unused context parameter; context propagation exists in search/query paths. The cited cancellation tests cover search, not transactional CRUD. | Refine the existing API transport-context roadmap task and its acceptance tests to include CRUD/batch cancellation and deadlines through the storage operation. Keep this within the existing task rather than creating a duplicate; transaction outcome semantics remain a separate concern. |
+| GraphQL WebSocket -> API host -> session lifecycle | `GraphQLWsHandler` has reset/subscription behavior and focused unit coverage, but no production construction/dispatch was found under `src/`; the dedicated CDC WebSocket path is separate. Unit reset coverage does not establish host wiring or concurrent teardown safety. | Keep GraphQL WebSocket publication and lifetime claims explicitly planned until host wiring and lifecycle tests exist; align with the existing API roadmap tasks for host wiring and lifetime. |
 | Tracing middleware / GraphQL tracing -> OTLP exporter -> collector | The HTTP tracing middleware and configured `OpenTelemetryTracer` exporter are separate paths. The API exporter treats HTTP 2xx as exported without interpreting OTLP partial-success details. | The API roadmap's existing Wave 3 exporter work owns acknowledgement/partial-success semantics. Separate middleware observations from collector acceptance; no live collector or delivery evidence was established. |
 
 The [AQL architecture](../aql/ARCHITECTURE.md) and [API architecture](../api/ARCHITECTURE.md)
 retain source locations, host boundaries and test limitations. The [AQL
 roadmap](../aql/ROADMAP.md) tracks translation/streaming consistency, typed
-contracts and an explicit host-composition decision; the [API roadmap](../api/ROADMAP.md)
-tracks resolver-provider and exporter acknowledgement semantics. Source
-registration and focused test files do not establish configured test results,
-runtime mutation persistence or representative latency/resource behavior.
+contracts and the assistance-versus-host-execution admission boundary; the
+[API roadmap](../api/ROADMAP.md) tracks resolver-provider, transport-context,
+GraphQL lifecycle and exporter acknowledgement semantics. Source registration
+and focused test files do not establish configured test results, runtime
+mutation persistence or representative latency/resource behavior.
 
 The minimal target is direct composition of the existing parser, query engine,
 resolver and exporter at their owning hosts, with typed outcomes and explicit

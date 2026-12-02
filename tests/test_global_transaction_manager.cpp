@@ -322,7 +322,7 @@ TEST_F(GlobalTransactionManagerTest, CompleteHistorySnapshotTracksAppendsAndTrun
     wal.append(entry);
     EXPECT_THROW(static_cast<void>(wal.readCompleteHistory()), std::runtime_error);
     EXPECT_THROW(static_cast<void>(wal.readCompleteHistory()), std::runtime_error);
-    wal.truncate(wal.getCurrentLSN());
+    EXPECT_THROW(wal.truncate(wal.getCurrentLSN()), std::runtime_error);
     EXPECT_THROW(static_cast<void>(wal.readCompleteHistory()), std::runtime_error);
 }
 
@@ -352,7 +352,7 @@ TEST_F(GlobalTransactionManagerTest, NewEntriesCanEvictHistoryAfterSuccessfulRec
     EXPECT_FALSE(report.recovery_failed);
 }
 
-TEST_F(GlobalTransactionManagerTest, DeletedWalPrefixBlocksRecoveryAfterReopen) {
+TEST_F(GlobalTransactionManagerTest, DisabledTruncationPreservesRecoveryAfterReopen) {
     gtm_.reset();
     {
         WALManagerConfig cfg;
@@ -366,7 +366,7 @@ TEST_F(GlobalTransactionManagerTest, DeletedWalPrefixBlocksRecoveryAfterReopen) 
         entry.data = {{"regions", {"region"}}};
         wal.append(entry);
         for (int i = 0; i < 4; ++i) wal.append(entry);
-        wal.truncate(wal.getCurrentLSN());
+        EXPECT_THROW(wal.truncate(wal.getCurrentLSN()), std::runtime_error);
         EXPECT_THROW(static_cast<void>(wal.readCompleteHistory()), std::runtime_error);
     }
     GlobalTransactionManager::Config cfg;
@@ -375,8 +375,8 @@ TEST_F(GlobalTransactionManagerTest, DeletedWalPrefixBlocksRecoveryAfterReopen) 
     MockRegionParticipant region;
     recovered.registerRegion("region", &region);
     const auto report = GlobalTwoPhaseCommitRecoveryManager::recoverAll({&recovered});
-    EXPECT_TRUE(report.startupBlocked());
-    EXPECT_TRUE(report.recovery_failed);
+    EXPECT_FALSE(report.startupBlocked());
+    EXPECT_FALSE(report.recovery_failed);
     EXPECT_EQ(region.commitCount(), 0);
     EXPECT_EQ(region.abortCount(), 0);
 }

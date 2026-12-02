@@ -7,6 +7,7 @@
 
 #include <gtest/gtest.h>
 #include "temporal/snapshot_manager.h"
+#include <stdexcept>
 
 using namespace themisdb::temporal;
 
@@ -52,6 +53,25 @@ TEST_F(TemporalSnapshotManagerTest, CreateSnapshot_MultipleTablesAllIncluded) {
     EXPECT_EQ(handle.included_tables.size(), 2u);
 }
 
+TEST_F(TemporalSnapshotManagerTest, CreateSnapshot_NullTableFailsWithoutPartialState) {
+    EXPECT_THROW(mgr.createSnapshot({{"tbl", nullptr}}), std::invalid_argument);
+    EXPECT_EQ(mgr.snapshotCount(), 0u);
+}
+
+TEST_F(TemporalSnapshotManagerTest, CreateSnapshot_MismatchedIdentityFails) {
+    SystemVersionedTable table{"actual"};
+    EXPECT_THROW(
+        mgr.createSnapshot({{"claimed", &table}}),
+        std::invalid_argument);
+    EXPECT_EQ(mgr.snapshotCount(), 0u);
+}
+
+TEST(TemporalSnapshotManagerValidationTest, EmptyClockFailsAtConstruction) {
+    EXPECT_THROW(
+        TemporalSnapshotManager{TemporalSnapshotManager::ClockFn{}},
+        std::invalid_argument);
+}
+
 // ── querySnapshot ────────────────────────────────────────────────────────────
 
 TEST_F(TemporalSnapshotManagerTest, QuerySnapshot_ReturnsSnapshotRows) {
@@ -92,6 +112,18 @@ TEST_F(TemporalSnapshotManagerTest, QuerySnapshot_InvalidHandle_ReturnsEmpty) {
 
     auto rows = mgr.querySnapshot(bad_handle, "tbl");
     EXPECT_TRUE(rows.empty());
+}
+
+TEST_F(TemporalSnapshotManagerTest, ForgedHandleCannotReadOrReleaseSnapshot) {
+    SystemVersionedTable table{"tbl"};
+    populateTable(table);
+    auto handle = mgr.createSnapshot({{"tbl", &table}});
+    auto forged = handle;
+    forged.version_number = handle.version_number + 100;
+
+    EXPECT_TRUE(mgr.querySnapshot(forged, "tbl").empty());
+    EXPECT_FALSE(mgr.releaseSnapshot(forged));
+    EXPECT_TRUE(mgr.isAlive(handle));
 }
 
 TEST_F(TemporalSnapshotManagerTest, QuerySnapshot_UnknownTable_ReturnsEmpty) {

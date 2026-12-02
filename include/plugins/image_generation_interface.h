@@ -26,8 +26,9 @@ using json = nlohmann::json;
 /**
  * @brief Result of an image generation operation.
  *
- * Mandatory provenance fields allow auditing of every generated image
- * back to the model, sampler and configuration used.
+ * Completion provenance is populated for successful images. The concrete
+ * backend must expose degraded execution state through its readiness/statistics
+ * contract so callers do not mistake stub/test output for native execution.
  */
 struct GeneratedImage {
     std::vector<uint8_t> png_data;          // Encoded PNG bytes
@@ -131,12 +132,13 @@ public:
     /**
      * @brief Modify an existing image guided by a text prompt (img2img).
      *
-     * Default implementation falls back to generate(prompt, cfg) ignoring the
-     * input image.  Backends with real model support override this method.
+     * The interface retains its established fallback for compatibility.
+     * Concrete backends may override it; SDPlugin fails closed for unavailable
+     * img2img capability.
      *
      * @param prompt  Text prompt describing the desired output.
      * @param cfg     Img2Img config including the input image and denoising strength.
-     * @return        GeneratedImage with the result.
+     * @return        GeneratedImage with success or an explicit capability/validation error.
      */
     virtual GeneratedImage generateImg2Img(const std::string& prompt,
                                            const Img2ImgConfig& cfg) {

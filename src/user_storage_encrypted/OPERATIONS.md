@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-21
-Last Updated: 2026-10-31
+Last Updated: 2026-12-01
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -43,10 +43,15 @@ on gocryptfs, host FUSE support, valid paths, and an available configured
 provider. The standalone KDF API depends on its selected build path and
 preserved salt/key material.
 
+Missing configuration, duplicate levels, unsupported backend names, and
+invalid rotation settings fail initialization. A later level failure triggers
+one bounded cleanup pass before initialization returns `false`; inspect logs
+for rollback failures.
+
 Stale-mount cleanup is best-effort and non-fatal. The current health endpoint
 does not attest cleanup success. Check host mount state directly if startup
-reports cleanup problems. `unmountAll()` currently discards individual
-unmount errors and returns success; verify actual mount state independently
+reports cleanup problems. `unmountAll()` attempts each level once and returns
+an aggregated error on any failure. Verify actual mount state independently
 after shutdown or maintenance.
 
 ## Rotation and recovery
@@ -60,6 +65,10 @@ The scheduler swallows callback exceptions and advances/persists its check
 timestamp after the callback attempt. It does not signal those failures
 through callback arguments. Inspect the callback's external logs/provider
 state and verify resulting data access before declaring recovery.
+
+Invalid scheduler intervals, callback-less automatic schedules, invalid
+persisted state, and thread-start failures return scheduler errors. These
+checks bound failure handling but do not add retry orchestration.
 
 `MultiLevelEncryptedStorage::rotateKey()` has a separate provider/container
 flow and does not provide demonstrated all-or-nothing behavior. Preserve the

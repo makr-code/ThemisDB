@@ -21,7 +21,6 @@
  */
 
 #include <gtest/gtest.h>
-#include <gmock/gmock.h>
 
 #include "tensor/tensor_mid_layer.h"
 #include "tensor/adapter_repository.h"
@@ -29,8 +28,10 @@
 #include "tensor/tensor_error_handling.h"
 #include "tensor/tensor_redundancy_detection.h"
 
+#include <atomic>
 #include <chrono>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace themis { namespace tensor { namespace test { 
@@ -80,6 +81,32 @@ private:
     }
 
     bool provide_payload_;
+};
+
+class CountingFailureStrategy final : public ICompressionStrategy {
+public:
+    explicit CountingFailureStrategy(std::shared_ptr<std::atomic<std::size_t>> attempts)
+        : attempts_(std::move(attempts)) {}
+
+    [[nodiscard]] std::string name() const noexcept override { return "COUNTING_FAILURE"; }
+    [[nodiscard]] CompressionResult compress(
+        const float*, std::size_t, const std::vector<size_t>&,
+        const CompressionConfig&) const override {
+        attempts_->fetch_add(1, std::memory_order_relaxed);
+        return {};
+    }
+    [[nodiscard]] CompressionResult compressTTTrain(
+        const storage::TTTrain&, const CompressionConfig&) const override {
+        attempts_->fetch_add(1, std::memory_order_relaxed);
+        return {};
+    }
+    [[nodiscard]] float estimateRatio(
+        const float*, std::size_t, const CompressionConfig&) const override {
+        return 0.0f;
+    }
+
+private:
+    std::shared_ptr<std::atomic<std::size_t>> attempts_;
 };
 
 TensorTrainCore makeValidTensorTrain(std::size_t mode_size = 2, float seed = 1.0f) {
@@ -163,20 +190,18 @@ TEST_F(TensorMidLayerIntegrationTest, FullPipelineWithRepositoryAndGraph) {
 // ============================================================================
 
 TEST_F(TensorMidLayerIntegrationTest, ErrorHandlingRecovery) {
-    // Setup: Create a compression strategy with error injection
-    auto compression = std::make_shared<CompressionStrategy>();
+    auto compression = std::make_shared<PayloadCompressionStrategy>(false);
     auto guard = std::make_shared<CompressionGuard>(compression, error_handler_);
-    
-    // Execute: Trigger error and verify recovery
-    CompressionConfig config;
-    config.algorithm = CompressionAlgorithm::TT_SVD;
-    config.target_rank = 2;
-    
-    CompressionResult result;
-    // Error should trigger recovery callback
-    EXPECT_TRUE(guard->isHealthy());
-    
-    // Verify: Monitor tracks recovery
+
+    EXPECT_FALSE(guard->isHealthy());
+    const auto unexecuted = guard->getResultOrFallback();
+    EXPECT_FALSE(unexecuted.success);
+    EXPECT_TRUE(unexecuted.compressed_data.empty());
+
+    guard->execute(nullptr, 0, {}, {});
+    EXPECT_FALSE(guard->isHealthy());
+    EXPECT_TRUE(guard->getResultOrFallback().compressed_data.empty());
+
     auto monitor = error_handler_->getResilienceMonitor();
     EXPECT_NE(monitor, nullptr);
 }
@@ -303,6 +328,20 @@ TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackRejectsMissingPayload) 
     EXPECT_TRUE(result.compressed_data.empty());
     EXPECT_NE(result.error_message.find("reported success without a serialized payload"),
               std::string::npos);
+}
+
+TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackAttemptCountIsBounded) {
+    FallbackCompressionStrategy fallback;
+    auto attempts = std::make_shared<std::atomic<std::size_t>>(0);
+    for (std::size_t i = 0; i < 12; ++i) {
+        fallback.pushStrategy(std::make_shared<CountingFailureStrategy>(attempts));
+    }
+
+    const float data[] = {1.0f, 2.0f};
+    const auto result = fallback.compress(data, 2, {2}, {});
+    EXPECT_FALSE(result.success);
+    EXPECT_EQ(attempts->load(), 8u);
+    EXPECT_NE(result.error_message.find("8-attempt limit"), std::string::npos);
 }
 
 TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackUsesBuiltInTTResult) {
