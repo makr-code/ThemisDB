@@ -815,6 +815,17 @@ public:
      * @note Must be called before start(); there is no plaintext downgrade.
      */
     void enableTls(const WireTlsConfig& config);
+    /**
+     * @brief Atomically replace TLS material for subsequently accepted sessions.
+     * @param config Complete replacement TLS configuration.
+     * @throws std::invalid_argument for incomplete or contradictory settings.
+     * @throws std::logic_error when listener-owned TLS was not enabled.
+     * @throws std::runtime_error when replacement certificate material is invalid.
+     * @note Existing sessions retain their negotiated transport. Validation
+     *       completes before replacement, so a failed reload leaves the
+     *       current listener context unchanged.
+     */
+    void reloadTls(const WireTlsConfig& config);
     
 private:
     void async_accept();

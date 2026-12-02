@@ -37,7 +37,9 @@ readiness is authoritative in `ROADMAP.md`.
 - `WireProtocolServer::enableTls()` owns TLS or mTLS for the whole listener:
   certificate/key state is validated before acceptance, TLS 1.2 is minimum,
   handshakes are deadline-bounded, and plaintext cannot downgrade after a
-  failed negotiation.
+  failed negotiation. `reloadTls()` validates replacement material first and
+  atomically applies it only to newly accepted sessions; failed reloads retain
+  the active context.
 - A successful authorization creates an immutable `WireRequestContext`.
   AQL/geo/time-series/graph context-aware callbacks receive the provider
   identity; legacy context-free callbacks cannot execute authenticated work.

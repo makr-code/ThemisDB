@@ -2450,6 +2450,34 @@ void WireProtocolServer::enableTls(const WireTlsConfig& config) {
     }
 }
 
+void WireProtocolServer::reloadTls(const WireTlsConfig& config) {
+    if (config.certificate_chain_file.empty() ||
+        config.private_key_file.empty()) {
+        throw std::invalid_argument(
+            "TLS requires a certificate chain and private key");
+    }
+    if (config.handshake_timeout <= std::chrono::milliseconds::zero()) {
+        throw std::invalid_argument(
+            "TLS handshake timeout must be greater than zero");
+    }
+    if (config.mode == WireTlsMode::MUTUAL_TLS &&
+        config.client_ca_file.empty()) {
+        throw std::invalid_argument(
+            "Mutual TLS requires a client CA certificate");
+    }
+
+    auto replacement = detail::WireServerTlsState{
+        std::make_shared<detail::WireTlsContext>(config),
+        config.handshake_timeout};
+    std::lock_guard<std::mutex> lock(detail::g_wire_tls_mutex);
+    const auto current = detail::g_server_tls_states.find(this);
+    if (current == detail::g_server_tls_states.end()) {
+        throw std::logic_error(
+            "TLS reload requires listener-owned TLS to be enabled");
+    }
+    current->second = std::move(replacement);
+}
+
 void WireProtocolServer::bindSessionCallbacksLocked(WireProtocolSession& session) const {
     session.aql_query_fn_ = aql_query_fn_;
     session.cursor_next_fn_ = cursor_next_fn_;

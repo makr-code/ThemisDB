@@ -43,8 +43,9 @@ readiness and blockers.
   an explicit authorization decision before backend dispatch. Legacy
   username/namespace-only assertions remain rejected. Listener-owned TLS and
   mTLS are now available with pre-start certificate validation, TLS 1.2
-  minimum, bounded handshakes, and no plaintext downgrade. Remaining work is
-  deployed certificate/credential rotation and revocation integration.
+  minimum, bounded handshakes, no plaintext downgrade, and atomic fail-safe
+  certificate-context reload for new sessions. Remaining work is deployed
+  certificate/credential rotation scheduling and revocation integration.
   AQL, geo, time-series, and graph
   now receive an immutable provider-derived request context; legacy
   context-free callbacks cannot execute authenticated work. Provider-supplied

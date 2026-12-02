@@ -56,7 +56,9 @@ providers own bounded revocation checks for that identifier.
 
 The listener can own TLS or mTLS through `WireProtocolServer::enableTls()`;
 certificate configuration is validated before acceptance, and failed or
-stalled handshakes are bounded and cannot downgrade to plaintext. Deployments
+stalled handshakes are bounded and cannot downgrade to plaintext. A complete
+certificate-context replacement can be reloaded atomically for new sessions;
+failed reload validation retains the active context. Deployments
 still need operator-owned certificate rotation and revocation policy. External
 trusted-ingress attestation remains available only for explicit plaintext
 compatibility deployments. BPMN and other direct engine dispatches require

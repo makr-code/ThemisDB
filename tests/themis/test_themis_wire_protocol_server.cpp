@@ -680,8 +680,10 @@ std::shared_ptr<TlsTestMaterial> make_tls_test_material() {
     using NamePtr = std::unique_ptr<X509_NAME, decltype(&X509_NAME_free)>;
 
     auto material = std::make_shared<TlsTestMaterial>();
+    static std::atomic<uint64_t> material_sequence{0};
     const auto nonce = std::to_string(
-        std::chrono::steady_clock::now().time_since_epoch().count());
+        std::chrono::steady_clock::now().time_since_epoch().count()) + "-" +
+        std::to_string(material_sequence.fetch_add(1));
     material->directory =
         std::filesystem::temp_directory_path() /
         ("themis-wire-tls-" + nonce);
@@ -823,6 +825,100 @@ TEST(WireProtocolTls, InvalidConfigurationFailsBeforeStart) {
     config.handshake_timeout = std::chrono::seconds(1);
     config.mode = WireTlsMode::MUTUAL_TLS;
     EXPECT_THROW(server.enableTls(config), std::invalid_argument);
+}
+
+TEST(WireProtocolTls, FailedReloadPreservesActiveContext) {
+    using tcp = boost::asio::ip::tcp;
+    const auto material = make_tls_test_material();
+    boost::asio::io_context server_ioc;
+    ScopedWireStartCallbacks callbacks;
+    const uint16_t port = reserve_loopback_port(server_ioc);
+    WireProtocolServer server(server_ioc, port);
+    WireTlsConfig config;
+    config.certificate_chain_file = material->certificate.string();
+    config.private_key_file = material->private_key.string();
+    config.handshake_timeout = std::chrono::seconds(2);
+    server.enableTls(config);
+    server.start();
+    std::thread io_thread([&server_ioc] { server_ioc.run(); });
+
+    auto invalid = config;
+    invalid.certificate_chain_file =
+        (material->directory / "missing-certificate.pem").string();
+    EXPECT_THROW(server.reloadTls(invalid), std::runtime_error);
+
+    boost::asio::io_context client_ioc;
+    boost::asio::ssl::context client_context(
+        boost::asio::ssl::context::tlsv12_client);
+    client_context.set_verify_mode(boost::asio::ssl::verify_none);
+    boost::asio::ssl::stream<tcp::socket> client(client_ioc, client_context);
+    client.next_layer().connect(
+        tcp::endpoint(boost::asio::ip::address_v4::loopback(), port));
+    ASSERT_NO_THROW(
+        client.handshake(boost::asio::ssl::stream_base::client));
+    write_wire_frame(client, OpCode::OP_PING, "");
+    EXPECT_EQ(read_wire_header(client).get_opcode(), OpCode::OP_OK);
+
+    boost::system::error_code ec;
+    client.shutdown(ec);
+    client.next_layer().close(ec);
+    server.stop();
+    server_ioc.stop();
+    io_thread.join();
+}
+
+TEST(WireProtocolTls, ReloadReplacesContextForNewConnections) {
+    using tcp = boost::asio::ip::tcp;
+    const auto first = make_tls_test_material();
+    const auto second = make_tls_test_material();
+    boost::asio::io_context server_ioc;
+    ScopedWireStartCallbacks callbacks;
+    const uint16_t port = reserve_loopback_port(server_ioc);
+    WireProtocolServer server(server_ioc, port);
+    WireTlsConfig config;
+    config.certificate_chain_file = first->certificate.string();
+    config.private_key_file = first->private_key.string();
+    config.handshake_timeout = std::chrono::seconds(2);
+    server.enableTls(config);
+    server.start();
+    std::thread io_thread([&server_ioc] { server_ioc.run(); });
+
+    config.certificate_chain_file = second->certificate.string();
+    config.private_key_file = second->private_key.string();
+    ASSERT_NO_THROW(server.reloadTls(config));
+
+    boost::asio::io_context client_ioc;
+    boost::asio::ssl::context client_context(
+        boost::asio::ssl::context::tlsv12_client);
+    client_context.set_verify_mode(boost::asio::ssl::verify_peer);
+    client_context.load_verify_file(second->certificate.string());
+    boost::asio::ssl::stream<tcp::socket> client(client_ioc, client_context);
+    client.next_layer().connect(
+        tcp::endpoint(boost::asio::ip::address_v4::loopback(), port));
+    ASSERT_NO_THROW(
+        client.handshake(boost::asio::ssl::stream_base::client));
+    const auto presented =
+        std::unique_ptr<X509, decltype(&X509_free)>(
+            SSL_get_peer_certificate(client.native_handle()), X509_free);
+    ASSERT_TRUE(presented);
+    const auto first_expected =
+        std::unique_ptr<BIO, decltype(&BIO_free)>(
+            BIO_new_file(first->certificate.string().c_str(), "r"), BIO_free);
+    const auto first_certificate =
+        std::unique_ptr<X509, decltype(&X509_free)>(
+            PEM_read_bio_X509(first_expected.get(), nullptr, nullptr, nullptr),
+            X509_free);
+    ASSERT_TRUE(first_certificate);
+    EXPECT_NE(X509_cmp(presented.get(), first_certificate.get()), 0);
+    write_wire_frame(client, OpCode::OP_PING, "");
+    EXPECT_EQ(read_wire_header(client).get_opcode(), OpCode::OP_OK);
+
+    boost::system::error_code ec;
+    client.shutdown(ec);
+    client.next_layer().close(ec);
+    server.stop();
+    server_ioc.stop();
+    io_thread.join();
 }
 
 TEST(WireProtocolTls, TlsHandshakeGatesAuthenticatedFraming) {

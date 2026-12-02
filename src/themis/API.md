@@ -116,6 +116,9 @@ behavior; this summary is not a substitute for their Doxygen comments.
   matching are validated before the listener starts accepting; mTLS also
   requires a client CA. TLS 1.2 is the minimum, handshakes have a bounded
   positive timeout, and plaintext never falls back after a failed handshake.
+  `reloadTls()` validates a complete replacement context before atomically
+  applying it to new sessions; existing sessions and a still-active context
+  survive failed reloads.
   Plaintext constructors remain available only for explicit compatibility or
   externally terminated deployments.
 
