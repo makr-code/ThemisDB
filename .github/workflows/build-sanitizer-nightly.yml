@@ -310,12 +310,15 @@ jobs:
       build_command: |
         cmake --build build-tsan --target \
           test_transaction_auditor_focused test_shard_router_focused \
-          module_llm_test_llm_phase1_hardening_focused --parallel 8
+          module_llm_test_llm_phase1_hardening_focused \
+          module_llm_test_lora_adapters_focused --parallel 8
       validation_command: |
         TEST_REGEX="TransactionAuditorFocusedTests|"
         TEST_REGEX+="ShardRouterFocusedTests|"
-        TEST_REGEX+="test_llm_phase1_hardening_LlmFocusedTests"
-        ctest --test-dir build-tsan --output-on-failure --no-tests=error \
+        TEST_REGEX+="test_llm_phase1_hardening_LlmFocusedTests|"
+        TEST_REGEX+="test_lora_adapters_LlmFocusedTests"
+        TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1" \
+          ctest --test-dir build-tsan --output-on-failure --no-tests=error \
           -R "$TEST_REGEX" \
           -j 1 --timeout 90
       artifact_name: tsan-nightly-logs-${{ github.run_number }}
