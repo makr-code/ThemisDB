@@ -1407,6 +1407,10 @@ RaftSnapshotManager::RaftSnapshotManager(const Config& config)
     if (config_.max_snapshots == 0) {
         throw std::invalid_argument("RaftSnapshotManager: max_snapshots must be positive");
     }
+    if (config_.max_uncompressed_snapshot_bytes == 0) {
+        throw std::invalid_argument(
+            "RaftSnapshotManager: max_uncompressed_snapshot_bytes must be positive");
+    }
     if (config_.chunk_size_bytes == 0) {
         spdlog::warn("RaftSnapshotManager: chunk_size_bytes=0 is invalid; "
                      "clamping to default 4 MB");
@@ -1524,6 +1528,13 @@ bool RaftSnapshotManager::createAndInstallImpl(
         }
         if (state_data.empty()) {
             spdlog::warn("RaftSnapshotManager: creating snapshot with empty state data");
+        }
+        if (state_data.size() > config_.max_uncompressed_snapshot_bytes) {
+            spdlog::error(
+                "RaftSnapshotManager: snapshot payload exceeds configured "
+                "decompressed size limit ({} > {})",
+                state_data.size(), config_.max_uncompressed_snapshot_bytes);
+            return false;
         }
         if (extensions.size() > kMaxSnapshotExtensions) {
             spdlog::error("RaftSnapshotManager: too many snapshot extensions ({})",
@@ -1807,6 +1818,14 @@ std::optional<RaftSnapshot> RaftSnapshotManager::loadSnapshotLocked(
 
         auto usize = read64("uncompressed_size"); if (!usize) return std::nullopt;
         snap.uncompressed_size = *usize;
+        if (snap.uncompressed_size > config_.max_uncompressed_snapshot_bytes) {
+            spdlog::error(
+                "RaftSnapshotManager: snapshot {} exceeds configured "
+                "decompressed size limit ({} > {})",
+                snapshot_index, snap.uncompressed_size,
+                config_.max_uncompressed_snapshot_bytes);
+            return std::nullopt;
+        }
 
         auto ts = read64("timestamp");  if (!ts) return std::nullopt;
         snap.timestamp = *ts;
@@ -1952,12 +1971,14 @@ std::optional<RaftSnapshot> RaftSnapshotManager::loadSnapshotLocked(
 
         // Verify even empty payloads so a malformed zero-byte file cannot bypass
         // the size and application-state checksum contract.
-        auto decompressed = themis::utils::zstd_decompress(snap.data);
-        if (decompressed.empty() && snap.uncompressed_size > 0) {
+        auto decompressed_result = themis::utils::zstd_decompress_safe(
+            snap.data, config_.max_uncompressed_snapshot_bytes);
+        if (!decompressed_result) {
             spdlog::error("RaftSnapshotManager: decompression failed for snapshot {}",
                           snapshot_index);
             return std::nullopt;
         }
+        auto& decompressed = *decompressed_result;
         if (decompressed.size() != snap.uncompressed_size) {
             spdlog::error("RaftSnapshotManager: decompressed size mismatch for snapshot {}: "
                           "expected {} got {}",
@@ -2168,6 +2189,8 @@ bool RaftSnapshotManager::installTransferredSnapshot(
         Config verifier_config;
         verifier_config.snapshot_directory = staging_directory.string();
         verifier_config.max_transfer_bytes = config_.max_transfer_bytes;
+        verifier_config.max_uncompressed_snapshot_bytes =
+            config_.max_uncompressed_snapshot_bytes;
         RaftSnapshotManager verifier(verifier_config);
         const auto verified_snapshot = verifier.loadSnapshot(expected_index);
         if (!verified_snapshot ||

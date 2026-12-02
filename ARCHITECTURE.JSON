@@ -38,8 +38,13 @@
     },
     {
       "name": "E2E_ADALORA_RAFT_SHARD_PLAN.md",
+<<<<<<< HEAD
       "sha256_prefix": "4937eccc3eb6e937",
       "size_bytes": "140383",
+=======
+      "sha256_prefix": "ab6a88f20c35ba38",
+      "size_bytes": "137408",
+>>>>>>> 558ee9e04683b061363173bbaf13b630258f20e6
       "type": "design"
     },
     {
@@ -878,7 +883,11 @@
     {
       "category": "governance",
       "path": "ARCHITECTURE.md",
+<<<<<<< HEAD
       "sha256_prefix": "202ce3c2c36af1f0"
+=======
+      "sha256_prefix": "460683dbc40dd3fe"
+>>>>>>> 558ee9e04683b061363173bbaf13b630258f20e6
     },
     {
       "category": "governance",
@@ -908,7 +917,11 @@
     {
       "category": "governance",
       "path": "CHANGELOG.md",
+<<<<<<< HEAD
       "sha256_prefix": "bbd93087e796ba13"
+=======
+      "sha256_prefix": "9423cc63dbb8b0d7"
+>>>>>>> 558ee9e04683b061363173bbaf13b630258f20e6
     },
     {
       "category": "governance",
@@ -1337,7 +1350,231 @@
     },
     {
       "category": "docs",
+<<<<<<< HEAD
       "path": "docs\\architecture\\boltzmann_observability_draft.md",
+=======
+      "path": "docs/architecture/CACHE_STORAGE_INTEGRATION.md",
+      "sha256_prefix": "1673c0a2bb60a94d"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/CMAKE_ARCHITECTURE.md",
+      "sha256_prefix": "214e2f72eccb8d3c"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/CMAKE_FLAGS_REFERENCE.md",
+      "sha256_prefix": "6316a4d96000ea40"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/CMAKE_MODULAR_ARCHITECTURE.md",
+      "sha256_prefix": "00cd02c037c0135c"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/CONCERNS_ARCHITECTURE_DIAGRAM.md",
+      "sha256_prefix": "5bb5e389703c1759"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/CONCERNS_IMPLEMENTATION_SUMMARY.md",
+      "sha256_prefix": "ef5ab73798e7253a"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/CONTENT_MODEL.md",
+      "sha256_prefix": "f36403788c3a9afd"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/COPILOT_THEMISDB_GRAPH_RAG_BACKEND_ARCHITECTURE.md",
+      "sha256_prefix": "32c1ac6009e1d8eb"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/CORE_PROVIDER_CONSUMER_IMPLEMENTATION_TASK.md",
+      "sha256_prefix": "97ed4624a5266449"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/CRYPTO_AND_KEYS.md",
+      "sha256_prefix": "8c246a88c2f1c152"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/DATA_FLOW_PATHS.md",
+      "sha256_prefix": "1cde02bce51df84b"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/EXCERPT_DATA_CONTRACTS.md",
+      "sha256_prefix": "4d6f231f5625a16d"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/FEATURE_FLAGS_REFERENCE.md",
+      "sha256_prefix": "81dc77abcc6d9a86"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/GPU_ARCHITECTURE_REVIEW_TEMPLATE.md",
+      "sha256_prefix": "b7e9e4f7e0692caf"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/HTTP_SHUTDOWN_HARDENING.md",
+      "sha256_prefix": "148feb299fe6be0f"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/MIGRATION_GUIDE_CONCERNS.md",
+      "sha256_prefix": "a85c8de589c50410"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/MIGRATION_GUIDE_v13_v14.md",
+      "sha256_prefix": "234703992d04a4b8"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/MODULARIZATION_GUIDE.md",
+      "sha256_prefix": "7aaeff33ffb8bc76"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/MODULAR_ARCHITECTURE_ROADMAP.md",
+      "sha256_prefix": "edba76e972872a45"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/MODULE_ARCHITECTURE.md",
+      "sha256_prefix": "410c8702c4b464e0"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/MODULE_ARCHITECTURE_INDEX.md",
+      "sha256_prefix": "e270902184069582"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/MODULE_INTEGRATION_CONTRACTS.md",
+      "sha256_prefix": "fa06c8e9c36d82ca"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/P1D01_ISSMPLUGIN_DESIGN_REVIEW.md",
+      "sha256_prefix": "624afe6958609dde"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/P1_D01_ISSMPLUGIN_DESIGN_REVIEW.md",
+      "sha256_prefix": "b3431ae231f6ffae"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/P1_D08_MAMBA_GOVERNANCE_CONTRACT.md",
+      "sha256_prefix": "955af741ba74b441"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/P1_P2_IMPLEMENTATION_COMPLETION_INDEX.md",
+      "sha256_prefix": "3dc11a435a46b373"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/PHASE0_COMPLETION_ASSESSMENT.md",
+      "sha256_prefix": "54a8668bdc4b4fe3"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/PHASE3_QUERYENGINE_DI_ARCHITECTURE.md",
+      "sha256_prefix": "456cc8b11d85c6bf"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/PHASE4_INDEX_MANAGER_DI.md",
+      "sha256_prefix": "cd2c9e9717d87808"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/POSTGRESQL_WIRE_PROTOCOL.md",
+      "sha256_prefix": "6c2cc9ff7ffca43c"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/QUERYENGINE_IMPLEMENTATION_GUIDE.md",
+      "sha256_prefix": "a7026c85a10e830c"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/QUERY_SCHEDULING.md",
+      "sha256_prefix": "befb7140ff107aba"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/RAFT_CONSENSUS_DESIGN.md",
+      "sha256_prefix": "4973309bfb296534"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/README.md",
+      "sha256_prefix": "7023bd372716b2e8"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/README_SSM_HYBRID_IMPLEMENTATION.md",
+      "sha256_prefix": "e4c34cd696a0f29d"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/REFACTORING_SUMMARY.md",
+      "sha256_prefix": "2a0db2e47075511c"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/RELEASE_ARCHITECTURE_STATUS.md",
+      "sha256_prefix": "66f6f64520569a57"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/RESOURCE_POOLING.md",
+      "sha256_prefix": "9d0078133a6c0673"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/SOURCE_DIRECTORY_GUIDE.md",
+      "sha256_prefix": "e0a3e9fcc3484022"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/THEMISDB_LAYERED_ARCHITECTURE_BLUEPRINT.md",
+      "sha256_prefix": "a7fd9dc4f267c718"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/THEMIS_CORE_GUIDE.md",
+      "sha256_prefix": "fbc47a25e8cdcfde"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/UNIFIED_ACCESS_MODEL.md",
+      "sha256_prefix": "2f1486369c6bced9"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/WAL_GRPC_MTLS_CONFIGURATION.md",
+      "sha256_prefix": "5c078426cdcced43"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/WIRE_PROTOCOL_RETRY.md",
+      "sha256_prefix": "b4eb5bbc7af1ef30"
+    },
+    {
+      "category": "docs",
+      "path": "docs/architecture/boltzmann_observability_draft.md",
+>>>>>>> 558ee9e04683b061363173bbaf13b630258f20e6
       "sha256_prefix": "9d476dac077a1b74"
     },
     {
@@ -2337,8 +2574,13 @@
     },
     {
       "category": "docs",
+<<<<<<< HEAD
       "path": "docs\\CI_CD_REVIEW_BRANCHING_STRATEGY.md",
       "sha256_prefix": "c22d988139e410e2"
+=======
+      "path": "docs/code_maturity_report.md",
+      "sha256_prefix": "2697ea469b20acb9"
+>>>>>>> 558ee9e04683b061363173bbaf13b630258f20e6
     },
     {
       "category": "docs",
@@ -4902,7 +5144,11 @@
     },
     {
       "category": "docs",
+<<<<<<< HEAD
       "path": "docs\\migration\\v2.4-to-v3.0.md",
+=======
+      "path": "docs/migration/v2.4-to-v3.0.md",
+>>>>>>> 558ee9e04683b061363173bbaf13b630258f20e6
       "sha256_prefix": "65aca9d3035529cd"
     },
     {
@@ -5407,8 +5653,13 @@
     },
     {
       "category": "docs",
+<<<<<<< HEAD
       "path": "docs\\performance\\ARCHITECTURE.md",
       "sha256_prefix": "6c2d31be6f85951f"
+=======
+      "path": "docs/performance/BENCHMARK_RUNBOOK.md",
+      "sha256_prefix": "70414bfd61edd993"
+>>>>>>> 558ee9e04683b061363173bbaf13b630258f20e6
     },
     {
       "category": "docs",
@@ -7226,8 +7477,20 @@
       "sha256_prefix": "54d6f500dea38bfd"
     }
   ],
+<<<<<<< HEAD
   "generated_at": "2026-12-02T14:41:39.139848+00:00",
   "generator": "tools/architecture-generator/generate_architecture.py",
+=======
+  "generated_at": "2026-12-02T14:31:34.524728+00:00",
+  "generator": "tools/architecture-generator/generate_architecture.py",
+  "llm_wiki": {
+    "governance_summary_preview": "# Developer LLM Wiki — Governance and Roadmap\nDatum: 2026-12-02\nStatus: Active\n## AI_WIKI_INTEGRATION_PLAYBOOK.md\n- Kategorie: governance_and_docs\n- Hash: `a6450150f1ccc21a`\n- Titel: AI Wiki Integration Playbook fuer ThemisDB\n- Auszug:",
+    "module_api_count": 80,
+    "source_count": 9617,
+    "wiki_generated_at": "2026-12-02T13:54:23+00:00",
+    "wiki_source_hash": "adfdc3837efcb3783108a79939be51099adcf2f2c61b170a129401afd78b5ecf"
+  },
+>>>>>>> 558ee9e04683b061363173bbaf13b630258f20e6
   "modules": [
     {
       "api_contracts": [],
@@ -9154,6 +9417,7 @@
   ],
   "schema_version": "2.0.0",
   "source_hashes": {
+<<<<<<< HEAD
     "ARCHITECTURE.md": "202ce3c2c36af1f0",
     "FUTURE_ENHANCEMENTS.md": "a7ea3f7f0e72090a",
     "ROADMAP.md": "d0ee80311e1e5a73",
@@ -9163,6 +9427,17 @@
     "ai_context\\MODULES_AND_NAMESPACES.md": "b76a31687665bacf",
     "ai_working/": "70d01e56d168b22d",
     "docs/": "6b14ab67d53086c1"
+=======
+    "ARCHITECTURE.md": "460683dbc40dd3fe",
+    "FUTURE_ENHANCEMENTS.md": "a7ea3f7f0e72090a",
+    "ROADMAP.md": "d0ee80311e1e5a73",
+    "ai_context/ARCHITECTURE_CLASSIFICATION.md": "57a7f2182a1193c8",
+    "ai_context/MODULES_AND_NAMESPACES.md": "b76a31687665bacf",
+    "ai_context/api_contracts/": "d5117e070b33e0cc",
+    "ai_context/developer_llm_wiki/": "c1854d4819630288",
+    "ai_working/": "9ec8a71c2513ef4d",
+    "docs/": "64c8c1584204719e"
+>>>>>>> 558ee9e04683b061363173bbaf13b630258f20e6
   },
   "statistics": {
     "ai_working_artifact_count": 49,

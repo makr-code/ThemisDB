@@ -413,6 +413,7 @@ public:
         size_t max_snapshots = 5;       ///< Positive retention target, including the installed snapshot.
         size_t chunk_size_bytes = kDefaultChunkSizeBytes;  ///< Per-chunk transfer size
         size_t max_transfer_bytes = 512ULL * 1024 * 1024;  ///< Maximum received snapshot file size
+        size_t max_uncompressed_snapshot_bytes = 512ULL * 1024 * 1024;  ///< Maximum decoded snapshot payload size accepted during load/transfer verification.
     };
 
     /**
@@ -561,7 +562,8 @@ public:
      * @param expected_index Snapshot boundary asserted by the authenticated sender.
      * @param expected_term Term at @p expected_index asserted by the sender.
      * @param snapshot_file Complete serialized snapshot file, bounded by
-     *        `Config::max_transfer_bytes`.
+     *        `Config::max_transfer_bytes` with decoded payload bounded by
+     *        `Config::max_uncompressed_snapshot_bytes`.
      * @return True after the snapshot is validated and atomically installed, or when
      *         an identical snapshot already exists. False on invalid metadata,
      *         checksum/format errors, size-limit violations, an installation race,
@@ -587,7 +589,9 @@ public:
      *         corrupt, oversized, or incomplete input; no snapshot is installed.
      * @throws std::bad_alloc if memory for the bounded assembled file cannot be
      *         allocated. Durable storage failures are reported as false.
-     * @note The total assembled file is bounded by `Config::max_transfer_bytes`.
+     * @note The total assembled file is bounded by `Config::max_transfer_bytes`
+     *       and decoded payload validation is bounded by
+     *       `Config::max_uncompressed_snapshot_bytes`.
      */
     [[nodiscard]] bool installTransferredSnapshot(
         uint64_t expected_index,

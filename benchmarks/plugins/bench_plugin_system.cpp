@@ -9,6 +9,7 @@
  * @date January 2025
  */
 
+#include "../bench_fixtures.h"
 #include <benchmark/benchmark.h>
 #include "plugins/plugin_manager.h"
 #include "plugins/plugin_interface.h"
@@ -348,7 +349,7 @@ static void BM_ConcurrentQueries(benchmark::State& state) {
         (void)manager.scanPluginDirectory(shared->fixture.test_dir);
     }
     
-    std::random_device rd = {};
+    std::mt19937 rd{themis::bench::kCanonicalRngSeed};
     std::mt19937 gen(rd());
     std::uniform_int_distribution<> dis(0, 99);
     

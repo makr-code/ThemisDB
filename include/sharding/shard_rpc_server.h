@@ -157,8 +157,11 @@ public:
          *         boundary/hard state, and any live 2PC decision store are
          *         restored and consistent; false rejects the install.
          * @note Implementations must make activation crash-recoverable and must
-         *       not expose partial state. The server verifies the resulting Raft
-         *       boundary before returning a successful RPC response.
+         *       not expose partial state. A false return or exception must leave
+         *       application, 2PC, and Raft state unchanged; the server cannot
+         *       roll back arbitrary side effects owned by the callback. The
+         *       server verifies the resulting Raft boundary before returning
+         *       a successful RPC response.
          */
         using RaftSnapshotInstallHandler = std::function<bool(
             themisdb::sharding::RaftConsensus& raft,

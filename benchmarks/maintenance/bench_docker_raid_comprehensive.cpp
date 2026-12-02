@@ -15,6 +15,7 @@
 // Created: January 3, 2026
 // Author: ThemisDB Benchmark Team
 
+#include "../bench_fixtures.h"
 #include <benchmark/benchmark.h>
 #include <memory>
 #include <vector>
@@ -495,7 +496,7 @@ public:
         oss << R"("data": ")";
         
         // Fill with random data to reach target size
-        std::mt19937 rng(std::random_device{}());
+        std::mt19937 rng(static_cast<unsigned int>(themis::bench::kCanonicalRngSeed));
         std::uniform_int_distribution<int> dist('a', 'z');
         
         size_t current_size = oss.str().size();
@@ -510,7 +511,7 @@ public:
     }
     
     static std::string generateUUID() {
-        std::mt19937_64 rng(std::random_device{}());
+        std::mt19937_64 rng(static_cast<unsigned int>(themis::bench::kCanonicalRngSeed));
         std::uniform_int_distribution<uint64_t> dist;
         
         uint64_t a = dist(rng);

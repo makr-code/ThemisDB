@@ -2,7 +2,11 @@
 
 > **Auto-generated** — do not edit manually.
 > Source: `tools/architecture-generator/generate_architecture.py`
+<<<<<<< HEAD
 > Generated: `2026-12-02T14:41:39.139848+00:00`
+=======
+> Generated: `2026-12-02T14:31:34.524728+00:00`
+>>>>>>> 558ee9e04683b061363173bbaf13b630258f20e6
 
 ## Statistics
 
@@ -13,11 +17,19 @@
 | Modules with public plugin | 10 |
 | Modules with private plugin | 4 |
 | Modules with API contracts | 6 |
+<<<<<<< HEAD
 | Documentation sources scanned | 1270 |
 | Developer Wiki source files | 9617 |
 | Developer Wiki module/API entries | 80 |
 | Developer Wiki generated | `2026-12-02T14:38:06+00:00` |
 | ai_working artifacts | 49 |
+=======
+| Documentation sources scanned | 1260 |
+| LLM Wiki source files | 9617 |
+| LLM Wiki module/API entries | 80 |
+| LLM Wiki generated | `2026-12-02T13:54:23+00:00` |
+| ai_working artifacts | 40 |
+>>>>>>> 558ee9e04683b061363173bbaf13b630258f20e6
 
 ## Module Architecture Diagram
 
@@ -354,9 +366,15 @@ Isolated modules (no incoming/outgoing dependency): 30
 
 ## Knowledge Sources
 
+<<<<<<< HEAD
 ### Developer Wiki
 - Generated at: `2026-12-02T14:38:06+00:00`
 - Source hash: `96caed4380cad6ba13edfa8bfe908a47d97dd01b05d06c4cf3fe4833f9d638b6`
+=======
+### Developer LLM Wiki
+- Generated at: `2026-12-02T13:54:23+00:00`
+- Source hash: `adfdc3837efcb3783108a79939be51099adcf2f2c61b170a129401afd78b5ecf`
+>>>>>>> 558ee9e04683b061363173bbaf13b630258f20e6
 - Source file count: 9617
 - Module/API entries indexed: 80
 
@@ -371,6 +389,7 @@ JSON analysis artifacts: 10
 
 | Source | SHA-256 prefix |
 |--------|----------------|
+<<<<<<< HEAD
 | `ARCHITECTURE.md` | `202ce3c2c36af1f0` |
 | `FUTURE_ENHANCEMENTS.md` | `a7ea3f7f0e72090a` |
 | `ROADMAP.md` | `d0ee80311e1e5a73` |
@@ -380,3 +399,14 @@ JSON analysis artifacts: 10
 | `ai_context\MODULES_AND_NAMESPACES.md` | `b76a31687665bacf` |
 | `ai_working/` | `70d01e56d168b22d` |
 | `docs/` | `6b14ab67d53086c1` |
+=======
+| `ARCHITECTURE.md` | `460683dbc40dd3fe` |
+| `FUTURE_ENHANCEMENTS.md` | `a7ea3f7f0e72090a` |
+| `ROADMAP.md` | `d0ee80311e1e5a73` |
+| `ai_context/ARCHITECTURE_CLASSIFICATION.md` | `57a7f2182a1193c8` |
+| `ai_context/MODULES_AND_NAMESPACES.md` | `b76a31687665bacf` |
+| `ai_context/api_contracts/` | `d5117e070b33e0cc` |
+| `ai_context/developer_llm_wiki/` | `c1854d4819630288` |
+| `ai_working/` | `9ec8a71c2513ef4d` |
+| `docs/` | `64c8c1584204719e` |
+>>>>>>> 558ee9e04683b061363173bbaf13b630258f20e6

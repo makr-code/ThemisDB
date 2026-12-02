@@ -10,6 +10,9 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+### Added
+- SEC-08 hardening: LDAP retry jitter generation now uses `src/auth/detail/ldap_retry_jitter.h` with injectable RNG provider wiring, OpenSSL `RAND_bytes` in production, unbiased rejection-sampled `[-20, 19]` output, and focused deterministic regression tests in `tests/auth/test_ldap_retry_jitter_focused.cpp`.
+
 ### Changed
 - Documentation governance sync: README, ARCHITECTURE, SECURITY, ROADMAP, FUTURE_ENHANCEMENTS, AUDIT, and PERFORMANCE_EXPECTATIONS aligned to source-verifiable module behavior.
 - Performance expectations updated to explicit existing benchmark symbols from current auth benchmark sources.

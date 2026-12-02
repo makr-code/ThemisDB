@@ -1,3 +1,4 @@
+#include "../bench_fixtures.h"
 #include <benchmark/benchmark.h>
 #include "../benchmark_cleanup.h"
 #include "storage/base_entity.h"
@@ -12,7 +13,7 @@ namespace {
 
     std::string makeRandomString(size_t len) {
         static const char charset[] = "abcdefghijklmnopqrstuvwxyz0123456789";
-        static std::mt19937 rng{std::random_device{}()};
+        static std::mt19937 rng{static_cast<unsigned int>(themis::bench::kCanonicalRngSeed)};
         static std::uniform_int_distribution<size_t> dist(0, sizeof(charset) - 2);
         std::string s = {};
         s.reserve(len);
@@ -21,7 +22,7 @@ namespace {
     }
 
     int64_t randomInt(int64_t min, int64_t max) {
-        static std::mt19937 rng{std::random_device{}()};
+        static std::mt19937 rng{static_cast<unsigned int>(themis::bench::kCanonicalRngSeed)};
         std::uniform_int_distribution<int64_t> dist(min, max);
         return dist(rng);
     }

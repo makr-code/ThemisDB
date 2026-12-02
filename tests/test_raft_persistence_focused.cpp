@@ -789,6 +789,84 @@ TEST_F(RaftPersistenceTest, SnapshotTransportTermMismatchDoesNotChangeFollower) 
     EXPECT_EQ(receiver->getRaftState().getSnapshotIndex(), 1u);
     EXPECT_TRUE(target->loadSnapshot(1).has_value());
 }
+
+TEST_F(RaftPersistenceTest, SnapshotTransportFailedInstallerLeavesFollowerStateUnchanged) {
+    const auto server_pem =
+        themis::tests::generateSelfSignedPemMaterial("7E570013", "localhost", {"localhost"});
+    const auto client_pem =
+        themis::tests::generateSelfSignedPemMaterial("7E570014", "node1.test", {"node1.test"});
+    const auto write_pem = [this](const std::string& name, const std::string& content) {
+        const auto path = directory_ / name;
+        std::ofstream out(path, std::ios::binary);
+        out << content;
+        if (!out.good()) {
+            throw std::runtime_error("cannot write test certificate");
+        }
+        return path.string();
+    };
+
+    RaftConsensus::Config config;
+    config.raft_config.node_id = "node2";
+    config.raft_config.cluster_members = {"node1", "node2"};
+    config.raft_config.persistence_path = (directory_ / "receiver-failed-install.wal").string();
+    auto receiver = std::make_shared<RaftConsensus>(config);
+    RaftSnapshotManager::Config target_config;
+    target_config.snapshot_directory = (directory_ / "target-failed-install").string();
+    auto target = std::make_shared<RaftSnapshotManager>(target_config);
+    std::atomic<int> installs{0};
+    boost::asio::io_context io;
+    boost::asio::ip::tcp::acceptor port(io, {boost::asio::ip::tcp::v4(), 0});
+    const auto server_port = port.local_endpoint().port();
+    port.close();
+    themis::sharding::ShardRPCServer::Config server_config;
+    server_config.listen_address = "127.0.0.1:" + std::to_string(server_port);
+    server_config.tls_cert_path = write_pem("server-failed-install.pem", server_pem.certificate_pem);
+    server_config.tls_key_path = write_pem("server-failed-install-key.pem", server_pem.private_key_pem);
+    server_config.tls_ca_cert_path = write_pem("client-failed-install-ca.pem", client_pem.certificate_pem);
+    server_config.raft_identity_bindings = {
+        {"x509_subject_alternative_name", "node1.test", "node1"}
+    };
+    server_config.raft_group_resolver = [receiver](const std::string& group) {
+        return group == "group" ? receiver : nullptr;
+    };
+    server_config.raft_snapshot_manager_resolver = [target](const std::string& group) {
+        return group == "group" ? target : nullptr;
+    };
+    server_config.raft_snapshot_install_handler =
+        [&installs](RaftConsensus&, RaftSnapshotManager&, const std::string&,
+                    uint64_t, const RaftSnapshot&) {
+            ++installs;
+            return false;
+        };
+    themis::sharding::ShardRPCServer server(server_config);
+    ASSERT_TRUE(server.start());
+
+    themis::sharding::ShardRPCClient::Config client_config;
+    client_config.endpoint = server_config.listen_address;
+    client_config.tls_cert_path = write_pem("client-failed-install.pem", client_pem.certificate_pem);
+    client_config.tls_key_path = write_pem("client-failed-install-key.pem", client_pem.private_key_pem);
+    client_config.tls_ca_cert_path = write_pem("server-failed-install-ca.pem", server_pem.certificate_pem);
+    client_config.local_node_id = "node1";
+    client_config.expected_peer_node_id = "node2";
+    client_config.expected_peer_identity_property = "x509_subject_alternative_name";
+    client_config.expected_peer_identity_value = "localhost";
+    themis::sharding::ShardRPCClient client(client_config);
+
+    RaftSnapshotManager::Config source_config;
+    source_config.snapshot_directory = (directory_ / "source-failed-install").string();
+    RaftSnapshotManager source(source_config);
+    RaftLog log(journal_path_.string());
+    log.append(LogEntry{1, 1, "committed", 1});
+    log.setCommitIndex(1);
+    ASSERT_TRUE(source.createAndInstall(log, 1, 1, {'s'}));
+
+    EXPECT_THROW(
+        (void)client.installRaftSnapshot("group", "node2", source, 1, 1, 1, 5000),
+        std::runtime_error);
+    EXPECT_EQ(installs.load(), 1);
+    EXPECT_EQ(receiver->getCurrentTerm(), 0u);
+    EXPECT_EQ(receiver->getRaftState().getSnapshotIndex(), 0u);
+}
 #endif
 
 TEST_F(RaftPersistenceTest, PartitionChecksCannotClearCommittedApplyException) {
@@ -2696,6 +2774,35 @@ TEST_F(RaftPersistenceTest, EmptyTransferredSnapshotStillVerifiesApplicationChec
     target_config.snapshot_directory = (directory_ / "empty-target").string();
     RaftSnapshotManager target(target_config);
     EXPECT_FALSE(target.installTransferredSnapshot(1, 1, snapshot_file));
+    EXPECT_FALSE(target.loadSnapshot(1).has_value());
+}
+
+TEST_F(RaftPersistenceTest, TransferredSnapshotRejectsUncompressedPayloadOverLimit) {
+    RaftSnapshotManager::Config source_config;
+    source_config.snapshot_directory = (directory_ / "bounded-source").string();
+    source_config.chunk_size_bytes = 16;
+    RaftSnapshotManager source(source_config);
+
+    RaftLog source_log((directory_ / "bounded-source.wal").string());
+    source_log.append(LogEntry{1, 1, "committed", 1});
+    source_log.setCommitIndex(1);
+    const std::vector<uint8_t> payload(256, static_cast<uint8_t>('z'));
+    ASSERT_TRUE(source.createAndInstall(source_log, 1, 1, payload));
+
+    std::vector<RaftSnapshotChunk> chunks;
+    for (size_t chunk_index = 0; chunk_index < source.getChunkCount(1); ++chunk_index) {
+        const auto chunk = source.getChunk(1, chunk_index);
+        ASSERT_TRUE(chunk.has_value());
+        chunks.push_back(*chunk);
+    }
+
+    RaftSnapshotManager::Config target_config;
+    target_config.snapshot_directory = (directory_ / "bounded-target").string();
+    target_config.max_transfer_bytes = 1024 * 1024;
+    target_config.max_uncompressed_snapshot_bytes = payload.size() - 1;
+    RaftSnapshotManager target(target_config);
+
+    EXPECT_FALSE(target.installTransferredSnapshot(1, 1, chunks));
     EXPECT_FALSE(target.loadSnapshot(1).has_value());
 }
 

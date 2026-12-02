@@ -1,3 +1,4 @@
+#include "../bench_fixtures.h"
 #include <benchmark/benchmark.h>
 #include "llm/adaptive_vram_allocator.h"
 #include "llm/multi_gpu_memory_coordinator.h"
@@ -302,7 +303,7 @@ BENCHMARK_F(VRAMBenchmark, MemoryFragmentation_RandomAllocationPattern)(benchmar
     
     PagedKVCacheManager cache_mgr(config);
     
-    std::random_device rd = {};
+    std::mt19937 rd{themis::bench::kCanonicalRngSeed};
     std::mt19937 gen(rd());
     std::uniform_int_distribution<> dist(128, 4096);
     

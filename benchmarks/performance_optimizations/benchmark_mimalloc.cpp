@@ -1,6 +1,7 @@
 // Google Benchmark for Mimalloc Performance
 // Tests allocation performance with and without mimalloc
 
+#include "../bench_fixtures.h"
 #include <benchmark/benchmark.h>
 #include <performance/allocator.h>
 #include <vector>
@@ -51,7 +52,7 @@ static void BM_MultipleAllocations(benchmark::State& state) {
 
 // Benchmark: Random size allocations
 static void BM_RandomSizeAllocations(benchmark::State& state) {
-    std::random_device rd = {};
+    std::mt19937 rd{themis::bench::kCanonicalRngSeed};
     std::mt19937 gen(rd());
     std::uniform_int_distribution<> size_dist(64, 4096);
     
