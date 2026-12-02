@@ -17,10 +17,25 @@
 #include <cctype>
 #include <chrono>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <memory>
 #include <sstream>
+#include <stdexcept>
 #include <thread>
 #include <vector>
+#include <boost/asio/ssl.hpp>
+#include <openssl/bio.h>
+#include <openssl/evp.h>
+#include <openssl/pem.h>
+#include <openssl/x509.h>
+
+#ifdef _WIN32
+#include <winsock2.h>
+#else
+#include <arpa/inet.h>
+#endif
 
 using namespace themis::wire;
 
@@ -645,8 +660,116 @@ TEST(WireProtocolV1ThemisAuth, NewSessionIsNotAuthenticated) {
 #if THEMIS_WIRE_V1_PB_HEADER_FOUND
 namespace {
 
-void write_wire_frame(boost::asio::ip::tcp::socket& socket,
-                      OpCode opcode,
+struct TlsTestMaterial {
+    std::filesystem::path directory;
+    std::filesystem::path certificate;
+    std::filesystem::path private_key;
+    ~TlsTestMaterial() {
+        std::error_code ec;
+        std::filesystem::remove_all(directory, ec);
+    }
+};
+
+std::shared_ptr<TlsTestMaterial> make_tls_test_material() {
+    using BioPtr = std::unique_ptr<BIO, decltype(&BIO_free)>;
+    using KeyContextPtr =
+        std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)>;
+    using KeyPtr = std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)>;
+    using CertificatePtr =
+        std::unique_ptr<X509, decltype(&X509_free)>;
+    using NamePtr = std::unique_ptr<X509_NAME, decltype(&X509_NAME_free)>;
+
+    auto material = std::make_shared<TlsTestMaterial>();
+    const auto nonce = std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count());
+    material->directory =
+        std::filesystem::temp_directory_path() /
+        ("themis-wire-tls-" + nonce);
+    std::filesystem::create_directories(material->directory);
+    material->certificate = material->directory / "certificate.pem";
+    material->private_key = material->directory / "private-key.pem";
+
+    KeyContextPtr key_context(
+        EVP_PKEY_CTX_new_from_name(nullptr, "RSA", nullptr),
+        EVP_PKEY_CTX_free);
+    KeyPtr key(nullptr, EVP_PKEY_free);
+    if (!key_context || EVP_PKEY_keygen_init(key_context.get()) != 1 ||
+        EVP_PKEY_CTX_set_rsa_keygen_bits(key_context.get(), 2048) != 1) {
+        throw std::runtime_error("failed to initialize TLS test key");
+    }
+    EVP_PKEY* raw_key = nullptr;
+    if (EVP_PKEY_generate(key_context.get(), &raw_key) != 1 || !raw_key) {
+        throw std::runtime_error("failed to generate TLS test key");
+    }
+    key.reset(raw_key);
+
+    CertificatePtr certificate(X509_new(), X509_free);
+    NamePtr subject(X509_NAME_new(), X509_NAME_free);
+    if (!certificate || !subject ||
+        ASN1_INTEGER_set(X509_get_serialNumber(certificate.get()), 1) != 1 ||
+        X509_gmtime_adj(X509_getm_notBefore(certificate.get()), -60) ==
+            nullptr ||
+        X509_gmtime_adj(X509_getm_notAfter(certificate.get()), 86'400L) ==
+            nullptr ||
+        X509_set_version(certificate.get(), 2) != 1 ||
+        X509_NAME_add_entry_by_txt(
+            subject.get(), "CN", MBSTRING_ASC,
+            reinterpret_cast<const unsigned char*>("localhost"), -1, -1, 0) !=
+            1 ||
+        X509_set_subject_name(certificate.get(), subject.get()) != 1 ||
+        X509_set_issuer_name(certificate.get(), subject.get()) != 1 ||
+        X509_set_pubkey(certificate.get(), key.get()) != 1 ||
+        X509_sign(certificate.get(), key.get(), EVP_sha256()) == 0) {
+        throw std::runtime_error("failed to generate TLS test certificate");
+    }
+
+    BioPtr certificate_bio(
+        BIO_new_file(material->certificate.string().c_str(), "w"), BIO_free);
+    BioPtr key_bio(
+        BIO_new_file(material->private_key.string().c_str(), "w"), BIO_free);
+    if (!certificate_bio || !key_bio ||
+        PEM_write_bio_X509(certificate_bio.get(), certificate.get()) != 1 ||
+        PEM_write_bio_PrivateKey(
+            key_bio.get(), key.get(), nullptr, nullptr, 0, nullptr,
+            nullptr) != 1) {
+        throw std::runtime_error("failed to persist TLS test material");
+    }
+    return material;
+}
+
+std::array<uint8_t, HEADER_SIZE> serialize_wire_header(
+    const WireFrameHeader& header) {
+    std::array<uint8_t, HEADER_SIZE> bytes{};
+    const uint32_t magic_be = htonl(header.magic);
+    std::memcpy(bytes.data(), &magic_be, sizeof(magic_be));
+    bytes[4] = header.version;
+    bytes[5] = header.opcode;
+    bytes[6] = static_cast<uint8_t>(header.flags >> 8);
+    bytes[7] = static_cast<uint8_t>(header.flags);
+    const uint32_t payload_length_be = htonl(header.payload_length);
+    std::memcpy(bytes.data() + 8, &payload_length_be,
+                sizeof(payload_length_be));
+    return bytes;
+}
+
+WireFrameHeader deserialize_wire_header(const uint8_t* bytes) {
+    WireFrameHeader header{};
+    uint32_t magic_be = 0;
+    uint32_t payload_length_be = 0;
+    std::memcpy(&magic_be, bytes, sizeof(magic_be));
+    std::memcpy(&payload_length_be, bytes + 8, sizeof(payload_length_be));
+    header.magic = ntohl(magic_be);
+    header.version = bytes[4];
+    header.opcode = bytes[5];
+    header.flags =
+        static_cast<uint16_t>(
+            (static_cast<uint16_t>(bytes[6]) << 8) | bytes[7]);
+    header.payload_length = ntohl(payload_length_be);
+    return header;
+}
+
+template <typename Stream>
+void write_wire_frame(Stream& socket, OpCode opcode,
                       const std::string& payload) {
     WireFrameHeader header{};
     header.magic = WIRE_MAGIC;
@@ -654,20 +777,22 @@ void write_wire_frame(boost::asio::ip::tcp::socket& socket,
     header.opcode = static_cast<uint8_t>(opcode);
     header.flags = static_cast<uint16_t>(MessageFlags::SKIP_CHECKSUM);
     header.payload_length = static_cast<uint32_t>(payload.size());
-    const auto header_bytes = serializeHeader(header);
+    const auto header_bytes = serialize_wire_header(header);
     boost::asio::write(socket, boost::asio::buffer(header_bytes));
     if (!payload.empty()) {
         boost::asio::write(socket, boost::asio::buffer(payload));
     }
 }
 
-WireFrameHeader read_wire_header(boost::asio::ip::tcp::socket& socket) {
+template <typename Stream>
+WireFrameHeader read_wire_header(Stream& socket) {
     std::array<uint8_t, HEADER_SIZE> bytes{};
     boost::asio::read(socket, boost::asio::buffer(bytes));
-    return deserializeHeader(bytes.data());
+    return deserialize_wire_header(bytes.data());
 }
 
-uint32_t read_wire_error_code(boost::asio::ip::tcp::socket& socket,
+template <typename Stream>
+uint32_t read_wire_error_code(Stream& socket,
                               const WireFrameHeader& header) {
     std::vector<uint8_t> payload(header.payload_length);
     boost::asio::read(socket, boost::asio::buffer(payload));
@@ -682,6 +807,222 @@ uint32_t read_wire_error_code(boost::asio::ip::tcp::socket& socket,
 }
 
 } // namespace
+
+TEST(WireProtocolTls, InvalidConfigurationFailsBeforeStart) {
+    boost::asio::io_context ioc;
+    WireProtocolServer server(ioc, 0);
+    EXPECT_THROW(server.enableTls(WireTlsConfig{}), std::invalid_argument);
+
+    const auto material = make_tls_test_material();
+    WireTlsConfig config;
+    config.certificate_chain_file = material->certificate.string();
+    config.private_key_file = material->private_key.string();
+    config.handshake_timeout = std::chrono::milliseconds::zero();
+    EXPECT_THROW(server.enableTls(config), std::invalid_argument);
+
+    config.handshake_timeout = std::chrono::seconds(1);
+    config.mode = WireTlsMode::MUTUAL_TLS;
+    EXPECT_THROW(server.enableTls(config), std::invalid_argument);
+}
+
+TEST(WireProtocolTls, TlsHandshakeGatesAuthenticatedFraming) {
+    using tcp = boost::asio::ip::tcp;
+    const auto material = make_tls_test_material();
+    boost::asio::io_context server_ioc;
+    ScopedWireStartCallbacks callbacks;
+    const uint16_t port = reserve_loopback_port(server_ioc);
+    WireProtocolServer server(server_ioc, port);
+    WireTlsConfig config;
+    config.certificate_chain_file = material->certificate.string();
+    config.private_key_file = material->private_key.string();
+    config.handshake_timeout = std::chrono::seconds(2);
+    ASSERT_NO_THROW(server.enableTls(config));
+    server.start();
+    std::thread io_thread([&server_ioc] { server_ioc.run(); });
+
+    boost::asio::io_context client_ioc;
+    boost::asio::ssl::context client_context(
+        boost::asio::ssl::context::tlsv12_client);
+    client_context.set_verify_mode(boost::asio::ssl::verify_none);
+    boost::asio::ssl::stream<tcp::socket> client(client_ioc, client_context);
+    client.next_layer().connect(
+        tcp::endpoint(boost::asio::ip::address_v4::loopback(), port));
+    ASSERT_NO_THROW(
+        client.handshake(boost::asio::ssl::stream_base::client));
+
+    write_wire_frame(client, OpCode::OP_PING, "");
+    const auto response = read_wire_header(client);
+    EXPECT_EQ(response.get_opcode(), OpCode::OP_OK);
+    std::vector<uint8_t> payload(response.payload_length);
+    if (!payload.empty()) {
+        boost::asio::read(client, boost::asio::buffer(payload));
+    }
+    EXPECT_EQ(std::string(payload.begin(), payload.end()), "PONG");
+
+    boost::system::error_code ec;
+    client.shutdown(ec);
+    client.next_layer().close(ec);
+    server.stop();
+    server_ioc.stop();
+    io_thread.join();
+}
+
+TEST(WireProtocolTls, PlaintextCannotDowngradeTlsListener) {
+    using tcp = boost::asio::ip::tcp;
+    const auto material = make_tls_test_material();
+    boost::asio::io_context server_ioc;
+    ScopedWireStartCallbacks callbacks;
+    const uint16_t port = reserve_loopback_port(server_ioc);
+    WireProtocolServer server(server_ioc, port);
+    WireTlsConfig config;
+    config.certificate_chain_file = material->certificate.string();
+    config.private_key_file = material->private_key.string();
+    config.handshake_timeout = std::chrono::seconds(1);
+    server.enableTls(config);
+    server.start();
+    std::thread io_thread([&server_ioc] { server_ioc.run(); });
+
+    boost::asio::io_context client_ioc;
+    tcp::socket client(client_ioc);
+    client.connect(
+        tcp::endpoint(boost::asio::ip::address_v4::loopback(), port));
+    write_wire_frame(client, OpCode::OP_PING, "");
+
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    while (server.active_sessions() != 0u &&
+           std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    EXPECT_EQ(server.active_sessions(), 0u);
+
+    boost::system::error_code ec;
+    client.close(ec);
+    server.stop();
+    server_ioc.stop();
+    io_thread.join();
+}
+
+TEST(WireProtocolTls, MutualTlsRejectsMissingClientCertificate) {
+    using tcp = boost::asio::ip::tcp;
+    const auto material = make_tls_test_material();
+    boost::asio::io_context server_ioc;
+    ScopedWireStartCallbacks callbacks;
+    const uint16_t port = reserve_loopback_port(server_ioc);
+    WireProtocolServer server(server_ioc, port);
+    WireTlsConfig config;
+    config.mode = WireTlsMode::MUTUAL_TLS;
+    config.certificate_chain_file = material->certificate.string();
+    config.private_key_file = material->private_key.string();
+    config.client_ca_file = material->certificate.string();
+    config.handshake_timeout = std::chrono::seconds(2);
+    server.enableTls(config);
+    server.start();
+    std::thread io_thread([&server_ioc] { server_ioc.run(); });
+
+    boost::asio::io_context client_ioc;
+    boost::asio::ssl::context client_context(
+        boost::asio::ssl::context::tlsv12_client);
+    client_context.set_verify_mode(boost::asio::ssl::verify_none);
+    boost::asio::ssl::stream<tcp::socket> client(client_ioc, client_context);
+    client.next_layer().connect(
+        tcp::endpoint(boost::asio::ip::address_v4::loopback(), port));
+    boost::system::error_code ec;
+    client.handshake(boost::asio::ssl::stream_base::client, ec);
+    EXPECT_TRUE(ec);
+
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    while (server.active_sessions() != 0u &&
+           std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    EXPECT_EQ(server.active_sessions(), 0u);
+
+    client.next_layer().close(ec);
+    server.stop();
+    server_ioc.stop();
+    io_thread.join();
+}
+
+TEST(WireProtocolTls, MutualTlsAcceptsConfiguredClientCertificate) {
+    using tcp = boost::asio::ip::tcp;
+    const auto material = make_tls_test_material();
+    boost::asio::io_context server_ioc;
+    ScopedWireStartCallbacks callbacks;
+    const uint16_t port = reserve_loopback_port(server_ioc);
+    WireProtocolServer server(server_ioc, port);
+    WireTlsConfig config;
+    config.mode = WireTlsMode::MUTUAL_TLS;
+    config.certificate_chain_file = material->certificate.string();
+    config.private_key_file = material->private_key.string();
+    config.client_ca_file = material->certificate.string();
+    config.handshake_timeout = std::chrono::seconds(2);
+    server.enableTls(config);
+    server.start();
+    std::thread io_thread([&server_ioc] { server_ioc.run(); });
+
+    boost::asio::io_context client_ioc;
+    boost::asio::ssl::context client_context(
+        boost::asio::ssl::context::tlsv12_client);
+    client_context.set_verify_mode(boost::asio::ssl::verify_none);
+    client_context.use_certificate_chain_file(
+        material->certificate.string());
+    client_context.use_private_key_file(
+        material->private_key.string(),
+        boost::asio::ssl::context::pem);
+    boost::asio::ssl::stream<tcp::socket> client(client_ioc, client_context);
+    client.next_layer().connect(
+        tcp::endpoint(boost::asio::ip::address_v4::loopback(), port));
+    ASSERT_NO_THROW(
+        client.handshake(boost::asio::ssl::stream_base::client));
+
+    write_wire_frame(client, OpCode::OP_PING, "");
+    const auto response = read_wire_header(client);
+    EXPECT_EQ(response.get_opcode(), OpCode::OP_OK);
+    std::vector<uint8_t> payload(response.payload_length);
+    if (!payload.empty()) {
+        boost::asio::read(client, boost::asio::buffer(payload));
+    }
+    EXPECT_EQ(std::string(payload.begin(), payload.end()), "PONG");
+
+    boost::system::error_code ec;
+    client.shutdown(ec);
+    client.next_layer().close(ec);
+    server.stop();
+    server_ioc.stop();
+    io_thread.join();
+}
+
+TEST(WireProtocolTls, HandshakeTimeoutClosesStalledConnection) {
+    using tcp = boost::asio::ip::tcp;
+    const auto material = make_tls_test_material();
+    boost::asio::io_context server_ioc;
+    ScopedWireStartCallbacks callbacks;
+    const uint16_t port = reserve_loopback_port(server_ioc);
+    WireProtocolServer server(server_ioc, port);
+    WireTlsConfig config;
+    config.certificate_chain_file = material->certificate.string();
+    config.private_key_file = material->private_key.string();
+    config.handshake_timeout = std::chrono::milliseconds(100);
+    server.enableTls(config);
+    server.start();
+    std::thread io_thread([&server_ioc] { server_ioc.run(); });
+
+    boost::asio::io_context client_ioc;
+    tcp::socket client(client_ioc);
+    client.connect(
+        tcp::endpoint(boost::asio::ip::address_v4::loopback(), port));
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    EXPECT_EQ(server.active_sessions(), 0u);
+
+    boost::system::error_code ec;
+    client.close(ec);
+    server.stop();
+    server_ioc.stop();
+    io_thread.join();
+}
 
 TEST(WireProtocolV1ThemisAuth, UsernameOnlyAssertionFailsClosed) {
     using tcp = boost::asio::ip::tcp;
@@ -711,14 +1052,14 @@ TEST(WireProtocolV1ThemisAuth, UsernameOnlyAssertionFailsClosed) {
     header.flags = static_cast<uint16_t>(MessageFlags::SKIP_CHECKSUM);
     header.payload_length = static_cast<uint32_t>(payload.size());
 
-    const auto header_bytes = serializeHeader(header);
+    const auto header_bytes = serialize_wire_header(header);
     std::thread io_thread([&ioc] { ioc.run(); });
     boost::asio::write(client, boost::asio::buffer(header_bytes));
     boost::asio::write(client, boost::asio::buffer(payload));
 
     std::array<uint8_t, HEADER_SIZE> response_header{};
     boost::asio::read(client, boost::asio::buffer(response_header));
-    const auto response = deserializeHeader(response_header.data());
+    const auto response = deserialize_wire_header(response_header.data());
     EXPECT_EQ(response.get_opcode(), OpCode::OP_ERROR);
     if (response.payload_length < 4u) {
         ADD_FAILURE() << "wire error payload omitted the numeric error code";
@@ -932,12 +1273,12 @@ TEST(WireProtocolV1ThemisAuth, VersionedCredentialAuthenticatesThenDenialBlocksB
     auth_header.opcode = static_cast<uint8_t>(OpCode::OP_AUTH_RESPONSE);
     auth_header.flags = static_cast<uint16_t>(MessageFlags::SKIP_CHECKSUM);
     auth_header.payload_length = static_cast<uint32_t>(auth_payload.size());
-    boost::asio::write(client, boost::asio::buffer(serializeHeader(auth_header)));
+    boost::asio::write(client, boost::asio::buffer(serialize_wire_header(auth_header)));
     boost::asio::write(client, boost::asio::buffer(auth_payload));
 
     std::array<uint8_t, HEADER_SIZE> auth_response_header{};
     boost::asio::read(client, boost::asio::buffer(auth_response_header));
-    const auto auth_response = deserializeHeader(auth_response_header.data());
+    const auto auth_response = deserialize_wire_header(auth_response_header.data());
     ASSERT_EQ(auth_response.get_opcode(), OpCode::OP_OK);
     std::vector<uint8_t> auth_response_payload(auth_response.payload_length);
     boost::asio::read(client, boost::asio::buffer(auth_response_payload));
@@ -955,12 +1296,12 @@ TEST(WireProtocolV1ThemisAuth, VersionedCredentialAuthenticatesThenDenialBlocksB
     query_header.opcode = static_cast<uint8_t>(OpCode::OP_QUERY_AQL);
     query_header.flags = static_cast<uint16_t>(MessageFlags::SKIP_CHECKSUM);
     query_header.payload_length = static_cast<uint32_t>(query_payload.size());
-    boost::asio::write(client, boost::asio::buffer(serializeHeader(query_header)));
+    boost::asio::write(client, boost::asio::buffer(serialize_wire_header(query_header)));
     boost::asio::write(client, boost::asio::buffer(query_payload));
 
     std::array<uint8_t, HEADER_SIZE> denied_header{};
     boost::asio::read(client, boost::asio::buffer(denied_header));
-    const auto denied = deserializeHeader(denied_header.data());
+    const auto denied = deserialize_wire_header(denied_header.data());
     ASSERT_EQ(denied.get_opcode(), OpCode::OP_ERROR);
     std::vector<uint8_t> denied_payload(denied.payload_length);
     boost::asio::read(client, boost::asio::buffer(denied_payload));
@@ -974,11 +1315,11 @@ TEST(WireProtocolV1ThemisAuth, VersionedCredentialAuthenticatesThenDenialBlocksB
     EXPECT_TRUE(authorization_called);
     EXPECT_EQ(backend_calls.load(), 0);
 
-    boost::asio::write(client, boost::asio::buffer(serializeHeader(query_header)));
+    boost::asio::write(client, boost::asio::buffer(serialize_wire_header(query_header)));
     boost::asio::write(client, boost::asio::buffer(query_payload));
     std::array<uint8_t, HEADER_SIZE> allowed_header_bytes{};
     boost::asio::read(client, boost::asio::buffer(allowed_header_bytes));
-    const auto allowed_header = deserializeHeader(allowed_header_bytes.data());
+    const auto allowed_header = deserialize_wire_header(allowed_header_bytes.data());
     ASSERT_EQ(allowed_header.get_opcode(), OpCode::OP_QUERY_RESULT);
     std::vector<uint8_t> allowed_payload(allowed_header.payload_length);
     boost::asio::read(client, boost::asio::buffer(allowed_payload));
@@ -993,11 +1334,11 @@ TEST(WireProtocolV1ThemisAuth, VersionedCredentialAuthenticatesThenDenialBlocksB
     ASSERT_TRUE(auth.SerializeToString(&auth_payload));
     WireFrameHeader reauth_header = auth_header;
     reauth_header.payload_length = static_cast<uint32_t>(auth_payload.size());
-    boost::asio::write(client, boost::asio::buffer(serializeHeader(reauth_header)));
+    boost::asio::write(client, boost::asio::buffer(serialize_wire_header(reauth_header)));
     boost::asio::write(client, boost::asio::buffer(auth_payload));
     std::array<uint8_t, HEADER_SIZE> reauth_error_header{};
     boost::asio::read(client, boost::asio::buffer(reauth_error_header));
-    const auto reauth_error = deserializeHeader(reauth_error_header.data());
+    const auto reauth_error = deserialize_wire_header(reauth_error_header.data());
     ASSERT_EQ(reauth_error.get_opcode(), OpCode::OP_ERROR);
     std::vector<uint8_t> reauth_error_payload(reauth_error.payload_length);
     boost::asio::read(client, boost::asio::buffer(reauth_error_payload));

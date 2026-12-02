@@ -109,6 +109,11 @@ namespace index { class SpatialIndexManager; }
 
 namespace wire {
 
+namespace detail {
+class WireSessionTransport;
+struct WireTlsContext;
+}
+
 // =============================================================================
 // Wire Protocol Constants
 // =============================================================================
@@ -277,6 +282,25 @@ using WireAuthorizationFn =
         const WirePrincipal& principal,
         std::string_view action,
         std::string_view resource)>;
+
+enum class WireTlsMode {
+    TLS,
+    MUTUAL_TLS
+};
+
+/**
+ * @brief Listener-owned TLS configuration for a Protobuf wire server.
+ *
+ * @note Enabling TLS applies to every accepted connection. There is no
+ *       opportunistic TLS or fallback to plaintext on negotiation failure.
+ */
+struct WireTlsConfig {
+    WireTlsMode mode = WireTlsMode::TLS;
+    std::string certificate_chain_file;
+    std::string private_key_file;
+    std::string client_ca_file;
+    std::chrono::milliseconds handshake_timeout{10'000};
+};
 
 // =============================================================================
 // Wire Protocol Session
@@ -614,6 +638,11 @@ public:
 private:
     friend class WireProtocolServer;
 
+    WireProtocolSession(
+        socket_t socket,
+        std::shared_ptr<detail::WireTlsContext> tls_context,
+        std::chrono::milliseconds handshake_timeout);
+
     // Async read/write operations
     void async_read_header();
     void async_read_payload(const WireFrameHeader& header);
@@ -656,8 +685,9 @@ private:
     std::vector<uint8_t> decompress_lz4(const std::vector<uint8_t>& compressed);
     std::vector<uint8_t> compress_lz4(const std::vector<uint8_t>& data);
     
-    socket_t socket_;
+    std::shared_ptr<detail::WireSessionTransport> transport_;
     std::string session_id_;
+    std::chrono::milliseconds tls_handshake_timeout_{10'000};
     bool authenticated_;
     std::string username_;
     std::string namespace_;
@@ -777,6 +807,15 @@ public:
     void setAuthorizationFn(WireAuthorizationFn fn);
     /** @brief Declare trusted encrypted transport for newly accepted sessions. */
     void setCredentialTransportTrusted(bool trusted);
+    /**
+     * @brief Enable listener-owned TLS for all accepted connections.
+     * @param config Certificate, client-verification, and handshake-timeout
+     *        settings. All TLS/mTLS failures terminate the connection.
+     * @throws std::invalid_argument for incomplete or contradictory settings.
+     * @throws std::runtime_error when certificate material cannot be loaded.
+     * @note Must be called before start(); there is no plaintext downgrade.
+     */
+    void enableTls(const WireTlsConfig& config);
     
 private:
     void async_accept();
@@ -792,6 +831,8 @@ private:
     uint64_t total_connections_;
     uint64_t total_messages_;
     bool running_;
+    std::shared_ptr<detail::WireTlsContext> tls_context_;
+    std::chrono::milliseconds tls_handshake_timeout_{10'000};
     WireEngineConfig engines_{};
 
     // Engine fn storage — guarded by state_mutex_ (same lock used for sessions_)

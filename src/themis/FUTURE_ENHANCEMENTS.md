@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-07"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -54,9 +54,12 @@ The principal carries an opaque credential identity and optional fixed expiry.
 Expiration is enforced on every protected operation; deployed authorization
 providers own bounded revocation checks for that identifier.
 
-Native TLS termination is still a host/infrastructure responsibility. Future
-work may move that trust boundary into the listener and add credential
-challenge semantics. BPMN and other direct engine dispatches still require
+The listener can own TLS or mTLS through `WireProtocolServer::enableTls()`;
+certificate configuration is validated before acceptance, and failed or
+stalled handshakes are bounded and cannot downgrade to plaintext. Deployments
+still need operator-owned certificate rotation and revocation policy. External
+trusted-ingress attestation remains available only for explicit plaintext
+compatibility deployments. BPMN and other direct engine dispatches require
 context-aware adapters before they can consume authenticated principal state.
 
 ## Implementation Notes

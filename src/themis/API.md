@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -111,6 +111,13 @@ behavior; this summary is not a substitute for their Doxygen comments.
   authorization remain required before the Protobuf listener can become a
   production authentication surface. This document does not claim that
   listener exposure is currently safe for tenant-isolated workloads.
+- `WireProtocolServer::enableTls()` installs one-way TLS or mTLS for every
+  accepted Protobuf wire connection. Certificate/private-key loading and key
+  matching are validated before the listener starts accepting; mTLS also
+  requires a client CA. TLS 1.2 is the minimum, handshakes have a bounded
+  positive timeout, and plaintext never falls back after a failed handshake.
+  Plaintext constructors remain available only for explicit compatibility or
+  externally terminated deployments.
 
 ## Compatibility and caller guidance
 

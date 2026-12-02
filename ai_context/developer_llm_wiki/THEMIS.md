@@ -34,6 +34,10 @@ readiness is authoritative in `ROADMAP.md`.
   legacy username-only assertions remain rejected.
 - Every protected operation requires `WireAuthorizationFn`; a denial,
   missing/degraded provider, or tenant mismatch prevents backend dispatch.
+- `WireProtocolServer::enableTls()` owns TLS or mTLS for the whole listener:
+  certificate/key state is validated before acceptance, TLS 1.2 is minimum,
+  handshakes are deadline-bounded, and plaintext cannot downgrade after a
+  failed negotiation.
 - A successful authorization creates an immutable `WireRequestContext`.
   AQL/geo/time-series/graph context-aware callbacks receive the provider
   identity; legacy context-free callbacks cannot execute authenticated work.
@@ -70,10 +74,10 @@ readiness is authoritative in `ROADMAP.md`.
 
 - Validate signer-pin provisioning and signed fixtures on every supported
   platform.
-- Decide between native wire-listener TLS ownership and retaining an
-  operator-attested trusted ingress (host attestation), and document the chosen
-  model with deployment evidence. Define and evidence signer rotation and
-  revocation deployment.
+- Validate listener-owned TLS/mTLS across supported platforms and define and
+  evidence certificate, signer rotation, and revocation deployment. Explicit
+  trusted-ingress attestation remains an operator boundary for compatibility
+  deployments rather than proof of listener negotiation.
 - Replace or explicitly classify substitute-based stress/benchmark cases;
   retain repeatable p50/p95/p99, error, saturation, and environment evidence.
 

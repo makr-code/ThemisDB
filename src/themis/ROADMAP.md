@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-05-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -41,9 +41,11 @@ readiness and blockers.
   envelope, trusted encrypted ingress attestation, a configured verifier, and
   a provider-derived tenant-bound principal. Protected operations then require
   an explicit authorization decision before backend dispatch. Legacy
-  username/namespace-only assertions remain rejected. Remaining work is native
-  TLS ownership, deployed rotation/revocation integration, and context-aware
-  adapters for direct BPMN/engine dispatch. AQL, geo, time-series, and graph
+  username/namespace-only assertions remain rejected. Listener-owned TLS and
+  mTLS are now available with pre-start certificate validation, TLS 1.2
+  minimum, bounded handshakes, and no plaintext downgrade. Remaining work is
+  deployed certificate/credential rotation and revocation integration.
+  AQL, geo, time-series, and graph
   now receive an immutable provider-derived request context; legacy
   context-free callbacks cannot execute authenticated work. Provider-supplied
   principal expiry is rechecked per operation and an opaque credential

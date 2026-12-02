@@ -38,16 +38,21 @@
 
 #include <chrono>
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <functional>
 #include <iostream>
+#include <limits>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
 
 #include <boost/asio.hpp>
+#include <boost/asio/ssl.hpp>
 #include <nlohmann/json.hpp>
+#include <openssl/ssl.h>
 
 #ifdef _WIN32
 #  include <winsock2.h>
@@ -59,9 +64,183 @@ namespace themis {
 namespace wire {
 
 namespace net = boost::asio;
+namespace ssl = net::ssl;
 using json       = nlohmann::json;
 using tcp        = net::ip::tcp;
 using error_code = boost::system::error_code;
+
+namespace detail {
+
+struct WireTlsContext {
+    explicit WireTlsContext(const WireTlsConfig& config)
+        : context(ssl::context::tlsv12_server) {
+        context.set_options(
+            ssl::context::default_workarounds |
+            ssl::context::no_sslv2 |
+            ssl::context::no_sslv3 |
+            ssl::context::no_tlsv1 |
+            ssl::context::no_tlsv1_1 |
+            ssl::context::no_compression |
+            ssl::context::single_dh_use);
+        if (SSL_CTX_set_min_proto_version(
+                context.native_handle(), TLS1_2_VERSION) != 1) {
+            throw std::runtime_error("failed to enforce TLS 1.2 minimum");
+        }
+        context.use_certificate_chain_file(config.certificate_chain_file);
+        context.use_private_key_file(
+            config.private_key_file, ssl::context::pem);
+        if (SSL_CTX_check_private_key(context.native_handle()) != 1) {
+            throw std::runtime_error(
+                "TLS private key does not match the configured certificate");
+        }
+        if (config.mode == WireTlsMode::MUTUAL_TLS) {
+            context.load_verify_file(config.client_ca_file);
+            context.set_verify_mode(
+                ssl::verify_peer | ssl::verify_fail_if_no_peer_cert);
+        } else {
+            context.set_verify_mode(ssl::verify_none);
+        }
+    }
+
+    ssl::context context;
+};
+
+class WireSessionTransport
+    : public std::enable_shared_from_this<WireSessionTransport> {
+public:
+    using completion_t =
+        std::function<void(const error_code&, std::size_t)>;
+    using handshake_completion_t =
+        std::function<void(const error_code&)>;
+
+    virtual ~WireSessionTransport() = default;
+
+    [[nodiscard]] virtual bool is_tls() const noexcept = 0;
+    [[nodiscard]] virtual const tcp::socket& socket() const = 0;
+    virtual void async_read(net::mutable_buffer buffer,
+                            completion_t completion) = 0;
+    virtual void async_write(net::const_buffer buffer,
+                             completion_t completion) = 0;
+    virtual void async_server_handshake(
+        std::chrono::milliseconds timeout,
+        handshake_completion_t completion) = 0;
+    virtual void close() noexcept = 0;
+};
+
+class PlainWireSessionTransport final : public WireSessionTransport {
+public:
+    explicit PlainWireSessionTransport(tcp::socket socket)
+        : socket_(std::move(socket)) {}
+
+    [[nodiscard]] bool is_tls() const noexcept override { return false; }
+    [[nodiscard]] const tcp::socket& socket() const override { return socket_; }
+
+    void async_read(net::mutable_buffer buffer,
+                    completion_t completion) override {
+        net::async_read(socket_, buffer, std::move(completion));
+    }
+
+    void async_write(net::const_buffer buffer,
+                     completion_t completion) override {
+        net::async_write(socket_, buffer, std::move(completion));
+    }
+
+    void async_server_handshake(
+        std::chrono::milliseconds,
+        handshake_completion_t completion) override {
+        completion({});
+    }
+
+    void close() noexcept override {
+        error_code ec;
+        socket_.cancel(ec);
+        if (socket_.is_open()) {
+            socket_.shutdown(tcp::socket::shutdown_both, ec);
+            socket_.close(ec);
+        }
+    }
+
+private:
+    tcp::socket socket_;
+};
+
+class TlsWireSessionTransport final : public WireSessionTransport {
+public:
+    TlsWireSessionTransport(
+        tcp::socket socket,
+        std::shared_ptr<WireTlsContext> tls_context)
+        : tls_context_(std::move(tls_context))
+        , stream_(std::move(socket), tls_context_->context)
+        , handshake_timer_(stream_.get_executor()) {}
+
+    [[nodiscard]] bool is_tls() const noexcept override { return true; }
+    [[nodiscard]] const tcp::socket& socket() const override {
+        return stream_.next_layer();
+    }
+
+    void async_read(net::mutable_buffer buffer,
+                    completion_t completion) override {
+        net::async_read(stream_, buffer, std::move(completion));
+    }
+
+    void async_write(net::const_buffer buffer,
+                     completion_t completion) override {
+        net::async_write(stream_, buffer, std::move(completion));
+    }
+
+    void async_server_handshake(
+        std::chrono::milliseconds timeout,
+        handshake_completion_t completion) override {
+        struct HandshakeState {
+            std::once_flag once;
+            handshake_completion_t completion;
+        };
+        auto state = std::make_shared<HandshakeState>();
+        state->completion = std::move(completion);
+        auto self = shared_from_this();
+
+        handshake_timer_.expires_after(timeout);
+        handshake_timer_.async_wait(
+            [this, self, state](const error_code& ec) {
+                if (ec) {
+                    return;
+                }
+                error_code cancel_ec;
+                stream_.lowest_layer().cancel(cancel_ec);
+                std::call_once(state->once, [&] {
+                    state->completion(
+                        net::error::make_error_code(net::error::timed_out));
+                });
+            });
+        stream_.async_handshake(
+            ssl::stream_base::server,
+            [self, state, this](const error_code& ec) {
+                error_code timer_ec;
+                handshake_timer_.cancel(timer_ec);
+                std::call_once(state->once, [&] {
+                    state->completion(ec);
+                });
+            });
+    }
+
+    void close() noexcept override {
+        error_code ec;
+        handshake_timer_.cancel(ec);
+        stream_.lowest_layer().cancel(ec);
+        if (stream_.lowest_layer().is_open()) {
+            stream_.lowest_layer().shutdown(
+                tcp::socket::shutdown_both, ec);
+            stream_.lowest_layer().close(ec);
+        }
+    }
+
+private:
+    std::shared_ptr<WireTlsContext> tls_context_;
+    ssl::stream<tcp::socket> stream_;
+    net::steady_timer handshake_timer_;
+};
+
+} // namespace detail
 
 // ============================================================================
 // MessageDispatcher
@@ -500,8 +679,25 @@ ProtobufBootstrapState collectProtobufBootstrapState(
 // ============================================================================
 
 WireProtocolSession::WireProtocolSession(socket_t socket)
-    : socket_(std::move(socket))
-    , session_id_(makeSessionId(socket_))
+    : transport_(
+        std::make_shared<detail::PlainWireSessionTransport>(std::move(socket)))
+    , session_id_(makeSessionId(transport_->socket()))
+    , authenticated_(false)
+    , disconnect_notified_(false)
+    , messages_received_(0)
+    , messages_sent_(0)
+    , bytes_received_(0)
+    , bytes_sent_(0)
+{}
+
+WireProtocolSession::WireProtocolSession(
+    socket_t socket,
+    std::shared_ptr<detail::WireTlsContext> tls_context,
+    std::chrono::milliseconds handshake_timeout)
+    : transport_(std::make_shared<detail::TlsWireSessionTransport>(
+        std::move(socket), std::move(tls_context)))
+    , session_id_(makeSessionId(transport_->socket()))
+    , tls_handshake_timeout_(handshake_timeout)
     , authenticated_(false)
     , disconnect_notified_(false)
     , messages_received_(0)
@@ -519,7 +715,30 @@ WireProtocolSession::~WireProtocolSession() {
  * @details Calls: async_read_header().
  */
 void WireProtocolSession::start() {
-    async_read_header();
+    if (!transport_->is_tls()) {
+        async_read_header();
+        return;
+    }
+
+    auto self = shared_from_this();
+    transport_->async_server_handshake(
+        tls_handshake_timeout_,
+        [this, self](const error_code& ec) {
+            if (ec) {
+                if (ec != net::error::operation_aborted) {
+                    std::cerr << "[WireV1:" << session_id_
+                              << "] TLS handshake failed: "
+                              << ec.message() << '\n';
+                }
+                close("TLS handshake failed");
+                return;
+            }
+            {
+                std::lock_guard<std::mutex> lock(session_mutex_);
+                credential_transport_trusted_ = true;
+            }
+            async_read_header();
+        });
 }
 
 void WireProtocolSession::set_disconnect_callback(
@@ -612,11 +831,7 @@ void WireProtocolSession::close(const std::string& /*reason*/) {
         disconnect_callback = disconnect_callback_;
     }
 
-    error_code ec = {};
-    if (socket_.is_open()) {
-        socket_.shutdown(tcp::socket::shutdown_both, ec);
-        socket_.close(ec);
-    }
+    transport_->close();
 
     if (disconnect_callback) {
         disconnect_callback(session_id_);
@@ -632,8 +847,7 @@ void WireProtocolSession::async_read_header() {
     auto self = shared_from_this();
     read_buffer_.resize(HEADER_SIZE);
 
-    net::async_read(
-        socket_,
+    transport_->async_read(
         net::buffer(read_buffer_, HEADER_SIZE),
         [this, self](const error_code& ec, std::size_t bytes_read) {
             if (ec) {
@@ -693,8 +907,7 @@ void WireProtocolSession::async_read_payload(const WireFrameHeader& header) {
 
     read_buffer_.resize(total);
 
-    net::async_read(
-        socket_,
+    transport_->async_read(
         net::buffer(read_buffer_, total),
         [this, self, header, with_checksum](const error_code& ec,
                                             std::size_t       bytes_read) {
@@ -1106,8 +1319,7 @@ void WireProtocolSession::async_write_next_locked() {
     }
     const auto frame = write_queue_.front();
     auto self = shared_from_this();
-    net::async_write(
-        socket_,
+    transport_->async_write(
         net::buffer(*frame),
         [this, self, frame](const error_code& ec, std::size_t written) {
             if (ec) {
@@ -2132,6 +2344,30 @@ void WireProtocolServer::setCredentialTransportTrusted(bool trusted) {
     credential_transport_trusted_ = trusted;
 }
 
+void WireProtocolServer::enableTls(const WireTlsConfig& config) {
+    if (config.certificate_chain_file.empty() ||
+        config.private_key_file.empty()) {
+        throw std::invalid_argument(
+            "TLS requires a certificate chain and private key");
+    }
+    if (config.handshake_timeout <= std::chrono::milliseconds::zero()) {
+        throw std::invalid_argument(
+            "TLS handshake timeout must be greater than zero");
+    }
+    if (config.mode == WireTlsMode::MUTUAL_TLS &&
+        config.client_ca_file.empty()) {
+        throw std::invalid_argument(
+            "Mutual TLS requires a client CA certificate");
+    }
+
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (running_) {
+        throw std::logic_error("TLS must be configured before server start");
+    }
+    tls_context_ = std::make_shared<detail::WireTlsContext>(config);
+    tls_handshake_timeout_ = config.handshake_timeout;
+}
+
 void WireProtocolServer::bindSessionCallbacksLocked(WireProtocolSession& session) const {
     session.aql_query_fn_ = aql_query_fn_;
     session.cursor_next_fn_ = cursor_next_fn_;
@@ -2148,7 +2384,8 @@ void WireProtocolServer::bindSessionCallbacksLocked(WireProtocolSession& session
     session.bpmn_query_context_fn_ = bpmn_query_context_fn_;
     session.authentication_fn_ = authentication_fn_;
     session.authorization_fn_ = authorization_fn_;
-    session.credential_transport_trusted_ = credential_transport_trusted_;
+    session.credential_transport_trusted_ =
+        !tls_context_ && credential_transport_trusted_;
     session.set_engines(&engines_);
 }
 
@@ -2159,14 +2396,33 @@ void WireProtocolServer::bindSessionCallbacksLocked(WireProtocolSession& session
 void WireProtocolServer::async_accept() {
     acceptor_.async_accept(
         [this](const error_code& ec, tcp::socket socket) {
-            auto session = std::make_shared<WireProtocolSession>(
-                std::move(socket));
-            // Propagate the server bootstrap wiring to each accepted session.
+            if (ec) {
+                bool should_continue = false;
+                {
+                    std::lock_guard<std::mutex> lock(state_mutex_);
+                    should_continue =
+                        running_ && ec != net::error::operation_aborted;
+                }
+                if (should_continue) {
+                    async_accept();
+                }
+                return;
+            }
+
+            std::shared_ptr<WireProtocolSession> session;
             {
                 std::lock_guard<std::mutex> lock(state_mutex_);
+                if (tls_context_) {
+                    session.reset(new WireProtocolSession(
+                        std::move(socket), tls_context_,
+                        tls_handshake_timeout_));
+                } else {
+                    session = std::make_shared<WireProtocolSession>(
+                        std::move(socket));
+                }
                 bindSessionCallbacksLocked(*session);
             }
-            handle_accept(session, ec);
+            handle_accept(session, {});
         });
 }
 
