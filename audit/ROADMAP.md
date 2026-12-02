@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Team
 **Created:** 2026-10-31
-**Last Updated:** 2026-12-01
+**Last Updated:** 2026-12-02
 **Status:** review
 **AI_Used:** true
 **AI_Models:** unknown
@@ -598,7 +598,7 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
   nur über explizites Feature-Flag; Doku in API-Referenz.
 - [ ] **P2 · AI-10 – Vision-/LoRA-Skips beheben** (Target: M3) – `tests/llm/test_llm_vision_encoder.cpp:129`,
   `tests/llm/test_lora_adapters.cpp:319`; LoRA-Lifecycle unter TSan.
-- [x] **P2 · AI-08 – Concurrency-Claim belegen oder entfernen** (Target: M0) – Unsupported 1024-request/hardware claim removed from `src/llm/THREADING.md`; process-wide cap documented without TSan or hardware evidence.
+- [x] **P2 · AI-08 – Concurrency-Claim belegen oder entfernen** (Target: M0) – Die unbelegte 1024-Anfragen-/Single-GPU-Aussage wurde aus `src/llm/THREADING.md` entfernt. Die Dokumentation nennt ausschließlich die quellenseitig durchgesetzten Grenzen (8 pro Prozess / 4 pro Modell) und grenzt Admission-Control-Nachweise ausdrücklich von GPU-Durchsatz-, Hardware- und TSan-Evidenz ab. Regressionen: `tests/llm/test_llm_inference_admission.cpp` prüft Erfolgs-, Ablehnungs-, Grenz- und Cleanup-Pfade; `tests/test_llm_concurrency_claim.py` verhindert die Wiedereinführung der entfernten Aussage und prüft Doku/API-Grenzkonsistenz. Die Audit-Entscheidung gilt damit für die Claim-Entfernung; reale Hardwareleistung bleibt nicht behauptet.
 - [ ] **P2 · AI-12 – Timeout-Lücke abgleichen** (Target: M1) – `src/llm/TODO_CRITICAL_GAPS.md:107`; docs now state that synchronous `ILLMPlugin::generate()` cannot guarantee a deadline for a non-cooperative backend; timeout integration evidence remains pending.
 - [x] **P2 · AI-01 – Toten Code entfernen** (Target: M0) – `SyntheticSSMStub` header/source and its benchmark removed; no SSM inference backend is provided.
 
