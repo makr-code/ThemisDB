@@ -13,6 +13,19 @@ import audit_benchmark_coverage
 
 
 class BenchmarkModuleMatrixTests(unittest.TestCase):
+    def test_active_repository_benchmark_targets_have_ctest_coverage(self):
+        findings, stats = audit_benchmark_coverage.audit_coverage(REPO_ROOT)
+
+        self.assertEqual(
+            stats["cmake_targets"],
+            stats["ctest_registered"],
+            "every active benchmark target must have a CTest smoke registration",
+        )
+        self.assertFalse(
+            [finding for finding in findings
+             if finding.code == "MISSING_CTEST_REGISTRATION"],
+        )
+
     def test_maps_sources_targets_and_unassessed_modules(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             repo = Path(temp_dir)

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: unknown
@@ -36,7 +36,7 @@ Exact model backend not verifiable from final document text alone.
 | EXPP-2 | JSONL template and compressed paths remain bounded | BM_JsonlExport_FormatTemplate, BM_JsonlExport_Compressed |
 | EXPP-3 | streaming export throughput path remains bounded | BM_StreamingExport_Throughput |
 | EXPP-4 | incremental export full and delta paths remain bounded | BM_IncrementalExport_Full, BM_IncrementalExport_Delta |
-| EXPP-5 | large-row Parquet and CSV export paths remain bounded | Dedicated cases exist; no release baseline mapped |
+| EXPP-5 | large-row Parquet and CSV export paths remain bounded; no release baseline is currently approved | BM_CsvExport_1M, BM_ParquetExport_1M |
 
 The legacy `BM_Export_Parquet_1M` and `BM_Export_CSV_1M` cases both call
 `JSONLLLMExporter` in 100 batches; neither exercises a Parquet or CSV exporter.
