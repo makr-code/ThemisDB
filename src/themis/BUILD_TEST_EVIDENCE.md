@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-07"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -48,6 +48,23 @@ Human_Author: "unknown"
 > real Protobuf credential/authorization tests; no C++ execution result was
 > available in the local environment. The native fixture itself was compiled
 > standalone with C++20 GCC, confirming its translation unit is valid.
+> A further continuation (2026-12-02) added source-level C++ tests to
+> `tests/themis/test_themis_wire_protocol_server.cpp`:
+> `WireProtocolV1ThemisAuth.AlreadyExpiredProviderCredentialIsRejected`
+> (a provider-returned credential that is already expired is denied with
+> `0x0401` and leaves the session unauthenticated with no principal),
+> `WireProtocolV1ThemisAuth.ExpiryBetweenAuthenticationAndOperationClearsIdentity`
+> (after successful authentication, expiry before the next protected AQL
+> operation clears the identity and produces zero authorization and zero AQL
+> backend callbacks), and an assertion in
+> `WireProtocolV1ThemisAuth.VersionedCredentialAuthenticatesThenDenialBlocksBackend`
+> that the authorization callback receives the opaque `credential_id`
+> (`credential-19`) on each request. These tests are registered by the existing
+> `test_*.cpp` glob in `tests/themis/CMakeLists.txt` (source registration only).
+> They have NOT been built or executed; no compile, CTest, or pass/fail result
+> exists for them. This evidence makes no claim of TLS implementation or live
+> credential revocation; expiry is checked only against the provider-supplied
+> expiry timestamp.
 > A later continuation added a canonical `ModuleLoader` denial benchmark and
 > reclassified direct OS loading plus synthetic/UDP wire dispatch as
 > non-gating diagnostics. No representative benchmark run was produced in

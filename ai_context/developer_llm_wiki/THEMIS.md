@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-01"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -52,6 +52,13 @@ readiness is authoritative in `ROADMAP.md`.
 - Focused wire test: `tests/themis/test_themis_wire_protocol_server.cpp`
   sends real authentication frames, verifies legacy denial, and proves an
   authorization denial executes zero AQL backend callbacks.
+- Added wire tests (source-level only): an already-expired provider credential
+  is denied (`0x0401`); expiry between successful authentication and the next
+  protected AQL operation clears identity and yields zero authorization and
+  backend callbacks; authorization receives the opaque credential ID per
+  request. They are registered by the existing `test_*.cpp` glob but have NOT
+  been built or executed. This is not evidence of TLS implementation or live
+  revocation; expiry uses only the provider-supplied timestamp.
 - Native shared-library fixture tests verify trust failure before constructor
   execution and admit a signed, pinned, manifest-matched fixture.
 - `BM_ModuleLoader_DenialBeforeNativeOpen` measures the canonical loader denial
@@ -61,11 +68,12 @@ readiness is authoritative in `ROADMAP.md`.
 
 ## Remaining release gates
 
-- Validate signer-pin provisioning, rotation, revocation, and signed fixtures
-  on every supported platform.
-- Move encrypted transport ownership into the wire listener or retain an
-  operator-attested trusted ingress; pass principal context directly into all
-  remaining direct backend adapters, especially BPMN/process dispatch.
+- Validate signer-pin provisioning and signed fixtures on every supported
+  platform.
+- Decide between native wire-listener TLS ownership and retaining an
+  operator-attested trusted ingress (host attestation), and document the chosen
+  model with deployment evidence. Define and evidence signer rotation and
+  revocation deployment.
 - Replace or explicitly classify substitute-based stress/benchmark cases;
   retain repeatable p50/p95/p99, error, saturation, and environment evidence.
 

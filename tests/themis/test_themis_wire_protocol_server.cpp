@@ -643,6 +643,46 @@ TEST(WireProtocolV1ThemisAuth, NewSessionIsNotAuthenticated) {
 }
 
 #if THEMIS_WIRE_V1_PB_HEADER_FOUND
+namespace {
+
+void write_wire_frame(boost::asio::ip::tcp::socket& socket,
+                      OpCode opcode,
+                      const std::string& payload) {
+    WireFrameHeader header{};
+    header.magic = WIRE_MAGIC;
+    header.version = WIRE_VERSION_1;
+    header.opcode = static_cast<uint8_t>(opcode);
+    header.flags = static_cast<uint16_t>(MessageFlags::SKIP_CHECKSUM);
+    header.payload_length = static_cast<uint32_t>(payload.size());
+    const auto header_bytes = serializeHeader(header);
+    boost::asio::write(socket, boost::asio::buffer(header_bytes));
+    if (!payload.empty()) {
+        boost::asio::write(socket, boost::asio::buffer(payload));
+    }
+}
+
+WireFrameHeader read_wire_header(boost::asio::ip::tcp::socket& socket) {
+    std::array<uint8_t, HEADER_SIZE> bytes{};
+    boost::asio::read(socket, boost::asio::buffer(bytes));
+    return deserializeHeader(bytes.data());
+}
+
+uint32_t read_wire_error_code(boost::asio::ip::tcp::socket& socket,
+                              const WireFrameHeader& header) {
+    std::vector<uint8_t> payload(header.payload_length);
+    boost::asio::read(socket, boost::asio::buffer(payload));
+    if (payload.size() < sizeof(uint32_t)) {
+        ADD_FAILURE() << "wire error payload omitted the numeric error code";
+        return 0;
+    }
+    return (static_cast<uint32_t>(payload[0]) << 24) |
+           (static_cast<uint32_t>(payload[1]) << 16) |
+           (static_cast<uint32_t>(payload[2]) << 8) |
+           static_cast<uint32_t>(payload[3]);
+}
+
+} // namespace
+
 TEST(WireProtocolV1ThemisAuth, UsernameOnlyAssertionFailsClosed) {
     using tcp = boost::asio::ip::tcp;
     boost::asio::io_context ioc;
@@ -706,6 +746,125 @@ TEST(WireProtocolV1ThemisAuth, UsernameOnlyAssertionFailsClosed) {
     io_thread.join();
 }
 
+TEST(WireProtocolV1ThemisAuth, AlreadyExpiredProviderCredentialIsRejected) {
+    using tcp = boost::asio::ip::tcp;
+    boost::asio::io_context ioc;
+    tcp::acceptor acceptor(ioc, tcp::endpoint(tcp::v4(), 0));
+    const auto port = acceptor.local_endpoint().port();
+
+    tcp::socket client(ioc);
+    client.connect(tcp::endpoint(boost::asio::ip::address_v4::loopback(), port));
+    tcp::socket server_socket(ioc);
+    acceptor.accept(server_socket);
+
+    auto session =
+        std::make_shared<WireProtocolSession>(std::move(server_socket));
+    session->setCredentialTransportTrusted(true);
+    session->setAuthenticationFn(
+        [](std::string_view, std::string_view) {
+            return std::optional<WirePrincipal>{WirePrincipal{
+                "alice", "tenant-a", {}, {}, "credential-17",
+                std::chrono::system_clock::now() - std::chrono::seconds(1)}};
+        });
+    session->start();
+    std::thread io_thread([&ioc] { ioc.run(); });
+
+    v1::AuthResponse auth;
+    auth.set_authentication_version(1);
+    auth.set_authentication_scheme("api_key");
+    auth.set_credential("key.secret");
+    std::string payload;
+    ASSERT_TRUE(auth.SerializeToString(&payload));
+    write_wire_frame(client, OpCode::OP_AUTH_RESPONSE, payload);
+
+    const auto response = read_wire_header(client);
+    EXPECT_EQ(response.get_opcode(), OpCode::OP_ERROR);
+    EXPECT_EQ(read_wire_error_code(client, response), 0x0401u);
+    EXPECT_FALSE(session->is_authenticated());
+    EXPECT_FALSE(session->principal().has_value());
+
+    session->close();
+    client.close();
+    ioc.stop();
+    io_thread.join();
+}
+
+TEST(WireProtocolV1ThemisAuth, ExpiryBetweenAuthenticationAndOperationClearsIdentity) {
+    using tcp = boost::asio::ip::tcp;
+    boost::asio::io_context ioc;
+    tcp::acceptor acceptor(ioc, tcp::endpoint(tcp::v4(), 0));
+    const auto port = acceptor.local_endpoint().port();
+
+    tcp::socket client(ioc);
+    client.connect(tcp::endpoint(boost::asio::ip::address_v4::loopback(), port));
+    tcp::socket server_socket(ioc);
+    acceptor.accept(server_socket);
+
+    auto session =
+        std::make_shared<WireProtocolSession>(std::move(server_socket));
+    const auto expires_at =
+        std::chrono::system_clock::now() + std::chrono::seconds(2);
+    session->setCredentialTransportTrusted(true);
+    session->setAuthenticationFn(
+        [expires_at](std::string_view, std::string_view) {
+            return std::optional<WirePrincipal>{WirePrincipal{
+                "alice", "tenant-a", {}, {}, "credential-18", expires_at}};
+        });
+    std::atomic<int> authorization_calls{0};
+    session->setAuthorizationFn(
+        [&authorization_calls](const WirePrincipal& principal,
+                               std::string_view,
+                               std::string_view) {
+            EXPECT_EQ(principal.credential_id, "credential-18");
+            ++authorization_calls;
+            return true;
+        });
+    std::atomic<int> backend_calls{0};
+    session->setAqlQueryContextFn(
+        [&backend_calls](const std::string&, const WireRequestContext&) {
+            ++backend_calls;
+            return std::vector<std::string>{};
+        });
+
+    session->start();
+    std::thread io_thread([&ioc] { ioc.run(); });
+
+    v1::AuthResponse auth;
+    auth.set_authentication_version(1);
+    auth.set_authentication_scheme("api_key");
+    auth.set_credential("key.secret");
+    std::string auth_payload;
+    ASSERT_TRUE(auth.SerializeToString(&auth_payload));
+    write_wire_frame(client, OpCode::OP_AUTH_RESPONSE, auth_payload);
+
+    const auto auth_response = read_wire_header(client);
+    ASSERT_EQ(auth_response.get_opcode(), OpCode::OP_OK);
+    std::vector<uint8_t> auth_response_payload(auth_response.payload_length);
+    boost::asio::read(client, boost::asio::buffer(auth_response_payload));
+    ASSERT_TRUE(session->is_authenticated());
+    ASSERT_TRUE(session->principal().has_value());
+
+    std::this_thread::sleep_until(expires_at + std::chrono::milliseconds(10));
+    v1::QueryRequest query;
+    query.set_aql("RETURN 1");
+    std::string query_payload;
+    ASSERT_TRUE(query.SerializeToString(&query_payload));
+    write_wire_frame(client, OpCode::OP_QUERY_AQL, query_payload);
+
+    const auto expired_response = read_wire_header(client);
+    EXPECT_EQ(expired_response.get_opcode(), OpCode::OP_ERROR);
+    EXPECT_EQ(read_wire_error_code(client, expired_response), 0x0401u);
+    EXPECT_FALSE(session->is_authenticated());
+    EXPECT_FALSE(session->principal().has_value());
+    EXPECT_EQ(authorization_calls.load(), 0);
+    EXPECT_EQ(backend_calls.load(), 0);
+
+    session->close();
+    client.close();
+    ioc.stop();
+    io_thread.join();
+}
+
 TEST(WireProtocolV1ThemisAuth, VersionedCredentialAuthenticatesThenDenialBlocksBackend) {
     using tcp = boost::asio::ip::tcp;
     boost::asio::io_context ioc;
@@ -726,7 +885,8 @@ TEST(WireProtocolV1ThemisAuth, VersionedCredentialAuthenticatesThenDenialBlocksB
                 return std::optional<WirePrincipal>{};
             }
             return std::optional<WirePrincipal>{WirePrincipal{
-                "alice", "tenant-a", {"operator"}, {"query:execute"}}};
+                "alice", "tenant-a", {"operator"}, {"query:execute"},
+                "credential-19"}};
         });
 
     bool authorization_called = false;
@@ -737,6 +897,7 @@ TEST(WireProtocolV1ThemisAuth, VersionedCredentialAuthenticatesThenDenialBlocksB
             authorization_called = true;
             EXPECT_EQ(principal.subject, "alice");
             EXPECT_EQ(principal.tenant_id, "tenant-a");
+            EXPECT_EQ(principal.credential_id, "credential-19");
             EXPECT_EQ(action, "query_aql");
             EXPECT_EQ(resource, "tenant-a");
             return authorization_count++ > 0;
