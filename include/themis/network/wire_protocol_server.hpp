@@ -685,9 +685,8 @@ private:
     std::vector<uint8_t> decompress_lz4(const std::vector<uint8_t>& compressed);
     std::vector<uint8_t> compress_lz4(const std::vector<uint8_t>& data);
     
-    std::shared_ptr<detail::WireSessionTransport> transport_;
+    socket_t socket_;
     std::string session_id_;
-    std::chrono::milliseconds tls_handshake_timeout_{10'000};
     bool authenticated_;
     std::string username_;
     std::string namespace_;
@@ -831,8 +830,6 @@ private:
     uint64_t total_connections_;
     uint64_t total_messages_;
     bool running_;
-    std::shared_ptr<detail::WireTlsContext> tls_context_;
-    std::chrono::milliseconds tls_handshake_timeout_{10'000};
     WireEngineConfig engines_{};
 
     // Engine fn storage — guarded by state_mutex_ (same lock used for sessions_)
