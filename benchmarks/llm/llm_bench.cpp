@@ -23,6 +23,7 @@
 
 #include <benchmark/benchmark.h>
 
+#include "../bench_fixtures.h"
 #include "llm/speculative_decoder.h"
 #include "llm/async_inference_engine.h"
 #include "llm/inference_engine_enhanced.h"
@@ -355,7 +356,8 @@ static void BM_SpeculativeDecoder_ThreadSafety(benchmark::State& state) {
     static SpeculativeDecoder shared_dec([]() {
         SpeculativeDecoder::Config cfg;
         cfg.k        = K;
-        cfg.rng_seed = 0;  // 0 triggers random_device seeding (appropriate for concurrent tests)
+        cfg.rng_seed =
+            static_cast<unsigned int>(themis::bench::kCanonicalRngSeed);
         return cfg;
     }());
 

@@ -3,6 +3,7 @@
  * @brief Benchmark suite for canary rollout behavior using the public API.
  */
 
+#include "../bench_fixtures.h"
 #include <benchmark/benchmark.h>
 
 #include "updates/canary_rollout.h"
@@ -42,7 +43,7 @@ class CanaryRolloutBenchmark : public ::benchmark::Fixture {
 protected:
     std::shared_ptr<HotReloadEngine> engine_;
     std::unique_ptr<CanaryRollout> canary_;
-    std::mt19937 rng_{std::random_device{}()};
+    std::mt19937 rng_{static_cast<unsigned int>(themis::bench::kCanonicalRngSeed)};
 
     void SetUp(const ::benchmark::State&) override {
         engine_ = std::make_shared<StubHotReloadEngine>();

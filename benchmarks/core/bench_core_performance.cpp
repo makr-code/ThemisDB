@@ -1,3 +1,4 @@
+#include "../bench_fixtures.h"
 #include <benchmark/benchmark.h>
 #include <memory>
 #include <vector>
@@ -70,7 +71,7 @@ protected:
     std::unique_ptr<RocksDBWrapper> db_;
     
     std::vector<float> genVec(size_t dim) {
-        static thread_local std::mt19937 gen(std::random_device{}());
+        static thread_local std::mt19937 gen(static_cast<unsigned int>(themis::bench::kCanonicalRngSeed));
         std::uniform_real_distribution<float> dis(-1.0f, 1.0f);
         std::vector<float> v(dim);
         for (auto& x : v) {

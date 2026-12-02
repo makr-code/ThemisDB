@@ -1,3 +1,4 @@
+#include "../bench_fixtures.h"
 #include <benchmark/benchmark.h>
 #include "../benchmark_cleanup.h"
 #include "analytics/diff_engine.h"
@@ -46,7 +47,7 @@ public:
     }
     
     void populateData(int64_t num_changes) {
-        std::random_device rd = {};
+        std::mt19937 rd{themis::bench::kCanonicalRngSeed};
         std::mt19937 gen(rd());
         std::uniform_int_distribution<> dis(1, 1000);
         

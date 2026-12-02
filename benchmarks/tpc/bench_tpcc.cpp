@@ -1,4 +1,5 @@
 #if 1
+#include "../bench_fixtures.h"
 #include <benchmark/benchmark.h>
 #include "../benchmark_cleanup.h"
 #include "storage/base_entity.h"
@@ -49,7 +50,7 @@ namespace {
     constexpr int CUSTOMERS_PER_DISTRICT = 3000;
     
     // Random generators
-    std::mt19937 rng{std::random_device{}()};
+    std::mt19937 rng{static_cast<unsigned int>(themis::bench::kCanonicalRngSeed)};
     
     // NURand function from TPC-C spec (4.3.2.3)
     int NURand(int a, int x, int y) {
