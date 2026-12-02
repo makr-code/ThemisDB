@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -104,7 +104,8 @@ approval; they are planning ranges, not schedule commitments.
     malformed vectors, invalid `k`, and dimension mismatch; fail with the
     existing status/result contracts. Query-path non-finite rejection is now
     enforced in KNN/filtered/radius paths with focused tests; backend-output
-    numerical-policy evidence is still open (Target: v2.5.0).
+    numerical-policy and retained overload-level execution evidence remain open
+    (Target: v2.5.0).
   - [~] Enforce fail-closed filtering semantics: unsupported evaluator types,
     missing `SecondaryIndexManager`, unsupported pre-filter operators, and
     secondary scan failures now return explicit errors; retain broader route/
@@ -346,8 +347,8 @@ approved by this roadmap.
   selection (Target: Q4 2026).
 - [~] Define the deployment and recovery contract for distributed indexing
   separately from the current in-process sharding implementation (Target: Q1 2027).
-- [~] Verify current write validation and define actual multi-field routing and
-  `SearchConfig` field behavior (Target: Q4 2026).
+- [~] Retain write-validation test evidence and define actual multi-field
+  routing and `SearchConfig` field behavior (Target: Q4 2026).
 
 ## Implementation Phases
 
@@ -370,8 +371,8 @@ approved by this roadmap.
 
 - [x] Document initialization, dimension, storage, and optional-backend failure
   paths using the public `Status` contract.
-- [ ] Verify and document numeric-value validation behavior from the actual
-  runtime before making finite-value guarantees.
+- [ ] Retain focused execution evidence for numeric-value validation from the
+  actual runtime.
 - [ ] Retain validation regression evidence and define actual behavior for
   multi-field routing and currently unused
   `SearchConfig` fields.
@@ -387,7 +388,8 @@ approved by this roadmap.
 - [ ] Add or identify runtime-backed tests for production index lifecycle,
   search, persistence, and advanced-backend behavior.
 - [~] Add focused tests for insertion-overload dimension checks and finite-value
-  handling; retain field-routing/configuration tests as a separate open item.
+  handling and external transaction rejection; retain execution evidence and
+  field-routing/configuration tests as separate open items.
 
 ### Phase 5: Performance / Hardening
 
@@ -428,16 +430,16 @@ approved by this roadmap.
 - `ai_working/sourcecode_graph.json` is absent in this checkout. The generated
   compliance report at `ai_context/developer_llm_wiki/SOLL_IST_GAP_REPORT.json`
   has a stale module-doc inventory.
-- Direct writes call `validateVectorWrite` for dimensions and finite values;
-  external batch/MVCC adds are rejected. Test execution remains to be verified
+- Manager-owned direct and batch writes call `validateVectorWrite` for fields,
+  dimensions, and finite values; external batch/MVCC mutations are rejected.
+  Test execution remains to be verified
   ([source](../index/vector_index.cpp), [header](../../include/index/vector_index.h)).
 - `searchMultiField()` does not perform field-specific routing, and the
   `SearchConfig::index_name` and `ef_search` fields are unused.
-- The `windows-release` configure preset disables tests in this checkout;
-  the 2026-11-11 requested CTest invocation found no registered tests in the
-  current tree. Focused tests require a test-enabled preset, a configured and
-  built tree, and retained CTest evidence. The direct-Doxygen checker also
-  reports non-zero documentation counters; see [audit](AUDIT.md).
+- The `windows-release` configure preset disables tests. Focused tests require
+  a test-enabled preset, a configured and built tree, and retained CTest
+  evidence. The direct-Doxygen checker must be evaluated from its detailed
+  counters, not only its exit status; see [audit](AUDIT.md).
 
 ## Breaking Changes
 

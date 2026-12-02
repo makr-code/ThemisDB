@@ -12,7 +12,7 @@
 
 Exact model backend not verifiable from final document text alone.
 
-<!-- Status: source review: 2026-10-31; benchmarks not run -->
+<!-- Status: source review: 2026-12-01; native benchmarks not run -->
 <!-- Links: README.md · ARCHITECTURE.md · ROADMAP.md -->
 <!-- Source level: level 1 | SOT domain: module-behavior -->
 

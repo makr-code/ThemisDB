@@ -85,6 +85,9 @@ Result<void> KeyRotationScheduler::initialize(
     int check_interval_seconds,
     std::shared_ptr<IRotationStore> store
 ) {
+    if (check_interval_seconds <= 0) {
+        return Result<void>::error("check_interval_seconds must be positive");
+    }
     if (impl_->running) {
         return Result<void>::error("Scheduler already running");
     }
@@ -97,9 +100,15 @@ Result<void> KeyRotationScheduler::initialize(
     }
     impl_->running = true;
 
-    impl_->scheduler_thread = std::thread([this]() {
-        schedulerLoop();
-    });
+    try {
+        impl_->scheduler_thread = std::thread([this]() {
+            schedulerLoop();
+        });
+    } catch (const std::exception& e) {
+        impl_->running = false;
+        return Result<void>::error(
+            std::string("Failed to start scheduler thread: ") + e.what());
+    }
 
     return Result<void>();
 }
@@ -134,6 +143,14 @@ Result<void> KeyRotationScheduler::scheduleRotation(
     bool auto_rotate,
     RotationCallback callback
 ) {
+    if (interval_days <= 0) {
+        return Result<void>::error("interval_days must be positive");
+    }
+    if (auto_rotate && !callback) {
+        return Result<void>::error(
+            "Automatic rotation requires a callback for the scheduled level");
+    }
+
     std::lock_guard<std::mutex> lock(impl_->mutex);
 
     RotationSchedule schedule;
@@ -142,8 +159,6 @@ Result<void> KeyRotationScheduler::scheduleRotation(
     schedule.auto_rotate  = auto_rotate;
     schedule.callback     = callback;
     schedule.last_check_ms = getCurrentTimeMs();
-
-    impl_->schedules[level] = schedule;
 
     // Load previously persisted last_check_ms if available.
     if (impl_->store) {
@@ -154,19 +169,32 @@ Result<void> KeyRotationScheduler::scheduleRotation(
             try {
                 auto j = nlohmann::json::parse(json_value);
                 if (j.contains("last_check_ms")) {
-                    impl_->schedules[level].last_check_ms =
-                        j["last_check_ms"].get<int64_t>();
+                    const auto last_check_ms = j["last_check_ms"].get<int64_t>();
+                    if (last_check_ms < 0) {
+                        return Result<void>::error(
+                            "Persisted rotation timestamp must not be negative");
+                    }
+                    schedule.last_check_ms = last_check_ms;
                 }
                 if (j.contains("interval_days")) {
-                    impl_->schedules[level].interval_days =
-                        j["interval_days"].get<int>();
+                    const auto persisted_interval = j["interval_days"].get<int>();
+                    if (persisted_interval <= 0) {
+                        return Result<void>::error(
+                            "Persisted rotation interval must be positive");
+                    }
+                    schedule.interval_days = persisted_interval;
                 }
+            } catch (const std::exception& e) {
+                return Result<void>::error(
+                    std::string("Persisted rotation state is invalid: ") + e.what());
             } catch (...) {
-                // Corrupted state; proceed with current time.
+                return Result<void>::error(
+                    "Persisted rotation state is invalid");
             }
         }
     }
 
+    impl_->schedules[level] = std::move(schedule);
     return Result<void>();
 }
 
@@ -362,5 +390,3 @@ void KeyRotationScheduler::loadRotationState(SecurityLevel level) {
 } // namespace user_storage
 } // namespace plugins
 } // namespace themis
-
-

@@ -26,8 +26,9 @@ the integrating service is responsible for access control.
 
 - Index initialization requires a non-empty namespace, positive dimension,
   and positive HNSW tuning values.
-- Direct and manager-owned batch writes validate dimension and reject
-  non-finite values. External batch/MVCC writes reject before mutation.
+- Direct and manager-owned batch writes validate the `embedding` field and
+  dimension and reject non-finite values. External batch/MVCC writes reject
+  before mutation. Retained overload-level execution evidence remains open.
 - KNN, filtered KNN, and radius searches reject dimension mismatch and
   non-finite query values.
 - Optional index encryption controls and an audit-logger hook are exposed by
@@ -46,6 +47,7 @@ Those are deployment responsibilities and require separate evidence.
 - **Malformed or mismatched vectors:** check operation status and reject
   failed writes or searches. The runtime validates supported direct and
   manager-owned paths, but the caller must still check every returned `Status`.
+  Keep caller-side schema checks for defense in depth.
 - **Optional backend mismatch:** confirm build support and configuration before
   enabling advanced indexing.
 - **Persisted index state:** validate save/load and recovery behavior for the
@@ -60,8 +62,8 @@ Those are deployment responsibilities and require separate evidence.
 The in-process flat-index stress/soak fixtures do not validate production
 encryption, authorization, persistence, or backend security behavior. A security
 review and deployment-specific validation are required before making security
-assurance claims. The 2026-11-11 focused CTest invocation found no registered
-tests in this checkout and therefore provides no security validation evidence.
+assurance claims. A CTest preset with tests disabled provides no security
+validation evidence.
 
 ## References
 

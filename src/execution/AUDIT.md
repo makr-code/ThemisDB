@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-21"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -58,12 +58,14 @@ than treating the old report as current evidence.
   thresholds.
 - The high-cardinality stress file also exercises local stub queue/pool models,
   not `QueryScheduler` or `WorkStealingThreadPool`.
-- The requested `ctest --preset windows-release -R execution
-  --output-on-failure` command discovered no tests in this checkout because no
-  configured test build is available. A passing CTest run and maintainer
+- On 2026-12-01, the requested `ctest --preset windows-release -R 'execution'
+  --output-on-failure` command completed with no discovered tests because this
+  checkout did not contain a configured Windows build. This is environment
+  evidence, not a pass. A successful configured-build or CI run and maintainer
   acceptance therefore remain outstanding.
-- Direct Doxygen validation is tracked in the module roadmap and gap list; do
-  not infer a pass from the issue's historical status.
+- No execution Doxygen XML is tracked in this checkout. Direct validation
+  remains open in the module roadmap and gap list; do not infer a pass from the
+  issue's historical status.
 
 ## Follow-up
 
@@ -73,4 +75,6 @@ than treating the old report as current evidence.
   if true stealing or elastic scaling is not implemented.
 - Supplemental execution Markdown files were retained because they provide
   distinct API, implementation, embedding, operations, runbook, trust, and
-  research guidance; none qualified as stale or redundant for archival.
+  research guidance; none qualified as stale or redundant for archival. The
+  historical `DOXYGEN.md` copy is already archived under
+  `docs/ARCHIVED/execution/DOXYGEN.md`.

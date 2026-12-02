@@ -1,6 +1,20 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-08-03"
+Last Updated: "2026-12-01"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Modules & Namespaces Overview
 
-Datum: 2026-08-03  
+Datum: 2026-12-01
 **Status:** Active  
 **Primary:** src/<module>/ROADMAP.md, include/<module>/*.h  
 **Bezug:** AI-Context für schnelle Modul-/Namespace-Navigation
@@ -18,7 +32,7 @@ Datum: 2026-08-03
 | **utils** | `themis::utils` | **T0** | General utilities, string/math | [ROADMAP](../src/utils/ROADMAP.md) | — |
 | **aql** | `themis::aql` | **T1** | Query language, parser, optimizer | [ROADMAP](../src/aql/ROADMAP.md) | — |
 | **cache** | `themis::cache` | **T1** | Query/semantic/plan caching | [ROADMAP](../src/cache/ROADMAP.md) | — |
-| **execution** | `themis::execution` | **T1** | Query execution engine, operators | [ROADMAP](../src/execution/ROADMAP.md) | — |
+| **execution** | `themis::execution` | **T1** | Bounded deadline scheduling and fixed-worker task dispatch | [ROADMAP](../src/execution/ROADMAP.md) | — |
 | **index** | `themis::index` | **T1** | Index structures (HNSW, B-tree, R-tree) | [ROADMAP](../src/index/ROADMAP.md) | — |
 | **metadata** | `themis::metadata` | **T1** | Schema registry, catalog | [ROADMAP](../src/metadata/ROADMAP.md) | — |
 | **query** | `themis::query` | **T1** | Query planning, optimization | [ROADMAP](../src/query/ROADMAP.md) | — |
@@ -114,7 +128,7 @@ themis::                           // root, forward decls
 
 - **api** → server, auth, query, execution, aql
 - **query** → aql, execution, index, cache, storage
-- **execution** → index, retrieval, graph, timeseries, tensor
+- **execution** → standard-library synchronization primitives; server owns optional lifecycle wiring
 - **storage** → core, replication, sharding, maintenance
 - **llm** → ai, retrieval, rag, prompt_engineering, training
 - **llm_wiki** → llm, llama_cpp, prompt_engineering, retrieval, metadata
@@ -123,4 +137,4 @@ themis::                           // root, forward decls
 
 ---
 
-**Zuletzt geprueft (Modules & Namespaces):** 2026-08-03
+**Zuletzt geprueft (Modules & Namespaces):** 2026-12-01

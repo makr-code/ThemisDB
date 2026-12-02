@@ -88,18 +88,17 @@ shared vector search implementation. It does not claim implementation findings i
   narrow the API contract to the behavior actually supported.
 - **Status:** Open implementation/documentation gap.
 
-### VS-GAP-06: Entity dimension and finite-value validation
+### VS-GAP-06: Write-validation regression evidence
 
 - **Current:** Direct and manager-owned batch write paths validate vector
-  dimension and finite values; external batch and MVCC paths reject before
-  mutation. KNN, filtered KNN, and radius search paths reject non-finite query
-  vectors. Focused regression tests cover these fail-closed paths.
-- **Impact:** Prior documentation drift is removed for these paths; callers now
-  receive explicit errors instead of silent degradation on malformed query
-  vectors.
-- **Action:** Keep backend-output NaN/Inf handling and cross-backend numerical
-  validation in runtime-backed benchmarks/tests before release-signoff.
-- **Status:** Partially closed; residual backend-quality evidence gap remains.
+  presence, dimension, and finite values via `detail::validateVectorWrite`;
+  external batch and MVCC paths reject before mutation. KNN, filtered KNN, and
+  radius searches reject non-finite queries. Focused tests cover these paths.
+- **Impact:** Callers receive errors on invalid input, but execution evidence
+  for every overload and backend-output numerical quality remains open.
+- **Action:** Retain execution evidence for manager-owned mutation paths and
+  external batch/MVCC rejection, and validate backend outputs across backends.
+- **Status:** Implemented; test and backend-quality evidence gaps remain open.
 
 ## Closed documentation cleanup
 

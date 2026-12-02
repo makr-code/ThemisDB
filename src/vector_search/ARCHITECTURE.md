@@ -108,9 +108,10 @@ delegates individual searches to the manager and does not add another storage
 backend.
 
 Vector inputs and index configuration are passed through the shared public
-interfaces. The manager reports failures through `Status`; current direct
-writes call `validateVectorWrite`, while external batch/MVCC adds are rejected
-until publication can be coordinated. The API does not define the numeric
+interfaces. The manager reports failures through `Status`; manager-owned direct
+and batch writes call `validateVectorWrite` and reject mismatched dimensions,
+unsupported fields, and NaN/Inf values. External batch/MVCC mutations are
+rejected until publication can be coordinated. The API does not define the numeric
 E5400-series error taxonomy claimed by older module documents.
 
 ## Sequenz (kritischer Ablauf)
@@ -146,12 +147,12 @@ vector query may call the manager directly.
   is unavailable in the build.
 - FAISS advanced configurations require `THEMIS_GPU_ENABLED`; ScaNN is
   initialized without that flag. If DiskANN support is not compiled in,
-  initialization warns, disables that advanced configuration, and continues
-  on the standard indexing path.
+  initialization returns an error rather than falling back.
 - `MultiVectorSearch::SearchConfig::index_name` and `ef_search` are declared
   but are not read by the current implementation.
-- Current write validation checks dimensions and finite values; query and
-  backend behavior must be assessed separately.
+- Current write validation checks dimensions and finite values; KNN, filtered
+  KNN, and radius queries also reject non-finite values. Backend result quality
+  requires separate evidence.
 - HNSW availability is conditional; callers must not assume a particular
   backend solely from the module name.
 - `searchMultiField()` and `MultiQuery` field metadata do not currently implement
@@ -167,9 +168,9 @@ flat in-process indexes. The dedicated benchmark also uses a synthetic flat
 index. These are useful fixture-level checks but do not validate the production
 runtime's ANN performance or release readiness. See
 [performance expectations](PERFORMANCE_EXPECTATIONS.md) and
-[module gaps](MODULE_GAPS.md). The 2026-11-11 focused CTest invocation found no
-registered tests in this checkout; [the audit](AUDIT.md) records the current
-validation evidence and its limits.
+[module gaps](MODULE_GAPS.md). A CTest result from a preset with tests disabled
+is not validation evidence; [the audit](AUDIT.md) records the current validation
+status and limits.
 
 ## Nicht-Ziele
 

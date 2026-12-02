@@ -89,7 +89,10 @@ public:
      *
      * @param data Pointer to the first byte.
      * @param len  Number of bytes.
-     * @return Populated fingerprint.
+     * @return Populated fingerprint. A zero length produces an invalid
+     *         fingerprint, including when @p data is `nullptr`.
+     * @throws std::invalid_argument when @p data is `nullptr` and @p len is
+     *         greater than zero.
      */
     ContentFingerprint compute(const unsigned char* data, std::size_t len) const;
 };

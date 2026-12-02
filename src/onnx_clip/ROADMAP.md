@@ -121,13 +121,15 @@ by this documentation update.
 
 - [ ] **CLIP-FUNC-02 (P0; Waves 1, 3–4):** make effective configuration, ordered
   partial results, timing/counters and request allocation bounds explicit.
-  - **Observed:** config getter defaults on conversion errors; nonpositive `D`
-    becomes 512, positive `D` is uncapped and unrelated to weights. Metadata
-    mixing uses unchecked signed-int arithmetic. A batch reserves `N` results
-    and retains `O(N*D*sizeof(float))` output despite chunking; it passes null
-    metadata, holds one mutex, counts failed items as attempts, and assigns
-    whole-batch integral milliseconds to every item. The reported average mixes
-    request-duration numerators with item-count denominators
+  - **Observed:** `getValidated` now rejects wrong configuration types and
+    out-of-range dimensions, chunk sizes, and request bounds; configured model
+    dimensions remain unrelated to weights because no learned model is loaded.
+    Metadata mixing still uses unchecked signed-int arithmetic. A batch reserves
+    `N` results and retains `O(N*D*sizeof(float))` output despite chunking; it
+    passes null metadata, holds one mutex, counts failed items as attempts, and
+    assigns whole-batch integral milliseconds to every item. The reported
+    average divides timed requests, not item counts, but is still an aggregate
+    of single requests and whole batches rather than provider latency
     ([config type](../../include/plugins/image_analysis_interface.h#L248-L268),
     [image/batch](onnx_clip_plugin.cpp#L705-L809),
     [stats](onnx_clip_plugin.cpp#L861-L904)).
@@ -154,26 +156,25 @@ by this documentation update.
 
 - [ ] **CLIP-FUNC-03 (P0; Waves 3, 6):** synchronize management with snapshot
   publication and define rejection, activation, shutdown and drain separately.
-  - **Observed:** reload verifies a candidate before publishing, but a false
-    drain result does not roll back. Management methods directly read `impl_`
-    without its swap mutex; reinitialize mutates live configuration before
-    verification and may return false while still ready. Counters copied before
-    old queued work finishes can miss its later increments; pointer capture
-    precedes guard registration. The 30-second wait is not a total reload bound;
-    reload does not reapply mmap. Optional digest can be skipped, and verification
-    and mapping reopen a mutable path
+  - **Observed:** initialization and reload stage candidates before publication;
+    rejected candidates leave the active generation unchanged, and state
+    readers snapshot `impl_` under `impl_swap_mtx_`. A configured digest fails
+    closed without a verifier, and requested mmap is applied by the candidate
+    builder. A false drain result still does not roll back publication.
+    Counters copied before queued old-generation work finishes can miss later
+    increments. The 30-second wait is not a total reload bound, and verification
+    and mapping still reopen a mutable path
     ([initialize/management](onnx_clip_plugin.cpp#L588-L699),
     [reload](onnx_clip_plugin.cpp#L912-L1045)).
   - **Target/files:** `src/onnx_clip/onnx_clip_plugin.h`,
     `src/onnx_clip/onnx_clip_plugin.cpp`,
     `tests/onnx_clip/test_onnx_clip_hot_swap_focused.cpp`,
     `tests/onnx_clip/test_onnx_clip_mmap_focused.cpp`.
-    Reuse direct snapshots for every state reader/mutator; stage initialization
-    and reload without changing live state on rejection, coordinate admission
-    and retirement, define cumulative-counter ownership, and expose activation
+    Preserve the now-staged direct snapshot lifecycle; coordinate admission and
+    retirement, define cumulative-counter ownership, and expose activation
     versus drain without a new generic wrapper. Define immutable verified-byte
-    ownership before any approved session consumes it; integrity-required mode
-    fails closed without a verifier. Keep signer trust/host auth separate.
+    ownership before any approved session consumes it. Keep signer trust/host
+    auth separate.
   - **Edges/acceptance:** barrier-controlled capture-before-guard and
     queued-before-publication tests prove exact request completion/generation
     and counter totals, including shutdown, getters, warmup and concurrent
@@ -193,8 +194,10 @@ by this documentation update.
     `include/plugins/image_analysis_manager.h` declares loading/owning handles,
     but bounded `src` lookup found no manager definition or image-export caller.
     Fixtures directly construct the plugin; optional focused tests can compile
-    its source without ONNX. Benchmarks instantiate `MockOnnxClipModel` and
-    `MockOnnxClipBackendModel`, not the plugin
+    its source without ONNX. The original CPU and backend benchmarks instantiate
+    `MockOnnxClipModel` and `MockOnnxClipBackendModel`; `bench_onnx_clip_plugin`
+    separately executes the real degraded-reference plugin but is not a model or
+    provider benchmark
     ([exports](../../include/plugins/image_analysis_interface.h#L570-L581),
     [test registration](../../tests/onnx_clip/CMakeLists.txt#L11-L61),
     [CPU mock](../../benchmarks/onnx_clip/bench_onnx_clip_cpu.cpp#L58-L66),
@@ -477,9 +480,9 @@ See [`../../VERSIONING.md`](../../VERSIONING.md) and
 - [`benchmarks/onnx_clip/README.md`](../../benchmarks/onnx_clip/README.md),
   benchmark sources, and [`baselines.json`](../../benchmarks/onnx_clip/baselines.json)
   — benchmark/mock boundary and historical values.
-- [`include/onnx_clip/ROADMAP.md`](../../include/onnx_clip/ROADMAP.md) — confirms
-  the include directory contains documentation and points to this canonical
-  implementation roadmap.
+- [`include/onnx_clip/README.md`](../../include/onnx_clip/README.md) — confirms
+  the include directory contains documentation and points to the source-local
+  declaration and this canonical implementation roadmap.
 - [`FUTURE_ENHANCEMENTS.md`](./FUTURE_ENHANCEMENTS.md) — candidate implementation
   details; its historical performance values are hypotheses, not current
   measurements or release gates.

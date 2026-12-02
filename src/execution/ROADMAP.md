@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-21"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -18,11 +18,12 @@ Exact model backend not verifiable from final document text alone.
 
 The execution module has a bounded deadline scheduler and a bounded fixed-worker
 pool. No implementation drift was reported by the issue. The seven governance
-documents are present and their stale status claims have been corrected. The
-checked-in Doxygen XML is stale relative to the current headers, and no
-configured test build is available in this checkout; validation and maintainer
-acceptance evidence remain pending. The next implementation work is true work
-stealing, elastic worker scaling, and other explicitly planned features.
+documents are present and their stale status claims have been corrected. No
+execution Doxygen XML is tracked in this checkout, and the 2026-12-01 local
+`windows-release` CTest attempt had no configured test build to discover.
+Validation and maintainer acceptance evidence therefore remain pending. The
+next implementation work is true work stealing, elastic worker scaling, and
+other explicitly planned features.
 
 - [x] Live implementation drift in `src/execution/` and `include/execution/` reviewed against current source and tests (Target: Q3 2026)
 - [x] Governance documentation files present and aligned to current behavior (Target: Q4 2026)
@@ -220,7 +221,7 @@ range, not a delivery commitment.
 - Work stealing, elasticity, and cancellation increase algorithmic complexity and alter lifecycle/ordering contracts. Prefer the fixed-worker central queue if measured workload gains do not justify those costs.
 - The candidate 10%/5% targets in Wave 4 are proposed decision thresholds, not existing release commitments; confirm or revise them against Wave 1 measurement variance before implementation.
 - The v2.5.0/v3.0.0 release association is inferred from root enhancement governance; dates, exact scope, integration owner, hardware matrix, and API/ABI policy remain unconfirmed.
-- `ai_context/developer_llm_wiki/` has no curated execution-module context in its current index. The 2026-11-30 incremental `WIKI_STATUS.json` records 8,122 sources and 4 added, 1,462 removed and 1,057 changed; it describes a historical generator snapshot, not synchronization with the current worktree. It does not substitute for source or an execution-specific page.
+- `ai_context/developer_llm_wiki/` has no curated execution-module context in its current index. `WIKI_STATUS.json` was generated on 2026-12-01 from 9,609 sources with seven changed inputs and no delta additions or removals. This freshness signal does not substitute for source evidence or an execution-specific page.
 
 ## Implementation Phases
 
@@ -257,8 +258,8 @@ range, not a delivery commitment.
 ### Phase 6: Documentation & Acceptance
 - [x] Keep the full governance document set for the execution module aligned with source (Target: Q4 2026)
 - [x] Align README, architecture, roadmap, and feature narratives to the live implementation (Target: Q4 2026)
-- [ ] Regenerate Doxygen XML and resolve any confirmed public-API findings (Target: Q4 2026)
-- [ ] Attach a successful focused CTest run and maintainer sign-off for the module-specific acceptance gate (Target: Q4 2026)
+- [ ] Generate execution Doxygen XML and resolve any confirmed public-API findings (Target: Q4 2026)
+- [ ] Attach a successful configured `windows-release` focused CTest run and maintainer sign-off for the module-specific acceptance gate (Target: Q4 2026)
 
 ## Production Readiness Checklist
 
@@ -268,7 +269,7 @@ range, not a delivery commitment.
 - [x] A dedicated execution benchmark harness exists; it does not measure the production scheduler or pool
 - [x] Governance documentation set restored and aligned
 - [x] Public headers document current implementation behavior
-- [ ] Current Doxygen XML evidence validated against the public headers
+- [ ] Doxygen XML generated and validated against the public headers
 - [ ] Focused CTest validation evidence attached; current checkout has no configured test build
 - [ ] Maintainer acceptance completed for the current documentation issue
 

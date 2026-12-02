@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -45,28 +45,28 @@ loaded.
 
 ## Batch semantics
 
-`max_batch_size` controls chunk boundaries in `generateEmbeddingBatch()`. The
-default is `16` when the selected backend is CPU and `64` otherwise; configured
-values are clamped to at least `1` but have no upper clamp in this source.
-Chunks are processed sequentially, and each item is computed through the
-single-image reference function. The API still allocates a result per input,
-so chunking is not a total-request-size limit. The batch API has no metadata
-parameter.
+`max_batch_size` controls chunk boundaries in `generateEmbeddingBatch()`. It
+defaults to 16 and present values must be 1–4096. Chunks are processed
+sequentially, and each item is computed through the single-image reference
+function. The API still allocates a result per input, subject to the configured
+total-item limit, so chunking is not a total-request-memory bound. The batch API
+has no metadata parameter.
 
 ## Configuration keys
 
 | Key | Default | Effect |
 |---|---|---|
 | `model.name` | `clip-vit-base-patch32` | Result/statistics label |
-| `model.embedding_dim` | `512` | Output length; non-positive values fall back to `512` |
-| `max_batch_size` | `16` CPU / `64` other backend | Sequential batch chunk size; minimum `1` |
+| `model.embedding_dim` | `512` | Output length; present values must be 1–16384 |
+| `max_batch_size` | `16` | Sequential batch chunk size; present values must be 1–4096 |
 | `model.path` | empty | File path consulted for configured digest verification and optional mmap attempt |
 | `model.expected_sha256` | empty | Enables digest comparison only when `model.path` is also non-empty |
 | `enable_mmap_loading` | `false` | Top-level switch; attempts read-only mapping when a non-empty model path is set |
 
-The plugin configuration getter returns the supplied default for absent or
-ill-typed values. `initialize()` does not validate that a model file is a valid
-ONNX graph, and the mapped bytes are not passed to an inference runtime.
+Absent values use the supplied default. `getValidated` makes present wrong-type
+values reject candidate activation. `initialize()` does not validate that a
+model file is a valid ONNX graph, and mapped bytes are not passed to an
+inference runtime.
 
 ## Validation expectations for callers
 

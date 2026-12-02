@@ -3,7 +3,7 @@
  * @brief Whisper plugin registrar implementation.
  * @version 1.9.0-beta
  * @note Score: 100/100
- * @note Status: Production Ready
+ * @note Status: Preview (#7558) - not production/GA
  */
 
 #include "whisper/whisper_plugin_registrar.h"
@@ -63,12 +63,12 @@ bool WhisperPluginAdapter::initialize(const char* config_json) {
 
 /**
  * @brief Shutdown.
- * @details Calls: clear().
+ * @details Requests cooperative cancellation and drains an in-flight transcription before marking
+ *          the existing plugin uninitialized. The adapter retains the plugin object so borrowed
+ *          instances are not invalidated by replacement.
  */
 void WhisperPluginAdapter::shutdown() {
-    // Reset to a fresh stub state so the adapter can be safely re-used after
-    // a hot-plug unload event.
-    whisper_plugin_ = std::make_unique<WhisperPlugin>();
+    whisper_plugin_->shutdown();
     model_path_.clear();
 }
 

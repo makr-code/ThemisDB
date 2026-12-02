@@ -4,6 +4,7 @@
 // Tests for SchemaConsistencyChecker
 
 #include <gtest/gtest.h>
+#include <algorithm>
 #include <filesystem>
 #include <chrono>
 #include <thread>
@@ -126,6 +127,39 @@ TEST_F(SchemaConsistencyCheckerTest, RegisteredTableKeyNotOrphan) {
         EXPECT_NE(issue.table_name, "users")
             << "Registered table 'users' should not be flagged as orphan";
     }
+}
+
+TEST_F(SchemaConsistencyCheckerTest, ScanLimitProducesDegradedIssue) {
+    registerTable("known");
+    schema_->getAllTables();  // Freeze the schema cache before inserting orphans.
+    for (size_t i = 0; i < 5001; ++i) {
+        ASSERT_TRUE(db_->put("orphan:" + std::to_string(i), R"({"id":1})"));
+    }
+
+    SchemaConsistencyChecker checker(*db_, *schema_);
+    auto issues = checker.runCheck();
+
+    EXPECT_TRUE(std::any_of(issues.begin(), issues.end(), [](const auto& issue) {
+        return issue.issue_type == "scan_truncated";
+    }));
+    EXPECT_TRUE(std::any_of(issues.begin(), issues.end(), [](const auto& issue) {
+        return issue.issue_type == "orphan_key";
+    }));
+}
+
+TEST_F(SchemaConsistencyCheckerTest, UnavailableStorageProducesFailureIssue) {
+    schema_->getAllTables();
+    db_->close();
+
+    SchemaConsistencyChecker checker(*db_, *schema_);
+    auto issues = checker.runCheck();
+
+    EXPECT_TRUE(std::any_of(issues.begin(), issues.end(), [](const auto& issue) {
+        return issue.issue_type == "scan_failed";
+    }));
+    EXPECT_TRUE(std::all_of(issues.begin(), issues.end(), [](const auto& issue) {
+        return issue.issue_type != "scan_truncated";
+    }));
 }
 
 TEST_F(SchemaConsistencyCheckerTest, SystemKeyPrefixesNotOrphan) {

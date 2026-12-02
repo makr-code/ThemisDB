@@ -183,36 +183,61 @@ tenant-key decoding in this chain.
 [`PUT /schema/tables/:name`](../server/schema_api_handler.cpp#L507) checks or
 supplies JSON `name` against the URL, parses it and calls `setTableSchema`;
 [`PATCH`](../server/schema_api_handler.cpp#L646) calls `patchTableSchema`.
-`setTableSchema(table_name, schema)` itself validates `schema.name` but does
-not require equality to the separate map/key argument `table_name`; the HTTP
-PUT check must not be attributed to every C++ caller.
+Both mutation paths reject invalid input with HTTP 400 and report persistence
+failures as HTTP 500. `setTableSchema()` also validates that `schema.name`
+matches its separate table-key argument, including for direct C++ callers.
 
-[`setTableSchema`](schema_manager.cpp#L1066) stores a complete override in
-`custom_schemas_[table_name]`, writes JSON to
-**`config:schema:<table_name>`**, and updates `table_cache_`. PATCH merges
+[`setTableSchema`](schema_manager.cpp#L1129) stores a complete override in
+first writing JSON to **`config:schema:<table_name>`**, then publishing the
+override to `custom_schemas_[table_name]` and `table_cache_`. Its boolean API
+remains available to existing C++ callers; `setTableSchemaWithResult()` and
+`patchTableSchemaWithResult()` provide invalid-input, table-not-found, and
+storage-failure categories to callers that need error mapping. PATCH merges
 properties/indexes by name; it can promote a currently cached inferred table
 to a permanent override. It does not first discover an uncached table, and
-omitting a property/index from PATCH does not delete it.
-[`buildCache`](schema_manager.cpp#L1033) replaces the entire discovered table
+omitting a property/index from PATCH does not delete it. Invalid or failed
+patches leave the previous cached and custom schema visible.
+[`buildCache`](schema_manager.cpp#L995) replaces the entire discovered table
 with that override, including its declared indexes and estimated row count;
 it does not reconcile them with existing entities or live index definitions.
 Deleting an override returns to discovery, not deletion of entities/indexes.
-On construction, [`loadCustomSchemas`](schema_manager.cpp#L1441) reloads JSON
-under that key prefix; it parses but does not call `validateSchema` or reconcile
-the persisted suffix with `schema.name`.
+On construction, [`loadCustomSchemas`](schema_manager.cpp#L1585) reloads JSON
+under that key prefix. It rejects invalid JSON shape, schemas that fail
+`validateSchema()`, empty key suffixes, and records whose key suffix does not
+match `schema.name`; each rejected record is logged and omitted from
+`custom_schemas_`. When table data exists, regular discovery remains available
+instead of the invalid override. This does not rewrite, quarantine, or repair
+the persisted record.
 
-**Publication is not a durable transaction:** `saveCustomSchema` returns
-`void` and logs failed `db.put`; PUT/PATCH can still return success and notify
-the changefeed. PATCH edits the live custom record before final validation,
-so a rejected patch can become visible on a later refresh despite leaving the
-current table cache unchanged. Delete erases memory before `db.del` and returns
-true even if deletion fails, allowing the override to reappear on restart.
-The per-instance cache mutex serializes these methods, but does not undo
-validation/persistence failures. Table mutations do not update `rel_cache_`
-until rebuild; rebuild creates `node -> node` relationships for graph-edge
-types, and a non-edge custom override does not remove a relationship already
-inferred earlier in that rebuild. This is a single-operation publication
-problem, distinct from the previously recorded multi-call snapshot gap.
+**Publication is not one atomic recovery transaction:** checked persistence
+precedes local publication. Schema PUT/PATCH/DELETE now use
+`beginDurableTransaction()`, which forces RocksDB synchronous WAL for the
+override write or deletion; acknowledgement therefore survives process and
+power-loss recovery according to that WAL guarantee. A process can still stop
+after the durable storage commit but before local publication; startup reload
+recovers the persisted descriptor. A caller disconnect does not cancel an
+in-progress mutation and leaves the client outcome unknown if the write was
+committed. PUT/PATCH lock the authoritative `config:schema:<table>` key through
+the storage transaction before reading and writing it, so patches from separate
+managers merge against the latest persisted descriptor instead of a stale
+whole-record cache. DELETE checks and locks that storage key, including when the
+calling manager has not previously loaded it. The per-instance cache mutex
+still serializes local publication; other managers converge on the next TTL
+expiry or explicit refresh, not immediately.
+`setTableSchema`/`patchTableSchema` publish `rel_cache_` together with
+`table_cache_` under the write lock: a `graph_edge` override adds or replaces a
+`node -> node` relationship, and a non-edge override erases it. A full rebuild
+produces the same result from persisted overrides. A rebuild atomically swaps
+the validated persisted-override snapshot after a successful complete
+iterator scan; iterator errors retain the previous published snapshot and are
+logged. This establishes bounded eventual read convergence across managers, not
+immediate push notification.
+
+A POSIX process test commits the same synchronous-WAL schema record used by
+`SchemaManager`, stops the writer with `SIGKILL` before any in-memory
+publication, then opens a new manager and verifies table and relationship
+recovery. This tests the storage/publication boundary directly; it does not
+inject a production-only crash hook into the manager.
 
 The HTTP [`PUT/PATCH shims`](../server/http_server.cpp#L17501) additionally
 trigger the optional continuous-learning loop after a successful response.
@@ -271,12 +296,13 @@ metadata service, result envelope, or implicit DDL/reindex path is proposed.
 ## Fehlerpfade und Resilienz
 
 Thread-safety is per interface, not a module-wide guarantee. `SchemaManager`
-uses a shared mutex for cache access, but [`getAllTables` and
-`getDatabaseMetadata`](schema_manager.cpp) release their shared lock for a
-stale cache and leave the write-lock scope before copying cache data. A
-concurrent refresh can therefore modify that data while it is being read.
-This is a source-based race risk, not a reproduced failure; the fix and
-concurrency evidence are tracked in [ROADMAP.md](ROADMAP.md).
+uses a shared mutex for cache access. After a stale-cache rebuild,
+`getTable`, `getAllTables`, `getAllRelationships` and `getDatabaseMetadata`
+copy cache data while still holding the write lock, so a concurrent refresh
+cannot modify the data being read. A focused real SchemaManager/RocksDB test
+exercises concurrent readers with set/patch/refresh (see
+[ROADMAP.md](ROADMAP.md)); it is a regression check, not a representative
+stress or sanitizer result.
 `toJSON()` obtains tables, relationships and metadata in separate calls, so a
 refresh or mutation between them can produce a mixed-generation result; an
 atomic snapshot is not established. Concurrent TTL reconfiguration is also

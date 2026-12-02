@@ -69,8 +69,10 @@ public:
      *   scheduler.initialize(3600, std::move(store));
      * @endcode
      *
-    * @param check_interval_seconds  How often to check for rotation needs.
+    * @param check_interval_seconds Positive interval in seconds; non-positive
+    *        values fail initialization.
     * @param store                   Optional persistence backend (may be nullptr).
+     * @return Error for an invalid interval or an already-running scheduler.
      */
     Result<void> initialize(
         int check_interval_seconds = 3600,
@@ -86,9 +88,12 @@ public:
      * @brief Schedule rotation for a security level
      * 
      * @param level Security level to rotate
-     * @param interval_days Rotation interval in days
+     * @param interval_days Positive rotation interval in days
      * @param auto_rotate Enable automatic rotation
-     * @param callback Callback function for rotation events
+     * @param callback Callback function for rotation events; required when
+     *        @p auto_rotate is true
+     * @return Error for non-positive intervals or callback-less automatic
+     *         rotation; no schedule is registered on failure.
      */
     Result<void> scheduleRotation(
         SecurityLevel level,

@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-21
-Last Updated: 2026-10-31
+Last Updated: 2026-12-01
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -53,15 +53,19 @@ All fallible operational methods return `Result<T>` except the plugin
 
 ## Configuration and runtime wiring
 
-`MultiLevelEncryptedStorage::initialize()` expects JSON with a
-`multi_level_storage.levels` array. Each level uses `name` and `encrypted`.
+`MultiLevelEncryptedStorage::initialize()` expects non-null JSON with a
+`multi_level_storage.levels` array. Missing, duplicate, or structurally invalid
+configuration fails closed; no default writable path is selected. Each level
+uses `name` and `encrypted`.
 Plain levels require `path`; encrypted levels require `encrypted_dir`,
 `mount_point`, and `encryption.key_id`. The `encryption` object is parsed for
 `backend`, `key_provider`, Vault fields, and HSM fields; providers implemented
 by `getKeyProvider()` are `vault`, `hsm`, and `mock`. Although `backend` is
-parsed, the current orchestrator constructs `GocryptfsBackend` directly rather
-than selecting an implementation from that field. A Vault address and HSM
-library path are required for their respective providers.
+parsed, the current orchestrator constructs `GocryptfsBackend` directly and
+rejects any backend other than `gocryptfs` instead of silently ignoring that
+selection. A Vault address and HSM library path are required for their
+respective providers. If level initialization fails, one bounded cleanup pass
+is attempted before `initialize()` returns `false`.
 
 Each encrypted level may contain a `rotation` object, which is parsed into that
 level's `LevelConfig`. The `MultiLevelEncryptedStorage` implementation does not
@@ -79,6 +83,9 @@ Windows in its command/stdin paths. On Linux, availability checks probe
 package identifier with `pkgutil` and may log a warning if it is absent; the
 check still returns success and does not verify a complete mount lifecycle.
 Do not treat this probe as a broad macOS support or compatibility guarantee.
+Child I/O and process waits are bounded. Timeout paths terminate the child
+with a short grace period and forceful fallback; normal command completion
+also has a finite wait before the child is terminated and an error is returned.
 
 ## KDF behavior
 
@@ -100,6 +107,10 @@ fallback, it passes `params_.output_len`, but the fallback uses its fixed
 Evidence: `include/user_storage_encrypted/key_derivation_service.hpp` and
 `src/user_storage_encrypted/key_derivation_service.cpp`.
 
+If `setDeriveKeyFn()` selects an injected KDF, an error or exception is
+returned. No different built-in algorithm is substituted, because silent
+fallback can select incompatible key material for existing data.
+
 Do not treat these implementations as interchangeable for existing data:
 there is no migration or compatibility guarantee in the implementation.
 The exact compatibility of any pre-existing key material must be established
@@ -112,6 +123,11 @@ from its originating configuration.
 enabled and an elapsed interval invoke their callback. The callback receives
 `(level, true, "")`; exceptions are swallowed, then `last_check_ms` is advanced
 and persisted. This is not a callback success/retry protocol.
+
+Scheduler check intervals and rotation intervals must be positive. Automatic
+rotation requires a callback, invalid persisted interval/timestamp state makes
+schedule registration fail, and scheduler thread-start failure is returned to
+the caller. These paths do not start ambiguous schedules or retries.
 
 The helper APIs are not storage-rotation operations:
 
@@ -129,6 +145,13 @@ non-reentrancy restriction is a caller obligation, not a runtime guard;
 re-entering scheduler methods from a callback can deadlock. Do not equate any
 of these scheduler helpers or callbacks with
 `MultiLevelEncryptedStorage::rotateKey()`.
+
+`listUsers()` and `listGroups()` are all-or-error operations: directory
+iteration, record read, and JSON parse errors are returned instead of a
+partial success. `unmountAll()` attempts every configured level once,
+continues after individual errors, and returns an aggregate error identifying
+failed levels. `shutdown()` logs any degraded cleanup state because its plugin
+interface has no return value.
 
 `rotateKey(level)` is a separate, explicit orchestrator operation. It asks the
 provider to rotate first, retrieves the new key, creates and mounts a new
@@ -169,8 +192,8 @@ runtime evidence.
 
 | Contract statement | Current implementation evidence |
 |---|---|
-| Mount is atomic; partial mounts are cleaned and return `kMountFailed` | `GocryptfsBackend::mountContainer()` returns an operational `Result` error if the child command fails; it does not attempt an unmount/rollback on that path. No per-container mutex is present in the backend. |
-| Unmount is attempted on error paths; failure returns `kUnmountFailed` and alerts an operator | `unmountContainer()` returns an operational `Result` error on command failure. `MultiLevelEncryptedStorage::unmountAll()` discards per-level results and returns success; the frozen error enum and operator-alert guarantee are not used by this path. |
+| Mount is atomic; partial mounts are cleaned and return `kMountFailed` | `GocryptfsBackend::mountContainer()` now verifies observed mount state and makes one cleanup attempt if a failed command nevertheless left a mount. It reports cleanup failure in an operational `Result`; the frozen enum is not used, and no per-container mutex establishes serialization. |
+| Unmount is attempted on error paths; failure returns `kUnmountFailed` and alerts an operator | `unmountContainer()` returns an operational `Result` error on command failure. `MultiLevelEncryptedStorage::unmountAll()` aggregates per-level errors and `shutdown()` logs degraded cleanup; the frozen error enum remains a separate surface. |
 | Passphrase and salt are zeroed after derivation/handoff | `KeyDerivationRequest` is not consumed by the operational KDF API. `derive()` clears its temporary concatenated password buffer, but not the caller's master-key or salt inputs. The byte-vector stdin helper clears one temporary hex string on its write paths; it does not clear the input key, the stream's internal buffer, or other key copies. The string stdin overload does not clear its caller-owned input. This does not establish the contract's general zeroing guarantee. |
 | Rotation is transactional and leaves the old key active on failure | `MultiLevelEncryptedStorage::rotateKey()` performs provider rotation, copy, unmount, sequential renames, and remount; several unmount/rollback outcomes are ignored. Remount failure returns after the new directory is installed, with no code rollback and the old directory retained as backup. The contract guarantee is not established. |
 | Backend absence fails closed for all storage operations | `initializeLevel()` propagates `checkAvailability()` failure as an operational `Result` error. The frozen error enum and `isUserStorageEncryptedFailClosed()` predicate are not used, and this check alone does not establish a module-wide fail-closed guarantee for every state or operation. |

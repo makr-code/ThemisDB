@@ -203,6 +203,29 @@ public:
         const std::string& filename = "input.txt"
     );
 
+    /**
+     * @brief Extract a full entity set while preserving workflow failure details.
+     *
+     * Unlike `extractEntitySet()`, a workflow failure is returned as an
+     * error instead of being collapsed into an empty `BaseEntitySet`.
+     * Empty input is a successful empty result.
+     *
+     * @param text UTF-8 text to process; empty input is a successful no-op.
+     * @param mime MIME hint used for workflow selection.
+     * @param filename Filename hint used for workflow selection.
+     * @param source_file_id Stable raw-content identity. Empty when unavailable.
+     * @param source_size_bytes Raw byte count; zero when unavailable.
+     * @return Extracted entity set, or the exact workflow error.
+     * @throws Exceptions from a configured step are not suppressed.
+     */
+    [[nodiscard]] Result<ingestion::BaseEntitySet> extractEntitySetResult(
+        const std::string& text,
+        const std::string& mime     = "text/plain",
+        const std::string& filename = "input.txt",
+        const std::string& source_file_id = "",
+        uint64_t source_size_bytes = 0
+    );
+
     // ── Prometheus metrics ────────────────────────────────────────────────────
 
     /**

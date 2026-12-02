@@ -137,6 +137,32 @@ public:
     };
 
     /**
+     * @brief Failure category for a schema mutation.
+     */
+    enum class SchemaMutationError {
+        none,            ///< Mutation succeeded and was persisted.
+        invalid_input,   ///< The descriptor or patch failed validation.
+        table_not_found, ///< PATCH target was not in the current schema cache.
+        storage_failure  ///< The backing store rejected persistence.
+    };
+
+    /**
+     * @brief Detailed outcome for a schema mutation.
+     */
+    struct SchemaMutationResult {
+        SchemaMutationError error{SchemaMutationError::none};
+        std::string message;
+
+        /**
+         * @brief Check whether the schema mutation was acknowledged.
+         * @return true on success; false for validation, lookup, or storage failure.
+         */
+        [[nodiscard]] bool succeeded() const noexcept {
+            return error == SchemaMutationError::none;
+        }
+    };
+
+    /**
      * @brief Schema snapshot for one relationship or edge type.
      */
     struct RelationshipSchema {
@@ -218,8 +244,10 @@ public:
     /**
      * @brief Force a full schema-cache refresh.
      *
-     * Rescans RocksDB and rebuilds all cached schema views. Call this after
-     * structural changes such as create or drop table operations.
+     * Rescans RocksDB, reloads persisted custom schemas, and rebuilds all
+     * cached schema views. Call this after structural changes such as create
+     * or drop table operations. This also reconciles changes made through
+     * another SchemaManager instance using the same database.
      */
     void refreshCache();
 
@@ -299,22 +327,55 @@ public:
      * @brief Store or replace a custom schema override for a table.
      * @param table_name Table or collection name.
      * @param schema Custom schema definition to persist.
-     * @return true on success, false on validation failure.
+     * @return true only after the schema is persisted; false on validation or
+     *         storage failure, without publishing the candidate.
+     * @note Acknowledged writes use a synchronous WAL transaction.
      */
-    bool setTableSchema(std::string_view table_name, const TableSchema& schema);
+    [[nodiscard]] bool setTableSchema(std::string_view table_name, const TableSchema& schema);
+
+    /**
+     * @brief Store a custom schema and report whether rejection was input or storage related.
+     * @param table_name Table or collection name; must match schema.name.
+     * @param schema Custom schema definition to validate and persist.
+     * @return A success result after persistence, or an invalid_input or
+     *         storage_failure result. Failed mutations do not publish the candidate.
+     * @note Acknowledged writes use a synchronous WAL transaction.
+     */
+    [[nodiscard]] SchemaMutationResult setTableSchemaWithResult(
+        std::string_view table_name,
+        const TableSchema& schema);
 
     /**
      * @brief Apply a partial JSON patch to an existing schema.
      * @param table_name Table or collection name.
      * @param updates JSON object with fields to update.
-     * @return true on success, false if the table is missing or validation fails.
+     * @return true only after the validated patch is persisted; false if the
+     *         table is missing, input is malformed, validation fails, or storage
+     *         rejects the update. Failed patches leave the prior schema visible.
+     * @note Acknowledged writes use a synchronous WAL transaction.
      */
-    bool patchTableSchema(std::string_view table_name, const json& updates);
+    [[nodiscard]] bool patchTableSchema(std::string_view table_name, const json& updates);
+
+    /**
+     * @brief Apply a schema patch and distinguish input, lookup, and storage failures.
+     * @param table_name Table or collection name.
+     * @param updates JSON object with fields to update.
+     * @return A success result after persistence, or invalid_input,
+     *         table_not_found, or storage_failure. Failed patches leave the prior
+     *         schema visible; this operation does not discover uncached tables.
+     * @note Acknowledged writes use a synchronous WAL transaction.
+     */
+    [[nodiscard]] SchemaMutationResult patchTableSchemaWithResult(
+        std::string_view table_name,
+        const json& updates);
 
     /**
      * @brief Delete a persisted custom schema override.
      * @param table_name Table or collection name.
-     * @return true if a custom schema existed and was deleted.
+     * @return true if the persisted custom schema was deleted; false if it does
+     *         not exist or storage rejects deletion. The live schema is retained
+     *         when deletion fails.
+     * @note Acknowledged deletions use a synchronous WAL transaction.
      */
     bool deleteTableSchema(std::string_view table_name);
 
@@ -377,12 +438,7 @@ private:
     void notifySchemaChange(std::string_view table_name, std::string_view event_kind);
 
     /// Load custom schemas from RocksDB
-    void loadCustomSchemas();
-
-    /// Save custom schema to RocksDB
-    /// @param table_name Table name
-    /// @param schema Schema to save
-    void saveCustomSchema(std::string_view table_name, const TableSchema& schema);
+    [[nodiscard]] bool loadCustomSchemas();
 
     /// Compute the adaptive TTL from current per-table mutation rates.
     /// Caller must hold mutation_mutex_.

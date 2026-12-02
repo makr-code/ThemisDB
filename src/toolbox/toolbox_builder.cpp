@@ -248,41 +248,54 @@ std::shared_ptr<IngestionToolbox> ToolboxBuilder::build() {
     // supportedMimeTypes() and register the correct builtin step.
     auto registerFormatStep = [&](std::shared_ptr<ingestion::IFormatExtractor> ext) {
         const auto& mimes = ext->supportedMimeTypes();
-        if (mimes.empty()) return;
+        if (mimes.empty()) {
+            throw std::invalid_argument(
+                "ToolboxBuilder::build(): format extractor reports no supported MIME types");
+        }
 
         // Select step type based on the first supported MIME type
         const std::string& primary = mimes.front();
 
         std::shared_ptr<ingestion::IIngestionStep> step;
+        std::string step_name;
 
         if (primary == "application/pdf") {
             step = ingestion::builtin::createParsePdfStep(ext);
-            (void)reg.registerStep("builtin.parse_pdf", step);
+            step_name = "builtin.parse_pdf";
         } else if (primary.find("vnd.openxmlformats") != std::string::npos ||
                    primary == "application/msword" ||
                    primary == "application/vnd.ms-excel" ||
                    primary == "application/vnd.ms-powerpoint" ||
                    primary.find("opendocument") != std::string::npos) {
             step = ingestion::builtin::createParseOfficeStep(ext);
-            (void)reg.registerStep("builtin.parse_office", step);
+            step_name = "builtin.parse_office";
         } else if (primary.rfind("image/", 0) == 0) {
             step = ingestion::builtin::createParseImageStep(ext);
-            (void)reg.registerStep("builtin.parse_image", step);
+            step_name = "builtin.parse_image";
         } else if (primary == "application/zip" ||
                    primary == "application/x-tar" ||
                    primary == "application/gzip" ||
                    primary == "application/x-7z-compressed") {
             step = ingestion::builtin::createParseArchiveStep(ext);
-            (void)reg.registerStep("builtin.parse_archive", step);
+            step_name = "builtin.parse_archive";
         } else if (primary.rfind("audio/", 0) == 0) {
             step = ingestion::builtin::createParseAudioStep(ext);
-            (void)reg.registerStep("builtin.parse_audio", step);
+            step_name = "builtin.parse_audio";
         } else {
             // Generic text extractor → registers under builtin.parse_format_<name>
-            const std::string step_name =
-                std::string("builtin.parse_format.") + ext->name();
+            step_name = std::string("builtin.parse_format.") + ext->name();
             step = ingestion::builtin::createParsePdfStep(ext); // reuse base
-            (void)reg.registerStep(step_name, step);
+        }
+
+        if (!step || step_name.empty()) {
+            throw std::logic_error(
+                "ToolboxBuilder::build(): failed to classify format extractor");
+        }
+        auto registered = reg.registerStep(step_name, std::move(step));
+        if (!registered) {
+            throw std::logic_error(
+                "ToolboxBuilder::build(): failed to register format step '" +
+                step_name + "': " + registered.error().message());
         }
     };
 
@@ -302,9 +315,9 @@ std::shared_ptr<IngestionToolbox> ToolboxBuilder::build() {
     for (const auto& path : impl_->profile_paths) {
         auto res = engine->loadProfile(path);
         if (!res) {
-            // Non-fatal: log and continue
-            THEMIS_WARN("ToolboxBuilder: failed to load profile '{}': {}",
-                        path, res.error().message());
+            throw std::runtime_error(
+                "ToolboxBuilder::build(): failed to load profile '" + path +
+                "': " + res.error().message());
         }
     }
 
@@ -365,25 +378,13 @@ ToolboxBuilder::BuiltToolbox ToolboxBuilder::buildWithBridges() {
     // Phase 2.3: Wire bridges from optional sinks
     // graph_writer and vector_writer are optional; soft-fail if missing
     if (impl_->graph_writer) {
-        try {
-            out.aql_bridge = std::make_shared<aql::AQLIngestionBridge>(
-                toolbox, impl_->graph_writer);
-        } catch (const std::exception& e) {
-            THEMIS_WARN("ToolboxBuilder::buildWithBridges(): AQLIngestionBridge construction failed: {}",
-                        e.what());
-            // Soft fail: continue without AQL bridge
-        }
+        out.aql_bridge = std::make_shared<aql::AQLIngestionBridge>(
+            toolbox, impl_->graph_writer);
     }
 
     if (impl_->vector_writer || impl_->graph_writer) {
-        try {
-            out.rag_bridge = std::make_shared<rag::RAGIngestionBridge>(
-                toolbox, impl_->vector_writer, impl_->graph_writer);
-        } catch (const std::exception& e) {
-            THEMIS_WARN("ToolboxBuilder::buildWithBridges(): RAGIngestionBridge construction failed: {}",
-                        e.what());
-            // Soft fail: continue without RAG bridge
-        }
+        out.rag_bridge = std::make_shared<rag::RAGIngestionBridge>(
+            toolbox, impl_->vector_writer, impl_->graph_writer);
     }
 
     return out;
@@ -391,4 +392,3 @@ ToolboxBuilder::BuiltToolbox ToolboxBuilder::buildWithBridges() {
 
 } // namespace toolbox
 } // namespace themis
-

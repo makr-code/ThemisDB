@@ -1,9 +1,13 @@
-# IMAGE_ANALYSIS DOXYGEN
+# Archived Image Analysis Doxygen Snapshot
+
+> Archived 2026-12-01: this generated snapshot contains machine-local Windows
+> paths and is not current module evidence. Regenerate Doxygen artifacts rather
+> than citing symbol counts or line references from this file.
 
 Author: ThemisDB Contributors
 Created: 2026-09-20
-Last Updated: 2026-09-20
-Status: active
+Last Updated: 2026-12-01
+Status: archived
 
 ## Source
 - This file is generated from module-scoped Doxygen XML.
@@ -884,4 +888,3 @@ Status: active
   - `effective_conf` (float): Input parameter.
 - Return: Return value.
 - Details: image_data Input parameter. effective_conf Input parameter. Return value. Calls: preprocess(), Ort::MemoryInfo::CreateCpu(), data(), size(), c_str(), Run(), std::string(), what().
-

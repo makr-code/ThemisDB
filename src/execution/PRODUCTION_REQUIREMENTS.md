@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-21"
-Last Updated: "2026-11-19"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -52,6 +52,9 @@ It applies to:
 ## Operational Requirements
 
 - Expose overload outcomes (`enqueue()==0`, `submit()==false`, shed counts) to the surrounding service diagnostics.
+- Configure `shed_threshold` no higher than an actionable queue depth. Its
+  default (`5000`) is above the default scheduler capacity (`1000`), so the
+  current default configuration can fill before LOW-priority shedding occurs.
 - Keep queue limits aligned with upstream retry behavior; repeated blind retries can turn bounded rejection into external overload amplification.
 - Ensure task bodies are exception-safe even though the pool catches exceptions; repeated task failure still indicates an application-level production defect.
 - Re-run focused scheduler/thread-pool validation after any change to server wiring, queue limits, or thread counts.

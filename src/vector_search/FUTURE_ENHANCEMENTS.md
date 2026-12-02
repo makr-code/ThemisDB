@@ -49,7 +49,8 @@ Exact model backend not verifiable from final document text alone.
   its contract), and define behavior for currently unused `index_name` and
   `ef_search` fields before advertising them as functional configuration.
 - Retain focused regression coverage for direct and manager-owned batch
-  dimension/finite-value validation, and add backend-output numerical checks.
+  validation across mutation overloads, mismatched dimensions, and NaN/Inf
+  values, and add backend-output numerical checks.
 - Validate the current distributed-index behavior, including the hash-based
   `RANGE` alias, shard balancing, and behavior after a shard failure.
 - Define a migration and recovery plan before changing persisted index formats
@@ -60,14 +61,13 @@ Exact model backend not verifiable from final document text alone.
 - Run the repository-supported focused CTest selection after configuring and
   building the test targets.
 - Treat a CTest invocation that reports `No tests were found!` as missing
-  evidence, not a pass; the 2026-11-11 `windows-release` invocation had no
-  registered tests in this checkout.
+  evidence, not a pass; use and retain a test-enabled preset.
 - Keep the flat-index stress/soak fixtures labeled as fixture-level evidence.
 - Add or identify integration coverage that exercises `VectorIndexManager`
   against RocksDB for lifecycle, search, persistence, and recovery.
-- Add/retain tests that distinguish direct and manager-owned validation from
-  external `WriteBatchWrapper`/MVCC rejection, and exercise field-specific
-  routing if implemented.
+- Add or identify tests that distinguish manager-owned direct/batch validation
+  from rejected external `WriteBatchWrapper` and MVCC writes, and exercise
+  field-specific routing if implemented.
 - Validate distributed work with partition, empty-shard, removal, and failure
   cases before asserting deployment readiness.
 

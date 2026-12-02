@@ -5,7 +5,17 @@
 #include <filesystem>
 #include <chrono>
 #include <thread>
+#include <atomic>
+#include <vector>
 #include <cstdlib>
+
+#if defined(__unix__) || defined(__APPLE__)
+#include <cerrno>
+#include <csignal>
+#include <poll.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 #include "metadata/schema_manager.h"
 #include "storage/rocksdb_wrapper.h"
@@ -52,6 +62,28 @@ protected:
     std::unique_ptr<RocksDBWrapper> db_;
     std::unique_ptr<SecondaryIndexManager> index_mgr_;
 };
+
+namespace {
+SchemaManager::TableSchema makeSchemaOfType(const std::string& name, const std::string& type) {
+    SchemaManager::TableSchema schema;
+    schema.name = name;
+    schema.type = type;
+    SchemaManager::PropertyInfo prop;
+    prop.name = "weight";
+    prop.type = "double";
+    schema.properties.push_back(prop);
+    return schema;
+}
+
+bool hasRelationship(SchemaManager& mgr, const std::string& name) {
+    for (const auto& rel : mgr.getAllRelationships()) {
+        if (rel.name == name) {
+            return true;
+        }
+    }
+    return false;
+}
+}  // namespace
 
 // ============================================================================
 // Basic Functionality Tests
@@ -176,7 +208,11 @@ TEST_F(SchemaManagerTest, GetTableByName) {
 }
 
 TEST_F(SchemaManagerTest, IndexDiscovery) {
+#if defined(_WIN32)
     _putenv_s("THEMIS_SCHEMA_INDEX_FALLBACK_PROBE", "1");
+#else
+    setenv("THEMIS_SCHEMA_INDEX_FALLBACK_PROBE", "1", 1);
+#endif
 
     // Insert test data
     BaseEntity user1 = BaseEntity::fromFields("u1", {
@@ -215,7 +251,11 @@ TEST_F(SchemaManagerTest, IndexDiscovery) {
     EXPECT_TRUE(name_indexed) << "name property should be marked as indexed";
     EXPECT_TRUE(email_indexed) << "email property should be marked as indexed";
 
+#if defined(_WIN32)
     _putenv_s("THEMIS_SCHEMA_INDEX_FALLBACK_PROBE", "");
+#else
+    unsetenv("THEMIS_SCHEMA_INDEX_FALLBACK_PROBE");
+#endif
 }
 
 // ============================================================================
@@ -509,6 +549,223 @@ TEST_F(SchemaManagerTest, CustomSchemaPersistedAcrossInstances) {
     }
 }
 
+TEST_F(SchemaManagerTest, AcknowledgedCustomSchemaSurvivesDatabaseReopen) {
+    const auto db_path = makeTempDbPath("test_schema_mgr_reopen_");
+    RocksDBWrapper::Config config;
+    config.db_path = db_path;
+    config.enable_blobdb = false;
+
+    {
+        RocksDBWrapper storage(config);
+        ASSERT_TRUE(storage.open());
+        SecondaryIndexManager index_manager(storage);
+        SchemaManager schema_manager(storage, &index_manager);
+
+        const auto schema = makeSchemaOfType("durable_edge", "graph_edge");
+        ASSERT_TRUE(schema_manager.setTableSchema("durable_edge", schema));
+        storage.close();
+    }
+
+    RocksDBWrapper reopened(config);
+    ASSERT_TRUE(reopened.open());
+    {
+        SecondaryIndexManager reopened_indexes(reopened);
+        SchemaManager reloaded_manager(reopened, &reopened_indexes);
+        const auto table = reloaded_manager.getTable("durable_edge");
+        ASSERT_TRUE(table.has_value());
+        EXPECT_EQ(table->type, "graph_edge");
+        EXPECT_TRUE(hasRelationship(reloaded_manager, "durable_edge"));
+    }
+    reopened.close();
+    std::filesystem::remove_all(db_path);
+}
+
+#if defined(__unix__) || defined(__APPLE__)
+TEST_F(SchemaManagerTest, ProcessStopAfterDurableCommitRecoversOverride) {
+    // Avoid forking a process with a live RocksDB handle inherited from the
+    // fixture. This test owns a separate crash/reopen database.
+    index_mgr_.reset();
+    db_->close();
+
+    const auto db_path = makeTempDbPath("test_schema_mgr_crash_");
+    int control[2] = {-1, -1};
+    ASSERT_EQ(::pipe(control), 0);
+
+    const pid_t child = ::fork();
+    ASSERT_GE(child, 0);
+    if (child == 0) {
+        ::close(control[0]);
+
+        RocksDBWrapper::Config config;
+        config.db_path = db_path;
+        config.enable_blobdb = false;
+        RocksDBWrapper storage(config);
+        if (!storage.open()) {
+            ::_exit(101);
+        }
+
+        auto transaction = storage.beginDurableTransaction();
+        if (!transaction || !transaction->isActive()) {
+            ::_exit(102);
+        }
+        const auto schema = makeSchemaOfType("crash_edge", "graph_edge");
+        const std::string key = "config:schema:crash_edge";
+        const std::string value = schema.toJSON().dump();
+        if (!transaction->getForUpdate(key) ||
+            !transaction->put(
+                key, std::vector<uint8_t>(value.begin(), value.end())) ||
+            !transaction->commit()) {
+            transaction->rollback();
+            ::_exit(103);
+        }
+
+        constexpr char committed = 'C';
+        if (::write(control[1], &committed, 1) != 1) {
+            ::_exit(104);
+        }
+        // Do not close the database or publish an in-memory schema. The parent
+        // kills this process at the durable-commit/pre-publication boundary.
+        ::pause();
+        ::_exit(105);
+    }
+
+    ::close(control[1]);
+    char marker = '\0';
+    pollfd descriptor{control[0], POLLIN, 0};
+    const int ready = ::poll(&descriptor, 1, 15000);
+    const ssize_t bytes_read =
+        ready > 0 ? ::read(control[0], &marker, 1) : 0;
+    ::close(control[0]);
+
+    const int kill_result = ::kill(child, SIGKILL);
+    int status = 0;
+    pid_t waited = -1;
+    do {
+        waited = ::waitpid(child, &status, 0);
+    } while (waited < 0 && errno == EINTR);
+
+    ASSERT_GT(ready, 0);
+    ASSERT_EQ(bytes_read, 1);
+    ASSERT_EQ(marker, 'C');
+    ASSERT_EQ(kill_result, 0);
+    ASSERT_EQ(waited, child);
+    ASSERT_TRUE(WIFSIGNALED(status));
+    ASSERT_EQ(WTERMSIG(status), SIGKILL);
+
+    RocksDBWrapper::Config config;
+    config.db_path = db_path;
+    config.enable_blobdb = false;
+    RocksDBWrapper reopened(config);
+    ASSERT_TRUE(reopened.open());
+    {
+        SecondaryIndexManager indexes(reopened);
+        SchemaManager recovered(reopened, &indexes);
+        const auto table = recovered.getTable("crash_edge");
+        ASSERT_TRUE(table.has_value());
+        EXPECT_EQ(table->type, "graph_edge");
+        EXPECT_TRUE(hasRelationship(recovered, "crash_edge"));
+    }
+    reopened.close();
+    std::filesystem::remove_all(db_path);
+}
+#endif
+
+TEST_F(SchemaManagerTest, ExistingManagerConvergesOnOtherManagerMutations) {
+    SchemaManager writer(*db_, index_mgr_.get());
+    SchemaManager observer(*db_, index_mgr_.get());
+    observer.setCacheTTL(std::chrono::seconds(0));
+
+    EXPECT_FALSE(observer.getTable("shared_schema").has_value());
+
+    ASSERT_TRUE(writer.setTableSchema(
+        "shared_schema",
+        makeSchemaOfType("shared_schema", "graph_edge")));
+
+    const auto created = observer.getTable("shared_schema");
+    ASSERT_TRUE(created.has_value());
+    EXPECT_EQ(created->type, "graph_edge");
+    EXPECT_TRUE(hasRelationship(observer, "shared_schema"));
+
+    ASSERT_TRUE(writer.patchTableSchema(
+        "shared_schema",
+        json{{"properties", json::array({
+            {{"name", "writer_only"}, {"type", "string"}}
+        })}}));
+    ASSERT_TRUE(observer.patchTableSchema(
+        "shared_schema",
+        json{{"properties", json::array({
+            {{"name", "observer_only"}, {"type", "integer"}}
+        })}}));
+
+    const auto updated = observer.getTable("shared_schema");
+    ASSERT_TRUE(updated.has_value());
+    const auto hasProperty = [&updated](const std::string& name) {
+        return std::any_of(
+            updated->properties.begin(),
+            updated->properties.end(),
+            [&](const SchemaManager::PropertyInfo& prop) { return prop.name == name; });
+    };
+    EXPECT_TRUE(hasProperty("writer_only"));
+    EXPECT_TRUE(hasProperty("observer_only"));
+
+    ASSERT_TRUE(writer.patchTableSchema(
+        "shared_schema",
+        json{{"type", "document"}}));
+    const auto retyped = observer.getTable("shared_schema");
+    ASSERT_TRUE(retyped.has_value());
+    EXPECT_EQ(retyped->type, "document");
+    EXPECT_FALSE(hasRelationship(observer, "shared_schema"));
+
+    ASSERT_TRUE(writer.deleteTableSchema("shared_schema"));
+    EXPECT_FALSE(observer.getTable("shared_schema").has_value());
+    EXPECT_FALSE(hasRelationship(observer, "shared_schema"));
+
+    SchemaManager stale_deleter(*db_, index_mgr_.get());
+    ASSERT_TRUE(writer.setTableSchema(
+        "stale_delete",
+        makeSchemaOfType("stale_delete", "relational")));
+    EXPECT_TRUE(stale_deleter.deleteTableSchema("stale_delete"));
+    writer.refreshCache();
+    EXPECT_FALSE(writer.getTable("stale_delete").has_value());
+}
+
+TEST_F(SchemaManagerTest, InvalidPersistedOverridesDoNotReplaceDiscoveredSchemas) {
+    const auto putSchemaJson = [this](const std::string& table,
+                                     const std::string& value) {
+        const auto key = "config:schema:" + table;
+        const std::vector<uint8_t> bytes(value.begin(), value.end());
+        return db_->put(key, bytes);
+    };
+
+    ASSERT_TRUE(db_->put(
+        "mismatched:row1",
+        BaseEntity::fromFields("row1", {{"observed", std::string("value")}}).serialize()));
+    ASSERT_TRUE(db_->put(
+        "invalid:row1",
+        BaseEntity::fromFields("row1", {{"observed", std::string("value")}}).serialize()));
+    ASSERT_TRUE(db_->put(
+        "wrong_shape:row1",
+        BaseEntity::fromFields("row1", {{"observed", std::string("value")}}).serialize()));
+    ASSERT_TRUE(putSchemaJson("mismatched",
+        R"({"name":"other","type":"document","properties":[],"indexes":[]})"));
+    ASSERT_TRUE(putSchemaJson("invalid",
+        R"({"name":"invalid","type":"unsupported","properties":[],"indexes":[]})"));
+    ASSERT_TRUE(putSchemaJson("wrong_shape",
+        R"({"name":"wrong_shape","type":3,"properties":[],"indexes":[]})"));
+    ASSERT_TRUE(putSchemaJson("malformed", R"({"name":)"));
+
+    SchemaManager schema_mgr(*db_, index_mgr_.get());
+
+    for (const auto& table_name : {"mismatched", "invalid", "wrong_shape"}) {
+        const auto table = schema_mgr.getTable(table_name);
+        ASSERT_TRUE(table.has_value()) << table_name;
+        EXPECT_EQ(table->name, table_name);
+        ASSERT_EQ(table->properties.size(), 1);
+        EXPECT_EQ(table->properties.front().name, "observed");
+    }
+    EXPECT_FALSE(schema_mgr.getTable("malformed").has_value());
+}
+
 TEST_F(SchemaManagerTest, PatchSchemaAddProperty) {
     SchemaManager schema_mgr(*db_, index_mgr_.get());
     
@@ -572,6 +829,64 @@ TEST_F(SchemaManagerTest, PatchSchemaUpdateType) {
     auto table_opt = schema_mgr.getTable("records");
     ASSERT_TRUE(table_opt.has_value());
     EXPECT_EQ(table_opt->type, "document");
+}
+
+TEST_F(SchemaManagerTest, InvalidPatchLeavesPublishedSchemaUnchanged) {
+    SchemaManager schema_mgr(*db_, index_mgr_.get());
+
+    SchemaManager::TableSchema schema;
+    schema.name = "accounts";
+    schema.type = "relational";
+    SchemaManager::PropertyInfo prop;
+    prop.name = "id";
+    prop.type = "integer";
+    schema.properties.push_back(prop);
+    ASSERT_TRUE(schema_mgr.setTableSchema("accounts", schema));
+
+    nlohmann::json updates;
+    updates["type"] = "unsupported";
+    EXPECT_FALSE(schema_mgr.patchTableSchema("accounts", updates));
+
+    auto table = schema_mgr.getTable("accounts");
+    ASSERT_TRUE(table.has_value());
+    EXPECT_EQ(table->type, "relational");
+    EXPECT_EQ(table->properties.size(), 1);
+}
+
+TEST_F(SchemaManagerTest, SchemaNameMustMatchMutationKey) {
+    SchemaManager schema_mgr(*db_, index_mgr_.get());
+
+    SchemaManager::TableSchema schema;
+    schema.name = "other";
+    schema.type = "relational";
+    EXPECT_FALSE(schema_mgr.setTableSchema("accounts", schema));
+    EXPECT_FALSE(schema_mgr.getTable("accounts").has_value());
+}
+
+TEST_F(SchemaManagerTest, FailedStorageWriteDoesNotPublishSchema) {
+    SchemaManager schema_mgr(*db_, index_mgr_.get());
+    db_->close();
+
+    SchemaManager::TableSchema schema;
+    schema.name = "unpersisted";
+    schema.type = "relational";
+    EXPECT_FALSE(schema_mgr.setTableSchema("unpersisted", schema));
+    EXPECT_FALSE(schema_mgr.getTable("unpersisted").has_value());
+}
+
+TEST_F(SchemaManagerTest, FailedStorageDeleteRetainsPublishedSchema) {
+    SchemaManager schema_mgr(*db_, index_mgr_.get());
+
+    SchemaManager::TableSchema schema;
+    schema.name = "retained";
+    schema.type = "relational";
+    ASSERT_TRUE(schema_mgr.setTableSchema("retained", schema));
+    db_->close();
+
+    EXPECT_FALSE(schema_mgr.deleteTableSchema("retained"));
+    auto table = schema_mgr.getTable("retained");
+    ASSERT_TRUE(table.has_value());
+    EXPECT_EQ(table->name, "retained");
 }
 
 TEST_F(SchemaManagerTest, PatchNonExistentTable) {
@@ -1014,3 +1329,143 @@ TEST_F(SchemaManagerTest, RecordMutationMultipleTablesIndependent) {
         << "Effective TTL must respect the configured minimum";
 }
 
+// ============================================================================
+// META-CONTRACT-02: relation-cache coherence and concurrent metadata reads
+// ============================================================================
+
+TEST_F(SchemaManagerTest, SetSchemaRetypesRelationshipCache) {
+    SchemaManager mgr(*db_, index_mgr_.get());
+
+    ASSERT_TRUE(mgr.setTableSchema("follows", makeSchemaOfType("follows", "graph_edge")));
+    EXPECT_TRUE(hasRelationship(mgr, "follows")) << "graph_edge override must publish a relationship";
+
+    ASSERT_TRUE(mgr.setTableSchema("follows", makeSchemaOfType("follows", "relational")));
+    EXPECT_FALSE(hasRelationship(mgr, "follows")) << "non-edge override must retract the relationship";
+    auto table = mgr.getTable("follows");
+    ASSERT_TRUE(table.has_value());
+    EXPECT_EQ(table->type, "relational");
+
+    ASSERT_TRUE(mgr.setTableSchema("follows", makeSchemaOfType("follows", "graph_edge")));
+    EXPECT_TRUE(hasRelationship(mgr, "follows"));
+
+    // Coherence must survive a full rebuild from persisted overrides.
+    mgr.refreshCache();
+    EXPECT_TRUE(hasRelationship(mgr, "follows"));
+}
+
+TEST_F(SchemaManagerTest, PatchSchemaRetypesRelationshipCache) {
+    SchemaManager mgr(*db_, index_mgr_.get());
+
+    ASSERT_TRUE(mgr.setTableSchema("likes", makeSchemaOfType("likes", "relational")));
+    EXPECT_FALSE(hasRelationship(mgr, "likes"));
+
+    ASSERT_TRUE(mgr.patchTableSchema("likes", json{{"type", "graph_edge"}}));
+    EXPECT_TRUE(hasRelationship(mgr, "likes")) << "patching to graph_edge must add a relationship";
+
+    ASSERT_TRUE(mgr.patchTableSchema("likes", json{{"type", "document"}}));
+    EXPECT_FALSE(hasRelationship(mgr, "likes")) << "patching away from graph_edge must remove it";
+
+    mgr.refreshCache();
+    EXPECT_FALSE(hasRelationship(mgr, "likes"));
+}
+
+TEST_F(SchemaManagerTest, ConcurrentMetadataReadsWithSetPatchRefresh) {
+    SchemaManager mgr(*db_, index_mgr_.get());
+    mgr.setCacheTTL(std::chrono::seconds(0));  // force stale-cache rebuild branches
+
+    ASSERT_TRUE(mgr.setTableSchema("edge_a", makeSchemaOfType("edge_a", "graph_edge")));
+
+    std::atomic<bool> stop{false};
+    std::atomic<int> failures{0};
+    std::vector<std::thread> threads;
+
+    for (int r = 0; r < 4; ++r) {
+        threads.emplace_back([&] {
+            while (!stop.load()) {
+                auto tables = mgr.getAllTables();
+                auto meta = mgr.getDatabaseMetadata();
+                auto rels = mgr.getAllRelationships();
+                auto one = mgr.getTable("edge_a");
+                if (!one.has_value() || meta.version.empty()) {
+                    failures.fetch_add(1);
+                }
+                // Relationship cache must never name a table that is not an edge.
+                for (const auto& rel : rels) {
+                    if (rel.name.empty()) {
+                        failures.fetch_add(1);
+                    }
+                }
+                (void)tables;
+            }
+        });
+    }
+    threads.emplace_back([&] {
+        for (int i = 0; i < 100; ++i) {
+            const char* type = (i % 2 == 0) ? "graph_edge" : "relational";
+            if (!mgr.setTableSchema("edge_a", makeSchemaOfType("edge_a", type))) {
+                failures.fetch_add(1);
+            }
+            if (!mgr.patchTableSchema("edge_a", json{{"type", "graph_edge"}})) {
+                failures.fetch_add(1);
+            }
+        }
+    });
+    threads.emplace_back([&] {
+        for (int i = 0; i < 100; ++i) {
+            mgr.refreshCache();
+        }
+    });
+
+    threads[threads.size() - 2].join();
+    threads[threads.size() - 1].join();
+    stop.store(true);
+    for (size_t i = 0; i + 2 < threads.size(); ++i) {
+        threads[i].join();
+    }
+
+    EXPECT_EQ(failures.load(), 0);
+    // Last writer in the setter loop was a patch to graph_edge.
+    EXPECT_TRUE(hasRelationship(mgr, "edge_a"));
+}
+
+TEST_F(SchemaManagerTest, HighCardinalityOverrideRefreshAndConcurrency) {
+    constexpr std::size_t kTables = 1000;
+    SchemaManager mgr(*db_, index_mgr_.get());
+    mgr.setCacheTTL(std::chrono::seconds(0));
+
+    for (std::size_t i = 0; i < kTables; ++i) {
+        const auto name = "high_card_" + std::to_string(i);
+        ASSERT_TRUE(mgr.setTableSchema(
+            name,
+            makeSchemaOfType(name, i % 2 == 0 ? "graph_edge" : "document")));
+    }
+
+    std::atomic<std::size_t> observed{0};
+    std::atomic<int> failures{0};
+    std::thread reader([&] {
+        for (int round = 0; round < 10; ++round) {
+            auto tables = mgr.getAllTables();
+            if (tables.size() < kTables) {
+                failures.fetch_add(1);
+            }
+            observed.store(tables.size());
+            auto relationships = mgr.getAllRelationships();
+            if (relationships.size() != kTables / 2) {
+                failures.fetch_add(1);
+            }
+        }
+    });
+
+    for (std::size_t i = 0; i < kTables; i += 10) {
+        const auto name = "high_card_" + std::to_string(i);
+        ASSERT_TRUE(mgr.patchTableSchema(
+            name,
+            json{{"properties", json::array({
+                {{"name", "revision"}, {"type", "integer"}}
+            })}}));
+    }
+    reader.join();
+
+    EXPECT_EQ(failures.load(), 0);
+    EXPECT_GE(observed.load(), kTables);
+}

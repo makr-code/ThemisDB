@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -26,14 +26,17 @@ Exact model backend not verifiable from final document text alone.
 ## What is registered
 
 When `THEMIS_PLUGIN_IMAGE_ANALYSIS_ONNX` is enabled, this directory's
-`CMakeLists.txt` globs `test_*_focused.cpp` and registers one executable/CTest
-entry for each matching file. The three matching files in this checkout are:
+`CMakeLists.txt` globs local `test_*_focused.cpp` files and appends two
+root-level ONNX CLIP suites. It registers one executable/CTest entry for each
+of the five resulting sources:
 
 | Source | Named cases | What they check |
 |---|---:|---|
 | `test_onnx_clip_golden_embeddings_focused.cpp` | 12 (`OCP_IT_01..12`) | Initialization/readiness; generated-byte reference vectors; configured dimensions and normalization; repeatability, batch equivalence, statistics, and concurrent calls. |
 | `test_onnx_clip_hot_swap_focused.cpp` | 12 (`OCP_HS_01..12`) | Reload/readiness and generated-input request checks; not ONNX model replacement. |
 | `test_onnx_clip_mmap_focused.cpp` | 12 (`OCP_MM_01..12`) | Best-effort mapping of generated mock files and reference-vector behavior; the memory-labelled cases do not establish memory savings. |
+| `../test_onnx_clip_plugin.cpp` | 26 (`ONNXClipPluginTest.*`) | Shared plugin lifecycle, deterministic embedding, text, counters, and integrity-contract checks. |
+| `../test_onnx_clip_plugin_contract_hardening_focused.cpp` | 24 (`OnnxClipContractHardeningTest.*`) | Interface hardening, fail-closed configuration, degraded labeling, state preservation, bounds, counters, and integrity fallback tests. |
 
 These are source-defined test cases, not a record that they have been built or
 passed. The golden test's `ViT-B/32` and `ViT-L/14` names are configuration

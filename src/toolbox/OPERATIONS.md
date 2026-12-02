@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -17,7 +17,7 @@ Human_Author: "ThemisDB Team"
 ## Startup and lifecycle
 
 - Construct the toolbox after its workflow dependencies and backends are available.
-- Load profiles with `ToolboxBuilder`, then verify profile-load warnings; failures are non-fatal to `build()`.
+- Treat `ToolboxBuilder::build()` as a validation gate. Invalid explicitly requested profiles and duplicate format registrations throw; do not deploy an object from a failed build.
 - If using global access, call `ToolboxRegistry::initialize()` once during serialized startup before serving requests. `isInitialized()` is suitable for a readiness check.
 - Do not use `ToolboxRegistry::reset()` as a production recovery mechanism while requests may be active. A replacement instance can be initialized through the host's controlled reconfiguration path.
 - Configure and keep each `ToolboxBuilder` on one thread; it is single-use.

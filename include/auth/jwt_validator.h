@@ -96,6 +96,9 @@ public:
      * @brief Parse And Validate.
      * @param[in] token Input parameter.
      * @return Return value.
+     * @throws AuthException with JWT_JWKS_FETCH_FAILED when fresh signing keys
+     *         cannot be obtained, including a single-flight refresh timeout.
+     * @throws std::runtime_error for an invalid credential.
      */
     JWTClaims parseAndValidate(const std::string& token);
 

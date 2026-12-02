@@ -38,11 +38,13 @@ Core lifecycle functions and declarations:
 - `Status saveIndex(const std::string& directory) const`
 - `Status loadIndex(const std::string& directory)`
 
-Entity mutation is available as direct-commit, external `WriteBatchWrapper`,
-external `TransactionWrapper`, and manager-owned batch APIs. Each returns
-`Status`. Direct-commit and manager-owned batch writes validate the configured
-dimension and reject non-finite (`NaN`/`Inf`) values. External batch and MVCC
-overloads reject before mutation until commit-aware publication is available.
+Entity mutation is available as direct-commit, `WriteBatchWrapper`, and
+`TransactionWrapper` overloads of `addEntity`, `updateEntity`, and `removeByPk`.
+Each returns `Status`. Manager-owned direct and batch add/update writes call
+`detail::validateVectorWrite`, which requires the `embedding` field, a matching
+dimension, and finite values. External `WriteBatchWrapper` and MVCC mutation
+overloads are intentionally rejected until commit-aware publication exists;
+they do not stage or mutate vector state.
 
 ### Status and search model
 
@@ -155,8 +157,8 @@ The API expects the following invariants to hold:
 A caller should treat the following as expected failure cases rather than as hidden non-failures:
 
 - query dimension mismatch,
-- query and manager-owned write vector-dimension mismatch,
-- malformed input vectors,
+- manager-owned write vector-dimension mismatch,
+- malformed or non-finite input vectors,
 - unsupported advanced backend configuration (for example unsupported DiskANN,
   missing DiskANN path, or advanced index load/init failure),
 - storage drift requiring rebuild or reindex,
@@ -168,8 +170,12 @@ longer degrade to unfiltered success. Pre-filtered paths require a
 failures or unsupported pre-filter operators return errors instead of unfiltered
 success.
 
+Manager-owned write paths reject NaN/Inf values through
+`detail::validateVectorWrite`. Focused test execution for every overload remains
+an evidence task; the existence of validation code alone is not a test result.
+
 ## Conclusion
 
 These descriptions reflect the current shared-index implementation, including
-the field-routing and direct-commit dimension-validation gaps above; they are
-not guarantees of production readiness.
+the field-routing and validation-evidence gaps above; they are not guarantees of
+production readiness.

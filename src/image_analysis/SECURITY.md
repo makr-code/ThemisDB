@@ -12,7 +12,7 @@
 
 Exact model backend not verifiable from final document text alone.
 
-<!-- Status: source review: 2026-10-31; security tests not run -->
+<!-- Status: source review: 2026-12-01; security tests not run -->
 <!-- Links: README.md · ARCHITECTURE.md · ROADMAP.md -->
 
 Report vulnerabilities via the project-level `SECURITY.md` in the repository root.

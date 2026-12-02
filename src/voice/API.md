@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -27,17 +27,27 @@ Human_Author: "ThemisDB Team"
 | [`voice_intent_detector.h`](../../include/voice/voice_intent_detector.h) — `VoiceIntentDetector` | Maps transcript text to intent and named entities. Low confidence or timeout can yield `UNKNOWN`; callers should inspect confidence and `requires_context`. |
 | [`voice_auth.h`](../../include/voice/voice_auth.h) — `VoiceBiometricAuthenticator` | Enrolls one profile per user, performs 1:1 verification or candidate-limited 1:N identification, and combines liveness plus verification in `authenticate`. Enrollment and authentication return explicit failure results; biometric checks are not a replacement for application authorization. |
 | [`voice_security.h`](../../include/voice/voice_security.h) — `VoiceSecurityManager` | Provides PII redaction, consent records, audit events, rate-limiting helpers, data export/deletion operations, and security statistics. Callers must persist/secure data at the application boundary where required; this class's in-memory state is not a durable compliance ledger. |
+| [`voice_error_handler.h`](../../include/voice/voice_error_handler.h) — `VoiceCircuitBreaker`, `VoiceRetryHandler` | Provides bounded retry and circuit recovery. Invalid thresholds, delays, or multipliers are rejected; HALF_OPEN admission permits one recorded probe at a time. |
 
 ## Streaming contract
 
 `VoiceStreamingSession::Config` defaults to 16 kHz mono PCM16, partial results enabled, a 64 KiB maximum frame, and a 600-second maximum duration. `origin_allowlist` is unrestricted when empty; when populated, `checkOrigin` requires an exact, case-sensitive match, so normalize the origin before checking it. PCM16 frames must align to sample/channel boundaries. `sendAudioChunk` returns an empty partial result when no result is available or input is rejected; use the registered error callback to observe rejections.
 
-The implementation's default browser transcript is placeholder text unless a partial transcription backend is injected, and the final transcript path is also placeholder-based. Do not treat either result as recognized speech without a real backend integration. See [`IMPLEMENTATION.md`](IMPLEMENTATION.md).
+Browser compatibility placeholders are explicitly marked with
+`degraded=true` and a non-sensitive `degradation_reason`. Injected
+transcription backends receive both partial and final calls. TTS is emitted only
+through an injected synthesis backend for a non-degraded final transcript;
+missing, throwing, or empty providers report an error and emit no synthetic
+audio. Do not treat degraded results as recognized speech. See
+[`IMPLEMENTATION.md`](IMPLEMENTATION.md).
 
 ## Session and result semantics
 
 - The session manager uses `ACTIVE`, `IDLE`, `EXPIRED`, `CLOSING`, and `TERMINATED` states; unknown session IDs report `TERMINATED` via `getSessionState`.
 - Manager APIs return snapshots or value results; an empty `session_id`, `nullopt`, `false`, no matches, or `UNKNOWN` represents a failed/not-found/low-confidence outcome according to the method.
+- `VoiceIntentDetector` rejects invalid confidence and timeout configuration.
+  Empty, low-confidence, exception, and timeout outcomes remain `UNKNOWN` with
+  confidence zero rather than being promoted to an actionable category.
 - [`VOICE_SESSION_CONTRACT.md`](../../include/voice/VOICE_SESSION_CONTRACT.md)
   is a historical, non-normative snapshot and contains claims not established
   by current source. Use current public header comments and implementations for

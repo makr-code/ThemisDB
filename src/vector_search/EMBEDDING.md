@@ -31,18 +31,20 @@ This means the embedding representation is treated as a schema-level property of
 
 ## Input validation boundaries
 
-Validation differs by API overload. The current source establishes that:
+Validation differs by API ownership. The current source establishes that:
 
 - initialization rejects an empty namespace, non-positive dimension, and
   non-positive HNSW tuning values,
-- direct-commit and manager-owned batch writes validate dimension and reject
-  non-finite values,
+- manager-owned direct and batch writes call `detail::validateVectorWrite`,
+  which requires the `embedding` field, the configured dimension, and finite
+  values,
 - external `WriteBatchWrapper` and `TransactionWrapper` overloads reject before
   mutation because commit-aware publication is not implemented,
 - KNN, filtered KNN, and radius paths reject dimension mismatch and non-finite
   query values.
 
-Metric selection is an initialization setting, not a per-query argument.
+Focused overload-level regression execution remains open evidence. Metric
+selection is an initialization setting, not a per-query argument.
 
 ## Storage and persistence model
 
@@ -105,6 +107,7 @@ The most important embedding-related failure domains include:
 
 - dimension mismatch and non-finite vector/query values,
 - unavailable advanced backend support,
+- missing overload-level regression execution,
 - stale index metadata after updates or deletes,
 - resource exhaustion under large batches or long-running ANN rebuilds.
 
@@ -114,7 +117,8 @@ The repository treats these as explicit failure modes rather than hidden degrada
 
 When modifying embedding-related behavior, validate the following invariants:
 
-1. verify dimension compatibility separately for each insertion overload,
+1. retain tests for dimension and finite-value validation on each manager-owned
+   insertion path and for rejection of external transaction paths,
 2. metric semantics are unchanged or intentionally updated with code and docs,
 3. persistence and rebuild behavior remain recoverable,
 4. multi-vector fusion remains deterministic for supported strategies,
@@ -126,4 +130,4 @@ The shared index stores vectors under a configured dimension and metric.
 Supported write and search paths reject invalid dimensions and non-finite
 values; external batch/MVCC writes remain explicitly unsupported rather than
 being treated as degraded success. Backend-quality and release-performance
-evidence remain separate open gates.
+evidence remain separate open gates; callers must check operation status.
