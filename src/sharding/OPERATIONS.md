@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -50,6 +50,33 @@ CA file must contain valid certificate data. Missing or invalid credentials
 make `ShardRPCServer::start()` fail. There is no plaintext fallback for an
 mTLS credential error. Outside production mode, disabling mTLS remains a
 development-only plaintext path.
+
+## Raft snapshot catch-up operations
+
+Configure `RaftShardManager::raft_snapshot_manager_resolver` only with the
+durable snapshot store for the corresponding logical Raft group. The leader
+streams a bounded snapshot when a follower's tracked `next_index` is at or
+behind the compacted anchor, then resumes normal bounded AppendEntries from
+the installed index. Configure the receiver's
+`raft_snapshot_manager_resolver` and `raft_snapshot_install_handler` as a
+pair. The installer must atomically restore application and 2PC state and
+install the matching Raft journal boundary before returning `true`.
+
+Keep `max_raft_snapshot_bytes`, `max_transfer_bytes`, and
+`max_uncompressed_snapshot_bytes` explicit and aligned with available memory
+and disk capacity. The RPC deadline must remain positive and at most five
+minutes. The receiver rejects unauthenticated or unmapped peers, group/member
+identity mismatches, stale terms, invalid versioned snapshot data, malformed or
+out-of-order chunks, checksum failures, and size-limit violations without
+acknowledging the boundary or advancing Raft progress. A failed or interrupted
+stream must be retried; operators must not activate files merely because they
+exist in the snapshot directory.
+
+During recovery, select the snapshot at the durable journal's installed index
+and term, not the newest file in the directory. The snapshot handler must fail
+closed when application or decision-store restoration cannot complete. Do not
+serve requests until journal, application, and live 2PC decision state all
+agree on the same snapshot boundary.
 
 ## Multi-node release transport gate
 

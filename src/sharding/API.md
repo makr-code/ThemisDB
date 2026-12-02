@@ -811,7 +811,9 @@ that machine's durable watermark. The value alone does not establish a
 crash-atomic DB/Raft/2PC snapshot boundary.
 The separate payload boundary `RaftSnapshotManager::installTransferredSnapshot()`
 validates a complete serialized snapshot file, enforces
-`Config::max_transfer_bytes`, and installs it atomically. The RPC caller must
+`Config::max_transfer_bytes`, enforces
+`Config::max_uncompressed_snapshot_bytes` before accepting decoded payload
+bytes, and installs the file atomically. The RPC caller must
 coordinate the file with journal installation and application-state restoration.
 Its chunk overload rejects inconsistent indices/counts, missing or misplaced
 final markers, empty chunks, oversized aggregate input, and per-chunk SHA-256
