@@ -324,14 +324,21 @@ AuthMiddleware::AuthResult AuthMiddleware::authorize(std::string_view token, std
                 "no matching static token, API key, JWT, Kerberos, or mTLS credential "
                 "(GAP-013/CWE-778). authz_invalid_token_total={}",
                 metrics_.authz_invalid_token_total.load());
-    return AuthResult::Denied("Invalid token");
+    return AuthResult::InvalidToken();
+}
+
+AuthMiddleware::AuthResult AuthMiddleware::validatorUnavailable() const {
+    metrics_.auth_validator_unavailable_total++;
+    THEMIS_WARN("[SECURITY] event=auth_validator_unavailable decision=fail_closed");
+    return {false, "", "", {}, "Token validator unavailable",
+            AuthResult::Failure::ValidatorUnavailable};
 }
 
 AuthMiddleware::AuthResult AuthMiddleware::authorizeViaJWT(std::string_view token, std::string_view required_scope) const {
     // Note: mutex is already locked by caller (authorize)
 
     if (!jwt_validator_) {
-        return AuthResult::Denied("JWT validation not configured");
+        return validatorUnavailable();
     }
     auto& jwt_validator = *jwt_validator_;
 
@@ -444,10 +451,18 @@ AuthMiddleware::AuthResult AuthMiddleware::authorizeViaJWT(std::string_view toke
         metrics_.authz_success_total++;
         return AuthResult::OK(claims.sub, claims.tenant_id, claims.groups);
         
+    } catch (const auth::AuthException& ex) {
+        if (ex.error().code() == auth::AuthErrorCode::JWT_JWKS_FETCH_FAILED ||
+            ex.error().code() == auth::AuthErrorCode::PROVIDER_DEGRADED ||
+            ex.error().code() == auth::AuthErrorCode::REVOCATION_BACKEND_UNAVAILABLE) {
+            return validatorUnavailable();
+        }
+        metrics_.jwt_validation_failed_total++;
+        return AuthResult::InvalidToken();
     } catch (const std::exception&) {
         metrics_.jwt_validation_failed_total++;
         THEMIS_WARN("JWT validation failed (details redacted)");
-        return AuthResult::Denied("JWT validation failed");
+        return AuthResult::InvalidToken();
     }
 }
 
@@ -477,11 +492,21 @@ AuthMiddleware::AuthResult AuthMiddleware::validateToken(std::string_view token)
     }
 
     // Try JWT validation
-    if (jwt_enabled_ && jwt_validator_) {
+    if (jwt_enabled_) {
+        if (!jwt_validator_) return validatorUnavailable();
         try {
             auto claims = jwt_validator_->parseAndValidate(std::string(token));
             metrics_.jwt_validation_success_total++;
             return AuthResult::OK(claims.sub, claims.tenant_id, claims.groups);
+        } catch (const auth::AuthException& ex) {
+            if (ex.error().code() == auth::AuthErrorCode::JWT_JWKS_FETCH_FAILED ||
+                ex.error().code() == auth::AuthErrorCode::PROVIDER_DEGRADED ||
+                ex.error().code() == auth::AuthErrorCode::REVOCATION_BACKEND_UNAVAILABLE) {
+                return validatorUnavailable();
+            }
+            metrics_.jwt_validation_failed_total++;
+            metrics_.authz_invalid_token_total++;
+            return AuthResult::InvalidToken();
         } catch (...) {
             THEMIS_DEBUG("auth_middleware: unhandled exception caught");
             metrics_.jwt_validation_failed_total++;
@@ -495,7 +520,7 @@ AuthMiddleware::AuthResult AuthMiddleware::validateToken(std::string_view token)
             THEMIS_WARN("[SECURITY] validateToken: JWT validation failed — "
                         "possible invalid or tampered token (GAP-013/CWE-778). "
                         "authz_invalid_token_total={}", metrics_.authz_invalid_token_total.load());
-            return AuthResult::Denied("Invalid token");
+            return AuthResult::InvalidToken();
         }
     }
     
@@ -505,7 +530,7 @@ AuthMiddleware::AuthResult AuthMiddleware::validateToken(std::string_view token)
     THEMIS_WARN("[SECURITY] validateToken: token rejected — no matching static token, "
                 "API key, or JWT found (GAP-013/CWE-778). "
                 "authz_invalid_token_total={}", metrics_.authz_invalid_token_total.load());
-    return AuthResult::Denied("Invalid token");
+    return AuthResult::InvalidToken();
 }
 
 bool AuthMiddleware::isEnabled() const {
@@ -700,7 +725,7 @@ AuthMiddleware::AuthResult AuthMiddleware::authorizeViaApiKey(
     } catch (const auth::AuthException&) {
         THEMIS_WARN("API key authentication failed (details redacted)");
         metrics_.authz_invalid_token_total++;
-        return AuthResult::Denied("API key authentication failed");
+        return AuthResult::InvalidToken();
     } catch (const std::exception&) {
         THEMIS_ERROR("API key authentication error (details redacted)");
         return AuthResult::Denied("API key authentication error");

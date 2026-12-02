@@ -639,6 +639,13 @@ void Http2Session::processStream(int32_t stream_id) {
     
     // Check if this is a CDC subscription request
     if (stream.path == "/cdc/subscribe" || stream.path == "/api/v1/cdc/subscribe") {
+        // This native push path bypasses routeRequest: authorize before adding
+        // any subscriber or emitting a successful subscription response.
+        if (auto denied = server_->requireHttp2StreamAccess(req)) {
+            sendResponse(stream_id, denied->result_int(), denied->body(),
+                         {{"content-type", "application/json"}});
+            return;
+        }
         subscribeToCDC(stream_id);
         sendResponse(stream_id, 200, R"({"status":"subscribed","message":"HTTP/2 Server Push enabled for CDC events"})", 
                     {{"content-type", "application/json"}});

@@ -46,7 +46,8 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
     set(_target "module_server_${_stem}_focused")
     set(_ctest "${_stem}_server_FocusedTests")
     if((_stem STREQUAL "test_rope_search_request_context" OR
-        _stem STREQUAL "test_model_artifact_api_handler") AND
+        _stem STREQUAL "test_model_artifact_api_handler" OR
+        _stem STREQUAL "test_route_authorization_ingress") AND
        NOT THEMIS_ENABLE_HTTP_SERVER)
         continue()
     endif()
@@ -93,14 +94,21 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
     # These tests do not use GMock; its Windows DLL can carry a separate GTest registry.
     if((_stem STREQUAL "test_api_integration"
         OR _stem STREQUAL "test_rag_collection_policy"
+        OR _stem MATCHES "^test_route_authorization_"
         OR _stem MATCHES "^test_mcp_")
        AND TEST_GMOCK_LIB)
         list(REMOVE_ITEM _server_test_libs ${TEST_GMOCK_LIB})
     endif()
+    set(_server_production_test_lib themis_core)
+    if(_stem STREQUAL "test_route_authorization_matrix" AND TARGET themis_security)
+        # This matrix exercises real authentication, not the storage/query/server
+        # composition. Keep its focused build independent of unrelated modules.
+        set(_server_production_test_lib themis_security)
+    endif()
     target_link_libraries(${_target} PRIVATE
         ${_server_test_libs}
         ${_server_benchmark_target}
-        themis_core
+        ${_server_production_test_lib}
         spdlog::spdlog
         Threads::Threads
     )
@@ -125,7 +133,16 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
         target_compile_definitions(${_target} PRIVATE THEMIS_ENABLE_HTTP_SERVER=1)
     endif()
 
-    if(_stem STREQUAL "test_wave4a_server_hardening2")
+    if(_stem MATCHES "^test_route_authorization_(matrix|ingress)$")
+        themis_register_module_focused_test(
+            MODULE server
+            NAME ${_ctest}
+            TARGET ${_target}
+            TIER unit
+            TIMEOUT 120
+            LABELS release_critical server auth route_authorization
+        )
+    elseif(_stem STREQUAL "test_wave4a_server_hardening2")
         themis_register_module_focused_test(
             MODULE server
             NAME ${_ctest}
