@@ -772,6 +772,59 @@ TEST_F(LoRAAdapterTest, Concurrent_LoadUnload) {
 #endif
 }
 
+TEST_F(LoRAAdapterTest, Concurrent_SameAdapterLifecycleRemainsConsistent) {
+#ifdef THEMIS_ENABLE_LLM
+    const std::string adapter_id = "shared-lifecycle";
+    const auto adapter_path = createMockAdapter(adapter_id);
+    auto manager = createManager();
+
+    constexpr int num_threads = 6;
+    constexpr int lifecycle_iterations = 30;
+    std::atomic<bool> start{false};
+    std::atomic<int> failures{0};
+    std::vector<std::thread> threads;
+    threads.reserve(num_threads);
+
+    for (int i = 0; i < num_threads; ++i) {
+        threads.emplace_back([&, i] {
+            while (!start.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+            for (int iteration = 0; iteration < lifecycle_iterations; ++iteration) {
+                const bool loaded = manager->loadLoRA(
+                    adapter_id, adapter_path, "base_model", 1.0f);
+                if (!loaded) {
+                    ++failures;
+                    continue;
+                }
+                const auto info = manager->getLoRAInfo(adapter_id);
+                if (info &&
+                    (info->id != adapter_id ||
+                     info->base_model_id != "base_model" ||
+                     info->scale != 1.0f)) {
+                    ++failures;
+                }
+                if ((iteration + i) % 2 == 0 &&
+                    manager->isLoRALoaded(adapter_id)) {
+                    manager->unloadLoRA(adapter_id);
+                }
+            }
+        });
+    }
+
+    start.store(true, std::memory_order_release);
+    for (auto& thread : threads) {
+        thread.join();
+    }
+
+    EXPECT_EQ(failures.load(), 0);
+    EXPECT_TRUE(manager->loadLoRA(adapter_id, adapter_path, "base_model", 1.0f));
+    EXPECT_TRUE(manager->isLoRALoaded(adapter_id));
+    EXPECT_TRUE(manager->unloadLoRA(adapter_id));
+    EXPECT_FALSE(manager->isLoRALoaded(adapter_id));
+#endif
+}
+
 /**
  * Test thread-safe adapter registry reads during concurrent lifecycle changes
  * Acceptance Criteria:

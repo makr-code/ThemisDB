@@ -84,11 +84,15 @@ When these invariants are not met, the code returns explicit statuses or logs wa
 The source treats invalid states as explicit operational failures. Examples include:
 
 - query dimension mismatch,
-- entity-vector dimension mismatch or NaN/Inf values,
+- entity-vector dimension mismatch or NaN/Inf values in direct and
+  manager-owned batch writes,
+- query rejection for non-finite (`NaN`/`Inf`) values on KNN, filtered KNN, and radius paths,
 - rejection of externally managed batch/MVCC writes until publication is
   coordinated,
 - reindex triggers when storage drift becomes excessive,
-- advanced backend activation without runtime support.
+- advanced backend activation without runtime support,
+- unsupported evaluator types in evaluated search paths,
+- pre-filtered search invocation without `SecondaryIndexManager`, or with secondary-scan failures.
 
 This is consistent with the repository's documentation model: fail closed, make the error visible, and keep the operator or developer informed.
 
@@ -140,5 +144,7 @@ When editing the vector-search runtime, keep the following priorities in order:
 ## Conclusion
 
 The vector-search implementation combines ANN search with explicit lifecycle,
-recovery, and persistence APIs. Manager-owned writes validate dimension and
-finite values; overload-level test execution remains open evidence.
+recovery, and persistence APIs. Input-validation now rejects malformed and
+non-finite vectors on supported write and query paths; remaining readiness work
+includes overload-level test execution, measurable backend-quality/performance
+evidence, and field-routing semantics.

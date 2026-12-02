@@ -28,11 +28,26 @@ namespace llm {
 
 class VisionEncoder {
 public:
+    /**
+     * @brief Load a CLIP model with explicit vision configuration.
+     * @param[in] clip_model_path Path to the CLIP model file.
+     * @param[in] config Vision configuration; `nullptr` selects the default configuration.
+     * @param[in] resource_monitor Optional resource monitor.
+     * @param[in] verbosity CLIP loader verbosity.
+     * @throws std::runtime_error if the model is missing, invalid, rejected by policy,
+     *         or cannot be loaded.
+     */
     explicit VisionEncoder(const std::string& clip_model_path, 
-                          std::shared_ptr<VisionConfig> config = nullptr,
+                          std::shared_ptr<VisionConfig> config,
                           std::shared_ptr<VisionResourceMonitor> resource_monitor = nullptr,
                           int verbosity = 1);
     
+    /**
+     * @brief Load a CLIP model using the default vision configuration.
+     * @param[in] clip_model_path Path to the CLIP model file.
+     * @param[in] verbosity CLIP loader verbosity.
+     * @throws std::runtime_error if the model is missing, invalid, or cannot be loaded.
+     */
     explicit VisionEncoder(const std::string& clip_model_path, int verbosity = 1);
     
     ~VisionEncoder();
@@ -204,4 +219,3 @@ struct VisionResponse {
 
 } // namespace llm
 } // namespace themis
-

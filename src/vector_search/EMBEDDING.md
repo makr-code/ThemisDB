@@ -33,17 +33,18 @@ This means the embedding representation is treated as a schema-level property of
 
 Validation differs by API ownership. The current source establishes that:
 
-- initialization rejects an empty namespace or non-positive dimension,
-- `searchKnn()` rejects a query whose dimension does not match the index,
+- initialization rejects an empty namespace, non-positive dimension, and
+  non-positive HNSW tuning values,
 - manager-owned direct and batch writes call `detail::validateVectorWrite`,
   which requires the `embedding` field, the configured dimension, and finite
   values,
-- external `WriteBatchWrapper` and `TransactionWrapper` mutation overloads are
-  rejected before mutation because commit-aware publication is not implemented.
+- external `WriteBatchWrapper` and `TransactionWrapper` overloads reject before
+  mutation because commit-aware publication is not implemented,
+- KNN, filtered KNN, and radius paths reject dimension mismatch and non-finite
+  query values.
 
-The shared validator rejects NaN and Inf. Focused overload-level regression
-evidence remains open. Metric selection is an initialization setting, not a
-per-query argument.
+Focused overload-level regression execution remains open evidence. Metric
+selection is an initialization setting, not a per-query argument.
 
 ## Storage and persistence model
 
@@ -104,9 +105,9 @@ insertion and query code rather than the production runtime.
 
 The most important embedding-related failure domains include:
 
-- dimension mismatch or non-finite values,
+- dimension mismatch and non-finite vector/query values,
+- unavailable advanced backend support,
 - missing overload-level regression execution,
-- unavailable advanced backend support (with backend-specific error or fallback behavior),
 - stale index metadata after updates or deletes,
 - resource exhaustion under large batches or long-running ANN rebuilds.
 
@@ -126,5 +127,7 @@ When modifying embedding-related behavior, validate the following invariants:
 ## Conclusion
 
 The shared index stores vectors under a configured dimension and metric.
-Manager-owned writes enforce dimension and finite-value validation; callers must
-retain status checks and deployment-specific validation evidence.
+Supported write and search paths reject invalid dimensions and non-finite
+values; external batch/MVCC writes remain explicitly unsupported rather than
+being treated as degraded success. Backend-quality and release-performance
+evidence remain separate open gates; callers must check operation status.

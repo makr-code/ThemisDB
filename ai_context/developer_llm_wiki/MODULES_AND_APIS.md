@@ -19,6 +19,15 @@ Status: Active
 
 ## Curated module contexts
 
+### LLM Vision and LoRA API/test context (2026-12-02)
+
+`VisionEncoder(path)` now selects the default-configuration overload
+unambiguously; explicit configuration requires
+`VisionEncoder(path, config, monitor, verbosity)`. Both missing-model paths are
+covered in the root and module-local LLM vision tests. LoRA registration,
+snapshot, unload, and same-adapter lifecycle tests exercise concurrency; the
+module-local suite is part of the nightly TSan lane.
+
 ### Server authorization ingress (#7543)
 
 The explicit dispatcher and WebSocket policy inventories now guard the shared

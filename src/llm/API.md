@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -30,6 +30,14 @@ The canonical public interfaces are defined in:
 - `include/llm/prompt_policy.h`
 - `include/llm/llm_plugin_manager.h`
 
+### Vision encoder construction
+
+`VisionEncoder(path)` is the unambiguous default-configuration constructor.
+Call `VisionEncoder(path, config, resource_monitor, verbosity)` to provide an
+explicit `VisionConfig`; the configuration argument is intentionally required
+for that overload. Both paths fail by throwing `std::runtime_error` when the
+model is missing, invalid, rejected by policy, or cannot be loaded.
+
 ### Wiki index reader and RAG adapter
 
 [`IWikiIndexReader`](../../include/llm/wiki_index_store.h#L141-L152) returns
@@ -54,7 +62,16 @@ isolation; see the [publication and consumption boundary](ARCHITECTURE.md#adalor
 inference consumer; the caller owns the mutable atomic and may set it to request
 cancellation; additional signals may be supplied independently. A finite
 deadline and cancellation are checked by the llama.cpp plugin before model
-execution, but they do not interrupt a blocking generation already in progress.
+execution and at cooperative generation boundaries.
+
+`AsyncInferenceEngine::submit()` uses its positive timeout argument to set an
+earliest cooperative deadline, propagates its cancellation signal through
+`additional_cancellation_tokens`, and resolves the caller's future with a
+timeout exception when the deadline expires. A zero timeout means no
+engine-imposed deadline. The signal and deadline are cooperative: a plugin that
+polls them can stop promptly, but a synchronous plugin may continue until its
+current blocking call returns. The engine does not kill worker threads and
+cannot guarantee that backend resources are released at the deadline.
 YAML, tool arguments, and prompt text are not identity sources.
 The YAML-capable `AIOrchestrator` maps its trusted retrieval execution context
 to these fields for RAG generation.

@@ -74,9 +74,9 @@ execution or a performance baseline.
   `searchMultiField()` implementation does not select field-specific indexes;
   it repeats one query vector through the shared manager.
 - **AdvancedVectorIndex:** optional backend integration configured through the
-  shared index API. `setAdvancedIndexConfig()` can report unsupported
-  configurations through `Status`; some backend-specific cases, such as
-  unavailable DiskANN support, warn and fall back during initialization.
+  shared index API. `setAdvancedIndexConfig()` and `init()` report unsupported
+  configurations through `Status`; an unavailable DiskANN/FAISS backend or
+  advanced-index load/init failure does not silently fall back to HNSW.
 - **DistributedVectorIndex:** a separate in-process, sharded ANN implementation
   in `src/index/`. Its presence does not imply durable replication or a
   production multi-node service.
@@ -147,12 +147,12 @@ vector query may call the manager directly.
   is unavailable in the build.
 - FAISS advanced configurations require `THEMIS_GPU_ENABLED`; ScaNN is
   initialized without that flag. If DiskANN support is not compiled in,
-  initialization warns, disables that advanced configuration, and continues
-  on the standard indexing path.
+  initialization returns an error rather than falling back.
 - `MultiVectorSearch::SearchConfig::index_name` and `ef_search` are declared
   but are not read by the current implementation.
-- Current write validation checks dimensions and finite values; query and
-  backend behavior must be assessed separately.
+- Current write validation checks dimensions and finite values; KNN, filtered
+  KNN, and radius queries also reject non-finite values. Backend result quality
+  requires separate evidence.
 - HNSW availability is conditional; callers must not assume a particular
   backend solely from the module name.
 - `searchMultiField()` and `MultiQuery` field metadata do not currently implement

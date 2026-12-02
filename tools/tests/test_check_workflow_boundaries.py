@@ -404,6 +404,58 @@ def test_pull_request_target_allows_base_ref_only_checkout(tmp_path: Path):
     assert violations == []
 
 
+def test_repository_wide_validation_rejects_pull_request_target_head_checkout(tmp_path: Path):
+    workflows = tmp_path / ".github" / "workflows"
+    _write_workflow(
+        workflows / "unsafe.yml",
+        """
+name: Unsafe Target
+on:
+  pull_request_target:
+    branches: [develop]
+permissions:
+  contents: read
+jobs:
+  unsafe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+""",
+    )
+
+    violations = guard.validate_all_pull_request_target_workflows(tmp_path)
+
+    assert len(violations) == 2
+    assert any("references PR-head" in violation for violation in violations)
+    assert any("checks out PR-head" in violation for violation in violations)
+
+
+def test_repository_wide_validation_allows_base_only_target_checkout(tmp_path: Path):
+    workflows = tmp_path / ".github" / "workflows"
+    _write_workflow(
+        workflows / "safe.yml",
+        """
+name: Safe Target
+on:
+  pull_request_target:
+    branches: [develop]
+permissions:
+  contents: read
+jobs:
+  safe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+""",
+    )
+
+    assert guard.validate_all_pull_request_target_workflows(tmp_path) == []
+
+
 def test_core_gate_delegates_issue_permissions_to_build_components():
     workflows = Path(__file__).resolve().parents[2] / ".github" / "workflows"
     core = yaml.safe_load((workflows / "gate-pr-core.yml").read_text(encoding="utf-8"))

@@ -361,15 +361,39 @@ def evaluate(diff_entries: list[dict[str, str]], repo_root: Path) -> list[str]:
     return violations
 
 
+def validate_all_pull_request_target_workflows(repo_root: Path) -> list[str]:
+    workflows = sorted((repo_root / ACTIVE_WORKFLOWS_DIR).glob("*.yml"))
+    workflows.extend(sorted((repo_root / ACTIVE_WORKFLOWS_DIR).glob("*.yaml")))
+    violations: list[str] = []
+    for workflow in workflows:
+        workflow_path = _normalize(workflow.relative_to(repo_root).as_posix())
+        try:
+            data = _load_workflow(workflow)
+        except Exception as exc:
+            violations.append(f"{workflow_path}: failed to parse workflow YAML: {exc}")
+            continue
+        _validate_pull_request_target_safety(data, workflow_path, violations)
+    return violations
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Enforce hard workflow reactivation boundaries.")
     parser.add_argument("--repo-root", default=".")
-    parser.add_argument("--diff-file", required=True, help="git diff --name-status output file")
+    scope = parser.add_mutually_exclusive_group(required=True)
+    scope.add_argument("--diff-file", help="git diff --name-status output file")
+    scope.add_argument(
+        "--all",
+        action="store_true",
+        help="validate pull_request_target safety in every active workflow",
+    )
     args = parser.parse_args(argv)
 
     repo_root = Path(args.repo_root).resolve()
-    diff_entries = parse_name_status(Path(args.diff_file))
-    violations = evaluate(diff_entries, repo_root)
+    if args.all:
+        violations = validate_all_pull_request_target_workflows(repo_root)
+    else:
+        diff_entries = parse_name_status(Path(args.diff_file))
+        violations = evaluate(diff_entries, repo_root)
 
     if violations:
         print("Workflow boundary check failed:", file=sys.stderr)
