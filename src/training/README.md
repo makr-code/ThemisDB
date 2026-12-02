@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-14"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -51,7 +51,8 @@ flowchart LR
   TP[TrainingPipeline] -->|selected IDs| ILT[IncrementalLoRATrainer]
   QE[QueryEngine] -->|bounded samples| ILT
   Provider[ITrainingSampleProvider] -->|bounded records| Consumer[AdaLoRATrainingPipeline]
-  Consumer -->|GGUF adapter export| Serving[Existing serving manager]
+  Consumer -->|GGUF artifact export| Admission[Authorized admission and publication]
+  Admission -. separate serving activation .-> Serving[Existing serving manager]
 ```
 **Kurzinterpretation:** The DB-backed selection/training path and the provider-based
 AdaLoRA path are separate integrations; exporting an adapter does not prove its
@@ -84,7 +85,9 @@ It prefers complete `chunk_` entries and falls back to legacy `doc_` text
 previews. Both produce the same bounded `TrainingSampleRecord` batches for
 `AdaLoRATrainingPipeline::trainFromProvider()`. The consumer freezes the GGUF
 base model, trains the output LoRA factors, checkpoints them, and exports a
-standard GGUF adapter for the existing serving manager.
+standard GGUF artifact. Training does not load that artifact into
+`LlamaWrapper`; signing, artifact admission, Raft publication, reconciliation,
+and serving activation remain separate orchestration gates.
 
 This integration does not itself enforce a caller authorization policy or
 cryptographically sign the exported adapter. Those remain explicit production

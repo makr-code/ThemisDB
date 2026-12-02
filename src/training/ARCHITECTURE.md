@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -233,9 +233,9 @@ proof that training embeds all database knowledge or removes context limits.
 
 The current native pipeline targets block-sharded `output.weight`, using
 frozen-model hidden states/logits and bounded source-neutral batches. Do not
-describe it as full-model or arbitrary-layer training. Its optional
-`load_for_inference` handoff calls the wrapper and reports rejected loading;
-successful loading is not a measured quality gate, signed production promotion,
+describe it as full-model or arbitrary-layer training. Training exports a GGUF
+artifact only and does not mutate the serving runtime. Export success is not
+signed admission, Raft publication, replica reconciliation, serving activation,
 or proof of concurrent multi-adapter composition.
 
 ### AdaLoRA identity and checkpoint boundary (source-verified; 2026-11-30)

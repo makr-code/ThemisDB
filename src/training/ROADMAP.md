@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -45,6 +45,15 @@ The module implements labeling, enrichment, LoRA/AdaLoRA training, checkpoint ha
     to the existing backend seam without a parallel source reader. Test
     wrong-tenant, stale-owner, cancellation, incompatible model, partial
     export/load failure and restart before and after checkpoint publication.
+  - [ ] Signed artifact admission E2E gate: validate structure, provenance and
+    digest binding before production use (Target: v3.0.0).
+  - [ ] Raft artifact publication E2E gate: commit and durably replay the
+    authorized manifest (Target: v3.0.0).
+  - [ ] Replica reconciliation E2E gate: fetch, verify and converge replicas
+    on the committed artifact state (Target: v3.0.0).
+  - [ ] Serving activation E2E gate: bind an admitted, reconciled artifact to
+    exact digest/model identity and verify activate, retire and rollback
+    (Target: v3.0.0).
 - [ ] Bind sample/snapshot provenance, base/tokenizer, adaptive rank schedule,
   target shapes/scaling and artifact trust; test real-GGUF serving outcomes
   rather than equate export/load success with quality (Target: Q2 2027 proposal).

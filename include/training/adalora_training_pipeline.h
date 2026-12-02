@@ -36,7 +36,6 @@ struct AdaLoRATrainingConfig {
     float alpha = 8.0f;
     float learning_rate = 1e-4f;
     float max_gradient_norm = 1.0f;
-    bool load_for_inference = true;
 };
 
 struct AdaLoRATrainingResult {
@@ -57,8 +56,8 @@ struct AdaLoRATrainingResult {
  *
  * The frozen llama.cpp base model supplies final hidden states and base logits;
  * AdaLoRA applies exact next-token cross-entropy gradients to a block-sharded
- * `output.weight` adapter. The resulting standard GGUF adapter is loaded by the
- * existing MultiLoRAManager so callers can immediately serve it.
+ * `output.weight` adapter. The resulting standard GGUF adapter is an output
+ * artifact only; training does not admit, distribute, or activate it for serving.
  */
 class AdaLoRATrainingPipeline final {
 public:
@@ -71,7 +70,7 @@ public:
      * @return Counts, measured loss, fingerprint, and adapter path; failures are fail-closed.
      * @throws std::invalid_argument if required configuration or query is invalid.
      * @note Do not share @p model with concurrent inference during training; the wrapper
-     *       serializes its context, and adapter loading changes that context's lifecycle.
+     *       serializes its context. A successful result is not a serving activation.
      */
     [[nodiscard]] static AdaLoRATrainingResult train(
         llm::TrainingDataIterator& data_iterator,
