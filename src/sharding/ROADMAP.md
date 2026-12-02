@@ -110,6 +110,16 @@ An earlier concurrent run failed one existing follower-ACK timing
 case; it passed five isolated repetitions and the subsequent full isolated
 run. The Linux mTLS integration regression and multi-process recovery remain
 unverified.
+Focused Linux gRPC coverage now also includes a manager-driven lagging-follower
+path (`RaftPeerGrpc.LaggingFollowerInstallsBoundedSnapshotAndResumesAppendEntries`)
+that wires bounded snapshot streaming (`max_raft_snapshot_bytes`) through
+`RaftShardManager` and verifies resume of authenticated AppendEntries after the
+snapshot boundary is installed.
+Snapshot transfer validation now also rejects decoded payloads above
+`RaftSnapshotManager::Config::max_uncompressed_snapshot_bytes` before accepting
+the snapshot for activation. The install RPC additionally treats a failing
+application installer that mutates Raft boundary/term as data loss rather than
+an ordinary precondition failure.
 The manager now tracks
 factory-created live 2PC stores weakly and provides
 `restoreActiveTwoPhaseCommitDecisionStores()` to refresh them from the installed
