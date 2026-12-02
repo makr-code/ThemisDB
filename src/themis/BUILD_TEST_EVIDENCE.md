@@ -79,10 +79,13 @@ Human_Author: "unknown"
 > --target module_themis_test_themis_wire_protocol_server_focused -j2`
 > completed successfully. The registered CTest
 > `test_themis_wire_protocol_server_themis_FocusedTests` passed 115 GoogleTest
-> cases in 4.38 seconds after the final isolated-link verification, including
+> cases in 4.38 seconds after the final isolated-link verification. A later
+> secure-start continuation passed 116 cases in 4.59 seconds after the final
+> atomic-validation fix, including
 > credential expiry, TLS, no-downgrade,
 > handshake timeout, certificate reload, mTLS client enforcement, and CRL
-> validation. This is Linux diagnostic-profile runtime evidence, not
+> validation plus complete production-contract admission. This is Linux
+> diagnostic-profile runtime evidence, not
 > cross-platform or release-profile sign-off.
 >
 > **Focused wire benchmark evidence (2026-12-02):** the existing

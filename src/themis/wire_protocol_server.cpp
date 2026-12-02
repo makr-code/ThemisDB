@@ -2334,6 +2334,57 @@ void WireProtocolServer::start() {
     async_accept();
 }
 
+bool WireProtocolServer::startSecure(std::string& diagnostic) {
+    diagnostic.clear();
+    {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        if (!detail::serverTlsState(this)) {
+            diagnostic = "listener-owned TLS is not configured";
+            return false;
+        }
+        if (!authentication_fn_) {
+            diagnostic = "authentication provider is not configured";
+            return false;
+        }
+        if (!authorization_fn_) {
+            diagnostic = "authorization provider is not configured";
+            return false;
+        }
+        if (!aql_query_context_fn_) {
+            diagnostic = "context-aware AQL backend is not configured";
+            return false;
+        }
+        if (!geo_query_context_fn_) {
+            diagnostic = "context-aware geo backend is not configured";
+            return false;
+        }
+        if (!timeseries_query_context_fn_) {
+            diagnostic = "context-aware time-series backend is not configured";
+            return false;
+        }
+        if (!graph_traverse_context_fn_) {
+            diagnostic = "context-aware graph backend is not configured";
+            return false;
+        }
+        if (running_) {
+            return true;
+        }
+        running_ = true;
+    }
+    try {
+        async_accept();
+    } catch (const std::exception& error) {
+        {
+            std::lock_guard<std::mutex> lock(state_mutex_);
+            running_ = false;
+        }
+        diagnostic = std::string("secure listener bootstrap failed: ") +
+            error.what();
+        return false;
+    }
+    return true;
+}
+
 /**
  * @brief Stop.
  * @details Calls: lock(), push_back(), clear(), close().

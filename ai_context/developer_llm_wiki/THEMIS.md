@@ -76,6 +76,10 @@ readiness is authoritative in `ROADMAP.md`.
   including TLS/mTLS/CRL, reload, plaintext rejection, handshake timeout,
   credential expiry, and authorization fail-closed behavior. This is not
   cross-platform, release-profile, stress, or soak evidence.
+- A later secure-start gate added `startSecure()` and expanded the focused
+  CTest to 116 passing cases in 4.59 seconds. Partial production TLS,
+  authentication, authorization, or context-aware backend state is refused
+  before acceptance with an explicit diagnostic.
 
 ## Remaining release gates
 

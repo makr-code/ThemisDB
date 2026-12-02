@@ -860,6 +860,68 @@ TEST(WireProtocolTls, InvalidConfigurationFailsBeforeStart) {
     EXPECT_THROW(server.enableTls(config), std::runtime_error);
 }
 
+TEST(WireProtocolTls, SecureStartRequiresCompleteProductionContract) {
+    const auto material = make_tls_test_material();
+    boost::asio::io_context ioc;
+    WireProtocolServer server(ioc, 0);
+    std::string diagnostic;
+
+    EXPECT_FALSE(server.startSecure(diagnostic));
+    EXPECT_EQ(diagnostic, "listener-owned TLS is not configured");
+
+    WireTlsConfig tls;
+    tls.certificate_chain_file = material->certificate.string();
+    tls.private_key_file = material->private_key.string();
+    server.enableTls(tls);
+    EXPECT_FALSE(server.startSecure(diagnostic));
+    EXPECT_EQ(diagnostic, "authentication provider is not configured");
+
+    server.setAuthenticationFn(
+        [](std::string_view, std::string_view) {
+            return std::optional<WirePrincipal>{};
+        });
+    EXPECT_FALSE(server.startSecure(diagnostic));
+    EXPECT_EQ(diagnostic, "authorization provider is not configured");
+
+    server.setAuthorizationFn(
+        [](const WirePrincipal&, std::string_view, std::string_view) {
+            return true;
+        });
+    EXPECT_FALSE(server.startSecure(diagnostic));
+    EXPECT_EQ(diagnostic, "context-aware AQL backend is not configured");
+
+    server.setAqlQueryContextFn(
+        [](const std::string&, const WireRequestContext&) {
+            return std::vector<std::string>{};
+        });
+    EXPECT_FALSE(server.startSecure(diagnostic));
+    EXPECT_EQ(diagnostic, "context-aware geo backend is not configured");
+
+    server.setGeoQueryContextFn(
+        [](const v1::GeoQueryRequest&, const WireRequestContext&) {
+            return v1::GeoQueryResponse{};
+        });
+    EXPECT_FALSE(server.startSecure(diagnostic));
+    EXPECT_EQ(diagnostic, "context-aware time-series backend is not configured");
+
+    server.setTimeseriesQueryContextFn(
+        [](const v1::TimeSeriesQueryRequest&, const WireRequestContext&) {
+            return v1::TimeSeriesQueryResponse{};
+        });
+    EXPECT_FALSE(server.startSecure(diagnostic));
+    EXPECT_EQ(diagnostic, "context-aware graph backend is not configured");
+    EXPECT_EQ(server.total_connections(), 0u);
+
+    server.setGraphTraverseContextFn(
+        [](std::string_view, const WireRequestContext&) {
+            return std::string{};
+        });
+    EXPECT_TRUE(server.startSecure(diagnostic));
+    EXPECT_TRUE(diagnostic.empty());
+    EXPECT_NE(server.bound_port(), 0u);
+    server.stop();
+}
+
 TEST(WireProtocolTls, FailedReloadPreservesActiveContext) {
     using tcp = boost::asio::ip::tcp;
     const auto material = make_tls_test_material();

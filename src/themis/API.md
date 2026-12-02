@@ -123,6 +123,11 @@ behavior; this summary is not a substitute for their Doxygen comments.
   handshake time.
   Plaintext constructors remain available only for explicit compatibility or
   externally terminated deployments.
+- Production wiring should call `startSecure()` rather than compatibility
+  `start()`. `startSecure()` mutates no listener state unless listener-owned
+  TLS, authentication, authorization, and all four context-aware AQL/geo/
+  time-series/graph adapters are present. It returns a diagnostic naming the
+  first missing prerequisite.
 
 ## Compatibility and caller guidance
 

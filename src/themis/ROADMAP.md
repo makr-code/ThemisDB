@@ -46,7 +46,9 @@ readiness and blockers.
   minimum, bounded handshakes, no plaintext downgrade, and atomic fail-safe
   certificate-context reload for new sessions. Remaining work is deployed
   certificate/credential rotation scheduling and operational CRL/credential
-  revocation distribution. Optional mTLS CRL verification now rejects revoked
+  revocation distribution. An additive `startSecure()` production gate refuses
+  partial listener configuration with an explicit diagnostic before accept.
+  Optional mTLS CRL verification now rejects revoked
   client certificates during handshake when configured.
   AQL, geo, time-series, and graph
   now receive an immutable provider-derived request context; legacy
