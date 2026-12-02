@@ -758,8 +758,28 @@ public:
                 raft->getRaftState().getSnapshotTerm();
             const auto prior_current_term =
                 raft->getRaftState().getCurrentTerm();
-            if (!raft_snapshot_install_handler_(
-                    *raft, *snapshots, leader_id, leader_term, *snapshot)) {
+            bool installed = false;
+            try {
+                installed = raft_snapshot_install_handler_(
+                    *raft, *snapshots, leader_id, leader_term, *snapshot);
+            } catch (const std::exception& error) {
+                const auto& state = raft->getRaftState();
+                if (state.getSnapshotIndex() != prior_snapshot_index ||
+                    state.getSnapshotTerm() != prior_snapshot_term ||
+                    state.getCurrentTerm() != prior_current_term) {
+                    THEMIS_ERROR(
+                        "Raft snapshot installer changed state before throwing "
+                        "(group={}, leader={}, requested={}/{}, prior={}/{}): {}",
+                        group_id, leader_id, snapshot_index, snapshot_term,
+                        prior_snapshot_index, prior_snapshot_term, error.what());
+                    return {grpc::StatusCode::DATA_LOSS,
+                            "snapshot installer threw after mutating Raft state"};
+                }
+                THEMIS_ERROR("Raft snapshot installer failed: {}", error.what());
+                return {grpc::StatusCode::FAILED_PRECONDITION,
+                        "application and Raft snapshot restoration failed"};
+            }
+            if (!installed) {
                 const auto& state = raft->getRaftState();
                 if (state.getSnapshotIndex() != prior_snapshot_index ||
                     state.getSnapshotTerm() != prior_snapshot_term ||

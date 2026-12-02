@@ -192,7 +192,7 @@ Result<std::vector<uint8_t>> zstd_decompress_safe(
     }
     
     // Step 2: Validate compressed input size
-    if (compressed.size() > effective_max_output_bytes) {
+    if (compressed.size() > compression::MAX_DECOMPRESSED_SIZE) {
         THEMIS_ERROR("Compressed data too large: {} bytes",compressed.size());
         return Err<std::vector<uint8_t>>(
             errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
