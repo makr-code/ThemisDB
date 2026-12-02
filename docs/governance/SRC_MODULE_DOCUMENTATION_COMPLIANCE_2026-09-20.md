@@ -530,7 +530,7 @@ Legende: Y=vorhanden, N=fehlt. Score = Erfuellung des 10er Soll-Core-Sets in Pro
 | updates | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | user_storage_encrypted | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | utils | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
-| vector_search | Y | Y | Y | N | N | N | N | N | N | N | 30% | LOW |
+| vector_search | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | voice | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | whisper | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 

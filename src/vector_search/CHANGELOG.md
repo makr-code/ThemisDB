@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-11-11"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -17,6 +17,20 @@ Exact model backend not verifiable from final document text alone.
 This changelog records module-documentation changes. Runtime releases and
 implementation changes are recorded by the shared `index` subsystem and the
 repository release changelog.
+
+## [Unreleased] — 2026-12-01
+
+### Changed
+
+- Restored and source-aligned the complete vector-search governance document
+  set.
+- Reconciled write validation with `detail::validateVectorWrite`: manager-owned
+  writes require the `embedding` field, configured dimension, and finite values;
+  external batch/MVCC writes remain rejected until publication is coordinated.
+- Clarified that `src/vector_search/` is a documentation boundary and that the
+  shared `index` subsystem owns runtime, public contracts, tests, and benchmarks.
+- Corrected roadmap and operational claims for fail-closed rebuild/reindex
+  behavior and test-enabled CTest evidence.
 
 ## [Unreleased] — 2026-10-31
 
