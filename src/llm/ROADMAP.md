@@ -814,6 +814,10 @@ automatically delegated or authorized.
 - [x] Removed the unreachable SSM stub source/header and its synthetic benchmark.
   State-store and drift-metrics production sources remain; state/interface
   coverage uses a test-local fixture. No SSM inference backend is provided.
+  The removal is guarded by
+  `module_llm_test_ssm_stub_removal_focused`, which checks the absent source and
+  header, rejects stale CMake references, and preserves the supported SSM
+  interface/state-store boundary.
 - [I] `llm_plugin_manager.cpp:668` — `THEMIS_LLAMA_CPP_STUB_MODE` block documented
   with full STUB/SIMULATION NOTE template.
 
