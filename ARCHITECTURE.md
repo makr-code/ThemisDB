@@ -2,7 +2,7 @@
 
 > **Auto-generated** — do not edit manually.
 > Source: `tools/architecture-generator/generate_architecture.py`
-> Generated: `2026-12-01T17:59:17.996947+00:00`
+> Generated: `2026-12-02T00:10:49.585554+00:00`
 
 ## Statistics
 
@@ -14,10 +14,10 @@
 | Modules with private plugin | 4 |
 | Modules with API contracts | 6 |
 | Documentation sources scanned | 1263 |
-| LLM Wiki source files | 8142 |
+| LLM Wiki source files | 9609 |
 | LLM Wiki module/API entries | 80 |
-| LLM Wiki generated | `2026-12-01T14:04:51+00:00` |
-| ai_working artifacts | 38 |
+| LLM Wiki generated | `2026-12-01T21:22:57+00:00` |
+| ai_working artifacts | 39 |
 
 ## Module Architecture Diagram
 
@@ -355,9 +355,9 @@ Isolated modules (no incoming/outgoing dependency): 30
 ## Knowledge Sources
 
 ### Developer LLM Wiki
-- Generated at: `2026-12-01T14:04:51+00:00`
-- Source hash: `5b9e143a9bd25206aa0021969ab59ead34f011da0c77938a0bda1d5d8c4de65a`
-- Source file count: 8142
+- Generated at: `2026-12-01T21:22:57+00:00`
+- Source hash: `f8d7046d59a10cee5fc6f62533413c569774a2635fe0bcb3d7d6c5487cd7bb6d`
+- Source file count: 9609
 - Module/API entries indexed: 80
 
 ### ai_working Artifacts
@@ -371,12 +371,12 @@ JSON analysis artifacts: 8
 
 | Source | SHA-256 prefix |
 |--------|----------------|
-| `ARCHITECTURE.md` | `f8c137b5e29ad678` |
-| `FUTURE_ENHANCEMENTS.md` | `d9f033e9da09b940` |
-| `ROADMAP.md` | `4b487ffa16f801e2` |
+| `ARCHITECTURE.md` | `a882b27e49339405` |
+| `FUTURE_ENHANCEMENTS.md` | `a7ea3f7f0e72090a` |
+| `ROADMAP.md` | `7282b8a8ef9d3d14` |
 | `ai_context/ARCHITECTURE_CLASSIFICATION.md` | `57a7f2182a1193c8` |
 | `ai_context/MODULES_AND_NAMESPACES.md` | `bf42dba44a39f8cb` |
-| `ai_context/api_contracts/` | `dd4aebf2993e19c3` |
-| `ai_context/developer_llm_wiki/` | `6ac2bcf42496e166` |
-| `ai_working/` | `f3d2d81a8b14bf61` |
-| `docs/` | `9c5366f68c5ae0f8` |
+| `ai_context/api_contracts/` | `b94bebf529c93c82` |
+| `ai_context/developer_llm_wiki/` | `d703c0e1dacbb874` |
+| `ai_working/` | `b196e7ea070411fd` |
+| `docs/` | `ab8500bd349629ab` |
