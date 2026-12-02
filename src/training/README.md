@@ -51,8 +51,9 @@ flowchart LR
   TP[TrainingPipeline] -->|selected IDs| ILT[IncrementalLoRATrainer]
   QE[QueryEngine] -->|bounded samples| ILT
   Provider[ITrainingSampleProvider] -->|bounded records| Consumer[AdaLoRATrainingPipeline]
-  Consumer -->|GGUF artifact only| Artifact[Local artifact output]
-  Artifact -.->|authorized admission and publication required| Serving[Multi-LoRA serving]
+  Consumer -->|GGUF artifact export| Artifact[Local artifact output]
+  Artifact -.->|authorized admission and publication required| Admission[Admission and publication]
+  Admission -. separate serving activation .-> Serving[Multi-LoRA serving]
 ```
 **Kurzinterpretation:** The DB-backed selection/training path and the provider-based
 AdaLoRA path are separate integrations; training exports a local artifact only.
@@ -85,8 +86,9 @@ It prefers complete `chunk_` entries and falls back to legacy `doc_` text
 previews. Both produce the same bounded `TrainingSampleRecord` batches for
 `AdaLoRATrainingPipeline::trainFromProvider()`. The consumer freezes the GGUF
 base model, trains the output LoRA factors, checkpoints them, and exports a
-standard GGUF adapter as a local artifact. It does not load or promote the
-artifact into serving; a verified admission and publication path is required.
+standard GGUF artifact. Training does not load or promote that artifact into
+`LlamaWrapper`; signing, artifact admission, Raft publication, reconciliation,
+and serving activation remain separate orchestration gates.
 
 This integration does not itself enforce a caller authorization policy or
 cryptographically sign the exported adapter. Those remain explicit production

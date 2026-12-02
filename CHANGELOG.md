@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (Next release in progress)
 
+### Breaking - AdaLoRA training serving boundary (target: v3.0.0)
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+> AI-assisted entry; human review is pending.
+
+- `AdaLoRATrainingConfig::load_for_inference` is removed, and native AdaLoRA
+  training no longer calls `LlamaWrapper::loadLoRA`. A successful training
+  result means that the GGUF artifact was produced; it does not mean that the
+  artifact was admitted, signed, distributed, or activated for serving.
+  Consumers must remove `load_for_inference` and send the artifact through the
+  separate authorized artifact-admission path. There is no compatibility shim
+  or migration code.
+- Signed admission, Raft publication, replica reconciliation, and serving
+  activation remain separate open E2E release gates.
+- Track the intentional v3.0.0 break in
+  [#8652](https://github.com/makr-code/ThemisDB/issues/8652) and use the
+  [v2.4.x to v3.0.0 migration guide](docs/migration/v2.4-to-v3.0.md).
+  The v3.0.0 release notes must retain both links.
+
 ### Removed - LoRA HTTP push distribution
 
 <!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
@@ -23,13 +43,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cross-shard LoRA distribution is currently unavailable. Generic
   `SecureTransportClient`, `AdapterConsistencyChecker`, and local
   `LoRAStorageService` workflows remain.
-- `AdaLoRATrainingConfig::load_for_inference` and the native pipeline's direct
-  `LlamaWrapper::loadLoRA` side effect are removed. Native training now produces
-  a GGUF artifact only; it cannot bypass authorized admission or Raft
-  publication. This breaking API/behavior change is tracked by
-  [#8652](https://github.com/makr-code/ThemisDB/issues/8652); see the
-  [v2.4-to-v3.0 migration guide](docs/migration/v2.4-to-v3.0.md#native-adalora-artifact-handoff).
-
 ### Fixed - LoRA GGUF artifact admission
 
 <!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->

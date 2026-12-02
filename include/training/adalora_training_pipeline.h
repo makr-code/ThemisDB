@@ -56,9 +56,9 @@ struct AdaLoRATrainingResult {
  *
  * The frozen llama.cpp base model supplies final hidden states and base logits;
  * AdaLoRA applies exact next-token cross-entropy gradients to a block-sharded
- * `output.weight` adapter. The pipeline writes a GGUF artifact but never loads
- * or promotes it into serving; callers must use the authorized artifact
- * admission and publication path before it can serve requests.
+ * `output.weight` adapter. The pipeline writes a GGUF output artifact only; it
+ * does not admit, distribute, promote, load, or activate that artifact for
+ * serving. Callers must use the authorized admission and publication path.
  */
 class AdaLoRATrainingPipeline final {
 public:
@@ -71,7 +71,7 @@ public:
      * @return Counts, measured loss, fingerprint, and adapter path; failures are fail-closed.
      * @throws std::invalid_argument if required configuration or query is invalid.
      * @note Do not share @p model with concurrent inference during training; the wrapper
-     *       serializes its context, and adapter loading changes that context's lifecycle.
+     *       serializes its context. A successful result is not a serving activation.
      */
     [[nodiscard]] static AdaLoRATrainingResult train(
         llm::TrainingDataIterator& data_iterator,
@@ -87,8 +87,8 @@ public:
      * @return Training result; provider, model, checkpoint, and export failures are explicit.
      * @throws std::bad_alloc if bounded sample or model buffers cannot be allocated.
      * @note The caller remains responsible for authorizing the provider's source before use.
-     *       A successful result is an artifact only; this method does not load it
-     *       into the serving model or authorize publication.
+     *       A successful result is an artifact only; this method neither loads it
+     *       into the serving model nor authorizes publication.
      */
     [[nodiscard]] static AdaLoRATrainingResult trainFromProvider(
         ITrainingSampleProvider& provider,
@@ -109,6 +109,7 @@ public:
      * @note The database is opened read-only. Complete `chunk_` records are preferred;
      *       older databases fall back to `doc_` records containing a text preview.
      *       The caller must ensure the documentation database is authorized for training.
+     *       Success exports an artifact but does not load or activate it for serving.
      *       This method is synchronous; schedule it outside latency-sensitive request threads.
      */
     [[nodiscard]] static AdaLoRATrainingResult trainFromDocsDatabase(

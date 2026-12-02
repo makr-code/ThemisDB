@@ -447,7 +447,7 @@
         },
         {
           "path": "tests/training/test_adalora_training_pipeline.cpp",
-          "cases": ["TrainsFromAqlExportsAndServesTinyLlamaAdapter"],
+          "cases": ["TrainsFromAqlExportsTinyLlamaArtifactWithoutActivation"],
           "registration": "tests/CMakeLists.txt integration target; model-path prerequisite applies"
         }
       ],

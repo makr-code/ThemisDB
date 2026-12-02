@@ -202,7 +202,7 @@ TEST(AdaLoRATrainingPipelineTest, ValidatesCheckpointShardLayoutBeforeWarmStart)
     EXPECT_TRUE(std::filesystem::is_regular_file(config.adapter_output_path));
 }
 
-TEST(AdaLoRATrainingPipelineTest, TrainsFromAqlAndExportsTinyLlamaAdapter) {
+TEST(AdaLoRATrainingPipelineTest, TrainsFromAqlExportsTinyLlamaArtifactWithoutActivation) {
     const char* model_path_env = std::getenv("THEMIS_TEST_MODEL_PATH");
     if (!model_path_env || !std::filesystem::is_regular_file(model_path_env)) {
         GTEST_SKIP() << "Set THEMIS_TEST_MODEL_PATH to a TinyLlama GGUF model";
@@ -395,7 +395,7 @@ TEST(AdaLoRATrainingPipelineTest, RejectsBaseFileChangedAfterModelWasLoaded) {
 }
 #endif
 
-TEST(AdaLoRATrainingPipelineTest, TrainsFromDocsDatabaseWithoutImplicitServingActivation) {
+TEST(AdaLoRATrainingPipelineTest, TrainsFromDocsDatabaseWithoutServingActivation) {
     const char* model_path_env = std::getenv("THEMIS_TEST_MODEL_PATH");
     if (!model_path_env || !std::filesystem::is_regular_file(model_path_env)) {
         GTEST_SKIP() << "Set THEMIS_TEST_MODEL_PATH to a TinyLlama GGUF model";

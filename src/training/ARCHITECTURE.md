@@ -233,10 +233,10 @@ proof that training embeds all database knowledge or removes context limits.
 
 The current native pipeline targets block-sharded `output.weight`, using
 frozen-model hidden states/logits and bounded source-neutral batches. Do not
-describe it as full-model or arbitrary-layer training. It writes a GGUF
-artifact and does not load or promote it into serving. Successful training and
-export are not signed admission, cluster publication, or proof of quality;
-serving requires the authorized artifact admission and publication path.
+describe it as full-model or arbitrary-layer training. Training exports a GGUF
+artifact only and does not load or promote it into serving. Export success is
+not signed admission, Raft publication, replica reconciliation, serving
+activation, proof of quality, or proof of concurrent multi-adapter composition.
 
 ### AdaLoRA identity and checkpoint boundary (source-verified; 2026-11-30)
 

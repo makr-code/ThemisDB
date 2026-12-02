@@ -19,8 +19,6 @@ Status: Active
 
 ## Curated module contexts
 
-<<<<<<< HEAD
-=======
 ### LLM Vision and LoRA API/test context (2026-12-02)
 
 `VisionEncoder(path)` now selects the default-configuration overload
@@ -56,7 +54,6 @@ Explicit-path and OCI activation remain separate from manifest policy. Sources:
 `src/plugins/plugin_manager.cpp`, `src/plugins/plugin_health_monitor.cpp`,
 `tests/plugins/`, and `src/plugins/ROADMAP.md`.
 
->>>>>>> bd45d40f2fdba4a8e36487c5beded63341515c2e
 - [AQL module context](AQL.md) — assistance API boundaries, validation behavior, and test/benchmark registration.
 - [Graph module context](GRAPH.md) — graph execution boundaries, RotatE evidence, focused tests, and archived artifacts.
 - [Ethics AI module context](ETHICS_AI.md) — in-tree API/runtime boundaries, LDM helper limits, test/benchmark registration, and canonical plugin source boundary.

@@ -27,6 +27,12 @@ and reconciler work lands. The source/API removal is intentionally breaking;
 there is no shim or migration fallback. See
 [`E2E_ADALORA_REMOVAL_INVENTORY.md`](E2E_ADALORA_REMOVAL_INVENTORY.md).
 
+The native AdaLoRA pipeline now also removes
+`AdaLoRATrainingConfig::load_for_inference` and its direct
+`LlamaWrapper::loadLoRA` call. Training returns only the finalized GGUF
+artifact. Signed admission, Raft publication, replica reconciliation, and
+serving activation remain separate open E2E gates.
+
 ## Execution update (2026-12-02 — Raft shutdown fencing)
 
 `RaftConsensus::stop()` now closes proposal admission, waits for admitted
@@ -285,7 +291,7 @@ Non-goals (explicitly deferred, not stubbed):
 | Area | Finding | Evidence |
 |------|---------|----------|
 | Native training | Trains only `output_shard_N` blocks of `output.weight`; exports GGUF `output.weight.lora_a/b` with `adapter.type=lora` | `src/training/adalora_training_pipeline.cpp:252,359-372` |
-| Native training | Pipeline loads the adapter directly into the model and so bypasses admission and distribution | `src/training/adalora_training_pipeline.cpp:442`, `include/training/adalora_training_pipeline.h:39` (`load_for_inference`) |
+| Native training | Pipeline exports GGUF only; the former direct-load side effect is removed so training cannot bypass admission and distribution | Completed by #8652 (2026-12-02); see the bounded-removal update above |
 | AdaLoRA math | `updateImportanceFromGradients`, `setSensitivityBetas`, `getTripletScores`, `setBudgetSchedule`, `budgetAt`, `orthogonalityPenalty(Gradients)` are declared but **not defined**. Model is `B·A` without Λ. Checkpoint `kFormatVersion = 2` | `include/training/ada_lora_adapter.h:164-258`, `src/training/ada_lora_adapter.cpp:770-797,899` |
 | PEFT engine | Real `peft.AdaLoraConfig` (P·Λ·Q, sensitivity EMA, orth reg, cubic schedule), fold to plain LoRA, GGUF conversion | `scripts/lora/themis_lora_train.py:369-445,981-1121`, `src/llm/lora_framework/peft_subprocess_backend.cpp:963-988` |
 | Orchestrator | Real async jobs; the registrar callback writes to the in-memory registry; registration failure only sets `registered=false` | `include/llm/lora_framework/lora_orchestrator.h:122,223-229`, `src/llm/lora_framework/lora_orchestrator.cpp:559,779-846` |
@@ -319,7 +325,7 @@ earlier plan proposals that replaced those seams wholesale.
 | Concern | Existing source-backed seam | Best-fit change |
 |---|---|---|
 | Training job and source | `LoRAOrchestrator`, `TrainingSnapshotReader`, `ITrainingSampleProvider`, `ILoRATrainingBackend`, `PeftSubprocessTrainingBackend` | Keep these as the single job path. `createAdapterFromSnapshot()` remains the provenanced production entry; it already pins MVCC, materializes bounded records, and verifies the fingerprint before signing. Keep AQL/docs.db providers as supported source adapters, not “legacy”; only snapshot-backed artifacts may enter the signed Raft publish path. |
-| AdaLoRA engine | `AdaLoRATrainingPipeline::trainFromProvider()` and `AdaLoRAAdapter` | Adapt this pipeline to `ILoRATrainingBackend`; do not create a second sample reader or a parallel native training pipeline. Remove only the `load_for_inference` side effect. Keep request cancellation, base-model fingerprint checks, sample limits and current provider contracts. |
+| AdaLoRA engine | `AdaLoRATrainingPipeline::trainFromProvider()` and `AdaLoRAAdapter` | Adapt this pipeline to `ILoRATrainingBackend`; do not create a second sample reader or a parallel native training pipeline. The `load_for_inference` side effect is already removed. Keep request cancellation, base-model fingerprint checks, sample limits and current provider contracts. |
 | Artifact validation and signing | `verifyPackage()`, `storePackage()`, `finalizeProvenance()`, `finalizeArtifact()`, `AdapterProvenanceSigner` / `Verifier`, and the PEFT converter | Add the Raft publisher after the existing finalize/verify steps. Sign the safetensors metadata first, verify it, then regenerate GGUF through the existing converter (which preserves `themis.*`). The Raft manifest binds final file digests; do not introduce a second package writer or signature canonicalizer. |
 | Local artifact bytes | `LoRAOrchestrator`'s immutable per-job/version artifact directory; `BlobStorageManager` / `LoRAStorageService` | Keep job output and locally finalized artifacts in the existing managed root. Add the CAS only for digest identity, resumable transfer, grants and GC; its API must stream from finalized files with bounded memory. Do not use RocksDB values for multi-gigabyte weights: `ShardArtifactFragmentStore` is bounded to 1 GiB and reads a complete fragment, while `BlobStorageManager::get()` also materializes the complete value. Reuse an existing configured backend only if it can meet streaming, atomicity and encryption requirements; otherwise the explicit filesystem CAS is the appropriate new primitive. `LoRAStorageService` must not assign the Raft-published version or activation state. |
 | Shard transport | Existing `ShardRPCServer` / `ShardRPCClient`, verified mTLS bindings, bounded streaming, deadlines and cancellation; `FetchTensorFragment` | Add the distinct resumable `TransferBlob` RPC only because offset/chunk-proof semantics differ. Reuse the server/client lifecycle, peer identity checks, limits, cancellation and RPC error mapping; do not create a second listener, TLS stack or authorization convention. |
@@ -628,7 +634,7 @@ stays fail-closed.
 | Synchronous node-local adapter loading via `LoRAOrchestrator::loadAdapter` / `isLoaded` | `src/query/functions/lora_functions.cpp:283-284`, `src/llm/applications/themis_help_lora.cpp:228,495,584,676`, `src/server/lora_api_handler.cpp:957` | Reconciler loads; `ActiveAdapterResolver` serves or returns `adapter_not_ready` |
 | Per-ingress raw adapter-id binding (no resolution) | `src/server/http_server.cpp:6103-6104` (RAG), `src/server/llm_api_handler.cpp:396,724`, `src/server/llm_grpc_service.cpp:143,230`, `src/aql/llm_aql_handler.cpp:932,1133,1380`, `src/llm/ai_orchestrator.cpp:1078-1079,1673`, `src/llm/llm_ingestion_bridge.cpp:49` | Ingress passes the alias unchanged; the single resolution point is the `LlamaWrapper` bind (§3.5). These lines stay, but their semantics become "alias" (documented, tested) |
 | `AdapterRegistrar` callback | `include/llm/lora_framework/lora_orchestrator.h:122,229` | `IAdapterPublisher` |
-| `AdaLoRATrainingConfig::load_for_inference` and direct `model.loadLoRA` side effect | `include/training/adalora_training_pipeline.h:22,39`, `src/training/adalora_training_pipeline.cpp:442` | Return the finalized training artifact to the existing orchestrator admission/publish path; retain provider-based and AQL/docs.db source contracts |
+| `AdaLoRATrainingConfig::load_for_inference` and direct `model.loadLoRA` side effect | Removed in #8652 on 2026-12-02 | Finalized training artifacts flow to the separate orchestrator admission/publish path; provider-based and AQL/docs.db source contracts remain |
 | Checkpoint v2 reader | `src/training/ada_lora_adapter.cpp:899,1104-1225` | v3 only |
 | Legacy `llama_lora_adapter_*` shim + shim tests | `src/llm/llama_lora_adapter.cpp`, `tests/llm/test_gpu_lora_integration.cpp` (~31, ~305, ~386) | b7974 API in `MultiLoRAManager` |
 | `RaftConsensusAdapter::onCommit` no-op storage | `src/sharding/raft_consensus_adapter.cpp:743-753` | Wired to the apply dispatcher (or deleted if there is no caller; decided in Phase 1) |
@@ -826,7 +832,11 @@ parallel where interfaces permit.
   - applies `AdaLoRAScheduleParams` (init_r, target_r, tinit, tfinal, deltaT, β1, β2, orth_reg_weight);
   - runs a holdout eval and a baseline eval loss.
 - [x] Remove `load_for_inference` and the direct `loadLoRA` side effect; native training now produces an artifact without changing serving state (Target: Q1 2027)
-- [ ] Adapt the native pipeline to the existing backend seam and return its artifact and metrics to the same admission path as PEFT. Keep provider/AQL/docs.db source contracts; the Raft publish entry point requires the orchestrator's pinned snapshot (Target: Q1 2027)
+- [ ] Adapt the native pipeline to the existing backend seam and return its
+  artifact and metrics to the same admission path as PEFT. Keep provider,
+  AQL/docs.db source contracts; the Raft publish entry point requires the
+  orchestrator's pinned snapshot (Target: Q1 2027; removal completed for
+  #8652 on 2026-12-02).
 - [ ] Use the existing safetensors package and PEFT converter/finalization path. Add native training metadata (`themis.training.engine=native`, actual target names/shapes and backend/device profile, `themis.adapter.rank_pattern`, `themis.training.adalora.*`) through the existing canonical metadata interface; do not add a parallel `AdapterPackageWriter` or signature format (Target: Q1 2027)
 
 **WP-T3: Orchestrator** (`src/llm/lora_framework/lora_orchestrator.cpp`)

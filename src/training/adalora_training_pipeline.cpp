@@ -1,10 +1,9 @@
 /**
  * @file adalora_training_pipeline.cpp
- * @brief AdaLoRA consumer for provider-backed TinyLlama training and GGUF serving handoff.
+ * @brief AdaLoRA consumer for provider-backed TinyLlama training and GGUF artifact export.
  */
 #include "training/adalora_training_pipeline.h"
 
-#include "llm/adapter_registry.h"
 #include "llm/llama_wrapper.h"
 #include "llm/training_data_iterator.h"
 #include "training/ada_lora_adapter.h"
