@@ -2,7 +2,7 @@
 
 Author: ThemisDB Contributors
 Created: 2026-09-20
-Last Updated: 2026-12-01
+Last Updated: 2026-12-02
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -24,11 +24,11 @@ source_weight: 60
 - Warnings log (relative to the artifact output root): `tensor/doxygen-warnings.log`
 
 ## Structure Metrics
-- C/C++ Files (scanned): 88
-- Compounds: 315
-- Classes/Structs: 163
-- Namespaces: 54
-- File Compounds: 88
+- C/C++ Files (scanned): 92
+- Compounds: 337
+- Classes/Structs: 177
+- Namespaces: 58
+- File Compounds: 92
 
 ## Namespaces
 - @000333333032305021065053114105311124256002362203
@@ -39,6 +39,7 @@ source_weight: 60
 - @112340230131265323323340373260341346063322051317
 - @120062006037072056254052157166327036107275050162
 - @124343162246030272175234277130145230014000051261
+- @213130215070251145014170373111345366013001260123
 - @217026202061167306130227073115145027207244216327
 - @242106051232143241151004103353065023226115122140
 - @250232301262310204363023042241364247244100214134
@@ -76,12 +77,15 @@ source_weight: 60
 - themis::tensor::@122201077220107214156354334314026072042177266317
 - themis::tensor::@145104112274170346371151373136101162141322304355
 - themis::tensor::@170120241167261222346334351053016151066200013362
+- themis::tensor::@215243050106047351271167256360047006322220344374
+- themis::tensor::@231043161020137264124261075144245265374136224236
 - themis::tensor::@242301343362157112136142124264375000074033027352
 - themis::tensor::@267210114317170070345020074065217306267125046034
 - themis::tensor::@304073001136027307340243312113307267057131034105
 - themis::tensor::@304250122167102107031246217204060356105225364307
 - themis::tensor::@360172146104230110165307172260120103124155022317
 - themis::tensor::bench
+- themis::tensor::detail
 - themis::tensor::test
 - themis::tensor::test::@263067355252312314122157231366203304227277173271
 - themis::tensor::test::@375211161060175024014072262023311311247131173177
@@ -91,8 +95,10 @@ source_weight: 60
 - ChaosInjector
 - DreamCandidateStore
 - DreamOrchestrator
+- DreamPromotionController
 - FindSimilarFixture
 - FingerprintInsertFixture
+- IDreamPromotionTarget
 - LatencyTracker
 - MemoryTracker
 - StorageReductionFixture
@@ -111,6 +117,7 @@ source_weight: 60
 - themis::tensor::CostBasedPrioritization
 - themis::tensor::DreamCandidateStore
 - themis::tensor::DreamOrchestrator
+- themis::tensor::DreamPromotionController
 - themis::tensor::EmbeddingBasedDetector
 - themis::tensor::FallbackCompressionStrategy
 - themis::tensor::FallbackRoutingStrategy
@@ -122,6 +129,7 @@ source_weight: 60
 - themis::tensor::HnswTTBridge
 - themis::tensor::HyperIndexBuilder
 - themis::tensor::ICompressionStrategy
+- themis::tensor::IDreamPromotionTarget
 - themis::tensor::IHierarchicalTuckerIndex
 - themis::tensor::IImageEncoder
 - themis::tensor::IPrioritizationStrategy
@@ -160,6 +168,7 @@ source_weight: 60
 - themis::tensor::TensorWorkflowObservability
 - themis::tensor::UTRConverter
 - themis::tensor::bench::TensorPipelineFixture
+- themis::tensor::detail::DreamManifestValidator
 - themis::tensor::test::FederatedTensorSummariesTest
 - themis::tensor::test::RegistryTestCompressionStrategy
 - themis::tensor::test::TensorEdgeCaseHandlerFixture
@@ -168,6 +177,10 @@ source_weight: 60
 
 ### Structs
 - DreamCandidateProvenance
+- DreamGateReport
+- DreamPromotionController::ActivePilot
+- DreamPromotionRequest
+- DreamRollbackEvidence
 - DreamRunDescriptor
 - DreamValidationEvidence
 - WorkloadMixer::ExecutionStats
@@ -196,6 +209,9 @@ source_weight: 60
 - themis::tensor::DreamCandidateProvenance
 - themis::tensor::DreamGateOutcome
 - themis::tensor::DreamGateReport
+- themis::tensor::DreamPromotionController::ActivePilot
+- themis::tensor::DreamPromotionRequest
+- themis::tensor::DreamRollbackEvidence
 - themis::tensor::DreamRunAuditEvent
 - themis::tensor::DreamRunDescriptor
 - themis::tensor::DreamValidationEvidence
@@ -241,10 +257,12 @@ source_weight: 60
 - themis::tensor::TensorGraphEdge
 - themis::tensor::TensorGraphNode
 - themis::tensor::TensorIndexStats
+- themis::tensor::TensorInt8AccelerationResult
 - themis::tensor::TensorLayerContext
 - themis::tensor::TensorLayerPlan
 - themis::tensor::TensorLayerSummary
 - themis::tensor::TensorMmapBridge::Region
+- themis::tensor::TensorRoutingAccelerationResult
 - themis::tensor::TensorSearchResult
 - themis::tensor::TensorTrain
 - themis::tensor::TensorTrainCore
@@ -260,7 +278,7 @@ source_weight: 60
 - Regenerate with `python3 scripts/generate_module_doxygen_xml.py --repo-root . --modules tensor --output-root build/module-doxygen --manifest build/module-doxygen/manifest.json --summary-md build/module-doxygen/summary.md --write-module-markdown`.
 
 ## Detailed Function Documentation (Soll-Ist)
-- Functions extracted: 1186
+- Functions extracted: 1255
 
 ### ChaosInjector
 
@@ -348,58 +366,91 @@ source_weight: 60
 - Return: True only when the complete provenance envelope is valid.
 - Details: artifact Candidate artifact to validate. True only when the complete provenance envelope is valid.
 
+### DreamGateReport
+
+#### `bool permitsPromotionCandidate() const noexcept`
+- Source: `include/tensor/dream_orchestrator.h`:120
+- Brief: Returns true only when every required validation and security gate passes.
+- Parameters: none
+- Return: True when a promotion-candidate recommendation is permitted.
+- Details: True when a promotion-candidate recommendation is permitted.
+
+#### `nlohmann::json toJson() const`
+- Source: `include/tensor/dream_orchestrator.h`:114
+- Brief: Serializes the normalized report, including reasons and metrics.
+- Parameters: none
+- Return: JSON report whose run_id identifies the validated run; unavailable metrics are null and all five gate statuses are present.
+- Details: JSON report whose run_id identifies the validated run; unavailable metrics are null and all five gate statuses are present.
+
 ### DreamOrchestrator
 
 #### `DreamOrchestrator()`
-- Source: `include/tensor/dream_orchestrator.h`:165
+- Source: `include/tensor/dream_orchestrator.h`:166
 - Brief: n/a
 - Parameters: none
 
 #### `std::optional< DreamRunDescriptor > StartDreamRun(const std::string &mode, const std::string &policy_version, const std::string &dataset_ref, const std::vector< std::int64_t > &seed_set, std::string *error=nullptr, DreamRunAuditReasonClass *reason_class=nullptr)`
-- Source: `include/tensor/dream_orchestrator.h`:201
+- Source: `include/tensor/dream_orchestrator.h`:203
 - Brief: Creates a new Dream run and fails closed when the mode is not dream_research.
 - Parameters:
   - `mode` (const std::string &): Runtime mode. Must be exactly dream_research.
   - `policy_version` (const std::string &): Policy version string attached to the descriptor.
-  - `dataset_ref` (const std::string &): Dataset snapshot reference.
-  - `seed_set` (const std::vector< std::int64_t > &): Seed set used for deterministic replay.
+  - `dataset_ref` (const std::string &): Nonempty dataset name/reference, bound to manifest.dataset.name. Snapshot and split hashes are not captured or authenticated here.
+  - `seed_set` (const std::vector< std::int64_t > &): Nonempty, nonnegative seed set used for deterministic replay.
   - `error` (std::string *): Optional text reason returned on rejection.
   - `reason_class` (DreamRunAuditReasonClass *): Optional explicit failure class returned on rejection.
 - Return: Persisted descriptor on success; std::nullopt on rejection.
-- Details: mode Runtime mode. Must be exactly dream_research. policy_version Policy version string attached to the descriptor. dataset_ref Dataset snapshot reference. seed_set Seed set used for deterministic replay. error Optional text reason returned on rejection. reason_class Optional explicit failure class returned on rejection. Persisted descriptor on success; std::nullopt on rejection.
+- Details: mode Runtime mode. Must be exactly dream_research. policy_version Policy version string attached to the descriptor. dataset_ref Nonempty dataset name/reference, bound to manifest.dataset.name. Snapshot and split hashes are not captured or authenticated here. seed_set Nonempty, nonnegative seed set used for deterministic replay. error Optional text reason returned on rejection. reason_class Optional explicit failure class returned on rejection. Persisted descriptor on success; std::nullopt on rejection.
 
 #### `bool abortRun(const std::string &run_id, const std::string &reason)`
-- Source: `include/tensor/dream_orchestrator.h`:244
+- Source: `include/tensor/dream_orchestrator.h`:249
 - Brief: Records a run abort in the audit log and resets to the safe baseline state.
 - Parameters:
   - `run_id` (const std::string &): n/a
   - `reason` (const std::string &): n/a
-- Details: Any existing gate report remains available for audit but cannot authorize transitions until fresh validation completes.
+- Details: Any existing gate report remains available for audit but cannot authorize transitions until fresh validation completes. Clears the finalized manifest, if any; finalization must be repeated.
 
 #### `std::vector< DreamRunAuditEvent > auditLog() const`
-- Source: `include/tensor/dream_orchestrator.h`:288
+- Source: `include/tensor/dream_orchestrator.h`:330
 - Brief: Returns the full audit trail for start, abort, and failure events.
 - Parameters: none
 
 #### `bool failRun(const std::string &run_id, const std::string &reason, DreamRunAuditReasonClass reason_class=DreamRunAuditReasonClass::generic_failure)`
-- Source: `include/tensor/dream_orchestrator.h`:252
+- Source: `include/tensor/dream_orchestrator.h`:258
 - Brief: Records an explicit failure reason and preserves the audit trail.
 - Parameters:
   - `run_id` (const std::string &): n/a
   - `reason` (const std::string &): n/a
   - `reason_class` (DreamRunAuditReasonClass): n/a
-- Details: Any existing gate report remains available for audit but cannot authorize transitions until fresh validation completes.
+- Details: Any existing gate report remains available for audit but cannot authorize transitions until fresh validation completes. Clears the finalized manifest, if any; finalization must be repeated.
+
+#### `std::optional< nlohmann::json > finalizeManifest(const std::string &run_id, const nlohmann::json &manifest)`
+- Source: `include/tensor/dream_orchestrator.h`:308
+- Brief: Validates and stores an unchanged canonical Dream-Mode manifest.
+- Parameters:
+  - `run_id` (const std::string &): Existing run whose identity, mode, dataset name and seeds must match.
+  - `manifest` (const nlohmann::json &): Complete JSON packet conforming to the embedded canonical DREAM_MODE_MANIFEST_SCHEMA.json; fields are never repaired. Decision rationale and approved_by must be nonblank for every decision. Promotion additionally requires a stored, non-reset, passing report keyed by run_id. An optional results.gate_report_ref must equal that same report's run_id.
+- Return: Owned copy of the stored manifest, or std::nullopt on rejection. All rejections include a reason in the audit trail; no fallback manifest is emitted. no_go is always permitted for valid matching evidence; research_only requires no failed or reset evidence.
+- Details: run_id Existing run whose identity, mode, dataset name and seeds must match. manifest Complete JSON packet conforming to the embedded canonical DREAM_MODE_MANIFEST_SCHEMA.json; fields are never repaired. Decision rationale and approved_by must be nonblank for every decision. Promotion additionally requires a stored, non-reset, passing report keyed by run_id. An optional results.gate_report_ref must equal that same report's run_id. Owned copy of the stored manifest, or std::nullopt on rejection. All rejections include a reason in the audit trail; no fallback manifest is emitted. no_go is always permitted for valid matching evidence; research_only requires no failed or reset evidence. Thread-safe and in-memory only. Gate and safety claims must match current evidence (hold/false without a fresh report), as must available finite report metrics. Snapshot/split hashes, missing metrics and latency are caller-supplied, not independently verified. Finalization performs no activation or transfer. Identical retries return the stored packet; changed packets, validation, and transitions are rejected after success. Abort/failure clears the trusted packet and invalidates evidence before a new finalization.
 
 #### `std::string gateStatusToString(DreamGateStatus status) noexcept`
-- Source: `include/tensor/dream_orchestrator.h`:188
+- Source: `include/tensor/dream_orchestrator.h`:189
 - Brief: Converts the shared gate status to its stable schema spelling.
 - Parameters:
   - `status` (DreamGateStatus): n/a
 - Return: pass, hold, or fail; unknown enum values fail closed as fail.
 - Details: pass, hold, or fail; unknown enum values fail closed as fail.
 
+#### `std::optional< nlohmann::json > getFinalizedManifestByRunId(const std::string &run_id) const`
+- Source: `include/tensor/dream_orchestrator.h`:318
+- Brief: Retrieves a previously finalized manifest without exposing mutable storage.
+- Parameters:
+  - `run_id` (const std::string &): Run identifier to look up.
+- Return: Owned copy, or std::nullopt if unknown, not finalized, or reset.
+- Details: run_id Run identifier to look up. Owned copy, or std::nullopt if unknown, not finalized, or reset. Thread-safe; copies cannot mutate the trusted manifest. Storage lasts only for this orchestrator's lifetime, until an abort or failure.
+
 #### `std::optional< DreamGateReport > getGateReportByRunId(const std::string &run_id) const`
-- Source: `include/tensor/dream_orchestrator.h`:276
+- Source: `include/tensor/dream_orchestrator.h`:283
 - Brief: Retrieves the most recently stored validation report for a run.
 - Parameters:
   - `run_id` (const std::string &): Existing Dream run identifier.
@@ -407,26 +458,26 @@ source_weight: 60
 - Details: run_id Existing Dream run identifier. Stored report, or std::nullopt when no report exists. Thread-safe; reports do not survive orchestrator destruction.
 
 #### `std::optional< DreamRunDescriptor > getRunById(const std::string &run_id) const`
-- Source: `include/tensor/dream_orchestrator.h`:282
+- Source: `include/tensor/dream_orchestrator.h`:324
 - Brief: Returns a persisted descriptor keyed by run_id.
 - Parameters:
   - `run_id` (const std::string &): n/a
 
 #### `bool isAllowedTransition(DreamRunState from_state, DreamRunState to_state) noexcept`
-- Source: `include/tensor/dream_orchestrator.h`:170
+- Source: `include/tensor/dream_orchestrator.h`:171
 - Brief: Returns true when the requested transition is part of the canonical matrix.
 - Parameters:
   - `from_state` (DreamRunState): n/a
   - `to_state` (DreamRunState): n/a
 
 #### `std::string reasonClassToString(DreamRunAuditReasonClass reason_class) noexcept`
-- Source: `include/tensor/dream_orchestrator.h`:181
+- Source: `include/tensor/dream_orchestrator.h`:182
 - Brief: Converts reason class to a stable audit label.
 - Parameters:
   - `reason_class` (DreamRunAuditReasonClass): n/a
 
 #### `void recordAuditLocked(const std::string &run_id, DreamRunState state, const std::string &phase, const std::string &reason, DreamRunAuditReasonClass reason_class)`
-- Source: `include/tensor/dream_orchestrator.h`:297
+- Source: `include/tensor/dream_orchestrator.h`:339
 - Brief: n/a
 - Parameters:
   - `run_id` (const std::string &): n/a
@@ -436,13 +487,13 @@ source_weight: 60
   - `reason_class` (DreamRunAuditReasonClass): n/a
 
 #### `std::string serializeRunDescriptor(const DreamRunDescriptor &descriptor) const`
-- Source: `include/tensor/dream_orchestrator.h`:293
+- Source: `include/tensor/dream_orchestrator.h`:335
 - Brief: Serializes a run descriptor into a canonical JSON packet.
 - Parameters:
   - `descriptor` (const DreamRunDescriptor &): n/a
 
 #### `std::optional< DreamRunDescriptor > startRun(const std::string &mode, const std::string &policy_version, const std::string &dataset_ref, const std::vector< std::int64_t > &seed_set, std::string *error=nullptr, DreamRunAuditReasonClass *reason_class=nullptr)`
-- Source: `include/tensor/dream_orchestrator.h`:212
+- Source: `include/tensor/dream_orchestrator.h`:214
 - Brief: Backwards-compatible alias for StartDreamRun(); matches issue wording.
 - Parameters:
   - `mode` (const std::string &): n/a
@@ -453,13 +504,13 @@ source_weight: 60
   - `reason_class` (DreamRunAuditReasonClass *): n/a
 
 #### `std::string toString(DreamRunState state) noexcept`
-- Source: `include/tensor/dream_orchestrator.h`:176
+- Source: `include/tensor/dream_orchestrator.h`:177
 - Brief: Converts a run state to an explicit and stable string.
 - Parameters:
   - `state` (DreamRunState): n/a
 
 #### `bool transitionRun(const std::string &run_id, DreamRunState next_state, std::string *detail=nullptr, DreamRunAuditReasonClass *reason_class=nullptr)`
-- Source: `include/tensor/dream_orchestrator.h`:234
+- Source: `include/tensor/dream_orchestrator.h`:238
 - Brief: Applies a lifecycle transition only when its required gates pass.
 - Parameters:
   - `run_id` (const std::string &): Existing Dream run identifier.
@@ -467,27 +518,69 @@ source_weight: 60
   - `detail` (std::string *): Optional error or rejection explanation.
   - `reason_class` (DreamRunAuditReasonClass *): Optional failure classification.
 - Return: True when the state changes; false for invalid transitions, missing reports, or non-passing required gates.
-- Details: run_id Existing Dream run identifier. next_state Requested lifecycle state. detail Optional error or rejection explanation. reason_class Optional failure classification. True when the state changes; false for invalid transitions, missing reports, or non-passing required gates. R0->R1, R1->R2, and R2->R3 require all five gates and the security outcome to pass. Reaching R3 records lifecycle state only; it does not authorize or execute promotion transfer.
+- Details: run_id Existing Dream run identifier. next_state Requested lifecycle state. detail Optional error or rejection explanation. reason_class Optional failure classification. True when the state changes; false for invalid transitions, missing reports, or non-passing required gates. R0->R1, R1->R2, and R2->R3 require all five gates and the security outcome to pass. Reaching R3 records lifecycle state only; it does not authorize or execute promotion transfer. Finalized runs reject transitions until abortRun()/failRun() clears the manifest and requires fresh validation.
 
 #### `void updateDescriptorTimestampLocked(std::string &run_id)`
-- Source: `include/tensor/dream_orchestrator.h`:303
+- Source: `include/tensor/dream_orchestrator.h`:345
 - Brief: n/a
 - Parameters:
   - `run_id` (std::string &): n/a
 
 #### `std::optional< DreamGateReport > validateRun(const std::string &run_id, const DreamValidationEvidence &evidence)`
-- Source: `include/tensor/dream_orchestrator.h`:266
+- Source: `include/tensor/dream_orchestrator.h`:273
 - Brief: Aggregates module-produced evidence and stores its report by run ID.
 - Parameters:
   - `run_id` (const std::string &): Existing Dream run receiving the validation result.
   - `evidence` (const DreamValidationEvidence &): Completed evaluation, ethics, and security evidence; absent measurements remain on hold.
-- Return: Stored report, or std::nullopt when run_id is unknown.
-- Details: run_id Existing Dream run receiving the validation result. evidence Completed evaluation, ethics, and security evidence; absent measurements remain on hold. Stored report, or std::nullopt when run_id is unknown. Thread-safe. The report is retained in this orchestrator's in-memory store for the lifetime of the instance.
+- Return: Stored report, or std::nullopt when run_id is unknown or the run has a finalized manifest (rejection is audited).
+- Details: run_id Existing Dream run receiving the validation result. evidence Completed evaluation, ethics, and security evidence; absent measurements remain on hold. Stored report, or std::nullopt when run_id is unknown or the run has a finalized manifest (rejection is audited). Thread-safe. The report is retained in this orchestrator's in-memory store for the lifetime of the instance.
+
+### DreamPromotionController
+
+#### `DreamPromotionController(IDreamPromotionTarget &target)`
+- Source: `include/tensor/dream_promotion_controller.h`:96
+- Brief: n/a
+- Parameters:
+  - `target` (IDreamPromotionTarget &): n/a
+
+#### `bool activatePilot(const DreamPromotionRequest &request, const DreamGateReport &report, std::string *error=nullptr)`
+- Source: `include/tensor/dream_promotion_controller.h`:106
+- Brief: Transfers and activates a candidate only after all safety prerequisites pass.
+- Parameters:
+  - `request` (const DreamPromotionRequest &): Candidate, manifest, and human approval references.
+  - `report` (const DreamGateReport &): Validated report for the same run.
+  - `error` (std::string *): Optional denial or backend failure reason.
+- Return: True only when the pilot was activated.
+- Details: request Candidate, manifest, and human approval references. report Validated report for the same run. error Optional denial or backend failure reason. True only when the pilot was activated.
+
+#### `std::optional< DreamRollbackEvidence > deactivate(const std::string &run_id, const std::string &reason, std::string *error=nullptr)`
+- Source: `include/tensor/dream_promotion_controller.h`:124
+- Brief: Deactivates a pilot through the same idempotent rollback path.
+- Parameters:
+  - `run_id` (const std::string &): n/a
+  - `reason` (const std::string &): n/a
+  - `error` (std::string *): n/a
+
+#### `std::optional< DreamRollbackEvidence > rollback(const std::string &run_id, const std::string &reason, std::string *error=nullptr)`
+- Source: `include/tensor/dream_promotion_controller.h`:116
+- Brief: Restores the active pilot and emits quarantine/rollback evidence.
+- Parameters:
+  - `run_id` (const std::string &): n/a
+  - `reason` (const std::string &): n/a
+  - `error` (std::string *): n/a
+- Details: Repeating a completed rollback returns the original evidence without invoking the target again.
+
+### DreamRollbackEvidence
+
+#### `nlohmann::json toJson() const`
+- Source: `include/tensor/dream_promotion_controller.h`:37
+- Brief: n/a
+- Parameters: none
 
 ### DreamRunDescriptor
 
 #### `nlohmann::json toJson() const`
-- Source: `include/tensor/dream_orchestrator.h`:140
+- Source: `include/tensor/dream_orchestrator.h`:141
 - Brief: Serializes the descriptor into a JSON document for persistence/audit.
 - Parameters: none
 
@@ -518,6 +611,51 @@ source_weight: 60
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ::benchmark::State &): n/a
+
+### IDreamPromotionTarget
+
+#### `bool activatePilot(const std::string &run_id, const std::string &checkpoint_ref, std::string *error)=0`
+- Source: `include/tensor/dream_promotion_controller.h`:73
+- Brief: Activates the already checkpointed pilot state.
+- Parameters:
+  - `run_id` (const std::string &): n/a
+  - `checkpoint_ref` (const std::string &): n/a
+  - `error` (std::string *): n/a
+
+#### `bool createRollbackCheckpoint(const std::string &run_id, const std::string &manifest_ref, std::string *checkpoint_ref, std::string *error)=0`
+- Source: `include/tensor/dream_promotion_controller.h`:54
+- Brief: Persists the pre-activation state and returns its durable reference.
+- Parameters:
+  - `run_id` (const std::string &): n/a
+  - `manifest_ref` (const std::string &): n/a
+  - `checkpoint_ref` (std::string *): n/a
+  - `error` (std::string *): n/a
+
+#### `bool rollbackPilot(const std::string &run_id, const std::string &checkpoint_ref, const std::string &reason, DreamRollbackEvidence *evidence, std::string *error)=0`
+- Source: `include/tensor/dream_promotion_controller.h`:83
+- Brief: Restores the checkpoint and emits quarantine and manifest evidence atomically.
+- Parameters:
+  - `run_id` (const std::string &): n/a
+  - `checkpoint_ref` (const std::string &): n/a
+  - `reason` (const std::string &): n/a
+  - `evidence` (DreamRollbackEvidence *): n/a
+  - `error` (std::string *): n/a
+- Details: Implementations must leave the pilot restored, or leave it unchanged if any part of the operation cannot be committed.
+
+#### `bool transferToPilot(const std::string &run_id, const std::vector< std::string > &candidate_ids, const std::string &manifest_ref, const std::string &checkpoint_ref, std::string *error)=0`
+- Source: `include/tensor/dream_promotion_controller.h`:63
+- Brief: Atomically transfers candidates into the controlled pilot staging boundary.
+- Parameters:
+  - `run_id` (const std::string &): n/a
+  - `candidate_ids` (const std::vector< std::string > &): n/a
+  - `manifest_ref` (const std::string &): n/a
+  - `checkpoint_ref` (const std::string &): n/a
+  - `error` (std::string *): n/a
+
+#### `~IDreamPromotionTarget()=default`
+- Source: `include/tensor/dream_promotion_controller.h`:49
+- Brief: n/a
+- Parameters: none
 
 ### LatencyTracker
 
@@ -1511,88 +1649,279 @@ source_weight: 60
 ### test_tensor_dream_orchestrator_lifecycle.cpp
 
 #### `TEST(DreamOrchestratorLifecycle, DOR01_StartDreamRunRequiresDreamResearchMode)`
-- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:94
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:96
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DreamOrchestratorLifecycle): n/a
   - `<unnamed>` (DOR01_StartDreamRunRequiresDreamResearchMode): n/a
 
 #### `TEST(DreamOrchestratorLifecycle, DOR02_StartDreamRunPersistsDescriptorByRunId)`
-- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:113
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:115
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DreamOrchestratorLifecycle): n/a
   - `<unnamed>` (DOR02_StartDreamRunPersistsDescriptorByRunId): n/a
 
 #### `TEST(DreamOrchestratorLifecycle, DOR03_AllowedTransitionMatrixRestrictsR0ToR3)`
-- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:134
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:136
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DreamOrchestratorLifecycle): n/a
   - `<unnamed>` (DOR03_AllowedTransitionMatrixRestrictsR0ToR3): n/a
 
 #### `TEST(DreamOrchestratorLifecycle, DOR04_FailedStartIsLoggedWithReasonClass)`
-- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:157
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:159
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DreamOrchestratorLifecycle): n/a
   - `<unnamed>` (DOR04_FailedStartIsLoggedWithReasonClass): n/a
 
 #### `TEST(DreamOrchestratorLifecycle, DOR05_AbortAndFailureAreAudited)`
-- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:177
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:179
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DreamOrchestratorLifecycle): n/a
   - `<unnamed>` (DOR05_AbortAndFailureAreAudited): n/a
 
 #### `TEST(DreamOrchestratorLifecycle, DOR06_PassReportIsPersistedAndSchemaConformant)`
-- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:195
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:197
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DreamOrchestratorLifecycle): n/a
   - `<unnamed>` (DOR06_PassReportIsPersistedAndSchemaConformant): n/a
 
 #### `TEST(DreamOrchestratorLifecycle, DOR07_MissingEvidenceHoldsAndBlocksPromotion)`
-- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:229
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:231
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DreamOrchestratorLifecycle): n/a
   - `<unnamed>` (DOR07_MissingEvidenceHoldsAndBlocksPromotion): n/a
 
 #### `TEST(DreamOrchestratorLifecycle, DOR08_EthicsAndSecurityVetoesAreExplicit)`
-- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:254
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:256
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DreamOrchestratorLifecycle): n/a
   - `<unnamed>` (DOR08_EthicsAndSecurityVetoesAreExplicit): n/a
 
 #### `TEST(DreamOrchestratorLifecycle, DOR09_NonregressionFailureBlocksCandidateTransition)`
-- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:282
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:284
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DreamOrchestratorLifecycle): n/a
   - `<unnamed>` (DOR09_NonregressionFailureBlocksCandidateTransition): n/a
 
 #### `TEST(DreamOrchestratorLifecycle, DOR10_UnknownRunCannotPersistGateReport)`
-- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:307
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:309
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DreamOrchestratorLifecycle): n/a
   - `<unnamed>` (DOR10_UnknownRunCannotPersistGateReport): n/a
 
 #### `TEST(DreamOrchestratorLifecycle, DOR11_DetectedSecurityLeakageFailsIsolation)`
-- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:313
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:315
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DreamOrchestratorLifecycle): n/a
   - `<unnamed>` (DOR11_DetectedSecurityLeakageFailsIsolation): n/a
 
 #### `TEST(DreamOrchestratorLifecycle, DOR12_AbortAndFailureInvalidateStoredGateReports)`
-- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:332
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:334
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DreamOrchestratorLifecycle): n/a
   - `<unnamed>` (DOR12_AbortAndFailureInvalidateStoredGateReports): n/a
+
+#### `TEST_F(DreamManifestFinalization, AbortAndFailureRemoveTrustedManifestAndRequireFreshEvidence)`
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:786
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DreamManifestFinalization): n/a
+  - `<unnamed>` (AbortAndFailureRemoveTrustedManifestAndRequireFreshEvidence): n/a
+
+#### `TEST_F(DreamManifestFinalization, DateTimeAcceptsLeapDaysOffsetsAndFractionalSeconds)`
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:750
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DreamManifestFinalization): n/a
+  - `<unnamed>` (DateTimeAcceptsLeapDaysOffsetsAndFractionalSeconds): n/a
+
+#### `TEST_F(DreamManifestFinalization, DateTimeRejectsInvalidCalendarTimeAndZone)`
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:731
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DreamManifestFinalization): n/a
+  - `<unnamed>` (DateTimeRejectsInvalidCalendarTimeAndZone): n/a
+
+#### `TEST_F(DreamManifestFinalization, EnforcesAdditionalPropertiesConstraintsEnumsAndConstants)`
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:501
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DreamManifestFinalization): n/a
+  - `<unnamed>` (EnforcesAdditionalPropertiesConstraintsEnumsAndConstants): n/a
+
+#### `TEST_F(DreamManifestFinalization, EveryDecisionRequiresExplicitClassRationaleAndApprover)`
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:537
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DreamManifestFinalization): n/a
+  - `<unnamed>` (EveryDecisionRequiresExplicitClassRationaleAndApprover): n/a
+
+#### `TEST_F(DreamManifestFinalization, EveryRequiredFieldAndPropertyTypeIsEnforced)`
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:441
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DreamManifestFinalization): n/a
+  - `<unnamed>` (EveryRequiredFieldAndPropertyTypeIsEnforced): n/a
+
+#### `TEST_F(DreamManifestFinalization, ExactlyRepresentableIntegralFloatSeedsRemainValid)`
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:840
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DreamManifestFinalization): n/a
+  - `<unnamed>` (ExactlyRepresentableIntegralFloatSeedsRemainValid): n/a
+
+#### `TEST_F(DreamManifestFinalization, FailedAndHeldGatesCannotBeOverstatedOrPromoted)`
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:602
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DreamManifestFinalization): n/a
+  - `<unnamed>` (FailedAndHeldGatesCannotBeOverstatedOrPromoted): n/a
+
+#### `TEST_F(DreamManifestFinalization, FinalizedPacketsAreImmutableAndIdenticalRetriesAreIdempotent)`
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:763
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DreamManifestFinalization): n/a
+  - `<unnamed>` (FinalizedPacketsAreImmutableAndIdenticalRetriesAreIdempotent): n/a
+
+#### `TEST_F(DreamManifestFinalization, IdentitySeedsSafetyMetricsAndOptionalReferenceAreBound)`
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:655
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DreamManifestFinalization): n/a
+  - `<unnamed>` (IdentitySeedsSafetyMetricsAndOptionalReferenceAreBound): n/a
+
+#### `TEST_F(DreamManifestFinalization, LargeSeedsBindExactlyWithoutFloatingPointRounding)`
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:822
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DreamManifestFinalization): n/a
+  - `<unnamed>` (LargeSeedsBindExactlyWithoutFloatingPointRounding): n/a
+
+#### `TEST_F(DreamManifestFinalization, MatchingFailedEvidenceCanFinalizeNoGo)`
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:638
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DreamManifestFinalization): n/a
+  - `<unnamed>` (MatchingFailedEvidenceCanFinalizeNoGo): n/a
+
+#### `TEST_F(DreamManifestFinalization, MatchingHeldEvidenceCanFinalizeResearchOnly)`
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:647
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DreamManifestFinalization): n/a
+  - `<unnamed>` (MatchingHeldEvidenceCanFinalizeResearchOnly): n/a
+
+#### `TEST_F(DreamManifestFinalization, NegativeReplaySeedsAreRejectedAtRunCreation)`
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:816
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DreamManifestFinalization): n/a
+  - `<unnamed>` (NegativeReplaySeedsAreRejectedAtRunCreation): n/a
+
+#### `TEST_F(DreamManifestFinalization, NoGoCanFinalizeWithoutValidation)`
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:592
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DreamManifestFinalization): n/a
+  - `<unnamed>` (NoGoCanFinalizeWithoutValidation): n/a
+
+#### `TEST_F(DreamManifestFinalization, NoGoMayConservativelyDeclinePromotion)`
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:572
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DreamManifestFinalization): n/a
+  - `<unnamed>` (NoGoMayConservativelyDeclinePromotion): n/a
+
+#### `TEST_F(DreamManifestFinalization, NoReportCannotBeReplacedByFabricatedPassingClaims)`
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:577
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DreamManifestFinalization): n/a
+  - `<unnamed>` (NoReportCannotBeReplacedByFabricatedPassingClaims): n/a
+
+#### `TEST_F(DreamManifestFinalization, NonfiniteAndNonJsonValuesAreRejectedIncludingExtensions)`
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:696
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DreamManifestFinalization): n/a
+  - `<unnamed>` (NonfiniteAndNonJsonValuesAreRejectedIncludingExtensions): n/a
+
+#### `TEST_F(DreamManifestFinalization, PromotionSucceedsWithOnlyCanonicalFieldsAndFreshPassingReport)`
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:559
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DreamManifestFinalization): n/a
+  - `<unnamed>` (PromotionSucceedsWithOnlyCanonicalFieldsAndFreshPassingReport): n/a
+
+#### `TEST_F(DreamManifestFinalization, RejectsMalformedTypesNotCoercedToCanonicalTypes)`
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:475
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DreamManifestFinalization): n/a
+  - `<unnamed>` (RejectsMalformedTypesNotCoercedToCanonicalTypes): n/a
+
+#### `TEST_F(DreamManifestFinalization, ResearchOnlyMayConservativelyDeclinePromotion)`
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:567
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DreamManifestFinalization): n/a
+  - `<unnamed>` (ResearchOnlyMayConservativelyDeclinePromotion): n/a
+
+#### `TEST_F(DreamManifestFinalization, ResetBeforeAnyReportStillRequiresFreshValidation)`
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:804
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DreamManifestFinalization): n/a
+  - `<unnamed>` (ResetBeforeAnyReportStillRequiresFreshValidation): n/a
+
+#### `TEST_F(DreamManifestFinalization, RetryCannotHideChangedLargeExtensionNumbersThroughRounding)`
+- Source: `tests/tensor/test_tensor_dream_orchestrator_lifecycle.cpp`:845
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DreamManifestFinalization): n/a
+  - `<unnamed>` (RetryCannotHideChangedLargeExtensionNumbersThroughRounding): n/a
+
+### test_tensor_dream_promotion_controller.cpp
+
+#### `TEST(DreamPromotionController, ActivationFailureRestoresCheckpoint)`
+- Source: `tests/tensor/test_tensor_dream_promotion_controller.cpp`:115
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DreamPromotionController): n/a
+  - `<unnamed>` (ActivationFailureRestoresCheckpoint): n/a
+
+#### `TEST(DreamPromotionController, CheckpointsBeforeTransferAndActivation)`
+- Source: `tests/tensor/test_tensor_dream_promotion_controller.cpp`:104
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DreamPromotionController): n/a
+  - `<unnamed>` (CheckpointsBeforeTransferAndActivation): n/a
+
+#### `TEST(DreamPromotionController, DeniesIncompleteTransferPrerequisites)`
+- Source: `tests/tensor/test_tensor_dream_promotion_controller.cpp`:92
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DreamPromotionController): n/a
+  - `<unnamed>` (DeniesIncompleteTransferPrerequisites): n/a
+
+#### `TEST(DreamPromotionController, RollbackEmitsQuarantineEvidenceAndIsIdempotent)`
+- Source: `tests/tensor/test_tensor_dream_promotion_controller.cpp`:127
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DreamPromotionController): n/a
+  - `<unnamed>` (RollbackEmitsQuarantineEvidenceAndIsIdempotent): n/a
 
 ### test_tensor_fingerprint_graph_critical1_diagnostics_focused.cpp
 
@@ -2839,42 +3168,42 @@ source_weight: 60
   - `<unnamed>` (TNIC10_HighConcurrentDecompositions): n/a
 
 #### `TEST_F(TensorIngestionBridgeConcurrentTest, TNIC11_DecomposerWorkQueueFairness)`
-- Source: `tests/tensor/test_tensor_ingestion_bridge_concurrent_focused.cpp`:326
+- Source: `tests/tensor/test_tensor_ingestion_bridge_concurrent_focused.cpp`:328
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorIngestionBridgeConcurrentTest): n/a
   - `<unnamed>` (TNIC11_DecomposerWorkQueueFairness): n/a
 
 #### `TEST_F(TensorIngestionBridgeConcurrentTest, TNIC12_KappaSkipCountAccuracy)`
-- Source: `tests/tensor/test_tensor_ingestion_bridge_concurrent_focused.cpp`:358
+- Source: `tests/tensor/test_tensor_ingestion_bridge_concurrent_focused.cpp`:360
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorIngestionBridgeConcurrentTest): n/a
   - `<unnamed>` (TNIC12_KappaSkipCountAccuracy): n/a
 
 #### `TEST_F(TensorIngestionBridgeConcurrentTest, TNIC13_ConfigChangeDuringActiveDecompositions)`
-- Source: `tests/tensor/test_tensor_ingestion_bridge_concurrent_focused.cpp`:380
+- Source: `tests/tensor/test_tensor_ingestion_bridge_concurrent_focused.cpp`:382
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorIngestionBridgeConcurrentTest): n/a
   - `<unnamed>` (TNIC13_ConfigChangeDuringActiveDecompositions): n/a
 
 #### `TEST_F(TensorIngestionBridgeConcurrentTest, TNIC14_ConcurrentDecomposeCountReads)`
-- Source: `tests/tensor/test_tensor_ingestion_bridge_concurrent_focused.cpp`:416
+- Source: `tests/tensor/test_tensor_ingestion_bridge_concurrent_focused.cpp`:418
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorIngestionBridgeConcurrentTest): n/a
   - `<unnamed>` (TNIC14_ConcurrentDecomposeCountReads): n/a
 
 #### `TEST_F(TensorIngestionBridgeConcurrentTest, TNIC15_DescriptionThreadSafety)`
-- Source: `tests/tensor/test_tensor_ingestion_bridge_concurrent_focused.cpp`:443
+- Source: `tests/tensor/test_tensor_ingestion_bridge_concurrent_focused.cpp`:445
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorIngestionBridgeConcurrentTest): n/a
   - `<unnamed>` (TNIC15_DescriptionThreadSafety): n/a
 
 #### `TEST_F(TensorIngestionBridgeConcurrentTest, TNIC16_OverflowHandlingLongRunning)`
-- Source: `tests/tensor/test_tensor_ingestion_bridge_concurrent_focused.cpp`:485
+- Source: `tests/tensor/test_tensor_ingestion_bridge_concurrent_focused.cpp`:487
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorIngestionBridgeConcurrentTest): n/a
@@ -3730,7 +4059,7 @@ source_weight: 60
   - `dtype` (TensorDtype): n/a
 
 #### `void emitBridgeDiagnostic(const std::string &error_code, const std::string &detail, const std::string &bridge_id="") noexcept`
-- Source: `src/tensor/tensor_error_handling.cpp`:683
+- Source: `src/tensor/tensor_error_handling.cpp`:712
 - Brief: Convenience wrapper for bridge-layer diagnostics (unified).
 - Parameters:
   - `error_code` (const std::string &): TENSOR-specific error code
@@ -3739,7 +4068,7 @@ source_weight: 60
 - Details: Automatically categorizes incident as BRIDGE class. error_code TENSOR-specific error code detail Error detail (e.g., backend, serialization error) bridge_id Optional bridge identifier
 
 #### `void emitDedupDiagnostic(const std::string &error_code, const std::string &detail, const std::string &dedup_id="") noexcept`
-- Source: `src/tensor/tensor_error_handling.cpp`:700
+- Source: `src/tensor/tensor_error_handling.cpp`:729
 - Brief: Convenience wrapper for deduplication diagnostics (unified).
 - Parameters:
   - `error_code` (const std::string &): TENSOR-specific error code
@@ -3748,7 +4077,7 @@ source_weight: 60
 - Details: Automatically categorizes incident as DEDUP class. error_code TENSOR-specific error code detail Error detail (e.g., memory bound, latency violation) dedup_id Optional deduplication component identifier
 
 #### `void emitFingerprintDiagnostic(const std::string &error_code, const std::string &detail, const std::string &adapter_key="") noexcept`
-- Source: `src/tensor/tensor_error_handling.cpp`:649
+- Source: `src/tensor/tensor_error_handling.cpp`:678
 - Brief: Convenience wrapper for fingerprint graph diagnostics (unified).
 - Parameters:
   - `error_code` (const std::string &): TENSOR-specific error code
@@ -3757,7 +4086,7 @@ source_weight: 60
 - Details: Automatically categorizes incident as FINGERPRINT class. error_code TENSOR-specific error code detail Error detail (e.g., operation, reason, value) adapter_key Optional adapter identifier
 
 #### `void emitIndexDiagnostic(const std::string &error_code, const std::string &detail, const std::string &index_key="") noexcept`
-- Source: `src/tensor/tensor_error_handling.cpp`:666
+- Source: `src/tensor/tensor_error_handling.cpp`:695
 - Brief: Convenience wrapper for index manager diagnostics (unified).
 - Parameters:
   - `error_code` (const std::string &): TENSOR-specific error code
@@ -3766,7 +4095,7 @@ source_weight: 60
 - Details: Automatically categorizes incident as INDEX class. error_code TENSOR-specific error code detail Error detail index_key Optional index identifier
 
 #### `void emitTensorDiagnostic(TensorIncidentClass incident_class, const std::string &error_code, const std::string &error_message, const std::map< std::string, std::string > &context={}) noexcept`
-- Source: `src/tensor/tensor_error_handling.cpp`:640
+- Source: `src/tensor/tensor_error_handling.cpp`:669
 - Brief: Emit a diagnostic event for tensor module operations (unified interface).
 - Parameters:
   - `incident_class` (TensorIncidentClass): Classification from TensorIncidentClass enum
@@ -3776,7 +4105,7 @@ source_weight: 60
 - Details: Thread-safe helper for emitting structured diagnostic events during error handling and recovery. Used to ensure all error paths produce diagnostic telemetry for MTTR reduction. This unified function is called by all phase 3 error handling paths (TNCH-01..TNCH-16 contract hardening tests). incident_class Classification from TensorIncidentClass enum error_code Semantic error code (e.g., "TENSOR-9510", "TENSOR-9520") error_message Human-readable error message context Optional context key-value pairs (module, adapter_id, etc.) Phase 3 Task 3.2: "All 8+ error paths in tensor_fingerprint_graph.cpp + 4+ paths in tensor_index_manager.cpp use unified emission"
 
 #### `void emitUnifiedDiagnostic(TensorIncidentClass incident_class, const std::string &error_code, const std::string &error_message, const std::map< std::string, std::string > &context) noexcept`
-- Source: `src/tensor/tensor_error_handling.cpp`:606
+- Source: `src/tensor/tensor_error_handling.cpp`:635
 - Brief: n/a
 - Parameters:
   - `incident_class` (TensorIncidentClass): n/a
@@ -3785,7 +4114,7 @@ source_weight: 60
   - `context` (const std::map< std::string, std::string > &): n/a
 
 #### `std::string getCurrentTimestamp()`
-- Source: `src/tensor/tensor_error_handling.cpp`:25
+- Source: `src/tensor/tensor_error_handling.cpp`:29
 - Brief: ============================================================================ Helper: Get current ISO-8601 timestamp ============================================================================
 - Parameters: none
 - Return: Return value.
@@ -3806,7 +4135,7 @@ source_weight: 60
 - Details: Return value. Calls: lock().
 
 #### `const char * incidentClassToString(TensorIncidentClass incident_class) noexcept`
-- Source: `include/tensor/tensor_error_handling.h`:538
+- Source: `include/tensor/tensor_error_handling.h`:545
 - Brief: Convert incident class to human-readable string for logging.
 - Parameters:
   - `incident_class` (TensorIncidentClass): The incident class to convert
@@ -4140,22 +4469,22 @@ source_weight: 60
 - Details: data Data to compress. dim Dimension. mode_sizes Mode sizes. config Compression config. Compression result with error handling.
 
 #### `CompressionResult getResultOrFallback(float fallback_ratio=1.0f) const noexcept`
-- Source: `include/tensor/tensor_error_handling.h`:226
-- Brief: Get the result or a fallback value.
+- Source: `include/tensor/tensor_error_handling.h`:229
+- Brief: Return the stored result without substituting a fallback ratio.
 - Parameters:
-  - `fallback_ratio` (float): Fallback compression ratio if failed.
-- Return: Result or fallback result.
-- Details: fallback_ratio Fallback compression ratio if failed. Result or fallback result.
+  - `fallback_ratio` (float): Any supplied value is ignored; retained for source compatibility.
+- Return: The exact stored result, preserving failure diagnostics and any measured payload/metrics from a real compression attempt.
+- Details: fallback_ratio Any supplied value is ignored; retained for source compatibility. The exact stored result, preserving failure diagnostics and any measured payload/metrics from a real compression attempt. Callers must inspect success and compressed_data; a ratio is not evidence that compression or recovery executed.
 
 #### `bool isHealthy() const noexcept`
-- Source: `include/tensor/tensor_error_handling.h`:241
+- Source: `include/tensor/tensor_error_handling.h`:244
 - Brief: Backwards-compatible alias used by older tests.
 - Parameters: none
 - Return: true if compression succeeded.
 - Details: true if compression succeeded.
 
 #### `bool succeeded() const noexcept`
-- Source: `include/tensor/tensor_error_handling.h`:234
+- Source: `include/tensor/tensor_error_handling.h`:237
 - Brief: Check if compression succeeded.
 - Parameters: none
 - Return: true if compression succeeded.
@@ -4313,14 +4642,14 @@ source_weight: 60
 ### themis::tensor::DreamGateReport
 
 #### `bool permitsPromotionCandidate() const noexcept`
-- Source: `include/tensor/dream_orchestrator.h`:119
+- Source: `include/tensor/dream_orchestrator.h`:120
 - Brief: Returns true only when every required validation and security gate passes.
 - Parameters: none
 - Return: True when a promotion-candidate recommendation is permitted.
 - Details: True when a promotion-candidate recommendation is permitted.
 
 #### `nlohmann::json toJson() const`
-- Source: `include/tensor/dream_orchestrator.h`:113
+- Source: `include/tensor/dream_orchestrator.h`:114
 - Brief: Serializes the normalized report, including reasons and metrics.
 - Parameters: none
 - Return: JSON report whose run_id identifies the validated run; unavailable metrics are null and all five gate statuses are present.
@@ -4329,55 +4658,72 @@ source_weight: 60
 ### themis::tensor::DreamOrchestrator
 
 #### `DreamOrchestrator()`
-- Source: `include/tensor/dream_orchestrator.h`:165
+- Source: `include/tensor/dream_orchestrator.h`:166
 - Brief: n/a
 - Parameters: none
 
 #### `std::optional< DreamRunDescriptor > StartDreamRun(const std::string &mode, const std::string &policy_version, const std::string &dataset_ref, const std::vector< std::int64_t > &seed_set, std::string *error=nullptr, DreamRunAuditReasonClass *reason_class=nullptr)`
-- Source: `include/tensor/dream_orchestrator.h`:201
+- Source: `include/tensor/dream_orchestrator.h`:203
 - Brief: Creates a new Dream run and fails closed when the mode is not dream_research.
 - Parameters:
   - `mode` (const std::string &): Runtime mode. Must be exactly dream_research.
   - `policy_version` (const std::string &): Policy version string attached to the descriptor.
-  - `dataset_ref` (const std::string &): Dataset snapshot reference.
-  - `seed_set` (const std::vector< std::int64_t > &): Seed set used for deterministic replay.
+  - `dataset_ref` (const std::string &): Nonempty dataset name/reference, bound to manifest.dataset.name. Snapshot and split hashes are not captured or authenticated here.
+  - `seed_set` (const std::vector< std::int64_t > &): Nonempty, nonnegative seed set used for deterministic replay.
   - `error` (std::string *): Optional text reason returned on rejection.
   - `reason_class` (DreamRunAuditReasonClass *): Optional explicit failure class returned on rejection.
 - Return: Persisted descriptor on success; std::nullopt on rejection.
-- Details: mode Runtime mode. Must be exactly dream_research. policy_version Policy version string attached to the descriptor. dataset_ref Dataset snapshot reference. seed_set Seed set used for deterministic replay. error Optional text reason returned on rejection. reason_class Optional explicit failure class returned on rejection. Persisted descriptor on success; std::nullopt on rejection.
+- Details: mode Runtime mode. Must be exactly dream_research. policy_version Policy version string attached to the descriptor. dataset_ref Nonempty dataset name/reference, bound to manifest.dataset.name. Snapshot and split hashes are not captured or authenticated here. seed_set Nonempty, nonnegative seed set used for deterministic replay. error Optional text reason returned on rejection. reason_class Optional explicit failure class returned on rejection. Persisted descriptor on success; std::nullopt on rejection.
 
 #### `bool abortRun(const std::string &run_id, const std::string &reason)`
-- Source: `include/tensor/dream_orchestrator.h`:244
+- Source: `include/tensor/dream_orchestrator.h`:249
 - Brief: Records a run abort in the audit log and resets to the safe baseline state.
 - Parameters:
   - `run_id` (const std::string &): n/a
   - `reason` (const std::string &): n/a
-- Details: Any existing gate report remains available for audit but cannot authorize transitions until fresh validation completes.
+- Details: Any existing gate report remains available for audit but cannot authorize transitions until fresh validation completes. Clears the finalized manifest, if any; finalization must be repeated.
 
 #### `std::vector< DreamRunAuditEvent > auditLog() const`
-- Source: `include/tensor/dream_orchestrator.h`:288
+- Source: `include/tensor/dream_orchestrator.h`:330
 - Brief: Returns the full audit trail for start, abort, and failure events.
 - Parameters: none
 
 #### `bool failRun(const std::string &run_id, const std::string &reason, DreamRunAuditReasonClass reason_class=DreamRunAuditReasonClass::generic_failure)`
-- Source: `include/tensor/dream_orchestrator.h`:252
+- Source: `include/tensor/dream_orchestrator.h`:258
 - Brief: Records an explicit failure reason and preserves the audit trail.
 - Parameters:
   - `run_id` (const std::string &): n/a
   - `reason` (const std::string &): n/a
   - `reason_class` (DreamRunAuditReasonClass): n/a
-- Details: Any existing gate report remains available for audit but cannot authorize transitions until fresh validation completes.
+- Details: Any existing gate report remains available for audit but cannot authorize transitions until fresh validation completes. Clears the finalized manifest, if any; finalization must be repeated.
+
+#### `std::optional< nlohmann::json > finalizeManifest(const std::string &run_id, const nlohmann::json &manifest)`
+- Source: `include/tensor/dream_orchestrator.h`:308
+- Brief: Validates and stores an unchanged canonical Dream-Mode manifest.
+- Parameters:
+  - `run_id` (const std::string &): Existing run whose identity, mode, dataset name and seeds must match.
+  - `manifest` (const nlohmann::json &): Complete JSON packet conforming to the embedded canonical DREAM_MODE_MANIFEST_SCHEMA.json; fields are never repaired. Decision rationale and approved_by must be nonblank for every decision. Promotion additionally requires a stored, non-reset, passing report keyed by run_id. An optional results.gate_report_ref must equal that same report's run_id.
+- Return: Owned copy of the stored manifest, or std::nullopt on rejection. All rejections include a reason in the audit trail; no fallback manifest is emitted. no_go is always permitted for valid matching evidence; research_only requires no failed or reset evidence.
+- Details: run_id Existing run whose identity, mode, dataset name and seeds must match. manifest Complete JSON packet conforming to the embedded canonical DREAM_MODE_MANIFEST_SCHEMA.json; fields are never repaired. Decision rationale and approved_by must be nonblank for every decision. Promotion additionally requires a stored, non-reset, passing report keyed by run_id. An optional results.gate_report_ref must equal that same report's run_id. Owned copy of the stored manifest, or std::nullopt on rejection. All rejections include a reason in the audit trail; no fallback manifest is emitted. no_go is always permitted for valid matching evidence; research_only requires no failed or reset evidence. Thread-safe and in-memory only. Gate and safety claims must match current evidence (hold/false without a fresh report), as must available finite report metrics. Snapshot/split hashes, missing metrics and latency are caller-supplied, not independently verified. Finalization performs no activation or transfer. Identical retries return the stored packet; changed packets, validation, and transitions are rejected after success. Abort/failure clears the trusted packet and invalidates evidence before a new finalization.
 
 #### `std::string gateStatusToString(DreamGateStatus status) noexcept`
-- Source: `include/tensor/dream_orchestrator.h`:188
+- Source: `include/tensor/dream_orchestrator.h`:189
 - Brief: Converts the shared gate status to its stable schema spelling.
 - Parameters:
   - `status` (DreamGateStatus): n/a
 - Return: pass, hold, or fail; unknown enum values fail closed as fail.
 - Details: pass, hold, or fail; unknown enum values fail closed as fail.
 
+#### `std::optional< nlohmann::json > getFinalizedManifestByRunId(const std::string &run_id) const`
+- Source: `include/tensor/dream_orchestrator.h`:318
+- Brief: Retrieves a previously finalized manifest without exposing mutable storage.
+- Parameters:
+  - `run_id` (const std::string &): Run identifier to look up.
+- Return: Owned copy, or std::nullopt if unknown, not finalized, or reset.
+- Details: run_id Run identifier to look up. Owned copy, or std::nullopt if unknown, not finalized, or reset. Thread-safe; copies cannot mutate the trusted manifest. Storage lasts only for this orchestrator's lifetime, until an abort or failure.
+
 #### `std::optional< DreamGateReport > getGateReportByRunId(const std::string &run_id) const`
-- Source: `include/tensor/dream_orchestrator.h`:276
+- Source: `include/tensor/dream_orchestrator.h`:283
 - Brief: Retrieves the most recently stored validation report for a run.
 - Parameters:
   - `run_id` (const std::string &): Existing Dream run identifier.
@@ -4385,26 +4731,26 @@ source_weight: 60
 - Details: run_id Existing Dream run identifier. Stored report, or std::nullopt when no report exists. Thread-safe; reports do not survive orchestrator destruction.
 
 #### `std::optional< DreamRunDescriptor > getRunById(const std::string &run_id) const`
-- Source: `include/tensor/dream_orchestrator.h`:282
+- Source: `include/tensor/dream_orchestrator.h`:324
 - Brief: Returns a persisted descriptor keyed by run_id.
 - Parameters:
   - `run_id` (const std::string &): n/a
 
 #### `bool isAllowedTransition(DreamRunState from_state, DreamRunState to_state) noexcept`
-- Source: `include/tensor/dream_orchestrator.h`:170
+- Source: `include/tensor/dream_orchestrator.h`:171
 - Brief: Returns true when the requested transition is part of the canonical matrix.
 - Parameters:
   - `from_state` (DreamRunState): n/a
   - `to_state` (DreamRunState): n/a
 
 #### `std::string reasonClassToString(DreamRunAuditReasonClass reason_class) noexcept`
-- Source: `include/tensor/dream_orchestrator.h`:181
+- Source: `include/tensor/dream_orchestrator.h`:182
 - Brief: Converts reason class to a stable audit label.
 - Parameters:
   - `reason_class` (DreamRunAuditReasonClass): n/a
 
 #### `void recordAuditLocked(const std::string &run_id, DreamRunState state, const std::string &phase, const std::string &reason, DreamRunAuditReasonClass reason_class)`
-- Source: `include/tensor/dream_orchestrator.h`:297
+- Source: `include/tensor/dream_orchestrator.h`:339
 - Brief: n/a
 - Parameters:
   - `run_id` (const std::string &): n/a
@@ -4414,13 +4760,13 @@ source_weight: 60
   - `reason_class` (DreamRunAuditReasonClass): n/a
 
 #### `std::string serializeRunDescriptor(const DreamRunDescriptor &descriptor) const`
-- Source: `include/tensor/dream_orchestrator.h`:293
+- Source: `include/tensor/dream_orchestrator.h`:335
 - Brief: Serializes a run descriptor into a canonical JSON packet.
 - Parameters:
   - `descriptor` (const DreamRunDescriptor &): n/a
 
 #### `std::optional< DreamRunDescriptor > startRun(const std::string &mode, const std::string &policy_version, const std::string &dataset_ref, const std::vector< std::int64_t > &seed_set, std::string *error=nullptr, DreamRunAuditReasonClass *reason_class=nullptr)`
-- Source: `include/tensor/dream_orchestrator.h`:212
+- Source: `include/tensor/dream_orchestrator.h`:214
 - Brief: Backwards-compatible alias for StartDreamRun(); matches issue wording.
 - Parameters:
   - `mode` (const std::string &): n/a
@@ -4431,13 +4777,13 @@ source_weight: 60
   - `reason_class` (DreamRunAuditReasonClass *): n/a
 
 #### `std::string toString(DreamRunState state) noexcept`
-- Source: `include/tensor/dream_orchestrator.h`:176
+- Source: `include/tensor/dream_orchestrator.h`:177
 - Brief: Converts a run state to an explicit and stable string.
 - Parameters:
   - `state` (DreamRunState): n/a
 
 #### `bool transitionRun(const std::string &run_id, DreamRunState next_state, std::string *detail=nullptr, DreamRunAuditReasonClass *reason_class=nullptr)`
-- Source: `include/tensor/dream_orchestrator.h`:234
+- Source: `include/tensor/dream_orchestrator.h`:238
 - Brief: Applies a lifecycle transition only when its required gates pass.
 - Parameters:
   - `run_id` (const std::string &): Existing Dream run identifier.
@@ -4445,34 +4791,76 @@ source_weight: 60
   - `detail` (std::string *): Optional error or rejection explanation.
   - `reason_class` (DreamRunAuditReasonClass *): Optional failure classification.
 - Return: True when the state changes; false for invalid transitions, missing reports, or non-passing required gates.
-- Details: run_id Existing Dream run identifier. next_state Requested lifecycle state. detail Optional error or rejection explanation. reason_class Optional failure classification. True when the state changes; false for invalid transitions, missing reports, or non-passing required gates. R0->R1, R1->R2, and R2->R3 require all five gates and the security outcome to pass. Reaching R3 records lifecycle state only; it does not authorize or execute promotion transfer.
+- Details: run_id Existing Dream run identifier. next_state Requested lifecycle state. detail Optional error or rejection explanation. reason_class Optional failure classification. True when the state changes; false for invalid transitions, missing reports, or non-passing required gates. R0->R1, R1->R2, and R2->R3 require all five gates and the security outcome to pass. Reaching R3 records lifecycle state only; it does not authorize or execute promotion transfer. Finalized runs reject transitions until abortRun()/failRun() clears the manifest and requires fresh validation.
 
 #### `void updateDescriptorTimestampLocked(std::string &run_id)`
-- Source: `include/tensor/dream_orchestrator.h`:303
+- Source: `include/tensor/dream_orchestrator.h`:345
 - Brief: n/a
 - Parameters:
   - `run_id` (std::string &): n/a
 
 #### `std::optional< DreamGateReport > validateRun(const std::string &run_id, const DreamValidationEvidence &evidence)`
-- Source: `include/tensor/dream_orchestrator.h`:266
+- Source: `include/tensor/dream_orchestrator.h`:273
 - Brief: Aggregates module-produced evidence and stores its report by run ID.
 - Parameters:
   - `run_id` (const std::string &): Existing Dream run receiving the validation result.
   - `evidence` (const DreamValidationEvidence &): Completed evaluation, ethics, and security evidence; absent measurements remain on hold.
-- Return: Stored report, or std::nullopt when run_id is unknown.
-- Details: run_id Existing Dream run receiving the validation result. evidence Completed evaluation, ethics, and security evidence; absent measurements remain on hold. Stored report, or std::nullopt when run_id is unknown. Thread-safe. The report is retained in this orchestrator's in-memory store for the lifetime of the instance.
+- Return: Stored report, or std::nullopt when run_id is unknown or the run has a finalized manifest (rejection is audited).
+- Details: run_id Existing Dream run receiving the validation result. evidence Completed evaluation, ethics, and security evidence; absent measurements remain on hold. Stored report, or std::nullopt when run_id is unknown or the run has a finalized manifest (rejection is audited). Thread-safe. The report is retained in this orchestrator's in-memory store for the lifetime of the instance.
+
+### themis::tensor::DreamPromotionController
+
+#### `DreamPromotionController(IDreamPromotionTarget &target)`
+- Source: `include/tensor/dream_promotion_controller.h`:96
+- Brief: n/a
+- Parameters:
+  - `target` (IDreamPromotionTarget &): n/a
+
+#### `bool activatePilot(const DreamPromotionRequest &request, const DreamGateReport &report, std::string *error=nullptr)`
+- Source: `include/tensor/dream_promotion_controller.h`:106
+- Brief: Transfers and activates a candidate only after all safety prerequisites pass.
+- Parameters:
+  - `request` (const DreamPromotionRequest &): Candidate, manifest, and human approval references.
+  - `report` (const DreamGateReport &): Validated report for the same run.
+  - `error` (std::string *): Optional denial or backend failure reason.
+- Return: True only when the pilot was activated.
+- Details: request Candidate, manifest, and human approval references. report Validated report for the same run. error Optional denial or backend failure reason. True only when the pilot was activated.
+
+#### `std::optional< DreamRollbackEvidence > deactivate(const std::string &run_id, const std::string &reason, std::string *error=nullptr)`
+- Source: `include/tensor/dream_promotion_controller.h`:124
+- Brief: Deactivates a pilot through the same idempotent rollback path.
+- Parameters:
+  - `run_id` (const std::string &): n/a
+  - `reason` (const std::string &): n/a
+  - `error` (std::string *): n/a
+
+#### `std::optional< DreamRollbackEvidence > rollback(const std::string &run_id, const std::string &reason, std::string *error=nullptr)`
+- Source: `include/tensor/dream_promotion_controller.h`:116
+- Brief: Restores the active pilot and emits quarantine/rollback evidence.
+- Parameters:
+  - `run_id` (const std::string &): n/a
+  - `reason` (const std::string &): n/a
+  - `error` (std::string *): n/a
+- Details: Repeating a completed rollback returns the original evidence without invoking the target again.
+
+### themis::tensor::DreamRollbackEvidence
+
+#### `nlohmann::json toJson() const`
+- Source: `include/tensor/dream_promotion_controller.h`:37
+- Brief: n/a
+- Parameters: none
 
 ### themis::tensor::DreamRunAuditEvent
 
 #### `nlohmann::json toJson() const`
-- Source: `include/tensor/dream_orchestrator.h`:154
+- Source: `include/tensor/dream_orchestrator.h`:155
 - Brief: n/a
 - Parameters: none
 
 ### themis::tensor::DreamRunDescriptor
 
 #### `nlohmann::json toJson() const`
-- Source: `include/tensor/dream_orchestrator.h`:140
+- Source: `include/tensor/dream_orchestrator.h`:141
 - Brief: Serializes the descriptor into a JSON document for persistence/audit.
 - Parameters: none
 
@@ -4540,20 +4928,20 @@ source_weight: 60
 ### themis::tensor::FallbackCompressionStrategy
 
 #### `CompressionResult compress(const float *data, std::size_t dim, const std::vector< size_t > &mode_sizes, const CompressionConfig &config) const override`
-- Source: `include/tensor/tensor_error_handling.h`:337
+- Source: `include/tensor/tensor_error_handling.h`:343
 - Brief: Compress dense input using configured or built-in strategies.
 - Parameters:
   - `data` (const float *): Dense float input passed to each candidate strategy.
   - `dim` (std::size_t): Number of input elements.
   - `mode_sizes` (const std::vector< size_t > &): Tensor shape passed to each candidate strategy.
   - `config` (const CompressionConfig &): Compression settings passed to each candidate strategy.
-- Return: The first successful result containing a serialized payload, or an unsuccessful result with diagnostics if all candidates fail.
+- Return: The first successful result containing a serialized payload, or an unsuccessful result with diagnostics if all candidates fail within the bounded eight-attempt budget.
 - Throws:
   - std::bad_alloc: if candidate creation or diagnostic construction cannot allocate; exceptions from candidate strategies propagate.
-- Details: data Dense float input passed to each candidate strategy. dim Number of input elements. mode_sizes Tensor shape passed to each candidate strategy. config Compression settings passed to each candidate strategy. The first successful result containing a serialized payload, or an unsuccessful result with diagnostics if all candidates fail. std::bad_alloc if candidate creation or diagnostic construction cannot allocate; exceptions from candidate strategies propagate. Pushed strategies, when any are configured, replace the built-in fallback list and run in insertion order. Without pushed strategies, only the built-in TT-SVD strategy is tried because the other built-in compressors do not currently produce serialized payloads.
+- Details: data Dense float input passed to each candidate strategy. dim Number of input elements. mode_sizes Tensor shape passed to each candidate strategy. config Compression settings passed to each candidate strategy. The first successful result containing a serialized payload, or an unsuccessful result with diagnostics if all candidates fail within the bounded eight-attempt budget. std::bad_alloc if candidate creation or diagnostic construction cannot allocate; exceptions from candidate strategies propagate. Pushed strategies, when any are configured, replace the built-in fallback list and run in insertion order. Without pushed strategies, only the built-in TT-SVD strategy is tried because the other built-in compressors do not currently produce serialized payloads. At most eight non-null configured strategies are attempted per call.
 
 #### `CompressionResult compressTTTrain(const storage::TTTrain &train, const CompressionConfig &config) const override`
-- Source: `include/tensor/tensor_error_handling.h`:354
+- Source: `include/tensor/tensor_error_handling.h`:361
 - Brief: Compress a TTTrain using configured or built-in strategies.
 - Parameters:
   - `train` (const storage::TTTrain &): Existing TT representation passed unchanged to each candidate.
@@ -4561,10 +4949,10 @@ source_weight: 60
 - Return: The first successful result containing a serialized payload, or an unsuccessful result with diagnostics if none can produce one.
 - Throws:
   - std::bad_alloc: if candidate creation or diagnostic construction cannot allocate; exceptions from candidate strategies propagate.
-- Details: train Existing TT representation passed unchanged to each candidate. config Compression settings passed to each candidate. The first successful result containing a serialized payload, or an unsuccessful result with diagnostics if none can produce one. std::bad_alloc if candidate creation or diagnostic construction cannot allocate; exceptions from candidate strategies propagate. No synthetic success or compression metrics are returned when every available strategy rejects or omits a payload.
+- Details: train Existing TT representation passed unchanged to each candidate. config Compression settings passed to each candidate. The first successful result containing a serialized payload, or an unsuccessful result with diagnostics if none can produce one. std::bad_alloc if candidate creation or diagnostic construction cannot allocate; exceptions from candidate strategies propagate. No synthetic success or compression metrics are returned when every available strategy rejects or omits a payload. At most eight non-null configured strategies are attempted per call.
 
 #### `float estimateRatio(const float *data, std::size_t dim, const CompressionConfig &config) const override`
-- Source: `include/tensor/tensor_error_handling.h`:358
+- Source: `include/tensor/tensor_error_handling.h`:365
 - Brief: Estimate compression ratio without performing actual compression.
 - Parameters:
   - `data` (const float *): Sample data (may be partial).
@@ -4574,21 +4962,21 @@ source_weight: 60
 - Details: data Sample data (may be partial). dim Vector dimension. config Compression configuration parameters. Estimated compression ratio.
 
 #### `std::string name() const noexcept override`
-- Source: `include/tensor/tensor_error_handling.h`:320
+- Source: `include/tensor/tensor_error_handling.h`:324
 - Brief: Get the name of this compression strategy.
 - Parameters: none
 - Return: Human-readable strategy name (e.g., "TT_DECOMPOSITION", "QUANTIZE_INT8").
 - Details: Human-readable strategy name (e.g., "TT_DECOMPOSITION", "QUANTIZE_INT8").
 
 #### `void pushStrategy(std::shared_ptr< ICompressionStrategy > strategy)`
-- Source: `include/tensor/tensor_error_handling.h`:370
+- Source: `include/tensor/tensor_error_handling.h`:377
 - Brief: Append a strategy to the configured fallback chain.
 - Parameters:
   - `strategy` (std::shared_ptr< ICompressionStrategy >): Strategy to try after previously pushed strategies; null values are ignored during compression.
 - Details: strategy Strategy to try after previously pushed strategies; null values are ignored during compression. When at least one non-null strategy is pushed, the built-in list is not used. Pushed strategies run in insertion order.
 
 #### `CompressionResult trySequentially(const float *data, std::size_t dim, const std::vector< size_t > &mode_sizes, const CompressionConfig &config) const`
-- Source: `include/tensor/tensor_error_handling.h`:376
+- Source: `include/tensor/tensor_error_handling.h`:383
 - Brief: Try strategies in order until one returns success with a non-empty payload.
 - Parameters:
   - `data` (const float *): n/a
@@ -4599,20 +4987,20 @@ source_weight: 60
 ### themis::tensor::FallbackRoutingStrategy
 
 #### `RoutingDecision createSafeDefault(const std::vector< BaseTensorSummary > &summaries) const noexcept`
-- Source: `include/tensor/tensor_error_handling.h`:407
+- Source: `include/tensor/tensor_error_handling.h`:414
 - Brief: Create a conservative default routing decision.
 - Parameters:
   - `summaries` (const std::vector< BaseTensorSummary > &): n/a
 
 #### `std::string name() const noexcept override`
-- Source: `include/tensor/tensor_error_handling.h`:392
+- Source: `include/tensor/tensor_error_handling.h`:399
 - Brief: Get the name of this routing strategy.
 - Parameters: none
 - Return: Human-readable strategy name.
 - Details: Human-readable strategy name.
 
 #### `RoutingDecision route(const std::vector< BaseTensorSummary > &summaries, std::size_t candidate_count, float compression_ratio, const index::AnnQueryContext &query_context) const override`
-- Source: `include/tensor/tensor_error_handling.h`:394
+- Source: `include/tensor/tensor_error_handling.h`:401
 - Brief: Make a routing decision for tensor-layer results.
 - Parameters:
   - `summaries` (const std::vector< BaseTensorSummary > &): Tensor summaries produced by compression.
@@ -4623,7 +5011,7 @@ source_weight: 60
 - Details: summaries Tensor summaries produced by compression. candidate_count Total candidates before compression. compression_ratio Achieved compression ratio. query_context Original ANN query context. Routing decision specifying where to forward results.
 
 #### `bool shouldRetryOnFailure(const std::string &reason, int attempt_count, int max_attempts) const noexcept override`
-- Source: `include/tensor/tensor_error_handling.h`:400
+- Source: `include/tensor/tensor_error_handling.h`:407
 - Brief: Evaluate whether to retry on routing failure.
 - Parameters:
   - `reason` (const std::string &): Failure reason from primary path.
@@ -5264,6 +5652,51 @@ source_weight: 60
 
 #### `~ICompressionStrategy()=default`
 - Source: `include/tensor/compression_strategy.h`:109
+- Brief: n/a
+- Parameters: none
+
+### themis::tensor::IDreamPromotionTarget
+
+#### `bool activatePilot(const std::string &run_id, const std::string &checkpoint_ref, std::string *error)=0`
+- Source: `include/tensor/dream_promotion_controller.h`:73
+- Brief: Activates the already checkpointed pilot state.
+- Parameters:
+  - `run_id` (const std::string &): n/a
+  - `checkpoint_ref` (const std::string &): n/a
+  - `error` (std::string *): n/a
+
+#### `bool createRollbackCheckpoint(const std::string &run_id, const std::string &manifest_ref, std::string *checkpoint_ref, std::string *error)=0`
+- Source: `include/tensor/dream_promotion_controller.h`:54
+- Brief: Persists the pre-activation state and returns its durable reference.
+- Parameters:
+  - `run_id` (const std::string &): n/a
+  - `manifest_ref` (const std::string &): n/a
+  - `checkpoint_ref` (std::string *): n/a
+  - `error` (std::string *): n/a
+
+#### `bool rollbackPilot(const std::string &run_id, const std::string &checkpoint_ref, const std::string &reason, DreamRollbackEvidence *evidence, std::string *error)=0`
+- Source: `include/tensor/dream_promotion_controller.h`:83
+- Brief: Restores the checkpoint and emits quarantine and manifest evidence atomically.
+- Parameters:
+  - `run_id` (const std::string &): n/a
+  - `checkpoint_ref` (const std::string &): n/a
+  - `reason` (const std::string &): n/a
+  - `evidence` (DreamRollbackEvidence *): n/a
+  - `error` (std::string *): n/a
+- Details: Implementations must leave the pilot restored, or leave it unchanged if any part of the operation cannot be committed.
+
+#### `bool transferToPilot(const std::string &run_id, const std::vector< std::string > &candidate_ids, const std::string &manifest_ref, const std::string &checkpoint_ref, std::string *error)=0`
+- Source: `include/tensor/dream_promotion_controller.h`:63
+- Brief: Atomically transfers candidates into the controlled pilot staging boundary.
+- Parameters:
+  - `run_id` (const std::string &): n/a
+  - `candidate_ids` (const std::vector< std::string > &): n/a
+  - `manifest_ref` (const std::string &): n/a
+  - `checkpoint_ref` (const std::string &): n/a
+  - `error` (std::string *): n/a
+
+#### `~IDreamPromotionTarget()=default`
+- Source: `include/tensor/dream_promotion_controller.h`:49
 - Brief: n/a
 - Parameters: none
 
@@ -5989,21 +6422,21 @@ source_weight: 60
 ### themis::tensor::ResilienceMonitor
 
 #### `std::string getHealthStatus() const noexcept`
-- Source: `include/tensor/tensor_error_handling.h`:492
+- Source: `include/tensor/tensor_error_handling.h`:499
 - Brief: Get a human-readable health status.
 - Parameters: none
 - Return: Status string with metrics summary.
 - Details: Status string with metrics summary.
 
 #### `ResilienceMetrics getMetrics() const noexcept`
-- Source: `include/tensor/tensor_error_handling.h`:460
+- Source: `include/tensor/tensor_error_handling.h`:467
 - Brief: Get current resilience metrics.
 - Parameters: none
 - Return: Current metrics snapshot.
 - Details: Current metrics snapshot.
 
 #### `bool isHealthy(float min_success_rate=0.95f) const noexcept`
-- Source: `include/tensor/tensor_error_handling.h`:485
+- Source: `include/tensor/tensor_error_handling.h`:492
 - Brief: Check if system is healthy (success rate above threshold).
 - Parameters:
   - `min_success_rate` (float): Minimum acceptable success rate.
@@ -6011,7 +6444,7 @@ source_weight: 60
 - Details: min_success_rate Minimum acceptable success rate. true if healthy.
 
 #### `void recordResult(bool success, const std::string &error_message="", double recovery_time_ms=0.0) noexcept`
-- Source: `include/tensor/tensor_error_handling.h`:474
+- Source: `include/tensor/tensor_error_handling.h`:481
 - Brief: Record operation result.
 - Parameters:
   - `success` (bool): Whether operation succeeded.
@@ -6020,7 +6453,7 @@ source_weight: 60
 - Details: success Whether operation succeeded. error_message Error message if failed. recovery_time_ms Time to recover if recovered.
 
 #### `void resetMetrics() noexcept`
-- Source: `include/tensor/tensor_error_handling.h`:465
+- Source: `include/tensor/tensor_error_handling.h`:472
 - Brief: Reset all metrics.
 - Parameters: none
 
@@ -6045,7 +6478,7 @@ source_weight: 60
 ### themis::tensor::RoutingGuard
 
 #### `RoutingGuard(std::shared_ptr< IRoutingStrategy > strategy, std::shared_ptr< TensorErrorHandler > error_handler)`
-- Source: `include/tensor/tensor_error_handling.h`:266
+- Source: `include/tensor/tensor_error_handling.h`:270
 - Brief: Construct a routing guard.
 - Parameters:
   - `strategy` (std::shared_ptr< IRoutingStrategy >): Routing strategy to use.
@@ -6053,7 +6486,7 @@ source_weight: 60
 - Details: strategy Routing strategy to use. error_handler Error handler for failures.
 
 #### `RoutingDecision execute(const std::vector< BaseTensorSummary > &summaries, std::size_t candidate_count, float compression_ratio, const index::AnnQueryContext &query_context) noexcept`
-- Source: `include/tensor/tensor_error_handling.h`:281
+- Source: `include/tensor/tensor_error_handling.h`:285
 - Brief: Safely execute routing decision.
 - Parameters:
   - `summaries` (const std::vector< BaseTensorSummary > &): Tensor summaries.
@@ -6064,21 +6497,21 @@ source_weight: 60
 - Details: summaries Tensor summaries. candidate_count Total candidates. compression_ratio Compression ratio. query_context ANN query context. Routing decision with error handling.
 
 #### `RoutingDecision getResultOrDefault() const noexcept`
-- Source: `include/tensor/tensor_error_handling.h`:292
+- Source: `include/tensor/tensor_error_handling.h`:296
 - Brief: Get the result or a safe default.
 - Parameters: none
 - Return: Result or default routing decision.
 - Details: Result or default routing decision.
 
 #### `bool succeeded() const noexcept`
-- Source: `include/tensor/tensor_error_handling.h`:299
+- Source: `include/tensor/tensor_error_handling.h`:303
 - Brief: Check if routing succeeded.
 - Parameters: none
 - Return: true if routing succeeded.
 - Details: true if routing succeeded.
 
 #### `~RoutingGuard()`
-- Source: `include/tensor/tensor_error_handling.h`:270
+- Source: `include/tensor/tensor_error_handling.h`:274
 - Brief: n/a
 - Parameters: none
 
@@ -6440,54 +6873,54 @@ source_weight: 60
 ### themis::tensor::TensorButterflyOperator
 
 #### `TensorButterflyOperator(ButterflyConfig cfg)`
-- Source: `include/tensor/tensor_butterfly_operator.h`:203
+- Source: `include/tensor/tensor_butterfly_operator.h`:206
 - Brief: n/a
 - Parameters:
   - `cfg` (ButterflyConfig): n/a
 
 #### `storage::TTTrain apply(const storage::TTTrain &data) const`
-- Source: `include/tensor/tensor_butterfly_operator.h`:137
+- Source: `include/tensor/tensor_butterfly_operator.h`:140
 - Brief: Apply the operator to a TT-format data tensor.
 - Parameters:
   - `data` (const storage::TTTrain &): Input TTTrain. data.mode_sizes must match grid_shape used in build().
 - Return: Transformed TTTrain with the same shape as data.
 - Throws:
-  - std::invalid_argument: If data shape is incompatible with the operator.
-  - std::logic_error: If operator type is not yet implemented.
-- Details: Performs a mode-wise butterfly transform: for each mode k the n_k-length fibers of core G_k are transformed by the corresponding butterfly matrix. Complexity O(n · d · log₂(n) · r²) where n = max mode size, d = order, r = max rank. Reported as O(n·d) when n and r are treated as fixed constants (typical for structured compression workloads where r ≤ 16 and n ≤ 256 per mode). data Input TTTrain. data.mode_sizes must match grid_shape used in build(). Transformed TTTrain with the same shape as data. std::invalid_argument If data shape is incompatible with the operator. std::logic_error If operator type is not yet implemented.
+  - std::invalid_argument: If the mode shape, rank chain, core data lengths, or values are invalid.
+  - std::logic_error: If a bridge backend was removed after build or changes the supplied fiber length.
+- Details: Performs a mode-wise butterfly transform: for each mode k the n_k-length fibers of core G_k are transformed by the corresponding butterfly matrix. Complexity O(n · d · log₂(n) · r²) where n = max mode size, d = order, r = max rank. Reported as O(n·d) when n and r are treated as fixed constants (typical for structured compression workloads where r ≤ 16 and n ≤ 256 per mode). data Input TTTrain. data.mode_sizes must match grid_shape used in build(). Transformed TTTrain with the same shape as data. std::invalid_argument If the mode shape, rank chain, core data lengths, or values are invalid. std::logic_error If a bridge backend was removed after build or changes the supplied fiber length.
 
 #### `TensorButterflyOperator build(OperatorType type, const std::vector< std::size_t > &grid_shape, float precision=1e-6f)`
-- Source: `include/tensor/tensor_butterfly_operator.h`:112
+- Source: `include/tensor/tensor_butterfly_operator.h`:113
 - Brief: Build the butterfly operator for the requested type and grid shape.
 - Parameters:
   - `type` (OperatorType): Operator family (FOURIER, RADON, GREENS_FUNCTION).
   - `grid_shape` (const std::vector< std::size_t > &): Mode sizes matching the target TTTrain (must be powers of 2 for FOURIER).
   - `precision` (float): Relative reconstruction error tolerance.
 - Throws:
-  - std::invalid_argument: If grid_shape is empty or any mode size is not a positive power of 2 (FOURIER).
-  - std::logic_error: If type is RADON or GREENS_FUNCTION (not yet implemented — STUB #171).
-- Details: type Operator family (FOURIER, RADON, GREENS_FUNCTION). grid_shape Mode sizes matching the target TTTrain (must be powers of 2 for FOURIER). precision Relative reconstruction error tolerance. std::invalid_argument If grid_shape is empty or any mode size is not a positive power of 2 (FOURIER). std::logic_error If type is RADON or GREENS_FUNCTION (not yet implemented — STUB #171).
+  - std::invalid_argument: If grid_shape is empty, any mode is zero, precision is not finite/positive, or a FOURIER mode is not a power of two.
+  - std::logic_error: If RADON or GREENS_FUNCTION has neither its compiled native backend nor an injected backend.
+- Details: type Operator family (FOURIER, RADON, GREENS_FUNCTION). grid_shape Mode sizes matching the target TTTrain (must be powers of 2 for FOURIER). precision Relative reconstruction error tolerance. std::invalid_argument If grid_shape is empty, any mode is zero, precision is not finite/positive, or a FOURIER mode is not a power of two. std::logic_error If RADON or GREENS_FUNCTION has neither its compiled native backend nor an injected backend.
 
 #### `void clearFourierTransformFn()`
-- Source: `include/tensor/tensor_butterfly_operator.h`:164
+- Source: `include/tensor/tensor_butterfly_operator.h`:167
 - Brief: static
 - Parameters: none
 - Details: Calls: lk(), fourierTransformFnMutex(), fourierTransformFnStorage().
 
 #### `void clearGreensTransformFn()`
-- Source: `include/tensor/tensor_butterfly_operator.h`:200
+- Source: `include/tensor/tensor_butterfly_operator.h`:203
 - Brief: static
 - Parameters: none
 - Details: Calls: lk(), greensTransformFnMutex(), greensTransformFnStorage().
 
 #### `void clearRadonTransformFn()`
-- Source: `include/tensor/tensor_butterfly_operator.h`:191
+- Source: `include/tensor/tensor_butterfly_operator.h`:194
 - Brief: static
 - Parameters: none
 - Details: Calls: lk(), radonTransformFnMutex(), radonTransformFnStorage().
 
 #### `storage::TTTrain contractOperator(const storage::TTTrain &data_tt, const TensorButterflyOperator &op)`
-- Source: `include/tensor/tensor_butterfly_operator.h`:150
+- Source: `include/tensor/tensor_butterfly_operator.h`:153
 - Brief: Apply this operator to data_tt (free-function style alias).
 - Parameters:
   - `data_tt` (const storage::TTTrain &): Input TTTrain.
@@ -6496,87 +6929,107 @@ source_weight: 60
 - Details: Identical to apply(data_tt). Exists for symmetry with the paper's contractOperator(data, op) notation. data_tt Input TTTrain. op Butterfly operator to apply. Transformed TTTrain.
 
 #### `std::string describe() const`
-- Source: `include/tensor/tensor_butterfly_operator.h`:160
+- Source: `include/tensor/tensor_butterfly_operator.h`:163
 - Brief: Human-readable description (useful for AQL EXPLAIN output).
 - Parameters: none
 
 #### `const std::vector< std::size_t > & gridShape() const noexcept`
-- Source: `include/tensor/tensor_butterfly_operator.h`:156
+- Source: `include/tensor/tensor_butterfly_operator.h`:159
 - Brief: n/a
 - Parameters: none
 
 #### `float precision() const noexcept`
-- Source: `include/tensor/tensor_butterfly_operator.h`:157
+- Source: `include/tensor/tensor_butterfly_operator.h`:160
 - Brief: n/a
 - Parameters: none
 
 #### `void setFourierTransformFn(FourierTransformFn fn)`
-- Source: `include/tensor/tensor_butterfly_operator.h`:163
+- Source: `include/tensor/tensor_butterfly_operator.h`:166
 - Brief: static
 - Parameters:
   - `fn` (FourierTransformFn): Input parameter.
 - Details: fn Input parameter. Calls: lk(), fourierTransformFnMutex(), fourierTransformFnStorage(), std::move().
 
 #### `void setGreensTransformFn(GreensTransformFn fn)`
-- Source: `include/tensor/tensor_butterfly_operator.h`:199
+- Source: `include/tensor/tensor_butterfly_operator.h`:202
 - Brief: Inject a GREENS_FUNCTION per-fiber backend.
 - Parameters:
   - `fn` (GreensTransformFn): Input parameter.
 - Details: static Once set, build(GREENS_FUNCTION, ...) no longer throws std::logic_error; apply() delegates each mode-fiber transform to this function. fn Input parameter. Calls: lk(), greensTransformFnMutex(), greensTransformFnStorage(), std::move().
 
 #### `void setRadonTransformFn(RadonTransformFn fn)`
-- Source: `include/tensor/tensor_butterfly_operator.h`:190
+- Source: `include/tensor/tensor_butterfly_operator.h`:193
 - Brief: Inject a RADON per-fiber backend.
 - Parameters:
   - `fn` (RadonTransformFn): Input parameter.
 - Details: static Once set, build(RADON, ...) no longer throws std::logic_error; apply() delegates each mode-fiber transform to this function. fn Input parameter. Calls: lk(), radonTransformFnMutex(), radonTransformFnStorage(), std::move().
 
 #### `OperatorType type() const noexcept`
-- Source: `include/tensor/tensor_butterfly_operator.h`:155
+- Source: `include/tensor/tensor_butterfly_operator.h`:158
 - Brief: n/a
 - Parameters: none
 
 ### themis::tensor::TensorCompressionRoutingAccelerator
 
 #### `TensorCompressionRoutingAccelerator()=default`
-- Source: `include/tensor/tensor_compression_routing_accelerator.h`:30
+- Source: `include/tensor/tensor_compression_routing_accelerator.h`:54
 - Brief: n/a
 - Parameters: none
 
 #### `std::vector< int8_t > compressToInt8(const std::vector< float > &input, float scale, bool force_cpu=false)`
-- Source: `include/tensor/tensor_compression_routing_accelerator.h`:32
-- Brief: n/a
+- Source: `include/tensor/tensor_compression_routing_accelerator.h`:85
+- Brief: Convenience wrapper. Throws std::invalid_argument for invalid input.
 - Parameters:
   - `input` (const std::vector< float > &): n/a
   - `scale` (float): n/a
   - `force_cpu` (bool): n/a
 
 #### `std::vector< int8_t > compressToInt8Cpu(const std::vector< float > &input, float scale) const`
-- Source: `include/tensor/tensor_compression_routing_accelerator.h`:43
+- Source: `include/tensor/tensor_compression_routing_accelerator.h`:98
 - Brief: n/a
 - Parameters:
   - `input` (const std::vector< float > &): n/a
   - `scale` (float): n/a
 
 #### `std::vector< float > computeRoutingScores(const std::vector< float > &tensor, const std::vector< std::vector< float > > &route_weights, bool force_cpu=false)`
-- Source: `include/tensor/tensor_compression_routing_accelerator.h`:36
-- Brief: n/a
+- Source: `include/tensor/tensor_compression_routing_accelerator.h`:91
+- Brief: Convenience wrapper. Throws invalid_argument for invalid shape/input and runtime_error for non-finite arithmetic output.
 - Parameters:
   - `tensor` (const std::vector< float > &): n/a
   - `route_weights` (const std::vector< std::vector< float > > &): n/a
   - `force_cpu` (bool): n/a
 
 #### `std::vector< float > computeRoutingScoresCpu(const std::vector< float > &tensor, const std::vector< std::vector< float > > &route_weights) const`
-- Source: `include/tensor/tensor_compression_routing_accelerator.h`:44
+- Source: `include/tensor/tensor_compression_routing_accelerator.h`:99
 - Brief: n/a
 - Parameters:
   - `tensor` (const std::vector< float > &): n/a
   - `route_weights` (const std::vector< std::vector< float > > &): n/a
 
 #### `TensorAccelerationStats stats() const noexcept`
-- Source: `include/tensor/tensor_compression_routing_accelerator.h`:40
+- Source: `include/tensor/tensor_compression_routing_accelerator.h`:95
 - Brief: n/a
 - Parameters: none
+
+#### `TensorInt8AccelerationResult tryCompressToInt8(const std::vector< float > &input, float scale, bool force_cpu=false)`
+- Source: `include/tensor/tensor_compression_routing_accelerator.h`:65
+- Brief: Compress finite float values to int8 with explicit outcome state.
+- Parameters:
+  - `input` (const std::vector< float > &): Finite input values. An empty input is valid and produces an empty successful result.
+  - `scale` (float): Finite, positive quantization scale.
+  - `force_cpu` (bool): Skip CUDA dispatch when true.
+- Return: Quantized values and per-call fallback/degradation state.
+- Details: input Finite input values. An empty input is valid and produces an empty successful result. scale Finite, positive quantization scale. force_cpu Skip CUDA dispatch when true. Quantized values and per-call fallback/degradation state. Non-finite values and invalid scales fail without a silent payload.
+
+#### `TensorRoutingAccelerationResult tryComputeRoutingScores(const std::vector< float > &tensor, const std::vector< std::vector< float > > &route_weights, bool force_cpu=false)`
+- Source: `include/tensor/tensor_compression_routing_accelerator.h`:79
+- Brief: Compute routing dot products with explicit validation and outcome state.
+- Parameters:
+  - `tensor` (const std::vector< float > &): Finite routing feature vector.
+  - `route_weights` (const std::vector< std::vector< float > > &): One finite weight vector per route; every vector must have the same length as tensor.
+  - `force_cpu` (bool): Skip CUDA dispatch when true.
+- Return: Scores and per-call fallback/degradation state. A BackendFailure is returned if arithmetic produces non-finite output.
+- Details: tensor Finite routing feature vector. route_weights One finite weight vector per route; every vector must have the same length as tensor. force_cpu Skip CUDA dispatch when true. Scores and per-call fallback/degradation state. A BackendFailure is returned if arithmetic produces non-finite output.
 
 ### themis::tensor::TensorCoreStorageBridge
 
@@ -7301,7 +7754,7 @@ source_weight: 60
 - Parameters: none
 
 #### `std::vector< std::size_t > inferModeShape(std::size_t n)`
-- Source: `include/tensor/tensor_ingestion_bridge.h`:153
+- Source: `include/tensor/tensor_ingestion_bridge.h`:164
 - Brief: Infer Mode Shape.
 - Parameters:
   - `n` (std::size_t): Input parameter.
@@ -7331,6 +7784,16 @@ source_weight: 60
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const TensorIngestionBridge &): n/a
+
+#### `std::size_t peakPendingDecompositions() const noexcept`
+- Source: `include/tensor/tensor_ingestion_bridge.h`:143
+- Brief: Return the maximum concurrently active decomposition count observed.
+- Parameters: none
+
+#### `std::size_t pendingDecompositions() const noexcept`
+- Source: `include/tensor/tensor_ingestion_bridge.h`:138
+- Brief: Return the number of decompositions currently holding an execution permit.
+- Parameters: none
 
 #### `void setEpsilon(double eps) noexcept`
 - Source: `include/tensor/tensor_ingestion_bridge.h`:69
@@ -7985,6 +8448,51 @@ source_weight: 60
 - Parameters:
   - `count` (int): n/a
 
+### themis::tensor::detail::DreamManifestValidator
+
+#### `void checkJson(const Json &value, unsigned depth=0)`
+- Source: `src/tensor/dream_manifest_validator.h`:56
+- Brief: n/a
+- Parameters:
+  - `value` (const Json &): n/a
+  - `depth` (unsigned): n/a
+
+#### `void checkSchema(const Json &schema, unsigned depth=0)`
+- Source: `src/tensor/dream_manifest_validator.h`:25
+- Brief: n/a
+- Parameters:
+  - `schema` (const Json &): n/a
+  - `depth` (unsigned): n/a
+
+#### `bool dateTime(const std::string &value)`
+- Source: `src/tensor/dream_manifest_validator.h`:69
+- Brief: n/a
+- Parameters:
+  - `value` (const std::string &): n/a
+
+#### `void require(bool condition, const std::string &reason)`
+- Source: `src/tensor/dream_manifest_validator.h`:19
+- Brief: n/a
+- Parameters:
+  - `condition` (bool): n/a
+  - `reason` (const std::string &): n/a
+
+#### `void validate(const Json &manifest)`
+- Source: `src/tensor/dream_manifest_validator.h`:197
+- Brief: n/a
+- Parameters:
+  - `manifest` (const Json &): n/a
+
+#### `void validate(const Json &value, const Json &schema, const Json &root, const std::string &path, unsigned depth=0)`
+- Source: `src/tensor/dream_manifest_validator.h`:122
+- Brief: n/a
+- Parameters:
+  - `value` (const Json &): n/a
+  - `schema` (const Json &): n/a
+  - `root` (const Json &): n/a
+  - `path` (const std::string &): n/a
+  - `depth` (unsigned): n/a
+
 ### themis::tensor::test
 
 #### `TEST(AdaptiveRoutingTest, ConcurrentOutcomesAndRoutingAreSafe)`
@@ -8289,126 +8797,154 @@ source_weight: 60
   - `<unnamed>` (ShardAwareRouting): n/a
 
 #### `TEST(TensorAccelerationTest, CompressionAndRoutingMatchCpuReference)`
-- Source: `tests/tensor/test_tensor_acceleration_observability.cpp`:8
+- Source: `tests/tensor/test_tensor_acceleration_observability.cpp`:11
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorAccelerationTest): n/a
   - `<unnamed>` (CompressionAndRoutingMatchCpuReference): n/a
 
+#### `TEST(TensorAccelerationTest, EmptyInputsAreSuccessfulAndDistinguishable)`
+- Source: `tests/tensor/test_tensor_acceleration_observability.cpp`:62
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (TensorAccelerationTest): n/a
+  - `<unnamed>` (EmptyInputsAreSuccessfulAndDistinguishable): n/a
+
+#### `TEST(TensorAccelerationTest, InvalidInputsHaveExplicitFailureState)`
+- Source: `tests/tensor/test_tensor_acceleration_observability.cpp`:34
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (TensorAccelerationTest): n/a
+  - `<unnamed>` (InvalidInputsHaveExplicitFailureState): n/a
+
 #### `TEST(TensorContractHardening, TNCH01_ReshapePreservesElements)`
-- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:137
+- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:139
 - Brief: TNCH-01: Reshape preserving element count succeeds.
 - Parameters:
   - `<unnamed>` (TensorContractHardening): n/a
   - `<unnamed>` (TNCH01_ReshapePreservesElements): n/a
 
 #### `TEST(TensorContractHardening, TNCH02_ReshapeMismatchError)`
-- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:147
+- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:149
 - Brief: TNCH-02: Reshape changing element count raises SHAPE_MISMATCH.
 - Parameters:
   - `<unnamed>` (TensorContractHardening): n/a
   - `<unnamed>` (TNCH02_ReshapeMismatchError): n/a
 
 #### `TEST(TensorContractHardening, TNCH03_SliceViewZeroCopy)`
-- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:158
+- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:160
 - Brief: TNCH-03: Slice view creation is zero-copy (same underlying pointer).
 - Parameters:
   - `<unnamed>` (TensorContractHardening): n/a
   - `<unnamed>` (TNCH03_SliceViewZeroCopy): n/a
 
 #### `TEST(TensorContractHardening, TNCH04_EmptyTensorIsValid)`
-- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:176
+- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:178
 - Brief: TNCH-04: Empty tensor (a dimension = 0) is valid per contract.
 - Parameters:
   - `<unnamed>` (TensorContractHardening): n/a
   - `<unnamed>` (TNCH04_EmptyTensorIsValid): n/a
 
 #### `TEST(TensorContractHardening, TNCH05_CpuGpuResultsAgree)`
-- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:191
+- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:193
 - Brief: TNCH-05: CPU and GPU results agree within kDeviceDispatchToleranceF32.
 - Parameters:
   - `<unnamed>` (TensorContractHardening): n/a
   - `<unnamed>` (TNCH05_CpuGpuResultsAgree): n/a
 
 #### `TEST(TensorContractHardening, TNCH06_GpuUnavailableFallbackToCpu)`
-- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:207
+- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:209
 - Brief: TNCH-06: When GPU is unavailable, dispatch falls back to CPU.
 - Parameters:
   - `<unnamed>` (TensorContractHardening): n/a
   - `<unnamed>` (TNCH06_GpuUnavailableFallbackToCpu): n/a
 
 #### `TEST(TensorContractHardening, TNCH07_DeviceSelectionO1)`
-- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:213
+- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:215
 - Brief: TNCH-07: Device selection decision completes in O(1) (mock is synchronous).
 - Parameters:
   - `<unnamed>` (TensorContractHardening): n/a
   - `<unnamed>` (TNCH07_DeviceSelectionO1): n/a
 
 #### `TEST(TensorContractHardening, TNCH08_CpuAlwaysAvailable)`
-- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:223
+- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:225
 - Brief: TNCH-08: CPU device is always available (no DEVICE_UNAVAILABLE on CPU path).
 - Parameters:
   - `<unnamed>` (TensorContractHardening): n/a
   - `<unnamed>` (TNCH08_CpuAlwaysAvailable): n/a
 
 #### `TEST(TensorContractHardening, TNCH09_OwningTensorRaii)`
-- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:237
+- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:239
 - Brief: TNCH-09: Owning tensor frees data on destruction (RAII mock check).
 - Parameters:
   - `<unnamed>` (TensorContractHardening): n/a
   - `<unnamed>` (TNCH09_OwningTensorRaii): n/a
 
 #### `TEST(TensorContractHardening, TNCH10_SliceNoCopy)`
-- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:250
+- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:252
 - Brief: TNCH-10: Slice view does not copy data.
 - Parameters:
   - `<unnamed>` (TensorContractHardening): n/a
   - `<unnamed>` (TNCH10_SliceNoCopy): n/a
 
 #### `TEST(TensorContractHardening, TNCH11_ViewLifetimeTracking)`
-- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:261
+- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:263
 - Brief: TNCH-11: View lifetime is tied to parent (parent_alive flag).
 - Parameters:
   - `<unnamed>` (TensorContractHardening): n/a
   - `<unnamed>` (TNCH11_ViewLifetimeTracking): n/a
 
 #### `TEST(TensorContractHardening, TNCH12_MaxTensorElementsPositive)`
-- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:275
+- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:277
 - Brief: TNCH-12: kMaxTensorElements is positive (contract sanity).
 - Parameters:
   - `<unnamed>` (TensorContractHardening): n/a
   - `<unnamed>` (TNCH12_MaxTensorElementsPositive): n/a
 
 #### `TEST(TensorContractHardening, TNCH13_CompatibleDtypesAccepted)`
-- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:285
+- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:287
 - Brief: TNCH-13: Same dtype (F32 op F32) is compatible.
 - Parameters:
   - `<unnamed>` (TensorContractHardening): n/a
   - `<unnamed>` (TNCH13_CompatibleDtypesAccepted): n/a
 
 #### `TEST(TensorContractHardening, TNCH14_IncompatibleDtypesError)`
-- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:291
+- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:293
 - Brief: TNCH-14: Incompatible dtypes (F32 op Int8) → DTYPE_INCOMPATIBLE.
 - Parameters:
   - `<unnamed>` (TensorContractHardening): n/a
   - `<unnamed>` (TNCH14_IncompatibleDtypesError): n/a
 
 #### `TEST(TensorContractHardening, TNCH15_DtypeCompatibilityReflexive)`
-- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:299
+- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:301
 - Brief: TNCH-15: areDtypesCompatible is reflexive (every dtype is compatible with itself).
 - Parameters:
   - `<unnamed>` (TensorContractHardening): n/a
   - `<unnamed>` (TNCH15_DtypeCompatibilityReflexive): n/a
 
 #### `TEST(TensorContractHardening, TNCH16_DtypeByteSizeCorrect)`
-- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:311
+- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:313
 - Brief: TNCH-16: dtypeByteSize returns correct element sizes.
 - Parameters:
   - `<unnamed>` (TensorContractHardening): n/a
   - `<unnamed>` (TNCH16_DtypeByteSizeCorrect): n/a
 
+#### `TEST(TensorContractHardening, TNCH17_ProductionShapeValidationRejectsMismatch)`
+- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:324
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (TensorContractHardening): n/a
+  - `<unnamed>` (TNCH17_ProductionShapeValidationRejectsMismatch): n/a
+
+#### `TEST(TensorContractHardening, TNCH18_ProductionShapeValidationRejectsOverflow)`
+- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:332
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (TensorContractHardening): n/a
+  - `<unnamed>` (TNCH18_ProductionShapeValidationRejectsOverflow): n/a
+
 #### `TEST(TensorObservabilityTest, EmitsPrometheusAndDetectsSloViolation)`
-- Source: `tests/tensor/test_tensor_acceleration_observability.cpp`:31
+- Source: `tests/tensor/test_tensor_acceleration_observability.cpp`:74
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorObservabilityTest): n/a
@@ -8778,106 +9314,120 @@ source_weight: 60
   - `<unnamed>` (TensorEdgeCaseHandlerFixture): n/a
   - `<unnamed>` (ValidateStatisticsTracking): n/a
 
+#### `TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackAttemptCountIsBounded)`
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:377
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
+  - `<unnamed>` (CompressionFallbackAttemptCountIsBounded): n/a
+
 #### `TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackChain)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:281
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:350
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (CompressionFallbackChain): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackDoesNotClaimTTTrainSuccess)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:335
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:418
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (CompressionFallbackDoesNotClaimTTTrainSuccess): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackRejectsMissingPayload)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:295
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:364
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (CompressionFallbackRejectsMissingPayload): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackRejectsSyntheticBuiltInResults)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:321
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:404
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (CompressionFallbackRejectsSyntheticBuiltInResults): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackUsesBuiltInTTResult)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:308
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:391
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (CompressionFallbackUsesBuiltInTTResult): n/a
 
+#### `TEST_F(TensorMidLayerIntegrationTest, CompressionGuardPreservesMeasuredFailure)`
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:229
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
+  - `<unnamed>` (CompressionGuardPreservesMeasuredFailure): n/a
+
 #### `TEST_F(TensorMidLayerIntegrationTest, ErrorHandlingRecovery)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:165
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:197
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (ErrorHandlingRecovery): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, FederatedShardSummarization)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:222
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:291
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (FederatedShardSummarization): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, FullEndToEndPipeline)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:354
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:437
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (FullEndToEndPipeline): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, FullPipelineWithRepositoryAndGraph)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:129
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:161
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (FullPipelineWithRepositoryAndGraph): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, PlanningPerformanceBaseline)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:406
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:489
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (PlanningPerformanceBaseline): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, RedundancyDetection)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:258
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:327
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (RedundancyDetection): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, RedundancyDetectionPerformanceBaseline)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:467
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:550
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (RedundancyDetectionPerformanceBaseline): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, RoutingStrategySelection)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:188
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:257
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (RoutingStrategySelection): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, SimilaritySearchPerformanceBaseline)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:438
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:521
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (SimilaritySearchPerformanceBaseline): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, TenantIsolation)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:381
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:464
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
@@ -8890,21 +9440,21 @@ source_weight: 60
   - `result` (const CompressionResult &): n/a
 
 #### `std::optional< TensorErrorCode > mockDtypeCheck(TensorDtype a, TensorDtype b)`
-- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:125
+- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:127
 - Brief: Validates dtype compatibility for binary ops.
 - Parameters:
   - `a` (TensorDtype): n/a
   - `b` (TensorDtype): n/a
 
 #### `std::optional< TensorErrorCode > mockReshapeValidate(const std::vector< std::size_t > &old_shape, const std::vector< std::size_t > &new_shape)`
-- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:76
+- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:78
 - Brief: Validates a reshape: same element count required.
 - Parameters:
   - `old_shape` (const std::vector< std::size_t > &): n/a
   - `new_shape` (const std::vector< std::size_t > &): n/a
 
 #### `bool mockResultsAgree(float cpu_val, float gpu_val, double tol)`
-- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:119
+- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:121
 - Brief: Simulates elementwise add with tolerance check.
 - Parameters:
   - `cpu_val` (float): n/a
@@ -8912,13 +9462,13 @@ source_weight: 60
   - `tol` (double): n/a
 
 #### `MockDevice mockSelectDevice(bool gpu_available)`
-- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:114
+- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:116
 - Brief: n/a
 - Parameters:
   - `gpu_available` (bool): n/a
 
 #### `MockView mockSlice(MockTensor &parent, std::size_t offset, std::size_t count)`
-- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:108
+- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:110
 - Brief: n/a
 - Parameters:
   - `parent` (MockTensor &): n/a
@@ -8926,7 +9476,7 @@ source_weight: 60
   - `count` (std::size_t): n/a
 
 #### `std::size_t shapeProduct(const std::vector< std::size_t > &shape)`
-- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:67
+- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:69
 - Brief: Computes the product of a shape vector (element count).
 - Parameters:
   - `shape` (const std::vector< std::size_t > &): n/a
@@ -8947,25 +9497,25 @@ source_weight: 60
 ### themis::tensor::test::MockTensor
 
 #### `MockTensor(const MockTensor &)=delete`
-- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:97
+- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:99
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const MockTensor &): n/a
 
 #### `MockTensor(std::size_t n)`
-- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:93
+- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:95
 - Brief: n/a
 - Parameters:
   - `n` (std::size_t): n/a
 
 #### `MockTensor & operator=(const MockTensor &)=delete`
-- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:98
+- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:100
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const MockTensor &): n/a
 
 #### `~MockTensor()`
-- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:94
+- Source: `tests/tensor/test_tensor_contract_hardening_focused.cpp`:96
 - Brief: n/a
 - Parameters: none
 
@@ -9035,6 +9585,6 @@ source_weight: 60
 ### themis::tensor::test::TensorMidLayerIntegrationTest
 
 #### `void SetUp() override`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:107
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:139
 - Brief: n/a
 - Parameters: none

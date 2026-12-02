@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-17"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -13,7 +13,7 @@ Human_Author: "ThemisDB Contributors"
 Exact model backend not verifiable from final document text alone.
 
 ---
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
@@ -37,6 +37,23 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
 - **Tier 1 Criticality:** Runtime-critical path; thread-safety and fail-closed guarantees are mandatory
 
 ## In Progress
+### RocksDB startup configuration
+
+- [ ] **P0: Wire storage durability settings through server bootstrap (SVR-DB-01)**
+  (Target: v2.5.0). `main_server.cpp` constructs `RocksDBWrapper::Config`
+  directly and currently maps only part of `storage`; it omits
+  `force_sync_on_write` and `wal_bytes_per_sync`. Edition YAML files declare a
+  1 MiB periodic WAL-sync threshold, but the inspected server path leaves the
+  wrapper defaults (`force_sync_on_write=false`, `wal_bytes_per_sync=0`) in
+  effect. Define and validate the supported config keys, units, ranges and
+  precedence, then pass the resolved values to the wrapper before opening the
+  database. Remove or implement the unsupported `THEMIS_ROCKSDB_SYNC=1`
+  suggestion in the wrapper warning; do not silently default malformed
+  durability settings. Add focused startup/configuration tests that cover an
+  explicitly selected config file, effective wrapper options, invalid values
+  and default behavior. Coordinate the write/commit guarantees and recovery
+  evidence with the [storage roadmap](../storage/ROADMAP.md).
+
 ### Process worker and storage shutdown
 
 - [ ] **P1: Quiesce process-owned database workers before storage teardown (SVR-LIFE-01)**
@@ -209,8 +226,13 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   actual configured HTTP route with undiscovered/missing, invalid and valid
   plugins, missing/unbound policy, forged body identity and denied collection;
   assert discovery/activation state, zero unauthorized scans or output,
-  output bytes and truthful failure responses. Handler-only validation tests
-  do not establish plugin discovery or successful HTTP publication.
+  output bytes and truthful failure responses. Reconcile the advertised
+  `GET /api/v1/export/{id}/status` contract with the current synchronous POST:
+  either populate and retire job state with explicit in-progress/completed/
+  failed transitions or remove the unsupported asynchronous contract. Assert
+  the selected status behavior during and after a request. Handler-only
+  validation tests do not establish plugin discovery or successful HTTP
+  publication.
   Coordinate with the
   [plugins](../plugins/ROADMAP.md) and
   [exporters](../exporters/ROADMAP.md#provider-consumer-follow-up-proposed)

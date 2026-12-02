@@ -15,6 +15,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -27,7 +28,7 @@ namespace llm {
 namespace lora_gguf {
 
 /**
- * @brief Adapter metadata read from the GGUF key/value store.
+ * @brief Adapter metadata and tensor count read from a GGUF adapter file.
  *
  * Standard keys: general.architecture, general.type, adapter.type, adapter.lora.alpha.
  * ThemisDB keys (namespace `themis.`): adapter id/version/method/rank/rank_pattern,
@@ -36,6 +37,7 @@ namespace lora_gguf {
 struct AdapterGgufMetadata {
     bool ok = false;                 ///< File parsed as GGUF
     std::string error;               ///< Parse error when ok == false
+    std::size_t tensor_count = 0;    ///< Number of tensor descriptors parsed from the GGUF header
     std::string adapter_type;        ///< adapter.type (must be "lora")
     std::string architecture;        ///< general.architecture
     std::string base_model_name;     ///< themis.base_model.name (optional)
@@ -47,10 +49,12 @@ struct AdapterGgufMetadata {
 /**
  * @brief Read GGUF KV metadata of a LoRA adapter without loading tensor data.
  * @param path Adapter GGUF path.
- * @return Parsed metadata; ok == false with error set when the file is missing or
- *         not a valid GGUF file.  Array-typed values are recorded as
- *         {"type":"array","n":<count>} (string arrays are expanded).
- * @note Uses ggml's gguf_init_from_file(no_alloc=true); no tensor data is read.
+ * @return Parsed metadata and the GGUF tensor-descriptor count; ok == false
+ *         with error set when the file is missing or not a valid GGUF file.
+ *         Array-typed values are recorded as {"type":"array","n":<count>}
+ *         (string arrays are expanded).
+ * @note Uses ggml's gguf_init_from_file(no_alloc=true); tensor bytes and their
+ *       integrity are not read or verified by this function.
  */
 [[nodiscard]] AdapterGgufMetadata readAdapterGgufMetadata(const std::string& path);
 

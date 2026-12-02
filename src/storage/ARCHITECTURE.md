@@ -16,6 +16,7 @@ Canonical_References:
   - "../../include/storage/storage_engine.h"
   - "../../include/storage/rocksdb_wrapper.h"
   - "../../include/storage/mvcc_store.h"
+  - "../main_server.cpp"
   - "../../include/storage/wal_storage.h"
   - "storage_engine.cpp"
   - "mvcc_store.cpp"
@@ -116,12 +117,23 @@ explicit durable constructor enables synchronous WAL for its own transaction;
 the separate replication WAL does not automatically make a RocksDB commit
 durable or replicated.
 
-`StorageEngine::open(db_path)` constructs a fresh `RocksDBWrapper::Config` and
-sets only `db_path` and `enable_wal` before opening it; this route leaves
-`force_sync_on_write` and `wal_bytes_per_sync` at their defaults. The edition
-YAML files declare `wal_bytes_per_sync`, but no in-repository mapping from
-those YAML values to the wrapper fields was found. Treat those settings as
-unverified until the active application bootstrap is traced.
+The `themis_server` bootstrap in [`main_server.cpp`](../main_server.cpp) is a
+separate production path: it loads an explicit `--config`/`THEMIS_CONFIG` file
+or searches its configured default locations, then constructs
+`RocksDBWrapper` directly. Its `storage` mapping applies memory-table, block
+cache, BlobDB, parallel-tuning, and compression settings, but does not apply
+`force_sync_on_write` or `wal_bytes_per_sync`. Thus the edition YAML values for
+periodic WAL syncing do not reach this wrapper through the inspected bootstrap;
+the wrapper defaults leave per-write sync false and periodic WAL syncing
+disabled. The environment variable `THEMIS_ROCKSDB_SYNC=1` is mentioned by a
+wrapper warning, but no in-repository reader was found.
+
+`StorageEngine::open(db_path)` is another route: it constructs a fresh
+`RocksDBWrapper::Config` and sets only `db_path` and `enable_wal`, also leaving
+both sync fields at their defaults. These are source-backed findings for the
+inspected entry points, not a claim about every possible external caller.
+Configuration wiring and the durability contract are tracked in the
+[storage roadmap](ROADMAP.md).
 
 `WriteBatchWrapper::commit` delegates to `commitBatch`, and
 `WriteBatchWithIndexWrapper::commit` calls `DB::Write` directly; both use the

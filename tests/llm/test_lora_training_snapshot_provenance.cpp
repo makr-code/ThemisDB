@@ -22,6 +22,8 @@
 
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
+#include <ggml.h>
+#include <gguf.h>
 #include <rocksdb/env.h>
 
 #include <algorithm>
@@ -106,6 +108,10 @@ private:
 
 std::vector<uint8_t> bytes(const std::string& s) { return {s.begin(), s.end()}; }
 
+std::string adapterTensorData() {
+    return std::string("\x00\x00\x80\x3f\x00\x00\x00\x40", 8);
+}
+
 fs::path uniqueTempDir(const std::string& tag) {
     static std::atomic<int> counter{0};
     auto p = fs::temp_directory_path() /
@@ -180,10 +186,53 @@ std::map<std::string, std::string> baseAdapterMetadata(const std::string& tensor
     md["themis.adapter.id"] = "support-de";
     md["themis.adapter.method"] = "adalora";
     md["themis.adapter.base_model"] = "llama-3-8b";
+    md["themis.base_model.name"] = "llama-3-8b";
     md["themis.adapter.rank"] = "16";
     md[provenance_keys::kTensorSha256] = tensor_sha;
     md["format"] = "pt";  // non-themis key: not signed
     return md;
+}
+
+void writeAdapterPackage(const fs::path& directory,
+                         const std::map<std::string, std::string>& metadata) {
+    fs::create_directories(directory);
+    writeSafetensors(directory / "adapter_model.safetensors", metadata, adapterTensorData());
+    std::ofstream config(directory / "adapter_config.json", std::ios::binary);
+    config << R"({"peft_type":"LORA","r":1,"lora_alpha":1})";
+}
+
+bool writeGgufAdapter(const fs::path& path, const json& metadata,
+                      bool include_tensors = true, const char* adapter_type = "lora") {
+    std::unique_ptr<gguf_context, decltype(&gguf_free)> gguf(gguf_init_empty(), gguf_free);
+    ggml_init_params params{1024 * 1024, nullptr, false};
+    std::unique_ptr<ggml_context, decltype(&ggml_free)> tensors(ggml_init(params), ggml_free);
+    if (!gguf || !tensors) {
+        return false;
+    }
+    gguf_set_val_str(gguf.get(), "general.type", "adapter");
+    gguf_set_val_str(gguf.get(), "general.architecture", "llama");
+    gguf_set_val_str(gguf.get(), "adapter.type", adapter_type);
+    gguf_set_val_f32(gguf.get(), "adapter.lora.alpha", 1.0f);
+    for (auto it = metadata.begin(); it != metadata.end(); ++it) {
+        if (it.key().rfind("themis.", 0) != 0 || !it.value().is_string()) {
+            return false;
+        }
+        const auto value = it.value().get<std::string>();
+        gguf_set_val_str(gguf.get(), it.key().c_str(), value.c_str());
+    }
+    if (!include_tensors) {
+        return gguf_write_to_file(gguf.get(), path.string().c_str(), false);
+    }
+    auto* a = ggml_new_tensor_2d(tensors.get(), GGML_TYPE_F32, 2, 1);
+    auto* b = ggml_new_tensor_2d(tensors.get(), GGML_TYPE_F32, 1, 2);
+    if (!a || !b) {
+        return false;
+    }
+    ggml_set_name(a, "blk.0.attn_q.weight.lora_a");
+    ggml_set_name(b, "blk.0.attn_q.weight.lora_b");
+    gguf_add_tensor(gguf.get(), a);
+    gguf_add_tensor(gguf.get(), b);
+    return gguf_write_to_file(gguf.get(), path.string().c_str(), false);
 }
 
 }  // namespace
@@ -1437,7 +1486,7 @@ protected:
     }
 
     /// Two little-endian F32 values (1.0f, 2.0f); contains NUL bytes.
-    static std::string tensorData() { return std::string("\x00\x00\x80\x3f\x00\x00\x00\x40", 8); }
+    static std::string tensorData() { return adapterTensorData(); }
     std::shared_ptr<Ed25519SigningService> svc_;
     std::unique_ptr<AdapterProvenanceSigner> signer_;
     std::unique_ptr<AdapterProvenanceVerifier> verifier_;
@@ -1513,6 +1562,121 @@ TEST_F(AdapterProvenanceTest, GgufKvVerificationIsBoundToSignedPayload) {
     json payload = kv;
     payload[provenance_keys::kCanonicalJson] = kv[provenance_keys::kCanonicalJson].get<std::string>() + " ";
     EXPECT_EQ(verifier_->verifyGgufKv(payload).status, ProvenanceVerification::Status::Invalid);
+}
+
+TEST_F(AdapterProvenanceTest, ImportRejectsConverterSuccessWithTruncatedGguf) {
+    const auto root = uniqueTempDir("gguf_truncated");
+    const auto package = root / "package";
+    writeAdapterPackage(package, md_);
+
+    LoRAOrchestrator::Config config;
+    config.use_multi_lora_manager = false;
+    config.training.base_model = "llama-3-8b";
+    config.training.artifact_root = (root / "artifacts").string();
+    LoRAOrchestrator orchestrator(config);
+    orchestrator.setAdapterProvenanceVerifier(
+        std::make_shared<AdapterProvenanceVerifier>(svc_,
+            std::set<std::string>{Ed25519SigningService::kKeyId}));
+    orchestrator.setAdapterConverter([](const std::string&, const json&, const std::string& output) {
+        std::ofstream out(output, std::ios::binary);
+        out.write("GGUF", 4);
+        TrainingJobResult result;
+        result.success = static_cast<bool>(out);
+        result.gguf_adapter_path = output;
+        return result;
+    });
+
+    const auto result = orchestrator.importAdapterPackage("support-de", package.string());
+    EXPECT_FALSE(result.success);
+    EXPECT_NE(result.error.find("structurally valid LoRA adapter"), std::string::npos);
+    EXPECT_FALSE(orchestrator.exists("support-de"));
+}
+
+TEST_F(AdapterProvenanceTest, ImportRejectsNonAdapterGguf) {
+    const auto root = uniqueTempDir("gguf_non_adapter");
+    const auto package = root / "package";
+    writeAdapterPackage(package, md_);
+
+    LoRAOrchestrator::Config config;
+    config.use_multi_lora_manager = false;
+    config.training.base_model = "llama-3-8b";
+    config.training.artifact_root = (root / "artifacts").string();
+    LoRAOrchestrator orchestrator(config);
+    orchestrator.setAdapterProvenanceVerifier(
+        std::make_shared<AdapterProvenanceVerifier>(svc_,
+            std::set<std::string>{Ed25519SigningService::kKeyId}));
+    orchestrator.setAdapterConverter([](const std::string&, const json& metadata,
+                                        const std::string& output) {
+        TrainingJobResult result;
+        result.success = writeGgufAdapter(output, metadata, false, "model");
+        result.gguf_adapter_path = output;
+        result.error = result.success ? std::string{} : "cannot write test GGUF";
+        return result;
+    });
+
+    const auto result = orchestrator.importAdapterPackage("support-de", package.string());
+    EXPECT_FALSE(result.success);
+    EXPECT_NE(result.error.find("structurally valid LoRA adapter"), std::string::npos);
+    EXPECT_FALSE(orchestrator.exists("support-de"));
+}
+
+TEST_F(AdapterProvenanceTest, ImportRejectsGgufMetadataThatDiffersFromSignature) {
+    const auto root = uniqueTempDir("gguf_tampered");
+    const auto package = root / "package";
+    writeAdapterPackage(package, md_);
+
+    LoRAOrchestrator::Config config;
+    config.use_multi_lora_manager = false;
+    config.training.base_model = "llama-3-8b";
+    config.training.artifact_root = (root / "artifacts").string();
+    LoRAOrchestrator orchestrator(config);
+    orchestrator.setAdapterProvenanceVerifier(
+        std::make_shared<AdapterProvenanceVerifier>(svc_,
+            std::set<std::string>{Ed25519SigningService::kKeyId}));
+    orchestrator.setAdapterConverter([](const std::string&, const json& metadata,
+                                        const std::string& output) {
+        json tampered = metadata;
+        tampered["themis.training.snapshot.merkle_root"] =
+            tampered["themis.training.snapshot.merkle_root"].get<std::string>() + "x";
+        TrainingJobResult result;
+        result.success = writeGgufAdapter(output, tampered);
+        result.gguf_adapter_path = output;
+        result.error = result.success ? std::string{} : "cannot write test GGUF";
+        return result;
+    });
+
+    const auto result = orchestrator.importAdapterPackage("support-de", package.string());
+    EXPECT_FALSE(result.success);
+    EXPECT_NE(result.error.find("GGUF provenance rejected"), std::string::npos);
+    EXPECT_FALSE(orchestrator.exists("support-de"));
+}
+
+TEST_F(AdapterProvenanceTest, ImportAcceptsStructurallyValidSignedGgufAdapter) {
+    const auto root = uniqueTempDir("gguf_valid");
+    const auto package = root / "package";
+    writeAdapterPackage(package, md_);
+
+    LoRAOrchestrator::Config config;
+    config.use_multi_lora_manager = false;
+    config.training.base_model = "llama-3-8b";
+    config.training.artifact_root = (root / "artifacts").string();
+    LoRAOrchestrator orchestrator(config);
+    orchestrator.setAdapterProvenanceVerifier(
+        std::make_shared<AdapterProvenanceVerifier>(svc_,
+            std::set<std::string>{Ed25519SigningService::kKeyId}));
+    orchestrator.setAdapterConverter([](const std::string&, const json& metadata,
+                                        const std::string& output) {
+        TrainingJobResult result;
+        result.success = writeGgufAdapter(output, metadata);
+        result.gguf_adapter_path = output;
+        result.error = result.success ? std::string{} : "cannot write test GGUF";
+        return result;
+    });
+
+    const auto result = orchestrator.importAdapterPackage("support-de", package.string());
+    ASSERT_TRUE(result.success) << result.error;
+    EXPECT_FALSE(result.registered);
+    EXPECT_TRUE(orchestrator.exists("support-de"));
 }
 
 TEST_F(AdapterProvenanceTest, SafetensorsRewriteRoundTripAndTensorTamper) {

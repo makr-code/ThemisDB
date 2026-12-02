@@ -165,11 +165,21 @@ no in-repository reader for that setting was found. The storage durability
 task tracks the configuration and diagnostic contract; no crash or power-loss
 test result is implied.
 
-`StorageEngine::open()` initializes a fresh wrapper config with only
-`db_path` and `enable_wal`; the edition YAMLs declare `wal_bytes_per_sync`, but
-no source-backed mapping from those values to `RocksDBWrapper::Config` was
-found. Do not treat the YAML values as effective for this path until the
-application bootstrap is traced.
+The `themis_server` bootstrap in `src/main_server.cpp` loads an explicit
+`--config`/`THEMIS_CONFIG` file or searches its configured default locations,
+then constructs `RocksDBWrapper` directly. Its `storage` mapping applies
+memory-table/cache, BlobDB, parallel-tuning and compression fields, but not
+`force_sync_on_write` or `wal_bytes_per_sync`; the wrapper defaults therefore
+leave per-write sync false and periodic WAL syncing disabled, even when an
+explicitly selected edition YAML declares a 1 MiB threshold. The default search
+paths do not enumerate `config/editions/*.yaml`.
+
+`StorageEngine::open()` is a separate route that initializes a fresh wrapper
+config with only `db_path` and `enable_wal`, also leaving both sync fields at
+their defaults. These are source-backed findings for the inspected entry
+points, not a claim about every external caller. The configuration gap and
+durability contract are tracked in the [storage roadmap](../../src/storage/ROADMAP.md)
+and coordinated with the [server roadmap](../../src/server/ROADMAP.md).
 
 ## Contract declaration versus evidence
 

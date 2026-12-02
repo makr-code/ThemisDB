@@ -12,6 +12,7 @@
 #include "llm/lora_framework/lora_orchestrator.h"
 #include "llm/lora_framework/lora_safetensors_package.h"
 #include "llm/lora_framework/lora_dataset_loader.h"
+#include "llm/llama_lora_adapter.h"
 #include "llm/decision_record_yaml_processor.h"
 
 #include <algorithm>
@@ -292,13 +293,63 @@ StoredArtifact storePackage(const std::string& artifact_root,
  * Verifies the GGUF at art.gguf, hashes it and writes the convenience manifest.
  * On failure the version directory is removed.
  */
-bool finalizeArtifact(StoredArtifact& art, const VerifiedPackage& pkg, const json& extra) {
+bool finalizeArtifact(StoredArtifact& art, const VerifiedPackage& pkg, const json& extra,
+                      const std::shared_ptr<AdapterProvenanceVerifier>& verifier,
+                      bool require_signed) {
     std::error_code ec;
     const auto size = fs::file_size(art.gguf, ec);
     if (ec || size == 0 || !hasGgufMagic(art.gguf)) {
         art.error = "GGUF adapter missing or not a GGUF file: " + art.gguf.string();
         fs::remove_all(art.version_dir, ec);
         return false;
+    }
+    const auto gguf = lora_gguf::readAdapterGgufMetadata(art.gguf.string());
+    if (!gguf.ok || gguf.tensor_count == 0 || gguf.adapter_type != "lora" ||
+        gguf.architecture.empty()) {
+        art.error = "GGUF output is not a structurally valid LoRA adapter: " +
+                    (gguf.error.empty() ? art.gguf.string() : gguf.error);
+        fs::remove_all(art.version_dir, ec);
+        return false;
+    }
+    const auto requireStringMatch = [&](const char* key, const std::string& expected) {
+        if (expected.empty()) {
+            return true;
+        }
+        const auto it = gguf.kv.find(key);
+        return it != gguf.kv.end() && it.value().is_string() &&
+               it.value().get<std::string>() == expected;
+    };
+    if (!requireStringMatch("themis.adapter.id",
+                            metaValue(pkg.inspection.metadata, "themis.adapter.id")) ||
+        !requireStringMatch("themis.base_model.name",
+                            metaValue(pkg.inspection.metadata, "themis.base_model.name")) ||
+        !requireStringMatch("themis.base_model.gguf",
+                            metaValue(pkg.inspection.metadata, "themis.base_model.gguf")) ||
+        !requireStringMatch("themis.base_model.sha256",
+                            metaValue(pkg.inspection.metadata, "themis.base_model.sha256"))) {
+        art.error = "GGUF output identity does not match the validated safetensors package";
+        fs::remove_all(art.version_dir, ec);
+        return false;
+    }
+    bool has_gguf_provenance = false;
+    for (auto it = gguf.kv.begin(); it != gguf.kv.end(); ++it) {
+        has_gguf_provenance = has_gguf_provenance ||
+                              it.key().rfind(provenance_keys::kPrefix, 0) == 0;
+    }
+    const bool package_is_signed =
+        pkg.inspection.metadata.count(provenance_keys::kSignature) != 0;
+    if (package_is_signed || has_gguf_provenance || require_signed) {
+        if (!verifier) {
+            art.error = "cannot verify GGUF provenance without a configured verifier";
+            fs::remove_all(art.version_dir, ec);
+            return false;
+        }
+        const auto provenance = verifier->verifyGgufKv(gguf.kv);
+        if (!provenance.acceptable(require_signed || package_is_signed)) {
+            art.error = "GGUF provenance rejected: " + provenance.error;
+            fs::remove_all(art.version_dir, ec);
+            return false;
+        }
     }
     const std::string gguf_sha = SafetensorsPackageValidator::sha256OfFile(art.gguf);
     if (gguf_sha.empty()) {
@@ -850,7 +901,14 @@ void LoRAOrchestrator::Impl::runJob(WorkItem& item) {
     if (item.snapshot_lease) {
         artifact_extra["snapshot_lease_id"] = *item.snapshot_lease;
     }
-    if (!finalizeArtifact(art, pkg, artifact_extra)) {
+    std::shared_ptr<AdapterProvenanceVerifier> verifier_snapshot;
+    bool require_signed_training = true;
+    {
+        std::shared_lock<std::shared_mutex> lock(state_mutex);
+        verifier_snapshot = verifier;
+        require_signed_training = signature_policy.require_signed_training;
+    }
+    if (!finalizeArtifact(art, pkg, artifact_extra, verifier_snapshot, require_signed_training)) {
         fail_job(art.error);
         return;
     }
@@ -1431,9 +1489,13 @@ LoRAOrchestrator::ImportResult LoRAOrchestrator::importAdapterPackage(
         return r;
     }
     AdapterConverter conv;
+    std::shared_ptr<AdapterProvenanceVerifier> verifier;
+    bool require_signed_imports = true;
     {
         std::shared_lock<std::shared_mutex> lock(impl_->state_mutex);
         conv = impl_->converter;
+        verifier = impl_->verifier;
+        require_signed_imports = impl_->signature_policy.require_signed_imports;
     }
     if (!conv) {
         r.error = "no safetensors->GGUF converter configured";
@@ -1447,13 +1509,8 @@ LoRAOrchestrator::ImportResult LoRAOrchestrator::importAdapterPackage(
     {
         // Provenance: signature over the canonical themis.* payload incl. the
         // (already re-hashed) tensor digest; fail closed per policy.
-        bool require_signed = true;
-        {
-            std::shared_lock<std::shared_mutex> lock(impl_->state_mutex);
-            require_signed = impl_->signature_policy.require_signed_imports;
-        }
         const ProvenanceVerification prov = impl_->verifyMetadataProvenance(pkg.inspection.metadata);
-        if (!prov.acceptable(require_signed)) {
+        if (!prov.acceptable(require_signed_imports)) {
             r.error = "adapter provenance rejected: " + prov.error;
             return r;
         }
@@ -1496,7 +1553,8 @@ LoRAOrchestrator::ImportResult LoRAOrchestrator::importAdapterPackage(
     }
     const std::string source_version = metaValue(pkg.inspection.metadata, "themis.adapter.version");
     if (!finalizeArtifact(art, pkg, json{{"import", {{"source_path", source_path},
-                                                     {"source_version", source_version}}}})) {
+                                                     {"source_version", source_version}}}},
+                          verifier, require_signed_imports)) {
         r.error = art.error;
         return r;
     }

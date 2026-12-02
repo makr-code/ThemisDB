@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Build/Test/CI/Operations
 
-Datum: 2026-12-01
+Datum: 2026-12-02
 Status: Active
 
 ## C++ test source registration evidence (TST-03)
@@ -184,9 +184,9 @@ Status: Active
   counter for DCH-02, and 100-read batches for DCH-08 flake samples. W8A passed
   in 153.25 s, W8B in 231.91 s, and W8C in 30.29 s with valid finite JSON.
   The 2026-12-01 exact W8C rerun passed benchmark and postprocessing (3/3,
-  48.48 s total) with finite JSON. DCH-08 pre-generates and prewarms its
+  47.11 s total) with finite JSON. DCH-08 pre-generates and prewarms its
   deterministic shuffled key set and measures within-run CV across 500 batches
-  of 100 steady-state reads. Its seven latest values were 18.315-31.861%, so
+  of 100 steady-state reads. Its seven latest values were 7.708-31.767%, so
   the unchanged 3% soft warning remains unmet; this is not a certified
   performance baseline. Llama bridge callback tracking and the missing
   inference-admission include were fixed to unblock the W8C rebuild.
@@ -559,7 +559,7 @@ Status: Active
 
 ## .github/workflows/coverage-report-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `2c882c0d6f89e18a`
+- Hash: `23ad360f32759a2e`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/crda.yml

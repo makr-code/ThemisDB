@@ -418,6 +418,12 @@ not prove a successful build. Reconcile this aggregate with release owners.
   estimates remain advisory.
   Focused source regressions cover all six unsupported operations; runtime
   validation remains pending (W2; Target: v2.5.0).
+- [~] `tensor_error_handling.cpp` — `CompressionGuard` rejects success without a
+  serialized payload, clears unsupported metrics, and returns its stored result
+  rather than manufacturing fallback success or discarding measured failure
+  details. Focused source regressions cover payload-free success and measured
+  TT-SVD tolerance failure; runtime validation remains pending (W2;
+  Target: v2.5.0).
 - [~] `tensor_routing_strategy.cpp` — `RankBasedPrioritization` now parses
   strict UTC timestamps and rejects malformed, unsupported-offset, or future
   values as stale. `AdaptiveRouting` synchronizes metric recording/snapshots,

@@ -9,11 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (Next release in progress)
 
-### Removed - LoRA HTTP push receiver
+### Removed - LoRA HTTP push distribution
 
-- `POST /api/v1/lora/receive` is no longer handled by `LoRAApiHandler`.
-  The remaining `AdapterSyncManager` sender cannot deliver to upgraded
-  receivers; Raft-bound adapter distribution is not implemented yet.
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- The standalone `AdapterSyncManager` C++ API and HTTP push sender, the
+  in-memory `lora_artifact_distribution` implementation, and their
+  push-specific tests/examples are removed. This is an intentional breaking
+  source/API removal; there is no compatibility shim or migration fallback.
+- `POST /api/v1/lora/receive` was already removed from `LoRAApiHandler`.
+  Raft-manifest distribution and reconciliation are not implemented, so
+  cross-shard LoRA distribution is currently unavailable. Generic
+  `SecureTransportClient`, `AdapterConsistencyChecker`, and local
+  `LoRAStorageService` workflows remain.
 
 ### Fixed - Tensor compression strategy result validity
 
@@ -26,6 +35,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failures with zero metrics until real encoders and payload formats exist;
   `estimateRatio()` remains an estimate only. The placeholder quantization
   benchmark was removed.
+
+### Fixed - Tensor compression guard fallback validity
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- `CompressionGuard` no longer substitutes a fallback ratio for a failed
+  operation or drops measured failure details. A strategy claiming success
+  without a payload is rejected and its unsupported metrics are cleared.
+  `getResultOrFallback()` retains its signature; its fallback-ratio argument is
+  ignored.
 
 ### Fixed - Tensor fallback compression result validity
 

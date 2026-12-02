@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Delta Report
 
-Datum: 2026-12-01
+Datum: 2026-12-02
 Status: Active
 
 ## Summary
@@ -33,10 +33,10 @@ Status: Active
 
 ## Changed
 
-- ai_context/developer_llm_wiki/STORAGE.md
-- include/sharding/paxos_wal.h
-- include/sharding/wal_manager.h
-- src/sharding/API.md
-- src/storage/ARCHITECTURE.md
-- src/storage/ROADMAP.md
-- src/transaction/ROADMAP.md
+- include/sharding/metadata_shard.h
+- include/sharding/metadata_snapshot.h
+- include/sharding/metadata_wal.h
+- src/server/ARCHITECTURE.md
+- src/server/ROADMAP.md
+- src/sharding/ROADMAP.md
+- src/sharding/RUNBOOK.md

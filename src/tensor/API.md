@@ -45,6 +45,11 @@ This module exposes a small set of public tensor-facing contracts that are used 
   `success=false` with per-strategy diagnostics after at most eight non-null
   configured attempts. This bounds attempt count, not execution time; custom
   strategies must enforce their own resource deadlines. Exceptions propagate.
+- `CompressionGuard` rejects a strategy result that reports success without a
+  payload and clears its unsupported size, ratio, error, rank, and metadata
+  claims. `getResultOrFallback()` returns the stored result unchanged: it does
+  not invent success or replace measured failure details with a fallback ratio.
+  Its legacy ratio argument is retained but ignored.
 - `CompressionFactory` synchronizes registered strategy lookup and replacement.
   Each `create()` result is uniquely owned but forwards to the shared registered
   implementation; replacing a registration does not invalidate existing

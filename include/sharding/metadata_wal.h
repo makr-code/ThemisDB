@@ -173,6 +173,9 @@ public:
      * @brief Read WAL entries starting from a given LSN
      * @param start_lsn Starting LSN (inclusive)
      * @return Vector of metadata WAL entries
+     * @throws std::runtime_error if the WAL is unavailable or cannot be
+     *         decoded as a complete metadata-domain replay from start_lsn.
+     *         An evicted prefix is an error, including start_lsn (0, 0).
      */
     std::vector<MetadataWALEntry> readEntries(const LSN& start_lsn);
     

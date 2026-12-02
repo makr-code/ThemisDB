@@ -22,7 +22,12 @@
 #include <utility>
 #include <vector>
 
-#if !defined(_WIN32)
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
 #include <csignal>
 #include <fcntl.h>
 #include <poll.h>
@@ -36,6 +41,29 @@ using namespace themis::transaction;
 namespace {
 
 std::string g_executable_path;
+
+#if defined(_WIN32)
+using ProcessDescriptor = HANDLE;
+
+std::string handleArgument(ProcessDescriptor descriptor) {
+    return std::to_string(reinterpret_cast<uintptr_t>(descriptor));
+}
+
+ProcessDescriptor parseHandleArgument(const char* text) {
+    const auto value = std::stoull(text);
+    return reinterpret_cast<ProcessDescriptor>(static_cast<uintptr_t>(value));
+}
+#else
+using ProcessDescriptor = int;
+
+std::string handleArgument(ProcessDescriptor descriptor) {
+    return std::to_string(descriptor);
+}
+
+ProcessDescriptor parseHandleArgument(const char* text) {
+    return std::stoi(text);
+}
+#endif
 
 void appendParticipantRecord(
     const std::string& wal_directory,
@@ -84,25 +112,37 @@ std::string makeTempDirectory(const std::string& scenario) {
     const auto path = std::filesystem::current_path() /
         ("themis_process_crash_" + scenario + "_" +
          std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    std::filesystem::create_directories(path);
+    if (!std::filesystem::create_directory(path)) {
+        throw std::runtime_error("crash-test directory already exists");
+    }
     return path.string();
 }
 
-#if !defined(_WIN32)
-void notifyAndWait(int descriptor, char marker) {
+void notifyAndWait(ProcessDescriptor descriptor, char marker) {
+#if defined(_WIN32)
+    DWORD written = 0;
+    if (!::WriteFile(descriptor, &marker, sizeof(marker), &written, nullptr) ||
+        written != sizeof(marker)) {
+        return;
+    }
+    for (;;) {
+        ::Sleep(INFINITE);
+    }
+#else
     if (::write(descriptor, &marker, sizeof(marker)) != sizeof(marker)) {
         return;
     }
     for (;;) {
         ::pause();
     }
+#endif
 }
 
 int runCoordinatorChild(
     const std::string& stage,
     const std::string& coordinator_wal,
     const std::string& participant_wal,
-    int control_fd
+    ProcessDescriptor control_fd
 ) {
     DistributedTxnManagerConfig config;
     config.wal_directory = coordinator_wal;
@@ -187,7 +227,7 @@ int runParticipantChild(
     const std::string& stage,
     const std::string& participant_wal,
     const std::string& transaction_id,
-    int control_fd
+    ProcessDescriptor control_fd
 ) {
     themis::sharding::TwoPhaseCommitParticipant::Config config;
     config.wal_directory = participant_wal;
@@ -282,7 +322,7 @@ int runReplicaChild(
     const std::string& stage,
     const std::string& replica_wal,
     const std::string& transaction_id,
-    int control_fd
+    ProcessDescriptor control_fd
 ) {
     if (stage == "verify_commit" || stage == "verify_prepare" ||
         stage == "verify_empty") {
@@ -326,6 +366,207 @@ int runReplicaChild(
 }
 
 class ChildProcessGuard {
+#if defined(_WIN32)
+public:
+    ChildProcessGuard(HANDLE process, HANDLE read_handle)
+        : process_(process), read_handle_(read_handle) {}
+    ChildProcessGuard(const ChildProcessGuard&) = delete;
+    ChildProcessGuard& operator=(const ChildProcessGuard&) = delete;
+    ChildProcessGuard(ChildProcessGuard&& other) noexcept
+        : process_(std::exchange(other.process_, static_cast<HANDLE>(nullptr))),
+          read_handle_(std::exchange(other.read_handle_, static_cast<HANDLE>(nullptr))) {}
+
+    ~ChildProcessGuard() {
+        terminateAndReap();
+        if (read_handle_) {
+            ::CloseHandle(read_handle_);
+        }
+    }
+
+    bool waitForMarker(char& marker) const {
+        const auto deadline = std::chrono::steady_clock::now() +
+            std::chrono::seconds(15);
+        for (;;) {
+            DWORD available = 0;
+            if (::PeekNamedPipe(read_handle_, nullptr, 0, nullptr, &available, nullptr) &&
+                available != 0) {
+                DWORD read = 0;
+                return ::ReadFile(read_handle_, &marker, sizeof(marker), &read, nullptr) &&
+                       read == sizeof(marker);
+            }
+            DWORD exit_code = STILL_ACTIVE;
+            if (process_ &&
+                (!::GetExitCodeProcess(process_, &exit_code) || exit_code != STILL_ACTIVE)) {
+                return false;
+            }
+            if (std::chrono::steady_clock::now() >= deadline) {
+                return false;
+            }
+            ::Sleep(10);
+        }
+    }
+
+    void terminateAndReap() {
+        if (!process_) {
+            return;
+        }
+        DWORD exit_code = 0;
+        if (::GetExitCodeProcess(process_, &exit_code) && exit_code == STILL_ACTIVE) {
+            ::TerminateProcess(process_, 0xDEADBEEF);
+        }
+        ::WaitForSingleObject(process_, INFINITE);
+        ::CloseHandle(process_);
+        process_ = nullptr;
+    }
+
+private:
+    HANDLE process_ = nullptr;
+    HANDLE read_handle_ = nullptr;
+};
+
+std::wstring wideFromUtf8(const std::string& value) {
+    if (value.empty()) {
+        return {};
+    }
+    const int length = ::MultiByteToWideChar(
+        CP_UTF8, 0, value.data(), static_cast<int>(value.size()), nullptr, 0);
+    if (length <= 0) {
+        throw std::runtime_error("could not convert process argument to UTF-16");
+    }
+    std::wstring converted(static_cast<size_t>(length), L'\0');
+    ::MultiByteToWideChar(
+        CP_UTF8, 0, value.data(), static_cast<int>(value.size()),
+        converted.data(), length);
+    return converted;
+}
+
+std::wstring quoteCommandLineArgument(const std::string& argument) {
+    const auto wide = wideFromUtf8(argument);
+    if (!wide.empty() &&
+        wide.find_first_of(L" \t\n\r\v\"") == std::wstring::npos) {
+        return wide;
+    }
+    std::wstring quoted = L"\"";
+    size_t slashes = 0;
+    for (const wchar_t ch : wide) {
+        if (ch == L'\\') {
+            ++slashes;
+        } else if (ch == L'"') {
+            quoted.append(slashes * 2 + 1, L'\\');
+            quoted.push_back(L'"');
+            slashes = 0;
+        } else {
+            quoted.append(slashes, L'\\');
+            quoted.push_back(ch);
+            slashes = 0;
+        }
+    }
+    quoted.append(slashes * 2, L'\\');
+    quoted.push_back(L'"');
+    return quoted;
+}
+
+ChildProcessGuard launchWindowsChild(
+    std::vector<std::string> arguments,
+    HANDLE control_read,
+    const std::vector<HANDLE>& inherited_handles
+) {
+    std::wstring command_line;
+    command_line += quoteCommandLineArgument(g_executable_path);
+    for (const auto& argument : arguments) {
+        command_line.push_back(L' ');
+        command_line += quoteCommandLineArgument(argument);
+    }
+
+    SIZE_T attribute_size = 0;
+    ::InitializeProcThreadAttributeList(nullptr, 1, 0, &attribute_size);
+    if (::GetLastError() != ERROR_INSUFFICIENT_BUFFER) {
+        throw std::runtime_error("could not size child process attributes");
+    }
+    std::vector<unsigned char> attribute_storage(attribute_size);
+    auto* attributes =
+        reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attribute_storage.data());
+    if (!::InitializeProcThreadAttributeList(attributes, 1, 0, &attribute_size) ||
+        !::UpdateProcThreadAttribute(
+            attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+            const_cast<HANDLE*>(inherited_handles.data()),
+            inherited_handles.size() * sizeof(HANDLE), nullptr, nullptr)) {
+        ::DeleteProcThreadAttributeList(attributes);
+        throw std::runtime_error("could not configure inherited child handles");
+    }
+
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo.cb = sizeof(startup);
+    startup.lpAttributeList = attributes;
+    PROCESS_INFORMATION process{};
+    const auto executable = wideFromUtf8(g_executable_path);
+    const BOOL created = ::CreateProcessW(
+        executable.c_str(), command_line.data(), nullptr, nullptr, TRUE,
+        EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW, nullptr, nullptr,
+        &startup.StartupInfo, &process);
+    const DWORD error = created ? 0 : ::GetLastError();
+    ::DeleteProcThreadAttributeList(attributes);
+    if (!created) {
+        throw std::runtime_error(
+            "could not create crash-test child; error " + std::to_string(error));
+    }
+    ::CloseHandle(process.hThread);
+    return ChildProcessGuard(process.hProcess, control_read);
+}
+
+ChildProcessGuard startPipeChild(
+    std::vector<std::string> arguments,
+    const std::vector<HANDLE>& additional_handles
+) {
+    SECURITY_ATTRIBUTES security{sizeof(security), nullptr, TRUE};
+    HANDLE read_handle = nullptr;
+    HANDLE write_handle = nullptr;
+    if (!::CreatePipe(&read_handle, &write_handle, &security, 0)) {
+        throw std::runtime_error("could not create process control pipe");
+    }
+    ::SetHandleInformation(read_handle, HANDLE_FLAG_INHERIT, 0);
+    arguments.push_back(handleArgument(write_handle));
+    auto inherited = additional_handles;
+    inherited.push_back(write_handle);
+    try {
+        auto child = launchWindowsChild(
+            std::move(arguments), read_handle, inherited);
+        ::CloseHandle(write_handle);
+        return child;
+    } catch (...) {
+        ::CloseHandle(read_handle);
+        ::CloseHandle(write_handle);
+        throw;
+    }
+}
+
+ChildProcessGuard startCoordinatorChild(
+    const std::string& stage,
+    const std::string& coordinator_wal,
+    const std::string& participant_wal
+) {
+    return startPipeChild(
+        {"--dtm-crash-child", stage, coordinator_wal, participant_wal}, {});
+}
+
+ChildProcessGuard startParticipantChild(
+    const std::string& stage,
+    const std::string& participant_wal,
+    const std::string& transaction_id = "participant-process-recovery"
+) {
+    return startPipeChild(
+        {"--participant-crash-child", stage, participant_wal, transaction_id}, {});
+}
+
+ChildProcessGuard startReplicaChild(
+    const std::string& stage,
+    const std::string& replica_wal,
+    const std::string& transaction_id
+) {
+    return startPipeChild(
+        {"--replica-crash-child", stage, replica_wal, transaction_id}, {});
+}
+#else
 public:
     ChildProcessGuard(pid_t pid, int read_fd) : pid_(pid), read_fd_(read_fd) {}
     ChildProcessGuard(const ChildProcessGuard&) = delete;
@@ -489,6 +730,7 @@ ChildProcessGuard startReplicaChild(
     ::close(pipe_fds[1]);
     return ChildProcessGuard(pid, pipe_fds[0]);
 }
+#endif
 
 // DIS-06 test-only transport: these pipes cross exec'd process boundaries but
 // do not exercise ShardRPC gRPC/mTLS, network partitions, Raft, or replication.
@@ -498,6 +740,12 @@ ChildProcessGuard startReplicaChild(
 class ProcessPipe {
 public:
     ProcessPipe() {
+#if defined(_WIN32)
+        SECURITY_ATTRIBUTES security{sizeof(security), nullptr, TRUE};
+        if (!::CreatePipe(&reader_, &writer_, &security, 0)) {
+            throw std::runtime_error("could not create canonical 2PC pipe");
+        }
+#else
         if (::pipe(fds_) != 0) {
             throw std::runtime_error("could not create canonical 2PC pipe");
         }
@@ -508,41 +756,89 @@ public:
                 throw std::runtime_error("could not protect canonical 2PC pipe");
             }
         }
+#endif
     }
     ~ProcessPipe() { closeRead(); closeWrite(); }
     ProcessPipe(const ProcessPipe&) = delete;
     ProcessPipe& operator=(const ProcessPipe&) = delete;
-    int reader() const { return fds_[0]; }
-    int writer() const { return fds_[1]; }
-    void closeRead() { closeDescriptor(fds_[0]); }
-    void closeWrite() { closeDescriptor(fds_[1]); }
+    ProcessDescriptor reader() const {
+#if defined(_WIN32)
+        return reader_;
+#else
+        return fds_[0];
+#endif
+    }
+    ProcessDescriptor writer() const {
+#if defined(_WIN32)
+        return writer_;
+#else
+        return fds_[1];
+#endif
+    }
+    void closeRead() {
+#if defined(_WIN32)
+        closeDescriptor(reader_);
+#else
+        closeDescriptor(fds_[0]);
+#endif
+    }
+    void closeWrite() {
+#if defined(_WIN32)
+        closeDescriptor(writer_);
+#else
+        closeDescriptor(fds_[1]);
+#endif
+    }
 
 private:
+#if !defined(_WIN32)
     static void closeDescriptor(int& fd) {
         if (fd >= 0) {
             ::close(fd);
             fd = -1;
         }
     }
+#else
+    static void closeDescriptor(HANDLE& handle) {
+        if (handle) {
+            ::CloseHandle(handle);
+            handle = nullptr;
+        }
+    }
+    HANDLE reader_ = nullptr;
+    HANDLE writer_ = nullptr;
+#endif
+#if !defined(_WIN32)
     int fds_[2]{-1, -1};
+#endif
 };
 
-void writePacket(int fd, const nlohmann::json& packet) {
+void writePacket(ProcessDescriptor fd, const nlohmann::json& packet) {
     const auto bytes = packet.dump() + "\n";
     size_t written = 0;
     while (written < bytes.size()) {
-        const auto count = ::write(fd, bytes.data() + written, bytes.size() - written);
+        const auto remaining = static_cast<size_t>(bytes.size() - written);
+#if defined(_WIN32)
+        DWORD count = 0;
+        if (!::WriteFile(
+                fd, bytes.data() + written, static_cast<DWORD>(remaining),
+                &count, nullptr) || count == 0) {
+            throw std::runtime_error("canonical 2PC pipe write failed");
+        }
+#else
+        const auto count = ::write(fd, bytes.data() + written, remaining);
         if (count < 0 && errno == EINTR) {
             continue;
         }
         if (count <= 0) {
             throw std::runtime_error("canonical 2PC pipe write failed");
         }
+#endif
         written += static_cast<size_t>(count);
     }
 }
 
-nlohmann::json readPacket(int fd) {
+nlohmann::json readPacket(ProcessDescriptor fd) {
     std::string bytes;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (bytes.size() < 1024 * 1024) {
@@ -551,6 +847,21 @@ nlohmann::json readPacket(int fd) {
         if (remaining <= 0) {
             throw std::runtime_error("canonical 2PC pipe response timed out");
         }
+#if defined(_WIN32)
+        DWORD available = 0;
+        if (!::PeekNamedPipe(fd, nullptr, 0, nullptr, &available, nullptr)) {
+            throw std::runtime_error("canonical 2PC pipe closed");
+        }
+        if (available == 0) {
+            ::Sleep(10);
+            continue;
+        }
+        char byte = '\0';
+        DWORD read = 0;
+        if (!::ReadFile(fd, &byte, 1, &read, nullptr) || read != 1) {
+            throw std::runtime_error("canonical 2PC pipe read failed");
+        }
+#else
         pollfd descriptor{fd, POLLIN, 0};
         const auto ready = ::poll(&descriptor, 1, static_cast<int>(remaining));
         if (ready < 0 && errno == EINTR) {
@@ -560,6 +871,7 @@ nlohmann::json readPacket(int fd) {
         if (ready <= 0 || ::read(fd, &byte, 1) != 1) {
             throw std::runtime_error("canonical 2PC pipe closed or timed out");
         }
+#endif
         if (byte == '\n') {
             return nlohmann::json::parse(bytes);
         }
@@ -569,8 +881,30 @@ nlohmann::json readPacket(int fd) {
 }
 
 ChildProcessGuard startCanonicalChild(
-    std::vector<std::string> arguments, const std::vector<int>& inherited_fds
+    std::vector<std::string> arguments,
+    const std::vector<ProcessDescriptor>& inherited_fds
 ) {
+#if defined(_WIN32)
+    ProcessPipe control;
+    ::SetHandleInformation(control.reader(), HANDLE_FLAG_INHERIT, 0);
+    HANDLE parent_read = nullptr;
+    if (!::DuplicateHandle(
+            ::GetCurrentProcess(), control.reader(), ::GetCurrentProcess(),
+            &parent_read, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
+        throw std::runtime_error("could not duplicate canonical child control pipe");
+    }
+    arguments.push_back(handleArgument(control.writer()));
+    auto inherited = inherited_fds;
+    inherited.push_back(control.writer());
+    try {
+        auto child = launchWindowsChild(arguments, parent_read, inherited);
+        control.closeWrite();
+        return child;
+    } catch (...) {
+        ::CloseHandle(parent_read);
+        throw;
+    }
+#else
     ProcessPipe control;
     arguments.insert(arguments.begin(), g_executable_path);
     arguments.push_back(std::to_string(control.writer()));
@@ -603,12 +937,19 @@ ChildProcessGuard startCanonicalChild(
     }
     ::fcntl(read_fd, F_SETFD, FD_CLOEXEC);
     return ChildProcessGuard(pid, read_fd);
+#endif
 }
 
 class PipeRequestHandler final : public themis::sharding::ShardRPCServer::RequestHandler {
 public:
-    PipeRequestHandler(int request_fd, int response_fd,
-                       std::string stage = {}, int control_fd = -1)
+    PipeRequestHandler(ProcessDescriptor request_fd, ProcessDescriptor response_fd,
+                       std::string stage = {}, ProcessDescriptor control_fd =
+#if defined(_WIN32)
+                           nullptr
+#else
+                           -1
+#endif
+    )
         : request_fd_(request_fd), response_fd_(response_fd),
           stage_(std::move(stage)), control_fd_(control_fd) {}
 
@@ -653,10 +994,10 @@ private:
         // this fault drops its reply, never fabricates a successful ACK.
         return acknowledged && stage_ != "drop_ack";
     }
-    int request_fd_;
-    int response_fd_;
+    ProcessDescriptor request_fd_;
+    ProcessDescriptor response_fd_;
     std::string stage_;
-    int control_fd_;
+    ProcessDescriptor control_fd_;
 };
 
 class ParticipantProcess {
@@ -664,7 +1005,7 @@ public:
     ParticipantProcess(const std::string& root, const std::string& shard)
         : process_(startCanonicalChild(
               {"--canonical-participant", root, shard,
-               std::to_string(requests_.reader()), std::to_string(replies_.writer())},
+               handleArgument(requests_.reader()), handleArgument(replies_.writer())},
               {requests_.reader(), replies_.writer()})),
           handler_(requests_.writer(), replies_.reader()) {
         requests_.closeRead();
@@ -676,8 +1017,13 @@ public:
     }
     PipeRequestHandler& handler() { return handler_; }
     nlohmann::json descriptor(const std::string& shard) const {
+#if defined(_WIN32)
+        return {{"shard", shard}, {"request", handleArgument(requests_.writer())},
+                {"reply", handleArgument(replies_.reader())}};
+#else
         return {{"shard", shard}, {"request", requests_.writer()},
                 {"reply", replies_.reader()}};
+#endif
     }
     void crash() { process_.terminateAndReap(); }
 
@@ -689,13 +1035,14 @@ private:
 };
 
 int runCanonicalParticipant(const std::string& root, const std::string& shard,
-                            int request_fd, int reply_fd, int control_fd) {
+                            ProcessDescriptor request_fd, ProcessDescriptor reply_fd,
+                            ProcessDescriptor control_fd) {
     using namespace themis::sharding;
     rocksdb::Options options;
     options.create_if_missing = true;
-    rocksdb::DB* raw_db = nullptr;
-    const auto opened = rocksdb::DB::Open(options, root + "/" + shard + "-db", &raw_db);
-    std::unique_ptr<rocksdb::DB> db(raw_db);
+    std::unique_ptr<rocksdb::DB> db;
+    const auto opened =
+        rocksdb::DB::Open(options, root + "/" + shard + "-db", &db);
     if (!opened.ok()) {
         return 30;
     }
@@ -743,7 +1090,15 @@ int runCanonicalParticipant(const std::string& root, const std::string& shard,
         },
         [&](const std::string&) { locks.releaseAllLocks(owner); });
     const char ready = 'S';
-    if (::write(control_fd, &ready, 1) != 1) {
+    bool marker_written = false;
+#if defined(_WIN32)
+    DWORD written = 0;
+    marker_written =
+        ::WriteFile(control_fd, &ready, 1, &written, nullptr) && written == 1;
+#else
+    marker_written = ::write(control_fd, &ready, 1) == 1;
+#endif
+    if (!marker_written) {
         return 31;
     }
     for (;;) {
@@ -785,7 +1140,7 @@ int runCanonicalParticipant(const std::string& root, const std::string& shard,
 
 int runCanonicalCoordinator(const std::string& stage, const std::string& root,
                             bool do_commit, const nlohmann::json& endpoints,
-                            int control_fd) {
+                            ProcessDescriptor control_fd) {
     using namespace themis::sharding;
     TwoPhaseCommitCoordinator::Config config;
     config.wal_directory = root + "/canonical-coordinator-wal";
@@ -803,8 +1158,17 @@ int runCanonicalCoordinator(const std::string& stage, const std::string& root,
         if (stage == "missing_participant" && endpoint.at("shard") == "b") {
             continue;
         }
+#if defined(_WIN32)
+        const auto request = parseHandleArgument(
+            endpoint.at("request").get<std::string>().c_str());
+        const auto reply = parseHandleArgument(
+            endpoint.at("reply").get<std::string>().c_str());
+#else
+        const auto request = endpoint.at("request").get<ProcessDescriptor>();
+        const auto reply = endpoint.at("reply").get<ProcessDescriptor>();
+#endif
         proxies.push_back(std::make_unique<PipeRequestHandler>(
-            endpoint.at("request"), endpoint.at("reply"), stage, control_fd));
+            request, reply, stage, control_fd));
         coordinator.registerParticipant(endpoint.at("shard"), proxies.back().get());
     }
     const std::string id = do_commit ? "canonical-commit" : "canonical-abort";
@@ -846,10 +1210,17 @@ ChildProcessGuard startCanonicalCoordinator(
 ) {
     const auto endpoints = nlohmann::json::array({
         first.descriptor("a"), second.descriptor("b")});
-    std::vector<int> fds;
+    std::vector<ProcessDescriptor> fds;
     for (const auto& endpoint : endpoints) {
-        fds.push_back(endpoint.at("request"));
-        fds.push_back(endpoint.at("reply"));
+#if defined(_WIN32)
+        fds.push_back(parseHandleArgument(
+            endpoint.at("request").get<std::string>().c_str()));
+        fds.push_back(parseHandleArgument(
+            endpoint.at("reply").get<std::string>().c_str()));
+#else
+        fds.push_back(endpoint.at("request").get<ProcessDescriptor>());
+        fds.push_back(endpoint.at("reply").get<ProcessDescriptor>());
+#endif
     }
     return startCanonicalChild(
         {"--canonical-coordinator", stage, root, do_commit ? "commit" : "abort",
@@ -862,17 +1233,16 @@ public:
     ~CrashDirectory() {
         std::error_code error;
         std::filesystem::remove_all(path, error);
+        if (error) {
+            ADD_FAILURE() << "Could not remove crash-test directory " << path
+                          << ": " << error.message();
+        }
     }
     const std::string path;
 };
-#endif
-
 } // namespace
 
 TEST(TransactionProcessCrashRecovery, CanonicalDecisionsSurviveProcessCrashesAndLostAcknowledgements) {
-#if defined(_WIN32)
-    GTEST_SKIP() << "Canonical participant/coordinator IPC crash coverage requires POSIX";
-#else
     using namespace themis::sharding;
     for (const bool do_commit : {true, false}) {
         SCOPED_TRACE(do_commit ? "COMMIT" : "ABORT");
@@ -1006,13 +1376,9 @@ TEST(TransactionProcessCrashRecovery, CanonicalDecisionsSurviveProcessCrashesAnd
             EXPECT_FALSE(state.at("locked").get<bool>());
         }
     }
-#endif
 }
 
 TEST(TransactionProcessCrashRecovery, CanonicalPredecisionCrashesRecoverAbortAfterParticipantRestart) {
-#if defined(_WIN32)
-    GTEST_SKIP() << "Canonical participant/coordinator IPC crash coverage requires POSIX";
-#else
     using namespace themis::sharding;
     for (const std::string stage : {"before_prepare", "after_prepare"}) {
         SCOPED_TRACE(stage);
@@ -1082,13 +1448,9 @@ TEST(TransactionProcessCrashRecovery, CanonicalPredecisionCrashesRecoverAbortAft
         EXPECT_EQ(abort_decisions, 1u);
         EXPECT_EQ(completions, 1u);
     }
-#endif
 }
 
 TEST(TransactionProcessCrashRecovery, RecoversDecisionBoundariesAcrossCoordinatorRestart) {
-#if defined(_WIN32)
-    GTEST_SKIP() << "The subprocess crash harness currently requires POSIX process controls";
-#else
     struct Scenario {
         const char* stage;
         char marker;
@@ -1106,7 +1468,8 @@ TEST(TransactionProcessCrashRecovery, RecoversDecisionBoundariesAcrossCoordinato
 
     for (const auto& scenario : scenarios) {
         SCOPED_TRACE(scenario.stage);
-        const auto root = makeTempDirectory(scenario.stage);
+        CrashDirectory directory(scenario.stage);
+        const auto& root = directory.path;
         const auto coordinator_wal = (std::filesystem::path(root) / "coordinator").string();
         const auto participant_wal = (std::filesystem::path(root) / "participant").string();
         std::filesystem::create_directories(coordinator_wal);
@@ -1175,16 +1538,12 @@ TEST(TransactionProcessCrashRecovery, RecoversDecisionBoundariesAcrossCoordinato
                   scenario.expected_commit
                       ? themis::sharding::WALEntryType::COMMIT_TX
                       : themis::sharding::WALEntryType::ABORT_TX);
-        std::filesystem::remove_all(root);
     }
-#endif
 }
 
 TEST(TransactionProcessCrashRecovery, ParticipantProcessRestartRecoversPreparedTransaction) {
-#if defined(_WIN32)
-    GTEST_SKIP() << "The subprocess crash harness currently requires POSIX process controls";
-#else
-    const auto root = makeTempDirectory("participant_restart");
+    CrashDirectory directory("participant_restart");
+    const auto& root = directory.path;
     const auto participant_wal = (std::filesystem::path(root) / "participant").string();
     std::filesystem::create_directories(participant_wal);
 
@@ -1214,14 +1573,9 @@ TEST(TransactionProcessCrashRecovery, ParticipantProcessRestartRecoversPreparedT
     }
     EXPECT_TRUE(saw_prepare);
     EXPECT_TRUE(saw_commit);
-    std::filesystem::remove_all(root);
-#endif
 }
 
 TEST(TransactionProcessCrashRecovery, ParticipantCrashMatrixRecoversDurableDecision) {
-#if defined(_WIN32)
-    GTEST_SKIP() << "The subprocess crash harness currently requires POSIX process controls";
-#else
     struct Scenario {
         const char* stage;
         char marker;
@@ -1236,7 +1590,8 @@ TEST(TransactionProcessCrashRecovery, ParticipantCrashMatrixRecoversDurableDecis
 
     for (const auto& scenario : scenarios) {
         SCOPED_TRACE(scenario.stage);
-        const auto root = makeTempDirectory(scenario.stage);
+        CrashDirectory directory(scenario.stage);
+        const auto& root = directory.path;
         const auto participant_wal = (std::filesystem::path(root) / "participant").string();
         std::filesystem::create_directories(participant_wal);
         const auto transaction_id = std::string("participant-matrix-") + scenario.stage;
@@ -1251,7 +1606,6 @@ TEST(TransactionProcessCrashRecovery, ParticipantCrashMatrixRecoversDurableDecis
         const auto entries_before_recovery = readWal(participant_wal);
         if (!scenario.has_prepare) {
             EXPECT_TRUE(entries_before_recovery.empty());
-            std::filesystem::remove_all(root);
             continue;
         }
 
@@ -1270,16 +1624,12 @@ TEST(TransactionProcessCrashRecovery, ParticipantCrashMatrixRecoversDurableDecis
                 return entry.transaction_id == transaction_id &&
                        entry.type == themis::sharding::WALEntryType::COMMIT_TX;
             }));
-        std::filesystem::remove_all(root);
     }
-#endif
 }
 
 TEST(TransactionProcessCrashRecovery, CombinedCoordinatorParticipantAndReplicaCrashesRecoverDecision) {
-#if defined(_WIN32)
-    GTEST_SKIP() << "The subprocess crash harness currently requires POSIX process controls";
-#else
-    const auto root = makeTempDirectory("combined_crash_matrix");
+    CrashDirectory directory("combined_crash_matrix");
+    const auto& root = directory.path;
     const auto coordinator_wal = (std::filesystem::path(root) / "coordinator").string();
     const auto participant_wal = (std::filesystem::path(root) / "participant").string();
     const auto replica_wal = (std::filesystem::path(root) / "replica").string();
@@ -1311,6 +1661,7 @@ TEST(TransactionProcessCrashRecovery, CombinedCoordinatorParticipantAndReplicaCr
     ASSERT_EQ(marker, 'P');
     recovered_prepared_participant.terminateAndReap();
 
+    {
     themis::sharding::TwoPhaseCommitParticipant::Config participant_config;
     participant_config.wal_directory = participant_wal;
     themis::sharding::EpochFencingConfig fencing_config;
@@ -1336,10 +1687,10 @@ TEST(TransactionProcessCrashRecovery, CombinedCoordinatorParticipantAndReplicaCr
                 : std::nullopt;
         };
     recovery_config.remote_phase2_dispatch =
-        [&participant_wal](const std::string& txn_id,
-                           const std::string&,
-                           const std::string& endpoint,
-                           bool do_commit) {
+        [&recovered_participant](const std::string& txn_id,
+                                 const std::string&,
+                                 const std::string& endpoint,
+                                 bool do_commit) {
             if (endpoint != "process://participant-1" || !do_commit) {
                 return false;
             }
@@ -1354,6 +1705,7 @@ TEST(TransactionProcessCrashRecovery, CombinedCoordinatorParticipantAndReplicaCr
     ASSERT_EQ(recovery_report.resolved, 1u);
     EXPECT_EQ(recovery_report.in_doubt_after, 0u);
     EXPECT_TRUE(recovery_report.ready_for_service);
+    }
 
     auto crashed_replica =
         startReplicaChild("during_commit", replica_wal, transaction_id);
@@ -1372,14 +1724,9 @@ TEST(TransactionProcessCrashRecovery, CombinedCoordinatorParticipantAndReplicaCr
     ASSERT_TRUE(restarted_replica.waitForMarker(marker));
     EXPECT_EQ(marker, 'V');
     restarted_replica.terminateAndReap();
-    std::filesystem::remove_all(root);
-#endif
 }
 
 TEST(TransactionProcessCrashRecovery, ReplicaProcessCrashMatrixRecoversCommittedDecision) {
-#if defined(_WIN32)
-    GTEST_SKIP() << "The subprocess crash harness currently requires POSIX process controls";
-#else
     struct Scenario {
         const char* stage;
         char marker;
@@ -1396,7 +1743,8 @@ TEST(TransactionProcessCrashRecovery, ReplicaProcessCrashMatrixRecoversCommitted
 
     for (const auto& scenario : scenarios) {
         SCOPED_TRACE(scenario.stage);
-        const auto root = makeTempDirectory(scenario.stage);
+        CrashDirectory directory(scenario.stage);
+        const auto& root = directory.path;
         const auto replica_wal = (std::filesystem::path(root) / "replica").string();
         std::filesystem::create_directories(replica_wal);
         const auto transaction_id = std::string("replica-matrix-") + scenario.stage;
@@ -1429,19 +1777,18 @@ TEST(TransactionProcessCrashRecovery, ReplicaProcessCrashMatrixRecoversCommitted
         ASSERT_TRUE(recovered_replica.waitForMarker(marker));
         EXPECT_EQ(marker, 'V');
         recovered_replica.terminateAndReap();
-        std::filesystem::remove_all(root);
     }
-#endif
 }
 
 int main(int argc, char** argv) {
 #if !defined(_WIN32)
     ::signal(SIGPIPE, SIG_IGN);
+#endif
     if (argc == 7 && std::string(argv[1]) == "--canonical-participant") {
         try {
             return runCanonicalParticipant(
-                argv[2], argv[3], std::stoi(argv[4]), std::stoi(argv[5]),
-                std::stoi(argv[6]));
+                argv[2], argv[3], parseHandleArgument(argv[4]),
+                parseHandleArgument(argv[5]), parseHandleArgument(argv[6]));
         } catch (const std::exception& error) {
             std::cerr << "canonical participant: " << error.what() << '\n';
             return 33;
@@ -1451,7 +1798,7 @@ int main(int argc, char** argv) {
         try {
             return runCanonicalCoordinator(
                 argv[2], argv[3], std::string(argv[4]) == "commit",
-                nlohmann::json::parse(argv[5]), std::stoi(argv[6]));
+                nlohmann::json::parse(argv[5]), parseHandleArgument(argv[6]));
         } catch (const std::exception& error) {
             std::cerr << "canonical coordinator: " << error.what() << '\n';
             return 42;
@@ -1460,7 +1807,7 @@ int main(int argc, char** argv) {
     if (argc == 6 && std::string(argv[1]) == "--dtm-crash-child") {
         try {
             return runCoordinatorChild(
-                argv[2], argv[3], argv[4], std::stoi(argv[5]));
+                argv[2], argv[3], argv[4], parseHandleArgument(argv[5]));
         } catch (...) {
             return 5;
         }
@@ -1468,7 +1815,7 @@ int main(int argc, char** argv) {
     if (argc == 6 && std::string(argv[1]) == "--participant-crash-child") {
         try {
             return runParticipantChild(
-                argv[2], argv[3], argv[4], std::stoi(argv[5]));
+                argv[2], argv[3], argv[4], parseHandleArgument(argv[5]));
         } catch (...) {
             return 6;
         }
@@ -1476,12 +1823,11 @@ int main(int argc, char** argv) {
     if (argc == 6 && std::string(argv[1]) == "--replica-crash-child") {
         try {
             return runReplicaChild(
-                argv[2], argv[3], argv[4], std::stoi(argv[5]));
+                argv[2], argv[3], argv[4], parseHandleArgument(argv[5]));
         } catch (...) {
             return 7;
         }
     }
-#endif
     g_executable_path = std::filesystem::absolute(argv[0]).string();
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();

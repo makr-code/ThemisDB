@@ -22,6 +22,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <atomic>
 #include <nlohmann/json.hpp>
 
@@ -146,6 +147,11 @@ public:
     ~MetadataShard();
     
     /** @brief Initialize partitions, persistence backends, and recovery state. */
+    /**
+     * @return True when the shard is ready for use. With persistence enabled,
+     *         any WAL initialization, snapshot or replay failure returns false
+     *         and leaves the shard unavailable.
+     */
     bool initialize();
     
     /** @brief Mark shard as running and ready to serve operations. */
@@ -159,6 +165,8 @@ public:
      * @param partition Partition to read from
      * @param key Metadata key
      * @return Metadata entry or nullopt if not found
+     * @throws std::runtime_error when shard initialization or durability
+     *         state is unavailable; this is distinct from a missing key.
      */
     std::optional<MetadataEntry> get(
         MetadataPartitionKey partition,
@@ -193,13 +201,14 @@ public:
      * @brief List all keys in a partition
      * @param partition Partition to list
      * @return Vector of keys
+     * @throws std::runtime_error when the shard is unavailable.
      */
     std::vector<std::string> listKeys(MetadataPartitionKey partition) const;
     
-    /** @brief Return statistics for one partition. */
+    /** @brief Return statistics for one partition; throws if shard is unavailable. */
     nlohmann::json getPartitionStats(MetadataPartitionKey partition) const;
     
-    /** @brief Return shard-wide statistics including cache and partitions. */
+    /** @brief Return shard-wide statistics; throws if shard is unavailable. */
     nlohmann::json getStatistics() const;
     
     /**
@@ -260,6 +269,9 @@ private:
     
     // State
     std::atomic<bool> running_;
+    std::atomic<bool> initialized_;
+    mutable std::recursive_mutex operation_mutex_;
+    std::string initialization_error_;
     
     // Statistics
     mutable std::atomic<uint64_t> total_reads_;

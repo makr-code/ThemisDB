@@ -5,7 +5,10 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace {
 using nlohmann::json;
@@ -28,6 +31,13 @@ json validDraft() {
         })},
         {"annotations", json::array({{{"entry_index", 1}, {"text", "Question this"}}})}
     };
+}
+
+ExcerptSourceBindingSnapshot sourceBinding(
+    std::string binding_id, std::uint64_t binding_revision,
+    std::string source_id, std::string source_revision_id) {
+    return {{"tenant-1", "entity-1"}, std::move(binding_id), binding_revision,
+            std::move(source_id), std::move(source_revision_id)};
 }
 
 TEST(ExcerptDraftContract, RoundTripsSeparateStatementsAndAnnotations) {
@@ -160,4 +170,59 @@ TEST(ExcerptDraftContract, EnforcesExactCollectionAndEncodedSizeLimits) {
     }
     EXPECT_FALSE(encodeExcerptDraft(*decoded));
 }
+
+TEST(ExcerptDraftBindings, RequiresExactEntityScopedSourceRevisions) {
+    const auto draft = decodeExcerptDraft(validDraft().dump());
+    ASSERT_TRUE(draft);
+    std::vector<ExcerptSourceBindingSnapshot> bindings{
+        sourceBinding("binding-1", 1, "source-1", "revision-1"),
+        sourceBinding("binding-2", 3, "source-1", "revision-2"),
+    };
+    EXPECT_TRUE(checkExcerptDraftBindings(*draft, bindings));
+
+    bindings[1].source_revision_id = "revision-stale";
+    const auto missing = checkExcerptDraftBindings(*draft, bindings);
+    ASSERT_FALSE(missing);
+    EXPECT_EQ(missing.error().code(), KnowledgeEntityErrorCode::InvalidArgument);
+    EXPECT_EQ(missing.error().message().find("private"), std::string::npos);
+
+    bindings[1].source_revision_id = "revision-2";
+    bindings[1].knowledge_entity_ref.tenant_id = "other-tenant";
+    EXPECT_FALSE(checkExcerptDraftBindings(*draft, bindings));
+}
+
+TEST(ExcerptDraftBindings, RejectsInvalidAndAmbiguousSnapshots) {
+    const auto draft = decodeExcerptDraft(validDraft().dump());
+    ASSERT_TRUE(draft);
+    std::vector<ExcerptSourceBindingSnapshot> bindings{
+        sourceBinding("binding-1", 1, "source-1", "revision-1"),
+        sourceBinding("binding-2", 1, "source-1", "revision-1"),
+    };
+    EXPECT_FALSE(checkExcerptDraftBindings(*draft, bindings));
+
+    bindings[1] = sourceBinding("binding-1", 1, "source-1", "revision-2");
+    EXPECT_FALSE(checkExcerptDraftBindings(*draft, bindings));
+    bindings[1] = sourceBinding("binding-2", 0, "source-1", "revision-2");
+    EXPECT_FALSE(checkExcerptDraftBindings(*draft, bindings));
+
+    bindings[1] = sourceBinding("binding-2", 1, "source-1", "revision-2");
+    bindings[1].binding_id = std::string(1, '\xff');
+    EXPECT_FALSE(checkExcerptDraftBindings(*draft, bindings));
+
+    bindings.assign(8193, sourceBinding("binding", 1, "source", "revision"));
+    EXPECT_FALSE(checkExcerptDraftBindings(*draft, bindings));
+}
+
+TEST(ExcerptDraftBindings, RejectsOversizedBindingIdentifiers) {
+    const auto draft = decodeExcerptDraft(validDraft().dump());
+    ASSERT_TRUE(draft);
+    auto binding = sourceBinding("binding", 1, "source", "revision-1");
+    binding.source_revision_id = std::string(257, 'x');
+    const std::vector<ExcerptSourceBindingSnapshot> bindings{binding};
+
+    const auto result = checkExcerptDraftBindings(*draft, bindings);
+    ASSERT_FALSE(result);
+    EXPECT_EQ(result.error().code(), KnowledgeEntityErrorCode::InvalidArgument);
+}
+
 } // namespace

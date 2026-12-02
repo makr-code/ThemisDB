@@ -9,7 +9,11 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     endif()
 endif()
 
-add_library(themis_excerpt STATIC knowledge_entity.cpp synthesis_draft.cpp)
+add_library(themis_excerpt STATIC
+    knowledge_entity.cpp
+    source_binding.cpp
+    synthesis_draft.cpp
+)
 set_target_properties(themis_excerpt PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(themis_excerpt PUBLIC
     $<BUILD_INTERFACE:${THEMIS_ROOT_DIR}/include>

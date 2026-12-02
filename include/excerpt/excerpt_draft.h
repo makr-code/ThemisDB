@@ -5,6 +5,7 @@
 #include "excerpt/knowledge_entity.h"
 
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -46,6 +47,17 @@ struct ExcerptDraft {
     std::vector<ExcerptAnnotation> annotations;
 };
 
+/// @brief Caller-supplied entity-scoped view of one source binding revision.
+/// @note This selector does not establish that the binding is admitted,
+///       active, authorized, persisted or current.
+struct ExcerptSourceBindingSnapshot {
+    KnowledgeEntityReference knowledge_entity_ref;
+    std::string binding_id;
+    std::uint64_t binding_revision = 0;
+    std::string source_id;
+    std::string source_revision_id;
+};
+
 /**
  * @brief Decode the closed version-1 JSON shape of an Excerpt draft.
  * @param json Borrowed UTF-8 JSON, at most 65536 bytes and 32 nesting levels.
@@ -75,5 +87,26 @@ struct ExcerptDraft {
  *       persist, review or publish. Concurrent calls require unmodified input.
  */
 [[nodiscard]] KnowledgeEntityResult<std::string> encodeExcerptDraft(const ExcerptDraft& draft);
+
+/**
+ * @brief Check an excerpt's source selectors against a bounded binding snapshot.
+ * @param excerpt Caller-owned excerpt draft, not concurrently modified.
+ * @param bindings Caller-owned snapshot of source bindings for that entity;
+ *        at most 8192 entries, not concurrently modified. Each source/revision
+ *        pair and binding ID/revision pair must be unique.
+ * @return Success only if the excerpt is valid, every binding has a valid
+ *         positive revision and matching entity scope, and every entry's exact
+ *         source/revision selector appears in the snapshot; InvalidArgument
+ *         otherwise. Diagnostics do not contain source or excerpt content.
+ * @throws std::bad_alloc if memory allocation fails.
+ * @note Inputs are borrowed and not retained. The result describes only this
+ *       supplied snapshot; it does not resolve trusted storage, establish
+ *       binding admission/current state, verify source rights or fidelity,
+ *       authorize access, persist records or fence publication. The trusted
+ *       host must enforce those separately.
+ */
+[[nodiscard]] KnowledgeEntityResult<std::monostate> checkExcerptDraftBindings(
+    const ExcerptDraft& excerpt,
+    std::span<const ExcerptSourceBindingSnapshot> bindings);
 
 } // namespace themis::excerpt

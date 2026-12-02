@@ -947,6 +947,12 @@ Decision: `audit/ADR_DIS-05_CANONICAL_2PC_COORDINATOR.md` selects `TwoPhaseCommi
     Resolve whether optional local `CrashRecoveryManager` has a valid role
     before migrating it: its undo semantics are not interchangeable with
     RocksDB transaction recovery. Preserve Raft rewrite/truncation semantics.
+    The bounded MetadataShard WAL-U1 block now keeps `enable_persistence=false`
+    as the intentional volatile mode, while enabled persistence blocks
+    initialize/start/operations on configuration, WAL-domain, snapshot or replay
+    failure. Failed recovery does not delete or reinterpret existing files.
+    Real close/reopen and deterministic failure paths are registered as
+    `MetadataWALRecoveryFocusedTests`; wider migration remains open.
   - **Phase 4 — integration:** migrate consumers in separately reviewable
     batches, including 2PC participants and coordinators, Raft journal and
     term, replication/CDC and retention consumers. For every batch prove the

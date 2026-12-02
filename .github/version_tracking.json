@@ -5743,14 +5743,6 @@
     "score": 100.0,
     "recent_commits": 0
   },
-  "include/llm/lora_framework/adapter_sync_manager.h": {
-    "version": "0.0.437",
-    "last_update": "2026-12-01 20:17:35 UTC",
-    "author": "github-actions[bot]",
-    "maturity_level": "🟢 PRODUCTION-READY",
-    "score": 100.0,
-    "recent_commits": 0
-  },
   "include/llm/lora_framework/adaptive_batcher.h": {
     "version": "0.0.437",
     "last_update": "2026-12-01 20:17:35 UTC",
@@ -16639,14 +16631,6 @@
     "score": 100.0,
     "recent_commits": 0
   },
-  "src/llm/lora_framework/adapter_sync_manager.cpp": {
-    "version": "0.0.437",
-    "last_update": "2026-12-01 20:17:41 UTC",
-    "author": "github-actions[bot]",
-    "maturity_level": "🟢 PRODUCTION-READY",
-    "score": 100.0,
-    "recent_commits": 0
-  },
   "src/llm/lora_framework/adaptive_batcher.cpp": {
     "version": "0.0.437",
     "last_update": "2026-12-01 20:17:41 UTC",
@@ -21200,14 +21184,6 @@
     "recent_commits": 0
   },
   "tests/test_access_control_injection.cpp": {
-    "version": "0.0.437",
-    "last_update": "2026-12-01 20:17:55 UTC",
-    "author": "github-actions[bot]",
-    "maturity_level": "🟢 PRODUCTION-READY",
-    "score": 100.0,
-    "recent_commits": 0
-  },
-  "tests/test_adapter_sync.cpp": {
     "version": "0.0.437",
     "last_update": "2026-12-01 20:17:55 UTC",
     "author": "github-actions[bot]",
@@ -61463,14 +61439,6 @@
     "score": 100.0,
     "recent_commits": 0
   },
-  "include/sharding/lora_artifact_distribution.h": {
-    "version": "0.0.389",
-    "last_update": "2026-12-01 20:17:37 UTC",
-    "author": "github-actions[bot]",
-    "maturity_level": "🟢 PRODUCTION-READY",
-    "score": 100.0,
-    "recent_commits": 0
-  },
   "include/sharding/mtls_connection_factory.h": {
     "version": "0.0.389",
     "last_update": "2026-12-01 20:17:37 UTC",
@@ -64613,14 +64581,6 @@
     "author": "github-actions[bot]",
     "maturity_level": "🔴 ALPHA",
     "score": 21.0,
-    "recent_commits": 0
-  },
-  "src/sharding/lora_artifact_distribution.cpp": {
-    "version": "0.0.389",
-    "last_update": "2026-12-01 20:17:45 UTC",
-    "author": "github-actions[bot]",
-    "maturity_level": "🟢 PRODUCTION-READY",
-    "score": 100.0,
     "recent_commits": 0
   },
   "src/sharding/mtls_connection_factory.cpp": {
@@ -69448,14 +69408,6 @@
     "recent_commits": 0
   },
   "tests/legacy/adalora/test_adalora_tt_bridge.cpp": {
-    "version": "0.0.389",
-    "last_update": "2026-12-01 20:17:50 UTC",
-    "author": "github-actions[bot]",
-    "maturity_level": "🟢 PRODUCTION-READY",
-    "score": 100.0,
-    "recent_commits": 0
-  },
-  "tests/legacy/adapter/test_adapter_sync.cpp": {
     "version": "0.0.389",
     "last_update": "2026-12-01 20:17:50 UTC",
     "author": "github-actions[bot]",
@@ -81999,14 +81951,6 @@
     "score": 100.0,
     "recent_commits": 0
   },
-  "tests/sharding/test_sharding_phase5_lora_distribution.cpp": {
-    "version": "0.0.389",
-    "last_update": "2026-12-01 20:17:55 UTC",
-    "author": "github-actions[bot]",
-    "maturity_level": "🟢 PRODUCTION-READY",
-    "score": 100.0,
-    "recent_commits": 0
-  },
   "tests/sharding/test_sharding_phase6_hardening.cpp": {
     "version": "0.0.389",
     "last_update": "2026-12-01 20:17:55 UTC",
@@ -93338,14 +93282,6 @@
   "src/server/model_artifact_api_handler.h": {
     "version": "0.0.15",
     "last_update": "2026-12-01 20:17:45 UTC",
-    "author": "github-actions[bot]",
-    "maturity_level": "🟢 PRODUCTION-READY",
-    "score": 100.0,
-    "recent_commits": 0
-  },
-  "tests/adapter/test_sync_transport.cpp": {
-    "version": "0.0.15",
-    "last_update": "2026-12-01 20:17:47 UTC",
     "author": "github-actions[bot]",
     "maturity_level": "🟢 PRODUCTION-READY",
     "score": 100.0,

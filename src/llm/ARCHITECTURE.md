@@ -442,23 +442,16 @@ similarity without an exact tenant/model/adapter metadata partition and
 requires external isolation. Cache-hit authorization and freshness across
 revoke/replacement remain requirements before wrapper caching can be restored.
 
-The standalone [AdapterSyncManager](lora_framework/adapter_sync_manager.cpp#L148)
-loads complete weights, sends a copied payload to peers, and counts successful
-transfers; it is not a Raft publication protocol. All peers fail when transport
-is unavailable rather than counting a localhost no-op as a successful sync.
-On shutdown timeout a detached join watcher may still be waiting for the worker
-that captured `this`, so worker lifetime after owner destruction needs
-verification. A successful transfer is not a cluster durability guarantee.
-No production construction was found in the inspected `src` references.
-The sharding [distribution manager](../sharding/lora_artifact_distribution.cpp#L421)
-records receipts, while `TransferBlob`/`VerifyBlob` are proto declarations with
-no implementation found in the inspected RPC client/server. Raft now has an
-optional DB committed-prefix callback
-([composition](../sharding/raft_shard_manager.cpp#L104)); this does not
-establish a LoRA manifest state machine or consumer reconciliation.
-The owner fencing, verified blob pull, activation and restart protocol remains
-the [roadmap](ROADMAP.md) target, not a deployed distributed knowledge path.
-No multi-node, restart, or throughput result is implied by this inspection.
+**LoRA distribution status:** the standalone HTTP push sender and the separate
+in-memory shard distribution path have been removed. The generic
+`SecureTransportClient` remains available to its non-LoRA transport consumers;
+`LoRAStorageService` and `AdapterConsistencyChecker` remain available for local
+workflows. No Raft manifest state machine, blob reconciler, or distributed
+activation path is implemented, so cross-shard LoRA distribution is
+unavailable. The planned owner fencing, verified blob pull, activation and
+restart protocol is tracked in the
+[AdaLoRA/Raft plan](../../ai_working/E2E_ADALORA_RAFT_SHARD_PLAN.md); this
+status is not evidence of multi-node, restart, or throughput behavior.
 
 ## Schnittstellen
 

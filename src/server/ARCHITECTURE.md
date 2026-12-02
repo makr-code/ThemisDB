@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -235,8 +235,15 @@ logger. The request's `requesting_user` comes from the body, and the exporter
 guard is reached only after the handler has scanned storage into entities.
 The handler's admin-token check is a distinct control; it does not establish
 per-collection policy authorization before the scan. This path is distinct
-from `ModuleLoader` and the export-format factory registry. Track plugin
-bootstrap in
+from `ModuleLoader` and the export-format factory registry.
+
+The POST is synchronous: after scanning and exporting, the handler reads the
+entire temporary file into one `string_body` and deletes it. Although a
+`GET /api/v1/export/{id}/status` route is advertised, the inspected POST never
+creates an entry in `export_jobs_`, so that status handler currently has no
+producer for JSONL requests.
+
+Track plugin bootstrap in
 [SVR-EXT-02](ROADMAP.md#in-progress), coordinated with
 [plugin admission](../plugins/ROADMAP.md#in-progress), and track trusted
 identity, pre-scan authorization and policy-provider binding in the
@@ -291,6 +298,15 @@ path, not `TransactionWrapper`; local sync/durability therefore depends on the
 storage write options and is not guaranteed by the handler's success response.
 See the [storage architecture](../storage/ARCHITECTURE.md) and its local
 commit-durability task.
+
+The `themis_server` bootstrap constructs `RocksDBWrapper` directly in
+[`main_server.cpp`](../main_server.cpp). Its selected `storage` configuration
+maps memory-table/cache, BlobDB, parallel-tuning and compression fields, but
+not `force_sync_on_write` or `wal_bytes_per_sync`; the wrapper defaults
+therefore leave per-write sync false and periodic WAL syncing disabled. Edition
+YAML values do not become effective merely by being present in a selected file.
+The startup mapping and its validation are tracked in the [server roadmap](ROADMAP.md),
+with durability semantics owned by the [storage roadmap](../storage/ROADMAP.md).
 
 Entity PUT/DELETE records CDC after the primary change and logs recording
 failures without failing the request. Batch CDC iterates validated operations

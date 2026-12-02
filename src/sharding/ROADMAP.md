@@ -26,6 +26,10 @@ Canonical_References:
   - ../../include/sharding/two_phase_commit_participant.h
   - ../../include/sharding/shard_rpc_client.h
   - ../../include/sharding/shard_rpc_client_adapter.h
+  - ../../include/sharding/auto_rebalancer.h
+  - ../../include/sharding/shard_transfer_executor.h
+  - ../../include/sharding/shard_transfer_store.h
+  - ../../include/sharding/data_migrator.h
   - ../../include/sharding/distributed_transaction.h
   - ../../include/sharding/cross_shard_transaction.h
   - ../../src/sharding/epoch_fencing.cpp
@@ -34,6 +38,11 @@ Canonical_References:
   - ../../src/sharding/raft_state.cpp
   - ../../src/sharding/raft_db_state_machine.cpp
   - ../../src/main_server.cpp
+  - ../../src/sharding/admin_operations.cpp
+  - ../../src/sharding/auto_rebalancer.cpp
+  - ../../src/sharding/data_migrator.cpp
+  - ../../src/sharding/shard_transfer_store.cpp
+  - ../../src/sharding/shard_rpc_server.cpp
   - ../../src/sharding/consistent_hash.cpp
   - ../../src/storage/mvcc_store.cpp
   - ../../src/sharding/two_phase_commit_coordinator.cpp
@@ -539,11 +548,14 @@ durable decision; authoritative decision verification remains open.
 ### DIS-10 multi-process evidence boundary
 
 The `TransactionProcessCrashRecoveryTests` target already provides
-POSIX-process crash/recovery coverage with real coordinator and participant
-objects, persistent WAL state, lock state and RocksDB apply callbacks. It covers
-coordinator and participant crashes, lost acknowledgements, missing
+process crash/recovery coverage with real coordinator and participant objects,
+persistent WAL state, lock state and RocksDB apply callbacks. Its self-contained
+test harness supports POSIX `fork`/`exec` pipes and Windows child-process pipes
+with explicit inherited handles, timeouts and owned-handle termination. It
+covers coordinator and participant crashes, lost acknowledgements, missing
 participants and recovery after process restart. These cases are registered
-with `DIS-10` labels and are not claimed as real-network or 3–5-node evidence.
+with `DIS-10` labels and are not claimed as real-network, Windows/macOS CI, or
+3–5-node execution evidence.
 
 The Linux-only focused integration target
 `DIS10RealTransportProcessRecoveryTests` now adds real gRPC/mTLS participant
@@ -656,7 +668,8 @@ Remaining DIS-10/TST-03 work is explicitly open: additional fault timings and
 application-level RPC ordering beyond the bounded terminal COMMIT/ABORT case,
 coordinator/participant/leader crash matrices beyond the tested cases, a true
 concurrent-history checker beyond the bounded write-conflict/read-replay test,
-72-hour nightly evidence, Windows/macOS process-transport coverage, and
+72-hour nightly evidence, macOS process-transport coverage, Windows CI
+execution evidence, and
 successful release-platform/CI artifact runs. A recent Wave B PR run
 [45059649533](https://github.com/makr-code/ThemisDB/actions/runs/45059649533)
 ended `action_required` with zero jobs and no artifact; the workflow wiring
@@ -857,9 +870,12 @@ open/in-progress work here.
   and replay while preserving the default canonical boundary. The focused
   domain suite exercises file close/reopen and foreign-type rejection;
   broader migration and deployment evidence remains open.
-  `MetadataShard` currently falls back to running without its WAL when
-  initialization fails; that separate readiness/durability issue also needs a
-  fail-closed fix and restart/failure tests before metadata migration.
+  **2026-12-01 bounded update:** enabled persistence no longer falls back to
+  volatile operation. Configuration, WAL-domain, snapshot and replay failures
+  now fail `initialize()`, `start()` and metadata mutations; explicit
+  `enable_persistence=false` remains volatile by contract. Existing WAL files
+  are retained on failure. `MetadataWALRecoveryFocusedTests` registers real
+  close/reopen plus path, corruption and foreign-domain failure coverage.
 
 ### Repair worker lifetime and inventory
 
@@ -1049,6 +1065,43 @@ No build, network or deployment evidence was obtained for this analysis.
 - [~] Implemented typed key/algorithm descriptors, exact ring ownership segments and focused compatibility/boundary test sources; build and execution evidence remain pending (Target: M2 · 2027-03-31)
 - [~] Implemented process-local MVCC snapshot export using one RocksDB sequence and HLC boundary, bounded output, cancellation, and explicit tombstones; durable export, resume, and assignment composition remain open (Target: M2 · 2027-03-31)
 - [ ] Gate production transfer separately from HA cutover: real mTLS restart/resume/content evidence first; enforceable write quiescence, fenced authority commit and lost-ACK reconciliation before ownership activation (Target: M2 · 2027-03-31)
+  - [ ] **SH-TRANSFER-01 — Wire one authoritative end-to-end transfer/cutover path.**
+    The 2026-12-01 source trace in
+    [ARCHITECTURE.md](ARCHITECTURE.md#sh-transfer-cutover-path-2026-12-01)
+    verifies only destination staging: `ShardTransferStore` is durable and
+    restart/resume-capable, while `makeShardTransferExecutor()` is test-composed
+    and stops at `TRANSFER_VERIFIED`. Production currently has neither the
+    storage-owned source snapshot/assignment adapter nor server composition.
+    The `/admin/rebalance` wrapper maintains a separate synthetic registry and
+    never reaches `AutoRebalancer`; `DataMigrator::liveMigrate()` is an
+    unwired legacy path whose two `ShardTopology::addShard()` upserts are not a
+    fenced durable ownership commit.
+  - [ ] **Acceptance — source/writer barrier:** define and execute a durable
+    operation/migration assignment; fence the exact owned range before export;
+    drain admitted writes; recover and re-establish the fence after source
+    restart; reject direct/raw writers and stale epochs. Prove with concurrent
+    writes, in-flight commit/abort, crash/restart and stale-token cases.
+  - [ ] **Acceptance — staging/publication:** preserve immutable source export
+    semantics, ordered resume, and digest verification; import into isolated
+    target staging and publish visible data only after the authoritative
+    ownership decision. Prove receiver restart, conflicting replay, corrupted
+    persisted staging, cancellation and target publication failure.
+  - [ ] **Acceptance — authority and reconciliation:** replace process-local
+    or two-upsert topology changes with one durable assignment/epoch decision;
+    allow `OWNERSHIP_COMMITTED` only from that authority. Persist and reconcile
+    unknown cutover outcomes before any conflicting move; define the read/write
+    behavior on source and target for every epoch. Prove lost ACK, timeout,
+    coordinator restart, partition and stale-owner rejection.
+  - [ ] **Acceptance — admin/server composition:** route the actual server
+    `/admin/rebalance` operation to the shared `AutoRebalancer` and real
+    statuses/results; configure transfer staging, identity bindings and source
+    export composition only through explicit startup gates. Reject fake
+    time-based completion/status and duplicate operation IDs; add an
+    HTTP-to-storage end-to-end test.
+  - [ ] **Acceptance — evidence boundary:** register and execute focused unit,
+    two-process gRPC/mTLS, crash/reopen and server-to-storage tests. Add a
+    representative migration benchmark before claiming throughput or latency;
+    performance remains unmeasured by this task.
 - [x] replace placeholder S3/Azure/GCS provider bodies in `cloud_backup.cpp` with real SDK-backed upload/download/delete/exists behavior, keeping the callback seam for tests only (Target: Q4 2026)
 - [x] replace the synthetic `shard://<id>` fallback in `distributed_transaction.cpp` with explicit endpoint-contract validation before 2PC starts (Target: Q4 2026)
 - [x] keep `shard_rpc_client.cpp` simulation fallback out of production paths by making the runtime contract explicit and fail-closed when no real RPC transport is available (Target: Q4 2026)

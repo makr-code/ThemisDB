@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include "sharding/metadata_wal.h"
+#include "sharding/paxos_consensus.h"
 #include "sharding/paxos_snapshot.h"
 #include "sharding/paxos_wal.h"
 #include "sharding/transaction_wal.h"

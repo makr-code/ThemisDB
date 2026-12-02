@@ -39,6 +39,7 @@ MetadataShard::MetadataShard(
     : config_(config)
     , consensus_(consensus)
     , running_(false)
+    , initialized_(false)
     , total_reads_(0)
     , total_writes_(0)
     , cache_hits_(0)
@@ -59,8 +60,14 @@ MetadataShard::MetadataShard(
                     config_.shard_id, cache_config.max_entries, cache_config.ttl.count());
     }
     
-    // Phase 2.2: Initialize WAL and snapshot if persistence is enabled
-    if (config_.enable_persistence && !config_.data_dir.empty()) {
+    // Persistence is explicitly opt-in. An enabled but invalid configuration
+    // is an initialization error, never an implicit conversion to volatile
+    // mode.
+    if (config_.enable_persistence && config_.data_dir.empty()) {
+        initialization_error_ = "persistence enabled without a data_dir";
+        spdlog::error("Failed to configure MetadataShard persistence: {}",
+                      initialization_error_);
+    } else if (config_.enable_persistence) {
         try {
             // Initialize WAL
             MetadataWALConfig wal_config;
@@ -82,8 +89,8 @@ MetadataShard::MetadataShard(
                         wal_config.wal_directory,
                         wal_config.snapshot_directory);
         } catch (const std::exception& e) {
-            spdlog::error("Failed to initialize MetadataShard persistence: {}", e.what());
-            // Continue without persistence
+            initialization_error_ = e.what();
+            spdlog::error("Failed to configure MetadataShard persistence: {}", e.what());
             wal_.reset();
             snapshot_manager_.reset();
         }
@@ -100,13 +107,23 @@ MetadataShard::~MetadataShard() {
  * @details Calls: spdlog::info(), spdlog::warn(), reset(), recoverFromWAL().
  */
 bool MetadataShard::initialize() {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
+    initialized_.store(false);
     spdlog::info("Initializing MetadataShard {}", config_.shard_id);
-    
-    // Phase 2.2: Initialize WAL if persistence enabled
+
+    if (config_.enable_persistence &&
+        (!wal_ || !snapshot_manager_ || !initialization_error_.empty())) {
+        spdlog::error("MetadataShard persistence configuration is unavailable: {}",
+                      initialization_error_.empty()
+                          ? "WAL or snapshot manager was not constructed"
+                          : initialization_error_);
+        return false;
+    }
+
     if (wal_ && !wal_->initialize()) {
-        spdlog::warn("Failed to initialize MetadataShard WAL, continuing without persistence");
-        wal_.reset();
-        snapshot_manager_.reset();
+        initialization_error_ = "MetadataWAL initialization or startup replay failed";
+        spdlog::error("Failed to initialize MetadataShard WAL; shard will not start");
+        return false;
     }
     
     // Initialize storage for each partition before recovery so replay can
@@ -118,10 +135,14 @@ bool MetadataShard::initialize() {
     // Phase 2.2: Attempt recovery from WAL
     if (wal_ && snapshot_manager_) {
         if (!recoverFromWAL()) {
-            spdlog::warn("MetadataShard recovery failed, starting fresh");
+            initialization_error_ = "MetadataWAL snapshot/replay recovery failed";
+            spdlog::error("MetadataShard recovery failed; shard will not start");
+            return false;
         }
     }
-    
+
+    initialization_error_.clear();
+    initialized_.store(true);
     return true;
 }
 
@@ -131,6 +152,13 @@ bool MetadataShard::initialize() {
  * @details Calls: load(), spdlog::warn(), spdlog::info(), store().
  */
 bool MetadataShard::start() {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
+    if (!initialized_.load()) {
+        spdlog::error("Cannot start MetadataShard {}: initialization did not complete",
+                      config_.shard_id);
+        return false;
+    }
+
     if (running_.load()) {
         spdlog::warn("MetadataShard {} already running", config_.shard_id);
         return false;
@@ -147,6 +175,7 @@ bool MetadataShard::start() {
  * @details Calls: load(), spdlog::info(), store(), clear().
  */
 void MetadataShard::stop() {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (!running_.load()) {
         return;
     }
@@ -164,6 +193,15 @@ std::optional<MetadataEntry> MetadataShard::get(
     MetadataPartitionKey partition,
     const std::string& key
 ) const {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
+    if (!initialized_.load()) {
+        throw std::runtime_error(
+            "metadata shard is unavailable: " +
+            (initialization_error_.empty()
+                 ? std::string("initialization not complete")
+                 : initialization_error_));
+    }
+
     total_reads_.fetch_add(1, std::memory_order_relaxed);
     
     // Try cache first
@@ -217,6 +255,13 @@ bool MetadataShard::put(
     const std::string& key,
     const nlohmann::json& value
 ) {
+    std::unique_lock<std::recursive_mutex> operation_lock(operation_mutex_);
+    if (!initialized_.load()) {
+        spdlog::error("Rejecting metadata PUT: shard {} is not initialized",
+                      config_.shard_id);
+        return false;
+    }
+
     total_writes_.fetch_add(1, std::memory_order_relaxed);
     
     // Create metadata entry
@@ -240,8 +285,12 @@ bool MetadataShard::put(
                 createPeriodicSnapshot();
             }
         } catch (const std::exception& e) {
-            spdlog::warn("Failed to log metadata PUT to WAL: {}", e.what());
-            // Continue operation despite WAL failure (graceful degradation)
+            spdlog::error("Failed to log metadata PUT to WAL: {}", e.what());
+            initialization_error_ =
+                std::string("metadata WAL write failed: ") + e.what();
+            initialized_.store(false);
+            running_.store(false);
+            return false;
         }
     }
     
@@ -272,15 +321,21 @@ bool MetadataShard::put(
         cache_->put(cache_key, entry.toJson());
     }
     
-    // Notify subscribers
+    // Copy callbacks while locked, then invoke them without holding
+    // operation_mutex_, storage_mutex_ or subscriptions_mutex_. Subscribers
+    // may safely perform reentrant reads, writes, stop(), or subscribe().
+    std::vector<std::function<void(const MetadataEntry&)>> callbacks;
     {
         std::lock_guard<std::mutex> lock(subscriptions_mutex_);
         auto sub_it = subscriptions_.find(partition);
         if (sub_it != subscriptions_.end()) {
-            for (auto& callback : sub_it->second) {
-                callback(entry);
-            }
+            callbacks = sub_it->second;
         }
+    }
+
+    operation_lock.unlock();
+    for (const auto& callback : callbacks) {
+        callback(entry);
     }
     
     return true;
@@ -297,6 +352,13 @@ bool MetadataShard::remove(
     MetadataPartitionKey partition,
     const std::string& key
 ) {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
+    if (!initialized_.load()) {
+        spdlog::error("Rejecting metadata DELETE: shard {} is not initialized",
+                      config_.shard_id);
+        return false;
+    }
+
     // Get version before deletion (for WAL)
     uint64_t version = 0;
     {
@@ -316,8 +378,12 @@ bool MetadataShard::remove(
             wal_->logDelete(partition, key, version);
             operations_since_snapshot_++;
         } catch (const std::exception& e) {
-            spdlog::warn("Failed to log metadata DELETE to WAL: {}", e.what());
-            // Continue operation despite WAL failure (graceful degradation)
+            spdlog::error("Failed to log metadata DELETE to WAL: {}", e.what());
+            initialization_error_ =
+                std::string("metadata WAL write failed: ") + e.what();
+            initialized_.store(false);
+            running_.store(false);
+            return false;
         }
     }
     
@@ -347,6 +413,12 @@ bool MetadataShard::remove(
 }
 
 std::vector<std::string> MetadataShard::listKeys(MetadataPartitionKey partition) const {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
+    if (!initialized_.load()) {
+        throw std::runtime_error(
+            "metadata shard is unavailable; cannot list keys");
+    }
+
     /**
      * @brief Lock.
      * @param[in] storage_mutex_ Input parameter.
@@ -367,6 +439,12 @@ std::vector<std::string> MetadataShard::listKeys(MetadataPartitionKey partition)
 }
 
 nlohmann::json MetadataShard::getPartitionStats(MetadataPartitionKey partition) const {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
+    if (!initialized_.load()) {
+        throw std::runtime_error(
+            "metadata shard is unavailable; cannot report partition statistics");
+    }
+
     /**
      * @brief Lock.
      * @param[in] storage_mutex_ Input parameter.
@@ -389,6 +467,12 @@ nlohmann::json MetadataShard::getPartitionStats(MetadataPartitionKey partition) 
 }
 
 nlohmann::json MetadataShard::getStatistics() const {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
+    if (!initialized_.load()) {
+        throw std::runtime_error(
+            "metadata shard is unavailable; cannot report statistics");
+    }
+
     nlohmann::json stats = {
         {"shard_id", config_.shard_id},
         {"total_reads", total_reads_.load()},
@@ -693,7 +777,8 @@ size_t MetadataShardRouter::hashKey(const std::string& key) const {
  * @details Calls: lock(), createSnapshot(), has_value(), store(), spdlog::info(), value(), spdlog::error(), what().
  */
 bool MetadataShard::createPeriodicSnapshot() {
-    if (!wal_ || !snapshot_manager_) {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
+    if (!initialized_.load() || !wal_ || !snapshot_manager_) {
         return false;
     }
     
@@ -727,6 +812,7 @@ bool MetadataShard::createPeriodicSnapshot() {
  * @details Calls: spdlog::info(), loadLatestSnapshot(), has_value(), lock(), clear(), MetadataEntry::fromJson(), size(), LSN().
  */
 bool MetadataShard::recoverFromWAL() {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (!wal_ || !snapshot_manager_) {
         return false;
     }
@@ -735,7 +821,13 @@ bool MetadataShard::recoverFromWAL() {
         spdlog::info("Starting metadata recovery for shard {}", config_.shard_id);
         
         // Step 1: Load latest snapshot
-        auto snapshot = snapshot_manager_->loadLatestSnapshot();
+        auto snapshot_ids = snapshot_manager_->listSnapshots();
+        auto snapshot = snapshot_ids.empty()
+                            ? std::optional<MetadataSnapshot>{}
+                            : snapshot_manager_->loadLatestSnapshot();
+        if (!snapshot_ids.empty() && !snapshot.has_value()) {
+            throw std::runtime_error("latest metadata snapshot is unreadable or corrupt");
+        }
         if (snapshot.has_value()) {
             spdlog::info("Loaded metadata snapshot: id={}, entries={}",
                         snapshot->snapshot_id,

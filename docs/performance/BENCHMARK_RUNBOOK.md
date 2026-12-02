@@ -285,12 +285,12 @@ nicht Netzwerk- oder SIEM-Ausfall. Details und alle vier Gate-Werte stehen in
 - W8C required source fixes: DCH-02 no longer emits an item-throughput counter
   on a zero-measurable-time reservation loop, and DCH-08 batches 100 reads per
   sample instead of measuring single-read timer granularity. The latest exact
-  W8C rerun passed benchmark plus JSON preparation/postprocessing (3/3, 48.48 s
-  total; W8C 46.95 s), and strict JSON validation found no `Infinity` or `NaN`.
+  W8C rerun passed benchmark plus JSON preparation/postprocessing (3/3, 47.11 s
+  total; W8C 45.49 s), and strict JSON validation found no `Infinity` or `NaN`.
   DCH-08 now pre-generates and prewarms its deterministic shuffled key set, so
   `flake_cv_pct` measures within-run CV over 500 batches of 100 steady-state
   reads, not key generation or cold-cache behavior. Its seven repeated values
-  were 18.315-31.861%, all above the unchanged 3% warning threshold. This
+  were 7.708-31.767%, all above the unchanged 3% warning threshold. This
   remains an observed shared-host noise warning, not a CTest failure or a
   certified performance baseline.
 - Two LLM build blockers were corrected while rebuilding W8C:

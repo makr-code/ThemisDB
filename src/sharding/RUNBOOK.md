@@ -123,7 +123,10 @@ This runbook is the operator-facing guide for the principal failure modes in the
   that a GitHub Actions artifact or a non-Linux platform passed.
 - `TransactionProcessCrashRecoveryTests` proves the canonical
   coordinator/participant objects, WAL replay, locks and RocksDB apply callbacks
-  across POSIX process boundaries.
+  across process boundaries. The test-only harness uses `fork`/`exec` and file
+  descriptors on POSIX and `CreateProcessW`, restricted inherited pipe handles,
+  bounded pipe reads, and owned process-handle termination/reaping on Windows.
+  This remains pipe-based evidence, not a network transport test.
 - On 2026-11-21, a direct Linux diagnostic executable linked from the
   `test_dis10_real_transport_process_recovery.cpp` source and required production
   objects passed 3/3 real gRPC/mTLS subprocess cases: commit success,

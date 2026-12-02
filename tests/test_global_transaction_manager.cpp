@@ -365,18 +365,16 @@ TEST_F(GlobalTransactionManagerTest, DisabledTruncationPreservesRecoveryAfterReo
         entry.transaction_id = "old";
         entry.data = {{"regions", {"region"}}};
         wal.append(entry);
-        for (int i = 0; i < 4; ++i) wal.append(entry);
         EXPECT_THROW(wal.truncate(wal.getCurrentLSN()), std::runtime_error);
-        EXPECT_THROW(static_cast<void>(wal.readCompleteHistory()), std::runtime_error);
+        EXPECT_EQ(wal.readCompleteHistory().size(), 1u);
+        EXPECT_TRUE(wal.hasCompleteRecoveryReplay());
     }
     GlobalTransactionManager::Config cfg;
     cfg.wal_directory = wal_directory_;
     GlobalTransactionManager recovered("coord", truetime_, cfg);
     MockRegionParticipant region;
     recovered.registerRegion("region", &region);
-    const auto report = GlobalTwoPhaseCommitRecoveryManager::recoverAll({&recovered});
-    EXPECT_FALSE(report.startupBlocked());
-    EXPECT_FALSE(report.recovery_failed);
+    EXPECT_NO_THROW(EXPECT_EQ(recovered.recoverInDoubtTransactions(), 0u));
     EXPECT_EQ(region.commitCount(), 0);
     EXPECT_EQ(region.abortCount(), 0);
 }

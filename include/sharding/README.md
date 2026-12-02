@@ -188,7 +188,9 @@ current set of public headers.
 
 ### Adapter Distribution
 
-- `lora_artifact_distribution.h` — adapter distribution store, Merkle proof engine, and distribution manager contracts
+No shard-level LoRA distribution implementation is currently available. The
+former in-memory distribution/receipt component was removed; see the LLM
+roadmap for the planned Raft manifest and reconciliation work.
 
 ### Identifiers
 

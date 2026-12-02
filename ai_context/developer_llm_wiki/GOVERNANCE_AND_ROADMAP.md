@@ -1,6 +1,6 @@
 # Developer LLM Wiki — Governance and Roadmap
 
-Datum: 2026-12-01
+Datum: 2026-12-02
 Status: Active
 
 ## AI_WIKI_INTEGRATION_PLAYBOOK.md
@@ -68,7 +68,7 @@ Status: Active
 
 ## ROADMAP.md
 - Kategorie: governance_and_docs
-- Hash: `7282b8a8ef9d3d14`
+- Hash: `41452f2fe8c3d075`
 - Titel: ThemisDB Project Roadmap
 - Auszug:
   - ---
@@ -561,6 +561,15 @@ Status: Active
   - Author: "ThemisDB Team"
   - Created: "2026-11-01"
 
+## ai_context/developer_llm_wiki/PROJECTS.md
+- Kategorie: governance_and_docs
+- Hash: `a68ec2270ee6943f`
+- Titel: Projects module context
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-01"
+
 ## ai_context/developer_llm_wiki/PROMPT_ENGINEERING.md
 - Kategorie: governance_and_docs
 - Hash: `687437d213dbc7f0`
@@ -569,6 +578,15 @@ Status: Active
   - ---
   - Author: "ThemisDB Team"
   - Created: "2026-11-01"
+
+## ai_context/developer_llm_wiki/RETRIEVAL.md
+- Kategorie: governance_and_docs
+- Hash: `0fc37178ca198ac1`
+- Titel: Retrieval module context
+- Auszug:
+  - ---
+  - Author: "ThemisDB Contributors"
+  - Created: "2026-12-01"
 
 ## ai_context/developer_llm_wiki/RETRIEVAL_DIRECT_DOXYGEN_CHECK.md
 - Kategorie: governance_and_docs
@@ -579,6 +597,15 @@ Status: Active
   - Status: Generated
   - Bezug: Automated module doxygen analysis and documentation inventory
 
+## ai_context/developer_llm_wiki/SCRAPER.md
+- Kategorie: governance_and_docs
+- Hash: `cb21d9ef2c7abe23`
+- Titel: Scraper evidence context
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-01"
+
 ## ai_context/developer_llm_wiki/SOLL_IST_GAP_SUMMARY.md
 - Kategorie: governance_and_docs
 - Hash: `80978d7c340d4b6f`
@@ -588,9 +615,18 @@ Status: Active
   - - Modules: 72
   - - Modules with docs gaps: 7
 
+## ai_context/developer_llm_wiki/STABLE_DIFFUSION.md
+- Kategorie: governance_and_docs
+- Hash: `4423b4baedd70f59`
+- Titel: Stable Diffusion Context
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-01"
+
 ## ai_context/developer_llm_wiki/STORAGE.md
 - Kategorie: governance_and_docs
-- Hash: `123a4d3b287209b5`
+- Hash: `a9b08c1eb67942a3`
 - Titel: Storage — Developer LLM Wiki
 - Auszug:
   - ---
@@ -599,12 +635,21 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/TEMPORAL.md
 - Kategorie: governance_and_docs
-- Hash: `4f614935b868eb33`
+- Hash: `12afb418faf5b457`
 - Titel: Temporal — Developer LLM Wiki
 - Auszug:
   - ---
   - Author: "ThemisDB Team"
   - Created: "2026-11-01"
+
+## ai_context/developer_llm_wiki/TENSOR.md
+- Kategorie: governance_and_docs
+- Hash: `8d876ef3bf1e0ad5`
+- Titel: Tensor Module Context
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-01"
 
 ## ai_context/developer_llm_wiki/TENSOR_DREAM_MODE.md
 - Kategorie: governance_and_docs
@@ -677,48 +722,3 @@ Status: Active
   - Datum: 2026-10-29
   - **Status:** Active, Enforced
   - **Primary:** src/base/resource.h, include/base/*.h
-
-## docs/00_DOCUMENTATION_INDEX.md
-- Kategorie: governance_and_docs
-- Hash: `8f72c077dedd155c`
-- Titel: ThemisDB Documentation Index
-- Auszug:
-  - Stand: 2026-08-12
-  - Status: aktiv gepflegt
-  - Diese Uebersicht verlinkt nur auf stabile Einstiegsseiten und reduziert Root-Rauschen.
-
-## docs/API_TRANSPORT_RUNBOOK.md
-- Kategorie: governance_and_docs
-- Hash: `aeccbb6a8a2f6852`
-- Titel: API Transport Operations Runbook
-- Auszug:
-  - **ThemisDB API Transport Critical-Path Operations Guide**
-  - Version: 1.0
-  - Last Updated: 2026-08-19
-
-## docs/ARCHIVED/README.md
-- Kategorie: governance_and_docs
-- Hash: `5ad7b32ba7421985`
-- Titel: ThemisDB Documentation Archive
-- Auszug:
-  - **Archive Updated:** 2026-08-24
-  - **Version Status:** 2.4.0-rc1 (GA hardening)
-  - ---
-
-## docs/ARCHIVED/ai-working-history/01_WAVE_C_D_NEXT_ACTIONS_2026_09_02.md
-- Kategorie: governance_and_docs
-- Hash: `32bc306063602eb5`
-- Titel: Wave C Validation + Wave D Execution Planning
-- Auszug:
-  - **Date:** 2026-09-02, 15:45 UTC
-  - **Status:** Wave B Phase 1 complete; Wave C already complete; Wave D in progress
-  - **Branch:** copilot/update-documentation-for-gaps-again
-
-## docs/ARCHIVED/ai-working-history/03_WAVE_A_COMPLETION_PLAN_2026_09_02.md
-- Kategorie: governance_and_docs
-- Hash: `8988b6aa3ce9d068`
-- Titel: Wave A Completion Plan — Runtime Reliability First
-- Auszug:
-  - **Date:** 2026-09-02, 16:30 UTC
-  - **Status:** Wave A code delivery complete; CI execution + evidence validation required
-  - **Branch:** copilot/update-documentation-for-gaps-again

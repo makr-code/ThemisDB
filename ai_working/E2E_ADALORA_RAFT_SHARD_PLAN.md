@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-26"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "draft"
 AI_Used: true
 AI_Models: "unknown"
@@ -13,6 +13,19 @@ Human_Author: "ThemisDB Team"
 # E2E plan: AdaLoRA training → Raft-committed shard distribution → Multi-LoRA serving
 
 Exact model backend not verifiable from final document text alone.
+
+## Bounded removal update (2026-12-02)
+
+The obsolete standalone `AdapterSyncManager` HTTP push sender and the separate
+in-memory `lora_artifact_distribution` implementation, build/test registrations,
+push-only and disabled simulation tests, and their obsolete usage guides have
+been removed. The generic secure transport, consistency checker, local storage,
+training and unrelated LoRA coverage remain. `POST /api/v1/lora/receive`
+remains removed. This block does not implement a Raft replacement: cross-shard
+adapter publication/reconciliation is unavailable until the later manifest
+and reconciler work lands. The source/API removal is intentionally breaking;
+there is no shim or migration fallback. See
+[`E2E_ADALORA_REMOVAL_INVENTORY.md`](E2E_ADALORA_REMOVAL_INVENTORY.md).
 
 ## Execution update (2026-11-30)
 
@@ -651,7 +664,7 @@ parallel where interfaces permit.
   - `DistributedGateway`'s standalone `RaftConsensus` (`src/server/distributed_gateway.cpp:231-234`): does it conflict with S1?
   - `ITrainingSampleProvider` availability for T2;
   - the `llama_lora_adapter.cpp` shim callers.
-- [ ] Complete impact inventory `ai_working/E2E_ADALORA_REMOVAL_INVENTORY.md` built from C++ symbol references (`LoRAStorageService`, `AdapterSyncManager`, `LoRAOrchestrator::loadAdapter`/`isLoaded`, `AdapterRegistrar`, `lora_artifact_distribution`, removed routes), classifying each caller as rewrite, remove or retain; include build targets, benchmarks and affected tests/docs (Target: 2026-12)
+- [x] Complete impact inventory `ai_working/E2E_ADALORA_REMOVAL_INVENTORY.md` for `LoRAStorageService`, `AdapterSyncManager`, `LoRAOrchestrator::loadAdapter`/`isLoaded`, `AdapterRegistrar`, `lora_artifact_distribution`, removed routes, build targets, benchmarks, tests and docs. Semantic index tools were unavailable; the inventory records the limitation and uses direct source/call-chain inspection and repository-wide symbol/reference searches as fallback (2026-12-02).
 - [ ] Update `ROADMAP.md`, `src/llm/ROADMAP.md`, `src/training/ROADMAP.md` and `src/sharding/ROADMAP.md`: add Phase 1-6 checkbox items that reference this plan, plus "Breaking Changes" entries (Target: 2026-12)
 
 ### Phase 2: Core implementation (Target: Q1 2027)
