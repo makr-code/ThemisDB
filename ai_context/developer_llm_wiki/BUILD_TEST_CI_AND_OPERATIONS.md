@@ -441,6 +441,12 @@ Status: Active
 
 ## Gate workflow failure-tolerance guard
 
+- The Workflow Boundary Guard also inventories every active workflow for CI-04:
+  `python3 tools/ci/check_workflow_boundaries.py --all` rejects PR-head
+  references and untrusted dynamic checkouts in `pull_request_target` jobs.
+  The existing PR gate executes this repository-wide scan in addition to its
+  changed-file guard; focused positive and negative fixtures live in
+  `tools/tests/test_check_workflow_boundaries.py`.
 - [`tools/ci/check_workflow_fail_open.py`](../../tools/ci/check_workflow_fail_open.py) scans gate workflows and their transitively invoked local reusable workflows for `continue-on-error` and `|| true`.
 - Each remaining exception is matched exactly in [`tools/ci/workflow_fail_open_allowlist.json`](../../tools/ci/workflow_fail_open_allowlist.json) and requires a rationale, owner, expiry, and occurrence count. Gate callers that enable reusable `*_continue_on_error` inputs are also inventoried.
 - Focused regressions: [`tools/tests/test_workflow_fail_open.py`](../../tools/tests/test_workflow_fail_open.py). This policy check does not itself provide platform gate-run evidence or maintainer sign-off.
