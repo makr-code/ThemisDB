@@ -151,12 +151,31 @@ TEST_F(AQLWithClauseTest, MissingParentheses) {
     EXPECT_FALSE(result.has_value());
 }
 
+TEST_F(AQLWithClauseTest, MissingClosingParenthesis) {
+    auto result = parser.parse(
+        "WITH expensiveHotels AS (FOR h IN hotels RETURN h "
+        "FOR doc IN expensiveHotels RETURN doc"
+    );
+
+    EXPECT_FALSE(result.has_value());
+    EXPECT_NE(result.error().message().find(")"), std::string::npos);
+}
+
 TEST_F(AQLWithClauseTest, MissingCteName) {
     auto result = parser.parse(
         "WITH AS (FOR h IN hotels RETURN h) "
         "FOR doc IN expensiveHotels RETURN doc"
     );
     
+    EXPECT_FALSE(result.has_value());
+}
+
+TEST_F(AQLWithClauseTest, TrailingCteSeparator) {
+    auto result = parser.parse(
+        "WITH expensiveHotels AS (FOR h IN hotels RETURN h), "
+        "FOR doc IN expensiveHotels RETURN doc"
+    );
+
     EXPECT_FALSE(result.has_value());
 }
 

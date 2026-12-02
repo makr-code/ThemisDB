@@ -564,7 +564,14 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
   `tests/gpu/test_gpu_module.cpp` (`SubmitWork_GrantedCaller_Succeeds`,
   `SubmitWork_DegradedResult_IsSerializedAndObservable`, and
   `SubmitWork_GpuAndCpuFailure_ReportsFailed`).
-- [ ] **P2 · QRY-05/06 – AQL-Skips abbauen** (Target: M3) – `tests/aql/test_aql_with_clause.cpp:272`, `tests/aql/test_aql_shortest_path.cpp:30`.
+- [x] **P2 · QRY-05 – WITH-Klausel-Tests in Pflicht-CI ausführen** (Target:
+  M3) – der veraltete Root-Skip wurde entfernt; der aktuelle,
+  module-lokale CTest `test_aql_with_clause_AqlFocusedTests` wird im Linux-PR-Gate
+  explizit gebaut und mit strikter No-Skip-/No-Empty-Evidenz sowie JUnit-Artefakt
+  ausgeführt. Erfolgs-, Fehler- und Grenzfälle liegen in
+  `tests/aql/test_aql_with_clause.cpp`. (Umgesetzt: 2026-12-02)
+- [ ] **P2 · QRY-06 – Shortest-Path-Skips abbauen** (Target: M3) –
+  `tests/aql/test_aql_shortest_path.cpp:30`.
 - [ ] **P2 · QRY-08 – Optimizer-Statistiken** (Target: M3) – fehlende Statistiken in `src/query/query_optimizer.cpp:490-552`
   im Explain-Plan kennzeichnen; Statistik-Sammlung beim Start/Analyze.
 

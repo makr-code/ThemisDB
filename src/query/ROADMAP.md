@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -44,6 +44,12 @@ Production-ready multi-model query stack with parser, optimizer, execution, fede
 - Rollout risk detail: `ai_working/HYBRID_RETRIEVAL_ROLLOUT_PLAN.md §7`
 
 ## In Progress
+- [x] **QRY-05: Run AQL WITH-clause parser tests in mandatory CI** (Target:
+  M3) — the stale root-level disabled legacy copy was removed and the
+  current module-local `test_aql_with_clause_AqlFocusedTests` target is built
+  and run explicitly by the Linux PR build-components gate. Strict CTest
+  evidence rejects zero-case or skipped executions, and the gate publishes
+  JUnit evidence. (Delivered: 2026-12-02)
 - [ ] **P0: Respect secondary-index generation availability**
   (Target: v2.5.0). Equality query paths in `query_engine.cpp` consult
   `hasIndex` and `scanKeysEqual`; for regular indexes metadata presence does
