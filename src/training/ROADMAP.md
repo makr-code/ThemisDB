@@ -44,7 +44,7 @@ The module implements labeling, enrichment, LoRA/AdaLoRA training, checkpoint ha
     failed load cannot masquerade as promotion. Connect the existing pipeline
     to the existing backend seam without a parallel source reader. Test
     wrong-tenant, stale-owner, cancellation, incompatible model, partial
-    export/load failure and restart before and after checkpoint publication.
+    export/admission failure and restart before and after checkpoint publication.
   - [ ] Signed artifact admission E2E gate: validate structure, provenance and
     digest binding before production use (Target: v3.0.0).
   - [ ] Raft artifact publication E2E gate: commit and durably replay the
