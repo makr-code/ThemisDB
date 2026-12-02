@@ -647,16 +647,22 @@ yet a reproducible snapshot guarantee under concurrent writers.
   - All policy flags default to `true` (fail closed). An invalid signature is
     always rejected.
   - Regeneration always fails closed: the adapter registry is not tenant-scoped.
-    The artifact tenant is never accepted as a caller identity. HTTP training
-    routes remain unavailable.
+    The artifact tenant is never accepted as a caller identity. HttpServer's
+    training route and the standalone handler's snapshot route remain
+    unavailable; the standalone handler still accepts inline samples.
 - **Known gaps.**
   - The tenant argument is a namespace, not authentication or authorization.
     Trusted callers must authorize collection and adapter access independently.
     The adapter/job registry is not tenant-scoped; snapshot scoping alone does
     not make the orchestrator safe for mutually untrusted tenants.
-  - The shared pin registry and `releasePin(lease_id)` do not enforce tenant
-    ownership. Lease release is a privileged operation requiring independent
-    ownership authorization; the reader's tenant does not authorize it.
+  - Reader-generated pins use a prefix-disjoint, hex-encoded tenant owner
+    namespace; `releasePin(lease_id)` compares that prefix and deletes under
+    the registry lock (durably for persistent registries). Readers for the
+    same tenant share a namespace.
+    Owner tags are not authentication: caller authorization and privileged
+    direct registry access remain necessary. Old unmarked pins are not released
+    by readers and require separate privileged operational cleanup.
+    This change has not been built or tested.
   - Durable reproducibility across concurrent writes requires a commit barrier
     or an equivalent durable snapshot contract, including all writer paths.
   - GGUF tensor bytes are not covered by the signature; only the safetensors
@@ -681,12 +687,22 @@ CMake applied its direct MSVC path fallback and configured successfully.
 & $env:ComSpec /c 'set VSCMD_SKIP_SENDTELEMETRY=1 && call "C:\Program Files\Microsoft Visual Studio\2022\Professional\VC\Auxiliary\Build\vcvars64.bat" & cmake --build F:/themis-snapshot-tenant-20261202-1524 --target module_llm_test_lora_training_snapshot_provenance_focused module_server_test_lora_api_handler_focused_focused --parallel 4'
 ctest --test-dir F:/themis-snapshot-tenant-20261202-1524 -R 'test_lora_training_snapshot_provenance_LlmFocusedTests|test_lora_api_handler_focused_server_FocusedTests' --output-on-failure --timeout 120
 & $env:ComSpec /c 'set VSCMD_SKIP_SENDTELEMETRY=1 && call "C:\Program Files\Microsoft Visual Studio\2022\Professional\VC\Auxiliary\Build\vcvars64.bat" & cmake --build F:/themis-snapshot-tenant-20261202-1524 --target module_llm_test_lora_training_snapshot_provenance_focused module_server_test_lora_api_handler_focused_focused --parallel 8'
+ctest --test-dir F:/themis-snapshot-tenant-20261202-1524 -R 'test_lora_training_snapshot_provenance_LlmFocusedTests|test_lora_api_handler_focused_server_FocusedTests' --output-on-failure --timeout 300
 ```
 
-The focused target build required 1,382 steps and was stopped; CTest then
+The first focused target build required 1,382 steps and was stopped; CTest then
 attempted its on-demand build and the first test timed out after 120 seconds
 before execution. The second test was stopped during its on-demand build.
-Neither test suite has passed. The five changed LLM/server implementation and
+The resumed eight-worker build succeeded and CTest reported 2/2 targets passed.
+The server executable contained zero tests, so that target is not test
+evidence. The LLM process completed successfully, but its wrapper suppressed
+individual GoogleTest results. A subsequent direct filtered execution passed
+47 LLM cases, including cross-tenant isolation and rejection of unscoped or
+tampered selectors. A manually linked handler executable using a matching
+GoogleTest registry ran 16 tests successfully, including the missing-tenant
+503 case. Four HTTP tests against a separately linked mixed build yielded one
+pass and three failures; neither run is clean HTTP-server qualification.
+The five changed LLM/server implementation and
 test translation units were compiled directly from the isolated
 `compile_commands.json` with the following command (not a link or test):
 

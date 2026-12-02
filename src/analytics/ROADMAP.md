@@ -111,14 +111,19 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   has in-process fit/predict/update/serialization, while `ModelServingEngine`
   has a thread-safe in-memory `(name, version)` registry and serialization/load
   helpers. `AutoMLModel::serialize()` stores versioned inference snapshots for
-  trained `LINEAR_REGRESSION`, `LOGISTIC_REGRESSION`, `DECISION_TREE` and
-  `RANDOM_FOREST` models, including their parameters and preprocessing state.
+  trained `LINEAR_REGRESSION`, `LOGISTIC_REGRESSION`, `DECISION_TREE`,
+  `RANDOM_FOREST`, `GRADIENT_BOOSTING` and `KNN` models, including their
+  parameters and preprocessing state. KNN snapshots retain the normalized
+  training rows, classification/regression targets and `k`; payload size grows
+  with row and feature count. Gradient boosting supports regression and binary
+  classification snapshots; the current predictor does not support multiclass
+  gradient boosting, so those snapshots are rejected.
   Logistic restore validates class weights, biases and classification or
   binary regression-proxy identity; tree/forest restore validates every tree's
-  topology, task identity and class probabilities. Gradient boosting, KNN,
-  generated ensembles and legacy metadata-only snapshots remain untrained and
-  are rejected by
-  `ModelServingEngine`. Neither
+  topology, task identity and class probabilities; gradient-boosting restore
+  validates the base value, each regression-tree stage and its learning rate.
+  Generated ensembles and legacy metadata-only snapshots remain untrained and
+  are rejected by `ModelServingEngine`. Neither
   owns durable tenant identity, dataset revision lineage,
   retention or activation. CRC-32 in forecast serialization is corruption
   detection, not artifact authentication; the existing AutoML SHA-256 load
@@ -228,10 +233,16 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   create and tombstone. These tests do not exercise actual network ingress or
   crash recovery. On 2026-12-02, the focused AutoML, serving and artifact-store
   targets built in `build-msvc-windows-release`; registered test wrappers
-  reported 115 passed and two opt-in performance tests skipped. AutoML
-  classification/regression round-trips and the real-RocksDB restart test
-  cover DecisionTree and RandomForest snapshots, alongside explicit
-  metadata-only rejection. This snapshot
+  reported 115 passed and two opt-in performance tests skipped. That evidence
+  covers DecisionTree and RandomForest snapshots, alongside explicit
+  metadata-only rejection; it predates the subsequent Logistic Regression
+  and Gradient Boosting snapshot tests. Those newer targets compiled, but
+  their test execution has not been verified because the active VS Code CMake
+  Tools test profile does not discover the registered Analytics tests. KNN
+  round-trip, serving and BaseEntity/RocksDB-restart tests have since been
+  added; no build or test run was performed for this KNN continuation, per
+  the requested build deferral.
+  This snapshot
   slice does not complete Phase 2 acceptance.
   MCP integration, including request-scoped tenant authorization and artifact
   tools, is explicitly out of scope for this roadmap item.

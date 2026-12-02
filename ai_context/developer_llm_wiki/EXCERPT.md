@@ -49,11 +49,14 @@ and factory sources differ. Root installation copies `include/llm_wiki/`, but
 the root modular install-target list excludes `themis_llm_wiki`; the separate
 plugin CMake file has install rules for its library, plugin and headers.
 Excerpt installs a separate static CMake package with contracts/codecs, not a
-replacement runtime. `scripts/archive-version.sh` also excludes this tracked
-plugin tree from Community and Minimal source archives; the pathspec was tested
-in a temporary repository, not against a published release. These are
-repository build declarations, not evidence of deployed package contents or
-source ownership; see the ADR's
+replacement runtime. `scripts/archive-version.sh` and root CPack exclude this
+tracked plugin tree from Community and Minimal source archives. Runtime install
+and ZIP staging also copy runtime directories from the source tree, so the
+central `RuntimeLayout.cmake` policy excludes the Wiki source tree from those
+editions while preserving other editions' behavior. Temporary-repository and
+build-free CMake probes verified these local package rules, not published
+releases. These are repository build declarations, not evidence of deployed
+package contents or source ownership; see the ADR's
 [build, plugin and test ownership inventory](../../docs/architecture/ADR-excerpt-knowledge-entities.md#build-plugin-and-test-ownership-observed-snapshot).
 
 ## Verified implementation boundary

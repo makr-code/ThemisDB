@@ -44,7 +44,7 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
   built-in gRPC and its distinct plugin-hosted RPC counterpart. Existing
   optional or unwired adapters must remain explicitly unavailable until their
   own gates pass.
-- [ ] **P1: Make GraphQL AQL provider availability and result semantics explicit (API-FUNC-01)**
+- [ ] **P1: Make GraphQL AQL provider, schema/runtime contract, and result semantics explicit (API-FUNC-01)**
   (Target: DOC-WEEKLY-2026-W49; proposed release impact: v2.5.0).
   - **Scope / files:** `src/server/http_server.cpp`,
     `src/server/graphql_api_handler.cpp`,
@@ -54,26 +54,35 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
   - **Source evidence:** the host creates a `QueryEngine` only when storage
     and the secondary index exist; otherwise it creates a default handler
     with a null engine. The AQL resolver returns `Value::null()` without an
-    error when that provider is absent. `aqlMutation` delegates to the same
-    resolver as `aql`; executor errors are represented in the GraphQL body,
-    while the handler's normal executor response uses HTTP 200. The existing
-    no-engine test asserts the null result, not a live endpoint contract.
+    error when that provider is absent. Although the schema declares
+    `aqlMutation` as DML, its resolver delegates to the same query resolver as
+    `aql`, which enters the query-only `AQLParser::parse()` runner rather than
+    the transaction-block DML runner. Executor errors are represented in the
+    GraphQL body, while the handler's normal executor response uses HTTP 200.
+    The existing no-engine test asserts the null result, not a live endpoint
+    contract or mutation persistence.
     `tests/integration/test_graphql_e2e.cpp` uses a mock executor and fixed
     data, so it is not evidence of HTTP-to-RocksDB execution.
   - **Observed vs target:** today an unavailable AQL provider can appear as
-    successful `data: null`; this API surface does not separately report a
-    GraphQL mutation commit outcome. Define an explicit unavailable-provider
-    response and distinguish resolver execution errors from storage or
-    transaction completion. Keep `QueryEngine` host-owned and its borrowed
-    lifetime explicit; do not add a generic transport facade.
+    successful `data: null`, and `aqlMutation` is a schema/runtime mismatch
+    rather than a DML write path. Define an explicit unavailable-provider
+    response and make the field's advertised contract match its execution; if
+    it is intended to perform DML, wire the production transaction-block path
+    with authorization and a verifiable commit outcome. Keep `QueryEngine`
+    host-owned and its borrowed lifetime explicit; do not add a generic
+    transport facade.
   - **Validation:** run the focused AQL integration target and a real
     `GraphQLApiHandler`/HTTP route test with absent and configured engines;
-    exercise query variables, resolver failure, and mutation persistence.
+    exercise query variables, resolver failure, and prove that the current
+    query-only `aqlMutation` path does not persist DML. If a real DML path is
+    implemented, assert its authorization and persisted state separately.
   - **Acceptance criteria:**
     - [ ] An absent engine cannot silently satisfy `aql` or `aqlMutation`
       with a successful null result; preserve unrelated static version fields.
-    - [ ] A configured engine's query and mutation results, resolver errors,
-      HTTP status, and resulting stored state are asserted separately.
+    - [ ] A configured engine's `aql` and `aqlMutation` results, resolver
+      errors, HTTP status, and resulting stored state are asserted separately;
+      the field is not described as committed DML unless the transaction
+      runner and persisted outcome are verified.
     - [ ] Tests cover host-owned engine lifetime through request completion;
       no result is described as committed unless storage evidence establishes it.
 - [ ] **P0: Make GraphQL subscription callbacks lifetime-safe**
@@ -320,14 +329,14 @@ These are engineering standards and systems research, not a claim that the modul
   - [ ] Inventory production HTTP routes and verify where `TransportPolicyMiddleware` and authentication middleware are installed; document any intentional exceptions with their compensating controls (Target: v2.5.0).
   - [ ] Trace `QueryAllowList::enabled_` to production request enforcement; either connect the configured allow-list to the GraphQL execution path with fail-closed tests or remove/rename the misleading state through the compatible API process (Target: v2.5.0).
   - [ ] Trace production GraphQL entry points and verify they use the intended `QueryLimits` profile, including introspection policy; the current HTTP handler calls `Parser::parse(query)` defaults. Document development-only `defaults()` use and test the actual route profile (Target: v2.5.0).
-  - [ ] Enforce GraphQL operation-aware authorization: `GraphQLPost` currently requires only `data:read`, but `Mutation.aqlMutation` executes DML through the same resolver as `aql`. Carry verified principal/tenant context to execution and require write plus resource authorization before resolver side effects; a `data:read` token must be denied (Target: v2.5.0).
-  - [ ] Make GraphQL AQL resource limits preventive: the fixed complexity surcharge does not inspect embedded AQL, low-complexity AQL receives unlimited row/memory limits, and `executeAqlWithLimits()` checks limits after execution. Enforce cancellation/deadlines and row/memory budgets during work, with tests proving no write or unbounded materialization occurs after rejection (Target: v2.5.0).
+  - [ ] Enforce GraphQL operation-aware authorization: `GraphQLPost` currently requires only `data:read` and the handler does not pass verified principal/tenant context to resolvers. The schema declares `Mutation.aqlMutation` as DML, but its resolver uses the query-only AQL runner and does not currently perform DML. Make the schema/runtime contract truthful; any GraphQL write path must require write plus resource authorization before side effects, and a `data:read` principal must be denied (Target: v2.5.0).
+  - [ ] Make GraphQL AQL resource limits preventive: the fixed complexity surcharge does not inspect embedded AQL, low-complexity AQL receives unlimited row/memory limits, and `executeAqlWithLimits()` checks limits after execution. Enforce cancellation/deadlines and row/memory budgets during work, with tests proving no storage side effects or unbounded materialization occur after rejection (Target: v2.5.0).
   - [ ] Add a configurable upper bound and deterministic full-capacity behavior for distinct rate-limiter keys; prove idle-key cleanup does not permit unbounded growth (Target: v2.5.0).
   - [ ] Add negative authorization and resource-limit integration tests for each enabled transport, coordinating HTTP/auth-owned checks with `src/server/` and `src/auth/` (Target: v2.5.0).
 - **Dependencies:** Confirmed production call sites, deployment defaults, and agreement from the owners of server/auth integration.
 - **Risk / trade-off:** A stricter quota or default deny can affect existing clients; define configuration and migration behavior before enabling enforcement by default.
-- **Success metrics:** Every production route has a documented policy/auth disposition; a disallowed query or GraphQL `aqlMutation` is rejected before resolver/storage side effects; production GraphQL routes use the approved introspection/limit profile and enforce AQL execution budgets before materialization; every unauthorized test case is denied and auditable; rate-limiter key state never exceeds its configured capacity under a test with at least 10× that many distinct keys.
-- **Validation:** Route-wiring review plus integration tests for middleware bypasses, GraphQL production/default limit profiles, read-only versus write-enabled `aqlMutation`, denied-side-effect guarantees, cancellation and result bounds, disabled/enabled allow-list behavior, concurrency at capacity, eviction/denial semantics, and authorization failures; run sanitizer-enabled focused tests and a bounded-cardinality stress test.
+- **Success metrics:** Every production route has a documented policy/auth disposition; the GraphQL schema does not advertise `aqlMutation` as executable DML until a real authorized write path exists; unsupported or disallowed writes are rejected before resolver/storage side effects; production GraphQL routes use the approved introspection/limit profile and enforce AQL execution budgets before materialization; every unauthorized test case is denied and auditable; rate-limiter key state never exceeds its configured capacity under a test with at least 10× that many distinct keys.
+- **Validation:** Route-wiring review plus integration tests for middleware bypasses, GraphQL production/default limit profiles, query-only `aqlMutation` behavior and absence of DML persistence, any explicitly enabled write path's authorization and persisted outcome, denied-side-effect guarantees, cancellation and result bounds, disabled/enabled allow-list behavior, concurrency at capacity, eviction/denial semantics, and authorization failures; run sanitizer-enabled focused tests and a bounded-cardinality stress test.
 
 #### Wave 3 — Operational signals and deployment consistency
 

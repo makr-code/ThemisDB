@@ -17,13 +17,22 @@ Canonical_References:
   - "../../include/server/api_gateway.h"
   - "../../include/server/auth_middleware.h"
   - "../../include/server/http_server.h"
+  - "../../include/server/route_auth_policy.inc"
+  - "../../include/server/chunked_response_writer.h"
+  - "../../include/query/aql_parser.h"
+  - "../../include/query/aql_runner.h"
   - "../../include/server/mcp_server.h"
   - "../../include/server/postgres_session.h"
   - "../../include/server/vector_api_handler.h"
   - "../../include/themis/base/hot_reload_manager.h"
   - "../../src/main_server.cpp"
+  - "../../src/server/entity_api_handler.cpp"
+  - "../../src/server/chunked_response_writer.cpp"
   - "../../src/server/mcp_server.cpp"
   - "../../src/server/postgres_session.cpp"
+  - "../../src/server/query_api_handler.cpp"
+  - "../../src/query/aql_parser.cpp"
+  - "../../src/query/aql_runner.cpp"
   - "../../src/server/vector_api_handler.cpp"
   - "../../tests/test_postgres_wire.cpp"
   - "../../include/index/vector_index.h"
@@ -340,6 +349,33 @@ succeeds; the non-ONE replication branch also supplies that body to its logical
 WAL entry. These are configuration-dependent source paths, not evidence about
 any deployment's exposure or storage encryption. See the
 [protected-field task](ROADMAP.md).
+
+On reads, both `EntityApiHandler::handleGet` and the query-result path can use a
+stored `<field>_group` value to request a group DEK without checking it against
+the verified request groups. The route-level `data:read` decision is not that
+field-level membership check, and `PKIKeyProvider::getGroupDEK()` both lacks
+caller context and may create a key on absence or a collapsed storage-read
+failure. Per-field decrypt failures are logged and swallowed while the entity
+GET and query response can still report
+`"decrypted": true`; the handlers also need an explicit dependency/error
+contract for decryption. See the [server read-decryption task](ROADMAP.md) and
+the [security key-lookup task](../security/ROADMAP.md).
+
+`HttpServer` passes a request `RequestContext` to `QueryApiHandler::handleQuery`,
+but ordinary optimized and non-optimized execution branches use requestless
+query methods, with handler timeout checks only immediately before and after
+the synchronous operation. The explicit full-scan fallback is the branch that
+forwards the context. The same handler parses range and ordering constraints,
+but its default optimized path passes only ordered equality predicates to
+execution. Both behaviors are tracked in the [server](ROADMAP.md) and
+[query](../query/ROADMAP.md) roadmaps.
+
+The collection-query `stream` option is also buffered: results are materialized
+as entities and JSON values, then the chunked writer builds fragments and a
+complete encoded `string_body` before returning. `Transfer-Encoding: chunked`
+does not establish incremental network writes or result-size-independent
+buffering; see the [bounded query-response task](ROADMAP.md).
+
 `ChangefeedApiHandler`'s fallback event-driven SSE queue can drop oldest
 events at capacity and tracks delivered events only after the stream run;
 the code does not establish end-to-end at-least-once delivery for this path.
@@ -541,13 +577,31 @@ but not replace the verified identity or scope. Authentication-disabled and
 admin-bypass deployments require an explicit deployment contract; they must
 not be described as tenant-isolated or as evidence of per-resource policy.
 
+`QueryAqlPost` has a static `data:read` route scope, and `HttpServer` passes a
+cooperative `RequestContext` into `handleQueryAql`. That context carries
+deadline/cancellation, not the verified principal's resource grants. The
+handler takes table names from AQL and constructs `QueryEngine` with concrete
+storage/index references. Although `QueryEngine` exposes an optional
+collection-access checker, this handler path does not install one or perform a
+collection/table authorization check before those reads. Do not treat route
+scope as per-table isolation; the
+[server authorization task](ROADMAP.md) requires resource denial before any
+backend read or scan. This handler calls the query-only `AQLParser::parse`;
+DML parsing/execution is implemented by the separate transaction-block runner
+and is not dispatched by this route. The `data:read` policy is therefore
+insufficient for table isolation, but this path is not itself an HTTP mutation
+endpoint.
+
 **GraphQL operation boundary:** `GraphQLPost` is statically authorized with
-`data:read`, but the GraphQL schema includes `Mutation.aqlMutation`, which
-executes DML through the same AQL resolver as reads. The handler does not pass
-verified principal/tenant context to that resolver, so this route policy alone
-cannot enforce write or resource authorization. A configured policy may add
-denials, but no operation-aware write check is wired in the inspected path;
-track the composed API fix in [`src/api/ROADMAP.md`](../api/ROADMAP.md).
+`data:read`, but the GraphQL schema declares `Mutation.aqlMutation` as DML.
+Its resolver currently delegates to the query resolver, which uses the
+query-only AQL runner rather than the transaction-block DML path; this field
+does not currently establish a GraphQL AQL write path. The handler also does
+not pass verified principal/tenant context to resolvers, so route scope alone
+cannot enforce operation/resource authorization for reads or any actual write
+field. Keep the schema/runtime mismatch explicit and require write plus
+resource authorization before any GraphQL write side effects; track the
+composed API fix in [`src/api/ROADMAP.md`](../api/ROADMAP.md).
 
 ### Critical Integration: Vector and RAG HTTP APIs
 **Files:** `src/server/vector_api_handler.cpp`, `src/server/http_server.cpp`,

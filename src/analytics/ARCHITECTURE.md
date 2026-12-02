@@ -200,18 +200,25 @@ and deserialize its fitted state
 ([`forecasting.h:318`](../../include/analytics/forecasting.h)), but that
 format does not supply durable registry identity or authorization.
 `AutoMLModel::serialize()` emits versioned inference snapshots for trained
-`LINEAR_REGRESSION`, `LOGISTIC_REGRESSION`, `DECISION_TREE` and
-`RANDOM_FOREST` models. Logistic-regression snapshots preserve class weights,
-biases, label order and training parameters, including the existing binary
-regression-proxy task. Tree snapshots preserve the node graph, per-tree
-parameters and classifier probabilities; forest snapshots retain every
-constituent tree and the forest's task/class identity. The serializers also
-preserve feature names, polynomial-expansion state, scaler values and feature
-importance. Deserialization validates weight dimensions, tree indices, unique
-parentage, reachability, task/class consistency and finite values before
-restoring state ([`automl.cpp`](automl.cpp)). Gradient boosting, KNN, generated
-ensembles and legacy metadata-only snapshots remain untrained, and the serving
-registry rejects them even when the supplied digest matches. Direct AutoML
+`LINEAR_REGRESSION`, `LOGISTIC_REGRESSION`, `DECISION_TREE`,
+`RANDOM_FOREST`, `GRADIENT_BOOSTING` and `KNN` models. Logistic-regression snapshots
+preserve class weights, biases, label order and training parameters, including
+the existing binary regression-proxy task. Tree snapshots preserve the node
+graph, per-tree parameters and classifier probabilities; forest snapshots
+retain every constituent tree and the forest's task/class identity.
+Gradient-boosting snapshots retain the base value and each weighted
+regression-tree stage; the current classifier is binary-only, and multiclass
+snapshots are rejected. The serializers also preserve feature names,
+polynomial-expansion state, scaler values and feature importance.
+Deserialization validates weight dimensions, tree indices, unique parentage,
+reachability, boosting-stage rates, task/class consistency and finite values
+before restoring state ([`automl.cpp`](automl.cpp)). KNN snapshots preserve the
+normalized training rows, both target vectors and `k`, and validate row
+dimensions, finite values and task/class identity. Their size grows with
+training-set cardinality; the configured artifact payload bound is enforced by
+`ModelArtifactStore`, not by AutoML serialization. Generated ensembles and
+legacy metadata-only snapshots remain untrained, and the serving registry
+rejects them even when the supplied digest matches. Direct AutoML
 prediction and explanation reject untrained and moved-from instances with
 `std::logic_error`. This
 algorithm-specific snapshot support does not by itself implement durable

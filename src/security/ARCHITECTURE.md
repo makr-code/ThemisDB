@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,6 +14,7 @@ Canonical_References:
   - "README.md"
   - "API.md"
   - "../../include/security/key_provider.h"
+  - "../../include/security/pki_key_provider.h"
   - "../../include/security/encryption.h"
   - "../../include/security/rbac.h"
   - "../../include/security/aql_injection_detector.h"
@@ -21,6 +22,7 @@ Canonical_References:
   - "../../include/query/aql_parser.h"
   - "../../include/security/query_masking_policy.h"
   - "../../include/security/security_evidence_collector.h"
+  - "pki_key_provider.cpp"
   - "field_encryption.cpp"
   - "rbac.cpp"
   - "aql_injection_detector.cpp"
@@ -73,6 +75,17 @@ Security components are invoked at their owning boundaries rather than forming o
 4. Audit/evidence callers collect security records and export structured evidence.
 
 For example, `AQLInjectionDetector` accepts query text and parameters; `FieldEncryption` uses the security key-provider/encryption APIs; `RBAC` implements permission matching. See [`field_encryption.cpp`](field_encryption.cpp), [`rbac.cpp`](rbac.cpp), and [`aql_injection_detector.cpp`](aql_injection_detector.cpp).
+
+`PKIKeyProvider::getGroupDEK(group_name)` accepts no caller identity and is not
+an authorization check. Its current implementation loads or creates the key;
+on a cache miss for an absent stored key it generates a DEK and attempts to
+persist the key and metadata. The underlying statusless storage read can also
+make a backend failure indistinguishable from absence, so the load-or-create
+branch may generate a replacement key in that case. Consumers must authorize
+group membership before requesting key material. Read/decrypt flows that must
+not mutate key state or mask storage errors need a distinct existing-key lookup;
+see the [security roadmap](ROADMAP.md) and the
+[server read-decryption task](../server/ROADMAP.md).
 
 ## Failure domains and edge cases
 

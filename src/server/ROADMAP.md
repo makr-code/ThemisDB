@@ -53,9 +53,16 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   from the successful trusted ingress decision and pass it to entity/query/AQL/
   GraphQL, transaction, vector, temporal, timeseries, CDC, graph, RAG and admin
   paths. In particular, GraphQL `POST` currently gates on `data:read` while
-  `Mutation.aqlMutation` executes DML; route scope alone must not authorize it.
-  Coordinate operation-aware authorization and execution limits with the
-  [API Wave 2 tasks](../api/ROADMAP.md).
+  the schema declares `Mutation.aqlMutation` as DML; its resolver currently
+  aliases the query-only AQL runner and does not dispatch transaction-block
+  writes. Correct this schema/runtime mismatch, and do not let route scope alone
+  authorize any actual GraphQL write path. Coordinate operation-aware
+  authorization and execution limits with the [API Wave 2 tasks](../api/ROADMAP.md).
+  `QueryAqlPost` is also statically scoped to `data:read`; its AQL table names
+  must be authorized as read resources before query execution, not inferred
+  from route scope. This handler uses the query-only AQL parser; DML is not
+  dispatched by this endpoint. GraphQL's `aqlMutation` is separately named and
+  declared as DML in the schema, but currently uses the query-only resolver too.
   Header/body values may affect operation parameters only; they must not replace
   verified identity, tenant, provider or scopes.
   Acceptance: cross-principal/tenant resource reads and writes, revoked
@@ -411,6 +418,47 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   storage, event value and snapshots, WAL payload and response; denied
   protected writes leave no partial mutation. Exercise authorized consumers,
   restart and retention/redaction; preserve explicitly approved contracts.
+- [ ] **P0: Authorize and fail closed for HTTP field decryption** (Target: v2.5.0).
+  `EntityApiHandler::handleGet` and `QueryApiHandler` derive group-key lookup
+  from the stored `<field>_group` marker without comparing it to verified
+  request groups. Their `data:read` route policy does not express field-level
+  group membership, and `PKIKeyProvider::getGroupDEK()` has no caller context
+  and may create a key on a read. Both paths catch per-field decrypt errors and
+  can still return HTTP 200 with `"decrypted": true`; missing injected crypto
+  dependencies also lack a fail-closed preflight. Define the authorization,
+  failure and response contract with [security](../security/ROADMAP.md), using
+  its non-mutating existing-key lookup for reads. Acceptance: real HTTP
+  dispatch tests cover authorized and unauthorized group members, stored-group
+  mismatch, user-context reads, absent/corrupt keys, backend read errors,
+  unavailable dependencies, malformed ciphertext and multi-field partial
+  failure. Unauthorized plaintext is never returned, no read creates key state,
+  and a success/decrypted response is emitted only when every requested field
+  satisfies the contract.
+- [ ] **P0: Preserve filters and ordering in optimized collection queries**
+  (Target: v2.5.0). `QueryApiHandler::handleQuery` parses `range` and
+  `order_by` into `ConjunctiveQuery`, but the default `optimize=true` branches
+  call `QueryOptimizer::executeOptimized*`, which forwards only
+  `plan.orderedPredicates` to equality-only sequential execution. A query with
+  equality plus range predicates can therefore return rows outside the range;
+  requested ordering is not applied. The range-aware `optimize=false` and
+  `allow_full_scan=true` paths have different semantics. Coordinate execution
+  support with [query](../query/ROADMAP.md). Acceptance: real HTTP `POST /query`
+  tests compare optimized and non-optimized results against an exact oracle for
+  equality-plus-range, range-only and order-by asc/desc/limit cases across
+  `entities`, `keys` and `count`; unsupported combinations must fail explicitly,
+  never return success-shaped incorrect candidates.
+- [ ] **P1: Bound and incrementally write collection-query responses**
+  (Target: v2.5.0). The `stream` branch first materializes query entities and
+  JSON, then copies items for `ChunkedResponseWriter::fromJsonVector`, which
+  builds fragment strings and the complete encoded `string_body` before the
+  server writes it. Chunked transfer encoding alone does not bound peak memory
+  or deliver the first result before full materialization. Use an incremental
+  HTTP response-body path with bounded batching and backpressure, preserving
+  ordering, error and cancellation outcomes. Acceptance: a real HTTP client
+  receives the first batch before query exhaustion, disconnect stops further
+  work at the next cooperative checkpoint, and a 10x result-count test keeps
+  peak response buffering within the configured batch/write window rather than
+  growing with total serialized result size.
 - [ ] **P0: Bind HTTP spatial side effects to the committed entity**
   (Target: v2.5.0). With geo enabled, single PUT performs a best-effort
   spatial hook after primary commit, whereas batch PUT invokes it before

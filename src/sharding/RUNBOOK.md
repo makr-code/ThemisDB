@@ -44,6 +44,12 @@ prove consensus acceptance. Preserve the WAL and reconcile it against
 authoritative committed state with the sharding owners. Do not disable
 consensus to bypass the check.
 
+Older metadata WALs may contain version 1 for repeated PUTs even when the
+live entry had a higher version. New PUTs persist the published version, but
+replay does not repair historical records; reconcile affected version-dependent
+state with the sharding owners. The new restart regression still requires
+build and runtime validation.
+
 ## Scenario 1: quorum loss
 
 ### Symptoms

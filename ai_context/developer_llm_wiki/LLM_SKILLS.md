@@ -1,27 +1,13 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-17"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Team"
----
-
-> Exact model backend not verifiable from final document text alone.
-
----
-Author: "ThemisDB Team"
-Created: "2026-11-17"
-Last Updated: "2026-12-01"
-Status: "active"
-AI_Used: true
-AI_Models: "unknown"
-AI_Contributor: "GitHub Copilot"
-Human_Review: false
-Human_Author: "unknown"
 ---
 
 > Exact model backend not verifiable from final document text alone.
@@ -33,10 +19,12 @@ Human_Author: "unknown"
 The registry core lives in `src/agent_skills/` as `themis_agent_skills` and
 owns package discovery, validation and explicit loading. Its existing
 `themis::llm` namespace is retained. The LLM module retains optional orchestration/ToolRegistry
-adapters. The planned `excerpt` module separately owns knowledge entities and
-evidence; it may store an admitted skill identity/revision reference but must
-not depend on or call the skill registry. The trusted host coordinates both
-modules and authorizes every operation. See the [Agent Skills extraction plan](../../src/llm/ROADMAP.md#agent-skills-module-extraction)
+adapters. The separate `themis_excerpt` contract library implements
+knowledge-entity and draft codecs and bounded reference checks; it does not
+provide durable entities or evidence storage. A future admitted skill
+identity/revision reference must not make Excerpt depend on or call the skill
+registry. The trusted host coordinates both modules and authorizes every
+operation. See the [Agent Skills extraction plan](../../src/llm/ROADMAP.md#agent-skills-module-extraction)
 and [module-boundary ADR](../../docs/architecture/ADR-excerpt-knowledge-entities.md#planned-module-boundaries).
 
 ## Scope and runtime behavior
@@ -51,6 +39,10 @@ Discovery reads the bounded whole manifest and records its SHA-256; load and
 resource reads reject a changed manifest. `readResourceWithRevision()` also
 returns the manifest and resource hashes for the bytes read. Resource bytes
 can change independently, so this is not an atomic package revision.
+The standalone development install exports the relocatable
+`ThemisAgentSkills::themis_agent_skills` CMake target; dependencies and the
+shared error-registry implementation, when needed, remain the host's
+responsibility. This export does not apply to the root-build install.
 
 The optional `registerSkillTools()` helper exposes `list_skills`, `load_skill`,
 and `read_skill_resource` through the existing `ToolRegistry`. Registration
@@ -88,7 +80,7 @@ resource-specific capabilities and account candidate/content usage. Existing
 handlers and RAG remain on their prior authorization paths and are not
 constrained by this context.
 
-## Proposed Excerpt entity integration
+## Excerpt contract and proposed integration
 
 The [proposed ADR](../../docs/architecture/ADR-excerpt-knowledge-entities.md#skill-system-independent-modules-host-coordinated-integration)
 defines host-coordinated integration between separate `excerpt` and
@@ -107,11 +99,14 @@ descriptor, and a persisted binding cannot grant execution authority.
 
 The shipped [excerpt-knowledge-entity skill](../../config/agent_skills/excerpt-knowledge-entity/SKILL.md)
 provides this workflow as explicitly loaded guidance, including a package-local
-contract checklist. It separates evidence, annotations, synthesis and drafts,
-and requires separately authorized host operations for any effect. Package
-availability is implemented; base-entity persistence, immutable skill revisions,
-entity bindings and entity-aware executors remain proposed. Loading the package
-alone activates none of them.
+contract checklist and examples of the implemented library slice. Excerpt's
+codecs and bounded caller-supplied snapshot checks validate structure and
+references, not source admission, rights, freshness or publication. A
+[cross-module test](../../tests/excerpt/test_skill_contract.cpp) checks
+the examples against those codecs; it is not production host integration.
+Durable entity persistence, immutable skill revisions, entity bindings and
+entity-aware executors remain proposed. Loading the package alone activates
+none of them.
 
 The host remains responsible for admitted selection, exact entity-resource
 grants, shared budgets and lifetime. Generated knowledge is draft-only until

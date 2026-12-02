@@ -17,9 +17,19 @@ Canonical_References:
   - "../../include/query/aql_runner.h"
   - "../../include/query/query_engine.h"
   - "../../include/query/query_optimizer.h"
+  - "../../include/query/mutation_execution_plan.h"
+  - "../../include/query/mutation_executor.h"
+  - "../../include/query/mutation_transaction.h"
+  - "../index/ROADMAP.md"
+  - "../storage/ROADMAP.md"
+  - "../index/secondary_index.cpp"
+  - "../storage/rocksdb_wrapper.cpp"
+  - "../server/query_api_handler.cpp"
   - "aql_runner.cpp"
   - "aql_parser.cpp"
   - "aql_translator.cpp"
+  - "aql_mutation_translator.cpp"
+  - "mutation_executor.cpp"
   - "query_engine.cpp"
   - "query_federation.cpp"
   - "continuous_query_engine.cpp"
@@ -156,6 +166,67 @@ execution-contract gaps, not graph persistence ownership. Keep graph index
 read/write status and mutation notifications with the [graph module](../graph/ARCHITECTURE.md);
 the [query roadmap](ROADMAP.md) tracks AQL entrypoint parity and its end-to-end
 acceptance cases.
+
+### HTTP AQL resource and cancellation boundaries
+
+The HTTP AQL handler is a separate consumer from `AQLRunner`. Its relational
+path receives entity vectors from `QueryEngine` before checking the configured
+`max_rows`; its early two-`FOR` JOIN path assembles both inputs and the joined
+output before that check. `max_memory_bytes` bounds JSON serialization through
+`BoundedResponseBuffer`, after entity vectors and the response JSON have
+already been built. These checks cap returned output, not candidate work or
+peak query working memory. In the early JOIN path, both source queries use
+requestless `executeAndEntities()` unless full-scan fallback is enabled, so
+deadline/cancellation is observed only after a source query returns. The
+[query roadmap](ROADMAP.md) tracks aligning those limits and stop semantics
+with the canonical runner and resource-guard contract.
+
+The HTTP handler calls `AQLParser::parse`, whose query grammar requires a
+`FOR` clause; it does not call `parseMutation` or
+`executeMultiStatementAql`. DML parsing and execution exist in the separate
+transaction-block runner path, so `POST /query/aql` is read-only today. Keep
+that boundary explicit: GraphQL's `aqlMutation` is declared as DML in its
+schema but currently aliases the query-only resolver, so it is not evidence
+that either API path accepts transaction-block DML.
+
+For the default optimized equality path, the handler plans predicates through
+`QueryOptimizer`, then `QueryEngine::executeAndEntitiesSequential` obtains and
+intersects primary-key lists with `SecondaryIndexManager::scanKeysEqual`.
+Entity hydration performs relational-key `RocksDBWrapper::get` calls followed
+by `BaseEntity::deserialize`. The equality index scan uses the void
+`RocksDBWrapper::scanPrefix` facade, which logs a checked-iterator error but
+does not return it to `scanKeysEqual`; a partial key list can therefore appear
+successful. Hydration uses `RocksDBWrapper::get`, which collapses NotFound and
+other backend failures into `nullopt`; `QueryEngine` skips those rows and
+deserialization failures before returning `Ok`. `getWithStatus` can distinguish
+NotFound from backend failure but is not used by this path. The
+[index roadmap](../index/ROADMAP.md) tracks checked scan outcomes, while the
+[query roadmap](ROADMAP.md) tracks terminal-result semantics and checked
+hydration.
+
+### AQL mutation execution boundary
+
+Mutation parsing and transaction-block execution are separate from the
+read-only `AQLParser::parse` path used by `POST /query/aql`. The current
+mutation translator creates plans containing the mutation type, collection,
+and steps, but does not carry the parsed document values or executable key and
+predicate data into the plan. `MutationExecutor` therefore writes the literal
+`"{}"` for puts, uses `"_current"` as a delete key, and treats serialization,
+predicate validation, lock handling, and index updates as no-ops.
+
+The runner accepts an injected `MutationExecutor::StorageContext`; no
+RocksDB-backed implementation was found in the in-tree query path. Its
+`MutationTransactionContext` writes through immediately and records a
+best-effort undo log. Rollback ignores failures from the underlying storage
+calls, and the success path has no native WriteBatch/transaction commit. This
+does not provide crash-atomic transactions or consistent data/WAL/index
+publication. Existing mutation executor and transaction tests use mock storage
+and do not establish persisted DML correctness.
+
+Treat AQL DML as a prototype, not a production feature. The [query
+roadmap](ROADMAP.md) tracks the P0 storage, atomicity, and end-to-end acceptance
+gate. Keep the HTTP AQL endpoint read-only unless a separately authorized
+write API is designed.
 
 ## Explicit non-goals
 

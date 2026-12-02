@@ -60,8 +60,8 @@ On 2026-12-02, a fresh isolated Windows/MSVC standalone build and install
 passed an independent consumer smoke test using the installed header and
 library, required dependencies and host-supplied error registry. It exercised
 discovery, loading, resource reads and manifest/resource SHA-256 values.
-The install does not provide a CMake package config; the consumer linked the
-installed library directly.
+At that time the install did not provide a CMake package config; the consumer
+linked the installed library directly.
 On 2026-12-02, a separate Ubuntu 24.04.3 WSL2/GCC 13.3 consumer also passed
 against the installed standalone archive and headers. Its own compilation
 used only the installed include directory, while a separately compiled
@@ -70,6 +70,16 @@ load, resource reads, both SHA-256 identities, and error-message linkage.
 System dependencies were reused and Make reported clock-skew warnings on the
 Windows-mounted build directory. This is not a clean product build or broader
 Linux/platform qualification.
+
+The standalone development install now exports a relocatable
+`ThemisAgentSkills::themis_agent_skills` CMake target with dependency
+discovery. The host still supplies the error-registry implementation, and
+root-build packaging remains unchanged. On 2026-12-02, the standalone
+`agent_skills_installed_package_consumer` CTest passed on Windows/MSVC and
+Ubuntu/WSL2/GCC: it moved the install, built and ran a separate consumer, and
+verified that disabling required OpenSSL discovery fails configuration.
+The existing focused registry CTest passed on both as well; the Windows
+symlink skips and WSL build-environment limits above still apply.
 
 On 2026-12-02, a local exploratory MSVC 19.44 Release probe on Windows 11,
 Core i9-10900K and a fixed NTFS volume created 1,000 manifests totaling

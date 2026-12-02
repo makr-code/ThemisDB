@@ -12,6 +12,7 @@
 #include <fstream>
 #include <filesystem>
 #include <iterator>
+#include <limits>
 #include <thread>
 
 #include "utils/test_stability.h"
@@ -508,6 +509,69 @@ TEST_F(MetadataWALTest, MetadataShardCloseAndReopenRecoversRealMetadataApi) {
         EXPECT_EQ(entry->value["columns"], 7);
         EXPECT_EQ(entry->value["owner"], "catalog");
     }
+}
+
+TEST_F(MetadataWALTest, RepeatedPutsPreserveVersionAcrossRestarts) {
+    MetadataShardConfig config;
+    config.shard_id = "test_shard_0";
+    config.partitions = {MetadataPartitionKey::SCHEMA};
+    config.enable_persistence = true;
+    config.data_dir = test_dir_;
+    config.enforce_strong_consistency = false;
+
+    for (uint64_t version = 1; version <= 3; ++version) {
+        MetadataShard shard(config, nullptr);
+        ASSERT_TRUE(shard.initialize());
+        ASSERT_TRUE(shard.start());
+        if (version > 1) {
+            const auto recovered = shard.get(MetadataPartitionKey::SCHEMA, "key");
+            ASSERT_TRUE(recovered.has_value());
+            EXPECT_EQ(recovered->version, version - 1);
+        }
+        ASSERT_TRUE(shard.put(MetadataPartitionKey::SCHEMA, "key",
+                              {{"value", version}}));
+        const auto written = shard.get(MetadataPartitionKey::SCHEMA, "key");
+        ASSERT_TRUE(written.has_value());
+        EXPECT_EQ(written->version, version);
+    }
+
+    MetadataShard reopened(config, nullptr);
+    ASSERT_TRUE(reopened.initialize());
+    const auto recovered = reopened.get(MetadataPartitionKey::SCHEMA, "key");
+    ASSERT_TRUE(recovered.has_value());
+    EXPECT_EQ(recovered->version, 3u);
+    EXPECT_EQ(recovered->value["value"], 3);
+}
+
+TEST_F(MetadataWALTest, ExhaustedVersionRejectsPutWithoutAppending) {
+    MetadataWALConfig wal_config;
+    wal_config.wal_directory = test_dir_ + "/wal";
+    wal_config.snapshot_directory = test_dir_ + "/snapshots";
+    {
+        MetadataWAL wal(wal_config);
+        ASSERT_TRUE(wal.initialize());
+        wal.logPut(MetadataPartitionKey::SCHEMA, "key", {{"value", 1}},
+                   std::numeric_limits<uint64_t>::max());
+    }
+
+    MetadataShardConfig config;
+    config.shard_id = "test_shard_0";
+    config.partitions = {MetadataPartitionKey::SCHEMA};
+    config.enable_persistence = true;
+    config.data_dir = test_dir_;
+    config.enforce_strong_consistency = false;
+    {
+        MetadataShard shard(config, nullptr);
+        ASSERT_TRUE(shard.initialize());
+        ASSERT_FALSE(shard.put(MetadataPartitionKey::SCHEMA, "key", {{"value", 2}}));
+    }
+
+    MetadataWAL reopened(wal_config);
+    ASSERT_TRUE(reopened.initialize());
+    const auto entries = reopened.readEntries(LSN(0, 0));
+    ASSERT_EQ(entries.size(), 1u);
+    EXPECT_EQ(entries.front().version, std::numeric_limits<uint64_t>::max());
+    EXPECT_EQ(entries.front().value["value"], 1);
 }
 
 TEST_F(MetadataWALTest, PersistenceDisabledRemainsExplicitlyVolatile) {

@@ -236,7 +236,7 @@ public:
      * @param selector Dataset and record limit; must pass selector validation.
      * @param split_seed Seed recorded for reproducible training/holdout splits.
      * @param holdout_fraction Fraction in [0, 1).
-     * @param owner Owner tag for the pin (e.g. "lora:<adapter_id>").
+     * @param owner Diagnostic owner suffix for the tenant-scoped pin.
      * @return ok=false on invalid selector, pin failure, invalid record or
      *         storage scan failure. On failure, release is attempted; if it
      *         fails, lease_id identifies the pin requiring follow-up and the
@@ -267,7 +267,7 @@ public:
      *
      * @param expected Previously recorded fingerprint and selector.
      * @param acquire_pin Whether to acquire a retention lease before reading.
-     * @param owner Owner tag for an acquired pin.
+     * @param owner Diagnostic owner suffix for an acquired tenant-scoped pin.
      * @return ok=true with rows on exact match.  Otherwise
      *         SnapshotUnavailable (record count lower than recorded, i.e. a
      *         referenced version was pruned or never existed),
@@ -280,10 +280,18 @@ public:
                                               bool acquire_pin,
                                               std::string_view owner);
 
-    /// @brief Privileged release by opaque lease ID, including failed cleanup.
-    ///        The shared registry does not enforce tenant ownership. Callers must
-    ///        authorize lease ownership; the same registry must remain attached.
-    bool releasePin(std::string_view lease_id);
+    /**
+     * @brief Release a reader-generated pin for this tenant, including failed cleanup.
+     * @param lease_id Opaque lease ID; the same registry must remain attached.
+     * @return false for absent, foreign, legacy/unmarked pins or a failed
+     *         deletion; true only after removal, durable for a persistent registry.
+     * @note Reader owners use `lora-training-snapshot:v1:<hex tenant>:<owner>`.
+     *       The tag is not authentication: trusted callers must authorize the
+     *       tenant, and direct registry access remains privileged. Older pins
+     *       without this marking are retained and require separate privileged
+     *       operational cleanup. Readers of the same tenant share a namespace.
+     */
+    [[nodiscard]] bool releasePin(std::string_view lease_id);
 
 private:
     std::shared_ptr<MVCCStore> store_;

@@ -88,6 +88,20 @@ void appendHex(std::string& out, std::string_view bytes) {
     }
 }
 
+// Hex plus a delimiter makes distinct tenant namespaces prefix-disjoint.
+std::string readerPinOwnerPrefix(std::string_view tenant) {
+    std::string prefix = "lora-training-snapshot:v1:";
+    appendHex(prefix, tenant);
+    prefix.push_back(':');
+    return prefix;
+}
+
+std::string readerPinOwner(std::string_view prefix, std::string_view owner) {
+    std::string tag(prefix);
+    tag.append(owner);
+    return tag;
+}
+
 std::string formatDouble(double v) {
     char buf[64];
     auto res = std::to_chars(buf, buf + sizeof(buf), v);
@@ -122,8 +136,9 @@ TrainingSnapshotRead fail(SnapshotErrorCode code, std::string msg) {
 
 void releaseFailedReadPin(TrainingSnapshotRead& result,
                           const std::shared_ptr<MVCCSnapshotPinRegistry>& pins,
-                          const std::optional<std::string>& lease) {
-    if (lease && (!pins || !pins->release(*lease))) {
+                          const std::optional<std::string>& lease,
+                          std::string_view owner_prefix) {
+    if (lease && (!pins || !pins->releaseIfOwnerStartsWith(*lease, owner_prefix))) {
         result.error += "; snapshot pin release failed or could not be confirmed";
         result.lease_id = lease;
     }
@@ -418,12 +433,13 @@ TrainingSnapshotRead TrainingSnapshotReader::capture(const SnapshotSelector& sel
     if (selector.tenant_id != tenant_id_)
         return fail(SnapshotErrorCode::InvalidSelector, "snapshot tenant mismatch");
 
+    const auto owner_prefix = readerPinOwnerPrefix(tenant_id_);
     std::optional<std::string> lease;
     auto pins = store_->snapshotPinRegistry();
     HLCTimestamp t;
     if (pins) {
         auto pin = pins->acquireFresh(
-            [&] { return store_->updateClock(store_->currentTimestamp()); }, owner);
+            [&] { return store_->updateClock(store_->currentTimestamp()); }, readerPinOwner(owner_prefix, owner));
         if (!pin) return fail(SnapshotErrorCode::PinFailed, "failed to persist snapshot retention pin");
         t = pin->ts;
         lease = pin->lease_id;
@@ -432,7 +448,7 @@ TrainingSnapshotRead TrainingSnapshotReader::capture(const SnapshotSelector& sel
     }
     auto r = readAt(selector, t, split_seed, holdout_fraction, lease.has_value());
     if (!r.ok) {
-        releaseFailedReadPin(r, pins, lease);
+        releaseFailedReadPin(r, pins, lease, owner_prefix);
         return r;
     }
     r.lease_id = lease;
@@ -452,19 +468,20 @@ TrainingSnapshotRead TrainingSnapshotReader::verify(const TrainingSnapshotFinger
         return fail(SnapshotErrorCode::InvalidSelector, "snapshot selector does not match its fingerprint");
     }
 
+    const auto owner_prefix = readerPinOwnerPrefix(tenant_id_);
     std::optional<std::string> lease;
     std::shared_ptr<MVCCSnapshotPinRegistry> pins;
     if (acquire_pin) {
         pins = store_->snapshotPinRegistry();
         if (!pins) return fail(SnapshotErrorCode::PinFailed, "no snapshot pin registry configured");
-        auto pin = pins->acquire(HLCTimestamp(expected.hlc_ts), owner);
+        auto pin = pins->acquire(HLCTimestamp(expected.hlc_ts), readerPinOwner(owner_prefix, owner));
         if (!pin) return fail(SnapshotErrorCode::PinFailed, "failed to persist snapshot retention pin");
         lease = pin->lease_id;
     }
     auto r = readAt(*sel, HLCTimestamp(expected.hlc_ts), expected.split_seed, expected.holdout_fraction,
                     expected.pinned);
     if (!r.ok) {
-        releaseFailedReadPin(r, pins, lease);
+        releaseFailedReadPin(r, pins, lease, owner_prefix);
         return r;
     }
     if (!r.fingerprint.sameData(expected)) {
@@ -474,14 +491,14 @@ TrainingSnapshotRead TrainingSnapshotReader::verify(const TrainingSnapshotFinger
                                     " is no longer available: " + std::to_string(r.fingerprint.record_count) +
                                     " of " + std::to_string(expected.record_count) +
                                     " records readable (versions pruned or deleted)");
-            releaseFailedReadPin(failure, pins, lease);
+            releaseFailedReadPin(failure, pins, lease, owner_prefix);
             return failure;
         }
         auto failure = fail(SnapshotErrorCode::FingerprintMismatch,
                             "training snapshot at hlc_ts=" + std::to_string(expected.hlc_ts) +
                                 " does not reproduce: merkle_root " + r.fingerprint.merkle_root +
                                 " != recorded " + expected.merkle_root);
-        releaseFailedReadPin(failure, pins, lease);
+        releaseFailedReadPin(failure, pins, lease, owner_prefix);
         return failure;
     }
     r.lease_id = lease;
@@ -492,7 +509,7 @@ TrainingSnapshotRead TrainingSnapshotReader::verify(const TrainingSnapshotFinger
 bool TrainingSnapshotReader::releasePin(std::string_view lease_id) {
     if (!store_) return false;
     auto pins = store_->snapshotPinRegistry();
-    return pins && pins->release(lease_id);
+    return pins && pins->releaseIfOwnerStartsWith(lease_id, readerPinOwnerPrefix(tenant_id_));
 }
 
 }  // namespace lora

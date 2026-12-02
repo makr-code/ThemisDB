@@ -127,16 +127,23 @@ These limits do not establish a model-size SLO or per-tenant storage quota.
 The adapter treats the bytes as opaque: it does not validate serializer
 format/schema and stored `ACTIVE` means readable, not approved for inference.
 `AutoMLModel::serialize()` stores versioned inference snapshots for trained
-`LINEAR_REGRESSION`, `LOGISTIC_REGRESSION`, `DECISION_TREE` and
-`RANDOM_FOREST` models. Logistic-regression snapshots retain the class weight
-matrix, biases, label order and training parameters; the existing binary
-regression-proxy task is also preserved. Decision-tree snapshots preserve
-split/leaf nodes and class probabilities; random-forest snapshots retain every
-constituent tree and the forest's task/class identity. These snapshots preserve
-feature names, polynomial-expansion state, scaler values and feature
-importance; deserialization validates dimensions, tree topology, task/class
-consistency and finite values before restoring them. Unsupported algorithms
-and legacy metadata-only snapshots remain untrained and are rejected by
+`LINEAR_REGRESSION`, `LOGISTIC_REGRESSION`, `DECISION_TREE`, `RANDOM_FOREST`
+and `KNN` models. Gradient-boosting snapshots preserve the base value,
+every weighted regression-tree stage, and task/class identity; the existing
+implementation supports regression and binary classification, so multiclass
+gradient-boosting snapshots are rejected. Logistic-regression snapshots retain
+the class weight matrix, biases, label order and training parameters; the
+existing binary regression-proxy task is also preserved. Decision-tree
+snapshots preserve split/leaf nodes and class probabilities; random-forest
+snapshots retain every constituent tree and the forest's task/class identity.
+KNN snapshots retain the normalized training matrix, classification and
+regression targets, and `k`; consequently payload size grows with the number
+of training rows and features.
+These snapshots preserve feature names, polynomial-expansion state, scaler
+values and feature importance; deserialization validates dimensions, tree
+topology, boosting stages, KNN row/target consistency, task/class identity
+and finite values before restoring them. Unsupported algorithms and legacy
+metadata-only snapshots remain untrained and are rejected by
 `ModelServingEngine`, even when their SHA-256 matches. The HTTP adapter does not
 validate snapshot compatibility or automatically activate artifacts in the
 serving registry.

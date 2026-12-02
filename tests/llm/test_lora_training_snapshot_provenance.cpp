@@ -343,6 +343,19 @@ TEST(MvccSnapshotPins, SelectGcVictimsHonoursPins) {
     EXPECT_EQ(exact, (std::vector<size_t>{1, 2}));
 }
 
+TEST(MvccSnapshotPins, ConditionalReleaseMatchesExactOwnerPrefixBytes) {
+    MVCCSnapshotPinRegistry pins;
+    const std::string owner("owner\0suffix", 12);
+    const auto pin = pins.acquire(HLCTimestamp(10), owner);
+    ASSERT_TRUE(pin);
+    EXPECT_FALSE(pins.releaseIfOwnerStartsWith(pin->lease_id, ""));
+    EXPECT_FALSE(pins.releaseIfOwnerStartsWith(pin->lease_id, "other"));
+    EXPECT_FALSE(pins.releaseIfOwnerStartsWith(pin->lease_id, "owner-extra"));
+    EXPECT_TRUE(pins.find(pin->lease_id));
+    EXPECT_TRUE(pins.releaseIfOwnerStartsWith(pin->lease_id, std::string_view(owner.data(), 6)));
+    EXPECT_FALSE(pins.release(pin->lease_id));
+}
+
 class MvccSnapshotStoreTest : public ::testing::Test {
 protected:
     void SetUp() override {
@@ -672,6 +685,124 @@ TEST_F(MvccSnapshotStoreTest, PinsArePersistedAcrossRegistryInstances) {
     }
     MVCCSnapshotPinRegistry again(db_);
     EXPECT_FALSE(again.find(pin->lease_id).has_value());
+}
+
+TEST_F(MvccSnapshotStoreTest, ReaderPinsAreTenantScopedAndPersistAcrossRestart) {
+    std::string a_id;
+    std::string b_id;
+    std::string legacy_id;
+    {
+        TrainingSnapshotReader a(store_, "a");
+        TrainingSnapshotReader b(store_, "a:b");
+        // A crafted owner suffix cannot move a pin into B's namespace.
+        const auto cap_a = a.capture(SnapshotSelector{"a", "docs", 10}, 1, 0.1, "b:attacker");
+        const auto cap_b = b.capture(SnapshotSelector{"a:b", "docs", 10}, 1, 0.1, "");
+        ASSERT_TRUE(cap_a.ok) << cap_a.error;
+        ASSERT_TRUE(cap_b.ok) << cap_b.error;
+        ASSERT_TRUE(cap_a.lease_id);
+        ASSERT_TRUE(cap_b.lease_id);
+        a_id = *cap_a.lease_id;
+        b_id = *cap_b.lease_id;
+        const auto owner_a = pins_->find(a_id);
+        const auto owner_b = pins_->find(b_id);
+        ASSERT_TRUE(owner_a);
+        ASSERT_TRUE(owner_b);
+        EXPECT_EQ(owner_a->owner, "lora-training-snapshot:v1:61:b:attacker");
+        EXPECT_EQ(owner_b->owner, "lora-training-snapshot:v1:613a62:");
+        const auto legacy = pins_->acquire(HLCTimestamp(4242), "lora:adapter-x");
+        ASSERT_TRUE(legacy);
+        legacy_id = legacy->lease_id;
+        EXPECT_FALSE(a.releasePin(b_id));
+        EXPECT_FALSE(b.releasePin(a_id));
+        const auto verified = a.verify(cap_a.fingerprint, true, "verify");
+        ASSERT_TRUE(verified.ok) << verified.error;
+        ASSERT_TRUE(verified.lease_id);
+        EXPECT_FALSE(b.releasePin(*verified.lease_id));
+        EXPECT_TRUE(a.releasePin(*verified.lease_id));
+        const auto global = a.verify(cap_a.fingerprint, true, "global-release");
+        ASSERT_TRUE(global.ok) << global.error;
+        ASSERT_TRUE(global.lease_id);
+        EXPECT_TRUE(pins_->release(*global.lease_id));
+        EXPECT_FALSE(a.releasePin(legacy_id));
+        EXPECT_FALSE(b.releasePin(legacy_id));
+        EXPECT_FALSE(pins_->releaseIfOwnerStartsWith(a_id, ""));
+        ASSERT_TRUE(pins_->find(a_id));
+        ASSERT_TRUE(pins_->find(b_id));
+        ASSERT_TRUE(pins_->find(legacy_id));
+    }
+    store_.reset();
+    pins_.reset();
+    db_->close();
+    db_.reset();
+    db_ = openDb(dir_ / "db");
+    ASSERT_TRUE(db_);
+    pins_ = std::make_shared<MVCCSnapshotPinRegistry>(db_);
+    store_ = std::make_shared<MVCCStore>(db_);
+    store_->setSnapshotPinRegistry(pins_);
+    {
+        TrainingSnapshotReader a(store_, "a");
+        TrainingSnapshotReader another_a(store_, "a");
+        TrainingSnapshotReader b(store_, "a:b");
+        EXPECT_FALSE(a.releasePin(b_id));
+        EXPECT_FALSE(b.releasePin(a_id));
+        EXPECT_FALSE(a.releasePin(legacy_id));
+        ASSERT_TRUE(another_a.releasePin(a_id));
+        EXPECT_FALSE(a.releasePin(a_id));
+        ASSERT_TRUE(b.releasePin(b_id));
+        // The global API remains available for privileged legacy cleanup.
+        ASSERT_TRUE(pins_->release(legacy_id));
+    }
+    store_.reset();
+    pins_.reset();
+    db_->close();
+    db_.reset();
+    db_ = openDb(dir_ / "db");
+    ASSERT_TRUE(db_);
+    pins_ = std::make_shared<MVCCSnapshotPinRegistry>(db_);
+    EXPECT_FALSE(pins_->find(a_id));
+    EXPECT_FALSE(pins_->find(b_id));
+    EXPECT_FALSE(pins_->find(legacy_id));
+}
+
+TEST_F(MvccSnapshotStoreTest, FailedCaptureCleansOnlyItsOwnPin) {
+    const SnapshotSelector a{"tenant-a", "docs", 10};
+    const SnapshotSelector b{"tenant-b", "docs", 10};
+    store_->put(a.keyPrefix() + "bad", bytes("invalid-json"));
+    TrainingSnapshotReader reader_a(store_, "tenant-a");
+    TrainingSnapshotReader reader_b(store_, "tenant-b");
+    const auto other = reader_b.capture(b, 1, 0.1, "other");
+    ASSERT_TRUE(other.ok) << other.error;
+    ASSERT_TRUE(other.lease_id);
+    const auto failed = reader_a.capture(a, 1, 0.1, "failed");
+    EXPECT_FALSE(failed.ok);
+    EXPECT_EQ(failed.code, SnapshotErrorCode::InvalidRecord);
+    EXPECT_FALSE(failed.lease_id);
+    ASSERT_EQ(pins_->list().size(), 1u);
+    EXPECT_TRUE(pins_->find(*other.lease_id));
+    EXPECT_TRUE(reader_b.releasePin(*other.lease_id));
+}
+
+TEST_F(MvccSnapshotStoreTest, RejectedJobCleansOnlyItsTenantPin) {
+    const SnapshotSelector a{"tenant-a", "docs", 10};
+    const SnapshotSelector b{"tenant-b", "docs", 10};
+    store_->put(a.keyPrefix() + "one", bytes(sample("in", "out")));
+    store_->put(a.keyPrefix() + "two", bytes(sample("in2", "out2")));
+    TrainingSnapshotReader reader_b(store_, "tenant-b");
+    const auto other = reader_b.capture(b, 1, 0.1, "other");
+    ASSERT_TRUE(other.ok) << other.error;
+    ASSERT_TRUE(other.lease_id);
+    LoRAOrchestrator::Config config;
+    config.use_multi_lora_manager = false;
+    LoRAOrchestrator orchestrator(config);
+    orchestrator.setTrainingSnapshotReader(std::make_shared<TrainingSnapshotReader>(store_, "tenant-a"));
+    const auto job = orchestrator.getJob(orchestrator.createAdapterFromSnapshot("pin-test", "tenant-a", "docs", 10));
+    ASSERT_TRUE(job);
+    EXPECT_EQ(job->status, LoRAOrchestrator::JobStatus::Failed);
+    EXPECT_NE(job->error_message.find("no training backend"), std::string::npos);
+    EXPECT_FALSE(job->metadata.contains("snapshot_unreleased_lease_id"));
+    ASSERT_EQ(pins_->list().size(), 1u);
+    EXPECT_TRUE(pins_->find(*other.lease_id));
+    EXPECT_TRUE(reader_b.releasePin(*other.lease_id));
 }
 
 TEST_F(MvccSnapshotStoreTest, DelayedTransactionCanCommitAfterSnapshotVerification) {
@@ -1303,6 +1434,25 @@ TEST_F(SnapshotPinWriteFailureTest, CaptureReturnsUnreleasedPersistedLease) {
     ASSERT_TRUE(result.lease_id);
     EXPECT_TRUE(result.rows.empty());
     checkAndRecoverPin(*result.lease_id);
+}
+
+TEST_F(SnapshotPinWriteFailureTest, ReaderReleaseFailureRetainsPinForSameTenantRetry) {
+    TrainingSnapshotReader a(store_, "tenant-a");
+    TrainingSnapshotReader b(store_, "tenant-b");
+    fault_.armed = true;
+    const auto result = a.capture(SnapshotSelector{"tenant-a", "docs", 10}, 1, 0.1, "capture");
+    ASSERT_TRUE(result.ok) << result.error;
+    ASSERT_TRUE(result.lease_id);
+    EXPECT_FALSE(b.releasePin(*result.lease_id));
+    EXPECT_FALSE(fault_.triggered);
+    EXPECT_FALSE(a.releasePin(*result.lease_id));
+    EXPECT_TRUE(fault_.triggered);
+    EXPECT_TRUE(pins_->find(*result.lease_id));
+    pin_db_->close();
+    ASSERT_TRUE(pin_db_->open());
+    EXPECT_FALSE(b.releasePin(*result.lease_id));
+    EXPECT_TRUE(a.releasePin(*result.lease_id));
+    EXPECT_FALSE(pins_->find(*result.lease_id));
 }
 
 TEST_F(SnapshotPinWriteFailureTest, VerifyMismatchReturnsUnreleasedPersistedLease) {

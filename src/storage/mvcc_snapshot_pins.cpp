@@ -136,9 +136,23 @@ MVCCSnapshotPinRegistry::acquireGuarded(HLCTimestamp ts, std::string_view owner)
 }
 
 bool MVCCSnapshotPinRegistry::release(std::string_view lease_id) {
+    return releaseImpl(lease_id, std::nullopt);
+}
+
+bool MVCCSnapshotPinRegistry::releaseIfOwnerStartsWith(std::string_view lease_id,
+                                                       std::string_view owner_prefix) {
+    if (owner_prefix.empty()) return false;
+    return releaseImpl(lease_id, owner_prefix);
+}
+
+bool MVCCSnapshotPinRegistry::releaseImpl(std::string_view lease_id,
+                                          std::optional<std::string_view> owner_prefix) {
     std::lock_guard<std::mutex> lk(mu_);
     auto it = pins_.find(std::string(lease_id));
     if (it == pins_.end()) return false;
+    if (owner_prefix && std::string_view(it->second.owner).substr(0, owner_prefix->size()) != *owner_prefix) {
+        return false;
+    }
     if (db_) {
         auto txn = db_->beginDurableTransaction();
         if (!txn || !txn->isActive()) return false;

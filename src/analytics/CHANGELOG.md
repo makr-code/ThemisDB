@@ -25,9 +25,15 @@ The format is based on Keep a Changelog.
 ## [Unreleased]
 
 ### Added
+- Versioned AutoML KNN classification and regression snapshots preserve the
+  normalized training matrix, targets, preprocessing and `k`; serving restore
+  and BaseEntity-backed RocksDB restart coverage were added.
 - Versioned AutoML `LOGISTIC_REGRESSION` snapshots preserve classifier weights,
   biases and preprocessing, including the existing binary regression-proxy
   path.
+- Versioned AutoML `GRADIENT_BOOSTING` snapshots preserve regression and binary
+  classification stages, their learning rates and preprocessing; multiclass
+  classifier snapshots are rejected.
 - Versioned AutoML `RANDOM_FOREST` classification and regression snapshots.
   Deserialization validates every tree; serving restoration is covered after
   a real RocksDB restart.

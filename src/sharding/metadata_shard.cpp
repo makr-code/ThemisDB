@@ -17,6 +17,7 @@
 #include "sharding/metadata_snapshot.h"
 #include <spdlog/spdlog.h>
 #include <algorithm>
+#include <limits>
 
 namespace themisdb {
 namespace sharding {
@@ -331,7 +332,23 @@ bool MetadataShard::put(
     entry.version = 1;
     entry.created_at = std::chrono::system_clock::now();
     entry.updated_at = entry.created_at;
-    
+
+    {
+        std::lock_guard<std::mutex> lock(storage_mutex_);
+        const auto partition_it = storage_.find(partition);
+        if (partition_it != storage_.end()) {
+            const auto it = partition_it->second.find(key);
+            if (it != partition_it->second.end()) {
+                if (it->second.version == std::numeric_limits<uint64_t>::max()) {
+                    spdlog::error("Rejecting metadata PUT: version exhausted for key {}", key);
+                    return false;
+                }
+                entry.version = it->second.version + 1;
+                entry.created_at = it->second.created_at;
+            }
+        }
+    }
+
     // Phase 2.2: Log to WAL if persistence enabled
     if (wal_) {
         try {
@@ -360,18 +377,9 @@ bool MetadataShard::put(
         }
     }
     
-    // Update storage: determine final version and write atomically in one lock scope
-    // to eliminate the TOCTOU window that exists when version-read and write happen
-    // under separate locks.
     {
         std::lock_guard<std::mutex> lock(storage_mutex_);
-        auto& partition_map = storage_[partition];
-        auto it = partition_map.find(key);
-        if (it != partition_map.end()) {
-            entry.version = it->second.version + 1;
-            entry.created_at = it->second.created_at;
-        }
-        partition_map[key] = entry;
+        storage_[partition][key] = entry;
     }
     
     // Update cache

@@ -9,7 +9,8 @@
  *  - listModels / modelInfo
  *  - healthMetrics (prediction counters, latency tracking)
  *  - isRegistered
- *  - serializeModel / loadModel (linear-regression restoration,
+ *  - serializeModel / loadModel (linear-regression, gradient-boosting,
+ *    KNN, logistic-regression, decision-tree and random-forest restoration,
  *    metadata-only rejection, and integrity)
  *  - makeModelKey helper
  *  - Error paths: empty name/version, missing model, full registry,
@@ -587,6 +588,61 @@ TEST(ModelServingEngine, LoadsAndPredictsFromTrainedRandomForestSnapshot) {
         engine.loadModel("forest", "v1", snapshot, sha256Hex(snapshot)));
     EXPECT_EQ(engine.predictBatch("forest", "v1", data), expected_predictions);
     EXPECT_EQ(engine.predictProba("forest", "v1", data),
+              expected_probabilities);
+}
+
+TEST(ModelServingEngine, LoadsAndPredictsFromTrainedGradientBoostingSnapshot) {
+    const auto data = makeBinaryData(60);
+    AutoML automl;
+    AutoMLConfig config;
+    config.target = "label";
+    config.task = AutoMLTask::CLASSIFICATION;
+    config.metric = AutoMLMetric::ACCURACY;
+    config.algorithms = {ModelAlgorithm::GRADIENT_BOOSTING};
+    config.max_time_minutes = 1;
+    config.max_trials = 1;
+    config.cv_folds = 2;
+    config.feature_engineering = true;
+    config.ensemble = false;
+    config.random_seed = 42;
+    const auto source_model = automl.trainClassifier(data, config);
+    const auto expected_predictions = source_model.predict(data);
+    const auto expected_probabilities = source_model.predictProba(data);
+    const auto snapshot = source_model.serialize();
+
+    ModelServingEngine engine;
+    EXPECT_NO_THROW(
+        engine.loadModel("gradient-boosting", "v1", snapshot, sha256Hex(snapshot)));
+    EXPECT_EQ(engine.predictBatch("gradient-boosting", "v1", data),
+              expected_predictions);
+    EXPECT_EQ(engine.predictProba("gradient-boosting", "v1", data),
+              expected_probabilities);
+}
+
+TEST(ModelServingEngine, LoadsAndPredictsFromTrainedKNNSnapshot) {
+    const auto data = makeBinaryData(60);
+    AutoML automl;
+    AutoMLConfig config;
+    config.target = "label";
+    config.task = AutoMLTask::CLASSIFICATION;
+    config.metric = AutoMLMetric::ACCURACY;
+    config.algorithms = {ModelAlgorithm::KNN};
+    config.max_time_minutes = 1;
+    config.max_trials = 1;
+    config.cv_folds = 2;
+    config.feature_engineering = true;
+    config.ensemble = false;
+    config.random_seed = 42;
+    const auto source_model = automl.trainClassifier(data, config);
+    const auto expected_predictions = source_model.predict(data);
+    const auto expected_probabilities = source_model.predictProba(data);
+    const auto snapshot = source_model.serialize();
+
+    ModelServingEngine engine;
+    EXPECT_NO_THROW(
+        engine.loadModel("knn", "v1", snapshot, sha256Hex(snapshot)));
+    EXPECT_EQ(engine.predictBatch("knn", "v1", data), expected_predictions);
+    EXPECT_EQ(engine.predictProba("knn", "v1", data),
               expected_probabilities);
 }
 

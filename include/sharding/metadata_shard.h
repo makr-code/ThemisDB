@@ -180,7 +180,9 @@ public:
      * @param partition Partition to write to
      * @param key Metadata key
      * @param value Metadata value
-     * @return true if successful
+     * @return True if successful; false if the shard is unavailable, the WAL
+     *         or consensus fails, or the existing key's version is exhausted.
+     *         The version written to the WAL matches the published entry.
      */
     bool put(
         MetadataPartitionKey partition,

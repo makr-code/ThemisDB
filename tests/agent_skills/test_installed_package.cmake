@@ -21,23 +21,26 @@ endif()
 if(SKILLS_GENERATOR_TOOLSET)
     list(APPEND generator_args -T "${SKILLS_GENERATOR_TOOLSET}")
 endif()
+set(consumer_args
+    ${generator_args}
+    "-DCMAKE_MAKE_PROGRAM=${SKILLS_MAKE_PROGRAM}"
+    "-DCMAKE_CXX_COMPILER=${SKILLS_COMPILER}"
+    "-DCMAKE_BUILD_TYPE=${SKILLS_CONFIG}"
+    "-DCMAKE_PREFIX_PATH=${relocated}"
+    "-DSKILLS_REPO_ROOT=${SKILLS_REPO_ROOT}"
+    "-Dyaml-cpp_DIR=${SKILLS_YAML_DIR}"
+    "-Dspdlog_DIR=${SKILLS_SPDLOG_DIR}"
+    "-Dnlohmann_json_DIR=${SKILLS_JSON_DIR}"
+    "-DOPENSSL_ROOT_DIR=${SKILLS_OPENSSL_ROOT}"
+    "-DOPENSSL_INCLUDE_DIR=${SKILLS_OPENSSL_INCLUDE}"
+    "-DLIB_EAY_DEBUG=${SKILLS_LIB_EAY_DEBUG}"
+    "-DLIB_EAY_RELEASE=${SKILLS_LIB_EAY_RELEASE}"
+    "-DSSL_EAY_DEBUG=${SKILLS_SSL_EAY_DEBUG}"
+    "-DSSL_EAY_RELEASE=${SKILLS_SSL_EAY_RELEASE}")
+
 execute_process(
     COMMAND "${CMAKE_COMMAND}" -S "${SKILLS_TEST_SOURCE}" -B "${consumer_build}"
-        ${generator_args}
-        "-DCMAKE_MAKE_PROGRAM=${SKILLS_MAKE_PROGRAM}"
-        "-DCMAKE_CXX_COMPILER=${SKILLS_COMPILER}"
-        "-DCMAKE_BUILD_TYPE=${SKILLS_CONFIG}"
-        "-DCMAKE_PREFIX_PATH=${relocated}"
-        "-DSKILLS_REPO_ROOT=${SKILLS_REPO_ROOT}"
-        "-Dyaml-cpp_DIR=${SKILLS_YAML_DIR}"
-        "-Dspdlog_DIR=${SKILLS_SPDLOG_DIR}"
-        "-Dnlohmann_json_DIR=${SKILLS_JSON_DIR}"
-        "-DOPENSSL_ROOT_DIR=${SKILLS_OPENSSL_ROOT}"
-        "-DOPENSSL_INCLUDE_DIR=${SKILLS_OPENSSL_INCLUDE}"
-        "-DLIB_EAY_DEBUG=${SKILLS_LIB_EAY_DEBUG}"
-        "-DLIB_EAY_RELEASE=${SKILLS_LIB_EAY_RELEASE}"
-        "-DSSL_EAY_DEBUG=${SKILLS_SSL_EAY_DEBUG}"
-        "-DSSL_EAY_RELEASE=${SKILLS_SSL_EAY_RELEASE}"
+        ${consumer_args}
     RESULT_VARIABLE result)
 if(NOT result EQUAL 0)
     message(FATAL_ERROR "Installed Agent Skills consumer configure failed: ${result}")
@@ -54,4 +57,12 @@ execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${consumer_build}"
     RESULT_VARIABLE result)
 if(NOT result EQUAL 0)
     message(FATAL_ERROR "Installed Agent Skills consumer execution failed: ${result}")
+endif()
+
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" -S "${SKILLS_TEST_SOURCE}" -B "${run_dir}/missing"
+        ${consumer_args} -DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(result EQUAL 0 OR NOT "${output}${error}" MATCHES "OpenSSL")
+    message(FATAL_ERROR "Missing OpenSSL was not rejected as expected: ${output}${error}")
 endif()

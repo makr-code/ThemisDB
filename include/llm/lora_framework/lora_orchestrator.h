@@ -327,7 +327,12 @@ public:
     /**
      * @brief Release a training-snapshot retention pin (ends reproducibility
      *        guarantees for adapters referencing it once GC runs).
-     * @return true if the lease existed and was released.
+     * @param lease_id Reader-generated lease for the configured reader's tenant.
+     * @return true only if the matching lease was released (durably for a
+     *         persistent registry); false for missing, foreign, legacy/unmarked
+     *         pins or a release failure.
+     * @note This is not authorization. The caller must be authorized separately;
+     *       legacy pins need separate privileged registry cleanup.
      */
     bool releaseSnapshotPin(const std::string& lease_id);
 

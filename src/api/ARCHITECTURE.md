@@ -34,6 +34,7 @@ Canonical_References:
   - "../server/graphql_api_handler.cpp"
   - "../storage/rocksdb_wrapper.cpp"
   - "../transaction/transaction_manager.cpp"
+  - "../query/aql_runner.cpp"
   - "graphql.cpp"
   - "graphql_aql_resolver.cpp"
   - "grpc_server.cpp"
@@ -120,9 +121,14 @@ order keeps the handler ahead of its provider during destruction
 [handler dispatch](../server/http_server.cpp#L9502)).
 
 For a configured engine, `handlePost()` parses the GraphQL document, converts
-request variables, injects AQL resolvers and executes the operation. Both
-`aql` and `aqlMutation` use the same resolver factory/runner path; this API
-surface does not itself add a distinct transaction or commit result.
+request variables, injects AQL resolvers and executes the operation. The schema
+declares `Mutation.aqlMutation` as DML, but
+`makeAqlMutationResolver()` delegates to `makeAqlQueryResolver()`. That resolver
+calls `executeAqlWithLimits()` and the query runner's `AQLParser::parse()` path;
+it does not dispatch the transaction-block parser or
+`executeMultiStatementAql()`. Consequently, this field currently does not
+execute transaction-block DML or persist mutation writes: the schema and runtime
+contract disagree. Both field names can reach the same query executor.
 Resolver AQL failures become executor errors; the normal executor-error
 response includes `errors` and `data` while retaining HTTP 200. In contrast,
 when the engine pointer is null, the resolver returns GraphQL `null` without
@@ -143,15 +149,14 @@ uses a `MockGraphQLExecutor` with hard-coded user/product data; it does not
 exercise `GraphQLApiHandler`, the host route, or persisted database state.
 
 **Authorization boundary:** The host's static route policy assigns
-`GraphQLPost` the `data:read` scope, while the schema exposes
-`Mutation.aqlMutation`. `GraphQLApiHandler` does not pass a verified
-authorization context to the resolver, and `makeAqlMutationResolver()` uses
-the same AQL execution resolver as `aql`; there is no operation-specific
-`data:write` or resource/tenant check in this path. A static read-scope gate
-therefore does not distinguish this DML operation; a separately configured
-policy may deny it, but no such per-operation check is wired here. The route
-authorization integration test covers `/graphql/schema`, not a read-only
-principal attempting `aqlMutation`. See the [API Wave 2 authorization task](ROADMAP.md).
+`GraphQLPost` the `data:read` scope, and `GraphQLApiHandler` does not pass a
+verified authorization context to the resolver. `aqlMutation` is currently
+query-only despite its schema declaration, so this field is not a demonstrated
+DML write path. The route still lacks operation/resource/tenant-aware checks;
+any GraphQL field that performs writes must require verified write and resource
+authorization before side effects. The route authorization integration test
+covers `/graphql/schema`, not a read-only principal attempting a field-level
+operation. See the [API Wave 2 authorization task](ROADMAP.md).
 
 **Query-budget boundary:** `handlePost()` calls `Parser::parse(query)` with
 the default `QueryLimits` profile; it does not select `QueryLimits::production()`,

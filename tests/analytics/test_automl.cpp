@@ -665,6 +665,160 @@ TEST(AutoMLSnapshotTest, LogisticRegressionSnapshotRejectsInvalidBiasDimensions)
     EXPECT_THROW(AutoMLModel::deserialize(serialized), std::invalid_argument);
 }
 
+TEST(AutoMLSnapshotTest,
+     GradientBoostingClassificationRoundTripPreservesProbabilities) {
+    const auto data = makeBinaryData(60);
+    auto config = fastConfig("label");
+    config.algorithms = {ModelAlgorithm::GRADIENT_BOOSTING};
+    config.max_trials = 1;
+    config.feature_engineering = true;
+
+    AutoML automl;
+    const auto trained = automl.trainClassifier(data, config);
+    const auto expected_predictions = trained.predict(data);
+    const auto expected_probabilities = trained.predictProba(data);
+
+    const auto serialized = trained.serialize();
+    EXPECT_NE(serialized.find(
+                  "snapshot_format=themisdb.automl.gradient-boosting"),
+              std::string::npos);
+    const auto restored = AutoMLModel::deserialize(serialized);
+    ASSERT_TRUE(restored.isTrained());
+    EXPECT_EQ(restored.task(), AutoMLTask::CLASSIFICATION);
+    EXPECT_EQ(restored.algorithm(), ModelAlgorithm::GRADIENT_BOOSTING);
+    EXPECT_EQ(restored.predict(data), expected_predictions);
+    EXPECT_EQ(restored.predictProba(data), expected_probabilities);
+}
+
+TEST(AutoMLSnapshotTest,
+     GradientBoostingRegressionRoundTripPreservesPredictions) {
+    const auto data = makeRegressionData(60);
+    auto config = fastConfig("y", AutoMLTask::REGRESSION);
+    config.algorithms = {ModelAlgorithm::GRADIENT_BOOSTING};
+    config.max_trials = 1;
+    config.feature_engineering = true;
+
+    AutoML automl;
+    const auto trained = automl.trainRegressor(data, config);
+    const auto expected_predictions = trained.predict(data);
+
+    const auto restored = AutoMLModel::deserialize(trained.serialize());
+    ASSERT_TRUE(restored.isTrained());
+    EXPECT_EQ(restored.task(), AutoMLTask::REGRESSION);
+    EXPECT_EQ(restored.algorithm(), ModelAlgorithm::GRADIENT_BOOSTING);
+    EXPECT_EQ(restored.predict(data), expected_predictions);
+}
+
+TEST(AutoMLSnapshotTest, GradientBoostingSnapshotRejectsInvalidStageRate) {
+    auto config = fastConfig("label");
+    config.algorithms = {ModelAlgorithm::GRADIENT_BOOSTING};
+    config.max_trials = 1;
+
+    AutoML automl;
+    const auto trained = automl.trainClassifier(makeBinaryData(60), config);
+    auto serialized = trained.serialize();
+    const auto rate_field = serialized.find("\"learning_rate\":");
+    ASSERT_NE(rate_field, std::string::npos);
+    const auto value_start = serialized.find(':', rate_field) + 1;
+    const auto value_end = serialized.find_first_of(",}", value_start);
+    ASSERT_NE(value_end, std::string::npos);
+    serialized.replace(value_start, value_end - value_start, "-1.0");
+
+    EXPECT_THROW(AutoMLModel::deserialize(serialized), std::invalid_argument);
+}
+
+TEST(AutoMLSnapshotTest,
+     GradientBoostingSnapshotRejectsUnsupportedMulticlassClassifier) {
+    auto config = fastConfig("label");
+    config.algorithms = {ModelAlgorithm::GRADIENT_BOOSTING};
+    config.max_trials = 1;
+
+    AutoML automl;
+    const auto trained = automl.trainClassifier(makeMulticlassData(60), config);
+
+    EXPECT_THROW(trained.serialize(), std::logic_error);
+}
+
+TEST(AutoMLSnapshotTest, KNNClassificationRoundTripPreservesLabelsAndProbabilities) {
+    const auto data = makeBinaryData(60);
+    auto config = fastConfig("label");
+    config.algorithms = {ModelAlgorithm::KNN};
+    config.max_trials = 1;
+    config.feature_engineering = true;
+
+    AutoML automl;
+    const auto trained = automl.trainClassifier(data, config);
+    const auto expected_predictions = trained.predict(data);
+    const auto expected_probabilities = trained.predictProba(data);
+
+    const auto serialized = trained.serialize();
+    EXPECT_NE(serialized.find("snapshot_format=themisdb.automl.knn"),
+              std::string::npos);
+    const auto restored = AutoMLModel::deserialize(serialized);
+    ASSERT_TRUE(restored.isTrained());
+    EXPECT_EQ(restored.task(), AutoMLTask::CLASSIFICATION);
+    EXPECT_EQ(restored.algorithm(), ModelAlgorithm::KNN);
+    EXPECT_EQ(restored.predict(data), expected_predictions);
+    EXPECT_EQ(restored.predictProba(data), expected_probabilities);
+}
+
+TEST(AutoMLSnapshotTest, KNNRegressionRoundTripPreservesPredictions) {
+    const auto data = makeRegressionData(60);
+    auto config = fastConfig("y", AutoMLTask::REGRESSION);
+    config.algorithms = {ModelAlgorithm::KNN};
+    config.max_trials = 1;
+    config.feature_engineering = true;
+
+    AutoML automl;
+    const auto trained = automl.trainRegressor(data, config);
+    const auto expected_predictions = trained.predict(data);
+
+    const auto restored = AutoMLModel::deserialize(trained.serialize());
+    ASSERT_TRUE(restored.isTrained());
+    EXPECT_EQ(restored.task(), AutoMLTask::REGRESSION);
+    EXPECT_EQ(restored.algorithm(), ModelAlgorithm::KNN);
+    EXPECT_EQ(restored.predict(data), expected_predictions);
+}
+
+TEST(AutoMLSnapshotTest, KNNSnapshotRejectsMismatchedTargetRows) {
+    auto config = fastConfig("label");
+    config.algorithms = {ModelAlgorithm::KNN};
+    config.max_trials = 1;
+
+    AutoML automl;
+    const auto trained = automl.trainClassifier(makeBinaryData(60), config);
+    auto serialized = trained.serialize();
+    const auto targets_field = serialized.find("\"class_targets\":[");
+    ASSERT_NE(targets_field, std::string::npos);
+    const auto array_start = serialized.find('[', targets_field);
+    const auto array_end = serialized.find(']', array_start);
+    ASSERT_NE(array_end, std::string::npos);
+    serialized.replace(array_start, array_end - array_start + 1, "[]");
+
+    EXPECT_THROW(AutoMLModel::deserialize(serialized), std::invalid_argument);
+}
+
+TEST(AutoMLSnapshotTest, KNNSnapshotUsesAllRowsWhenKExceedsTrainingSize) {
+    const auto data = makeBinaryData(40);
+    auto config = fastConfig("label");
+    config.algorithms = {ModelAlgorithm::KNN};
+    config.max_trials = 1;
+
+    AutoML automl;
+    const auto trained = automl.trainClassifier(data, config);
+    auto serialized = trained.serialize();
+    const auto k_field = serialized.find("\"k\":");
+    ASSERT_NE(k_field, std::string::npos);
+    const auto value_start = serialized.find(':', k_field) + 1;
+    const auto value_end = serialized.find(',', value_start);
+    ASSERT_NE(value_end, std::string::npos);
+    serialized.replace(value_start, value_end - value_start,
+                       std::to_string(data.size() + 1));
+
+    const auto restored = AutoMLModel::deserialize(serialized);
+    EXPECT_EQ(restored.predict(data).size(), data.size());
+}
+
 // ============================================================================
 // Progress callback
 // ============================================================================

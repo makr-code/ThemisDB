@@ -1221,6 +1221,9 @@ set(CPACK_SOURCE_IGNORE_FILES
     "node_modules/"
     "\.gitmodules"
 )
+foreach(_themis_excluded_plugin IN LISTS THEMIS_RELEASE_EXCLUDED_PLUGIN_DIRS)
+    list(APPEND CPACK_SOURCE_IGNORE_FILES "plugins/${_themis_excluded_plugin}/")
+endforeach()
 
 if(WIN32)
     # ---- Windows: ZIP + WiX/MSI (+ NSIS as optional fallback installer) ----

@@ -46,6 +46,10 @@ derived wiki. This is a source review, not runtime or performance evidence.
 - [Core CMake](CMakeLists.txt) lines 17–31 builds the C++20 static
   `themis_agent_skills` target, linking yaml-cpp, spdlog, nlohmann_json and
   OpenSSL::Crypto.
+  Standalone development installs export `ThemisAgentSkills::themis_agent_skills`
+  through a relocatable CMake config that discovers these dependencies. The
+  host supplies the shared error-registry implementation when needed; the
+  root-build install does not export this standalone package.
   The root [build](../../cmake/CMakeLists.txt) lines 3809–3814 adds it when
   `yaml-cpp::yaml-cpp` exists and errors if required by enabled LLM without
   that target. The monolithic LLM-enabled core links it at lines 4183–4185;

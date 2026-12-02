@@ -286,8 +286,12 @@ public:
     /**
      * @brief Serializes AutoML metadata and supported trained-model inference state.
      * @return A key/value metadata snapshot. Trained linear regression,
-     *         logistic-regression, decision-tree, and random-forest models
-     *         include versioned inference state and preprocessing metadata;
+     *         logistic-regression, decision-tree, random-forest,
+     *         gradient-boosting, and KNN models include versioned inference
+     *         state and preprocessing metadata. Gradient boosting supports
+     *         regression and binary classification snapshots only. KNN
+     *         snapshots retain the normalized training matrix and target
+     *         vectors, so payload size grows with training-set cardinality;
      *         other algorithms remain metadata-only.
      * @throws std::logic_error if this is moved-from or a supported model's
      *         implementation, parameters, scaler, or feature schema are inconsistent.
@@ -299,12 +303,16 @@ public:
      * @param[in] data Key/value snapshot; legacy metadata-only snapshots remain
      *        non-inference-ready.
      * @return A model with trained inference state only for a valid supported
-     *         linear-regression, logistic-regression, decision-tree, or
-     *         random-forest snapshot; metadata-only snapshots return an
-     *         untrained model.
+     *         linear-regression, logistic-regression, decision-tree,
+     *         random-forest, gradient-boosting, or KNN snapshot; metadata-only
+     *         snapshots return an untrained model. Gradient boosting supports
+     *         regression and binary classification snapshots only. KNN
+     *         snapshots restore the saved normalized training rows and target
+     *         vectors.
      * @throws std::invalid_argument if a versioned snapshot is incomplete,
      *         unsupported, corrupt, or has inconsistent dimensions, values,
-     *         task identity, or tree/forest structure.
+     *         task identity, KNN labels or k, or tree/forest/boosting-stage
+     *         structure.
      */
     static AutoMLModel deserialize(const std::string& data);
 

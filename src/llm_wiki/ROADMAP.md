@@ -106,10 +106,10 @@ before the coordinated rename or runtime integration:
     approved destination before consolidation, file moves, deletion or
     packaging. The CMake private-plugin registration uses the root plugin path,
     while its implementation header describes `plugins/private/...` and the
-    architecture diagram places it under that path. The source-archive script
-    now excludes this tracked plugin tree from Community/Minimal archives;
-    its edition behavior was verified in a temporary Git repository, not a
-    published package.
+    architecture diagram places it under that path. The source-archive script,
+    CPack source configuration, runtime install and ZIP staging exclude this
+    tracked plugin tree from Community/Minimal packages; edition behavior is
+    covered by isolated archive/package probes, not published packages.
   - The C++ language-service workspace index currently returns zero references
     for selected legacy symbols and the Excerpt control symbol. Treat it as
     incomplete; use tracked source/build/test inventory and keep external or

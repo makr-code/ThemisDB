@@ -23,7 +23,7 @@ Status: Active
 
 ## CHANGELOG.md
 - Kategorie: governance_and_docs
-- Hash: `bbd93087e796ba13`
+- Hash: `4e9008cf6d0d3b6c`
 - Titel: Changelog
 - Auszug:
   - All notable changes to ThemisDB will be documented in this file.
@@ -428,7 +428,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/EXCERPT.md
 - Kategorie: governance_and_docs
-- Hash: `1dc0136f14989b0c`
+- Hash: `d7d66e2a5efa1a4f`
 - Titel: Excerpt module context
 - Auszug:
   - ---

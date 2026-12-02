@@ -1,12 +1,39 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-07-15"
+Last Updated: "2026-12-02"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "unknown"
+Source_Level: "level1"
+SOT_Domain: "api-contract"
+Canonical_References:
+  - "../../../src/query/API.md"
+  - "../../../src/query/ARCHITECTURE.md"
+  - "../../../src/query/ROADMAP.md"
+  - "../../../src/query/AQL_MUTATIONS_ROADMAP.md"
+  - "../../../include/query/mutation_execution_plan.h"
+  - "../../../include/query/mutation_executor.h"
+  - "../../../include/query/mutation_transaction.h"
+---
+
+> Exact model backend not verifiable from final document text alone.
+
 # AQL Mutations — API Reference
 
-**Version:** 2.0.0 (EPIC-004 Phase 5)  
-**Status:** ✅ Production-ready  
-**Target Release:** ThemisDB v2.0.0 (Q3 2026)
+**Status:** Prototype API reference only; production DML is not available.
+**Target Release:** Deferred; gated by the P0 acceptance in `src/query/ROADMAP.md`.
 
 ---
 
 ## Headers
+
+These declarations describe parser and executor scaffolding. They do not
+establish that mutation plans carry executable values or that a production
+storage backend is wired.
 
 | Header | Purpose |
 |--------|---------|
@@ -136,6 +163,12 @@ public:
 
 Executes a `MutationExecutionPlan` against a `StorageContext`.
 
+**Current limitation:** The plan does not carry the parsed document values,
+keys, or executable predicates. The current executor uses placeholder values
+and keys and no-op serialization, validation, lock, and index steps. Do not
+interpret a successful `MutationResult` as proof that the requested mutation
+was applied.
+
 **Parameters:**
 - `plan` — Execution plan from `AqlMutationTranslator::translate()`.
 - `ctx`  — Storage context implementation (must not be null).
@@ -168,8 +201,10 @@ struct StorageContext {
 };
 ```
 
-`get()` defaults to `std::nullopt`.  Implement it in production contexts to enable
-full pre-mutation value capture for `MutationTransactionContext` rollback.
+`get()` defaults to `std::nullopt`. A production implementation must provide
+an accurate result and distinguish absence from backend failure before this
+interface can support rollback. The current default is unsafe for
+update/remove rollback because an existing value can be treated as absent.
 
 ---
 
@@ -197,7 +232,9 @@ public:
 
 ### `rollback()`
 
-Reverses all recorded mutations in LIFO order, then clears the undo log.
+Attempts compensating writes for recorded mutations in LIFO order, then clears
+the undo log. The current `void` API ignores failures from those writes and
+cannot guarantee rollback or crash atomicity.
 
 **Undo semantics:**
 
@@ -207,8 +244,9 @@ Reverses all recorded mutations in LIFO order, then clears the undo log.
 | `put()` on existing key | `put()` original value back |
 | `remove()` on existing key | `put()` original value back |
 
-Rollback fidelity for update/remove scenarios requires the underlying `StorageContext`
-to implement `get()`.
+Rollback fidelity for update/remove scenarios requires the underlying
+`StorageContext` to implement `get()`. Even then, the current write-through
+undo log is not a storage-native atomic transaction.
 
 **Idempotent:** calling `rollback()` on an empty undo log is a safe no-op.
 
@@ -250,4 +288,4 @@ All nodes expose:
 
 - [`aql_mutations_guide.md`](aql_mutations_guide.md) — Syntax guide with examples
 - [`AQL_MUTATIONS_ROADMAP.md`](../../../src/query/AQL_MUTATIONS_ROADMAP.md) — Implementation phases
-- [`test_aql_mutations_phase5.cpp`](../../../tests/aql/test_aql_mutations_phase5.cpp) — Phase 5 reference tests
+- [`test_aql_mutations_phase5.cpp`](../../../tests/aql/test_aql_mutations_phase5.cpp) — Mock-based prototype tests, not RocksDB integration evidence

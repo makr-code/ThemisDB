@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -23,16 +23,16 @@ Related milestone: `DOC-WEEKLY-2026-44`
 
 **Status:** See the current implementation posture in `../../ROADMAP.md` and the module status in `ROADMAP.md`; this overview contains dated feature and readiness snapshots.
 **Phase:** 6 (Documentation & Acceptance) — ✅ COMPLETE  
-**Last Updated:** 2026-10-31
+**Last Updated:** 2026-12-02
 **Owner:** Query Engine Team
 
-> Current status cross-reference (2026-10-31): [`../../ROADMAP.md`](../../ROADMAP.md) records Query Phase B as complete and identifies cross-feature integration tests and representative-hardware baseline refresh as remaining evidence. This module overview is not a GA-readiness declaration; dated readiness statements below remain historical snapshots.
+> Current status cross-reference (2026-12-02): read-query behavior and AQL DML readiness are tracked separately in [`ROADMAP.md`](ROADMAP.md). Mutation parsing/executor scaffolding is not production-ready; see [`AQL_MUTATIONS_ROADMAP.md`](AQL_MUTATIONS_ROADMAP.md).
 
 ---
 
 ## Zweck
 
-The Query module provides ThemisDB's AQL (Advanced Query Language) query engine, featuring a cost-based optimizer, multi-model execution pipeline, and comprehensive caching infrastructure. AQL is based on ArangoDB's query language but significantly extended to support multiple query paradigms including relational, document, graph, vector, spatial, and timeseries models. It translates AQL queries into optimized execution plans and executes them across all data models with hybrid query support. AQL mutations Phase 1-5 complete.
+The Query module provides ThemisDB's AQL (Advanced Query Language) query engine, featuring a cost-based optimizer, multi-model execution pipeline, and comprehensive caching infrastructure. AQL is based on ArangoDB's query language but significantly extended to support multiple query paradigms including relational, document, graph, vector, spatial, and timeseries models. It translates read queries into optimized execution plans across these data models. Mutation parser and executor scaffolding exists, but DML is not production-ready or RocksDB-backed; see [`AQL_MUTATIONS_ROADMAP.md`](AQL_MUTATIONS_ROADMAP.md) for the acceptance gate.
 
 ### About AQL
 
