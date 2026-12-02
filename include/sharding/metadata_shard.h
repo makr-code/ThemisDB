@@ -115,12 +115,12 @@ struct MetadataShardConfig {
     bool enforce_strong_consistency = true;
     
     // Phase 2.2: Persistence settings
-    /** @brief Enable WAL + snapshot persistence for crash recovery. */
-    bool enable_persistence = false;           // Enable WAL and snapshots
+    /** @brief Enable metadata WAL persistence; snapshot creation is disabled. */
+    bool enable_persistence = false;
     /** @brief Base directory for WAL/snapshot files. */
     std::string data_dir;                      // Data directory for WAL and snapshots
-    /** @brief Snapshot trigger interval in number of metadata operations. */
-    uint64_t snapshot_interval = 10000;        // Snapshot every N operations
+    /** @brief Warning threshold checked on PUT while snapshot creation is disabled. */
+    uint64_t snapshot_interval = 10000;
     /** @brief Maximum retained snapshot files. */
     size_t max_snapshots = 10;                 // Keep last N snapshots
 };
@@ -150,7 +150,9 @@ public:
     /**
      * @return True when the shard is ready for use. With persistence enabled,
      *         any WAL initialization, snapshot or replay failure returns false
-     *         and leaves the shard unavailable.
+     *         and leaves the shard unavailable. Persistence with strong
+     *         consistency is rejected, whether or not a consensus module is
+     *         supplied, until decisions have a durable replay contract.
      */
     bool initialize();
     
@@ -221,10 +223,19 @@ public:
         std::function<void(const MetadataEntry&)> callback
     );
     
-    /** @brief Create snapshot from current storage when persistence is enabled. */
+    /**
+     * @brief Request creation of a metadata snapshot.
+     * @return False without creating a file: no crash-durable WAL anchor is
+     *         currently available, so snapshot creation is disabled.
+     */
     bool createPeriodicSnapshot();
     
-    /** @brief Recover shard state from latest snapshot plus WAL replay. */
+    /**
+     * @brief Recover metadata from the complete retained WAL history.
+     * @return False if recovery fails, including when a snapshot exists without
+     *         a proven durable WAL anchor or the WAL prefix is unavailable.
+     * @note Existing snapshot and WAL files are not removed by this check.
+     */
     bool recoverFromWAL();
 
 private:

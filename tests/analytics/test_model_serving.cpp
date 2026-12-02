@@ -9,7 +9,8 @@
  *  - listModels / modelInfo
  *  - healthMetrics (prediction counters, latency tracking)
  *  - isRegistered
- *  - serializeModel / loadModel (metadata-only rejection and integrity)
+ *  - serializeModel / loadModel (linear-regression restoration,
+ *    metadata-only rejection, and integrity)
  *  - makeModelKey helper
  *  - Error paths: empty name/version, missing model, full registry,
  *    duplicate registration, oversized batch
@@ -497,6 +498,41 @@ TEST(ModelServingEngine, RejectsMetadataOnlySnapshotWithoutReplacingRegisteredMo
     const auto prediction = engine.predict("cls", "v1", point);
     EXPECT_THROW(engine.loadModel("cls", "v1", blob), std::runtime_error);
     EXPECT_EQ(engine.predict("cls", "v1", point), prediction);
+}
+
+TEST(ModelServingEngine, LoadsAndPredictsFromTrainedLinearRegressionSnapshot) {
+    const auto data = makeRegressionData(20);
+    const auto source_model = trainRegressor(20);
+    const auto expected_predictions = source_model.predict(data);
+    const auto snapshot = source_model.serialize();
+
+    ModelServingEngine engine;
+    EXPECT_NO_THROW(engine.loadModel("reg", "v1", snapshot, sha256Hex(snapshot)));
+    ASSERT_TRUE(engine.isRegistered("reg", "v1"));
+    EXPECT_EQ(engine.predictBatch("reg", "v1", data), expected_predictions);
+}
+
+TEST(ModelServingEngine, LoadsAndPredictsFromTrainedDecisionTreeSnapshot) {
+    const auto data = makeBinaryData(60);
+    AutoML automl;
+    AutoMLConfig config;
+    config.target = "label";
+    config.task = AutoMLTask::CLASSIFICATION;
+    config.metric = AutoMLMetric::ACCURACY;
+    config.algorithms = {ModelAlgorithm::DECISION_TREE};
+    config.max_time_minutes = 1;
+    config.max_trials = 1;
+    config.cv_folds = 2;
+    config.feature_engineering = true;
+    config.ensemble = false;
+    config.random_seed = 42;
+    const auto source_model = automl.trainClassifier(data, config);
+    const auto expected_predictions = source_model.predict(data);
+    const auto snapshot = source_model.serialize();
+
+    ModelServingEngine engine;
+    EXPECT_NO_THROW(engine.loadModel("tree", "v1", snapshot, sha256Hex(snapshot)));
+    EXPECT_EQ(engine.predictBatch("tree", "v1", data), expected_predictions);
 }
 
 TEST(ModelServingEngine, SerializeMissingModelThrows) {

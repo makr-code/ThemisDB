@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-09"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -10,14 +10,14 @@ Human_Review: false
 Human_Author: "unknown"
 Source_Level: "level1"
 SOT_Domain: "module-behavior"
-Canonical_References: "include/timeseries/tsstore.h; include/timeseries/ts_auto_buffer.h; include/timeseries/continuous_agg.h; include/timeseries/downsampling.h; include/timeseries/retention.h; src/timeseries/tsstore.cpp; src/timeseries/ts_auto_buffer.cpp; src/timeseries/continuous_agg.cpp; src/timeseries/downsampling.cpp; src/timeseries/retention.cpp; src/server/http_server.cpp; src/server/timeseries_api_handler.cpp"
+Canonical_References: "include/timeseries/tsstore.h; include/timeseries/ts_auto_buffer.h; include/timeseries/continuous_agg.h; include/timeseries/downsampling.h; include/timeseries/retention.h; include/storage/rocksdb_wrapper.h; src/timeseries/tsstore.cpp; src/timeseries/ts_auto_buffer.cpp; src/timeseries/continuous_agg.cpp; src/timeseries/downsampling.cpp; src/timeseries/retention.cpp; src/storage/rocksdb_wrapper.cpp; src/server/http_server.cpp; src/server/timeseries_api_handler.cpp"
 ---
 
 > Exact model backend not verifiable from final document text alone.
 
 # Architecture - Timeseries Module
 
-<!-- Selected runtime chains source-checked: 2026-11-30; this is not build or runtime evidence -->
+<!-- Selected runtime chains source-checked: 2026-12-02; this is not build or runtime evidence -->
 <!-- Links: README.md · ROADMAP.md · FUTURE_ENHANCEMENTS.md · PHASE_6_ACCEPTANCE_CHECKLIST.md · PERFORMANCE_BASELINE.md · OPERATOR_GUIDE.md -->
 
 ## Overview
@@ -111,6 +111,19 @@ milliseconds, and carries optional JSON `tags` and `metadata` to
 maps to HTTP 500. `handleQuery` calls `TSStore::query`, and `handleAggregate`
 calls `TSStore::aggregate` directly; this HTTP aggregate endpoint is not a
 refresh or registration call for a continuous aggregate.
+
+On the standard unbuffered write path, `TSStore::putDataPoint()` creates a
+fresh `rocksdb::WriteOptions` and calls `TransactionDB::Put` through its
+borrowed raw database handle; batch writes similarly call `TransactionDB::Write`
+with locally-created options. They do not use `RocksDBWrapper`'s shared
+`write_options_` or apply `force_sync_on_write`. The handler's 201 therefore
+means the selected direct write succeeded under those per-call options, not
+that every acknowledged point was synchronously flushed for power-loss
+durability. If a buffer is explicitly attached, success instead means queue
+acceptance; see the buffer contract below. DB-level WAL policy such as
+`wal_bytes_per_sync` must be configured when opening the database, and its
+bootstrap gap is tracked in the [storage architecture](../storage/ARCHITECTURE.md)
+and [storage roadmap](../storage/ROADMAP.md).
 
 `DataPoint` requires non-empty `metric` and `entity`; its timestamp is signed
 Unix epoch milliseconds and its only typed sample value is `double`. There is

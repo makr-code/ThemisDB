@@ -60,18 +60,16 @@ Explicit-path and OCI activation remain separate from manifest policy. Sources:
 - [Prompt engineering module context](PROMPT_ENGINEERING.md) — prompt runtime boundaries, trust caveats, and test/benchmark registration.
 - [LLM Agent Skills context](LLM_SKILLS.md) — opt-in package format, registry behavior, host integration and security limits.
 - [LLM-L-Wiki context](LLM_L_WIKI.md) — documentation-only path, absent runtime contract, and approval gates.
+- [Excerpt module context](EXCERPT.md) — product-side knowledge entities, Developer Wiki separation, implementation limits, and host boundary.
 - [Importer module context](IMPORTERS.md) — shared contracts, connector boundaries, focused test evidence, and operational limits.
 - [Updates module context](UPDATES.md) — update lifecycle, rollout and patch contracts, diagnostic evidence, and operator boundaries.
 - [Distributed tensor module context](DISTRIBUTED_TENSOR.md) — tensor artifact contracts, planning boundaries, C++ requirements, and verified test/benchmark evidence.
-- [Tensor compression contract](../../src/tensor/API.md#compression-strategies) — TT-SVD payload/error guarantees, explicit rejection of unsupported encoders, payload-only fallback success, and `CompressionGuard` failure-result preservation.
 - [Tensor Dream-Mode context](TENSOR_DREAM_MODE.md) — candidate provenance and backend persistence, atomic duplicate rejection, logical isolation, and evidence limits.
 - [Process module context](PROCESS.md) — process model lifecycle, retrieval boundaries, test registration, and benchmark evidence.
 - [Temporal module context](TEMPORAL.md) — runtime/API separation, persistence boundaries, test and benchmark evidence limits.
 - [Storage module context](STORAGE.md) — component boundaries, contract-vs-evidence gaps, and focused test/benchmark limits.
 - [Encrypted user storage module context](USER_STORAGE_ENCRYPTED.md) — runtime architecture, configuration, build/test boundaries, and scanner/Doxygen evidence limits.
 - [Maintenance module context](MAINTENANCE.md) — runtime API boundaries, schedule CRUD churn enforcement, persistence behavior, and benchmark evidence status.
-- [Toolbox module context](TOOLBOX.md) — utility compatibility contracts, explicit partial outcomes, bounded failure behavior, and release evidence gaps.
-- [Projects module context](PROJECTS.md) — lifecycle state/audit atomicity, checked degradation, configuration ownership, and remaining cross-instance evidence gaps.
 - [ai_working module context](AI_WORKING.md) — no runtime API; artifact lifecycle, structural checks, compactor failure behavior, test limits, and workflow evidence.
 - [Vector write validation](VECTOR_WRITE_VALIDATION.md) — manager-owned publication guarantees, rejected external writes, and remaining cache-coordination limits.
 - [Metadata module context](METADATA.md) — schema override lifecycle, failure outcomes, and evidence limits.
@@ -550,7 +548,7 @@ Explicit-path and OCI activation remain separate from manifest policy. Sources:
 
 ## include/analytics/automl.h
 - Kategorie: modules_and_api
-- Hash: `db9e5ca2e6b23283`
+- Hash: `7b7c5aa00f6bf4d5`
 - Titel: (binary or unreadable)
 
 ## include/analytics/cep_engine.h
@@ -640,7 +638,7 @@ Explicit-path and OCI activation remain separate from manifest policy. Sources:
 
 ## include/analytics/model_serving.h
 - Kategorie: modules_and_api
-- Hash: `86ca9c81190459c9`
+- Hash: `45aabb1f8dbf2afb`
 - Titel: (binary or unreadable)
 
 ## include/analytics/nlp_text_analyzer.h

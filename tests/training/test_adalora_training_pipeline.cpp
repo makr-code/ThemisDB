@@ -290,7 +290,8 @@ TEST(AdaLoRATrainingPipelineTest, TrainsFromAqlExportsTinyLlamaArtifactWithoutAc
     EXPECT_TRUE(std::filesystem::is_regular_file(checkpoint_path));
     ASSERT_TRUE(std::filesystem::is_regular_file(adapter_path));
     EXPECT_GT(std::filesystem::file_size(adapter_path), 1024u);
-    EXPECT_TRUE(model.listLoRAs().empty());
+    EXPECT_TRUE(model.listLoRAs().empty())
+        << "training must not bypass artifact admission by loading directly into serving";
 
     training_config.adapter_output_path = (root / "tinyllama_docs_resumed.gguf").string();
     SingleSampleProvider resume_provider;
@@ -303,6 +304,8 @@ TEST(AdaLoRATrainingPipelineTest, TrainsFromAqlExportsTinyLlamaArtifactWithoutAc
     EXPECT_EQ(readGgufStringMetadata(training_config.adapter_output_path,
                                     "themis.base_model.sha256"),
               model.getLoadedModelFingerprint());
+    EXPECT_TRUE(model.listLoRAs().empty())
+        << "checkpoint resume must also leave serving state unchanged";
 
     query_engine.reset();
     indexes.reset();
@@ -462,7 +465,8 @@ TEST(AdaLoRATrainingPipelineTest, TrainsFromDocsDatabaseWithoutServingActivation
     EXPECT_TRUE(std::isfinite(result.mean_loss));
     EXPECT_TRUE(std::filesystem::is_regular_file(checkpoint_path));
     ASSERT_TRUE(std::filesystem::is_regular_file(adapter_path));
-    EXPECT_TRUE(model.listLoRAs().empty());
+    EXPECT_TRUE(model.listLoRAs().empty())
+        << "training must produce an artifact without activating it in serving";
 }
 
 } // namespace

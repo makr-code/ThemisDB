@@ -341,7 +341,12 @@ TEST_F(BinaryClassTest, SerializeDeserializePreservesMetadata) {
 }
 
 TEST_F(BinaryClassTest, MetadataOnlySnapshotRejectsPredictionAndExplanation) {
-    auto restored = AutoMLModel::deserialize(model.serialize());
+    auto metadata_only = model.serialize();
+    const auto snapshot_start = metadata_only.find("snapshot_format=");
+    ASSERT_NE(snapshot_start, std::string::npos);
+    metadata_only.erase(snapshot_start);
+
+    auto restored = AutoMLModel::deserialize(metadata_only);
     ASSERT_FALSE(restored.isTrained());
     EXPECT_THROW(restored.predictOne(data.front()), std::logic_error);
     EXPECT_THROW(restored.predict(data), std::logic_error);
@@ -427,6 +432,105 @@ TEST_F(RegressionTest, ExplainWorks) {
 TEST_F(RegressionTest, R2AboveThreshold) {
     // Linear regression on a near-linear dataset should have good R²
     EXPECT_GT(model.metrics().r2, 0.7);
+}
+
+TEST_F(RegressionTest, VersionedSnapshotPreservesPredictionsAndFeatureState) {
+    const auto expected_predictions = model.predict(data);
+    const auto expected_importance = model.featureImportance();
+
+    const auto serialized = model.serialize();
+    EXPECT_NE(serialized.find("snapshot_format=themisdb.automl.linear-regression"),
+              std::string::npos);
+
+    const auto restored = AutoMLModel::deserialize(serialized);
+    ASSERT_TRUE(restored.isTrained());
+    EXPECT_EQ(restored.task(), AutoMLTask::REGRESSION);
+    EXPECT_EQ(restored.algorithm(), ModelAlgorithm::LINEAR_REGRESSION);
+    EXPECT_EQ(restored.predict(data), expected_predictions);
+    EXPECT_EQ(restored.featureImportance(), expected_importance);
+}
+
+TEST_F(RegressionTest, VersionedSnapshotRejectsInconsistentWeightDimensions) {
+    auto serialized = model.serialize();
+    const auto weights = serialized.find("\"weights\":[");
+    ASSERT_NE(weights, std::string::npos);
+    const auto weights_end = serialized.find(']', weights);
+    ASSERT_NE(weights_end, std::string::npos);
+    serialized.replace(weights, weights_end - weights + 1, "\"weights\":[]");
+
+    EXPECT_THROW(AutoMLModel::deserialize(serialized), std::invalid_argument);
+}
+
+TEST_F(RegressionTest, VersionedSnapshotRejectsUnknownVersion) {
+    auto serialized = model.serialize();
+    const auto version = serialized.find("snapshot_version=1");
+    ASSERT_NE(version, std::string::npos);
+    serialized.replace(version, std::string("snapshot_version=1").size(),
+                       "snapshot_version=2");
+
+    EXPECT_THROW(AutoMLModel::deserialize(serialized), std::invalid_argument);
+}
+
+TEST(AutoMLSnapshotTest, DecisionTreeClassificationRoundTripPreservesLabelsAndProbabilities) {
+    auto data = makeMulticlassData(60);
+    for (auto& point : data) {
+        std::get<std::string>(point.fields.at("label")) += "\n=class";
+    }
+    auto config = fastConfig("label");
+    config.algorithms = {ModelAlgorithm::DECISION_TREE};
+    config.max_trials = 1;
+    config.feature_engineering = true;
+
+    AutoML automl;
+    const auto trained = automl.trainClassifier(data, config);
+    const auto expected_predictions = trained.predict(data);
+    const auto expected_probabilities = trained.predictProba(data);
+
+    const auto restored = AutoMLModel::deserialize(trained.serialize());
+    ASSERT_TRUE(restored.isTrained());
+    EXPECT_EQ(restored.task(), AutoMLTask::CLASSIFICATION);
+    EXPECT_EQ(restored.algorithm(), ModelAlgorithm::DECISION_TREE);
+    EXPECT_EQ(restored.predict(data), expected_predictions);
+    EXPECT_EQ(restored.predictProba(data), expected_probabilities);
+}
+
+TEST(AutoMLSnapshotTest, DecisionTreeRegressionRoundTripPreservesPredictions) {
+    const auto data = makeRegressionData(60);
+    auto config = fastConfig("y", AutoMLTask::REGRESSION);
+    config.algorithms = {ModelAlgorithm::DECISION_TREE};
+    config.max_trials = 1;
+    config.feature_engineering = true;
+
+    AutoML automl;
+    const auto trained = automl.trainRegressor(data, config);
+    const auto expected_predictions = trained.predict(data);
+
+    const auto restored = AutoMLModel::deserialize(trained.serialize());
+    ASSERT_TRUE(restored.isTrained());
+    EXPECT_EQ(restored.task(), AutoMLTask::REGRESSION);
+    EXPECT_EQ(restored.algorithm(), ModelAlgorithm::DECISION_TREE);
+    EXPECT_EQ(restored.predict(data), expected_predictions);
+}
+
+TEST(AutoMLSnapshotTest, DecisionTreeSnapshotRejectsInvalidChildIndex) {
+    const auto data = makeBinaryData(80);
+    auto config = fastConfig("label");
+    config.algorithms = {ModelAlgorithm::DECISION_TREE};
+    config.max_trials = 1;
+    config.feature_engineering = false;
+
+    AutoML automl;
+    const auto trained = automl.trainClassifier(data, config);
+    auto serialized = trained.serialize();
+    const auto left_field = serialized.find("\"left\":");
+    ASSERT_NE(left_field, std::string::npos);
+    const auto value_start = serialized.find(':', left_field) + 1;
+    const auto value_end = serialized.find_first_of(",}", value_start);
+    ASSERT_NE(value_end, std::string::npos);
+    ASSERT_NE(serialized.substr(value_start, value_end - value_start), "-1");
+    serialized.replace(value_start, value_end - value_start, "999999");
+
+    EXPECT_THROW(AutoMLModel::deserialize(serialized), std::invalid_argument);
 }
 
 // ============================================================================

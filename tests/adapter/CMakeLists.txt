@@ -14,7 +14,6 @@ target_include_directories(module_adapter_consistency_checker_focused PRIVATE
 )
 target_link_libraries(module_adapter_consistency_checker_focused PRIVATE
     ${_adapter_checker_test_libs}
-    themis_core
     OpenSSL::Crypto
     spdlog::spdlog
     Threads::Threads

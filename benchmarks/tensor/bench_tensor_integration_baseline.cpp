@@ -6,6 +6,7 @@
 #include "tensor/compression_strategy.h"
 #include "tensor/tensor_routing_strategy.h"
 #include "tensor/tensor_redundancy_detection.h"
+#include "tensor/tensor_ingestion_bridge.h"
 
 #include <memory>
 #include <vector>
@@ -13,6 +14,69 @@
 #include <cstdint>
 
 namespace themis::tensor::bench {
+
+static TensorTrainCore makeSyntheticTrain(
+        std::uint32_t seed,
+        const std::vector<std::size_t>& mode_sizes,
+        std::size_t rank) {
+    TensorTrainCore core;
+    core.train.mode_sizes = mode_sizes;
+    core.cores.resize(mode_sizes.size());
+    for (std::size_t i = 0; i < mode_sizes.size(); ++i) {
+        auto& tt_core = core.cores[i];
+        tt_core.r_left = i == 0 ? 1 : rank;
+        tt_core.n = mode_sizes[i];
+        tt_core.r_right = i + 1 == mode_sizes.size() ? 1 : rank;
+    }
+
+    std::mt19937 rng(seed);
+    std::uniform_real_distribution<float> dist(-1.0f, 1.0f);
+    for (auto& tt_core : core.cores) {
+        tt_core.data.resize(tt_core.r_left * tt_core.n * tt_core.r_right);
+        for (auto& value : tt_core.data) {
+            value = dist(rng);
+        }
+    }
+    return core;
+}
+
+static TensorTrainCore makeSyntheticTrain(std::uint32_t seed) {
+    return makeSyntheticTrain(seed, {8u, 8u, 8u}, 2u);
+}
+
+static void BM_TensorIngestionBridge_DecomposeRankOne1024(benchmark::State& state) {
+    constexpr std::size_t side = 32;
+    std::vector<float> embedding(side * side);
+    for (std::size_t row = 0; row < side; ++row) {
+        for (std::size_t col = 0; col < side; ++col) {
+            embedding[row * side + col] =
+                static_cast<float>((row + 1) * (col + 1));
+        }
+    }
+
+    TensorIngestionBridge bridge(0.05, 32, 1.3);
+    const auto fixture = bridge.decompose(
+        embedding, "benchmark:tt-ingest", "benchmark-source", 0.05, 32);
+    if (fixture.serialized_train.empty()) {
+        state.SkipWithError("TensorIngestionBridge rejected the valid rank-one fixture");
+        return;
+    }
+    state.counters["serialized_bytes"] =
+        static_cast<double>(fixture.serialized_train.size());
+    state.counters["tt_rank"] = static_cast<double>(fixture.max_rank);
+
+    for (auto _ : state) {
+        const auto record = bridge.decompose(
+            embedding, "benchmark:tt-ingest", "benchmark-source", 0.05, 32);
+        if (record.serialized_train.empty()) {
+            state.SkipWithError("TensorIngestionBridge failed during TT decomposition");
+            break;
+        }
+        benchmark::DoNotOptimize(record);
+    }
+    state.SetItemsProcessed(state.iterations());
+}
+BENCHMARK(BM_TensorIngestionBridge_DecomposeRankOne1024)->Unit(benchmark::kMicrosecond);
 
 // ============================================================================
 // Setup Fixtures
@@ -39,34 +103,6 @@ public:
     }
 
 protected:
-    static TensorTrainCore makeSyntheticTrain(std::uint32_t seed) {
-        TensorTrainCore core;
-        core.train.mode_sizes = {8, 8, 8};
-        core.cores.resize(3);
-
-        core.cores[0].r_left = 1;
-        core.cores[0].n = 8;
-        core.cores[0].r_right = 2;
-
-        core.cores[1].r_left = 2;
-        core.cores[1].n = 8;
-        core.cores[1].r_right = 2;
-
-        core.cores[2].r_left = 2;
-        core.cores[2].n = 8;
-        core.cores[2].r_right = 1;
-
-        std::mt19937 rng(seed);
-        std::uniform_real_distribution<float> dist(-1.0f, 1.0f);
-        for (auto& tt_core : core.cores) {
-            tt_core.data.resize(tt_core.r_left * tt_core.n * tt_core.r_right);
-            for (auto& value : tt_core.data) {
-                value = dist(rng);
-            }
-        }
-        return core;
-    }
-
     void populateAdapters(int count) {
         for (int i = 0; i < count; ++i) {
             const std::string base_model_id = i == 0
@@ -81,6 +117,74 @@ protected:
     std::shared_ptr<TensorMidLayer> mid_layer_;
     std::shared_ptr<AdapterRepository> adapter_repo_;
     std::shared_ptr<TensorFingerprintGraph> fingerprint_graph_;
+};
+
+class TensorGraphSearchMatrixFixture : public benchmark::Fixture {
+public:
+    void SetUp(const ::benchmark::State& state) override {
+        graph_ = std::make_shared<TensorFingerprintGraph>();
+        query_key_ = "matrix_query:tenant0";
+
+        const auto shape_profile = state.range(2);
+        const auto rank = state.range(3);
+        if (state.range(0) <= 0 || state.range(1) <= 0 ||
+            (shape_profile != 0 && shape_profile != 1) ||
+            (rank != 2 && rank != 4)) {
+            setup_error_ = "search matrix received an unsupported size, shape, or rank";
+            return;
+        }
+
+        candidate_count_ = static_cast<std::size_t>(state.range(0));
+        tenant_count_ = static_cast<std::size_t>(state.range(1));
+        shape_profile_ = static_cast<std::size_t>(shape_profile);
+        rank_ = static_cast<std::size_t>(rank);
+        mode_sizes_ = shape_profile_ == 0
+            ? std::vector<std::size_t>{8u, 8u, 8u}
+            : std::vector<std::size_t>{4u, 8u, 16u};
+
+        const auto query_train = makeSyntheticTrain(424242, mode_sizes_, rank_);
+        if (!graph_->addAdapter(query_key_, query_train, "domain1", "matrix-query", "tenant0")) {
+            setup_error_ = "TensorFingerprintGraph rejected matrix query fixture";
+            return;
+        }
+
+        for (std::size_t i = 0; i < candidate_count_; ++i) {
+            const auto tenant_id = "tenant" + std::to_string(i % tenant_count_);
+            const auto adapter_key = "matrix_candidate:" + std::to_string(i);
+            const auto train = makeSyntheticTrain(
+                static_cast<std::uint32_t>(i + 1), mode_sizes_, rank_);
+            if (!graph_->addAdapter(adapter_key, train, "domain1", adapter_key, tenant_id)) {
+                setup_error_ = "TensorFingerprintGraph rejected matrix candidate fixture";
+                return;
+            }
+        }
+
+        const auto query_entry = graph_->entry(query_key_);
+        if (!query_entry || query_entry->fingerprint.empty()) {
+            setup_error_ = "TensorFingerprintGraph produced no matrix query fingerprint";
+            return;
+        }
+        query_fingerprint_ = query_entry->fingerprint;
+
+        exact_result_count_ = graph_->findSimilar(query_key_, 10).size();
+        fingerprint_result_count_ =
+            graph_->findSimilarByFingerprint(query_fingerprint_, 10, "tenant0").size();
+        if (exact_result_count_ == 0 || fingerprint_result_count_ == 0) {
+            setup_error_ = "TensorFingerprintGraph matrix query returned no candidates";
+        }
+    }
+
+    std::shared_ptr<TensorFingerprintGraph> graph_;
+    std::string query_key_;
+    std::vector<float> query_fingerprint_;
+    std::vector<std::size_t> mode_sizes_;
+    std::string setup_error_;
+    std::size_t candidate_count_ = 0;
+    std::size_t tenant_count_ = 0;
+    std::size_t shape_profile_ = 0;
+    std::size_t rank_ = 0;
+    std::size_t exact_result_count_ = 0;
+    std::size_t fingerprint_result_count_ = 0;
 };
 
 // ============================================================================
@@ -150,34 +254,199 @@ BENCHMARK_F(TensorPipelineFixture, MidLayerSummarization_SingleScope)(benchmark:
 
 BENCHMARK_F(TensorPipelineFixture, FingerprintGraphFindSimilar_Top10)(benchmark::State& state) {
     std::string query_key = "adapter:model:v1:query";
-    TensorTrainCore query_core = TensorPipelineFixture::makeSyntheticTrain(424242);
-    fingerprint_graph_->addAdapter(query_key, query_core, "tenant1", "domain1");
+    const TensorTrainCore query_core = makeSyntheticTrain(424242);
+    if (!fingerprint_graph_->addAdapter(query_key, query_core, "tenant1", "domain1")) {
+        state.SkipWithError("TensorFingerprintGraph rejected top-10 benchmark fixture");
+        return;
+    }
+    const auto initial_results = fingerprint_graph_->findSimilar(query_key, 10);
+    if (initial_results.empty()) {
+        state.SkipWithError("TensorFingerprintGraph top-10 fixture has no candidates");
+        return;
+    }
+    state.counters["result_count"] = static_cast<double>(initial_results.size());
     
     for (auto _ : state) {
         auto results = fingerprint_graph_->findSimilar(query_key, 10);
+        if (results.size() != initial_results.size()) {
+            state.SkipWithError("TensorFingerprintGraph top-10 result count changed");
+            break;
+        }
         benchmark::DoNotOptimize(results);
     }
+    state.SetItemsProcessed(state.iterations());
 }
 
 BENCHMARK_F(TensorPipelineFixture, FingerprintGraphFindSimilar_Top100)(benchmark::State& state) {
     std::string query_key = "adapter:model:v1:query";
-    TensorTrainCore query_core;
-    fingerprint_graph_->addAdapter(query_key, query_core, "tenant1", "domain1");
+    const TensorTrainCore query_core = makeSyntheticTrain(424243);
+    if (!fingerprint_graph_->addAdapter(query_key, query_core, "tenant1", "domain1")) {
+        state.SkipWithError("TensorFingerprintGraph rejected top-100 benchmark fixture");
+        return;
+    }
+    const auto initial_results = fingerprint_graph_->findSimilar(query_key, 100);
+    if (initial_results.empty()) {
+        state.SkipWithError("TensorFingerprintGraph top-100 fixture has no candidates");
+        return;
+    }
+    state.counters["result_count"] = static_cast<double>(initial_results.size());
     
     for (auto _ : state) {
         auto results = fingerprint_graph_->findSimilar(query_key, 100);
+        if (results.size() != initial_results.size()) {
+            state.SkipWithError("TensorFingerprintGraph top-100 result count changed");
+            break;
+        }
         benchmark::DoNotOptimize(results);
     }
+    state.SetItemsProcessed(state.iterations());
 }
 
+BENCHMARK_F(TensorPipelineFixture, FingerprintGraphFindSimilarByFingerprint_Top10)(
+        benchmark::State& state) {
+    const std::string query_key = "adapter:model:v1:fingerprint_query";
+    const TensorTrainCore query_core = makeSyntheticTrain(424244);
+    if (!fingerprint_graph_->addAdapter(query_key, query_core, "tenant1", "domain1")) {
+        state.SkipWithError("TensorFingerprintGraph rejected fingerprint query fixture");
+        return;
+    }
+
+    const auto query_entry = fingerprint_graph_->entry(query_key);
+    if (!query_entry || query_entry->fingerprint.empty()) {
+        state.SkipWithError("TensorFingerprintGraph produced no query fingerprint");
+        return;
+    }
+
+    const auto initial_results = fingerprint_graph_->findSimilarByFingerprint(
+        query_entry->fingerprint, 10, "tenant1");
+    if (initial_results.empty()) {
+        state.SkipWithError("TensorFingerprintGraph fingerprint query has no candidates");
+        return;
+    }
+    state.counters["result_count"] = static_cast<double>(initial_results.size());
+
+    for (auto _ : state) {
+        const auto results = fingerprint_graph_->findSimilarByFingerprint(
+            query_entry->fingerprint, 10, "tenant1");
+        if (results.size() != initial_results.size()) {
+            state.SkipWithError("TensorFingerprintGraph fingerprint result count changed");
+            break;
+        }
+        benchmark::DoNotOptimize(results);
+    }
+    state.SetItemsProcessed(state.iterations());
+}
+
+BENCHMARK_DEFINE_F(TensorGraphSearchMatrixFixture, ExactTop10)(benchmark::State& state) {
+    if (!setup_error_.empty()) {
+        state.SkipWithError(setup_error_.c_str());
+        return;
+    }
+
+    state.counters["candidate_count"] = static_cast<double>(candidate_count_);
+    state.counters["tenant_count"] = static_cast<double>(tenant_count_);
+    state.counters["shape_profile"] = static_cast<double>(shape_profile_);
+    state.counters["mode_dim_0"] = static_cast<double>(mode_sizes_[0]);
+    state.counters["mode_dim_1"] = static_cast<double>(mode_sizes_[1]);
+    state.counters["mode_dim_2"] = static_cast<double>(mode_sizes_[2]);
+    state.counters["tt_rank"] = static_cast<double>(rank_);
+    state.counters["result_count"] = static_cast<double>(exact_result_count_);
+    for (auto _ : state) {
+        const auto results = graph_->findSimilar(query_key_, 10);
+        if (results.size() != exact_result_count_) {
+            state.SkipWithError("TensorFingerprintGraph exact result count changed");
+            break;
+        }
+        benchmark::DoNotOptimize(results);
+    }
+    state.SetItemsProcessed(state.iterations());
+}
+
+BENCHMARK_REGISTER_F(TensorGraphSearchMatrixFixture, ExactTop10)
+    ->Args({1000, 1, 0, 2})
+    ->Args({1000, 10, 0, 2})
+    ->Args({10000, 1, 0, 2})
+    ->Args({10000, 10, 0, 2})
+    ->Args({50000, 1, 0, 2})
+    ->Args({50000, 10, 0, 2})
+    ->Args({1000, 1, 0, 4})
+    ->Args({1000, 1, 1, 2})
+    ->Args({1000, 1, 1, 4})
+    ->Args({1000, 10, 0, 4})
+    ->Args({1000, 10, 1, 2})
+    ->Args({1000, 10, 1, 4})
+    ->Args({10000, 1, 0, 4})
+    ->Args({10000, 1, 1, 2})
+    ->Args({50000, 1, 0, 4})
+    ->Args({50000, 1, 1, 2})
+    ->Unit(benchmark::kMicrosecond);
+
+BENCHMARK_DEFINE_F(TensorGraphSearchMatrixFixture, FingerprintTop10)(
+        benchmark::State& state) {
+    if (!setup_error_.empty()) {
+        state.SkipWithError(setup_error_.c_str());
+        return;
+    }
+
+    state.counters["candidate_count"] = static_cast<double>(candidate_count_);
+    state.counters["tenant_count"] = static_cast<double>(tenant_count_);
+    state.counters["shape_profile"] = static_cast<double>(shape_profile_);
+    state.counters["mode_dim_0"] = static_cast<double>(mode_sizes_[0]);
+    state.counters["mode_dim_1"] = static_cast<double>(mode_sizes_[1]);
+    state.counters["mode_dim_2"] = static_cast<double>(mode_sizes_[2]);
+    state.counters["tt_rank"] = static_cast<double>(rank_);
+    state.counters["result_count"] = static_cast<double>(fingerprint_result_count_);
+    for (auto _ : state) {
+        const auto results = graph_->findSimilarByFingerprint(
+            query_fingerprint_, 10, "tenant0");
+        if (results.size() != fingerprint_result_count_) {
+            state.SkipWithError("TensorFingerprintGraph fingerprint result count changed");
+            break;
+        }
+        benchmark::DoNotOptimize(results);
+    }
+    state.SetItemsProcessed(state.iterations());
+}
+
+BENCHMARK_REGISTER_F(TensorGraphSearchMatrixFixture, FingerprintTop10)
+    ->Args({1000, 1, 0, 2})
+    ->Args({1000, 10, 0, 2})
+    ->Args({10000, 1, 0, 2})
+    ->Args({10000, 10, 0, 2})
+    ->Args({50000, 1, 0, 2})
+    ->Args({50000, 10, 0, 2})
+    ->Args({1000, 1, 0, 4})
+    ->Args({1000, 1, 1, 2})
+    ->Args({1000, 1, 1, 4})
+    ->Args({1000, 10, 0, 4})
+    ->Args({1000, 10, 1, 2})
+    ->Args({1000, 10, 1, 4})
+    ->Args({10000, 1, 0, 4})
+    ->Args({10000, 1, 1, 2})
+    ->Args({50000, 1, 0, 4})
+    ->Args({50000, 1, 1, 2})
+    ->Unit(benchmark::kMicrosecond);
+
 BENCHMARK_F(TensorPipelineFixture, FingerprintGraphAddAdapter)(benchmark::State& state) {
+    const TensorTrainCore core = makeSyntheticTrain(42);
     int counter = 0;
     for (auto _ : state) {
         std::string key = "bench_adapter:" + std::to_string(counter++);
-        TensorTrainCore core;
-        fingerprint_graph_->addAdapter(key, core, "tenant1", "domain1");
+        if (!fingerprint_graph_->addAdapter(key, core, "tenant1", "domain1")) {
+            state.SkipWithError("TensorFingerprintGraph rejected add benchmark fixture");
+            break;
+        }
         benchmark::DoNotOptimize(key);
+
+        state.PauseTiming();
+        const bool removed = fingerprint_graph_->removeAdapter(key);
+        state.ResumeTiming();
+        if (!removed) {
+            state.SkipWithError("TensorFingerprintGraph failed add benchmark cleanup");
+            break;
+        }
     }
+    state.SetItemsProcessed(state.iterations());
 }
 
 // ============================================================================
@@ -185,20 +454,49 @@ BENCHMARK_F(TensorPipelineFixture, FingerprintGraphAddAdapter)(benchmark::State&
 // ============================================================================
 
 BENCHMARK_F(TensorPipelineFixture, AdapterRepositoryStore)(benchmark::State& state) {
-    int counter = 0;
+    const std::string key = "store_adapter:overwrite";
+    const TensorTrainCore core = makeSyntheticTrain(42);
+    if (!adapter_repo_->store("domain1", key, core)) {
+        state.SkipWithError("AdapterRepository::store rejected benchmark fixture");
+        return;
+    }
+
     for (auto _ : state) {
-        std::string key = "store_adapter:" + std::to_string(counter++);
-        TensorTrainCore core;
-        (void)adapter_repo_->store("tenant1", "domain1", key, core);
+        if (!adapter_repo_->store("tenant1", "domain1", key, core)) {
+            state.SkipWithError("AdapterRepository::store failed during overwrite");
+            break;
+        }
         benchmark::DoNotOptimize(key);
     }
+    state.SetItemsProcessed(state.iterations());
 }
 
 BENCHMARK_F(TensorPipelineFixture, AdapterRepositoryFindSimilar)(benchmark::State& state) {
+    const auto registered_adapters = adapter_repo_->listAdapters();
+    if (registered_adapters.size() != 1000) {
+        state.SkipWithError("AdapterRepository fixture did not register 1000 adapters");
+        return;
+    }
+
+    const auto initial_results =
+        adapter_repo_->findSimilarAdapters("domain1", "model", 50);
+    if (initial_results.empty()) {
+        state.SkipWithError("AdapterRepository similarity fixture returned no results");
+        return;
+    }
+    state.counters["candidate_count"] =
+        static_cast<double>(registered_adapters.size());
+    state.counters["result_count"] = static_cast<double>(initial_results.size());
+
     for (auto _ : state) {
         auto results = adapter_repo_->findSimilarAdapters("domain1", "model", 50);
+        if (results.size() != initial_results.size()) {
+            state.SkipWithError("AdapterRepository similarity result count changed");
+            break;
+        }
         benchmark::DoNotOptimize(results);
     }
+    state.SetItemsProcessed(state.iterations());
 }
 
 // ============================================================================
@@ -293,10 +591,25 @@ static void BM_RoutingStrategy_QualityBased(benchmark::State& state) {
     ctx.scope_id = "domain1";
     ctx.recall_target = 0.95;
 
+    const auto fixture_decision =
+        strategy.route(summaries, summaries.size(), 1.0f, ctx);
+    if (fixture_decision.primary_target.empty() ||
+        fixture_decision.reason_code.empty()) {
+        state.SkipWithError("QualityBasedRouting returned an incomplete decision");
+        return;
+    }
+    state.counters["input_summary_count"] = static_cast<double>(summaries.size());
+    state.counters["decision_count"] = 1.0;
+
     for (auto _ : state) {
         auto decision = strategy.route(summaries, summaries.size(), 1.0f, ctx);
+        if (decision.primary_target.empty() || decision.reason_code.empty()) {
+            state.SkipWithError("QualityBasedRouting returned an incomplete decision");
+            break;
+        }
         benchmark::DoNotOptimize(decision);
     }
+    state.SetItemsProcessed(state.iterations());
 }
 BENCHMARK(BM_RoutingStrategy_QualityBased)->Unit(benchmark::kMicrosecond);
 
@@ -316,10 +629,30 @@ static void BM_RoutingStrategy_ShardAware(benchmark::State& state) {
     ctx.shard_aware = true;
     ctx.recall_target = 0.95;
 
+    const auto fixture_decision =
+        strategy.route(summaries, summaries.size(), 1.0f, ctx);
+    if (fixture_decision.primary_target.empty() ||
+        fixture_decision.reason_code.empty() ||
+        fixture_decision.shard_hints.size() != summaries.size()) {
+        state.SkipWithError("ShardAwareRouting returned incomplete shard hints");
+        return;
+    }
+    state.counters["input_summary_count"] = static_cast<double>(summaries.size());
+    state.counters["decision_count"] = 1.0;
+    state.counters["shard_hint_count"] =
+        static_cast<double>(fixture_decision.shard_hints.size());
+
     for (auto _ : state) {
         auto decision = strategy.route(summaries, summaries.size(), 1.0f, ctx);
+        if (decision.primary_target.empty() ||
+            decision.reason_code.empty() ||
+            decision.shard_hints.size() != summaries.size()) {
+            state.SkipWithError("ShardAwareRouting returned incomplete shard hints");
+            break;
+        }
         benchmark::DoNotOptimize(decision);
     }
+    state.SetItemsProcessed(state.iterations());
 }
 BENCHMARK(BM_RoutingStrategy_ShardAware)->Unit(benchmark::kMicrosecond);
 

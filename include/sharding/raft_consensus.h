@@ -20,6 +20,7 @@
 #include <future>
 #include <atomic>
 #include <condition_variable>
+#include <cstddef>
 
 namespace themisdb {
 namespace sharding {
@@ -127,7 +128,15 @@ public:
      */
     explicit RaftConsensus(const Config& config);
 
-    /** @brief Stop background threads and release owned resources. */
+    /**
+     * @brief Stop background threads and release owned resources.
+     * @note Stop fences new proposals and blocks until all admitted proposals
+     *       and background callbacks have finished. Admitted proposals may
+     *       complete while shutdown drains, but none can commit or report
+     *       success after stop() returns. Transport and apply callbacks must
+     *       enforce finite per-call deadlines and must not call start() or
+     *       stop() on this consensus object.
+     */
     ~RaftConsensus();
     
     // Prevent copying
@@ -135,12 +144,12 @@ public:
     RaftConsensus& operator=(const RaftConsensus&) = delete;
     
     /**
-     * @brief Start consensus protocol
+     * @brief Start consensus protocol and re-enable proposals after stop().
      */
     void start();
     
     /**
-     * @brief Stop consensus protocol
+     * @brief Fence proposals, stop workers, and drain all in-flight activity.
      */
     void stop();
     
@@ -148,6 +157,8 @@ public:
      * @brief Propose a new log entry (leader only)
      * @param command Command to replicate
      * @return Future that resolves when entry is committed or fails
+     * @note Proposals remain permitted before the first start() call. A
+     *       proposal after stop() is rejected until start() re-enables them.
      */
     std::future<bool> propose(const std::string& command);
 
@@ -166,8 +177,11 @@ public:
      *       must return success only after the follower durably stores the request's verified
      *       prefix. This contract does not itself provide network transport or safe membership
      *       changes. Multi-node proposals require a healthy durable journal on the leader and
-     *       fail closed without one or without a callback.
-     *       A proposal is not reported committed if its leadership or term changed.
+     *       fail closed without one or without a callback. Callbacks must enforce finite
+     *       per-call deadlines and must not call start() or stop() on this object. Shutdown
+     *       rejects a proposal if it closes admission before append; an already-appended
+     *       proposal may finish while stop() drains it. Leadership or term changes still
+     *       prevent commit reporting.
      */
     [[nodiscard]] std::optional<uint64_t> proposeWithIndex(const std::string& command);
     
@@ -383,6 +397,31 @@ private:
     std::condition_variable cv_ = {};
     std::mutex cv_mutex_;                            ///< Wait mutex for worker thread sleep/wake.
 
+    // Lifecycle methods serialize thread ownership. lifecycle_mutex_ also
+    // protects proposal admission/draining; when both are needed, acquire it
+    // before replica_mutex_.
+    std::mutex lifecycle_operation_mutex_;
+    std::mutex lifecycle_mutex_;
+    std::condition_variable lifecycle_cv_;
+    bool proposals_enabled_{true};  ///< Initially permits the existing pre-start proposal behavior.
+    size_t in_flight_proposals_{0};
+
+    class InFlightProposalGuard {
+    public:
+        explicit InFlightProposalGuard(RaftConsensus& owner) : owner_(owner) {}
+        ~InFlightProposalGuard();
+        void activate() { active_ = true; }
+        InFlightProposalGuard(const InFlightProposalGuard&) = delete;
+        InFlightProposalGuard& operator=(const InFlightProposalGuard&) = delete;
+
+    private:
+        RaftConsensus& owner_;
+        bool active_{false};
+    };
+
+    bool beginProposal();
+    void finishProposal();
+    std::optional<uint64_t> proposeWithIndexAdmitted(const std::string& command);
     void latchLocalFailureLocked();
     void latchLocalFailure();
     

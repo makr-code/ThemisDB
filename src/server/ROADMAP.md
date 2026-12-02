@@ -46,6 +46,34 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   Measured coverage and full enabled-transport CI evidence remain acceptance
   requirements; do not infer them from registration or workflow changes.
 
+- [ ] **P0: Propagate one verified principal and tenant through every HTTP handler**
+  (Target: v2.5.0). Route dispatch currently authenticates or applies scope
+  policy at separate locations, while handlers reparse auth headers or use
+  caller-selected tenant/user identity. Build one immutable request context
+  from the successful trusted ingress decision and pass it to entity/query/AQL,
+  transaction, vector, temporal, timeseries, CDC, graph, RAG and admin paths.
+  Header/body values may affect operation parameters only; they must not replace
+  verified identity, tenant, provider or scopes.
+  Acceptance: cross-principal/tenant resource reads and writes, revoked
+  credentials, tenant mismatch, missing context, auth-disabled behavior and
+  admin bypass are tested through real HTTP dispatch. Denied or invalid
+  requests perform no RocksDB read/scan/write and do not alter CDC, rate-limit,
+  quota or in-flight counters. Collection/table/series/vector/CDC partition
+  authorization is part of the selected handler contract; route scope alone is
+  not sufficient for a resource denial.
+
+- [ ] **P0: Move tenant quota admission behind verified principal resolution**
+  (Target: v2.5.0). The HTTP gateway may acquire a tenant connection/query
+  quota before bearer/auth policy has resolved the caller. A forged or denied
+  `X-Tenant-ID` can therefore consume another tenant's quota or receive a
+  quota/admission response before 401/403 identity mapping.
+  Acceptance: missing, malformed and foreign tenant headers, invalid/expired
+  tokens and exhausted/available tenant quotas are permuted through real
+  ingress. No denied request increments connection/query counters or creates
+  a retained tenant/session entry; denied identity and quota outcomes are
+  stable and observable. Coordinate the implementation with
+  [SEC-13](#in-progress) and add a 2xx/4xx/503 response matrix.
+
 ### RocksDB startup configuration
 
 - [ ] **P0: Wire storage durability settings through server bootstrap (SVR-DB-01)**
@@ -619,6 +647,19 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
 - [x] Residual runtime gap: `DELETE /api/v1/vector-index/{index}/rope/config` now disables rotary embeddings at runtime, and the stats path already uses real rotation metrics from `VectorIndexManager` (Target: Q4 2026 → Completed 2026-08-31)
 - [x] Residual request-validation gap: replace `validateJsonStub()` in `http_server.cpp` for content-import, PKI-sign, and PKI-verify routes with explicit schema validation entrypoints (Target: Q4 2026)
 - [~] Residual SQL-wire safety gap: tighten prepared-statement parameter handling in `postgres_session.cpp` with typed validation and placeholder-safe binding while deeper protocol-level bind execution remains open (Target: Q4 2026)
+- [ ] **SVR-VECTOR-QUERY-01: Bound direct `/vector/search` work and pagination**
+  (Target: v2.5.0). The route expands cursor requests to `k + offset + 1`,
+  reruns the manager search for every page, and has no checked upper bound or
+  arithmetic-overflow contract for `k` or the offset. Cursor parse exceptions
+  reset to offset zero, and `stoull` is not checked for a fully numeric input.
+  Define bounded `k`, cursor and result-memory limits, reject
+  malformed/overflowing cursors, and document snapshot/stability semantics
+  across repeated searches. Acceptance: focused HTTP tests cover maximum and
+  oversized `k`, invalid and overflowing cursors, stable page
+  membership, backend/manager errors, expired deadlines and cancellation during
+  search and serialization. Coordinate backend fallback and empty-cache
+  completeness with [index](../index/ROADMAP.md). Measure p50/p95/p99 and peak
+  response materialization before claiming a pagination performance improvement.
 - [x] Residual deployment gap: unsupported non-Linux MCP stdio transport in `mcp_server.cpp` is now explicitly self-disabled and documented unless a `StdioReadFn` is injected; native platform implementation still remains future work (Target: Q4 2026 → Completed 2026-08-31)
 - [ ] Plugin-based server adapter loading with signature validation and rollback guardrails (Target: Q4 2026)
 - [ ] Cluster-wide distributed rate-limit state hardening for mixed-node latency profiles (Target: Q4 2026)

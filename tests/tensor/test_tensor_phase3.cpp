@@ -61,7 +61,7 @@
  *   TBO-11  build(GREENS_FUNCTION, {4}) succeeds when GreensTransformFn is set (stub #268)
  *   TBO-12  clearRadonTransformFn() reverts build(RADON) to throwing (stub #268)
  *
- * AdapterRepository — AR-01..AR-12
+ * AdapterRepository — AR-01..AR-12, AR-17..AR-18
  *   AR-01  store() + loadAdapter() round-trip: valid=true and cores match
  *   AR-02  loadAdapter() for unknown domain returns valid=false
  *   AR-03  listDomains() returns all stored domains (deduplicated, sorted)
@@ -74,16 +74,20 @@
  *   AR-10  remove() also deregisters the adapter from the fingerprint graph
  *   AR-11  findSimilarAdapters() respects k limit (returns at most k results)
  *   AR-12  findSimilarAdapters() returns empty for an adapter unknown to graph
+ *   AR-17  explicit-tenant core store rejects mismatches and stores matching tenant
+ *   AR-18  serialized store rejects mismatches/malformed bytes and round-trips valid data
  *
- * TensorFingerprintGraph — TFG-01..TFG-09
+ * TensorFingerprintGraph — TFG-01..TFG-10
  *   TFG-01  addAdapter() registers the entry; size() increases
  *   TFG-02  entry() returns the stored FingerprintEntry with correct metadata
  *   TFG-03  findSimilar() returns key_b as most similar to key_a (near-identical trains)
  *   TFG-04  findSimilar() excludes the query adapter itself from results
  *   TFG-05  removeAdapter() removes the entry; second remove returns false
  *   TFG-06  findSimilarByFingerprint() respects tenant_id filter
+ *   TFG-07  findSimilar() exact TT cosine score matches TTDecomposer reference
  *   TFG-08  findSimilar() uses ExactSimilarityFn override when set
  *   TFG-09  findSimilarByFingerprint() treats missing dims as zero-padded
+ *   TFG-10  findSimilar() ranking and scores match dense cosine reference
  *
  * TensorRAGPipeline — TRPL-01..TRPL-11
  *   TRPL-01  step() returns should_retrieve=false for a confident token (large gap, high log-prob)
@@ -137,6 +141,7 @@
 #include <gtest/gtest.h>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <numeric>
@@ -1012,6 +1017,42 @@ TEST(AdapterRepository, AR05_tenant_isolation) {
     EXPECT_TRUE(repoA.loadAdapter("legal", "llama3-8b").valid);
 }
 
+TEST(AdapterRepository, ExplicitTenantCoreStoreRejectsMismatchedTenant) {
+    auto backend = std::make_shared<InMemoryTensorBackend>();
+    AdapterRepository repo(backend, "tenant1");
+    TensorTrainCore core;
+    core.train = makeAdapterTrain();
+
+    EXPECT_FALSE(repo.store("tenant2", "legal", "foreign", core));
+    EXPECT_FALSE(repo.loadAdapter("legal", "foreign").valid);
+    EXPECT_EQ(repo.stats().total_adapters, 0u);
+
+    ASSERT_TRUE(repo.store("tenant1", "legal", "local", core));
+    EXPECT_TRUE(repo.loadAdapter("legal", "local").valid);
+}
+
+TEST(AdapterRepository, SerializedStoreDeserializesAndEnforcesTenant) {
+    auto backend = std::make_shared<InMemoryTensorBackend>();
+    AdapterRepository repo(backend, "tenant1");
+    const auto train = makeAdapterTrain();
+    const auto payload = train.serialize();
+    ASSERT_FALSE(payload.empty());
+    std::string serialized_train(payload.size(), '\0');
+    std::memcpy(serialized_train.data(), payload.data(), payload.size());
+
+    EXPECT_FALSE(repo.store("tenant2", "legal", "foreign", serialized_train));
+    EXPECT_FALSE(repo.loadAdapter("legal", "foreign").valid);
+    EXPECT_FALSE(repo.store("tenant1", "legal", "malformed", "not-a-train"));
+    EXPECT_FALSE(repo.loadAdapter("legal", "malformed").valid);
+
+    ASSERT_TRUE(repo.store("tenant1", "legal", "serialized", serialized_train));
+    const auto loaded = repo.loadAdapter("legal", "serialized");
+    ASSERT_TRUE(loaded.valid);
+    ASSERT_EQ(loaded.train.cores.size(), train.cores.size());
+    EXPECT_EQ(loaded.train.cores.front().data, train.cores.front().data);
+    EXPECT_EQ(repo.stats().total_adapters, 1u);
+}
+
 // AR-06: listDomains() returns empty vector for empty repository
 TEST(AdapterRepository, AR06_empty_repository_listDomains) {
     auto backend = std::make_shared<InMemoryTensorBackend>();
@@ -1281,6 +1322,26 @@ static TTTrain makeTFGTrain(float fill_value = 1.0f) {
     return train;
 }
 
+static TTTrain makeTFGTrainFromDense(const std::vector<float>& values) {
+    TensorTrainConfig cfg;
+    cfg.max_rank = 4;
+    cfg.eps = 0.0;
+    TensorTrainDecomposer decomposer;
+    return decomposer.decompose(values, {4u, 4u}, cfg).first;
+}
+
+static float denseCosine(const std::vector<float>& lhs, const std::vector<float>& rhs) {
+    double dot = 0.0;
+    double lhs_norm_sq = 0.0;
+    double rhs_norm_sq = 0.0;
+    for (std::size_t i = 0; i < lhs.size(); ++i) {
+        dot += static_cast<double>(lhs[i]) * rhs[i];
+        lhs_norm_sq += static_cast<double>(lhs[i]) * lhs[i];
+        rhs_norm_sq += static_cast<double>(rhs[i]) * rhs[i];
+    }
+    return static_cast<float>(dot / std::sqrt(lhs_norm_sq * rhs_norm_sq));
+}
+
 // TFG-01: addAdapter registers the entry; size increases
 TEST(AdapterRepository, RejectsInvalidTrainBeforeReplacingStoredAdapter) {
     auto backend = std::make_shared<InMemoryTensorBackend>();
@@ -1439,6 +1500,33 @@ TEST(TensorFingerprintGraph, TFG07_findSimilar_uses_exact_tt_cosine_score) {
     const float expected =
         static_cast<float>(TensorTrainDecomposer::cosineSimilarity(train_q, train_b));
     EXPECT_NEAR(results[0].score, expected, 1e-5f);
+}
+
+// TFG-10: exact graph search agrees with an independent dense cosine reference.
+TEST(TensorFingerprintGraph, TFG10_findSimilar_matches_dense_reference) {
+    std::vector<float> dense_query(16);
+    std::vector<float> dense_near(16);
+    std::vector<float> dense_far(16);
+    for (std::size_t i = 0; i < dense_query.size(); ++i) {
+        dense_query[i] = static_cast<float>(i + 1);
+        dense_near[i] = dense_query[i] + (i % 2 == 0 ? 0.1f : -0.2f);
+        dense_far[i] = -dense_query[i] + (i % 3 == 0 ? 0.3f : 0.0f);
+    }
+
+    const auto train_query = makeTFGTrainFromDense(dense_query);
+    const auto train_near = makeTFGTrainFromDense(dense_near);
+    const auto train_far = makeTFGTrainFromDense(dense_far);
+    TensorFingerprintGraph graph;
+    ASSERT_TRUE(graph.addAdapter("dense_query", train_query, "legal", "model", "tenant"));
+    ASSERT_TRUE(graph.addAdapter("dense_near", train_near, "legal", "model", "tenant"));
+    ASSERT_TRUE(graph.addAdapter("dense_far", train_far, "legal", "model", "tenant"));
+
+    const auto results = graph.findSimilar("dense_query", 2);
+    ASSERT_EQ(results.size(), 2u);
+    EXPECT_EQ(results[0].adapter_key, "dense_near");
+    EXPECT_EQ(results[1].adapter_key, "dense_far");
+    EXPECT_NEAR(results[0].score, denseCosine(dense_query, dense_near), 1e-4f);
+    EXPECT_NEAR(results[1].score, denseCosine(dense_query, dense_far), 1e-4f);
 }
 
 // TFG-08: findSimilar() uses ExactSimilarityFn override when configured.

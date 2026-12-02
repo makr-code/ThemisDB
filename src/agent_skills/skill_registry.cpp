@@ -503,6 +503,13 @@ std::shared_ptr<const SkillRegistry::Snapshot> SkillRegistry::snapshot() const {
             ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
             "at least one root and positive file-size limits are required");
     }
+    if (options_.max_instruction_bytes >
+        std::numeric_limits<std::size_t>::max() - options_.max_frontmatter_bytes) {
+        return skillError<std::size_t>(
+            ErrorCode::ERR_UTIL_INVALID_ARGUMENT, "configured size limits overflow");
+    }
+    const auto maximum_manifest_bytes =
+        options_.max_frontmatter_bytes + options_.max_instruction_bytes;
 
     std::map<std::string, SkillDescriptor> discovered;
     for (const auto& configured_root : options_.roots) {
@@ -574,16 +581,6 @@ std::shared_ptr<const SkillRegistry::Snapshot> SkillRegistry::snapshot() const {
                     if (!parsed) {
                         return ::tl::unexpected(parsed.error());
                     }
-                    if (options_.max_instruction_bytes >
-                        std::numeric_limits<std::size_t>::max() -
-                            options_.max_frontmatter_bytes) {
-                        return skillError<std::size_t>(
-                            ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
-                            "configured size limits overflow");
-                    }
-                    const auto maximum_manifest_bytes =
-                        options_.max_frontmatter_bytes +
-                        options_.max_instruction_bytes;
                     auto manifest_contents = readLimitedFile(
                         canonical_manifest,
                         maximum_manifest_bytes,

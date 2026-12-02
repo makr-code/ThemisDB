@@ -120,6 +120,14 @@ bool MetadataShard::initialize() {
         return false;
     }
 
+    if (config_.enable_persistence && config_.enforce_strong_consistency) {
+        initialization_error_ =
+            "persistent strong-consistency metadata lacks a durable consensus/replay contract";
+        spdlog::error("MetadataShard {} cannot initialize: {}",
+                      config_.shard_id, initialization_error_);
+        return false;
+    }
+
     if (wal_ && !wal_->initialize()) {
         initialization_error_ = "MetadataWAL initialization or startup replay failed";
         spdlog::error("Failed to initialize MetadataShard WAL; shard will not start");
@@ -248,7 +256,7 @@ std::optional<MetadataEntry> MetadataShard::get(
  * @param[in] key Input parameter.
  * @param[in] value Input parameter.
  * @return True when the operation succeeds.
- * @details Calls: fetch_add(), std::chrono::system_clock::now(), logPut(), shouldCreateSnapshot(), spdlog::info(), createPeriodicSnapshot(), spdlog::warn(), what().
+ * @details Writes the WAL before consensus and local application.
  */
 bool MetadataShard::put(
     MetadataPartitionKey partition,
@@ -279,10 +287,10 @@ bool MetadataShard::put(
             wal_->logPut(partition, key, value, entry.version);
             uint64_t ops = ++operations_since_snapshot_;
             
-            // Check if we should create a snapshot
-            if (wal_->shouldCreateSnapshot(ops)) {
-                spdlog::info("Triggering metadata snapshot creation after {} operations", ops);
-                createPeriodicSnapshot();
+            if (config_.snapshot_interval != 0 &&
+                ops == config_.snapshot_interval) {
+                spdlog::warn("Metadata snapshot interval reached; snapshot creation "
+                             "is disabled until a durable WAL anchor is available");
             }
         } catch (const std::exception& e) {
             spdlog::error("Failed to log metadata PUT to WAL: {}", e.what());
@@ -771,39 +779,11 @@ size_t MetadataShardRouter::hashKey(const std::string& key) const {
 
 // Phase 2.2: Recovery and Snapshot methods
 
-/**
- * @brief Create Periodic Snapshot.
- * @return True when the operation succeeds.
- * @details Calls: lock(), createSnapshot(), has_value(), store(), spdlog::info(), value(), spdlog::error(), what().
- */
 bool MetadataShard::createPeriodicSnapshot() {
     std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
-    if (!initialized_.load() || !wal_ || !snapshot_manager_) {
-        return false;
-    }
-    
-    try {
-        std::lock_guard<std::mutex> lock(storage_mutex_);
-        
-        // Create snapshot
-        auto snapshot_id = snapshot_manager_->createSnapshot(
-            config_.shard_id,
-            last_applied_lsn_,
-            storage_
-        );
-        
-        if (snapshot_id.has_value()) {
-            // Reset operations counter
-            operations_since_snapshot_.store(0);
-            spdlog::info("Created metadata snapshot: id={}", snapshot_id.value());
-            return true;
-        }
-        
-        return false;
-    } catch (const std::exception& e) {
-        spdlog::error("Exception creating metadata snapshot: {}", e.what());
-        return false;
-    }
+    spdlog::error("Metadata snapshot creation is disabled: a durable WAL anchor "
+                  "is not available for shard {}", config_.shard_id);
+    return false;
 }
 
 /**
@@ -820,41 +800,16 @@ bool MetadataShard::recoverFromWAL() {
     try {
         spdlog::info("Starting metadata recovery for shard {}", config_.shard_id);
         
-        // Step 1: Load latest snapshot
-        auto snapshot_ids = snapshot_manager_->listSnapshots();
-        auto snapshot = snapshot_ids.empty()
-                            ? std::optional<MetadataSnapshot>{}
-                            : snapshot_manager_->loadLatestSnapshot();
-        if (!snapshot_ids.empty() && !snapshot.has_value()) {
-            throw std::runtime_error("latest metadata snapshot is unreadable or corrupt");
+        // Existing snapshots lack a crash-durable binding to their WAL prefix.
+        // Neither their checksum nor an LSN proves that they contain that prefix.
+        if (!snapshot_manager_->listSnapshots().empty()) {
+            throw std::runtime_error(
+                "metadata snapshot has no verified durable WAL anchor; "
+                "recovery requires operator investigation");
         }
-        if (snapshot.has_value()) {
-            spdlog::info("Loaded metadata snapshot: id={}, entries={}",
-                        snapshot->snapshot_id,
-                        snapshot->total_entries);
-            
-            // Restore state from snapshot
-            std::lock_guard<std::mutex> lock(storage_mutex_);
-            storage_.clear();
-            
-            for (const auto& [partition_key, entries] : snapshot->partitions) {
-                std::map<std::string, MetadataEntry> partition_entries = {};
 
-                for (const auto& [key, value_json] : entries) {
-                    MetadataEntry entry = MetadataEntry::fromJson(value_json);
-                    partition_entries[key] = entry;
-                }
-                storage_[partition_key] = partition_entries;
-            }
-            
-            last_applied_lsn_ = snapshot->last_applied_lsn;
-            spdlog::info("Restored {} partitions from snapshot",storage_.size());
-        } else {
-            spdlog::info("No snapshot found, starting with empty metadata");
-            last_applied_lsn_ = LSN(0, 0);
-        }
-        
-        // Step 2: Replay WAL from last_applied_lsn
+        last_applied_lsn_ = LSN(0, 0);
+        // readEntries rejects an evicted prefix rather than returning a suffix.
         auto wal_entries = wal_->readEntries(last_applied_lsn_);
         spdlog::info("Replaying {} WAL entries from LSN ({}, {})",
                     wal_entries.size(),

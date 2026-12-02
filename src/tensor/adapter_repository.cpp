@@ -623,13 +623,6 @@ AdapterRepository::findSimilarAdapters(const std::string& domain,
         frontdoor = ann_frontdoor_;
     }
 
-    // Diagnostic: always emit that this function was called so tests can
-    // verify whether the injected exact-similarity override was considered.
-    try {
-        std::fprintf(stderr, "[AR] findSimilarAdapters called key='%s' k=%llu graph_present=%d\n",
-                 key.c_str(), static_cast<unsigned long long>(k), (graph ? 1 : 0));
-    } catch (...) {}
-
     // Delegate to injected exact-similarity backend when available (BRIDGE_REF #266).
     ExactSimilarityFn exact_fn_copy;
     {
@@ -639,8 +632,6 @@ AdapterRepository::findSimilarAdapters(const std::string& domain,
     if (exact_fn_copy) {
         try {
             auto results = exact_fn_copy(key, k, backend_);
-            std::fprintf(stderr, "[AR] exactSimilarityFn present for key='%s' -> returned=%llu\n",
-                         key.c_str(), static_cast<unsigned long long>(results.size()));
             if (frontdoor) {
                 index::AnnQueryContext context;
                 context.scope_id = key;

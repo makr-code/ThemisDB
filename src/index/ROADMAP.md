@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-02"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -189,6 +189,19 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   claim; normal empty results, cancellation and valid candidates retain their
   specified behavior. Coordinate with the existing generation/publication
   work below; do not claim the prefix proves namespace ownership.
+- [ ] **P0: Make advanced vector KNN selection truthful on the direct HTTP path**
+  (Target: v2.5.0). `VectorApiHandler::handleSearch` composes
+  `VectorIndexManager::searchKnn` directly, but `searchKnnImpl_` does not
+  dispatch to `advanced_index_`; FAISS-backed IVF/HNSW/PQ initialization can
+  therefore be followed by cache/storage brute-force search rather than the
+  configured advanced backend. Define an explicit backend outcome and wire
+  `AdvancedVectorIndex` query execution, or reject query initialization when no
+  supported query implementation exists. Acceptance: each enabled backend and
+  unavailable build/runtime combination is tested through the real manager
+  and HTTP route, results and distances match the declared metric, backend
+  failure is explicit, and any configured fallback is observable rather than
+  inferred from an advanced-index object. Coordinate ingress wiring and
+  truthful configuration/status with [server](../server/ROADMAP.md).
 - [ ] **P1: Measure and bound search/write contention** (Target: v3.0.0).
   Using `benchmarks/ann/bench_vector_search.cpp` or a production-backed
   extension, compare warm-cache, empty-cache and enabled ANN paths under

@@ -25,8 +25,8 @@ source_weight: 60
 
 ## Structure Metrics
 - C/C++ Files (scanned): 92
-- Compounds: 337
-- Classes/Structs: 177
+- Compounds: 338
+- Classes/Structs: 178
 - Namespaces: 58
 - File Compounds: 92
 
@@ -167,6 +167,7 @@ source_weight: 60
 - themis::tensor::TensorNetworkGraph
 - themis::tensor::TensorWorkflowObservability
 - themis::tensor::UTRConverter
+- themis::tensor::bench::TensorGraphSearchMatrixFixture
 - themis::tensor::bench::TensorPipelineFixture
 - themis::tensor::detail::DreamManifestValidator
 - themis::tensor::test::FederatedTensorSummariesTest
@@ -278,7 +279,7 @@ source_weight: 60
 - Regenerate with `python3 scripts/generate_module_doxygen_xml.py --repo-root . --modules tensor --output-root build/module-doxygen --manifest build/module-doxygen/manifest.json --summary-md build/module-doxygen/summary.md --write-module-markdown`.
 
 ## Detailed Function Documentation (Soll-Ist)
-- Functions extracted: 1255
+- Functions extracted: 1263
 
 ### ChaosInjector
 
@@ -1181,7 +1182,7 @@ source_weight: 60
 ### bench_tensor_integration_baseline.cpp
 
 #### `BENCHMARK_MAIN()`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:357
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:690
 - Brief: n/a
 - Parameters: none
 
@@ -4179,19 +4180,19 @@ source_weight: 60
 - Details: backend Storage backend (InMemoryTensorBackend for tests; RocksDBTensorBackend for production). tenant_id Tenant namespace. All keys are scoped under this tenant.
 
 #### `void clearExactSimilarityFn()`
-- Source: `include/tensor/adapter_repository.h`:313
+- Source: `include/tensor/adapter_repository.h`:361
 - Brief: Remove a previously injected exact similarity backend.
 - Parameters: none
 - Details: static Calls: lk(), exactSimilarityFnMutex(), exactSimilarityFnStorage().
 
 #### `void clearMmapLoadFn()`
-- Source: `include/tensor/adapter_repository.h`:308
+- Source: `include/tensor/adapter_repository.h`:356
 - Brief: Remove a previously injected mmap-style loader backend.
 - Parameters: none
 - Details: static Calls: lk(), mmapLoadFnMutex(), mmapLoadFnStorage().
 
 #### `std::vector< SimilarityResult > findSimilarAdapters(const std::string &domain, const std::string &base_model_id, std::size_t k) const`
-- Source: `include/tensor/adapter_repository.h`:288
+- Source: `include/tensor/adapter_repository.h`:336
 - Brief: Find the top-k adapters most similar to the given adapter.
 - Parameters:
   - `domain` (const std::string &): Domain tag of the query adapter.
@@ -4201,7 +4202,7 @@ source_weight: 60
 - Details: Delegates to the wired TensorFingerprintGraph. By default, key-based similarity uses TT cosine (inner-product based). If setExactSimilarityFn() is set, that backend overrides scoring. // STUB/SIMULATION NOTE (STUB #177): // Purpose: Expose adapter similarity search backed by fingerprint graph. // Activation: Only when setFingerprintGraph() has been called. // Production Delta: Uses exact TT cosine by default and supports // optional backend override via setExactSimilarityFn(); does not yet // include ANN acceleration/indexing for large candidate pools. // Removal Plan: Q3 2027 — replace with full TTTrain::innerProduct() // similarity + HNSW index over fingerprints (Phase 4 AdaLoRA bridge). domain Domain tag of the query adapter. base_model_id Base model identifier of the query adapter. k Maximum number of results to return. Sorted list (descending cosine score) of similar adapters. Empty when the graph is not set, the adapter is not registered, or k == 0.
 
 #### `std::vector< std::pair< std::string, std::string > > listAdapters() const`
-- Source: `include/tensor/adapter_repository.h`:241
+- Source: `include/tensor/adapter_repository.h`:289
 - Brief: List all (domain, base_model_id) pairs stored for this tenant.
 - Parameters: none
 - Throws:
@@ -4209,14 +4210,14 @@ source_weight: 60
 - Details: std::runtime_error if the backend contains a malformed adapter key.
 
 #### `std::vector< std::string > listDomains() const`
-- Source: `include/tensor/adapter_repository.h`:234
+- Source: `include/tensor/adapter_repository.h`:282
 - Brief: List all domain tags that have at least one stored adapter.
 - Parameters: none
 - Return: Sorted, deduplicated vector of domain strings.
 - Details: Sorted, deduplicated vector of domain strings.
 
 #### `GgmlCoreDescriptor loadAdapter(const std::string &domain, const std::string &base_model_id) const`
-- Source: `include/tensor/adapter_repository.h`:226
+- Source: `include/tensor/adapter_repository.h`:274
 - Brief: Load an adapter and prepare it for ggml injection.
 - Parameters:
   - `domain` (const std::string &): Domain tag.
@@ -4225,14 +4226,14 @@ source_weight: 60
 - Details: Retrieves the serialised TTTrain and deserialises it into a GgmlCoreDescriptor. In the current implementation (STUB #172) the TT-core data is heap-copied; the production path uses mmap. domain Domain tag. base_model_id Base model identifier. GgmlCoreDescriptor with valid = true on success, valid = false if the adapter is not found.
 
 #### `std::string makeKey(const std::string &domain, const std::string &base_model_id) const`
-- Source: `include/tensor/adapter_repository.h`:329
+- Source: `include/tensor/adapter_repository.h`:377
 - Brief: Build the RocksDB key for a given (domain, base_model_id) pair.
 - Parameters:
   - `domain` (const std::string &): n/a
   - `base_model_id` (const std::string &): n/a
 
 #### `bool remove(const std::string &domain, const std::string &base_model_id)`
-- Source: `include/tensor/adapter_repository.h`:207
+- Source: `include/tensor/adapter_repository.h`:255
 - Brief: Remove a stored adapter.
 - Parameters:
   - `domain` (const std::string &): Input parameter.
@@ -4241,21 +4242,21 @@ source_weight: 60
 - Details: Remove. true if the adapter was found and deleted, false otherwise. domain Input parameter. base_model_id Identifier of the base model. True when the operation succeeds. Calls: makeKey(), get(), has_value(), del(), lock(), glock(), removeAdapter(), registerScopeKind().
 
 #### `void setAnnFrontdoor(std::shared_ptr< index::AnnFrontdoor > frontdoor)`
-- Source: `include/tensor/adapter_repository.h`:325
+- Source: `include/tensor/adapter_repository.h`:373
 - Brief: Inject an ANN frontdoor for adapter-scoped routing metadata.
 - Parameters:
   - `frontdoor` (std::shared_ptr< index::AnnFrontdoor >): Input parameter.
 - Details: Set Ann Frontdoor. When configured, findSimilarAdapters() exposes the adapter scope to the ANN frontdoor so the retrieval plan can be tracked uniformly alongside other ANN consumers. Safe to call concurrently with repository reads and writes. Each operation uses a shared snapshot of the configured frontdoor. frontdoor Input parameter. Calls: std::move().
 
 #### `void setExactSimilarityFn(ExactSimilarityFn fn)`
-- Source: `include/tensor/adapter_repository.h`:311
+- Source: `include/tensor/adapter_repository.h`:359
 - Brief: Inject an exact similarity backend for findSimilarAdapters().
 - Parameters:
   - `fn` (ExactSimilarityFn): Input parameter.
 - Details: static fn Input parameter. Calls: lk(), exactSimilarityFnMutex(), exactSimilarityFnStorage(), std::move(), std::fprintf().
 
 #### `void setFingerprintGraph(std::shared_ptr< TensorFingerprintGraph > graph)`
-- Source: `include/tensor/adapter_repository.h`:260
+- Source: `include/tensor/adapter_repository.h`:308
 - Brief: Wire a TensorFingerprintGraph to this repository.
 - Parameters:
   - `graph` (std::shared_ptr< TensorFingerprintGraph >): Input parameter.
@@ -4264,19 +4265,19 @@ source_weight: 60
 - Details: Set Fingerprint Graph. When set, existing tenant adapters are loaded and replace that tenant's entries in the graph. Every store() call then registers the adapter fingerprint, and every remove() call deregisters it. findSimilarAdapters() requires the graph to be set. Thread-safe; may be called at any time after construction. graph Shared fingerprint graph (nullptr disables integration). std::runtime_error if a persisted adapter cannot be decoded, validated, or registered in the graph. On failure the repository disables graph integration rather than querying a partial rebuild. graph Input parameter. Calls: lock(), std::move().
 
 #### `void setMmapLoadFn(MmapLoadFn fn)`
-- Source: `include/tensor/adapter_repository.h`:306
+- Source: `include/tensor/adapter_repository.h`:354
 - Brief: Inject a mmap-style loader backend for loadAdapter().
 - Parameters:
   - `fn` (MmapLoadFn): Input parameter.
 - Details: static fn Input parameter. Calls: lk(), mmapLoadFnMutex(), mmapLoadFnStorage(), std::move().
 
 #### `RepositoryStats stats() const noexcept`
-- Source: `include/tensor/adapter_repository.h`:301
+- Source: `include/tensor/adapter_repository.h`:349
 - Brief: n/a
 - Parameters: none
 
 #### `bool store(const std::string &domain, const std::string &base_model_id, const storage::TTTrain &adapter_train, const AdapterMetadata &meta={})`
-- Source: `include/tensor/adapter_repository.h`:177
+- Source: `include/tensor/adapter_repository.h`:178
 - Brief: Persist a LoRA adapter as a TT graph.
 - Parameters:
   - `domain` (const std::string &): Input parameter.
@@ -4285,26 +4286,35 @@ source_weight: 60
   - `meta` (const AdapterMetadata &): Optional provenance metadata. Non-empty metadata is rejected until the backend format stores it.
 - Return: true on success; false for invalid identifiers or tensor shape, or if serialization or the backend write failed. Non-empty metadata is rejected rather than silently discarded.
 - Throws:
-  - std::runtime_error: if the backend cannot read an existing record.
-- Details: Store. Serialises adapter_train and writes it to the storage backend under key __adapters__:<tenant_id>:<domain>:<base_model_id>. Overwrites any existing adapter at the same key. domain Domain tag (e.g. "legal", "medical", "scientific"). base_model_id Identifier for the base model (e.g. "llama3-8b"). adapter_train TT-format adapter weights. meta Optional provenance metadata. Non-empty metadata is rejected until the backend format stores it. true on success; false for invalid identifiers or tensor shape, or if serialization or the backend write failed. Non-empty metadata is rejected rather than silently discarded. std::runtime_error if the backend cannot read an existing record. domain Input parameter. base_model_id Identifier of the base model. adapter_train Input parameter. param Input parameter. True when the operation succeeds. Calls: empty(), serialize(), makeKey(), get(), has_value(), storage::TTTrain::deserialize(), totalParams(), put().
+  - std::exception: if serialization, backend, or graph operations throw; an incomplete graph rollback throws std::runtime_error.
+- Details: Store. Serialises adapter_train and writes it to the storage backend under key __adapters__:<tenant_id>:<domain>:<base_model_id>. Overwrites any existing adapter at the same key. domain Domain tag (e.g. "legal", "medical", "scientific"). base_model_id Identifier for the base model (e.g. "llama3-8b"). adapter_train TT-format adapter weights. meta Optional provenance metadata. Non-empty metadata is rejected until the backend format stores it. true on success; false for invalid identifiers or tensor shape, or if serialization or the backend write failed. Non-empty metadata is rejected rather than silently discarded. std::exception if serialization, backend, or graph operations throw; an incomplete graph rollback throws std::runtime_error. domain Input parameter. base_model_id Identifier of the base model. adapter_train Input parameter. param Input parameter. True when the operation succeeds. Calls: empty(), serialize(), makeKey(), get(), has_value(), storage::TTTrain::deserialize(), totalParams(), put().
 
 #### `bool store(const std::string &tenant_id, const std::string &domain, const std::string &adapter_key, const TensorTrainCore &core)`
-- Source: `include/tensor/adapter_repository.h`:184
-- Brief: n/a
+- Source: `include/tensor/adapter_repository.h`:198
+- Brief: Store a TT core through the explicit-tenant adapter contract.
 - Parameters:
-  - `tenant_id` (const std::string &): n/a
-  - `domain` (const std::string &): n/a
-  - `adapter_key` (const std::string &): n/a
-  - `core` (const TensorTrainCore &): n/a
+  - `tenant_id` (const std::string &): Must exactly match the repository's configured tenant.
+  - `domain` (const std::string &): Domain tag; must not be empty.
+  - `adapter_key` (const std::string &): Base-model identifier; must not be empty.
+  - `core` (const TensorTrainCore &): TT-format adapter weights; validated and stored by the canonical TTTrain overload.
+- Return: True when stored; false when the tenant mismatches or canonical validation/storage rejects the adapter.
+- Throws:
+  - std::exception: if canonical serialization, backend, or graph operations throw; an incomplete graph rollback throws std::runtime_error.
+- Details: tenant_id Must exactly match the repository's configured tenant. domain Domain tag; must not be empty. adapter_key Base-model identifier; must not be empty. core TT-format adapter weights; validated and stored by the canonical TTTrain overload. True when stored; false when the tenant mismatches or canonical validation/storage rejects the adapter. std::exception if canonical serialization, backend, or graph operations throw; an incomplete graph rollback throws std::runtime_error. The tenant argument selects no namespace and conveys no authentication; the repository remains fixed to tenantId().
 
 #### `bool store(const std::string &tenant_id, const std::string &domain, const std::string &adapter_key, const std::string &serialized_train)`
-- Source: `include/tensor/adapter_repository.h`:193
-- Brief: n/a
+- Source: `include/tensor/adapter_repository.h`:225
+- Brief: Decode and store a serialized TTTrain through the explicit-tenant adapter contract.
 - Parameters:
-  - `tenant_id` (const std::string &): n/a
-  - `domain` (const std::string &): n/a
-  - `adapter_key` (const std::string &): n/a
-  - `serialized_train` (const std::string &): n/a
+  - `tenant_id` (const std::string &): Must exactly match the repository's configured tenant.
+  - `domain` (const std::string &): Domain tag; must not be empty.
+  - `adapter_key` (const std::string &): Base-model identifier; must not be empty.
+  - `serialized_train` (const std::string &): Complete binary TTTrain serialization.
+- Return: True when decoded and stored; false for tenant mismatch, malformed serialization, or canonical validation/storage rejection.
+- Throws:
+  - std::bad_alloc: if copying or decoding the serialized bytes cannot allocate.
+  - std::exception: if canonical storage or graph operations throw; an incomplete graph rollback throws std::runtime_error.
+- Details: tenant_id Must exactly match the repository's configured tenant. domain Domain tag; must not be empty. adapter_key Base-model identifier; must not be empty. serialized_train Complete binary TTTrain serialization. True when decoded and stored; false for tenant mismatch, malformed serialization, or canonical validation/storage rejection. std::bad_alloc if copying or decoding the serialized bytes cannot allocate. std::exception if canonical storage or graph operations throw; an incomplete graph rollback throws std::runtime_error. The tenant argument selects no namespace and conveys no authentication; the repository remains fixed to tenantId().
 
 #### `const std::string & tenantId() const noexcept`
 - Source: `include/tensor/adapter_repository.h`:155
@@ -8297,153 +8307,208 @@ source_weight: 60
 
 ### themis::tensor::bench
 
+#### `Args({1000, 1, 0, 2}) -> Args({1000, 10, 0, 2}) ->Args({10000, 1, 0, 2}) ->Args({10000, 10, 0, 2}) ->Args({50000, 1, 0, 2}) ->Args({50000, 10, 0, 2}) ->Args({1000, 1, 0, 4}) ->Args({1000, 1, 1, 2}) ->Args({1000, 1, 1, 4}) ->Args({1000, 10, 0, 4}) ->Args({1000, 10, 1, 2}) ->Args({1000, 10, 1, 4}) ->Args({10000, 1, 0, 4}) ->Args({10000, 1, 1, 2}) ->Args({50000, 1, 0, 4}) ->Args({50000, 1, 1, 2}) ->Unit(benchmark::kMicrosecond)`
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:366
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` ({1000, 1, 0, 2}): n/a
+
 #### `BENCHMARK(BM_CompressionStrategy_TTSVDDecomposition) -> Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:274
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:572
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_CompressionStrategy_TTSVDDecomposition): n/a
 
 #### `BENCHMARK(BM_RedundancyDetection_SimilarityBased) -> Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:353
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:686
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_RedundancyDetection_SimilarityBased): n/a
 
 #### `BENCHMARK(BM_RoutingStrategy_QualityBased) -> Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:301
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:614
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_RoutingStrategy_QualityBased): n/a
 
 #### `BENCHMARK(BM_RoutingStrategy_ShardAware) -> Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:324
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:657
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_RoutingStrategy_ShardAware): n/a
 
+#### `BENCHMARK(BM_TensorIngestionBridge_DecomposeRankOne1024) -> Unit(benchmark::kMicrosecond)`
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:79
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BM_TensorIngestionBridge_DecomposeRankOne1024): n/a
+
+#### `BENCHMARK_DEFINE_F(TensorGraphSearchMatrixFixture, ExactTop10)(benchmark`
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:340
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (TensorGraphSearchMatrixFixture): n/a
+  - `<unnamed>` (ExactTop10): n/a
+
+#### `BENCHMARK_DEFINE_F(TensorGraphSearchMatrixFixture, FingerprintTop10)(benchmark`
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:384
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (TensorGraphSearchMatrixFixture): n/a
+  - `<unnamed>` (FingerprintTop10): n/a
+
 #### `BENCHMARK_F(TensorPipelineFixture, AdapterRepositoryFindSimilar)(benchmark`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:197
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:474
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorPipelineFixture): n/a
   - `<unnamed>` (AdapterRepositoryFindSimilar): n/a
 
 #### `BENCHMARK_F(TensorPipelineFixture, AdapterRepositoryStore)(benchmark`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:187
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:456
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorPipelineFixture): n/a
   - `<unnamed>` (AdapterRepositoryStore): n/a
 
 #### `BENCHMARK_F(TensorPipelineFixture, FederatedShardSummarization_10Shards)(benchmark`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:223
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:521
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorPipelineFixture): n/a
   - `<unnamed>` (FederatedShardSummarization_10Shards): n/a
 
 #### `BENCHMARK_F(TensorPipelineFixture, FederatedShardSummarization_3Shards)(benchmark`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:208
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:506
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorPipelineFixture): n/a
   - `<unnamed>` (FederatedShardSummarization_3Shards): n/a
 
 #### `BENCHMARK_F(TensorPipelineFixture, FingerprintGraphAddAdapter)(benchmark`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:173
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:430
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorPipelineFixture): n/a
   - `<unnamed>` (FingerprintGraphAddAdapter): n/a
 
+#### `BENCHMARK_F(TensorPipelineFixture, FingerprintGraphFindSimilarByFingerprint_Top10)(benchmark`
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:305
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (TensorPipelineFixture): n/a
+  - `<unnamed>` (FingerprintGraphFindSimilarByFingerprint_Top10): n/a
+
 #### `BENCHMARK_F(TensorPipelineFixture, FingerprintGraphFindSimilar_Top10)(benchmark`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:151
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:255
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorPipelineFixture): n/a
   - `<unnamed>` (FingerprintGraphFindSimilar_Top10): n/a
 
 #### `BENCHMARK_F(TensorPipelineFixture, FingerprintGraphFindSimilar_Top100)(benchmark`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:162
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:280
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorPipelineFixture): n/a
   - `<unnamed>` (FingerprintGraphFindSimilar_Top100): n/a
 
 #### `BENCHMARK_F(TensorPipelineFixture, MidLayerPlanning_AdapterScope)(benchmark`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:90
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:194
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorPipelineFixture): n/a
   - `<unnamed>` (MidLayerPlanning_AdapterScope): n/a
 
 #### `BENCHMARK_F(TensorPipelineFixture, MidLayerPlanning_PackageScope)(benchmark`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:104
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:208
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorPipelineFixture): n/a
   - `<unnamed>` (MidLayerPlanning_PackageScope): n/a
 
 #### `BENCHMARK_F(TensorPipelineFixture, MidLayerPlanning_ShardScope)(benchmark`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:116
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:220
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorPipelineFixture): n/a
   - `<unnamed>` (MidLayerPlanning_ShardScope): n/a
 
 #### `BENCHMARK_F(TensorPipelineFixture, MidLayerSummarization_SingleScope)(benchmark`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:133
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:237
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorPipelineFixture): n/a
   - `<unnamed>` (MidLayerSummarization_SingleScope): n/a
 
 #### `void BM_CompressionStrategy_TTSVDDecomposition(benchmark::State &state)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:248
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:546
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_RedundancyDetection_SimilarityBased(benchmark::State &state)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:330
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:663
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_RoutingStrategy_QualityBased(benchmark::State &state)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:280
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:578
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_RoutingStrategy_ShardAware(benchmark::State &state)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:303
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:616
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
+#### `void BM_TensorIngestionBridge_DecomposeRankOne1024(benchmark::State &state)`
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:47
+- Brief: n/a
+- Parameters:
+  - `state` (benchmark::State &): n/a
+
+#### `TensorTrainCore makeSyntheticTrain(std::uint32_t seed)`
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:43
+- Brief: n/a
+- Parameters:
+  - `seed` (std::uint32_t): n/a
+
+#### `TensorTrainCore makeSyntheticTrain(std::uint32_t seed, const std::vector< std::size_t > &mode_sizes, std::size_t rank)`
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:18
+- Brief: n/a
+- Parameters:
+  - `seed` (std::uint32_t): n/a
+  - `mode_sizes` (const std::vector< std::size_t > &): n/a
+  - `rank` (std::size_t): n/a
+
+### themis::tensor::bench::TensorGraphSearchMatrixFixture
+
+#### `void SetUp(const ::benchmark::State &state) override`
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:124
+- Brief: n/a
+- Parameters:
+  - `state` (const ::benchmark::State &): n/a
+
 ### themis::tensor::bench::TensorPipelineFixture
 
 #### `void SetUp(const ::benchmark::State &) override`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:23
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:87
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ::benchmark::State &): n/a
 
 #### `void TearDown(const ::benchmark::State &) override`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:37
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:101
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ::benchmark::State &): n/a
 
-#### `TensorTrainCore makeSyntheticTrain(std::uint32_t seed)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:42
-- Brief: n/a
-- Parameters:
-  - `seed` (std::uint32_t): n/a
-
 #### `void populateAdapters(int count)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:70
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:106
 - Brief: n/a
 - Parameters:
   - `count` (int): n/a
@@ -9315,119 +9380,119 @@ source_weight: 60
   - `<unnamed>` (ValidateStatisticsTracking): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackAttemptCountIsBounded)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:377
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:378
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (CompressionFallbackAttemptCountIsBounded): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackChain)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:350
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:351
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (CompressionFallbackChain): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackDoesNotClaimTTTrainSuccess)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:418
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:419
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (CompressionFallbackDoesNotClaimTTTrainSuccess): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackRejectsMissingPayload)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:364
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:365
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (CompressionFallbackRejectsMissingPayload): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackRejectsSyntheticBuiltInResults)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:404
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:405
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (CompressionFallbackRejectsSyntheticBuiltInResults): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, CompressionFallbackUsesBuiltInTTResult)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:391
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:392
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (CompressionFallbackUsesBuiltInTTResult): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, CompressionGuardPreservesMeasuredFailure)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:229
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:230
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (CompressionGuardPreservesMeasuredFailure): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, ErrorHandlingRecovery)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:197
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:198
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (ErrorHandlingRecovery): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, FederatedShardSummarization)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:291
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:292
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (FederatedShardSummarization): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, FullEndToEndPipeline)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:437
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:438
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (FullEndToEndPipeline): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, FullPipelineWithRepositoryAndGraph)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:161
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:162
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (FullPipelineWithRepositoryAndGraph): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, PlanningPerformanceBaseline)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:489
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:490
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (PlanningPerformanceBaseline): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, RedundancyDetection)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:327
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:328
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (RedundancyDetection): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, RedundancyDetectionPerformanceBaseline)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:550
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:551
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (RedundancyDetectionPerformanceBaseline): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, RoutingStrategySelection)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:257
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:258
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (RoutingStrategySelection): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, SimilaritySearchPerformanceBaseline)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:521
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:522
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
   - `<unnamed>` (SimilaritySearchPerformanceBaseline): n/a
 
 #### `TEST_F(TensorMidLayerIntegrationTest, TenantIsolation)`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:464
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:465
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorMidLayerIntegrationTest): n/a
@@ -9585,6 +9650,6 @@ source_weight: 60
 ### themis::tensor::test::TensorMidLayerIntegrationTest
 
 #### `void SetUp() override`
-- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:139
+- Source: `tests/tensor/test_tensor_mid_layer_integration.cpp`:140
 - Brief: n/a
 - Parameters: none

@@ -115,8 +115,8 @@ proof of production tensor performance
 ([dedicated](../../benchmarks/tensor/bench_tensor_dedicated_gates.cpp),
 [release](../../benchmarks/tensor/bench_tensor_release_gates.cpp)). The
 [integration baseline](../../benchmarks/tensor/bench_tensor_integration_baseline.cpp)
-does call module classes, but also has synthetic and empty-train fixtures; case
-validity must be checked before interpreting results.
+does call module classes and uses synthetic fixtures; case validity must still
+be checked before interpreting results.
 
 **Research-to-gap mapping.**
 
@@ -214,6 +214,46 @@ participation. Focused regression tests are added, but build/test validation is
 pending because CMake Tools returned process error `-1` without output and the
 Problems panel reported no diagnostics. Host authorization and distributed
 publisher/transport remain outside the tensor module boundary.
+
+Tensor adapter-store progress (2026-12-02): explicit-tenant adapter overloads
+now reject a tenant that differs from the repository's fixed namespace. The
+serialized overload decodes and validates the TTTrain payload before using the
+canonical store path; malformed bytes and mismatched tenants produce no backend
+write. Focused source regressions cover both overload forms; runtime validation
+remains pending.
+
+Tensor baseline-fixture progress (2026-12-02): the integration benchmark now
+uses a valid rank-one 1024-element TT-ingestion fixture plus valid TT trains for
+exact and fingerprint top-10 queries, top-100 queries, adapter insertion, and
+adapter overwrite. Query results and writes are checked;
+insertion cleanup is outside the timed interval, and overwrite reuses one key to
+bound storage. The production `QualityBasedRouting` and `ShardAwareRouting`
+benchmarks now reject incomplete decisions and report input/decision counts;
+the shard-aware case also reports and verifies its shard-hint count. Separate
+exact/fingerprint top-10 matrix cases now register
+1k/10k/50k candidates across one/ten tenants, report result counts and mode
+dimensions, and check result counts on every measured query. The source change
+is not benchmark execution evidence; warm/cold-cache handling, full
+rank/shape/tenant cross-product, benchmark execution, and raw distributions
+remain pending. At 1k candidates it covers both mode shapes and ranks 2/4 across
+one/ten tenants. At 10k/50k it covers the baseline plus rank-4 8x8x8 and rank-2
+4x8x16 profiles for one tenant; rank-4 4x8x16 and alternate profiles with ten
+tenants remain open at those scales. The AdapterRepository similarity
+benchmark now verifies all 1,000 stored adapters and stable query result counts;
+unconditional success-path stderr output was removed from that query method so
+it does not contaminate the benchmark timing source. A focused source regression
+now compares exact-search ranking and scores with a dense cosine reference;
+runtime validation remains pending.
+
+Cache-state boundary (2026-12-02): `findSimilar()` and
+`findSimilarByFingerprint()` query the in-memory graph maps and precomputed
+per-entry norms. `PersistentTensorFingerprintGraph` reads the storage
+backend during `rehydrate()`, not during those query calls, and exposes no
+query-cache eviction/reset control. Therefore the current search matrix cannot
+produce a defensible storage-cache cold/warm comparison; any persistence
+rehydration benchmark must be reported as a separate workload. Keep cache-state
+coverage open until the measured path has an explicit, observable cache
+boundary.
 
 Tensor execution progress (2026-12-01): TT decomposition now rejects
 zero/overflowing shapes, malformed dimensions, non-finite values and invalid
@@ -424,6 +464,11 @@ not prove a successful build. Reconcile this aggregate with release owners.
   details. Focused source regressions cover payload-free success and measured
   TT-SVD tolerance failure; runtime validation remains pending (W2;
   Target: v2.5.0).
+- [~] `adapter_repository.h` — explicit-tenant overloads reject tenant
+  mismatches, and the serialized overload decodes/validates TTTrain bytes
+  before using canonical storage. Focused source regressions cover valid
+  round-trip, malformed bytes, and tenant mismatch; runtime validation remains
+  pending (W2; Target: v2.5.0).
 - [~] `tensor_routing_strategy.cpp` — `RankBasedPrioritization` now parses
   strict UTC timestamps and rejects malformed, unsupported-offset, or future
   values as stale. `AdaptiveRouting` synchronizes metric recording/snapshots,
@@ -442,7 +487,10 @@ changelog entry for the migration note. The signatures of
 `QuantizationStrategy`, `SamplingStrategy`, and `HashingStrategy` remain
 unchanged, but their compression methods now reject calls instead of reporting
 success without payloads; callers must use a payload-producing strategy or
-provide a real implementation. See the Unreleased changelog entry.
+provide a real implementation. Explicit-tenant `AdapterRepository::store()`
+overloads now reject mismatched tenant arguments rather than writing under the
+repository's configured namespace; callers must use a repository configured
+for the intended tenant. See the Unreleased changelog entry.
 
 ## Paper Evidence Baseline (for TN-ROPE Track)
 

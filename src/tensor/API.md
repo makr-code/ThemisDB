@@ -198,6 +198,12 @@ Contract notes:
 - `tenantId()` exposes the repository's fixed namespace, not caller authentication
 - `store()` currently rejects non-empty `AdapterMetadata`; it does not report
   success while silently discarding provenance.
+- Explicit-tenant `store()` overloads require the supplied tenant to match the
+  repository's fixed namespace. The serialized-train overload validates and
+  deserializes the binary TTTrain payload before delegating to canonical store;
+  malformed payloads and tenant mismatches fail without writing. Exceptions
+  from serialization, backend, or graph operations propagate; an incomplete
+  graph-update rollback reports `std::runtime_error`.
 - `setFingerprintGraph()` rebuilds the tenant's graph entries from persisted
   adapters by staging and atomically replacing only that tenant's graph
   entries. Corrupt records or key collisions fail without partially changing

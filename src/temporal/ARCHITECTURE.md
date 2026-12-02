@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-11-30
+Last Updated: 2026-12-02
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -14,7 +14,7 @@ Exact model backend not verifiable from final document text alone.
 
 # Architecture - Temporal Module
 
-<!-- Status: current | source review: 2026-10-31 -->
+<!-- Status: current | source review: 2026-12-02 -->
 <!-- Links: README.md · ROADMAP.md · FUTURE_ENHANCEMENTS.md -->
 
 ## Overview
@@ -74,10 +74,10 @@ there is no demonstrated automatic bridge between their representations.
    1205–1311). History is conditional on a borrowed manager injected through
    `setHistoryManager`; the inspected `src` tree contains no call to that
    setter, whereas the [history test fixture](../../tests/test_mvcc_history.cpp)
-   explicitly injects it. A history-write error is returned after staging the
-   live mutation; the caller must abort rather than assume the method rolled
-   back the transaction. This is transaction staging, not proof of successful
-   commit or crash durability.
+   explicitly injects it. A history, version-marker, live-write, or
+   secondary-index staging failure calls the transaction rollback path before
+   returning an error. Atomic publication still requires a successful commit;
+   an `OK` staging result is not proof of commit or crash durability.
    [`history_manager.cpp`](../storage/history_manager.cpp), lines 174–218 and
    258–369, stores `hist:<base_key>\0<8-byte big-endian HLC>` and JSON
    `{v,base_key,ts,op,value,txn_id}` plus CRC; `value` is hex and `del` is an
@@ -102,19 +102,20 @@ there is no demonstrated automatic bridge between their representations.
    lines 299–310, owns a map from caller-supplied key to vectors of
    `VersionedDocument`, guarded per operation by its mutex; table name and
    `_history` name are metadata, not RocksDB keyspaces. Insert opens a version;
-   update/upsert closes its `sys_time` at wall-clock `now()` and appends a
-   merged JSON document; delete closes the open version
+   update/upsert closes its `sys_time` at a strictly increasing millisecond
+   timestamp and appends a merged JSON document; delete closes the open version
    ([system_versioned_table.cpp](system_versioned_table.cpp), lines 107–223,
    569–581). `Timestamp` is signed Unix milliseconds; `sys_time` and
    `valid_time` are half-open, and `kMaxTimestamp` means open/current
    ([temporal_types.h](../../include/temporal/temporal_types.h), lines 30–105).
    System-table creation initializes both intervals, but closing a version
-   changes only system time. A same-millisecond mutation can produce an empty
-   period, and a wall-clock regression can reverse one; there is no distinct
-   revision ID. The lock prevents simultaneous method execution, not rollback
-   if JSON copying/merging or vector insertion throws after closing a version.
-   `deleteRow` returns true for an existing key even when it has no current
-   version. `getAsOf` returns the first containing interval;
+   changes only system time. `nextSystemTimestamp` waits at most two
+   milliseconds for a same-millisecond tick, permits at most 1 ms of clock
+   regression, and throws on a larger regression or exhausted sentinel. There
+   is no separate revision ID, and clock failures are exceptions rather than an
+   error-code envelope. Merge/allocation is staged before the old interval is
+   closed. `deleteRow` returns false if no current version exists.
+   `getAsOf` returns the first containing interval;
    `getHistoryInRange` returns overlaps; `scan(kMaxTimestamp)` specially
    selects current rows
    ([system_versioned_table.cpp](system_versioned_table.cpp), lines 212–313).
@@ -127,23 +128,23 @@ there is no demonstrated automatic bridge between their representations.
    geometry; missing row and invalid geometry both yield empty
    ([temporal_spatial_query.cpp](../geo/temporal_spatial_query.cpp), lines
    46–104). The migrator consumes caller-provided documents, creates this
-   in-memory table at migration time, and its backfill cannot install arbitrary
-   original intervals; it may count an already-covering version as backfilled
-   ([temporal_migrator.cpp](temporal_migrator.cpp), lines 256–301, 317–365).
+   in-memory table at migration time, and its closed-history backfill stages an
+   exact copied batch before replacing table state. Invalid/open-ended entries
+   or overlap reject the entire batch
+   ([temporal_migrator.cpp](temporal_migrator.cpp), lines 256–365;
+   [system_versioned_table.cpp](system_versioned_table.cpp), lines 569–628).
    See [TEMP-B02](ROADMAP.md#temporal-write-read-contract-follow-ups).
 
 3. **Derived reads and cleanup.** `TemporalIndex` is separately populated;
-   `queryAsOfWithIndex` trusts a nonempty index and re-reads candidate keys,
-   while an empty index falls back to a scan
+   `queryAsOfWithIndex` currently discards the index and always delegates to
+   the authoritative table scan. This is correctness-safe for stale or partial
+   index state, but provides no indexed-read performance path
    ([temporal_index.cpp](temporal_index.cpp), lines 41–122;
    [temporal_query_engine.cpp](temporal_query_engine.cpp), lines 359–399).
-   Since half-open ranges do not contain `kMaxTimestamp`, a populated index
-   returns no candidates for that sentinel even though `scan` treats it as
-   current; multiple matching index entries can also reread the same key.
    `QueryCache` is keyed by table name and timestamp; invalidation is explicit,
    not coupled to writes or purge (same query source, lines 410–424, 467–480,
    769–795). Same-named table objects can therefore share cached results, and
-   stale/incomplete indexes or cache entries can omit or resurrect revisions.
+   a stale cache entry can omit or resurrect revisions.
    Neither is a tenant identity. See
    [TEMP-B03](ROADMAP.md#temporal-write-read-contract-follow-ups).
 
@@ -165,8 +166,8 @@ there is no demonstrated automatic bridge between their representations.
    size; no current measurement is asserted. See
    [TEMP-B04](ROADMAP.md#temporal-write-read-contract-follow-ups).
 
-`BiTemporalTable` is another in-memory map: insertion rejects overlap with
-current valid-time rows for the same key but does not validate `start < end`;
+`BiTemporalTable` is another in-memory map: insertion rejects invalid ranges
+and overlap with current valid-time rows for the same key;
 its two-coordinate query requires containment in both intervals
 ([bi_temporal.cpp](bi_temporal.cpp), lines 71–91, 174–196). The separate
 [`temporal_api_contract.h`](../../include/temporal/temporal_api_contract.h)
@@ -180,6 +181,23 @@ those declarations do not establish conformance of the runtime paths above.
 | Bitemporal records | `BiTemporalTable` exposes system-time and valid-time operations; current valid-time overlap is rejected on insertion. |
 | Lifecycle | Snapshots are captured in process memory; retention operations can remove historical versions. |
 | Events and conflicts | CDC and conflict behavior are exposed through separate APIs with operation-specific return/error semantics. |
+
+## Verified caller boundary
+
+- The RocksDB history path is opt-in: inspected production sources do not call
+  `setHistoryManager` or call the `readEntityAt*`/`listEntityVersions` APIs.
+  Their callers are currently tests, so successful staged history is defined
+  by the storage/transaction code but is not evidence of a deployed API.
+- `SystemVersionedTable` and `TemporalQueryEngine` are not wired into the
+  inspected server/query production call graph. `TemporalMigrator` composes
+  with the table and geo helpers call its direct reads, but there is no
+  demonstrated AQL/HTTP temporal endpoint.
+- `TemporalSnapshotManager` deep-copies per-table scans in process memory;
+  multi-table scans are not a cross-table transaction. The distinct
+  `transaction::SnapshotManager` persists a changefeed-sequence/tag timestamp
+  in RocksDB, and tagged entity reads use that timestamp with
+  `HistoryManager`, not a RocksDB point snapshot or the tag sequence. Neither
+  snapshot form is a documented retention watermark.
 
 ## Failure Semantics
 

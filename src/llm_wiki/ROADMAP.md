@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -82,7 +82,7 @@ before the coordinated rename or runtime integration:
 
 - [~] EXC-E01: Implement `KnowledgeBaseEntity` and separate domain/personal profile contracts with independent version rules, reference identity and strict validation; reject missing/mixed/wrong-kind profiles. The user authorized a version-1 codec slice; its focused target passed in an isolated Community project configuration. Other configurations and remaining G2 evidence are open. (Target: entity implementation gate)
 - [~] EXC-E02: Define separate source/excerpt/synthesis and entity-skill-binding data contracts; preserve distinct record/base/skill identities and prohibit shared content/grant property bags. Bounded draft-only excerpt and synthesis codecs, exact same-entity excerpt reference checks and an entity-scoped source-binding snapshot check are implemented; authoritative source resolution, admission, rights, trusted-host checks and gate evidence remain open. Depends on EXC-E01. (Target: evidence/binding contract gate; prerequisite of EXC-S01)
-- [ ] EXC-E03: Implement trusted host context and explicit generic-storage mapping, with atomic base/profile readiness and revision conflict handling; test forged authority and cross-entity references. Depends on EXC-E01. (Target: entity integration gate; prerequisite of EXC-S03)
+- [?] EXC-E03: Implement trusted host context and explicit generic-storage mapping, with atomic base/profile readiness and revision conflict handling; test forged authority and cross-entity references. Blocked until the integration owner selects the canonical host identity/policy provider and storage transaction contract. `IStorageEngine` has no atomic compare-and-write API; `RocksDBWrapper::TransactionWrapper` is backend-specific and is not an approved generic adapter. Caller-supplied context must not be represented as trusted authority. Depends on EXC-E01. (Target: entity integration gate; prerequisite of EXC-S03)
 - [ ] EXC-E04: Map installed records to base/profile/evidence identities through a rehearsed versioned migration with quarantine, reindex and restore. Depends on EXC-E01, EXC-E02, EXC-E03 and EXC-03. (Target: entity migration gate; prerequisite of EXC-04)
   - Classify actual writer and format, preserve the captured source snapshot,
     and reconcile each inventoried unit to a converted, quarantined or

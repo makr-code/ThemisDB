@@ -284,14 +284,26 @@ public:
     [[nodiscard]] bool isTrained() const;
 
     /**
-     * @brief Serialize.
-     * @return Return value.
+     * @brief Serializes AutoML metadata and supported trained-model inference state.
+     * @return A key/value metadata snapshot. Trained linear regression and
+     *         decision trees include versioned state payloads with model
+     *         parameters and preprocessing metadata; other algorithms remain
+     *         metadata-only.
+     * @throws std::logic_error if this is moved-from or a supported model's
+     *         implementation, parameters, scaler, or feature schema are inconsistent.
+     * @throws nlohmann::json::type_error if the snapshot contains invalid UTF-8.
      */
     std::string   serialize()   const;
     /**
-     * @brief Deserialize.
-     * @param[in] data Input parameter.
-     * @return Return value.
+     * @brief Restores AutoML metadata and supported versioned model state.
+     * @param[in] data Key/value snapshot; legacy metadata-only snapshots remain
+     *        non-inference-ready.
+     * @return A model with trained inference state only for a valid supported
+     *         linear-regression or decision-tree snapshot; metadata-only
+     *         snapshots return an untrained model.
+     * @throws std::invalid_argument if a versioned snapshot is incomplete,
+     *         unsupported, corrupt, or has inconsistent dimensions, values,
+     *         task identity, or decision-tree structure.
      */
     static AutoMLModel deserialize(const std::string& data);
 

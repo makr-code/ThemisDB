@@ -19,6 +19,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -486,8 +487,10 @@ ChildProcessGuard launchWindowsChild(
     std::vector<unsigned char> attribute_storage(attribute_size);
     auto* attributes =
         reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attribute_storage.data());
-    if (!::InitializeProcThreadAttributeList(attributes, 1, 0, &attribute_size) ||
-        !::UpdateProcThreadAttribute(
+    if (!::InitializeProcThreadAttributeList(attributes, 1, 0, &attribute_size)) {
+        throw std::runtime_error("could not initialize child process attributes");
+    }
+    if (!::UpdateProcThreadAttribute(
             attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
             const_cast<HANDLE*>(inherited_handles.data()),
             inherited_handles.size() * sizeof(HANDLE), nullptr, nullptr)) {
@@ -1232,7 +1235,21 @@ public:
     explicit CrashDirectory(const std::string& scenario) : path(makeTempDirectory(scenario)) {}
     ~CrashDirectory() {
         std::error_code error;
-        std::filesystem::remove_all(path, error);
+        for (int attempt = 0; attempt < 40; ++attempt) {
+            std::filesystem::remove_all(path, error);
+            if (!error) {
+                break;
+            }
+#if defined(_WIN32)
+            if (error.value() != ERROR_SHARING_VIOLATION &&
+                error.value() != ERROR_LOCK_VIOLATION) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+#else
+            break;
+#endif
+        }
         if (error) {
             ADD_FAILURE() << "Could not remove crash-test directory " << path
                           << ": " << error.message();
@@ -1662,49 +1679,49 @@ TEST(TransactionProcessCrashRecovery, CombinedCoordinatorParticipantAndReplicaCr
     recovered_prepared_participant.terminateAndReap();
 
     {
-    themis::sharding::TwoPhaseCommitParticipant::Config participant_config;
-    participant_config.wal_directory = participant_wal;
-    themis::sharding::EpochFencingConfig fencing_config;
-    fencing_config.shard_id = "participant-process";
-    fencing_config.node_id = "coordinator-process";
-    participant_config.fencing_manager =
-        std::make_shared<themis::sharding::EpochFencingManager>(fencing_config);
-    themis::sharding::TwoPhaseCommitParticipant recovered_participant(
-        "participant-process", participant_config,
-        [](const std::string&, const nlohmann::json&) { return true; },
-        [](const std::string&, const nlohmann::json&, int64_t) { return true; },
-        [](const std::string&) {});
-    ASSERT_EQ(recovered_participant.recoverFromWAL(), 1u);
-    ASSERT_EQ(recovered_participant.getTransactionState(transaction_id),
-              themis::sharding::ParticipantTxnState::PREPARED);
+        themis::sharding::TwoPhaseCommitParticipant::Config participant_config;
+        participant_config.wal_directory = participant_wal;
+        themis::sharding::EpochFencingConfig fencing_config;
+        fencing_config.shard_id = "participant-process";
+        fencing_config.node_id = "coordinator-process";
+        participant_config.fencing_manager =
+            std::make_shared<themis::sharding::EpochFencingManager>(fencing_config);
+        themis::sharding::TwoPhaseCommitParticipant recovered_participant(
+            "participant-process", participant_config,
+            [](const std::string&, const nlohmann::json&) { return true; },
+            [](const std::string&, const nlohmann::json&, int64_t) { return true; },
+            [](const std::string&) {});
+        ASSERT_EQ(recovered_participant.recoverFromWAL(), 1u);
+        ASSERT_EQ(recovered_participant.getTransactionState(transaction_id),
+                  themis::sharding::ParticipantTxnState::PREPARED);
 
-    DistributedTxnManagerConfig recovery_config;
-    recovery_config.wal_directory = coordinator_wal;
-    recovery_config.recovery_endpoint_resolver =
-        [](const std::string& node_id) -> std::optional<std::string> {
-            return node_id == "participant-1"
-                ? std::optional<std::string>("process://participant-1")
-                : std::nullopt;
-        };
-    recovery_config.remote_phase2_dispatch =
-        [&recovered_participant](const std::string& txn_id,
-                                 const std::string&,
-                                 const std::string& endpoint,
-                                 bool do_commit) {
-            if (endpoint != "process://participant-1" || !do_commit) {
-                return false;
-            }
-            return recovered_participant.onCommitFromCoordinator(
-                txn_id, "coordinator-process");
-        };
+        DistributedTxnManagerConfig recovery_config;
+        recovery_config.wal_directory = coordinator_wal;
+        recovery_config.recovery_endpoint_resolver =
+            [](const std::string& node_id) -> std::optional<std::string> {
+                return node_id == "participant-1"
+                    ? std::optional<std::string>("process://participant-1")
+                    : std::nullopt;
+            };
+        recovery_config.remote_phase2_dispatch =
+            [&recovered_participant](const std::string& txn_id,
+                                     const std::string&,
+                                     const std::string& endpoint,
+                                     bool do_commit) {
+                if (endpoint != "process://participant-1" || !do_commit) {
+                    return false;
+                }
+                return recovered_participant.onCommitFromCoordinator(
+                    txn_id, "coordinator-process");
+            };
 
-    DistributedTransactionManager restarted_coordinator(
-        "combined-crash-coordinator", recovery_config);
-    const auto recovery_report =
-        GlobalTwoPhaseCommitRecoveryManager::recoverAll({&restarted_coordinator});
-    ASSERT_EQ(recovery_report.resolved, 1u);
-    EXPECT_EQ(recovery_report.in_doubt_after, 0u);
-    EXPECT_TRUE(recovery_report.ready_for_service);
+        DistributedTransactionManager restarted_coordinator(
+            "combined-crash-coordinator", recovery_config);
+        const auto recovery_report =
+            GlobalTwoPhaseCommitRecoveryManager::recoverAll({&restarted_coordinator});
+        ASSERT_EQ(recovery_report.resolved, 1u);
+        EXPECT_EQ(recovery_report.in_doubt_after, 0u);
+        EXPECT_TRUE(recovery_report.ready_for_service);
     }
 
     auto crashed_replica =

@@ -3,6 +3,10 @@
 #include <filesystem>
 #include <thread>
 #include <chrono>
+#include <atomic>
+#include <condition_variable>
+#include <future>
+#include <mutex>
 #include <system_error>
 
 using namespace themisdb::sharding;
@@ -157,6 +161,181 @@ TEST_F(RaftConsensusTest, ProposeWhenNotLeader) {
     auto result = future.get();
     
     EXPECT_FALSE(result);  // Not leader, should fail
+}
+
+TEST_F(RaftConsensusTest, StopFencesProposalsUntilStartReenablesThem) {
+    auto config = createConfig("node1", {"node1", "node2", "node3"});
+    config.raft_config.election_timeout_min_ms = 5000;
+    config.raft_config.election_timeout_max_ms = 5000;
+    RaftConsensus consensus(config);
+    electLeader(consensus);
+
+    std::atomic<int> replication_calls{0};
+    consensus.setReplicationCallback(
+        [&](const std::string&, const AppendEntriesRequest& request) {
+            replication_calls.fetch_add(1);
+            return AppendEntriesResponse{
+                request.term, true,
+                request.entries.empty() ? request.prev_log_index
+                                        : request.entries.back().index};
+        });
+
+    // The existing proposal-before-first-start behavior remains supported.
+    EXPECT_TRUE(consensus.proposeWithIndex("before-first-start").has_value());
+    const auto calls_before_stop = replication_calls.load();
+
+    consensus.stop();
+    EXPECT_FALSE(consensus.proposeWithIndex("after-stop").has_value());
+    EXPECT_FALSE(consensus.propose("future-after-stop").get());
+    EXPECT_EQ(replication_calls.load(), calls_before_stop);
+
+    consensus.start();
+    EXPECT_TRUE(consensus.proposeWithIndex("after-restart").has_value());
+    EXPECT_GT(replication_calls.load(), calls_before_stop);
+    consensus.stop();
+}
+
+TEST_F(RaftConsensusTest, ConcurrentStartStopCallsAreSerialized) {
+    auto config = createConfig("node1", {"node1", "node2", "node3"});
+    config.raft_config.election_timeout_min_ms = 5000;
+    config.raft_config.election_timeout_max_ms = 5000;
+    RaftConsensus consensus(config);
+
+    std::thread starter([&] {
+        for (int i = 0; i < 5; ++i) {
+            consensus.start();
+            std::this_thread::yield();
+        }
+    });
+    std::thread stopper([&] {
+        for (int i = 0; i < 5; ++i) {
+            consensus.stop();
+            std::this_thread::yield();
+        }
+    });
+    starter.join();
+    stopper.join();
+
+    consensus.stop();
+    EXPECT_FALSE(consensus.proposeWithIndex("after-concurrent-stop").has_value());
+}
+
+TEST_F(RaftConsensusTest, StopDrainsInflightProposalBeforeReturning) {
+    auto config = createConfig("node1", {"node1", "node2", "node3"});
+    RaftConsensus consensus(config);
+    electLeader(consensus);
+
+    std::mutex callback_mutex;
+    std::condition_variable callback_cv;
+    bool callback_entered = false;
+    bool release_callback = false;
+    bool apply_entered = false;
+    bool release_apply = false;
+    consensus.setReplicationCallback(
+        [&](const std::string&, const AppendEntriesRequest& request) {
+            const auto command = request.entries.empty()
+                ? std::string{}
+                : request.entries.back().command;
+            if (command == "blocked-proposal") {
+                std::unique_lock<std::mutex> lock(callback_mutex);
+                callback_entered = true;
+                callback_cv.notify_all();
+                if (!callback_cv.wait_for(lock, 2s, [&] {
+                        return release_callback;
+                    })) {
+                    return AppendEntriesResponse{request.term, false, 0};
+                }
+            }
+            if (command == "fence-probe") {
+                return AppendEntriesResponse{request.term, false, 0};
+            }
+            return AppendEntriesResponse{
+                request.term, true,
+                request.entries.empty() ? request.prev_log_index
+                                        : request.entries.back().index};
+        });
+    consensus.setCommittedEntriesCallback(
+        [&](const RaftLog&, std::string&) {
+            std::unique_lock<std::mutex> lock(callback_mutex);
+            apply_entered = true;
+            callback_cv.notify_all();
+            return callback_cv.wait_for(lock, 2s, [&] {
+                return release_apply;
+            });
+        });
+
+    std::promise<std::optional<uint64_t>> proposal_result;
+    auto proposal_future = proposal_result.get_future();
+    std::thread proposal_thread([&] {
+        proposal_result.set_value(consensus.proposeWithIndex("blocked-proposal"));
+    });
+
+    bool entered = false;
+    {
+        std::unique_lock<std::mutex> lock(callback_mutex);
+        entered = callback_cv.wait_for(lock, 1s, [&] {
+            return callback_entered;
+        });
+    }
+    if (!entered) {
+        {
+            std::lock_guard<std::mutex> lock(callback_mutex);
+            release_callback = true;
+        }
+        callback_cv.notify_all();
+        proposal_thread.join();
+        FAIL() << "proposal did not enter its replication callback";
+    }
+
+    std::promise<void> stop_result;
+    auto stop_future = stop_result.get_future();
+    std::thread stop_thread([&] {
+        consensus.stop();
+        stop_result.set_value();
+    });
+
+    // Failed probe proposals are accepted only before stop closes admission;
+    // the callback rejects them so they cannot commit.
+    const auto fence_deadline = std::chrono::steady_clock::now() + 1s;
+    bool fence_observed = false;
+    while (std::chrono::steady_clock::now() < fence_deadline) {
+        if (!consensus.proposeWithIndex("fence-probe")) {
+            fence_observed = true;
+            break;
+        }
+        std::this_thread::sleep_for(1ms);
+    }
+
+    EXPECT_TRUE(fence_observed);
+    EXPECT_EQ(stop_future.wait_for(50ms), std::future_status::timeout);
+    {
+        std::lock_guard<std::mutex> lock(callback_mutex);
+        release_callback = true;
+    }
+    callback_cv.notify_all();
+
+    bool applied = false;
+    {
+        std::unique_lock<std::mutex> lock(callback_mutex);
+        applied = callback_cv.wait_for(lock, 1s, [&] {
+            return apply_entered;
+        });
+    }
+    EXPECT_TRUE(applied);
+    EXPECT_EQ(stop_future.wait_for(50ms), std::future_status::timeout);
+    {
+        std::lock_guard<std::mutex> lock(callback_mutex);
+        release_apply = true;
+    }
+    callback_cv.notify_all();
+
+    EXPECT_EQ(proposal_future.wait_for(1s), std::future_status::ready);
+    EXPECT_TRUE(proposal_future.get().has_value());
+    EXPECT_EQ(stop_future.wait_for(1s), std::future_status::ready);
+    proposal_thread.join();
+    stop_thread.join();
+    EXPECT_EQ(consensus.getRaftState().getLog().getCommitIndex(), 1);
+    EXPECT_FALSE(consensus.proposeWithIndex("after-drain").has_value());
 }
 
 TEST_F(RaftConsensusTest, BecomeLeaderAndPropose) {

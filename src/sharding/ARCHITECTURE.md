@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -32,6 +32,9 @@ Canonical_References:
   - "../../include/sharding/raft_consensus.h"
   - "../../include/sharding/raft_shard_manager.h"
   - "../../include/sharding/raft_state.h"
+  - "../../include/sharding/README.md"
+  - "../../include/sharding/ROADMAP.md"
+  - "../llm/ARCHITECTURE.md"
   - "../../include/sharding/raft_db_state_machine.h"
   - "../../include/sharding/raft_two_phase_commit_decision_store.h"
   - "../../include/storage/mvcc_store.h"
@@ -92,6 +95,13 @@ sources, not a current pass.
 **Target:** Domain operations exposed through the
 [server plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md) must retain
 the explicit shard/ACK and recovery contracts in [ROADMAP.md](ROADMAP.md).
+
+No runtime provider/consumer contract for LoRA artifact distribution is
+established: the former in-memory distribution/receipt API has been removed,
+and generic `SecureTransportClient` is not wired as a LoRA artifact provider.
+The Raft manifest, verified blob pull and reconciliation path remain planned;
+see the [LLM publication boundary](../llm/ARCHITECTURE.md#adalora-publication-and-consumption-boundary)
+and [sharding README](../../include/sharding/README.md#adapter-distribution).
 
 The cloud backup coordinator currently uploads one local checkpoint under
 each requested shard identifier and its restore path downloads without
