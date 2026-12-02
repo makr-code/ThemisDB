@@ -39,7 +39,8 @@ readiness is authoritative in `ROADMAP.md`.
   handshakes are deadline-bounded, and plaintext cannot downgrade after a
   failed negotiation. `reloadTls()` validates replacement material first and
   atomically applies it only to newly accepted sessions; failed reloads retain
-  the active context.
+  the active context. Optional mTLS `client_crl_file` enables OpenSSL CRL
+  checking during the client-certificate handshake.
 - A successful authorization creates an immutable `WireRequestContext`.
   AQL/geo/time-series/graph context-aware callbacks receive the provider
   identity; legacy context-free callbacks cannot execute authenticated work.
@@ -76,8 +77,9 @@ readiness is authoritative in `ROADMAP.md`.
 
 - Validate signer-pin provisioning and signed fixtures on every supported
   platform.
-- Validate listener-owned TLS/mTLS across supported platforms and define and
-  evidence certificate, signer rotation, and revocation deployment. Explicit
+- Validate listener-owned TLS/mTLS and configured CRL enforcement across
+  supported platforms and define and evidence certificate, signer rotation,
+  and operational revocation distribution. Explicit
   trusted-ingress attestation remains an operator boundary for compatibility
   deployments rather than proof of listener negotiation.
 - Replace or explicitly classify substitute-based stress/benchmark cases;

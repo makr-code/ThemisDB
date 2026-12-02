@@ -299,6 +299,8 @@ struct WireTlsConfig {
     std::string certificate_chain_file;
     std::string private_key_file;
     std::string client_ca_file;
+    /// @brief Optional PEM CRL used to reject revoked mTLS client certificates.
+    std::string client_crl_file;
     std::chrono::milliseconds handshake_timeout{10'000};
 };
 

@@ -664,6 +664,7 @@ struct TlsTestMaterial {
     std::filesystem::path directory;
     std::filesystem::path certificate;
     std::filesystem::path private_key;
+    std::filesystem::path crl;
     ~TlsTestMaterial() {
         std::error_code ec;
         std::filesystem::remove_all(directory, ec);
@@ -678,6 +679,8 @@ std::shared_ptr<TlsTestMaterial> make_tls_test_material() {
     using CertificatePtr =
         std::unique_ptr<X509, decltype(&X509_free)>;
     using NamePtr = std::unique_ptr<X509_NAME, decltype(&X509_NAME_free)>;
+    using RevocationListPtr =
+        std::unique_ptr<X509_CRL, decltype(&X509_CRL_free)>;
 
     auto material = std::make_shared<TlsTestMaterial>();
     static std::atomic<uint64_t> material_sequence{0};
@@ -690,6 +693,7 @@ std::shared_ptr<TlsTestMaterial> make_tls_test_material() {
     std::filesystem::create_directories(material->directory);
     material->certificate = material->directory / "certificate.pem";
     material->private_key = material->directory / "private-key.pem";
+    material->crl = material->directory / "certificate-crl.pem";
 
     KeyContextPtr key_context(
         EVP_PKEY_CTX_new_from_name(nullptr, "RSA", nullptr),
@@ -725,15 +729,30 @@ std::shared_ptr<TlsTestMaterial> make_tls_test_material() {
         throw std::runtime_error("failed to generate TLS test certificate");
     }
 
+    RevocationListPtr crl(X509_CRL_new(), X509_CRL_free);
+    if (!crl ||
+        X509_CRL_set_version(crl.get(), 1) != 1 ||
+        X509_CRL_set_issuer_name(
+            crl.get(), X509_get_subject_name(certificate.get())) != 1 ||
+        X509_gmtime_adj(X509_CRL_get_lastUpdate(crl.get()), -60) == nullptr ||
+        X509_gmtime_adj(X509_CRL_get_nextUpdate(crl.get()), 86'400L) ==
+            nullptr ||
+        X509_CRL_sign(crl.get(), key.get(), EVP_sha256()) == 0) {
+        throw std::runtime_error("failed to generate TLS test CRL");
+    }
+
     BioPtr certificate_bio(
         BIO_new_file(material->certificate.string().c_str(), "w"), BIO_free);
     BioPtr key_bio(
         BIO_new_file(material->private_key.string().c_str(), "w"), BIO_free);
-    if (!certificate_bio || !key_bio ||
+    BioPtr crl_bio(
+        BIO_new_file(material->crl.string().c_str(), "w"), BIO_free);
+    if (!certificate_bio || !key_bio || !crl_bio ||
         PEM_write_bio_X509(certificate_bio.get(), certificate.get()) != 1 ||
         PEM_write_bio_PrivateKey(
             key_bio.get(), key.get(), nullptr, nullptr, 0, nullptr,
-            nullptr) != 1) {
+            nullptr) != 1 ||
+        PEM_write_bio_X509_CRL(crl_bio.get(), crl.get()) != 1) {
         throw std::runtime_error("failed to persist TLS test material");
     }
     return material;
@@ -825,6 +844,14 @@ TEST(WireProtocolTls, InvalidConfigurationFailsBeforeStart) {
     config.handshake_timeout = std::chrono::seconds(1);
     config.mode = WireTlsMode::MUTUAL_TLS;
     EXPECT_THROW(server.enableTls(config), std::invalid_argument);
+
+    config.client_ca_file = material->certificate.string();
+    config.client_crl_file =
+        (material->directory / "missing-crl.pem").string();
+    EXPECT_THROW(server.enableTls(config), std::runtime_error);
+
+    config.client_crl_file = material->certificate.string();
+    EXPECT_THROW(server.enableTls(config), std::runtime_error);
 }
 
 TEST(WireProtocolTls, FailedReloadPreservesActiveContext) {
@@ -1011,6 +1038,7 @@ TEST(WireProtocolTls, MutualTlsRejectsMissingClientCertificate) {
     config.certificate_chain_file = material->certificate.string();
     config.private_key_file = material->private_key.string();
     config.client_ca_file = material->certificate.string();
+    config.client_crl_file = material->crl.string();
     config.handshake_timeout = std::chrono::seconds(2);
     server.enableTls(config);
     server.start();
@@ -1053,6 +1081,7 @@ TEST(WireProtocolTls, MutualTlsAcceptsConfiguredClientCertificate) {
     config.certificate_chain_file = material->certificate.string();
     config.private_key_file = material->private_key.string();
     config.client_ca_file = material->certificate.string();
+    config.client_crl_file = material->crl.string();
     config.handshake_timeout = std::chrono::seconds(2);
     server.enableTls(config);
     server.start();

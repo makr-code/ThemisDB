@@ -118,7 +118,9 @@ behavior; this summary is not a substitute for their Doxygen comments.
   positive timeout, and plaintext never falls back after a failed handshake.
   `reloadTls()` validates a complete replacement context before atomically
   applying it to new sessions; existing sessions and a still-active context
-  survive failed reloads.
+  survive failed reloads. mTLS can additionally load a PEM `client_crl_file`;
+  when configured, OpenSSL verifies client certificates against the CRL at
+  handshake time.
   Plaintext constructors remain available only for explicit compatibility or
   externally terminated deployments.
 

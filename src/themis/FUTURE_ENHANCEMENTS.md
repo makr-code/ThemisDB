@@ -59,7 +59,9 @@ certificate configuration is validated before acceptance, and failed or
 stalled handshakes are bounded and cannot downgrade to plaintext. A complete
 certificate-context replacement can be reloaded atomically for new sessions;
 failed reload validation retains the active context. Deployments
-still need operator-owned certificate rotation and revocation policy. External
+can enforce mTLS client revocation by provisioning `client_crl_file`; reload
+validation rejects missing or invalid CRL material. Deployments still need
+operator-owned rotation scheduling and CRL distribution policy. External
 trusted-ingress attestation remains available only for explicit plaintext
 compatibility deployments. BPMN and other direct engine dispatches require
 context-aware adapters before they can consume authenticated principal state.

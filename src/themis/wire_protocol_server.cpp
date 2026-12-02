@@ -41,6 +41,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <functional>
 #include <iostream>
 #include <limits>
@@ -52,7 +53,10 @@
 #include <boost/asio.hpp>
 #include <boost/asio/ssl.hpp>
 #include <nlohmann/json.hpp>
+#include <openssl/bio.h>
+#include <openssl/pem.h>
 #include <openssl/ssl.h>
+#include <openssl/x509_vfy.h>
 
 #ifdef _WIN32
 #  include <winsock2.h>
@@ -95,6 +99,81 @@ struct WireTlsContext {
         }
         if (config.mode == WireTlsMode::MUTUAL_TLS) {
             context.load_verify_file(config.client_ca_file);
+            if (!config.client_crl_file.empty()) {
+                auto* store = SSL_CTX_get_cert_store(context.native_handle());
+                using BioPtr = std::unique_ptr<BIO, decltype(&BIO_free)>;
+                BioPtr crl_bio(
+                    BIO_new_file(config.client_crl_file.c_str(), "r"),
+                    BIO_free);
+                if (store == nullptr || !crl_bio) {
+                    throw std::runtime_error(
+                        "failed to load configured client certificate CRL");
+                }
+                BioPtr ca_bio(
+                    BIO_new_file(config.client_ca_file.c_str(), "r"),
+                    BIO_free);
+                if (!ca_bio) {
+                    throw std::runtime_error(
+                        "failed to read client certificate CA for CRL validation");
+                }
+                std::vector<std::unique_ptr<X509, decltype(&X509_free)>>
+                    ca_certificates;
+                while (auto* raw_ca =
+                           PEM_read_bio_X509(
+                               ca_bio.get(), nullptr, nullptr, nullptr)) {
+                    ca_certificates.emplace_back(raw_ca, X509_free);
+                }
+                if (ca_certificates.empty()) {
+                    throw std::runtime_error(
+                        "client CA contains no PEM certificates for CRL validation");
+                }
+                std::size_t crl_count = 0;
+                auto now = std::time(nullptr);
+                while (auto* raw_crl =
+                           PEM_read_bio_X509_CRL(
+                               crl_bio.get(), nullptr, nullptr, nullptr)) {
+                    std::unique_ptr<X509_CRL, decltype(&X509_CRL_free)>
+                        crl(raw_crl, X509_CRL_free);
+                    bool issuer_verified = false;
+                    for (const auto& ca : ca_certificates) {
+                        if (X509_NAME_cmp(
+                                X509_CRL_get_issuer(crl.get()),
+                                X509_get_subject_name(ca.get())) == 0 &&
+                            X509_CRL_verify(
+                                crl.get(), X509_get0_pubkey(ca.get())) == 1) {
+                            issuer_verified = true;
+                            break;
+                        }
+                    }
+                    if (!issuer_verified) {
+                        throw std::runtime_error(
+                            "configured client CRL issuer or signature is invalid");
+                    }
+                    if (X509_cmp_time(
+                        X509_CRL_get0_lastUpdate(crl.get()), &now) > 0 ||
+                        X509_cmp_time(
+                        X509_CRL_get0_nextUpdate(crl.get()), &now) < 0) {
+                        throw std::runtime_error(
+                            "configured client CRL is outside its validity window");
+                    }
+                    if (X509_STORE_add_crl(store, crl.get()) != 1) {
+                        throw std::runtime_error(
+                            "failed to register configured client certificate CRL");
+                    }
+                    ++crl_count;
+                }
+                if (crl_count == 0) {
+                    throw std::runtime_error(
+                        "client certificate CRL contains no PEM CRLs");
+                }
+                if (X509_STORE_set_flags(
+                        store,
+                        X509_V_FLAG_CRL_CHECK |
+                            X509_V_FLAG_CRL_CHECK_ALL) != 1) {
+                    throw std::runtime_error(
+                        "failed to enforce client certificate CRL checks");
+                }
+            }
             context.set_verify_mode(
                 ssl::verify_peer | ssl::verify_fail_if_no_peer_cert);
         } else {

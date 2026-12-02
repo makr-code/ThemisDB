@@ -45,7 +45,9 @@ readiness and blockers.
   mTLS are now available with pre-start certificate validation, TLS 1.2
   minimum, bounded handshakes, no plaintext downgrade, and atomic fail-safe
   certificate-context reload for new sessions. Remaining work is deployed
-  certificate/credential rotation scheduling and revocation integration.
+  certificate/credential rotation scheduling and operational CRL/credential
+  revocation distribution. Optional mTLS CRL verification now rejects revoked
+  client certificates during handshake when configured.
   AQL, geo, time-series, and graph
   now receive an immutable provider-derived request context; legacy
   context-free callbacks cannot execute authenticated work. Provider-supplied
