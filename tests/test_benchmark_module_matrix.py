@@ -14,7 +14,7 @@ import audit_benchmark_coverage
 
 class BenchmarkModuleMatrixTests(unittest.TestCase):
     def test_active_repository_benchmark_targets_have_ctest_coverage(self):
-        findings, stats = audit_benchmark_coverage.audit_coverage(REPO_ROOT)
+        findings, stats, _ = audit_benchmark_coverage.audit_coverage(REPO_ROOT)
 
         self.assertEqual(
             stats["cmake_targets"],
