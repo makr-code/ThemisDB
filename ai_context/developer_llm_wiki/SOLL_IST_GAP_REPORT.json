@@ -1,11 +1,11 @@
 {
   "tool": "sync_soll_ist_gaps.py",
-  "generated_at": "2026-09-28T16:29:22Z",
+  "generated_at": "2026-12-01T23:08:39Z",
   "totals": {
     "modules": 72,
-    "docs_gap_modules": 7,
-    "docs_gap_modules_by_status": 7,
-    "docs_gap_modules_by_alignment": 7,
+    "docs_gap_modules": 6,
+    "docs_gap_modules_by_status": 6,
+    "docs_gap_modules_by_alignment": 6,
     "impl_gap_modules": 4,
     "release_gate_gap_modules": 0
   },
@@ -6113,17 +6113,15 @@
     {
       "module": "onnx_clip",
       "docs": {
-        "status": "PARTIAL",
-        "score_percent": 90,
-        "missing_doc_types": [
-          "PROD"
-        ],
-        "gap_open": true,
-        "gap_open_by_status": true,
-        "gap_open_by_alignment": true
+        "status": "OK",
+        "score_percent": 100,
+        "missing_doc_types": [],
+        "gap_open": false,
+        "gap_open_by_status": false,
+        "gap_open_by_alignment": false
       },
       "developer_docs_alignment": {
-        "status": "stale",
+        "status": "ok",
         "required_core_docs": [
           "README.md",
           "ROADMAP.md",
@@ -6141,18 +6139,28 @@
         "missing_core_docs": [],
         "doc_files": {
           "src": [
+            "src/onnx_clip/API.md",
             "src/onnx_clip/ARCHITECTURE.md",
             "src/onnx_clip/AUDIT.md",
             "src/onnx_clip/CHANGELOG.md",
-            "src/onnx_clip/DOXYGEN.md",
+            "src/onnx_clip/EMBEDDING.md",
+            "src/onnx_clip/FEATURES.md",
             "src/onnx_clip/FUTURE_ENHANCEMENTS.md",
-            "src/onnx_clip/MODULE_GAPS.md",
+            "src/onnx_clip/IMPLEMENTATION.md",
+            "src/onnx_clip/MODELING.md",
+            "src/onnx_clip/MODULE_GUIDE.md",
+            "src/onnx_clip/OPERATIONS.md",
             "src/onnx_clip/PERFORMANCE_EXPECTATIONS.md",
             "src/onnx_clip/PRODUCTION_REQUIREMENTS.md",
             "src/onnx_clip/README.md",
+            "src/onnx_clip/RESEARCH.md",
             "src/onnx_clip/ROADMAP.md",
+            "src/onnx_clip/RUNBOOK.md",
             "src/onnx_clip/SECURITY.md",
+            "src/onnx_clip/TRUST.md",
             "src/onnx_clip/archive/ARCHIVE.md",
+            "src/onnx_clip/archive/DOXYGEN.md",
+            "src/onnx_clip/archive/MODULE_GAPS.md",
             "src/onnx_clip/archive/PHASE3B_DELIVERY_REPORT.md",
             "src/onnx_clip/archive/PHASE3B_IMPLEMENTATION_SUMMARY.md",
             "src/onnx_clip/archive/PHASE3B_QUICK_REFERENCE.md"
@@ -6162,14 +6170,9 @@
             "include/onnx_clip/FUTURE_ENHANCEMENTS.md",
             "include/onnx_clip/README.md",
             "include/onnx_clip/ROADMAP.md"
-          ],
-          "docs": [
-            "docs/onnx_clip/API.md",
-            "docs/onnx_clip/README.md",
-            "docs/onnx_clip/ROADMAP.md"
           ]
         },
-        "gap_open": true
+        "gap_open": false
       },
       "implementation": {
         "actionable_total": 0,
@@ -6184,7 +6187,7 @@
       },
       "release_gates": {
         "related_tests": 10,
-        "related_benchmarks": 3,
+        "related_benchmarks": 4,
         "failing_tests": 0,
         "failing_benchmarks": 0,
         "tests_missing": false,
@@ -6207,6 +6210,7 @@
         "benchmark_files": [
           "benchmarks/onnx_clip/README.md",
           "benchmarks/onnx_clip/bench_onnx_clip_cpu.cpp",
+          "benchmarks/onnx_clip/bench_onnx_clip_plugin.cpp",
           "benchmarks/onnx_clip/bench_onnx_clip_vit_backend.cpp"
         ],
         "failing_tests": [],

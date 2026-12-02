@@ -501,7 +501,7 @@ Legende: Y=vorhanden, N=fehlt. Score = Erfuellung des 10er Soll-Core-Sets in Pro
 | metadata | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | network | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | observability | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
-| onnx_clip | Y | Y | Y | Y | Y | Y | Y | Y | N | Y | 90% | PARTIAL |
+| onnx_clip | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | performance | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | plugins | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | process | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |

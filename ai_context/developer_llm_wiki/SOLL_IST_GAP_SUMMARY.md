@@ -1,8 +1,8 @@
 # Soll-Ist Gap Summary
 
-- Generated At: 2026-09-28T16:29:22Z
+- Generated At: 2026-12-01T23:08:39Z
 - Modules: 72
-- Modules with docs gaps: 7
+- Modules with docs gaps: 6
 - Modules with implementation gaps: 4
 - Modules with release-gate gaps (tests/benchmarks): 0
 
@@ -48,7 +48,7 @@
 | metadata | OK | 100% | - | 0 | 0 | 0 | 0 | 51 | 4 | 0 | 0 |
 | network | OK | 100% | - | 13 | 4 | 7 | 2 | 81 | 4 | 0 | 0 |
 | observability | OK | 100% | - | 0 | 0 | 0 | 0 | 32 | 7 | 0 | 0 |
-| onnx_clip | PARTIAL | 90% | PROD | 0 | 0 | 0 | 0 | 10 | 3 | 0 | 0 |
+| onnx_clip | OK | 100% | - | 0 | 0 | 0 | 0 | 10 | 4 | 0 | 0 |
 | performance | OK | 100% | - | 0 | 0 | 0 | 0 | 43 | 35 | 0 | 0 |
 | plugins | OK | 100% | - | 0 | 0 | 0 | 0 | 25 | 4 | 0 | 0 |
 | process | OK | 100% | - | 0 | 0 | 0 | 0 | 65 | 17 | 0 | 0 |
