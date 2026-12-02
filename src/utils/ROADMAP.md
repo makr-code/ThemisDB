@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-07"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -77,6 +77,7 @@ Production-usable shared utility behavior exists for observability, privacy proc
 
 ### Phase 3: Error Handling and Edge Cases
 - [x] standardize fail-safe behavior across privacy, crypto, compression, and observability helpers (Target: Q4 2026)
+  - [~] SEC-04: audit persistence and verification diagnostics use path-free labels; focused regression tests cover POSIX and mixed-separator paths. Linux/Release evidence and maintainer sign-off remain open (Target: M3).
   - [x] 3.1: Unified error contract framework (error_contracts.h/cpp) - COMPLETE
   - [x] 3.2: Error code taxonomy (9000-9099, 90 codes across 9 subsystems) - COMPLETE
   - [x] 3.3: Incident categorization for operators (15 categories) - COMPLETE

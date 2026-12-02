@@ -524,7 +524,10 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
   vor Veröffentlichung der Release-Tags ergänzt. Lokale Regressionstests belegen Konfiguration und fail-closed
   Workflow-Verhalten; GHCR-/Docker-Hub-Publikationsevidenz steht noch aus.
 - [ ] **P1 · Pentest-Retest** (Target: M3 · 2027-05-31) – nach Abschluss aller WS3-P0-Items; Exit: 0 Critical, 0 High.
-- [ ] **P2 · SEC-04 – Pfad-Redaction in Audit-Logger-Fehlern** (Target: M3) – `src/utils/audit_logger.cpp:231-238`.
+- [~] **P2 · SEC-04 – Pfad-Redaction in Audit-Logger-Fehlern** (Target: M3) – `src/utils/audit_logger.cpp`:
+  extern sichtbare Audit-Diagnosen verwenden ausschließlich ein konstantes, pfadfreies Label; fokussierte
+  Regressionen decken POSIX- und gemischte Separatorformen ab. Linux-/Release-Gate-Evidenz und Maintainer-Freigabe
+  bleiben offen.
 - [ ] **P2 · SEC-08 – Jitter-Helper ohne `std::rand()`** (Target: M3) – `src/auth/ldap_connection_pool.cpp:213`.
 
 ### WS4 – Query Resource Limits
@@ -1336,7 +1339,7 @@ Alle 79 kalibrierten Findings aus [FULL_DEEP_DIVE_AUDIT_2026-10-31.md](FULL_DEEP
 | 🟡 Medium | DIS-13, DIS-14, DIS-15, STO-02 | WS2 | P1 | M2 |
 | 🟡 Medium | SEC-03, SEC-09, SEC-12, OPS-11 | WS3 | P1 | M1 |
 | 🟡 Medium | SEC-05, SEC-06, SEC-07 | WS3 | P1 | M0 |
-| 🟡 Medium | SEC-04 | WS3 | P2 | M3 |
+| 🟡 Medium | SEC-04 | WS3 | P2 | M3 · [~] implemented, release evidence open |
 | 🟡 Medium | QRY-02, QRY-04, QRY-07 | WS4 | P1 | M1 |
 | 🟡 Medium | QRY-05, QRY-06, QRY-08 | WS4 | P2 | M3 |
 | 🟡 Medium | AI-07, AI-09 | WS5 | P1 | M3 |

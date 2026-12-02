@@ -259,14 +259,16 @@ public:
      * @note When encryption is enabled, a missing provider or encryption failure
      *       rejects the event and never writes its plaintext; a sanitized
      *       diagnostic is emitted to stderr, outside the audit log.
+     * @note Persistence diagnostics never expose configured directory or file
+     *       components, including mixed POSIX/Windows separator forms.
      * @note Chain state is advanced only after the primary append succeeds;
      *       it is not an atomic crash transaction with the log file.
      * 
      * @error_contract
      * | Condition | ErrorCode | Severity | Logging | Recovery |
      * |-----------|-----------|----------|---------|----------|
-     * | Log file cannot be opened (backend unavailable) | AUDIT_PERSISTENCE_FAILED (9012) | Critical | basename + generic backend error | Safe diagnostic; reject event |
-     * | Write to file fails (I/O error, disk full) | AUDIT_WRITE_FAILED (9011) | Critical | basename + generic write error | Safe diagnostic; reject event |
+     * | Log file cannot be opened (backend unavailable) | AUDIT_PERSISTENCE_FAILED (9012) | Critical | path-free label + generic backend error | Safe diagnostic; reject event |
+     * | Write to file fails (I/O error, disk full) | AUDIT_WRITE_FAILED (9011) | Critical | path-free label + generic write error | Safe diagnostic; reject event |
      * | Encryption provider missing or encryption fails | AUDIT_ENCRYPTION_FAILED (9015) | Critical | Generic diagnostic | Reject event; never fall back to plaintext |
      * | Log rotation fails | AUDIT_ROTATION_FAILED (9013) | Error | log_path + rotated count | Continue, skip rotation |
      *

@@ -27,6 +27,7 @@
 #include <vector>
 #include <chrono>
 #include <memory>
+#include <sstream>
 
 namespace fs = std::filesystem;
 using namespace themis::utils;
@@ -46,6 +47,27 @@ static AuditLoggerConfig makeConfig(const std::string& log_path) {
     cfg.encrypt_then_sign = false;
     return cfg;
 }
+
+class ScopedCerrCapture {
+public:
+    ScopedCerrCapture()
+        : previous_(std::cerr.rdbuf(captured_.rdbuf())) {}
+
+    ~ScopedCerrCapture() {
+        std::cerr.rdbuf(previous_);
+    }
+
+    ScopedCerrCapture(const ScopedCerrCapture&) = delete;
+    ScopedCerrCapture& operator=(const ScopedCerrCapture&) = delete;
+
+    std::string output() const {
+        return captured_.str();
+    }
+
+private:
+    std::ostringstream captured_;
+    std::streambuf* previous_;
+};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // AL-01: logEvent to a writable temp directory succeeds (sanity)
@@ -89,6 +111,62 @@ TEST(AuditLoggerHardening, BackendUnavailableThrowsFailClosed) {
     nlohmann::json ev;
     ev["type"] = "TEST";
     EXPECT_THROW(logger.logEvent(ev), std::runtime_error);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// AL-02b: Externally visible diagnostics do not disclose path components.
+// ─────────────────────────────────────────────────────────────────────────────
+TEST(AuditLoggerHardening, PersistenceFailureDiagnosticsRedactConfiguredPath) {
+    const fs::path private_dir =
+        fs::temp_directory_path() / "themis-private-tenant-04";
+    const fs::path inaccessible_target =
+        private_dir / "customer-secret-audit.log";
+    fs::remove_all(private_dir);
+    fs::create_directories(inaccessible_target);
+
+    AuditLogger logger(std::shared_ptr<themis::FieldEncryption>{},
+                       std::shared_ptr<VCCPKIClient>{},
+                       makeConfig(inaccessible_target.string()));
+
+    std::string diagnostic;
+    {
+        ScopedCerrCapture capture;
+        ASSERT_NO_THROW(logger.logEvent(nlohmann::json{{"type", "TEST"}}));
+        diagnostic = capture.output();
+    }
+
+    EXPECT_EQ(diagnostic.find(private_dir.string()), std::string::npos);
+    EXPECT_EQ(diagnostic.find("customer-secret-audit.log"), std::string::npos);
+
+    fs::remove_all(private_dir);
+}
+
+// A backslash is a separator on Windows but an ordinary byte on POSIX. The
+// redaction must remain platform-independent and must not reveal either form.
+TEST(AuditLoggerHardening, PersistenceFailureDiagnosticsRedactMixedSeparatorPath) {
+    const fs::path private_dir =
+        fs::temp_directory_path() / "themis-private-tenant-mixed-04";
+    const fs::path inaccessible_target =
+        private_dir / "windows-private\\customer-secret-audit.log";
+    fs::remove_all(private_dir);
+    fs::create_directories(inaccessible_target);
+
+    AuditLogger logger(std::shared_ptr<themis::FieldEncryption>{},
+                       std::shared_ptr<VCCPKIClient>{},
+                       makeConfig(inaccessible_target.string()));
+
+    std::string diagnostic;
+    {
+        ScopedCerrCapture capture;
+        ASSERT_NO_THROW(logger.logEvent(nlohmann::json{{"type", "TEST"}}));
+        diagnostic = capture.output();
+    }
+
+    EXPECT_EQ(diagnostic.find(private_dir.string()), std::string::npos);
+    EXPECT_EQ(diagnostic.find("windows-private"), std::string::npos);
+    EXPECT_EQ(diagnostic.find("customer-secret-audit.log"), std::string::npos);
+
+    fs::remove_all(private_dir);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
