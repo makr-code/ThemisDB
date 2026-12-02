@@ -17,6 +17,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Documentation governance sync: roadmap/future/audit/readme/architecture/security/performance docs aligned to source-verifiable statements; planning remains in roadmap/future and history remains in changelog.
 
 ### Fixed
+- **AI-08:** removed the unverified claim of 1024 concurrent single-GPU
+  requests. Threading documentation now records only the source-enforced
+  admission bounds and links the focused regression coverage without treating
+  admission behavior as benchmark evidence.
 - **LLM reliability hardening (rest block)** (`src/llm/**/*.cpp`)
   - Replaced all remaining `catch (...)` handlers in LLM implementation files with typed `catch (const std::exception&)`.
   - Targeted delta in this block: **61 → 0** across 24 files (`async_inference_engine`: 14→0, `inference_engine_enhanced`: 7→0, `lora_checkpoint_manager`: 6→0, `llm_model_storage`: 6→0, plus 20 additional LLM files).

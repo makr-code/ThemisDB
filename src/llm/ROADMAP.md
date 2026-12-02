@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-02-21"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -305,6 +305,7 @@ envelope or silently emulate unsupported provider capabilities.
 - [~] Cross-node and shard-aware inference hardening (Target: Q3 2026) — COMPLETE 2026-08-16
 - [~] Runtime cancellation semantics and timeout behavior consistency across engine variants (Target: Q3 2026) — cancellation remains backend-dependent; synchronous `ILLMPlugin::generate()` cannot guarantee a wall-clock deadline for a non-cooperative backend.
 - [~] Managed inference bounds: explicit model/plugin routing, fail-closed unknown-model handling, non-queueing limits of 8 active operations process-wide and 4 per resolved model, one combined 1 MiB input byte cap, 4096 generated/response-budget token limit, and 32768 RAG context-window token ceiling. In-tree direct generation, RAG, embedding, subagent, draft-token and target-logit dispatches now share admission with manager calls. GPU-backed operations require a backend-provided peak incremental VRAM reservation and configured per-device inference budget; `LlamaCppPlugin` reads `inference_vram_device_id`, `inference_vram_budget_mb` and `inference_vram_reservation_mb`. Reservations are aggregated per device and released on return/exception; missing or over-budget estimates reject without queueing, retry, CPU fallback or eviction. Focused regressions are added, but configured CMake/CTest execution, real-model, TSan, platform, hardware and 2×-capacity OOM evidence remain open. The byte cap is not a token estimate; token settings remain backend token budgets.
+- [x] **AI-08 / #8191 — concurrency-claim truth reset:** the unsupported 1024-request/single-GPU throughput statement was removed from `THREADING.md`. The documentation now describes only source-enforced admission limits and explicitly separates admission behavior from hardware throughput evidence; focused C++ regressions plus the documentation-claim guard prevent reintroduction.
 - [~] Runtime benchmark and regression gate alignment for RAID/RAG-heavy inference paths (Target: Q3 2026) — COMPLETE 2026-08-16
 - [x] Source-validated runtime gap closure follow-up (Target: Q4 2026)
   - [x] remove the remaining STUB #261 / STUB #263 draft-token fallback paths in `inference_engine_enhanced.cpp` so speculative decode no longer falls back to byte-modulo token IDs in production-style execution

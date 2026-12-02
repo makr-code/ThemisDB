@@ -522,6 +522,12 @@ if (!lock) {
   plugin methods without the managed dispatch wrappers are outside this bound.
 - Inference throughput, model-switching impact, and streaming overhead depend on
   the backend and deployment hardware; no benchmark measurements are asserted here.
+- **AI-08 evidence boundary:** the former claim of 1024 concurrent requests on a
+  single GPU was removed because no reproducible benchmark artifact or hardware
+  profile was available. The enforced admission limits and their fail/error and
+  boundary cases are covered by
+  `tests/llm/test_llm_inference_admission.cpp`; this is admission-control
+  evidence, not GPU throughput evidence.
 
 ---
 
