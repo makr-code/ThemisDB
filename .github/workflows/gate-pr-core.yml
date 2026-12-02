@@ -692,6 +692,7 @@ jobs:
         run: |
           python3 tools/ci/check_workflow_boundaries.py \
             --diff-file workflow_changes.txt
+          python3 tools/ci/check_workflow_boundaries.py --all
 
   # ────────────────────────────────────────────────────────────────────────────
   # WAVE C BATCH 3 — GATE 9: Scoped Checkout Validation

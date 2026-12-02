@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Team
 **Created:** 2026-10-31
-**Last Updated:** 2026-12-01
+**Last Updated:** 2026-12-02
 **Status:** review
 **AI_Used:** true
 **AI_Models:** unknown
@@ -1075,7 +1075,19 @@ Ziel: AI/LLM-Module bleiben „Preview“, werden aber sicher betreibbar (keine 
   ≥ 70 % Zeilen- und ≥ 60 % Branch-Coverage sind nur vorgeschlagene Schwellen, pending maintainer approval; derzeit
   nicht enforced. Die Modul-Coverage-Gates bleiben für v3.0.0 M3 sign-off offen. Siehe
   [TEST_QUALITY_INVENTORY.md](TEST_QUALITY_INVENTORY.md).
-- [ ] **P2 · CI-04 – `pull_request_target`-Guard** (Target: M1) – Lint-Regel: kein Checkout von PR-Head unter `pull_request_target`.
+- [x] **P2 · CI-04 – `pull_request_target`-Guard** (Target: M1) – Repositoryweiter Lint-Guard in
+  `tools/ci/check_workflow_boundaries.py --all`; er verhindert PR-Head-Referenzen und unvertrauenswürdige
+  dynamische Checkouts unter `pull_request_target` und läuft zusätzlich zum geänderten-Dateien-Gate in
+  `gate-pr-core.yml`.
+  - Bestandsprüfung: von den vier Audit-Dateien verwendet aktuell nur `maintenance-housekeeping.yml`
+    tatsächlich `pull_request_target`; `crda.yml` und `gate-workflow-guidelines.yml` prüfen PRs als
+    `pull_request`, während `maintenance-workflow-guardrails-observe.yml` den Trigger nur als
+    Prüfgegenstand nennt. Die Housekeeping-Checkouts bleiben auf den Base-SHA begrenzt.
+  - Regressionen: positive Base-Ref-, negative Head-Ref- und repositoryweite Inventarprüfung in
+    `tools/tests/test_check_workflow_boundaries.py`. Erfolgreiche lokale Evidenz ersetzt weder einen
+    GitHub-Actions-Lauf noch Maintainer-Freigabe.
+  - Traceability: [#8196](https://github.com/makr-code/ThemisDB/issues/8196); Abschluss nach PR-Merge und
+    verknüpfter Gate-Ausführung.
 
 ### WS7 – Kubernetes & Packaging
 
@@ -1365,7 +1377,7 @@ Diese Zuordnung erfasst die 55 Findings, die bei der Erstprüfung kein offenes I
 | [AI-10](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-10) | [#8193](https://github.com/makr-code/ThemisDB/issues/8193) |
 | [AI-12](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ai-12) | [#8194](https://github.com/makr-code/ThemisDB/issues/8194) |
 | [CI-03](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ci-03) | [#8195](https://github.com/makr-code/ThemisDB/issues/8195) |
-| [CI-04](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ci-04) | [#8196](https://github.com/makr-code/ThemisDB/issues/8196) |
+| [CI-04](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#ci-04) | [#8196](https://github.com/makr-code/ThemisDB/issues/8196) — Guard und Regressionen umgesetzt; Gate-/Maintainer-Nachweis nach Merge |
 | [DIS-03](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#dis-03) | [#8197](https://github.com/makr-code/ThemisDB/issues/8197) |
 | [DIS-04](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#dis-04) | [#8198](https://github.com/makr-code/ThemisDB/issues/8198) |
 | [DIS-05](FULL_DEEP_DIVE_AUDIT_2026-10-31.md#dis-05) | [#8199](https://github.com/makr-code/ThemisDB/issues/8199) |
