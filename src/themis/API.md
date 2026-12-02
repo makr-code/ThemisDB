@@ -132,6 +132,11 @@ behavior; this summary is not a substitute for their Doxygen comments.
   configured IPv4/IPv6 bind addresses and ephemeral loopback ports. The
   existing uint16 constructor remains a compatibility overload binding
   `tcp::v4()`; endpoint binding errors throw during construction.
+- `AuthMiddleware::authenticateCredential()` provides a scheme-aware adapter
+  input for protocol listeners: it preserves provider-derived subject, tenant,
+  roles, scopes, opaque credential ID, and fixed expiry without returning raw
+  bearer/API-key material. Unsupported schemes and provider failures return an
+  invalid identity.
 
 ## Compatibility and caller guidance
 

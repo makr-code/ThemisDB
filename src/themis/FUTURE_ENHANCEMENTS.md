@@ -65,6 +65,10 @@ operator-owned rotation scheduling and CRL distribution policy. External
 trusted-ingress attestation remains available only for explicit plaintext
 compatibility deployments. BPMN and other direct engine dispatches require
 context-aware adapters before they can consume authenticated principal state.
+`AuthMiddleware::authenticateCredential()` now exposes the verified identity
+metadata needed to construct a `WirePrincipal`; operation-to-scope and
+resource-policy decisions remain explicit deployment wiring rather than an
+implicit default permit.
 
 ## Implementation Notes
 

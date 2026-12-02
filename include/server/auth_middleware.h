@@ -24,6 +24,7 @@
 #include <atomic>
 #include <mutex>
 #include <memory>
+#include <chrono>
 
 namespace themis {
 namespace auth {
@@ -43,6 +44,21 @@ public:
         std::string user_id;
         std::string tenant_id;  // Tenant from JWT or token config
         std::vector<std::string> groups;
+    };
+    /**
+     * @brief Provider-verified identity suitable for trusted protocol adapters.
+     * @note `credential_id` is an opaque, non-secret identifier. Raw bearer or
+     *       API-key material is never copied into this value.
+     */
+    struct VerifiedIdentity {
+        bool valid = false;
+        std::string subject;
+        std::string tenant_id;
+        std::vector<std::string> roles;
+        std::vector<std::string> scopes;
+        std::string credential_id;
+        std::chrono::system_clock::time_point expires_at{};
+        std::string reason;
     };
     struct AuthResult {
         bool authorized = false;
@@ -176,6 +192,16 @@ public:
     AuthResult validateToken(std::string_view token) const;
 
     /**
+     * @brief Verify a scheme-specific credential and retain policy metadata.
+     * @param scheme Supported values are `bearer` and `api_key`.
+     * @param credential Opaque provider credential; never stored or returned.
+     * @return Verified identity, or an invalid result with a sanitized reason.
+     * @note Provider exceptions and unsupported schemes fail closed.
+     */
+    [[nodiscard]] VerifiedIdentity authenticateCredential(
+        std::string_view scheme, std::string_view credential) const;
+
+    /**
      * @brief Extract Context.
      * @param[in] token Input parameter.
      * @return Return value.
@@ -305,4 +331,3 @@ private:
 };
 
 } // namespace themis
-
