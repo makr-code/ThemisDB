@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "module": "metadata",
+  "seed": 42,
+  "minimum_process_repetitions": 5,
+  "benchmark_executable": "bench_metadata_cache",
+  "cases": [
+    {
+      "id": "METP-1-COLD-1000",
+      "benchmark_filter": "^BM_MetadataCache_ColdScan/1000$",
+      "classification": "real_schema_manager",
+      "scope": "cold_schema_cache_warm_os_and_rocksdb_caches",
+      "table_count": 1000,
+      "rows_per_table": 10,
+      "expected_label": "cold_scan_tables=1000",
+      "expected_threads": 1,
+      "required_repetitions": 5
+    },
+    {
+      "id": "METP-1-COLD-10000",
+      "benchmark_filter": "^BM_MetadataCache_ColdScan/10000$",
+      "classification": "real_schema_manager",
+      "scope": "cold_schema_cache_warm_os_and_rocksdb_caches",
+      "table_count": 10000,
+      "rows_per_table": 10,
+      "expected_label": "cold_scan_tables=10000",
+      "expected_threads": 1,
+      "required_repetitions": 5
+    },
+    {
+      "id": "METP-2-WARM-1000",
+      "benchmark_filter": "^BM_MetadataCache_WarmHit/1000$",
+      "classification": "real_schema_manager",
+      "scope": "warm_schema_cache",
+      "table_count": 1000,
+      "rows_per_table": 10,
+      "expected_label": "warm_hit_tables=1000",
+      "expected_threads": 1,
+      "required_repetitions": 5
+    },
+    {
+      "id": "METP-2-WARM-10000",
+      "benchmark_filter": "^BM_MetadataCache_WarmHit/10000$",
+      "classification": "real_schema_manager",
+      "scope": "warm_schema_cache",
+      "table_count": 10000,
+      "rows_per_table": 10,
+      "expected_label": "warm_hit_tables=10000",
+      "expected_threads": 1,
+      "required_repetitions": 5
+    },
+    {
+      "id": "METP-4-REFRESH-1000",
+      "benchmark_filter": "^BM_MetadataCache_RefreshCache/1000$",
+      "classification": "real_schema_manager",
+      "scope": "forced_refresh_warm_storage_caches",
+      "table_count": 1000,
+      "rows_per_table": 10,
+      "expected_label": "refreshCache_tables=1000",
+      "expected_threads": 1,
+      "required_repetitions": 5
+    },
+    {
+      "id": "METP-4-CONCURRENT-8",
+      "benchmark_filter": "^BM_MetadataCache_ConcurrentReads/threads:8$",
+      "classification": "real_schema_manager",
+      "scope": "warm_schema_cache_concurrent_reads",
+      "table_count": 50,
+      "rows_per_table": 10,
+      "thread_count": 8,
+      "expected_threads": 8,
+      "required_repetitions": 5
+    }
+  ],
+  "separately_classified_sources": [
+    {
+      "benchmark_executable": "bench_metadata_release_gates",
+      "classification": "frozen_helper_only",
+      "note": "MetaError helpers from metadata_api_contract.h; not current runtime error paths"
+    },
+    {
+      "benchmark_executable": "bench_metadata_consistency_lineage_gates",
+      "classification": "helper_hot_path",
+      "note": "ConsistencyIssue, ColumnRef and conversion helpers; not SchemaManager end-to-end discovery"
+    }
+  ]
+}

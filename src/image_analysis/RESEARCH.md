@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Team
 Created: 2026-10-30
-Last Updated: 2026-10-30
+Last Updated: 2026-12-01
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -19,9 +19,9 @@ Exact model backend not verifiable from final document text alone.
 This note is for engineers evaluating the OCR and object-detection methods in
 `image_analysis`. It records the implemented method and what the available
 validation does—and does not—establish. The plugin sources and public headers
-are the behavioral evidence; the wiki inventory dated 2026-10-26 is not a fresh
-validation. The root [roadmap](../../ROADMAP.md) aggregates
-`image_analysis` as a production candidate, while the module
+are the behavioral evidence; the 2026-12-01 wiki snapshot is operational
+context, not fresh runtime validation. The root [roadmap](../../ROADMAP.md)
+aggregates `image_analysis` as `HARDENING`, while the module
 [roadmap](ROADMAP.md) still requires current release-profile benchmarks and
 acceptance evidence. These statements describe different maturity views, not
 proof that performance gates passed.
@@ -62,7 +62,8 @@ throughput or model-quality evidence.
 expectations. They are targets, not measured results; its release gates remain
 pending fresh evidence. No accuracy dataset, precision/recall result, model
 parity result, or representative production benchmark is established by the
-sources inspected for this note.
+sources inspected for this note. The stress and soak tests use local stubs and
+do not exercise native OCR or ONNX inference.
 
 ## Trade-offs and validation path
 

@@ -1,6 +1,6 @@
 > WARNING: Historical changelog entries describe implementation state at the time they were recorded.
 
-<!-- Status: current | synchronized: 2026-10-31 -->
+<!-- Status: current | synchronized: 2026-12-01 -->
 <!-- Links: README.md · ARCHITECTURE.md · ROADMAP.md -->
 <!-- Source level: level 1 | SOT domain: module-behavior -->
 
@@ -8,7 +8,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-10-31
+**Last Updated:** 2026-12-01
 **Status:** active
 **AI_Used:** true
 **AI_Models:** unknown
@@ -24,7 +24,9 @@ The format is based on Keep a Changelog.
 ## [Unreleased]
 
 ### Changed
-- Reconciled module documentation with optional-dependency behavior and actual CMake integration: the local plugin targets are not added by root CMake, while [`tests/CMakeLists.txt`](../../tests/CMakeLists.txt) auto-discovers the module test CMake file.
+- Restored and reconciled the required module governance documents against the live plugin sources, including the declaration-only manager boundary, explicit dependency-absent behavior, and the distinction between source/test registration and real-runtime evidence.
+- Corrected CMake documentation: root CMake adds `src/image_analysis/` when either image plugin option is enabled; [`tests/CMakeLists.txt`](../../tests/CMakeLists.txt) independently auto-discovers focused module tests.
+- Archived the stale machine-local generated Doxygen snapshot and retained Doxygen regeneration as a CI/local-artifact requirement.
 - Clarified benchmark registration from [`benchmarks/CMakeLists.txt`](../../benchmarks/CMakeLists.txt): two synthetic targets are registered under `image_analysis`; the third synthetic program is registered under `benchmark_image`. None provides real OCR/detection performance evidence.
 
 ## [1.0.0] - 2026-08-10

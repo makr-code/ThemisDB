@@ -10,6 +10,7 @@
 
 #include "voice/voice_error_handler.h"
 #include <chrono>
+#include <cmath>
 #include <thread>
 #include <sstream>
 #include <spdlog/spdlog.h>
@@ -67,7 +68,17 @@ VoiceException::VoiceException(VoiceErrorCode code, const std::string& message)
 // ---- VoiceCircuitBreaker ----
 
 VoiceCircuitBreaker::VoiceCircuitBreaker(const std::string& name, const CircuitBreakerConfig& config)
-    : name_(name), config_(config) {}
+    : name_(name), config_(config) {
+    if (name_.empty()) {
+        throw std::invalid_argument("circuit breaker name must not be empty");
+    }
+    if (config_.failure_threshold == 0 || config_.success_threshold == 0) {
+        throw std::invalid_argument("circuit breaker thresholds must be greater than zero");
+    }
+    if (config_.open_duration_ms < 0 || config_.half_open_probe_interval_ms < 0) {
+        throw std::invalid_argument("circuit breaker durations must not be negative");
+    }
+}
 
 int64_t VoiceCircuitBreaker::nowMs() const {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -92,6 +103,7 @@ bool VoiceCircuitBreaker::canCall() {
             if (now - last_state_change_ms_ >= config_.open_duration_ms) {
                 state_ = CircuitState::HALF_OPEN;
                 success_count_ = 0;
+                half_open_probe_in_flight_ = true;
                 last_state_change_ms_ = now;
                 ++total_calls_;
                 return true;
@@ -101,6 +113,16 @@ bool VoiceCircuitBreaker::canCall() {
         }
 
         case CircuitState::HALF_OPEN:
+            if (half_open_probe_in_flight_) {
+                ++rejected_calls_;
+                return false;
+            }
+            if (nowMs() - last_state_change_ms_ < config_.half_open_probe_interval_ms) {
+                ++rejected_calls_;
+                return false;
+            }
+            half_open_probe_in_flight_ = true;
+            last_state_change_ms_ = nowMs();
             ++total_calls_;
             return true;
          
@@ -118,6 +140,7 @@ void VoiceCircuitBreaker::recordSuccess() {
     ++successful_calls_;
     if (state_ == CircuitState::HALF_OPEN) {
         ++success_count_;
+        half_open_probe_in_flight_ = false;
         if (success_count_ >= config_.success_threshold) {
             state_ = CircuitState::CLOSED;
             failure_count_ = 0;
@@ -145,6 +168,7 @@ void VoiceCircuitBreaker::recordFailure() {
         }
     } else if (state_ == CircuitState::HALF_OPEN) {
         state_ = CircuitState::OPEN;
+        half_open_probe_in_flight_ = false;
         last_state_change_ms_ = nowMs();
         success_count_ = 0;
     }
@@ -159,6 +183,7 @@ void VoiceCircuitBreaker::reset() {
     state_ = CircuitState::CLOSED;
     failure_count_ = 0;
     success_count_ = 0;
+    half_open_probe_in_flight_ = false;
     last_failure_time_ms_ = 0;
     last_state_change_ms_ = 0;
 }
@@ -188,13 +213,27 @@ json VoiceCircuitBreaker::getStats() const {
     stats["total_calls"]    = total_calls_;
     stats["successful_calls"] = successful_calls_;
     stats["rejected_calls"] = rejected_calls_;
+    stats["half_open_probe_in_flight"] = half_open_probe_in_flight_;
     return stats;
 }
 
 // ---- VoiceRetryHandler ----
 
 VoiceRetryHandler::VoiceRetryHandler(const RetryConfig& config)
-    : config_(config) {}
+    : config_(config) {
+    if (config_.max_attempts == 0) {
+        throw std::invalid_argument("max_attempts must be greater than zero");
+    }
+    if (config_.initial_delay_ms < 0 || config_.max_delay_ms < 0) {
+        throw std::invalid_argument("retry delays must not be negative");
+    }
+    if (config_.max_delay_ms < config_.initial_delay_ms) {
+        throw std::invalid_argument("max_delay_ms must be at least initial_delay_ms");
+    }
+    if (!std::isfinite(config_.backoff_multiplier) || config_.backoff_multiplier < 1.0f) {
+        throw std::invalid_argument("backoff_multiplier must be finite and at least 1");
+    }
+}
 
 void VoiceRetryHandler::sleepMs(int64_t ms) const {
     if (ms > 0) {

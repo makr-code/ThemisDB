@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-20"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: unknown
@@ -17,9 +17,9 @@ Human_Author: ThemisDB Team
 > **Snapshot warning:** the generated inventory below is stale, not current
 > runtime or test evidence. In particular its F1–F3 and Q2–Q4 embedding test
 > names no longer match [`tests/test_llama_cpp_plugin.cpp`](tests/test_llama_cpp_plugin.cpp),
-> and the `initFromServerConfig()` excerpt repeats a header claim contradicted
-> by [`llama_cpp_registrar.cpp`](llama_cpp_registrar.cpp): the registrar ignores
-> `loadModel()`'s return value. Use [`API.md`](API.md) and current source for
+> and the historical `initFromServerConfig()` excerpt predates fail-closed
+> load-result propagation in [`llama_cpp_registrar.cpp`](llama_cpp_registrar.cpp).
+> Use [`API.md`](API.md) and current source for
 > behavior; regenerate the inventory after the source comment is corrected.
 
 ## Source

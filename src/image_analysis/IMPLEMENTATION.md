@@ -82,9 +82,9 @@ and performance targets honest about pending evidence.
 [`tests/CMakeLists.txt`](../../tests/CMakeLists.txt) discovers
 [`tests/image_analysis/CMakeLists.txt`](../../tests/image_analysis/CMakeLists.txt) while
 tests are enabled. That module CMake file compiles plugin sources into
-standalone test executables and only explicitly adds OpenCV when found. Its
-normal focused target does not turn on the optional Tesseract/ONNX compile
-paths. Build the
+standalone test executables and enables/links OpenCV, ONNX Runtime, and
+Tesseract independently when found. In the dependency-absent configuration
+the focused targets do not execute native OCR or ONNX inference. Build the
 target `module_image_analysis_test_image_analysis_phase1_focused_focused` and
 run the registered CTest case
 `test_image_analysis_phase1_focused_ImageAnalysisFocusedTests` to validate

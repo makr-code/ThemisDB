@@ -123,11 +123,14 @@ contract unless a specific release or audit task requires them.
 | Key | Type | Default | Runtime effect |
 |---|---|---|---|
 | `model.name` | string | `clip-vit-base-patch32` | Label propagated to results/statistics |
-| `model.embedding_dim` | integer | `512` | Embedding dimension; invalid or non-positive values are corrected back to `512` |
-| `max_batch_size` | integer | `16` on CPU, `64` otherwise | Maximum sub-batch size processed per `generateEmbeddingBatch()` chunk |
+| `model.embedding_dim` | integer | `512` | Embedding dimension; present values must be in the inclusive range 1–16384 |
+| `max_batch_size` | integer | `16` | Maximum sub-batch size processed per `generateEmbeddingBatch()` chunk; present values must be in the inclusive range 1–4096 |
 | `model.path` | string | empty | Optional model file used for integrity verification |
 | `model.expected_sha256` | string | empty | Enables hash verification when paired with `model.path` |
 | `enable_mmap_loading` | boolean | false | Top-level option to map a non-empty model path; the mapped bytes are not used by inference |
+| `limits.max_image_bytes` | integer | `67108864` | Per-image payload bound; present values must be in the inclusive range 1–67108864 |
+| `limits.max_text_bytes` | integer | `1048576` | Per-text payload bound; present values must be in the inclusive range 1–1048576 |
+| `limits.max_batch_items` | integer | `65536` | Total batch-item bound; present values must be in the inclusive range 1–65536 |
 
 ### Current runtime contract
 
@@ -235,7 +238,7 @@ target_include_directories(your_target PRIVATE
 
 ## Troubleshooting
 
-- **A non-CPU backend was requested**: the enum is stored and reported, but does not enable provider inference in the current implementation. `AUTO` resolves to CPU.
+- **A non-CPU backend was requested**: initialization rejects the provider and leaves the last published state unchanged. `AUTO` resolves to CPU; this implementation does not probe or enable another provider.
 - **Large batches behave sequentially**: the implementation sub-splits the batch by `max_batch_size`; it does not yet use a single native batched ONNX call.
 - **`initialize()` fails when a hash is configured**: verify both `model.path` and `model.expected_sha256`; in non-OpenSSL builds, register `setModelHashFn()` when verification must run.
 - **Embedding calls fail immediately**: call `initialize()` first and check `isReady()` / `healthCheck()`.

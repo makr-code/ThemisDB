@@ -62,12 +62,13 @@ or OpenCV APIs.
   [implementation](onnx_clip_plugin.cpp) generates deterministic reference
   vectors, not model inference. File mapping and optional hash callback are
   resource/configuration hooks, not a model-backed provider.
-- **Contract:** Shared snapshots keep old `Impl` state alive across reload;
-  embedding requests serialize per snapshot. Management calls do not use that
-  same pointer-snapshot discipline (see lifecycle gaps below).
-  A drain timeout may return false after publication. A configured digest can
-  be skipped without OpenSSL or a callback; digest checking is not signer
-  trust, native DLL admission/isolation, or per-caller authorization.
+- **Contract:** Shared snapshots keep old `Impl` state alive across reload and
+  reinitialization; request and management methods snapshot the pointer under
+  `impl_swap_mtx_` before locking the selected generation. Management operations
+  remain serialized by `lifecycle_mtx_`.
+  A   drain timeout may return false after publication. A configured digest fails
+  when no verifier is available; digest checking is not signer trust, native
+  DLL admission/isolation, or per-caller authorization.
 - **Target:** Keep typed direct composition; the [roadmap](ROADMAP.md) tracks
   real model execution, fail-closed artifact checks, conformance and measured
   performance. Fixture vectors do not demonstrate semantic quality.
@@ -199,10 +200,11 @@ advertised memory requirements are not measured residency. See
 
 ### Flow 3 — verification, publication, drain and caller interpretation
 
-The plugin stores `std::shared_ptr<Impl>`. Embedding methods briefly take
-`impl_swap_mtx_` to snapshot that pointer, then increment an in-flight counter
-through `RequestGuard` and serialize work on the snapshot's mutex. The shared
-snapshot keeps old state alive if a concurrent reload replaces `impl_`.
+The plugin stores `std::shared_ptr<Impl>`. Embedding, reload and management
+methods take `impl_swap_mtx_` to snapshot that pointer. Embedding methods then
+register a `RequestGuard` while still holding the swap lock and serialize work
+on the snapshot's mutex. The shared snapshot keeps old state alive if a
+concurrent lifecycle operation replaces `impl_`.
 
 `reloadModel()` creates and verifies a new `Impl`, takes the pointer-swap lock,
 checks the current implementation is ready, copies cumulative counters, and
@@ -212,55 +214,56 @@ not restore the old implementation. Hash/config failure before publication
 leaves the old implementation in place. See
 [`IMPLEMENTATION.md`](./IMPLEMENTATION.md) for the operator-visible distinction.
 
-This does not establish lifecycle-wide thread safety:
+The `thread_safe` capability remains limited to the implemented synchronization
+contract:
 
-- `initialize`, `shutdown`, `isReady`, `getBackend`, `healthCheck`,
-  `getStatistics` and `warmup` access `impl_` without `impl_swap_mtx_`.
-  Their concurrent access against pointer replacement is unsynchronized;
-  the `thread_safe` capability does not prove these combinations safe.
-- Reinitialization changes current name/dimension/backend/chunk settings
-  **before** verification, without clearing existing readiness. A verifier
-  rejection can return false with changed settings and `ready` still true.
-  Unlike reload's unpublished candidate, this is not rollback-safe.
+- Lifecycle operations use `lifecycle_mtx_`; state readers snapshot the current
+  pointer under `impl_swap_mtx_`. Candidate construction is staged and failed
+  initialization or reload leaves the prior published generation unchanged.
+  No cancellation or admission protocol is provided by the plugin.
 - Counter copying precedes drain. An old-snapshot request still queued for
   its mutex can complete after the copy; those increments are not merged into
-  the published statistics. Pointer capture also precedes guard registration,
-  so observing zero guards is not proof that no captured request can start.
+  the published statistics. Request pointer capture and guard registration are
+  protected by the swap mutex; observing zero guards is therefore meaningful
+  only for this guarded drain protocol, not for management calls that do not
+  register request guards.
 - The 30-second deadline covers the condition-variable wait, not candidate
   hashing, waiting to copy counters under the old mutex, or acquiring the drain
   mutex. It is not a total reload latency bound. Reload does not call
-  `loadModelMmap`; mapping configuration is not reapplied to the replacement.
+  `loadModelMmap` separately because `buildImpl()` applies requested mapping
+  before publication. Verification and mapping still reopen the supplied mutable
+  path, so a stronger immutable-artifact/descriptor contract remains open.
 
 These follow from [management](onnx_clip_plugin.cpp#L588-L699),
 [guard registration](onnx_clip_plugin.cpp#L519-L544) and
-[reload](onnx_clip_plugin.cpp#L912-L1045). Shutdown cleans the directly accessed
-state under its mutex, not all retired snapshots. The host must coordinate
-management and object lifetime; no plugin-local cancellation/admission protocol
+[reload](onnx_clip_plugin.cpp#L912-L1045). Shutdown changes only the snapshotted
+generation; retired snapshots remain alive for existing shared owners. The host
+must coordinate object lifetime; no plugin-local cancellation/admission protocol
 is established. Callers cannot identify the generation of an already-returned
 vector using a subsequent stats read. Resolve this in
 [CLIP-FUNC-03](ROADMAP.md#clip-func-03--atomic-lifecycle-integrity-and-drain).
 
 ## Configuration and resources
 
-- `model.embedding_dim` defaults to 512; non-positive values reset to 512.
-  `PluginConfig::get<T>` suppresses lookup/conversion exceptions and returns its
-  default; this is not schema validation. Positive dimensions are not tied to
-  model shape and have no upper cap. `model.variant` is not read. Initialization
-  uses its backend enum argument, not the JSON `backend`; reload instead reads a
-  lowercase JSON string, defaults to CPU and maps unknown strings to CPU.
+- `model.embedding_dim` defaults to 512 and present values must be 1–16384.
+  `PluginConfig::getValidated` records conversion/type failures, so invalid
+  present values reject candidate publication. Positive dimensions are not tied
+  to a model shape. `model.variant` is not read. Initialization uses its backend
+  enum argument, not the JSON `backend`; reload reads a lowercase JSON string
+  and accepts only `auto` or `cpu`.
   See [config getter](../../include/plugins/image_analysis_interface.h#L248-L268)
   and [initialization/reload](onnx_clip_plugin.cpp#L588-L615).
-- `max_batch_size` defaults to 16 for CPU or 64 for other backend values and
-  clamps to a minimum of 1. It controls sequential chunk size only; no maximum
-  configured value or total request size is enforced.
-- `BackendType::AUTO` selects CPU in `initialize()`. Other enums are stored,
-  not probed or used to select an inference provider.
+- `max_batch_size` defaults to 16 and must be 1–4096. It controls sequential
+  processing chunks only. Configurable image/text byte and total-item limits
+  reject requests before result allocation beyond those bounds.
+- `BackendType::AUTO` selects CPU in `initialize()`. Other enums reject;
+  initialization and reload do not probe an inference provider.
 - `model.path` and `model.expected_sha256` together enable digest verification.
   OpenSSL is used when compiled in; otherwise the static `ModelHashFn` callback
-  is consulted and absence of that callback skips verification.
+  is required. A configured digest fails closed when no verifier is available.
 - Top-level `enable_mmap_loading=true` attempts a read-only mapping when a
-  model path is set. The mapping is not passed to an inference runtime; failure
-  is silently ignored.
+  model path is set. The mapping is not passed to an inference runtime. Missing
+  paths or mapping errors reject candidate activation.
 
 ## Failure domains
 
@@ -269,8 +272,8 @@ vector using a subsequent stats read. Resolve this in
 | Empty image/text input | A failed `EmbeddingResult` with an explanatory message | Caller corrects or rejects request |
 | Request before initialization/after shutdown | Failed result; batch returns one failed item per input | Host lifecycle and routing |
 | Digest mismatch/read failure with verifier active | Initialization/reload fails before replacement publication | Deployment pipeline verifies artifact and expected digest |
-| Non-OpenSSL build without hash callback | Digest check is skipped despite configured digest | Deployment configuration must reject this state for hardened use |
-| mmap unavailable or unreadable | Initialization continues without mapping | No recovery required; mapping is optional and unused for inference |
+| Non-OpenSSL build without hash callback | Initialization/reload rejects a configured digest | Install a verifier or remove the expected digest deliberately |
+| Requested mmap unavailable or unreadable | Initialization/reload rejects candidate publication | Fix the path or mapping permissions before retry |
 | Old-snapshot drain timeout | `reloadModel()` returns false after new snapshot has been published | Operator checks current statistics/config and explicitly reloads saved config if rollback is needed |
 | Semantic retrieval quality absent | Expected limitation of reference vectors; not a provider outage | Use a model-backed implementation and evaluation gate before semantic use |
 
@@ -301,14 +304,17 @@ uses generated bytes, while the
 does not force publication followed by a drain timeout. Existing
 [CPU](../../benchmarks/onnx_clip/bench_onnx_clip_cpu.cpp#L58-L66) and
 [backend](../../benchmarks/onnx_clip/bench_onnx_clip_vit_backend.cpp#L76-L91)
-benchmarks instantiate mocks. No build/test execution, provider placement,
-semantic quality, speedup or measured SLO is asserted by this docs-only review.
+benchmarks instantiate mocks. `bench_onnx_clip_plugin.cpp` separately measures
+the real reference plugin and remains host-path evidence only. No build/test
+execution, provider placement, semantic quality, speedup or measured SLO is
+asserted by this docs-only review.
 
 Wiki context was consulted: [module overview](../../ai_context/developer_llm_wiki/MODULES_AND_APIS.md)
 and [status](../../ai_context/developer_llm_wiki/WIKI_STATUS.json) report snapshot
-`2026-11-30T19:03:26+00:00`, 8126 sources, one changed `STORAGE.md`; no dedicated
-CLIP context/contract was found in the bounded lookup. That inventory is not live
-worktree or execution proof. Canonical evidence here is the source linked above.
+`2026-12-01T21:22:57+00:00`, 9609 sources and seven changed sources. The dedicated
+[ONNX CLIP context](../../ai_context/developer_llm_wiki/ONNX_CLIP.md) is derived
+guidance, not live worktree or execution proof. Canonical evidence remains the
+source linked above.
 
 ## Source references
 
