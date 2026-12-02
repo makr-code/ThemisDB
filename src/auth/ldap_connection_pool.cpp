@@ -11,6 +11,7 @@
 
 #include "auth/ldap_connection_pool.h"
 #include "auth/auth_audit_logger.h"
+#include "auth/detail/ldap_retry_jitter.h"
 #include "auth/auth_error.h"
 
 #include <algorithm>
@@ -36,20 +37,6 @@
 
 namespace themis {
 namespace auth {
-
-namespace {
-
-int retryJitterMilliseconds() {
-    std::uint8_t random_byte = 0;
-    do {
-        if (RAND_bytes(&random_byte, static_cast<int>(sizeof(random_byte))) != 1) {
-            throw std::runtime_error("LDAP connection pool: failed to generate retry jitter");
-        }
-    } while (random_byte >= 240);
-    return static_cast<int>(random_byte % 40) - 20;
-}
-
-} // namespace
 
 // ===========================================================================
 // PooledConnection
@@ -226,7 +213,7 @@ std::unique_ptr<PooledConnection> LDAPConnectionPool::checkout() {
                     }
                 }
                 if (!fresh) {
-                    const int jitter    = retryJitterMilliseconds();
+                    const int jitter    = detail::generateLdapRetryJitterMilliseconds(RAND_bytes);
                     const int delay_ms  = kBaseDelayMs * (1 << attempt) + jitter;
                     std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
                 }

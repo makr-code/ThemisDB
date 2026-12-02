@@ -525,7 +525,7 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
   Workflow-Verhalten; GHCR-/Docker-Hub-Publikationsevidenz steht noch aus.
 - [ ] **P1 · Pentest-Retest** (Target: M3 · 2027-05-31) – nach Abschluss aller WS3-P0-Items; Exit: 0 Critical, 0 High.
 - [ ] **P2 · SEC-04 – Pfad-Redaction in Audit-Logger-Fehlern** (Target: M3) – `src/utils/audit_logger.cpp:231-238`.
-- [ ] **P2 · SEC-08 – Jitter-Helper ohne `std::rand()`** (Target: M3) – `src/auth/ldap_connection_pool.cpp:213`.
+- [x] **P2 · SEC-08 – Jitter-Helper ohne `std::rand()`** (Target: M3) – `src/auth/detail/ldap_retry_jitter.h` mit OpenSSL-`RAND_bytes`-Wiring in `src/auth/ldap_connection_pool.cpp`, unbiased `[-20,19]` via Rejection Sampling, fail-closed bei fehlendem/fehlschlagendem Provider; fokussierte Regressionen in `tests/auth/test_ldap_retry_jitter_focused.cpp` (2026-12-02).
 
 ### WS4 – Query Resource Limits
 
