@@ -1,7 +1,16 @@
 # ThemisDB Branching Strategy
 
+> Author: ThemisDB Contributors
+> Created: 2026-08-28
 > Status: Active
-> Last Updated: 2026-08-28
+> Last Updated: 2026-12-02
+> AI_Used: true
+> AI_Models: unknown
+> AI_Contributor: GitHub Copilot
+> Human_Review: false
+> Human_Author: ThemisDB Contributors
+
+Exact model backend not verifiable from final document text alone.
 
 This file is the canonical branch model reference used by root onboarding and release governance documents.
 
@@ -14,10 +23,15 @@ This file is the canonical branch model reference used by root onboarding and re
 - `hyperscaler`
 - `military`
 
-## Legacy Names (Do Not Use For New Work)
+## Legacy Branch Names — Historical Migration Context Only
+
+These names are retained only to interpret historical branches and release records. They are not valid targets for new PRs, workflows, development, or release preparation.
 
 - `main` -> replaced by `community`
 - `millitary` -> replaced by `military`
+
+Historical branch-strategy records are preserved in
+[`docs/ci-cd/branching-release-history/`](docs/ci-cd/branching-release-history/).
 
 ## Rules
 
@@ -34,5 +48,4 @@ This file is the canonical branch model reference used by root onboarding and re
 
 ## Supporting Context
 
-- Historical branch-strategy documents are preserved in `docs/ci-cd/branching-release-history/`.
 - Root governance references should point to this file.
