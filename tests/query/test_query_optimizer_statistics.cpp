@@ -247,6 +247,8 @@ TEST_F(QueryOptimizerStatisticsTest, PrometheusCountersIncrementOnPlanSelection)
         << "Expected 'query.optimizer.rewrite_count' counter in Prometheus output";
     EXPECT_NE(prometheus_output.find("query.optimizer.cost_estimate"), std::string::npos)
         << "Expected 'query.optimizer.cost_estimate' histogram in Prometheus output";
+    EXPECT_NE(prometheus_output.find("query.optimizer.estimate_confidence"), std::string::npos)
+        << "Expected estimate confidence histogram in Prometheus output";
 }
 
 TEST_F(QueryOptimizerStatisticsTest, EqualityEstimatesTrackSkewAndMissingStatistics) {
@@ -262,6 +264,8 @@ TEST_F(QueryOptimizerStatisticsTest, EqualityEstimatesTrackSkewAndMissingStatist
     ASSERT_EQ(rare_plan.details.size(), 1u);
     EXPECT_EQ(rare_plan.details.front().estimatedCount, 20u);
     EXPECT_EQ(rare_plan.details.front().provenance, "statistics_selectivity");
+    EXPECT_GT(rare_plan.details.front().confidence, 0.0);
+    EXPECT_LE(rare_plan.details.front().confidence, 1.0);
 
     ConjunctiveQuery common_query;
     common_query.table = "orders";
@@ -276,6 +280,7 @@ TEST_F(QueryOptimizerStatisticsTest, EqualityEstimatesTrackSkewAndMissingStatist
     ASSERT_EQ(missing_plan.details.size(), 1u);
     EXPECT_EQ(missing_plan.details.front().provenance,
               "missing_statistics_fallback");
+    EXPECT_DOUBLE_EQ(missing_plan.details.front().confidence, 0.0);
 }
 
 TEST_F(QueryOptimizerStatisticsTest, SampledSkewEstimatesScaleToTableCardinality) {
@@ -295,6 +300,28 @@ TEST_F(QueryOptimizerStatisticsTest, SampledSkewEstimatesScaleToTableCardinality
     ASSERT_EQ(plan.details.size(), 1u);
     EXPECT_NEAR(plan.details.front().estimatedCount, 20u, 1u);
     EXPECT_EQ(plan.details.front().provenance, "statistics_selectivity");
+    EXPECT_GT(plan.details.front().confidence, 0.0);
+    EXPECT_LT(plan.details.front().confidence, 1.0);
+}
+
+TEST_F(QueryOptimizerStatisticsTest, ExplainPlanUsesInjectedStatisticsAndConfidence) {
+    populateOrdersTable(200, 7);
+    auto collected = stats_col_->collectStats("orders");
+    ASSERT_TRUE(collected.ok) << collected.error_message;
+
+    QueryEngine engine(*db_, *sec_idx_);
+    engine.setStatisticsCollector(stats_col_.get());
+
+    ConjunctiveQuery query;
+    query.table = "orders";
+    query.predicates.push_back({"category", "rare"});
+
+    const auto plan = engine.buildExplainPlan(query);
+    ASSERT_FALSE(plan.children.empty());
+    const auto& filter = *plan.children.front();
+    EXPECT_EQ(filter.estimated_rows, 7u);
+    EXPECT_EQ(filter.estimate_provenance, "statistics_selectivity");
+    EXPECT_GT(filter.estimate_confidence, 0.0);
 }
 
 // ---------------------------------------------------------------------------

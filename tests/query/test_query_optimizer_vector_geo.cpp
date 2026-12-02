@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <cmath>
 #include "query/query_optimizer.h"
 
 using namespace themis;
@@ -9,6 +10,9 @@ TEST(QueryOptimizerVectorGeo, VectorFirstPreferredWithSmallBBoxAndPrefilter) {
     auto r = QueryOptimizer::chooseVectorGeoPlan(ci);
     EXPECT_EQ(r.plan, QueryOptimizer::VectorGeoPlan::VectorThenSpatial); // small bbox ratio but strong prefilter selects vector-first
     EXPECT_LT(r.costVectorFirst, r.costSpatialFirst);
+    EXPECT_EQ(r.estimatedUniverse, 100u);
+    EXPECT_EQ(r.estimate_provenance, "equality_prefilter");
+    EXPECT_DOUBLE_EQ(r.estimate_confidence, 1.0);
 }
 
 TEST(QueryOptimizerVectorGeo, SpatialFirstPreferredWithLargeBBoxNoPrefilter) {
@@ -33,4 +37,28 @@ TEST(QueryOptimizerVectorGeo, PrefilterDiscountApplies) {
     // Discount should reduce both costs
     EXPECT_LT(r2.costSpatialFirst, r1.costSpatialFirst);
     EXPECT_LT(r2.costVectorFirst, r1.costVectorFirst);
+}
+
+TEST(QueryOptimizerVectorGeo, MissingCardinalityIsExplicitLowConfidenceFallback) {
+    QueryOptimizer::VectorGeoCostInput input;
+    input.bboxRatio = 2.0;
+
+    const auto result = QueryOptimizer::chooseVectorGeoPlan(input);
+
+    EXPECT_EQ(result.estimatedUniverse, 100000u);
+    EXPECT_EQ(result.estimate_provenance, "bounded_default");
+    EXPECT_DOUBLE_EQ(result.estimate_confidence, 0.0);
+    EXPECT_TRUE(std::isfinite(result.costSpatialFirst));
+    EXPECT_TRUE(std::isfinite(result.costVectorFirst));
+}
+
+TEST(QueryOptimizerVectorGeo, SpatialEntryEstimateIsTracked) {
+    QueryOptimizer::VectorGeoCostInput input;
+    input.spatialIndexEntries = 2500;
+
+    const auto result = QueryOptimizer::chooseVectorGeoPlan(input);
+
+    EXPECT_EQ(result.estimatedUniverse, 2500u);
+    EXPECT_EQ(result.estimate_provenance, "spatial_index_entries");
+    EXPECT_DOUBLE_EQ(result.estimate_confidence, 1.0);
 }
