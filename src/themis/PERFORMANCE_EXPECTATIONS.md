@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-05-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -34,6 +34,7 @@ Human_Author: "unknown"
 | THMP-2 | build configuration cold/warm access paths remain bounded | BM_GetBuildConfiguration_Cold, BM_GetBuildConfiguration_Warm |
 | THMP-3 | license and edition gate hot-path behavior remains bounded | BM_LicenseValidation_Ed25519, BM_EditionManager_IsFeatureEnabled_HotPath |
 | THMP-4 | wire server concurrent-session path remains bounded | BM_WireServer_ConcurrentSessions_10k |
+| THMP-4A | canonical listener TLS handshake plus framed ping remains measurable | BM_WireServer_TLSHandshakePing |
 
 ## Module Hard Gates (v1.0 docs baseline)
 
@@ -65,6 +66,12 @@ errors, and saturation behavior. Numeric latency thresholds remain unapplied
 until a representative baseline has been retained.
 `BM_ModuleLoad_WithHashVerify` is a direct filesystem/OS diagnostic and must not
 be reported as the canonical `ModuleLoader` path.
+`BM_WireServer_TLSHandshakePing` executes the canonical `themis::wire` listener
+over loopback TCP/TLS with a real Protobuf-server ping. It requires
+`THEMIS_BENCH_WIRE_TLS_CERT` and `THEMIS_BENCH_WIRE_TLS_KEY`; without them it
+skips rather than measuring a fallback. It is non-gating until repeated
+representative runs retain commit/build/OS/CPU/certificate configuration plus
+p50/p95/p99, errors, and saturation evidence.
 
 ## Validation
 

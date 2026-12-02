@@ -12,9 +12,12 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
+#include <boost/asio/ssl.hpp>
 
 #ifdef _WIN32
 #  include <windows.h>
@@ -123,6 +126,181 @@ private:
     boost::asio::ip::udp::endpoint receiver_endpoint_;
     std::vector<std::unique_ptr<boost::asio::ip::udp::socket>> senders_;
 };
+
+std::array<uint8_t, themis::wire::HEADER_SIZE> serializeWireHeader(
+    const themis::wire::WireFrameHeader& header) {
+    std::array<uint8_t, themis::wire::HEADER_SIZE> bytes{};
+    const uint32_t magic_be = htonl(header.magic);
+    const uint32_t payload_length_be = htonl(header.payload_length);
+    std::memcpy(bytes.data(), &magic_be, sizeof(magic_be));
+    bytes[4] = header.version;
+    bytes[5] = header.opcode;
+    bytes[6] = static_cast<uint8_t>(header.flags >> 8);
+    bytes[7] = static_cast<uint8_t>(header.flags);
+    std::memcpy(bytes.data() + 8, &payload_length_be,
+                sizeof(payload_length_be));
+    return bytes;
+}
+
+[[nodiscard]] std::string runTlsPing(
+    uint16_t port, std::chrono::milliseconds timeout) {
+    using tcp = boost::asio::ip::tcp;
+    boost::asio::io_context io;
+    boost::asio::ssl::context context(
+        boost::asio::ssl::context::tlsv12_client);
+    context.set_verify_mode(boost::asio::ssl::verify_none);
+    auto stream =
+        std::make_shared<boost::asio::ssl::stream<tcp::socket>>(io, context);
+    boost::asio::steady_timer timer(io);
+    std::array<uint8_t, themis::wire::HEADER_SIZE> response{};
+    std::shared_ptr<std::vector<uint8_t>> payload;
+    std::string failure;
+
+    timer.expires_after(timeout);
+    timer.async_wait([&](const boost::system::error_code& ec) {
+        if (ec) {
+            return;
+        }
+        failure = "TLS ping exchange timed out";
+        boost::system::error_code ignored;
+        stream->lowest_layer().cancel(ignored);
+        stream->lowest_layer().close(ignored);
+    });
+
+    stream->next_layer().async_connect(
+        tcp::endpoint(boost::asio::ip::address_v4::loopback(), port),
+        [&, stream](const boost::system::error_code& connect_ec) {
+            if (connect_ec) {
+                failure = connect_ec.message();
+                timer.cancel();
+                return;
+            }
+            stream->async_handshake(
+                boost::asio::ssl::stream_base::client,
+                [&, stream](const boost::system::error_code& handshake_ec) {
+                    if (handshake_ec) {
+                        failure = handshake_ec.message();
+                        timer.cancel();
+                        return;
+                    }
+                    themis::wire::WireFrameHeader header{};
+                    header.magic = themis::wire::WIRE_MAGIC;
+                    header.version = themis::wire::WIRE_VERSION_1;
+                    header.opcode =
+                        static_cast<uint8_t>(themis::wire::OpCode::OP_PING);
+                    header.flags = static_cast<uint16_t>(
+                        themis::wire::MessageFlags::SKIP_CHECKSUM);
+                    auto request =
+                        std::make_shared<std::array<uint8_t,
+                                                    themis::wire::HEADER_SIZE>>(
+                            serializeWireHeader(header));
+                    boost::asio::async_write(
+                        *stream, boost::asio::buffer(*request),
+                        [&, stream, request](
+                            const boost::system::error_code& write_ec,
+                            std::size_t) {
+                            if (write_ec) {
+                                failure = write_ec.message();
+                                timer.cancel();
+                                return;
+                            }
+                            boost::asio::async_read(
+                                *stream, boost::asio::buffer(response),
+                                [&, stream](const boost::system::error_code&
+                                                read_header_ec,
+                                            std::size_t) {
+                                    if (read_header_ec) {
+                                        failure = read_header_ec.message();
+                                        timer.cancel();
+                                        return;
+                                    }
+                                    if (response[0] != 0x54 ||
+                                        response[1] != 0x4D ||
+                                        response[2] != 0x44 ||
+                                        response[3] != 0x42 ||
+                                        response[4] !=
+                                            themis::wire::WIRE_VERSION_1 ||
+                                        response[5] !=
+                                            static_cast<uint8_t>(
+                                                themis::wire::OpCode::OP_OK) ||
+                                        response[6] != 0 || response[7] !=
+                                            static_cast<uint8_t>(
+                                                themis::wire::MessageFlags::
+                                                    SKIP_CHECKSUM)) {
+                                        failure = "invalid TLS wire ping response";
+                                        timer.cancel();
+                                        return;
+                                    }
+                                    const uint32_t payload_length =
+                                        (static_cast<uint32_t>(response[8])
+                                         << 24) |
+                                        (static_cast<uint32_t>(response[9])
+                                         << 16) |
+                                        (static_cast<uint32_t>(response[10])
+                                         << 8) |
+                                        static_cast<uint32_t>(response[11]);
+                                    if (payload_length > 64) {
+                                        failure =
+                                            "oversized TLS wire ping response";
+                                        timer.cancel();
+                                        return;
+                                    }
+                                    payload = std::make_shared<
+                                        std::vector<uint8_t>>(payload_length);
+                                    boost::asio::async_read(
+                                        *stream, boost::asio::buffer(*payload),
+                                        [&, stream](
+                                            const boost::system::error_code&
+                                                read_payload_ec,
+                                            std::size_t) {
+                                            if (read_payload_ec) {
+                                                failure =
+                                                    read_payload_ec.message();
+                                                timer.cancel();
+                                                return;
+                                            }
+                                            if (std::string(
+                                                    payload->begin(),
+                                                    payload->end()) != "PONG") {
+                                                failure =
+                                                    "TLS wire ping payload mismatch";
+                                            }
+                                            timer.cancel();
+                                        });
+                                });
+                        });
+                });
+        });
+
+    io.run();
+    return failure;
+}
+
+void installBenchmarkBackends(themis::wire::WireProtocolServer& server) {
+    server.setAqlQueryContextFn(
+        [](const std::string&,
+           const themis::wire::WireRequestContext&) {
+            return std::vector<std::string>{};
+        });
+    server.setGeoQueryContextFn(
+        [](const themis::wire::v1::GeoQueryRequest&,
+           const themis::wire::WireRequestContext&) {
+            return themis::wire::v1::GeoQueryResponse{};
+        });
+    server.setTimeseriesQueryContextFn(
+        [](const themis::wire::v1::TimeSeriesQueryRequest&,
+           const themis::wire::WireRequestContext&) {
+            return themis::wire::v1::TimeSeriesQueryResponse{};
+        });
+    server.setGraphTraverseContextFn(
+        [](std::string_view, const themis::wire::WireRequestContext&) {
+            return std::string{};
+        });
+    server.setAuthenticationFn(
+        [](std::string_view, std::string_view) {
+            return std::optional<themis::wire::WirePrincipal>{};
+        });
+}
 
 constexpr std::size_t decodedLengthFromBase64Length(std::size_t encoded_len,
                                                     std::size_t padding_chars) {
@@ -289,6 +467,7 @@ void BM_WireServer_ConcurrentSessions_10k(benchmark::State& state) {
         }
     }
 
+
     std::array<uint64_t, 5> counters{};
     for (auto _ : state) {
         std::uint32_t lcg_state = kOpcodeLcgSeed;
@@ -330,6 +509,59 @@ void BM_WireServer_ConcurrentSessions_10k(benchmark::State& state) {
     }
 }
 
+void BM_WireServer_TLSHandshakePing(benchmark::State& state) {
+    const char* cert = std::getenv("THEMIS_BENCH_WIRE_TLS_CERT");
+    const char* key = std::getenv("THEMIS_BENCH_WIRE_TLS_KEY");
+    if (cert == nullptr || key == nullptr || cert[0] == '\0' ||
+        key[0] == '\0') {
+        state.SkipWithError(
+            "set THEMIS_BENCH_WIRE_TLS_CERT and THEMIS_BENCH_WIRE_TLS_KEY");
+        return;
+    }
+
+    using tcp = boost::asio::ip::tcp;
+    boost::asio::io_context server_ioc;
+    themis::wire::WireProtocolServer server(server_ioc, 0);
+    installBenchmarkBackends(server);
+    themis::wire::WireTlsConfig tls;
+    tls.certificate_chain_file = cert;
+    tls.private_key_file = key;
+    tls.handshake_timeout = std::chrono::seconds(5);
+    try {
+        server.enableTls(tls);
+        server.start();
+    } catch (const std::exception& error) {
+        state.SkipWithError(error.what());
+        return;
+    }
+    const auto port = server.bound_port();
+    std::thread server_thread([&server_ioc] { server_ioc.run(); });
+    auto cleanup = [&] {
+        server.stop();
+        server_ioc.stop();
+        if (server_thread.joinable()) {
+            server_thread.join();
+        }
+    };
+
+    std::size_t requests = 0;
+    for (auto _ : state) {
+        const auto failure = runTlsPing(
+            port, std::chrono::seconds(5));
+        if (!failure.empty()) {
+            state.SkipWithError(failure);
+            break;
+        }
+        ++requests;
+    }
+
+    state.SetItemsProcessed(static_cast<int64_t>(requests));
+    state.SetLabel(
+        "path=canonical-wire-server; transport=tls; operation=handshake+ping; "
+        "gate_eligible=false");
+    cleanup();
+}
+
 void BM_EditionManager_IsFeatureEnabled_HotPath(benchmark::State& state) {
     // "rbac" is a stable gated feature name in themis::edition::kGatedFeatureNames
     // and represents a typical hot-path feature-gate check.
@@ -365,6 +597,10 @@ BENCHMARK(BM_LicenseValidation_Ed25519)
 BENCHMARK(BM_WireServer_ConcurrentSessions_10k)
     BENCHMARK_UNIT(benchmark::kMicrosecond)
     ->Iterations(200);
+
+BENCHMARK(BM_WireServer_TLSHandshakePing)
+    BENCHMARK_UNIT(benchmark::kMillisecond)
+    ->Iterations(20);
 
 BENCHMARK(BM_EditionManager_IsFeatureEnabled_HotPath)
     BENCHMARK_UNIT(benchmark::kMicrosecond)

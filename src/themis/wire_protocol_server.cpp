@@ -2303,6 +2303,12 @@ uint64_t WireProtocolServer::total_messages() const {
     return total_messages_;
 }
 
+uint16_t WireProtocolServer::bound_port() const {
+    error_code ec;
+    const auto endpoint = acceptor_.local_endpoint(ec);
+    return ec ? uint16_t{0} : endpoint.port();
+}
+
 // ── Engine injection bridge setters (stub #281) ──────────────────────────────
 
 /**

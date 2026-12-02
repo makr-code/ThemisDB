@@ -1525,6 +1525,15 @@
         "gate_eligible": false,
         "evidence_note": "Not a TCP/TLS authenticated-session benchmark."
       },
+      "TH-4A": {
+        "label": "Canonical wire server TLS handshake + framed ping diagnostic",
+        "category": "non_slo_extra",
+        "primary_benchmark": "BM_WireServer_TLSHandshakePing",
+        "file": "bench_themis_core.cpp",
+        "status": "mapped",
+        "gate_eligible": false,
+        "evidence_note": "Real TCP/TLS canonical listener path; requires THEMIS_BENCH_WIRE_TLS_CERT/KEY and representative repeated baselines before release gating."
+      },
       "TH-5": {
         "label": "edition_manager.isFeatureEnabled() <= 100 ns hot-path",
         "category": "non_slo_extra",

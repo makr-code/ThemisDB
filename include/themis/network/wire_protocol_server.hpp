@@ -769,6 +769,8 @@ public:
     size_t active_sessions() const;
     uint64_t total_connections() const;
     uint64_t total_messages() const;
+    /** @brief Bound listener port; zero only before a port is available. */
+    [[nodiscard]] uint16_t bound_port() const;
 
     // -------------------------------------------------------------------------
     // Engine injection bridges (stub #281)
