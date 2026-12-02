@@ -107,6 +107,14 @@
 - Add timeout mechanisms
 - Add rate limiting
 
+**AI-12 follow-up:** `AsyncInferenceEngine` now has source-backed per-request
+timeout behavior and a focused integration test. The supported contract is
+cooperative: the caller future is resolved at the deadline and cooperative
+plugins receive cancellation/deadline context; non-cooperative synchronous
+calls cannot be forcibly interrupted. Track hard backend termination as a
+separate process-isolation requirement rather than claiming production-grade
+enforcement from the engine-level timeout.
+
 ### 15. Primitive No Volatile (48 occurrences)
 **Description:** Primitives shared across threads without volatile
 **Action:**
