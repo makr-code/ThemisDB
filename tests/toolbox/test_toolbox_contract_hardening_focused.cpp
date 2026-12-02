@@ -284,3 +284,17 @@ TEST_F(ToolboxContractTest, IT20_EmptyInputEdgeCases) {
         EXPECT_TRUE(entity_set.chunks.empty());
     });
 }
+
+TEST_F(ToolboxContractTest, IT21_BridgeResultRequiresExplicitCompleteStages) {
+    themis::toolbox::ContentToolboxBridge::BridgeResult result;
+    result.ok = true;
+    result.extraction = themis::toolbox::ContentToolboxBridge::StageState::kSucceeded;
+    result.graph_write =
+        themis::toolbox::ContentToolboxBridge::StageState::kSucceeded;
+    result.vector_write =
+        themis::toolbox::ContentToolboxBridge::StageState::kNotConfigured;
+    EXPECT_TRUE(result.complete());
+
+    result.degraded = true;
+    EXPECT_FALSE(result.complete());
+}

@@ -27,7 +27,7 @@ namespace builtin {
 // LlmExtractStep — builtin.llm_extract
 // ─────────────────────────────────────────────────────────────────────────────
 
-class LlmExtractStep : public IIngestionStep {
+class LlmExtractStep : public IIngestionStep, public ITextGenerationBackendAware {
 public:
     explicit LlmExtractStep(
         std::shared_ptr<ITextGenerationBackend> backend = nullptr)
@@ -55,7 +55,8 @@ public:
      * @param[in] b Input parameter.
      * @details Calls: std::move().
      */
-    void setBackend(std::shared_ptr<ITextGenerationBackend> b) {
+    void setTextGenerationBackend(
+        std::shared_ptr<ITextGenerationBackend> b) override {
         backend_ = std::move(b);
     }
 
@@ -251,4 +252,3 @@ std::shared_ptr<IIngestionStep> createLlmExtractStep(
 } // namespace builtin
 } // namespace ingestion
 } // namespace themis
-

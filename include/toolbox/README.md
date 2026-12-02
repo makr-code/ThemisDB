@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -39,7 +39,7 @@ Public API for the ThemisDB `toolbox` module (`themis::toolbox` namespace).
 | `content_fingerprinter.h` | `ContentFingerprinter`, `ContentFingerprint`, `fingerprint` | SHA-256 fingerprint helper; does not perform deduplication itself. |
 | `text_quality_scorer.h` | `TextQualityScorer`, `TextQualityScore`, `scoreText` | Heuristic text-quality signals; callers decide whether to use them as a gate. |
 | `language_detector.h` | `ILanguageDetector`, `DefaultLanguageDetector`, `detectLanguage` | ISO-639-1 language detection interface + default stopword heuristic. |
-| `toolbox_api_contract.h` | `ToolboxError`, `Fingerprint` | Declares only the error-code enum and fixed-size 32-byte fingerprint alias. Its Doxygen narrative about `ContentToolboxBridge::process()` and a processor registry is stale/unresolved and is not an active API contract. |
+| `toolbox_api_contract.h` | `ToolboxError`, `Fingerprint` | Compatibility identifiers plus the documented v2/v3 failure and evidence boundary. Concrete public headers remain authoritative. |
 | `toolbox_composite.h` | `ToolboxComposite`, `ToolboxCompositeBuilder` | MIME-prefix routing across multiple `IngestionToolbox` instances. |
 | `toolbox_streaming.h` | `extractEntitiesStream` | Callback-based, chunk-wise streaming extraction API. |
 
@@ -56,10 +56,11 @@ Primary public configuration knobs:
 
 ## Runtime Behavior, Failure Cases, Limits
 
-- `IngestionToolbox::extractEntities*` returns empty outputs for empty text; failures are represented as empty results and reflected in metrics.
+- `IngestionToolbox::extractEntities*` wrappers return empty outputs for empty text and legacy workflow failures; `extractEntitySetResult()` preserves the workflow error for callers that need explicit failure semantics.
 - `ToolboxBuilder::build()` / `buildWithBridges()` are single-use per builder instance (`std::logic_error` on repeated build calls).
+- Explicitly configured invalid workflow profiles or duplicate format steps abort `build()`; builder callers must treat construction as a validation boundary.
 - `ContentToolboxBridge` constructor is fail-fast (`std::invalid_argument`) for null required dependencies.
-- `ContentToolboxBridge::ingest()` returns `ok=true` with empty entities/vectors if no extracted text is available (binary-only content path).
+- `ContentToolboxBridge` exposes independent extraction, graph, and vector states. Missing extracted text or a failed optional sink is observable through `degraded` and per-stage state even when legacy `ok` remains true.
 - `ToolboxRegistry::instance()` and global free functions throw `std::logic_error` until initialization has happened.
 - `ToolboxComposite` route matching is prefix-based in insertion order; if no route and no fallback exist, extraction returns empty output.
 - `DefaultLanguageDetector` currently targets English/German stopword heuristics and may return `"und"` for short or mixed text.
@@ -98,7 +99,7 @@ themis::toolbox::extractEntitiesStream(
 |---|---|---|
 | `ToolboxRegistry::instance` throws | Global toolbox not initialized | Ensure `initializeToolbox(...)` is called during bootstrap before consumers run |
 | Builder throws `build() called more than once` | Reusing a consumed builder | Create a fresh `ToolboxBuilder` per build cycle |
-| `ContentToolboxBridge` returns `ok=true` but no entities | Content extraction produced no text or extraction found no entities | Inspect assembled text from `ContentManager`; verify MIME/profile alignment |
+| `ContentToolboxBridge` returns `ok=true, degraded=true` | Content was stored/reused but enrichment or an optional sink was incomplete | Inspect `error`, `extraction`, `graph_write`, and `vector_write`; reconcile persisted IDs before retry |
 | `extractEntitiesStream` emits no callbacks | Empty input text or callback not set | Validate non-empty source text and callback wiring |
 | Language detection returns `"und"` | Input too short, mixed, or outside EN/DE heuristics | Provide longer plain-language text or custom `ILanguageDetector` implementation |
 

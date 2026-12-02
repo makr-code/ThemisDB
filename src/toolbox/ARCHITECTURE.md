@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -40,8 +40,8 @@ exposed in this review session; bounded text searches/reads were used.
 ## Provider / consumer boundary
 
 - **Provides:** [`IngestionToolbox`](../../include/toolbox/ingestion_toolbox.h) exposes entity and entity-set extraction, and [`toolbox_streaming.cpp`](toolbox_streaming.cpp) invokes a caller callback synchronously. [`AQLIngestionBridge`](../aql/aql_ingestion_bridge.cpp) and [`RAGIngestionBridge`](../rag/rag_ingestion_bridge.cpp) consume an injected toolbox; [`toolbox_builder.cpp`](toolbox_builder.cpp) constructs bridges conditionally. Construction is not proof of route publication. [`main_server.cpp`](../main_server.cpp) initializes the global toolbox in the configured `tensor_index` branch, not unconditionally.
-- **Consumes:** `IngestionToolbox` shares its workflow engine and text backend; the content bridge shares `ContentManager` and optional graph/vector writers. `createDefault()` registers NER/LLM steps using the then-current null backend. The shown `setTextBackend()` replaces the member but does not update those registered steps despite the header's propagation claim. `stepRegistry()` returns an engine-owned reference; concurrent engine replacement and use of that reference lack an established lifetime contract. Content bridge and builder sources have `THEMIS_ENABLE_CONTENT` gates in the [modular build](../../cmake/ModularBuild.cmake).
-- **Contract:** global registry access returns a shared instance, but replacement/reset is process-wide, not tenant isolation. Caller/host must authorize input, collection and sinks; a `user_context` string alone is not verified identity. Empty extraction can mean failure or no matches; bridge success can coexist with a failed optional writer and `sinks_written` means at least one successful write, not all. Streaming materializes chunks and uses synchronous callbacks without a cancellation/backpressure contract. Keep callbacks, referenced instances and dependencies alive during calls; independent writer durability is not guaranteed.
+- **Consumes:** `IngestionToolbox` shares its workflow engine and text backend; the content bridge shares `ContentManager` and optional graph/vector writers. `createDefault()` registers NER/LLM steps with the null backend. `setTextBackend()` and workflow-engine replacement propagate the effective backend to registered backend-aware NER/LLM steps; configure dependencies before serving requests. `stepRegistry()` returns an engine-owned reference; concurrent engine replacement and use of that reference lack an established lifetime contract. Content bridge and builder sources have `THEMIS_ENABLE_CONTENT` gates in the [modular build](../../cmake/ModularBuild.cmake).
+- **Contract:** global registry access returns a shared instance, but replacement/reset is process-wide, not tenant isolation. Caller/host must authorize input, collection and sinks; a `user_context` string alone is not verified identity. `extractEntitySetResult()` preserves workflow failure; legacy wrappers still return empty output. Bridge results retain extraction and per-sink states, while `sinks_written` remains the compatibility OR-of-success flag. Streaming materializes chunks and uses synchronous callbacks without a cancellation/backpressure contract. Keep callbacks, referenced instances and dependencies alive during calls; independent writer durability is not guaranteed.
 - **Target (proposed):** preserve composable typed dependencies and resolve backend propagation and engine/registry lifetime with real-step and concurrent tests in the [roadmap](ROADMAP.md#planned-features). [Toolbox tests](../../tests/toolbox/CMakeLists.txt) include fixtures and stress simulations; registration alone is not a run or performance evidence.
 
 ## Source-traced functional cases
