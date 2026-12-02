@@ -270,7 +270,7 @@ public:
      * | Log file cannot be opened (backend unavailable) | AUDIT_PERSISTENCE_FAILED (9012) | Critical | path-free label + generic backend error | Safe diagnostic; reject event |
      * | Write to file fails (I/O error, disk full) | AUDIT_WRITE_FAILED (9011) | Critical | path-free label + generic write error | Safe diagnostic; reject event |
      * | Encryption provider missing or encryption fails | AUDIT_ENCRYPTION_FAILED (9015) | Critical | Generic diagnostic | Reject event; never fall back to plaintext |
-     * | Log rotation fails | AUDIT_ROTATION_FAILED (9013) | Error | log_path + rotated count | Continue, skip rotation |
+     * | Log rotation fails | AUDIT_ROTATION_FAILED (9013) | Error | path-free label + rotated count | Continue, skip rotation |
      *
      * @degradation fail-closed – persistence failures reject the event and emit a safe diagnostic
      * @bounded_resources
