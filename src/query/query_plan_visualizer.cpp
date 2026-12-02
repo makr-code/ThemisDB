@@ -72,6 +72,8 @@ QueryPlanNode QueryPlanVisualizer::buildPlan(const ConjunctiveQuery& query,
     return_node.estimated_cost = 10.0;
     return_node.estimate_provenance =
         plan.details.empty() ? "no_predicate_statistics" : "predicate_estimates";
+    return_node.estimate_confidence =
+        plan.details.empty() ? 0.0 : plan.details.front().confidence;
 
     // Build filter chain in REVERSE predicate order so that the most-selective
     // predicate (smallest estimatedCount, orderedPredicates[0]) ends up deepest
@@ -120,6 +122,8 @@ QueryPlanNode QueryPlanVisualizer::buildPlan(const ConjunctiveQuery& query,
         filter_node->estimated_rows = has_estimate ? estimate->estimatedCount : 0;
         filter_node->estimate_provenance =
             has_estimate ? estimate->provenance : "unknown";
+        filter_node->estimate_confidence =
+            has_estimate ? estimate->confidence : 0.0;
         // Heuristic: each filter contributes proportionally to total cost
         filter_node->estimated_cost = 50.0 + 10.0 * static_cast<double>(i);
         filter_node->attributes.push_back(pred.column);
@@ -146,6 +150,10 @@ QueryPlanNode QueryPlanVisualizer::buildPlan(const ConjunctiveQuery& query,
         scan_proxy_estimate == plan.details.end()
             ? "missing_statistics"
             : "predicate_count_proxy:" + scan_proxy_estimate->provenance;
+    scan_node->estimate_confidence =
+        scan_proxy_estimate == plan.details.end()
+            ? 0.0
+            : scan_proxy_estimate->confidence;
     scan_node->estimated_cost = 200.0;
 
     current_parent->children.push_back(scan_node);
@@ -198,6 +206,7 @@ void QueryPlanVisualizer::toTextImpl(const QueryPlanNode& node, bool analyze,
     ann << "  (cost=" << node.estimated_cost
         << " rows=" << node.estimated_rows;
     ann << " estimate_source=" << node.estimate_provenance;
+    ann << " estimate_confidence=" << node.estimate_confidence;
 
     if (node.index_name.has_value()) {
         ann << " index=" << *node.index_name;
@@ -283,6 +292,7 @@ nlohmann::json QueryPlanVisualizer::toJSONImpl(const QueryPlanNode& node, bool a
     j["estimated_cost"] = node.estimated_cost;
     j["estimated_rows"] = node.estimated_rows;
     j["estimate_provenance"] = node.estimate_provenance;
+    j["estimate_confidence"] = node.estimate_confidence;
 
     if (node.index_name.has_value()) {
         j["index"] = *node.index_name;

@@ -42,7 +42,8 @@ public:
         PredicateEq pred;
         size_t estimatedCount = 0; // bis maxProbe gezählt
         bool capped = false;       // true, wenn abgeschnitten (>= maxProbe)
-        std::string provenance = "unknown";
+        std::string provenance = "unknown"; ///< Source used to produce estimatedCount.
+        double confidence = 0.0; ///< Confidence in [0,1]; 0 means no evidence.
     };
 
     struct Plan {
@@ -201,6 +202,9 @@ public:
         VectorGeoPlan plan;
         double costSpatialFirst = 0.0;
         double costVectorFirst = 0.0;
+        size_t estimatedUniverse = 0; ///< Cardinality used by the cost model.
+        std::string estimate_provenance = "unknown"; ///< Source of estimatedUniverse.
+        double estimate_confidence = 0.0; ///< Confidence in [0,1].
     };
     /**
      * @brief Choose Vector Geo Plan.

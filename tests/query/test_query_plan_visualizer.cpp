@@ -82,6 +82,8 @@ TEST(QueryPlanVisualizerTest, BuildPlan_WithPredicates_UsesIndexScan) {
     QueryOptimizer::Estimation e2; e2.pred = {"city", "Berlin"};  e2.estimatedCount = 200;
     e1.provenance = "statistics_selectivity";
     e2.provenance = "secondary_index";
+    e1.confidence = 0.75;
+    e2.confidence = 1.0;
     plan.details = {e1, e2};
 
     QueryPlanNode root = QueryPlanVisualizer::buildPlan(q, plan);
@@ -106,6 +108,8 @@ TEST(QueryPlanVisualizerTest, BuildPlan_WithPredicates_UsesIndexScan) {
     ASSERT_FALSE(json_plan["plan"]["children"].empty());
     EXPECT_EQ(json_plan["plan"]["children"][0]["estimate_provenance"],
               "secondary_index");
+    EXPECT_DOUBLE_EQ(json_plan["plan"]["children"][0]["estimate_confidence"],
+                     1.0);
     EXPECT_NE(QueryPlanVisualizer::toText(root).find("estimate_source="),
               std::string::npos);
 }
