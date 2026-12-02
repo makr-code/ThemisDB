@@ -64,6 +64,12 @@ struct TranscriptionResult {
     int64_t     generation_timestamp = 0;           // Unix epoch milliseconds
     bool        success = true;
     std::string error_message;
+    /// Maturity stage of the producing backend. Always "preview" for Whisper (#7558); never a
+    /// production/GA claim. Set on success and failure results alike.
+    std::string stage = "preview";
+    /// Backend that produced (or failed to produce) this result: "whisper_cpp", "stub"
+    /// (test-only), "injected" (test constructor) or "none". Empty if not set by the plugin.
+    std::string backend;
 };
 
 /**

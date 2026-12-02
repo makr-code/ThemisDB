@@ -10,7 +10,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
-- (reserved)
+### Changed (#7558, preview)
+- Default `WhisperPlugin` fails closed at `initialize()` without a real backend; stub only with `THEMIS_WHISPER_STUB_MODE` (non-release) + `allow_stub_backend`
+- CMake: `THEMIS_ENABLE_WHISPER=ON` without libwhisper is now a fatal error; stub mode in release builds is a fatal error
+- PCM/sample-rate/output validation, `quality_threshold`, `requestCancel()`/`shutdown()`
+- `TranscriptionResult.stage/backend`, statistics and plugin manifest advertise `preview` and feature-flag/backend state
+- Nightly coverage workflow publishes Whisper release-critical coverage evidence
 
 ## [2.3.0] — 2026-08-09
 

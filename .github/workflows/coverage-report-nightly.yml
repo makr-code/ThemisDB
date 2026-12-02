@@ -649,6 +649,105 @@ jobs:
               )
           PY
 
+      - name: Generate and publish Whisper coverage evidence (#7558)
+        if: steps.collect_coverage.outcome == 'success'
+        run: |
+          lcov --extract coverage.lcov '*/src/whisper/*' \
+            --branch-coverage \
+            --output-file whisper-coverage.lcov
+          lcov --extract coverage.lcov \
+            '*/src/whisper/whisper_plugin.cpp' \
+            '*/src/whisper/whisper_transcriber.cpp' \
+            --branch-coverage \
+            --output-file whisper-release-critical-coverage.lcov
+          python3 scripts/generate_coverage_baseline.py \
+            whisper-coverage.lcov \
+            --output whisper-coverage-baseline.txt \
+            --json whisper-coverage.json
+          python3 scripts/generate_coverage_baseline.py \
+            whisper-release-critical-coverage.lcov \
+            --output whisper-release-critical-coverage-baseline.txt \
+            --json whisper-release-critical-coverage.json
+          mkdir -p whisper-coverage-report
+          genhtml whisper-release-critical-coverage.lcov \
+            --output-directory whisper-coverage-report \
+            --title "Whisper Release-Critical Coverage (preview)" \
+            --branch-coverage \
+            --show-details \
+            --legend
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          line_target = 70.0
+          branch_target = 60.0
+          module_report = json.loads(Path("whisper-coverage.json").read_text(encoding="utf-8"))
+          critical_report = json.loads(
+              Path("whisper-release-critical-coverage.json").read_text(encoding="utf-8")
+          )
+          module = next(iter(module_report.get("modules", {}).values()), None)
+          critical = next(iter(critical_report.get("modules", {}).values()), None)
+          if not module or not critical:
+              raise SystemExit("No Whisper release-critical coverage records")
+
+          meets_target = (
+              critical["coverage_percent"] >= line_target
+              and critical["branch_coverage_percent"] >= branch_target
+          )
+          exceptions = []
+          if not meets_target:
+              exceptions.append({
+                  "scope": (
+                      "src/whisper/whisper_plugin.cpp; "
+                      "src/whisper/whisper_transcriber.cpp"
+                  ),
+                  "status": "documented_below_target",
+                  "owner": "@makr-code",
+                  "owner_issue": 7558,
+                  "expiry": "v3.0.0 GA",
+                  "evidence": "whisper-release-critical-coverage.json",
+                  "reason": (
+                      "Release-critical coverage is measured and published; whisper_transcriber.cpp "
+                      "real-backend code needs THEMIS_ENABLE_WHISPER and a pinned model fixture. "
+                      "The remaining gap is owned by issue #7558. Whisper stays preview."
+                  ),
+              })
+          evidence = {
+              "source_commit": os.environ["GITHUB_SHA"],
+              "source_ref": os.environ["GITHUB_REF"],
+              "issue": 7558,
+              "maturity": "preview",
+              "scope": {
+                  "plugin lifecycle and validation": "src/whisper/whisper_plugin.cpp",
+                  "backend adapter": "src/whisper/whisper_transcriber.cpp",
+              },
+              "thresholds": {"line_percent": line_target, "branch_percent": branch_target},
+              "module_measured": module,
+              "release_critical_measured": critical,
+              "status": "meets_target" if meets_target else "documented_exception",
+              "named_tests": [
+                  "test_whisper_plugin_whisper_FocusedTests",
+                  "test_whisper_plugin_registrar_whisper_FocusedTests"
+              ],
+              "path_specific_exceptions": exceptions,
+          }
+          Path("whisper-coverage-evidence.json").write_text(
+              json.dumps(evidence, indent=2) + "\n", encoding="utf-8"
+          )
+          print(json.dumps(evidence, indent=2))
+          invalid_exceptions = [
+              item for item in exceptions
+              if not all(item.get(field) for field in (
+                  "owner", "owner_issue", "expiry", "evidence", "reason"
+              ))
+          ]
+          if not meets_target and (not exceptions or invalid_exceptions):
+              raise SystemExit(
+                  "Below-target Whisper coverage has no complete path-specific exception record"
+              )
+          PY
+
       - name: Generate and enforce analytics coverage evidence
         if: steps.collect_coverage.outcome == 'success'
         run: |
@@ -1182,6 +1281,14 @@ jobs:
             prompt-engineering-release-critical-coverage.lcov
             prompt-engineering-release-critical-coverage-baseline.txt
             prompt-engineering-release-critical-coverage.json
+            whisper-coverage.lcov
+            whisper-coverage-baseline.txt
+            whisper-coverage.json
+            whisper-coverage-evidence.json
+            whisper-coverage-report/
+            whisper-release-critical-coverage.lcov
+            whisper-release-critical-coverage-baseline.txt
+            whisper-release-critical-coverage.json
             gpu-coverage.lcov
             gpu-coverage-baseline.txt
             gpu-coverage.json

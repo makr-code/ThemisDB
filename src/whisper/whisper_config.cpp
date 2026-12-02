@@ -47,6 +47,9 @@ WhisperConfig WhisperConfig::fromJson(const json& j) {
     if (j.contains("language_confidence_threshold")) {
       cfg.language_confidence_threshold = j["language_confidence_threshold"].get<float>();
     }
+    if (j.contains("allow_stub_backend")) {
+      cfg.allow_stub_backend = j["allow_stub_backend"].get<bool>();
+    }
     if (cfg.n_threads < 1) {
       cfg.n_threads = 1;
     }
@@ -72,7 +75,8 @@ json WhisperConfig::toJson() const {
         {"beam_size",         beam_size},
         {"print_progress",              print_progress},
         {"quality_threshold",           quality_threshold},
-        {"language_confidence_threshold", language_confidence_threshold}
+        {"language_confidence_threshold", language_confidence_threshold},
+        {"allow_stub_backend",          allow_stub_backend}
     };
 }
 

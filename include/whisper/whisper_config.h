@@ -30,6 +30,10 @@ struct WhisperConfig {
     float quality_threshold = 0.0f;             // minimum transcription confidence to accept (0 = accept all)
     float language_confidence_threshold = 0.0f; // minimum detectLanguage confidence to accept (0 = accept all)
 
+    /// Explicit runtime opt-in for the test-only stub backend (#7558). Only honoured when the
+    /// binary was compiled with THEMIS_WHISPER_STUB_MODE (never in release builds).
+    bool allow_stub_backend = false;
+
     static WhisperConfig fromJson(const json& j);
     json toJson() const;
 };
