@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-02"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -177,7 +177,7 @@ cmake --preset linux-release
 cmake --build --preset linux-release
 ```
 
-**Windows x64** (aus einer VS Developer Command Prompt):
+**Windows x64** (from a Visual Studio Developer Command Prompt):
 ```bash
 cmake --preset windows-release
 cmake --build --preset windows-release
@@ -273,4 +273,4 @@ Reconfigure with `-DTHEMIS_AUTO_BOOTSTRAP_DEPS=ON`; CMake then initializes missi
 **More help:** [SUPPORT.md](SUPPORT.md) · [GitHub Discussions](https://github.com/makr-code/ThemisDB/discussions) · [FAQ](docs/FAQ.md)
 
 ---
-Zuletzt geprueft (Root-Sync): 2026-08-28
+Last reviewed (Root Sync): 2026-12-02

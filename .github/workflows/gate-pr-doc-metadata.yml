@@ -42,6 +42,7 @@ on:
       - 'scripts/validate_doc_metadata.py'
       - 'scripts/validate_module_features.py'
       - 'tests/test_doc_metadata_gate.py'
+      - 'tests/test_changelog_order.py'
       - 'tests/test_llm_concurrency_claim.py'
       - 'tests/test_release_status_alignment.py'
       - 'src/llm/THREADING.md'
@@ -78,6 +79,7 @@ on:
       - 'scripts/validate_doc_metadata.py'
       - 'scripts/validate_module_features.py'
       - 'tests/test_doc_metadata_gate.py'
+      - 'tests/test_changelog_order.py'
       - 'tests/test_llm_concurrency_claim.py'
       - 'tests/test_release_status_alignment.py'
       - 'src/llm/THREADING.md'
@@ -139,6 +141,9 @@ jobs:
 
       - name: Verify release-status claims
         run: python3 tests/test_release_status_alignment.py -v
+
+      - name: Verify changelog chronology
+        run: python3 tests/test_changelog_order.py -v
 
       - name: Verify LLM concurrency claim
         run: python3 tests/test_llm_concurrency_claim.py -v
