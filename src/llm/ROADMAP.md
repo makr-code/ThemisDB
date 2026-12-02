@@ -379,6 +379,10 @@ envelope or silently emulate unsupported provider capabilities.
   composition separately, including base compatibility, cache validity,
   in-flight lifecycle and explicit required-adapter failure
   (Target: Q2 2027 proposal).
+  - [~] Scope MVCC training snapshots to an explicit tenant and reject
+    unscoped selectors. This does not authorize callers or isolate the adapter
+    registry; regeneration and HTTP training remain blocked until trusted
+    principal propagation and tenant-scoped adapter lifecycle are implemented.
   - Breaking change (2026-12): the removed HTTP push receiver's standalone
     `AdapterSyncManager` sender and the in-memory sharding distribution path
     are retired, with no shim or migration fallback. Generic secure transport,

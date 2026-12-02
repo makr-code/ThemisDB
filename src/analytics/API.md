@@ -127,12 +127,16 @@ These limits do not establish a model-size SLO or per-tenant storage quota.
 The adapter treats the bytes as opaque: it does not validate serializer
 format/schema and stored `ACTIVE` means readable, not approved for inference.
 `AutoMLModel::serialize()` stores versioned inference snapshots for trained
-`LINEAR_REGRESSION` and `DECISION_TREE` models. The tree snapshot preserves
-split/leaf nodes, classifier probabilities and label order, tree parameters,
+`LINEAR_REGRESSION`, `LOGISTIC_REGRESSION`, `DECISION_TREE` and
+`RANDOM_FOREST` models. Logistic-regression snapshots retain the class weight
+matrix, biases, label order and training parameters; the existing binary
+regression-proxy task is also preserved. Decision-tree snapshots preserve
+split/leaf nodes and class probabilities; random-forest snapshots retain every
+constituent tree and the forest's task/class identity. These snapshots preserve
 feature names, polynomial-expansion state, scaler values and feature
-importance; deserialization validates node indices, reachability, task/class
-consistency and finite values before restoring it. Unsupported algorithms and
-legacy metadata-only snapshots remain untrained and are rejected by
+importance; deserialization validates dimensions, tree topology, task/class
+consistency and finite values before restoring them. Unsupported algorithms
+and legacy metadata-only snapshots remain untrained and are rejected by
 `ModelServingEngine`, even when their SHA-256 matches. The HTTP adapter does not
 validate snapshot compatibility or automatically activate artifacts in the
 serving registry.

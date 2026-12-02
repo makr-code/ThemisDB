@@ -243,8 +243,7 @@ public:
     // ═══════════════════════════════════════════════════════════
 
     /**
-     * @brief Inject the MVCC snapshot reader used by createAdapterFromSnapshot()
-     *        and regenerateAdapter().  nullptr disables both (jobs fail).
+     * @brief Inject the tenant-bound MVCC snapshot reader used by createAdapterFromSnapshot().
      *        A job retains its original reader for verification and pin release
      *        even if the configured reader is subsequently replaced.
      */
@@ -280,7 +279,9 @@ public:
     [[nodiscard]] AdapterSignaturePolicy getAdapterSignaturePolicy() const;
 
     /**
-     * @brief Train a new adapter on an MVCC snapshot of `lora_ds:<collection>:*`.
+     * @brief Train a new adapter on a tenant-scoped MVCC snapshot.
+     * The caller must authorize the tenant and adapter operation separately;
+     * the adapter registry itself is not tenant-scoped.
      *
      * Captures one HLC snapshot with a durable GC retention pin, reads all
      * records at that timestamp, and trains on them. A missing or in-memory
@@ -293,6 +294,7 @@ public:
      * terminal job metadata contains `snapshot_unreleased_lease_id` for follow-up.
      *
      * @param adapter_id Adapter id.
+     * @param tenant_id Explicit authorized tenant, matching the configured reader.
      * @param collection Dataset collection (identifier syntax).
      * @param limit      Maximum records (1..LoRADatasetLoader::kMaxSamples).
      * @param hyperparameters Optional training overrides.
@@ -301,24 +303,14 @@ public:
      */
     std::string createAdapterFromSnapshot(
         const std::string& adapter_id,
+        const std::string& tenant_id,
         const std::string& collection,
         std::size_t limit,
         const std::optional<LoRAHyperparameters>& hyperparameters = std::nullopt,
         bool async = false);
 
     /**
-     * @brief Retrain an existing adapter's exact training data on another base LLM.
-     *
-     * Reads the source adapter's stored safetensors package, verifies its
-     * provenance signature (policy require_signed_imports), parses
-     * `themis.training.snapshot.*`, pins and re-reads the data at `hlc_ts`
-     * and recomputes the Merkle root.  On mismatch or if the snapshot is no
-     * longer available (pruned), or the pin is not durable, the job is Failed
-     * BEFORE the training backend is invoked. Split parameters are taken from
-     * the source.
-     * Failed verification, admission, or worker cleanup reports
-     * `snapshot_unreleased_lease_id` in the terminal job metadata when
-     * release could not be confirmed.
+     * @brief Always rejects until a tenant-scoped adapter registry exists.
      *
      * @param source_adapter_id Adapter whose snapshot is reused.
      * @param target            New adapter id and base model.

@@ -24,6 +24,9 @@ tests exercise shape, exact references and failure bounds. None of these
 operations provides persistence, trusted source admission, authorization,
 publication or runtime Wiki migration. Root release status remains governed
 by [`ROADMAP.md`](../../ROADMAP.md); this module roadmap tracks Excerpt work.
+The user directed a hard `llm_wiki` cutover to Excerpt on 2026-12-02. That
+direction does not mean the runtime migration, operation mapping, storage
+integration or data conversion has been implemented or verified.
 
 ## In Progress
 

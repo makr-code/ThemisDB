@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-07"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -146,7 +146,7 @@ the same hardware; baseline and proposed limits below are not measured results.
 
 #### W1 — v2.5.0: trustworthy baseline (P0; 3–4 engineer-weeks)
 
-- [ ] **Goal/tasks:** build an inventory mapping each existing benchmark and
+- [~] **Goal/tasks:** build an inventory mapping each existing benchmark and
   focused test to its real implementation; add valid, bounded fixtures for TT
   ingest, exact and fingerprint top-10 search, adapter overwrite, and routing.
   Include 1k/10k/50k candidates, 1/10 tenants, warm/cold cache and rank/shape
@@ -161,11 +161,45 @@ the same hardware; baseline and proposed limits below are not measured results.
   and success/result count, and no stub-only case is a release-performance gate.
   Establish measured baseline B before approving numerical performance targets.
 
+**Benchmark-to-source inventory:** The cases below are the implementations
+currently present in
+[`bench_tensor_integration_baseline.cpp`](../../benchmarks/tensor/bench_tensor_integration_baseline.cpp).
+The test paths identify existing source-level coverage only; they are not
+evidence that tests or benchmarks have been executed.
+
+| Benchmark cases | Production implementation | Focused test source |
+|---|---|---|
+| `BM_TensorIngestionBridge_DecomposeRankOne1024` | `TensorIngestionBridge::decompose()` | [`test_tensor_ingestion_bridge.cpp`](../../tests/tensor/test_tensor_ingestion_bridge.cpp), TIB-09/11 |
+| `MidLayerPlanning_*`, `MidLayerSummarization_SingleScope` | `TensorMidLayer::plan()`, `TensorMidLayer::summarize()` | [`test_tensor_mid_layer_integration.cpp`](../../tests/tensor/test_tensor_mid_layer_integration.cpp), [`test_tensor_mid_layer_abstractions.cpp`](../../tests/tensor/test_tensor_mid_layer_abstractions.cpp) |
+| `FingerprintGraphFindSimilar_*`, `ExactTop10` | `TensorFingerprintGraph::findSimilar()` | [`test_tensor_phase3.cpp`](../../tests/tensor/test_tensor_phase3.cpp), TFG-03/07/10 |
+| `FingerprintGraphFindSimilarByFingerprint_Top10`, `FingerprintTop10` | `TensorFingerprintGraph::findSimilarByFingerprint()` | [`test_tensor_phase3.cpp`](../../tests/tensor/test_tensor_phase3.cpp), TFG-06/09 |
+| `FingerprintGraphAddAdapter` | `TensorFingerprintGraph::addAdapter()` | [`test_tensor_phase3.cpp`](../../tests/tensor/test_tensor_phase3.cpp), TFG-01 |
+| `AdapterRepositoryStore`, `AdapterRepositoryFindSimilar` | `AdapterRepository::store()`, `AdapterRepository::findSimilarAdapters()` | [`test_tensor_phase3.cpp`](../../tests/tensor/test_tensor_phase3.cpp), AR-04/08/11/17/18 |
+| `FederatedShardSummarization_*` | `TensorMidLayer::summarizeFederatedShards()` and its local `summarize()` calls | [`test_federated_tensor_summaries.cpp`](../../tests/tensor/test_federated_tensor_summaries.cpp), [`test_tensor_mid_layer_integration.cpp`](../../tests/tensor/test_tensor_mid_layer_integration.cpp) |
+| `BM_CompressionStrategy_TTSVDDecomposition` | `TTDecompositionStrategy::compress()` | [`test_tensor_mid_layer_abstractions.cpp`](../../tests/tensor/test_tensor_mid_layer_abstractions.cpp), TT decomposition cases |
+| `BM_RoutingStrategy_QualityBased`, `BM_RoutingStrategy_ShardAware` | `QualityBasedRouting::route()`, `ShardAwareRouting::route()` | [`test_tensor_mid_layer_abstractions.cpp`](../../tests/tensor/test_tensor_mid_layer_abstractions.cpp), `RoutingStrategyTest` |
+| `BM_RedundancyDetection_SimilarityBased` | `SimilarityBasedDetector::detect()` (`SimilarityBasedRedundancyDetector` is its alias) | [`test_tensor_mid_layer_abstractions.cpp`](../../tests/tensor/test_tensor_mid_layer_abstractions.cpp), `RedundancyDetectionTest.SimilarityBased` |
+
+Mid-layer planning/summarization, TT-SVD and redundancy cases now validate
+their fixture outputs and stable result counts before timing. The redundancy
+fixture bounds scores to `[0, 1]` and contains one close pair (50 inputs, one
+redundant candidate, 49 unique candidates). Dense-match cases have separate
+candidate-count regressions and are not represented by this benchmark fixture.
+
+The federated benchmark measures in-process shard-scope summaries and result
+merging only. `TensorMidLayer::summarizeFederatedShards()` does not provide
+remote transport or remote-result verification, so these cases are not evidence
+of distributed network performance.
+
 #### W2 — v2.5.0: correctness and safety contracts (P0; 5–7 engineer-weeks)
 
 - [~] **Goal/tasks:** fix `CompressionFactory` ownership/registration lifetime,
   replace or explicitly reject unsupported `compressTTTrain()` behavior, and
   report actual compression/error statistics without hiding tolerance violations.
+  Keep `RedundancyMetrics` candidate-based across similarity, embedding,
+  metadata and composite strategies; ensure unique-candidate counts remain
+  bounded for dense matches. Reject null composite strategies and non-finite
+  or out-of-range strategy weights at registration.
   Validate dimensions, multiplication overflow, rank, dtype, non-finite values and
   resource limits at artifact/ingestion boundaries. Define explicit durability,
   routing, CPU fallback, and failure diagnostics without changing the existing
@@ -222,6 +256,13 @@ canonical store path; malformed bytes and mismatched tenants produce no backend
 write. Focused source regressions cover both overload forms; runtime validation
 remains pending.
 
+Tensor redundancy-metric progress (2026-12-02): similarity, embedding and
+metadata detectors now count redundant candidates rather than matching pairs,
+keeping `unique_count` bounded for dense matches. Composite registration rejects
+null strategies and non-finite or out-of-range weights. Focused regression
+sources cover dense matching and invalid registration; C++ execution remains
+pending.
+
 Tensor baseline-fixture progress (2026-12-02): the integration benchmark now
 uses a valid rank-one 1024-element TT-ingestion fixture plus valid TT trains for
 exact and fingerprint top-10 queries, top-100 queries, adapter insertion, and
@@ -232,13 +273,16 @@ benchmarks now reject incomplete decisions and report input/decision counts;
 the shard-aware case also reports and verifies its shard-hint count. Separate
 exact/fingerprint top-10 matrix cases now register
 1k/10k/50k candidates across one/ten tenants, report result counts and mode
-dimensions, and check result counts on every measured query. The source change
-is not benchmark execution evidence; warm/cold-cache handling, full
-rank/shape/tenant cross-product, benchmark execution, and raw distributions
-remain pending. At 1k candidates it covers both mode shapes and ranks 2/4 across
-one/ten tenants. At 10k/50k it covers the baseline plus rank-4 8x8x8 and rank-2
-4x8x16 profiles for one tenant; rank-4 4x8x16 and alternate profiles with ten
-tenants remain open at those scales. The AdapterRepository similarity
+dimensions, and check result counts on every measured query. Both cases now
+register the full 24-profile cross-product of three candidate scales, two
+tenant counts, two mode shapes and ranks 2/4. The source change is not benchmark
+execution evidence; warm/cold-cache handling, benchmark execution, and raw
+distributions remain pending. Mid-layer planning and summarization, TT-SVD,
+similarity-based redundancy and 3/10-shard aggregation now preflight their
+outputs, check stable results in the timed loop and report result counters.
+The redundancy fixture has one near-equal pair; dense-match source regressions
+cover candidate-level metrics in the similarity, embedding and metadata
+detectors, but remain unexecuted. The AdapterRepository similarity
 benchmark now verifies all 1,000 stored adapters and stable query result counts;
 unconditional success-path stderr output was removed from that query method so
 it does not contaminate the benchmark timing source. A focused source regression

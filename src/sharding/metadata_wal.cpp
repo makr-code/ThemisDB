@@ -36,7 +36,8 @@ MetadataWAL::~MetadataWAL() {
  * @return True when the operation succeeds.
  * @details Calls: std::filesystem::exists(), std::filesystem::create_directories(), spdlog::info(), spdlog::error(), what().
  */
-bool MetadataWAL::initialize() {
+bool MetadataWAL::initialize(
+    std::function<void(const MetadataWALEntry&)> on_replay) {
     try {
         // Create WAL directory if it doesn't exist
         if (!std::filesystem::exists(config_.wal_directory)) {
@@ -55,6 +56,13 @@ bool MetadataWAL::initialize() {
         wal_config.sync_on_write = config_.sync_on_write;
         wal_config.write_buffer_size = config_.write_buffer_size;
         wal_config.reject_incomplete_tail = true;
+        if (on_replay) {
+            wal_config.recovery_callback =
+                [callback = std::move(on_replay)](const WALEntry& entry) {
+                    callback(MetadataWALEntry::fromWALEntry(entry));
+                    return true;
+                };
+        }
         
         wal_manager_ = std::make_unique<themis::sharding::WALManager>(
             wal_config, themis::sharding::WALTypeDomain::METADATA);

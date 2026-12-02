@@ -17,7 +17,10 @@ The format is based on Keep a Changelog.
   implementation have also been removed. There is no migration or compatibility
   path; Raft-bound adapter distribution remains unimplemented and is not
   available.
-- **LoRAApiHandler training path (WP D/H)** — `POST /api/v1/llm/lora/adapters` no longer fabricates a trained adapter. It accepts `dataset_id` (+ `limit`) → `LoRAOrchestrator::createAdapterFromSnapshot()` (pinned MVCC snapshot of `lora_ds:<dataset_id>:*`) or inline `samples` → `createAdapter()`, both async. It returns 202 with `job_id`/`status_url`, 400 on invalid input, 503 if the training backend, signer or snapshot reader is not configured, and 422 for other submission failures.
+- **LoRA snapshot tenant boundary** — the direct handler rejects dataset-backed
+  training without a verified tenant; regeneration fails closed because the
+  adapter registry is not tenant-scoped. The HTTP server training/job routes
+  remain unavailable. A tenant namespace does not authorize an operation.
 - New endpoints:
   - `GET /api/v1/llm/lora/jobs/{job_id}`: real job state.
   - Admin: `POST /api/v1/llm/lora/adapters/{id}/regenerate` → `regenerateAdapter()`.

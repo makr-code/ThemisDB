@@ -113,7 +113,7 @@ TEST_F(MetadataWALTest, ReadWALEntries) {
     EXPECT_EQ(entries[0].key, "table1");
 }
 
-TEST_F(MetadataWALTest, ReopenWithoutSnapshotRejectsEvictedHistoryPrefix) {
+TEST_F(MetadataWALTest, BoundedReadsRejectEvictionWhileShardReplaysFullWAL) {
     MetadataWALConfig config;
     config.wal_directory = test_dir_ + "/wal";
     config.snapshot_directory = test_dir_ + "/snapshots";
@@ -130,14 +130,38 @@ TEST_F(MetadataWALTest, ReopenWithoutSnapshotRejectsEvictedHistoryPrefix) {
                 1);
             EXPECT_GT(lsn.segment, 0);
         }
+        wal.logUpdate(MetadataPartitionKey::SCHEMA, "key-0",
+                      {{"index", 99999}}, 2);
+        wal.logDelete(MetadataPartitionKey::SCHEMA, "key-1", 1);
         wal.flush();
     }
 
-    MetadataWAL reopened(config);
-    ASSERT_TRUE(reopened.initialize());
-    EXPECT_THROW(reopened.readEntries(LSN(0, 0)), std::runtime_error)
-        << "without a snapshot, sequence one is required and an evicted cache "
-           "prefix must never be reported as a complete recovery";
+    {
+        MetadataWAL reopened(config);
+        ASSERT_TRUE(reopened.initialize());
+        EXPECT_THROW(reopened.readEntries(LSN(0, 0)), std::runtime_error)
+            << "the bounded read API must reject an evicted prefix";
+    }
+
+    MetadataShardConfig shard_config;
+    shard_config.shard_id = "test_shard_0";
+    shard_config.partitions = {MetadataPartitionKey::SCHEMA};
+    shard_config.enable_persistence = true;
+    shard_config.enforce_strong_consistency = false;
+    shard_config.data_dir = test_dir_;
+    MetadataShard shard(shard_config, nullptr);
+    ASSERT_TRUE(shard.initialize());
+    ASSERT_TRUE(shard.start());
+    const auto oldest = shard.get(MetadataPartitionKey::SCHEMA, "key-2");
+    ASSERT_TRUE(oldest.has_value());
+    EXPECT_EQ(oldest->value["index"], 2);
+    const auto updated = shard.get(MetadataPartitionKey::SCHEMA, "key-0");
+    ASSERT_TRUE(updated.has_value());
+    EXPECT_EQ(updated->value["index"], 99999);
+    EXPECT_FALSE(shard.get(MetadataPartitionKey::SCHEMA, "key-1").has_value());
+    const auto newest = shard.get(MetadataPartitionKey::SCHEMA, "key-10000");
+    ASSERT_TRUE(newest.has_value());
+    EXPECT_EQ(newest->value["index"], 10000);
 }
 
 // Test 4: Snapshot Creation
@@ -642,6 +666,24 @@ TEST_F(MetadataWALTest, ForeignWALDomainFailsClosedAndKeepsExistingFiles) {
     }
 }
 
+TEST_F(MetadataWALTest, PhysicalDeleteRecordFailsMetadataRecovery) {
+    themis::WALStorage::Config storage_config;
+    storage_config.dir = (std::filesystem::path(test_dir_) / "wal").string();
+    storage_config.fsync_on_write = true;
+    {
+        auto storage = themis::WALStorage::open(storage_config);
+        ASSERT_TRUE(storage);
+        ASSERT_TRUE((*storage)->appendDelete("foreign"));
+        ASSERT_TRUE((*storage)->flush());
+    }
+
+    MetadataShard shard(persistentShardConfig(test_dir_), nullptr);
+    EXPECT_FALSE(shard.initialize());
+    EXPECT_FALSE(shard.start());
+    EXPECT_THROW(shard.get(MetadataPartitionKey::SCHEMA, "foreign"),
+                 std::runtime_error);
+}
+
 TEST_F(MetadataWALTest, MalformedMetadataReplayFailsClosed) {
     themis::sharding::WALEntry malformed;
     malformed.type = static_cast<themis::sharding::WALEntryType>(120);
@@ -657,6 +699,31 @@ TEST_F(MetadataWALTest, MalformedMetadataReplayFailsClosed) {
         MetadataPartitionKey::SCHEMA, "blocked", {{"value", 1}}));
     EXPECT_THROW(shard.get(
         MetadataPartitionKey::SCHEMA, "blocked"), std::runtime_error);
+}
+
+TEST_F(MetadataWALTest, MalformedSuffixDoesNotPublishReplayedPrefix) {
+    MetadataWALConfig config;
+    config.wal_directory = test_dir_ + "/wal";
+    config.snapshot_directory = test_dir_ + "/snapshots";
+    {
+        MetadataWAL wal(config);
+        ASSERT_TRUE(wal.initialize());
+        wal.logPut(MetadataPartitionKey::SCHEMA, "prefix", {{"value", 1}}, 1);
+        wal.flush();
+    }
+
+    themis::sharding::WALEntry malformed;
+    malformed.type = static_cast<themis::sharding::WALEntryType>(120);
+    malformed.timestamp = 1;
+    malformed.lsn = LSN(1, 2);
+    malformed.data = {{"foreign_shape", true}};
+    writeRawWAL(config.wal_directory, malformed);
+
+    MetadataShard shard(persistentShardConfig(test_dir_), nullptr);
+    EXPECT_FALSE(shard.initialize());
+    EXPECT_FALSE(shard.start());
+    EXPECT_THROW(shard.get(MetadataPartitionKey::SCHEMA, "prefix"),
+                 std::runtime_error);
 }
 
 TEST_F(MetadataWALTest, ExistingSnapshotBlocksRecoveryAndPreservesFiles) {

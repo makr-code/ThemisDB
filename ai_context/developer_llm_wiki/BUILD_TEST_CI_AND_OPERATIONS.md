@@ -560,7 +560,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/build-sanitizer-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `748e18d8b5838685`
+- Hash: `ffa37779c53a2555`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-wave-a-gpu.yml
@@ -650,12 +650,12 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/gate-pr-core.yml
 - Kategorie: build_test_ci
-- Hash: `d56b8d5ac6da37c9`
+- Hash: `6700af5f70dc5423`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-doc-metadata.yml
 - Kategorie: build_test_ci
-- Hash: `b37b304fd7c21a29`
+- Hash: `504cf26ae42173b4`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-doxygen-governance.yml

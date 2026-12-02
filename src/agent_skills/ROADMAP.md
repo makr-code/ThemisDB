@@ -34,6 +34,15 @@ exercised byte-limit boundaries, overflow rejection and 1,000-package
 discovery. This functional fixture is not performance evidence.
 The snapshot suite then passed 23 cases with five symlink skips, including
 failed second-root refresh, retained metadata, unavailable files and recovery.
+The subsequent Windows/MSVC suite passed 24 cases with five symlink skips.
+Its non-ASCII directory case verifies a metadata error and retained snapshot;
+before the fix, Windows threw during narrow-code-page conversion.
+On 2026-12-02, a standalone Ubuntu 24.04.3 WSL2/GCC 13.3 Release build passed
+all 29 focused cases, including all five symlink cases, using Linux temporary
+fixtures. The build directory was on the Windows-mounted filesystem and Make
+reported clock-skew warnings; GCC also reported an existing `u8path`
+deprecation warning. This is not a clean product build or Windows symlink
+coverage.
 An isolated CPU-only LLM integration executable passed all 14 selected
 SkillRegistry and SkillDelegationContext cases, including the corrected native
 Asset Impact scenario and adapter digest output. The relevant registry,
@@ -44,13 +53,23 @@ On 2026-12-02, the isolated LLM focused executable passed 17 selected cases,
 including invalid adapter arguments, registry lifetime, null registration,
 and loading without invoking another tool. The test source was rebuilt and
 the executable relinked against existing snapshot dependencies.
+After the limit-validation fix, the isolated LLM target passed 18 cases,
+including rejection of stale tool outputs, refresh recovery and independent
+resource digest changes; unchanged snapshot dependencies were reused.
 On 2026-12-02, a fresh isolated Windows/MSVC standalone build and install
 passed an independent consumer smoke test using the installed header and
 library, required dependencies and host-supplied error registry. It exercised
 discovery, loading, resource reads and manifest/resource SHA-256 values.
 The install does not provide a CMake package config; the consumer linked the
-installed library directly. Other platforms and clean product builds remain
-unqualified.
+installed library directly.
+On 2026-12-02, a separate Ubuntu 24.04.3 WSL2/GCC 13.3 consumer also passed
+against the installed standalone archive and headers. Its own compilation
+used only the installed include directory, while a separately compiled
+host-provided error registry used repository headers. It checked discovery,
+load, resource reads, both SHA-256 identities, and error-message linkage.
+System dependencies were reused and Make reported clock-skew warnings on the
+Windows-mounted build directory. This is not a clean product build or broader
+Linux/platform qualification.
 
 On 2026-12-02, a local exploratory MSVC 19.44 Release probe on Windows 11,
 Core i9-10900K and a fixed NTFS volume created 1,000 manifests totaling
@@ -78,6 +97,12 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   `tests/agent_skills/test_skill_registry.cpp`.
 - **Source evidence / observed:** [load/resource](skill_registry.cpp) compares
   the current whole-manifest SHA-256 against discovery; a mismatch fails.
+  Discovery reparses the bounded manifest used for the digest before publishing
+  metadata, avoiding mismatched metadata and digest from separate reads.
+  An isolated, test-only instrumented probe deterministically replaced the
+  manifest between reads: the previous implementation failed its consistency
+  check and the revised implementation passed. The repository's focused suite
+  does not yet include deterministic replacement-window coverage.
   Resource reads return a digest of current bytes but do not pin resource
   contents across calls or establish an atomic package revision.
 - **Target / decision:** Refine the existing immutable revision task beyond
@@ -96,7 +121,9 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   Success requires explicit header/implementation agreement and no unbounded
   eager resource hydration. The focused Windows suite now checks body and
   description changes, manifest removal, refreshed selection and exact SHA-256
-  values; broader package-revision and host-association acceptance remains open.
+  values. The adapter fixture also checks stale errors without success fields
+  and digest association after refresh; broader package-revision and
+  host-association acceptance remains open.
 
 ### SKILL-FUNC-02 — Bounded discovery and read cost
 
@@ -151,10 +178,12 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   prove complete old/new list outputs, failure-retained metadata after a bad
   second root/duplicate name, and errors rather than content when selected
   files disappear. The focused suite now covers second-root errors, retained
-  descriptors, missing manifests and recovery; the concurrent fixture checks
-  complete names but does not deterministically synchronize publication.
-  Preserve existing symlink-replacement regressions; record
-  unsupported symlink cases as skips, not passes. Add deterministic
+  descriptors, missing manifests and recovery. The concurrent fixture uses
+  barriers to observe old and new snapshots before and after the first refresh,
+  then checks complete names during repeated refreshes. It does not force a
+  read at an internal publication point or mutate package bytes.
+  Preserve existing symlink-replacement regressions; the standalone WSL2 run
+  executed all five cases, while Windows skipped them. Add deterministic
   replacement-window coverage for the approved strategy before relaxing the
   writer restriction. Run the core focused CTest under its existing
   120-second timeout; no crash or partial publication is acceptable.

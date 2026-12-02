@@ -793,7 +793,7 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_wal_type_domains.cpp")
             NAME MetadataWALRecoveryFocusedTests
             TARGET test_metadata_wal_recovery_focused
             TIER integration
-            # Full-prefix and snapshot-boundary tests each write 10,001 WAL records.
+            # Full-prefix and snapshot-boundary tests each write at least 10,001 WAL records.
             TIMEOUT 300
             LABELS sharding wal metadata recovery fail-closed persistence
         )

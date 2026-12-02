@@ -833,6 +833,69 @@ TEST(SkillRegistryTest, AdapterPropagatesRegistryErrors) {
     EXPECT_FALSE(result.contains("content"));
 }
 
+TEST(SkillRegistryTest, AdapterRejectsStaleManifestUntilRefresh) {
+    TemporaryDirectory temporary;
+    const auto package = writeSkill(temporary.path(), "howto", "Original.\n");
+    writeFile(package / "guide.md", "First resource.\n");
+    auto registry = std::make_shared<SkillRegistry>(optionsFor(temporary.path()));
+    ASSERT_TRUE(registry->refresh());
+    ToolRegistry tools;
+    registerSkillTools(tools, registry);
+    ModeSpec mode;
+    mode.tools_allowed = {"list_skills", "load_skill", "read_skill_resource"};
+
+    const auto initial_list = tools.invokeTool("list_skills", {}, mode);
+    ASSERT_TRUE(initial_list.contains("skills"));
+    ASSERT_EQ(initial_list["skills"].size(), 1u);
+    ASSERT_TRUE(initial_list["skills"][0].contains("revision_sha256"));
+    const auto initial_digest = initial_list["skills"][0]["revision_sha256"];
+    const auto original = tools.invokeTool("load_skill", {{"name", "howto"}}, mode);
+    ASSERT_TRUE(original.contains("revision_sha256"));
+    EXPECT_EQ(original["revision_sha256"], initial_digest);
+    const auto first_resource = tools.invokeTool(
+        "read_skill_resource", {{"name", "howto"}, {"path", "guide.md"}}, mode);
+    ASSERT_TRUE(first_resource.contains("resource_sha256"));
+    EXPECT_EQ(first_resource["manifest_sha256"], initial_digest);
+
+    writeSkill(temporary.path(), "howto", "Changed.\n");
+    const auto stale_load = tools.invokeTool("load_skill", {{"name", "howto"}}, mode);
+    ASSERT_TRUE(stale_load.contains("error_code"));
+    EXPECT_EQ(stale_load["error_code"],
+              static_cast<int>(ErrorCode::ERR_LLM_SKILL_INVALID_METADATA));
+    EXPECT_FALSE(stale_load.contains("instructions"));
+    EXPECT_FALSE(stale_load.contains("revision_sha256"));
+    const auto stale_resource = tools.invokeTool(
+        "read_skill_resource", {{"name", "howto"}, {"path", "guide.md"}}, mode);
+    ASSERT_TRUE(stale_resource.contains("error_code"));
+    EXPECT_EQ(stale_resource["error_code"],
+              static_cast<int>(ErrorCode::ERR_LLM_SKILL_INVALID_METADATA));
+    EXPECT_FALSE(stale_resource.contains("content"));
+    EXPECT_FALSE(stale_resource.contains("manifest_sha256"));
+    EXPECT_FALSE(stale_resource.contains("resource_sha256"));
+    const auto stale_list = tools.invokeTool("list_skills", {}, mode);
+    ASSERT_TRUE(stale_list.contains("skills"));
+    ASSERT_EQ(stale_list["skills"].size(), 1u);
+    EXPECT_EQ(stale_list["skills"][0]["revision_sha256"], initial_digest);
+
+    ASSERT_TRUE(registry->refresh());
+    const auto refreshed_list = tools.invokeTool("list_skills", {}, mode);
+    ASSERT_TRUE(refreshed_list.contains("skills"));
+    ASSERT_EQ(refreshed_list["skills"].size(), 1u);
+    const auto refreshed_digest = refreshed_list["skills"][0]["revision_sha256"];
+    EXPECT_NE(refreshed_digest, initial_digest);
+    const auto refreshed = tools.invokeTool("load_skill", {{"name", "howto"}}, mode);
+    ASSERT_TRUE(refreshed.contains("instructions"));
+    EXPECT_EQ(refreshed["instructions"], "Changed.\n");
+    EXPECT_EQ(refreshed["revision_sha256"], refreshed_digest);
+    writeFile(package / "guide.md", "Second resource.\n");
+    const auto changed_resource = tools.invokeTool(
+        "read_skill_resource", {{"name", "howto"}, {"path", "guide.md"}}, mode);
+    ASSERT_TRUE(changed_resource.contains("resource_sha256"));
+    EXPECT_EQ(changed_resource["content"], "Second resource.\n");
+    EXPECT_EQ(changed_resource["manifest_sha256"], refreshed_digest);
+    EXPECT_NE(changed_resource["resource_sha256"], first_resource["resource_sha256"]);
+}
+
 TEST(SkillRegistryTest, AdapterRejectsMissingOrNonStringInputs) {
     TemporaryDirectory temporary;
     writeSkill(temporary.path(), "howto");

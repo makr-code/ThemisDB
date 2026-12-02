@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -58,6 +58,8 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
     resolver as `aql`; executor errors are represented in the GraphQL body,
     while the handler's normal executor response uses HTTP 200. The existing
     no-engine test asserts the null result, not a live endpoint contract.
+    `tests/integration/test_graphql_e2e.cpp` uses a mock executor and fixed
+    data, so it is not evidence of HTTP-to-RocksDB execution.
   - **Observed vs target:** today an unavailable AQL provider can appear as
     successful `data: null`; this API surface does not separately report a
     GraphQL mutation commit outcome. Define an explicit unavailable-provider
@@ -149,6 +151,27 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
   Verify response, index and access-policy compatibility with the
   [storage](../storage/ROADMAP.md), [transaction](../transaction/ROADMAP.md)
   and [server](../server/ROADMAP.md) owners.
+  Include the direct `collection/key` create/update/delete path's lack of
+  `SecondaryIndexManager` and CDC capture in the supported-path matrix.
+  Any path advertised as CDC-captured must prove that only committed successful
+  mutations publish events and that failed/rolled-back work publishes none;
+  otherwise report CDC capture as unsupported for that operation.
+- [ ] **P0: Bind built-in gRPC document calls to verified application identity**
+  (Target: v2.5.0). `ThemisDBGrpcService` is constructed without
+  `AuthMiddleware`; document CRUD ignores `grpc::ServerContext`, and the proto
+  carries no trusted tenant/principal. TLS or optional client-certificate
+  verification does not map a peer to collection/tenant policy. Define a
+  trusted identity source and map it to principal, tenant and CRUD scopes
+  before any storage or transaction access. Client-supplied gRPC metadata may
+  not self-assert the identity. If the deployment intentionally exposes only a
+  network-restricted service, document that explicit boundary and keep
+  application-level authorization unavailable rather than implied.
+  Acceptance: real enabled gRPC tests cover anonymous/insecure mode, TLS
+  without client cert, verified mTLS peer with and without a mapped principal,
+  tenant mismatch, read/write/delete scope mismatch and admin policy. Denials
+  perform no RocksDB read/write, transaction staging, index mutation or CDC
+  publication. Verify same-resource cross-transport behavior and status
+  mapping after storage reopen; report the actual listen profile.
 - [ ] **P0: Honor gRPC conditional mutation and version contracts**
   (Target: v2.5.0). `DeleteDocumentRequest.expected_version` declares
   conditional deletion, but `DeleteDocument` does not inspect it. The
@@ -296,13 +319,15 @@ These are engineering standards and systems research, not a claim that the modul
 - **Tasks:**
   - [ ] Inventory production HTTP routes and verify where `TransportPolicyMiddleware` and authentication middleware are installed; document any intentional exceptions with their compensating controls (Target: v2.5.0).
   - [ ] Trace `QueryAllowList::enabled_` to production request enforcement; either connect the configured allow-list to the GraphQL execution path with fail-closed tests or remove/rename the misleading state through the compatible API process (Target: v2.5.0).
-  - [ ] Trace production GraphQL entry points and verify they use the intended `QueryLimits` profile, including introspection policy; explicitly document any development-only `defaults()` use (Target: v2.5.0).
+  - [ ] Trace production GraphQL entry points and verify they use the intended `QueryLimits` profile, including introspection policy; the current HTTP handler calls `Parser::parse(query)` defaults. Document development-only `defaults()` use and test the actual route profile (Target: v2.5.0).
+  - [ ] Enforce GraphQL operation-aware authorization: `GraphQLPost` currently requires only `data:read`, but `Mutation.aqlMutation` executes DML through the same resolver as `aql`. Carry verified principal/tenant context to execution and require write plus resource authorization before resolver side effects; a `data:read` token must be denied (Target: v2.5.0).
+  - [ ] Make GraphQL AQL resource limits preventive: the fixed complexity surcharge does not inspect embedded AQL, low-complexity AQL receives unlimited row/memory limits, and `executeAqlWithLimits()` checks limits after execution. Enforce cancellation/deadlines and row/memory budgets during work, with tests proving no write or unbounded materialization occurs after rejection (Target: v2.5.0).
   - [ ] Add a configurable upper bound and deterministic full-capacity behavior for distinct rate-limiter keys; prove idle-key cleanup does not permit unbounded growth (Target: v2.5.0).
   - [ ] Add negative authorization and resource-limit integration tests for each enabled transport, coordinating HTTP/auth-owned checks with `src/server/` and `src/auth/` (Target: v2.5.0).
 - **Dependencies:** Confirmed production call sites, deployment defaults, and agreement from the owners of server/auth integration.
 - **Risk / trade-off:** A stricter quota or default deny can affect existing clients; define configuration and migration behavior before enabling enforcement by default.
-- **Success metrics:** Every production route has a documented policy/auth disposition; a disallowed query is rejected before resolver invocation; production GraphQL routes use the approved introspection/limit profile; every unauthorized test case is denied and auditable; rate-limiter key state never exceeds its configured capacity under a test with at least 10× that many distinct keys.
-- **Validation:** Route-wiring review plus integration tests for middleware bypasses, GraphQL production/default limit profiles, disabled/enabled allow-list behavior, concurrency at capacity, eviction/denial semantics, and authorization failures; run sanitizer-enabled focused tests and a bounded-cardinality stress test.
+- **Success metrics:** Every production route has a documented policy/auth disposition; a disallowed query or GraphQL `aqlMutation` is rejected before resolver/storage side effects; production GraphQL routes use the approved introspection/limit profile and enforce AQL execution budgets before materialization; every unauthorized test case is denied and auditable; rate-limiter key state never exceeds its configured capacity under a test with at least 10× that many distinct keys.
+- **Validation:** Route-wiring review plus integration tests for middleware bypasses, GraphQL production/default limit profiles, read-only versus write-enabled `aqlMutation`, denied-side-effect guarantees, cancellation and result bounds, disabled/enabled allow-list behavior, concurrency at capacity, eviction/denial semantics, and authorization failures; run sanitizer-enabled focused tests and a bounded-cardinality stress test.
 
 #### Wave 3 — Operational signals and deployment consistency
 

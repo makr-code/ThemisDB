@@ -28,7 +28,7 @@ Human_Author: "unknown"
 # Server Module Roadmap
 
 ## Current Status
-The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL wire protocol, gRPC, and GraphQL components. Native MCP networking is opt-in and wired into `HttpServer` startup, but MCP is not production-ready and remains disabled by default until its security, cancellation, transport, and interoperability gates pass.
+The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL wire, gRPC, and GraphQL components. PostgreSQL wire is currently only an opt-in session implementation: the inspected host composition has no listener or `PostgresSession` construction, and its existing tests do not establish end-to-end database behavior; see [SVR-PG-01](#in-progress). Native MCP networking is opt-in and wired into `HttpServer` startup, but MCP is not production-ready and remains disabled by default until its security, cancellation, transport, and interoperability gates pass.
 
 **Wave Alignment (see root ROADMAP.md § Program Execution Model):**
 - **Wave A (Q3–Q4 2026):** HTTP timeout patterns, graceful-shutdown drain semantics, wire-protocol retry
@@ -50,8 +50,12 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   (Target: v2.5.0). Route dispatch currently authenticates or applies scope
   policy at separate locations, while handlers reparse auth headers or use
   caller-selected tenant/user identity. Build one immutable request context
-  from the successful trusted ingress decision and pass it to entity/query/AQL,
-  transaction, vector, temporal, timeseries, CDC, graph, RAG and admin paths.
+  from the successful trusted ingress decision and pass it to entity/query/AQL/
+  GraphQL, transaction, vector, temporal, timeseries, CDC, graph, RAG and admin
+  paths. In particular, GraphQL `POST` currently gates on `data:read` while
+  `Mutation.aqlMutation` executes DML; route scope alone must not authorize it.
+  Coordinate operation-aware authorization and execution limits with the
+  [API Wave 2 tasks](../api/ROADMAP.md).
   Header/body values may affect operation parameters only; they must not replace
   verified identity, tenant, provider or scopes.
   Acceptance: cross-principal/tenant resource reads and writes, revoked
@@ -73,6 +77,27 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   a retained tenant/session entry; denied identity and quota outcomes are
   stable and observable. Coordinate the implementation with
   [SEC-13](#in-progress) and add a 2xx/4xx/503 response matrix.
+
+- [ ] **SVR-PG-01: Complete the PostgreSQL wire path from listener to storage**
+  (Target: v2.5.0). `THEMIS_ENABLE_POSTGRES_WIRE` only conditionally compiles
+  `postgres_session.cpp`; no production acceptor or session construction was
+  found in the inspected host composition. Close the gap by wiring an opt-in
+  listener with an explicitly owned session lifetime and verified
+  authentication/principal context; reject unauthenticated startup rather than
+  trusting a supplied username. Route Simple Query and extended Parse/Bind/
+  Execute through the same validated query and transaction services.
+  Implement actual mutation execution and TransactionManager-backed
+  BEGIN/COMMIT/ROLLBACK semantics; do not return success-shaped `SELECT 0`
+  results for unexecuted statements. Replace literal placeholder substitution
+  with parser-aware typed binding. Bound message, parameter, COPY and result
+  memory; honor portal `maxRows`, and propagate deadline/cancellation and
+  backend errors without converting failures into empty success results.
+  Acceptance: enabled-feature socket integration tests exercise startup and
+  auth rejection, simple and extended reads/writes, parameter edge cases,
+  transaction commit/rollback visibility, SQL/backend errors, `maxRows`,
+  COPY bounds, cancellation, disconnect and shutdown; verify persisted results
+  through the storage/query API after reconnect. Existing string-shape tests
+  alone do not satisfy this gate.
 
 ### RocksDB startup configuration
 
@@ -646,7 +671,6 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
 - [~] Residual runtime gap: make aggregate and retention providers first-class production dependencies for the time-series metadata endpoints in `timeseries_api_handler.cpp`; explicit `source`/`degraded_mode` signaling is now delivered, but full DI wiring remains open (Target: Q4 2026)
 - [x] Residual runtime gap: `DELETE /api/v1/vector-index/{index}/rope/config` now disables rotary embeddings at runtime, and the stats path already uses real rotation metrics from `VectorIndexManager` (Target: Q4 2026 → Completed 2026-08-31)
 - [x] Residual request-validation gap: replace `validateJsonStub()` in `http_server.cpp` for content-import, PKI-sign, and PKI-verify routes with explicit schema validation entrypoints (Target: Q4 2026)
-- [~] Residual SQL-wire safety gap: tighten prepared-statement parameter handling in `postgres_session.cpp` with typed validation and placeholder-safe binding while deeper protocol-level bind execution remains open (Target: Q4 2026)
 - [ ] **SVR-VECTOR-QUERY-01: Bound direct `/vector/search` work and pagination**
   (Target: v2.5.0). The route expands cursor requests to `k + offset + 1`,
   reruns the manager search for every page, and has no checked upper bound or

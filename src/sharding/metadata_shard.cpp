@@ -32,6 +32,41 @@ static std::string makeCacheKey(MetadataPartitionKey partition, const std::strin
     return std::to_string(static_cast<int>(partition)) + ":" + key;
 }
 
+namespace {
+
+using MetadataStorage =
+    std::map<MetadataPartitionKey, std::map<std::string, MetadataEntry>>;
+
+struct MetadataRecoveryState {
+    MetadataStorage storage;
+    LSN last_lsn{0, 0};
+};
+
+void applyRecoveredMetadata(MetadataRecoveryState& state,
+                            const MetadataWALEntry& entry) {
+    if (entry.type == MetadataWALEntryType::PUT ||
+        entry.type == MetadataWALEntryType::UPDATE) {
+        MetadataEntry metadata_entry;
+        metadata_entry.key = entry.key;
+        metadata_entry.value = entry.value;
+        metadata_entry.partition = entry.partition;
+        metadata_entry.version = entry.version;
+        metadata_entry.created_at = std::chrono::system_clock::now();
+        metadata_entry.updated_at = metadata_entry.created_at;
+        state.storage[entry.partition][entry.key] = std::move(metadata_entry);
+    } else if (entry.type == MetadataWALEntryType::DELETE_OP) {
+        const auto partition = state.storage.find(entry.partition);
+        if (partition != state.storage.end()) {
+            partition->second.erase(entry.key);
+        }
+    } else {
+        throw std::runtime_error("invalid metadata WAL operation");
+    }
+    state.last_lsn = entry.lsn;
+}
+
+} // namespace
+
 MetadataShard::MetadataShard(
     const MetadataShardConfig& config,
     std::shared_ptr<ConsensusModule> consensus
@@ -128,24 +163,40 @@ bool MetadataShard::initialize() {
         return false;
     }
 
-    if (wal_ && !wal_->initialize()) {
-        initialization_error_ = "MetadataWAL initialization or startup replay failed";
-        spdlog::error("Failed to initialize MetadataShard WAL; shard will not start");
-        return false;
-    }
-    
-    // Initialize storage for each partition before recovery so replay can
-    // populate existing maps instead of being overwritten by a later empty reset.
-    for (auto partition : config_.partitions) {
-        storage_.try_emplace(partition, std::map<std::string, MetadataEntry>{});
-    }
-
-    // Phase 2.2: Attempt recovery from WAL
-    if (wal_ && snapshot_manager_) {
-        if (!recoverFromWAL()) {
-            initialization_error_ = "MetadataWAL snapshot/replay recovery failed";
-            spdlog::error("MetadataShard recovery failed; shard will not start");
+    if (wal_) {
+        try {
+            if (!snapshot_manager_->listSnapshots().empty()) {
+                throw std::runtime_error(
+                    "metadata snapshot has no verified durable WAL anchor");
+            }
+        } catch (const std::exception& e) {
+            initialization_error_ = e.what();
+            spdlog::error("MetadataShard snapshot check failed: {}", e.what());
             return false;
+        }
+
+        auto recovered = std::make_shared<MetadataRecoveryState>();
+        for (auto partition : config_.partitions) {
+            recovered->storage.try_emplace(partition);
+        }
+        if (!wal_->initialize([recovered](const MetadataWALEntry& entry) {
+                applyRecoveredMetadata(*recovered, entry);
+            })) {
+            initialization_error_ = "MetadataWAL initialization or startup replay failed";
+            spdlog::error("Failed to initialize MetadataShard WAL; shard will not start");
+            return false;
+        }
+        {
+            std::lock_guard<std::mutex> lock(storage_mutex_);
+            storage_ = std::move(recovered->storage);
+            last_applied_lsn_ = recovered->last_lsn;
+        }
+        if (cache_) {
+            cache_->clear();
+        }
+    } else {
+        for (auto partition : config_.partitions) {
+            storage_.try_emplace(partition, std::map<std::string, MetadataEntry>{});
         }
     }
 
@@ -808,49 +859,25 @@ bool MetadataShard::recoverFromWAL() {
                 "recovery requires operator investigation");
         }
 
-        last_applied_lsn_ = LSN(0, 0);
         // readEntries rejects an evicted prefix rather than returning a suffix.
-        auto wal_entries = wal_->readEntries(last_applied_lsn_);
-        spdlog::info("Replaying {} WAL entries from LSN ({}, {})",
-                    wal_entries.size(),
-                    last_applied_lsn_.segment,
-                    last_applied_lsn_.offset);
-        
-        std::lock_guard<std::mutex> lock(storage_mutex_);
-        for (const auto& entry : wal_entries) {
-            // Apply entry to storage
-            if (entry.type == MetadataWALEntryType::PUT ||
-                entry.type == MetadataWALEntryType::UPDATE) {
-                
-                MetadataEntry metadata_entry;
-                metadata_entry.key = entry.key;
-                metadata_entry.value = entry.value;
-                metadata_entry.partition = entry.partition;
-                metadata_entry.version = entry.version;
-                metadata_entry.created_at = std::chrono::system_clock::now();
-                metadata_entry.updated_at = metadata_entry.created_at;
-                
-                storage_[entry.partition][entry.key] = metadata_entry;
-                
-            } else if (entry.type == MetadataWALEntryType::DELETE_OP) {
-                auto partition_it = storage_.find(entry.partition);
-                if (partition_it != storage_.end()) {
-                    partition_it->second.erase(entry.key);
-                }
-            }
-            
-            last_applied_lsn_ = entry.lsn;
+        auto wal_entries = wal_->readEntries(LSN(0, 0));
+        MetadataRecoveryState recovered;
+        for (auto partition : config_.partitions) {
+            recovered.storage.try_emplace(partition);
         }
-        
-        spdlog::info("Metadata recovery complete: {} entries restored",
-                    [this]() {
-                        size_t total = 0;
-                        for (const auto& [_, entries] : storage_) {
-                            total += entries.size();
-                        }
-                        return total;
-                    }());
-        
+        for (const auto& entry : wal_entries) {
+            applyRecoveredMetadata(recovered, entry);
+        }
+        {
+            std::lock_guard<std::mutex> lock(storage_mutex_);
+            storage_ = std::move(recovered.storage);
+            last_applied_lsn_ = recovered.last_lsn;
+        }
+        if (cache_) {
+            cache_->clear();
+        }
+        spdlog::info("Metadata recovery complete: {} WAL entries replayed",
+                     wal_entries.size());
         return true;
         
     } catch (const std::exception& e) {

@@ -200,15 +200,20 @@ and deserialize its fitted state
 ([`forecasting.h:318`](../../include/analytics/forecasting.h)), but that
 format does not supply durable registry identity or authorization.
 `AutoMLModel::serialize()` emits versioned inference snapshots for trained
-`LINEAR_REGRESSION` and `DECISION_TREE` models. The tree format preserves the
-node graph, tree parameters, classifier probabilities and label order, plus
-feature names, polynomial-expansion state, scaler values and feature
-importance. Deserialization validates tree indices, unique parentage,
-reachability, task/class consistency and finite values before restoring state
-([`automl.cpp`](automl.cpp)). Other algorithms and legacy metadata-only
-snapshots remain untrained, and the serving registry rejects them even when the
-supplied digest matches. Direct AutoML prediction and explanation reject
-untrained and moved-from instances with `std::logic_error`. This
+`LINEAR_REGRESSION`, `LOGISTIC_REGRESSION`, `DECISION_TREE` and
+`RANDOM_FOREST` models. Logistic-regression snapshots preserve class weights,
+biases, label order and training parameters, including the existing binary
+regression-proxy task. Tree snapshots preserve the node graph, per-tree
+parameters and classifier probabilities; forest snapshots retain every
+constituent tree and the forest's task/class identity. The serializers also
+preserve feature names, polynomial-expansion state, scaler values and feature
+importance. Deserialization validates weight dimensions, tree indices, unique
+parentage, reachability, task/class consistency and finite values before
+restoring state ([`automl.cpp`](automl.cpp)). Gradient boosting, KNN, generated
+ensembles and legacy metadata-only snapshots remain untrained, and the serving
+registry rejects them even when the supplied digest matches. Direct AutoML
+prediction and explanation reject untrained and moved-from instances with
+`std::logic_error`. This
 algorithm-specific snapshot support does not by itself implement durable
 serving activation. An internal
 [`ModelArtifactStore`](model_artifact_store.h) provides a bounded, RocksDB-backed

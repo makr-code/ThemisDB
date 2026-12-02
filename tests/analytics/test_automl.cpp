@@ -533,6 +533,138 @@ TEST(AutoMLSnapshotTest, DecisionTreeSnapshotRejectsInvalidChildIndex) {
     EXPECT_THROW(AutoMLModel::deserialize(serialized), std::invalid_argument);
 }
 
+TEST(AutoMLSnapshotTest,
+     RandomForestClassificationRoundTripPreservesLabelsAndProbabilities) {
+    auto data = makeMulticlassData(60);
+    for (auto& point : data) {
+        std::get<std::string>(point.fields.at("label")) += "\n=class";
+    }
+    auto config = fastConfig("label");
+    config.algorithms = {ModelAlgorithm::RANDOM_FOREST};
+    config.max_trials = 1;
+    config.feature_engineering = true;
+
+    AutoML automl;
+    const auto trained = automl.trainClassifier(data, config);
+    const auto expected_predictions = trained.predict(data);
+    const auto expected_probabilities = trained.predictProba(data);
+    const auto expected_importance = trained.featureImportance();
+
+    const auto serialized = trained.serialize();
+    EXPECT_NE(serialized.find(
+                  "snapshot_format=themisdb.automl.random-forest"),
+              std::string::npos);
+    const auto restored = AutoMLModel::deserialize(serialized);
+    ASSERT_TRUE(restored.isTrained());
+    EXPECT_EQ(restored.task(), AutoMLTask::CLASSIFICATION);
+    EXPECT_EQ(restored.algorithm(), ModelAlgorithm::RANDOM_FOREST);
+    EXPECT_EQ(restored.predict(data), expected_predictions);
+    EXPECT_EQ(restored.predictProba(data), expected_probabilities);
+    EXPECT_EQ(restored.featureImportance(), expected_importance);
+}
+
+TEST(AutoMLSnapshotTest, RandomForestRegressionRoundTripPreservesPredictions) {
+    const auto data = makeRegressionData(60);
+    auto config = fastConfig("y", AutoMLTask::REGRESSION);
+    config.algorithms = {ModelAlgorithm::RANDOM_FOREST};
+    config.max_trials = 1;
+    config.feature_engineering = true;
+
+    AutoML automl;
+    const auto trained = automl.trainRegressor(data, config);
+    const auto expected_predictions = trained.predict(data);
+
+    const auto restored = AutoMLModel::deserialize(trained.serialize());
+    ASSERT_TRUE(restored.isTrained());
+    EXPECT_EQ(restored.task(), AutoMLTask::REGRESSION);
+    EXPECT_EQ(restored.algorithm(), ModelAlgorithm::RANDOM_FOREST);
+    EXPECT_EQ(restored.predict(data), expected_predictions);
+}
+
+TEST(AutoMLSnapshotTest, RandomForestSnapshotRejectsInvalidTreeParameters) {
+    auto config = fastConfig("label");
+    config.algorithms = {ModelAlgorithm::RANDOM_FOREST};
+    config.max_trials = 1;
+
+    AutoML automl;
+    const auto trained = automl.trainClassifier(makeBinaryData(60), config);
+    auto serialized = trained.serialize();
+    const auto depth_field = serialized.find("\"max_depth\":");
+    ASSERT_NE(depth_field, std::string::npos);
+    const auto value_start = serialized.find(':', depth_field) + 1;
+    const auto value_end = serialized.find_first_of(",}", value_start);
+    ASSERT_NE(value_end, std::string::npos);
+    serialized.replace(value_start, value_end - value_start, "-1");
+
+    EXPECT_THROW(AutoMLModel::deserialize(serialized), std::invalid_argument);
+}
+
+TEST(AutoMLSnapshotTest,
+     LogisticRegressionClassificationRoundTripPreservesLabelsAndProbabilities) {
+    auto data = makeMulticlassData(60);
+    for (auto& point : data) {
+        std::get<std::string>(point.fields.at("label")) += "\n=class";
+    }
+    auto config = fastConfig("label");
+    config.algorithms = {ModelAlgorithm::LOGISTIC_REGRESSION};
+    config.max_trials = 1;
+    config.feature_engineering = true;
+
+    AutoML automl;
+    const auto trained = automl.trainClassifier(data, config);
+    const auto expected_predictions = trained.predict(data);
+    const auto expected_probabilities = trained.predictProba(data);
+    const auto expected_importance = trained.featureImportance();
+
+    const auto serialized = trained.serialize();
+    EXPECT_NE(serialized.find(
+                  "snapshot_format=themisdb.automl.logistic-regression"),
+              std::string::npos);
+    const auto restored = AutoMLModel::deserialize(serialized);
+    ASSERT_TRUE(restored.isTrained());
+    EXPECT_EQ(restored.task(), AutoMLTask::CLASSIFICATION);
+    EXPECT_EQ(restored.algorithm(), ModelAlgorithm::LOGISTIC_REGRESSION);
+    EXPECT_EQ(restored.predict(data), expected_predictions);
+    EXPECT_EQ(restored.predictProba(data), expected_probabilities);
+    EXPECT_EQ(restored.featureImportance(), expected_importance);
+}
+
+TEST(AutoMLSnapshotTest, LogisticRegressionProxyPreservesRegressionPredictions) {
+    const auto data = makeRegressionData(60);
+    auto config = fastConfig("y", AutoMLTask::REGRESSION);
+    config.algorithms = {ModelAlgorithm::LOGISTIC_REGRESSION};
+    config.max_trials = 1;
+    config.feature_engineering = true;
+
+    AutoML automl;
+    const auto trained = automl.trainRegressor(data, config);
+    const auto expected_predictions = trained.predict(data);
+
+    const auto restored = AutoMLModel::deserialize(trained.serialize());
+    ASSERT_TRUE(restored.isTrained());
+    EXPECT_EQ(restored.task(), AutoMLTask::REGRESSION);
+    EXPECT_EQ(restored.algorithm(), ModelAlgorithm::LOGISTIC_REGRESSION);
+    EXPECT_EQ(restored.predict(data), expected_predictions);
+}
+
+TEST(AutoMLSnapshotTest, LogisticRegressionSnapshotRejectsInvalidBiasDimensions) {
+    auto config = fastConfig("label");
+    config.algorithms = {ModelAlgorithm::LOGISTIC_REGRESSION};
+    config.max_trials = 1;
+
+    AutoML automl;
+    const auto trained = automl.trainClassifier(makeBinaryData(60), config);
+    auto serialized = trained.serialize();
+    const auto bias_field = serialized.find("\"bias\":[");
+    ASSERT_NE(bias_field, std::string::npos);
+    const auto array_start = serialized.find('[', bias_field);
+    const auto array_end = serialized.find(']', array_start);
+    ASSERT_NE(array_end, std::string::npos);
+    serialized.replace(array_start, array_end - array_start + 1, "[]");
+
+    EXPECT_THROW(AutoMLModel::deserialize(serialized), std::invalid_argument);
+}
+
 // ============================================================================
 // Progress callback
 // ============================================================================

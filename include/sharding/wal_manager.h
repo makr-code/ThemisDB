@@ -208,6 +208,7 @@ struct WALManagerConfig {
      * @brief Optional callback for every valid WAL entry replayed from disk.
      * @note Runs in physical WAL order before the bounded in-memory serving
      *       cache is trimmed. Returning false aborts WAL initialization.
+     *       The callback is released when startup replay completes.
      */
     std::function<bool(const WALEntry&)> recovery_callback;
     /** @brief Reject rather than discard an incomplete physical WAL tail. */

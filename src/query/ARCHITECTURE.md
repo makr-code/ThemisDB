@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -18,11 +18,15 @@ Canonical_References:
   - "../../include/query/query_engine.h"
   - "../../include/query/query_optimizer.h"
   - "aql_runner.cpp"
+  - "aql_parser.cpp"
+  - "aql_translator.cpp"
   - "query_engine.cpp"
   - "query_federation.cpp"
   - "continuous_query_engine.cpp"
   - "parallel_executor.cpp"
   - "query_canceller.cpp"
+  - "../server/query_api_handler.cpp"
+  - "../index/graph_index.cpp"
   - "../../tests/query/CMakeLists.txt"
 Related_Issue: "#7167 (closes #7091)"
 Related_Milestone: "DOC-WEEKLY-2026-W47"
@@ -136,6 +140,22 @@ their existence is not a test-pass claim.
 - A missing/invalid backend, denied access callback, resource limit, timeout, or cancellation can fail execution; these outcomes are not equivalent to an empty successful result.
 - Federated requests depend on a usable shard router and remote execution path; remote failures are handled by federation-specific logic.
 - Cache lookup, invalidation, and cache resource limits affect only the cache path; they do not make persistence part of query ownership.
+
+### Graph AQL ingress parity
+
+The canonical `executeAql` runner dispatches `SHORTEST_PATH` through
+`QueryEngine`, while the HTTP AQL handler contains a separate breadth-first
+search branch. The HTTP branch does not honor the parsed shortest-path target
+and returns a different result envelope; its existing test does not assert the
+expected path. In addition, the parser retains `TYPE` on the traversal AST,
+but `TraversalQuery` has no edge-type field and the translator drops it.
+`QueryEngine` graph traversal can also receive adjacency with an empty graph
+identifier, which bypasses graph/type filtering; results may therefore vary
+with whether adjacency is loaded from cache or RocksDB. These are ingress and
+execution-contract gaps, not graph persistence ownership. Keep graph index
+read/write status and mutation notifications with the [graph module](../graph/ARCHITECTURE.md);
+the [query roadmap](ROADMAP.md) tracks AQL entrypoint parity and its end-to-end
+acceptance cases.
 
 ## Explicit non-goals
 

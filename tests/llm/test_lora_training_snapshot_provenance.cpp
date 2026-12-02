@@ -174,7 +174,8 @@ std::map<std::string, std::string> baseAdapterMetadata(const std::string& tensor
     TrainingSnapshotFingerprint fp;
     fp.collection = "docs";
     fp.hlc_ts = 123456789;
-    SnapshotSelector sel{"docs", 10};
+    fp.tenant_id = "tenant-a";
+    SnapshotSelector sel{"tenant-a", "docs", 10};
     fp.query = sel.canonicalJson();
     fp.query_sha256 = sel.sha256();
     fp.record_count = 3;
@@ -293,6 +294,39 @@ TEST(LoraSnapshotFingerprint, MetadataRoundTripAndQueryHashBinding) {
     EXPECT_FALSE(TrainingSnapshotFingerprint::fromMetadata(bad, &err).has_value());
 }
 
+TEST(LoraSnapshotFingerprint, RejectsUnscopedAndTamperedSelectors) {
+    auto md = baseAdapterMetadata(std::string(64, 'b'));
+    auto old = md;
+    old.erase(snapshot_keys::kTenantId);
+    old[snapshot_keys::kQuery] =
+        R"({"collection":"docs","key_prefix":"lora_ds:docs:","limit":10,"order":"key_asc","source":"mvcc","v":1})";
+    old[snapshot_keys::kQuerySha256] = sha256Hex(old[snapshot_keys::kQuery]);
+    EXPECT_FALSE(TrainingSnapshotFingerprint::fromMetadata(old));
+    old[snapshot_keys::kTenantId] = "tenant-a";
+    EXPECT_FALSE(TrainingSnapshotFingerprint::fromMetadata(old));
+    auto bad = md;
+    bad[snapshot_keys::kTenantId] = "tenant-b";
+    EXPECT_FALSE(TrainingSnapshotFingerprint::fromMetadata(bad));
+    bad = md;
+    auto query = json::parse(bad[snapshot_keys::kQuery]);
+    query["tenant_id"] = "tenant-b";
+    bad[snapshot_keys::kQuery] = query.dump();
+    bad[snapshot_keys::kQuerySha256] = sha256Hex(bad[snapshot_keys::kQuery]);
+    EXPECT_FALSE(TrainingSnapshotFingerprint::fromMetadata(bad));
+    EXPECT_THROW((void)SnapshotSelector::keyPrefixFor("", "docs"), std::invalid_argument);
+    EXPECT_FALSE((SnapshotSelector{"", "docs", 10}).validate());
+    EXPECT_THROW((TrainingSnapshotReader(nullptr, "")), std::invalid_argument);
+    EXPECT_NE(SnapshotSelector::keyPrefixFor("a:b", "c"),
+              SnapshotSelector::keyPrefixFor("a", "b_c"));
+    EXPECT_NE(SnapshotSelector::keyPrefixFor("a", "b"),
+              SnapshotSelector::keyPrefixFor("a", "b_c"));
+    EXPECT_NE(SnapshotSelector::keyPrefixFor("a", "b").rfind(
+                  SnapshotSelector::keyPrefixFor("a", "b_c"), 0), 0u);
+    EXPECT_NE(SnapshotSelector::keyPrefixFor("a", "b_c").rfind(
+                  SnapshotSelector::keyPrefixFor("a", "b"), 0), 0u);
+    EXPECT_NE(SnapshotSelector::keyPrefixFor("a", "b").rfind("lora_ds:", 0), 0u);
+}
+
 // ─── GC victim selection with pins ─────────────────────────────────────────
 
 TEST(MvccSnapshotPins, SelectGcVictimsHonoursPins) {
@@ -339,8 +373,59 @@ protected:
     std::shared_ptr<MVCCSnapshotPinRegistry> pins_;
 };
 
+TEST_F(MvccSnapshotStoreTest, TenantIsolationAndDirectCallerFailClosed) {
+    const SnapshotSelector a{"tenant-a", "docs", 10};
+    const SnapshotSelector b{"tenant-b", "docs", 10};
+    store_->putWithTimestamp(a.keyPrefix() + "same", bytes(sample("a", "one")), HLCTimestamp(10));
+    store_->putWithTimestamp(b.keyPrefix() + "same", bytes(sample("b", "two")), HLCTimestamp(10));
+    store_->putWithTimestamp("lora_ds:docs:old", bytes(sample("old", "old")), HLCTimestamp(10));
+    store_->putWithTimestamp("lora_ds:v2:74656e616e742d61:646f6373:forged",
+                             bytes(sample("old", "old")), HLCTimestamp(10));
+    TrainingSnapshotReader ar(store_, "tenant-a");
+    TrainingSnapshotReader br(store_, "tenant-b");
+    auto ra = ar.readAt(a, HLCTimestamp(20), 1, 0.1, false);
+    auto rb = br.readAt(b, HLCTimestamp(20), 1, 0.1, false);
+    ASSERT_TRUE(ra.ok) << ra.error;
+    ASSERT_TRUE(rb.ok) << rb.error;
+    ASSERT_EQ(ra.rows.size(), 1u);
+    ASSERT_EQ(rb.rows.size(), 1u);
+    EXPECT_EQ(ra.rows[0]["input"], "a");
+    EXPECT_EQ(rb.rows[0]["input"], "b");
+    EXPECT_NE(ra.fingerprint.query_sha256, rb.fingerprint.query_sha256);
+    EXPECT_FALSE(ar.readAt(b, HLCTimestamp(20), 1, 0.1, false).ok);
+    EXPECT_FALSE(ar.capture(b, 1, 0.1, "wrong-tenant").ok);
+    EXPECT_FALSE(br.verify(ra.fingerprint, true, "wrong-tenant").ok);
+    auto tampered = ra.fingerprint;
+    tampered.query = b.canonicalJson();
+    tampered.query_sha256 = sha256Hex(tampered.query);
+    EXPECT_FALSE(ar.verify(tampered, true, "tampered").ok);
+    tampered = ra.fingerprint;
+    tampered.query = R"({"collection":"docs","key_prefix":"lora_ds:docs:","limit":10,"order":"key_asc","source":"mvcc","v":1})";
+    tampered.query_sha256 = sha256Hex(tampered.query);
+    EXPECT_FALSE(ar.verify(tampered, true, "old").ok);
+    EXPECT_TRUE(pins_->list().empty());
+
+    LoRAOrchestrator::Config config;
+    config.use_multi_lora_manager = false;
+    LoRAOrchestrator orchestrator(config);
+    orchestrator.setTrainingSnapshotReader(std::make_shared<TrainingSnapshotReader>(store_, "tenant-a"));
+    for (const auto& tenant : {std::string{}, std::string{"tenant-b"}}) {
+        const auto job = orchestrator.getJob(orchestrator.createAdapterFromSnapshot("adapter", tenant, "docs", 10));
+        ASSERT_TRUE(job);
+        EXPECT_EQ(job->status, LoRAOrchestrator::JobStatus::Failed);
+        EXPECT_NE(job->error_message.find("tenant mismatch"), std::string::npos);
+    }
+    LoRAOrchestrator::RegenerationTarget target;
+    target.adapter_id = "target";
+    const auto job = orchestrator.getJob(orchestrator.regenerateAdapter("source", target));
+    ASSERT_TRUE(job);
+    EXPECT_EQ(job->status, LoRAOrchestrator::JobStatus::Failed);
+    EXPECT_NE(job->error_message.find("tenant-scoped adapter registry"), std::string::npos);
+    EXPECT_TRUE(pins_->list().empty());
+}
+
 TEST_F(MvccSnapshotStoreTest, PinnedSnapshotBlocksGcOfNeededVersions) {
-    const std::string key = SnapshotSelector::keyPrefixFor("docs") + "r1";
+    const std::string key = SnapshotSelector::keyPrefixFor("tenant-a", "docs") + "r1";
     store_->putWithTimestamp(key, bytes(sample("q", "v1")), HLCTimestamp(1000));
     store_->putWithTimestamp(key, bytes(sample("q", "v2")), HLCTimestamp(2000));
     store_->putWithTimestamp(key, bytes(sample("q", "v3")), HLCTimestamp(3000));
@@ -364,7 +449,7 @@ TEST_F(MvccSnapshotStoreTest, PinnedSnapshotBlocksGcOfNeededVersions) {
 }
 
 TEST_F(MvccSnapshotStoreTest, RegistryCannotBeReplacedOrDetachedDuringGc) {
-    const std::string key = SnapshotSelector::keyPrefixFor("docs") + "registry";
+    const std::string key = SnapshotSelector::keyPrefixFor("tenant-a", "docs") + "registry";
     store_->putWithTimestamp(key, bytes(sample("q", "v1")), HLCTimestamp(1000));
     store_->putWithTimestamp(key, bytes(sample("q", "v2")), HLCTimestamp(2000));
     auto pin = pins_->acquire(HLCTimestamp(1500), "test");
@@ -437,7 +522,7 @@ TEST_F(MvccSnapshotStoreTest, RegistryIsSharedAcrossStoresOnSameWrapper) {
     EXPECT_THROW(other->setSnapshotPinRegistry(replacement), std::logic_error);
     EXPECT_THROW(other->setSnapshotPinRegistry(nullptr), std::logic_error);
 
-    const std::string key = SnapshotSelector::keyPrefixFor("docs") + "shared";
+    const std::string key = SnapshotSelector::keyPrefixFor("tenant-a", "docs") + "shared";
     store_->putWithTimestamp(key, bytes(sample("q", "old")), HLCTimestamp(1000));
     store_->putWithTimestamp(key, bytes(sample("q", "new")), HLCTimestamp(2000));
     const auto pin = pins_->acquire(HLCTimestamp(1500), "shared-test");
@@ -530,7 +615,7 @@ TEST_F(MvccSnapshotStoreTest, LastRegistryReleaseRacesRejectedBinding) {
 }
 
 TEST_F(MvccSnapshotStoreTest, FreshTimestampAndPinAreAtomicWithGc) {
-    const std::string key = SnapshotSelector::keyPrefixFor("docs") + "fresh";
+    const std::string key = SnapshotSelector::keyPrefixFor("tenant-a", "docs") + "fresh";
     store_->putWithTimestamp(key, bytes(sample("q", "old")), HLCTimestamp(1000));
     store_->putWithTimestamp(key, bytes(sample("q", "new")), HLCTimestamp(2000));
     std::promise<void> entered;
@@ -590,15 +675,15 @@ TEST_F(MvccSnapshotStoreTest, PinsArePersistedAcrossRegistryInstances) {
 }
 
 TEST_F(MvccSnapshotStoreTest, DelayedTransactionCanCommitAfterSnapshotVerification) {
-    const auto prefix = SnapshotSelector::keyPrefixFor("docs");
+    const auto prefix = SnapshotSelector::keyPrefixFor("tenant-a", "docs");
     store_->put(prefix + "a", bytes(sample("first", "answer")));
     auto txn = db_->beginTransaction();
     ASSERT_TRUE(txn);
     ASSERT_TRUE(txn->isActive());
     const auto pending_ts = store_->putInTxn(*txn, prefix + "b", bytes(sample("late", "answer")));
 
-    TrainingSnapshotReader reader(store_);
-    const auto captured = reader.capture(SnapshotSelector{"docs", 10}, 1, 0.1, "delayed");
+    TrainingSnapshotReader reader(store_, "tenant-a");
+    const auto captured = reader.capture(SnapshotSelector{"tenant-a", "docs", 10}, 1, 0.1, "delayed");
     ASSERT_TRUE(captured.ok) << captured.error;
     ASSERT_TRUE(captured.lease_id);
     EXPECT_LE(pending_ts.value, captured.fingerprint.hlc_ts);
@@ -618,11 +703,11 @@ TEST_F(MvccSnapshotStoreTest, TrainingAndPinnedVerificationRejectMissingRegistry
     auto unpinned_db = openDb(dir_ / "unpinned");
     ASSERT_TRUE(unpinned_db);
     auto unpinned_store = std::make_shared<MVCCStore>(unpinned_db);
-    const auto prefix = SnapshotSelector::keyPrefixFor("docs");
+    const auto prefix = SnapshotSelector::keyPrefixFor("tenant-a", "docs");
     unpinned_store->put(prefix + "a", bytes(sample("qa", "aa")));
     unpinned_store->put(prefix + "b", bytes(sample("qb", "bb")));
-    auto reader = std::make_shared<TrainingSnapshotReader>(unpinned_store);
-    const auto captured = reader->capture(SnapshotSelector{"docs", 10}, 42, 0.1, "test");
+    auto reader = std::make_shared<TrainingSnapshotReader>(unpinned_store, "tenant-a");
+    const auto captured = reader->capture(SnapshotSelector{"tenant-a", "docs", 10}, 42, 0.1, "test");
     ASSERT_TRUE(captured.ok) << captured.error;
     EXPECT_FALSE(captured.lease_id);
     EXPECT_FALSE(captured.fingerprint.pinned);
@@ -636,7 +721,7 @@ TEST_F(MvccSnapshotStoreTest, TrainingAndPinnedVerificationRejectMissingRegistry
     config.use_multi_lora_manager = false;
     LoRAOrchestrator orchestrator(config);
     orchestrator.setTrainingSnapshotReader(reader);
-    const auto id = orchestrator.createAdapterFromSnapshot("unpinned", "docs", 10);
+    const auto id = orchestrator.createAdapterFromSnapshot("unpinned", "tenant-a", "docs", 10);
     const auto job = orchestrator.getJob(id);
     ASSERT_TRUE(job);
     EXPECT_EQ(job->status, LoRAOrchestrator::JobStatus::Failed);
@@ -649,11 +734,11 @@ TEST_F(MvccSnapshotStoreTest, SnapshotTrainingRejectsInMemoryPinAndReleasesIt) {
     auto memory_store = std::make_shared<MVCCStore>(memory_db);
     auto memory_pins = std::make_shared<MVCCSnapshotPinRegistry>();
     memory_store->setSnapshotPinRegistry(memory_pins);
-    const auto prefix = SnapshotSelector::keyPrefixFor("docs");
+    const auto prefix = SnapshotSelector::keyPrefixFor("tenant-a", "docs");
     memory_store->put(prefix + "a", bytes(sample("qa", "aa")));
     memory_store->put(prefix + "b", bytes(sample("qb", "bb")));
-    auto reader = std::make_shared<TrainingSnapshotReader>(memory_store);
-    const auto snapshot = reader->capture(SnapshotSelector{"docs", 10}, 42, 0.1, "test");
+    auto reader = std::make_shared<TrainingSnapshotReader>(memory_store, "tenant-a");
+    const auto snapshot = reader->capture(SnapshotSelector{"tenant-a", "docs", 10}, 42, 0.1, "test");
     ASSERT_TRUE(snapshot.ok) << snapshot.error;
     ASSERT_TRUE(snapshot.lease_id);
     EXPECT_FALSE(snapshot.lease_durable);
@@ -668,7 +753,7 @@ TEST_F(MvccSnapshotStoreTest, SnapshotTrainingRejectsInMemoryPinAndReleasesIt) {
     config.use_multi_lora_manager = false;
     LoRAOrchestrator orchestrator(config);
     orchestrator.setTrainingSnapshotReader(reader);
-    const auto id = orchestrator.createAdapterFromSnapshot("in-memory", "docs", 10);
+    const auto id = orchestrator.createAdapterFromSnapshot("in-memory", "tenant-a", "docs", 10);
     const auto job = orchestrator.getJob(id);
     ASSERT_TRUE(job);
     EXPECT_EQ(job->status, LoRAOrchestrator::JobStatus::Failed);
@@ -677,13 +762,13 @@ TEST_F(MvccSnapshotStoreTest, SnapshotTrainingRejectsInMemoryPinAndReleasesIt) {
 }
 
 TEST_F(MvccSnapshotStoreTest, CaptureVerifyAndAbortOnModifiedRecord) {
-    const std::string prefix = SnapshotSelector::keyPrefixFor("docs");
+    const std::string prefix = SnapshotSelector::keyPrefixFor("tenant-a", "docs");
     store_->put(prefix + "a", bytes(sample("qa", "aa")));
     store_->put(prefix + "b", bytes(sample("qb", "bb")));
     store_->put(prefix + "c", bytes(sample("qc", "cc")));
 
-    TrainingSnapshotReader reader(store_);
-    auto cap = reader.capture(SnapshotSelector{"docs", 100}, 42, 0.2, "lora:test");
+    TrainingSnapshotReader reader(store_, "tenant-a");
+    auto cap = reader.capture(SnapshotSelector{"tenant-a", "docs", 100}, 42, 0.2, "lora:test");
     ASSERT_TRUE(cap.ok) << cap.error;
     ASSERT_TRUE(cap.lease_id.has_value());
     EXPECT_TRUE(cap.lease_durable);
@@ -714,12 +799,12 @@ TEST_F(MvccSnapshotStoreTest, CaptureVerifyAndAbortOnModifiedRecord) {
 }
 
 TEST_F(MvccSnapshotStoreTest, VerifyReportsUnavailableWhenSnapshotWasPruned) {
-    const std::string prefix = SnapshotSelector::keyPrefixFor("docs");
+    const std::string prefix = SnapshotSelector::keyPrefixFor("tenant-a", "docs");
     store_->putWithTimestamp(prefix + "a", bytes(sample("qa", "aa")), HLCTimestamp(1000));
     store_->putWithTimestamp(prefix + "b", bytes(sample("qb", "bb")), HLCTimestamp(1100));
 
-    TrainingSnapshotReader reader(store_);
-    auto at = reader.readAt(SnapshotSelector{"docs", 10}, HLCTimestamp(1200), 1, 0.1, false);
+    TrainingSnapshotReader reader(store_, "tenant-a");
+    auto at = reader.readAt(SnapshotSelector{"tenant-a", "docs", 10}, HLCTimestamp(1200), 1, 0.1, false);
     ASSERT_TRUE(at.ok) << at.error;
     EXPECT_EQ(at.fingerprint.record_count, 2u);
 
@@ -734,13 +819,13 @@ TEST_F(MvccSnapshotStoreTest, VerifyReportsUnavailableWhenSnapshotWasPruned) {
 }
 
 TEST_F(MvccSnapshotStoreTest, ClosedDatabaseIsStorageFailureNotEmptySnapshot) {
-    TrainingSnapshotReader reader(store_);
+    TrainingSnapshotReader reader(store_, "tenant-a");
     db_->close();
     auto closed_pin_db = openDb(dir_ / "closed-pin-db");
     ASSERT_TRUE(closed_pin_db);
     closed_pin_db->close();
     EXPECT_THROW(MVCCSnapshotPinRegistry reloaded(closed_pin_db), std::runtime_error);
-    const auto at = reader.readAt(SnapshotSelector{"docs", 10}, HLCTimestamp(1200), 1, 0.1, false);
+    const auto at = reader.readAt(SnapshotSelector{"tenant-a", "docs", 10}, HLCTimestamp(1200), 1, 0.1, false);
     EXPECT_FALSE(at.ok);
     EXPECT_EQ(at.code, SnapshotErrorCode::StorageFailure);
     EXPECT_TRUE(at.rows.empty());
@@ -770,7 +855,7 @@ TEST_F(MvccSnapshotStoreTest, FailedVersionWritesDoNotReportSuccess) {
 }
 
 TEST_F(MvccSnapshotStoreTest, SelectionStillOrdersVisibleRecordsBeforeLimit) {
-    const auto prefix = SnapshotSelector::keyPrefixFor("docs");
+    const auto prefix = SnapshotSelector::keyPrefixFor("tenant-a", "docs");
     const auto absent = store_->getVersionAtTimestamp(prefix + "missing", HLCTimestamp(25));
     ASSERT_TRUE(absent);
     EXPECT_FALSE(absent->has_value());
@@ -786,8 +871,8 @@ TEST_F(MvccSnapshotStoreTest, SelectionStillOrdersVisibleRecordsBeforeLimit) {
     });
     ASSERT_TRUE(keys);
     EXPECT_EQ(delivered, 1u);
-    TrainingSnapshotReader reader(store_);
-    auto result = reader.readAt(SnapshotSelector{"docs", 1}, HLCTimestamp(25), 7, 0.1, false);
+    TrainingSnapshotReader reader(store_, "tenant-a");
+    auto result = reader.readAt(SnapshotSelector{"tenant-a", "docs", 1}, HLCTimestamp(25), 7, 0.1, false);
     ASSERT_TRUE(result.ok) << result.error;
     ASSERT_EQ(result.rows.size(), 1u);
     EXPECT_EQ(result.rows[0]["input"], "b");
@@ -798,7 +883,7 @@ TEST_F(MvccSnapshotStoreTest, SelectionStillOrdersVisibleRecordsBeforeLimit) {
 }
 
 TEST_F(MvccSnapshotStoreTest, PrefixSelectionUsesOneRocksDbSequence) {
-    const auto prefix = SnapshotSelector::keyPrefixFor("docs");
+    const auto prefix = SnapshotSelector::keyPrefixFor("tenant-a", "docs");
     store_->putWithTimestamp(prefix + "a", bytes(sample("old", "a")), HLCTimestamp(10));
     store_->putWithTimestamp(prefix + "b", bytes(sample("old", "b")), HLCTimestamp(10));
     auto snapshot = store_->beginSnapshot();
@@ -821,7 +906,7 @@ TEST_F(MvccSnapshotStoreTest, PrefixSelectionUsesOneRocksDbSequence) {
 }
 
 TEST_F(MvccSnapshotStoreTest, BinaryKeyExtensionDoesNotJoinAnotherVersionChain) {
-    const auto prefix = SnapshotSelector::keyPrefixFor("docs");
+    const auto prefix = SnapshotSelector::keyPrefixFor("tenant-a", "docs");
     const auto key = prefix + "a";
     const auto extended = key + std::string("\0x", 2);
     const auto old_value = bytes(sample("old", "a"));
@@ -870,7 +955,7 @@ TEST_F(MvccSnapshotStoreTest, BinaryKeyExtensionDoesNotJoinAnotherVersionChain) 
 }
 
 TEST_F(MvccSnapshotStoreTest, VersionScanReportsRealSstErrorAfterProgress) {
-    const auto key = SnapshotSelector::keyPrefixFor("docs") + "many-versions";
+    const auto key = SnapshotSelector::keyPrefixFor("tenant-a", "docs") + "many-versions";
     uint32_t rng = 0x12345678;
     for (uint64_t i = 1; i <= 256; ++i) {
         std::string payload(1024, ' ');
@@ -925,7 +1010,7 @@ TEST_F(MvccSnapshotStoreTest, CorruptSstFailsAfterPartialScanAndRejectsOrchestra
     store_ = std::make_shared<MVCCStore>(db_);
     pins_ = std::make_shared<MVCCSnapshotPinRegistry>(pin_db);
     store_->setSnapshotPinRegistry(pins_);
-    const auto prefix = SnapshotSelector::keyPrefixFor("docs");
+    const auto prefix = SnapshotSelector::keyPrefixFor("tenant-a", "docs");
     uint32_t rng = 0x12345678;
     for (int i = 0; i < 256; ++i) {
         std::string payload(1024, ' ');
@@ -937,8 +1022,8 @@ TEST_F(MvccSnapshotStoreTest, CorruptSstFailsAfterPartialScanAndRejectsOrchestra
         }
         store_->put(prefix + "a" + std::to_string(1000 + i), bytes(sample(payload, "answer")));
     }
-    TrainingSnapshotReader reader(store_);
-    auto expected = reader.capture(SnapshotSelector{"docs", 300}, 42, 0.1, "initial");
+    TrainingSnapshotReader reader(store_, "tenant-a");
+    auto expected = reader.capture(SnapshotSelector{"tenant-a", "docs", 300}, 42, 0.1, "initial");
     ASSERT_TRUE(expected.ok) << expected.error;
     ASSERT_TRUE(expected.lease_id);
     ASSERT_TRUE(reader.releasePin(*expected.lease_id));
@@ -978,7 +1063,7 @@ TEST_F(MvccSnapshotStoreTest, CorruptSstFailsAfterPartialScanAndRejectsOrchestra
     EXPECT_FALSE(key_scan);
     EXPECT_EQ(delivered, 0u);
 
-    const auto cap = reader.capture(SnapshotSelector{"docs", 300}, 42, 0.1, "capture");
+    const auto cap = reader.capture(SnapshotSelector{"tenant-a", "docs", 300}, 42, 0.1, "capture");
     EXPECT_FALSE(cap.ok);
     EXPECT_EQ(cap.code, SnapshotErrorCode::StorageFailure);
     EXPECT_TRUE(cap.rows.empty());
@@ -996,8 +1081,8 @@ TEST_F(MvccSnapshotStoreTest, CorruptSstFailsAfterPartialScanAndRejectsOrchestra
     LoRAOrchestrator::Config config;
     config.use_multi_lora_manager = false;
     LoRAOrchestrator orchestrator(config);
-    orchestrator.setTrainingSnapshotReader(std::make_shared<TrainingSnapshotReader>(store_));
-    const auto id = orchestrator.createAdapterFromSnapshot("scan-test", "docs", 300);
+    orchestrator.setTrainingSnapshotReader(std::make_shared<TrainingSnapshotReader>(store_, "tenant-a"));
+    const auto id = orchestrator.createAdapterFromSnapshot("scan-test", "tenant-a", "docs", 300);
     const auto job = orchestrator.getJob(id);
     ASSERT_TRUE(job);
     EXPECT_EQ(job->status, LoRAOrchestrator::JobStatus::Failed);
@@ -1147,7 +1232,7 @@ public:
 };
 
 TEST_F(SnapshotPinWriteFailureTest, DirectDeletionWaitsForPinAcquisition) {
-    const auto key = SnapshotSelector::keyPrefixFor("docs") + "concurrent";
+    const auto key = SnapshotSelector::keyPrefixFor("tenant-a", "docs") + "concurrent";
     store_->putWithTimestamp(key, bytes(sample("q", "old")), HLCTimestamp(1000));
     store_->putWithTimestamp(key, bytes(sample("q", "new")), HLCTimestamp(2000));
     {
@@ -1208,10 +1293,10 @@ TEST_F(SnapshotPinWriteFailureTest, PinAcquireAndReleaseSynchronizeWal) {
 }
 
 TEST_F(SnapshotPinWriteFailureTest, CaptureReturnsUnreleasedPersistedLease) {
-    store_->put(SnapshotSelector::keyPrefixFor("docs") + "bad", bytes("invalid-json"));
+    store_->put(SnapshotSelector::keyPrefixFor("tenant-a", "docs") + "bad", bytes("invalid-json"));
     fault_.armed = true;
-    TrainingSnapshotReader reader(store_);
-    const auto result = reader.capture(SnapshotSelector{"docs", 10}, 1, 0.1, "capture");
+    TrainingSnapshotReader reader(store_, "tenant-a");
+    const auto result = reader.capture(SnapshotSelector{"tenant-a", "docs", 10}, 1, 0.1, "capture");
     ASSERT_FALSE(result.ok);
     EXPECT_EQ(result.code, SnapshotErrorCode::InvalidRecord);
     EXPECT_NE(result.error.find("pin release failed"), std::string::npos);
@@ -1221,10 +1306,10 @@ TEST_F(SnapshotPinWriteFailureTest, CaptureReturnsUnreleasedPersistedLease) {
 }
 
 TEST_F(SnapshotPinWriteFailureTest, VerifyMismatchReturnsUnreleasedPersistedLease) {
-    const auto key = SnapshotSelector::keyPrefixFor("docs") + "a";
+    const auto key = SnapshotSelector::keyPrefixFor("tenant-a", "docs") + "a";
     store_->putWithTimestamp(key, bytes(sample("old", "a")), HLCTimestamp(10));
-    TrainingSnapshotReader reader(store_);
-    const auto expected = reader.readAt(SnapshotSelector{"docs", 10}, HLCTimestamp(20), 1, 0.1, false);
+    TrainingSnapshotReader reader(store_, "tenant-a");
+    const auto expected = reader.readAt(SnapshotSelector{"tenant-a", "docs", 10}, HLCTimestamp(20), 1, 0.1, false);
     ASSERT_TRUE(expected.ok) << expected.error;
     ASSERT_TRUE(db_->put(MVCCStore::encodeVersionedKey(key, HLCTimestamp(10)), bytes(sample("new", "a"))));
     fault_.armed = true;
@@ -1238,13 +1323,13 @@ TEST_F(SnapshotPinWriteFailureTest, VerifyMismatchReturnsUnreleasedPersistedLeas
 }
 
 TEST_F(SnapshotPinWriteFailureTest, OrchestratorExposesUnreleasedPersistedLease) {
-    store_->put(SnapshotSelector::keyPrefixFor("docs") + "bad", bytes("invalid-json"));
+    store_->put(SnapshotSelector::keyPrefixFor("tenant-a", "docs") + "bad", bytes("invalid-json"));
     fault_.armed = true;
     LoRAOrchestrator::Config config;
     config.use_multi_lora_manager = false;
     LoRAOrchestrator orchestrator(config);
-    orchestrator.setTrainingSnapshotReader(std::make_shared<TrainingSnapshotReader>(store_));
-    const auto id = orchestrator.createAdapterFromSnapshot("pin-test", "docs", 10);
+    orchestrator.setTrainingSnapshotReader(std::make_shared<TrainingSnapshotReader>(store_, "tenant-a"));
+    const auto id = orchestrator.createAdapterFromSnapshot("pin-test", "tenant-a", "docs", 10);
     const auto job = orchestrator.getJob(id);
     ASSERT_TRUE(job);
     EXPECT_EQ(job->status, LoRAOrchestrator::JobStatus::Failed);
@@ -1255,13 +1340,13 @@ TEST_F(SnapshotPinWriteFailureTest, OrchestratorExposesUnreleasedPersistedLease)
 }
 
 TEST_F(SnapshotPinWriteFailureTest, UnusableDatasetExposesUnreleasedLease) {
-    store_->put(SnapshotSelector::keyPrefixFor("docs") + "one", bytes(sample("in", "out")));
+    store_->put(SnapshotSelector::keyPrefixFor("tenant-a", "docs") + "one", bytes(sample("in", "out")));
     fault_.armed = true;
     LoRAOrchestrator::Config config;
     config.use_multi_lora_manager = false;
     LoRAOrchestrator orchestrator(config);
-    orchestrator.setTrainingSnapshotReader(std::make_shared<TrainingSnapshotReader>(store_));
-    const auto job = orchestrator.getJob(orchestrator.createAdapterFromSnapshot("pin-test", "docs", 10));
+    orchestrator.setTrainingSnapshotReader(std::make_shared<TrainingSnapshotReader>(store_, "tenant-a"));
+    const auto job = orchestrator.getJob(orchestrator.createAdapterFromSnapshot("pin-test", "tenant-a", "docs", 10));
     ASSERT_TRUE(job);
     ASSERT_EQ(job->status, LoRAOrchestrator::JobStatus::Failed);
     ASSERT_TRUE(job->metadata.contains("snapshot_unreleased_lease_id"));
@@ -1269,14 +1354,14 @@ TEST_F(SnapshotPinWriteFailureTest, UnusableDatasetExposesUnreleasedLease) {
 }
 
 TEST_F(SnapshotPinWriteFailureTest, AdmissionRejectionExposesUnreleasedLease) {
-    store_->put(SnapshotSelector::keyPrefixFor("docs") + "one", bytes(sample("in", "out")));
-    store_->put(SnapshotSelector::keyPrefixFor("docs") + "two", bytes(sample("in2", "out2")));
+    store_->put(SnapshotSelector::keyPrefixFor("tenant-a", "docs") + "one", bytes(sample("in", "out")));
+    store_->put(SnapshotSelector::keyPrefixFor("tenant-a", "docs") + "two", bytes(sample("in2", "out2")));
     fault_.armed = true;
     LoRAOrchestrator::Config config;
     config.use_multi_lora_manager = false;
     LoRAOrchestrator orchestrator(config);
-    orchestrator.setTrainingSnapshotReader(std::make_shared<TrainingSnapshotReader>(store_));
-    const auto job = orchestrator.getJob(orchestrator.createAdapterFromSnapshot("pin-test", "docs", 10));
+    orchestrator.setTrainingSnapshotReader(std::make_shared<TrainingSnapshotReader>(store_, "tenant-a"));
+    const auto job = orchestrator.getJob(orchestrator.createAdapterFromSnapshot("pin-test", "tenant-a", "docs", 10));
     ASSERT_TRUE(job);
     ASSERT_EQ(job->status, LoRAOrchestrator::JobStatus::Failed);
     EXPECT_NE(job->error_message.find("no training backend"), std::string::npos);
@@ -1285,13 +1370,13 @@ TEST_F(SnapshotPinWriteFailureTest, AdmissionRejectionExposesUnreleasedLease) {
 }
 
 TEST_F(SnapshotPinWriteFailureTest, FailedWorkerUsesCapturedReaderAndExposesLeaseBeforeTerminal) {
-    store_->put(SnapshotSelector::keyPrefixFor("docs") + "one", bytes(sample("in", "out")));
-    store_->put(SnapshotSelector::keyPrefixFor("docs") + "two", bytes(sample("in2", "out2")));
+    store_->put(SnapshotSelector::keyPrefixFor("tenant-a", "docs") + "one", bytes(sample("in", "out")));
+    store_->put(SnapshotSelector::keyPrefixFor("tenant-a", "docs") + "two", bytes(sample("in2", "out2")));
     fault_.armed = true;
     LoRAOrchestrator::Config config;
     config.use_multi_lora_manager = false;
     LoRAOrchestrator orchestrator(config);
-    orchestrator.setTrainingSnapshotReader(std::make_shared<TrainingSnapshotReader>(store_));
+    orchestrator.setTrainingSnapshotReader(std::make_shared<TrainingSnapshotReader>(store_, "tenant-a"));
     auto backend = std::make_shared<FailingSnapshotBackend>();
     backend->before_failure = [&](const std::atomic<bool>&) { orchestrator.setTrainingSnapshotReader(nullptr); };
     orchestrator.setTrainingBackend(backend);
@@ -1301,7 +1386,7 @@ TEST_F(SnapshotPinWriteFailureTest, FailedWorkerUsesCapturedReaderAndExposesLeas
     orchestrator.setAdapterConverter([](const std::string&, const json&, const std::string&) {
         return TrainingJobResult{};
     });
-    const auto id = orchestrator.createAdapterFromSnapshot("pin-test", "docs", 10, std::nullopt, true);
+    const auto id = orchestrator.createAdapterFromSnapshot("pin-test", "tenant-a", "docs", 10, std::nullopt, true);
     const auto job = orchestrator.waitForJob(id, 10);
     ASSERT_EQ(job.status, LoRAOrchestrator::JobStatus::Failed);
     EXPECT_EQ(job.error_message, "backend failure");
@@ -1310,12 +1395,12 @@ TEST_F(SnapshotPinWriteFailureTest, FailedWorkerUsesCapturedReaderAndExposesLeas
 }
 
 TEST_F(SnapshotPinWriteFailureTest, WorkerReleasesThroughCapturedReaderAfterReplacement) {
-    store_->put(SnapshotSelector::keyPrefixFor("docs") + "one", bytes(sample("in", "out")));
-    store_->put(SnapshotSelector::keyPrefixFor("docs") + "two", bytes(sample("in2", "out2")));
+    store_->put(SnapshotSelector::keyPrefixFor("tenant-a", "docs") + "one", bytes(sample("in", "out")));
+    store_->put(SnapshotSelector::keyPrefixFor("tenant-a", "docs") + "two", bytes(sample("in2", "out2")));
     LoRAOrchestrator::Config config;
     config.use_multi_lora_manager = false;
     LoRAOrchestrator orchestrator(config);
-    orchestrator.setTrainingSnapshotReader(std::make_shared<TrainingSnapshotReader>(store_));
+    orchestrator.setTrainingSnapshotReader(std::make_shared<TrainingSnapshotReader>(store_, "tenant-a"));
     auto backend = std::make_shared<FailingSnapshotBackend>();
     backend->before_failure = [&](const std::atomic<bool>&) { orchestrator.setTrainingSnapshotReader(nullptr); };
     orchestrator.setTrainingBackend(backend);
@@ -1325,7 +1410,7 @@ TEST_F(SnapshotPinWriteFailureTest, WorkerReleasesThroughCapturedReaderAfterRepl
     orchestrator.setAdapterConverter([](const std::string&, const json&, const std::string&) {
         return TrainingJobResult{};
     });
-    const auto id = orchestrator.createAdapterFromSnapshot("pin-test", "docs", 10, std::nullopt, true);
+    const auto id = orchestrator.createAdapterFromSnapshot("pin-test", "tenant-a", "docs", 10, std::nullopt, true);
     const auto job = orchestrator.waitForJob(id, 10);
     ASSERT_EQ(job.status, LoRAOrchestrator::JobStatus::Failed);
     EXPECT_FALSE(job.metadata.contains("snapshot_unreleased_lease_id"));
@@ -1333,15 +1418,15 @@ TEST_F(SnapshotPinWriteFailureTest, WorkerReleasesThroughCapturedReaderAfterRepl
 }
 
 TEST_F(SnapshotPinWriteFailureTest, CancellationWaitsForCleanupAndReportsUnreleasedLease) {
-    store_->put(SnapshotSelector::keyPrefixFor("docs") + "one", bytes(sample("in", "out")));
-    store_->put(SnapshotSelector::keyPrefixFor("docs") + "two", bytes(sample("in2", "out2")));
+    store_->put(SnapshotSelector::keyPrefixFor("tenant-a", "docs") + "one", bytes(sample("in", "out")));
+    store_->put(SnapshotSelector::keyPrefixFor("tenant-a", "docs") + "two", bytes(sample("in2", "out2")));
     fault_.armed = true;
     LoRAOrchestrator::Config config;
     config.use_multi_lora_manager = false;
     std::promise<void> started;
     auto started_future = started.get_future();
     LoRAOrchestrator orchestrator(config);
-    orchestrator.setTrainingSnapshotReader(std::make_shared<TrainingSnapshotReader>(store_));
+    orchestrator.setTrainingSnapshotReader(std::make_shared<TrainingSnapshotReader>(store_, "tenant-a"));
     auto backend = std::make_shared<FailingSnapshotBackend>();
     backend->error = "cancelled";
     backend->before_failure = [&](const std::atomic<bool>& cancel) {
@@ -1358,7 +1443,7 @@ TEST_F(SnapshotPinWriteFailureTest, CancellationWaitsForCleanupAndReportsUnrelea
     orchestrator.setAdapterConverter([](const std::string&, const json&, const std::string&) {
         return TrainingJobResult{};
     });
-    const auto id = orchestrator.createAdapterFromSnapshot("pin-test", "docs", 10, std::nullopt, true);
+    const auto id = orchestrator.createAdapterFromSnapshot("pin-test", "tenant-a", "docs", 10, std::nullopt, true);
     ASSERT_EQ(started_future.wait_for(std::chrono::seconds(10)), std::future_status::ready);
     EXPECT_EQ(orchestrator.waitForJob(id, 1).status, LoRAOrchestrator::JobStatus::Running);
     EXPECT_THROW(orchestrator.waitForJob(id, -1), std::invalid_argument);
@@ -1371,8 +1456,8 @@ TEST_F(SnapshotPinWriteFailureTest, CancellationWaitsForCleanupAndReportsUnrelea
 }
 
 TEST_F(SnapshotPinWriteFailureTest, PendingCancellationIsProcessedBeforeTraining) {
-    store_->put(SnapshotSelector::keyPrefixFor("docs") + "one", bytes(sample("in", "out")));
-    store_->put(SnapshotSelector::keyPrefixFor("docs") + "two", bytes(sample("in2", "out2")));
+    store_->put(SnapshotSelector::keyPrefixFor("tenant-a", "docs") + "one", bytes(sample("in", "out")));
+    store_->put(SnapshotSelector::keyPrefixFor("tenant-a", "docs") + "two", bytes(sample("in2", "out2")));
     LoRAOrchestrator::Config config;
     config.use_multi_lora_manager = false;
     config.max_concurrent_jobs = 1;
@@ -1380,7 +1465,7 @@ TEST_F(SnapshotPinWriteFailureTest, PendingCancellationIsProcessedBeforeTraining
     auto started_future = started.get_future();
     std::atomic<int> calls{0};
     LoRAOrchestrator orchestrator(config);
-    orchestrator.setTrainingSnapshotReader(std::make_shared<TrainingSnapshotReader>(store_));
+    orchestrator.setTrainingSnapshotReader(std::make_shared<TrainingSnapshotReader>(store_, "tenant-a"));
     auto backend = std::make_shared<FailingSnapshotBackend>();
     backend->error = "cancelled";
     backend->before_failure = [&](const std::atomic<bool>& cancel) {
@@ -1398,9 +1483,9 @@ TEST_F(SnapshotPinWriteFailureTest, PendingCancellationIsProcessedBeforeTraining
     orchestrator.setAdapterConverter([](const std::string&, const json&, const std::string&) {
         return TrainingJobResult{};
     });
-    const auto first = orchestrator.createAdapterFromSnapshot("first", "docs", 10, std::nullopt, true);
+    const auto first = orchestrator.createAdapterFromSnapshot("first", "tenant-a", "docs", 10, std::nullopt, true);
     ASSERT_EQ(started_future.wait_for(std::chrono::seconds(10)), std::future_status::ready);
-    const auto second = orchestrator.createAdapterFromSnapshot("second", "docs", 10, std::nullopt, true);
+    const auto second = orchestrator.createAdapterFromSnapshot("second", "tenant-a", "docs", 10, std::nullopt, true);
     ASSERT_TRUE(orchestrator.cancelJob(second));
     EXPECT_EQ(orchestrator.waitForJob(second, 1).status, LoRAOrchestrator::JobStatus::Pending);
     ASSERT_TRUE(orchestrator.cancelJob(first));
@@ -1500,6 +1585,7 @@ TEST_F(AdapterProvenanceTest, SignedMetadataVerifies) {
     EXPECT_EQ(md_.at(provenance_keys::kCanonicalSha256),
               sha256Hex(md_.at(provenance_keys::kCanonicalJson)));
     EXPECT_EQ(v.signed_fields.count("format"), 0u);  // non-themis keys are not signed
+    EXPECT_EQ(v.signed_fields.at(snapshot_keys::kTenantId), "tenant-a");
 }
 
 TEST_F(AdapterProvenanceTest, TamperingAnySignedKeyFailsVerification) {

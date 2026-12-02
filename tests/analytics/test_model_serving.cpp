@@ -512,6 +512,34 @@ TEST(ModelServingEngine, LoadsAndPredictsFromTrainedLinearRegressionSnapshot) {
     EXPECT_EQ(engine.predictBatch("reg", "v1", data), expected_predictions);
 }
 
+TEST(ModelServingEngine, LoadsAndPredictsFromTrainedLogisticRegressionSnapshot) {
+    const auto data = makeBinaryData(60);
+    AutoML automl;
+    AutoMLConfig config;
+    config.target = "label";
+    config.task = AutoMLTask::CLASSIFICATION;
+    config.metric = AutoMLMetric::ACCURACY;
+    config.algorithms = {ModelAlgorithm::LOGISTIC_REGRESSION};
+    config.max_time_minutes = 1;
+    config.max_trials = 1;
+    config.cv_folds = 2;
+    config.feature_engineering = true;
+    config.ensemble = false;
+    config.random_seed = 42;
+    const auto source_model = automl.trainClassifier(data, config);
+    const auto expected_predictions = source_model.predict(data);
+    const auto expected_probabilities = source_model.predictProba(data);
+    const auto snapshot = source_model.serialize();
+
+    ModelServingEngine engine;
+    EXPECT_NO_THROW(
+        engine.loadModel("logistic", "v1", snapshot, sha256Hex(snapshot)));
+    EXPECT_EQ(engine.predictBatch("logistic", "v1", data),
+              expected_predictions);
+    EXPECT_EQ(engine.predictProba("logistic", "v1", data),
+              expected_probabilities);
+}
+
 TEST(ModelServingEngine, LoadsAndPredictsFromTrainedDecisionTreeSnapshot) {
     const auto data = makeBinaryData(60);
     AutoML automl;
@@ -533,6 +561,33 @@ TEST(ModelServingEngine, LoadsAndPredictsFromTrainedDecisionTreeSnapshot) {
     ModelServingEngine engine;
     EXPECT_NO_THROW(engine.loadModel("tree", "v1", snapshot, sha256Hex(snapshot)));
     EXPECT_EQ(engine.predictBatch("tree", "v1", data), expected_predictions);
+}
+
+TEST(ModelServingEngine, LoadsAndPredictsFromTrainedRandomForestSnapshot) {
+    const auto data = makeBinaryData(60);
+    AutoML automl;
+    AutoMLConfig config;
+    config.target = "label";
+    config.task = AutoMLTask::CLASSIFICATION;
+    config.metric = AutoMLMetric::ACCURACY;
+    config.algorithms = {ModelAlgorithm::RANDOM_FOREST};
+    config.max_time_minutes = 1;
+    config.max_trials = 1;
+    config.cv_folds = 2;
+    config.feature_engineering = true;
+    config.ensemble = false;
+    config.random_seed = 42;
+    const auto source_model = automl.trainClassifier(data, config);
+    const auto expected_predictions = source_model.predict(data);
+    const auto expected_probabilities = source_model.predictProba(data);
+    const auto snapshot = source_model.serialize();
+
+    ModelServingEngine engine;
+    EXPECT_NO_THROW(
+        engine.loadModel("forest", "v1", snapshot, sha256Hex(snapshot)));
+    EXPECT_EQ(engine.predictBatch("forest", "v1", data), expected_predictions);
+    EXPECT_EQ(engine.predictProba("forest", "v1", data),
+              expected_probabilities);
 }
 
 TEST(ModelServingEngine, SerializeMissingModelThrows) {

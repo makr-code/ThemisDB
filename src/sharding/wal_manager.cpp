@@ -239,6 +239,11 @@ WALManager::WALManager(const WALManagerConfig& config, WALTypeDomain domain)
             }
             recovery_bytes += recovered.value.size();
             if (recovered.type != themis::WALStorage::EntryType::PUT) {
+                if (type_domain_ == WALTypeDomain::METADATA) {
+                    recovery_replay_complete_ = false;
+                    complete_history_ = false;
+                    return false;
+                }
                 return true;
             }
             if (recovered.key != "wal_entry") {
@@ -281,6 +286,7 @@ WALManager::WALManager(const WALManagerConfig& config, WALTypeDomain domain)
     }
 
     durability_wal_ = std::move(*open_res);
+    config_.recovery_callback = {};
     if (recovery_result_.status != themis::WALStorage::RecoveryStatus::Complete) {
         recovery_replay_complete_ = false;
         complete_history_ = false;

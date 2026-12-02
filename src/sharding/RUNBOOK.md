@@ -35,8 +35,10 @@ WAL-prefix binding and durability are not established. Existing snapshots
 can therefore make restart unavailable; automatic and explicit shard snapshot
 creation are disabled until a durable anchor exists. Preserve both snapshot
 and WAL files and investigate with the sharding owners; do not delete or move
-them merely to bypass the check. A missing WAL serving-cache prefix also blocks
-recovery. Persistent metadata configured for strong consistency also refuses
+them merely to bypass the check. Startup replay requires the complete physical
+WAL within configured recovery limits; explicit `recoverFromWAL()` also
+requires the complete serving-cache prefix. Persistent metadata configured for
+strong consistency also refuses
 initialization, even without a consensus module: existing WAL records do not
 prove consensus acceptance. Preserve the WAL and reconcile it against
 authoritative committed state with the sharding owners. Do not disable

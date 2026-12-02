@@ -881,14 +881,15 @@ open/in-progress work here.
   with such files cannot restart. Automatic snapshot creation is disabled and
   explicit `createPeriodicSnapshot()` requests return false until a durable
   WAL anchor is available. Preserve existing WAL and snapshots for operator
-  investigation; do not delete them to bypass the check. Without snapshots,
-  the retained WAL must cover the full
-  history, including the bounded serving-cache prefix. Windows MSVC Release
-  `MetadataWALRecoveryFocusedTests` passed in 68.14 s after these guards,
-  including real-file snapshot, evicted-prefix and consensus-mode cases.
-  Its timeout is 300 s for the two 10,001-record campaigns. The rebuilt
-  `TwoPhaseCommitFocusedTests` and `ShardingWALTypeDomainsFocusedTests`
-  also passed (7.92 s and 1.43 s respectively).
+  investigation; do not delete them to bypass the check. Startup now stages
+  state from the physical WAL replay before serving-cache eviction, subject to
+  the manager's 100,000-record and 256 MiB recovery limits; the separate
+  `recoverFromWAL()` method still fails if the cached prefix was evicted.
+  Windows MSVC Release `MetadataWALRecoveryFocusedTests` passed in 68.14 s
+  for the preceding guards; the new streaming replay requires execution.
+  Its timeout is 300 s for the two 10,001-or-more-record campaigns. The
+  preceding `TwoPhaseCommitFocusedTests` and `ShardingWALTypeDomainsFocusedTests`
+  passed (7.92 s and 1.43 s respectively).
   - Persistent metadata configured for strong consistency now fails
    initialization before opening its WAL, including when no consensus module
    is supplied. The previous order appended to the metadata WAL before a

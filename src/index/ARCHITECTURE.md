@@ -80,6 +80,17 @@ a `WriteBatchWrapper` and delegate to these batch overloads. Consequently the
 same isolation boundary applies to single entity writes, including the HTTP
 `EntityApiHandler` path; the existence of transaction overloads does not mean
 those host calls use them.
+Both batch overloads obtain the prior entity through statusless
+`RocksDBWrapper::get()`, which maps any non-OK read (including a backend error)
+to `nullopt`. A put then skips removal of old index keys when the read fails or
+the prior entity cannot be decoded, and may commit new primary/index values
+alongside stale entries. An erase treats the same result or a deserialize
+failure as an unknown prior entity: its fallback scan removes
+regular/composite, range and partial entries, but returns success without
+handling sparse, geo, TTL or fulltext entries. The fallback uses void
+`scanPrefix()`, which logs and discards checked-scan errors. Thus a failed read
+or cleanup scan can be mistaken for absence or successful cleanup before the
+primary mutation is committed.
 These are source-derived risks, not reproduced violations;
 the [index roadmap](ROADMAP.md) and [server roadmap](../server/ROADMAP.md)
 define the pending real-RocksDB and ingress evidence.

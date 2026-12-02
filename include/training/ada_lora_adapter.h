@@ -394,6 +394,8 @@ public:
      * @param max_gradient_norm Positive finite global A/B gradient-norm ceiling.
      * @return Mean next-token cross-entropy, pre-clipping gradient norm, and token count.
      * @throws std::invalid_argument if shards, tensor shapes, token ids, or optimizer values are invalid.
+     * @throws std::runtime_error if logits, loss, gradient norm, updated weights or
+     *         importance are non-finite; weights remain unchanged on these failures.
      * @note Registered layers partition the vocabulary dimension in insertion order. Their
      *       LoRA deltas are concatenated into one output projection at serving/export time.
      *       The frozen base model must produce the activations and base logits for each row.
@@ -413,6 +415,8 @@ public:
      * @return Weighted mean next-token cross-entropy and pre-clipping gradient norm.
      * @throws std::invalid_argument if sample_weights does not match batch_size or contains
      *         a non-positive/non-finite value; all other constraints match trainCausalLmBatch().
+     * @throws std::runtime_error for non-finite intermediate or updated values; weights
+     *         remain unchanged on these failures.
      */
     [[nodiscard]] AdaLoRATrainStepResult trainCausalLmBatch(
         const std::vector<float>& input,

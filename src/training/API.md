@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -9,6 +9,8 @@ AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Team"
 ---
+
+Exact model backend not verifiable from final document text alone.
 
 # Training API Reference
 
@@ -49,6 +51,10 @@ and their Doxygen comments are authoritative. Public types use the
   has no cancellation argument. A successful local GGUF export/load does not
   imply snapshot provenance, signed admission, Raft commit or remote readiness.
   See the [source-backed flow](ARCHITECTURE.md#adalora-end-to-end-boundaries-source-inspection-2026-11-30).
+- `AdaLoRAAdapter::trainCausalLmBatch()` rejects non-finite logits, loss,
+  gradient norm, weight updates and importance before applying the update.
+  This protects the local output-projection trainer only; it is not evidence
+  for Attention/MLP or GPU training.
 - A database-backed labeler or provenance tracker needs its query engine wired
   in. A null engine is explicitly documented as offline/test behavior and does
   not fetch documents from the database.

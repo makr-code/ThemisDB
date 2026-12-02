@@ -26,8 +26,8 @@
  * AQL collection scans are not used by this snapshot reader.
  *
  * ## Key layout
- * Dataset records of collection `c` live under MVCC base keys
- * `lora_ds:<c>:<record_key>`.  Values are UTF-8 JSON documents with string
+ * Dataset records use `lora_tenant_ds:v2:<hex tenant>:<hex collection>:<record_key>`,
+ * with lowercase hex encoding of the UTF-8 bytes. Values are JSON with string
  * `input`/`output` and optional `context` fields (see LoRADatasetLoader).
  * An empty value is an MVCC tombstone and means "record absent".
  */
@@ -74,6 +74,7 @@ using Sha256Digest = std::array<uint8_t, 32>;
 /// @brief Metadata key names (single source of truth for C++).
 namespace snapshot_keys {
 inline constexpr const char* kCollection      = "themis.training.snapshot.collection";
+inline constexpr const char* kTenantId        = "themis.training.snapshot.tenant_id";
 inline constexpr const char* kHlcTs           = "themis.training.snapshot.hlc_ts";
 inline constexpr const char* kQuery           = "themis.training.snapshot.query";
 inline constexpr const char* kQuerySha256     = "themis.training.snapshot.query_sha256";
@@ -89,7 +90,7 @@ inline constexpr const char* kPinned          = "themis.training.snapshot.pinned
  */
 struct SnapshotRecordRef {
     std::string  collection;     ///< Dataset collection name.
-    std::string  key;            ///< Record key (without the `lora_ds:<c>:` prefix).
+    std::string  key;            ///< Record key (without the dataset prefix).
     uint64_t     version_ts = 0; ///< Raw HLC value of the version visible at T.
     Sha256Digest value_sha256{}; ///< SHA-256 of the stored value bytes.
 };
@@ -128,18 +129,19 @@ public:
  * truncated to the first @c limit keys.
  */
 struct SnapshotSelector {
+    std::string tenant_id;    ///< Explicit tenant namespace; not an authorization.
     std::string collection;   ///< Must satisfy LoRADatasetLoader::isValidCollectionName.
     std::size_t limit = 0;    ///< Maximum records, in [1, LoRADatasetLoader::kMaxSamples].
 
-    /// @brief MVCC key prefix `lora_ds:<collection>:`.
+    /// @brief MVCC key prefix for the tenant and collection.
     [[nodiscard]] std::string keyPrefix() const;
-    /// @brief MVCC key prefix for @p collection.
-    [[nodiscard]] static std::string keyPrefixFor(std::string_view collection);
-    /// @brief Validate collection and limit.  Fills @p error on failure.
+    /// @brief MVCC key prefix for the explicit tenant and collection.
+    [[nodiscard]] static std::string keyPrefixFor(std::string_view tenant_id, std::string_view collection);
+    /// @brief Validate tenant, collection and limit. Fills @p error on failure.
     [[nodiscard]] bool validate(std::string* error = nullptr) const;
     /**
      * @brief Canonical selector JSON (sorted keys, no whitespace), e.g.
-     * `{"collection":"c","key_prefix":"lora_ds:c:","limit":100,"order":"key_asc","source":"mvcc","v":1}`.
+     * Includes tenant_id and the version 2 scoped key prefix.
      */
     [[nodiscard]] std::string canonicalJson() const;
     /// @brief SHA-256 (hex) of canonicalJson().
@@ -153,6 +155,7 @@ struct SnapshotSelector {
  * @brief Hash-only fingerprint of a training snapshot (no data).
  */
 struct TrainingSnapshotFingerprint {
+    std::string tenant_id;          ///< Tenant bound into signed metadata and selector.
     std::string collection;         ///< Dataset collection.
     uint64_t    hlc_ts = 0;         ///< Raw HLC snapshot timestamp T.
     std::string query;              ///< Canonical selector JSON.
@@ -174,8 +177,7 @@ struct TrainingSnapshotFingerprint {
     [[nodiscard]] static std::optional<TrainingSnapshotFingerprint> fromMetadata(
         const std::map<std::string, std::string>& metadata, std::string* error = nullptr);
 
-    /// @brief True iff both fingerprints identify identical training data
-    ///        (collection, hlc_ts, query_sha256, record_count, merkle_root).
+    /// @brief True iff tenant, collection, timestamp, selector hash, count and root match.
     [[nodiscard]] bool sameData(const TrainingSnapshotFingerprint& other) const;
 };
 
@@ -209,15 +211,20 @@ struct TrainingSnapshotRead {
 /**
  * @brief Captures, re-reads and verifies MVCC training snapshots.
  *
- * Thread-safe (stateless apart from the shared store).
+ * Thread-safe; each reader is bound to an explicit tenant. The caller must
+ * independently authenticate and authorize that tenant and collection.
  */
 class TrainingSnapshotReader {
 public:
     /**
-     * @param store MVCC store holding `lora_ds:*` records.  Its attached
+     * @param store MVCC store holding scoped dataset records. Its attached
      *              MVCCSnapshotPinRegistry (if any) is used for leases.
+     * @param tenant_id Nonempty tenant namespace from a trusted caller.
+     * @throws std::invalid_argument for a malformed tenant.
      */
-    explicit TrainingSnapshotReader(std::shared_ptr<MVCCStore> store);
+    TrainingSnapshotReader(std::shared_ptr<MVCCStore> store, std::string tenant_id);
+
+    [[nodiscard]] const std::string& tenantId() const noexcept { return tenant_id_; }
 
     /**
      * @brief Capture a new snapshot at a fresh HLC timestamp T and read it.
@@ -273,12 +280,14 @@ public:
                                               bool acquire_pin,
                                               std::string_view owner);
 
-    /// @brief Release a lease obtained by capture()/verify(), including one
-    ///        returned on failed cleanup. The same registry must remain attached.
+    /// @brief Privileged release by opaque lease ID, including failed cleanup.
+    ///        The shared registry does not enforce tenant ownership. Callers must
+    ///        authorize lease ownership; the same registry must remain attached.
     bool releasePin(std::string_view lease_id);
 
 private:
     std::shared_ptr<MVCCStore> store_;
+    const std::string tenant_id_;
 };
 
 }  // namespace lora

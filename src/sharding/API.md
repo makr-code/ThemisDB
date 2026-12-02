@@ -876,6 +876,14 @@ limited to 16 MiB. Startup replay fails closed after 100,000 records or 256 MiB
 of physical value bytes by default. Eviction alone does not invalidate callback
 state. These limits bound accepted replay input and the raw cache, not the
 total heap used by callback-maintained transaction maps.
+`MetadataShard` startup also stages the physical metadata WAL replay before
+publishing state; evicted serving-cache entries do not alone prevent startup.
+An existing unbound snapshot or incomplete replay blocks startup. Explicit
+`recoverFromWAL()` still requires the complete cached prefix. Persistent
+strong-consistency mode and shard snapshot creation remain disabled until
+their respective durable consensus and snapshot-anchor contracts exist.
+`MetadataWAL::initialize` now accepts an optional synchronous replay callback;
+this is a C++ ABI change, so consumers must rebuild with matching libraries.
 `hasCompleteRecoveryReplay()` remains fail-closed for a missing
 sequence prefix, LSN gaps, non-complete storage recovery, explicit truncation,
 an append with an ambiguous failure outcome, or an unsuccessful durability

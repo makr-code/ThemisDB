@@ -279,7 +279,7 @@ source_weight: 60
 - Regenerate with `python3 scripts/generate_module_doxygen_xml.py --repo-root . --modules tensor --output-root build/module-doxygen --manifest build/module-doxygen/manifest.json --summary-md build/module-doxygen/summary.md --write-module-markdown`.
 
 ## Detailed Function Documentation (Soll-Ist)
-- Functions extracted: 1263
+- Functions extracted: 1268
 
 ### ChaosInjector
 
@@ -1182,7 +1182,7 @@ source_weight: 60
 ### bench_tensor_integration_baseline.cpp
 
 #### `BENCHMARK_MAIN()`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:690
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:880
 - Brief: n/a
 - Parameters: none
 
@@ -4026,7 +4026,7 @@ source_weight: 60
 - Details: Compatibility requires identical dtype; mixed-precision requires explicit accumulation_dtype parameter (out-of-scope for this predicate).
 
 #### `float computeCosineSimilarity(const std::vector< float > &a, const std::vector< float > &b)`
-- Source: `src/tensor/tensor_redundancy_detection.cpp`:28
+- Source: `src/tensor/tensor_redundancy_detection.cpp`:31
 - Brief: Compute Cosine Similarity.
 - Parameters:
   - `a` (const std::vector< float > &): Input parameter.
@@ -4397,15 +4397,17 @@ source_weight: 60
 ### themis::tensor::CompositeDetector
 
 #### `void addDetector(std::unique_ptr< IRedundancyDetector > detector, float weight=1.0f)`
-- Source: `include/tensor/tensor_redundancy_detection.h`:252
+- Source: `include/tensor/tensor_redundancy_detection.h`:256
 - Brief: Add a detection strategy to the composite detector.
 - Parameters:
   - `detector` (std::unique_ptr< IRedundancyDetector >): Input parameter.
   - `weight` (float): Input parameter.
-- Details: Add Detector. detector Strategy implementation to add. weight Weight for this strategy in composite voting (0.0-1.0). detector Input parameter. weight Input parameter. Calls: push_back(), std::move().
+- Throws:
+  - std::invalid_argument: if detector is null or weight is non-finite or outside [0.0, 1.0].
+- Details: Add Detector. detector Non-null strategy; ownership transfers on success. If validation fails, the passed unique pointer is destroyed. weight Finite strategy weight in [0.0, 1.0]. A zero weight excludes the strategy from weighted detection results. std::invalid_argument if detector is null or weight is non-finite or outside [0.0, 1.0]. detector Input parameter. weight Input parameter. Calls: push_back(), std::move().
 
 #### `bool areRedundant(const BaseTensorSummary &a, const BaseTensorSummary &b, float threshold) const noexcept override`
-- Source: `include/tensor/tensor_redundancy_detection.h`:266
+- Source: `include/tensor/tensor_redundancy_detection.h`:270
 - Brief: Check if two summaries are redundant.
 - Parameters:
   - `a` (const BaseTensorSummary &): First summary.
@@ -4415,7 +4417,7 @@ source_weight: 60
 - Details: a First summary. b Second summary. threshold Similarity threshold. true if a and b are considered redundant.
 
 #### `std::vector< std::size_t > deduplicate(std::vector< BaseTensorSummary > &summaries, float threshold) override`
-- Source: `include/tensor/tensor_redundancy_detection.h`:262
+- Source: `include/tensor/tensor_redundancy_detection.h`:266
 - Brief: Deduplicate.
 - Parameters:
   - `summaries` (std::vector< BaseTensorSummary > &): Input/output parameter.
@@ -4424,16 +4426,16 @@ source_weight: 60
 - Details: summaries Input/output parameter. threshold Input parameter. Return value. Calls: insert(), end(), begin().
 
 #### `RedundancyMetrics detect(const std::vector< const BaseTensorSummary * > &summaries, float threshold) const override`
-- Source: `include/tensor/tensor_redundancy_detection.h`:258
+- Source: `include/tensor/tensor_redundancy_detection.h`:262
 - Brief: Detect redundant candidates in a summary list.
 - Parameters:
   - `summaries` (const std::vector< const BaseTensorSummary * > &): Vector of tensor summaries to analyze.
   - `threshold` (float): Similarity threshold for redundancy (0.0-1.0).
-- Return: Redundancy metrics and indices of redundant items.
-- Details: summaries Vector of tensor summaries to analyze. threshold Similarity threshold for redundancy (0.0-1.0). Redundancy metrics and indices of redundant items.
+- Return: Strategy metrics with candidate-level counts; matching pairs do not count the same candidate more than once.
+- Details: summaries Vector of tensor summaries to analyze. threshold Similarity threshold for redundancy (0.0-1.0). Strategy metrics with candidate-level counts; matching pairs do not count the same candidate more than once.
 
 #### `std::string name() const noexcept override`
-- Source: `include/tensor/tensor_redundancy_detection.h`:256
+- Source: `include/tensor/tensor_redundancy_detection.h`:260
 - Brief: Get the name of this detector strategy.
 - Parameters: none
 - Return: Human-readable strategy name.
@@ -4508,7 +4510,7 @@ source_weight: 60
 ### themis::tensor::ContentHashDetector
 
 #### `bool areRedundant(const BaseTensorSummary &a, const BaseTensorSummary &b, float threshold) const noexcept override`
-- Source: `include/tensor/tensor_redundancy_detection.h`:162
+- Source: `include/tensor/tensor_redundancy_detection.h`:163
 - Brief: Check if two summaries are redundant.
 - Parameters:
   - `a` (const BaseTensorSummary &): First summary.
@@ -4518,7 +4520,7 @@ source_weight: 60
 - Details: a First summary. b Second summary. threshold Similarity threshold. true if a and b are considered redundant.
 
 #### `std::vector< std::size_t > deduplicate(std::vector< BaseTensorSummary > &summaries, float threshold) override`
-- Source: `include/tensor/tensor_redundancy_detection.h`:158
+- Source: `include/tensor/tensor_redundancy_detection.h`:159
 - Brief: Deduplicate.
 - Parameters:
   - `summaries` (std::vector< BaseTensorSummary > &): Input/output parameter.
@@ -4527,22 +4529,22 @@ source_weight: 60
 - Details: summaries Input/output parameter. threshold Input parameter. Return value. Calls: size(), hashSummary(), count(), push_back(), insert(), std::sort(), rbegin(), rend().
 
 #### `RedundancyMetrics detect(const std::vector< const BaseTensorSummary * > &summaries, float threshold) const override`
-- Source: `include/tensor/tensor_redundancy_detection.h`:154
+- Source: `include/tensor/tensor_redundancy_detection.h`:155
 - Brief: Detect redundant candidates in a summary list.
 - Parameters:
   - `summaries` (const std::vector< const BaseTensorSummary * > &): Vector of tensor summaries to analyze.
   - `threshold` (float): Similarity threshold for redundancy (0.0-1.0).
-- Return: Redundancy metrics and indices of redundant items.
-- Details: summaries Vector of tensor summaries to analyze. threshold Similarity threshold for redundancy (0.0-1.0). Redundancy metrics and indices of redundant items.
+- Return: Strategy metrics with candidate-level counts; matching pairs do not count the same candidate more than once.
+- Details: summaries Vector of tensor summaries to analyze. threshold Similarity threshold for redundancy (0.0-1.0). Strategy metrics with candidate-level counts; matching pairs do not count the same candidate more than once.
 
 #### `std::string hashSummary(const BaseTensorSummary &s) const noexcept`
-- Source: `include/tensor/tensor_redundancy_detection.h`:169
+- Source: `include/tensor/tensor_redundancy_detection.h`:170
 - Brief: Compute hash of a summary's content.
 - Parameters:
   - `s` (const BaseTensorSummary &): n/a
 
 #### `std::string name() const noexcept override`
-- Source: `include/tensor/tensor_redundancy_detection.h`:152
+- Source: `include/tensor/tensor_redundancy_detection.h`:153
 - Brief: Get the name of this detector strategy.
 - Parameters: none
 - Return: Human-readable strategy name.
@@ -4894,7 +4896,7 @@ source_weight: 60
 ### themis::tensor::EmbeddingBasedDetector
 
 #### `bool areRedundant(const BaseTensorSummary &a, const BaseTensorSummary &b, float threshold) const noexcept override`
-- Source: `include/tensor/tensor_redundancy_detection.h`:194
+- Source: `include/tensor/tensor_redundancy_detection.h`:195
 - Brief: Check if two summaries are redundant.
 - Parameters:
   - `a` (const BaseTensorSummary &): First summary.
@@ -4904,14 +4906,14 @@ source_weight: 60
 - Details: a First summary. b Second summary. threshold Similarity threshold. true if a and b are considered redundant.
 
 #### `float cosineSimilarity(const std::vector< float > &a, const std::vector< float > &b) const noexcept`
-- Source: `include/tensor/tensor_redundancy_detection.h`:201
+- Source: `include/tensor/tensor_redundancy_detection.h`:202
 - Brief: Compute cosine similarity between two embedding vectors.
 - Parameters:
   - `a` (const std::vector< float > &): n/a
   - `b` (const std::vector< float > &): n/a
 
 #### `std::vector< std::size_t > deduplicate(std::vector< BaseTensorSummary > &summaries, float threshold) override`
-- Source: `include/tensor/tensor_redundancy_detection.h`:190
+- Source: `include/tensor/tensor_redundancy_detection.h`:191
 - Brief: Deduplicate.
 - Parameters:
   - `summaries` (std::vector< BaseTensorSummary > &): Input/output parameter.
@@ -4920,16 +4922,16 @@ source_weight: 60
 - Details: summaries Input/output parameter. threshold Input parameter. Return value. Calls: size(), push_back().
 
 #### `RedundancyMetrics detect(const std::vector< const BaseTensorSummary * > &summaries, float threshold) const override`
-- Source: `include/tensor/tensor_redundancy_detection.h`:186
+- Source: `include/tensor/tensor_redundancy_detection.h`:187
 - Brief: Detect redundant candidates in a summary list.
 - Parameters:
   - `summaries` (const std::vector< const BaseTensorSummary * > &): Vector of tensor summaries to analyze.
   - `threshold` (float): Similarity threshold for redundancy (0.0-1.0).
-- Return: Redundancy metrics and indices of redundant items.
-- Details: summaries Vector of tensor summaries to analyze. threshold Similarity threshold for redundancy (0.0-1.0). Redundancy metrics and indices of redundant items.
+- Return: Strategy metrics with candidate-level counts; matching pairs do not count the same candidate more than once.
+- Details: summaries Vector of tensor summaries to analyze. threshold Similarity threshold for redundancy (0.0-1.0). Strategy metrics with candidate-level counts; matching pairs do not count the same candidate more than once.
 
 #### `std::string name() const noexcept override`
-- Source: `include/tensor/tensor_redundancy_detection.h`:184
+- Source: `include/tensor/tensor_redundancy_detection.h`:185
 - Brief: Get the name of this detector strategy.
 - Parameters: none
 - Return: Human-readable strategy name.
@@ -5833,7 +5835,7 @@ source_weight: 60
 ### themis::tensor::IRedundancyDetector
 
 #### `bool areRedundant(const BaseTensorSummary &a, const BaseTensorSummary &b, float threshold) const noexcept=0`
-- Source: `include/tensor/tensor_redundancy_detection.h`:100
+- Source: `include/tensor/tensor_redundancy_detection.h`:101
 - Brief: Check if two summaries are redundant.
 - Parameters:
   - `a` (const BaseTensorSummary &): First summary.
@@ -5843,7 +5845,7 @@ source_weight: 60
 - Details: a First summary. b Second summary. threshold Similarity threshold. true if a and b are considered redundant.
 
 #### `std::vector< std::size_t > deduplicate(std::vector< BaseTensorSummary > &summaries, float threshold)=0`
-- Source: `include/tensor/tensor_redundancy_detection.h`:88
+- Source: `include/tensor/tensor_redundancy_detection.h`:89
 - Brief: Remove redundant candidates, keeping the highest-ranked one.
 - Parameters:
   - `summaries` (std::vector< BaseTensorSummary > &): Vector of summaries (modified in-place).
@@ -5852,13 +5854,13 @@ source_weight: 60
 - Details: summaries Vector of summaries (modified in-place). threshold Similarity threshold for considering items redundant. Indices of removed redundant items.
 
 #### `RedundancyMetrics detect(const std::vector< const BaseTensorSummary * > &summaries, float threshold) const =0`
-- Source: `include/tensor/tensor_redundancy_detection.h`:77
+- Source: `include/tensor/tensor_redundancy_detection.h`:78
 - Brief: Detect redundant candidates in a summary list.
 - Parameters:
   - `summaries` (const std::vector< const BaseTensorSummary * > &): Vector of tensor summaries to analyze.
   - `threshold` (float): Similarity threshold for redundancy (0.0-1.0).
-- Return: Redundancy metrics and indices of redundant items.
-- Details: summaries Vector of tensor summaries to analyze. threshold Similarity threshold for redundancy (0.0-1.0). Redundancy metrics and indices of redundant items.
+- Return: Strategy metrics with candidate-level counts; matching pairs do not count the same candidate more than once.
+- Details: summaries Vector of tensor summaries to analyze. threshold Similarity threshold for redundancy (0.0-1.0). Strategy metrics with candidate-level counts; matching pairs do not count the same candidate more than once.
 
 #### `std::string name() const noexcept=0`
 - Source: `include/tensor/tensor_redundancy_detection.h`:68
@@ -6057,7 +6059,7 @@ source_weight: 60
 ### themis::tensor::MetadataBasedDetector
 
 #### `bool areRedundant(const BaseTensorSummary &a, const BaseTensorSummary &b, float threshold) const noexcept override`
-- Source: `include/tensor/tensor_redundancy_detection.h`:228
+- Source: `include/tensor/tensor_redundancy_detection.h`:229
 - Brief: Check if two summaries are redundant.
 - Parameters:
   - `a` (const BaseTensorSummary &): First summary.
@@ -6067,7 +6069,7 @@ source_weight: 60
 - Details: a First summary. b Second summary. threshold Similarity threshold. true if a and b are considered redundant.
 
 #### `std::vector< std::size_t > deduplicate(std::vector< BaseTensorSummary > &summaries, float threshold) override`
-- Source: `include/tensor/tensor_redundancy_detection.h`:224
+- Source: `include/tensor/tensor_redundancy_detection.h`:225
 - Brief: Deduplicate.
 - Parameters:
   - `summaries` (std::vector< BaseTensorSummary > &): Input/output parameter.
@@ -6076,16 +6078,16 @@ source_weight: 60
 - Details: summaries Input/output parameter. threshold Input parameter. Return value. Calls: size(), push_back(), std::sort(), rbegin(), rend(), erase(), begin().
 
 #### `RedundancyMetrics detect(const std::vector< const BaseTensorSummary * > &summaries, float threshold) const override`
-- Source: `include/tensor/tensor_redundancy_detection.h`:220
+- Source: `include/tensor/tensor_redundancy_detection.h`:221
 - Brief: Detect redundant candidates in a summary list.
 - Parameters:
   - `summaries` (const std::vector< const BaseTensorSummary * > &): Vector of tensor summaries to analyze.
   - `threshold` (float): Similarity threshold for redundancy (0.0-1.0).
-- Return: Redundancy metrics and indices of redundant items.
-- Details: summaries Vector of tensor summaries to analyze. threshold Similarity threshold for redundancy (0.0-1.0). Redundancy metrics and indices of redundant items.
+- Return: Strategy metrics with candidate-level counts; matching pairs do not count the same candidate more than once.
+- Details: summaries Vector of tensor summaries to analyze. threshold Similarity threshold for redundancy (0.0-1.0). Strategy metrics with candidate-level counts; matching pairs do not count the same candidate more than once.
 
 #### `std::string name() const noexcept override`
-- Source: `include/tensor/tensor_redundancy_detection.h`:218
+- Source: `include/tensor/tensor_redundancy_detection.h`:219
 - Brief: Get the name of this detector strategy.
 - Parameters: none
 - Return: Human-readable strategy name.
@@ -6415,7 +6417,7 @@ source_weight: 60
 ### themis::tensor::RedundancyFactory
 
 #### `std::unique_ptr< IRedundancyDetector > create(const std::string &strategy_name)`
-- Source: `include/tensor/tensor_redundancy_detection.h`:295
+- Source: `include/tensor/tensor_redundancy_detection.h`:299
 - Brief: Create a redundancy detector by name.
 - Parameters:
   - `strategy_name` (const std::string &): Name of the strategy.
@@ -6423,7 +6425,7 @@ source_weight: 60
 - Details: Create. strategy_name Strategy name (e.g., "SIMILARITY_BASED", "CONTENT_HASH"). Pointer to detector, or nullptr if name not recognized. strategy_name Name of the strategy. Return value. Implements create without additional internal calls.
 
 #### `std::unique_ptr< CompositeDetector > createDefaultComposite()`
-- Source: `include/tensor/tensor_redundancy_detection.h`:303
+- Source: `include/tensor/tensor_redundancy_detection.h`:307
 - Brief: Create a composite detector with recommended default strategies.
 - Parameters: none
 - Return: CompositeDetector with built-in strategies and weights.
@@ -6632,7 +6634,7 @@ source_weight: 60
 ### themis::tensor::SimilarityBasedDetector
 
 #### `bool areRedundant(const BaseTensorSummary &a, const BaseTensorSummary &b, float threshold) const noexcept override`
-- Source: `include/tensor/tensor_redundancy_detection.h`:128
+- Source: `include/tensor/tensor_redundancy_detection.h`:129
 - Brief: Check if two summaries are redundant.
 - Parameters:
   - `a` (const BaseTensorSummary &): First summary.
@@ -6642,7 +6644,7 @@ source_weight: 60
 - Details: a First summary. b Second summary. threshold Similarity threshold. true if a and b are considered redundant.
 
 #### `std::vector< std::size_t > deduplicate(std::vector< BaseTensorSummary > &summaries, float threshold) override`
-- Source: `include/tensor/tensor_redundancy_detection.h`:124
+- Source: `include/tensor/tensor_redundancy_detection.h`:125
 - Brief: Deduplicate.
 - Parameters:
   - `summaries` (std::vector< BaseTensorSummary > &): Input/output parameter.
@@ -6651,16 +6653,16 @@ source_weight: 60
 - Details: summaries Input/output parameter. threshold Input parameter. Return value. Calls: size(), std::abs(), push_back(), std::sort(), begin(), end(), erase(), std::unique().
 
 #### `RedundancyMetrics detect(const std::vector< const BaseTensorSummary * > &summaries, float threshold) const override`
-- Source: `include/tensor/tensor_redundancy_detection.h`:120
+- Source: `include/tensor/tensor_redundancy_detection.h`:121
 - Brief: Detect redundant candidates in a summary list.
 - Parameters:
   - `summaries` (const std::vector< const BaseTensorSummary * > &): Vector of tensor summaries to analyze.
   - `threshold` (float): Similarity threshold for redundancy (0.0-1.0).
-- Return: Redundancy metrics and indices of redundant items.
-- Details: summaries Vector of tensor summaries to analyze. threshold Similarity threshold for redundancy (0.0-1.0). Redundancy metrics and indices of redundant items.
+- Return: Strategy metrics with candidate-level counts; matching pairs do not count the same candidate more than once.
+- Details: summaries Vector of tensor summaries to analyze. threshold Similarity threshold for redundancy (0.0-1.0). Strategy metrics with candidate-level counts; matching pairs do not count the same candidate more than once.
 
 #### `std::string name() const noexcept override`
-- Source: `include/tensor/tensor_redundancy_detection.h`:118
+- Source: `include/tensor/tensor_redundancy_detection.h`:119
 - Brief: Get the name of this detector strategy.
 - Parameters: none
 - Return: Human-readable strategy name.
@@ -8307,178 +8309,185 @@ source_weight: 60
 
 ### themis::tensor::bench
 
-#### `Args({1000, 1, 0, 2}) -> Args({1000, 10, 0, 2}) ->Args({10000, 1, 0, 2}) ->Args({10000, 10, 0, 2}) ->Args({50000, 1, 0, 2}) ->Args({50000, 10, 0, 2}) ->Args({1000, 1, 0, 4}) ->Args({1000, 1, 1, 2}) ->Args({1000, 1, 1, 4}) ->Args({1000, 10, 0, 4}) ->Args({1000, 10, 1, 2}) ->Args({1000, 10, 1, 4}) ->Args({10000, 1, 0, 4}) ->Args({10000, 1, 1, 2}) ->Args({50000, 1, 0, 4}) ->Args({50000, 1, 1, 2}) ->Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:366
+#### `Args({1000, 1, 0, 2}) -> Args({1000, 10, 0, 2}) ->Args({10000, 1, 0, 2}) ->Args({10000, 10, 0, 2}) ->Args({50000, 1, 0, 2}) ->Args({50000, 10, 0, 2}) ->Args({1000, 1, 0, 4}) ->Args({1000, 1, 1, 2}) ->Args({1000, 1, 1, 4}) ->Args({1000, 10, 0, 4}) ->Args({1000, 10, 1, 2}) ->Args({1000, 10, 1, 4}) ->Args({10000, 1, 0, 4}) ->Args({10000, 1, 1, 2}) ->Args({10000, 1, 1, 4}) ->Args({10000, 10, 0, 4}) ->Args({10000, 10, 1, 2}) ->Args({10000, 10, 1, 4}) ->Args({50000, 1, 0, 4}) ->Args({50000, 1, 1, 2}) ->Args({50000, 1, 1, 4}) ->Args({50000, 10, 0, 4}) ->Args({50000, 10, 1, 2}) ->Args({50000, 10, 1, 4}) ->Unit(benchmark::kMicrosecond)`
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:438
 - Brief: n/a
 - Parameters:
   - `<unnamed>` ({1000, 1, 0, 2}): n/a
 
 #### `BENCHMARK(BM_CompressionStrategy_TTSVDDecomposition) -> Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:572
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:732
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_CompressionStrategy_TTSVDDecomposition): n/a
 
 #### `BENCHMARK(BM_RedundancyDetection_SimilarityBased) -> Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:686
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:876
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_RedundancyDetection_SimilarityBased): n/a
 
 #### `BENCHMARK(BM_RoutingStrategy_QualityBased) -> Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:614
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:774
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_RoutingStrategy_QualityBased): n/a
 
 #### `BENCHMARK(BM_RoutingStrategy_ShardAware) -> Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:657
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:817
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_RoutingStrategy_ShardAware): n/a
 
 #### `BENCHMARK(BM_TensorIngestionBridge_DecomposeRankOne1024) -> Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:79
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:80
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_TensorIngestionBridge_DecomposeRankOne1024): n/a
 
 #### `BENCHMARK_DEFINE_F(TensorGraphSearchMatrixFixture, ExactTop10)(benchmark`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:340
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:412
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorGraphSearchMatrixFixture): n/a
   - `<unnamed>` (ExactTop10): n/a
 
 #### `BENCHMARK_DEFINE_F(TensorGraphSearchMatrixFixture, FingerprintTop10)(benchmark`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:384
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:464
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorGraphSearchMatrixFixture): n/a
   - `<unnamed>` (FingerprintTop10): n/a
 
 #### `BENCHMARK_F(TensorPipelineFixture, AdapterRepositoryFindSimilar)(benchmark`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:474
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:562
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorPipelineFixture): n/a
   - `<unnamed>` (AdapterRepositoryFindSimilar): n/a
 
 #### `BENCHMARK_F(TensorPipelineFixture, AdapterRepositoryStore)(benchmark`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:456
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:544
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorPipelineFixture): n/a
   - `<unnamed>` (AdapterRepositoryStore): n/a
 
 #### `BENCHMARK_F(TensorPipelineFixture, FederatedShardSummarization_10Shards)(benchmark`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:521
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:627
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorPipelineFixture): n/a
   - `<unnamed>` (FederatedShardSummarization_10Shards): n/a
 
 #### `BENCHMARK_F(TensorPipelineFixture, FederatedShardSummarization_3Shards)(benchmark`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:506
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:594
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorPipelineFixture): n/a
   - `<unnamed>` (FederatedShardSummarization_3Shards): n/a
 
 #### `BENCHMARK_F(TensorPipelineFixture, FingerprintGraphAddAdapter)(benchmark`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:430
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:518
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorPipelineFixture): n/a
   - `<unnamed>` (FingerprintGraphAddAdapter): n/a
 
 #### `BENCHMARK_F(TensorPipelineFixture, FingerprintGraphFindSimilarByFingerprint_Top10)(benchmark`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:305
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:377
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorPipelineFixture): n/a
   - `<unnamed>` (FingerprintGraphFindSimilarByFingerprint_Top10): n/a
 
 #### `BENCHMARK_F(TensorPipelineFixture, FingerprintGraphFindSimilar_Top10)(benchmark`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:255
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:327
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorPipelineFixture): n/a
   - `<unnamed>` (FingerprintGraphFindSimilar_Top10): n/a
 
 #### `BENCHMARK_F(TensorPipelineFixture, FingerprintGraphFindSimilar_Top100)(benchmark`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:280
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:352
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorPipelineFixture): n/a
   - `<unnamed>` (FingerprintGraphFindSimilar_Top100): n/a
 
 #### `BENCHMARK_F(TensorPipelineFixture, MidLayerPlanning_AdapterScope)(benchmark`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:194
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:203
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorPipelineFixture): n/a
   - `<unnamed>` (MidLayerPlanning_AdapterScope): n/a
 
 #### `BENCHMARK_F(TensorPipelineFixture, MidLayerPlanning_PackageScope)(benchmark`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:208
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:232
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorPipelineFixture): n/a
   - `<unnamed>` (MidLayerPlanning_PackageScope): n/a
 
 #### `BENCHMARK_F(TensorPipelineFixture, MidLayerPlanning_ShardScope)(benchmark`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:220
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:259
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorPipelineFixture): n/a
   - `<unnamed>` (MidLayerPlanning_ShardScope): n/a
 
 #### `BENCHMARK_F(TensorPipelineFixture, MidLayerSummarization_SingleScope)(benchmark`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:237
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:291
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorPipelineFixture): n/a
   - `<unnamed>` (MidLayerSummarization_SingleScope): n/a
 
 #### `void BM_CompressionStrategy_TTSVDDecomposition(benchmark::State &state)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:546
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:670
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_RedundancyDetection_SimilarityBased(benchmark::State &state)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:663
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:823
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_RoutingStrategy_QualityBased(benchmark::State &state)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:578
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:738
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_RoutingStrategy_ShardAware(benchmark::State &state)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:616
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:776
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_TensorIngestionBridge_DecomposeRankOne1024(benchmark::State &state)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:47
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:48
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
+#### `bool hasExpectedPlan(const TensorLayerPlan &plan, TensorLayerKind expected_kind)`
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:195
+- Brief: n/a
+- Parameters:
+  - `plan` (const TensorLayerPlan &): n/a
+  - `expected_kind` (TensorLayerKind): n/a
+
 #### `TensorTrainCore makeSyntheticTrain(std::uint32_t seed)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:43
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:44
 - Brief: n/a
 - Parameters:
   - `seed` (std::uint32_t): n/a
 
 #### `TensorTrainCore makeSyntheticTrain(std::uint32_t seed, const std::vector< std::size_t > &mode_sizes, std::size_t rank)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:18
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:19
 - Brief: n/a
 - Parameters:
   - `seed` (std::uint32_t): n/a
@@ -8488,7 +8497,7 @@ source_weight: 60
 ### themis::tensor::bench::TensorGraphSearchMatrixFixture
 
 #### `void SetUp(const ::benchmark::State &state) override`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:124
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:125
 - Brief: n/a
 - Parameters:
   - `state` (const ::benchmark::State &): n/a
@@ -8496,19 +8505,19 @@ source_weight: 60
 ### themis::tensor::bench::TensorPipelineFixture
 
 #### `void SetUp(const ::benchmark::State &) override`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:87
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:88
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ::benchmark::State &): n/a
 
 #### `void TearDown(const ::benchmark::State &) override`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:101
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:102
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ::benchmark::State &): n/a
 
 #### `void populateAdapters(int count)`
-- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:106
+- Source: `benchmarks/tensor/bench_tensor_integration_baseline.cpp`:107
 - Brief: n/a
 - Parameters:
   - `count` (int): n/a
@@ -8561,133 +8570,133 @@ source_weight: 60
 ### themis::tensor::test
 
 #### `TEST(AdaptiveRoutingTest, ConcurrentOutcomesAndRoutingAreSafe)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:661
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:662
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AdaptiveRoutingTest): n/a
   - `<unnamed>` (ConcurrentOutcomesAndRoutingAreSafe): n/a
 
 #### `TEST(AdaptiveRoutingTest, CopiesKeepIndependentMetricSnapshots)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:641
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:642
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AdaptiveRoutingTest): n/a
   - `<unnamed>` (CopiesKeepIndependentMetricSnapshots): n/a
 
 #### `TEST(AdaptiveRoutingTest, RecordOutcome)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:581
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:582
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AdaptiveRoutingTest): n/a
   - `<unnamed>` (RecordOutcome): n/a
 
 #### `TEST(AdaptiveRoutingTest, UsesFiniteBaselineAndDeterministicScoring)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:599
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:600
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AdaptiveRoutingTest): n/a
   - `<unnamed>` (UsesFiniteBaselineAndDeterministicScoring): n/a
 
 #### `TEST(CompressionFactoryTest, ConcurrentCreateAndReplacementRemainValid)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:365
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:366
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionFactoryTest): n/a
   - `<unnamed>` (ConcurrentCreateAndReplacementRemainValid): n/a
 
 #### `TEST(CompressionFactoryTest, CreateInvalidStrategy)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:328
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:329
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionFactoryTest): n/a
   - `<unnamed>` (CreateInvalidStrategy): n/a
 
 #### `TEST(CompressionFactoryTest, CreateValidStrategies)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:316
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:317
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionFactoryTest): n/a
   - `<unnamed>` (CreateValidStrategies): n/a
 
 #### `TEST(CompressionFactoryTest, RegisteredHandlesRetainSafeSharedOwnershipOnReplacement)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:333
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:334
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionFactoryTest): n/a
   - `<unnamed>` (RegisteredHandlesRetainSafeSharedOwnershipOnReplacement): n/a
 
 #### `TEST(CompressionStrategyTest, HashingDoesNotReportUnsupportedCompression)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:294
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:295
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (HashingDoesNotReportUnsupportedCompression): n/a
 
 #### `TEST(CompressionStrategyTest, QuantizationDoesNotReportUnsupportedCompression)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:244
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:245
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (QuantizationDoesNotReportUnsupportedCompression): n/a
 
 #### `TEST(CompressionStrategyTest, QuantizationINT16)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:263
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:264
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (QuantizationINT16): n/a
 
 #### `TEST(CompressionStrategyTest, SamplingDoesNotReportUnsupportedCompression)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:272
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:273
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (SamplingDoesNotReportUnsupportedCompression): n/a
 
 #### `TEST(CompressionStrategyTest, TTDecompositionBasic)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:113
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:114
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (TTDecompositionBasic): n/a
 
 #### `TEST(CompressionStrategyTest, TTDecompositionEstimate)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:216
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:217
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (TTDecompositionEstimate): n/a
 
 #### `TEST(CompressionStrategyTest, TTDecompositionRejectsInvalidEpsilon)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:167
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:168
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (TTDecompositionRejectsInvalidEpsilon): n/a
 
 #### `TEST(CompressionStrategyTest, TTDecompositionRejectsInvalidShapeRankAndNonFiniteInput)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:178
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:179
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (TTDecompositionRejectsInvalidShapeRankAndNonFiniteInput): n/a
 
 #### `TEST(CompressionStrategyTest, TTDecompositionRejectsModeProductOverflow)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:203
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:204
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (TTDecompositionRejectsModeProductOverflow): n/a
 
 #### `TEST(CompressionStrategyTest, TTDecompositionReportsAndRejectsToleranceViolation)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:141
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:142
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
   - `<unnamed>` (TTDecompositionReportsAndRejectsToleranceViolation): n/a
 
 #### `TEST(CompressionStrategyTest, TTTrainRecompressionFailsWithoutSyntheticMetrics)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:227
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:228
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (CompressionStrategyTest): n/a
@@ -8764,98 +8773,126 @@ source_weight: 60
   - `<unnamed>` (SaveLoadRemoveAndTenantIsolation): n/a
 
 #### `TEST(PrioritizationTest, CostBased)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:533
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:534
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (PrioritizationTest): n/a
   - `<unnamed>` (CostBased): n/a
 
 #### `TEST(PrioritizationTest, RankBased)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:491
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:492
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (PrioritizationTest): n/a
   - `<unnamed>` (RankBased): n/a
 
 #### `TEST(PrioritizationTest, RankBasedParsesStrictUtcTimestamps)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:503
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:504
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (PrioritizationTest): n/a
   - `<unnamed>` (RankBasedParsesStrictUtcTimestamps): n/a
 
 #### `TEST(PrioritizationTest, SimilarityBased)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:470
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:471
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (PrioritizationTest): n/a
   - `<unnamed>` (SimilarityBased): n/a
 
 #### `TEST(RedundancyDetectionTest, CompositeDetector)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:811
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:871
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RedundancyDetectionTest): n/a
   - `<unnamed>` (CompositeDetector): n/a
 
+#### `TEST(RedundancyDetectionTest, CompositeMetricsStayBoundedForDenseMatches)`
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:909
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RedundancyDetectionTest): n/a
+  - `<unnamed>` (CompositeMetricsStayBoundedForDenseMatches): n/a
+
+#### `TEST(RedundancyDetectionTest, CompositeRejectsInvalidStrategiesAndWeights)`
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:884
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RedundancyDetectionTest): n/a
+  - `<unnamed>` (CompositeRejectsInvalidStrategiesAndWeights): n/a
+
 #### `TEST(RedundancyDetectionTest, ContentHashDetector)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:753
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:775
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RedundancyDetectionTest): n/a
   - `<unnamed>` (ContentHashDetector): n/a
 
+#### `TEST(RedundancyDetectionTest, DenseEmbeddingMatchesCountCandidatesNotPairs)`
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:820
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RedundancyDetectionTest): n/a
+  - `<unnamed>` (DenseEmbeddingMatchesCountCandidatesNotPairs): n/a
+
+#### `TEST(RedundancyDetectionTest, DenseSimilarityMatchesCountCandidatesNotPairs)`
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:756
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RedundancyDetectionTest): n/a
+  - `<unnamed>` (DenseSimilarityMatchesCountCandidatesNotPairs): n/a
+
 #### `TEST(RedundancyDetectionTest, EmbeddingBased)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:776
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:798
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RedundancyDetectionTest): n/a
   - `<unnamed>` (EmbeddingBased): n/a
 
 #### `TEST(RedundancyDetectionTest, MetadataBased)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:796
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:837
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RedundancyDetectionTest): n/a
   - `<unnamed>` (MetadataBased): n/a
 
 #### `TEST(RedundancyDetectionTest, SimilarityBased)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:725
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:726
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RedundancyDetectionTest): n/a
   - `<unnamed>` (SimilarityBased): n/a
 
 #### `TEST(RedundancyFactoryTest, CreateDetectors)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:824
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:930
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RedundancyFactoryTest): n/a
   - `<unnamed>` (CreateDetectors): n/a
 
 #### `TEST(RoutingFactoryTest, CreateValidPrioritizationStrategies)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:710
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:711
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RoutingFactoryTest): n/a
   - `<unnamed>` (CreateValidPrioritizationStrategies): n/a
 
 #### `TEST(RoutingFactoryTest, CreateValidRoutingStrategies)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:699
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:700
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RoutingFactoryTest): n/a
   - `<unnamed>` (CreateValidRoutingStrategies): n/a
 
 #### `TEST(RoutingStrategyTest, QualityBasedRouting)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:546
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:547
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RoutingStrategyTest): n/a
   - `<unnamed>` (QualityBasedRouting): n/a
 
 #### `TEST(RoutingStrategyTest, ShardAwareRouting)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:564
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:565
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RoutingStrategyTest): n/a
@@ -9016,28 +9053,28 @@ source_weight: 60
   - `<unnamed>` (EmitsPrometheusAndDetectsSloViolation): n/a
 
 #### `TEST(TensorSummaryTypesTest, AdapterSummaryCreation)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:409
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:410
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorSummaryTypesTest): n/a
   - `<unnamed>` (AdapterSummaryCreation): n/a
 
 #### `TEST(TensorSummaryTypesTest, BaseSummaryMetadata)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:453
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:454
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorSummaryTypesTest): n/a
   - `<unnamed>` (BaseSummaryMetadata): n/a
 
 #### `TEST(TensorSummaryTypesTest, PackageSummaryCreation)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:424
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:425
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorSummaryTypesTest): n/a
   - `<unnamed>` (PackageSummaryCreation): n/a
 
 #### `TEST(TensorSummaryTypesTest, ShardSummaryCreation)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:439
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:440
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TensorSummaryTypesTest): n/a
@@ -9499,7 +9536,7 @@ source_weight: 60
   - `<unnamed>` (TenantIsolation): n/a
 
 #### `void expectUnsupportedCompression(const CompressionResult &result)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:53
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:54
 - Brief: n/a
 - Parameters:
   - `result` (const CompressionResult &): n/a
@@ -9547,7 +9584,7 @@ source_weight: 60
   - `shape` (const std::vector< std::size_t > &): n/a
 
 #### `std::string utcTimestamp(std::chrono::seconds offset=std::chrono::seconds{0})`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:34
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:35
 - Brief: n/a
 - Parameters:
   - `offset` (std::chrono::seconds): n/a
@@ -9587,14 +9624,14 @@ source_weight: 60
 ### themis::tensor::test::RegistryTestCompressionStrategy
 
 #### `RegistryTestCompressionStrategy(std::string strategy_name, std::shared_ptr< std::atomic< std::size_t > > call_count)`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:67
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:68
 - Brief: n/a
 - Parameters:
   - `strategy_name` (std::string): n/a
   - `call_count` (std::shared_ptr< std::atomic< std::size_t > >): n/a
 
 #### `CompressionResult compress(const float *, std::size_t, const std::vector< size_t > &, const CompressionConfig &) const override`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:77
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:78
 - Brief: Compress a candidate represented as a flat vector.
 - Parameters:
   - `data` (const float *): Flat vector data (dim elements of float).
@@ -9605,7 +9642,7 @@ source_weight: 60
 - Details: data Flat vector data (dim elements of float). dim Vector dimension. mode_sizes Tensor mode sizes (for reshape operations). config Compression configuration parameters. Compression result with success flag and metrics.
 
 #### `CompressionResult compressTTTrain(const storage::TTTrain &, const CompressionConfig &) const override`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:88
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:89
 - Brief: Compress a Tensor-Train representation.
 - Parameters:
   - `train` (const storage::TTTrain &): TT-format candidate.
@@ -9614,7 +9651,7 @@ source_weight: 60
 - Details: train TT-format candidate. config Compression configuration parameters. Compression result.
 
 #### `float estimateRatio(const float *, std::size_t, const CompressionConfig &) const override`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:97
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:98
 - Brief: Estimate compression ratio without performing actual compression.
 - Parameters:
   - `data` (const float *): Sample data (may be partial).
@@ -9624,7 +9661,7 @@ source_weight: 60
 - Details: data Sample data (may be partial). dim Vector dimension. config Compression configuration parameters. Estimated compression ratio.
 
 #### `std::string name() const noexcept override`
-- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:73
+- Source: `tests/tensor/test_tensor_mid_layer_abstractions.cpp`:74
 - Brief: Get the name of this compression strategy.
 - Parameters: none
 - Return: Human-readable strategy name (e.g., "TT_DECOMPOSITION", "QUANTIZE_INT8").

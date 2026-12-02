@@ -111,10 +111,13 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   has in-process fit/predict/update/serialization, while `ModelServingEngine`
   has a thread-safe in-memory `(name, version)` registry and serialization/load
   helpers. `AutoMLModel::serialize()` stores versioned inference snapshots for
-  trained `LINEAR_REGRESSION` and `DECISION_TREE` models, including their
-  parameters and preprocessing state; tree restore validates node topology,
-  task identity and class probabilities. Other algorithms and legacy
-  metadata-only snapshots remain untrained and are rejected by
+  trained `LINEAR_REGRESSION`, `LOGISTIC_REGRESSION`, `DECISION_TREE` and
+  `RANDOM_FOREST` models, including their parameters and preprocessing state.
+  Logistic restore validates class weights, biases and classification or
+  binary regression-proxy identity; tree/forest restore validates every tree's
+  topology, task identity and class probabilities. Gradient boosting, KNN,
+  generated ensembles and legacy metadata-only snapshots remain untrained and
+  are rejected by
   `ModelServingEngine`. Neither
   owns durable tenant identity, dataset revision lineage,
   retention or activation. CRC-32 in forecast serialization is corruption
@@ -205,8 +208,9 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   integrity checking, not signer provenance. It does not implement the planned
   blob-provider staging/reconciliation contract. Tenant-key separation is not
   request authentication/authorization. Dataset lineage, run records, aliases,
-  model-format validation beyond the linear-regression and decision-tree
-  serializers, automatic serving load-through, hard purge, AQL/Skill
+  model-format validation beyond the linear-regression, logistic-regression,
+  decision-tree and random-forest serializers, automatic serving load-through,
+  hard purge, AQL/Skill
   integration and staged recovery remain open. A bounded HTTP adapter now
   exposes list/read/immutable-put/tombstone at `/api/v1/ml/artifacts`. It
   derives tenant identity from the authorized token result, requires
@@ -224,9 +228,10 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   create and tombstone. These tests do not exercise actual network ingress or
   crash recovery. On 2026-12-02, the focused AutoML, serving and artifact-store
   targets built in `build-msvc-windows-release`; registered test wrappers
-  reported 110 passed and two opt-in performance tests skipped. The AutoML
-  suite includes an explicit metadata-only snapshot rejection case alongside
-  the DecisionTree snapshot round-trip coverage. This snapshot
+  reported 115 passed and two opt-in performance tests skipped. AutoML
+  classification/regression round-trips and the real-RocksDB restart test
+  cover DecisionTree and RandomForest snapshots, alongside explicit
+  metadata-only rejection. This snapshot
   slice does not complete Phase 2 acceptance.
   MCP integration, including request-scoped tenant authorization and artifact
   tools, is explicitly out of scope for this roadmap item.

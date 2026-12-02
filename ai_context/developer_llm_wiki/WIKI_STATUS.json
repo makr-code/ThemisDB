@@ -1,20 +1,33 @@
 {
   "tool": "ai-dev-llm-wiki-sync",
   "version": "1.0.0",
-  "generated_at": "2026-12-02T13:54:23+00:00",
+  "generated_at": "2026-12-02T15:06:24+00:00",
   "mode": "full_sync",
   "source_count": 9617,
-  "source_hash": "adfdc3837efcb3783108a79939be51099adcf2f2c61b170a129401afd78b5ecf",
+  "source_hash": "0b34b50f51936f07d3676fd30386f9fb54f268b3e3408ff29773c472dc8d1d7e",
   "delta": {
     "added_count": 0,
     "removed_count": 0,
-    "changed_count": 1,
+    "changed_count": 14,
     "added_preview": [],
     "removed_preview": [],
     "changed_preview": [
-      "src/excerpt/ROADMAP.md"
+      "ai_context/developer_llm_wiki/EXCERPT.md",
+      "docs/architecture/ADR-excerpt-knowledge-entities.md",
+      "include/sharding/metadata_shard.h",
+      "include/sharding/metadata_wal.h",
+      "include/sharding/wal_manager.h",
+      "src/index/ARCHITECTURE.md",
+      "src/index/ROADMAP.md",
+      "src/llm/ARCHITECTURE.md",
+      "src/llm_wiki/ROADMAP.md",
+      "src/server/ARCHITECTURE.md",
+      "src/sharding/ROADMAP.md",
+      "src/sharding/RUNBOOK.md",
+      "src/storage/ARCHITECTURE.md",
+      "src/storage/ROADMAP.md"
     ]
   },
   "manifest_path": "ai_context/developer_llm_wiki/SOURCE_MANIFEST.json",
-  "manifest_sha256": "f808c827eb7782b2a0343b482ba2b4ed08d151f38b5c55b6295357a711f49dd3"
+  "manifest_sha256": "7786acc0385fbe1f0cff6054336eaf461786e178a2868e2cbd0bde145577d114"
 }

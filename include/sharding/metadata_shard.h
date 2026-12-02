@@ -119,7 +119,7 @@ struct MetadataShardConfig {
     bool enable_persistence = false;
     /** @brief Base directory for WAL/snapshot files. */
     std::string data_dir;                      // Data directory for WAL and snapshots
-    /** @brief Warning threshold checked on PUT while snapshot creation is disabled. */
+    /** @brief PUT warning threshold while snapshots are disabled; zero disables it. */
     uint64_t snapshot_interval = 10000;
     /** @brief Maximum retained snapshot files. */
     size_t max_snapshots = 10;                 // Keep last N snapshots
@@ -231,9 +231,11 @@ public:
     bool createPeriodicSnapshot();
     
     /**
-     * @brief Recover metadata from the complete retained WAL history.
+     * @brief Recover metadata from the complete cached WAL history.
      * @return False if recovery fails, including when a snapshot exists without
-     *         a proven durable WAL anchor or the WAL prefix is unavailable.
+     *         a proven durable WAL anchor or the WAL prefix was evicted. Startup
+     *         initialization instead replays the physical WAL before eviction,
+     *         subject to the WAL manager's recovery limits.
      * @note Existing snapshot and WAL files are not removed by this check.
      */
     bool recoverFromWAL();

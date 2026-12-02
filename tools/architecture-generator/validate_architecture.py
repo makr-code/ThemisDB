@@ -35,7 +35,7 @@ REQUIRED_TOP_LEVEL_KEYS = [
     "modules",
     "tier_summary",
     "relationships",
-    "llm_wiki",
+    "developer_wiki",
     "ai_working_artifacts",
     "documentation_sources",
     "statistics",
@@ -71,6 +71,12 @@ def validate_json(json_path: Path) -> list[str]:
     for key in REQUIRED_TOP_LEVEL_KEYS:
         if key not in model:
             errors.append(f"Missing top-level key: '{key}'")
+
+    if model.get("schema_version") != "2.0.0":
+        errors.append(
+            "Unsupported schema_version: "
+            f"{model.get('schema_version')!r}; expected '2.0.0'"
+        )
 
     # modules array
     modules = model.get("modules", [])

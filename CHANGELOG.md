@@ -98,6 +98,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `compression_ratio` include the complete serialized payload; measured payload
   and metrics are also preserved when the requested error tolerance is exceeded.
 
+### Fixed - Tensor redundancy metric counts and composite validation
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- Similarity, embedding, and metadata redundancy detectors now count each
+  redundant candidate once rather than counting every matching pair. Composite
+  registration rejects null strategies and non-finite or out-of-range weights
+  before weighted detection can produce invalid metrics.
+
 ### Changed - Tensor adaptive routing exception contract
 
 <!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->

@@ -44,6 +44,48 @@ Production-ready multi-model query stack with parser, optimizer, execution, fede
 - Rollout risk detail: `ai_working/HYBRID_RETRIEVAL_ROLLOUT_PLAN.md §7`
 
 ## In Progress
+- [ ] **P0: Make query terminal outcomes include storage, truncation and cancellation**
+  (Target: v2.5.0). `QueryEngine`, `ParallelExecutor`, `AQLRunner` and
+  `QueryApiHandler` currently have different completion/error mappings.
+  Key hydration can skip read/deserialize failures and return `OK`;
+  1,000,000-key/entity caps and post-fetch limits can return successful output
+  without a complete-candidate flag; timeout task groups can merge completed
+  buckets and report success. Adopt one status-bearing terminal contract:
+  `exhausted_complete`, `not_found`, `cancelled`, `deadline_exceeded`,
+  `row_limit`, `truncated_by_cap`, `backend_error`, `corrupt/invalid_result`
+  and `partial` must not be flattened into empty success or ordinary success.
+  Acceptance: real HTTP/AQL and direct-engine cases cover closed/corrupt DB,
+  injected read/iterator failure, one-million-key boundary, deserialize failure,
+  timeout/callback stop, skipped morsels and concurrent mutation. A response
+  may contain delivered rows only as an explicitly partial result or after
+  exhaustive completion accounting. Test count, `truncated`, cursor
+  continuation, status code and reopen behavior, not only JSON `count`.
+  Coordinate checked reads with [storage](../storage/ROADMAP.md), index
+  lifecycle/iterator status with [index](../index/ROADMAP.md), and ingress
+  resource limits with [server](../server/ROADMAP.md).
+
+- [ ] **P0: Unify HTTP AQL and AQLRunner dispatch semantics**
+  (Target: v2.5.0). `QueryApiHandler::handleQueryAql` directly parses,
+  translates and dispatches while `AQLRunner` implements parallel forms with
+  separate limits/cancellation/error paths. Optimizer failures can replace
+  original codes, and request-aware versus optimized branches do not propagate
+  stop/context consistently.
+  Acceptance: one query fixture matrix covers ordinary, optimized, range/full-
+  scan, vector/geo, JOIN/OR, cursor, graph traversal and mutation branches
+  through both public entrypoints. For graph AQL, verify `SHORTEST_PATH` honors
+  the target and returns the canonical path shape; `OUTBOUND`/`INBOUND`/
+  `ANY` preserve parsed `GRAPH` and `TYPE` constraints through translation and
+  execution regardless of adjacency-cache state. Equivalent input must
+  produce equivalent completion, partial/truncated, 400/403/404/429/500/503/504
+  and cancellation outcomes. Compare graph responses to the canonical runner
+  and persisted edge/vertex state after reopen; a parser-only assertion or
+  non-negative result count is insufficient. Shared helper use is allowed but
+  must not become a pass-through wrapper: preserve one authoritative
+  parser/planner/executor contract and map transport errors only at the ingress
+  boundary. Coordinate graph storage/read-status and incremental edge
+  notification behavior with [graph](../graph/ROADMAP.md) and
+  [server](../server/ROADMAP.md).
+
 - [x] **QRY-05: Run AQL WITH-clause parser tests in mandatory CI** (Target:
   M3) — the stale root-level disabled legacy copy was removed and the
   current module-local `test_aql_with_clause_AqlFocusedTests` target is built

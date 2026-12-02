@@ -18,11 +18,14 @@ Canonical_References:
   - "../../include/server/auth_middleware.h"
   - "../../include/server/http_server.h"
   - "../../include/server/mcp_server.h"
+  - "../../include/server/postgres_session.h"
   - "../../include/server/vector_api_handler.h"
   - "../../include/themis/base/hot_reload_manager.h"
   - "../../src/main_server.cpp"
   - "../../src/server/mcp_server.cpp"
+  - "../../src/server/postgres_session.cpp"
   - "../../src/server/vector_api_handler.cpp"
+  - "../../tests/test_postgres_wire.cpp"
   - "../../include/index/vector_index.h"
   - "../../src/index/vector_index.cpp"
   - "../base/hot_reload_manager.cpp"
@@ -301,7 +304,11 @@ The ordinary `SecondaryIndexManager::put()` call uses its `WriteBatchWrapper`
 path, not `TransactionWrapper`; local sync/durability therefore depends on the
 storage write options and is not guaranteed by the handler's success response.
 See the [storage architecture](../storage/ARCHITECTURE.md) and its local
-commit-durability task.
+commit-durability task. The separate isolation and uniqueness contract for
+these direct entity PUT/DELETE callers is owned by the
+[index write-boundary documentation](../index/ARCHITECTURE.md#secondary-index-write-boundary)
+and [index roadmap](../index/ROADMAP.md); atomic batch commit is not transaction
+isolation.
 
 The `themis_server` bootstrap constructs `RocksDBWrapper` directly in
 [`main_server.cpp`](../main_server.cpp). Its selected `storage` configuration
@@ -534,6 +541,14 @@ but not replace the verified identity or scope. Authentication-disabled and
 admin-bypass deployments require an explicit deployment contract; they must
 not be described as tenant-isolated or as evidence of per-resource policy.
 
+**GraphQL operation boundary:** `GraphQLPost` is statically authorized with
+`data:read`, but the GraphQL schema includes `Mutation.aqlMutation`, which
+executes DML through the same AQL resolver as reads. The handler does not pass
+verified principal/tenant context to that resolver, so this route policy alone
+cannot enforce write or resource authorization. A configured policy may add
+denials, but no operation-aware write check is wired in the inspected path;
+track the composed API fix in [`src/api/ROADMAP.md`](../api/ROADMAP.md).
+
 ### Critical Integration: Vector and RAG HTTP APIs
 **Files:** `src/server/vector_api_handler.cpp`, `src/server/http_server.cpp`,
 `include/index/vector_index.h`, `src/index/vector_index.cpp`, and
@@ -612,6 +627,24 @@ not add caller, tenant, or row-level policy propagation.
 ### Protocol and session ownership
 **Files:** `src/server/websocket_session.cpp`, `src/server/mqtt_session.cpp`, `src/server/postgres_session.cpp`, and `src/server/themis_core_grpc_service.cpp`
 **Contract:** These components implement server-owned protocol/session behavior. Their I/O, synchronization, and teardown details are protocol-specific; consult the corresponding implementation and tests before relying on a shared lifecycle or thread-safety guarantee.
+
+**PostgreSQL wire status:** `THEMIS_ENABLE_POSTGRES_WIRE` conditionally compiles
+`postgres_session.cpp` and is off by default. The inspected host composition
+contains no PostgreSQL acceptor or construction of `PostgresSession`, so this
+does not establish a reachable server endpoint. The session itself is not
+production-ready: startup accepts any non-empty username and sends
+`AuthenticationOk` without credential verification; simple queries are mostly
+translated and answered with `SELECT 0` rather than executed; extended Execute
+has a direct `QueryEngine` path for SELECT only, while mutations also return
+`SELECT 0`. Its BEGIN/COMMIT/ROLLBACK handling only changes protocol status and
+does not use `TransactionManager`. The SELECT path materializes results through
+`executeAndEntities` and does not honor `maxRows`; COPY TO returns sample rows,
+and COPY FROM buffers input before processing. `queryEngine_` is a non-owning
+raw pointer whose host lifetime contract is not established. The current
+`tests/test_postgres_wire.cpp` checks protocol constants and expected strings,
+not a socket-level server/database flow. Do not claim authenticated,
+transactional, bounded, or end-to-end PostgreSQL support until
+[SVR-PG-01](ROADMAP.md#in-progress) passes.
 
 ## Datenfluss
 

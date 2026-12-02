@@ -14,16 +14,16 @@ Status: Active
 
 ## BRANCHING_STRATEGY.md
 - Kategorie: governance_and_docs
-- Hash: `bc5b076360285457`
+- Hash: `718fd0bb7d4e2301`
 - Titel: ThemisDB Branching Strategy
 - Auszug:
+  - > Author: ThemisDB Contributors
+  - > Created: 2026-08-28
   - > Status: Active
-  - > Last Updated: 2026-08-28
-  - This file is the canonical branch model reference used by root onboarding and release governance documents.
 
 ## CHANGELOG.md
 - Kategorie: governance_and_docs
-- Hash: `b2b58d4e6afdf0f9`
+- Hash: `bbd93087e796ba13`
 - Titel: Changelog
 - Auszug:
   - All notable changes to ThemisDB will be documented in this file.
@@ -68,7 +68,7 @@ Status: Active
 
 ## ROADMAP.md
 - Kategorie: governance_and_docs
-- Hash: `1ceebe813b115cc8`
+- Hash: `d0ee80311e1e5a73`
 - Titel: ThemisDB Project Roadmap
 - Auszug:
   - ---
@@ -77,11 +77,11 @@ Status: Active
 
 ## VERSIONING.md
 - Kategorie: governance_and_docs
-- Hash: `c1b80d9f69110cb9`
+- Hash: `285e16afdaacf741`
 - Titel: ThemisDB — Versioning Policy
 - Auszug:
   - > **Status:** Active
-  - > **Applies to:** All ThemisDB editions (MINIMAL, COMMUNITY, ENTERPRISE, MILITARY, HYPERSCALER)
+  - > **Applies to:** All ThemisDB editions (Minimal, Community, Enterprise, Military, Hyperscaler)
   - This document defines the versioning scheme, release cadence, and support lifecycle for ThemisDB.
 
 ## ai_context/AI_CONTEXT_NAMESPACE_INDEX.md
@@ -428,7 +428,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/EXCERPT.md
 - Kategorie: governance_and_docs
-- Hash: `4045b4d24082f683`
+- Hash: `1dc0136f14989b0c`
 - Titel: Excerpt module context
 - Auszug:
   - ---

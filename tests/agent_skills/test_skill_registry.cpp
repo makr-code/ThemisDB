@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <barrier>
 #include <cctype>
 #include <chrono>
 #include <filesystem>
@@ -479,14 +480,18 @@ TEST(SkillRegistryTest, ConcurrentRefreshAndReadersObserveCompleteSnapshots) {
     ASSERT_TRUE(registry.refresh());
     writeSkill(root, "beta", "New instructions.\n");
 
-    std::atomic<bool> start{false};
+    std::barrier start{2};
+    std::barrier first_published{2};
     std::atomic<bool> finished{false};
     std::atomic<bool> failed{false};
     std::thread refresher([&] {
-        while (!start.load()) {
-            std::this_thread::yield();
+        start.arrive_and_wait();
+        const auto first = registry.refresh();
+        if (!first || *first != 2u) {
+            failed.store(true);
         }
-        for (int attempt = 0; attempt < 32; ++attempt) {
+        first_published.arrive_and_wait();
+        for (int attempt = 0; attempt < 31 && !failed.load(); ++attempt) {
             const auto refreshed = registry.refresh();
             if (!refreshed || *refreshed != 2u) {
                 failed.store(true);
@@ -496,8 +501,15 @@ TEST(SkillRegistryTest, ConcurrentRefreshAndReadersObserveCompleteSnapshots) {
         finished.store(true);
     });
 
-    start.store(true);
-    while (!finished.load()) {
+    const auto old_snapshot = registry.list();
+    const bool observed_old = old_snapshot && old_snapshot->size() == 1u &&
+        (*old_snapshot)[0].name == "alpha";
+    start.arrive_and_wait();
+    first_published.arrive_and_wait();
+    const auto new_snapshot = registry.list();
+    const bool observed_new = new_snapshot && new_snapshot->size() == 2u &&
+        (*new_snapshot)[0].name == "alpha" && (*new_snapshot)[1].name == "beta";
+    do {
         const auto listed = registry.list();
         if (!listed || (listed->size() != 1u && listed->size() != 2u) ||
             (*listed)[0].name != "alpha" ||
@@ -511,9 +523,11 @@ TEST(SkillRegistryTest, ConcurrentRefreshAndReadersObserveCompleteSnapshots) {
             break;
         }
         std::this_thread::yield();
-    }
+    } while (!finished.load());
     refresher.join();
 
+    EXPECT_TRUE(observed_old);
+    EXPECT_TRUE(observed_new);
     EXPECT_FALSE(failed.load());
     const auto listed = registry.list();
     ASSERT_TRUE(listed);
@@ -531,6 +545,26 @@ TEST(SkillRegistryTest, DuplicateFrontmatterKeysAreRejected) {
     ASSERT_FALSE(refreshed);
     EXPECT_EQ(refreshed.error().code(),
               ErrorCode::ERR_LLM_SKILL_INVALID_METADATA);
+}
+
+TEST(SkillRegistryTest, NonAsciiPackageNameReturnsMetadataError) {
+    TemporaryDirectory temporary;
+    const auto root = temporary.path() / "skills";
+    writeSkill(root, "valid");
+    SkillRegistry registry(optionsFor(root));
+    ASSERT_TRUE(registry.refresh());
+
+    const auto non_ascii = fs::path(u8"\U0001F600");
+    writeFile(root / non_ascii / "SKILL.md",
+              "---\nname: docs\ndescription: Guide.\n---\nBody.\n");
+
+    const auto refreshed = registry.refresh();
+    ASSERT_FALSE(refreshed);
+    EXPECT_EQ(refreshed.error().code(), ErrorCode::ERR_LLM_SKILL_INVALID_METADATA);
+    const auto retained = registry.list();
+    ASSERT_TRUE(retained);
+    ASSERT_EQ(retained->size(), 1u);
+    EXPECT_EQ(retained->front().name, "valid");
 }
 
 TEST(SkillRegistryTest, InvalidUtf8InIgnoredFrontmatterTextIsRejected) {

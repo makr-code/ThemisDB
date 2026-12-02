@@ -7,9 +7,12 @@
 
 #include <algorithm>
 #include <cmath>
-#include <unordered_set>
-#include <unordered_map>
+#include <set>
+#include <stdexcept>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
 
 namespace themis {
 namespace tensor {
@@ -77,24 +80,29 @@ RedundancyMetrics SimilarityBasedDetector::detect(
         return metrics;
     }
 
-    int redundant = 0;
+    std::vector<bool> redundant_candidates(summaries.size(), false);
     for (size_t i = 0; i < summaries.size(); ++i) {
         for (size_t j = i + 1; j < summaries.size(); ++j) {
-            if (summaries[i] && summaries[j]) {
-                float sim_diff = std::abs(summaries[i]->similarity_score - 
-                                         summaries[j]->similarity_score);
-                if (sim_diff < threshold) {
-                    redundant++;
-                }
+            if (summaries[i] && summaries[j] &&
+                areRedundant(*summaries[i], *summaries[j], threshold)) {
+                const auto redundant_index =
+                    summaries[i]->similarity_score < summaries[j]->similarity_score
+                        ? i
+                        : j;
+                redundant_candidates[redundant_index] = true;
             }
         }
     }
 
-    metrics.redundant_count = redundant;
-    metrics.unique_count = metrics.total_candidates - redundant;
+    for (const bool is_redundant : redundant_candidates) {
+        if (is_redundant) {
+            ++metrics.redundant_count;
+        }
+    }
+    metrics.unique_count = metrics.total_candidates - metrics.redundant_count;
     metrics.redundancy_ratio = metrics.total_candidates > 0 ?
-        static_cast<float>(redundant) / metrics.total_candidates : 0.0f;
-    metrics.explanation = "Detected " + std::to_string(redundant) + 
+        static_cast<float>(metrics.redundant_count) / metrics.total_candidates : 0.0f;
+    metrics.explanation = "Detected " + std::to_string(metrics.redundant_count) +
                          " redundant candidates by similarity";
 
     return metrics;
@@ -268,25 +276,17 @@ RedundancyMetrics EmbeddingBasedDetector::detect(
     metrics.total_candidates = summaries.size();
     metrics.similarity_threshold = threshold;
 
-    int redundant = 0;
-    for (size_t i = 0; i < summaries.size(); ++i) {
-        for (size_t j = i + 1; j < summaries.size(); ++j) {
-            if (summaries[i] && summaries[j]) {
-                // Try to get embeddings; different summary types have different fields
-                // For now, just check if they're AdapterSummary or similar
-                if (!summaries[i]->domain.empty() && !summaries[j]->domain.empty() &&
-                    summaries[i]->domain == summaries[j]->domain) {
-                    // Could check embeddings if available
-                    redundant++;
-                }
-            }
+    std::unordered_set<std::string> seen_domains;
+    for (const auto* summary : summaries) {
+        if (summary && !summary->domain.empty() &&
+            !seen_domains.insert(summary->domain).second) {
+            ++metrics.redundant_count;
         }
     }
 
-    metrics.redundant_count = redundant;
-    metrics.unique_count = metrics.total_candidates - redundant;
+    metrics.unique_count = metrics.total_candidates - metrics.redundant_count;
     metrics.redundancy_ratio = metrics.total_candidates > 0 ?
-        static_cast<float>(redundant) / metrics.total_candidates : 0.0f;
+        static_cast<float>(metrics.redundant_count) / metrics.total_candidates : 0.0f;
 
     return metrics;
 }
@@ -348,23 +348,17 @@ RedundancyMetrics MetadataBasedDetector::detect(
     metrics.total_candidates = summaries.size();
     metrics.similarity_threshold = threshold;
 
-    // Check for identical metadata patterns
-    int redundant = 0;
-    for (size_t i = 0; i < summaries.size(); ++i) {
-        for (size_t j = i + 1; j < summaries.size(); ++j) {
-            if (summaries[i] && summaries[j]) {
-                if (summaries[i]->domain == summaries[j]->domain &&
-                    summaries[i]->tenant_id == summaries[j]->tenant_id) {
-                    redundant++;
-                }
-            }
+    std::set<std::pair<std::string, std::string>> seen_metadata;
+    for (const auto* summary : summaries) {
+        if (summary &&
+            !seen_metadata.emplace(summary->domain, summary->tenant_id).second) {
+            ++metrics.redundant_count;
         }
     }
 
-    metrics.redundant_count = redundant;
-    metrics.unique_count = metrics.total_candidates - redundant;
+    metrics.unique_count = metrics.total_candidates - metrics.redundant_count;
     metrics.redundancy_ratio = metrics.total_candidates > 0 ?
-        static_cast<float>(redundant) / metrics.total_candidates : 0.0f;
+        static_cast<float>(metrics.redundant_count) / metrics.total_candidates : 0.0f;
 
     return metrics;
 }
@@ -422,6 +416,14 @@ bool MetadataBasedDetector::areRedundant(
 void CompositeDetector::addDetector(
     std::unique_ptr<IRedundancyDetector> detector,
     float                                weight) {
+
+    if (!detector) {
+        throw std::invalid_argument("composite detector strategy must not be null");
+    }
+    if (!std::isfinite(weight) || weight < 0.0f || weight > 1.0f) {
+        throw std::invalid_argument(
+            "composite detector weight must be finite and within [0, 1]");
+    }
 
     detectors_.push_back({std::move(detector), weight});
 }

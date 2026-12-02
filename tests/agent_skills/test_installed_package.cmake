@@ -1,0 +1,57 @@
+string(RANDOM LENGTH 12 ALPHABET 0123456789abcdef run_id)
+set(run_dir "${SKILLS_TEST_DIR}/${run_id}")
+set(prefix "${run_dir}/p")
+set(relocated "${run_dir}/r")
+set(consumer_build "${run_dir}/b")
+
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" --install "${SKILLS_BUILD_DIR}"
+        --prefix "${prefix}" --component development --config "${SKILLS_CONFIG}"
+    RESULT_VARIABLE result)
+if(NOT result EQUAL 0)
+    message(FATAL_ERROR "Agent Skills installation failed: ${result}")
+endif()
+
+file(RENAME "${prefix}" "${relocated}")
+
+set(generator_args -G "${SKILLS_GENERATOR}")
+if(SKILLS_GENERATOR_PLATFORM)
+    list(APPEND generator_args -A "${SKILLS_GENERATOR_PLATFORM}")
+endif()
+if(SKILLS_GENERATOR_TOOLSET)
+    list(APPEND generator_args -T "${SKILLS_GENERATOR_TOOLSET}")
+endif()
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" -S "${SKILLS_TEST_SOURCE}" -B "${consumer_build}"
+        ${generator_args}
+        "-DCMAKE_MAKE_PROGRAM=${SKILLS_MAKE_PROGRAM}"
+        "-DCMAKE_CXX_COMPILER=${SKILLS_COMPILER}"
+        "-DCMAKE_BUILD_TYPE=${SKILLS_CONFIG}"
+        "-DCMAKE_PREFIX_PATH=${relocated}"
+        "-DSKILLS_REPO_ROOT=${SKILLS_REPO_ROOT}"
+        "-Dyaml-cpp_DIR=${SKILLS_YAML_DIR}"
+        "-Dspdlog_DIR=${SKILLS_SPDLOG_DIR}"
+        "-Dnlohmann_json_DIR=${SKILLS_JSON_DIR}"
+        "-DOPENSSL_ROOT_DIR=${SKILLS_OPENSSL_ROOT}"
+        "-DOPENSSL_INCLUDE_DIR=${SKILLS_OPENSSL_INCLUDE}"
+        "-DLIB_EAY_DEBUG=${SKILLS_LIB_EAY_DEBUG}"
+        "-DLIB_EAY_RELEASE=${SKILLS_LIB_EAY_RELEASE}"
+        "-DSSL_EAY_DEBUG=${SKILLS_SSL_EAY_DEBUG}"
+        "-DSSL_EAY_RELEASE=${SKILLS_SSL_EAY_RELEASE}"
+    RESULT_VARIABLE result)
+if(NOT result EQUAL 0)
+    message(FATAL_ERROR "Installed Agent Skills consumer configure failed: ${result}")
+endif()
+
+execute_process(COMMAND "${CMAKE_COMMAND}" --build "${consumer_build}" --config "${SKILLS_CONFIG}"
+    RESULT_VARIABLE result)
+if(NOT result EQUAL 0)
+    message(FATAL_ERROR "Installed Agent Skills consumer build failed: ${result}")
+endif()
+
+execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${consumer_build}"
+    -C "${SKILLS_CONFIG}" --output-on-failure --no-tests=error
+    RESULT_VARIABLE result)
+if(NOT result EQUAL 0)
+    message(FATAL_ERROR "Installed Agent Skills consumer execution failed: ${result}")
+endif()

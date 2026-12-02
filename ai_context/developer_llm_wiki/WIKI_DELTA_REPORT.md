@@ -21,7 +21,7 @@ Status: Active
 
 - Added: 0
 - Removed: 0
-- Changed: 1
+- Changed: 14
 
 ## Added
 
@@ -33,4 +33,17 @@ Status: Active
 
 ## Changed
 
-- src/excerpt/ROADMAP.md
+- ai_context/developer_llm_wiki/EXCERPT.md
+- docs/architecture/ADR-excerpt-knowledge-entities.md
+- include/sharding/metadata_shard.h
+- include/sharding/metadata_wal.h
+- include/sharding/wal_manager.h
+- src/index/ARCHITECTURE.md
+- src/index/ROADMAP.md
+- src/llm/ARCHITECTURE.md
+- src/llm_wiki/ROADMAP.md
+- src/server/ARCHITECTURE.md
+- src/sharding/ROADMAP.md
+- src/sharding/RUNBOOK.md
+- src/storage/ARCHITECTURE.md
+- src/storage/ROADMAP.md

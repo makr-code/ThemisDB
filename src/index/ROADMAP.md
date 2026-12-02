@@ -62,6 +62,15 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   create a `WriteBatchWrapper` and delegate to these methods; this therefore
   affects single entity writes such as HTTP `EntityApiHandler::handlePut`,
   not only caller-created multi-item batches.
+  Both overloads read the previous entity through statusless `db_.get`, which
+  maps backend read failures to the same `nullopt` as confirmed absence. Put
+  then skips old-index cleanup when the read fails or the prior entity cannot
+  be decoded. Erase enters a fallback cleanup path on an absent or undecodable
+  entity, but that path scans only regular/composite,
+  range and partial keys; sparse, geo, TTL and fulltext entries are not
+  removed there. Its void `scanPrefix` calls also log and discard iterator
+  failures while the wrapper can still return success and commit the primary
+  deletion.
   Define one concurrency/uniqueness protocol across supported direct, batch,
   transaction and multi-manager writers, including failure and migration of
   existing inconsistent indexes. Account for staged deletes, duplicate keys,
@@ -74,6 +83,9 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   injected read/staging/commit errors and reopen preserve entity/index
   agreement and uniqueness. Use real RocksDB, inspect index entries and query
   results, and exercise both HTTP single-entity and batch callers.
+  Inject prior-entity read failures distinct from NotFound, undecodable prior
+  entities and fallback iterator errors; a primary PUT/DELETE must not commit
+  with stale index families or a reported-success cleanup that did not complete.
   Explicitly cover value reuse after an update or delete, a failed operation
   followed by a valid one, and commit after failure: either the rejected
   operation leaves no staged effects or the transaction is marked unusable

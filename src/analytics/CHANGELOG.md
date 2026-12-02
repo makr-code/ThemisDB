@@ -1,6 +1,20 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-03-12"
+Last Updated: "2026-12-02"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 > WARNING: Historical changelog entries describe implementation state at the time they were recorded.
 
-<!-- Status: current | validated: 2026-07-19 -->
+<!-- Status: current | validated: 2026-12-02 -->
 <!-- Links: README.md · ARCHITECTURE.md · ROADMAP.md · MODULE_EVIDENCE.md -->
 
 # Changelog - Analytics Module
@@ -9,6 +23,14 @@ All notable changes to the analytics module are documented here.
 The format is based on Keep a Changelog.
 
 ## [Unreleased]
+
+### Added
+- Versioned AutoML `LOGISTIC_REGRESSION` snapshots preserve classifier weights,
+  biases and preprocessing, including the existing binary regression-proxy
+  path.
+- Versioned AutoML `RANDOM_FOREST` classification and regression snapshots.
+  Deserialization validates every tree; serving restoration is covered after
+  a real RocksDB restart.
 
 ### Changed
 - Security hardening (2026-08-19): `ModelServingEngine::loadModel` now supports explicit SHA-256 integrity verification and optional fail-closed enforcement via `ModelServingConfig::require_model_integrity`.

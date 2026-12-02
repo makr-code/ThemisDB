@@ -237,10 +237,10 @@ public:
      * @throws std::invalid_argument if integrity policy requires an explicit digest or
      *         the name or version is empty.
      * @throws std::runtime_error if the snapshot has no trained model or registration fails.
-     * @note Trained linear-regression and decision-tree snapshots are
-     *       inference-ready. Other algorithms and legacy metadata-only
-     *       snapshots are rejected; failure leaves existing registry entries
-     *       unchanged. Parsing errors may propagate.
+     * @note Trained linear-regression, logistic-regression, decision-tree
+     *       and random-forest snapshots are inference-ready. Other algorithms
+     *       and legacy metadata-only snapshots are rejected; failure leaves existing
+     *       registry entries unchanged. Parsing errors may propagate.
      */
     void loadModel(const std::string& name,
                    const std::string& version,
@@ -255,11 +255,11 @@ public:
      * @throws std::invalid_argument if the digest is absent or malformed, or the name
      *         or version is empty.
      * @throws std::runtime_error on a digest mismatch, missing trained model or registration failure.
-     * @note Trained linear-regression and decision-tree snapshots are
-     *       inference-ready after digest verification. Other algorithms and
-     *       legacy metadata-only snapshots are rejected even with a matching
-     *       digest; failure leaves existing entries unchanged. Parsing errors
-     *       may propagate.
+     * @note Trained linear-regression, logistic-regression, decision-tree
+     *       and random-forest snapshots are inference-ready after digest
+     *       verification. Other algorithms and legacy metadata-only snapshots are rejected even
+     *       with a matching digest; failure leaves existing entries unchanged.
+     *       Parsing errors may propagate.
      */
     void loadModel(const std::string& name,
                    const std::string& version,

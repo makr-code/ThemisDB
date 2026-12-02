@@ -240,9 +240,10 @@ The source tree contains the storage, MVCC, WAL, backup/PITR, blob/tiering, and 
   and `sync` from `force_sync_on_write`, rather than reading `enable_wal` at
   that assignment. Verify effective configuration and reconcile the
   `enable_wal` contract, diagnostics and migration before changing behavior.
-  Include the ordinary HTTP entity PUT, which calls `SecondaryIndexManager::put`
-  and reaches `DB::Write` through `WriteBatchWrapper`, not a transaction
-  wrapper. The `THEMIS_ROCKSDB_SYNC=1` setting is suggested by a source comment
+  Include ordinary HTTP entity PUT and DELETE, which call
+  `SecondaryIndexManager::put` and `erase` and reach `DB::Write` through
+  `WriteBatchWrapper`, not a transaction wrapper. The
+  `THEMIS_ROCKSDB_SYNC=1` setting is suggested by a source comment
   and warning, but no in-repository reader was found; verify it or remove the
   claim. `StorageEngine::open()` sets only `db_path` and `enable_wal` on a
   fresh wrapper config. The inspected `themis_server` bootstrap in

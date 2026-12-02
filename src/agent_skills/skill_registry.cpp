@@ -390,7 +390,7 @@ struct ParsedFrontmatter {
             "frontmatter name and description must be strings");
     }
 
-    if (!isValidSkillName(name) || name != package_root.filename().string()) {
+    if (!isValidSkillName(name) || fs::path(name) != package_root.filename()) {
         return skillError<ParsedFrontmatter>(
             ErrorCode::ERR_LLM_SKILL_INVALID_METADATA,
             "skill name must be a lowercase package name matching its directory");
@@ -576,10 +576,10 @@ std::shared_ptr<const SkillRegistry::Snapshot> SkillRegistry::snapshot() const {
                     if (!header) {
                         return ::tl::unexpected(header.error());
                     }
-                    auto parsed = parseFrontmatter(
+                    auto preliminary = parseFrontmatter(
                         *header, package_root, options_.max_frontmatter_bytes);
-                    if (!parsed) {
-                        return ::tl::unexpected(parsed.error());
+                    if (!preliminary) {
+                        return ::tl::unexpected(preliminary.error());
                     }
                     auto manifest_contents = readLimitedFile(
                         canonical_manifest,
@@ -587,6 +587,11 @@ std::shared_ptr<const SkillRegistry::Snapshot> SkillRegistry::snapshot() const {
                         ErrorCode::ERR_LLM_SKILL_SIZE_LIMIT);
                     if (!manifest_contents) {
                         return ::tl::unexpected(manifest_contents.error());
+                    }
+                    auto parsed = parseFrontmatter(
+                        *manifest_contents, package_root, options_.max_frontmatter_bytes);
+                    if (!parsed) {
+                        return ::tl::unexpected(parsed.error());
                     }
                     auto revision = sha256Hex(*manifest_contents);
                     if (!revision) {

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-21"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -40,6 +40,21 @@ other explicitly planned features.
   real server ingress, concurrent overload and teardown, including a running
   non-interruptible callable, and measure scheduler/pool overhead separately
   against the current request path.
+- [ ] **P0: Distinguish timeout/abort/partial completion from success**
+  (Target: v2.5.0). `ParallelExecutor` explicitly warns and proceeds with
+  partial morsel buckets after task-group timeout; several `QueryEngine`
+  task groups likewise merge buckets after timeout/cancellation. The
+  scheduler/pool primitives provide accounting and shutdown but are not
+  wired into this query path, so success is not a proof of complete task
+  completion or storage/index coverage.
+  Acceptance: every batch/morsel reports completed, skipped, cancelled,
+  timed-out or failed; a consumer may merge only explicitly complete batches
+  or returns an explicit partial outcome. Timeout/restart/race tests cover
+  callback stop, blocking filter/backend work, first/later batch failure,
+  concurrent independent executors and shutdown while a callable is running.
+  Coordinate result semantics with [query](../query/ROADMAP.md); do not
+  reconnect the scheduler/pool to HTTP work until host ownership, cancellation
+  and deadline behavior are approved and measured.
 - [x] Restore missing governance docs: `AUDIT.md`, `CHANGELOG.md`, `FUTURE_ENHANCEMENTS.md`, `MODULE_GAPS.md`, `PERFORMANCE_EXPECTATIONS.md`, `PRODUCTION_REQUIREMENTS.md`, `SECURITY.md` (Target: Q3 2026)
 - [x] Replace stale module claims about urgent buckets, fairness reservations, dynamic thread retirement, and live work stealing with source-verified descriptions (Target: Q3 2026)
 - [x] Public-header comments describe the current implementation and reserved configuration fields (Target: Q3 2026)

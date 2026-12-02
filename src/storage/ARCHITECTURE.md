@@ -138,8 +138,9 @@ Configuration wiring and the durability contract are tracked in the
 `WriteBatchWrapper::commit` delegates to `commitBatch`, and
 `WriteBatchWithIndexWrapper::commit` calls `DB::Write` directly; both use the
 wrapper's shared `write_options_`. This includes the normal
-`SecondaryIndexManager::put()` path used by HTTP entity PUT, which is a batch
-write rather than a `TransactionWrapper` transaction. Per-write sync is
+`SecondaryIndexManager::put()` and `erase()` paths used by HTTP entity PUT and
+DELETE, which are batch writes rather than `TransactionWrapper` transactions.
+Per-write sync is
 controlled by `force_sync_on_write`; `wal_bytes_per_sync` configures periodic
 WAL syncing and is not equivalent to syncing every acknowledged write. A
 successful batch return therefore establishes RocksDB write success under the

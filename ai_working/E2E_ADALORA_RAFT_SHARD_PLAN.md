@@ -136,6 +136,9 @@ The native AdaLoRA pipeline no longer loads its exported artifact directly
 into `LlamaWrapper`; `AdaLoRATrainingConfig::load_for_inference` was removed.
 This closes the local serving bypass, not admission or publication: successful
 training remains artifact production only.
+The output-projection trainer rejects non-finite causal-LM loss, gradients,
+weight updates and importance before mutating its adapter. This is numerical
+hardening of the existing path, not implementation of Attention/MLP AdaLoRA.
 The MVCC version scans now distinguish binary keys that extend another key
 after a NUL; a real RocksDB regression test reproduces the previous wrong
 snapshot/GC behavior. With isolated compiled objects and existing libraries,
@@ -1251,6 +1254,48 @@ shard; there is no transfer path for them (§3.4).
 - One running training job per `DomainKey` (submit-time `409 job_in_progress`, §17.2).
 - A shard can be owner for some domains and consumer for others. Training on a consumer is rejected
   with `421 wrong_domain_owner`; training data is never forwarded.
+
+#### Authority implementation gate (2026-12-02)
+
+The following is a proposed implementation contract, not an implemented
+authority or a claim that independently configured nodes agree:
+
+1. Provision one stable authority Raft group for a cluster, with a pinned
+   cluster identity, group identity and authenticated voter configuration.
+   Missing, divergent or unverified bootstrap configuration blocks owner
+   operations. A local configuration digest alone cannot detect another
+   partition using a different authority. Online authority replacement and
+   membership reconfiguration require a separately specified, quorum-safe
+   protocol and are outside this first implementation.
+2. The authority's durable state maps each `DomainKey` to one owner and a
+   monotonic epoch. All owner transitions and job reservations go through that
+   same state machine; a node must not choose an authority per request. Owner
+   creation, expected-owner/epoch CAS, duplicate requests, stale transitions,
+   replay and snapshots must be deterministic and explicitly validated.
+3. Keep the existing HTTP training routes unavailable until a trusted
+   authorization decision supplies the tenant and until snapshot keys,
+   fingerprints, jobs and adapter lookups all enforce that tenant. A request
+   header, adapter name or unscoped collection is not a trusted tenant source.
+4. A quorum read followed by a local check is **not** fencing: ownership can
+   change between the read and the side effect. Admission must bind the job to
+   an authority-committed reservation, and publication must atomically validate
+   the reservation/epoch at the authority's serialization point. If manifests
+   are committed in another Raft group, specify and test how in-flight
+   publications and activations are ordered against owner transitions; do not
+   rely on an earlier owner read or a signed token alone.
+5. To promise at most one executing trainer, an owner transition must also
+   prove old execution has stopped or enforce revocation at every protected
+   data/training use site. A cancellation request or timeout without an
+   enforceable fence is insufficient. If that proof cannot be established
+   under partition, the transition must remain unavailable rather than start
+   another trainer. The exact enforcement and crash-recovery mechanism remains
+   a prerequisite, not an implemented guarantee.
+
+Acceptance requires conflicting bootstrap/authority configurations, unknown
+tenants, missing quorum, concurrent owner transitions, stale jobs, delayed
+publication across a transition, stopped and partitioned trainers, replay and
+snapshot recovery to be exercised. The current group-local barrier and
+in-process tests do not satisfy these cluster-wide gates.
 
 ### 18.3 Lineage and erasure (Q8: automatic, owner-local)
 

@@ -24,7 +24,7 @@ Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_E
 - Ziel: Onboarding- und Coding-relevantes Wissen fuer Entwickler-LLMs
 - Laufmodus: FULL_SYNC
 - Quellen gesamt: 9617
-- Quellen-Hash: `adfdc3837efcb3783108a79939be51099adcf2f2c61b170a129401afd78b5ecf`
+- Quellen-Hash: `0b34b50f51936f07d3676fd30386f9fb54f268b3e3408ff29773c472dc8d1d7e`
 
 ## Status And Source-of-Truth Governance
 

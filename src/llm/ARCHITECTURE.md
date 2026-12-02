@@ -544,16 +544,21 @@ submit through it.
 
 ## LoRA training-data snapshot provenance (WP H)
 
-Every LoRA/AdaLoRA adapter trained through
-`LoRAOrchestrator::createAdapterFromSnapshot()` or
-`LoRAOrchestrator::regenerateAdapter()` can carry a hash-only fingerprint
+LoRA/AdaLoRA adapters trained through
+`LoRAOrchestrator::createAdapterFromSnapshot()` carry a hash-only fingerprint
 of the records read for training. Signing depends on the configured policy.
 The training data itself is not written into adapter metadata. This is not
 yet a reproducible snapshot guarantee under concurrent writers.
 
 - **Snapshot source and guarantee**
   (`include/llm/lora_framework/training_snapshot.h`).
-  - Records live in `MVCCStore` under `lora_ds:<collection>:<record_key>`.
+  - Records live in `MVCCStore` under
+    `lora_tenant_ds:v2:<hex tenant_id>:<hex collection>:<record_key>`, where each
+    component is the lowercase hexadecimal encoding of its UTF-8 bytes.
+    Tenant IDs must be nonempty valid UTF-8, at most 256 bytes, without ASCII
+    control characters. No old unscoped key or selector fallback is provided.
+    The reader is constructed with an explicit tenant and rejects selectors
+    and fingerprints for another tenant before acquiring a pin.
     Each value is a JSON sample (`input`/`output`/`context`); an empty value
     is a tombstone.
   - `TrainingSnapshotReader::capture()` takes one fresh HLC tick T, pins T,
@@ -577,7 +582,7 @@ yet a reproducible snapshot guarantee under concurrent writers.
     `0x00‖len‖collection‖len‖key‖u64be(version_ts)‖sha256(value bytes)`,
     sorted by key. Inner nodes are `SHA256(0x01‖L‖R)`; an odd node is
     promoted unchanged.
-  - The fingerprint also includes `record_count`, the canonical selector JSON
+  - The fingerprint also includes `tenant_id`, `record_count`, the version 2 canonical selector JSON
     and its SHA-256, `split_seed` and `holdout_fraction`.
 - **GC retention** (`include/storage/mvcc_snapshot_pins.h`).
   - `MVCCSnapshotPinRegistry` stores leases durably under
@@ -611,13 +616,13 @@ yet a reproducible snapshot guarantee under concurrent writers.
     the guard themselves; the pruner holds it across selection and deletion.
   - A pin cannot bring back versions that were already pruned. New capture
     issues its timestamp and publishes its pin under the same GC interlock.
-    Snapshot-backed training and regeneration reject absent or in-memory
-    pins. Verification with `acquire_pin=true` fails when no registry is
+    Snapshot-backed training rejects absent or in-memory pins.
+    Verification with `acquire_pin=true` fails when no registry is
     bound. Persistent pin acquisition and release use synchronous WAL.
   - The lease of a successful job is kept and recorded in the artifact
     (`snapshot_lease_id`); `releaseSnapshotPin()` frees it.
 - **Metadata binding** (`include/llm/lora_framework/adapter_provenance.h`).
-  - The `themis.training.snapshot.*` keys are `collection`, `hlc_ts`,
+  - The `themis.training.snapshot.*` keys are `tenant_id`, `collection`, `hlc_ts`,
     `query`, `query_sha256`, `record_count`, `merkle_root`, `split_seed`,
     `holdout_fraction` and `pinned`.
   - These keys are written to the safetensors `__metadata__`, then signed in
@@ -641,17 +646,68 @@ yet a reproducible snapshot guarantee under concurrent writers.
     (`require_signed_hot_load`).
   - All policy flags default to `true` (fail closed). An invalid signature is
     always rejected.
-  - `regenerateAdapter(source, {base_model, ...})` first verifies the source
-    adapter. It then re-reads the data at `hlc_ts` under a new pin and
-    recomputes the Merkle root. It aborts **before training** with
-    `SnapshotUnavailable` (data pruned) or `FingerprintMismatch`, and has no
-    fallback.
+  - Regeneration always fails closed: the adapter registry is not tenant-scoped.
+    The artifact tenant is never accepted as a caller identity. HTTP training
+    routes remain unavailable.
 - **Known gaps.**
+  - The tenant argument is a namespace, not authentication or authorization.
+    Trusted callers must authorize collection and adapter access independently.
+    The adapter/job registry is not tenant-scoped; snapshot scoping alone does
+    not make the orchestrator safe for mutually untrusted tenants.
+  - The shared pin registry and `releasePin(lease_id)` do not enforce tenant
+    ownership. Lease release is a privileged operation requiring independent
+    ownership authorization; the reader's tenant does not authorize it.
   - Durable reproducibility across concurrent writes requires a commit barrier
     or an equivalent durable snapshot contract, including all writer paths.
   - GGUF tensor bytes are not covered by the signature; only the safetensors
     tensor hash is signed, and the manifest records `gguf_sha256`.
   - Adapters trained from inline/AQL datasets carry no snapshot reference.
+
+### Snapshot tenant change: local verification (2026-12-02)
+
+The shared worktree was not reset and no shared build directory was used.
+The scoped C++ impact search was textual, not semantic: CppTools and
+`tool_search` were unavailable. The search covered C/C++ sources, headers,
+tests, benchmarks and tools for `SnapshotSelector`, `TrainingSnapshotReader`,
+`createAdapterFromSnapshot`, and `regenerateAdapter`; generated Doxygen is
+not an API authority.
+
+The following commands use the existing vcpkg installation read-only and an
+isolated `F:` build. The Visual Studio setup printed environment errors;
+CMake applied its direct MSVC path fallback and configured successfully.
+
+```powershell
+& $env:ComSpec /c 'set VSCMD_SKIP_SENDTELEMETRY=1 && call "C:\Program Files\Microsoft Visual Studio\2022\Professional\VC\Auxiliary\Build\vcvars64.bat" & cmake --preset vscode-windows-release -B F:/themis-snapshot-tenant-20261202-1524 -DVCPKG_MANIFEST_MODE=OFF -DTHEMIS_AUTO_BOOTSTRAP_DEPS=OFF -DTHEMIS_ENABLE_COMPILER_CACHE=OFF -DTHEMIS_ENABLE_GPU=OFF -DTHEMIS_ENABLE_VULKAN=OFF -DTHEMIS_BUILD_TESTS=ON -DTHEMIS_BUILD_BENCHMARKS=OFF -DTHEMIS_TESTS_EXCLUDE_FROM_ALL=ON'
+& $env:ComSpec /c 'set VSCMD_SKIP_SENDTELEMETRY=1 && call "C:\Program Files\Microsoft Visual Studio\2022\Professional\VC\Auxiliary\Build\vcvars64.bat" & cmake --build F:/themis-snapshot-tenant-20261202-1524 --target module_llm_test_lora_training_snapshot_provenance_focused module_server_test_lora_api_handler_focused_focused --parallel 4'
+ctest --test-dir F:/themis-snapshot-tenant-20261202-1524 -R 'test_lora_training_snapshot_provenance_LlmFocusedTests|test_lora_api_handler_focused_server_FocusedTests' --output-on-failure --timeout 120
+& $env:ComSpec /c 'set VSCMD_SKIP_SENDTELEMETRY=1 && call "C:\Program Files\Microsoft Visual Studio\2022\Professional\VC\Auxiliary\Build\vcvars64.bat" & cmake --build F:/themis-snapshot-tenant-20261202-1524 --target module_llm_test_lora_training_snapshot_provenance_focused module_server_test_lora_api_handler_focused_focused --parallel 8'
+```
+
+The focused target build required 1,382 steps and was stopped; CTest then
+attempted its on-demand build and the first test timed out after 120 seconds
+before execution. The second test was stopped during its on-demand build.
+Neither test suite has passed. The five changed LLM/server implementation and
+test translation units were compiled directly from the isolated
+`compile_commands.json` with the following command (not a link or test):
+
+```powershell
+@'
+import json, os, subprocess, sys
+root = 'F:/themis-snapshot-tenant-20261202-1524'
+items = json.load(open(root + '/compile_commands.json', encoding='utf-8'))
+names = {'training_snapshot.cpp', 'lora_orchestrator.cpp', 'lora_api_handler.cpp', 'test_lora_training_snapshot_provenance.cpp', 'test_lora_api_handler_focused.cpp'}
+failed = False
+for item in items:
+    if item['file'].replace('\\', '/').rsplit('/', 1)[-1] not in names:
+        continue
+    os.makedirs(os.path.dirname(item['output']), exist_ok=True)
+    print('COMPILE', item['file'], flush=True)
+    rc = subprocess.call(item['command'], cwd=item['directory'], shell=True)
+    print('RESULT', rc, flush=True)
+    failed |= rc != 0
+sys.exit(1 if failed else 0)
+'@ | & $env:ComSpec /c 'set VSCMD_SKIP_SENDTELEMETRY=1 && call "C:\Program Files\Microsoft Visual Studio\2022\Professional\VC\Auxiliary\Build\vcvars64.bat" & python -'
+```
 
 ## Nicht-Ziele
 
