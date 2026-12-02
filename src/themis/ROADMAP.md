@@ -78,7 +78,7 @@ readiness and blockers.
   and preserves active manifest state after invalid replacement attempts.
 - [?] verify loader/signature policy and trust-edge behavior on supported platforms (Target: v2.5.0; execution evidence pending)
 - [?] validate diagnostics consistency across license, verification, and wire runtime stages (Target: v2.5.0; runtime signal evidence pending)
-- [?] establish production-path benchmark guardrails for themis core hot paths (Target: v2.5.0; representative baseline pending)
+- [~] establish production-path benchmark guardrails for themis core hot paths (Target: v2.5.0; one diagnostic Linux TLS run captured, representative release baseline pending)
 
 ## Planned Features
 
@@ -205,7 +205,7 @@ The plan applies research methods to this module; the cited work does not establ
 - [?] validate deterministic stress behavior against core runtime concurrency (Target: Q4 2026) — existing stub fixtures do not establish runtime concurrency behavior
 
 ### Phase 5: Performance and Hardening
-- [?] lock benchmark-backed release gates for themis core hot paths (Target: Q4 2026; no run artifact was checked)
+- [~] lock benchmark-backed release gates for themis core hot paths (Target: Q4 2026; one diagnostic non-gating TLS run exists, release baseline pending)
 - [?] validate p95/p99 and throughput behavior against release baselines (Target: Q4 2026; no run artifact was checked)
 
 ### Phase 6: Documentation and Acceptance

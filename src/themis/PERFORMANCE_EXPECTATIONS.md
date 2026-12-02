@@ -73,16 +73,35 @@ skips rather than measuring a fallback. It is non-gating until repeated
 representative runs retain commit/build/OS/CPU/certificate configuration plus
 p50/p95/p99, errors, and saturation evidence.
 
+### Diagnostic execution evidence (2026-12-02)
+
+- Build: `CMAKE_BUILD_TYPE=Release`, with
+  `THEMIS_DIAGNOSTIC_MODE=ON`, `THEMIS_RELEASE_BUILD=OFF`,
+  benchmark runtime auto-enablement disabled, and LLM/GPU/gRPC/HTTP disabled.
+- Host: 4 CPUs at 3,695 MHz; L1D/L1I 32 KiB, L2 1 MiB, shared L3 32 MiB.
+- Command: `bench_themis_core
+  --benchmark_filter=BM_WireServer_TLSHandshakePing/iterations:20
+  --benchmark_repetitions=3`, using a one-day locally generated RSA-2048
+  certificate.
+- Results: 1.321 ms, 1.283 ms, and 1.253 ms real time per TLS handshake plus
+  framed ping; median 1.283 ms, mean 1.286 ms, 2.65% CV, and approximately
+  1,347 items/s median.
+- No errors occurred in the 60 measured operations. Google Benchmark reported
+  the library build type as `debug` despite the configured build type, so this
+  result is diagnostic only and is not release-profile, p50/p95/p99, saturation,
+  cross-platform, or representative-hardware evidence.
+
 ## Validation
 
 - Expectations are met when mapped benchmarks run reproducibly in release profile and remain inside configured thresholds.
 - Mapping should be expanded as additional themis core benchmark scenarios are introduced.
 - The CMake file currently registers three benchmark targets when
   `THEMIS_BUILD_BENCHMARKS` is enabled. Registration and benchmark case
-  definitions do not prove a benchmark was built or run. The numeric release
-  baseline/threshold values and execution artifacts were not available in this
-  review; the 10% comparison in this document is a stated expectation, not a
-  verified gate result.
+  definitions do not prove a benchmark was built or run. The TLS handshake case
+  now has one diagnostic Linux run above; the numeric release baseline and
+  threshold values and representative repeated execution artifacts remain
+  unavailable. The 10% comparison remains a stated expectation, not a verified
+  gate result.
 
 ## Sourcecode Verification (Module: themis/performance)
 

@@ -84,8 +84,17 @@ Human_Author: "unknown"
 > handshake timeout, certificate reload, mTLS client enforcement, and CRL
 > validation. This is Linux diagnostic-profile runtime evidence, not
 > cross-platform or release-profile sign-off.
-> No build, test, or benchmark execution was performed for this documentation
-> review. The detailed sections below are the dated 2026-08-07 historical
+>
+> **Focused wire benchmark evidence (2026-12-02):** the existing
+> `BM_WireServer_TLSHandshakePing` benchmark built and ran on the canonical
+> loopback TCP/TLS listener with a one-day generated RSA-2048 certificate.
+> Three 20-iteration samples measured 1.321 ms, 1.283 ms, and 1.253 ms
+> real time per handshake plus framed ping (median 1.283 ms, 2.65% CV,
+> approximately 1,348 items/s median). Google Benchmark reported its library
+> build type as `debug`, so this remains non-gating diagnostic evidence rather
+> than release-profile or representative-hardware sign-off.
+> No cross-platform or release-profile test/benchmark sign-off was performed
+> for this documentation review. The detailed sections below are the dated 2026-08-07 historical
 > snapshot; their file sizes, source line counts, target counts, and readiness
 > conclusions are not current evidence.
 
