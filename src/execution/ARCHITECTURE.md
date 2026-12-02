@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-21"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -104,7 +104,8 @@ it must handle timeout/rejection and report completion. Shutdown drains
 accepted work but cannot interrupt a running callable, so joining may exceed
 the requested timeout. The primitives do not authenticate or authorize work.
 The [roadmap](ROADMAP.md) tracks real host integration, cancellation and
-performance evidence; [tests](../../tests/execution/) are not a current pass.
+performance evidence. [Focused tests](../../tests/execution/) are registered,
+but pass evidence must come from a configured build or CI run.
 
 ### Query execution consumers outside this module
 

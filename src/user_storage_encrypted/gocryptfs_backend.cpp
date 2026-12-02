@@ -432,7 +432,19 @@ Result<void> GocryptfsBackend::mountContainer(
 
     auto result = executeCommandWithStdin(args, effective_key);
     if (result.isError()) {
-        return Result<void>::error("Failed to mount gocryptfs container: " + result.error());
+        std::string error = "Failed to mount gocryptfs container: " + result.error();
+        if (isMounted(validated_mount.value())) {
+            auto cleanup = unmountContainer(validated_mount.value());
+            if (cleanup.isError()) {
+                error += "; partial-mount cleanup failed: " + cleanup.error();
+            }
+        }
+        return Result<void>::error(error);
+    }
+
+    if (!isMounted(validated_mount.value())) {
+        return Result<void>::error(
+            "gocryptfs command succeeded but mount state was not established");
     }
 
     return Result<void>();
@@ -636,7 +648,7 @@ Result<std::string> GocryptfsBackend::executeCommandWithStdin(
     auto deliver_result = deliverKeyViaStdin(stdin_pipe.writeFd(), key_material);
     stdin_pipe.closeWrite();  // Signal EOF so gocryptfs sees end-of-passphrase.
     if (deliver_result.isError()) {
-        waitpid(pid, nullptr, 0);
+        CommandTimeoutManager::terminateProcess(pid);
         return Result<std::string>::error(deliver_result.error());
     }
 
@@ -650,7 +662,7 @@ Result<std::string> GocryptfsBackend::executeCommandWithStdin(
         if (!bytes_read.has_value()) {
             if (errno == EAGAIN) {
                 // Timeout on read
-                waitpid(pid, nullptr, 0);
+                CommandTimeoutManager::terminateProcess(pid);
                 return Result<std::string>::error("Timeout: reading from child process");
             }
             // Error
@@ -665,7 +677,10 @@ Result<std::string> GocryptfsBackend::executeCommandWithStdin(
     stdout_pipe.closeRead();
 
     int status = 0;
-    waitpid(pid, &status, 0);
+    if (!CommandTimeoutManager::waitForProcess(
+            pid, std::chrono::seconds(10), status)) {
+        return Result<std::string>::error("Command did not exit within 10 seconds");
+    }
 
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
         int exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
@@ -835,12 +850,12 @@ Result<std::string> GocryptfsBackend::executeCommandWithStdin(
             if (errno == EAGAIN) {
                 stdin_pipe.closeWrite();
                 stdout_pipe.closeRead();
-                waitpid(pid, nullptr, 0);
+                CommandTimeoutManager::terminateProcess(pid);
                 return Result<std::string>::error("Timeout: write to stdin pipe blocked");
             }
             stdin_pipe.closeWrite();
             stdout_pipe.closeRead();
-            waitpid(pid, nullptr, 0);
+            CommandTimeoutManager::terminateProcess(pid);
             return Result<std::string>::error("Failed to write to stdin pipe");
         }
         if (written.value() < 0) {
@@ -849,7 +864,7 @@ Result<std::string> GocryptfsBackend::executeCommandWithStdin(
             }
             stdin_pipe.closeWrite();
             stdout_pipe.closeRead();
-            waitpid(pid, nullptr, 0);
+            CommandTimeoutManager::terminateProcess(pid);
             return Result<std::string>::error("Failed to write to stdin pipe");
         }
         ptr += written.value();
@@ -868,7 +883,7 @@ Result<std::string> GocryptfsBackend::executeCommandWithStdin(
             if (errno == EAGAIN) {
                 // Timeout on read
                 stdout_pipe.closeRead();
-                waitpid(pid, nullptr, 0);
+                CommandTimeoutManager::terminateProcess(pid);
                 return Result<std::string>::error("Timeout: reading from child process");
             }
             // Error
@@ -882,7 +897,10 @@ Result<std::string> GocryptfsBackend::executeCommandWithStdin(
     stdout_pipe.closeRead();
 
     int status = 0;
-    waitpid(pid, &status, 0);
+    if (!CommandTimeoutManager::waitForProcess(
+            pid, std::chrono::seconds(10), status)) {
+        return Result<std::string>::error("Command did not exit within 10 seconds");
+    }
 
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
         const int exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
@@ -983,7 +1001,7 @@ Result<std::string> GocryptfsBackend::executeCommandSafe(
             if (errno == EAGAIN) {
                 // Timeout on read
                 pipe.closeRead();
-                waitpid(pid, nullptr, 0);
+                CommandTimeoutManager::terminateProcess(pid);
                 return Result<std::string>::error("Timeout: reading command output");
             }
             // Error
@@ -998,7 +1016,10 @@ Result<std::string> GocryptfsBackend::executeCommandSafe(
     
     // Wait for child to finish
     int status = {};
-    waitpid(pid, &status, 0);
+    if (!CommandTimeoutManager::waitForProcess(
+            pid, std::chrono::seconds(10), status)) {
+        return Result<std::string>::error("Command did not exit within 10 seconds");
+    }
     
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
         int exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;

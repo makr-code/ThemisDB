@@ -78,6 +78,15 @@ public:
         const std::vector<uint8_t>& key_material
     ) override;
 
+    /**
+     * @brief Mount an initialized encrypted container.
+     * @param encrypted_dir Validated ciphertext directory.
+     * @param mount_point Validated plaintext mount point.
+     * @param key_material Key bytes supplied through stdin.
+     * @return Success only after the host mount state is observed. A command
+     *         failure attempts one partial-mount cleanup, and any cleanup
+     *         failure is included in the returned error.
+     */
     Result<void> mountContainer(
         const std::string& encrypted_dir,
         const std::string& mount_point,

@@ -1,10 +1,10 @@
 {
   "tool": "ai-dev-llm-wiki-sync",
   "version": "1.0.0",
-  "generated_at": "2026-12-02T07:03:53+00:00",
+  "generated_at": "2026-12-02T07:18:33+00:00",
   "mode": "full_sync",
-  "source_count": 9614,
-  "source_hash": "68e7b1585e51f81817ed7c4a314a845b176f4ce44a0ce34d0574f1b78f7082e7",
+  "source_count": 9616,
+  "source_hash": "6eef87d901c130ae217b8e62ba13d4f247a7f10dffcdc6ad5bd679fd5cbf3548",
   "delta": {
     "added_count": 0,
     "removed_count": 0,
@@ -12,15 +12,15 @@
     "added_preview": [],
     "removed_preview": [],
     "changed_preview": [
-      "include/sharding/metadata_shard.h",
-      "include/sharding/metadata_snapshot.h",
-      "include/sharding/metadata_wal.h",
-      "src/server/ARCHITECTURE.md",
-      "src/server/ROADMAP.md",
-      "src/sharding/ROADMAP.md",
-      "src/sharding/RUNBOOK.md"
+      "ai_context/api_contracts/excerpt_api_contracts.md",
+      "ai_context/legacy_status/STATUS_2026_08_01.md",
+      "docs/ARCHIVED/ai-working-history/LEGACY_SUMMARY.md",
+      "docs/architecture/EXCERPT_DATA_CONTRACTS.md",
+      "src/excerpt/README.md",
+      "src/llm_wiki/ROADMAP.md",
+      "src/sharding/ROADMAP.md"
     ]
   },
   "manifest_path": "ai_context/developer_llm_wiki/SOURCE_MANIFEST.json",
-  "manifest_sha256": "fe398be7064e0a83cb12a50941693fd1714209ceaf4a646f4360f1a1df9586ad"
+  "manifest_sha256": "d4b0f9ff92928dbcd5110c9379b336f4916239f328f8c130fcd684a310f6a489"
 }

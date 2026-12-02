@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: unknown
@@ -22,7 +22,7 @@ For service owners operating the plugin in a ThemisDB deployment. This document 
 
 ## Readiness and runtime signals
 
-Before enabling traffic, verify the deployed build has the intended `THEMIS_LLM_ENABLED` setting, model path/artifact, configuration, policy integration and a successful real-backend inference probe. In non-stub builds a nonempty configured path fails when no wrapper loads; empty-path or stub states can still report loaded without a wrapper. The registrar ignores the load result, so neither registration nor `model_loaded` alone is a readiness signal.
+Before enabling traffic, verify the deployed build has the intended `THEMIS_LLM_ENABLED` setting, model path/artifact, configuration, policy integration and a successful real-backend inference probe. Production builds reject an empty path or a configured path when no wrapper loads, and registrar helpers reject registration on that failure. `model_loaded` alone is not a readiness signal; only a successful real-backend probe establishes usable inference for the deployed artifact.
 
 Available plugin observability:
 

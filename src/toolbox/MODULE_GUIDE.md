@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -53,7 +53,7 @@ auto entities = toolbox->extractEntities(text, "text/plain", "input.txt");
 auto complete = toolbox->extractEntitySet(text, "text/plain", "input.txt");
 ```
 
-Choose `extractEntitySet()` when callers need relation edges or vector chunks. Both calls return empty results for empty text, and workflow failures also produce empty outputs; inspect metrics rather than interpreting every empty result as success.
+Choose `extractEntitySet()` when callers need relation edges or vector chunks. Compatibility wrappers return empty output on workflow failure; callers that need the exact failure must use `extractEntitySetResult()`. Empty input remains a successful no-op.
 
 For global access, `ToolboxRegistry::instance()` throws if startup did not initialize the registry. Do not hide this lifecycle error with a fallback toolbox.
 

@@ -76,8 +76,9 @@ public:
      * @brief Verify manifest integrity and authenticity before an update is trusted.
      * @param manifest Manifest whose calculated hash and detached signature are checked.
      *        A signing certificate and a configured verifier are required.
-     * @return True only when the hash matches, the certificate chains to the system
-     *         trust store, its issuer is allowed by the verifier policy, and the
+     * @return True only when the hash matches, signature verification is mandatory,
+     *         the certificate chains to the system trust store, its fingerprint is
+     *         pinned and its issuer is allowed by the verifier policy, and the
      *         signature is valid. Returns false for missing trust material,
      *         untrusted or expired certificates, malformed signatures, or any
      *         verification error. Cached results are not used to authorize manifests.

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-11-11"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -25,9 +25,10 @@ the integrating service is responsible for access control.
 ## Source-supported controls
 
 - Index initialization requires a non-empty namespace and positive dimension.
-- `searchKnn()` validates query dimension. Batch and MVCC entity-write overloads
-  validate vector dimension; direct-commit `addEntity()` currently does not.
-- The source does not establish that NaN/Inf input values are rejected.
+- `searchKnn()` validates query dimension. Manager-owned direct and batch writes
+  validate the `embedding` field, configured dimension, and finite values.
+- NaN/Inf write values are rejected by `detail::validateVectorWrite`; retained
+  overload-level test evidence is still required.
 - Optional index encryption controls and an audit-logger hook are exposed by
   `VectorIndexManager`.
 - Save/load and configuration methods expose status failures for their
@@ -41,8 +42,8 @@ Those are deployment responsibilities and require separate evidence.
 ## Risks and required handling
 
 - **Malformed or mismatched vectors:** check operation status and reject
-  failed writes or searches. Until the direct-commit dimension gap is resolved,
-  validate vector lengths in the caller or use a dimension-checking overload.
+  failed writes or searches. Keep caller-side schema checks for defense in
+  depth, but do not bypass the manager's validation result.
 - **Optional backend mismatch:** confirm build support and configuration before
   enabling advanced indexing.
 - **Persisted index state:** validate save/load and recovery behavior for the
@@ -57,8 +58,8 @@ Those are deployment responsibilities and require separate evidence.
 The in-process flat-index stress/soak fixtures do not validate production
 encryption, authorization, persistence, or backend security behavior. A security
 review and deployment-specific validation are required before making security
-assurance claims. The 2026-11-11 focused CTest invocation found no registered
-tests in this checkout and therefore provides no security validation evidence.
+assurance claims. A CTest preset with tests disabled provides no security
+validation evidence.
 
 ## References
 

@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include "utils/logger.h"
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -54,10 +55,15 @@ bool isTrustedManifestSigner(
     acceleration::PluginSecurityVerifier& verifier,
     const std::string& certificate_pem
 ) {
-    const auto& trusted_issuers = verifier.getPolicy().trustedIssuers;
+    const auto& policy = verifier.getPolicy();
+    const auto& trusted_issuers = policy.trustedIssuers;
+    const auto& trusted_signers = policy.trustedSignerFingerprints;
     if (certificate_pem.empty()
         || certificate_pem.size() > static_cast<size_t>(std::numeric_limits<int>::max())
+        || !policy.requireSignature
+        || policy.allowUnsigned
         || trusted_issuers.empty()
+        || trusted_signers.empty()
         || !verifier.verifyCertificateChain(certificate_pem)) {
         return false;
     }
@@ -73,6 +79,28 @@ bool isTrustedManifestSigner(
         PEM_read_bio_X509(certificate_bio.get(), nullptr, nullptr, nullptr),
         X509_free);
     if (!certificate) {
+        return false;
+    }
+
+    std::array<unsigned char, EVP_MAX_MD_SIZE> fingerprint_bytes{};
+    unsigned int fingerprint_size = 0;
+    if (X509_digest(
+            certificate.get(),
+            EVP_sha256(),
+            fingerprint_bytes.data(),
+            &fingerprint_size) != 1
+        || fingerprint_size == 0) {
+        return false;
+    }
+
+    std::ostringstream fingerprint_stream;
+    fingerprint_stream << std::hex << std::setfill('0');
+    for (unsigned int index = 0; index < fingerprint_size; ++index) {
+        fingerprint_stream << std::setw(2)
+                           << static_cast<unsigned int>(fingerprint_bytes[index]);
+    }
+    if (std::find(trusted_signers.begin(), trusted_signers.end(), fingerprint_stream.str())
+        == trusted_signers.end()) {
         return false;
     }
 

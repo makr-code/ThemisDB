@@ -6,7 +6,7 @@
 
 **Author:** ThemisDB Contributors  
 **Created:** 2026-10-31  
-**Last Updated:** 2026-11-30
+**Last Updated:** 2026-12-01
 **Status:** review  
 **AI_Used:** true  
 **AI_Models:** unknown  
@@ -48,7 +48,7 @@ Production metadata runtime exists across schema discovery, consistency tooling,
   documented weaker semantics. Test controlled refresh/mutation interleavings
   and permitted TTL changes with real `SchemaManager` and ThreadSanitizer;
   cover lock ordering and avoid claiming database-wide transactional snapshots.
-- [~] re-baseline p95/p99 envelopes for metadata access and cache operations (Target: Q1 2027)
+- [~] re-baseline p95/p99 envelopes for metadata access and cache operations (Target: Q1 2027) — independent-process p50/p95/p99 plus peak-RSS runner delivered; representative hardware and approved thresholds pending
 - [~] broaden benchmark depth beyond cache-centric metadata hot paths (Target: Q1 2027)
 - [~] harden long-running reliability under sustained schema mutation pressure (Target: Q1 2027)
 
@@ -99,7 +99,7 @@ pending; no runtime reproduction or performance result is claimed.
 
 #### META-CONTRACT-02: checked schema publication
 
-- [ ] **P0: Make failed schema mutation leave no published override**
+- [~] **P0: Make failed schema mutation leave no published override**
   (Target: v2.5.0 beta).
   - **Owner / files:** metadata; server owns response mapping;
     `src/metadata/schema_manager.cpp`, `include/metadata/schema_manager.h`,
@@ -131,6 +131,51 @@ pending; no runtime reproduction or performance result is claimed.
     Mutations expose no cancellation input: define client disconnect as an
     unknown client outcome after commit, not rollback or proof of failure.
     Do not conflate this local publication fix with cross-manager coherence.
+  - **Delivered 2026-12-01:** `setTableSchema` requires key/name identity and
+    persists before publication; PATCH validates a local candidate and rejects
+    malformed JSON kinds; DELETE deletes storage before local removal. Detailed
+    mutation outcomes distinguish invalid input, missing PATCH targets, and
+    storage failures while preserving the existing boolean C++ entry points.
+    HTTP PUT/PATCH return 400 for invalid input and 500 for persistence failure.
+    Startup loading rejects invalid JSON shape, semantic schema failures, and
+    persisted key/name mismatches with warning diagnostics; the invalid
+    override is not published and normal discovery remains available. Focused
+    tests cover HTTP response categories, invalid-patch and unavailable-storage
+    mutations, and invalid persisted-override fallback.
+  - **Delivered 2026-12-01 (follow-up):** set/patch now keep `rel_cache_`
+    coherent with the published override (graph_edge adds/replaces, non-edge
+    erases); `getAllTables` and `getDatabaseMetadata` read under the write lock
+    after a stale-cache rebuild. Real SchemaManager/RocksDB tests in
+    `tests/metadata/test_schema_manager.cpp`
+    (`SetSchemaRetypesRelationshipCache`, `PatchSchemaRetypesRelationshipCache`,
+    `ConcurrentMetadataReadsWithSetPatchRefresh`) cover relationship
+    add/retype/removal across refresh and concurrent reads with set/patch/
+    refresh. The changed translation units were syntax-checked; focused
+    relationship and concurrency tests subsequently passed in a minimal
+    metadata/storage-linked executable. A later follow-up changed schema
+    writes/deletes to synchronous-WAL transactions and added
+    `AcknowledgedCustomSchemaSurvivesDatabaseReopen`; an acknowledged
+    override therefore reloads with the persisted identity after close/reopen.
+    Cache rebuilds now reload a complete validated persisted snapshot; PUT/
+    PATCH/DELETE lock the authoritative storage key, so separate managers do
+    not patch or delete from stale whole-record state. A real two-manager test
+    covers create, non-overlapping property patches, retype, refresh convergence,
+    and deletion by a manager that never loaded the override. **Remaining:**
+    representative-hardware stress evidence. POSIX
+    `ProcessStopAfterDurableCommitRecoversOverride` now SIGKILLs a writer after
+    the synchronous schema commit and before in-memory publication; a new
+    manager recovers the table and relationship. The focused concurrent
+    set/patch/refresh test also passed 10 shuffled repetitions; this is
+    bounded regression evidence, not a representative-hardware stress run.
+    The concurrency and two-manager tests additionally passed under GCC
+    ThreadSanitizer with no race report. A real SchemaManager/RocksDB test now
+    exercises 1,000 persisted override tables, 500 relationships, and 100
+    concurrent patches while 0-TTL readers rebuild; it passed in a Release
+    build in 713 ms locally. The cache benchmark gained 1,000/10,000-table
+    cases and a five-run local Release-binary sample: median cold scan 19.5 ms
+    / 224 ms and median warm copy 91.7 us / 3.244 ms respectively. These are
+    measurements from one 4-vCPU environment with CPU scaling enabled, not an
+    approved p95/p99 release gate or representative-hardware baseline.
 
 #### META-CONTRACT-03: descriptor authority and write enforcement
 
@@ -207,7 +252,7 @@ representative evidence and closing integration/reliability gaps.
 - **Tasks:**
   - [ ] Define representative metadata workloads and scale points for table count (initial candidates: 100, 1,000, and 10,000), entity count, schema churn, concurrent readers/writers, and export volume; finalize against production workload evidence and record hardware, build profile, seed, and database state (Target: v2.5.0 alpha).
   - [ ] Extend the release benchmark manifest to cover actual `SchemaManager` cold/warm access, refresh/churn, consistency scan, lineage traversal, and exporter outcomes; label helper-only and stub-only cases as such (Target: v2.5.0 alpha).
-  - [ ] Record repeated-run p50/p95/p99, throughput, and memory results against the same workload; set the absolute p99 gate only after maintainers approve a measured SLO (Target: v2.5.0 beta).
+  - [ ] Record repeated-run p50/p95/p99, throughput, and memory results against the same workload; set the absolute p99 gate only after maintainers approve a measured SLO (Target: v2.5.0 beta) — process-level runner and local 1,000/10,000-table latency, throughput, and RSS evidence delivered; representative-hardware identity and approved SLO remain open.
   - [ ] Inventory public metadata contracts and classify the stale `metadata_api_contract.h` as retained/frozen, corrected, or deprecated before any API change (Target: v2.5.0 beta).
 - **Dependencies:** representative release hardware and benchmark runner; release-owner decision for workload and p99 SLO.
 - **Risk / trade-off:** hardware and workload variability can produce misleading thresholds; extra benchmark coverage increases CI/runtime cost. Do not treat initial runs as universal limits.
@@ -221,7 +266,7 @@ representative evidence and closing integration/reliability gaps.
   - [ ] Add/extend tests using the real `SchemaManager` and RocksDB for concurrent read/mutation, cache invalidation, malformed schema, and restart/recovery behavior; implement the scoped identity/publication/authority acceptance cases in [META-CONTRACT-01–03](#schema-data-contract-action-packets), and keep test doubles explicitly separated (Target: v2.5.0 beta).
   - [ ] Trace metadata security-provider and export-policy use from public entry points to server/export callers; test denied and allowed export behavior at the integration boundary, or document the unimplemented enforcement boundary (Target: v2.5.0 beta).
   - [ ] Exercise exporter timeout, transport failure, partial response, and retry/idempotency behavior; assert typed outcomes and absence of sensitive payloads in diagnostics (Target: v2.5.0 beta).
-  - [ ] Validate that consistency findings remain explicitly bounded and that callers do not interpret a partial 5,000-key scan as full reconciliation (Target: v2.5.0 RC).
+  - [x] Validate that consistency findings remain explicitly bounded and that callers do not interpret a partial 5,000-key scan as full reconciliation (Target: v2.5.0 RC) — `scan_truncated` and `scan_failed` are explicit issues and focused regressions cover both states (2026-12-01).
 - **Dependencies:** Wave 2.5-A workload and benchmark fixtures; server/export caller owners for integration tests.
 - **Risk / trade-off:** integration tests can be slower and more environment-sensitive than focused tests; tightening an unenforced policy boundary may expose compatibility or ownership questions.
 - **Success metric / validation:** zero lost updates or inconsistent cache observations in deterministic concurrency/restart tests; all tested denied exports fail closed; every injected exporter failure yields an explicit outcome; sanitizer/repeated stress runs report no data races or memory errors. Register tests in [`tests/metadata/CMakeLists.txt`](../../tests/metadata/CMakeLists.txt) or the owning integration suite, and retain test output as release evidence.

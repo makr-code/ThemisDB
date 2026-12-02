@@ -12,6 +12,7 @@
 #include "utils/logger.h"
 #include <spdlog/spdlog.h>
 #include <algorithm>
+#include <cmath>
 #include <sstream>
 #include <cctype>
 #include <regex>
@@ -136,7 +137,24 @@ bool ConversationContext::hasEntity(const std::string& key) const {
 // ---- VoiceIntentDetector ----
 
 VoiceIntentDetector::VoiceIntentDetector(const IntentDetectorConfig& config)
-    : config_(config) {}
+    : config_(config) {
+    if (!std::isfinite(config_.min_confidence_threshold) ||
+        config_.min_confidence_threshold < 0.0f ||
+        config_.min_confidence_threshold > 1.0f) {
+        throw std::invalid_argument("min_confidence_threshold must be finite and in [0, 1]");
+    }
+    if (!std::isfinite(config_.entity_confidence_threshold) ||
+        config_.entity_confidence_threshold < 0.0f ||
+        config_.entity_confidence_threshold > 1.0f) {
+        throw std::invalid_argument("entity_confidence_threshold must be finite and in [0, 1]");
+    }
+    if (config_.max_context_turns == 0) {
+        throw std::invalid_argument("max_context_turns must be greater than zero");
+    }
+    if (config_.detection_timeout_ms <= 0) {
+        throw std::invalid_argument("detection_timeout_ms must be greater than zero");
+    }
+}
 
 namespace {
 
@@ -370,10 +388,16 @@ IntentResult VoiceIntentDetector::detect(
     // Wave-A V1: shared fallback semantics applied — intent recognition fallback
     // If recognizeIntent() throws or returns an error, return IntentResult{UNKNOWN, 0.0}.
     try {
-    // TASK 2.3: Intent detection with confidence threshold enforcement
-    // and fallback chain (primary model → backup model → safe default)
-    // Error code 6801: Intent detection confidence below threshold
+    last_detection_start_ms_ = nowMs();
+    timeout_detected_ = false;
     
+    if (text.empty()) {
+        ++detections_total_;
+        ++low_confidence_;
+        auto result = getTimeoutDefault();
+        result.requires_context = config_.ask_clarification_on_low_confidence;
+        return result;
+    }
     ++detections_total_;
 
     IntentResult result;
@@ -401,11 +425,13 @@ IntentResult VoiceIntentDetector::detect(
             }
         }
         
-        // TASK 2.3: Final fallback to CONVERSATION (safest default)
+        // A confidence fallback is not a successful intent. Keep the outcome
+        // non-actionable and observable as UNKNOWN.
         if (result.confidence < config_.min_confidence_threshold) {
-            result.intent = IntentCategory::CONVERSATION;
-            result.confidence = 0.5f;  // Minimal confidence for safety default
-            spdlog::debug("VoiceIntentDetector::detect: using safe default (CONVERSATION)");
+            result.intent = IntentCategory::UNKNOWN;
+            result.confidence = 0.0f;
+            result.requires_context = config_.ask_clarification_on_low_confidence;
+            spdlog::debug("VoiceIntentDetector::detect: returning UNKNOWN/0.0 fallback");
         }
     }
 
@@ -414,25 +440,33 @@ IntentResult VoiceIntentDetector::detect(
     
     // TASK 2.3: Normalize query with context resolution
     result.normalized_query = normalizeQuery(text, context);
-    result.requires_context = (context != nullptr && !context->getHistory().empty());
+    if (result.intent != IntentCategory::UNKNOWN) {
+        result.requires_context = (context != nullptr && !context->getHistory().empty());
+    }
 
-    // TASK 2.3: Update statistics
+    if (config_.use_timeout_protection &&
+        nowMs() - last_detection_start_ms_ > config_.detection_timeout_ms) {
+        timeout_detected_ = true;
+        ++timeout_fallbacks_;
+        ++low_confidence_;
+        auto timeout_result = getTimeoutDefault();
+        timeout_result.requires_context = true;
+        return timeout_result;
+    }
+
     if (result.confidence >= config_.min_confidence_threshold) {
         ++high_confidence_;
     } else {
         ++low_confidence_;
     }
-
     return result;
 
     } catch (const std::exception& e) {
         THEMIS_WARN("[VOICE-FALLBACK] intent recognition failed: {}; returning UNKNOWN/0.0 fallback", e.what());
-        ++detections_total_;
         ++low_confidence_;
         return getTimeoutDefault();  // intent=UNKNOWN, confidence=0.0
     } catch (...) {
         THEMIS_WARN("[VOICE-FALLBACK] intent recognition failed (unknown exception); returning UNKNOWN/0.0 fallback");
-        ++detections_total_;
         ++low_confidence_;
         return getTimeoutDefault();  // intent=UNKNOWN, confidence=0.0
     }
@@ -476,4 +510,3 @@ int64_t VoiceIntentDetector::nowMs() const {
 }
 
 }} // namespace themis::voice
-

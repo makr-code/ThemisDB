@@ -1854,7 +1854,7 @@ Plan: `src/MODULE_GAP_ANALYSIS_WAVE2.md` (Wave 2 + Wave 3 konsolidiert).
 | **updates** | HARDENING | LOC=13767, Stub/KLOC=5,96, Tests=118, TestRefs=32 |
 | **user_storage_encrypted** | HARDENING | LOC=3326, Stub/KLOC=7,82, Tests=0, TestRefs=4 |
 | **utils** | HARDENING | LOC=31871, Stub/KLOC=7,53, Tests=84, TestRefs=284 |
-| **vector_search** | PRODUCTION_CANDIDATE *(docs-only module path)* | Phase 1-4 completion remains documented, but the local module directory currently contains only `.gitkeep` + docs; release evidence must map to canonical runtime files outside `src/vector_search/` before this row is used as source proof (`src/vector_search/ROADMAP.md`, `docs/architecture/DATA_FLOW_PATHS.md`) |
+| **vector_search** | HARDENING *(docs-only governance path)* | The complete module documentation maps to the shared `index` runtime under `src/index/` and `include/index/`; no separate runtime exists under `src/vector_search/`. Production-runtime test, benchmark, and maintainer sign-off evidence remains open (`src/vector_search/ROADMAP.md`, `src/vector_search/MODULE_GAPS.md`) |
 | **voice** | HARDENING | LOC=11483, Stub/KLOC=6,01, Tests=603, TestRefs=26 |
 | **whisper** | HARDENING | LOC=2766, Stub/KLOC=18,08, Tests=76, TestRefs=4 |
 

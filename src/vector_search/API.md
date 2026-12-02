@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -40,10 +40,11 @@ Core lifecycle functions and declarations:
 
 Entity mutation is available as direct-commit, `WriteBatchWrapper`, and
 `TransactionWrapper` overloads of `addEntity`, `updateEntity`, and `removeByPk`.
-Each returns `Status`. The direct-commit `addEntity` overload currently checks
-that the manager is initialized and that the vector field can be extracted, but
-does not check the vector length against the configured dimension. The batch and
-MVCC `addEntity` overloads do check that length.
+Each returns `Status`. Manager-owned direct and batch writes call
+`detail::validateVectorWrite`, which requires the `embedding` field, a matching
+dimension, and finite values. External `WriteBatchWrapper` and MVCC mutation
+overloads are intentionally rejected until commit-aware publication exists;
+they do not stage or mutate vector state.
 
 ### Status and search model
 
@@ -155,19 +156,19 @@ A caller should treat the following as expected failure cases rather than as hid
 
 - query dimension mismatch,
 - vector-dimension mismatch (query and batch/MVCC entity-write overloads),
-- malformed input vectors,
+- malformed, mismatched, or non-finite input vectors,
 - unsupported advanced backend configuration (not every unavailable backend
   fails initialization; for example, unavailable DiskANN falls back to the
   standard indexing path),
 - storage drift requiring rebuild or reindex,
 - resource exhaustion under high cardinality or sustained concurrency.
 
-The implementation does not currently establish that NaN/Inf values are
-rejected. Treat finite-value validation as unverified. The unchecked dimension
-in the direct-commit `addEntity` overload is an open implementation gap.
+Manager-owned write paths reject NaN/Inf values through
+`detail::validateVectorWrite`. Focused test execution for every overload remains
+an evidence task; the existence of validation code alone is not a test result.
 
 ## Conclusion
 
 These descriptions reflect the current shared-index implementation, including
-the field-routing and direct-commit dimension-validation gaps above; they are
-not guarantees of production readiness.
+the field-routing and validation-evidence gaps above; they are not guarantees of
+production readiness.

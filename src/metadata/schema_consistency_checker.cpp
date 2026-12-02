@@ -77,7 +77,20 @@ std::vector<ConsistencyIssue> SchemaConsistencyChecker::runCheck() const {
         issues.insert(issues.end(), missing.begin(), missing.end());
     }
 
-    spdlog::info("SchemaConsistencyChecker: check complete – {} issue(s) found",issues.size());
+    const bool degraded = std::any_of(
+        issues.begin(),
+        issues.end(),
+        [](const ConsistencyIssue& issue) {
+            return issue.issue_type == "scan_failed"
+                || issue.issue_type == "scan_truncated";
+        });
+    if (degraded) {
+        spdlog::warn("SchemaConsistencyChecker: check completed with degraded coverage – {} issue(s) found",
+                     issues.size());
+    } else {
+        spdlog::info("SchemaConsistencyChecker: check complete – {} issue(s) found",
+                     issues.size());
+    }
 
     // Update the cached last results (results_mutex_ is mutable — no cast needed).
     {
@@ -132,12 +145,26 @@ std::vector<ConsistencyIssue> SchemaConsistencyChecker::checkOrphanKeys_() const
     std::set<std::string> orphan_prefixes;
 
     try {
-        size_t scanned = 0;
-        db_.scanAll([&](std::string_view key, std::string_view /*value*/) -> bool {
-            if (scanned++ >= kMaxScanKeys) {
-              return false;
-            }
+        auto iterator_result = db_.newSafeIterator();
+        if (!iterator_result) {
+            ConsistencyIssue issue;
+            issue.issue_type = "scan_failed";
+            issue.detail = "Orphan-key scan could not create a storage iterator: "
+                           + iterator_result.error().context();
+            issues.push_back(std::move(issue));
+            return issues;
+        }
 
+        auto iterator = std::move(iterator_result.value());
+        size_t scanned = 0;
+        bool truncated = false;
+        for (iterator.SeekToFirst(); iterator.Valid(); iterator.Next()) {
+            if (scanned >= kMaxScanKeys) {
+                truncated = true;
+                break;
+            }
+            ++scanned;
+            const auto key = iterator.key();
             /**
              * @brief Key str.
              * @param[in] key Input parameter.
@@ -145,21 +172,41 @@ std::vector<ConsistencyIssue> SchemaConsistencyChecker::checkOrphanKeys_() const
              */
             std::string key_str(key);
             if (is_system_key(key_str)) {
-              return true;
+                continue;
             }
 
             // Extract table prefix: key format is "table_name:row_id"
             auto colon = key_str.find(':');
-            if (colon == std::string::npos) return true;  // no prefix
+            if (colon == std::string::npos) {
+                continue;  // no prefix
+            }
 
             std::string prefix = key_str.substr(0, colon);
             if (known_tables.find(prefix) == known_tables.end()) {
                 orphan_prefixes.insert(prefix);
             }
-            return true;
-        });
+        }
+
+        if (const auto status = iterator.statusMessage(); !status.empty()) {
+            ConsistencyIssue issue;
+            issue.issue_type = "scan_failed";
+            issue.detail = "Orphan-key scan iterator failed after "
+                           + std::to_string(scanned) + " key(s): " + status;
+            issues.push_back(std::move(issue));
+        } else if (truncated) {
+            ConsistencyIssue issue;
+            issue.issue_type = "scan_truncated";
+            issue.detail = "Orphan-key scan stopped at its bounded limit of "
+                           + std::to_string(kMaxScanKeys)
+                           + " keys; the result is not a full reconciliation";
+            issues.push_back(std::move(issue));
+        }
     } catch (const std::exception& e) {
         spdlog::warn("SchemaConsistencyChecker: orphan key scan failed: {}", e.what());
+        ConsistencyIssue issue;
+        issue.issue_type = "scan_failed";
+        issue.detail = std::string("Orphan-key scan failed: ") + e.what();
+        issues.push_back(std::move(issue));
     }
 
     for (const auto& pfx : orphan_prefixes) {

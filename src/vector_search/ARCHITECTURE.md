@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -108,9 +108,10 @@ delegates individual searches to the manager and does not add another storage
 backend.
 
 Vector inputs and index configuration are passed through the shared public
-interfaces. The manager reports failures through `Status`; current direct
-writes call `validateVectorWrite`, while external batch/MVCC adds are rejected
-until publication can be coordinated. The API does not define the numeric
+interfaces. The manager reports failures through `Status`; manager-owned direct
+and batch writes call `validateVectorWrite` and reject mismatched dimensions,
+unsupported fields, and NaN/Inf values. External batch/MVCC mutations are
+rejected until publication can be coordinated. The API does not define the numeric
 E5400-series error taxonomy claimed by older module documents.
 
 ## Sequenz (kritischer Ablauf)
@@ -167,9 +168,9 @@ flat in-process indexes. The dedicated benchmark also uses a synthetic flat
 index. These are useful fixture-level checks but do not validate the production
 runtime's ANN performance or release readiness. See
 [performance expectations](PERFORMANCE_EXPECTATIONS.md) and
-[module gaps](MODULE_GAPS.md). The 2026-11-11 focused CTest invocation found no
-registered tests in this checkout; [the audit](AUDIT.md) records the current
-validation evidence and its limits.
+[module gaps](MODULE_GAPS.md). A CTest result from a preset with tests disabled
+is not validation evidence; [the audit](AUDIT.md) records the current validation
+status and limits.
 
 ## Nicht-Ziele
 

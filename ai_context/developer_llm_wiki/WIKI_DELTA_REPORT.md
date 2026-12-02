@@ -33,10 +33,10 @@ Status: Active
 
 ## Changed
 
-- include/sharding/metadata_shard.h
-- include/sharding/metadata_snapshot.h
-- include/sharding/metadata_wal.h
-- src/server/ARCHITECTURE.md
-- src/server/ROADMAP.md
+- ai_context/api_contracts/excerpt_api_contracts.md
+- ai_context/legacy_status/STATUS_2026_08_01.md
+- docs/ARCHIVED/ai-working-history/LEGACY_SUMMARY.md
+- docs/architecture/EXCERPT_DATA_CONTRACTS.md
+- src/excerpt/README.md
+- src/llm_wiki/ROADMAP.md
 - src/sharding/ROADMAP.md
-- src/sharding/RUNBOOK.md

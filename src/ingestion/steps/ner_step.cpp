@@ -177,7 +177,7 @@ std::string buildNerPrompt(const std::string& text,
 // NerDeStep — builtin.ner_de
 // ─────────────────────────────────────────────────────────────────────────────
 
-class NerDeStep : public IIngestionStep {
+class NerDeStep : public IIngestionStep, public ITextGenerationBackendAware {
 public:
     explicit NerDeStep(std::shared_ptr<ITextGenerationBackend> backend = nullptr)
         : backend_(backend
@@ -199,7 +199,8 @@ public:
      * @param[in] b Input parameter.
      * @details Calls: std::move().
      */
-    void setBackend(std::shared_ptr<ITextGenerationBackend> b) {
+    void setTextGenerationBackend(
+        std::shared_ptr<ITextGenerationBackend> b) override {
         backend_ = std::move(b);
     }
 
@@ -325,12 +326,12 @@ std::shared_ptr<IIngestionStep> createNerDeStep(
  * @param[in,out] step Input/output parameter.
  * @param[in] backend Input parameter.
  * @return True when the operation succeeds.
- * @details Calls: setBackend(), std::move().
+ * @details Calls: ITextGenerationBackendAware::setTextGenerationBackend().
  */
 bool setStepBackend(IIngestionStep* step,
                     std::shared_ptr<ITextGenerationBackend> backend) {
-    if (auto* p = dynamic_cast<NerDeStep*>(step)) {
-        p->setBackend(std::move(backend));
+    if (auto* p = dynamic_cast<ITextGenerationBackendAware*>(step)) {
+        p->setTextGenerationBackend(std::move(backend));
         return true;
     }
     return false;
@@ -339,4 +340,3 @@ bool setStepBackend(IIngestionStep* step,
 } // namespace builtin
 } // namespace ingestion
 } // namespace themis
-

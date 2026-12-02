@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -53,15 +53,15 @@ implementation hashes these bytes; it does not parse image formats.
 
 ## Configure safely
 
-- Set `model.embedding_dim` to match the consuming index schema; non-positive
-  values silently become `512`.
-- Set `max_batch_size` with resource constraints in mind. It controls sequential
-  chunking, but has no upper clamp and does not limit total input size.
+- Set `model.embedding_dim` to match the consuming index schema; present values
+  must be 1–16384 or initialization/reload rejects.
+- Set `max_batch_size` to 1–4096. It controls sequential chunking, not total
+  result allocation; configure `limits.max_batch_items` separately.
 - Set both `model.path` and `model.expected_sha256` to request digest checking.
-  Confirm OpenSSL or an injected `ModelHashFn` is available; without either,
-  non-OpenSSL builds skip this check.
-- Do not mistake `model.name` or a stored backend enum for loaded model/provider
-  evidence.
+  Confirm OpenSSL or an injected `ModelHashFn` is available; without either, a
+  non-OpenSSL candidate rejects the configured digest.
+- Do not mistake `model.name`, `AUTO`, or `isReady()` for loaded model/provider
+  evidence. Only CPU/AUTO is accepted.
 
 ## Build and test
 

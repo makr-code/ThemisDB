@@ -25,9 +25,17 @@ Audio transcription plugin for ThemisDB backed by whisper.cpp.
 
 Implements file-based and in-memory audio transcription for ThemisDB. It does not provide
 microphone capture or a demonstrated real-time inference path. It provides a language-agnostic
-`IAudioBackend` interface with an optional whisper.cpp implementation and a zero-dependency stub
-backend when whisper.cpp support is not compiled in. A build compiled with whisper.cpp enabled
-requires a valid model; an empty model path does not select stub mode.
+`IAudioBackend` interface with an optional whisper.cpp implementation. **Maturity: preview (#7558) —
+not production/GA.** The default `WhisperPlugin` never silently falls back to a stub: without
+`THEMIS_ENABLE_WHISPER=ON` (and a valid model) `initialize()` fails with a clear error. The stub is a
+TEST-ONLY facility: it requires the compile-time flag `THEMIS_WHISPER_STUB_MODE` (CMake fails if set in a
+release build) AND runtime config `"allow_stub_backend": true`; behavior delta: empty/injected results
+instead of whisper.cpp inference. The injection constructor stays available for focused tests.
+`-DTHEMIS_ENABLE_WHISPER=ON` without `libwhisper` is a CMake configure error.
+`transcribe*()` validate PCM (non-empty, finite) and sample rate (finite, 8000–384000 Hz), validate
+backend output (confidence in [0,1], duration finite ≥ 0), and apply `quality_threshold`.
+Results and `getStatistics()` carry `stage: "preview"`, `backend`, and feature-flag state.
+`requestCancel()`/`shutdown()` abort streams and reject new work until `initialize()` is called again.
 
 ## Subsystem Scope
 
@@ -48,8 +56,7 @@ it does not distinguish speakers. RAG integration is handled outside this module
 
 ## Current Delivery Status
 
-**Implementation:** plugin version `2.3.0`. The stub is selected when whisper.cpp support is not
-compiled in; real inference requires `THEMIS_ENABLE_WHISPER=ON`, a linked `libwhisper`, and a model file. The plugin serializes
+**Implementation:** plugin version `2.3.0` (preview). No stub is selected by default; real inference requires `THEMIS_ENABLE_WHISPER=ON`, a linked `libwhisper`, and a model file. The plugin serializes
 transcriber calls. `transcribeStream()` supports callbacks, but the default implementation emits
 the completed text as one token; the whisper.cpp transcriber does not override it.
 
@@ -100,13 +107,22 @@ auto plugin = std::make_unique<themis::whisper::WhisperPlugin>(
 cmake --build <build-dir> --target test_whisper_plugin
 ctest --test-dir <build-dir> -R WhisperPluginFocusedTests --output-on-failure
 
-# Optional real inference; requires libwhisper and a model file
+# Optional real inference; requires libwhisper and a model file (configure fails if libwhisper is missing)
 cmake -B build -DTHEMIS_ENABLE_WHISPER=ON
 ```
 
+### Real-model fixture pin (opt-in, nothing is downloaded by the build)
+
+Test `WhisperPluginFocusedTests.W1_RealModelFixtureOptIn` (built with `THEMIS_ENABLE_WHISPER`) uses
+fixture `ggml-tiny.en.bin` from the upstream whisper.cpp model set. Provide the file via
+`THEMIS_WHISPER_TEST_MODEL=<path>` and its expected SHA-256 via `THEMIS_WHISPER_TEST_MODEL_SHA256=<hex>`;
+the hash is enforced through `model_sha256` before load. The test skips explicitly only when either is absent.
+The pinned hash value must be recorded from the approved fixture when it is provisioned; it is deliberately
+not fabricated here.
+
 The repository root test configuration registers `WhisperPluginFocusedTests` (69 cases).
-The 12 registrar cases in `src/whisper/tests/test_whisper_plugin_registrar.cpp` are present in
-source but are not registered by the current CMake files. The two test files under
+The 12 registrar cases in `src/whisper/tests/test_whisper_plugin_registrar.cpp` are registered by
+`tests/whisper/CMakeLists.txt`. The two test files under
 `tests/whisper/` are discovered by that directory's CMake file.
 
 ## Installation
@@ -124,8 +140,8 @@ runtime dependency is available.
 
 | CTest name / source | Cases | Registration |
 |---|---:|---|
-| `WhisperPluginFocusedTests` (`src/whisper/tests/test_whisper_plugin.cpp`) | 69 | Root `tests/CMakeLists.txt` |
-| `src/whisper/tests/test_whisper_plugin_registrar.cpp` | 12 | Source present; no current CMake target |
+| `test_whisper_plugin_whisper_FocusedTests` (`src/whisper/tests/test_whisper_plugin.cpp`) | 75 (+1 opt-in real-model, +1/2 mode-dependent) | `tests/whisper/CMakeLists.txt` |
+| `test_whisper_plugin_registrar_whisper_FocusedTests` (`src/whisper/tests/test_whisper_plugin_registrar.cpp`) | 12 | `tests/whisper/CMakeLists.txt` |
 | `tests/whisper/test_whisper_stub_transcribe_bridge.cpp` | 3 | `tests/whisper/CMakeLists.txt` |
 | `tests/whisper/test_whisper_highcardinality_stress.cpp` | 3 | `tests/whisper/CMakeLists.txt` |
 

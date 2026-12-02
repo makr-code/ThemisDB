@@ -9,6 +9,8 @@ endif()
 
 message(STATUS "Configuring ThemisDB test suite")
 
+include("${CMAKE_CURRENT_LIST_DIR}/../cmake/WhisperStubMode.cmake")
+
 if(THEMIS_BUILD_CHIMERA)
     add_test(NAME ChimeraSourcePaths
         COMMAND ${CMAKE_COMMAND} -P "${CMAKE_CURRENT_LIST_DIR}/cmake/test_chimera_source_paths.cmake")
@@ -1923,6 +1925,7 @@ if(THEMIS_BUILD_MODULAR)
             message(STATUS "themis_tests: dynamic module-dedup applied to core sources")
         endif()
         target_sources(themis_tests PRIVATE ${_themis_test_core_sources})
+        themis_whisper_test_stub_mode(themis_tests)
         target_compile_definitions(themis_tests PRIVATE
             THEMIS_BASE_EXPORTS
             THEMIS_STORAGE_EXPORTS
@@ -23298,6 +23301,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../src/whisper/tests/test_whisper_plugin.
     )
     target_compile_features(test_whisper_plugin PRIVATE cxx_std_17)
     target_compile_definitions(test_whisper_plugin PRIVATE THEMIS_PLUGIN_EXPORTS)
+    themis_whisper_test_stub_mode(test_whisper_plugin)
     add_test(NAME WhisperPluginFocusedTests COMMAND $<TARGET_FILE:test_whisper_plugin>)
     set_tests_properties(WhisperPluginFocusedTests PROPERTIES
         LABELS "plugins;whisper;audio;v2.3.0"

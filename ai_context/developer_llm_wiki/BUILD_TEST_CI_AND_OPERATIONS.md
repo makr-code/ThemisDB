@@ -19,6 +19,15 @@ Status: Active
 
 ## C++ test source registration evidence (TST-03)
 
+- Server authorization's two focused CTests are explicitly selected with
+  `--no-tests=error` in the PR build-components gate rather than relying on its
+  broad release-critical selector, which excludes focused labels. The separate
+  static inventory covers dispatcher routes, upgrade/GraphQL paths and every
+  tracked proto RPC. Nightly coverage enables HTTP and publishes server LCOV
+  plus per-file evidence, enforcing 70% lines/60% branches on the four named
+  authorization-critical implementations. Missing/uninstrumented files fail.
+  See [thresholds and path exceptions](../../src/server/AUTHORIZATION_MATRIX.md).
+  This is workflow wiring, not a measured coverage or runtime-CI pass.
 - Root `tests/CMakeLists.txt` builds eligible root tests in `themis_tests`,
   excludes module-local sources from that aggregate, and separately registers
   focused sources; `tests/<module>/CMakeLists.txt` files are added as subdirs.

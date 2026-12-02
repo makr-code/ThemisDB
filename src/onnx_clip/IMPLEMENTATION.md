@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -32,25 +32,23 @@ build or linked dependency is not evidence of model inference.
 
 ## Initialization
 
-`initialize(config, backend)` takes the implementation mutex, reads the model
-label and output dimension, replaces a non-positive dimension with `512`, and
-resolves `BackendType::AUTO` to CPU. Other enum values are stored as the
-selected backend; source code does not probe or execute those providers.
-`max_batch_size` defaults to `16` for CPU and `64` for other selected backends,
-then clamps to a minimum of `1`.
+`initialize(config, backend)` serializes lifecycle operations and builds a
+candidate state before publication. Configuration type/range failures leave the
+active generation unchanged. `BackendType::AUTO` resolves to CPU and any other
+backend enum rejects. `model.embedding_dim` defaults to 512 and must be
+1–16384; `max_batch_size` defaults to 16 and must be 1–4096.
 
 If both `model.path` and `model.expected_sha256` are non-empty, the path is
 hashed with OpenSSL when built with `THEMIS_HAS_OPENSSL`. Without that define,
 the process-wide `ModelHashFn` callback is used if installed. If no callback
-exists, verification is skipped; hardened deployments must not rely on that
-configuration. If the hash function cannot read the file or the digest differs,
-initialization returns `false` before setting `ready`.
+exists, verification fails closed. If the hash function cannot read the file or
+the digest differs, initialization returns `false` before publication.
 
 The top-level `enable_mmap_loading` flag attempts a read-only mapping of a
-non-empty model path. Mapping failure is silently ignored. A successful mapping
-is retained and cleaned up at shutdown/destruction, but the code explicitly
-does not pass the mapped bytes to an inference session. Initialization can
-therefore report ready without loading or parsing a model.
+non-empty model path. Missing paths and mapping failures reject activation. A
+successful mapping is retained and cleaned up at shutdown/destruction, but the
+code explicitly does not pass the mapped bytes to an inference session.
+Initialization can therefore report ready without loading or parsing a model.
 
 ## Request path and state
 
@@ -59,10 +57,11 @@ for in-flight accounting, and serialize state access using the implementation
 mutex. Image/text vector generation itself is deterministic hash/PRNG work;
 see [`MODELING.md`](./MODELING.md). A not-ready call returns a failed result.
 
-Batch calls reserve and return one result per input, then process chunks in
-sequence. `max_batch_size` affects chunk size only; no total input count or
-maximum dimension is enforced. `shutdown()` cleans mapped resources and clears
-the current ready flag.
+Batch calls validate the total item count, reserve and return one result per
+input, then process chunks in sequence. `max_batch_size` affects chunk size
+only. Configured image/text byte, dimension, and total-item bounds are checked
+before allocation or embedding work beyond those limits. `shutdown()` cleans
+mapped resources and clears the current ready flag.
 
 ## Reload publication and timeout
 
@@ -79,17 +78,17 @@ which case occurred. Check readiness/statistics and apply an explicit reload
 with the saved prior configuration if rollback is required. Do not assume a
 timeout restored the old configuration.
 
-`reloadModel()` reads backend as a string from the new config; `auto` and
-`cpu` select CPU, recognized backend strings map to their enum, and unknown
-strings fall back to CPU. Unlike initialization, reload does not attempt mmap
-loading. Successful reloads carry cumulative counters forward.
+`reloadModel()` reads backend as a string from the new config. Only `auto` and
+`cpu` are accepted; `auto` resolves to CPU. The same candidate builder applies
+digest and requested mmap validation before publication. Successful reloads
+carry cumulative counters forward.
 
 ## Failure handling and extension points
 
 - Empty image/text payloads return specific failed `EmbeddingResult`s.
 - Hash mismatch, hash read failure, or invalid lifecycle state returns `false`
   from initialize/reload without structured diagnostics beyond that bool.
-- Mmap failure is not surfaced to the caller.
+- Requested mmap failure returns `false` and records the activation error.
 - There is no native-session error, image decode error, or provider fallback
   path in the current implementation.
 - `setModelHashFn()` changes a process-wide callback under its own mutex; it is

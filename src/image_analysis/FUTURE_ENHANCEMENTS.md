@@ -10,7 +10,7 @@
 
 Exact model backend not verifiable from final document text alone.
 
-<!-- Status: proposals only | source review: 2026-10-31 -->
+<!-- Status: proposals only | source review: 2026-12-01 -->
 <!-- Links: README.md · ARCHITECTURE.md · ROADMAP.md -->
 
 # Image Analysis Module - Future Enhancements

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -42,8 +42,10 @@ Check:
 
 Confirm that the query dimension matches the index. The metric is configured
 when the index is initialized; search requests do not pass an independent metric.
-For entity writes, note that the direct-commit `addEntity()` overload currently
-does not check vector length, unlike its batch and MVCC overloads.
+For manager-owned entity writes, confirm the status from
+`detail::validateVectorWrite`: the supported `embedding` field, configured
+dimension, and all values must be valid and finite. Externally managed batch and
+MVCC overloads currently reject the operation before mutation.
 
 ### 2. Check the status object and logs
 
@@ -89,7 +91,8 @@ before investigating deeper index corruption.
 
 1. halt write traffic to the affected namespace if possible,
 2. confirm dimension and metric configuration,
-3. run a rebuild or incremental reindex,
+3. attempt the configured rebuild or incremental reindex only after confirming
+   namespace ownership; the current APIs fail closed when it cannot be verified,
 4. verify search queries against a small known-good vector set,
 5. re-enable normal access after consistency checks pass.
 

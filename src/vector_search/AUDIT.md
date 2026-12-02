@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-11-11"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -21,10 +21,11 @@ for vector search. `src/vector_search/` contains documentation only; the
 implementation is owned by the shared index subsystem under `src/index/` and
 `include/index/`.
 
-The previous module pages asserted unsupported error-code taxonomies,
-unverified measured baselines, and production readiness. Those claims have been
-removed. This audit does not certify production readiness or substitute for
-maintainer approval.
+The module pages now bind behavior to the shared index implementation and do
+not treat a documentation-only `src/vector_search/` directory as a second
+runtime. Unsupported error-code taxonomies, stale input-validation claims, and
+unverified measured baselines were removed. This audit does not certify
+production readiness or substitute for maintainer approval.
 
 ## Canonical evidence
 
@@ -39,6 +40,8 @@ maintainer approval.
   `benchmarks/vector_search/bench_vector_search_dedicated_gates.cpp`.
 - Runtime-backed benchmark:
   `benchmarks/ann/bench_vector_search.cpp`.
+- Shared write validation:
+  `src/index/detail/vector_write_validation.h`.
 
 ## Findings
 
@@ -49,18 +52,19 @@ maintainer approval.
 | Dedicated benchmark claims | Corrected; threshold counters are not production measurements |
 | Historical E5400-series claims | Removed; current API reports failures through `Status` |
 | Performance/readiness claims | No measured baseline or release approval asserted |
-| Source graph evidence | `ai_working/sourcecode_graph.json` was not present in this checkout |
+| Write validation | `embedding`, configured dimension, and finite values are validated; overload-level execution evidence remains open |
+| Governance doc set | All required governance documents are present and reviewed for source alignment |
 
 ## Validation status
 
-On 2026-11-11, `ctest --preset windows-release -R 'vector_search'
---output-on-failure` reported `No tests were found!` in this checkout. This is
-not a passing test run; configure and build a test-enabled tree before recording
+`windows-release` disables tests. A `ctest --preset windows-release -R
+'vector_search' --output-on-failure` result with `No tests were found!` is not a
+passing test run. Configure and build a test-enabled tree before recording
 focused CTest evidence.
 
-On the same date, `python scripts/check_module_direct_doxygen.py --module
-vector_search` exited with `DIRECT_DOXYGEN_CHECK_OK`, but reported one missing
-symbol, six missing briefs, five missing parameter-doc entries, and five missing
-return-doc entries. The checker exit status alone is not a clean compliance
-result. The source graph `ai_working/sourcecode_graph.json` is absent, so the
-checker used direct Doxygen markers rather than source-graph evidence.
+Run `python scripts/check_module_direct_doxygen.py --module vector_search` with
+the matching Doxygen artifact set and review its counters; the script's exit
+status alone does not turn a missing-documentation count into a clean compliance
+result. Source-backed ownership for this module spans the shared `index`
+subsystem, so the checker must not be interpreted as evidence that
+`src/vector_search/` owns runtime symbols.

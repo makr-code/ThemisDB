@@ -41,9 +41,10 @@
  * - 6907-6999: Reserved for streaming errors
  *
  * ## Thread Safety
- * - VoiceStreamingSession is thread-safe for concurrent audio input
+ * - VoiceStreamingSession calls must be serialized by the owner
  * - VoiceStreamingManager is thread-safe for concurrent session creation
- * - Callbacks (onPartialTranscript, onFinalTranscript) run on internal worker threads
+ * - Callbacks run synchronously on the caller thread; manager-routed calls
+ *   currently execute while the manager mutex is held
  */
 
 
@@ -87,6 +88,8 @@ struct PartialTranscript {
     float       confidence = 0.0f;
     std::vector<Word> words;      ///< Word-level timing (if available)
     int64_t     timestamp_ms = 0; ///< Wall-clock time of this update
+    bool        degraded = false; ///< True when no authoritative backend result is available.
+    std::string degradation_reason; ///< Non-sensitive reason when degraded is true.
 };
 
 /**
@@ -100,6 +103,8 @@ struct FinalTranscript {
     std::string intent;           ///< NLU intent label (empty if not run)
     float       intent_confidence = 0.0f;
     int64_t     duration_ms = 0;  ///< Total utterance duration
+    bool        degraded = false; ///< True when finalization used a placeholder or failed.
+    std::string degradation_reason; ///< Non-sensitive reason when degraded is true.
 };
 
 /**
@@ -210,6 +215,9 @@ public:
      * @return PartialTranscript if Config::partial_results is true and STT has an
      *         incremental result; otherwise empty (is_final=false, text="").
      * @note Empty or frame-misaligned payloads are rejected fail-closed.
+     * @note Backend absence is represented by an empty or placeholder transcript
+     *       with `degraded=true`; applications must not treat it as recognized
+     *       speech.
      */
     PartialTranscript sendAudioChunk(const std::vector<uint8_t>& audio_chunk);
 
@@ -278,13 +286,13 @@ public:
      * @brief Inject a real STT transcription backend.
      *
      * The function receives the current audio buffer, an `is_final` flag
-     * (true when `endOfUtterance()` triggers the call), and the sequence
-     * counter.  It must return a populated `PartialTranscript`; the session
-     * will overwrite `stream_id` and, if `timestamp_ms` is zero, set it to
-     * the current wall-clock time.
+     * (true for the bounded finalization call), and the sequence counter.
+     * It must return a populated `PartialTranscript`; the session overwrites
+     * `stream_id`, records the finality expected by the call, and fills a
+     * zero timestamp with the current wall-clock time.
      *
-     * When no function is injected the session falls back to the built-in
-     * placeholder that returns `[partial#N:MBB]` text.
+     * When no function is injected the compatibility placeholder is returned
+     * with `degraded=true` and a diagnostic reason.
      *
      * Signature: (audio_buffer, is_final, seq) → PartialTranscript
      */
@@ -296,6 +304,22 @@ public:
     /// Inject an STT transcription backend.  Passing null resets to the
     /// built-in placeholder.
     void setTranscribeBackend(TranscribeFn fn);
+
+    /**
+     * @brief Inject an authoritative synthesis backend for final transcripts.
+     *
+     * The backend is called once for a non-degraded, finalized utterance.
+     * Returning an empty buffer is reported through the error callback and
+     * does not emit synthetic audio.
+     *
+     * @param fn Function `(final_transcript) -> encoded audio bytes`; passing
+     *        null removes the backend.
+     * @note When TTS is enabled without a backend, synthesis is suppressed and
+     *       degradation is observable through `onError`. Audio delivery also
+     *       requires an installed TTS callback.
+     */
+    using SynthesizeFn = std::function<std::vector<uint8_t>(const FinalTranscript&)>;
+    void setSynthesisBackend(SynthesizeFn fn);
 
     // ── Session info ──────────────────────────────────────────────────────────
 

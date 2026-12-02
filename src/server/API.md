@@ -21,8 +21,17 @@ Related issues: #7093, #7167
 
 ## Public surfaces
 
-- Dedicated CDC WebSocket upgrades and generic WebSocket subscriptions do not
-  currently enforce an equivalent CDC-scope path. Changefeed GET/SSE/ACK
+- All dispatcher routes and early module routers now have explicit ingress
+  scope registrations; unknown authorization policies fail closed. HTTP/1.1,
+  HTTP/2/3, SSE and both WebSocket handshake adapters share these boundaries.
+  Authenticated maintenance requires an explicit policy even for admin; JWKS
+  outages return 503 with a separate security event/counter, while invalid
+  credentials remain 401. See the [authorization matrix](AUTHORIZATION_MATRIX.md)
+  for public exceptions, provisioning changes and the native-proto inventory's
+  static-only evidence boundary.
+- Dedicated CDC WebSocket upgrades now require `cdc:read` at ingress; generic
+  WebSocket frame subscriptions still require separate CDC-specific review.
+  Changefeed GET/SSE/ACK
   also do not establish tenant-scoped delivery or consumer ownership.
   The fallback keep-alive SSE handler buffers its response and does not replay
   `from_seq` before subscribing to live events. These are current limitations,

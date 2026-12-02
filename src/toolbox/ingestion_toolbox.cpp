@@ -121,8 +121,18 @@ void IngestionToolbox::setWorkflowEngine(
     if (!engine) {
         throw std::invalid_argument("IngestionToolbox::setWorkflowEngine: engine must not be null");
     }
-    std::lock_guard<std::mutex> lk(impl_->mutex_);
-    impl_->workflow_engine_ = std::move(engine);
+    std::shared_ptr<ingestion::ITextGenerationBackend> backend;
+    {
+        std::lock_guard<std::mutex> lk(impl_->mutex_);
+        impl_->workflow_engine_ = engine;
+        backend = impl_->text_backend_;
+    }
+    for (const auto& step_name :
+         std::vector<std::string>{"builtin.ner_de", "builtin.llm_extract"}) {
+        if (auto step = engine->stepRegistry().getStep(step_name)) {
+            (void)ingestion::builtin::setStepBackend(step.get(), backend);
+        }
+    }
 }
 
 /**
@@ -132,10 +142,23 @@ void IngestionToolbox::setWorkflowEngine(
 void IngestionToolbox::setTextBackend(
     std::shared_ptr<ingestion::ITextGenerationBackend> backend)
 {
-    std::lock_guard<std::mutex> lk(impl_->mutex_);
-    impl_->text_backend_ = backend
+    auto effective_backend = backend
         ? std::move(backend)
         : std::make_shared<ingestion::NullTextGenerationBackend>();
+    std::shared_ptr<ingestion::WorkflowEngine> engine;
+    {
+        std::lock_guard<std::mutex> lk(impl_->mutex_);
+        impl_->text_backend_ = effective_backend;
+        engine = impl_->workflow_engine_;
+    }
+
+    for (const auto& step_name :
+         std::vector<std::string>{"builtin.ner_de", "builtin.llm_extract"}) {
+        if (auto step = engine->stepRegistry().getStep(step_name)) {
+            (void)ingestion::builtin::setStepBackend(
+                step.get(), effective_backend);
+        }
+    }
 }
 
 // ── Accessors ────────────────────────────────────────────────────────────────
@@ -172,23 +195,23 @@ std::shared_ptr<ingestion::ITextGenerationBackend> IngestionToolbox::textBackend
  * @return Return value.
  * @details Returns the BaseEntitySet on success, empty set on failure.
  */
-static ingestion::BaseEntitySet runWorkflow(
+static Result<ingestion::BaseEntitySet> runWorkflow(
     const std::shared_ptr<ingestion::WorkflowEngine>& engine,
     const std::string& text,
     const std::string& mime,
-    const std::string& filename)
+    const std::string& filename,
+    const std::string& source_file_id,
+    uint64_t source_size_bytes)
 {
     ingestion::ExtractionContext ctx;
     ctx.manifest.detected_mime  = mime;
     ctx.manifest.filename_stem  = filename;
     ctx.manifest.extension      = "";
+    ctx.manifest.file_id        = source_file_id;
+    ctx.manifest.file_size_bytes = source_size_bytes;
     ctx.raw_text                = text;
 
-    auto result = engine->execute(ctx);
-    if (!result) {
-        return {};
-    }
-    return std::move(result.value());
+    return engine->execute(ctx);
 }
 
 // Minimum text length (bytes) for which a zero-entity result is considered
@@ -214,18 +237,12 @@ std::vector<ingestion::BaseEntity> IngestionToolbox::extractEntities(
         return {};
     }
 
-    auto t0 = std::chrono::steady_clock::now();
-    auto engine = workflowEngine();
-    auto entity_set = runWorkflow(engine, text, mime, filename);
-    auto t1 = std::chrono::steady_clock::now();
+    auto entity_set = extractEntitySetResult(text, mime, filename);
+    if (!entity_set) {
+        return {};
+    }
 
-    const uint64_t latency_ms = static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count());
-    const bool success = !entity_set.nodes.empty()
-                         || text.size() < kMinTextSizeForValidation;
-    recordExtraction(entity_set.nodes.size(), latency_ms, success);
-
-    return entity_set.nodes;
+    return std::move(entity_set->nodes);
 }
 
 /**
@@ -240,24 +257,41 @@ ingestion::BaseEntitySet IngestionToolbox::extractEntitySet(
     const std::string& mime,
     const std::string& filename)
 {
+    auto result = extractEntitySetResult(text, mime, filename);
+    return result ? std::move(result.value()) : ingestion::BaseEntitySet{};
+}
+
+Result<ingestion::BaseEntitySet> IngestionToolbox::extractEntitySetResult(
+    const std::string& text,
+    const std::string& mime,
+    const std::string& filename,
+    const std::string& source_file_id,
+    uint64_t source_size_bytes)
+{
     if (text.empty()) {
         recordExtraction(0, 0, true);
-        return {};
+        return ingestion::BaseEntitySet{};
     }
 
-    auto t0 = std::chrono::steady_clock::now();
+    const auto t0 = std::chrono::steady_clock::now();
     auto engine = workflowEngine();
-    auto entity_set = runWorkflow(engine, text, mime, filename);
-    auto t1 = std::chrono::steady_clock::now();
-
+    auto result = runWorkflow(
+        engine, text, mime, filename, source_file_id, source_size_bytes);
+    const auto t1 = std::chrono::steady_clock::now();
     const uint64_t latency_ms = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count());
-    const bool success = !entity_set.nodes.empty() || !entity_set.chunks.empty()
-                         || text.size() < kMinTextSizeForValidation;
-    recordExtraction(entity_set.nodes.size() + entity_set.chunks.size() ,
-                     latency_ms, success);
 
-    return entity_set;
+    if (!result) {
+        recordExtraction(0, latency_ms, false);
+        return result;
+    }
+
+    const auto output_count =
+        result->nodes.size() + result->chunks.size();
+    const bool success = output_count != 0
+                         || text.size() < kMinTextSizeForValidation;
+    recordExtraction(output_count, latency_ms, success);
+    return result;
 }
 
 // ── Prometheus metrics ────────────────────────────────────────────────────────

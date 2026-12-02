@@ -12,7 +12,7 @@
 
 Exact model backend not verifiable from final document text alone.
 
-<!-- Status: current | source reviewed: 2026-10-31; tests/benchmarks not run -->
+<!-- Status: current | source reviewed: 2026-12-01; requested gates attempted without available artifacts -->
 <!-- Links: README.md · ARCHITECTURE.md · ROADMAP.md -->
 <!-- Source level: level 1 | SOT domain: module-behavior -->
 
@@ -77,11 +77,12 @@ Exact model backend not verifiable from final document text alone.
 [`tests/CMakeLists.txt`](../../tests/CMakeLists.txt) auto-discovers
 [`tests/image_analysis/CMakeLists.txt`](../../tests/image_analysis/CMakeLists.txt),
 which creates one test executable for each of the two `test_*.cpp` files.
-Those executables compile the plugin sources directly; the module test CMake
-does not define `HAVE_TESSERACT` or `HAVE_ONNXRUNTIME`, and adds OpenCV only if
-found. [`tests/integration/CMakeLists.txt`](../../tests/integration/CMakeLists.txt)
-separately registers the image-analysis soak source. Source registration is not
-evidence that any test ran.
+Those executables compile the plugin sources directly. The module test CMake
+adds OpenCV, ONNX Runtime, or Tesseract compile/link settings independently
+when the corresponding package is found; real inference still requires usable
+model or language-data assets. [`tests/integration/CMakeLists.txt`](../../tests/integration/CMakeLists.txt)
+separately registers the stub-based image-analysis soak source. Source
+registration is not evidence that any test ran.
 
 All three checked-in benchmark programs use mock/synthetic plugins. The two
 targets `bench_image_analysis` and `bench_image_analysis_latency` are registered
@@ -94,16 +95,11 @@ defaults that option to `OFF`. None is real-backend performance evidence.
 
 ## Generated Doxygen Inventory
 
-`src/image_analysis/DOXYGEN.md` is a generated snapshot dated 2026-09-20 and
-still points to `C:\Projects\ThemisDB\.tmp\module_doxygen_global_e2e\...`, a
-stale machine-local XML/warnings directory. The generator script
-`scripts/generate_module_doxygen_xml.py` is present, but the `doxygen`
-executable is unavailable on `PATH` in this environment. Therefore the
-generated inventory was validated as a scoped file but left unchanged; its
-counts and line references must be treated as historical until regeneration.
-Regenerate in an environment with Doxygen using the script's required
-`--output-root`, `--manifest`, and `--summary-md` arguments plus
-`--modules image_analysis --write-module-markdown`.
+The generated 2026-09-20 `DOXYGEN.md` snapshot was archived because it points
+to a stale machine-local XML/warnings directory. Regenerate module Doxygen from
+the configured workflow or with `scripts/generate_module_doxygen_xml.py` before
+claiming direct symbol coverage; do not restore the historical generated file
+as active module evidence.
 
 ## Recommended Actions
 

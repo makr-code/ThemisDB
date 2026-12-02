@@ -8,6 +8,14 @@ AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Team"
+Source_Level: "level1"
+SOT_Domain: "module-behavior"
+Canonical_Sources:
+  - "src/onnx_clip/onnx_clip_plugin.cpp"
+  - "src/onnx_clip/onnx_clip_plugin.h"
+  - "tests/onnx_clip/CMakeLists.txt"
+  - "benchmarks/onnx_clip/CMakeLists.txt"
+Related_Issue: "#8127"
 ---
 
 # ONNX CLIP Production Requirements
@@ -119,3 +127,21 @@ bytes and mock files do not establish production inference quality.
 For detailed requirements by contract area, see
 [`API.md`](./API.md), [`IMPLEMENTATION.md`](./IMPLEMENTATION.md),
 [`OPERATIONS.md`](./OPERATIONS.md), and [`TRUST.md`](./TRUST.md).
+
+## Governance and validation evidence
+
+- Keep this file, [`README.md`](./README.md),
+  [`ARCHITECTURE.md`](./ARCHITECTURE.md), and [`ROADMAP.md`](./ROADMAP.md)
+  synchronized with the source-local declaration and implementation. Do not
+  treat historical delivery reports as current requirements; phase reports and
+  generated gap snapshots belong under [`archive/`](./archive/).
+- Validate the public-contract evidence with:
+
+  ```bash
+  python scripts/check_module_direct_doxygen.py --module onnx_clip
+  ctest --preset windows-release -R 'onnx_clip' --output-on-failure
+  ```
+
+- A green focused-test result proves only the exercised reference contract. It
+  does not close the learned-inference acceptance gates above, and a missing
+  Windows build tree is an unavailable-lane result rather than passing evidence.

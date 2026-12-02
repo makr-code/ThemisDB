@@ -52,23 +52,27 @@ The `PluginConfig` consumed by `initialize()` currently reads:
 | Key | Type | Default | Behavior |
 |---|---|---|---|
 | `model.name` | string | `clip-vit-base-patch32` | Model label reported in results/statistics |
-| `model.embedding_dim` | integer | `512` | Embedding dimension; invalid or non-positive values fall back to `512` |
-| `max_batch_size` | integer | `16` on CPU, `64` otherwise | Upper bound for sub-batch splitting in `generateEmbeddingBatch()` |
+| `model.embedding_dim` | integer | `512` | Embedding dimension; present values must be in the inclusive range 1–16384 |
+| `max_batch_size` | integer | `16` | Upper bound for sub-batch splitting; present values must be in the inclusive range 1–4096 |
 | `model.path` | string | empty | Optional model file path used for integrity verification |
 | `model.expected_sha256` | string | empty | If set together with `model.path`, `initialize()` verifies the file hash and fails on mismatch |
 | `enable_mmap_loading` | boolean | `false` | Top-level option to attempt a read-only mapping; mapped bytes are not used for inference |
+| `limits.max_image_bytes` | integer | `67108864` | Per-image payload bound; valid range 1–67108864 |
+| `limits.max_text_bytes` | integer | `1048576` | Per-text payload bound; valid range 1–1048576 |
+| `limits.max_batch_items` | integer | `65536` | Total batch-item bound; valid range 1–65536 |
 
 ## Runtime Behavior, Errors, and Limits
 
 - `BackendType::AUTO` resolves to `CPU` in the current portable implementation.
-- Backend enum values other than `AUTO` are stored as labels; the implementation
-  does not probe or execute those providers.
+- Initialization accepts only CPU/AUTO; other backend enum values reject.
+  Reload accepts only the `cpu` and `auto` configuration strings.
 - `generateEmbeddingBatch()` preserves input order and processes items in sub-batches up to `max_batch_size`; it does not issue a single native batched ONNX call yet.
 - Empty image payloads return `EmbeddingResult{success=false, error_message="Image data is empty"}`.
 - Empty text input returns `EmbeddingResult{success=false, error_message="Text input is empty"}`.
 - Calling embedding APIs before `initialize()` returns `success=false` results and increments error counters.
 - Statistics include readiness, backend, model name, `max_batch_size`, totals for image/text/batch calls, and Prometheus-style counters.
-- Model-hash verification succeeds via OpenSSL when available; without OpenSSL, `setModelHashFn()` can inject a verifier and otherwise the check is skipped.
+- A configured expected digest fails closed when OpenSSL is unavailable unless
+  `setModelHashFn()` has installed a usable verifier.
 
 ## Usage
 
@@ -109,9 +113,9 @@ target_include_directories(your_target PRIVATE
 
 ## Troubleshooting
 
-- **A non-CPU backend was requested**: the enum is stored and reported, but does not enable provider inference in the current implementation.
+- **A non-CPU backend was requested**: initialization or reload rejects the request and leaves the last published state unchanged.
 - **`generateEmbeddingBatch()` is slower than expected for large batches**: the module currently sub-splits into sequential batches; see `FUTURE_ENHANCEMENTS.md` for the native-batch follow-up.
-- **Integrity verification does not run in local builds**: set `model.path` and `model.expected_sha256`, then ensure OpenSSL is available or register `setModelHashFn()` in non-OpenSSL builds.
+- **Integrity verification fails in local builds**: set `model.path` and `model.expected_sha256`, then ensure OpenSSL is available or register `setModelHashFn()` before initializing a non-OpenSSL build.
 
 ## See Also
 
