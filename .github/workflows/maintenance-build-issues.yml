@@ -444,6 +444,50 @@ jobs:
             echo "state_snapshot_b64=$(base64 -w 0 /tmp/aggregated-error-state.json)" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Extract actionable CI failure evidence
+        id: evidence
+        if: steps.fetch.outputs.has_artifacts == 'true'
+        shell: bash
+        env:
+          LOG_DIR: /tmp/error-artifacts
+          OUT_MD: /tmp/ci-failure-issue.md
+          OUT_JSON: /tmp/ci-failure-report.json
+          WORKFLOW: ${{ github.event.workflow_run.name || github.workflow }}
+          RUN_URL: ${{ github.event.workflow_run.html_url || format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: node "${{ github.workspace }}/.github/scripts/ci-failure-report.js"
+
+      - name: Compute failure issue title
+        id: failure-title
+        if: steps.evidence.outputs.actionable == 'true' && steps.evidence.outputs.infra_only != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          FIRST=$(jq -r '.findings[0].message' /tmp/ci-failure-report.json | tr -d '\r' | cut -c1-90)
+          CAT=$(jq -r '.primary_category' /tmp/ci-failure-report.json)
+          echo "title=[CI][${CAT}] ${WORKFLOW_NAME}: ${FIRST}" >> "$GITHUB_OUTPUT"
+        env:
+          WORKFLOW_NAME: ${{ github.event.workflow_run.name || github.workflow }}
+
+      - name: Upsert one issue per failure fingerprint
+        id: failure-issue
+        if: >-
+          steps.evidence.outputs.actionable == 'true' &&
+          steps.evidence.outputs.infra_only != 'true' &&
+          (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
+        uses: ./.github/actions/status-flags-and-issues
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          operation: upsert_issue
+          issue-title: ${{ steps.failure-title.outputs.title }}
+          issue-marker: '<!-- ci-failure:fingerprint:${{ steps.evidence.outputs.primary_fingerprint }} -->'
+          issue-body-file: /tmp/ci-failure-issue.md
+          labels-to-add: ci/failure,ci/${{ steps.evidence.outputs.primary_category }},${{ steps.evidence.outputs.copilot_ready == 'true' && 'status/needs-attention' || 'status/needs-approval' }}
+          source-workflow: ${{ github.workflow }}
+          source-run-id: ${{ github.run_id }}
+          source-sha: ${{ github.sha }}
+
       - name: Classify chronic build error labels
         if: steps.aggregate.outputs.chronic_errors > 0
         id: classify
@@ -596,6 +640,12 @@ jobs:
             echo
             cat "$COMPACT_FILE"
             echo
+            if [ -f /tmp/ci-failure-issue.md ]; then
+              echo "### Verbatim error evidence"
+              echo
+              sed 's/^## /#### /' /tmp/ci-failure-issue.md
+              echo
+            fi
             echo "_Full diagnostics available in the [workflow artifacts](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})._"
             echo
             echo "<details>"

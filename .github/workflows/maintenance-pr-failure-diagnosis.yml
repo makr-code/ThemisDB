@@ -72,6 +72,13 @@ jobs:
           echo "  Run ID           : ${{ github.run_id }}"
           echo "============================================================"
 
+      - name: Checkout default branch (trusted scripts only; PR code is never executed)
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+          sparse-checkout-cone-mode: true
+
       - name: Generate and publish recommend-only diagnosis comment
         id: diagnose
         uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea  # v9.0.0
@@ -155,6 +162,29 @@ jobs:
               return `- ${job.name} (conclusion: ${job.conclusion}, first failed step: ${firstFailedStep}, started: ${started})`;
             });
 
+            const { extractFindings, buildReport } = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/ci-failure-report.js`);
+            const allFindings = [];
+            for (const job of topFailedJobs) {
+              try {
+                const res = await github.request('GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs', {
+                  owner, repo, job_id: job.id,
+                });
+                const failedStep = (job.steps || []).find(st => ['failure', 'timed_out'].includes(st.conclusion || ''));
+                const source = `${job.name}${failedStep ? ' / ' + failedStep.name : ''}`;
+                allFindings.push(...extractFindings(String(res.data), source));
+              } catch (e) {
+                core.warning(`Could not read logs for job ${job.id}: ${e.message}`);
+              }
+            }
+            const report = buildReport(allFindings, { maxFindings: 3 });
+            const fenceTicks = '`'.repeat(3);
+            const evidenceLines = report.findings.flatMap((f, i) => [
+              `**${i + 1}. ${f.category}${f.file ? ` - \`${f.file}${f.line ? ':' + f.line : ''}\`` : ''}** (x${f.count}, from \`${f.source}\`)`,
+              `${fenceTicks}text`,
+              f.excerpt.split(fenceTicks).join("'''").slice(0, 1500),
+              fenceTicks,
+            ]);
+
             const shortSha = (run.head_sha || '').slice(0, 8) || 'n/a';
             const workflowName = run.name || 'Unknown Workflow';
             const dryRun = context.eventName === 'workflow_dispatch' && process.env.DRY_RUN === 'true';
@@ -176,6 +206,9 @@ jobs:
               `Branch: ${run.head_branch || 'n/a'}`,
               `Commit: ${shortSha}`,
               '',
+              ...(report.actionable
+                ? ['Fehlerauszug (woertlich aus den Job-Logs):', '', ...evidenceLines, '']
+                : ['Kein konkreter Fehlerauszug in den Logs gefunden (moeglicherweise Infra, Timeout oder abgebrochen) - siehe Run.', '']),
               'Beobachtung:',
               ...(jobLines.length ? jobLines : ['- Keine fehlgeschlagenen Jobs aus der API abrufbar (moeglicherweise bereits bereinigt).']),
               '',
