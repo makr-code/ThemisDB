@@ -533,6 +533,73 @@ AuthMiddleware::AuthResult AuthMiddleware::validateToken(std::string_view token)
     return AuthResult::InvalidToken();
 }
 
+AuthMiddleware::VerifiedIdentity AuthMiddleware::authenticateCredential(
+    std::string_view scheme, std::string_view credential) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    VerifiedIdentity identity;
+
+    if (scheme == "bearer") {
+        const auto token = tokens_.find(std::string(credential));
+        if (token != tokens_.end()) {
+            identity.valid = true;
+            identity.subject = token->second.user_id;
+            identity.tenant_id = token->second.tenant_id;
+            identity.scopes.assign(
+                token->second.scopes.begin(), token->second.scopes.end());
+            identity.credential_id = identity.subject;
+            return identity;
+        }
+
+        if (jwt_enabled_ && jwt_validator_) {
+            try {
+                const auto claims =
+                    jwt_validator_->parseAndValidate(std::string(credential));
+                identity.valid = true;
+                identity.subject = claims.sub;
+                identity.tenant_id = claims.tenant_id;
+                identity.roles = claims.roles;
+                identity.scopes = claims.scopes;
+                identity.credential_id = claims.jti;
+                identity.expires_at = claims.expiration;
+                return identity;
+            } catch (const std::exception&) {
+                metrics_.jwt_validation_failed_total++;
+                metrics_.authz_invalid_token_total++;
+                identity.reason = "Invalid token";
+                return identity;
+            }
+        }
+        identity.reason = "Invalid token";
+        return identity;
+    }
+
+    if (scheme == "api_key" && api_key_enabled_ && api_key_auth_) {
+        try {
+            const auto claims =
+                api_key_auth_->authenticateCombined(std::string(credential));
+            identity.valid = true;
+            identity.subject = claims.principal;
+            identity.tenant_id = claims.tenant_id;
+            identity.roles = claims.roles;
+            identity.scopes = claims.scopes;
+            identity.credential_id = claims.key_id;
+            identity.expires_at = claims.expires_at;
+            return identity;
+        } catch (const auth::AuthException&) {
+            metrics_.authz_invalid_token_total++;
+            identity.reason = "Invalid token";
+            return identity;
+        } catch (const std::exception&) {
+            metrics_.authz_invalid_token_total++;
+            identity.reason = "Authentication provider degraded";
+            return identity;
+        }
+    }
+
+    identity.reason = "Unsupported authentication scheme";
+    return identity;
+}
+
 bool AuthMiddleware::isEnabled() const {
     /**
      * @brief Lock.

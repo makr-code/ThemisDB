@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-05-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -36,38 +36,56 @@ readiness and blockers.
 
 ## In Progress
 
-- [ ] **P0: Authenticate the Protobuf wire session before dispatch**
-  (Target: v2.5.0). `WireProtocolSession::handle_auth_response` accepts any
-  nonempty supplied username and sets `authenticated_`; the protocol message
-  carries username and namespace, not verified credentials. An enabled,
-  configured session can then call injected query or other backend callbacks.
-  Keep this listener disabled or restrict access at a trusted ingress until
-  real authentication and per-operation/tenant authorization are enforced.
-  Define trusted principal propagation to callbacks, credential rotation and
-  revocation, missing-provider and authentication-disabled behavior; review
-  protocol compatibility and migration before changing the wire contract.
+- [~] **P0: Authenticate and authorize the Protobuf wire session before dispatch**
+  (Target: v2.5.0). Authentication version `1` requires a nonempty credential
+  envelope, trusted encrypted ingress attestation, a configured verifier, and
+  a provider-derived tenant-bound principal. Protected operations then require
+  an explicit authorization decision before backend dispatch. Legacy
+  username/namespace-only assertions remain rejected. Listener-owned TLS and
+  mTLS are now available with pre-start certificate validation, TLS 1.2
+  minimum, bounded handshakes, no plaintext downgrade, and atomic fail-safe
+  certificate-context reload for new sessions. Remaining work is deployed
+  certificate/credential rotation scheduling and operational CRL/credential
+  revocation distribution. An additive `startSecure()` production gate refuses
+  partial listener configuration with an explicit diagnostic before accept.
+  The production admission gate also requires all BPMN start, task-complete,
+  and query context adapters, preventing a secure-labelled listener from
+  exposing known `503` BPMN paths.
+  Explicit endpoint construction now supports configured IPv4/IPv6 listener
+  addresses while retaining the port compatibility overload.
+  Optional mTLS CRL verification now rejects revoked
+  client certificates during handshake when configured.
+  AQL, geo, time-series, and graph
+  now receive an immutable provider-derived request context; legacy
+  context-free callbacks cannot execute authenticated work. Provider-supplied
+  principal expiry is rechecked per operation and an opaque credential
+  identifier is available to authorization adapters for revocation decisions.
+  AQL, geo, time-series, graph, and BPMN paths require context-aware adapters.
   Test real Protobuf frames and configured backends with missing, forged,
   invalid, valid and revoked identities, denied resources and disabled or
   missing dependencies. Assert no backend callback runs on denial. Build
   inclusion and test fixtures do not establish deployment exposure.
-- [ ] **P0: Make canonical module-loader signer policy usable and explicit**
-  (Target: v2.5.0, proposed). In `module_security.cpp` the verifier is
-  constructed from the default policy before later local changes, and no
-  signer-pin provisioning is exposed on the inspected `ModuleLoader` path.
-  `main_server.cpp` passes `require_signature=false` by default when a
-  `modules` block is present, while the verifier rejects disabled
-  verification. Agree the trust owner and pin source, propagate the approved
-  policy to the actual verifier and make invalid/missing configuration
-  operator-visible and fail closed. Preserve the supported API/edition
+- [~] **P0: Make canonical module-loader signer policy usable and explicit**
+  (Target: v2.5.0, proposed). The canonical verifier now initializes its
+  effective policy from
+  `THEMIS_PLUGIN_TRUSTED_SIGNER_FINGERPRINTS` and rejects runtime attempts to
+  disable signature verification or permit unsigned modules. Server defaults
+  are signature-required and unsigned-denied. Remaining work is to agree the
+  trust owner and approved provisioning, validate rotated/invalid pins across
+  supported platforms, and retain operator-visible configuration evidence.
+  Preserve the supported API/edition
   contract and do not add an unsigned fallback.
   Exercise actual `ModuleLoader` and configured server activation with a
   real signed fixture, pinned/unpinned and rotated keys, modified artifacts,
   missing pins, explicit/default settings, and invalid hash manifests.
   Test supported OS/build profiles and confirm denial occurs before activation;
   document separate normal-path revocation limitations and retain run evidence.
+  The loader now verifies trust and a complete configured hash manifest before
+  the first native load, checks ABI compatibility on the newly loaded handle,
+  and preserves active manifest state after invalid replacement attempts.
 - [?] verify loader/signature policy and trust-edge behavior on supported platforms (Target: v2.5.0; execution evidence pending)
 - [?] validate diagnostics consistency across license, verification, and wire runtime stages (Target: v2.5.0; runtime signal evidence pending)
-- [?] establish production-path benchmark guardrails for themis core hot paths (Target: v2.5.0; representative baseline pending)
+- [~] establish production-path benchmark guardrails for themis core hot paths (Target: v2.5.0; one diagnostic Linux TLS run captured, representative release baseline pending)
 
 ## Planned Features
 
@@ -171,7 +189,9 @@ The plan applies research methods to this module; the cited work does not establ
 - **Primary trade-off:** realistic integration evidence is slower and hardware-sensitive, but synthetic throughput cannot validate loader, socket, trust-store, or operator behavior. Keep microbenchmarks for diagnosis; do not use them as substitutes for release gates.
 - **KPI dashboard:** release-gate mapping completeness; test-matrix pass rate; unexpected activation count (target 0); p50/p95/p99 and error latency; throughput; error rate; resource saturation; resolver time/memory by graph size; soak stalls; successful key-rotation/rollback drills. Numeric service SLOs and hardware limits must be set from representative deployment data before the relevant release gate.
 - **Open assumptions:** supported OS/build-mode matrix; 10,000-session and 10,000-module target workload relevance; signing authority, key revocation, and offline behavior; telemetry/retention ownership; public ABI/wire compatibility requirements and downstream module inventory. No hardware runs, tests, or release artifacts were inspected in this update.
-- **Wiki gap:** `ai_context/developer_llm_wiki/` has no curated themis module page. The 2026-11-02 wiki snapshot reports a non-zero source delta; refresh/index work is a separate follow-up. Module-local sources and root SOT take precedence for this plan.
+- **Wiki context:** `ai_context/developer_llm_wiki/THEMIS.md` records the
+  current contract and evidence boundaries. Generated wiki status remains
+  operational context; module-local sources and root SOT take precedence.
 
 ## Implementation Phases
 
@@ -180,19 +200,19 @@ The plan applies research methods to this module; the cited work does not establ
 - [x] define explicit error taxonomy for license/load/verify incident classes (Target: Q3 2026)
 
 ### Phase 2: Core Implementation
-- [?] verify hardening for loader/verifier and wire-server internals (Target: Q4 2026) — the cited high-cardinality test uses stubs; production-path evidence is pending
-- [?] validate platform-specific load behavior against bounded runtime contracts (Target: Q4 2026) — the cited THSTR-01 fixture does not load a shared library
+- [~] verify hardening for loader/verifier and wire-server internals (Target: Q4 2026) — focused production-path fixture and policy tests added; execution evidence pending
+- [~] validate platform-specific load behavior against bounded runtime contracts (Target: Q4 2026) — signed native fixture added; Linux/Windows execution and release evidence pending
 
 ### Phase 3: Error Handling and Edge Cases
-- [?] verify fail-safe behavior for signature, dependency, and runtime gate faults (Target: Q4 2026) — policy is documented; platform/configuration execution evidence is pending
+- [~] verify fail-safe behavior for signature, dependency, and runtime gate faults (Target: Q4 2026) — pre-open denial, strict manifests, bounded wire failures, and principal/authorization denial paths implemented; execution evidence pending
 - [?] verify diagnostics across license, lifecycle, and wire incident classes (Target: Q4 2026) — runbook mappings exist; live signal coverage is unverified
 
 ### Phase 4: Tests
-- [?] expand production-path regressions for loader/verify and wire-session edge scenarios (Target: Q4 2026) — current stress/soak fixtures are stubs
+- [~] expand production-path regressions for loader/verify and wire-session edge scenarios (Target: Q4 2026) — real signed shared-library and Protobuf frame tests added; the 2026-12-02 Linux diagnostic-profile focused CTest passed 115 wire cases including TLS/mTLS/CRL, reload, no-downgrade, expiry, and authorization; cross-platform/stress/soak evidence remains pending
 - [?] validate deterministic stress behavior against core runtime concurrency (Target: Q4 2026) — existing stub fixtures do not establish runtime concurrency behavior
 
 ### Phase 5: Performance and Hardening
-- [?] lock benchmark-backed release gates for themis core hot paths (Target: Q4 2026; no run artifact was checked)
+- [~] lock benchmark-backed release gates for themis core hot paths (Target: Q4 2026; one diagnostic non-gating TLS run exists, release baseline pending)
 - [?] validate p95/p99 and throughput behavior against release baselines (Target: Q4 2026; no run artifact was checked)
 
 ### Phase 6: Documentation and Acceptance

@@ -19,6 +19,7 @@
 #include "themis/base/module_loader.h"
 #include "acceleration/plugin_security.h"
 #include <spdlog/spdlog.h>
+#include <stdexcept>
 
 namespace themis {
 namespace modules {
@@ -31,23 +32,7 @@ using namespace themis::acceleration;
 
 class ModuleSecurityVerifier::Impl {
 public:
-    Impl() : policy_(), verifier_(policy_) {
-#ifdef NDEBUG
-        // Production: Require signature verification
-        policy_.requireSignature = true;
-        policy_.allowUnsigned = false;
-        policy_.verifyFileHash = true;
-        policy_.checkRevocation = true;
-        policy_.minTrustLevel = PluginTrustLevel::TRUSTED;
-#else
-        // Development: Allow unsigned modules for testing
-        policy_.requireSignature = false;
-        policy_.allowUnsigned = true;
-        policy_.verifyFileHash = true;
-        policy_.checkRevocation = false;
-        policy_.minTrustLevel = PluginTrustLevel::UNTRUSTED;
-#endif
-
+    Impl() : policy_(makePolicy()), verifier_(policy_) {
         spdlog::info("ModuleSecurityVerifier initialized (Production mode: {})",
                      policy_.requireSignature);
     }
@@ -89,6 +74,10 @@ public:
      * @details Calls: updatePolicy().
      */
     void setRequireSignature(bool require) {
+        if (!require) {
+            throw std::invalid_argument(
+                "Module signature verification cannot be disabled");
+        }
         policy_.requireSignature = require;
         verifier_.updatePolicy(policy_);
     }
@@ -99,6 +88,10 @@ public:
      * @details Calls: updatePolicy().
      */
     void setAllowUnsigned(bool allow) {
+        if (allow) {
+            throw std::invalid_argument(
+                "Unsigned module loading is not supported");
+        }
         policy_.allowUnsigned = allow;
         verifier_.updatePolicy(policy_);
     }
@@ -124,6 +117,13 @@ public:
     }
 
 private:
+    static PluginSecurityPolicy makePolicy() {
+        PluginSecurityPolicy policy;
+        policy.trustedSignerFingerprints =
+            pluginSignerFingerprintsFromEnvironment();
+        return policy;
+    }
+
     PluginSecurityPolicy   policy_;
     PluginSecurityVerifier verifier_;
 };

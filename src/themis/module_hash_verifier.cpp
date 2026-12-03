@@ -22,9 +22,11 @@
 #include <openssl/evp.h>
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
+#include <utility>
 
 namespace themis {
 namespace modules {
@@ -137,17 +139,38 @@ bool ModuleHashVerifier::loadManifest(const std::string& manifestPath) {
             return false;
         }
 
-        manifest_.clear();
+        if (j.empty()) {
+            spdlog::error(
+                "ModuleHashVerifier::loadManifest: '{}' contains no module entries",
+                manifestPath);
+            return false;
+        }
+
+        std::map<std::string, std::string> parsed_manifest;
         for (auto& [name, value] : j.items()) {
             if (!value.is_string()) {
-                spdlog::warn(
-                    "ModuleHashVerifier::loadManifest: skipping non-string "
-                    "value for key '{}'",
+                spdlog::error(
+                    "ModuleHashVerifier::loadManifest: non-string hash for key '{}'",
                     name);
-                continue;
+                return false;
             }
-            manifest_[name] = value.get<std::string>();
+            const auto hash = value.get<std::string>();
+            const bool valid_hash =
+                hash.size() == 64 &&
+                std::all_of(hash.begin(), hash.end(),
+                            [](unsigned char ch) {
+                                return (ch >= '0' && ch <= '9') ||
+                                       (ch >= 'a' && ch <= 'f');
+                            });
+            if (name.empty() || !valid_hash) {
+                spdlog::error(
+                    "ModuleHashVerifier::loadManifest: invalid module/hash entry for '{}'",
+                    name);
+                return false;
+            }
+            parsed_manifest.emplace(name, hash);
         }
+        manifest_ = std::move(parsed_manifest);
 
         spdlog::info(
             "ModuleHashVerifier::loadManifest: loaded {} entries from '{}'",
@@ -270,4 +293,3 @@ void ModuleHashVerifier::clearManifest() {
 
 } // namespace modules
 } // namespace themis
-

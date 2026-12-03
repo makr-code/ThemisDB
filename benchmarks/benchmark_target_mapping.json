@@ -1486,11 +1486,21 @@
     },
     "themis": {
       "TH-1": {
-        "label": "Module load (SHA-256 + dlopen) <= 50 ms (NVMe)",
+        "label": "Canonical ModuleLoader unsigned fixture denial before native open",
+        "category": "non_slo_extra",
+        "primary_benchmark": "BM_ModuleLoader_DenialBeforeNativeOpen",
+        "file": "bench_themis_core.cpp",
+        "status": "mapped",
+        "gate_eligible": false,
+        "evidence_note": "Production-path denial diagnostic; not a successful signed-load SLO."
+      },
+      "TH-1D": {
+        "label": "Direct SHA-256 + OS dlopen diagnostic",
         "category": "non_slo_extra",
         "primary_benchmark": "BM_ModuleLoad_WithHashVerify",
         "file": "bench_themis_core.cpp",
-        "status": "mapped"
+        "status": "mapped",
+        "gate_eligible": false
       },
       "TH-2": {
         "label": "getBuildConfiguration() cold <= 1 ms, warm <= 10 us",
@@ -1507,11 +1517,22 @@
         "status": "mapped"
       },
       "TH-4": {
-        "label": "Wire-Server >= 10k concurrent sessions, p99 opcode dispatch <= 1 ms",
+        "label": "Wire synthetic/UDP opcode-dispatch diagnostic",
         "category": "non_slo_extra",
         "primary_benchmark": "BM_WireServer_ConcurrentSessions_10k",
         "file": "bench_themis_core.cpp",
-        "status": "mapped"
+        "status": "mapped",
+        "gate_eligible": false,
+        "evidence_note": "Not a TCP/TLS authenticated-session benchmark."
+      },
+      "TH-4A": {
+        "label": "Canonical wire server TLS handshake + framed ping diagnostic",
+        "category": "non_slo_extra",
+        "primary_benchmark": "BM_WireServer_TLSHandshakePing",
+        "file": "bench_themis_core.cpp",
+        "status": "mapped",
+        "gate_eligible": false,
+        "evidence_note": "Real TCP/TLS canonical listener path; requires THEMIS_BENCH_WIRE_TLS_CERT/KEY and representative repeated baselines before release gating."
       },
       "TH-5": {
         "label": "edition_manager.isFeatureEnabled() <= 100 ns hot-path",

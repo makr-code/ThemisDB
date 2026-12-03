@@ -746,6 +746,46 @@ TEST_F(ApiKeyMiddlewareTest, ValidateToken_ValidCombinedKey) {
     EXPECT_EQ(result.tenant_id, "tenant-1");
 }
 
+TEST_F(ApiKeyMiddlewareTest, AuthenticateCredential_PreservesApiKeyIdentity) {
+    auto identity = auth_.authenticateCredential(
+        "api_key", "sk_alice.secret-alice");
+    ASSERT_TRUE(identity.valid);
+    EXPECT_EQ(identity.subject, "alice@example.com");
+    EXPECT_EQ(identity.tenant_id, "tenant-1");
+    EXPECT_EQ(identity.credential_id, "sk_alice");
+    EXPECT_EQ(identity.expires_at, std::chrono::system_clock::time_point{});
+    EXPECT_THAT(identity.roles, ElementsAre("user"));
+    EXPECT_THAT(
+        identity.scopes,
+        UnorderedElementsAre("data:read", "data:write"));
+}
+
+TEST_F(ApiKeyMiddlewareTest, AuthenticateCredential_StaticBearerPreservesScopes) {
+    AuthMiddleware::TokenConfig token;
+    token.token = "plain-bearer-token";
+    token.user_id = "bearer-user";
+    token.tenant_id = "tenant-bearer";
+    token.scopes = {"metrics:read", "data:read"};
+    auth_.addToken(token);
+
+    const auto identity =
+        auth_.authenticateCredential("bearer", token.token);
+    ASSERT_TRUE(identity.valid);
+    EXPECT_EQ(identity.subject, "bearer-user");
+    EXPECT_EQ(identity.tenant_id, "tenant-bearer");
+    EXPECT_EQ(identity.credential_id, "bearer-user");
+    EXPECT_THAT(
+        identity.scopes,
+        UnorderedElementsAre("metrics:read", "data:read"));
+}
+
+TEST_F(ApiKeyMiddlewareTest, AuthenticateCredential_UnsupportedSchemeFailsClosed) {
+    const auto identity =
+        auth_.authenticateCredential("username", "alice@example.com");
+    EXPECT_FALSE(identity.valid);
+    EXPECT_EQ(identity.reason, "Unsupported authentication scheme");
+}
+
 TEST_F(ApiKeyMiddlewareTest, ValidateToken_WrongSecret) {
     auto result = auth_.validateToken("sk_alice.wrong-secret");
     EXPECT_FALSE(result.authorized);

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-07"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -32,9 +32,73 @@ Human_Author: "unknown"
 > `test_themis_core_grpc_service_bridge.cpp`,
 > `test_themis_highcardinality_stress.cpp`,
 > `test_themis_integration.cpp`, and
-> `test_themis_wire_protocol_server.cpp`.
-> No build, test, or benchmark execution was performed for this documentation
-> review. The detailed sections below are the dated 2026-08-07 historical
+> `test_themis_wire_protocol_server.cpp`. A
+> `themis_test_module_security_fixture` shared-library target is additionally
+> registered to observe whether native constructors execute before or after
+> trust admission.
+>
+> **Focused validation attempt (2026-12-01):** documentation metadata tests
+> passed (`13/13`). A diagnostic CMake configure with tests enabled was
+> attempted with `THEMIS_ALLOW_MISSING_ROCKSDB=ON`,
+> `THEMIS_DIAGNOSTIC_MODE=ON`, and an empty `CMAKE_TOOLCHAIN_FILE`; configuration
+> stopped because `fmt` was unavailable. Dependency installation could not be
+> performed in the sandbox. Therefore the current commit has no completed C++
+> build or CTest evidence. The added focused tests remain registered through
+> the existing module glob. Subsequent continuation added signed fixture and
+> real Protobuf credential/authorization tests; no C++ execution result was
+> available in the local environment. The native fixture itself was compiled
+> standalone with C++20 GCC, confirming its translation unit is valid.
+> A further continuation (2026-12-02) added source-level C++ tests to
+> `tests/themis/test_themis_wire_protocol_server.cpp`:
+> `WireProtocolV1ThemisAuth.AlreadyExpiredProviderCredentialIsRejected`
+> (a provider-returned credential that is already expired is denied with
+> `0x0401` and leaves the session unauthenticated with no principal),
+> `WireProtocolV1ThemisAuth.ExpiryBetweenAuthenticationAndOperationClearsIdentity`
+> (after successful authentication, expiry before the next protected AQL
+> operation clears the identity and produces zero authorization and zero AQL
+> backend callbacks), and an assertion in
+> `WireProtocolV1ThemisAuth.VersionedCredentialAuthenticatesThenDenialBlocksBackend`
+> that the authorization callback receives the opaque `credential_id`
+> (`credential-19`) on each request. These tests are registered by the existing
+> `test_*.cpp` glob in `tests/themis/CMakeLists.txt` (source registration only).
+> They have NOT been built or executed; no compile, CTest, or pass/fail result
+> exists for them. This evidence makes no claim of TLS implementation or live
+> credential revocation; expiry is checked only against the provider-supplied
+> expiry timestamp.
+> A later continuation added a canonical `ModuleLoader` denial benchmark and
+> reclassified direct OS loading plus synthetic/UDP wire dispatch as
+> non-gating diagnostics. No representative benchmark run was produced in
+> this environment.
+>
+> **Focused wire build evidence (2026-12-02):** a fresh diagnostic modular
+> configure completed. The focused wire CMake target was then isolated to its
+> production wire implementation, generated Protobuf, GTest, OpenSSL,
+> Protobuf, fmt, JSON, Boost, and thread dependencies instead of linking the
+> unrelated monolithic module fanout.
+> `cmake --build /tmp/themis-wire-tls-evidence
+> --target module_themis_test_themis_wire_protocol_server_focused -j2`
+> completed successfully. The registered CTest
+> `test_themis_wire_protocol_server_themis_FocusedTests` passed 115 GoogleTest
+> cases in 4.38 seconds after the final isolated-link verification. A later
+> secure-start continuation passed 116 cases in 4.59 seconds after the final
+> atomic-validation fix. The completed secure contract, including all BPMN
+> adapters, passed 118 cases in a fresh run in 4.08 seconds, including
+> credential expiry, TLS, no-downgrade,
+> handshake timeout, certificate reload, mTLS client enforcement, and CRL
+> validation plus complete production-contract admission. This is Linux
+> diagnostic-profile runtime evidence, not
+> cross-platform or release-profile sign-off.
+>
+> **Focused wire benchmark evidence (2026-12-02):** the existing
+> `BM_WireServer_TLSHandshakePing` benchmark built and ran on the canonical
+> loopback TCP/TLS listener with a one-day generated RSA-2048 certificate.
+> Three 20-iteration samples measured 1.321 ms, 1.283 ms, and 1.253 ms
+> real time per handshake plus framed ping (median 1.283 ms, 2.65% CV,
+> approximately 1,348 items/s median). Google Benchmark reported its library
+> build type as `debug`, so this remains non-gating diagnostic evidence rather
+> than release-profile or representative-hardware sign-off.
+> No cross-platform or release-profile test/benchmark sign-off was performed
+> for this documentation review. The detailed sections below are the dated 2026-08-07 historical
 > snapshot; their file sizes, source line counts, target counts, and readiness
 > conclusions are not current evidence.
 
