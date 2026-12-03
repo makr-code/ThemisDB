@@ -26,7 +26,7 @@ const RULES = [
   { category: 'link', re: /undefined reference to|multiple definition of|ld returned \d+ exit status|linker command failed with exit code|cannot find -l\S+|\bLNK\d{4}\b|ld: symbol\(s\) not found|lld: error:|collect2: error/ },
   { category: 'compile', re: /:\d+(:\d+)?: (fatal )?error:|\(\d+(,\d+)?\): (fatal )?error C\d+|\bfatal error: .+: No such file/ },
   { category: 'cmake', re: /CMake Error|Could NOT find|CMake Generate step failed|Configuring incomplete/ },
-  { category: 'test', re: /\[\s+FAILED\s+\]|\*\*\*(Failed|Exception|Timeout)|The following tests FAILED|\b[1-9]\d* tests? failed\b|^\s*(?:FAILED|ERROR)\s+\S+\.py(?:::\S+)*(?:\s|$)|^\s*(?:FAIL|ERROR):\s+test\S*(?:\s|$)|^\s*=+.*\b[1-9]\d* (?:failed|errors?)\b.*=+\s*$/i },
+  { category: 'test', re: /\[\s+FAILED\s+\]|\*\*\*(Failed|Exception|Timeout)|The following tests FAILED|\b[1-9]\d* tests? failed\b|^\s*(?:FAILED|ERROR)\s+\S+\.py(?:::\S+)?(?:\s|$)|^\s*(?:FAIL|ERROR):\s+test\S*(?:\s|$)|^\s*=+.*\b[1-9]\d* (?:failed|errors?)\b.*=+\s*$/i },
   { category: 'package', re: /CPack Error|dpkg-deb: error|rpmbuild: error|\b(candle|light)\.exe\s*:\s*error|WiX.*error|helm.*\bError:|Error: INSTALLATION FAILED|wingetcreate.*(error|failed)/i },
   { category: 'container', re: /ERROR: failed to (solve|build)|docker: Error|manifest unknown|denied: |unauthorized: |buildx failed/ },
   { category: 'deploy', re: /Error from server|rollout .*(failed|timed out)|deployment .*(failed|exceeded)|Unable to deploy/i },

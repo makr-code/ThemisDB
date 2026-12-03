@@ -29,8 +29,10 @@ permissions:
   actions: read
 
 concurrency:
-  group: ci-maintenance-build-issues-${{ github.ref }}
+  # Issue markers are repository-wide, including for manual runs on other refs.
+  group: ci-maintenance-build-issues
   cancel-in-progress: false
+  queue: max
 
 jobs:
   run-summary:
@@ -119,7 +121,7 @@ jobs:
               '### What to do',
               '1. Open the [workflow run](' + runUrl + ') and expand the failed job.',
               '2. Download the `*-errors.json` artifact (if present) for structured error details.',
-              '3. A tracking issue will be created automatically if this error is chronic (≥ 3 occurrences).',
+              '3. Existing chronic-error digests are updated when this error is chronic (≥ 3 occurrences).',
               '',
               '> This comment is updated automatically on each failed run. Resolve the build failure to clear it.',
             ].join('\n');
@@ -162,22 +164,19 @@ jobs:
         with:
           script: |
             const fs = require('fs');
-            const marker = '<!-- ci-build:type:chronic-error-report -->';
+            const { findChronicIssue } = require('./.github/scripts/maintenance-build-failures.js');
             const stateStart = '<!-- ci-build:error-state:v1 -->';
             const stateEnd = '<!-- /ci-build:error-state:v1 -->';
             const outPath = '/tmp/previous-error-state.json';
 
-            const { data: issues } = await github.rest.issues.listForRepo({
+            const issues = await github.paginate(github.rest.issues.listForRepo, {
               owner: context.repo.owner,
               repo: context.repo.repo,
-              state: 'open',
+              state: 'all',
               per_page: 100,
             });
 
-            const chronic = issues.find((issue) => {
-              if (issue.pull_request) return false;
-              return typeof issue.body === 'string' && issue.body.includes(marker);
-            });
+            const chronic = findChronicIssue(issues);
 
             if (!chronic) {
               core.info('No existing chronic error issue found; skipping previous snapshot load.');
@@ -185,6 +184,7 @@ jobs:
               return;
             }
 
+            core.setOutput('issue_number', String(chronic.number));
             const comments = await github.paginate(github.rest.issues.listComments, {
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -254,6 +254,7 @@ jobs:
             const workflows = [
               'Build: Mainline',
               'Build: LLM Inferencing [TinyLlama + doku.db RAG + AdaLoRA]',
+              'Release: Docker Image Consumer',
               'Docker Image CI/CD'
             ];
             const artifactDir = '/tmp/error-artifacts';
@@ -351,6 +352,9 @@ jobs:
                         run_number: run.run_number,
                         workflow: workflowName,
                         created_at: run.created_at,
+                        html_url: run.html_url,
+                        head_sha: run.head_sha,
+                        head_branch: run.head_branch,
                       }, null, 2)
                     );
                     
@@ -384,6 +388,9 @@ jobs:
                       run_number: run.run_number,
                       workflow: workflowName,
                       created_at: run.created_at,
+                      html_url: run.html_url,
+                      head_sha: run.head_sha,
+                      head_branch: run.head_branch,
                     }, null, 2)
                   );
 
@@ -447,46 +454,18 @@ jobs:
       - name: Extract actionable CI failure evidence
         id: evidence
         if: steps.fetch.outputs.has_artifacts == 'true'
-        shell: bash
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea  # v9.0.0
         env:
           LOG_DIR: /tmp/error-artifacts
           OUT_MD: /tmp/ci-failure-issue.md
           OUT_JSON: /tmp/ci-failure-report.json
-          WORKFLOW: ${{ github.event.workflow_run.name || github.workflow }}
-          RUN_URL: ${{ github.event.workflow_run.html_url || format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
-          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
-          BRANCH: ${{ github.event.workflow_run.head_branch }}
-        run: node "${{ github.workspace }}/.github/scripts/ci-failure-report.js"
-
-      - name: Compute failure issue title
-        id: failure-title
-        if: steps.evidence.outputs.actionable == 'true' && steps.evidence.outputs.infra_only != 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          FIRST=$(jq -r '.findings[0].message' /tmp/ci-failure-report.json | tr -d '\r' | cut -c1-90)
-          CAT=$(jq -r '.primary_category' /tmp/ci-failure-report.json)
-          echo "title=[CI][${CAT}] ${WORKFLOW_NAME}: ${FIRST}" >> "$GITHUB_OUTPUT"
-        env:
-          WORKFLOW_NAME: ${{ github.event.workflow_run.name || github.workflow }}
-
-      - name: Upsert one issue per failure fingerprint
-        id: failure-issue
-        if: >-
-          steps.evidence.outputs.actionable == 'true' &&
-          steps.evidence.outputs.infra_only != 'true' &&
-          (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
-        uses: ./.github/actions/status-flags-and-issues
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true }}
         with:
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
-          operation: upsert_issue
-          issue-title: ${{ steps.failure-title.outputs.title }}
-          issue-marker: '<!-- ci-failure:fingerprint:${{ steps.evidence.outputs.primary_fingerprint }} -->'
-          issue-body-file: /tmp/ci-failure-issue.md
-          labels-to-add: ci/failure,ci/${{ steps.evidence.outputs.primary_category }},${{ steps.evidence.outputs.copilot_ready == 'true' && 'status/needs-attention' || 'status/needs-approval' }}
-          source-workflow: ${{ github.workflow }}
-          source-run-id: ${{ github.run_id }}
-          source-sha: ${{ github.sha }}
+          script: |
+            const { run } = require('./.github/scripts/maintenance-build-failures.js');
+            await run({ github, context, core, logDir: process.env.LOG_DIR,
+              outMd: process.env.OUT_MD, outJson: process.env.OUT_JSON,
+              dryRun: process.env.DRY_RUN === 'true' });
 
       - name: Classify chronic build error labels
         if: steps.aggregate.outputs.chronic_errors > 0
@@ -564,51 +543,32 @@ jobs:
               fh.write(f"critical={critical}\n")
           PY
 
-      - name: Ensure single chronic build failure issue
+      - name: Resolve existing chronic build failure issue
         if: >-
           steps.aggregate.outputs.chronic_errors > 0 &&
+          steps.previous-state.outputs.issue_number != '' &&
           (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
         id: chronic-issue
-        uses: ./.github/actions/status-flags-and-issues
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea  # v9.0.0
+        env:
+          ISSUE_NUMBER: ${{ steps.previous-state.outputs.issue_number }}
         with:
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
-          operation: upsert_issue
-          issue-title: '🔴 Chronic Build Failures — Error Report'
-          issue-marker: '<!-- ci-build:type:chronic-error-report -->'
-          issue-body: |
-            <!-- ci-build:type:chronic-error-report -->
-            ## Build Error Aggregation Report
-            
-            **Aggregation Period**: Last ${{ github.event_name == 'workflow_dispatch' && inputs.lookback_minutes || '1440' }} minutes  
-            **Latest Aggregation Run**: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-            
-            ### Debugging Tips
-            1. **Navigate to Actions tab** → Find the failed workflow run
-            2. **Download artifacts**: Look for `*-errors.json` files
-            3. **Review error details**: Each error includes file, line, and message
-            4. **Search codebase**: Find similar issues via grep or IDE symbol search
-            5. **Check CI logs**: Full build logs available in workflow run details
-            
-            ---
-            
-            **Labels**: `${{ steps.classify.outputs.labels }}`  
-            **Critical findings**: `${{ steps.classify.outputs.critical }}`  
-            **Priority**: Address chronic errors immediately  
-            _Neue Build-Fehler werden als Kommentare an dieses Issue angehängt._
-          labels-to-add: ${{ steps.classify.outputs.labels }}
-          source-workflow: ${{ github.workflow }}
-          source-run-id: ${{ github.run_id }}
-          source-sha: ${{ github.sha }}
+          script: |
+            const { resolveChronicIssueForUpdate } = require('./.github/scripts/maintenance-build-failures.js');
+            const number = await resolveChronicIssueForUpdate({ github, repo: context.repo, core,
+              issueNumber: process.env.ISSUE_NUMBER });
+            if (number) core.setOutput('issue_number', String(number));
 
       - name: Normalize chronic build issue labels
         if: >-
           steps.aggregate.outputs.chronic_errors > 0 &&
+          steps.chronic-issue.outputs.issue_number != '' &&
           (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
         uses: ./.github/actions/status-flags-and-issues
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
           operation: replace_status_group
-          issue-number: ${{ steps.chronic-issue.outputs.issue-number }}
+          issue-number: ${{ steps.chronic-issue.outputs.issue_number }}
           labels-to-add: ${{ steps.classify.outputs.labels }}
           status-group: ${{ steps.classify.outputs.status_group }}
           source-workflow: ${{ github.workflow }}
@@ -634,6 +594,7 @@ jobs:
             exit 1
           fi
           {
+            echo "<!-- ci-build:chronic-error-comment -->"
             echo "## 📋 Chronic Build Error Summary"
             echo
             echo "**Run**: [${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) · **SHA**: \`${{ github.sha != '' && github.sha || 'n/a' }}\`"
@@ -662,13 +623,13 @@ jobs:
       - name: Append latest chronic build errors as issue comment
         if: >-
           steps.aggregate.outputs.chronic_errors > 0 &&
+          steps.chronic-issue.outputs.issue_number != '' &&
           (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
         uses: ./.github/actions/status-flags-and-issues
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
           operation: comment_issue
-          issue-number: ${{ steps.chronic-issue.outputs.issue-number }}
-          issue-marker: '<!-- ci-build:chronic-error-comment -->'
+          issue-number: ${{ steps.chronic-issue.outputs.issue_number }}
           issue-body-file: /tmp/chronic-build-error-comment.md
           source-workflow: ${{ github.workflow }}
           source-run-id: ${{ github.run_id }}
@@ -712,6 +673,7 @@ jobs:
           LOOKBACK_MINUTES: ${{ github.event_name == 'workflow_dispatch' && inputs.lookback_minutes || '1440' }}
           TOTAL_ERRORS: ${{ steps.aggregate.outputs.total_errors }}
           CHRONIC_ERRORS: ${{ steps.aggregate.outputs.chronic_errors }}
+          CHRONIC_ISSUE: ${{ steps.previous-state.outputs.issue_number }}
           HAS_ERROR_ARTIFACTS: ${{ steps.fetch.outputs.has_artifacts }}
         run: |
           echo "──────────────────────────────────────────────"
@@ -724,7 +686,7 @@ jobs:
             echo ""
             echo "Aggregated Report:"
             head -50 /tmp/aggregated-errors.md
-            echo "... (see full report in GitHub issue)"
+            echo "... (see full report in workflow artifacts or an existing chronic issue)"
           fi
           {
             echo "## Build Error Aggregation"
@@ -747,7 +709,12 @@ jobs:
               echo "- Labels, issue creation/update, issue comments, Slack/Discord notifications, and dashboard publication: suppressed"
               echo "- Diagnostic metrics artifact: retained for this workflow run"
               if [[ "${CHRONIC_ERRORS:-}" =~ ^[0-9]+$ ]] && (( CHRONIC_ERRORS > 0 )); then
-                echo "- Planned action: upsert the chronic-build issue, normalize its labels, append the current report, and send configured notifications."
+                if [ -n "${CHRONIC_ISSUE}" ]; then
+                  echo "- Planned action: normalize the existing chronic-build issue labels and append the current report."
+                else
+                  echo "- Planned action: no chronic-build issue exists; no digest will be created."
+                fi
+                echo "- Planned action: send configured chronic-error notifications."
               else
                 echo "- Planned action: no chronic-build issue or notification mutation."
               fi

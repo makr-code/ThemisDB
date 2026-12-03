@@ -1453,7 +1453,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
 
         steps = workflow["jobs"]["aggregate-build-errors"]["steps"]
         write_steps = (
-            "Ensure single chronic build failure issue",
+            "Resolve existing chronic build failure issue",
             "Normalize chronic build issue labels",
             "Append latest chronic build errors as issue comment",
             "Send Slack notification for chronic errors",
@@ -1465,6 +1465,13 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             step = next(step for step in steps if step.get("name") == name)
             with self.subTest(step=name):
                 self.assertIn(dry_run_guard, step["if"])
+
+        chronic = next(step for step in steps if step.get("name") == "Resolve existing chronic build failure issue")
+        self.assertIn("steps.previous-state.outputs.issue_number != ''", chronic["if"])
+        self.assertIn("resolveChronicIssueForUpdate", chronic["with"]["script"])
+        evidence = next(step for step in steps if step.get("id") == "evidence")
+        self.assertEqual(evidence["env"]["DRY_RUN"], "${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true }}")
+        self.assertIn("dryRun: process.env.DRY_RUN === 'true'", evidence["with"]["script"])
 
         pr_comment = next(step for step in steps if step.get("name") == "Post build failure comment on triggering PR")
         self.assertIn("github.event_name == 'workflow_run'", pr_comment["if"])
