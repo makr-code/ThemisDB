@@ -83,11 +83,56 @@ ThemisDB is a high-performance multi-model database with native AI/LLM integrati
 
 ## v2.5.0 → v3.0.0 Rollout Evidence Status
 
-The rollout gates are M0 evidence/status reset by **2026-11-20**, v2.5.0 M1 Single-Node RC by **2027-03-31**, v3.0.0 M2 Multi-Node Beta by **2027-06-30**, and M3 GA Single-Node by **2027-06-30 subject to human sign-off**. Their owners, measurable exits, and evidence links are tracked in the [audit roadmap crosswalk](audit/ROADMAP.md#cross-cutting-rollout-evidence-ownership-2026-11-09).
+The rollout targets are M0 evidence/status reset by **2026-11-20**, v2.5.0 M1 Single-Node RC by **2027-03-31**, v3.0.0 M2 Multi-Node Beta by **2027-06-30**, and M3 GA Single-Node by **2027-06-30 subject to human sign-off**. These are planning targets, not a velocity-based forecast or a release commitment; M0 requires rebaselining. Their owners, measurable exits, and evidence links are tracked in the [audit roadmap crosswalk](audit/ROADMAP.md#cross-cutting-rollout-evidence-ownership-2026-11-09).
 
 - Current Wave A, Wave AB, Wave C, and Wave D closure manifests remain **open**. Issue closure or documentation updates do not promote these gates; only fresh, validated evidence can do so.
 - The test-quality baseline is a dated static inventory; coverage remains unavailable. The benchmark matrix is a dated inventory, not performance evidence: its latest recorded CI attempt failed during CMake configuration because RocksDB was unavailable, so benchmarks did not build or run.
 - Q3 pentest findings remain open in the evidence bundle. [#7813](https://github.com/makr-code/ThemisDB/issues/7813) tracks Q3-001, [#7491](https://github.com/makr-code/ThemisDB/issues/7491) owns the distinct RAG Q3-002 upload path, and [#7816](https://github.com/makr-code/ThemisDB/issues/7816) records Q3-003/004 triage without closing either finding. [#7817](https://github.com/makr-code/ThemisDB/issues/7817) separately tracks release-scoped BSI C5 evidence; Wave C/C4 remains gated.
+
+### Core-to-client hardening priorities (source reconciliation 2026-12-02)
+
+Start with a bounded single-node profile; the following is a dependency-aware
+work queue, not evidence that any profile has passed its release gates. Restrict
+potentially unsafe exposed endpoints at a trusted ingress while authorization
+and deployment assumptions are being verified; confirmed security exposure or
+data-loss risk takes precedence over this ordering.
+
+1. **Transaction, storage and server:** reconcile single-owner terminal
+   decisions, RocksDB cleanup outcomes, counters/recovery records and HTTP
+   responses; validate races, retained handles, failures and reopen with real
+   storage and ingress. The current source has outcome-aware finalization and
+   HTTP rollback mappings, plus focused test sources; this reconciliation did
+   not establish their execution or full P0 acceptance. Earlier descriptions
+   of an unconditional HTTP rollback success in the
+   [transaction](src/transaction/ROADMAP.md) and
+   [server](src/server/ROADMAP.md) roadmaps need source and test reconciliation
+   before they are treated as current.
+2. **Storage, index and CDC:** establish commit, index and change-publication
+   boundaries; prove staged checkpoint restore and recovery under failure and
+   restart. A local commit, event capture, remote delivery and ownership
+   cutover are distinct guarantees. See [storage](src/storage/ROADMAP.md),
+   [index](src/index/ROADMAP.md) and [CDC](src/cdc/ROADMAP.md).
+3. **Server, auth, security and cache:** establish trusted principal/tenant
+   propagation and real-ingress authorization. Resolve cache-admin auth
+   wiring and L3 tenant-key isolation, including the caller fingerprint
+   contract; upstream deployment protection has not been established by the
+   source review. See [server](src/server/ROADMAP.md) and
+   [cache](src/cache/ROADMAP.md).
+4. **Query, index and server:** preserve read errors, completeness, limits and
+   cancellation across actual entrypoints. AQL mutation execution remains a
+   prototype pending its storage/atomicity gate; the HTTP AQL query route and
+   GraphQL mutation name must not be interpreted as proof of production DML.
+   See [query](src/query/ROADMAP.md) and its
+   [mutation roadmap](src/query/AQL_MUTATIONS_ROADMAP.md).
+5. **Replication, sharding and CDC:** establish transport, fencing, recovery
+   and cutover with multi-process and network-failure evidence before a
+   multi-node readiness claim. See [replication](src/replication/ROADMAP.md)
+   and [sharding](src/sharding/ROADMAP.md).
+
+The existing Wave 7 baseline, `release_critical` on `develop`, top-risk
+`server`/`llm`/`sharding` sign-offs, and current resilience, security,
+operations and human-approval evidence remain separate GA gates. A checklist
+count or documentation update does not close them.
 
 ### Storage recovery and streaming-ingest follow-up (2026-11-02)
 
@@ -181,18 +226,21 @@ The repository is clearly not a blank or mock project. It contains a substantial
 
 ## Implementation vs Documentation Gap Classification (2026-09-16, source-validated)
 
+This table is a historical assessment; the reconciled entries below and the
+current module roadmaps supersede any older blanket completion claims.
+
 | Module | Status | Classification | Notes & Evidence |
 |---|---|---|---|
 | core | DOC/Evidence Gaps | Mostly DOC / evidence gaps | Runtime adapter registry and plugin loading delivered; remaining items are Wave D operability and refreshed evidence |
 | base | Historical Scanner Noise | Mostly historical scanner noise | `src/base/MODULE_GAPS.md` re-scan shows 0 actionable current gaps; remaining items are documented false positives or follow-up docs |
 | server | Wave 4-A COMPLETE | REMEDIATED 2026-08-31 | gRPC-Web availability contract, RoPE DELETE disablement, MCP stdio self-disable all delivered; remaining: time-series provider DI, Wave 2-A items (see `src/server/ROADMAP.md` line 78+) |
-| query | Phase B COMPLETE | REMEDIATED 2026-09-09 | Thread-safety hardening, federation retry metadata, AQL LLM integration (Phase 1-4), AQL mutations (Phase 1-5), FTS executor backend wiring, phrase/proximity matching, and the ≤100ms-on-100K FTS benchmark gate are now delivered; remaining: cross-feature integration tests and broader representative-hardware baseline refresh — see `src/query/ROADMAP.md` |
-| transaction | Wave A codes COMPLETE | Mostly verification / benchmark evidence | Source code gaps closed per `src/transaction/WAVE_A_CLOSURE_EVIDENCE_BUNDLE.md` (2026-08-24); remaining: representative-hardware CI execution and chaos/recovery determinism evidence |
+| query | Historical Phase B work; DML gate open | Implementation and evidence gaps | FTS work and its historical local benchmark are distinct from AQL mutation production readiness. DML storage/atomicity, read-result and end-to-end gates remain open; see `src/query/ROADMAP.md`. |
+| transaction | Finalization implementation present; acceptance open | Source and evidence reconciliation required | Outcome-aware finalization and focused tests exist in current source; reconcile stale module descriptions and verify the full failure, concurrency, recovery and ingress contract. Historical Wave A evidence is not current P0 closure. |
 | auth | Wave 4-B COMPLETE | REMEDIATED 2026-08-26 | All 14 audit/retry/crypto gaps closed per `src/auth/ROADMAP.md` lines 54-76; v1.3.0 distributed token blacklist complete; remaining: representative-hardware baselines and Wave C benchmark gate evidence |
 | LLM | Wiki Phase A+B COMPLETE | REMEDIATED 2026-08-26 | Wiki Phase A (BM25+HNSW+RRF) and Phase B (RocksDB) both delivered; all STUB removals (P5-L01, P5-L02) complete; remaining: distributed collectives, multi-tenant isolation, and final speculative/TARG cross-module wiring — see `src/llm/ROADMAP.md` line 87+ |
 | RAG / LLM Wiki | LLM Wiki closure unverified | Current source review (2026-11-19) | `src/llm_wiki/ROADMAP.md` describes prototype/pre-production behavior: placeholder ingestion, non-indexed queries, and fixed Wikipedia counts. The referenced `src/llm_wiki/WAVE_B_CLOSURE_EVIDENCE_BUNDLE.md` is absent, so no LLM Wiki Phase A+B closure is claimed. RAG/IndexStore targets remain tracked separately. |
 | GPU/CUDA | CUDA Audit COMPLETE | Source gaps ~70% resolved | CUDA-call audit complete 2026-08-24, RAII guards created (`include/gpu/cuda_raii.h`), 340→~100 unchecked calls remaining per `src/gpu/WAVE_A_CLOSURE_EVIDENCE_BUNDLE.md`; Phase C/D: representative-hardware baselines, break-even benchmarks, and resource exhaustion tests pending Q4 2026 |
-| storage | Phases 1-5 COMPLETE | REMEDIATED 2026-08-03+ | Fail-closed restore hardening, ggml bridge TT registration, `SecuritySignatureManager` null-backend, remote S3/GCS/Azure manifest transport all delivered per `src/storage/ROADMAP.md` Phase 3-5; remaining: ggml allocator/prefetch production wiring and representative-hardware p95/p99 baselines (Target: Q1 2027) |
+| storage | Historical phase work; recovery gates open | Implementation and evidence gaps | Staged, failure-safe checkpoint restore and recovery evidence remain open; source presence and historical phase claims are not a completed restore contract. See `src/storage/ROADMAP.md`. |
 | access_model | Implementation present; validation incomplete | Current source review 2026-11-06 | Phase 5-6 observability and focused test sources are present, but current source does not substantiate the historical GATE-ACM-01..06, p99/RSS, or end-to-end benchmark-pass assertions. Benchmark gate closure and runtime/build/hardware verification require revalidation; the historically referenced `PHASE_5_6_ACCEPTANCE_REPORT.md` is absent. See [`src/access_model/ROADMAP.md`](src/access_model/ROADMAP.md), [`src/access_model/PERFORMANCE_EXPECTATIONS.md`](src/access_model/PERFORMANCE_EXPECTATIONS.md), [`src/access_model/WAVE_B_BENCHMARK_EVIDENCE_BUNDLE.md`](src/access_model/WAVE_B_BENCHMARK_EVIDENCE_BUNDLE.md), [`benchmarks/access_model/bench_access_coordinator_gates.cpp`](benchmarks/access_model/bench_access_coordinator_gates.cpp), and [`tests/access_model/`](tests/access_model/) |
 | **ai** | **Wave A–C COMPLETE, Wave D PLANNED** | **REMEDIATED 2026-09-16** | Wave A (runtime reliability: validation, retry, fail-closed, output-field validation) ✅; Wave B (Self-RAG/RotatE KGC/Multi-Task LoRA) ✅ SIGNED OFF 2026-09-09 (#6286); Wave C (CAI safety/federated learning/graph phase gate) ✅; Wave D (operability: runbook, observability, soak tests, hardware baselines) 🟡 planned Q1 2027 — see `src/ai/WAVE_A_CLOSURE_EVIDENCE_BUNDLE.md`, `src/ai/WAVE_B_CLOSURE_EVIDENCE_BUNDLE.md`, `src/ai/WAVE_C_CLOSURE_EVIDENCE_BUNDLE.md`, `src/ai/WAVE_D_ROADMAP.md` |
 
@@ -209,9 +257,9 @@ The repository is clearly not a blank or mock project. It contains a substantial
 > | Blocker | Impact | Status | Target |
 > |---------|--------|--------|--------|
 > | GPU Phase C CUDA-call closure (340→170 migration) | Phase D blocked; GPU acceleration not recommended for production | CUDA audit complete (2026-08-24); wrapper infrastructure deployed; ~30% reduction estimated. See `src/gpu/GPU_CUDA_REDUCTION_TRACKING.md` (tracking), `src/gpu/WAVE_A_PHASE_IMPLEMENTATION_PLAN.md` (phases), `docs/governance/GPU_SELF_HOSTED_RUNNER_REQUIREMENTS.md` (infrastructure). Target ≥40% reduction; representative-hardware baseline pending `gpu-cuda` runner deployment. | Complete ≥40% reduction + hardware proof by end Q4 2026 |
-> | Transaction representative-hardware / resilience evidence | Cannot treat transaction hardening as release-grade without representative-hardware and chaos/recovery proof | Dedicated Wave-B transaction CI run `34313051247` is green and the canonical representative-hardware baseline has been captured at `benchmarks/wave8/TRANSACTION_BASELINES_LATEST.json` with closure manifest set to `evidence-captured` | Closed in Q4 2026 |
-> | Transaction CI execution evidence (73 Phase 1-3 tests) | Cannot validate recovery/SAGA behavior without CI green evidence | Tests implemented; NO `develop` CI run yet | Run immediately (should have been done 2026-08-31) |
-> | Query FTS executor backend wiring | Q4 deadline at risk (lexer/parser complete; executor not started) | 0% implementation progress | Begin immediately; 4-6 weeks estimated |
+> | Transaction representative-hardware / resilience evidence | Cannot treat transaction hardening as release-grade without representative-hardware and chaos/recovery proof | Historical lane and baseline artifacts do not close current resilience and finalization acceptance; refresh and validate evidence on the target revision. | Open; rebaseline |
+> | Transaction CI execution evidence | Test registration alone does not validate recovery/SAGA or current finalization behavior | Historical CI results do not prove the current revision; focused and release-critical execution must be verified. | Open; rebaseline |
+> | Query execution and DML | Incomplete/error outcomes or prototype DML cannot be advertised as production-ready | FTS executor and historical local benchmark evidence exist; DML and current end-to-end gates remain open. | See query roadmap |
 > | Root ROADMAP sync issues (stale claims and inconsistencies) | GA sign-off decision based on incorrect status claims | Identified in 2026-09-02 validation; corrections in progress | Before Q3 2026 end |
 > | Circular dep resolution (#5039/#5040) | `llm` cannot be compiled independently; `llm`↔`server` and `llm`↔`query` coupling | Open — Wave D | Q1 2027 |
 
@@ -223,7 +271,7 @@ The repository is clearly not a blank or mock project. It contains a substantial
 - [x] `auth` source hardening documentation is current: Phase 1-6 is complete with frozen principal contract, 12 new error codes (9420-9452), RFP/FED/ASY focused tests, and AHP benchmark gates (`src/auth/ROADMAP.md`).
 - [x] `server`, `llm`, and `sharding` top-risk hardening complete: `server` P5-S01/S02 and `llm` P5-L01/P5-L02 delivered and evidence bundled; `sharding` P6 gate integration and sign-off artefacts complete.
 - [~] Wave 8, chaos/fault-injection, sanitizer/recovery, penetration-test, and 99.99% SLA references remain in the release evidence set, but the Q3 pentest workflow produced simulated results only and is not authoritative current pentest evidence; PENTEST-Q3-001 remains HIGH OPEN and PENTEST-Q3-002/003/004 remain OPEN without verified dispositions. The sanitizer bundle at `docs/security/GA_SANITIZER_EVIDENCE_BUNDLE.md` is older v1.9.0 evidence. Wave C remains open; final human sign-off is pending at `docs/governance/GA_PROMOTION_SIGN_OFF.md`.
-- [x] Phase 1-6 execution contract is effectively closed for the transaction lane: representative-hardware and fail-closed recovery evidence have been captured in the dedicated Wave-B transaction workflow, with the canonical baseline artifact at `benchmarks/wave8/TRANSACTION_BASELINES_LATEST.json` and the closure manifest updated to `evidence-captured`.
+- [~] Historical transaction-lane baseline and workflow artifacts exist; current representative-hardware, finalization and fail-closed recovery evidence must be revalidated before lane closure.
 - [x] Tools build-option transition complete: canonical flag for desktop tools is `THEMIS_BUILD_TOOLS` (default `ON`); legacy alias removed.
 - [~] Core-first residual source-gap queue revalidated (2026-09-09): major reductions in Auth, LLM, GPU, and Query modules; dedicated Transaction/GPU CI lanes are green again, and the remaining high-priority items are authoritative GPU representative-hardware artifacts, authoritative Transaction chaos/Phase-4 hardware artifacts, and the cross-module p95/p99 refresh set. Follow-up hardening and benchmarking batches remain scheduled for Q4 2026 after the restored Wave A/B CI-green confirmation. (Target: Q4 2026).
 
@@ -266,7 +314,9 @@ This alignment keeps the parent repository fail-closed and compatibility-only wh
 
 ## Program Execution Model (Wave A → B → C → D)
 
-Execution targets `develop` and must follow strict wave-gate sequencing.
+Execution targets `develop` and follows wave-gate closure sequencing. This
+does not defer urgent security mitigation or the core-to-client implementation
+work above until a later wave; promotion still requires every applicable gate.
 
 ### Wave Closure Implementation Contract (2026-09-12)
 
@@ -304,8 +354,8 @@ This execution contract is the active implementation sequence to close hardening
 - [~] **Supporting Modules:** Process (Phase 1-6 ✅ 2026-08-06, production-ready), Failover (Phase 2+3 implementation delivered; production readiness remains blocked by missing DR/spare adapters and persistent metadata), Updates (Phase 2-3 ✅ 2026-08-06, Phase 6 scheduled Q4 2026, Phase 4-5 in progress) — see respective module ROADMAP.md files for current edge-case and stress-coverage status
 
 ### Wave A Exit Criteria (Gate to Wave B)
-- [x] Deterministic chaos evidence is complete for transaction/sharding/replication recovery and failover paths (Target: Q4 2026) — ✅ COMPLETE 2026-09-02
-- [x] Fail-closed behavior is verified for all distributed and acceleration paths in scope (Target: Q4 2026) — ✅ COMPLETE 2026-09-02
+- [~] Revalidate deterministic chaos evidence for transaction/sharding/replication recovery and failover on the target revision; the 2026-09-02 closure was historical and does not establish current multi-process failure acceptance (Target: Q4 2026).
+- [~] Revalidate fail-closed behavior for distributed and acceleration paths in scope; the 2026-09-02 report does not establish all current paths (Target: Q4 2026).
 - [~] `release_critical` CI is green on `develop` for all Wave A impacted modules (Target: Q4 2026) — ✅ Sharding/Replication/Voice/Failover PASS; Transaction/GPU **PENDING Sept 3** (CI commands ready in COMPLETION PLAN)
 - [~] Representative-hardware p95/p99 baselines are refreshed for sharding, replication, GPU, voice, and transaction (Target: Q4 2026) — CPU-only baseline ready; GPU decision pending Sept 5; see COMPLETION SUMMARY
 
@@ -768,7 +818,7 @@ production baselines.
 - [x] Require repeatable under-load results before marking any optimisation production-ready — Wave 7 endurance-soak and degradation-fault-recovery suites confirm repeatable results (`benchmarks/wave7/bench_w7b_endurance_soak.cpp`, `bench_w7c_degradation_fault_recovery.cpp`) (Target: 2026-09)
 
 ### Phase 3 — Integration and Resilience Proof
-- [x] Keep the `release_critical` pipeline green on every relevant `develop` change — `.github/workflows/gate-pr-core.yml` confirms mandatory non-optional gate (Target: ongoing)
+- [~] Keep the `release_critical` pipeline green on every relevant `develop` change — `.github/workflows/gate-pr-core.yml` defines the gate; current successful execution must be verified separately (Target: ongoing).
 - [x] Retain Wave 5 and Wave 6 as regression protection and add Wave 8 as the next endurance/degradation sign-off tier — Wave 8 (`w8a/w8b/w8c`) wired into `release_critical`; GATE-W8-01..04 all PASS (`benchmarks/wave8/release_gate_manifest_w8.json`) (Target: 2026-09)
 - [x] Add cluster-wide chaos/fault-injection coverage and treat recovery/degradation/endurance scenarios as required sign-off gates — Wave 9 chaos/SLA (`w9a/w9b/w9c`) wired into `release_critical`; GATE-W9-01..06 all PASS; node-rejoin ≤ 2000 µs, RTO ≤ 5000 µs (`benchmarks/wave9/release_gate_manifest_w9.json`) (Target: 2026-09)
 
@@ -779,7 +829,7 @@ production baselines.
 
 ### Phase 5 — Operational Production Readiness
 - [x] Complete observability, auditability, error-classification, and SLO-signal coverage for the release-critical operating path — `src/observability/` module production-ready; Wave 9 SLA measurement and compliance suites (`w9b_sla_measurement_compliance`) active in `release_critical`; `include/observability/` covers distributed tracing, eBPF, alerting, and SLO metrics (Target: 2026-10)
-- [x] Close backup/recovery proof across storage-, sharding-, and replication-adjacent flows — backup/restore integration tests present (`tests/test_backup_manager_enhanced.cpp`, `tests/test_cloud_backup.cpp`); cloud backup callbacks tested; sharding WAL + failover recovery verified in `docs/sharding/SHARDING_P6_CROSS_MODULE_RECOVERY_VERIFICATION.md` (Target: 2026-10)
+- [~] Close backup/recovery proof across storage-, sharding-, and replication-adjacent flows — existing test sources and historical sharding recovery evidence do not establish failure-safe checkpoint restore or current end-to-end recovery. See `src/storage/ROADMAP.md` and the core-to-client queue (Target: rebaseline).
 - [x] Validate the 99.99% uptime SLA with combined load and fault-injection evidence — GATE-W9-04 (RTO ≤ 5000 µs) PASS; GATE-W9-03 (node rejoin ≤ 2000 µs) PASS; Wave 9 chaos/SLA wired into `release_critical` (`benchmarks/wave9/release_gate_manifest_w9.json`) (Target: 2026-10)
 - [x] Finish runbooks, release artefacts, and manual release checklists for human sign-off — `RUNBOOK_W7.md`, `RUNBOOK_W8.md`, `RUNBOOK_W9.md` delivered; `FINAL_GA_READINESS_CHECKLIST.md` with 72 go/no-go gates complete; `docs/governance/GA_PROMOTION_SIGN_OFF.md` Sections 1-8 complete (Target: 2026-10)
 
@@ -1201,7 +1251,7 @@ Decision: `audit/ADR_DIS-05_CANONICAL_2PC_COORDINATOR.md` selects `TwoPhaseCommi
 - [~] Build-reproducibility blockers tracked as DEF-01 (confirmed deferred, not blocking GA)
 
 **Track 1 — AQL 2.0.0 Completion** (🟡 P1, Q3–Q4 2026)
-- [x] AQL Mutations Phases 1–5 complete (2026-07-15); DDL delivered (2026-07-22)
+- [~] Historical AQL mutation phase claims do not establish production DML: the mutation executor remains a prototype pending its storage, atomicity and real-integration gate. Track current acceptance in `src/query/AQL_MUTATIONS_ROADMAP.md`.
 - [~] Geospatial parser wiring: ST_* functions need FILTER/SORT/RETURN context wiring (Target: Q3 2026)
 - [x] FTS query enhancement: phrase/proximity queries; ≤100ms on 100K documents (Target: Q3–Q4 2026) — closed 2026-09-09 via `tests/query/test_fts_executor.cpp` and `benchmarks/rag/bench_fts_phase_b.cpp` (`BM_FtsPhraseQuery/100000 p95_ms=1.3638`, `BM_FtsProximityQuery/100000 p95_ms=1.53029`)
 - [ ] Cross-feature integration tests: 1000+ tests, zero v1.x regressions (Target: Q4 2026)

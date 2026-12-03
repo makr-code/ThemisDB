@@ -43,6 +43,38 @@ class Saga;
 namespace transaction { class SnapshotManager; }
 
 class TransactionManager {
+private:
+    struct OwnerLifetime : std::enable_shared_from_this<OwnerLifetime> {
+        std::mutex mutex;
+        std::condition_variable idle;
+        TransactionManager* manager{nullptr};
+        size_t active_calls{0};
+        bool accepting_calls{true};
+
+        explicit OwnerLifetime(TransactionManager* owner) : manager(owner) {}
+
+        class Call {
+        public:
+            explicit Call(std::shared_ptr<OwnerLifetime> state);
+            ~Call();
+            TransactionManager* get() const noexcept { return manager_; }
+
+            Call(const Call&) = delete;
+            Call& operator=(const Call&) = delete;
+            Call(Call&&) = delete;
+            Call& operator=(Call&&) = delete;
+
+        private:
+            std::shared_ptr<OwnerLifetime> state_;
+            TransactionManager* manager_{nullptr};
+        };
+
+        Call acquireCall();
+        void shutdown();
+    };
+
+    std::shared_ptr<OwnerLifetime> owner_lifetime_;
+
 public:
     using TransactionId = uint64_t;
 
@@ -126,15 +158,14 @@ public:
                     VectorIndexManager& vecIdx,
                     IsolationLevel isolation,
                     LockManager* lock_manager = nullptr,
-                    std::string_view tenant_id = {},
-                    TransactionManager* owner = nullptr);
+                    std::string_view tenant_id = {});
         ~Transaction();
 
         // Keine Kopie, aber Move
         Transaction(const Transaction&) = delete;
         Transaction& operator=(const Transaction&) = delete;
-        Transaction(Transaction&&) noexcept;
-        Transaction& operator=(Transaction&&) noexcept;
+        Transaction(Transaction&&);
+        Transaction& operator=(Transaction&&);
         
         // Transaction metadata
         TransactionId getId() const { return id_; }
@@ -429,6 +460,15 @@ public:
         ExplainResult explain() const;
 
     private:
+        Transaction(TransactionId id,
+                    RocksDBWrapper& db,
+                    SecondaryIndexManager& secIdx,
+                    GraphIndexManager& graphIdx,
+                    VectorIndexManager& vecIdx,
+                    IsolationLevel isolation,
+                    LockManager* lock_manager,
+                    std::string_view tenant_id,
+                    std::shared_ptr<OwnerLifetime> owner_lifetime);
         /**
          * @brief Track Write.
          * @param[in] key Input parameter.
@@ -446,7 +486,7 @@ public:
         Status stageEntityErase(std::string_view table, std::string_view pk,
                                 uint64_t new_version);
         TransactionId id_;
-        TransactionManager* owner_{nullptr};
+        std::shared_ptr<OwnerLifetime> owner_lifetime_;
         RocksDBWrapper& db_;
         SecondaryIndexManager& secIdx_;
         GraphIndexManager& graphIdx_;
@@ -474,6 +514,7 @@ public:
          * @note Exception safety: noexcept.
          */
         void captureDuration() noexcept;
+        void assertMovable() const;
         Status commitOwned();
         RollbackOutcome rollbackOwned();
 

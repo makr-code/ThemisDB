@@ -19,6 +19,17 @@ Status: Active
 
 ## Curated module contexts
 
+### Core-to-client readiness reconciliation (2026-12-02)
+
+The [root hardening queue](../../ROADMAP.md#core-to-client-hardening-priorities-source-reconciliation-2026-12-02)
+prioritizes single-node transaction/storage/server contracts, index and CDC
+publication, trusted ingress and cache isolation, query semantics, then
+distributed failure evidence. Current source includes outcome-aware
+transaction finalization and HTTP rollback mappings; older transaction and
+server roadmap descriptions need reconciliation, and test/GA acceptance is
+not established by source presence. AQL DML remains a prototype. Module
+roadmaps retain detailed tasks, subject to current source verification.
+
 ### Audit diagnostic path contract (SEC-04)
 
 Audit persistence and verification errors identify the affected backend with a

@@ -25,13 +25,25 @@ protected:
     void SetUp() override {
         static std::atomic<uint64_t> sequence{0};
         std::random_device random;
-        const auto nonce = static_cast<uint64_t>(
-            std::chrono::steady_clock::now().time_since_epoch().count());
-        test_dir_ = std::filesystem::temp_directory_path() /
-            ("themis-transaction-finalization-" +
-             std::to_string(nonce) + "-" + std::to_string(random()) + "-" +
-             std::to_string(sequence.fetch_add(1)));
-        std::filesystem::create_directories(test_dir_);
+        for (int attempt = 0; attempt < 100; ++attempt) {
+            const auto nonce = static_cast<uint64_t>(
+                std::chrono::steady_clock::now().time_since_epoch().count());
+            const auto candidate = std::filesystem::temp_directory_path() /
+                ("themis-transaction-finalization-" +
+                 std::to_string(nonce) + "-" + std::to_string(random()) + "-" +
+                 std::to_string(sequence.fetch_add(1)));
+            std::error_code error;
+            if (std::filesystem::create_directory(candidate, error)) {
+                test_dir_ = candidate;
+                owns_test_dir_ = true;
+                break;
+            }
+            ASSERT_FALSE(error)
+                << "Unable to create isolated transaction test directory: "
+                << error.message();
+        }
+        ASSERT_TRUE(owns_test_dir_)
+            << "Unable to allocate a unique transaction test directory";
 
         RocksDBWrapper::Config config;
         config.db_path = test_dir_.string();
@@ -53,11 +65,15 @@ protected:
             db_->close();
         }
         db_.reset();
-        std::error_code ignored;
-        std::filesystem::remove_all(test_dir_, ignored);
+        if (owns_test_dir_) {
+            std::error_code ignored;
+            std::filesystem::remove_all(test_dir_, ignored);
+            owns_test_dir_ = false;
+        }
     }
 
     std::filesystem::path test_dir_;
+    bool owns_test_dir_{false};
     std::shared_ptr<RocksDBWrapper> db_;
     std::unique_ptr<SecondaryIndexManager> secondary_;
     std::unique_ptr<GraphIndexManager> graph_;
@@ -107,6 +123,17 @@ TEST_F(TransactionFinalizationTest, ConcurrentCommitAndRollbackHaveOnePublisher)
     EXPECT_FALSE(manager_->rollbackTransaction(id));
 }
 
+TEST_F(TransactionFinalizationTest, RocksDbRollbackStatusRejectsInactiveTransaction) {
+    auto raw_transaction = db_->beginTransaction();
+    ASSERT_NE(raw_transaction, nullptr);
+    ASSERT_TRUE(raw_transaction->commit());
+
+    EXPECT_FALSE(raw_transaction->rollbackWithStatus());
+    EXPECT_FALSE(manager_->rollbackTransaction(999999));
+    EXPECT_EQ(manager_->rollbackTransactionOutcome(999999),
+              TransactionManager::RollbackOutcome::NotFound);
+}
+
 TEST_F(TransactionFinalizationTest, DirectHandleFinalizationUsesManagerPublication) {
     manager_->enableCrashRecovery((test_dir_ / "recovery.log").string(), false);
     const auto id = manager_->beginTransaction();
@@ -135,6 +162,88 @@ TEST_F(TransactionFinalizationTest, DirectHandleFinalizationUsesManagerPublicati
         manager_->getCrashRecoveryManager()->getMetrics();
     EXPECT_EQ(final_metrics.total_commits_logged, 1u);
     EXPECT_EQ(final_metrics.total_aborts_logged, 1u);
+}
+
+TEST_F(TransactionFinalizationTest, RetainedHandleDoesNotDereferenceDestroyedManager) {
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+
+    manager_.reset();
+
+    EXPECT_TRUE(txn->isFinished());
+    BaseEntity entity("after-manager-shutdown");
+    EXPECT_FALSE(txn->putEntity("users", entity).ok);
+    const auto commit = txn->commit();
+    EXPECT_FALSE(commit.ok);
+    EXPECT_EQ(commit.finalization_outcome,
+              TransactionManager::FinalizationOutcome::LostDecision);
+    EXPECT_EQ(txn->rollbackOutcome(),
+              TransactionManager::RollbackOutcome::CompetingDecision);
+    txn.reset();
+}
+
+TEST_F(TransactionFinalizationTest, ManagerDestructionSerializesWithHandleFinalization) {
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    BaseEntity entity("manager-lifetime-race");
+    entity.setField("value", std::string("committed-or-absent"));
+    ASSERT_TRUE(txn->putEntity("users", entity).ok);
+
+    std::atomic<bool> start{false};
+    TransactionManager::Status result;
+    std::thread finalizer([&] {
+        start.store(true, std::memory_order_release);
+        result = txn->commit();
+    });
+    while (!start.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+    }
+    manager_.reset();
+    finalizer.join();
+
+    EXPECT_TRUE(
+        result.ok ||
+        result.finalization_outcome ==
+            TransactionManager::FinalizationOutcome::LostDecision);
+    txn.reset();
+    if (!result.ok) {
+        EXPECT_FALSE(db_->get("entity:users:manager-lifetime-race"));
+    }
+}
+
+TEST_F(TransactionFinalizationTest, ManagedTransactionsCannotBeMovedOutOfRegistry) {
+    const auto id = manager_->beginTransaction();
+    auto managed = manager_->getTransaction(id);
+    ASSERT_NE(managed, nullptr);
+
+    EXPECT_THROW(
+        {
+            auto moved = std::move(*managed);
+        },
+        std::runtime_error);
+    EXPECT_EQ(managed->getId(), id);
+    EXPECT_FALSE(managed->isFinished());
+
+    auto direct = manager_->begin();
+    EXPECT_THROW(direct = std::move(*managed), std::runtime_error);
+    EXPECT_TRUE(manager_->commitTransaction(id).ok);
+}
+
+TEST_F(TransactionFinalizationTest, DirectTransactionsMoveIdAndStateTogether) {
+    auto target = manager_->begin();
+    auto source = manager_->begin();
+    const auto source_id = source.getId();
+    BaseEntity entity("moved-direct");
+    entity.setField("value", std::string("preserved"));
+    ASSERT_TRUE(source.putEntity("users", entity).ok);
+
+    target = std::move(source);
+
+    EXPECT_EQ(target.getId(), source_id);
+    EXPECT_TRUE(target.commit().ok);
+    EXPECT_TRUE(db_->get("entity:users:moved-direct"));
 }
 
 TEST_F(TransactionFinalizationTest, TimeoutWinnerSerializesAgainstMutation) {

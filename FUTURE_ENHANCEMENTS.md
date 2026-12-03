@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-28"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -25,6 +25,11 @@ Detailed implementation backlogs live close to code and are aggregated in module
 - The planned per-replica Themis WAL consolidation, including the separate
   RocksDB durability boundary and migration gates, is tracked in
   [ROADMAP.md](ROADMAP.md#unified-themis-wal-program-planned-2026-12-01).
+- The near-term core-to-client hardening order and evidence boundaries are
+  tracked in [ROADMAP.md](ROADMAP.md#core-to-client-hardening-priorities-source-reconciliation-2026-12-02).
+  Its single-node-first sequence is a work plan, not a GA forecast; detailed
+  contracts, unresolved source drift and acceptance remain with the linked
+  module roadmaps.
 
 ## Cross-Module LLM Application Interoperability (Proposal)
 

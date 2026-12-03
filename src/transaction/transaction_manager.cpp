@@ -41,11 +41,50 @@ static TransactionManager::Status rollbackOperationError(
     return status;
 }
 
+TransactionManager::OwnerLifetime::Call::Call(
+    std::shared_ptr<OwnerLifetime> state)
+    : state_(std::move(state)) {
+    if (!state_) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    if (state_->accepting_calls && state_->manager) {
+        manager_ = state_->manager;
+        ++state_->active_calls;
+    }
+}
+
+TransactionManager::OwnerLifetime::Call::~Call() {
+    if (!manager_) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    if (state_->active_calls > 0) {
+        --state_->active_calls;
+    }
+    if (state_->active_calls == 0) {
+        state_->idle.notify_all();
+    }
+}
+
+TransactionManager::OwnerLifetime::Call
+TransactionManager::OwnerLifetime::acquireCall() {
+    return Call(shared_from_this());
+}
+
+void TransactionManager::OwnerLifetime::shutdown() {
+    std::unique_lock<std::mutex> lock(mutex);
+    accepting_calls = false;
+    manager = nullptr;
+    idle.wait(lock, [this] { return active_calls == 0; });
+}
+
 TransactionManager::TransactionManager(RocksDBWrapper& db,
                                        SecondaryIndexManager& secIdx,
                                        GraphIndexManager& graphIdx,
                                        VectorIndexManager& vecIdx)
-    : db_(db), secIdx_(secIdx), graphIdx_(graphIdx), vecIdx_(vecIdx) {
+    : owner_lifetime_(std::make_shared<OwnerLifetime>(this)),
+      db_(db), secIdx_(secIdx), graphIdx_(graphIdx), vecIdx_(vecIdx) {
     try {
         deadlock_detector_running_ = true;
         // Create and start deadlock detector thread after run flag is set
@@ -59,6 +98,8 @@ TransactionManager::TransactionManager(RocksDBWrapper& db,
 }
 
 TransactionManager::~TransactionManager() {
+    owner_lifetime_->shutdown();
+
     // Stop deadlock detector thread with proper synchronization
     deadlock_detector_running_ = false;
     
@@ -75,6 +116,50 @@ TransactionManager::~TransactionManager() {
     
     if (deadlock_detector_thread_ && deadlock_detector_thread_->joinable()) {
         deadlock_detector_thread_->join();
+    }
+
+    std::vector<std::pair<TransactionId, std::shared_ptr<Transaction>>> outstanding;
+    {
+        std::lock_guard<std::mutex> lock(sessions_mutex_);
+        outstanding.reserve(active_transactions_.size());
+        for (const auto& [id, txn] : active_transactions_) {
+            outstanding.emplace_back(id, txn);
+        }
+    }
+
+    for (const auto& [id, txn] : outstanding) {
+        try {
+            (void)rollbackTransactionOutcome(id);
+        } catch (const std::exception& e) {
+            THEMIS_ERROR("Transaction {} shutdown finalization failed: {}", id, e.what());
+        } catch (...) {
+            THEMIS_ERROR("Transaction {} shutdown finalization failed", id);
+        }
+
+        if (txn->isFinished()) {
+            continue;
+        }
+
+        std::lock_guard<std::recursive_mutex> operation_lock(txn->operation_mutex_);
+        bool expected = false;
+        if (!txn->finished_.compare_exchange_strong(
+                expected, true, std::memory_order_acq_rel)) {
+            continue;
+        }
+        txn->captureDuration();
+        if (txn->mvcc_txn_ && txn->mvcc_txn_->isActive()) {
+            (void)txn->mvcc_txn_->rollbackWithStatus();
+        }
+        try {
+            if (txn->saga_) {
+                txn->saga_->compensate();
+            }
+        } catch (...) {
+            THEMIS_ERROR("Transaction {} shutdown compensation failed", id);
+        }
+        if (txn->lock_manager_) {
+            txn->lock_manager_->releasePredicateLocks(id);
+        }
     }
 }
 
@@ -482,9 +567,9 @@ TransactionManager::TransactionId TransactionManager::generateTransactionId() {
  */
 TransactionManager::TransactionId TransactionManager::beginTransaction(IsolationLevel isolation) {
     auto txn_id = generateTransactionId();
-    auto txn = std::make_shared<Transaction>(
+    std::shared_ptr<Transaction> txn(new Transaction(
         txn_id, db_, secIdx_, graphIdx_, vecIdx_, isolation,
-        &lock_manager_, std::string_view{}, this);
+        &lock_manager_, std::string_view{}, owner_lifetime_));
     // Inject history/conflict managers so the transaction can record history entries
     // and build conflict artifacts.
     txn->history_mgr_  = history_mgr_;
@@ -530,9 +615,10 @@ TransactionManager::TransactionId TransactionManager::beginTransaction(
     }
 
     auto txn_id = generateTransactionId();
-    auto txn = std::make_shared<Transaction>(txn_id, db_, secIdx_, graphIdx_, vecIdx_,
+    std::shared_ptr<Transaction> txn(new Transaction(
+                                              txn_id, db_, secIdx_, graphIdx_, vecIdx_,
                                               isolation, &lock_manager_,
-                                              std::string(tenant_id), this);
+                                              std::string(tenant_id), owner_lifetime_));
     txn->history_mgr_  = history_mgr_;
     txn->conflict_mgr_ = conflict_mgr_;
     applyDefaultTimeout(*txn);
@@ -630,7 +716,16 @@ TransactionManager::Status TransactionManager::commitTransaction(TransactionId i
             }
             THEMIS_DEBUG("Transaction {} committed (duration: {} ms)", id, txn->getDurationMs());
             if (crash_recovery_mgr_) {
-              crash_recovery_mgr_->logCommit(id);
+                try {
+                    crash_recovery_mgr_->logCommit(id);
+                } catch (const std::exception& e) {
+                    THEMIS_ERROR(
+                        "Transaction {} commit record publication failed: {}",
+                        id, e.what());
+                } catch (...) {
+                    THEMIS_ERROR(
+                        "Transaction {} commit record publication failed", id);
+                }
             }
         } else if (status.finalization_outcome ==
                    FinalizationOutcome::CommitFailedRolledBack ||
@@ -643,7 +738,16 @@ TransactionManager::Status TransactionManager::commitTransaction(TransactionId i
             }
             THEMIS_WARN("Transaction {} commit failed: {}", id, status.message);
             if (crash_recovery_mgr_) {
-              crash_recovery_mgr_->logAbort(id);
+                try {
+                    crash_recovery_mgr_->logAbort(id);
+                } catch (const std::exception& e) {
+                    THEMIS_ERROR(
+                        "Transaction {} abort record publication failed: {}",
+                        id, e.what());
+                } catch (...) {
+                    THEMIS_ERROR(
+                        "Transaction {} abort record publication failed", id);
+                }
             }
         } else {
             THEMIS_ERROR("Transaction {} commit failed with unconfirmed cleanup: {}",
@@ -654,19 +758,27 @@ TransactionManager::Status TransactionManager::commitTransaction(TransactionId i
 
     // Adaptive Deadlock Prevention: feed the predictor with this transaction's
     // lock history so future probability estimates improve over time.
-    if (DeadlockPredictor* dp = deadlock_predictor_.load(std::memory_order_acquire)) {
-        std::vector<std::string> keys;
-        {
-            std::lock_guard<std::mutex> lk(lock_tracking_mutex_);
-            for (const auto& [key, info] : held_locks_) {
-                if (info.holder == id) {
-                  keys.push_back(key);
+    try {
+        if (DeadlockPredictor* dp =
+                deadlock_predictor_.load(std::memory_order_acquire)) {
+            std::vector<std::string> keys;
+            {
+                std::lock_guard<std::mutex> lk(lock_tracking_mutex_);
+                for (const auto& [key, info] : held_locks_) {
+                    if (info.holder == id) {
+                      keys.push_back(key);
+                    }
                 }
             }
+            auto duration_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::milliseconds(txn->getDurationMs()));
+            dp->recordTransaction(id, keys, duration_us);
         }
-        auto duration_us = std::chrono::duration_cast<std::chrono::microseconds>(
-            std::chrono::milliseconds(txn->getDurationMs()));
-        dp->recordTransaction(id, keys, duration_us);
+    } catch (const std::exception& e) {
+        THEMIS_ERROR("Transaction {} commit observation failed: {}",
+                     id, e.what());
+    } catch (...) {
+        THEMIS_ERROR("Transaction {} commit observation failed", id);
     }
 
     return status;
@@ -721,7 +833,16 @@ TransactionManager::rollbackTransactionOutcome(TransactionId id) {
             THEMIS_DEBUG("Transaction {} rolled back (duration: {} ms)",
                          id, txn->getDurationMs());
             if (crash_recovery_mgr_) {
-              crash_recovery_mgr_->logAbort(id);
+                try {
+                    crash_recovery_mgr_->logAbort(id);
+                } catch (const std::exception& e) {
+                    THEMIS_ERROR(
+                        "Transaction {} abort record publication failed: {}",
+                        id, e.what());
+                } catch (...) {
+                    THEMIS_ERROR(
+                        "Transaction {} abort record publication failed", id);
+                }
             }
         } else {
             THEMIS_ERROR("Transaction {} rollback cleanup was not confirmed", id);
@@ -730,22 +851,30 @@ TransactionManager::rollbackTransactionOutcome(TransactionId id) {
     }
 
     // Adaptive Deadlock Prevention: record rolled-back transaction's pattern.
-    if (DeadlockPredictor* dp = deadlock_predictor_.load(std::memory_order_acquire)) {
-        std::vector<std::string> keys;
-        {
-            std::lock_guard<std::mutex> lk(lock_tracking_mutex_);
-            for (const auto& [key, info] : held_locks_) {
-                if (info.holder == id) {
-                  keys.push_back(key);
+    try {
+        if (DeadlockPredictor* dp =
+                deadlock_predictor_.load(std::memory_order_acquire)) {
+            std::vector<std::string> keys;
+            {
+                std::lock_guard<std::mutex> lk(lock_tracking_mutex_);
+                for (const auto& [key, info] : held_locks_) {
+                    if (info.holder == id) {
+                      keys.push_back(key);
+                    }
                 }
             }
+            auto duration_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::milliseconds(txn->getDurationMs()));
+            dp->recordTransaction(id, keys, duration_us);
         }
-        auto duration_us = std::chrono::duration_cast<std::chrono::microseconds>(
-            std::chrono::milliseconds(txn->getDurationMs()));
-        dp->recordTransaction(id, keys, duration_us);
+    } catch (const std::exception& e) {
+        THEMIS_ERROR("Transaction {} rollback observation failed: {}",
+                     id, e.what());
+    } catch (...) {
+        THEMIS_ERROR("Transaction {} rollback observation failed", id);
     }
 
-    return RollbackOutcome::RolledBack;
+    return outcome;
 }
 
 bool TransactionManager::rollbackTransaction(TransactionId id) {
@@ -1126,9 +1255,22 @@ TransactionManager::Transaction::Transaction(TransactionId id,
                                              VectorIndexManager& vecIdx,
                                              IsolationLevel isolation,
                                              LockManager* lock_manager,
-                                             std::string_view tenant_id,
-                                             TransactionManager* owner)
-    : id_(id), owner_(owner), db_(db), secIdx_(secIdx), graphIdx_(graphIdx),
+                                             std::string_view tenant_id)
+    : Transaction(id, db, secIdx, graphIdx, vecIdx, isolation,
+                  lock_manager, tenant_id, nullptr) {}
+
+TransactionManager::Transaction::Transaction(
+    TransactionId id,
+    RocksDBWrapper& db,
+    SecondaryIndexManager& secIdx,
+    GraphIndexManager& graphIdx,
+    VectorIndexManager& vecIdx,
+    IsolationLevel isolation,
+    LockManager* lock_manager,
+    std::string_view tenant_id,
+    std::shared_ptr<OwnerLifetime> owner_lifetime)
+    : id_(id), owner_lifetime_(std::move(owner_lifetime)),
+      db_(db), secIdx_(secIdx), graphIdx_(graphIdx),
       vecIdx_(vecIdx), isolation_(isolation),
       start_time_(std::chrono::system_clock::now()),
       lock_manager_(lock_manager),
@@ -1205,9 +1347,17 @@ bool TransactionManager::Transaction::hasWrites() const {
     return !write_set_.empty();
 }
 
-TransactionManager::Transaction::Transaction(Transaction&& other) noexcept
-    : id_(other.id_),
-      owner_(other.owner_),
+void TransactionManager::Transaction::assertMovable() const {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
+    if (owner_lifetime_) {
+        throw std::runtime_error(
+            "Managed Transaction cannot be moved; use TransactionManager finalization");
+    }
+}
+
+TransactionManager::Transaction::Transaction(Transaction&& other)
+    : id_((other.assertMovable(), other.id_)),
+      owner_lifetime_(nullptr),
       db_(other.db_),
       secIdx_(other.secIdx_),
       graphIdx_(other.graphIdx_),
@@ -1229,14 +1379,21 @@ TransactionManager::Transaction::Transaction(Transaction&& other) noexcept
       read_only_(other.read_only_),
       tenant_id_(std::move(other.tenant_id_)) {
     other.finished_.store(true, std::memory_order_release);
-    other.owner_ = nullptr;
     other.lock_manager_ = nullptr;
     other.history_mgr_  = nullptr;
     other.conflict_mgr_ = nullptr;
 }
 
-TransactionManager::Transaction& TransactionManager::Transaction::operator=(Transaction&& other) noexcept {
+TransactionManager::Transaction& TransactionManager::Transaction::operator=(Transaction&& other) {
     if (this != &other) {
+        if (owner_lifetime_ || other.owner_lifetime_) {
+            throw std::runtime_error(
+                "Managed Transaction cannot be moved; use TransactionManager finalization");
+        }
+        std::unique_lock<std::recursive_mutex> left(operation_mutex_, std::defer_lock);
+        std::unique_lock<std::recursive_mutex> right(other.operation_mutex_, std::defer_lock);
+        std::lock(left, right);
+
         if (!finished_.load(std::memory_order_acquire) && mvcc_txn_ && mvcc_txn_->isActive()) {
             mvcc_txn_->rollback();
             saga_->compensate();
@@ -1246,9 +1403,15 @@ TransactionManager::Transaction& TransactionManager::Transaction::operator=(Tran
         }
         // Anmerkung: db_, secIdx_, graphIdx_ sind Referenzen und können nicht erneut gebunden werden.
         // Diese werden in Konstruktor initialisiert und bleiben über Lebensdauer konstant.
+        if (&db_ != &other.db_ || &secIdx_ != &other.secIdx_ ||
+            &graphIdx_ != &other.graphIdx_ || &vecIdx_ != &other.vecIdx_) {
+            throw std::runtime_error(
+                "Transaction move assignment requires identical storage and index owners");
+        }
+        id_ = other.id_;
+        isolation_ = other.isolation_;
+        start_time_ = other.start_time_;
         mvcc_txn_ = std::move(other.mvcc_txn_);
-        owner_ = other.owner_;
-        other.owner_ = nullptr;
         saga_ = std::move(other.saga_);
         savepoints_ = std::move(other.savepoints_);
         write_set_ = std::move(other.write_set_);
@@ -2140,8 +2303,15 @@ std::string TransactionManager::Transaction::checkSerializableWriteConflict(
  * @details Calls: compare_exchange_strong(), Status::Error(), captureDuration(), isActive(), isTimedOut(), THEMIS_WARN(), getDurationMs(), rollback().
  */
 TransactionManager::Status TransactionManager::Transaction::commit() {
-    if (owner_) {
-        return owner_->commitTransaction(id_);
+    if (owner_lifetime_) {
+        auto owner_call = owner_lifetime_->acquireCall();
+        if (auto* owner = owner_call.get()) {
+            return owner->commitTransaction(id_);
+        }
+        auto status = Status::Error(
+            "commit: owning TransactionManager is no longer active");
+        status.finalization_outcome = FinalizationOutcome::LostDecision;
+        return status;
     }
     return commitOwned();
 }
@@ -2269,19 +2439,17 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
                 std::move(conflict_keys)
             );
             status.message += cleanup_ok
-                ? "; rollback cleanup confirmed"
+                ? "; rollback cleanup confirmed, commit outcome is not established"
                 : "; rollback cleanup failed or is unknown";
-            status.finalization_outcome = cleanup_ok
-                ? FinalizationOutcome::CommitFailedRolledBack
-                : FinalizationOutcome::CleanupFailedOrUnknown;
+            status.finalization_outcome =
+                FinalizationOutcome::CleanupFailedOrUnknown;
             return status;
         }
         auto status = Status::Error(cleanup_ok
-            ? "commit: MVCC conflict detected; rollback cleanup confirmed; retry required"
-            : "commit: MVCC conflict detected; rollback cleanup failed or is unknown");
-        status.finalization_outcome = cleanup_ok
-            ? FinalizationOutcome::CommitFailedRolledBack
-            : FinalizationOutcome::CleanupFailedOrUnknown;
+            ? "commit: commit outcome unknown; rollback cleanup confirmed"
+            : "commit: commit outcome and rollback cleanup are unknown");
+        status.finalization_outcome =
+            FinalizationOutcome::CleanupFailedOrUnknown;
         return status;
     }
     
@@ -2306,8 +2474,12 @@ void TransactionManager::Transaction::rollback() {
 
 TransactionManager::RollbackOutcome
 TransactionManager::Transaction::rollbackOutcome() {
-    if (owner_) {
-        return owner_->rollbackTransactionOutcome(id_);
+    if (owner_lifetime_) {
+        auto owner_call = owner_lifetime_->acquireCall();
+        if (auto* owner = owner_call.get()) {
+            return owner->rollbackTransactionOutcome(id_);
+        }
+        return RollbackOutcome::CompetingDecision;
     }
     return rollbackOwned();
 }

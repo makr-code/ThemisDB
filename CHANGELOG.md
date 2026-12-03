@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (Next release in progress)
 
+### Documentation - Core-to-client readiness reconciliation
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- Added the source-backed single-node-first hardening queue and links to its
+  module owners. Distinguished current transaction finalization source from
+  outstanding execution and acceptance evidence, identified stale module
+  descriptions, and corrected historical query, storage and transaction
+  completion claims in the root roadmap. No release gate is closed.
+
 ### Fixed - Audit diagnostic path redaction
 
 <!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
