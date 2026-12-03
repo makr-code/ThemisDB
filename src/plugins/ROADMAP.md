@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-03"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -97,7 +97,11 @@ least-authority execution model and a stable plugin compatibility contract.
   forwarding wrapper. Acceptance: tests cover wrong capability/type,
   duplicate registration, failed initialization, repeated load/unload and
   stale borrowed handles; public API impact and migration are reviewed before
-  implementation.
+  implementation. Inventory `PluginManagerRegistry` and generic
+  `PluginRegistry` consumers separately from manifest loading; assign an
+  explicit owner or deprecate paths without production consumers. Factory
+  callbacks must be safe against registry re-entry, either by invoking them
+  outside registry locks or by proving and testing a non-reentrant contract.
 
 - [ ] **P0: Bind plugin admission to explicit provider/consumer exposure**
   (Target: v2.5.0 policy decision; v3.0.0 implementation, proposed).

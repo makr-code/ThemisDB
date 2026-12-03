@@ -1,8 +1,17 @@
 # themisctl — ThemisDB Unified Management CLI
 
 **Version:** 0.0.2  
-**Last Updated:** 2026-04-04  
-**Status:** ✅ Production-Ready
+**Author:** ThemisDB Contributors
+**Created:** 2026-04-05
+**Last Updated:** 2026-12-03
+**Status:** review
+**AI_Used:** true
+**AI_Models:** unknown
+**AI_Contributor:** GitHub Copilot
+**Human_Review:** false
+**Human_Author:** ThemisDB Contributors
+
+> Exact model backend not verifiable from final document text alone.
 
 ---
 
@@ -170,7 +179,11 @@ themisctl get user:42
 themisctl --json get user:42        # Raw JSON response
 ```
 
-**Output Example:**
+**Current limitation:** Successful bodies are not printed in default mode.
+Use `--json` to display the response until default-mode output is fixed; this
+guide's formatted example below is the intended output after that fix.
+
+**Expected formatted output after the default-output fix:**
 ```
 {
   "id": "user:42",
@@ -223,7 +236,11 @@ themisctl schema users               # Specific table
 themisctl --json schema users        # Raw JSON schema
 ```
 
-**Output Example:**
+**Current limitation:** Successful schema bodies are not printed in default
+mode. Use `--json` to display the response until default-mode output is fixed;
+the formatted example below is the intended output after that fix.
+
+**Expected formatted output after the default-output fix:**
 ```
 Table: users
   Columns:
@@ -237,6 +254,11 @@ Table: users
 ---
 
 ### config
+
+**Current limitation:** `themisctl config validate [key=value ...]` posts to
+`POST /config/validate`, but the production server does not register that
+route, so the command is not usable end to end. See the [root CLI roadmap](../../ROADMAP.md)
+and [server roadmap](../../src/server/ROADMAP.md) for the open integration task.
 
 Read and modify server configuration with hot-reload.
 

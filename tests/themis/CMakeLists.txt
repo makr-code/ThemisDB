@@ -28,18 +28,6 @@ foreach(_src IN LISTS THEMIS_MODULE_TEST_SOURCES)
     )
     if(_stem STREQUAL "test_themis_wire_protocol_server"
        AND THEMIS_WIRE_V1_PROTO_AVAILABLE)
-        add_custom_command(
-            OUTPUT ${WIRE_V1_PROTO_SRC} ${WIRE_V1_PROTO_HDR}
-            COMMAND ${CMAKE_COMMAND} -E make_directory ${WIRE_V1_PROTO_GEN_DIR}
-            COMMAND $<TARGET_FILE:protobuf::protoc>
-                --cpp_out=${WIRE_V1_PROTO_GEN_DIR}
-                --proto_path=${THEMIS_ROOT_DIR}/src/network
-                ${THEMIS_ROOT_DIR}/src/network/themis_wire_v1.proto
-            DEPENDS
-                ${THEMIS_ROOT_DIR}/src/network/themis_wire_v1.proto
-                protobuf::protoc
-            VERBATIM
-        )
         target_sources(${_target} PRIVATE
             ${THEMIS_ROOT_DIR}/src/themis/wire_protocol_server.cpp
             ${WIRE_V1_PROTO_SRC}

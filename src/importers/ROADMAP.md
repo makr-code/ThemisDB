@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-02"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-03"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -83,6 +83,14 @@ behavior or a new universal importer abstraction. Evidence is in the
   and budget exhaustion produce bounded, observable outcomes without
   deadlock; benchmark representative workloads separately, without treating
   source reasoning as throughput evidence. (Target: v2.5.0, Wave 3).
+
+- [ ] **IMP-PC-05 — Authoritative importer provider-to-consumer registration.**
+  Choose one authoritative importer catalog and remove duplicate
+  `WikipediaIngestionPlugin` publication, or explicitly synchronize the
+  registries that remain. Prove scheme/factory resolution reaches the actual
+  host consumer, and test registration, collision, unregister/reload and
+  host-path lookup. Keep plugin interfaces where runtime extension requires
+  them; do not add a forwarding registry. (Target: v2.5.0).
 
 - [ ] Resolve async worker ownership and cancellation routing:
   [`FlatFileImporter::importDataAsync`](flatfile_importer.cpp) detaches a

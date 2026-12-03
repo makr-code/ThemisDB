@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-05-31
-Last Updated: 2026-12-01
+Last Updated: 2026-12-03
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -90,6 +90,13 @@ coordination flow as an architecture target and consult the
   Never silently downgrade a requested non-ONE concern; define timeout as
   potentially committed locally and specify safe retry/idempotency. Validate
   transport configuration and supported compressed wire encodings end to end.
+  - Acceptance also proves stream membership is one-to-one with eligible
+    replicas: reject duplicate identities, reconcile add/remove and leadership
+    transitions deterministically, and ensure removed replicas never
+    contribute ACKs or retention progress. Repeated start/stop must not spawn
+    duplicate workers or terminate; shutdown waits for owned workers and
+    exposes a defined result. Honor the stop timeout or remove the misleading
+    timeout parameter, and document whether restart after stop is supported.
   - Acceptance: real multi-process tests cover absent/disabled transport,
     duplicate, unknown, early and late ACKs, out-of-order batches, unavailable
     replicas, authentication/codec failure, timeout and restart at append,
@@ -123,6 +130,10 @@ coordination flow as an architecture target and consult the
   restart replay without using a sampled concurrent tail. Distinguish a local
   append, notification, consumer ACK and any remote ACK. Establish actual
   production ingress/bootstrap or explicitly keep this surface unsupported.
+  - Acceptance also proves concurrent listener registration/removal and
+    notification are race-free, callbacks remain alive for their invocation,
+    and notifications use a defined listener snapshot boundary. Exercise the
+    path under ThreadSanitizer.
   - Acceptance: concurrent appends and delayed callbacks retain one-to-one
     sequence/payload identity, including caller-supplied sequence; crash before
     and after read/advance, slot restart, overflow and snapshot overlap have

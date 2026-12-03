@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-03"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Modules and APIs
 
-Datum: 2026-12-02
+Datum: 2026-12-03
 Status: Active
 
 ## Curated module contexts
@@ -92,6 +92,17 @@ Explicit-path and OCI activation remain separate from manifest policy. Sources:
 - [ai_working module context](AI_WORKING.md) — no runtime API; artifact lifecycle, structural checks, compactor failure behavior, test limits, and workflow evidence.
 - [Vector write validation](VECTOR_WRITE_VALIDATION.md) — manager-owned publication guarantees, rejected external writes, and remaining cache-coordination limits.
 - [Metadata module context](METADATA.md) — schema override lifecycle, failure outcomes, and evidence limits.
+
+### Server composition and startup unwind
+
+The server composition root acquires storage and process-level providers before
+all later startup phases have completed. A late construction/configuration
+failure must unwind every acquired worker and service in reverse dependency
+order before returning from `main`; this is separate from normal shutdown
+ordering in `SVR-LIFE-01`. The focused acceptance task is in the
+[server process lifecycle roadmap](../../src/server/ROADMAP.md#process-worker-and-storage-shutdown).
+This manual note postdates the full-sync inventory; see `WIKI_STATUS.json` for
+the last generated source snapshot.
 
 ### MCP runtime and interoperability
 
@@ -260,6 +271,15 @@ Explicit-path and OCI activation remain separate from manifest policy. Sources:
   query-limit helper checks after execution returns, so it alone does not bound
   backend work or peak result memory. See
   [SVR-MCP-QUERY-01](../../src/server/ROADMAP.md#short-term-3-6-months).
+- Production MCP constructs separate storage/index/schema/query providers
+  rather than using the host HTTP provider identities, supplies no
+  transaction/mutation context, and does not attach its supported audit
+  logger. Keep the network tool query-only with explicit DML rejection until
+  canonical mutation wiring exists; audit-dependent operations must report
+  provider absence rather than silently dropping events. See the MCP
+  composition, DML, and audit tasks in
+  [`src/server/ROADMAP.md`](../../src/server/ROADMAP.md). This manual note
+  postdates the full-sync inventory in `WIKI_STATUS.json`.
 - Group 3 plugin/model management tools are absent from default registration.
   `attachOrchestrator` adds only `llm_orchestrate` and `llm_list_modes`, has no
   inspected host call site, and the proposed MCP test file is absent. See

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-05-31"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-03"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -65,6 +65,10 @@ readiness and blockers.
   invalid, valid and revoked identities, denied resources and disabled or
   missing dependencies. Assert no backend callback runs on denial. Build
   inclusion and test fixtures do not establish deployment exposure.
+  Registered wire tests must match current AQL failure semantics: a valid
+  authenticated request with no context backend returns `503`, while a
+  throwing configured backend returns protocol error `0x0007`; replace stale
+  `501` logic mirrors with production-handler assertions.
 - [~] **P0: Make canonical module-loader signer policy usable and explicit**
   (Target: v2.5.0, proposed). The canonical verifier now initializes its
   effective policy from

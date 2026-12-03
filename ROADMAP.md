@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-02-19"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-03"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -15,7 +15,7 @@ Human_Author: "ThemisDB Contributors"
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] Issue  [P] PR  [?] blocked  [!] unclear -->
 
 **Version:** 2.4.0-alpha  
-**Last Updated:** 2026-12-03 (provider/consumer boundary trace: QueryEngine and IndexManager DI paths, CDC entity PUT duplicate read, and storage facade responsibility inventory)
+**Last Updated:** 2026-12-03 (provider/consumer trace extended with schema/DDL authority, transaction outcomes, server startup unwind, MCP composition, and themisctl contracts)
 **Distributed knowledge evidence update (2026-11-19):** 110 test declarations exist in 9 module test sources, but execution remains unverified; graph synchronization, durable recovery, and representative-hardware p95/p99 evidence are not implemented or established. See `src/distributed_knowledge/ROADMAP.md`.
 **Scope:** Aggregated roadmap across tracked modules in `src/` (improved scanner pipeline Phase 1–6 complete; Phase 1–6 execution contract evidence closure COMPLETE). Wave C (Security Production Validation) remains open: the 2026-10-01 manifest records C1/C2 as successful, C3 sustained-load evidence as pending, C4 compliance sign-off as in progress, and `overall_status` as open. The latest `gate-wave-closure.yml` develop run [41036260560](https://github.com/makr-code/ThemisDB/actions/runs/41036260560) succeeded structural manifest validation only; artifact `12967483854` (digest `sha256:159a15db1d236c2b6992b5ca8ede4c6f01289752bc0f76bb3d93746822f8b33e`, expires 2026-11-29) is not C3/C4 evidence. See `audit/evidence/waves/manifests/security_wave_c_integrated_evidence_chain_2026-10-01.md`. GA promotion also remains gated by unresolved Wave-A/B evidence and final human sign-off at `docs/governance/GA_PROMOTION_SIGN_OFF.md` §9. **The Q3 quarterly pentest workflow run 36261285860 produced simulated results only, not an executed pentest/vendor assessment; PENTEST-Q3-001 remains HIGH OPEN and PENTEST-Q3-002/003/004 remain OPEN without verified dispositions. See `security/pentest/GA_PENTEST_EVIDENCE_BUNDLE.md`.**
 **Documentation reconciliation:** 2026-12-02; prior inventory counts are historical and require refresh against the merged build.
@@ -160,6 +160,23 @@ repository-wide class-hierarchy census or a measured performance report.
   status-bearing preimages before optimizing. See
   [server](src/server/ROADMAP.md) and
   [index](src/index/ROADMAP.md).
+- **MCP provider composition — divergent providers and absent mutation/audit wiring:**
+  Production MCP constructs separate storage/index/schema/query providers
+  instead of consuming the host HTTP provider identities; it has no
+  transactional mutation context and production construction does not attach
+  the supported audit logger. Keep MCP query-only with explicit DML rejection
+  until the canonical transaction boundary is wired, and make audit-provider
+  absence explicit. Provider identity is added to the existing server
+  composition task; mutation and audit acceptance live in the new MCP tasks
+  in [server](src/server/ROADMAP.md).
+- **themisctl client boundary — HTTP-only, CLI/server contract drift:** The
+  CLI uses the HTTP API rather than direct RocksDB/QueryEngine providers, but
+  `config validate` calls an unregistered route and successful `get`/`schema`
+  responses are silent in default mode. Track end-to-end route ownership in
+  [server](src/server/ROADMAP.md) and visible output semantics in the CLI
+  section of this roadmap. This is an
+  API/UX correctness gap, not a local storage-provider bypass or measured
+  performance issue.
 - **GraphQL consumer boundary — execution limits and semantics:** The
   GraphQL resolver path constructs a transport-specific `QueryEngine`; its
   AQL limits are checked after full execution, and `aqlMutation` aliases the
@@ -180,6 +197,131 @@ repository-wide class-hierarchy census or a measured performance report.
   provider and keyspace work in
   [gRPC](src/rpc_grpc/ROADMAP.md) and [API](src/api/ROADMAP.md); keep the
   composition flat and use the server-owned canonical providers.
+- **PostgreSQL wire path — duplicated translation and unimplemented runtime:**
+  The reviewed session has no production listener/construction site and owns
+  separate SQL translation beside the query module's `SQLParser`/
+  `SQLToAQLTranspiler`. Simple Query and extended Execute diverge, with
+  success-shaped placeholder results on unsupported/error paths; framing
+  drops fragmented or coalesced messages. `SVR-PG-01` already tracks the
+  broader path; refine its acceptance for shared translation, real socket
+  framing, and provider-backed execution. Do not treat this as a measured
+  performance issue. See [server](src/server/ROADMAP.md) and
+  [query](src/query/ROADMAP.md).
+- **Server composition — partial-startup cleanup gap:** A failure after
+  RocksDB/provider acquisition can return from `main` without deterministically
+  stopping, joining and finalizing every already-acquired worker or service in
+  reverse dependency order. This is distinct from the tracked normal-shutdown
+  ordering gap; add failure injection after each startup phase and assert no
+  callback outlives storage or HSM teardown. See the server
+  [process lifecycle roadmap](src/server/ROADMAP.md#process-worker-and-storage-shutdown).
+- **Plugin/provider registration — multiple catalogs and lifetime gaps:**
+  Importer publication currently targets multiple registries while the host
+  consumes another shape; core adapter snapshots can outlive a reloaded
+  plugin library; repeated acceleration scans can re-admit prior providers.
+  Keep genuine plugin interfaces, but make importer admission authoritative,
+  couple adapter lifetime to its originating library, and make acceleration
+  admission idempotent. Dormant generic registries need consumer inventory,
+  not another forwarding layer. Track in
+  [importers](src/importers/ROADMAP.md), [core](src/core/ROADMAP.md),
+  [acceleration](src/acceleration/ROADMAP.md), and
+  [plugins](src/plugins/ROADMAP.md).
+- **RAG retrieval — owned boundary, repeated materialization:** The active
+  orchestrator → `RAGProvider` → `QueryEngine` composition has explicit
+  ownership; it does not justify another retrieval facade. Relational retrieval
+  nevertheless gets keys, then re-queries/materializes each entity, while
+  ranking and top-k selection are repeated across provider, orchestrator and
+  generation helper. Prompt evidence is also supplied both inline and as
+  `RAGContext` documents. Existing RAG-FUNC tasks cover selection identity and
+  prompt semantics; add only the missing bounded one-pass relational entity
+  path and preserve typed status/access/cancellation. See
+  [RAG](src/rag/ROADMAP.md) and [LLM](src/llm/ROADMAP.md).
+- **LLM runtime — injected authority bypassed by global selectors:** The
+  handler retains an injected `LLMPluginManager`, but inference routes select
+  the process singleton; legacy streaming separately selects
+  `EmbeddedLLMManager`. The direct `LlamaWrapper`, `LlamaCppPlugin`-owned
+  wrapper, and `EmbeddedLLM` runtime paths can therefore diverge in model
+  configuration/lifecycle. Preserve `ILLMPlugin` as a genuine dynamic boundary,
+  but establish one explicit handler authority and one canonical llama runtime
+  composition. Existing inference status/cancellation tasks cover adjacent
+  semantics; track these composition gaps in
+  [LLM](src/llm/ROADMAP.md) and [server](src/server/ROADMAP.md).
+- **Cache consumers — isolated owners and inconsistent keys/state:** The
+  reviewed `QueryCacheManager` and `PlanCache` have no production query owner;
+  the admin cache is a separate instance. Warmup can write keys through a
+  different fingerprint path than reads, while `QueryCache` statistics and
+  dependency invalidation do not share one synchronization contract.
+  `AdvancedCacheManager` is likewise unconsumed and has incorrect replacement
+  byte accounting. Keep one explicit cache owner per supported use; track
+  warmup/statistics/accounting gaps and decide whether unused cache stacks
+  should be wired or retired. See
+  [query](src/query/ROADMAP.md), [cache](src/cache/ROADMAP.md), and
+  [performance](src/performance/ROADMAP.md).
+- **Authorization provider-to-query context — tenant claim loss:** The
+  authentication provider produces tenant identity, but the inspected
+  `AccessControlManager` path does not carry it into the downstream operation
+  context; the HTTP query request context carries cancellation/deadline only.
+  RLS helpers and tenant-qualified index APIs are not substitutes for
+  authorization when the production query path does not consume them. The
+  server already tracks broad principal/tenant propagation; refine its
+  acceptance to prove the verified context reaches query/index/RLS once,
+  without reparsing authentication. See
+  [server](src/server/ROADMAP.md), [security](src/security/ROADMAP.md), and
+  [query](src/query/ROADMAP.md).
+- **Time-series/temporal consumers — mixed providers and incomplete request
+  contract:** The HTTP path has competing `TimeSeriesStore`/`TSStore`
+  representations and uncomposed aggregate/retention members; API reads use
+  tolerant decoding without carrying request cancellation/deadline into
+  `TSStore`. Existing TS-DATA-01 and TS-AGG-01 cover representation and
+  aggregate authority, but handler-level ownership and strict outcome
+  propagation need explicit acceptance. Temporal remains a direct C++ query
+  consumer rather than a verified AQL/SQL path. No performance claim is
+  warranted. See [server](src/server/ROADMAP.md),
+  [timeseries](src/timeseries/ROADMAP.md), and
+  [temporal](src/temporal/ROADMAP.md); note the generated time-series wiki
+  summary lags module-source evidence.
+- **Importer API — parser success is not storage success:** The HTTP import
+  handler has no verified production server owner, and its request path does
+  not install a durable row/index/transaction consumer. PostgreSQL parsing can
+  therefore count rows as imported without persistence when no callback is
+  supplied; job cancellation/status is also not reliably importer-specific.
+  Importer roadmaps already cover persistence outcomes and async ownership;
+  add a server-level wire-or-retire decision and a real handler→destination
+  integration test. See [server](src/server/ROADMAP.md) and
+  [importers](src/importers/ROADMAP.md).
+- **Temporal versioning — direct C++ boundary, tracked gaps:** System- and
+  bitemporal tables maintain separate in-memory version maps; the query
+  engine's injected temporal index is ignored and multi-key queries copy
+  histories independently. TEMP-B02/B03 and Wave 4–5 already cover volatility,
+  index/cache freshness and API/authorization contracts. Clarify a consistent
+  multi-key snapshot boundary if it is not already part of TEMP-B03; do not
+  add a facade or claim an index/performance benefit without evidence. See
+  [temporal](src/temporal/ROADMAP.md) and [query](src/query/ROADMAP.md).
+- **Graph/spatial consumers — no extra facade justified:** QueryEngine's
+  injected dependencies remain ineffective on graph/spatial paths, but this
+  is already tracked in its DI task. Candidate completeness, typed empty vs.
+  error/truncation outcomes, graph failure propagation and borrowed lifetime
+  are covered by query, geo and graph roadmaps. Keep the concrete index
+  boundaries; do not infer a performance issue from parallel candidate paths
+  without benchmark evidence. See [query](src/query/ROADMAP.md),
+  [geo](src/geo/ROADMAP.md), [graph](src/graph/ROADMAP.md), and
+  [index](src/index/ROADMAP.md).
+- **Replication provider/consumer lifecycle — local durability vs. follower
+  progress:** The active write path durably appends to WAL before exposing
+  success, but the follower stream has no transport and therefore never
+  advances ACKs. Separate status and stream state also leaves replica removal,
+  leadership changes, listener synchronization, and stream start/stop with
+  untested lifecycle edges. Existing RPL tasks cover transport and sequencing;
+  add targeted reconciliation and lifecycle acceptance in
+  [replication](src/replication/ROADMAP.md). No transport-performance claim is
+  supported.
+- **Sharding transfer — staging is not ownership publication:** The transfer
+  store verifies isolated staged data, but the built-in server does not
+  compose the transfer store/bindings and there is no authoritative fenced
+  ownership commit in that path. `DataMigrator` is a separate unfenced copy
+  path, while admin progress is not sourced from `AutoRebalancer`. These
+  boundaries are already captured by the unified transfer/cutover task in
+  [sharding](src/sharding/ROADMAP.md); retain that single contract rather than
+  adding another transfer facade.
 - **Storage abstraction and hierarchy:** `StorageEngine` and direct
   `RocksDBWrapper` consumers are parallel access paths; `StorageEngine` also
   composes query evaluation, encryption/key and index management, with both
@@ -187,6 +329,29 @@ repository-wide class-hierarchy census or a measured performance report.
   clarification rather than deleting an abstraction. First inventory call
   sites, ownership and ABI constraints; then benchmark equivalent workloads.
   See the minimal-boundary task in [storage](src/storage/ROADMAP.md).
+- **Query DDL/schema catalog — disconnected authorities:** AQL
+  `DDLExecutor` mutates a separate in-memory `SchemaRegistry`; it does not
+  persist through `SchemaManager` or install indexes. The metadata-to-AQL
+  `CollectionMetadata` adapter has no production call site, so the 32 DDL
+  tests do not establish RocksDB/index/restart convergence. Track the
+  production composition and integration evidence in the canonical
+  [AQL DDL roadmap](src/query/AQL_DDL_ROADMAP.md); keep metadata
+  `META-CONTRACT-03` as the descriptor-versus-enforcement contract. This is a
+  consistency/composition gap, not evidence that another wrapper or a
+  measured performance bottleneck is needed.
+- **HTTP transaction commit — outcome identity loss:** The standalone commit
+  handler reduces typed finalization failures to HTTP 500, losing distinctions
+  that rollback responses preserve. Extend the existing server terminal-
+  outcome task to define and test committed, failed/rolled-back,
+  cleanup-unknown, and competing/lost-decision outcomes through the handler
+  and live ingress; see [server](src/server/ROADMAP.md) and
+  [transaction](src/transaction/ROADMAP.md).
+- **Transaction moves — roadmap drift:** Current source restricts managed
+  transaction moves and direct moves to matching storage/index owners, and
+  transfers identity/state on supported assignment. The old unguarded-move
+  defect description is stale; retain focused identity, owner-mismatch and
+  lock-release tests as open evidence in
+  [transaction](src/transaction/ROADMAP.md).
 
 Prefer flat composition and explicit ownership over adding another abstraction
 layer. Keep interfaces where runtime substitution or module/plugin boundaries
@@ -1280,10 +1445,10 @@ Decision: `audit/ADR_DIS-05_CANONICAL_2PC_COORDINATOR.md` selects `TwoPhaseCommi
 | **Phase 5-S** | Server: Wire-protocol retry + HTTP timeout patterns | 3 weeks | 4 weeks | C (2 eng) | 39 new | ✅ Complete (Block C) |
 | **Phase 5-L** | LLM: Exception safety + memory leak fixes | 3 weeks | 6 weeks | D (2 eng) | 51 new | ✅ Complete (Block D) |
 | **Phase 6** | Sharding: 2PC/3PC consistency + fault injection | 3 weeks | 6 weeks | E+F (4 eng) | 60+ new | ✅ Complete (P6-01..P6-03, 2026-07-22) |
-| **AQL Phase 2** | DDL implementation (parser + executor) | 4-6 weeks | 6 weeks | G (2 eng) | 32 new | ✅ DDL done 2026-07-22; Geospatial [~] in progress; FTS [ ] queued |
+| **AQL Phase 2** | DDL implementation (parser + executor) | 4-6 weeks | 6 weeks | G (2 eng) | 32 new | 🟡 Parser/executor and in-memory tests delivered; production integration open; Geospatial [~] in progress; FTS [ ] queued |
 | **Wave 8** | Soak + endurance + degradation fault injection | Parallel | 8 weeks | F (2 eng) | 40+ scenarios | ✅ Gate-integrated (gate-integrated in `release_critical`) |
 | **Block E (historical)** | Sharding: 2PC/3PC consistency + fault injection | 3 weeks | 6 weeks | E+F (4 eng) | 60+ new | ✅ Complete (P6-01/TXC-01..TXC-32 + P6-02/FLR-01..FLR-20 + P6-03/FI-01..FI-40, 2026-07-22) |
-| **AQL Phase 2** | DDL implementation (parser + executor) | 4-6 weeks | 6 weeks | G (2 eng) | 32 new | 🟡 Active (DDL parser + executor + 32 tests delivered 2026-07-22; geospatial/FTS queued) |
+| **AQL Phase 2** | DDL implementation (parser + executor) | 4-6 weeks | 6 weeks | G (2 eng) | 32 new | 🟡 Active (parser/executor and 32 in-memory registry tests delivered 2026-07-22; persisted schema/index integration and AQL snapshot wiring open; geospatial/FTS queued) |
 | **Wave 8** | Soak + endurance + degradation fault injection | Parallel | 8 weeks | F (2 eng) | 40+ scenarios | 🟡 Active (gate-integrated) |
 
 **Total New Tests (historical):** 352+ (Phase 3: 130, Phase 5: 90, Phase 6: 60+, AQL DDL: 32, Wave 8: 40+)
@@ -2618,7 +2783,8 @@ Focus: Enterprise-grade monitoring, alerting, and automated operations.
   - GNU Readline integration when available (`THEMISCTL_ENABLE_READLINE`); plain getline() fallback
   - History persisted to `~/.themisctl_history`; exits on `exit`, `quit`, or EOF (Ctrl-D)
   - 9 tokenizer unit tests
-- [x] `themisctl config` schema validation — dry-run + diff output (Target: Q3 2026) — `themisctl config validate [key=value ...]` → POST `/config/validate`; diff display in `tools/themisctl.cpp` ✅
+- [ ] Wire `themisctl config validate` end to end (Target: v2.5.0): the CLI posts to `/config/validate`, but no production route is registered. Implement the route against the authoritative configuration provider, preserve dry-run/no-mutation semantics, return validation diagnostics and a diff, and test the actual CLI-to-HTTP path.
+- [ ] Make successful `themisctl get` and `themisctl schema` output visible by default (Target: v2.5.0). Default mode should print a readable response; `--json` should select raw JSON. Add stdout/exit-status tests for both modes.
 - [x] AgentRAG integration — `themisctl rag query [--collection C] [--top-k N] [--lora ID] <nl-question>` → POST `/api/v1/llm/rag`; answer + retrieval metadata display in `tools/themisctl.cpp` (2026-04-17) ✅
 - [x] Provenance export CLI — `themisctl provenance-export [--query-id <id>] [--start-ts <ms>] [--end-ts <ms>] [--limit <n>] [--format json|csv] [--output <file>]` → GET `/api/v1/observability/provenance`; supports chain, time-range, and full-aggregate exports (GAP-4.1, 2026-06-18) ✅
 

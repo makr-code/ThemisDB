@@ -1,3 +1,4 @@
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include "server/auth_middleware.h"
 #include "auth/api_key_authenticator.h"
@@ -12,6 +13,8 @@
 #include <thread>
 
 using namespace themis;
+using ::testing::ElementsAre;
+using ::testing::UnorderedElementsAre;
 
 // Test constants
 namespace {

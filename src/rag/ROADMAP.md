@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-06"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-03"
 Status: "active"
 AI_Used: true
 AI_Models: unknown
@@ -97,6 +97,19 @@ registration, persistent storage, external telemetry, or production readiness.
   diagnostics distinguish empty, rejected and backend error. Expose configured
   threshold/metric and bounded retrieval work; benchmark only with actual
   configured backends.
+
+- [ ] **RAG-FUNC-03A — Materialize bounded relational evidence in one query**
+  (Owner: RAG/query; Target: v2.5.0). Replace the `executeAndKeys()` followed
+  by per-key `executeAndEntities()` and JSON conversion path with an existing
+  owned entity result if it preserves the same semantics. Add a minimal
+  QueryEngine operation only if no existing path can return the bounded
+  relational entities directly. Preserve predicates, access checks,
+  cancellation, limits and typed status.
+  Acceptance: focused real-storage tests prove equivalent rows, bounded
+  materialization, authorization/cancellation/limit/error parity, and
+  observable missing or malformed entities. Do not claim a latency
+  improvement without a measured artifact.
+
 - [ ] **RAG-FUNC-04 — Bound direct streaming lifecycle**
   (Target: v2.5.0, proposed). Owners: RAG streaming;
   [`streaming_retriever.cpp`](streaming_retriever.cpp),

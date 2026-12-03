@@ -246,7 +246,7 @@ Read-query parser, optimizer, execution, federation, caching, and compatibility 
   - Open: migration guide (Target: Q4 2026), security audit (Target: Q4 Week 1), production checklist final sign-off
 - [~] **AQL v2.0.0 Remaining Work** — Geospatial + FTS wiring (Target: Q3–Q4 2026)
   - Full language roadmap: [AQL_V2_0_0_COMPLETE_ROADMAP.md](./AQL_V2_0_0_COMPLETE_ROADMAP.md)
-  - [x] DDL (CREATE/DROP COLLECTION/INDEX/VIEW) — parser + executor + 32 tests delivered 2026-07-22
+  - [~] DDL (CREATE/DROP COLLECTION/INDEX/VIEW) — parser/executor and 32 in-memory registry tests delivered 2026-07-22; persisted schema/index integration and production AQL snapshot wiring remain open (see [AQL DDL roadmap](./AQL_DDL_ROADMAP.md))
   - [x] Geospatial parser Phase 1 COMPLETE 2026-07-27: ST_* already work in FILTER/SORT/RETURN via qe_evalFunction; 26 cases are recorded in `tests/aql/test_aql_st_predicates.cpp`; Phase 2 (optimizer hints) next (Target: Q3 2026)
   - [x] FTS query enhancement (phrase/proximity queries; ≤100ms on 100K documents) (Target: Q3–Q4 2026)
     - [x] SEARCH/PHRASE/NEAR/STARTS_WITH/BOOST/ANALYZER tokens added to lexer (2026-08-09)
@@ -408,7 +408,7 @@ Performance and scalability optimization with measurable, gated performance impr
 
 ### Phase 2 Exit Criteria
 
-- [~] Query plan-cache: ✓ implemented, 10%+ improvement gated (Target: 2026-09)
+- [~] Query plan-cache: implementation exists; 10%+ improvement remains gated (Target: 2026-09). Before claiming production completion, one canonical query planner must own `PlanCache`; schema/statistics mutations must invoke table invalidation synchronously or under an explicit generation fence. Add end-to-end reuse and post-mutation miss tests.
 - [~] Cost-model: ✓ cardinality estimation validated, joins optimized (Target: 2026-09)
 - [~] Cache-efficiency: ✓ hit rate improved, prefetching added (Target: 2026-09)
 - [~] Resource pooling: ✓ consolidated, adaptive sizing functional (Target: 2026-09)

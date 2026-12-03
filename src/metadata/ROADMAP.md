@@ -6,7 +6,7 @@
 
 **Author:** ThemisDB Contributors  
 **Created:** 2026-10-31  
-**Last Updated:** 2026-12-01
+**Last Updated:** 2026-12-03
 **Status:** review  
 **AI_Used:** true  
 **AI_Models:** unknown  
@@ -197,7 +197,10 @@ pending; no runtime reproduction or performance result is claimed.
   - **Minimal change / shapes:** retain descriptor-only PUT/PATCH semantics
     explicitly at the existing API/view boundaries and distinguish inferred,
     declared and installed-index authority before consumers rely on it.
-    Do not make metadata PUT silently execute DDL. Inventory the actual
+    Do not make metadata PUT silently execute DDL. Define how the SchemaManager
+    table-schema cache observes independently installed or dropped indexes so
+    reported installed-index facts cannot remain stale until TTL/manual
+    refresh. Inventory the actual
     `{collection,document}`, `{rows:[...]}`, `PropertyInfo`, `ColumnValue`
     and index-metadata conversions. Resolve the discovered `partial` versus
     mutation-validator vocabulary mismatch. Specify nullable versus missing,
@@ -213,7 +216,8 @@ pending; no runtime reproduction or performance result is claimed.
     index bytes for descriptor-only updates; prove that an independently
     installed index, not its declaration, controls indexed writes. Cover
     missing/null/wrong-type values, same-name tables, partial-index schema
-    round trips, restart and updates concurrent with writers/rebuild. Keep
+    round trips, restart, updates concurrent with writers/rebuild, and index
+    visibility before TTL expiry and after refresh/reopen. Keep
     explicit version-history creation separate from ordinary PUT/PATCH and
     cache generation. Include the optional HTTP learning-loop cooldown/failure
     case: its discarded result cannot certify reindex completion. Disconnect

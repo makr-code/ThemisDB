@@ -13,7 +13,7 @@ Human_Author: "ThemisDB Contributors"
 Exact model backend not verifiable from final document text alone.
 
 ---
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-03"
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
@@ -64,7 +64,10 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   dispatched by this endpoint. GraphQL's `aqlMutation` is separately named and
   declared as DML in the schema, but currently uses the query-only resolver too.
   Header/body values may affect operation parameters only; they must not replace
-  verified identity, tenant, provider or scopes.
+  verified identity, tenant, provider or scopes. The immutable operation
+  context must include the tenant derived from the successful
+  `AuthMiddleware` decision and be consumed directly by QueryEngine, index
+  APIs and RLS without re-authentication or caller-supplied identity.
   Acceptance: cross-principal/tenant resource reads and writes, revoked
   credentials, tenant mismatch, missing context, auth-disabled behavior and
   admin bypass are tested through real HTTP dispatch. Denied or invalid
@@ -72,6 +75,15 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   quota or in-flight counters. Collection/table/series/vector/CDC partition
   authorization is part of the selected handler contract; route scope alone is
   not sufficient for a resource denial.
+
+- [ ] **SVR-TS-01: Propagate HTTP deadline/cancellation and strict status through TimeSeriesApiHandler → TSStore**
+  (Target: v2.5.0). Carry request deadline and cooperative cancellation into
+  TSStore work metering/query execution; select strict versus tolerant
+  decoding explicitly and preserve storage, corruption, resource-exhaustion
+  and timeout outcomes in the HTTP response rather than returning successful
+  partial results. Test cancelled/deadline-bound requests and malformed raw
+  records/chunks through HTTP dispatch. Coordinate lower-level semantics with
+  [timeseries](../timeseries/ROADMAP.md).
 
 - [ ] **P0: Move tenant quota admission behind verified principal resolution**
   (Target: v2.5.0). The HTTP gateway may acquire a tenant connection/query
@@ -96,15 +108,28 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   Implement actual mutation execution and TransactionManager-backed
   BEGIN/COMMIT/ROLLBACK semantics; do not return success-shaped `SELECT 0`
   results for unexecuted statements. Replace literal placeholder substitution
-  with parser-aware typed binding. Bound message, parameter, COPY and result
+  with parser-aware typed binding. Reuse the query module's `SQLParser`/
+  `SQLToAQLTranspiler` rather than maintaining transport-local SQL translation.
+  Bound message, parameter, COPY and result
   memory; honor portal `maxRows`, and propagate deadline/cancellation and
   backend errors without converting failures into empty success results.
   Acceptance: enabled-feature socket integration tests exercise startup and
   auth rejection, simple and extended reads/writes, parameter edge cases,
   transaction commit/rollback visibility, SQL/backend errors, `maxRows`,
   COPY bounds, cancellation, disconnect and shutdown; verify persisted results
-  through the storage/query API after reconnect. Existing string-shape tests
-  alone do not satisfy this gate.
+  through the storage/query API after reconnect. Also test SQL translation
+  parity and fragmented/coalesced protocol messages at the socket boundary.
+  Existing string-shape tests alone do not satisfy this gate.
+
+- [ ] **P0: Wire or retire ImportApiHandler (SVR-IMP-01)**
+  (Target: v2.5.0). Define one production owner and shutdown order for its
+  import POST routes, selected importer and destination consumer, or explicitly
+  remove/mark the handler unsupported. An integration test must exercise the
+  real registered HTTP route through `ImportApiHandler` to the configured
+  destination, then verify status propagation and persisted destination state;
+  a synthetic importer or source-only parser test is insufficient. Coordinate
+  sink/outcome and async-lifetime semantics with
+  [importers](../importers/ROADMAP.md) rather than duplicating those tasks.
 
 ### RocksDB startup configuration
 
@@ -147,6 +172,18 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   after close, no worker accesses a destroyed owner, bounded shutdown, and
   truthful timeout/error reporting. P5-S02 remains evidence for HTTP-level
   draining only; it does not close this process-level gate.
+- [ ] **P1: Unwind server resources on partial startup failure**
+(Target: v2.5.0). After RocksDB/provider acquisition, later startup phases
+can fail after repair, retention, HSM, gRPC or handler resources have been
+started or acquired. The outer `main` failure path returns an error but does
+not explicitly run the complete stop/join/finalize sequence for every
+acquired resource. Keep this distinct from `SVR-LIFE-01`, which covers
+normal process shutdown. Acceptance: inject failures after each startup
+phase and assert that every acquired worker/provider/service is stopped,
+joined, finalized and released in reverse dependency order before `main`
+returns; no callback may access RocksDB, HSM or handlers after teardown,
+and storage closes exactly once.
+
 - [ ] **P0: Align PITR HTTP preview, selection and restore outcomes**
   (Target: v2.5.0). When CDC dependencies initialize, HTTP dispatches to
   `PITRApiHandler`. Restore reads options from `body.options`, but preview
@@ -181,24 +218,27 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   conflicts, invalid ranges, over-limit histories, injected failures and
   restart; verify persisted data, indexes, branch state and CDC, not only
   HTTP status or `success`.
-- [~] **P0: Report actual HTTP transaction rollback outcomes**
+- [~] **P0: Report actual HTTP transaction terminal outcomes**
   (Target: v2.5.0). `TransactionApiHandler::handleRollback` ignores the
   boolean from `TransactionManager::rollbackTransaction` and returns
   `rolled_back` even for an unknown or already-completed ID. A true return
   also does not currently prove that this call won a concurrent terminal
   decision or that RocksDB rollback succeeded. Coordinate the transport
-  mapping with the [transaction finalization task](../transaction/ROADMAP.md)
-  and explicitly define missing, already committed/aborted, competing
-  decision and storage-cleanup failure responses without falsely claiming
-  success. Preserve or explicitly migrate the published response contract.
-  Test live HTTP ingress for each outcome and assert the stored data and
-  final manager state, not only the status code. The current source maps
-  unknown IDs to 404, already-completed/competing decisions to 409, and
-  unconfirmed RocksDB cleanup to 500; aggregate operation and caught-exception
-  failures use manager finalization. Focused tests cover direct handler mapping
-  and aggregate operation failure, but live ingress and deterministic storage
-  cleanup-failure evidence remain open. See the transaction task for the
-  unregistered `begin()` path and recovery/commit uncertainty.
+  mapping with the [transaction finalization task](../transaction/ROADMAP.md).
+  `handleCommit` currently reduces typed `FinalizationOutcome` failures to
+  HTTP 500, losing distinctions preserved by rollback mapping. Define and
+  expose committed, commit-failed/rolled-back, cleanup-unknown, and
+  competing/lost-decision outcomes without falsely claiming success; preserve
+  or explicitly migrate the published response contract. Test direct handler
+  mapping and live HTTP ingress for each outcome, asserting stored data and
+  final manager state rather than only status codes. The current rollback
+  source maps unknown IDs to 404, already-completed/competing decisions to
+  409, and unconfirmed RocksDB cleanup to 500; aggregate operation and
+  caught-exception failures use manager finalization. Focused tests cover
+  direct rollback mapping and aggregate operation failure, but live ingress,
+  commit outcome distinctions, and deterministic storage cleanup-failure
+  evidence remain open. See the transaction task for the unregistered
+  `begin()` path and recovery uncertainty.
 - [ ] **P0: Correct cache-admin authentication before exposing routes**
   (Target: v2.5.0). The constructor passes `auth_` to `CacheAdminApiHandler`
   before creating the middleware; the handler retains the null pointer and
@@ -223,7 +263,11 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   [stats candidate inventory](MODULAR_SERVER_IMPLEMENTATION_PLAN.md#stats-candidate-inventory)
   establishes different providers, responses and edge permissions. The
   [schema candidate inventory](MODULAR_SERVER_IMPLEMENTATION_PLAN.md#schema-candidate-inventory)
-  identifies a common domain operation but leaves acceptance open. Coordinate
+  identifies a common domain operation but leaves acceptance open. For MCP,
+  require query/schema/index consumers to use the same provider identities as
+  the host HTTP composition; assert equivalent provider state,
+  provider-unavailable behavior, and ownership/teardown ordering.
+  Coordinate
   cache safety and snapshot semantics with the [metadata roadmap](../metadata/ROADMAP.md).
 - [ ] **P0: Preserve metadata authorization across schema transports**
   (Target: v2.5.0). HTTP full-schema authorization consults an optional
@@ -256,6 +300,17 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   admission from caller/resource authorization, require explicit protocol
   publication and verify real ingress, edition, revocation, lifecycle and
   isolation gates before enabling each path.
+- [ ] **P1: Register and exercise the configuration-validation HTTP contract**
+  (Target: v2.5.0). `themisctl config validate` posts to
+  `POST /config/validate`, but the production server registers only
+  `GET/POST /config`. Register the dedicated route against the authoritative
+  configuration provider and validate proposed values without applying them;
+  return structured diagnostics/diff and distinct invalid-input,
+  unauthorized, unsupported and provider-failure outcomes. Test the actual
+  CLI-to-HTTP path for valid/invalid values, dry-run non-mutation, diff output
+  and error mapping. Do not mark the CLI command complete based on client-side
+  parsing or a mock server.
+
 - [ ] **P1: Reconcile HTTP module administration with hot-reload wiring (SVR-EXT-01)**
   (Target: v2.5.0). `main_server.cpp` registers startup-loaded modules with a
   local `HotReloadManager` but injects only `ModuleLoader` into `HttpServer`.
@@ -744,7 +799,7 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
 
 ### Short-term (3-6 months)
 - [x] Residual runtime gap: replace the build-without-gRPC fallback in `grpc_web_proxy_handler.cpp` with an explicit feature/operator contract so non-gRPC builds advertise fail-closed availability via the status endpoint instead of a silent always-UNIMPLEMENTED path (Target: Q4 2026 → Completed 2026-08-31)
-- [~] Residual runtime gap: make aggregate and retention providers first-class production dependencies for the time-series metadata endpoints in `timeseries_api_handler.cpp`; explicit `source`/`degraded_mode` signaling is now delivered, but full DI wiring remains open (Target: Q4 2026)
+- [~] Residual runtime gap: make aggregate and retention providers first-class production dependencies for the time-series metadata endpoints in `timeseries_api_handler.cpp`; explicit `source`/`degraded_mode` signaling is now delivered, but full DI wiring remains open (Target: Q4 2026). Explicitly construct and own or remove unused `agg_engine_`/`retention_manager_` members; inject one supported provider per responsibility and test that unavailable providers are distinguished from empty results. Coordinate provider semantics with `TS-AGG-01` and `TS-RET-01` in [`src/timeseries/ROADMAP.md`](../timeseries/ROADMAP.md).
 - [x] Residual runtime gap: `DELETE /api/v1/vector-index/{index}/rope/config` now disables rotary embeddings at runtime, and the stats path already uses real rotation metrics from `VectorIndexManager` (Target: Q4 2026 → Completed 2026-08-31)
 - [x] Residual request-validation gap: replace `validateJsonStub()` in `http_server.cpp` for content-import, PKI-sign, and PKI-verify routes with explicit schema validation entrypoints (Target: Q4 2026)
 - [ ] **SVR-VECTOR-QUERY-01: Bound direct `/vector/search` work and pagination**
@@ -884,6 +939,28 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   success that looks complete. Test wide and numerous rows, result-size
   exhaustion, deadline/cancellation and backend errors through actual MCP
   dispatch; measure p95 latency and peak memory at the configured bounds.
+
+  - [ ] **SVR-MCP-DML-01: Define transactional mutation behavior for MCP**
+    (Target: v2.5.0). The production query tool supplies no mutation
+    `StorageContext` or transaction provider, while raw direct-RocksDB mutation
+    is not part of the production network tool registry. Keep MCP query-only
+    until the canonical mutation boundary is available: remove mutation claims
+    from the tool contract and reject AQL DML/transaction statements with an
+    explicit unsupported outcome before any write. Any later DML enablement
+    must use the canonical transaction/mutation context, not a parallel raw
+    storage path. Test configured MCP ingress for unsupported DML, no writes,
+    and truthful result/`affected_count`; if DML is enabled, additionally test
+    commit, rollback, atomic partial failure, missing targets, backend errors,
+    and cancellation.
+
+  - [ ] **SVR-MCP-AUDIT-COMP-01: Attach the host audit provider to MCP**
+    (Target: v2.5.0). Production MCP construction currently does not attach its
+    supported audit logger, and absent-provider logging silently discards
+    selected result events. Compose the host-owned logger or return an explicit
+    audit-unavailable outcome for operations that require it; do not silently
+    continue as though the event was recorded. Test configured ingress for
+    query, approval, denial, expiry, and provider-failure paths, asserting the
+    expected audit event or the documented degraded outcome.
 
 - [~] **SVR-MCP-PROMPT-01: Make prompt schemas and handlers transport-consistent**
   (Target: Q1 2027). `registerDefaultPrompts` stores JSON-Schema objects.

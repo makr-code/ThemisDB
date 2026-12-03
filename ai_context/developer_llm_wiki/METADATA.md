@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-01"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-03"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -23,6 +23,12 @@ Human_Author: "ThemisDB Team"
 - This page is compiled developer context, not a release-status source. Use the
   [module roadmap](../../src/metadata/ROADMAP.md) and current module documents
   for canonical status and behavior.
+- AQL DDL currently owns a separate in-memory `SchemaRegistry`; it does not
+  persist through `SchemaManager` or install indexes, and the metadata-to-AQL
+  snapshot adapter has no production call site. See the canonical
+  [AQL DDL roadmap](../../src/query/AQL_DDL_ROADMAP.md) for the production
+  integration task; `META-CONTRACT-03` remains the descriptor/enforcement
+  contract.
 
 ## Schema override lifecycle
 

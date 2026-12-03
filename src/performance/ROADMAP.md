@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-05-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-03"
 Status: "active"
 Source_Level: "level1"
 SOT_Domain: "module-behavior"
@@ -83,6 +83,16 @@ project-wide gates are satisfied. Wave estimates below are planning estimates
 in person-weeks, not commitments or measured durations.
 
 ## Planned Features
+
+### AdvancedCacheManager ownership and byte accounting
+
+- [ ] **Proposed target: v2.5.0 Wave 3.** Name a production consumer and
+  define its owned lifetime/invalidation boundary, or retire the unused
+  provider before expanding its feature surface. Do not add a generic cache
+  wrapper solely to connect it. If retained, replacement, eviction,
+  compression and flush must report exact `bytes_used` and enforce documented
+  total/partition byte bounds; test updates to smaller/larger values and
+  compressed values against actual accounting.
 
 ### Provider-boundary safety follow-up
 

@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-12-02
+Last Updated: 2026-12-03
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -432,7 +432,12 @@ guarantees. See the [source chains](ARCHITECTURE.md#write-historical-read-and-cl
   revisions, delete/purge, cache invalidation races and concurrent mutation;
   compare indexed/cached/scan results including absent keys. Verify fresh state
   after restart or explicitly reject reuse of derived state without a matching
-  source generation. Measure scan/copy costs only with a recorded workload.
+  source generation. For range, `ALL`, sequenced-distinct, and bitemporal
+  application-time queries, define and test one atomic multi-key read boundary:
+  each result must use a declared table snapshot or return an explicit
+  partial/expired outcome under concurrent mutation or purge; never present a
+  mixed per-key view as authoritative. Measure scan/copy costs only with a
+  recorded workload.
 
 - [ ] **TEMP-B04 — Retention selection, archive and read boundary** (Target:
   v2.5.0, proposed; durable archive design in Wave 6). Owner: temporal

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-02-21"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-03"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -89,6 +89,12 @@ envelope or silently emulate unsupported provider capabilities.
   output, EOS, stop and max-token completion, buffered stream and ordinary
   response, cancellation/timeout and a model switch during execution. Do not
   infer network-incremental streaming from buffered handler tests.
+  All supported HTTP, OpenAI and streaming routes must use the handler's
+  injected LLM manager; no route may bypass it for
+  `LLMPluginManager::instance()` or a separately initialized
+  `EmbeddedLLMManager`. Verify with an isolated fake manager that inference,
+  streaming, model lifecycle and provider-failure status all use the injected
+  authority.
 - [ ] **INF-C3 — Couple async completion to cooperative execution lifetime**
   (Owner: `llm` async engine and backend implementers; Target: v2.5.0).
   Invariant: completion, callbacks and resource lifetime reflect whether work
@@ -120,6 +126,22 @@ envelope or silently emulate unsupported provider capabilities.
   failed response; a miss or explicit rejection is acceptable when trustworthy
   identity is unavailable. This is the async dedup cache, distinct from the
   existing enhanced-inference cache task.
+
+- [ ] **INF-C5 — Establish one owned llama.cpp composition path**
+  (Owner: `llm`, `llama_cpp`, `server`; Target: v2.5.0). Establish one
+  canonical ownership/composition path per configured llama.cpp runtime,
+  through `LLMPluginManager` → `LlamaCppPlugin` → its owned `LlamaWrapper`.
+  Route supported inference and legacy streaming paths through that authority,
+  or explicitly retire unsupported alternatives; preserve `ILLMPlugin` as the
+  genuine dynamic provider boundary and do not add a universal inference
+  facade. Keep model identity, configuration, policy, cancellation, cache and
+  lifecycle state consistent across routes.
+  Acceptance: normal/OpenAI/streaming routes observe the same configured
+  model; injected test managers remain authoritative; load, unload and switch
+  safely pin or reject in-flight execution; duplicate runtime/model creation
+  is absent from the supported composition. Cover startup, reload, failed
+  load, provider failure, streaming, cancellation and concurrent
+  switch/unload with focused lifecycle tests.
 
 ### Research findings and engineering implications
 

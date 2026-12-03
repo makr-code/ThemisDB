@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-03"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -158,7 +158,7 @@ This plan is a module-level proposal, not a release-date commitment. v2.5.0 is t
 
 #### Wave 2 — Concurrency and Context Propagation (P0; 3–4 engineer-weeks)
 - **Goal:** Establish safe, interoperable behavior across concurrent replacement and async/request boundaries.
-- [ ] Add tests against real `ConcernsContext`, registry, and production adapter implementations for concurrent resolve/replace, outstanding handles, drain timeout, shutdown, and recovery (Target: v2.5.0).
+- [ ] Add tests against real `ConcernsContext`, registry, and production adapter implementations for concurrent resolve/replace, outstanding handles, drain timeout, shutdown, and recovery (Target: v2.5.0). Plugin-loaded adapter instances must keep their originating library loaded until all outstanding shared snapshots are released; test successful load, borrow, reload and destruction with real plugin artifacts under TSan/ASan, proving no stale instance can call unloaded code.
 - [ ] Exercise supported trace boundaries with W3C `traceparent`/`tracestate`: valid, absent, malformed, unsupported-version, and unsampled inputs; verify invalid context does not fail the request (Target: v2.5.0).
 - [ ] Run applicable core tests under ThreadSanitizer and capture the exact target/result in `MODULE_EVIDENCE.md` (Target: v2.5.0).
 - **Dependencies:** Wave 1 harness and a documented list of supported transport/async boundaries.

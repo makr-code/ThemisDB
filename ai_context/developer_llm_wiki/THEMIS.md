@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-01"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-03"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -49,6 +49,9 @@ readiness is authoritative in `ROADMAP.md`.
 - A missing AQL, geospatial, time-series, or graph backend is an explicit
   degraded state. The handler sends error `503`; it does not throw from the
   asynchronous dispatch path and does not silently succeed.
+- For AQL, a configured backend exception is reported as protocol error
+  `0x0007`; registered tests should assert these `503`/`0x0007` outcomes
+  through the production handler rather than obsolete `501` logic mirrors.
 - Hash, signer, dependency, ABI, and platform-load decisions remain separate
   gates. One successful check does not permit a failed later check.
 

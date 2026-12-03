@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-03"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -233,24 +233,18 @@ The source tree contains local transaction lifecycle, MVCC-backed operations, sa
   evidence have not been established. The mutable `getSaga()` reference also
   remains outside the operation mutex; callers must not access it concurrently
   with transaction operations or finalization. Do not mark this P0 complete.
-- [ ] **P0: Preserve transaction identity and ownership on move assignment**
-  (Target: v2.5.0). The move constructor transfers ID, start time, isolation,
-  collaborators and transaction state. Move assignment instead retains the
-  destination's `id_`, `start_time_`, `isolation_` and reference-bound
-  database/index collaborators while transferring the source's RocksDB
-  handle, lock manager, tenant and other state. Even with one manager, the
-  transferred handle can report the wrong ID, duration or isolation and
-  release predicate locks using the destination ID. Across managers, storage
-  and index collaborators can refer to a different database from the moved
-  RocksDB transaction. This is a public-API source risk; a production call
-  site or incident has not been established.
-  Specify whether move assignment is supported, restricted or removed; do not
-  introduce a compatibility shim. Preserve a coherent ownership/identity
-  invariant and document any public API migration. Test move construction,
-  self-move and assignment between different IDs, isolation levels,
-  timeouts and managers, including predicate-lock release, tenant, history,
-  commit/rollback and database contents. If assignment is disallowed, verify
-  the compile-time contract and migrate actual callers deliberately.
+- [~] **P0: Verify transaction move identity and owner restrictions**
+  (Target: v2.5.0). The earlier trace described move assignment as retaining
+  destination identity and reference-bound collaborators while transferring
+  the source handle; that defect description is stale. Current source rejects
+  moves for manager-owned transactions, restricts direct transaction moves
+  to matching storage/index owners, and transfers identity/state on supported
+  assignment. Retain these explicit ownership boundaries; do not add a
+  compatibility shim. Remaining evidence: execute focused move-construction,
+  self-move, supported assignment, owner-mismatch rejection, identity/isolation
+  preservation, predicate-lock release, tenant/history, commit/rollback and
+  database-content tests. Document any public API migration if the supported
+  move contract changes.
 - [ ] **P0: Distinguish transactional read failure from absence**
   (Target: v2.5.0). `readEntityJson` returns an empty optional for an inactive
   transaction or failed `TransactionWrapper::get`, as well as a missing key.

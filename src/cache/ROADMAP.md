@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-02-21"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-03"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -39,6 +39,13 @@ These are refinements of Wave 2 and Wave 5, not new claims of implementation.
 Owners identify the modules that must agree on direct typed boundaries; no
 universal cache service or result envelope is required. Evidence and
 activation limits are in the [functional paths](ARCHITECTURE.md#functional-cache-paths-and-publication-boundaries-source-review-2026-11-30).
+
+- [ ] **P1: Synchronize QueryCache entries, dependencies and statistics**
+  (Target: v2.5.0). Define one lock/ownership order for concurrent get, put,
+  invalidate, expiry, statistics snapshots and dependency-index updates.
+  Acceptance: concurrent cache and dependency operations produce coherent
+  entry/dependency/statistics state; focused race tests run under
+  ThreadSanitizer or an equivalent race detector.
 
 - [ ] **CACHE-FUNC-05 — Prove AdaptiveQueryCache L3 tenant-key isolation**
   (Target: v2.5.0; owners: cache and query/server; files:
@@ -258,6 +265,10 @@ The v2.5.0 plan prioritizes proving existing behavior and closing evidence/opera
     retain dependencies or apply the calculated TTL, and its dependency
     invalidation is a no-op. Specify mutation/delete/rebuild and in-flight fill
     ordering before activation; test basic and adaptive paths separately.
+    `warmCache` must produce keys through the same canonical fingerprint path
+    used by `get`/`put`; BASIC and ADAPTIVE warmed entries must be retrievable
+    through `get(query, params)`, with duplicate/pre-hashed warm keys rejected
+    or explicitly documented.
     For async jobs, establish whether snapshots are intended for recovery:
     reads currently use the registry, writes ignore cache admission, and
     cancelled/failed snapshots remain distinct from successful results. Test

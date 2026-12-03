@@ -57,6 +57,7 @@
 #include <openssl/pem.h>
 #include <openssl/ssl.h>
 #include <openssl/x509_vfy.h>
+#include <spdlog/spdlog.h>
 
 #ifdef _WIN32
 #  include <winsock2.h>
@@ -301,8 +302,13 @@ public:
         stream_.async_handshake(
             ssl::stream_base::server,
             [self, state, this](const error_code& ec) {
-                error_code timer_ec;
-                handshake_timer_.cancel(timer_ec);
+                try {
+                    handshake_timer_.cancel();
+                } catch (const boost::system::system_error& error) {
+                    spdlog::warn(
+                        "Failed to cancel wire TLS handshake timer: {}",
+                        error.what());
+                }
                 std::call_once(state->once, [&] {
                     state->completion(ec);
                 });
@@ -311,7 +317,13 @@ public:
 
     void close() noexcept override {
         error_code ec;
-        handshake_timer_.cancel(ec);
+        try {
+            handshake_timer_.cancel();
+        } catch (const boost::system::system_error& error) {
+            spdlog::warn(
+                "Failed to cancel wire TLS handshake timer during close: {}",
+                error.what());
+        }
         stream_.lowest_layer().cancel(ec);
         if (stream_.lowest_layer().is_open()) {
             stream_.lowest_layer().shutdown(
