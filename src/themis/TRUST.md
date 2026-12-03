@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -31,6 +31,8 @@ policy or deployment-specific key-management requirements.
 | Module signature and platform trust store | Authenticode/GPG verification depends on certificate or keyring trust configuration. A valid signature authenticates according to that trust configuration; it does not prove the module is safe or authorized for every capability. |
 | Dependency metadata | Dependency names, versions, and graph constraints affect activation order. Reject unresolved or cyclic dependencies; do not override failures to force activation. |
 | Wire peer and payload | Treat remote bytes, frame lengths, and peer lifecycle as untrusted. Preserve input validation, bounded resource handling, and explicit error behavior. |
+| Wire credential and principal | Credentials are accepted only at authentication version 1 on explicitly trusted encrypted ingress. The authentication provider owns identity verification; request username/namespace fields are not proof. |
+| Wire authorization | Every protected operation requires an explicit provider decision for the provider-derived principal, action, and resource. Missing/degraded policy state denies. |
 
 The verifier API has an important limitation: `verifyLicenseSignature` is
 documented to return true if a signature is absent. Callers must separately

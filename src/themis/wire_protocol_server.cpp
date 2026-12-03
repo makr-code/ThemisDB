@@ -38,16 +38,25 @@
 
 #include <chrono>
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <functional>
 #include <iostream>
+#include <limits>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
 
 #include <boost/asio.hpp>
+#include <boost/asio/ssl.hpp>
 #include <nlohmann/json.hpp>
+#include <openssl/bio.h>
+#include <openssl/pem.h>
+#include <openssl/ssl.h>
+#include <openssl/x509_vfy.h>
 
 #ifdef _WIN32
 #  include <winsock2.h>
@@ -59,9 +68,314 @@ namespace themis {
 namespace wire {
 
 namespace net = boost::asio;
+namespace ssl = net::ssl;
 using json       = nlohmann::json;
 using tcp        = net::ip::tcp;
 using error_code = boost::system::error_code;
+
+namespace detail {
+
+struct WireTlsContext {
+    explicit WireTlsContext(const WireTlsConfig& config)
+        : context(ssl::context::tlsv12_server) {
+        context.set_options(
+            ssl::context::default_workarounds |
+            ssl::context::no_sslv2 |
+            ssl::context::no_sslv3 |
+            ssl::context::no_tlsv1 |
+            ssl::context::no_tlsv1_1 |
+            ssl::context::no_compression |
+            ssl::context::single_dh_use);
+        if (SSL_CTX_set_min_proto_version(
+                context.native_handle(), TLS1_2_VERSION) != 1) {
+            throw std::runtime_error("failed to enforce TLS 1.2 minimum");
+        }
+        context.use_certificate_chain_file(config.certificate_chain_file);
+        context.use_private_key_file(
+            config.private_key_file, ssl::context::pem);
+        if (SSL_CTX_check_private_key(context.native_handle()) != 1) {
+            throw std::runtime_error(
+                "TLS private key does not match the configured certificate");
+        }
+        if (config.mode == WireTlsMode::MUTUAL_TLS) {
+            context.load_verify_file(config.client_ca_file);
+            if (!config.client_crl_file.empty()) {
+                auto* store = SSL_CTX_get_cert_store(context.native_handle());
+                using BioPtr = std::unique_ptr<BIO, decltype(&BIO_free)>;
+                BioPtr crl_bio(
+                    BIO_new_file(config.client_crl_file.c_str(), "r"),
+                    BIO_free);
+                if (store == nullptr || !crl_bio) {
+                    throw std::runtime_error(
+                        "failed to load configured client certificate CRL");
+                }
+                BioPtr ca_bio(
+                    BIO_new_file(config.client_ca_file.c_str(), "r"),
+                    BIO_free);
+                if (!ca_bio) {
+                    throw std::runtime_error(
+                        "failed to read client certificate CA for CRL validation");
+                }
+                std::vector<std::unique_ptr<X509, decltype(&X509_free)>>
+                    ca_certificates;
+                while (auto* raw_ca =
+                           PEM_read_bio_X509(
+                               ca_bio.get(), nullptr, nullptr, nullptr)) {
+                    ca_certificates.emplace_back(raw_ca, X509_free);
+                }
+                if (ca_certificates.empty()) {
+                    throw std::runtime_error(
+                        "client CA contains no PEM certificates for CRL validation");
+                }
+                std::size_t crl_count = 0;
+                auto now = std::time(nullptr);
+                while (auto* raw_crl =
+                           PEM_read_bio_X509_CRL(
+                               crl_bio.get(), nullptr, nullptr, nullptr)) {
+                    std::unique_ptr<X509_CRL, decltype(&X509_CRL_free)>
+                        crl(raw_crl, X509_CRL_free);
+                    bool issuer_verified = false;
+                    for (const auto& ca : ca_certificates) {
+                        if (X509_NAME_cmp(
+                                X509_CRL_get_issuer(crl.get()),
+                                X509_get_subject_name(ca.get())) == 0 &&
+                            X509_CRL_verify(
+                                crl.get(), X509_get0_pubkey(ca.get())) == 1) {
+                            issuer_verified = true;
+                            break;
+                        }
+                    }
+                    if (!issuer_verified) {
+                        throw std::runtime_error(
+                            "configured client CRL issuer or signature is invalid");
+                    }
+                    const auto* last_update =
+                        X509_CRL_get0_lastUpdate(crl.get());
+                    const auto* next_update =
+                        X509_CRL_get0_nextUpdate(crl.get());
+                    if (last_update == nullptr || next_update == nullptr ||
+                        ASN1_TIME_check(last_update) != 1 ||
+                        ASN1_TIME_check(next_update) != 1 ||
+                        X509_cmp_time(last_update, &now) > 0 ||
+                        X509_cmp_time(next_update, &now) < 0) {
+                        throw std::runtime_error(
+                            "configured client CRL is outside its validity window");
+                    }
+                    if (X509_STORE_add_crl(store, crl.get()) != 1) {
+                        throw std::runtime_error(
+                            "failed to register configured client certificate CRL");
+                    }
+                    ++crl_count;
+                }
+                if (crl_count == 0) {
+                    throw std::runtime_error(
+                        "client certificate CRL contains no PEM CRLs");
+                }
+                if (X509_STORE_set_flags(
+                        store,
+                        X509_V_FLAG_CRL_CHECK |
+                            X509_V_FLAG_CRL_CHECK_ALL) != 1) {
+                    throw std::runtime_error(
+                        "failed to enforce client certificate CRL checks");
+                }
+            }
+            context.set_verify_mode(
+                ssl::verify_peer | ssl::verify_fail_if_no_peer_cert);
+        } else {
+            context.set_verify_mode(ssl::verify_none);
+        }
+    }
+
+    ssl::context context;
+};
+
+class WireSessionTransport
+    : public std::enable_shared_from_this<WireSessionTransport> {
+public:
+    using completion_t =
+        std::function<void(const error_code&, std::size_t)>;
+    using handshake_completion_t =
+        std::function<void(const error_code&)>;
+
+    virtual ~WireSessionTransport() = default;
+
+    [[nodiscard]] virtual bool is_tls() const noexcept = 0;
+    [[nodiscard]] virtual const tcp::socket& socket() const = 0;
+    virtual void async_read(net::mutable_buffer buffer,
+                            completion_t completion) = 0;
+    virtual void async_write(net::const_buffer buffer,
+                             completion_t completion) = 0;
+    virtual void async_server_handshake(
+        std::chrono::milliseconds timeout,
+        handshake_completion_t completion) = 0;
+    virtual void close() noexcept = 0;
+};
+
+class PlainWireSessionTransport final : public WireSessionTransport {
+public:
+    explicit PlainWireSessionTransport(tcp::socket socket)
+        : socket_(std::move(socket)) {}
+
+    [[nodiscard]] bool is_tls() const noexcept override { return false; }
+    [[nodiscard]] const tcp::socket& socket() const override { return socket_; }
+
+    void async_read(net::mutable_buffer buffer,
+                    completion_t completion) override {
+        net::async_read(socket_, buffer, std::move(completion));
+    }
+
+    void async_write(net::const_buffer buffer,
+                     completion_t completion) override {
+        net::async_write(socket_, buffer, std::move(completion));
+    }
+
+    void async_server_handshake(
+        std::chrono::milliseconds,
+        handshake_completion_t completion) override {
+        completion({});
+    }
+
+    void close() noexcept override {
+        error_code ec;
+        socket_.cancel(ec);
+        if (socket_.is_open()) {
+            socket_.shutdown(tcp::socket::shutdown_both, ec);
+            socket_.close(ec);
+        }
+    }
+
+private:
+    tcp::socket socket_;
+};
+
+class TlsWireSessionTransport final : public WireSessionTransport {
+public:
+    TlsWireSessionTransport(
+        tcp::socket socket,
+        std::shared_ptr<WireTlsContext> tls_context,
+        std::chrono::milliseconds handshake_timeout)
+        : tls_context_(std::move(tls_context))
+        , stream_(std::move(socket), tls_context_->context)
+        , handshake_timer_(stream_.get_executor())
+        , handshake_timeout_(handshake_timeout) {}
+
+    [[nodiscard]] bool is_tls() const noexcept override { return true; }
+    [[nodiscard]] const tcp::socket& socket() const override {
+        return stream_.next_layer();
+    }
+
+    void async_read(net::mutable_buffer buffer,
+                    completion_t completion) override {
+        net::async_read(stream_, buffer, std::move(completion));
+    }
+
+    void async_write(net::const_buffer buffer,
+                     completion_t completion) override {
+        net::async_write(stream_, buffer, std::move(completion));
+    }
+
+    void async_server_handshake(
+        std::chrono::milliseconds,
+        handshake_completion_t completion) override {
+        struct HandshakeState {
+            std::once_flag once;
+            handshake_completion_t completion;
+        };
+        auto state = std::make_shared<HandshakeState>();
+        state->completion = std::move(completion);
+        auto self = shared_from_this();
+
+        handshake_timer_.expires_after(handshake_timeout_);
+        handshake_timer_.async_wait(
+            [this, self, state](const error_code& ec) {
+                if (ec) {
+                    return;
+                }
+                error_code cancel_ec;
+                stream_.lowest_layer().cancel(cancel_ec);
+                std::call_once(state->once, [&] {
+                    state->completion(
+                        net::error::make_error_code(net::error::timed_out));
+                });
+            });
+        stream_.async_handshake(
+            ssl::stream_base::server,
+            [self, state, this](const error_code& ec) {
+                error_code timer_ec;
+                handshake_timer_.cancel(timer_ec);
+                std::call_once(state->once, [&] {
+                    state->completion(ec);
+                });
+            });
+    }
+
+    void close() noexcept override {
+        error_code ec;
+        handshake_timer_.cancel(ec);
+        stream_.lowest_layer().cancel(ec);
+        if (stream_.lowest_layer().is_open()) {
+            stream_.lowest_layer().shutdown(
+                tcp::socket::shutdown_both, ec);
+            stream_.lowest_layer().close(ec);
+        }
+    }
+
+private:
+    std::shared_ptr<WireTlsContext> tls_context_;
+    ssl::stream<tcp::socket> stream_;
+    net::steady_timer handshake_timer_;
+    std::chrono::milliseconds handshake_timeout_;
+};
+
+struct WireServerTlsState {
+    std::shared_ptr<WireTlsContext> context;
+    std::chrono::milliseconds handshake_timeout;
+};
+
+std::mutex g_wire_tls_mutex;
+std::unordered_map<const WireProtocolSession*,
+                   std::shared_ptr<WireSessionTransport>>
+    g_session_transports;
+std::unordered_map<const WireProtocolServer*, WireServerTlsState>
+    g_server_tls_states;
+
+void registerSessionTransport(
+    const WireProtocolSession* session,
+    std::shared_ptr<WireSessionTransport> transport) {
+    std::lock_guard<std::mutex> lock(g_wire_tls_mutex);
+    g_session_transports[session] = std::move(transport);
+}
+
+std::shared_ptr<WireSessionTransport> sessionTransport(
+    const WireProtocolSession* session) {
+    std::lock_guard<std::mutex> lock(g_wire_tls_mutex);
+    const auto it = g_session_transports.find(session);
+    return it == g_session_transports.end()
+        ? std::shared_ptr<WireSessionTransport>{}
+        : it->second;
+}
+
+void eraseSessionTransport(const WireProtocolSession* session) {
+    std::lock_guard<std::mutex> lock(g_wire_tls_mutex);
+    g_session_transports.erase(session);
+}
+
+std::optional<WireServerTlsState> serverTlsState(
+    const WireProtocolServer* server) {
+    std::lock_guard<std::mutex> lock(g_wire_tls_mutex);
+    const auto it = g_server_tls_states.find(server);
+    if (it == g_server_tls_states.end()) {
+        return std::nullopt;
+    }
+    return it->second;
+}
+
+void eraseServerTlsState(const WireProtocolServer* server) {
+    std::lock_guard<std::mutex> lock(g_wire_tls_mutex);
+    g_server_tls_states.erase(server);
+}
+
+} // namespace detail
 
 // ============================================================================
 // MessageDispatcher
@@ -463,18 +777,32 @@ ProtobufBootstrapState collectProtobufBootstrapState(
     const WireProtocolSession::AqlQueryFn& aql_query_fn,
     const WireProtocolSession::GeoQueryFn& geo_query_fn,
     const WireProtocolSession::TimeseriesQueryFn& timeseries_query_fn,
-    const WireProtocolSession::GraphTraverseFn& graph_traverse_fn) {
+    const WireProtocolSession::GraphTraverseFn& graph_traverse_fn,
+    const WireProtocolSession::AqlQueryContextFn& aql_query_context_fn,
+    const WireProtocolSession::GeoQueryContextFn& geo_query_context_fn,
+    const WireProtocolSession::TimeseriesQueryContextFn& timeseries_query_context_fn,
+    const WireProtocolSession::GraphTraverseContextFn& graph_traverse_context_fn,
+    bool requires_authenticated_context) {
     auto state = ProtobufBootstrapState{};
-    state.has_aql = static_cast<bool>(aql_query_fn);
-    state.has_geo = static_cast<bool>(geo_query_fn);
-    state.has_timeseries = static_cast<bool>(timeseries_query_fn);
-    state.has_graph = static_cast<bool>(graph_traverse_fn);
-
-    std::lock_guard<std::mutex> lock(s_bridge_mutex);
-    state.has_aql = state.has_aql || static_cast<bool>(s_query_aql_fn);
-    state.has_geo = state.has_geo || static_cast<bool>(s_geo_query_fn);
-    state.has_timeseries = state.has_timeseries || static_cast<bool>(s_timeseries_query_fn);
-    state.has_graph = state.has_graph || static_cast<bool>(s_graph_traverse_fn);
+    state.has_aql = static_cast<bool>(aql_query_context_fn);
+    state.has_geo = static_cast<bool>(geo_query_context_fn);
+    state.has_timeseries = static_cast<bool>(timeseries_query_context_fn);
+    state.has_graph = static_cast<bool>(graph_traverse_context_fn);
+    if (!requires_authenticated_context) {
+        state.has_aql = state.has_aql || static_cast<bool>(aql_query_fn);
+        state.has_geo = state.has_geo || static_cast<bool>(geo_query_fn);
+        state.has_timeseries =
+            state.has_timeseries || static_cast<bool>(timeseries_query_fn);
+        state.has_graph =
+            state.has_graph || static_cast<bool>(graph_traverse_fn);
+        std::lock_guard<std::mutex> lock(s_bridge_mutex);
+        state.has_aql = state.has_aql || static_cast<bool>(s_query_aql_fn);
+        state.has_geo = state.has_geo || static_cast<bool>(s_geo_query_fn);
+        state.has_timeseries =
+            state.has_timeseries || static_cast<bool>(s_timeseries_query_fn);
+        state.has_graph =
+            state.has_graph || static_cast<bool>(s_graph_traverse_fn);
+    }
     return state;
 }
 
@@ -494,10 +822,35 @@ WireProtocolSession::WireProtocolSession(socket_t socket)
     , messages_sent_(0)
     , bytes_received_(0)
     , bytes_sent_(0)
-{}
+{
+    detail::registerSessionTransport(
+        this,
+        std::make_shared<detail::PlainWireSessionTransport>(
+            std::move(socket_)));
+}
+
+WireProtocolSession::WireProtocolSession(
+    socket_t socket,
+    std::shared_ptr<detail::WireTlsContext> tls_context,
+    std::chrono::milliseconds handshake_timeout)
+    : socket_(std::move(socket))
+    , session_id_(makeSessionId(socket_))
+    , authenticated_(false)
+    , disconnect_notified_(false)
+    , messages_received_(0)
+    , messages_sent_(0)
+    , bytes_received_(0)
+    , bytes_sent_(0)
+{
+    detail::registerSessionTransport(
+        this,
+        std::make_shared<detail::TlsWireSessionTransport>(
+            std::move(socket_), std::move(tls_context), handshake_timeout));
+}
 
 WireProtocolSession::~WireProtocolSession() {
     close();
+    detail::eraseSessionTransport(this);
 }
 
 /**
@@ -505,7 +858,31 @@ WireProtocolSession::~WireProtocolSession() {
  * @details Calls: async_read_header().
  */
 void WireProtocolSession::start() {
-    async_read_header();
+    const auto transport = detail::sessionTransport(this);
+    if (!transport || !transport->is_tls()) {
+        async_read_header();
+        return;
+    }
+
+    auto self = shared_from_this();
+    transport->async_server_handshake(
+        std::chrono::milliseconds{},
+        [this, self](const error_code& ec) {
+            if (ec) {
+                if (ec != net::error::operation_aborted) {
+                    std::cerr << "[WireV1:" << session_id_
+                              << "] TLS handshake failed: "
+                              << ec.message() << '\n';
+                }
+                close("TLS handshake failed");
+                return;
+            }
+            {
+                std::lock_guard<std::mutex> lock(session_mutex_);
+                credential_transport_trusted_ = true;
+            }
+            async_read_header();
+        });
 }
 
 void WireProtocolSession::set_disconnect_callback(
@@ -517,6 +894,69 @@ void WireProtocolSession::set_disconnect_callback(
      */
     std::lock_guard<std::mutex> lock(session_mutex_);
     disconnect_callback_ = std::move(callback);
+}
+
+void WireProtocolSession::setAuthenticationFn(WireAuthenticationFn fn) {
+    std::lock_guard<std::mutex> lock(session_mutex_);
+    authentication_fn_ = std::move(fn);
+}
+
+void WireProtocolSession::setAuthorizationFn(WireAuthorizationFn fn) {
+    std::lock_guard<std::mutex> lock(session_mutex_);
+    authorization_fn_ = std::move(fn);
+}
+
+void WireProtocolSession::setCredentialTransportTrusted(bool trusted) {
+    std::lock_guard<std::mutex> lock(session_mutex_);
+    credential_transport_trusted_ = trusted;
+}
+
+void WireProtocolSession::setAqlQueryContextFn(AqlQueryContextFn fn) {
+    std::lock_guard<std::mutex> lock(session_mutex_);
+    aql_query_context_fn_ = std::move(fn);
+}
+
+void WireProtocolSession::setGeoQueryContextFn(GeoQueryContextFn fn) {
+    std::lock_guard<std::mutex> lock(session_mutex_);
+    geo_query_context_fn_ = std::move(fn);
+}
+
+void WireProtocolSession::setTimeseriesQueryContextFn(
+    TimeseriesQueryContextFn fn) {
+    std::lock_guard<std::mutex> lock(session_mutex_);
+    timeseries_query_context_fn_ = std::move(fn);
+}
+
+void WireProtocolSession::setGraphTraverseContextFn(
+    GraphTraverseContextFn fn) {
+    std::lock_guard<std::mutex> lock(session_mutex_);
+    graph_traverse_context_fn_ = std::move(fn);
+}
+
+void WireProtocolSession::setBpmnStartContextFn(BpmnStartContextFn fn) {
+    std::lock_guard<std::mutex> lock(session_mutex_);
+    bpmn_start_context_fn_ = std::move(fn);
+}
+
+void WireProtocolSession::setBpmnTaskCompleteContextFn(
+    BpmnTaskCompleteContextFn fn) {
+    std::lock_guard<std::mutex> lock(session_mutex_);
+    bpmn_task_complete_context_fn_ = std::move(fn);
+}
+
+void WireProtocolSession::setBpmnQueryContextFn(BpmnQueryContextFn fn) {
+    std::lock_guard<std::mutex> lock(session_mutex_);
+    bpmn_query_context_fn_ = std::move(fn);
+}
+
+std::optional<WirePrincipal> WireProtocolSession::principal() const {
+    std::lock_guard<std::mutex> lock(session_mutex_);
+    return principal_;
+}
+
+bool WireProtocolSession::is_authenticated() const {
+    std::lock_guard<std::mutex> lock(session_mutex_);
+    return authenticated_;
 }
 
 /**
@@ -535,10 +975,8 @@ void WireProtocolSession::close(const std::string& /*reason*/) {
         disconnect_callback = disconnect_callback_;
     }
 
-    error_code ec = {};
-    if (socket_.is_open()) {
-        socket_.shutdown(tcp::socket::shutdown_both, ec);
-        socket_.close(ec);
+    if (const auto transport = detail::sessionTransport(this)) {
+        transport->close();
     }
 
     if (disconnect_callback) {
@@ -555,8 +993,12 @@ void WireProtocolSession::async_read_header() {
     auto self = shared_from_this();
     read_buffer_.resize(HEADER_SIZE);
 
-    net::async_read(
-        socket_,
+    const auto transport = detail::sessionTransport(this);
+    if (!transport) {
+        close("session transport unavailable");
+        return;
+    }
+    transport->async_read(
         net::buffer(read_buffer_, HEADER_SIZE),
         [this, self](const error_code& ec, std::size_t bytes_read) {
             if (ec) {
@@ -616,8 +1058,12 @@ void WireProtocolSession::async_read_payload(const WireFrameHeader& header) {
 
     read_buffer_.resize(total);
 
-    net::async_read(
-        socket_,
+    const auto transport = detail::sessionTransport(this);
+    if (!transport) {
+        close("session transport unavailable");
+        return;
+    }
+    transport->async_read(
         net::buffer(read_buffer_, total),
         [this, self, header, with_checksum](const error_code& ec,
                                             std::size_t       bytes_read) {
@@ -883,33 +1329,14 @@ void WireProtocolSession::async_write_response(
         serialized.size());
     const uint32_t crc_be = htonl(crc);
 
-    write_buffer_.clear();
-    write_buffer_.insert(write_buffer_.end(),
-                         hdr_bytes.begin(), hdr_bytes.end());
-    write_buffer_.insert(
-        write_buffer_.end(),
-        reinterpret_cast<const uint8_t*>(serialized.data()),
-        reinterpret_cast<const uint8_t*>(serialized.data()) +
-            serialized.size());
-    write_buffer_.insert(
-        write_buffer_.end(),
-        reinterpret_cast<const uint8_t*>(&crc_be),
-        reinterpret_cast<const uint8_t*>(&crc_be) + CHECKSUM_SIZE);
-
-    auto self = shared_from_this();
-    net::async_write(
-        socket_,
-        net::buffer(write_buffer_),
-        [this, self](const error_code& ec, std::size_t written) {
-            if (ec) {
-                std::cerr << "[WireV1:" << session_id_
-                          << "] write error: " << ec.message() << '\n';
-                close();
-                return;
-            }
-            bytes_sent_ += written;
-            ++messages_sent_;
-        });
+    std::vector<uint8_t> frame;
+    frame.reserve(hdr_bytes.size() + serialized.size() + CHECKSUM_SIZE);
+    frame.insert(frame.end(), hdr_bytes.begin(), hdr_bytes.end());
+    frame.insert(frame.end(), serialized.begin(), serialized.end());
+    frame.insert(frame.end(),
+                 reinterpret_cast<const uint8_t*>(&crc_be),
+                 reinterpret_cast<const uint8_t*>(&crc_be) + CHECKSUM_SIZE);
+    async_write_bytes(std::move(frame));
 #else
     send_error(0xFF, "Protobuf not compiled in this build");
 #endif
@@ -937,22 +1364,64 @@ void WireProtocolSession::send_error(uint32_t           err_code,
     hdr.payload_length = static_cast<uint32_t>(payload.size());
 
     const auto hdr_bytes = serializeHeader(hdr);
-    write_buffer_.clear();
-    write_buffer_.insert(write_buffer_.end(),
-                         hdr_bytes.begin(), hdr_bytes.end());
-    write_buffer_.insert(write_buffer_.end(),
-                         payload.begin(), payload.end());
+    std::vector<uint8_t> frame;
+    frame.reserve(hdr_bytes.size() + payload.size());
+    frame.insert(frame.end(), hdr_bytes.begin(), hdr_bytes.end());
+    frame.insert(frame.end(), payload.begin(), payload.end());
+    async_write_bytes(std::move(frame));
+}
 
-    auto self = shared_from_this();
-    net::async_write(
-        socket_,
-        net::buffer(write_buffer_),
-        [this, self](const error_code& ec, std::size_t written) {
-            if (!ec) {
-                bytes_sent_ += written;
-                ++messages_sent_;
-            }
-        });
+std::optional<WireRequestContext> WireProtocolSession::authorizeRequest(
+    std::string_view action, std::string_view resource) {
+    std::optional<WirePrincipal> trusted_principal;
+    WireAuthorizationFn authorize;
+    {
+        std::lock_guard<std::mutex> lock(session_mutex_);
+        if (authenticated_ && principal_) {
+            trusted_principal = principal_;
+        }
+        authorize = authorization_fn_;
+    }
+    if (!trusted_principal) {
+        send_error(0x0401, "Authentication required");
+        return std::nullopt;
+    }
+    if (trusted_principal->expires_at != std::chrono::system_clock::time_point{} &&
+        trusted_principal->expires_at <= std::chrono::system_clock::now()) {
+        {
+            std::lock_guard<std::mutex> lock(session_mutex_);
+            authenticated_ = false;
+            username_.clear();
+            namespace_.clear();
+            principal_.reset();
+        }
+#if THEMIS_WIRE_V1_PB_HEADER_FOUND
+        {
+            std::lock_guard<std::mutex> lock(cursors_mutex_);
+            cursors_.clear();
+        }
+#endif
+        send_error(0x0401, "Authentication expired");
+        return std::nullopt;
+    }
+    if (!authorize) {
+        send_error(503, "Authorization provider is not configured");
+        return std::nullopt;
+    }
+    try {
+        if (authorize(*trusted_principal, action, resource)) {
+            return WireRequestContext{
+                *trusted_principal,
+                std::string(action),
+                std::string(resource),
+                session_id_};
+        }
+    } catch (const std::exception&) {
+        send_error(503, "Authorization provider is degraded");
+        return std::nullopt;
+    }
+    send_error(0x0403, "Authorization denied");
+    return std::nullopt;
 }
 
 /**
@@ -969,20 +1438,68 @@ void WireProtocolSession::send_ok(const std::string& message) {
     hdr.payload_length = static_cast<uint32_t>(message.size());
 
     const auto hdr_bytes = serializeHeader(hdr);
-    write_buffer_.clear();
-    write_buffer_.insert(write_buffer_.end(),
-                         hdr_bytes.begin(), hdr_bytes.end());
-    write_buffer_.insert(write_buffer_.end(),
-                         message.begin(), message.end());
+    std::vector<uint8_t> frame;
+    frame.reserve(hdr_bytes.size() + message.size());
+    frame.insert(frame.end(), hdr_bytes.begin(), hdr_bytes.end());
+    frame.insert(frame.end(), message.begin(), message.end());
+    async_write_bytes(std::move(frame));
+}
 
+void WireProtocolSession::async_write_bytes(std::vector<uint8_t> bytes) {
+    auto frame = std::make_shared<std::vector<uint8_t>>(std::move(bytes));
+    bool overflow = false;
+    {
+        std::lock_guard<std::mutex> lock(session_mutex_);
+        if (frame->size() > MAX_QUEUED_WRITE_BYTES ||
+            queued_write_bytes_ >
+                MAX_QUEUED_WRITE_BYTES - frame->size()) {
+            overflow = true;
+        } else {
+            queued_write_bytes_ += frame->size();
+            write_queue_.push_back(std::move(frame));
+            if (!write_in_progress_) {
+                write_in_progress_ = true;
+                async_write_next_locked();
+            }
+        }
+    }
+    if (overflow) {
+        close("outbound write queue limit exceeded");
+    }
+}
+
+void WireProtocolSession::async_write_next_locked() {
+    if (write_queue_.empty()) {
+        write_in_progress_ = false;
+        return;
+    }
+    const auto frame = write_queue_.front();
     auto self = shared_from_this();
-    net::async_write(
-        socket_,
-        net::buffer(write_buffer_),
-        [this, self](const error_code& ec, std::size_t written) {
-            if (!ec) {
-                bytes_sent_ += written;
-                ++messages_sent_;
+    const auto transport = detail::sessionTransport(this);
+    if (!transport) {
+        close("session transport unavailable");
+        return;
+    }
+    transport->async_write(
+        net::buffer(*frame),
+        [this, self, frame](const error_code& ec, std::size_t written) {
+            if (ec) {
+                if (ec != net::error::operation_aborted) {
+                    std::cerr << "[WireV1:" << session_id_
+                              << "] write error: " << ec.message() << '\n';
+                }
+                close();
+                return;
+            }
+            bytes_sent_ += written;
+            ++messages_sent_;
+            {
+                std::lock_guard<std::mutex> lock(session_mutex_);
+                if (!write_queue_.empty()) {
+                    queued_write_bytes_ -= write_queue_.front()->size();
+                    write_queue_.pop_front();
+                }
+                async_write_next_locked();
             }
         });
 }
@@ -1059,18 +1576,85 @@ void WireProtocolSession::handle_hello(const v1::HelloRequest& /*req*/) {
 
 /**
  * @brief Handle auth response.
- * @param[in] req Input parameter.
- * @details Calls: username(), empty(), namespace_(), send_ok(), send_error().
+ * @param[in] req Versioned credential envelope; legacy identity assertions
+ *        remain denied.
+ * @note Provider output must contain a subject and tenant. Any attempt clears
+ *       prior identity and cursors before validation.
  */
 void WireProtocolSession::handle_auth_response(const v1::AuthResponse& req) {
-    if (!req.username().empty()) {
-        authenticated_ = true;
-        username_       = req.username();
-        namespace_      = req.namespace_();
-        send_ok("AUTH_OK");
-    } else {
-        send_error(0x10, "Authentication failed: missing username");
+    {
+        std::lock_guard<std::mutex> lock(session_mutex_);
+        authenticated_ = false;
+        username_.clear();
+        namespace_.clear();
+        principal_.reset();
     }
+#if THEMIS_WIRE_V1_PB_HEADER_FOUND
+    {
+        std::lock_guard<std::mutex> lock(cursors_mutex_);
+        cursors_.clear();
+    }
+#endif
+
+    constexpr uint32_t kCredentialAuthVersion = 1;
+    if (req.authentication_version() != kCredentialAuthVersion ||
+        req.authentication_scheme().empty() ||
+        req.credential().empty()) {
+        send_error(0x0401,
+            "Authentication rejected: missing or unsupported credential envelope");
+        return;
+    }
+    bool transport_trusted = false;
+    {
+        std::lock_guard<std::mutex> lock(session_mutex_);
+        transport_trusted = credential_transport_trusted_;
+    }
+    if (!transport_trusted) {
+        send_error(503, "Authentication requires trusted encrypted transport");
+        return;
+    }
+
+    WireAuthenticationFn authenticate;
+    {
+        std::lock_guard<std::mutex> lock(session_mutex_);
+        authenticate = authentication_fn_;
+    }
+    if (!authenticate) {
+        send_error(503, "Authentication provider is not configured");
+        return;
+    }
+
+    std::optional<WirePrincipal> verified;
+    try {
+        verified = authenticate(req.authentication_scheme(), req.credential());
+    } catch (const std::exception&) {
+        send_error(503, "Authentication provider is degraded");
+        return;
+    }
+    if (!verified || verified->subject.empty() ||
+        verified->tenant_id.empty()) {
+        send_error(0x0401, "Authentication rejected: invalid or expired credential");
+        return;
+    }
+    if (verified->expires_at != std::chrono::system_clock::time_point{} &&
+        verified->expires_at <= std::chrono::system_clock::now()) {
+        send_error(0x0401, "Authentication rejected: expired credential");
+        return;
+    }
+    if (!req.namespace_().empty() &&
+        req.namespace_() != verified->tenant_id) {
+        send_error(0x0403, "Authentication rejected: tenant mismatch");
+        return;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(session_mutex_);
+        principal_ = std::move(verified);
+        authenticated_ = true;
+        username_ = principal_->subject;
+        namespace_ = principal_->tenant_id;
+    }
+    send_ok("AUTH_OK");
 }
 
 /**
@@ -1081,10 +1665,7 @@ void WireProtocolSession::handle_auth_response(const v1::AuthResponse& req) {
 void WireProtocolSession::handle_get(const v1::GetRequest& req) {
     // GET: retrieve a document by collection and UUID.
     // Requires an authenticated session; validates collection and UUID fields.
-    if (!authenticated_) {
-        send_error(0x0401, "Authentication required");
-        return;
-    }
+    if (!authorizeRequest("get", req.collection() + "/" + req.uuid())) return;
     if (req.collection().empty()) {
         send_error(400, "Missing 'collection' in GET request");
         return;
@@ -1111,10 +1692,7 @@ void WireProtocolSession::handle_get(const v1::GetRequest& req) {
 void WireProtocolSession::handle_put(const v1::PutRequest& req) {
     // PUT: store a document by collection and UUID.
     // Requires an authenticated session; validates collection, UUID, and entity.
-    if (!authenticated_) {
-        send_error(0x0401, "Authentication required");
-        return;
-    }
+    if (!authorizeRequest("put", req.collection() + "/" + req.uuid())) return;
     if (req.collection().empty()) {
         send_error(400, "Missing 'collection' in PUT request");
         return;
@@ -1142,10 +1720,7 @@ void WireProtocolSession::handle_put(const v1::PutRequest& req) {
 void WireProtocolSession::handle_delete(const v1::DeleteRequest& req) {
     // DELETE: remove a document by collection and UUID.
     // Requires an authenticated session; validates collection and UUID fields.
-    if (!authenticated_) {
-        send_error(0x0401, "Authentication required");
-        return;
-    }
+    if (!authorizeRequest("delete", req.collection() + "/" + req.uuid())) return;
     if (req.collection().empty()) {
         send_error(400, "Missing 'collection' in DELETE request");
         return;
@@ -1164,36 +1739,29 @@ void WireProtocolSession::handle_delete(const v1::DeleteRequest& req) {
 /**
  * @brief Handle query aql.
  * @param[in] req Input parameter.
- * @throws std::runtime_error if an error occurs.
+ * @note A missing backend is reported as an observable 503 error.
  * @details Calls: send_error(), aql(), empty(), lock(), fn(), batch_size(), size(), add_results().
  */
 void WireProtocolSession::handle_query_aql(const v1::QueryRequest& req) {
     // QUERY_AQL: execute an AQL query string.
     // MANDATORY: AqlQueryFn must be injected via setQueryAqlFn() before calling.
     // Fail-closed design: throws std::runtime_error if AQL engine is not wired.
-    if (!authenticated_) {
-        send_error(0x0401, "Authentication required");
-        return;
-    }
+    const auto request_context = authorizeRequest("query_aql", namespace_);
+    if (!request_context) return;
     if (req.aql().empty()) {
         send_error(400, "Missing 'aql' field in QUERY_AQL request");
         return;
     }
 
 #if THEMIS_WIRE_V1_PB_HEADER_FOUND
-    AqlQueryFn fn = aql_query_fn_;
-    if (!fn) {
-        std::lock_guard<std::mutex> lock(s_bridge_mutex);
-        fn = s_query_aql_fn;
-    }
-    if (!fn) {
-        throw std::runtime_error(
-            "CRITICAL: AQL engine not wired to wire protocol session. "
-            "AqlQueryFn injection is mandatory. Wire the AQL engine at startup "
-            "via WireProtocolSession::setQueryAqlFn().");
+    AqlQueryContextFn context_fn = aql_query_context_fn_;
+    if (!context_fn) {
+        send_error(503,
+            "AQL context-aware backend is not connected to the protobuf wire session");
+        return;
     }
     try {
-        auto results = fn(req.aql());
+        auto results = context_fn(req.aql(), *request_context);
 
         const auto batch_sz = req.batch_size() > 0 ? req.batch_size() : 100;
         v1::QueryResult qr;
@@ -1234,9 +1802,8 @@ void WireProtocolSession::handle_query_aql(const v1::QueryRequest& req) {
         send_error(0x0007, std::string("AQL query failed: ") + e.what());
     }
 #else
-    throw std::runtime_error(
-        "CRITICAL: AQL query execution is not integrated in the protobuf wire protocol. "
-        "Rebuild with THEMIS_WIRE_V1_PB_HEADER_FOUND enabled.");
+    send_error(503,
+        "AQL query execution is unavailable in this protobuf wire build");
 #endif
 }
 
@@ -1247,10 +1814,7 @@ void WireProtocolSession::handle_query_aql(const v1::QueryRequest& req) {
  */
 void WireProtocolSession::handle_cursor_next(const v1::CursorNextRequest& req) {
     // CURSOR_NEXT: fetch the next batch of results from an open AQL query cursor.
-    if (!authenticated_) {
-        send_error(0x0401, "Authentication required");
-        return;
-    }
+    if (!authorizeRequest("cursor_next", req.cursor_id())) return;
     if (req.cursor_id().empty()) {
         send_error(400, "Missing 'cursor_id' in CURSOR_NEXT request");
         return;
@@ -1313,10 +1877,7 @@ void WireProtocolSession::handle_cursor_next(const v1::CursorNextRequest& req) {
  */
 void WireProtocolSession::handle_cursor_close(const v1::CursorCloseRequest& req) {
     // CURSOR_CLOSE: close an open AQL query cursor and release server-side resources.
-    if (!authenticated_) {
-        send_error(0x0401, "Authentication required");
-        return;
-    }
+    if (!authorizeRequest("cursor_close", req.cursor_id())) return;
     if (req.cursor_id().empty()) {
         send_error(400, "Missing 'cursor_id' in CURSOR_CLOSE request");
         return;
@@ -1346,10 +1907,7 @@ void WireProtocolSession::handle_vector_search(
     const v1::VectorSearchRequest& req) {
     // VECTOR_SEARCH: k-nearest-neighbour search via VectorIndexManager.
     // Requires authentication; validates collection and non-empty query vector.
-    if (!authenticated_) {
-        send_error(0x0401, "Authentication required");
-        return;
-    }
+    if (!authorizeRequest("vector_search", req.collection())) return;
     if (req.collection().empty()) {
         send_error(400, "Missing 'collection' in VECTOR_SEARCH request");
         return;
@@ -1367,7 +1925,7 @@ void WireProtocolSession::handle_vector_search(
 /**
  * @brief Handle geo query.
  * @param[in] req Input parameter.
- * @throws std::runtime_error if an error occurs.
+ * @note A missing backend is reported as an observable 503 error.
  * @details Calls: send_error(), collection(), empty(), lock(), fn(), async_write_response(), std::string(), what().
  */
 void WireProtocolSession::handle_geo_query(
@@ -1375,44 +1933,36 @@ void WireProtocolSession::handle_geo_query(
     // GEO_QUERY: geospatial proximity / containment query.
     // MANDATORY: GeoQueryFn must be injected via setGeoQueryFn() before calling.
     // Fail-closed design: throws std::runtime_error if Geo engine is not wired.
-    if (!authenticated_) {
-        send_error(0x0401, "Authentication required");
-        return;
-    }
+    const auto request_context = authorizeRequest("geo_query", req.collection());
+    if (!request_context) return;
     if (req.collection().empty()) {
         send_error(400, "Missing 'collection' in GEO_QUERY request");
         return;
     }
 
 #if THEMIS_WIRE_V1_PB_HEADER_FOUND
-    GeoQueryFn fn = geo_query_fn_;
-    if (!fn) {
-        std::lock_guard<std::mutex> lock(s_bridge_mutex);
-        fn = s_geo_query_fn;
-    }
-    if (!fn) {
-        throw std::runtime_error(
-            "CRITICAL: Geospatial engine not wired to wire protocol session. "
-            "GeoQueryFn injection is mandatory. Wire the Geo engine at startup "
-            "via WireProtocolSession::setGeoQueryFn().");
+    GeoQueryContextFn context_fn = geo_query_context_fn_;
+    if (!context_fn) {
+        send_error(503,
+            "Geospatial context-aware backend is not connected to the protobuf wire session");
+        return;
     }
     try {
-        auto response = fn(req);
+        auto response = context_fn(req, *request_context);
         async_write_response(OpCode::OP_GEO_QUERY, response);
     } catch (const std::exception& e) {
         send_error(0x0007, std::string("GEO_QUERY failed: ") + e.what());
     }
 #else
-    throw std::runtime_error(
-        "CRITICAL: Geospatial query execution is not integrated in the protobuf wire protocol. "
-        "Rebuild with THEMIS_WIRE_V1_PB_HEADER_FOUND enabled.");
+    send_error(503,
+        "Geospatial query execution is unavailable in this protobuf wire build");
 #endif
 }
 
 /**
  * @brief Handle timeseries query.
  * @param[in] req Input parameter.
- * @throws std::runtime_error if an error occurs.
+ * @note A missing backend is reported as an observable 503 error.
  * @details Calls: send_error(), collection(), empty(), start_time_ns(), end_time_ns(), lock(), fn(), async_write_response().
  */
 void WireProtocolSession::handle_timeseries_query(
@@ -1420,10 +1970,9 @@ void WireProtocolSession::handle_timeseries_query(
     // TIMESERIES_QUERY: time-range aggregation query against TSStore.
     // MANDATORY: TimeseriesQueryFn must be injected via setTimeseriesQueryFn() before calling.
     // Fail-closed design: throws std::runtime_error if Timeseries engine is not wired.
-    if (!authenticated_) {
-        send_error(0x0401, "Authentication required");
-        return;
-    }
+    const auto request_context =
+        authorizeRequest("timeseries_query", req.collection());
+    if (!request_context) return;
     if (req.collection().empty()) {
         send_error(400, "Missing 'collection' in TIMESERIES_QUERY request");
         return;
@@ -1436,63 +1985,50 @@ void WireProtocolSession::handle_timeseries_query(
     }
 
 #if THEMIS_WIRE_V1_PB_HEADER_FOUND
-    TimeseriesQueryFn fn = timeseries_query_fn_;
-    if (!fn) {
-        std::lock_guard<std::mutex> lock(s_bridge_mutex);
-        fn = s_timeseries_query_fn;
-    }
-    if (!fn) {
-        throw std::runtime_error(
-            "CRITICAL: Time-series storage not wired to wire protocol session. "
-            "TimeseriesQueryFn injection is mandatory. Wire the Timeseries engine at startup "
-            "via WireProtocolSession::setTimeseriesQueryFn().");
+    TimeseriesQueryContextFn context_fn = timeseries_query_context_fn_;
+    if (!context_fn) {
+        send_error(503,
+            "Time-series context-aware backend is not connected to the protobuf wire session");
+        return;
     }
     try {
-        auto response = fn(req);
+        auto response = context_fn(req, *request_context);
         async_write_response(OpCode::OP_TIMESERIES_QUERY, response);
     } catch (const std::exception& e) {
         send_error(0x0007, std::string("TIMESERIES_QUERY failed: ") + e.what());
     }
 #else
-    throw std::runtime_error(
-        "CRITICAL: Time-series storage is not integrated in the protobuf wire protocol. "
-        "Rebuild with THEMIS_WIRE_V1_PB_HEADER_FOUND enabled.");
+    send_error(503,
+        "Time-series query execution is unavailable in this protobuf wire build");
 #endif
 }
 
 /**
  * @brief Handle bpmn start.
  * @param[in] req Input parameter.
- * @details Calls: send_error(), process_definition_key(), empty(), sanitizeForMessage(), protoMapToJson(), variables(), startProcess(), send_ok().
+ * @note Dispatch requires a context-aware process adapter; direct identity-less
+ *       engine access is intentionally unavailable.
  */
 void WireProtocolSession::handle_bpmn_start(
     const v1::BpmnStartProcessRequest& req) {
-    // BPMN_START_PROCESS: start a BPMN process instance via injected ProcessGraphManager.
-    if (!authenticated_) {
-        send_error(0x0401, "Authentication required");
-        return;
-    }
+    const auto request_context =
+        authorizeRequest("bpmn_start_process", req.process_definition_key());
+    if (!request_context) return;
     if (req.process_definition_key().empty()) {
         send_error(400,
             "Missing 'process_definition_key' in BPMN_START_PROCESS request");
         return;
     }
-    if (!engines_ || !engines_->process_graph) {
+    if (!bpmn_start_context_fn_) {
         send_error(503,
-            "Process graph manager not connected to protobuf wire session. "
-            "Use the JSON wire protocol port (8766) or HTTP REST API "
-            "POST /api/v1/bpmn/process/" +
-            sanitizeForMessage(req.process_definition_key()) + "/start");
+            "Context-aware process start adapter is not connected to protobuf wire session");
         return;
     }
-    auto initial_vars = protoMapToJson(req.variables());
-    auto [status, instance_id] = engines_->process_graph->startProcess(
-        req.process_definition_key(), initial_vars);
-    if (!status.ok) {
-        send_error(0x0007, "BPMN_START error: " + status.message);
-        return;
+    try {
+        send_ok(bpmn_start_context_fn_(req, *request_context));
+    } catch (const std::exception& e) {
+        send_error(0x0007, std::string("BPMN_START error: ") + e.what());
     }
-    send_ok("{\"process_instance_id\":\"" + instance_id + "\"}");
 }
 
 /**
@@ -1502,10 +2038,7 @@ void WireProtocolSession::handle_bpmn_start(
  */
 void WireProtocolSession::handle_batch_get(const v1::BatchGetRequest& req) {
     // BATCH_GET: retrieve multiple documents by collection and UUID list.
-    if (!authenticated_) {
-        send_error(0x0401, "Authentication required");
-        return;
-    }
+    if (!authorizeRequest("batch_get", req.collection())) return;
     if (req.collection().empty()) {
         send_error(400, "Missing 'collection' in BATCH_GET request");
         return;
@@ -1527,10 +2060,7 @@ void WireProtocolSession::handle_batch_get(const v1::BatchGetRequest& req) {
  */
 void WireProtocolSession::handle_batch_put(const v1::BatchPutRequest& req) {
     // BATCH_PUT: store multiple documents by collection.
-    if (!authenticated_) {
-        send_error(0x0401, "Authentication required");
-        return;
-    }
+    if (!authorizeRequest("batch_put", req.collection())) return;
     if (req.collection().empty()) {
         send_error(400, "Missing 'collection' in BATCH_PUT request");
         return;
@@ -1553,10 +2083,7 @@ void WireProtocolSession::handle_batch_put(const v1::BatchPutRequest& req) {
 void WireProtocolSession::handle_transaction_begin(
     const v1::TransactionBeginRequest& req) {
     // TRANSACTION_BEGIN: transaction manager not yet injected into this session.
-    if (!authenticated_) {
-        send_error(0x0401, "Authentication required");
-        return;
-    }
+    if (!authorizeRequest("transaction_begin", namespace_)) return;
     send_error(503,
         "Transaction manager not connected to protobuf wire session. "
         "Use the JSON wire protocol port (8766) or HTTP REST API "
@@ -1572,10 +2099,7 @@ void WireProtocolSession::handle_transaction_begin(
 void WireProtocolSession::handle_transaction_commit(
     const v1::TransactionCommitRequest& req) {
     // TRANSACTION_COMMIT: transaction manager not yet injected into this session.
-    if (!authenticated_) {
-        send_error(0x0401, "Authentication required");
-        return;
-    }
+    if (!authorizeRequest("transaction_commit", req.transaction_id())) return;
     if (req.transaction_id().empty()) {
         send_error(400, "Missing 'transaction_id' in TRANSACTION_COMMIT request");
         return;
@@ -1595,10 +2119,7 @@ void WireProtocolSession::handle_transaction_commit(
 void WireProtocolSession::handle_transaction_abort(
     const v1::TransactionAbortRequest& req) {
     // TRANSACTION_ABORT: transaction manager not yet injected into this session.
-    if (!authenticated_) {
-        send_error(0x0401, "Authentication required");
-        return;
-    }
+    if (!authorizeRequest("transaction_abort", req.transaction_id())) return;
     if (req.transaction_id().empty()) {
         send_error(400, "Missing 'transaction_id' in TRANSACTION_ABORT request");
         return;
@@ -1617,32 +2138,26 @@ void WireProtocolSession::handle_transaction_abort(
 /**
  * @brief Handle graph traverse.
  * @param[in] raw_payload Input parameter.
- * @throws std::runtime_error if an error occurs.
+ * @note A missing backend is reported as an observable 503 error.
  * @details Calls: send_error(), lock(), fn(), size(), serializeHeader(), crc32Compute(), data(), htonl().
  */
 void WireProtocolSession::handle_graph_traverse(std::string_view raw_payload) {
     // GRAPH_TRAVERSE: traverse graph edges from a start vertex.
     // MANDATORY: GraphTraverseFn must be injected via setGraphTraverseFn() before calling.
     // Fail-closed design: throws std::runtime_error if Graph engine is not wired.
-    if (!authenticated_) {
-        send_error(0x0401, "Authentication required");
-        return;
-    }
+    const auto request_context = authorizeRequest("graph_traverse", namespace_);
+    if (!request_context) return;
 
 #if THEMIS_WIRE_V1_PB_HEADER_FOUND
-    GraphTraverseFn fn = graph_traverse_fn_;
-    if (!fn) {
-        std::lock_guard<std::mutex> lock(s_bridge_mutex);
-        fn = s_graph_traverse_fn;
-    }
-    if (!fn) {
-        throw std::runtime_error(
-            "CRITICAL: Graph traversal engine not wired to wire protocol session. "
-            "GraphTraverseFn injection is mandatory. Wire the Graph engine at startup "
-            "via WireProtocolSession::setGraphTraverseFn().");
+    GraphTraverseContextFn context_fn = graph_traverse_context_fn_;
+    if (!context_fn) {
+        send_error(503,
+            "Graph context-aware backend is not connected to the protobuf wire session");
+        return;
     }
     try {
-        const std::string response_bytes = fn(raw_payload);
+        const std::string response_bytes =
+            context_fn(raw_payload, *request_context);
 
         // Frame the pre-serialised response bytes directly onto the wire.
         WireFrameHeader resp_hdr{};
@@ -1658,39 +2173,20 @@ void WireProtocolSession::handle_graph_traverse(std::string_view raw_payload) {
             response_bytes.size());
         const uint32_t crc_be = htonl(crc);
 
-        write_buffer_.clear();
-        write_buffer_.insert(write_buffer_.end(), hdr_bytes.begin(), hdr_bytes.end());
-        write_buffer_.insert(
-            write_buffer_.end(),
-            reinterpret_cast<const uint8_t*>(response_bytes.data()),
-            reinterpret_cast<const uint8_t*>(response_bytes.data()) +
-                response_bytes.size());
-        write_buffer_.insert(
-            write_buffer_.end(),
-            reinterpret_cast<const uint8_t*>(&crc_be),
-            reinterpret_cast<const uint8_t*>(&crc_be) + CHECKSUM_SIZE);
-
-        auto self = shared_from_this();
-        net::async_write(
-            socket_,
-            net::buffer(write_buffer_),
-            [this, self](const error_code& ec, std::size_t written) {
-                if (ec) {
-                    std::cerr << "[WireV1:" << session_id_
-                              << "] graph_traverse write error: " << ec.message() << '\n';
-                    close();
-                    return;
-                }
-                bytes_sent_ += written;
-                ++messages_sent_;
-            });
+        std::vector<uint8_t> frame;
+        frame.reserve(hdr_bytes.size() + response_bytes.size() + CHECKSUM_SIZE);
+        frame.insert(frame.end(), hdr_bytes.begin(), hdr_bytes.end());
+        frame.insert(frame.end(), response_bytes.begin(), response_bytes.end());
+        frame.insert(frame.end(),
+                     reinterpret_cast<const uint8_t*>(&crc_be),
+                     reinterpret_cast<const uint8_t*>(&crc_be) + CHECKSUM_SIZE);
+        async_write_bytes(std::move(frame));
     } catch (const std::exception& e) {
         send_error(0x0007, std::string("GRAPH_TRAVERSE failed: ") + e.what());
     }
 #else
-    throw std::runtime_error(
-        "CRITICAL: Graph traversal is not integrated in the protobuf wire protocol. "
-        "Rebuild with THEMIS_WIRE_V1_PB_HEADER_FOUND enabled.");
+    send_error(503,
+        "Graph traversal is unavailable in this protobuf wire build");
     auto _ = raw_payload;
 #endif
 }
@@ -1698,97 +2194,56 @@ void WireProtocolSession::handle_graph_traverse(std::string_view raw_payload) {
 /**
  * @brief Handle bpmn task complete.
  * @param[in] req Input parameter.
- * @details Calls: send_error(), task_id(), empty(), sanitizeForMessage(), find(), substr(), protoMapToJson(), variables().
+ * @note Dispatch requires a context-aware task adapter.
  */
 void WireProtocolSession::handle_bpmn_task_complete(
     const v1::BpmnTaskCompleteRequest& req) {
-    // BPMN_TASK_COMPLETE: complete a user task via injected ProcessGraphManager.
-    if (!authenticated_) {
-        send_error(0x0401, "Authentication required");
-        return;
-    }
+    const auto request_context =
+        authorizeRequest("bpmn_task_complete", req.task_id());
+    if (!request_context) return;
     if (req.task_id().empty()) {
         send_error(400, "Missing 'task_id' in BPMN_TASK_COMPLETE request");
         return;
     }
-    if (!engines_ || !engines_->process_graph) {
+    if (!bpmn_task_complete_context_fn_) {
         send_error(503,
-            "Process graph manager not connected to protobuf wire session. "
-            "Use the JSON wire protocol port (8766) or HTTP REST API "
-            "POST /api/v1/bpmn/task/" +
-            sanitizeForMessage(req.task_id()) + "/complete");
+            "Context-aware task adapter is not connected to protobuf wire session");
         return;
     }
-    // Resolve instance_id from task_id via the process graph manager.
-    // The task_id field may carry "instance_id/task_node" or a standalone token.
-    std::string instance_id = {};
-    std::string task_node = {};
-    const auto& full_id = req.task_id();
-    const auto slash    = full_id.find('/');
-    if (slash != std::string::npos) {
-        instance_id = full_id.substr(0, slash);
-        task_node   = full_id.substr(slash + 1);
-    } else {
-        instance_id = full_id;
-        task_node   = "";
+    try {
+        send_ok(bpmn_task_complete_context_fn_(req, *request_context));
+    } catch (const std::exception& e) {
+        send_error(0x0007,
+            std::string("BPMN_TASK_COMPLETE error: ") + e.what());
     }
-    auto output_vars = protoMapToJson(req.variables());
-    auto status = engines_->process_graph->completeTask(
-        instance_id, task_node, output_vars);
-    if (!status.ok) {
-        send_error(0x0007, "BPMN_TASK_COMPLETE error: " + status.message);
-        return;
-    }
-    send_ok("{\"completed\":true,\"task_id\":\"" + sanitizeForMessage(req.task_id()) + "\"}");
 }
 
 /**
  * @brief Handle bpmn query instance.
  * @param[in] req Input parameter.
- * @details Calls: send_error(), process_instance_id(), empty(), sanitizeForMessage(), getProcessInstance(), send_ok().
+ * @note Dispatch requires a context-aware process query adapter.
  */
 void WireProtocolSession::handle_bpmn_query_instance(
     const v1::BpmnQueryInstanceRequest& req) {
-    // BPMN_QUERY_INSTANCE: retrieve a process instance via injected ProcessGraphManager.
-    if (!authenticated_) {
-        send_error(0x0401, "Authentication required");
-        return;
-    }
+    const auto request_context =
+        authorizeRequest("bpmn_query_instance", req.process_instance_id());
+    if (!request_context) return;
     if (req.process_instance_id().empty()) {
         send_error(400,
             "Missing 'process_instance_id' in BPMN_QUERY_INSTANCE request");
         return;
     }
-    if (!engines_ || !engines_->process_graph) {
+    if (!bpmn_query_context_fn_) {
         send_error(503,
-            "Process graph manager not connected to protobuf wire session. "
-            "Use the JSON wire protocol port (8766) or HTTP REST API "
-            "GET /api/v1/bpmn/instance/" +
-            sanitizeForMessage(req.process_instance_id()));
+            "Context-aware process query adapter is not connected to protobuf wire session");
         return;
     }
-    auto [status, instance] = engines_->process_graph->getProcessInstance(
-        req.process_instance_id());
-    if (!status.ok) {
-        send_error(0x0007, "BPMN_QUERY_INSTANCE error: " + status.message);
-        return;
+    try {
+        send_ok(bpmn_query_context_fn_(req, *request_context));
+    } catch (const std::exception& e) {
+        send_error(0x0007,
+            std::string("BPMN_QUERY_INSTANCE error: ") + e.what());
     }
-    // Convert State enum to string for the JSON payload.
-    const char* state_str = [&]() -> const char* {
-        switch (instance.state) {
-            case ProcessInstance::State::CREATED:    return "CREATED";
-            case ProcessInstance::State::RUNNING:    return "RUNNING";
-            case ProcessInstance::State::SUSPENDED:  return "SUSPENDED";
-            case ProcessInstance::State::COMPLETED:  return "COMPLETED";
-            case ProcessInstance::State::TERMINATED: return "TERMINATED";
-            case ProcessInstance::State::FAILED:     return "FAILED";
-            default:                                 return "UNKNOWN";
-        }
-    }();
-    std::string body = "{\"process_instance_id\":\"" + instance.instance_id + "\""
-                     + ",\"process_definition_id\":\"" + instance.process_definition_id + "\""
-                     + ",\"state\":\"" + state_str + "\"}";
-    send_ok(body);
 }
 
 /**
@@ -1817,9 +2272,15 @@ void WireProtocolSession::handle_close(const v1::CloseRequest& /*req*/) {
 
 WireProtocolServer::WireProtocolServer(boost::asio::io_context& io_context,
                                        uint16_t                 port)
+    : WireProtocolServer(
+        io_context, tcp::endpoint(tcp::v4(), port))
+{}
+
+WireProtocolServer::WireProtocolServer(boost::asio::io_context& io_context,
+                                       endpoint_t endpoint)
     : io_context_(io_context)
-    , acceptor_(io_context, tcp::endpoint(tcp::v4(), port))
-    , port_(port)
+    , acceptor_(io_context, endpoint)
+    , port_(acceptor_.local_endpoint().port())
     , total_connections_(0)
     , total_messages_(0)
     , running_(false)
@@ -1828,9 +2289,18 @@ WireProtocolServer::WireProtocolServer(boost::asio::io_context& io_context,
 WireProtocolServer::WireProtocolServer(boost::asio::io_context& io_context,
                                        uint16_t                 port,
                                        WireEngineConfig         engines)
+    : WireProtocolServer(
+        io_context,
+        tcp::endpoint(tcp::v4(), port),
+        std::move(engines))
+{}
+
+WireProtocolServer::WireProtocolServer(boost::asio::io_context& io_context,
+                                       endpoint_t endpoint,
+                                       WireEngineConfig engines)
     : io_context_(io_context)
-    , acceptor_(io_context, tcp::endpoint(tcp::v4(), port))
-    , port_(port)
+    , acceptor_(io_context, endpoint)
+    , port_(acceptor_.local_endpoint().port())
     , total_connections_(0)
     , total_messages_(0)
     , running_(false)
@@ -1839,6 +2309,7 @@ WireProtocolServer::WireProtocolServer(boost::asio::io_context& io_context,
 
 WireProtocolServer::~WireProtocolServer() {
     stop();
+    detail::eraseServerTlsState(this);
 }
 
 /**
@@ -1850,7 +2321,10 @@ void WireProtocolServer::start() {
     {
         std::lock_guard<std::mutex> lock(state_mutex_);
         const auto bootstrap_state = collectProtobufBootstrapState(
-            aql_query_fn_, geo_query_fn_, timeseries_query_fn_, graph_traverse_fn_);
+            aql_query_fn_, geo_query_fn_, timeseries_query_fn_, graph_traverse_fn_,
+            aql_query_context_fn_, geo_query_context_fn_,
+            timeseries_query_context_fn_, graph_traverse_context_fn_,
+            static_cast<bool>(authentication_fn_));
         if (!network::wire_bootstrap::validateRequiredBackends(
                 "WireV1",
                 {
@@ -1873,6 +2347,70 @@ void WireProtocolServer::start() {
         running_ = true;
     }
     async_accept();
+}
+
+bool WireProtocolServer::startSecure(std::string& diagnostic) {
+    diagnostic.clear();
+    {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        if (!detail::serverTlsState(this)) {
+            diagnostic = "listener-owned TLS is not configured";
+            return false;
+        }
+        if (!authentication_fn_) {
+            diagnostic = "authentication provider is not configured";
+            return false;
+        }
+        if (!authorization_fn_) {
+            diagnostic = "authorization provider is not configured";
+            return false;
+        }
+        if (!aql_query_context_fn_) {
+            diagnostic = "context-aware AQL backend is not configured";
+            return false;
+        }
+        if (!geo_query_context_fn_) {
+            diagnostic = "context-aware geo backend is not configured";
+            return false;
+        }
+        if (!timeseries_query_context_fn_) {
+            diagnostic = "context-aware time-series backend is not configured";
+            return false;
+        }
+        if (!graph_traverse_context_fn_) {
+            diagnostic = "context-aware graph backend is not configured";
+            return false;
+        }
+        if (!bpmn_start_context_fn_) {
+            diagnostic = "context-aware BPMN start backend is not configured";
+            return false;
+        }
+        if (!bpmn_task_complete_context_fn_) {
+            diagnostic =
+                "context-aware BPMN task-complete backend is not configured";
+            return false;
+        }
+        if (!bpmn_query_context_fn_) {
+            diagnostic = "context-aware BPMN query backend is not configured";
+            return false;
+        }
+        if (running_) {
+            return true;
+        }
+        running_ = true;
+    }
+    try {
+        async_accept();
+    } catch (const std::exception& error) {
+        {
+            std::lock_guard<std::mutex> lock(state_mutex_);
+            running_ = false;
+        }
+        diagnostic = std::string("secure listener bootstrap failed: ") +
+            error.what();
+        return false;
+    }
+    return true;
 }
 
 /**
@@ -1926,6 +2464,12 @@ uint64_t WireProtocolServer::total_messages() const {
      */
     std::lock_guard<std::mutex> lock(state_mutex_);
     return total_messages_;
+}
+
+uint16_t WireProtocolServer::bound_port() const {
+    error_code ec;
+    const auto endpoint = acceptor_.local_endpoint(ec);
+    return ec ? uint16_t{0} : endpoint.port();
 }
 
 // ── Engine injection bridge setters (stub #281) ──────────────────────────────
@@ -1990,6 +2534,119 @@ void WireProtocolServer::setGraphTraverseFn(WireProtocolSession::GraphTraverseFn
     graph_traverse_fn_ = std::move(fn);
 }
 
+void WireProtocolServer::setAqlQueryContextFn(
+    WireProtocolSession::AqlQueryContextFn fn) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    aql_query_context_fn_ = std::move(fn);
+}
+
+void WireProtocolServer::setGeoQueryContextFn(
+    WireProtocolSession::GeoQueryContextFn fn) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    geo_query_context_fn_ = std::move(fn);
+}
+
+void WireProtocolServer::setTimeseriesQueryContextFn(
+    WireProtocolSession::TimeseriesQueryContextFn fn) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    timeseries_query_context_fn_ = std::move(fn);
+}
+
+void WireProtocolServer::setGraphTraverseContextFn(
+    WireProtocolSession::GraphTraverseContextFn fn) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    graph_traverse_context_fn_ = std::move(fn);
+}
+
+void WireProtocolServer::setBpmnStartContextFn(
+    WireProtocolSession::BpmnStartContextFn fn) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    bpmn_start_context_fn_ = std::move(fn);
+}
+
+void WireProtocolServer::setBpmnTaskCompleteContextFn(
+    WireProtocolSession::BpmnTaskCompleteContextFn fn) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    bpmn_task_complete_context_fn_ = std::move(fn);
+}
+
+void WireProtocolServer::setBpmnQueryContextFn(
+    WireProtocolSession::BpmnQueryContextFn fn) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    bpmn_query_context_fn_ = std::move(fn);
+}
+
+void WireProtocolServer::setAuthenticationFn(WireAuthenticationFn fn) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    authentication_fn_ = std::move(fn);
+}
+
+void WireProtocolServer::setAuthorizationFn(WireAuthorizationFn fn) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    authorization_fn_ = std::move(fn);
+}
+
+void WireProtocolServer::setCredentialTransportTrusted(bool trusted) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    credential_transport_trusted_ = trusted;
+}
+
+void WireProtocolServer::enableTls(const WireTlsConfig& config) {
+    if (config.certificate_chain_file.empty() ||
+        config.private_key_file.empty()) {
+        throw std::invalid_argument(
+            "TLS requires a certificate chain and private key");
+    }
+    if (config.handshake_timeout <= std::chrono::milliseconds::zero()) {
+        throw std::invalid_argument(
+            "TLS handshake timeout must be greater than zero");
+    }
+    if (config.mode == WireTlsMode::MUTUAL_TLS &&
+        config.client_ca_file.empty()) {
+        throw std::invalid_argument(
+            "Mutual TLS requires a client CA certificate");
+    }
+
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (running_) {
+        throw std::logic_error("TLS must be configured before server start");
+    }
+    {
+        std::lock_guard<std::mutex> tls_lock(detail::g_wire_tls_mutex);
+        detail::g_server_tls_states[this] = detail::WireServerTlsState{
+            std::make_shared<detail::WireTlsContext>(config),
+            config.handshake_timeout};
+    }
+}
+
+void WireProtocolServer::reloadTls(const WireTlsConfig& config) {
+    if (config.certificate_chain_file.empty() ||
+        config.private_key_file.empty()) {
+        throw std::invalid_argument(
+            "TLS requires a certificate chain and private key");
+    }
+    if (config.handshake_timeout <= std::chrono::milliseconds::zero()) {
+        throw std::invalid_argument(
+            "TLS handshake timeout must be greater than zero");
+    }
+    if (config.mode == WireTlsMode::MUTUAL_TLS &&
+        config.client_ca_file.empty()) {
+        throw std::invalid_argument(
+            "Mutual TLS requires a client CA certificate");
+    }
+
+    auto replacement = detail::WireServerTlsState{
+        std::make_shared<detail::WireTlsContext>(config),
+        config.handshake_timeout};
+    std::lock_guard<std::mutex> lock(detail::g_wire_tls_mutex);
+    const auto current = detail::g_server_tls_states.find(this);
+    if (current == detail::g_server_tls_states.end()) {
+        throw std::logic_error(
+            "TLS reload requires listener-owned TLS to be enabled");
+    }
+    current->second = std::move(replacement);
+}
+
 void WireProtocolServer::bindSessionCallbacksLocked(WireProtocolSession& session) const {
     session.aql_query_fn_ = aql_query_fn_;
     session.cursor_next_fn_ = cursor_next_fn_;
@@ -1997,6 +2654,18 @@ void WireProtocolServer::bindSessionCallbacksLocked(WireProtocolSession& session
     session.geo_query_fn_ = geo_query_fn_;
     session.timeseries_query_fn_ = timeseries_query_fn_;
     session.graph_traverse_fn_ = graph_traverse_fn_;
+    session.aql_query_context_fn_ = aql_query_context_fn_;
+    session.geo_query_context_fn_ = geo_query_context_fn_;
+    session.timeseries_query_context_fn_ = timeseries_query_context_fn_;
+    session.graph_traverse_context_fn_ = graph_traverse_context_fn_;
+    session.bpmn_start_context_fn_ = bpmn_start_context_fn_;
+    session.bpmn_task_complete_context_fn_ = bpmn_task_complete_context_fn_;
+    session.bpmn_query_context_fn_ = bpmn_query_context_fn_;
+    session.authentication_fn_ = authentication_fn_;
+    session.authorization_fn_ = authorization_fn_;
+    session.credential_transport_trusted_ =
+        !detail::serverTlsState(this).has_value() &&
+        credential_transport_trusted_;
     session.set_engines(&engines_);
 }
 
@@ -2007,14 +2676,34 @@ void WireProtocolServer::bindSessionCallbacksLocked(WireProtocolSession& session
 void WireProtocolServer::async_accept() {
     acceptor_.async_accept(
         [this](const error_code& ec, tcp::socket socket) {
-            auto session = std::make_shared<WireProtocolSession>(
-                std::move(socket));
-            // Propagate the server bootstrap wiring to each accepted session.
+            if (ec) {
+                bool should_continue = false;
+                {
+                    std::lock_guard<std::mutex> lock(state_mutex_);
+                    should_continue =
+                        running_ && ec != net::error::operation_aborted;
+                }
+                if (should_continue) {
+                    async_accept();
+                }
+                return;
+            }
+
+            std::shared_ptr<WireProtocolSession> session;
             {
                 std::lock_guard<std::mutex> lock(state_mutex_);
+                const auto tls_state = detail::serverTlsState(this);
+                if (tls_state) {
+                    session.reset(new WireProtocolSession(
+                        std::move(socket), tls_state->context,
+                        tls_state->handshake_timeout));
+                } else {
+                    session = std::make_shared<WireProtocolSession>(
+                        std::move(socket));
+                }
                 bindSessionCallbacksLocked(*session);
             }
-            handle_accept(session, ec);
+            handle_accept(session, {});
         });
 }
 
@@ -2061,5 +2750,3 @@ void WireProtocolServer::handle_accept(
 
 } // namespace wire
 } // namespace themis
-
-

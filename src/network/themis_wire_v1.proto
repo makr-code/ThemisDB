@@ -29,6 +29,9 @@ message HelloRequest {}
 message AuthResponse {
   string username = 1;
   string namespace = 2;
+  string credential = 3;
+  string authentication_scheme = 4;
+  uint32 authentication_version = 5;
 }
 
 message GetRequest {

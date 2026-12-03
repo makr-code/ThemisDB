@@ -86,10 +86,13 @@ public:
      * @brief Load (or replace) the in-memory hash manifest from a JSON file.
      *
      * The file must contain a JSON object whose keys are module names and
-     * whose values are hex-encoded SHA-256 hash strings.
+     * whose values are lowercase, 64-character SHA-256 hex strings. The
+     * manifest must not be empty. Any malformed entry rejects the complete
+     * replacement, preserving the previously active manifest.
      *
      * @param manifestPath Path to the JSON manifest file.
-     * @return true on success, false on I/O or parse error.
+     * @return true on success, false on I/O, parse, empty-manifest, or schema
+     *         validation error.
      */
     bool loadManifest(const std::string& manifestPath);
 

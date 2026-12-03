@@ -2506,14 +2506,16 @@ int main(int argc, char* argv[]) {
             bool modules_configured = false;
             if (cfg && cfg->contains("modules")) {
                 const auto& mcfg = (*cfg)["modules"];
-                bool require_sig   = mcfg.value("require_signature", false);
-                bool allow_unsigned = mcfg.value("allow_unsigned", true);
+                bool require_sig   = mcfg.value("require_signature", true);
+                bool allow_unsigned = mcfg.value("allow_unsigned", false);
                 std::string manifest = mcfg.value("hash_manifest", std::string());
 
                 module_loader->setRequireSignature(require_sig);
                 module_loader->setAllowUnsigned(allow_unsigned);
                 if (!manifest.empty() && !module_loader->setHashManifest(manifest)) {
-                    THEMIS_WARN("ModuleLoader: failed to load hash manifest from '{}'", manifest);
+                    throw std::runtime_error(
+                        "ModuleLoader: configured hash manifest is invalid: " +
+                        manifest);
                 }
 
                 // Watchdog configuration — read once and reuse for startWatchdog decision
@@ -3735,4 +3737,3 @@ int main(int argc, char* argv[]) {
     utils::Logger::shutdown();
     return 0;
 }
-

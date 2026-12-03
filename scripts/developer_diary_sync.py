@@ -52,6 +52,7 @@ MAX_COPILOT_SUMMARY_LENGTH = 500
 MAX_ISSUES_PER_RUN = 3
 MAX_ISSUE_CANDIDATES = 50
 MAX_ISSUE_INDEX_ITEMS = 10000
+ISSUE_INDEX_TIMEOUT_SECONDS = 600
 MAX_TASK_TEXT_LENGTH = 1000
 
 
@@ -589,7 +590,10 @@ def render_diary(
     return True
 
 
-def _gh_api(repo_root: Path, path: str, *, method: str = "GET", fields: dict[str, Any] | None = None) -> Any:
+def _gh_api(
+    repo_root: Path, path: str, *, method: str = "GET",
+    fields: dict[str, Any] | None = None, timeout: int = 30,
+) -> Any:
     command = ["gh", "api", "--method", method]
     if method == "GET":
         command.extend(["--paginate", "--slurp"])
@@ -606,7 +610,7 @@ def _gh_api(repo_root: Path, path: str, *, method: str = "GET", fields: dict[str
             capture_output=True,
             check=False,
             env=os.environ.copy(),
-            timeout=30,
+            timeout=timeout,
         )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(f"GitHub API request timed out: {path}") from exc
@@ -637,6 +641,7 @@ def _issue_index(repo_root: Path, repo: str) -> list[dict[str, Any]]:
         repo_root,
         f"repos/{repo}/issues",
         fields={"state": "all", "per_page": 100},
+        timeout=ISSUE_INDEX_TIMEOUT_SECONDS,
     )
     issues = [item for item in _flatten_pages(response) if isinstance(item, dict)]
     if len(issues) > MAX_ISSUE_INDEX_ITEMS:

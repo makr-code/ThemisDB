@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-04-06"
+Last Updated: "2026-12-01"
+Status: "draft"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "unknown"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # ThemisDB Wire Protocol v1 Specification
 
 **Stand:** 6. April 2026  
@@ -156,11 +170,19 @@ message HelloAck {
 ```protobuf
 message AuthResponse {
   string username = 1;
-  string password = 2;           // Hashed (SCRAM-SHA-256)
-  string namespace = 3;          // Default: "default"
-  map<string, string> metadata = 4; // Client metadata
+  string namespace = 2;
+  string credential = 3;         // Opaque provider credential
+  string authentication_scheme = 4;
+  uint32 authentication_version = 5; // 1
 }
 ```
+
+The compatibility fields `username` and `namespace` are not proof of identity.
+`namespace` is a requested tenant hint and must match the provider-derived
+tenant when one is present. Authentication version `1` requires a nonempty
+scheme and credential, explicitly trusted encrypted ingress, and configured
+authentication plus per-operation authorization providers. Missing, invalid,
+expired, revoked, malformed, or tenant-mismatched credentials fail closed.
 
 ### GET Message
 

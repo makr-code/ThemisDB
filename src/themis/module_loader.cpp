@@ -228,45 +228,23 @@ ModuleVerificationResult ModuleLoader::loadModule(const std::string& modulePath,
     }
 #endif
 
-    // Step 4: Use cached metadata if available
-    result.metadata = getCachedMetadata(modulePath);
-    if (!result.metadata.isValid()) {
-        spdlog::warn("Module metadata invalid or missing for: {}", modulePath);
-        result.metadata.version    = "unversioned";
-        result.metadata.abiVersion = "unknown";
-    } else {
-        spdlog::info("Module metadata: version={}, abi={}, themis={}.{}.{}",
-                     result.metadata.version, result.metadata.abiVersion,
-                     result.metadata.themisMajor, result.metadata.themisMinor,
-                     result.metadata.themisPatch);
-
-        if (stagedLoadingEnabled_) {
-            spdlog::debug("STAGE: VALIDATING - {}", moduleName);
-        }
-
-        if (!isABICompatible(result.metadata)) {
-            result.errorCode     = ModuleErrorCode::ABI_INCOMPATIBLE;
-            result.errorCategory = categorizeError(result.errorCode);
-            result.errorMessage  = getErrorMessage(result.errorCode) +
-                                  ": module " +
-                                  std::to_string(result.metadata.themisMajor) + "." +
-                                  std::to_string(result.metadata.themisMinor) +
-                                  ", themis " +
-                                  std::to_string(themisABIMajor_) + "." +
-                                  std::to_string(themisABIMinor_);
-            spdlog::error("{}", result.errorMessage);
-            result.success = false;
-            recordFailure(modulePath, result.errorCode, result.errorMessage);
-            updateMetrics(false, 0, result.errorCode);
-            return result;
-        }
-    }
-
     if (stagedLoadingEnabled_) {
         spdlog::debug("STAGE: VERIFYING - {}", moduleName);
     }
 
     // Step 5: Verify module signature and integrity
+    if (hashManifestConfigured_ && !hashManifestValid_) {
+        result.errorCode     = ModuleErrorCode::HASH_MISMATCH;
+        result.errorCategory = categorizeError(result.errorCode);
+        result.errorMessage  =
+            "Configured module hash manifest is invalid or unavailable";
+        spdlog::critical("SECURITY: {}", result.errorMessage);
+        result.success = false;
+        recordFailure(modulePath, result.errorCode, result.errorMessage);
+        updateMetrics(false, 0, result.errorCode);
+        return result;
+    }
+
     std::string errorMessage = {};
     if (!verifier_->verifyModule(modulePath, errorMessage)) {
         result.errorCode     = ModuleErrorCode::VERIFICATION_FAILED;
@@ -300,25 +278,34 @@ ModuleVerificationResult ModuleLoader::loadModule(const std::string& modulePath,
     result.moduleHash = verifier_->calculateFileHash(modulePath);
 
     // Step 6b: SHA-256 manifest check (Issue #2471)
-    if (hashVerifier_.manifestSize() > 0) {
+    if (hashManifestConfigured_) {
         const auto expected = hashVerifier_.getExpectedHash(moduleName);
-        if (expected.has_value()) {
-            if (result.moduleHash != *expected) {
-                result.errorCode     = ModuleErrorCode::HASH_MISMATCH;
-                result.errorCategory = categorizeError(result.errorCode);
-                result.errorMessage  =
-                    "Integrity violation for module '" + moduleName +
-                    "': expected SHA-256=" + *expected +
-                    " got=" + result.moduleHash;
-                spdlog::critical("SECURITY: {}", result.errorMessage);
-                result.success = false;
-                recordFailure(modulePath, result.errorCode, result.errorMessage);
-                updateMetrics(false, 0, result.errorCode);
-                return result;
-            }
-            spdlog::info("Hash manifest check PASSED for '{}' ({})",
-                         moduleName, result.moduleHash);
+        if (!expected.has_value()) {
+            result.errorCode     = ModuleErrorCode::HASH_MISMATCH;
+            result.errorCategory = categorizeError(result.errorCode);
+            result.errorMessage  =
+                "Module '" + moduleName + "' is absent from the configured hash manifest";
+            spdlog::critical("SECURITY: {}", result.errorMessage);
+            result.success = false;
+            recordFailure(modulePath, result.errorCode, result.errorMessage);
+            updateMetrics(false, 0, result.errorCode);
+            return result;
         }
+        if (result.moduleHash != *expected) {
+            result.errorCode     = ModuleErrorCode::HASH_MISMATCH;
+            result.errorCategory = categorizeError(result.errorCode);
+            result.errorMessage  =
+                "Integrity violation for module '" + moduleName +
+                "': expected SHA-256=" + *expected +
+                " got=" + result.moduleHash;
+            spdlog::critical("SECURITY: {}", result.errorMessage);
+            result.success = false;
+            recordFailure(modulePath, result.errorCode, result.errorMessage);
+            updateMetrics(false, 0, result.errorCode);
+            return result;
+        }
+        spdlog::info("Hash manifest check PASSED for '{}' ({})",
+                     moduleName, result.moduleHash);
     }
 
     if (stagedLoadingEnabled_) {
@@ -341,15 +328,35 @@ ModuleVerificationResult ModuleLoader::loadModule(const std::string& modulePath,
         return result;
     }
 
-    // Step 7b: Extract metadata from loaded handle if not already valid
+    // Step 7b: Extract metadata only after trust and hash checks have succeeded.
+    result.metadata = extractMetadataFromHandle(handle);
     if (!result.metadata.isValid()) {
-        result.metadata = extractMetadataFromHandle(handle);
-        spdlog::info("Extracted metadata from handle: version={}",
-                     result.metadata.version);
-
-        if (result.metadata.isValid()) {
-            metadataCache_[modulePath] = result.metadata;
+        spdlog::warn("Module metadata invalid or missing for: {}", modulePath);
+        result.metadata.version    = "unversioned";
+        result.metadata.abiVersion = "unknown";
+    } else {
+        spdlog::info("Extracted metadata from handle: version={}, abi={}, themis={}.{}.{}",
+                     result.metadata.version, result.metadata.abiVersion,
+                     result.metadata.themisMajor, result.metadata.themisMinor,
+                     result.metadata.themisPatch);
+        if (!isABICompatible(result.metadata)) {
+            result.errorCode     = ModuleErrorCode::ABI_INCOMPATIBLE;
+            result.errorCategory = categorizeError(result.errorCode);
+            result.errorMessage  = getErrorMessage(result.errorCode) +
+                                  ": module " +
+                                  std::to_string(result.metadata.themisMajor) + "." +
+                                  std::to_string(result.metadata.themisMinor) +
+                                  ", themis " +
+                                  std::to_string(themisABIMajor_) + "." +
+                                  std::to_string(themisABIMinor_);
+            spdlog::error("{}", result.errorMessage);
+            unloadLibrary(handle);
+            result.success = false;
+            recordFailure(modulePath, result.errorCode, result.errorMessage);
+            updateMetrics(false, 0, result.errorCode);
+            return result;
         }
+        spdlog::debug("Module metadata verified for: {}", modulePath);
     }
 
     if (stagedLoadingEnabled_) {
@@ -642,7 +649,9 @@ void ModuleLoader::addBlacklistedHash(const std::string& hash) {
  * @details Calls: loadManifest(), spdlog::info(), manifestSize(), spdlog::error().
  */
 bool ModuleLoader::setHashManifest(const std::string& manifestPath) {
+    hashManifestConfigured_ = true;
     const bool ok = hashVerifier_.loadManifest(manifestPath);
+    hashManifestValid_ = ok;
     if (ok) {
         spdlog::info("ModuleLoader: loaded hash manifest from '{}' ({} entries)",
                      manifestPath, hashVerifier_.manifestSize());
@@ -853,66 +862,6 @@ ErrorCategory ModuleLoader::categorizeError(ModuleErrorCode code) const {
 // Metadata extraction
 // ============================================================================
 
-ModuleMetadata
-ModuleLoader::extractModuleMetadata(const std::string& modulePath) {
-    ModuleMetadata metadata;
-
-    void* tempHandle = loadLibrary(modulePath);
-    if (!tempHandle) {
-        spdlog::warn("Could not load module temporarily for metadata "
-                     "extraction: {}",
-                     modulePath);
-        return metadata;
-    }
-
-    typedef const char* (*GetVersionFunc)();
-    typedef uint32_t    (*GetVersionIntFunc)();
-
-    auto getVersionStr =
-        reinterpret_cast<GetVersionFunc>(getSymbol(tempHandle, "themis_module_version"));
-    auto getAbiVersion =
-        reinterpret_cast<GetVersionFunc>(getSymbol(tempHandle, "themis_module_abi_version"));
-    auto getBuildId =
-        reinterpret_cast<GetVersionFunc>(getSymbol(tempHandle, "themis_module_build_id"));
-    auto getMajor =
-        reinterpret_cast<GetVersionIntFunc>(getSymbol(tempHandle, "themis_api_version_major"));
-    auto getMinor =
-        reinterpret_cast<GetVersionIntFunc>(getSymbol(tempHandle, "themis_api_version_minor"));
-    auto getPatch =
-        reinterpret_cast<GetVersionIntFunc>(getSymbol(tempHandle, "themis_api_version_patch"));
-
-    if (getVersionStr) {
-      metadata.version    = getVersionStr();
-    }
-    if (getAbiVersion) {
-      metadata.abiVersion = getAbiVersion();
-    }
-    if (getBuildId) {
-      metadata.buildId    = getBuildId();
-    }
-    if (getMajor) {
-      metadata.themisMajor = getMajor();
-    }
-    if (getMinor) {
-      metadata.themisMinor = getMinor();
-    }
-    if (getPatch) {
-      metadata.themisPatch = getPatch();
-    }
-
-    unloadLibrary(tempHandle);
-
-    if (metadata.version.empty()) {
-        spdlog::debug("No version symbol found in module: {}", modulePath);
-    } else {
-        spdlog::debug("Extracted metadata from {}: version={}, abi={}, buildId={}",
-                      modulePath, metadata.version,
-                      metadata.abiVersion, metadata.buildId);
-    }
-
-    return metadata;
-}
-
 /**
  * @brief Extract Metadata From Handle.
  * @param[in,out] handle Input/output parameter.
@@ -959,28 +908,6 @@ ModuleMetadata ModuleLoader::extractMetadataFromHandle(void* handle) {
     }
     if (getPatch) {
       metadata.themisPatch = getPatch();
-    }
-
-    return metadata;
-}
-
-/**
- * @brief Get Cached Metadata.
- * @param[in] modulePath Input parameter.
- * @return Return value.
- * @details Calls: find(), end(), spdlog::debug(), extractModuleMetadata(), isValid().
- */
-ModuleMetadata ModuleLoader::getCachedMetadata(const std::string& modulePath) {
-    auto it = metadataCache_.find(modulePath);
-    if (it != metadataCache_.end()) {
-        spdlog::debug("Using cached metadata for: {}", modulePath);
-        return it->second;
-    }
-
-    auto metadata = extractModuleMetadata(modulePath);
-    if (metadata.isValid()) {
-        metadataCache_[modulePath] = metadata;
-        spdlog::debug("Cached metadata for: {}", modulePath);
     }
 
     return metadata;
@@ -2342,5 +2269,3 @@ PluginBundleLoadResult PluginBundleLoader::loadBundle(const std::string& bundleP
 
 } // namespace modules
 } // namespace themis
-
-

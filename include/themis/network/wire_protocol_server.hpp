@@ -15,8 +15,12 @@
 #pragma once
 
 #include <cstdint>
+#include <chrono>
+#include <deque>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <unordered_map>
 #include <functional>
@@ -88,6 +92,8 @@ class BpmnTaskCompleteRequest;
 class BpmnQueryInstanceRequest;
 class PingRequest;
 class CloseRequest;
+class GeoQueryResponse;
+class TimeSeriesQueryResponse;
 }
 }
 }
@@ -103,6 +109,11 @@ namespace index { class SpatialIndexManager; }
 
 namespace wire {
 
+namespace detail {
+class WireSessionTransport;
+struct WireTlsContext;
+}
+
 // =============================================================================
 // Wire Protocol Constants
 // =============================================================================
@@ -112,6 +123,7 @@ constexpr uint8_t WIRE_VERSION_1 = 0x01;
 constexpr size_t HEADER_SIZE = 12;
 constexpr size_t CHECKSUM_SIZE = 4;
 constexpr size_t MAX_PAYLOAD_SIZE = 64 * 1024 * 1024;  // 64MB
+constexpr size_t MAX_QUEUED_WRITE_BYTES = 4 * 1024 * 1024;
 
 // OpCodes
 enum class OpCode : uint8_t {
@@ -213,6 +225,83 @@ struct WireEngineConfig {
     /// @brief BPMN process graph manager (enables BPMN_START, BPMN_TASK_COMPLETE,
     ///        BPMN_QUERY_INSTANCE)
     std::shared_ptr<ProcessGraphManager> process_graph;
+};
+
+/**
+ * @brief Provider-derived identity trusted by a wire protocol session.
+ * @note Construct this only from a verified authentication provider.
+ *       Username and namespace fields from a wire message are untrusted.
+ */
+struct WirePrincipal {
+    std::string subject;
+    std::string tenant_id;
+    std::vector<std::string> roles;
+    std::vector<std::string> scopes;
+    std::string credential_id; ///< Opaque non-secret credential identity for audit.
+    std::chrono::system_clock::time_point expires_at{}; ///< Zero means no fixed expiry.
+};
+
+/**
+ * @brief Immutable provider-derived request identity passed to backends.
+ * @note Created only after successful authentication and authorization. The
+ *       embedded principal is a value copy so later reauthentication cannot
+ *       mutate an in-flight callback's identity.
+ */
+struct WireRequestContext {
+    WirePrincipal principal;
+    std::string action;
+    std::string resource;
+    std::string session_id;
+};
+
+/**
+ * @brief Authenticate a versioned wire credential.
+ * @param scheme Provider-selected scheme, for example `bearer` or `api_key`.
+ * @param credential Opaque credential bytes; never log this value.
+ * @return Verified principal, or `std::nullopt` for invalid, revoked, or
+ *         expired credentials.
+ * @throws Provider exceptions are treated as a degraded provider and denied.
+ * @note Implementations must be bounded by the host. The wire server performs
+ *       one authentication attempt and never retries.
+ */
+using WireAuthenticationFn =
+    std::function<std::optional<WirePrincipal>(
+        std::string_view scheme, std::string_view credential)>;
+
+/**
+ * @brief Authorize a protected wire operation.
+ * @param principal Provider-derived session principal.
+ * @param action Stable operation name.
+ * @param resource Decoded resource identifier.
+ * @return True only for an explicit allow decision.
+ * @throws Policy exceptions are treated as degraded authorization and denied.
+ * @note A missing callback or `NOT_APPLICABLE`-equivalent result is deny-by-default.
+ */
+using WireAuthorizationFn =
+    std::function<bool(
+        const WirePrincipal& principal,
+        std::string_view action,
+        std::string_view resource)>;
+
+enum class WireTlsMode {
+    TLS,
+    MUTUAL_TLS
+};
+
+/**
+ * @brief Listener-owned TLS configuration for a Protobuf wire server.
+ *
+ * @note Enabling TLS applies to every accepted connection. There is no
+ *       opportunistic TLS or fallback to plaintext on negotiation failure.
+ */
+struct WireTlsConfig {
+    WireTlsMode mode = WireTlsMode::TLS;
+    std::string certificate_chain_file;
+    std::string private_key_file;
+    std::string client_ca_file;
+    /// @brief Optional PEM CRL used to reject revoked mTLS client certificates.
+    std::string client_crl_file;
+    std::chrono::milliseconds handshake_timeout{10'000};
 };
 
 // =============================================================================
@@ -347,7 +436,15 @@ void setWireTSQueryFn(WireTSQueryFn fn);
 [[deprecated("Use WireProtocolServer::setGraphTraverseFn() or WireProtocolSession::setGraphTraverseFn() instead.")]]
 void setWireGraphTraversalFn(WireGraphTraversalFn fn);
 
-/** @brief Wire protocol session object. */
+/**
+ * @brief Protobuf wire-protocol session with explicit degraded authentication.
+ *
+ * Credential authentication is supported only through the versioned envelope
+ * in `AuthResponse` and only when the server explicitly declares a trusted
+ * encrypted transport and installs authentication plus authorization providers.
+ * Legacy username/namespace-only assertions remain rejected. Callers must never
+ * treat request-supplied identity fields as proof.
+ */
 class WireProtocolSession : public std::enable_shared_from_this<WireProtocolSession> {
 public:
     using socket_t = boost::asio::ip::tcp::socket;
@@ -366,6 +463,32 @@ public:
 
     /// Cursor-close executor: (cursor_id) -> JSON response string.
     using CursorCloseFn = std::function<std::string(const std::string& cursor_id)>;
+
+    /// Context-aware AQL executor. Preferred over the legacy callback.
+    using AqlQueryContextFn =
+        std::function<std::vector<std::string>(
+            const std::string&, const WireRequestContext&)>;
+    /// Context-aware geo executor. Preferred over the legacy callback.
+    using GeoQueryContextFn =
+        std::function<v1::GeoQueryResponse(
+            const v1::GeoQueryRequest&, const WireRequestContext&)>;
+    /// Context-aware time-series executor. Preferred over the legacy callback.
+    using TimeseriesQueryContextFn =
+        std::function<v1::TimeSeriesQueryResponse(
+            const v1::TimeSeriesQueryRequest&, const WireRequestContext&)>;
+    /// Context-aware graph executor. Preferred over the legacy callback.
+    using GraphTraverseContextFn =
+        std::function<std::string(
+            std::string_view, const WireRequestContext&)>;
+    using BpmnStartContextFn =
+        std::function<std::string(
+            const v1::BpmnStartProcessRequest&, const WireRequestContext&)>;
+    using BpmnTaskCompleteContextFn =
+        std::function<std::string(
+            const v1::BpmnTaskCompleteRequest&, const WireRequestContext&)>;
+    using BpmnQueryContextFn =
+        std::function<std::string(
+            const v1::BpmnQueryInstanceRequest&, const WireRequestContext&)>;
 
 #if !THEMIS_WIRE_V1_PB_HEADER_FOUND
     /// AQL query executor: (aql_string, db_namespace) -> JSON response string.
@@ -395,6 +518,38 @@ public:
     void set_disconnect_callback(std::function<void(const std::string&)> callback);
 
     /**
+     * @brief Install the provider that verifies credentials for this session.
+     * @param fn Bounded provider callback; empty denies all authentication.
+     */
+    void setAuthenticationFn(WireAuthenticationFn fn);
+
+    /**
+     * @brief Install the required per-operation authorization callback.
+     * @param fn Policy callback; empty denies all protected operations.
+     */
+    void setAuthorizationFn(WireAuthorizationFn fn);
+
+    /// @brief Set the context-aware AQL backend used by authenticated requests.
+    void setAqlQueryContextFn(AqlQueryContextFn fn);
+    /// @brief Set the context-aware geospatial backend.
+    void setGeoQueryContextFn(GeoQueryContextFn fn);
+    /// @brief Set the context-aware time-series backend.
+    void setTimeseriesQueryContextFn(TimeseriesQueryContextFn fn);
+    /// @brief Set the context-aware graph backend.
+    void setGraphTraverseContextFn(GraphTraverseContextFn fn);
+    void setBpmnStartContextFn(BpmnStartContextFn fn);
+    void setBpmnTaskCompleteContextFn(BpmnTaskCompleteContextFn fn);
+    void setBpmnQueryContextFn(BpmnQueryContextFn fn);
+
+    /**
+     * @brief Mark the transport as terminated by a trusted encrypted ingress.
+     * @param trusted Must be true only when TLS/mTLS is established upstream and
+     *        the peer cannot bypass that boundary.
+     * @note The default false value rejects credential-bearing authentication.
+     */
+    void setCredentialTransportTrusted(bool trusted);
+
+    /**
      * @brief Inject engine references for stub #281.
      *
      * Called by WireProtocolServer immediately after session construction.
@@ -406,13 +561,19 @@ public:
     }
     
     const std::string& session_id() const { return session_id_; }
-    bool is_authenticated() const { return authenticated_; }
+    /// @brief True only when a protocol version has completed verified authentication.
+    [[nodiscard]] bool is_authenticated() const;
+
+    /// @brief Provider-verified principal name; empty until authentication succeeds.
     const std::string& username() const { return username_; }
+
+    /// @brief Provider-derived principal; absent until authentication succeeds.
+    std::optional<WirePrincipal> principal() const;
 
     // ─── Engine injection (stub #281 bridge) ─────────────────────────────
     // Static callbacks installed at startup to wire Protobuf session handlers
-    // to real engine implementations.  Each handler falls back to a 501 error
-    // when no callback is installed.
+    // to real engine implementations. Missing callbacks return 503 after the
+    // mandatory authentication and authorization checks.
 #if THEMIS_WIRE_V1_PB_HEADER_FOUND
     /// AQL query executor.
     /// @param aql  The AQL query string.
@@ -479,6 +640,11 @@ public:
 private:
     friend class WireProtocolServer;
 
+    WireProtocolSession(
+        socket_t socket,
+        std::shared_ptr<detail::WireTlsContext> tls_context,
+        std::chrono::milliseconds handshake_timeout);
+
     // Async read/write operations
     void async_read_header();
     void async_read_payload(const WireFrameHeader& header);
@@ -509,6 +675,10 @@ private:
     void handle_close(const v1::CloseRequest& req);
     
     // Utility methods
+    std::optional<WireRequestContext> authorizeRequest(
+        std::string_view action, std::string_view resource);
+    void async_write_bytes(std::vector<uint8_t> bytes);
+    void async_write_next_locked();
     void send_error(uint32_t error_code, const std::string& message);
     void send_ok(const std::string& message = "");
     uint32_t compute_checksum(const WireFrameHeader& header, const std::vector<uint8_t>& payload);
@@ -522,12 +692,18 @@ private:
     bool authenticated_;
     std::string username_;
     std::string namespace_;
+    std::optional<WirePrincipal> principal_;
+    WireAuthenticationFn authentication_fn_;
+    WireAuthorizationFn authorization_fn_;
+    bool credential_transport_trusted_ = false;
     
     std::vector<uint8_t> read_buffer_;
-    std::vector<uint8_t> write_buffer_;
     std::function<void(const std::string&)> disconnect_callback_;
     bool disconnect_notified_;
     mutable std::mutex session_mutex_;
+    std::deque<std::shared_ptr<std::vector<uint8_t>>> write_queue_;
+    size_t queued_write_bytes_ = 0;
+    bool write_in_progress_ = false;
     const WireEngineConfig* engines_ = nullptr;
 
     // Engine injection bridges stored per-session (stub #281)
@@ -537,6 +713,13 @@ private:
     GeoQueryFn        geo_query_fn_;
     TimeseriesQueryFn timeseries_query_fn_;
     GraphTraverseFn   graph_traverse_fn_;
+    AqlQueryContextFn aql_query_context_fn_;
+    GeoQueryContextFn geo_query_context_fn_;
+    TimeseriesQueryContextFn timeseries_query_context_fn_;
+    GraphTraverseContextFn graph_traverse_context_fn_;
+    BpmnStartContextFn bpmn_start_context_fn_;
+    BpmnTaskCompleteContextFn bpmn_task_complete_context_fn_;
+    BpmnQueryContextFn bpmn_query_context_fn_;
     
     // Statistics
     uint64_t messages_received_;
@@ -568,6 +751,16 @@ public:
 
     /// @brief Minimal constructor (no engine injection; all advanced handlers return redirect errors).
     WireProtocolServer(boost::asio::io_context& io_context, uint16_t port);
+    /**
+     * @brief Construct a listener on an explicit IPv4 or IPv6 endpoint.
+     * @param io_context Boost.Asio I/O context for async network operations.
+     * @param endpoint Requested bind address and port; port zero selects an
+     *        available ephemeral port.
+     * @note Binding occurs during construction, so invalid or occupied
+     *       endpoints throw a `boost::system::system_error`.
+     */
+    WireProtocolServer(boost::asio::io_context& io_context,
+                       endpoint_t endpoint);
 
     /**
      * @brief Engine-injected constructor.
@@ -578,16 +771,34 @@ public:
      */
     WireProtocolServer(boost::asio::io_context& io_context, uint16_t port,
                        WireEngineConfig engines);
+    /** @brief Engine-injected constructor for an explicit listener endpoint. */
+    WireProtocolServer(boost::asio::io_context& io_context,
+                       endpoint_t endpoint,
+                       WireEngineConfig engines);
 
     ~WireProtocolServer();
     
     void start();
+    /**
+     * @brief Start only when the production-safe security and backend contract is complete.
+     * @param diagnostic Output describing the first missing prerequisite.
+     * @return True after listener acceptance starts; false without mutating
+     *         listener state when TLS, providers, or context adapters are missing.
+     * @note This additive path requires listener-owned TLS, an authentication
+     *       provider, an authorization provider, context-aware AQL, geo,
+     *       time-series, and graph adapters, and all BPMN context adapters.
+     *       Legacy plaintext start() remains available only for explicit
+     *       compatibility callers.
+     */
+    [[nodiscard]] bool startSecure(std::string& diagnostic);
     void stop();
     
     // Statistics
     size_t active_sessions() const;
     uint64_t total_connections() const;
     uint64_t total_messages() const;
+    /** @brief Bound listener port; zero only before a port is available. */
+    [[nodiscard]] uint16_t bound_port() const;
 
     // -------------------------------------------------------------------------
     // Engine injection bridges (stub #281)
@@ -607,6 +818,44 @@ public:
     void setTimeseriesQueryFn(WireProtocolSession::TimeseriesQueryFn fn);
     /** @brief Inject graph traversal executor into all new sessions. */
     void setGraphTraverseFn(WireProtocolSession::GraphTraverseFn fn);
+    void setAqlQueryContextFn(WireProtocolSession::AqlQueryContextFn fn);
+    void setGeoQueryContextFn(WireProtocolSession::GeoQueryContextFn fn);
+    void setTimeseriesQueryContextFn(
+        WireProtocolSession::TimeseriesQueryContextFn fn);
+    void setGraphTraverseContextFn(
+        WireProtocolSession::GraphTraverseContextFn fn);
+    void setBpmnStartContextFn(
+        WireProtocolSession::BpmnStartContextFn fn);
+    void setBpmnTaskCompleteContextFn(
+        WireProtocolSession::BpmnTaskCompleteContextFn fn);
+    void setBpmnQueryContextFn(
+        WireProtocolSession::BpmnQueryContextFn fn);
+    /** @brief Configure the fail-closed credential provider for new sessions. */
+    void setAuthenticationFn(WireAuthenticationFn fn);
+    /** @brief Configure the required authorization provider for new sessions. */
+    void setAuthorizationFn(WireAuthorizationFn fn);
+    /** @brief Declare trusted encrypted transport for newly accepted sessions. */
+    void setCredentialTransportTrusted(bool trusted);
+    /**
+     * @brief Enable listener-owned TLS for all accepted connections.
+     * @param config Certificate, client-verification, and handshake-timeout
+     *        settings. All TLS/mTLS failures terminate the connection.
+     * @throws std::invalid_argument for incomplete or contradictory settings.
+     * @throws std::runtime_error when certificate material cannot be loaded.
+     * @note Must be called before start(); there is no plaintext downgrade.
+     */
+    void enableTls(const WireTlsConfig& config);
+    /**
+     * @brief Atomically replace TLS material for subsequently accepted sessions.
+     * @param config Complete replacement TLS configuration.
+     * @throws std::invalid_argument for incomplete or contradictory settings.
+     * @throws std::logic_error when listener-owned TLS was not enabled.
+     * @throws std::runtime_error when replacement certificate material is invalid.
+     * @note Existing sessions retain their negotiated transport. Validation
+     *       completes before replacement, so a failed reload leaves the
+     *       current listener context unchanged.
+     */
+    void reloadTls(const WireTlsConfig& config);
     
 private:
     void async_accept();
@@ -631,6 +880,16 @@ private:
     WireProtocolSession::GeoQueryFn        geo_query_fn_;
     WireProtocolSession::TimeseriesQueryFn timeseries_query_fn_;
     WireProtocolSession::GraphTraverseFn   graph_traverse_fn_;
+    WireProtocolSession::AqlQueryContextFn aql_query_context_fn_;
+    WireProtocolSession::GeoQueryContextFn geo_query_context_fn_;
+    WireProtocolSession::TimeseriesQueryContextFn timeseries_query_context_fn_;
+    WireProtocolSession::GraphTraverseContextFn graph_traverse_context_fn_;
+    WireProtocolSession::BpmnStartContextFn bpmn_start_context_fn_;
+    WireProtocolSession::BpmnTaskCompleteContextFn bpmn_task_complete_context_fn_;
+    WireProtocolSession::BpmnQueryContextFn bpmn_query_context_fn_;
+    WireAuthenticationFn authentication_fn_;
+    WireAuthorizationFn authorization_fn_;
+    bool credential_transport_trusted_ = false;
 };
 
 // =============================================================================

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -516,12 +517,23 @@ class DeveloperDiarySyncTests(unittest.TestCase):
             read_command = run.call_args.args[0]
             self.assertIn("--paginate", read_command)
             self.assertIn("--slurp", read_command)
+            self.assertEqual(run.call_args.kwargs["timeout"], 30)
 
             run.return_value.stdout = json.dumps({"number": 2})
             diary._gh_api(self.tmp_path, "repos/owner/repo/issues", method="POST", fields={"title": "title", "body": "body"})
             write_command = run.call_args.args[0]
             self.assertNotIn("--paginate", write_command)
             self.assertNotIn("--slurp", write_command)
+            self.assertEqual(run.call_args.kwargs["timeout"], 30)
+
+    def test_issue_index_timeout_remains_bounded_and_fails_closed(self):
+        with patch.object(diary.subprocess, "run") as run:
+            run.side_effect = subprocess.TimeoutExpired("gh", diary.ISSUE_INDEX_TIMEOUT_SECONDS)
+            with self.assertRaisesRegex(RuntimeError, "GitHub API request timed out"):
+                diary._issue_index(self.tmp_path, "owner/repo")
+
+        self.assertEqual(run.call_args.kwargs["timeout"], diary.ISSUE_INDEX_TIMEOUT_SECONDS)
+        self.assertGreater(diary.ISSUE_INDEX_TIMEOUT_SECONDS, 30)
 
     def test_issue_index_paginates_once_and_rejects_oversized_inventory(self):
         pages = [[{"number": 1}], [{"number": 2}]]
@@ -531,6 +543,7 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         self.assertEqual([issue["number"] for issue in issues], [1, 2])
         self.assertEqual(api.call_args.args[1], "repos/owner/repo/issues")
         self.assertEqual(api.call_args.kwargs["fields"], {"state": "all", "per_page": 100})
+        self.assertEqual(api.call_args.kwargs["timeout"], diary.ISSUE_INDEX_TIMEOUT_SECONDS)
 
         too_many = [{"number": number} for number in range(diary.MAX_ISSUE_INDEX_ITEMS + 1)]
         with patch.object(diary, "_gh_api", return_value=[too_many]):
