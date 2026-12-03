@@ -71,23 +71,30 @@ source-derived contract risks, not proof of an observed production incident.
 The [roadmap](ROADMAP.md) owns stack, failure, bookkeeping and compensation
 acceptance criteria, including the dedicated test registration gap.
 
-Terminal methods atomically reject a second transaction-level decision, but
-manager-level outcome accounting and recovery logging are not owned by that
-same decision. The timeout worker can race with a consumer holding a shared
-transaction handle. A failed storage commit can also leave its wrapper active
-until the completed handle is destroyed; a reported abort is not proof of
-successful RocksDB rollback. In addition, the HTTP batch endpoint calls
-`Transaction::rollback()` directly on an operation error, so that handle is
-finished but remains in the manager's active map until a later manager
-terminal call or manager destruction. The standalone HTTP rollback endpoint
-uses `TransactionManager::rollbackTransaction`, so an active ID follows
-manager finalization; however, the handler ignores the boolean result and
-reports rollback success even for an absent or already-completed ID. Move
-construction transfers transaction identity,
-whereas move assignment retains destination identity and reference-bound
-collaborators while transferring the source transaction. The
-[roadmap](ROADMAP.md) tracks finalization, cleanup and move-contract work;
-these observations are not runtime or deployment evidence.
+For sessions created by `beginTransaction()`, manager-owned `Transaction`
+handles serialize operations with terminal decisions. Handle-level `commit()`
+and `rollbackOutcome()` delegate to the manager while its lifetime token is
+active; manager destruction waits for delegated calls and attempts cleanup of
+remaining sessions. Only a winning confirmed commit or RocksDB rollback
+increments the matching terminal counter and invokes the best-effort
+recovery-record helper. The bool rollback API remains
+source-compatible but is true only for confirmed cleanup. HTTP aggregate
+operation errors use manager finalization, and the standalone rollback route
+maps unknown, completed, competing, and unconfirmed-cleanup outcomes
+separately. These source changes and the focused direct-handler tests do not
+establish live ingress behavior or deterministic RocksDB rollback-failure
+handling.
+
+The value-returning `TransactionManager::begin()` path remains unregistered:
+it does not publish manager terminal counters or recovery records and is not
+covered by this session contract. Managed transactions cannot be moved out of
+their registry; direct transactions can still be moved when storage/index
+owners match. Commit/prepare failure cleanup, rollback-failure injection,
+live HTTP ingress, and complete active-handle shutdown evidence remain open
+in the [roadmap](ROADMAP.md).
+The public mutable `getSaga()` reference remains outside the operation mutex;
+callers must not access it concurrently with transaction operations or
+finalization.
 
 `MergeEngine` consumes `DiffEngine` and `Changefeed`, and `BranchManager`
 can call it. Its apply step appends changefeed events individually; it does

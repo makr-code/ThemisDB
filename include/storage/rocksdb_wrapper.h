@@ -570,7 +570,8 @@ public:
         void rollback();
 
         /// @brief Roll back and expose the confirmed storage outcome.
-        /// @return true only when RocksDB confirmed Rollback() successfully.
+        /// @return true only when RocksDB confirmed Rollback() successfully;
+        ///         false when inactive or when RocksDB reports a failure.
         bool rollbackWithStatus();
 
         /// @brief Prepare the transaction.

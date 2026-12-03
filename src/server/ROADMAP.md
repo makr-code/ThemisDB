@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-17"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-03"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -181,7 +181,7 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   conflicts, invalid ranges, over-limit histories, injected failures and
   restart; verify persisted data, indexes, branch state and CDC, not only
   HTTP status or `success`.
-- [ ] **P0: Report actual HTTP transaction rollback outcomes**
+- [~] **P0: Report actual HTTP transaction rollback outcomes**
   (Target: v2.5.0). `TransactionApiHandler::handleRollback` ignores the
   boolean from `TransactionManager::rollbackTransaction` and returns
   `rolled_back` even for an unknown or already-completed ID. A true return
@@ -192,7 +192,13 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   decision and storage-cleanup failure responses without falsely claiming
   success. Preserve or explicitly migrate the published response contract.
   Test live HTTP ingress for each outcome and assert the stored data and
-  final manager state, not only the status code.
+  final manager state, not only the status code. The current source maps
+  unknown IDs to 404, already-completed/competing decisions to 409, and
+  unconfirmed RocksDB cleanup to 500; aggregate operation and caught-exception
+  failures use manager finalization. Focused tests cover direct handler mapping
+  and aggregate operation failure, but live ingress and deterministic storage
+  cleanup-failure evidence remain open. See the transaction task for the
+  unregistered `begin()` path and recovery/commit uncertainty.
 - [ ] **P0: Correct cache-admin authentication before exposing routes**
   (Target: v2.5.0). The constructor passes `auth_` to `CacheAdminApiHandler`
   before creating the middleware; the handler retains the null pointer and
@@ -374,8 +380,22 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   collapses a missing key and a read failure to `nullopt`; batch captures
   before images outside the `WriteBatch`. Distinguish confirmed absence from
   unavailable snapshots and define how each image relates to the mutation's
-  committed state. Correct batch outcome selection and make capture failure
-  visible with a documented locally-committed/indeterminate response and retry contract.
+  committed state. For CDC-enabled single PUT, `EntityApiHandler` reads the
+  relational record for `before_snapshot`, then `SecondaryIndexManager::put`
+  reads the same record again to clean old index entries. This duplicates a
+  full RocksDB value read and can observe a different state under concurrent
+  writers; consolidate preimage/index cleanup only through a status-bearing,
+  same-mutation contract, not a pass-through adapter. Correct batch outcome
+  selection and make capture failure visible with a documented
+  locally-committed/indeterminate response and retry contract. The
+  CDC-enabled `handleBatch` PUT path also reads each old relational value via
+  `storage_->get()` before calling the batch overload of `SecondaryIndexManager::put`,
+  whose implementation independently calls `db_.get(relKey)` before staging
+  the write. This duplicates the value read per valid PUT; when a batch
+  contains repeated keys, both preimage capture and old-index cleanup may
+  ignore preceding staged operations. Define ordered same-key semantics and
+  one authoritative preimage/read per operation as part of the batch outcome
+  contract.
   Coordinate the v3.0.0 atomic committed-intent design with
   [CDC](../cdc/ROADMAP.md) and [transaction](../transaction/ROADMAP.md);
   define actual per-operation success and CDC-disabled behavior. Test direct and HTTP-dispatched PUT, DELETE
@@ -384,6 +404,11 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   rollback and process restart. No event may assert a failed mutation or
   classify a failed before-image read as confirmed absence; post-commit capture
   failures must be observable until atomic capture is implemented.
+  Acceptance also verifies one authoritative preimage/read per mutation under
+  concurrent update and repeated same-key batch operations, distinguishes
+  NotFound from read failure, preserves old index cleanup and event-image
+  correctness, and measures CDC-on single/batch PUT latency and bytes read
+  against equivalent CDC-off baselines.
 - [ ] **P0: Make batch failure outcomes match committed mutations**
   (Target: v2.5.0). `handleBatch` continues after a
   `SecondaryIndexManager::put` or `erase` error and commits the common batch.

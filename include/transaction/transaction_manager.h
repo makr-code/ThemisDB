@@ -78,21 +78,23 @@ private:
 public:
     using TransactionId = uint64_t;
 
+    /** @brief Final outcome for a transaction handle's terminal operation. */
     enum class FinalizationOutcome {
-        NotAttempted,
-        Committed,
-        RolledBack,
-        CommitFailedRolledBack,
-        CleanupFailedOrUnknown,
-        LostDecision
+        NotAttempted,            ///< No terminal operation has run.
+        Committed,                ///< The storage commit was confirmed.
+        RolledBack,               ///< The storage rollback was confirmed.
+        CommitFailedRolledBack,   ///< Commit failed and rollback was confirmed.
+        CleanupFailedOrUnknown,   ///< Storage state could not be confirmed.
+        LostDecision              ///< Another terminal decision already won.
     };
 
+    /** @brief Outcome returned by a manager-owned rollback request. */
     enum class RollbackOutcome {
-        RolledBack,
-        NotFound,
-        AlreadyCompleted,
-        CompetingDecision,
-        CleanupFailedOrUnknown
+        RolledBack,               ///< RocksDB confirmed rollback.
+        NotFound,                 ///< No active or completed session has this ID.
+        AlreadyCompleted,         ///< The session has already been finalized.
+        CompetingDecision,        ///< A concurrent terminal decision won.
+        CleanupFailedOrUnknown    ///< RocksDB did not confirm cleanup.
     };
     
     struct Status {
@@ -101,6 +103,7 @@ public:
         std::string conflict_id = {};
         std::string conflict_set_id;
         std::vector<std::string> affected_keys;
+        /** @brief Storage-level outcome of the transaction's terminal operation. */
         FinalizationOutcome finalization_outcome = FinalizationOutcome::NotAttempted;
         /**
          * @brief OK.
@@ -274,9 +277,17 @@ public:
          */
         Status commit();
         /**
-         * @brief Rollback.
+         * @brief Roll back this transaction.
+         * @note The compatibility API discards the outcome. Use
+         *       rollbackOutcome() when cleanup confirmation matters.
          */
         void rollback();
+        /**
+         * @brief Roll back and return the storage cleanup outcome.
+         * @return RolledBack only when RocksDB confirms rollback; otherwise
+         *         the result distinguishes a competing decision or unknown
+         *         cleanup state.
+         */
         [[nodiscard]] RollbackOutcome rollbackOutcome();
 
 
@@ -425,9 +436,11 @@ public:
 
         // SAGA support
         /**
-         * @brief Get Saga.
-         * @return Return value.
-         * @details Implements getSaga without additional internal calls.
+         * @brief Access the transaction's mutable SAGA state.
+         * @return Reference to the transaction's SAGA state.
+         * @note The returned reference is not protected by the transaction
+         *       operation mutex; callers must not access it concurrently with
+         *       transaction operations or finalization.
          */
         Saga& getSaga() { return *saga_; }
         const Saga& getSaga() const { return *saga_; }

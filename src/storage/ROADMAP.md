@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-07-19"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-03"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -206,11 +206,18 @@ The source tree contains the storage, MVCC, WAL, backup/PITR, blob/tiering, and 
 - [ ] **P1: Define the minimal owned backend boundary** (Target: v3.0.0).
   Inventory direct wrapper and raw-handle consumers, guarded lifetimes,
   transaction/batch and cache-publication invariants; decide which accesses
-  must remain direct and which need a shared contract. Document migration and
-  ABI impact before implementation. Do not introduce a forwarding-only layer
-  or an unapproved compatibility path. Acceptance: each supported write path
+  must remain direct and which need a shared contract. The source also exposes
+  a separate `StorageEngine : IStorageEngine` facade while server/index/query
+  paths directly retain `RocksDBWrapper`; `StorageEngine` bundles storage I/O
+  with expression evaluation, encryption/key-provider and index-manager
+  dependencies, plus overlapping builder and `createDefault()` construction
+  paths. These are candidate responsibility/boundary duplications, not
+  evidence that every layer is removable. Document migration and ABI impact
+  before implementation. Do not introduce a forwarding-only layer or an
+  unapproved compatibility path. Acceptance: each supported write path
   specifies owner, error, commit, concurrency and durability semantics and
   has focused tests; raw writes are either fenced or explicitly excluded.
+  Compare matching backend configurations before making performance claims.
 - [ ] **P1: Measure real core-path overhead** (Target: v3.0.0). Compare
   wrapper and `StorageEngine` reads/writes against the same RocksDB dataset,
   durability options and concurrency, including failure-free direct and batch
@@ -227,6 +234,12 @@ The source tree contains the storage, MVCC, WAL, backup/PITR, blob/tiering, and 
   leaking or dereferencing a destroyed owner. Test commit/rollback/destruction,
   concurrent close and attempted new transactions, including failure paths;
   run sanitizer-enabled coverage on supported platforms.
+  The local manager now rejects terminal handle delegation after manager
+  shutdown, waits for in-flight delegated terminal calls, and attempts to
+  finalize remaining registered sessions before its lock manager is destroyed.
+  This does not establish RocksDBWrapper close ordering for arbitrary
+  TransactionWrapper users, nor cleanup success on injected rollback failure;
+  isolated real-RocksDB lifecycle and sanitizer evidence remain open.
 - [ ] **P0: Make local commit durability explicit** (Target: v2.5.0).
   Map `beginTransaction`, `beginDurableTransaction`, batch and direct-write
   options to configured WAL/sync behavior and to their actual callers. Document

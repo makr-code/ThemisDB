@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-29"
-Last Updated: "2026-11-24"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -20,6 +20,28 @@ Datum: 2026-10-29
 **Primary:** include/transaction/transaction_coordinator.h, src/transaction/ROADMAP.md
 
 ## Public API Surface
+
+The local session API `TransactionManager::beginTransaction()` owns the
+registered lifecycle. Transaction methods guarded by its operation mutex and
+terminal decisions are serialized; the mutable reference returned by
+`Transaction::getSaga()` is not guarded and must not be accessed concurrently
+with transaction operations or finalization. A successful manager rollback
+means RocksDB confirmed `Rollback()`. `rollbackTransactionOutcome()`
+distinguishes an unknown ID,
+already-completed session, competing decision and unconfirmed cleanup, while
+the compatibility bool API is true only for confirmed cleanup. Handle
+`commit()` and `rollbackOutcome()` delegate through a lifetime token while the
+manager is alive. Manager destruction rejects later handle terminal calls and
+attempts rollback of still-active registered sessions. The winning confirmed
+terminal decision increments its counter and invokes a best-effort recovery
+helper; this does not establish durable local recovery.
+
+The separate value-returning `TransactionManager::begin()` remains
+unregistered and its direct finalization does not publish manager terminal
+counters or recovery records. The new outcome/status fields change public
+structure layout and dependent binaries must be rebuilt. This source contract
+does not establish durable local recovery: the transaction recovery helper is
+best-effort and distinct from RocksDB's internal WAL.
 
 | API | Namespace | Input Contract | Output Contract | Errors | Thread-Safety | Ownership/Lifetime | Notes |
 |---|---|---|---|---|---|---|---|

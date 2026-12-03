@@ -15,7 +15,7 @@ Human_Author: "ThemisDB Contributors"
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] Issue  [P] PR  [?] blocked  [!] unclear -->
 
 **Version:** 2.4.0-alpha  
-**Last Updated:** 2026-12-02 (Agent Skills and Excerpt planned as separate modules with host-coordinated integration; source-backed status summary below reflects the 2026-11-09 reconciliation: STO-01/STO-10 source-backed implementation status synchronized; STO-07 and storage evidence gates remain open; TST-03 Geo, Timeseries, Process, Temporal, Storage, Index, Transaction, Query, Security, Metadata, Sharding, Performance, RAG, 66 LLM registrations, three remaining LLM provider variants, tensor shard-summary aliases, adaptive targets, 22 GPU targets, 13 exporter targets, GPU graph traversal, process-discovery, AdvancedCacheManager, process-mining-pattern, anomaly-detection, CEP, columnar-execution, expert-system, forecasting, LLM-process-analyzer, streaming-join, streaming-window, API interface/API-key authenticator, BaseEntity, Base reload-regression, 25 ingestion, 16 Network, 12 CDC, seven Auth targets, and two Plugin targets consolidated; Windows Debug profile multiple focused registrations reduced from 71 to 1 shared test runner; non-modular profile now has 278 multi-target sources and baseline review remains open; audit-derived production-readiness roadmap pointer and RotatE target clarification; Wave C evidence reviewed 2026-11-09; access_model Wave B and readiness claims reconciled to current source evidence; AQL mutation DML reclassified as prototype pending the v2.5.0 production gate)
+**Last Updated:** 2026-12-03 (provider/consumer boundary trace: QueryEngine and IndexManager DI paths, CDC entity PUT duplicate read, and storage facade responsibility inventory)
 **Distributed knowledge evidence update (2026-11-19):** 110 test declarations exist in 9 module test sources, but execution remains unverified; graph synchronization, durable recovery, and representative-hardware p95/p99 evidence are not implemented or established. See `src/distributed_knowledge/ROADMAP.md`.
 **Scope:** Aggregated roadmap across tracked modules in `src/` (improved scanner pipeline Phase 1–6 complete; Phase 1–6 execution contract evidence closure COMPLETE). Wave C (Security Production Validation) remains open: the 2026-10-01 manifest records C1/C2 as successful, C3 sustained-load evidence as pending, C4 compliance sign-off as in progress, and `overall_status` as open. The latest `gate-wave-closure.yml` develop run [41036260560](https://github.com/makr-code/ThemisDB/actions/runs/41036260560) succeeded structural manifest validation only; artifact `12967483854` (digest `sha256:159a15db1d236c2b6992b5ca8ede4c6f01289752bc0f76bb3d93746822f8b33e`, expires 2026-11-29) is not C3/C4 evidence. See `audit/evidence/waves/manifests/security_wave_c_integrated_evidence_chain_2026-10-01.md`. GA promotion also remains gated by unresolved Wave-A/B evidence and final human sign-off at `docs/governance/GA_PROMOTION_SIGN_OFF.md` §9. **The Q3 quarterly pentest workflow run 36261285860 produced simulated results only, not an executed pentest/vendor assessment; PENTEST-Q3-001 remains HIGH OPEN and PENTEST-Q3-002/003/004 remain OPEN without verified dispositions. See `security/pentest/GA_PENTEST_EVIDENCE_BUNDLE.md`.**
 **Documentation reconciliation:** 2026-12-02; prior inventory counts are historical and require refresh against the merged build.
@@ -133,6 +133,68 @@ The existing Wave 7 baseline, `release_critical` on `develop`, top-risk
 `server`/`llm`/`sharding` sign-offs, and current resilience, security,
 operations and human-approval evidence remain separate GA gates. A checklist
 count or documentation update does not close them.
+
+### Provider/consumer and C++20 structure review (initial trace 2026-12-03)
+
+This is a source review of the storage → query/index → HTTP write paths, not a
+repository-wide class-hierarchy census or a measured performance report.
+
+- **Query DI path — functional mismatch:** `QueryEngine` stores injected
+  `IStorageEnginePtr`/`IIndexManagerPtr`, but the inspected runtime continues
+  using legacy raw `RocksDBWrapper*`/`SecondaryIndexManager*`; the injected
+  members have no execution call sites. Construction-only tests do not prove
+  DI queries work. The P0 acceptance task is in
+  [query](src/query/ROADMAP.md).
+- **Index DI path — ineffective provider:** `IndexManager` stores an
+  `IStorageEnginePtr` without using it for index operations; `setRocksDB()`
+  creates the concrete managers from a separate wrapper. Its builder can
+  therefore accept two storage objects while only one serves index data.
+  Tracked in [index](src/index/ROADMAP.md).
+- **HTTP entity write — duplicate consumer read:** CDC-enabled single and
+  batch PUT capture a preimage through `StorageEngine`, then the corresponding
+  `SecondaryIndexManager::put` path reads the same relational value from
+  `RocksDBWrapper` for old-index cleanup. The batch overload repeats this for
+  each validated PUT before staging its write, so it can also miss earlier
+  same-key operations in that batch. These are source-confirmed duplicate
+  reads and state-consistency risks; quantify the cost and define ordered,
+  status-bearing preimages before optimizing. See
+  [server](src/server/ROADMAP.md) and
+  [index](src/index/ROADMAP.md).
+- **GraphQL consumer boundary — execution limits and semantics:** The
+  GraphQL resolver path constructs a transport-specific `QueryEngine`; its
+  AQL limits are checked after full execution, and `aqlMutation` aliases the
+  query resolver rather than establishing transactional DML. Existing
+  resolver/schema and mock E2E tests do not prove an HTTP-to-RocksDB path.
+  Treat these as source-backed execution-contract and integration-test gaps,
+  not measured performance findings. Coordinate
+  [query](src/query/ROADMAP.md) and
+  [server](src/server/ROADMAP.md); do not add another service facade without
+  demonstrating a missing contract.
+- **gRPC provider/consumer boundary — incomplete production composition:**
+  Built-in server wiring supplies DB and transaction dependencies while the
+  service's query/vector providers remain unset, leaving those RPC paths
+  unavailable. CRUD also branches between direct RocksDB access and the
+  transaction manager, bypassing the same index/data contract; transaction
+  identity is not forwarded into AQL execution. These are runtime wiring and
+  consistency risks, not benchmark-proven overhead. Track the existing
+  provider and keyspace work in
+  [gRPC](src/rpc_grpc/ROADMAP.md) and [API](src/api/ROADMAP.md); keep the
+  composition flat and use the server-owned canonical providers.
+- **Storage abstraction and hierarchy:** `StorageEngine` and direct
+  `RocksDBWrapper` consumers are parallel access paths; `StorageEngine` also
+  composes query evaluation, encryption/key and index management, with both
+  builder and factory construction. The correct outcome may be boundary
+  clarification rather than deleting an abstraction. First inventory call
+  sites, ownership and ABI constraints; then benchmark equivalent workloads.
+  See the minimal-boundary task in [storage](src/storage/ROADMAP.md).
+
+Prefer flat composition and explicit ownership over adding another abstraction
+layer. Keep interfaces where runtime substitution or module/plugin boundaries
+need them. C++20 concepts/ranges or static polymorphism are not automatic
+performance wins: consider them only for measured hot-path dispatch or
+compile-time constraints, and retain dynamic interfaces where runtime
+substitution is part of the contract. Do not infer a performance bottleneck
+from wrapper count alone.
 
 ### Storage recovery and streaming-ingest follow-up (2026-11-02)
 

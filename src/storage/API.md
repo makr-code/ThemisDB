@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -63,6 +63,13 @@ Related milestone: DOC-WEEKLY-2026-W49
 - `StreamingIngestManager::ingestBatch()` admits its entire input batch or none. It returns the accepted batch size, zero when DROP discards all events for insufficient capacity, or an error on rejection/timeout.
 - `ObjectVersionBlockManifest` describes ordered object-version blocks up to 256 KiB each. `buildObjectVersionBlockSet()` computes SHA-256 and records caller-supplied shard assignments; `assembleObjectVersion()` validates metadata, ordinals, lengths, and hashes before returning bytes in manifest order. These helpers are local only and do not persist, place, authorize, replicate, or publish data.
 - `RocksDBWrapper::SafeIterator::statusMessage()` returns an empty string for a healthy iterator or the underlying RocksDB iterator error; an uninitialized or moved-from iterator reports an explicit error.
+- `RocksDBWrapper::TransactionWrapper::rollbackWithStatus()` returns true
+  only when RocksDB `Rollback()` returns OK for an active transaction. It
+  returns false for an inactive/uninitialized transaction, a RocksDB error, or
+  an exception. The existing void `rollback()` remains available and discards
+  this status; callers that must report cleanup truthfully must use the
+  status-bearing method. No current deterministic test injects a Rollback
+  failure.
 - `RocksDBWrapper::scanPrefixChecked()` reports iterator creation, unavailable database,
   and RocksDB iteration errors as `ERR_STORAGE_TRANSACTION_FAILED`, including the
   RocksDB status in the error context when available. Callback `false` is a normal

@@ -184,7 +184,7 @@ The source tree contains local transaction lifecycle, MVCC-backed operations, sa
   `tests/savepoints/test_savepoints.cpp`. Register the intended canonical
   tests, add the missing cases and verify them through CTest; do not treat
   the existing test source or its success-only failure-path case as a pass.
-- [ ] **P0: Make transaction finalization single-owner and outcome-aware**
+- [~] **P0: Make transaction finalization single-owner and outcome-aware**
   (Target: v2.5.0). `commitTransaction` and `rollbackTransaction` obtain a
   shared handle under `sessions_mutex_` but finalize and publish statistics,
   recovery records and completed state outside that lookup. If two terminal
@@ -222,6 +222,17 @@ The source tree contains local transaction lifecycle, MVCC-backed operations, sa
   real RocksDB, retained handles, lock reacquisition, recovery logs, counters
   and reopen. Exercise HTTP outcomes through the
   [server roadmap](../server/ROADMAP.md); use race detection where available.
+  The current source adds an operation lock and a manager lifetime token for
+  `beginTransaction()` sessions, makes handle terminal calls delegate to the
+  manager, and reports RocksDB rollback status. A focused real-RocksDB test
+  target covers terminal competition, timeout versus mutation, retained
+  handles, manager shutdown, counters/recovery records, and HTTP handler
+  mapping. This is partial source/test evidence only: direct `begin()` remains
+  unregistered; deterministic RocksDB prepare/commit/rollback failure
+  injection, live HTTP ingress, lock reacquisition/reopen, and race-detection
+  evidence have not been established. The mutable `getSaga()` reference also
+  remains outside the operation mutex; callers must not access it concurrently
+  with transaction operations or finalization. Do not mark this P0 complete.
 - [ ] **P0: Preserve transaction identity and ownership on move assignment**
   (Target: v2.5.0). The move constructor transfers ID, start time, isolation,
   collaborators and transaction state. Move assignment instead retains the

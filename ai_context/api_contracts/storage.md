@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -49,6 +49,13 @@ tests and execution evidence close the gap. This document does not modify or
 weaken the C++ contract.
 
 ## Current public surfaces
+
+- `RocksDBWrapper::TransactionWrapper::rollbackWithStatus()` returns true
+  only when RocksDB confirms rollback for an active transaction. Inactive or
+  uninitialized state, RocksDB status failures and exceptions return false.
+  The existing void `rollback()` remains available but discards the outcome;
+  callers that expose rollback success must use the status-bearing method.
+  Deterministic rollback-failure injection is not currently available.
 
 - [`StorageEngine`](../../include/storage/storage_engine.h) implements
   `IStorageEngine` in namespace `themis`. Its declared operations include

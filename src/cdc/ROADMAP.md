@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-06"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-03"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -196,7 +196,12 @@ The maturity gap is primarily consistency across process failure, source integra
   producer reads those before images with `RocksDBWrapper::get()`, which
   collapses NotFound and backend read errors to `nullopt`; it still emits an
   event without a snapshot in either case. Batch before-image reads occur
-  outside the `WriteBatch`, and post-commit event capture is best-effort.
+  outside the `WriteBatch`, and post-commit event capture is best-effort. For
+  each validated HTTP batch PUT, `EntityApiHandler` reads the preimage through
+  `StorageEngine`, then the batch `SecondaryIndexManager::put` path reads the
+  same relational key again through `RocksDBWrapper` for index cleanup. Both
+  reads precede the staged write, so repeated keys in one batch also need an
+  explicit ordered before-image contract.
   These are source format/contract risks if a host connects these components,
   not proof of active wiring or a deployed incorrect view.
   With [analytics](../analytics/ROADMAP.md), specify collection/tenant identity,

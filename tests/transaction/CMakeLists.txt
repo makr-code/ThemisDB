@@ -167,13 +167,18 @@ add_executable(test_transaction_finalization_focused
     test_transaction_finalization.cpp
 )
 
+set(_transaction_finalization_test_libs ${TEST_LIBS})
+if(TEST_GMOCK_LIB)
+    list(REMOVE_ITEM _transaction_finalization_test_libs ${TEST_GMOCK_LIB})
+endif()
+
 target_include_directories(test_transaction_finalization_focused PRIVATE
     ${THEMIS_ROOT_DIR}/include
     ${THEMIS_ROOT_DIR}/src
 )
 
 target_link_libraries(test_transaction_finalization_focused PRIVATE
-    ${TEST_LIBS}
+    ${_transaction_finalization_test_libs}
     GTest::gtest
     GTest::gtest_main
     themis_core

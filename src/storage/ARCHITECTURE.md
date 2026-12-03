@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -152,6 +152,15 @@ database: its destructor intentionally releases the underlying transaction
 without destroying it if the database is already closed. Correct shutdown
 ordering and wrapper lifetime remain important; this is not evidence that
 closing a database with live transactions is safe.
+
+The transaction wrapper now exposes `rollbackWithStatus()` so callers can
+distinguish a confirmed RocksDB rollback from inactive state or cleanup error;
+the compatibility `rollback()` method intentionally discards that outcome.
+Local manager sessions publish rollback as successful only after that status is
+confirmed. Direct-value transactions from `TransactionManager::begin()` remain
+outside manager counter/recovery publication, and no deterministic RocksDB
+rollback-failure test is currently available; see the
+[transaction roadmap](../transaction/ROADMAP.md).
 
 `WriteBatchWrapper::commit` and `WriteBatchWithIndexWrapper::commit` acquire
 `graph_write_mutex_` before the RocksDB write, including for non-graph keys;

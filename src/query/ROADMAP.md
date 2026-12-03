@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-03"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -44,6 +44,27 @@ Read-query parser, optimizer, execution, federation, caching, and compatibility 
 - Rollout risk detail: `ai_working/HYBRID_RETRIEVAL_ROLLOUT_PLAN.md §7`
 
 ## In Progress
+- [ ] **P0: Make the QueryEngine DI path execute through its injected providers**
+  (Target: v2.5.0). The interface constructor stores `IStorageEnginePtr` and
+  `IIndexManagerPtr`, but the inspected query implementation continues to use
+  the legacy `db_` and `secIdx_` raw pointers. The DI constructor leaves those
+  pointers null; `setStorage()` only replaces the stored interface pointer,
+  and `index_manager_` has no execution call sites in `query_engine.cpp`.
+  Consequently the builder tests that only construct the engine or call
+  `setStorage()` do not prove an executable DI query path; `listCollections()`
+  returns empty when `db_` is null, while DB-backed query methods still depend
+  on the legacy pointers. `QueryEngine::createDefault()` selects this same
+  interface constructor. Choose one supported construction contract and
+  migrate callers deliberately; do not add another forwarding wrapper or
+  silently claim the DI surface is functional.
+  Acceptance: with isolated RocksDB-backed implementations of the declared
+  interfaces, exercise list/read/index-backed query paths through the DI
+  constructor and `setStorage()`, and verify values, missing keys and backend
+  errors. Test `createDefault()` behavior explicitly, or remove/retarget that
+  factory if it is not a supported executable engine. Search and classify all
+  legacy and DI constructor callers before migration; test that no supported
+  path dereferences an absent dependency or returns empty success.
+
 - [ ] **P0: Make query terminal outcomes include storage, truncation and cancellation**
   (Target: v2.5.0). `QueryEngine`, `ParallelExecutor`, `AQLRunner` and
   `QueryApiHandler` currently have different completion/error mappings.

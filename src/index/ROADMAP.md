@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-02"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-03"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -43,6 +43,23 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
 ## In Progress
 
 ### Core-to-client vector boundary (source review 2026-11-30)
+
+- [ ] **P1: Give IndexManager one effective storage dependency**
+  (Target: v3.0.0). `IndexManager` accepts and stores an `IStorageEnginePtr`,
+  and `setStorage()` only assigns that member; the inspected implementation
+  does not use it to create or serve index operations. `setRocksDB()` instead
+  constructs the concrete vector, secondary and graph managers from a separate
+  `RocksDBWrapper`. `IndexManagerBuilder` accepts both dependencies, so a
+  caller can supply a storage provider that is not the backend actually used
+  by index operations. Inventory constructor/builder call sites and specify
+  whether metadata storage and index data storage are distinct contracts
+  before changing the interface; do not add a facade that merely forwards to
+  RocksDB.
+  Acceptance: tests with distinct instrumented storage and RocksDB providers
+  prove which operations use each owner, or the unused dependency is removed
+  with deliberate caller migration. Cover initialization order, replacement,
+  lifetime and error propagation; no API should report successful DI setup
+  while silently ignoring the injected provider.
 
 - [ ] **P0: Make secondary-index batches observe staged writes and conflicts**
   (Target: v2.5.0). `SecondaryIndexManager::put/erase` with `WriteBatchWrapper`

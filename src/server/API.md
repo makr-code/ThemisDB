@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -20,6 +20,14 @@ Related issues: #7093, #7167
 # Server API contract
 
 ## Public surfaces
+
+- `POST /transaction/rollback` returns 200 `rolled_back` only after the
+  manager confirms RocksDB rollback. An unknown ID returns 404 `not_found`;
+  an already-completed or competing decision returns 409; unconfirmed cleanup
+  returns 500 `rollback_unknown`. `POST /transaction` routes operation and
+  caught-exception cleanup through manager finalization. Focused handler tests
+  cover the source mapping and aggregate-operation error, but live HTTP ingress,
+  authorization, and injected RocksDB cleanup failures remain unverified.
 
 - All dispatcher routes and early module routers now have explicit ingress
   scope registrations; unknown authorization policies fail closed. HTTP/1.1,

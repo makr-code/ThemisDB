@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -22,6 +22,25 @@ Related issues: #7093, #7167
 ## Public surfaces
 
 - `TransactionManager` coordinates local transaction lifecycle and exposes transaction state/timeout behavior.
+- Session transactions created by `beginTransaction()` are manager-owned.
+  Their terminal calls serialize with transaction operations; only a winning
+  confirmed commit or RocksDB rollback increments its terminal counter and
+  invokes the best-effort recovery-record helper.
+  `rollbackTransactionOutcome()` distinguishes `NotFound`, `AlreadyCompleted`,
+  `CompetingDecision`, and
+  `CleanupFailedOrUnknown`; the bool `rollbackTransaction()` is true only for
+  confirmed rollback. `Transaction::commit()` and `rollbackOutcome()` delegate
+  to the manager while it is alive. Manager destruction rejects later handle
+  finalization and attempts to roll back active sessions; cleanup failure is
+  not proof of rollback.
+- The direct value-returning `TransactionManager::begin()` path is not stored
+  in the manager session map and still finalizes directly. It therefore does
+  not share session counters or recovery-record publication; this path remains
+  outside the verified single-owner contract. The added outcome fields change
+  public structure layout and require dependent binaries to rebuild.
+- `Transaction::getSaga()` still exposes a mutable reference. Callers must not
+  access it concurrently with transaction operations or finalization; that
+  reference is not covered by the transaction operation mutex.
 - `LockManager::acquireLock()` and `upgradeLock()` return `LockResult` with
   `GRANTED`, `TIMEOUT`, or `DENIED`; the default lock wait is five seconds. A
   single shared-lock upgrader may wait while other holders drain; a competing
