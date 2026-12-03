@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,11 +14,35 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Build/Test/CI/Operations
 
-Datum: 2026-12-01
+Datum: 2026-12-02
 Status: Active
+
+## AI-10 LLM sanitizer evidence
+
+The nightly TSan job builds
+`module_llm_test_lora_adapters_focused` and selects
+`test_lora_adapters_LlmFocusedTests` with the remaining transaction, sharding,
+and LLM hardening suites. The suite covers same-adapter load/unload races,
+snapshot/unload coordination, registry reads, and failure paths. This source
+wiring is not a substitute for a green workflow run on the target commit.
 
 ## C++ test source registration evidence (TST-03)
 
+- The reusable Linux PR components gate explicitly builds
+  `module_utils_test_utils_audit_logger_hardening_focused` and runs
+  `AuditLoggerPathRedactionFocusedTests` with `--no-tests=error`. The focused
+  target captures both structured/error-contract logging and `THEMIS_*` logger
+  diagnostics so SEC-04 path-redaction regressions cannot pass through an
+  uninitialized logging side path.
+- Server authorization's two focused CTests are explicitly selected with
+  `--no-tests=error` in the PR build-components gate rather than relying on its
+  broad release-critical selector, which excludes focused labels. The separate
+  static inventory covers dispatcher routes, upgrade/GraphQL paths and every
+  tracked proto RPC. Nightly coverage enables HTTP and publishes server LCOV
+  plus per-file evidence, enforcing 70% lines/60% branches on the four named
+  authorization-critical implementations. Missing/uninstrumented files fail.
+  See [thresholds and path exceptions](../../src/server/AUTHORIZATION_MATRIX.md).
+  This is workflow wiring, not a measured coverage or runtime-CI pass.
 - Root `tests/CMakeLists.txt` builds eligible root tests in `themis_tests`,
   excludes module-local sources from that aggregate, and separately registers
   focused sources; `tests/<module>/CMakeLists.txt` files are added as subdirs.
@@ -38,6 +62,23 @@ Status: Active
 - `test_wal_storage_focused` compiles the existing root source
   `tests/test_wal_storage.cpp`. The historical `tests/wal/test_wal_storage.cpp`
   path is absent and is not the path used by the current target.
+- In modular builds, the WALStorage focused target links `themis_storage` and
+  the 2PC focused target links `themis_sharding`, rather than the aggregate
+  `themis_core`. The distributed-manager focused target explicitly links its
+  WALStorage provider, `themis_storage`. Rebuild their configured dependencies
+  together after WAL C++ layout changes; manually relinked old archives/DLLs
+  are not compatibility evidence. WALStorage's 600-second whole-suite budget
+  includes two 10,000-case filesystem-backed corruption campaigns, not a longer
+  fsync timeout. A registered Windows run passed in 80.83 seconds; two earlier
+  180-second CTest runs timed out.
+- `MetadataWALRecoveryFocusedTests` has a 300-second timeout for two real-WAL
+  10,001-record recovery cases. Windows MSVC Release CTest passed in 68.14 s
+  after the snapshot and consensus guards. Existing metadata snapshots block shard recovery
+  until their WAL binding is proven; they are not retention anchors. Automatic
+  and explicit shard snapshot creation are disabled pending a durable anchor.
+  Persistent metadata configured for strong consistency blocks startup even
+  without a consensus module until decisions have a durable replay contract;
+  existing WALs require reconciliation, not a configuration bypass.
 - `tools/ci/check_test_registration.py --inventory-report` inventories every
   `tests/**/test_*.cpp` for one configured build profile. `not_in_profile`
   entries receive `review_status: requires_review`; this means the profile does
@@ -171,6 +212,25 @@ Status: Active
   process time was 984.52 s and CTest wall time was 988.44 s. The two passing
   W8/W9 samples document host/load variance and must not be merged into a
   single deterministic baseline.
+- W8A/W8B CTest budgets were raised to 420 s and 600 s after observed Windows
+  durations showed 300/420 s outer limits were too low. W8C was raised to
+  180 s and had DCH-02/DCH-08 implementation fixes: no zero-time item-throughput
+  counter for DCH-02; DCH-08 pre-generates and prewarms deterministic keys,
+  measures 50,000 steady-state reads per iteration, and collects each repeated
+  sample for at least one second. The W8 reporter excludes Google Benchmark
+  aggregate rows and computes DCH-08 sample CV from iteration-level
+  `real_time`; fewer than two repetitions fail closed. W8A passed in 153.25 s
+  and W8B in 231.91 s. The 2026-12-02 exact W8C rerun passed benchmark and JSON
+  preparation/postprocessing (3/3, 43.12 s total; W8C 41.47 s) with finite
+  JSON. Its seven repeated values produced 12.568% CV against the unchanged 3%
+  soft warning, so the gate remains unmet. Other CMake/Ninja jobs were active
+  on this shared host during the validation window, so this is not a controlled
+  dedicated-runner baseline. A subsequent isolated rerun also could not start
+  while unrelated builds remained active; no clean-run result is claimed.
+  Earlier 7.708-31.767% values were within-run batch CV and are not comparable
+  to the corrected across-repetition gate. Llama bridge callback tracking and
+  the missing inference-admission include were fixed to unblock the W8C
+  rebuild.
 - Focused Windows validation on 2026-11-30 passed for storage performance,
   TPC-C, YCSB, W2C recovery, vector search, CRUD, insert profiling, compression,
   WAL stress, lock contention, the three config benchmarks, timeseries adaptive
@@ -179,6 +239,11 @@ Status: Active
   benchmark guard was removed because the production index grows past its
   initial 1,000-element capacity. Invalid-TEMP checks for WAL and the
   two-thread timeseries setup recorded JSON case errors without hanging.
+- On 2026-12-02, a fresh Windows Release build compiled and linked
+  `bench_config_path_resolver` with its benchmark and
+  `src/config/config_path_resolver.cpp`; the focused CTest plus JSON
+  preparation/postprocessing passed 3/3 in 16.58 seconds (benchmark 15.45 s).
+  This verifies the target's fresh link, not the entire config module.
 - The user-storage encrypted lifecycle CTest passed after removing unused
   fixed `/tmp` directory creation. Its workloads remain placeholder sleeps and
   do not measure production encryption or mount operations.
@@ -404,6 +469,12 @@ Status: Active
 
 ## Gate workflow failure-tolerance guard
 
+- The Workflow Boundary Guard also inventories every active workflow for CI-04:
+  `python3 tools/ci/check_workflow_boundaries.py --all` rejects PR-head
+  references and untrusted dynamic checkouts in `pull_request_target` jobs.
+  The existing PR gate executes this repository-wide scan in addition to its
+  changed-file guard; focused positive and negative fixtures live in
+  `tools/tests/test_check_workflow_boundaries.py`.
 - [`tools/ci/check_workflow_fail_open.py`](../../tools/ci/check_workflow_fail_open.py) scans gate workflows and their transitively invoked local reusable workflows for `continue-on-error` and `|| true`.
 - Each remaining exception is matched exactly in [`tools/ci/workflow_fail_open_allowlist.json`](../../tools/ci/workflow_fail_open_allowlist.json) and requires a rationale, owner, expiry, and occurrence count. Gate callers that enable reusable `*_continue_on_error` inputs are also inventoried.
 - Focused regressions: [`tools/tests/test_workflow_fail_open.py`](../../tools/tests/test_workflow_fail_open.py). This policy check does not itself provide platform gate-run evidence or maintainer sign-off.
@@ -495,7 +566,7 @@ Status: Active
 
 ## .github/workflows/build-sanitizer-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `748e18d8b5838685`
+- Hash: `ffa37779c53a2555`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-wave-a-gpu.yml
@@ -540,7 +611,7 @@ Status: Active
 
 ## .github/workflows/coverage-report-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `2c882c0d6f89e18a`
+- Hash: `a80b0c26965ce5e9`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/crda.yml
@@ -585,12 +656,12 @@ Status: Active
 
 ## .github/workflows/gate-pr-core.yml
 - Kategorie: build_test_ci
-- Hash: `d6a6a0a3f9250097`
+- Hash: `6700af5f70dc5423`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-doc-metadata.yml
 - Kategorie: build_test_ci
-- Hash: `b37b304fd7c21a29`
+- Hash: `504cf26ae42173b4`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-doxygen-governance.yml

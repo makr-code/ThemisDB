@@ -43,8 +43,57 @@ class Saga;
 namespace transaction { class SnapshotManager; }
 
 class TransactionManager {
+private:
+    struct OwnerLifetime : std::enable_shared_from_this<OwnerLifetime> {
+        std::mutex mutex;
+        std::condition_variable idle;
+        TransactionManager* manager{nullptr};
+        size_t active_calls{0};
+        bool accepting_calls{true};
+
+        explicit OwnerLifetime(TransactionManager* owner) : manager(owner) {}
+
+        class Call {
+        public:
+            explicit Call(std::shared_ptr<OwnerLifetime> state);
+            ~Call();
+            TransactionManager* get() const noexcept { return manager_; }
+
+            Call(const Call&) = delete;
+            Call& operator=(const Call&) = delete;
+            Call(Call&&) = delete;
+            Call& operator=(Call&&) = delete;
+
+        private:
+            std::shared_ptr<OwnerLifetime> state_;
+            TransactionManager* manager_{nullptr};
+        };
+
+        Call acquireCall();
+        void shutdown();
+    };
+
+    std::shared_ptr<OwnerLifetime> owner_lifetime_;
+
 public:
     using TransactionId = uint64_t;
+
+    enum class FinalizationOutcome {
+        NotAttempted,
+        Committed,
+        RolledBack,
+        CommitFailedRolledBack,
+        CleanupFailedOrUnknown,
+        LostDecision
+    };
+
+    enum class RollbackOutcome {
+        RolledBack,
+        NotFound,
+        AlreadyCompleted,
+        CompetingDecision,
+        CleanupFailedOrUnknown
+    };
     
     struct Status {
         bool ok = true;
@@ -52,6 +101,7 @@ public:
         std::string conflict_id = {};
         std::string conflict_set_id;
         std::vector<std::string> affected_keys;
+        FinalizationOutcome finalization_outcome = FinalizationOutcome::NotAttempted;
         /**
          * @brief OK.
          * @return Return value.
@@ -114,8 +164,8 @@ public:
         // Keine Kopie, aber Move
         Transaction(const Transaction&) = delete;
         Transaction& operator=(const Transaction&) = delete;
-        Transaction(Transaction&&) noexcept;
-        Transaction& operator=(Transaction&&) noexcept;
+        Transaction(Transaction&&);
+        Transaction& operator=(Transaction&&);
         
         // Transaction metadata
         TransactionId getId() const { return id_; }
@@ -157,17 +207,21 @@ public:
 
         // Relational
         /**
-         * @brief Put Entity.
-         * @param[in] table Input parameter.
-         * @param[in] entity Input parameter.
-         * @return Return value.
+         * @brief Stores an entity and advances its shared OCC version atomically.
+         * @param table Entity table name.
+         * @param entity Entity to store; its primary key must be non-empty.
+         * @return OK after the entity, indexes, history and version marker are
+         *         staged; an error if validation, storage, history or indexing
+         *         fails. A failure after staging aborts the transaction.
          */
         Status putEntity(std::string_view table, const BaseEntity& entity);
         /**
-         * @brief Erase Entity.
-         * @param[in] table Input parameter.
-         * @param[in] pk Input parameter.
-         * @return Return value.
+         * @brief Deletes an entity and retains a monotonic OCC tombstone.
+         * @param table Entity table name.
+         * @param pk Non-empty entity primary key.
+         * @return OK after the entity, indexes, history and version marker are
+         *         staged; an error if storage, history or indexing fails. A
+         *         failure after staging aborts the transaction.
          */
         Status eraseEntity(std::string_view table, std::string_view pk);
 
@@ -223,35 +277,44 @@ public:
          * @brief Rollback.
          */
         void rollback();
+        [[nodiscard]] RollbackOutcome rollbackOutcome();
 
 
         /**
-         * @brief Reads the OCC version marker for an entity.
+         * @brief Reads an entity's shared OCC version from this transaction snapshot.
          * @param table Entity table name.
          * @param pk Entity primary key.
-         * @return Version 0 when no marker exists; nullopt when the transaction
-         *         is inactive or the marker cannot be read or decoded.
+         * @return The live or tombstone version, or zero when neither entity nor
+         *         marker exists. Returns nullopt on read/decode failure or when
+         *         a legacy entity exists without a version marker; callers must
+         *         not treat nullopt as a create version.
          */
         [[nodiscard]] std::optional<uint64_t> getEntityVersion(
             std::string_view table, std::string_view pk);
 
         /**
-         * @brief Optimistic Put.
-         * @param[in] table Input parameter.
-         * @param[in] entity Input parameter.
-         * @param[in] expected_version Input parameter.
-         * @return Return value.
+         * @brief Stores an entity only when its shared live/tombstone version matches.
+         * @param table Entity table name.
+         * @param entity Entity to store; its primary key must be non-empty.
+         * @param expected_version Version previously observed in this transaction.
+         * @return OK after atomically advancing the version; an error for stale
+         *         versions, unversioned legacy entities, malformed markers,
+         *         overflow, or storage/index failures. A failure after staging
+         *         aborts the transaction.
          */
         [[nodiscard]] Status optimisticPut(std::string_view table,
                                            const BaseEntity& entity,
                                            uint64_t expected_version);
 
         /**
-         * @brief Optimistic Erase.
-         * @param[in] table Input parameter.
-         * @param[in] pk Input parameter.
-         * @param[in] expected_version Input parameter.
-         * @return Return value.
+         * @brief Deletes an entity only when its shared version matches.
+         * @param table Entity table name.
+         * @param pk Non-empty entity primary key.
+         * @param expected_version Version previously observed in this transaction.
+         * @return OK after storing a higher tombstone version; an error for
+         *         stale versions, missing/unversioned entities, malformed
+         *         markers, overflow, or storage/index failures. A failure after
+         *         staging aborts the transaction.
          */
         [[nodiscard]] Status optimisticErase(std::string_view table,
                                              std::string_view pk,
@@ -333,19 +396,21 @@ public:
         
 
         /**
-         * @brief Bulk Put Entities.
-         * @param[in] table Input parameter.
-         * @param[in] entities Input parameter.
-         * @return Return value.
+         * @brief Stores entities through the same versioned path as putEntity.
+         * @param table Entity table name.
+         * @param entities Entities with non-empty primary keys.
+         * @return OK when all entities are staged; an error on the first failure.
+         *         A partially staged batch is rolled back with its transaction.
          */
         Status bulkPutEntities(std::string_view table,
                                const std::vector<BaseEntity>& entities);
 
         /**
-         * @brief Bulk Erase Entities.
-         * @param[in] table Input parameter.
-         * @param[in] pks Input parameter.
-         * @return Return value.
+         * @brief Deletes entities through the same tombstone path as eraseEntity.
+         * @param table Entity table name.
+         * @param pks Non-empty entity primary keys.
+         * @return OK when all deletions are staged; an error on the first failure.
+         *         A partially staged batch is rolled back with its transaction.
          */
         Status bulkEraseEntities(std::string_view table,
                                  const std::vector<std::string>& pks);
@@ -354,9 +419,9 @@ public:
 
         Status setReadOnly(bool read_only = true);
 
-        bool isReadOnly() const { return read_only_; }
+        bool isReadOnly() const;
 
-        bool hasWrites() const { return !write_set_.empty(); }
+        bool hasWrites() const;
 
         // SAGA support
         /**
@@ -395,13 +460,33 @@ public:
         ExplainResult explain() const;
 
     private:
+        Transaction(TransactionId id,
+                    RocksDBWrapper& db,
+                    SecondaryIndexManager& secIdx,
+                    GraphIndexManager& graphIdx,
+                    VectorIndexManager& vecIdx,
+                    IsolationLevel isolation,
+                    LockManager* lock_manager,
+                    std::string_view tenant_id,
+                    std::shared_ptr<OwnerLifetime> owner_lifetime);
         /**
          * @brief Track Write.
          * @param[in] key Input parameter.
          * @param[in] operation Input parameter.
          */
         void trackWrite(std::string key, std::string operation);
+        /**
+         * @brief Stages a versioned entity put and its transaction-owned side effects.
+         */
+        Status stageEntityPut(std::string_view table, const BaseEntity& entity,
+                              uint64_t new_version);
+        /**
+         * @brief Stages an entity delete and preserves its version tombstone.
+         */
+        Status stageEntityErase(std::string_view table, std::string_view pk,
+                                uint64_t new_version);
         TransactionId id_;
+        std::shared_ptr<OwnerLifetime> owner_lifetime_;
         RocksDBWrapper& db_;
         SecondaryIndexManager& secIdx_;
         GraphIndexManager& graphIdx_;
@@ -413,6 +498,7 @@ public:
         std::atomic<bool> finished_{false};  // Race condition fix: atomic to prevent double commit/rollback
         std::atomic<uint64_t> timeout_ms_{0}; ///< 0 = no timeout
         std::atomic<uint64_t> finished_duration_ms_{0}; ///< wall-clock duration captured at commit/rollback time
+        mutable std::recursive_mutex operation_mutex_; ///< serializes operations with terminal finalization
 
         LockManager* lock_manager_{nullptr};
 
@@ -428,6 +514,9 @@ public:
          * @note Exception safety: noexcept.
          */
         void captureDuration() noexcept;
+        void assertMovable() const;
+        Status commitOwned();
+        RollbackOutcome rollbackOwned();
 
         struct SavepointEntry {
             std::string name = {};
@@ -482,6 +571,14 @@ public:
      * @return True when the operation succeeds.
      */
     bool rollbackTransaction(TransactionId id);
+
+    /**
+     * @brief Rolls back a managed transaction and returns the exact outcome.
+     * @return RolledBack only after RocksDB confirms rollback. Unknown IDs,
+     *         completed transactions, competing decisions and cleanup errors
+     *         are distinct outcomes.
+     */
+    [[nodiscard]] RollbackOutcome rollbackTransactionOutcome(TransactionId id);
 
     /**
      * @brief Explain Transaction.
@@ -894,6 +991,7 @@ private:
      * @param[in] id Input parameter.
      */
     void moveToCompleted(TransactionId id);
+    void moveToCompletedLocked(TransactionId id);
     
     // Helper to update statistics with sequence lock protocol
     void updateStatsWithSeqLock(std::function<void()> update);

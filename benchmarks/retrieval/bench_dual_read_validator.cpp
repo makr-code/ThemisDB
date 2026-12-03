@@ -91,7 +91,7 @@ double Percentile(std::vector<double>& samples, double percentile) {
   return samples[index];
 }
 
-void BM_DualReadValidatorEvidence(benchmark::State& state) {
+void BM_Retrieval_DualReadValidator_Evidence(benchmark::State& state) {
   const auto fixture = LoadFixture();
   DualReadValidator validator("current-fixture", "previous-fixture");
   validator.SetContextQueryExecutor(
@@ -137,13 +137,12 @@ void BM_DualReadValidatorEvidence(benchmark::State& state) {
                                             [] {
                                               const auto* digest = std::getenv(
                                                   "THEMIS_RETRIEVAL_JUDGMENT_DIGEST");
-                                              if (digest == nullptr ||
-                                                  digest[0] == '\0') {
-                                                throw std::runtime_error(
-                                                    "THEMIS_RETRIEVAL_JUDGMENT_DIGEST "
-                                                    "is required");
+                                              if (digest != nullptr &&
+                                                  digest[0] != '\0') {
+                                                return std::string(digest);
                                               }
-                                              return std::string(digest);
+                                              return std::string(
+                                                  THEMIS_RETRIEVAL_JUDGMENT_DIGEST);
                                             }()});
 
   double recall_at_10 = 0.0;
@@ -190,13 +189,15 @@ void BM_DualReadValidatorEvidence(benchmark::State& state) {
   state.counters["peak_retained_results"] = 20;
   state.counters["fixture_queries"] =
       static_cast<double>(fixture.queries.size());
+  state.SetItemsProcessed(state.iterations());
   state.SetLabel("validator-overhead; synthetic deterministic adapter; not SLO");
 }
 
 }  // namespace
 
-BENCHMARK(BM_DualReadValidatorEvidence)
-    ->MinTime(1.0)
+BENCHMARK(BM_Retrieval_DualReadValidator_Evidence)
+    ->MinTime(0.1)
+    ->Unit(benchmark::kMicrosecond)
     ->Repetitions(5)
     ->ReportAggregatesOnly(false);
 

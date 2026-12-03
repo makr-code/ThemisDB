@@ -134,6 +134,16 @@ public:
         return kappa_skip_count_.load(std::memory_order_relaxed);
     }
 
+    /// Return the number of decompositions currently holding an execution permit.
+    [[nodiscard]] std::size_t pendingDecompositions() const noexcept {
+        return pending_decompositions_.load(std::memory_order_relaxed);
+    }
+
+    /// Return the maximum concurrently active decomposition count observed.
+    [[nodiscard]] std::size_t peakPendingDecompositions() const noexcept {
+        return peak_pending_decompositions_.load(std::memory_order_relaxed);
+    }
+
 private:
     storage::TensorTrainDecomposer decomposer_;
 
@@ -146,6 +156,7 @@ private:
     
     // Concurrent workload hardening (Block A1)
     mutable std::atomic<size_t> pending_decompositions_{0};  ///< Track in-flight decomposition operations
+    mutable std::atomic<size_t> peak_pending_decompositions_{0}; ///< High-water mark for observability
 
     /// Infer a balanced 2D mode-shape for a vector of length `n`.
     /// Returns {rows, cols} such that rows * cols == n and |rows - cols|

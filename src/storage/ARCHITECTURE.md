@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -16,6 +16,7 @@ Canonical_References:
   - "../../include/storage/storage_engine.h"
   - "../../include/storage/rocksdb_wrapper.h"
   - "../../include/storage/mvcc_store.h"
+  - "../main_server.cpp"
   - "../../include/storage/wal_storage.h"
   - "storage_engine.cpp"
   - "mvcc_store.cpp"
@@ -116,12 +117,50 @@ explicit durable constructor enables synchronous WAL for its own transaction;
 the separate replication WAL does not automatically make a RocksDB commit
 durable or replicated.
 
+The `themis_server` bootstrap in [`main_server.cpp`](../main_server.cpp) is a
+separate production path: it loads an explicit `--config`/`THEMIS_CONFIG` file
+or searches its configured default locations, then constructs
+`RocksDBWrapper` directly. Its `storage` mapping applies memory-table, block
+cache, BlobDB, parallel-tuning, and compression settings, but does not apply
+`force_sync_on_write` or `wal_bytes_per_sync`. Thus the edition YAML values for
+periodic WAL syncing do not reach this wrapper through the inspected bootstrap;
+the wrapper defaults leave per-write sync false and periodic WAL syncing
+disabled. The environment variable `THEMIS_ROCKSDB_SYNC=1` is mentioned by a
+wrapper warning, but no in-repository reader was found.
+
+`StorageEngine::open(db_path)` is another route: it constructs a fresh
+`RocksDBWrapper::Config` and sets only `db_path` and `enable_wal`, also leaving
+both sync fields at their defaults. These are source-backed findings for the
+inspected entry points, not a claim about every possible external caller.
+Configuration wiring and the durability contract are tracked in the
+[storage roadmap](ROADMAP.md).
+
+`WriteBatchWrapper::commit` delegates to `commitBatch`, and
+`WriteBatchWithIndexWrapper::commit` calls `DB::Write` directly; both use the
+wrapper's shared `write_options_`. This includes the normal
+`SecondaryIndexManager::put()` and `erase()` paths used by HTTP entity PUT and
+DELETE, which are batch writes rather than `TransactionWrapper` transactions.
+Per-write sync is
+controlled by `force_sync_on_write`; `wal_bytes_per_sync` configures periodic
+WAL syncing and is not equivalent to syncing every acknowledged write. A
+successful batch return therefore establishes RocksDB write success under the
+selected options, not by itself power-loss durability.
+
 `TransactionWrapper::get` similarly collapses NotFound and read errors;
 `getChecked` distinguishes them. The transaction wrapper also borrows its
 database: its destructor intentionally releases the underlying transaction
 without destroying it if the database is already closed. Correct shutdown
 ordering and wrapper lifetime remain important; this is not evidence that
 closing a database with live transactions is safe.
+
+`WriteBatchWrapper::commit` and `WriteBatchWithIndexWrapper::commit` acquire
+`graph_write_mutex_` before the RocksDB write, including for non-graph keys;
+both batch APIs reject graph-prefixed writes. Consequently these wrapper
+commits serialize with one another and with the graph preflight/commit guard.
+The lock covers commit, not callers' earlier reads or index staging, so it does
+not provide transaction isolation or close uniqueness-check races. This is a
+source-level contention boundary; its throughput impact has not been measured.
+See the [storage roadmap](ROADMAP.md).
 
 ## Failure domains and edge cases
 

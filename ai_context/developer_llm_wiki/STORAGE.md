@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-01"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -66,6 +66,9 @@ not proof of system-wide behavior.
 The storage tree contains several distinct APIs; do not assume they form one
 transaction or durability path:
 
+- The [unified Themis WAL program](../../ROADMAP.md#unified-themis-wal-program-planned-2026-12-01)
+  is planned, not implemented. Shared `WALStorage` use does not make
+  independent streams interchangeable; RocksDB retains its internal WAL.
 - `BaseEntity` lazily decodes field maps from binary or JSON blobs. An empty
   blob and valid empty object are valid empty entities; malformed non-empty
   blobs cause cache-backed operations to throw `std::runtime_error`. After a
@@ -143,6 +146,40 @@ WAL and a follower acknowledgement are distinct boundaries. See the
 [replication](../../src/replication/ROADMAP.md) and
 [sharding](../../src/sharding/ROADMAP.md) tasks for the unresolved end-to-end
 contract; no new execution or power-loss evidence is implied.
+
+`WriteBatchWrapper::commit` and `WriteBatchWithIndexWrapper::commit` both
+reject graph-prefixed writes but acquire `graph_write_mutex_` before RocksDB
+`Write`. Thus their non-graph commit sections serialize with one another and
+with graph preflight/commit. The lock does not cover prior index scans or
+staging and is not transaction isolation. This is source evidence of a
+contention boundary, not a measured performance regression; see the
+[storage architecture](../../src/storage/ARCHITECTURE.md) and
+[roadmap](../../src/storage/ROADMAP.md).
+
+Both batch commit paths use the wrapper's shared `write_options_`; the ordinary
+HTTP entity PUT reaches this path through `SecondaryIndexManager::put()`.
+`force_sync_on_write` controls per-write sync, while `wal_bytes_per_sync` is a
+periodic WAL-sync policy, not a promise that every acknowledged write is
+power-loss durable. The source warning suggests `THEMIS_ROCKSDB_SYNC=1`, but
+no in-repository reader for that setting was found. The storage durability
+task tracks the configuration and diagnostic contract; no crash or power-loss
+test result is implied.
+
+The `themis_server` bootstrap in `src/main_server.cpp` loads an explicit
+`--config`/`THEMIS_CONFIG` file or searches its configured default locations,
+then constructs `RocksDBWrapper` directly. Its `storage` mapping applies
+memory-table/cache, BlobDB, parallel-tuning and compression fields, but not
+`force_sync_on_write` or `wal_bytes_per_sync`; the wrapper defaults therefore
+leave per-write sync false and periodic WAL syncing disabled, even when an
+explicitly selected edition YAML declares a 1 MiB threshold. The default search
+paths do not enumerate `config/editions/*.yaml`.
+
+`StorageEngine::open()` is a separate route that initializes a fresh wrapper
+config with only `db_path` and `enable_wal`, also leaving both sync fields at
+their defaults. These are source-backed findings for the inspected entry
+points, not a claim about every external caller. The configuration gap and
+durability contract are tracked in the [storage roadmap](../../src/storage/ROADMAP.md)
+and coordinated with the [server roadmap](../../src/server/ROADMAP.md).
 
 ## Contract declaration versus evidence
 

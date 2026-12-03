@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,16 +14,72 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Modules and APIs
 
-Datum: 2026-12-01
+Datum: 2026-12-02
 Status: Active
 
 ## Curated module contexts
+
+### Core-to-client readiness reconciliation (2026-12-02)
+
+The [root hardening queue](../../ROADMAP.md#core-to-client-hardening-priorities-source-reconciliation-2026-12-02)
+prioritizes single-node transaction/storage/server contracts, index and CDC
+publication, trusted ingress and cache isolation, query semantics, then
+distributed failure evidence. Current source includes outcome-aware
+transaction finalization and HTTP rollback mappings; older transaction and
+server roadmap descriptions need reconciliation, and test/GA acceptance is
+not established by source presence. AQL DML remains a prototype. Module
+roadmaps retain detailed tasks, subject to current source verification.
+
+### Audit diagnostic path contract (SEC-04)
+
+Audit persistence and verification errors identify the affected backend with a
+constant path-free label. Configured primary-log, chain-state, archive, and
+hash-chain-writer paths are not included in externally visible diagnostics.
+Focused regressions cover failure output and platform-independent separator
+forms; release-signoff evidence remains represented by the PR test gate.
+
+### LLM Vision and LoRA API/test context (2026-12-02)
+
+`VisionEncoder(path)` now selects the default-configuration overload
+unambiguously; explicit configuration requires
+`VisionEncoder(path, config, monitor, verbosity)`. Both missing-model paths are
+covered in the root and module-local LLM vision tests. LoRA registration,
+snapshot, unload, and same-adapter lifecycle tests exercise concurrency; the
+module-local suite is part of the nightly TSan lane.
+
+### Server authorization ingress (#7543)
+
+The explicit dispatcher and WebSocket policy inventories now guard the shared
+HTTP route ingress and both upgrade adapters; missing policies deny access.
+Authenticated maintenance has no implicit admin/empty-policy bypass. Typed
+JWKS outages fail closed as 503 with a sanitized event/separate counter rather
+than an invalid-token 401. The generated inventory includes every tracked proto
+RPC declaration, but is static evidence, not native-service authorization or
+enabled-transport qualification. Scope provisioning, public exceptions and
+remaining boundaries: [server authorization matrix](../../src/server/AUTHORIZATION_MATRIX.md).
+Measured 70/60 coverage and runtime CI acceptance remain unverified until run.
+
+### Plugins extension contract (2026-12-01)
+
+Manifest-backed discovery rejects malformed type, visibility, dependency,
+edition, capability, hash, ABI, and version-range state before registry
+insertion. The native v2 contract uses `plugin-abi-v2`; compatibility metadata
+is optional for unchanged pre-v3 manifests. Capability escalation checks all
+seven public flags, including VRAM and shard policy grants. Health recovery has
+a finite manual/automatic attempt budget and explicit degraded outcomes, but
+its synchronous callbacks do not yet enforce configured timeout fields.
+Explicit-path and OCI activation remain separate from manifest policy. Sources:
+`include/plugins/plugin_interface.h`, `include/plugins/plugins_api_contract.h`,
+`src/plugins/plugin_manager.cpp`, `src/plugins/plugin_health_monitor.cpp`,
+`tests/plugins/`, and `src/plugins/ROADMAP.md`.
 
 - [AQL module context](AQL.md) — assistance API boundaries, validation behavior, and test/benchmark registration.
 - [Graph module context](GRAPH.md) — graph execution boundaries, RotatE evidence, focused tests, and archived artifacts.
 - [Ethics AI module context](ETHICS_AI.md) — in-tree API/runtime boundaries, LDM helper limits, test/benchmark registration, and canonical plugin source boundary.
 - [Prompt engineering module context](PROMPT_ENGINEERING.md) — prompt runtime boundaries, trust caveats, and test/benchmark registration.
 - [LLM Agent Skills context](LLM_SKILLS.md) — opt-in package format, registry behavior, host integration and security limits.
+- [LLM-L-Wiki context](LLM_L_WIKI.md) — documentation-only path, absent runtime contract, and approval gates.
+- [Excerpt module context](EXCERPT.md) — product-side knowledge entities, Developer Wiki separation, implementation limits, and host boundary.
 - [Importer module context](IMPORTERS.md) — shared contracts, connector boundaries, focused test evidence, and operational limits.
 - [Updates module context](UPDATES.md) — update lifecycle, rollout and patch contracts, diagnostic evidence, and operator boundaries.
 - [Distributed tensor module context](DISTRIBUTED_TENSOR.md) — tensor artifact contracts, planning boundaries, C++ requirements, and verified test/benchmark evidence.
@@ -33,9 +89,9 @@ Status: Active
 - [Storage module context](STORAGE.md) — component boundaries, contract-vs-evidence gaps, and focused test/benchmark limits.
 - [Encrypted user storage module context](USER_STORAGE_ENCRYPTED.md) — runtime architecture, configuration, build/test boundaries, and scanner/Doxygen evidence limits.
 - [Maintenance module context](MAINTENANCE.md) — runtime API boundaries, schedule CRUD churn enforcement, persistence behavior, and benchmark evidence status.
-- [Projects module context](PROJECTS.md) — lifecycle state/audit atomicity, checked degradation, configuration ownership, and remaining cross-instance evidence gaps.
 - [ai_working module context](AI_WORKING.md) — no runtime API; artifact lifecycle, structural checks, compactor failure behavior, test limits, and workflow evidence.
 - [Vector write validation](VECTOR_WRITE_VALIDATION.md) — manager-owned publication guarantees, rejected external writes, and remaining cache-coordination limits.
+- [Metadata module context](METADATA.md) — schema override lifecycle, failure outcomes, and evidence limits.
 
 ### MCP runtime and interoperability
 
@@ -185,6 +241,25 @@ Status: Active
   resource must share the HTTP metadata-authorization contract. See
   [SVR-MCP-RES-01](../../src/server/ROADMAP.md#short-term-3-6-months) and the
   server schema-authorization P0.
+- MCP handshake capabilities differ across adapters: legacy `initialize`
+  hardcodes protocol version `2024-11-05` and disables list-change flags;
+  stateless dispatch rejects `initialize`; HTTP discovery advertises three
+  list-change capabilities not present in the base discovery response. Tests
+  do not pin cross-transport behavior, and the API specification describes
+  initialize without this distinction. See
+  [SVR-MCP-CAP-01](../../src/server/ROADMAP.md#short-term-3-6-months).
+- MCP `tools/list`, `resources/list` and `prompts/list` ignore cursor params,
+  return whole registries without `nextCursor`, and construct responses under
+  the shared registry mutex. There is no configured registration ceiling, so
+  response allocation and registration blocking scale with registry growth.
+  See [SVR-MCP-PAGE-01](../../src/server/ROADMAP.md#short-term-3-6-months) and
+  the [MCP pagination contract](https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/pagination).
+- The base MCP `query` handler invokes `executeAql()` without request
+  cancellation or `QueryResourceLimits`, returns full results, and the common
+  tool dispatcher serializes them into text before outer JSON encoding. The
+  query-limit helper checks after execution returns, so it alone does not bound
+  backend work or peak result memory. See
+  [SVR-MCP-QUERY-01](../../src/server/ROADMAP.md#short-term-3-6-months).
 - Group 3 plugin/model management tools are absent from default registration.
   `attachOrchestrator` adds only `llm_orchestrate` and `llm_list_modes`, has no
   inspected host call site, and the proposed MCP test file is absent. See
@@ -442,7 +517,7 @@ Status: Active
 
 ## include/agent_skills/skill_registry.h
 - Kategorie: modules_and_api
-- Hash: `a6cba02fa91bb776`
+- Hash: `b84d0565e4a1bf68`
 - Titel: (binary or unreadable)
 
 ## include/ai/ai_plugin_generator.h
@@ -492,7 +567,7 @@ Status: Active
 
 ## include/analytics/automl.h
 - Kategorie: modules_and_api
-- Hash: `db9e5ca2e6b23283`
+- Hash: `ea5f0719344e9337`
 - Titel: (binary or unreadable)
 
 ## include/analytics/cep_engine.h
@@ -582,7 +657,7 @@ Status: Active
 
 ## include/analytics/model_serving.h
 - Kategorie: modules_and_api
-- Hash: `86ca9c81190459c9`
+- Hash: `02d10ddb16ead356`
 - Titel: (binary or unreadable)
 
 ## include/analytics/nlp_text_analyzer.h

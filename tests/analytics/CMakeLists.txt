@@ -4,6 +4,12 @@ file(GLOB ANALYTICS_MODULE_TEST_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/test_*.cpp"
 )
 
+set(_analytics_test_libs ${TEST_LIBS})
+if(TEST_GMOCK_LIB)
+    # On Windows, gmock.dll can own a separate GoogleTest registry from gtest_main.dll.
+    list(REMOVE_ITEM _analytics_test_libs ${TEST_GMOCK_LIB})
+endif()
+
 foreach(_src IN LISTS ANALYTICS_MODULE_TEST_SOURCES)
     get_filename_component(_stem "${_src}" NAME_WE)
     set(_target "module_analytics_${_stem}_focused")
@@ -141,7 +147,7 @@ foreach(_src IN LISTS ANALYTICS_MODULE_TEST_SOURCES)
         ${THEMIS_ROOT_DIR}/tests
     )
     target_link_libraries(${_target} PRIVATE
-        ${TEST_LIBS}
+        ${_analytics_test_libs}
         themis_core
         $<$<TARGET_EXISTS:themis_analytics>:themis_analytics>
         $<$<TARGET_EXISTS:themis_query>:themis_query>

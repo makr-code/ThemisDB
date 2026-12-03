@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Team
 Created: 2026-10-31
-Last Updated: 2026-10-31
+Last Updated: 2026-12-02
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -59,6 +59,8 @@ For module-specific build requirements and test commands, see the
 
 - [ROADMAP.md](ROADMAP.md) is the source of truth for module status, blockers,
   release readiness, and active planning.
+- The [core-to-client hardening priorities](ROADMAP.md#core-to-client-hardening-priorities-source-reconciliation-2026-12-02)
+  identify the single-node-first work queue and its evidence limits.
 - [CHANGELOG.md](CHANGELOG.md) records delivered changes.
 - [ARCHITECTURE.md](ARCHITECTURE.md) is the generated module/dependency map;
   [TARGET_ARCHITECTURE.md](TARGET_ARCHITECTURE.md) describes the target design.

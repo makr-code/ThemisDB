@@ -2725,27 +2725,6 @@ json LlamaWrapper::formatAsJsonMarkdown(const InferenceResponse& response) {
     return result;
 }
 
-/**
- * @brief Format Stream Token As SSE.
- * @param[in] token Input parameter.
- * @param[in] request_id Identifier of the request.
- * @return Return value.
- * @details Calls: empty(), dump().
- */
-std::string LlamaWrapper::formatStreamTokenAsSSE(const std::string& token, const std::string& request_id) {
-    // SSE format for streaming tokens
-    json event = {
-        {"type", "token"},
-        {"token", token}
-    };
-    
-    if (!request_id.empty()) {
-        event["request_id"] = request_id;
-    }
-    
-    return "data: " + event.dump() + "\n\n";
-}
-
 // ═══════════════════════════════════════════════════════════
 // Cache Management (Optional Features)
 // ═══════════════════════════════════════════════════════════

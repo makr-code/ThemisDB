@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-09-09"
+Last Updated: "2026-12-02"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Architecture Generator
 
 Generates and validates the ThemisDB architecture model from repository knowledge sources.
@@ -35,8 +49,8 @@ python tools/architecture-generator/validate_architecture.py
 | `ai_context/MODULES_AND_NAMESPACES.md` | Canonical module list, namespaces, tier classification |
 | `ai_context/ARCHITECTURE_CLASSIFICATION.md` | T0–T5 tier model |
 | `ai_context/api_contracts/*.md` | Per-module API contracts |
-| `ai_context/developer_llm_wiki/` | LLM wiki artifacts (MODULES_AND_APIS, GOVERNANCE, WIKI_STATUS) |
-| `ai_working/` | Working artifacts: wave/batch reports, JSON analysis, checklists |
+| `ai_context/developer_llm_wiki/` | Developer Wiki artifacts (MODULES_AND_APIS, GOVERNANCE, WIKI_STATUS) |
+| `ai_working/` | Git-tracked working artifacts only; untracked local files are excluded from inventory and source hashes |
 | `ARCHITECTURE.md` | Root architecture document |
 | `ROADMAP.md` / `FUTURE_ENHANCEMENTS.md` | Roadmap and feature planning |
 | `docs/` | Governance and documentation sources (depth ≤ 3) |
@@ -52,7 +66,7 @@ python tools/architecture-generator/validate_architecture.py
 
 ```json
 {
-  "schema_version": "1.0.0",
+  "schema_version": "2.0.0",
   "generated_at": "<ISO 8601 timestamp>",
   "generator": "tools/architecture-generator/generate_architecture.py",
   "source_hashes": { "<path>": "<sha256-prefix>" },
@@ -74,12 +88,20 @@ python tools/architecture-generator/validate_architecture.py
   "relationships": [
     { "from": "<consumer>", "to": "<provider>", "label": "<label>", "type": "dependency" }
   ],
-  "llm_wiki": { ... },
+  "developer_wiki": { ... },
   "ai_working_artifacts": [ ... ],
   "documentation_sources": [ ... ],
   "statistics": { ... }
 }
 ```
+
+### Schema compatibility
+
+Schema `2.0.0` is a breaking change: Developer Wiki metadata moved from the
+top-level `llm_wiki` property to `developer_wiki`. The generator emits no v1
+alias, and the validator rejects v1 documents. The `llm_wiki` module name
+remains in module and dependency data where it identifies the runtime product;
+it is not the Developer Wiki metadata key.
 
 ## CI Workflow
 
@@ -93,6 +115,7 @@ The generator is run automatically by `.github/workflows/maintenance-architectur
 ## Governance
 
 - Generated files (`architecture.json`, `architecture.md`) must not be edited manually.
+- Untracked `ai_working/` files are local artifacts and are not published or hashed by the generator.
 - Re-run the generator after changes to any source listed in **Knowledge Sources Scanned**.
 - The CI workflow will surface diffs via PR for review before merge.
 - All dependency edges in `KNOWN_DEPENDENCIES` inside `generate_architecture.py` must reflect architectural reality; update them when the module structure changes.

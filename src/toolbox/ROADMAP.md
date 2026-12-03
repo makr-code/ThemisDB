@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-07"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -55,9 +55,11 @@ checklists and gates remain unchanged.
   `src/toolbox/toolbox_builder.cpp`, `include/toolbox/ingestion_toolbox.h`,
   `tests/toolbox/test_toolbox_ingestion.cpp`,
   `tests/content/test_content_toolbox_bridge.cpp`.
-  **Actual / target:** defaults capture the null backend; setter changes only
-  the member; replacing the engine replaces its registry. Profile failures
-  warn/continue and format duplicate-registration errors are ignored.
+  **Actual / target (2026-12-01):** backend replacement now propagates to
+  registered backend-aware NER/LLM steps, including after engine replacement.
+  Invalid profiles and duplicate format registrations now fail the single-use
+  build. Provider-execution assertions and custom-engine missing-step cases
+  remain open; the header `setTextBackend()` test alone is insufficient.
   Establish coherent step/profile/backend configuration through existing
   typed components, with explicit replacement/failure semantics.
   **Acceptance:** run registered NER/LLM steps with distinguishable injected
@@ -75,8 +77,11 @@ checklists and gates remain unchanged.
   `src/ingestion/steps/chunk_embed_step.cpp`,
   `src/ingestion/entity_assembler.cpp`, `include/ingestion/base_entity.h`,
   `tests/content/test_content_toolbox_bridge.cpp`.
-  **Actual / target:** minimal contexts omit source ID; raw ingest forwards
-  original rather than detected MIME, ignores collection and does not map
+  **Actual / target (2026-12-01):** graph relations are now returned and
+  attempted by the bridge, empty collection is rejected, and bridge ingest /
+  enrichment now pass detected metadata plus stable content hash and raw size
+  into the extraction manifest. Repeated-content and archive-child mapping
+  still needs provider integration evidence. Raw ingest does not map
   ContentManager IDs/hashes/children into enrichment. Vector `file_id:seq`
   and normalized CHUNK `chunk:file_id:seq` mappings differ; bridge drops edges.
   Define mappings using existing contracts, support or reject collection
@@ -97,9 +102,11 @@ checklists and gates remain unchanged.
   `tests/toolbox/test_toolbox_phase5.cpp`,
   `tests/content/test_content_toolbox_bridge.cpp`,
   `tests/toolbox/test_toolbox_ingestion.cpp`.
-  **Actual / target:** bridge `ok` includes stored-but-unassembled,
-  empty/failed enrichment and failed optional writes; `sinks_written` is
-  any-success, not completeness. AQL mutates `_entities` and returns context
+  **Actual / target (2026-12-01):** bridge results now expose workflow,
+  graph, and vector stage state plus `degraded`, and workflow errors no longer
+  disappear for callers using `extractEntitySetResult()`. Legacy `ok` and
+  `sinks_written` remain compatibility summaries. AQL mutates `_entities`
+  and returns context
   while ignoring graph-write failure. The frozen header's `process()` chain
   does not describe this API. Specify outcomes within existing typed
   contracts, preserving compatibility until reviewed; no universal wrapper.
@@ -238,7 +245,8 @@ Effort estimates are engineering effort, not calendar commitments. Dependencies 
 
 ## Production Readiness Checklist
 
-- [ ] Every public behavior in scope has a source-backed contract and tests for success, empty, invalid, and failure cases.
+- [x] Explicit builder validation, workflow-error preservation, backend propagation, null fingerprint validation, and bridge partial-state reporting have source-backed focused tests. (Updated 2026-12-01; full public-surface coverage remains a gap in the first checklist item.)
+- [ ] Every remaining public behavior in scope has a source-backed contract and tests for success, empty, invalid, and failure cases.
 - [ ] EN/DE language quality is measured on a labeled, versioned in-scope corpus; unsupported and short inputs are reported separately.
 - [ ] Normalization semantics and UTF-8 failure policy are explicit; fingerprints are not described as authentication or semantic deduplication.
 - [ ] Integration benchmarks exercise production bridge/extraction paths; stub/simulation measurements are never substituted for them.
@@ -254,11 +262,13 @@ Effort estimates are engineering effort, not calendar commitments. Dependencies 
 - SHA-256 identifies input bytes; it does not authenticate provenance or provide fuzzy/semantic deduplication.
 - Empty results may be ambiguous across orchestration; optional sink failure may not make the overall bridge result fail.
 - Current benchmark sources include simulations and a non-bridge proxy; historical thresholds and certification statements are not supported by current raw-run artifacts.
+- `BridgeResult::ok` is retained for compatibility, so callers must inspect `degraded`, `extraction`, `graph_write`, `vector_write`, and `error` before treating an operation as complete.
+- Bridge extraction now carries stable `sha256:` source identity and raw byte size from `ContentManager` metadata, while collection remains a validated but non-forwarded compatibility argument.
 - The wiki snapshot was generated at `2026-11-30T19:03:26+00:00` (`source_count: 8126`, incremental delta only `STORAGE.md`). It does not attest the shared worktree or these functional cases; module sources remain authoritative.
 
 ## Breaking Changes
 
-No v2.5.0 breaking change is planned. The v3.0.0 proposals may change public result types, registry lifecycle, text identity semantics, and streaming contracts. Do not implement or announce these as approved changes until maintainers review the API design, migration plan, and compatibility impact.
+The v2.5.x hardening changes add result-preservation and stage-observability APIs without removing existing entry points. Explicit builder configuration is now stricter: invalid requested profiles and duplicate format registration throw instead of being ignored. Hosts relying on non-fatal bad configuration must fix that configuration before upgrade. The v3.0.0 proposals may further change public result types, registry lifecycle, text identity semantics, and streaming contracts after API and migration review.
 
 ## Validation Commands
 

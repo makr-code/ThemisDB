@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-11-30
+Last Updated: 2026-12-02
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -119,6 +119,11 @@ regression only after the baseline and configuration exist and are approved.
     half-open ranges, adjacent/overlapping intervals, system/valid-time
     transitions, timestamp extremes, and malformed inputs; tie each case to
     the relevant runtime API.
+    - **Evidence update 2026-12-01:** [~] initial runtime hardening now rejects
+      malformed table/index/query/JSON ranges, protects the maximum-timestamp
+      point query, and tests strict revision ordering, stale-index fail-safe
+      reads, invalid snapshots, bounded retention retries, and atomic exact
+      migration backfill. Broader property and sanitizer evidence remains open.
   - [ ] **Target: v2.5.0** Replace or clearly separate stub-only
     high-cardinality examples with stress cases that instantiate temporal
     runtime classes; assert invariants and deterministic cleanup, not only
@@ -377,11 +382,12 @@ guarantees. See the [source chains](ARCHITECTURE.md#write-historical-read-and-cl
   `tests/test_mvcc_history.cpp`. Invariant: a historical read addresses exactly
   the authorized tenant/table/key and only an atomically committed live/history
   pair. Currently tenant-prefixed writes and unprefixed time-travel reads differ,
-  injection is optional, and a failed history/index stage leaves an active
-  transaction for the caller to handle. Define explicit scoped input and missing
-  manager, deleted, absent and storage/corruption outcomes without a universal
-  envelope; make failure abort/rollback ownership explicit and integrate only
-  where the service chooses history. Test identical table/key in two tenants
+  injection is optional, inspected production setup does not inject it, and
+  history staging failures already roll back the transaction. Define explicit
+  scoped input and missing-manager, deleted, absent, iterator/storage and
+  corruption outcomes without a universal envelope; document commit ownership
+  and integrate only where the service chooses history. Test identical
+  table/key in two tenants
   and unscoped mode; insert/update/delete, same-ms HLC ordering, history/index
   stage failure followed by attempted commit, rollback, concurrent transactions,
   and committed versus aborted records after real RocksDB reopen. Verify
@@ -398,12 +404,12 @@ guarantees. See the [source chains](ARCHITECTURE.md#write-historical-read-and-cl
   `tests/temporal/test_bi_temporal.cpp`, migrator tests. Invariant: an accepted
   transition cannot silently lose its current revision, produce reversed
   intervals or report a backfill whose original interval was not installed.
-  Stage replacement before closing/publishing the previous row and choose an
-  explicit ordering/identity policy for same-ms and regressing clocks; validate
-  valid ranges and repeated deletion. Make backfill preserve exact input
-  key/data/system/valid intervals or return an explicit failure without mutation;
-  do not call a live insert an historical import. Test allocation/merge failure,
-  same-ms and backward clock, adjacency/overlap/empty ranges, missing and
+  Current source stages replacements, uses strictly increasing bounded
+  millisecond system time, rejects invalid bitemporal ranges and repeated
+  deletion, and atomically imports exact closed backfill batches. Preserve that
+  evidence with exception/clock-boundary tests and define how clock exceptions
+  surface to API owners. Test allocation/merge failure, the bounded same-ms wait
+  and backward-clock rejection, adjacency/overlap/empty ranges, missing and
   duplicate revisions, delete/reinsert, concurrent readers/writers and
   backfill failure. Restart expectations must state that this table is
   currently volatile; any durable design requires approved format, atomicity
@@ -416,9 +422,11 @@ guarantees. See the [source chains](ARCHITECTURE.md#write-historical-read-and-cl
   `tests/temporal/test_temporal_query_engine.cpp`. Invariant: an indexed or
   cached as-of result equals its authoritative table view at the declared
   read boundary and never crosses distinct table/tenant identities.
-  Define direct ownership and version/invalidation coordination for populated,
-  partial, stale and rebuilding indexes, cache entries, writes and retention;
-  otherwise use an explicit safe non-indexed read. Preserve the special current
+  Current indexed reads explicitly use the safe full-table path; retain that
+  correctness rule until an index owns source generation and invalidation.
+  Define direct ownership and version/invalidation coordination for cache
+  entries, writes and retention, and for any future populated, partial or
+  rebuilding index fast path. Preserve the special current
   sentinel behavior and avoid a new pass-through service. Test two distinct
   same-named tables, partial index, repeated interval candidates, same-ms
   revisions, delete/purge, cache invalidation races and concurrent mutation;

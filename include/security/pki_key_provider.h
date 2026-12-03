@@ -73,9 +73,20 @@ public:
     uint32_t getCurrentDEKVersion() const;
     
     /**
-     * @brief Get Group DEK.
-     * @param[in] group_name Name of the group.
-     * @return Return value.
+     * @brief Get the current data-encryption key for a group.
+     * @param[in] group_name Group identifier used to select the key and metadata.
+     * @return The current group DEK. If a cache miss's storage read returns no
+     *         value, this method generates a key and attempts to persist it.
+     * @throws std::exception If metadata parsing, key validation, or a
+     *         cryptographic operation or key generation fails.
+     * @note This method does not authorize the caller or verify group membership.
+     *       Callers must perform that check separately. This is a load-or-create
+     *       operation, not a read-only lookup.
+     * @note The current statusless storage read can make a backend read failure
+     *       indistinguishable from a missing key; this method must not be used
+     *       to distinguish those outcomes.
+     * @note Concurrent calls through the same provider instance are serialized
+     *       while accessing group-key state.
      */
     std::vector<uint8_t> getGroupDEK(const std::string& group_name);
     

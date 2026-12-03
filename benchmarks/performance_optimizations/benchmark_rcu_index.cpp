@@ -1,6 +1,7 @@
 // Google Benchmark for RCU Index Performance
 // Tests read performance with and without RCU lock-free optimization
 
+#include "../bench_fixtures.h"
 #include <benchmark/benchmark.h>
 #include <performance/rcu.h>
 #include <performance/rcu_hash_table.h>
@@ -21,7 +22,7 @@ static void BM_SimpleLookup(benchmark::State& state) {
         table.insert(i, i * 2);
     }
     
-    std::random_device rd = {};
+    std::mt19937 rd{themis::bench::kCanonicalRngSeed};
     std::mt19937 gen(rd());
     std::uniform_int_distribution<int> dist(0, num_keys - 1);
     
@@ -46,7 +47,7 @@ static void BM_ReadHeavyWorkload(benchmark::State& state) {
         table.insert(i, i * 2);
     }
     
-    std::random_device rd = {};
+    std::mt19937 rd{themis::bench::kCanonicalRngSeed};
     std::mt19937 gen(rd());
     std::uniform_int_distribution<int> key_dist(0, num_keys - 1);
     std::uniform_int_distribution<int> op_dist(0, 99);
@@ -89,7 +90,7 @@ static void BM_ConcurrentReads(benchmark::State& state) {
         }
     });
     
-    std::random_device rd = {};
+    std::mt19937 rd{themis::bench::kCanonicalRngSeed};
     std::mt19937 gen(rd());
     std::uniform_int_distribution<int> dist(0, 9999);
     
@@ -114,7 +115,7 @@ static void BM_HotKeyPattern(benchmark::State& state) {
         table.insert(i, i * 2);
     }
     
-    std::random_device rd = {};
+    std::mt19937 rd{themis::bench::kCanonicalRngSeed};
     std::mt19937 gen(rd());
     // 80% of accesses go to 20% of keys (Pareto distribution)
     std::uniform_int_distribution<int> hot_dist(0, 1999);
@@ -160,7 +161,7 @@ static void BM_MixedWorkload(benchmark::State& state) {
     
     const int read_percentage = state.range(0); // 50, 70, 90, 95, 99
     
-    std::random_device rd = {};
+    std::mt19937 rd{themis::bench::kCanonicalRngSeed};
     std::mt19937 gen(rd());
     std::uniform_int_distribution<int> key_dist(0, num_keys - 1);
     std::uniform_int_distribution<int> op_dist(0, 99);

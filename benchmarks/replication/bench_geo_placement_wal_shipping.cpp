@@ -255,6 +255,7 @@ void WAL_BENCH_01_ShippingThroughput(benchmark::State& state) {
 BENCHMARK(WAL_BENCH_01_ShippingThroughput)
     ->Iterations(10000)
     ->Name("WAL-BENCH-01: Shipping Throughput (1 KB segs)")
+    ->UseRealTime()
     ->Unit(benchmark::kMillisecond)
     ->Repetitions(kRepetitions)
     ->ReportAggregatesOnly(true);
@@ -318,6 +319,7 @@ void WAL_BENCH_02_LagAlertLatency(benchmark::State& state) {
 BENCHMARK(WAL_BENCH_02_LagAlertLatency)
     ->Iterations(500)
     ->Name("WAL-BENCH-02: Lag Alert Latency (backpressure)")
+    ->UseRealTime()
     ->Unit(benchmark::kMillisecond)
     ->Repetitions(kRepetitions)
     ->ReportAggregatesOnly(true);

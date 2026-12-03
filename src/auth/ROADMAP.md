@@ -2,7 +2,7 @@
 
 - **Author:** ThemisDB Contributors
 - **Created:** 2026-11-30
-- **Last Updated:** 2026-12-01
+- **Last Updated:** 2026-12-02
 - **Status:** review
 - **AI_Used:** true
 - **AI_Models:** unknown
@@ -301,6 +301,8 @@ The work below is proposed; no runtime behavior or release status changes here.
   - `federated_identity_manager.h` provider-degradation contract section added
 - [x] Use OpenSSL `RAND_bytes` for SAML request IDs and enforce the auth/security PRNG policy
   - `tests/security/test_saml_authenticator.cpp` covers ID format, uniqueness, RNG failure, and a missing provider; `tools/ci/check_auth_security_randomness.py` guards auth/security source and public headers.
+- [x] Move LDAP retry jitter generation to an injectable internal helper with OpenSSL `RAND_bytes` wiring
+  - `src/auth/detail/ldap_retry_jitter.h` implements unbiased rejection sampling for `[-20, 19]` and throws on missing/failing RNG providers; `tests/auth/test_ldap_retry_jitter_focused.cpp` covers bounds, rejection sampling, and fail-closed paths.
 - [x] Document benchmark-backed compatibility guarantees for token/session hot paths in header docs
   - `session_manager.h` bounded runtime contract section added
 
@@ -309,6 +311,7 @@ The work below is proposed; no runtime behavior or release status changes here.
 - [x] core auth surfaces documented and source-verified
 - [x] module-level security and failure behavior documented
 - [x] SAML request IDs use 128 CSPRNG bits and fail closed; auth/security PRNG lint is registered as a focused test
+- [x] LDAP retry jitter uses OpenSSL CSPRNG with unbiased `[-20, 19]` mapping and fail-closed error handling
 - [x] benchmark mapping documented in performance expectations
 - [x] distributed blacklist RPC layer (TBLK/v1) fully implemented and tested (DBL-01..DBL-17)
 - [x] remaining hardening tasks closed for provider edge cases

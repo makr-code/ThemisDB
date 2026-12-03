@@ -31,8 +31,6 @@ Nach der Reorganisation der Dokumentationsstruktur gibt es mehrere englische Dok
 - [ ] `LORA_STORAGE_TESTING_GUIDE.md` - Storage-Testing
 
 **Niedrigere Priorität (Implementierungs-Details):**
-- [ ] `LORA_CROSS_SHARD_SYNC.md` - Cross-Shard Synchronisation
-- [ ] `LORA_CROSS_SHARD_TRANSFER.md` - Cross-Shard Transfer
 - [ ] `LORA_TESTING_AND_METRICS_GUIDE.md` - Testing & Metriken
 - [ ] `LORA_DOCUMENTATION_SUMMARY.md` - Dokumentations-Zusammenfassung
 - [ ] `LORA_FINAL_REPORT.md` - Abschlussbericht

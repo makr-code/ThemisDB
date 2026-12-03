@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-06"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -15,7 +15,7 @@ Human_Author: "ThemisDB Team"
 # Analytics Module Roadmap
 
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] issue  [P] PR  [?] blocked  [!] unclear -->
-<!-- Status: current | validated: 2026-11-06 -->
+<!-- Status: current | validated: 2026-12-02 -->
 <!-- Links: README.md · ARCHITECTURE.md · FUTURE_ENHANCEMENTS.md -->
 
 ## Current Status
@@ -110,11 +110,21 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   (Target: v2.5.0 contract; v3.0.0 implementation, proposed). `ForecastModel`
   has in-process fit/predict/update/serialization, while `ModelServingEngine`
   has a thread-safe in-memory `(name, version)` registry and serialization/load
-  helpers. `AutoMLModel::serialize()` stores metadata only, not the model
-  weights or preprocessing state; its deserialized output is not a usable
-  inference snapshot. `ModelServingEngine` now rejects those snapshots and
-  untrained instances instead of registering them; this guard does not supply
-  serialization. Neither owns durable tenant identity, dataset revision lineage,
+  helpers. `AutoMLModel::serialize()` stores versioned inference snapshots for
+  trained `LINEAR_REGRESSION`, `LOGISTIC_REGRESSION`, `DECISION_TREE`,
+  `RANDOM_FOREST`, `GRADIENT_BOOSTING` and `KNN` models, including their
+  parameters and preprocessing state. KNN snapshots retain the normalized
+  training rows, classification/regression targets and `k`; payload size grows
+  with row and feature count. Gradient boosting supports regression and binary
+  classification snapshots; the current predictor does not support multiclass
+  gradient boosting, so those snapshots are rejected.
+  Logistic restore validates class weights, biases and classification or
+  binary regression-proxy identity; tree/forest restore validates every tree's
+  topology, task identity and class probabilities; gradient-boosting restore
+  validates the base value, each regression-tree stage and its learning rate.
+  Generated ensembles and legacy metadata-only snapshots remain untrained and
+  are rejected by `ModelServingEngine`. Neither
+  owns durable tenant identity, dataset revision lineage,
   retention or activation. CRC-32 in forecast serialization is corruption
   detection, not artifact authentication; the existing AutoML SHA-256 load
   overload verifies supplied bytes but does not persist or authorize them.
@@ -148,8 +158,8 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   backend availability and cleanup contract before reusing it; do not add a
   parallel blob manager or transport-specific registry. HTTP owns management
   and payload-byte transfer with explicit size/duration bounds; claim streaming
-  only if the selected blob provider supports it. MCP exposes bounded metadata
-  and lifecycle operations, not model bytes. Skills orchestrate authorized
+  only if the selected blob provider supports it. MCP is outside this roadmap
+  scope. Skills orchestrate authorized
   transports but grant no access. AQL may expose bounded, read-only inference
   against an authorized collection and pinned model version, but not blob
   upload or artifact mutation.
@@ -185,7 +195,7 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
      tests, bounded-memory upload/read, paginated listing, measured cold/warm
      load and cleanup cost, and no claim of SLO until representative evidence
      is retained.
-  6. Phase 6 — docs/acceptance: document provider/consumer ownership, HTTP/MCP
+  6. Phase 6 — docs/acceptance: document provider/consumer ownership, HTTP
      schemas, AQL inference semantics, Skill instructions, migration and
      operator recovery. Acceptance: real-ingress CRUD/inference tests cover
      create/read/new-version/promote/predict/tombstone/restart/retry and
@@ -203,7 +213,9 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   integrity checking, not signer provenance. It does not implement the planned
   blob-provider staging/reconciliation contract. Tenant-key separation is not
   request authentication/authorization. Dataset lineage, run records, aliases,
-  model-format validation, serving load-through, hard purge, MCP/AQL/Skill
+  model-format validation beyond the linear-regression, logistic-regression,
+  decision-tree and random-forest serializers, automatic serving load-through,
+  hard purge, AQL/Skill
   integration and staged recovery remain open. A bounded HTTP adapter now
   exposes list/read/immutable-put/tombstone at `/api/v1/ml/artifacts`. It
   derives tenant identity from the authorized token result, requires
@@ -219,20 +231,21 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   restart behavior; HTTP adapter tests cover tenant scope, immutable CRUD,
   binary transfer, request limits and a handler-level database reopen after
   create and tombstone. These tests do not exercise actual network ingress or
-  crash recovery. Neither configured build/CTest result has yet been verified,
-  and this partial source implementation does not satisfy Phase 2 acceptance.
-  **MCP prerequisite:** `HttpServer::authorizeMcpRequest` currently rejects
-  tenant-scoped identities and the MCP `ToolHandler` receives only JSON
-  arguments, not an authorized tenant and artifact-specific grants. Do not
-  remove the network tenant guard globally: existing tools also lack tenant and
-  collection authorization. Introduce a request-scoped trusted identity and
-  authorization contract at the MCP dispatch boundary, then permit only
-  explicitly tenant-safe artifact metadata operations to use it.
-  Acceptance: authenticated tenants can list only their own artifacts;
-  forged tenant arguments and cursors fail; missing identity or artifact scope
-  fails closed on every enabled transport; concurrent calls retain separate
-  contexts; existing non-tenant-safe tools remain unavailable to tenant-scoped
-  callers; storage errors remain errors rather than empty pages.
+  crash recovery. On 2026-12-02, the focused AutoML, serving and artifact-store
+  targets built in `build-msvc-windows-release`; registered test wrappers
+  reported 115 passed and two opt-in performance tests skipped. That evidence
+  covers DecisionTree and RandomForest snapshots, alongside explicit
+  metadata-only rejection; it predates the subsequent Logistic Regression
+  and Gradient Boosting snapshot tests. Those newer targets compiled, but
+  their test execution has not been verified because the active VS Code CMake
+  Tools test profile does not discover the registered Analytics tests. KNN
+  round-trip, serving and BaseEntity/RocksDB-restart tests have since been
+  added; no build or test run was performed for this KNN continuation, per
+  the requested build deferral.
+  This snapshot
+  slice does not complete Phase 2 acceptance.
+  MCP integration, including request-scoped tenant authorization and artifact
+  tools, is explicitly out of scope for this roadmap item.
 - [ ] **P0: Make incremental view results and replay semantics explicit**
   (Target: v2.5.0, proposed). `IncrementalView` holds aggregate state in
   memory; its `ChangeRecord` has no event identity or checkpoint. Reapplying
@@ -407,7 +420,7 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
 - [x] expand focused regressions for high-load streaming, distributed merge, and integration failure paths (Completed 2026-07-29 — test_analytics_contract_hardening_focused.cpp, ANC-01..ANC-16)
 - [x] extend deterministic fixture coverage for optional dependency off/on matrixes (Completed 2026-07-29)
 - [ ] verify lifecycle with real RocksDB restart and configured blob backend,
-  HTTP/MCP ingress, AQL read-only inference and cross-tenant negative tests;
+  HTTP ingress, AQL read-only inference and cross-tenant negative tests;
   keep in-memory registry fixtures separate from durability evidence (Target:
   v3.0.0)
 
@@ -423,7 +436,7 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
 - [x] core analytics module docs aligned to source-verifiable behavior
 - [x] roadmap remains forward-looking while changelog captures historical completion
 - [x] analytics_api_contract.h frozen contract header published (Completed 2026-07-29)
-- [ ] publish and review HTTP/MCP/AQL/Skill contracts, migration guidance and
+- [ ] publish and review HTTP/AQL/Skill contracts, migration guidance and
   operator recovery procedures for the implemented artifact lifecycle (Target:
   v3.0.0)
 

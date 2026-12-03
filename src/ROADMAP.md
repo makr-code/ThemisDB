@@ -17,7 +17,7 @@
 |---|---|---|
 | Production-ready / mostly closed | `server`, `storage`, `network`, `auth`, `security`, `cache`, `analytics`, `failover`, `maintenance`, `updates`, `process`, `execution` | These modules already show significant closure evidence and are not the main backlog driver. |
 | Active hardening | `themis`, `transaction`, `query`, `index`, `sharding`, `replication`, `graph`, `cdc`, `llm`, `rag`, `gpu`, `acceleration`, `geo`, `voice`, `access_model`, `ethics_ai`, `search`, `training` | Main source of roadmap execution risk; all still carry open performance/hardening gates. |
-| Docs-only / source mismatch | `llm_streaming`, `vector_search` | Local module directories currently contain docs-only scaffolding; roadmap claims still describe production-like implementation state. |
+| Docs-only / external runtime | `llm_streaming`, `vector_search` | `llm_streaming` remains planned. `vector_search` is a governed docs-only boundary mapped to the shared `index` runtime; evidence gaps remain open. |
 | Planned / externalization | `chimera`, plugin externalization tracks | Planning exists, but final implementation boundary still needs a real source path and owner. |
 
 ---
@@ -30,11 +30,18 @@
   - `query` (59), `acceleration` (42), `llm_wiki` (40), `llm` (40), `transaction` (32), `index` (28), `updates` (27), `search` (27), `rag` (24).
 - **Source-code deep-dive findings requiring follow-up:**
   - `src/llm_streaming/` remains docs-only (`README.md`, `ARCHITECTURE.md`, `ROADMAP.md`, `.gitkeep`), while its roadmap still describes production implementation.
-  - `src/vector_search/` remains docs-only (`README.md`, `ARCHITECTURE.md`, `ROADMAP.md`, `.gitkeep`), while its roadmap still describes production implementation.
-  - The canonical continuation is either to bind the roadmap to real implementation/test/benchmark paths or to downgrade the local roadmap claims to planned/externalized state until sources exist.
+  - `src/vector_search/` is a docs-only governance boundary with the complete
+    module document set; its runtime is owned by `src/index/` and
+    `include/index/`. Its roadmap now distinguishes source-backed behavior from
+    open runtime test and benchmark evidence.
+  - Continue with the remaining evidence gates; do not interpret the governance
+    directory as a separate implementation.
 
 ### Immediate continuation track (next updates)
-- [ ] Resolve source-traceability for `llm_streaming` and `vector_search` by binding roadmap claims to concrete `src/` + `tests/` + `benchmarks/` paths or by reclassifying to planned/externalized state (Target: Q4 2026).
+- [~] Resolve source traceability: `vector_search` now maps to the shared
+  `index` runtime, tests, and benchmarks; retain missing evidence and maintainer
+  sign-off as open gates. Complete the `llm_streaming` classification separately
+  (Target: Q4 2026).
 - [ ] Execute release-critical backlog closure in `acceleration`, `query`, `transaction`, `index`, `gpu`, and `rag` with representative-hardware evidence refresh (Target: Q4 2026).
 - [ ] Re-run recursive roadmap deep-dive after each Wave A/B closure batch and sync this consolidated source roadmap (Target: ongoing).
 
@@ -52,7 +59,9 @@
 The following work items are explicit, bounded, and mapped to source-backed roadmap gaps. Each item is intended to become a GitHub issue and be implementable by a coding agent in a single sprint.
 
 ### Sprint 1 — Source Traceability Cleanup
-- [ ] `llm_streaming` + `vector_search` source-path repair: bind roadmap claims to real source/test/benchmark locations or downgrade to planned/externalized status. (Target: Q4 2026)
+- [~] `llm_streaming` + `vector_search` source-path repair: vector-search
+  traceability is restored; finish the `llm_streaming` ownership decision
+  (Target: Q4 2026).
 - [ ] Implement a roadmap-source validation check in repo automation that fails if a module README/ROADMAP claims production delivery without matching implementation/test paths. (Target: Q4 2026)
 
 ### Sprint 2 — Acceleration hardening closure

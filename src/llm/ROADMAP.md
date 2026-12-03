@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-02-21"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -305,6 +305,7 @@ envelope or silently emulate unsupported provider capabilities.
 - [~] Cross-node and shard-aware inference hardening (Target: Q3 2026) — COMPLETE 2026-08-16
 - [~] Runtime cancellation semantics and timeout behavior consistency across engine variants (Target: Q3 2026) — cancellation remains backend-dependent; synchronous `ILLMPlugin::generate()` cannot guarantee a wall-clock deadline for a non-cooperative backend.
 - [~] Managed inference bounds: explicit model/plugin routing, fail-closed unknown-model handling, non-queueing limits of 8 active operations process-wide and 4 per resolved model, one combined 1 MiB input byte cap, 4096 generated/response-budget token limit, and 32768 RAG context-window token ceiling. In-tree direct generation, RAG, embedding, subagent, draft-token and target-logit dispatches now share admission with manager calls. GPU-backed operations require a backend-provided peak incremental VRAM reservation and configured per-device inference budget; `LlamaCppPlugin` reads `inference_vram_device_id`, `inference_vram_budget_mb` and `inference_vram_reservation_mb`. Reservations are aggregated per device and released on return/exception; missing or over-budget estimates reject without queueing, retry, CPU fallback or eviction. Focused regressions are added, but configured CMake/CTest execution, real-model, TSan, platform, hardware and 2×-capacity OOM evidence remain open. The byte cap is not a token estimate; token settings remain backend token budgets.
+- [x] **AI-08 / #8191 — concurrency-claim truth reset:** the unsupported 1024-request/single-GPU throughput statement was removed from `THREADING.md`. The documentation now describes only source-enforced admission limits and explicitly separates admission behavior from hardware throughput evidence; focused C++ regressions plus the documentation-claim guard prevent reintroduction.
 - [~] Runtime benchmark and regression gate alignment for RAID/RAG-heavy inference paths (Target: Q3 2026) — COMPLETE 2026-08-16
 - [x] Source-validated runtime gap closure follow-up (Target: Q4 2026)
   - [x] remove the remaining STUB #261 / STUB #263 draft-token fallback paths in `inference_engine_enhanced.cpp` so speculative decode no longer falls back to byte-modulo token IDs in production-style execution
@@ -378,9 +379,15 @@ envelope or silently emulate unsupported provider capabilities.
   composition separately, including base compatibility, cache validity,
   in-flight lifecycle and explicit required-adapter failure
   (Target: Q2 2027 proposal).
-  - The superseded HTTP push receiver has been removed. The retained standalone
-    `AdapterSyncManager` still targets it and cannot deliver to upgraded nodes;
-    Raft-bound adapter distribution remains unimplemented.
+  - [~] Scope MVCC training snapshots to an explicit tenant and reject
+    unscoped selectors. This does not authorize callers or isolate the adapter
+    registry; regeneration and HTTP training remain blocked until trusted
+    principal propagation and tenant-scoped adapter lifecycle are implemented.
+  - Breaking change (2026-12): the removed HTTP push receiver's standalone
+    `AdapterSyncManager` sender and the in-memory sharding distribution path
+    are retired, with no shim or migration fallback. Generic secure transport,
+    local adapter storage and consistency checking remain. Raft-bound adapter
+    distribution is not implemented; cross-shard publication is unavailable.
   - Providers/consumers: training orchestrator, HTTP ingress, manifest/transport
     and Multi-LoRA runtime. Invariant: a tenant/domain/model has one fenced
     owner and consumers serve only a verified, committed compatible digest;
@@ -794,7 +801,7 @@ automatically delegated or authorized.
 - [x] API contracts for inference and streaming verified against tests and docs — `include/llm/llm_api_contract.h` + `tests/llm/test_llm_api_contract_hardening_focused.cpp`
 - [x] Security and policy checks verified on all externally reachable LLM entry points — Phase 4 security review complete; pentest evidence in `security/pentest/GA_PENTEST_EVIDENCE_BUNDLE.md`
 - [x] Performance expectations validated by reproducible release-profile benchmarks — `benchmarks/llm/bench_llm_hotpaths.cpp` (LLM-01..LLM-08)
-- [x] Failure handling validated for cancellation, timeout, and backend degradation cases — P5-L01 EXS tests cover exception propagation, RAII teardown, and timeout paths
+- [~] Failure handling validated for cooperative cancellation and timeout, with asynchronous backend-lifetime limits documented — `tests/llm/test_llm_timeout_cancellation.cpp` verifies prompt caller resolution, cooperative signal/deadline propagation, streaming cancellation, and success/boundary behavior. Non-cooperative synchronous plugins cannot be forcibly interrupted; backend-degradation evidence remains deployment-specific.
 - [x] Audit and changelog documentation synchronized with implementation delta — CHANGELOG.md P5-L01/P5-L02 entries present; `src/llm/ROADMAP.md` up to date
 
 ## Known Issues and Limitations
@@ -802,6 +809,7 @@ automatically delegated or authorized.
 - Some advanced distributed/remote execution optimizations depend on deployment wiring and are not universal defaults.
 - Runtime behavior can vary with enabled backend/plugin combinations and available hardware acceleration.
 - Not all benchmark targets currently represent transport- or topology-specific production mixes.
+- Async inference timeouts resolve the caller future promptly but do not hard-stop a non-cooperative synchronous plugin call. Shutdown or resource release can therefore occur later than the caller-observed timeout.
 
 ## Wave 3 Gap-Closure Tracking (2026-08-31)
 
@@ -812,6 +820,10 @@ automatically delegated or authorized.
 - [x] Removed the unreachable SSM stub source/header and its synthetic benchmark.
   State-store and drift-metrics production sources remain; state/interface
   coverage uses a test-local fixture. No SSM inference backend is provided.
+  The removal is guarded by
+  `module_llm_test_ssm_stub_removal_focused`, which checks the absent source and
+  header, rejects stale CMake references, and preserves the supported SSM
+  interface/state-store boundary.
 - [I] `llm_plugin_manager.cpp:668` — `THEMIS_LLAMA_CPP_STUB_MODE` block documented
   with full STUB/SIMULATION NOTE template.
 

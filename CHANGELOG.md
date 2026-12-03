@@ -9,11 +9,96 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (Next release in progress)
 
-### Removed - LoRA HTTP push receiver
+### Documentation - Core-to-client readiness reconciliation
 
-- `POST /api/v1/lora/receive` is no longer handled by `LoRAApiHandler`.
-  The remaining `AdapterSyncManager` sender cannot deliver to upgraded
-  receivers; Raft-bound adapter distribution is not implemented yet.
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- Added the source-backed single-node-first hardening queue and links to its
+  module owners. Distinguished current transaction finalization source from
+  outstanding execution and acceptance evidence, identified stale module
+  descriptions, and corrected historical query, storage and transaction
+  completion claims in the root roadmap. No release gate is closed.
+
+### Fixed - Audit diagnostic path redaction
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- Audit persistence and verification diagnostics now use a constant path-free
+  label, preventing configured audit directories and filenames from appearing
+  in externally visible errors across primary logs, chain-state files, archives,
+  hash-chain writers, and verifier results.
+
+### Removed - LoRA HTTP push receiver
+### Breaking - AdaLoRA training serving boundary (target: v3.0.0)
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+> AI-assisted entry; human review is pending.
+
+- `AdaLoRATrainingConfig::load_for_inference` is removed, and native AdaLoRA
+  training no longer calls `LlamaWrapper::loadLoRA`. A successful training
+  result means that the GGUF artifact was produced; it does not mean that the
+  artifact was admitted, signed, distributed, or activated for serving.
+  Consumers must remove `load_for_inference` and send the artifact through the
+  separate authorized artifact-admission path. There is no compatibility shim
+  or migration code.
+- Signed admission, Raft publication, replica reconciliation, and serving
+  activation remain separate open E2E release gates.
+- Track the intentional v3.0.0 break in
+  [#8652](https://github.com/makr-code/ThemisDB/issues/8652) and use the
+  [v2.4.x to v3.0.0 migration guide](docs/migration/v2.4-to-v3.0.md).
+  The v3.0.0 release notes must retain both links.
+
+### Removed - LoRA HTTP push distribution
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- The standalone `AdapterSyncManager` C++ API and HTTP push sender, the
+  in-memory `lora_artifact_distribution` implementation, and their
+  push-specific tests/examples are removed. This is an intentional breaking
+  source/API removal; there is no compatibility shim or migration fallback.
+- `POST /api/v1/lora/receive` was already removed from `LoRAApiHandler`.
+  Raft-manifest distribution and reconciliation are not implemented, so
+  cross-shard LoRA distribution is currently unavailable. Generic
+  `SecureTransportClient`, `AdapterConsistencyChecker`, and local
+  `LoRAStorageService` workflows remain.
+### Fixed - LoRA GGUF artifact admission
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- `LoRAOrchestrator::finalizeArtifact()` rejects malformed GGUF, artifacts with
+  no tensor descriptors, non-LoRA adapter metadata, missing architecture,
+  mismatched adapter ID or provided base-model identity fields, and provenance
+  rejected by the configured verifier. The metadata-only parser does not read
+  or authenticate tensor bytes; the convenience-manifest file hash does not
+  prove GGUF tensor equivalence to the signed safetensors package.
+
+### Fixed - Tensor adapter store tenant validation
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- Explicit-tenant `AdapterRepository::store()` overloads now reject a tenant
+  argument that differs from the repository's fixed namespace. The serialized
+  overload decodes and validates TTTrain bytes through the canonical store
+  path instead of silently acting as a no-op; malformed payloads fail without
+  writing.
+
+### Security - Tenant-bound tensor fragment identities
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- ShardRPC tensor-fragment identity bindings now require a tenant ID, and a
+  principal cannot be mapped to multiple tenants. The startup projection
+  publisher rejects a configured principal/tenant pair absent from those
+  bindings. Existing opt-in fragment RPC configurations must add `tenant_id`
+  to each identity binding; consumers must rebuild against the updated
+  `ShardRPCServer::Config` layout.
 
 ### Fixed - Tensor compression strategy result validity
 
@@ -26,6 +111,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failures with zero metrics until real encoders and payload formats exist;
   `estimateRatio()` remains an estimate only. The placeholder quantization
   benchmark was removed.
+
+### Fixed - Tensor compression guard fallback validity
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- `CompressionGuard` no longer substitutes a fallback ratio for a failed
+  operation or drops measured failure details. A strategy claiming success
+  without a payload is rejected and its unsupported metrics are cleared.
+  `getResultOrFallback()` retains its signature; its fallback-ratio argument is
+  ignored.
 
 ### Fixed - Tensor fallback compression result validity
 
@@ -48,6 +144,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in `CompressionResult::compressed_data`. `compressed_size` and
   `compression_ratio` include the complete serialized payload; measured payload
   and metrics are also preserved when the requested error tolerance is exceeded.
+
+### Fixed - Tensor redundancy metric counts and composite validation
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- Similarity, embedding, and metadata redundancy detectors now count each
+  redundant candidate once rather than counting every matching pair. Composite
+  registration rejects null strategies and non-finite or out-of-range weights
+  before weighted detection can produce invalid metrics.
 
 ### Changed - Tensor adaptive routing exception contract
 
@@ -1629,177 +1735,6 @@ defined in `ROADMAP.md`, and promotion to GA has not been reached.
 
 ---
 
-## [1.5.0] - 2026-02-03
-
-### Added
-- **RFC 3161 Timestamp Authority (TSA) - PRODUCTION READY** 🎉
-  - Full RFC 3161 client implementation with OpenSSL cryptographic operations
-  - Integration with external TSA providers (FreeTSA, DigiCert, Sectigo)
-  - eIDAS compliance support for qualified electronic timestamps
-  - Long-term validation (LTV) for 30-year timestamp retention
-  - Comprehensive TSA setup guide (`docs/en/security/TSA_SETUP.md`)
-  - Configuration management via `config/timestamp_authority.yaml`
-  - CMake option `THEMIS_USE_OPENSSL_TSA` to control TSA mode (default: ON)
-  - Build-time and runtime warnings when stub mode is active
-  - Support for SHA-256, SHA-384, SHA-512 hash algorithms
-  - Certificate chain validation and verification
-  - 10+ comprehensive tests for RFC 3161 compliance
-
-- **FAISS Quantizer Integration - Production Ready** (#1079) 🚀
-  - **FAISS K-means Integration**: ProductQuantizer now uses FAISS K-means clustering
-    - `ProductQuantizer`: FAISS K-means for 20-30% faster training with SIMD optimizations
-    - Automatic fallback to custom K-means if FAISS unavailable or errors occur
-    - Uses faiss::Clustering and faiss::IndexFlatL2 for optimal performance
-  - **FAISS-optimized Binary Operations**: BinaryQuantizer uses compiler intrinsics
-    - `BinaryQuantizer`: SIMD-optimized popcount for faster Hamming distance
-    - Uses __builtin_popcount (GCC) or __popcnt (MSVC) same as FAISS
-    - `ResidualQuantizer`: Inherits FAISS acceleration from ProductQuantizer stages (30% faster training)
-  - **Backend Selection**: New `prefer_faiss` configuration option
-    - Defaults to `true` when FAISS is available
-    - Graceful fallback to custom implementation on errors
-  - **Runtime Inspection**: `getBackend()` method reports actual backend in use
-  - **Build System**: Uses existing `THEMIS_HAS_FAISS` conditional compilation
-  - **Production Ready**: Fully tested with actual FAISS API integration
-
-### Changed
-- TSA implementation now uses OpenSSL by default (was stub in v1.4.1)
-- Improved CMake configuration for security features
-- Enhanced security feature reporting in build system
-- **ProductQuantizer**: Updated from v1.3.0 to v1.5.0 with actual FAISS K-means integration
-- **BinaryQuantizer**: Updated from v1.4.1 to v1.5.0 with FAISS-optimized Hamming distance
-- **ResidualQuantizer**: Updated from v1.4.1 to v1.5.0 with FAISS-accelerated composition
-- **FAISS Integration Complete** ✅
-  - Documented that AdvancedVectorIndex uses FAISS natively (IVF+PQ, HNSW, GPU)
-  - Clarified that FAISS is the PRIMARY vector indexing solution for production
-  - Custom quantizers now have actual FAISS integration with graceful fallback
-  - Marked LearnedQuantizer as deprecated (research-only)
-  - Updated `LIBRARY_USAGE_ANALYSIS.md` and `LIBRARY_OPTIMIZATION_QUICKREF.md`
-
-### Performance Improvements
-- **20-30% faster ProductQuantizer training** with FAISS K-means (verified with actual integration)
-- **10-15% faster BinaryQuantizer Hamming distance** with SIMD intrinsics
-- **30% faster ResidualQuantizer training** (via FAISS ProductQuantizer composition)
-- Zero overhead when FAISS not available (graceful fallback maintained)
-
-### Backward Compatibility
-- ✅ All existing quantization code continues to work without changes
-- ✅ API remains unchanged (new options are optional with sensible defaults)
-- ✅ Default behavior gains performance boost with FAISS when available
-- ✅ Graceful degradation when FAISS unavailable
-### Removed
-- **GPU Vector Index Stubs (CLEANUP)** 🧹
-  - Removed incomplete GPU backend implementations (~1500 LOC)
-    - `src/index/gpu_vector_index_cuda.cpp` (384 lines, 3 TODOs)
-    - `src/index/gpu_vector_index_vulkan.cpp` (385 lines, 6 TODOs)
-    - `src/index/gpu_vector_index_hip.cpp` (419 lines, 4 TODOs)
-    - `src/index/gpu_vector_index_kernels.cu` (CUDA kernels)
-    - `src/index/gpu_vector_index_hip_kernels.cpp` (HIP kernels)
-  - Removed GPU backend classes from public API
-  - Removed GPU-specific CMake configuration
-  - **Rationale**: These were research stubs with 65+ TODO comments and no functional GPU acceleration
-  - **Current Status**: `GPUVectorIndex` now uses CPU-only implementation (SIMD-optimized)
-  - **Future Plans**: Proper GPU support planned for v2.x series (see `docs/FUTURE_GPU_SUPPORT.md`)
-
-### Fixed
-- **FIND-003 (CRITICAL):** RFC 3161 Timestamp Authority implementation complete
-  - Resolves eIDAS compliance gap for qualified electronic timestamps
-  - Enables legally binding digital signatures in EU
-  - Supports long-term signature validation for regulated industries
-
-### Security
-- Enabled cryptographic timestamps for audit trails and document signing
-- Added eIDAS-compliant timestamp validation
-- Improved certificate chain verification for TSA responses
-
-### Documentation
-- Added comprehensive TSA setup guide (400+ lines)
-- Documented integration with multiple TSA providers
-- Added troubleshooting guide for common TSA issues
-- **Added GPU Support Roadmap Documentation**
-  - `docs/FUTURE_GPU_SUPPORT.md` - Detailed GPU roadmap for v2.x
-  - `docs/GPU_SUPPORT_ROADMAP.md` - User migration guide
-  - Updated `docs/GPU_VECTOR_INDEXING.md` - CPU-only status notice
-  - Updated `docs/GPU_VECTOR_INDEXING_ARCHITECTURE.md` - Future architecture
-  - Updated `README.md` - Clarified CPU-only vector indexing status
-- Updated compliance documentation for eIDAS and ETSI EN 319 422
-
----
-
-## [1.4.2] - 2026-02-06
-
-### Changed
-- **Vector Quantization Migration to FAISS**
-  - ProductQuantizer now uses FAISS native implementation when available
-  - Maintains API compatibility with existing code
-  - Provides fallback implementation for non-FAISS builds
-  - ResidualQuantizer automatically benefits through composition
-  - Expected performance improvements through FAISS SIMD optimizations
-
-### Added
-- **FAISS ADC Optimization**: Implemented Asymmetric Distance Computation tables
-  - ~40% faster asymmetric distance computation with FAISS
-  - Uses precomputed asymmetric distance tables instead of decode + L2 distance
-  - Automatic fallback to decode method on error or when FAISS unavailable
-- **Performance Documentation**: Added `docs/PRODUCT_QUANTIZER_OPTIMIZATION.md`
-  - Detailed benchmarking guidelines
-  - GPU acceleration architecture documentation
-  - Performance tuning recommendations
-
-### Improved
-- Reduced quantization code complexity by leveraging FAISS library
-- Better maintainability through external library usage
-- Conditional compilation support for FAISS availability
-- Optimized distance computation path for production workloads
-
----
-
-## [1.4.0] - 2026-01-19
-
-### Added - Modular Architecture
-
-- **Modular Build System**: Split monolithic `themis_core` into focused module libraries
-  - `themis_base`: Core utilities, cross-cutting concerns, plugin infrastructure
-  - `themis_storage`: Storage engine, indexes, backup management
-  - `themis_query`: Query engine, AQL parser, analytics
-  - `themis_security`: Encryption, PKI, RBAC, authentication
-  - `themis_transaction`: Transaction management, CDC, saga support
-  - `themis_network`: HTTP/gRPC servers, API handlers
-  - `themis_sharding`: Distributed system (optional)
-  - `themis_llm`: LLM integration (optional)
-  - `themis_content`: Content processors (optional)
-  - `themis_timeseries`: Time-series support (optional)
-  - `themis_graph`: Graph analytics (optional)
-  - `themis_geo`: Geospatial features (optional)
-- **Export Macro System**: Platform-specific DLL export/import macros for all modules
-- **Configurable Modules**: Optional modules can be excluded via CMake options
-- **Backward Compatibility**: Monolithic build remains default; modular enabled with `-DTHEMIS_BUILD_MODULAR=ON`
-
-### Changed
-
-- **BinaryQuantizer Simplified**: Reduced implementation by 79 lines (-34%)
-  - Marked as `@deprecated` - NOT used in production code
-  - Recommends using FAISS `IndexBinaryFlat` for production workloads
-  - Maintains API compatibility for existing tests
-  - Part of FAISS migration initiative (see `LIBRARY_USAGE_ANALYSIS.md`)
-
-- **LearnedQuantizer Marked as Research/Deprecated**: 393 lines
-  - Marked as `@deprecated` - NOT used in production code
-  - Research implementation for vector compression studies
-  - Maintained for experimental workloads only
-  - Part of code cleanup initiative (see `LIBRARY_USAGE_ANALYSIS.md`)
-
-### Fixed
-
-- **Windows Build Issues**: Resolves COFF symbol limit (>65,000 symbols) by splitting into smaller modules
-- **Build Performance**: Parallel module compilation reduces full rebuild time by 30-50%
-
-### Documentation
-
-- Added `docs/architecture/MODULARIZATION_GUIDE.md` with comprehensive usage examples
-- Updated build documentation with modular build instructions
-
----
-
 ## [1.8.0] - 2026-03-22
 
 > **Release Aggregation Document:** [`docs/de/releases/RELEASE_NOTES_v1.8.0.md`](docs/de/releases/RELEASE_NOTES_v1.8.0.md)
@@ -1965,6 +1900,177 @@ defined in `ROADMAP.md`, and promotion to GA has not been reached.
   - Cleaner root directory with only essential documentation files
 - Improved documentation structure and organization
 - Benchmark suite renamed to CHIMERA Suite with comprehensive rebranding
+
+---
+
+## [1.4.2] - 2026-02-06
+
+### Changed
+- **Vector Quantization Migration to FAISS**
+  - ProductQuantizer now uses FAISS native implementation when available
+  - Maintains API compatibility with existing code
+  - Provides fallback implementation for non-FAISS builds
+  - ResidualQuantizer automatically benefits through composition
+  - Expected performance improvements through FAISS SIMD optimizations
+
+### Added
+- **FAISS ADC Optimization**: Implemented Asymmetric Distance Computation tables
+  - ~40% faster asymmetric distance computation with FAISS
+  - Uses precomputed asymmetric distance tables instead of decode + L2 distance
+  - Automatic fallback to decode method on error or when FAISS unavailable
+- **Performance Documentation**: Added `docs/PRODUCT_QUANTIZER_OPTIMIZATION.md`
+  - Detailed benchmarking guidelines
+  - GPU acceleration architecture documentation
+  - Performance tuning recommendations
+
+### Improved
+- Reduced quantization code complexity by leveraging FAISS library
+- Better maintainability through external library usage
+- Conditional compilation support for FAISS availability
+- Optimized distance computation path for production workloads
+
+---
+
+## [1.5.0] - 2026-02-03
+
+### Added
+- **RFC 3161 Timestamp Authority (TSA) - PRODUCTION READY** 🎉
+  - Full RFC 3161 client implementation with OpenSSL cryptographic operations
+  - Integration with external TSA providers (FreeTSA, DigiCert, Sectigo)
+  - eIDAS compliance support for qualified electronic timestamps
+  - Long-term validation (LTV) for 30-year timestamp retention
+  - Comprehensive TSA setup guide (`docs/en/security/TSA_SETUP.md`)
+  - Configuration management via `config/timestamp_authority.yaml`
+  - CMake option `THEMIS_USE_OPENSSL_TSA` to control TSA mode (default: ON)
+  - Build-time and runtime warnings when stub mode is active
+  - Support for SHA-256, SHA-384, SHA-512 hash algorithms
+  - Certificate chain validation and verification
+  - 10+ comprehensive tests for RFC 3161 compliance
+
+- **FAISS Quantizer Integration - Production Ready** (#1079) 🚀
+  - **FAISS K-means Integration**: ProductQuantizer now uses FAISS K-means clustering
+    - `ProductQuantizer`: FAISS K-means for 20-30% faster training with SIMD optimizations
+    - Automatic fallback to custom K-means if FAISS unavailable or errors occur
+    - Uses faiss::Clustering and faiss::IndexFlatL2 for optimal performance
+  - **FAISS-optimized Binary Operations**: BinaryQuantizer uses compiler intrinsics
+    - `BinaryQuantizer`: SIMD-optimized popcount for faster Hamming distance
+    - Uses __builtin_popcount (GCC) or __popcnt (MSVC) same as FAISS
+    - `ResidualQuantizer`: Inherits FAISS acceleration from ProductQuantizer stages (30% faster training)
+  - **Backend Selection**: New `prefer_faiss` configuration option
+    - Defaults to `true` when FAISS is available
+    - Graceful fallback to custom implementation on errors
+  - **Runtime Inspection**: `getBackend()` method reports actual backend in use
+  - **Build System**: Uses existing `THEMIS_HAS_FAISS` conditional compilation
+  - **Production Ready**: Fully tested with actual FAISS API integration
+
+### Changed
+- TSA implementation now uses OpenSSL by default (was stub in v1.4.1)
+- Improved CMake configuration for security features
+- Enhanced security feature reporting in build system
+- **ProductQuantizer**: Updated from v1.3.0 to v1.5.0 with actual FAISS K-means integration
+- **BinaryQuantizer**: Updated from v1.4.1 to v1.5.0 with FAISS-optimized Hamming distance
+- **ResidualQuantizer**: Updated from v1.4.1 to v1.5.0 with FAISS-accelerated composition
+- **FAISS Integration Complete** ✅
+  - Documented that AdvancedVectorIndex uses FAISS natively (IVF+PQ, HNSW, GPU)
+  - Clarified that FAISS is the PRIMARY vector indexing solution for production
+  - Custom quantizers now have actual FAISS integration with graceful fallback
+  - Marked LearnedQuantizer as deprecated (research-only)
+  - Updated `LIBRARY_USAGE_ANALYSIS.md` and `LIBRARY_OPTIMIZATION_QUICKREF.md`
+
+### Performance Improvements
+- **20-30% faster ProductQuantizer training** with FAISS K-means (verified with actual integration)
+- **10-15% faster BinaryQuantizer Hamming distance** with SIMD intrinsics
+- **30% faster ResidualQuantizer training** (via FAISS ProductQuantizer composition)
+- Zero overhead when FAISS not available (graceful fallback maintained)
+
+### Backward Compatibility
+- ✅ All existing quantization code continues to work without changes
+- ✅ API remains unchanged (new options are optional with sensible defaults)
+- ✅ Default behavior gains performance boost with FAISS when available
+- ✅ Graceful degradation when FAISS unavailable
+### Removed
+- **GPU Vector Index Stubs (CLEANUP)** 🧹
+  - Removed incomplete GPU backend implementations (~1500 LOC)
+    - `src/index/gpu_vector_index_cuda.cpp` (384 lines, 3 TODOs)
+    - `src/index/gpu_vector_index_vulkan.cpp` (385 lines, 6 TODOs)
+    - `src/index/gpu_vector_index_hip.cpp` (419 lines, 4 TODOs)
+    - `src/index/gpu_vector_index_kernels.cu` (CUDA kernels)
+    - `src/index/gpu_vector_index_hip_kernels.cpp` (HIP kernels)
+  - Removed GPU backend classes from public API
+  - Removed GPU-specific CMake configuration
+  - **Rationale**: These were research stubs with 65+ TODO comments and no functional GPU acceleration
+  - **Current Status**: `GPUVectorIndex` now uses CPU-only implementation (SIMD-optimized)
+  - **Future Plans**: Proper GPU support planned for v2.x series (see `docs/FUTURE_GPU_SUPPORT.md`)
+
+### Fixed
+- **FIND-003 (CRITICAL):** RFC 3161 Timestamp Authority implementation complete
+  - Resolves eIDAS compliance gap for qualified electronic timestamps
+  - Enables legally binding digital signatures in EU
+  - Supports long-term signature validation for regulated industries
+
+### Security
+- Enabled cryptographic timestamps for audit trails and document signing
+- Added eIDAS-compliant timestamp validation
+- Improved certificate chain verification for TSA responses
+
+### Documentation
+- Added comprehensive TSA setup guide (400+ lines)
+- Documented integration with multiple TSA providers
+- Added troubleshooting guide for common TSA issues
+- **Added GPU Support Roadmap Documentation**
+  - `docs/FUTURE_GPU_SUPPORT.md` - Detailed GPU roadmap for v2.x
+  - `docs/GPU_SUPPORT_ROADMAP.md` - User migration guide
+  - Updated `docs/GPU_VECTOR_INDEXING.md` - CPU-only status notice
+  - Updated `docs/GPU_VECTOR_INDEXING_ARCHITECTURE.md` - Future architecture
+  - Updated `README.md` - Clarified CPU-only vector indexing status
+- Updated compliance documentation for eIDAS and ETSI EN 319 422
+
+---
+
+## [1.4.0] - 2026-01-19
+
+### Added - Modular Architecture
+
+- **Modular Build System**: Split monolithic `themis_core` into focused module libraries
+  - `themis_base`: Core utilities, cross-cutting concerns, plugin infrastructure
+  - `themis_storage`: Storage engine, indexes, backup management
+  - `themis_query`: Query engine, AQL parser, analytics
+  - `themis_security`: Encryption, PKI, RBAC, authentication
+  - `themis_transaction`: Transaction management, CDC, saga support
+  - `themis_network`: HTTP/gRPC servers, API handlers
+  - `themis_sharding`: Distributed system (optional)
+  - `themis_llm`: LLM integration (optional)
+  - `themis_content`: Content processors (optional)
+  - `themis_timeseries`: Time-series support (optional)
+  - `themis_graph`: Graph analytics (optional)
+  - `themis_geo`: Geospatial features (optional)
+- **Export Macro System**: Platform-specific DLL export/import macros for all modules
+- **Configurable Modules**: Optional modules can be excluded via CMake options
+- **Backward Compatibility**: Monolithic build remains default; modular enabled with `-DTHEMIS_BUILD_MODULAR=ON`
+
+### Changed
+
+- **BinaryQuantizer Simplified**: Reduced implementation by 79 lines (-34%)
+  - Marked as `@deprecated` - NOT used in production code
+  - Recommends using FAISS `IndexBinaryFlat` for production workloads
+  - Maintains API compatibility for existing tests
+  - Part of FAISS migration initiative (see `LIBRARY_USAGE_ANALYSIS.md`)
+
+- **LearnedQuantizer Marked as Research/Deprecated**: 393 lines
+  - Marked as `@deprecated` - NOT used in production code
+  - Research implementation for vector compression studies
+  - Maintained for experimental workloads only
+  - Part of code cleanup initiative (see `LIBRARY_USAGE_ANALYSIS.md`)
+
+### Fixed
+
+- **Windows Build Issues**: Resolves COFF symbol limit (>65,000 symbols) by splitting into smaller modules
+- **Build Performance**: Parallel module compilation reduces full rebuild time by 30-50%
+
+### Documentation
+
+- Added `docs/architecture/MODULARIZATION_GUIDE.md` with comprehensive usage examples
+- Updated build documentation with modular build instructions
 
 ---
 

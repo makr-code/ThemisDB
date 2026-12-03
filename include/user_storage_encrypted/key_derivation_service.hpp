@@ -131,7 +131,15 @@ public:
         const std::vector<uint8_t>& master_key,
         const std::vector<uint8_t>& salt)>;
 
-    /// Inject a custom KDF (e.g., real Argon2id). Pass empty fn to restore default.
+    /**
+     * @brief Install or clear the process-wide custom derivation function.
+     * @param fn Non-empty capability-specific KDF, or empty to restore the
+     *        built-in implementation.
+     * @note The injected function must be thread-safe. If it returns an error
+     *       or throws, derivation fails; it never silently falls back to a
+     *       different algorithm because that could make existing data
+     *       inaccessible under a mismatched KDF mode.
+     */
     static void setDeriveKeyFn(DeriveKeyFn fn);
 
     // IKeyDerivationService interface

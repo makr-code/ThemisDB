@@ -7,9 +7,23 @@
 
 #include <gtest/gtest.h>
 #include "temporal/retention_manager.h"
+#include <stdexcept>
 #include <thread>
 
 using namespace themisdb::temporal;
+
+TEST(RetentionPolicyValidationTest, RejectsUnboundedOrNegativeRetries) {
+    RetentionManager manager;
+    RetentionPolicy policy;
+
+    policy.max_retries = RetentionPolicy::kMaxRetentionRetries + 1;
+    EXPECT_THROW(manager.setPolicy("orders", policy), std::invalid_argument);
+
+    policy.max_retries = -1;
+    EXPECT_THROW(manager.setPolicy("orders", policy), std::invalid_argument);
+    EXPECT_THROW(manager.setPolicy("", RetentionPolicy{}),
+                 std::invalid_argument);
+}
 
 class RetentionManagerTest : public ::testing::Test {
 protected:

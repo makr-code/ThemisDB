@@ -9,6 +9,8 @@ endif()
 
 message(STATUS "Configuring ThemisDB test suite")
 
+include("${CMAKE_CURRENT_LIST_DIR}/../cmake/WhisperStubMode.cmake")
+
 if(THEMIS_BUILD_CHIMERA)
     add_test(NAME ChimeraSourcePaths
         COMMAND ${CMAKE_COMMAND} -P "${CMAKE_CURRENT_LIST_DIR}/cmake/test_chimera_source_paths.cmake")
@@ -609,7 +611,6 @@ if(NOT THEMIS_ENABLE_LLM)
         ".*test_aql_schema_aware\\.cpp$"
         ".*test_claim_extractor\\.cpp$"
         ".*test_learning_metrics\\.cpp$"
-        ".*test_adapter_sync\\.cpp$"
         ".*test_cross_functional_voice_observability\\.cpp$"
         # voice/test_voice_assistant.cpp includes voice/voice_assistant.h which includes llm/llama_wrapper.h
         ".*test_voice_assistant\\.cpp$"
@@ -932,7 +933,6 @@ list(APPEND TEST_EXCLUDE_PATTERNS
     ".*test_cdc_ws_handler\\.cpp$"
     ".*test_tenant_buffer_manager\\.cpp$"
     ".*test_real_embeddings\\.cpp$"
-    ".*test_adapter_sync\\.cpp$"
     ".*test_fewshot_optimizer\\.cpp$"
     ".*test_flash_attention_correctness\\.cpp$"
     ".*test_geo_topology_api_handler\\.cpp$"
@@ -1739,10 +1739,15 @@ endif()
 message(STATUS "Adding Storage: WALStorage focused tests")
 add_executable(test_wal_storage_focused "${CMAKE_CURRENT_LIST_DIR}/test_wal_storage.cpp")
 target_include_directories(test_wal_storage_focused PRIVATE ${THEMIS_ROOT_DIR}/include)
+if(THEMIS_BUILD_MODULAR AND TARGET themis_storage)
+    set(_wal_storage_test_module themis_storage)
+else()
+    set(_wal_storage_test_module themis_core)
+endif()
 target_link_libraries(test_wal_storage_focused PRIVATE
     GTest::gtest
     ${_focused_test_gmock_link}
-    themis_core
+    ${_wal_storage_test_module}
     spdlog::spdlog
     Threads::Threads
 )
@@ -1754,7 +1759,8 @@ themis_register_test_target(
     NAME WALStorageFocusedTests
     TARGET test_wal_storage_focused
     LABELS storage wal focused unit
-    TIMEOUT 60
+    # Full suite includes two 10,000-case filesystem-backed corruption campaigns.
+    TIMEOUT 600
 )
 message(STATUS "  WALStorage: replay, rotation, fsync/write failure semantics")
 
@@ -1919,6 +1925,7 @@ if(THEMIS_BUILD_MODULAR)
             message(STATUS "themis_tests: dynamic module-dedup applied to core sources")
         endif()
         target_sources(themis_tests PRIVATE ${_themis_test_core_sources})
+        themis_whisper_test_stub_mode(themis_tests)
         target_compile_definitions(themis_tests PRIVATE
             THEMIS_BASE_EXPORTS
             THEMIS_STORAGE_EXPORTS
@@ -5947,8 +5954,11 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/transaction/test_transaction_occ.cpp")
     )
 
     target_link_libraries(test_transaction_occ PRIVATE
-        ${TEST_LIBS}
-        themis_core
+        GTest::gtest
+        GTest::gtest_main
+        themis_transaction
+        themis_storage
+        themis_base
         RocksDB::rocksdb
         spdlog::spdlog
         Threads::Threads
@@ -23294,6 +23304,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../src/whisper/tests/test_whisper_plugin.
     )
     target_compile_features(test_whisper_plugin PRIVATE cxx_std_17)
     target_compile_definitions(test_whisper_plugin PRIVATE THEMIS_PLUGIN_EXPORTS)
+    themis_whisper_test_stub_mode(test_whisper_plugin)
     add_test(NAME WhisperPluginFocusedTests COMMAND $<TARGET_FILE:test_whisper_plugin>)
     set_tests_properties(WhisperPluginFocusedTests PROPERTIES
         LABELS "plugins;whisper;audio;v2.3.0"

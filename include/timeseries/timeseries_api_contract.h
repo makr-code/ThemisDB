@@ -59,7 +59,14 @@ namespace timeseries {
 //   smaller values with ERR_TIMESERIES_LATE_ARRIVAL. Accepted older points do
 //   not move the watermark. This is bounded late-arrival handling, not strict
 //   monotonic ordering; duplicate timestamps are not rejected by this check.
-//   Watermarks are in memory and are not persisted across TSStore instances.
+//   Watermarks are published only after the corresponding storage admission is
+//   acknowledged. Buffered points publish at queue admission and are flushed
+//   without reapplying the late-arrival gate. Watermarks are in memory and are
+//   not persisted across TSStore instances.
+//
+// Identity:
+//   Metric and entity identifiers must be non-empty and must not contain ':'
+//   because that delimiter separates persisted key and watermark components.
 // ============================================================================
 
 /// Maximum signed millisecond timestamp; also used as an open-ended range sentinel.

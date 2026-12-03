@@ -22,6 +22,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <atomic>
 #include <nlohmann/json.hpp>
 
@@ -114,12 +115,12 @@ struct MetadataShardConfig {
     bool enforce_strong_consistency = true;
     
     // Phase 2.2: Persistence settings
-    /** @brief Enable WAL + snapshot persistence for crash recovery. */
-    bool enable_persistence = false;           // Enable WAL and snapshots
+    /** @brief Enable metadata WAL persistence; snapshot creation is disabled. */
+    bool enable_persistence = false;
     /** @brief Base directory for WAL/snapshot files. */
     std::string data_dir;                      // Data directory for WAL and snapshots
-    /** @brief Snapshot trigger interval in number of metadata operations. */
-    uint64_t snapshot_interval = 10000;        // Snapshot every N operations
+    /** @brief PUT warning threshold while snapshots are disabled; zero disables it. */
+    uint64_t snapshot_interval = 10000;
     /** @brief Maximum retained snapshot files. */
     size_t max_snapshots = 10;                 // Keep last N snapshots
 };
@@ -146,6 +147,13 @@ public:
     ~MetadataShard();
     
     /** @brief Initialize partitions, persistence backends, and recovery state. */
+    /**
+     * @return True when the shard is ready for use. With persistence enabled,
+     *         any WAL initialization, snapshot or replay failure returns false
+     *         and leaves the shard unavailable. Persistence with strong
+     *         consistency is rejected, whether or not a consensus module is
+     *         supplied, until decisions have a durable replay contract.
+     */
     bool initialize();
     
     /** @brief Mark shard as running and ready to serve operations. */
@@ -159,6 +167,8 @@ public:
      * @param partition Partition to read from
      * @param key Metadata key
      * @return Metadata entry or nullopt if not found
+     * @throws std::runtime_error when shard initialization or durability
+     *         state is unavailable; this is distinct from a missing key.
      */
     std::optional<MetadataEntry> get(
         MetadataPartitionKey partition,
@@ -170,7 +180,9 @@ public:
      * @param partition Partition to write to
      * @param key Metadata key
      * @param value Metadata value
-     * @return true if successful
+     * @return True if successful; false if the shard is unavailable, the WAL
+     *         or consensus fails, or the existing key's version is exhausted.
+     *         The version written to the WAL matches the published entry.
      */
     bool put(
         MetadataPartitionKey partition,
@@ -193,13 +205,14 @@ public:
      * @brief List all keys in a partition
      * @param partition Partition to list
      * @return Vector of keys
+     * @throws std::runtime_error when the shard is unavailable.
      */
     std::vector<std::string> listKeys(MetadataPartitionKey partition) const;
     
-    /** @brief Return statistics for one partition. */
+    /** @brief Return statistics for one partition; throws if shard is unavailable. */
     nlohmann::json getPartitionStats(MetadataPartitionKey partition) const;
     
-    /** @brief Return shard-wide statistics including cache and partitions. */
+    /** @brief Return shard-wide statistics; throws if shard is unavailable. */
     nlohmann::json getStatistics() const;
     
     /**
@@ -212,10 +225,21 @@ public:
         std::function<void(const MetadataEntry&)> callback
     );
     
-    /** @brief Create snapshot from current storage when persistence is enabled. */
+    /**
+     * @brief Request creation of a metadata snapshot.
+     * @return False without creating a file: no crash-durable WAL anchor is
+     *         currently available, so snapshot creation is disabled.
+     */
     bool createPeriodicSnapshot();
     
-    /** @brief Recover shard state from latest snapshot plus WAL replay. */
+    /**
+     * @brief Recover metadata from the complete cached WAL history.
+     * @return False if recovery fails, including when a snapshot exists without
+     *         a proven durable WAL anchor or the WAL prefix was evicted. Startup
+     *         initialization instead replays the physical WAL before eviction,
+     *         subject to the WAL manager's recovery limits.
+     * @note Existing snapshot and WAL files are not removed by this check.
+     */
     bool recoverFromWAL();
 
 private:
@@ -260,6 +284,9 @@ private:
     
     // State
     std::atomic<bool> running_;
+    std::atomic<bool> initialized_;
+    mutable std::recursive_mutex operation_mutex_;
+    std::string initialization_error_;
     
     // Statistics
     mutable std::atomic<uint64_t> total_reads_;

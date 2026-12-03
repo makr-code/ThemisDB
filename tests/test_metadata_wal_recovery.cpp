@@ -6,7 +6,13 @@
 #include "sharding/metadata_shard.h"
 #include "sharding/metadata_wal.h"
 #include "sharding/metadata_snapshot.h"
+#include "sharding/raft_consensus_adapter.h"
+#include "storage/wal_storage.h"
+#include <atomic>
+#include <fstream>
 #include <filesystem>
+#include <iterator>
+#include <limits>
 #include <thread>
 
 #include "utils/test_stability.h"
@@ -16,8 +22,14 @@ using namespace themisdb::sharding;
 class MetadataWALTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        // Create temporary test directory
-        test_dir_ = "/tmp/metadata_wal_test_" + std::to_string(std::time(nullptr));
+        static std::atomic<uint64_t> nonce{0};
+        test_dir_ = (std::filesystem::temp_directory_path() /
+                     ("metadata_wal_test_" +
+                      std::to_string(std::chrono::steady_clock::now()
+                                         .time_since_epoch()
+                                         .count()) +
+                      "_" + std::to_string(nonce.fetch_add(1))))
+                        .string();
         std::filesystem::create_directories(test_dir_);
         std::filesystem::create_directories(test_dir_ + "/wal");
         std::filesystem::create_directories(test_dir_ + "/snapshots");
@@ -100,6 +112,57 @@ TEST_F(MetadataWALTest, ReadWALEntries) {
     EXPECT_EQ(entries[0].type, MetadataWALEntryType::PUT);
     EXPECT_EQ(entries[0].partition, MetadataPartitionKey::SCHEMA);
     EXPECT_EQ(entries[0].key, "table1");
+}
+
+TEST_F(MetadataWALTest, BoundedReadsRejectEvictionWhileShardReplaysFullWAL) {
+    MetadataWALConfig config;
+    config.wal_directory = test_dir_ + "/wal";
+    config.snapshot_directory = test_dir_ + "/snapshots";
+
+    constexpr size_t kDefaultServingCacheEntries = 10000;
+    {
+        MetadataWAL wal(config);
+        ASSERT_TRUE(wal.initialize());
+        for (size_t index = 0; index <= kDefaultServingCacheEntries; ++index) {
+            const LSN lsn = wal.logPut(
+                MetadataPartitionKey::SCHEMA,
+                "key-" + std::to_string(index),
+                {{"index", index}},
+                1);
+            EXPECT_GT(lsn.segment, 0);
+        }
+        wal.logUpdate(MetadataPartitionKey::SCHEMA, "key-0",
+                      {{"index", 99999}}, 2);
+        wal.logDelete(MetadataPartitionKey::SCHEMA, "key-1", 1);
+        wal.flush();
+    }
+
+    {
+        MetadataWAL reopened(config);
+        ASSERT_TRUE(reopened.initialize());
+        EXPECT_THROW(reopened.readEntries(LSN(0, 0)), std::runtime_error)
+            << "the bounded read API must reject an evicted prefix";
+    }
+
+    MetadataShardConfig shard_config;
+    shard_config.shard_id = "test_shard_0";
+    shard_config.partitions = {MetadataPartitionKey::SCHEMA};
+    shard_config.enable_persistence = true;
+    shard_config.enforce_strong_consistency = false;
+    shard_config.data_dir = test_dir_;
+    MetadataShard shard(shard_config, nullptr);
+    ASSERT_TRUE(shard.initialize());
+    ASSERT_TRUE(shard.start());
+    const auto oldest = shard.get(MetadataPartitionKey::SCHEMA, "key-2");
+    ASSERT_TRUE(oldest.has_value());
+    EXPECT_EQ(oldest->value["index"], 2);
+    const auto updated = shard.get(MetadataPartitionKey::SCHEMA, "key-0");
+    ASSERT_TRUE(updated.has_value());
+    EXPECT_EQ(updated->value["index"], 99999);
+    EXPECT_FALSE(shard.get(MetadataPartitionKey::SCHEMA, "key-1").has_value());
+    const auto newest = shard.get(MetadataPartitionKey::SCHEMA, "key-10000");
+    ASSERT_TRUE(newest.has_value());
+    EXPECT_EQ(newest->value["index"], 10000);
 }
 
 // Test 4: Snapshot Creation
@@ -245,10 +308,6 @@ TEST_F(MetadataWALTest, RecoveryFromWAL) {
         shard->put(MetadataPartitionKey::SCHEMA, "table2", {{"name", "t2"}});
         shard->put(MetadataPartitionKey::SCHEMA, "table3", {{"name", "t3"}});
         
-        // Force snapshot creation
-        shard->createPeriodicSnapshot();
-        // createPeriodicSnapshot() is synchronous (holds storage_mutex_ and
-        // writes the snapshot file before returning), so no sleep is needed.
         shard->stop();
     }
     
@@ -422,3 +481,523 @@ TEST_F(MetadataWALTest, DeleteOperationsInRecovery) {
     }
 }
 
+TEST_F(MetadataWALTest, MetadataShardCloseAndReopenRecoversRealMetadataApi) {
+    MetadataShardConfig config;
+    config.shard_id = "test_shard_0";
+    config.partitions = {MetadataPartitionKey::SCHEMA};
+    config.enable_persistence = true;
+    config.data_dir = test_dir_;
+    config.snapshot_interval = 100000;
+    config.enforce_strong_consistency = false;
+
+    {
+        auto shard = std::make_unique<MetadataShard>(config, nullptr);
+        ASSERT_TRUE(shard->initialize());
+        ASSERT_TRUE(shard->start());
+        ASSERT_TRUE(shard->put(
+            MetadataPartitionKey::SCHEMA, "table-durable",
+            {{"columns", 7}, {"owner", "catalog"}}));
+    }
+
+    {
+        auto shard = std::make_unique<MetadataShard>(config, nullptr);
+        ASSERT_TRUE(shard->initialize());
+        ASSERT_TRUE(shard->start());
+        const auto entry =
+            shard->get(MetadataPartitionKey::SCHEMA, "table-durable");
+        ASSERT_TRUE(entry.has_value());
+        EXPECT_EQ(entry->value["columns"], 7);
+        EXPECT_EQ(entry->value["owner"], "catalog");
+    }
+}
+
+TEST_F(MetadataWALTest, RepeatedPutsPreserveVersionAcrossRestarts) {
+    MetadataShardConfig config;
+    config.shard_id = "test_shard_0";
+    config.partitions = {MetadataPartitionKey::SCHEMA};
+    config.enable_persistence = true;
+    config.data_dir = test_dir_;
+    config.enforce_strong_consistency = false;
+
+    for (uint64_t version = 1; version <= 3; ++version) {
+        MetadataShard shard(config, nullptr);
+        ASSERT_TRUE(shard.initialize());
+        ASSERT_TRUE(shard.start());
+        if (version > 1) {
+            const auto recovered = shard.get(MetadataPartitionKey::SCHEMA, "key");
+            ASSERT_TRUE(recovered.has_value());
+            EXPECT_EQ(recovered->version, version - 1);
+        }
+        ASSERT_TRUE(shard.put(MetadataPartitionKey::SCHEMA, "key",
+                              {{"value", version}}));
+        const auto written = shard.get(MetadataPartitionKey::SCHEMA, "key");
+        ASSERT_TRUE(written.has_value());
+        EXPECT_EQ(written->version, version);
+    }
+
+    MetadataShard reopened(config, nullptr);
+    ASSERT_TRUE(reopened.initialize());
+    const auto recovered = reopened.get(MetadataPartitionKey::SCHEMA, "key");
+    ASSERT_TRUE(recovered.has_value());
+    EXPECT_EQ(recovered->version, 3u);
+    EXPECT_EQ(recovered->value["value"], 3);
+}
+
+TEST_F(MetadataWALTest, ExhaustedVersionRejectsPutWithoutAppending) {
+    MetadataWALConfig wal_config;
+    wal_config.wal_directory = test_dir_ + "/wal";
+    wal_config.snapshot_directory = test_dir_ + "/snapshots";
+    {
+        MetadataWAL wal(wal_config);
+        ASSERT_TRUE(wal.initialize());
+        wal.logPut(MetadataPartitionKey::SCHEMA, "key", {{"value", 1}},
+                   std::numeric_limits<uint64_t>::max());
+    }
+
+    MetadataShardConfig config;
+    config.shard_id = "test_shard_0";
+    config.partitions = {MetadataPartitionKey::SCHEMA};
+    config.enable_persistence = true;
+    config.data_dir = test_dir_;
+    config.enforce_strong_consistency = false;
+    {
+        MetadataShard shard(config, nullptr);
+        ASSERT_TRUE(shard.initialize());
+        ASSERT_FALSE(shard.put(MetadataPartitionKey::SCHEMA, "key", {{"value", 2}}));
+    }
+
+    MetadataWAL reopened(wal_config);
+    ASSERT_TRUE(reopened.initialize());
+    const auto entries = reopened.readEntries(LSN(0, 0));
+    ASSERT_EQ(entries.size(), 1u);
+    EXPECT_EQ(entries.front().version, std::numeric_limits<uint64_t>::max());
+    EXPECT_EQ(entries.front().value["value"], 1);
+}
+
+TEST_F(MetadataWALTest, PersistenceDisabledRemainsExplicitlyVolatile) {
+    const auto volatile_dir =
+        (std::filesystem::path(test_dir_) / "must-not-be-created").string();
+    MetadataShardConfig config;
+    config.shard_id = "volatile";
+    config.partitions = {MetadataPartitionKey::SCHEMA};
+    config.enable_persistence = false;
+    config.data_dir = volatile_dir;
+    config.enforce_strong_consistency = false;
+
+    {
+        MetadataShard shard(config, nullptr);
+        ASSERT_TRUE(shard.initialize());
+        ASSERT_TRUE(shard.start());
+        ASSERT_TRUE(shard.put(
+            MetadataPartitionKey::SCHEMA, "temporary", {{"value", 1}}));
+        EXPECT_TRUE(shard.get(
+            MetadataPartitionKey::SCHEMA, "temporary").has_value());
+    }
+    EXPECT_FALSE(std::filesystem::exists(volatile_dir));
+
+    MetadataShard reopened(config, nullptr);
+    ASSERT_TRUE(reopened.initialize());
+    EXPECT_FALSE(reopened.get(
+        MetadataPartitionKey::SCHEMA, "temporary").has_value());
+}
+
+TEST_F(MetadataWALTest, EnabledPersistenceRejectsUnusableDataPath) {
+    const auto blocker = std::filesystem::path(test_dir_) / "not-a-directory";
+    {
+        std::ofstream file(blocker, std::ios::binary);
+        ASSERT_TRUE(file.is_open());
+        file << "keep";
+    }
+
+    MetadataShardConfig config;
+    config.shard_id = "invalid-path";
+    config.partitions = {MetadataPartitionKey::SCHEMA};
+    config.enable_persistence = true;
+    config.data_dir = blocker.string();
+    config.enforce_strong_consistency = false;
+
+    MetadataShard shard(config, nullptr);
+    EXPECT_FALSE(shard.initialize());
+    EXPECT_FALSE(shard.start());
+    EXPECT_FALSE(shard.put(
+        MetadataPartitionKey::SCHEMA, "must-not-write", {{"value", 1}}));
+    EXPECT_THROW(shard.get(
+        MetadataPartitionKey::SCHEMA, "must-not-write"), std::runtime_error);
+    EXPECT_TRUE(std::filesystem::is_regular_file(blocker));
+}
+
+TEST_F(MetadataWALTest, OccupiedWALPathFailsClosedWithoutDeletingIt) {
+    const auto data_dir =
+        std::filesystem::path(test_dir_) / "occupied-wal-data";
+    std::filesystem::create_directories(data_dir);
+    const auto wal_path = data_dir / "wal";
+    {
+        std::ofstream file(wal_path, std::ios::binary);
+        ASSERT_TRUE(file.is_open());
+        file << "existing non-WAL payload";
+    }
+
+    MetadataShardConfig config;
+    config.shard_id = "occupied-wal";
+    config.partitions = {MetadataPartitionKey::SCHEMA};
+    config.enable_persistence = true;
+    config.data_dir = data_dir.string();
+    config.enforce_strong_consistency = false;
+
+    MetadataShard shard(config, nullptr);
+    EXPECT_FALSE(shard.initialize());
+    EXPECT_FALSE(shard.start());
+    EXPECT_FALSE(shard.put(
+        MetadataPartitionKey::SCHEMA, "blocked", {{"value", 1}}));
+    EXPECT_THROW(shard.get(
+        MetadataPartitionKey::SCHEMA, "blocked"), std::runtime_error);
+    ASSERT_TRUE(std::filesystem::is_regular_file(wal_path));
+    std::ifstream file(wal_path, std::ios::binary);
+    std::string contents((std::istreambuf_iterator<char>(file)),
+                         std::istreambuf_iterator<char>());
+    EXPECT_EQ(contents, "existing non-WAL payload");
+}
+
+namespace {
+
+void writeRawWAL(const std::filesystem::path& directory,
+                 themis::sharding::WALEntry entry) {
+    themis::WALStorage::Config config;
+    config.dir = directory.string();
+    config.fsync_on_write = true;
+    config.reject_incomplete_tail = true;
+    auto storage = themis::WALStorage::open(config);
+    ASSERT_TRUE(storage);
+    const auto payload = entry.serialize();
+    ASSERT_TRUE((*storage)->appendPut(
+        "wal_entry", std::string(payload.begin(), payload.end())));
+    ASSERT_TRUE((*storage)->flush());
+}
+
+std::vector<std::filesystem::path> regularFiles(
+    const std::filesystem::path& directory) {
+    std::vector<std::filesystem::path> files;
+    for (const auto& entry :
+         std::filesystem::recursive_directory_iterator(directory)) {
+        if (entry.is_regular_file()) {
+            files.push_back(entry.path());
+        }
+    }
+    return files;
+}
+
+MetadataShardConfig persistentShardConfig(const std::string& directory) {
+    MetadataShardConfig config;
+    config.shard_id = "test_shard_0";
+    config.partitions = {MetadataPartitionKey::SCHEMA};
+    config.enable_persistence = true;
+    config.data_dir = directory;
+    config.enforce_strong_consistency = false;
+    return config;
+}
+
+} // namespace
+
+TEST_F(MetadataWALTest, ForeignWALDomainFailsClosedAndKeepsExistingFiles) {
+    themis::sharding::WALEntry foreign;
+    foreign.type = themis::sharding::WALEntryType::INSERT;
+    foreign.timestamp = 1;
+    foreign.lsn = LSN(1, 1);
+    foreign.data = {{"foreign", true}};
+    const auto wal_dir = std::filesystem::path(test_dir_) / "wal";
+    writeRawWAL(wal_dir, foreign);
+    const auto files_before = regularFiles(wal_dir);
+    ASSERT_FALSE(files_before.empty());
+
+    std::vector<std::uintmax_t> sizes_before;
+    for (const auto& file : files_before) {
+        sizes_before.push_back(std::filesystem::file_size(file));
+    }
+
+    MetadataShard shard(persistentShardConfig(test_dir_), nullptr);
+    EXPECT_FALSE(shard.initialize());
+    EXPECT_FALSE(shard.start());
+    EXPECT_FALSE(shard.put(
+        MetadataPartitionKey::SCHEMA, "blocked", {{"value", 1}}));
+    EXPECT_THROW(shard.get(
+        MetadataPartitionKey::SCHEMA, "blocked"), std::runtime_error);
+
+    const auto files_after = regularFiles(wal_dir);
+    ASSERT_EQ(files_after.size(), files_before.size());
+    for (size_t index = 0; index < files_before.size(); ++index) {
+        EXPECT_EQ(std::filesystem::file_size(files_before[index]),
+                  sizes_before[index]);
+    }
+}
+
+TEST_F(MetadataWALTest, PhysicalDeleteRecordFailsMetadataRecovery) {
+    themis::WALStorage::Config storage_config;
+    storage_config.dir = (std::filesystem::path(test_dir_) / "wal").string();
+    storage_config.fsync_on_write = true;
+    {
+        auto storage = themis::WALStorage::open(storage_config);
+        ASSERT_TRUE(storage);
+        ASSERT_TRUE((*storage)->appendDelete("foreign"));
+        ASSERT_TRUE((*storage)->flush());
+    }
+
+    MetadataShard shard(persistentShardConfig(test_dir_), nullptr);
+    EXPECT_FALSE(shard.initialize());
+    EXPECT_FALSE(shard.start());
+    EXPECT_THROW(shard.get(MetadataPartitionKey::SCHEMA, "foreign"),
+                 std::runtime_error);
+}
+
+TEST_F(MetadataWALTest, MalformedMetadataReplayFailsClosed) {
+    themis::sharding::WALEntry malformed;
+    malformed.type = static_cast<themis::sharding::WALEntryType>(120);
+    malformed.timestamp = 1;
+    malformed.lsn = LSN(1, 1);
+    malformed.data = {{"foreign_shape", true}};
+    writeRawWAL(std::filesystem::path(test_dir_) / "wal", malformed);
+
+    MetadataShard shard(persistentShardConfig(test_dir_), nullptr);
+    EXPECT_FALSE(shard.initialize());
+    EXPECT_FALSE(shard.start());
+    EXPECT_FALSE(shard.put(
+        MetadataPartitionKey::SCHEMA, "blocked", {{"value", 1}}));
+    EXPECT_THROW(shard.get(
+        MetadataPartitionKey::SCHEMA, "blocked"), std::runtime_error);
+}
+
+TEST_F(MetadataWALTest, MalformedSuffixDoesNotPublishReplayedPrefix) {
+    MetadataWALConfig config;
+    config.wal_directory = test_dir_ + "/wal";
+    config.snapshot_directory = test_dir_ + "/snapshots";
+    {
+        MetadataWAL wal(config);
+        ASSERT_TRUE(wal.initialize());
+        wal.logPut(MetadataPartitionKey::SCHEMA, "prefix", {{"value", 1}}, 1);
+        wal.flush();
+    }
+
+    themis::sharding::WALEntry malformed;
+    malformed.type = static_cast<themis::sharding::WALEntryType>(120);
+    malformed.timestamp = 1;
+    malformed.lsn = LSN(1, 2);
+    malformed.data = {{"foreign_shape", true}};
+    writeRawWAL(config.wal_directory, malformed);
+
+    MetadataShard shard(persistentShardConfig(test_dir_), nullptr);
+    EXPECT_FALSE(shard.initialize());
+    EXPECT_FALSE(shard.start());
+    EXPECT_THROW(shard.get(MetadataPartitionKey::SCHEMA, "prefix"),
+                 std::runtime_error);
+}
+
+TEST_F(MetadataWALTest, ExistingSnapshotBlocksRecoveryAndPreservesFiles) {
+    const auto config = persistentShardConfig(test_dir_);
+    {
+        MetadataShard shard(config, nullptr);
+        ASSERT_TRUE(shard.initialize());
+        ASSERT_TRUE(shard.start());
+        ASSERT_TRUE(shard.put(
+            MetadataPartitionKey::SCHEMA, "preserved", {{"value", 42}}));
+        const auto entry = shard.get(MetadataPartitionKey::SCHEMA, "preserved");
+        ASSERT_TRUE(entry.has_value());
+        std::map<MetadataPartitionKey, std::map<std::string, MetadataEntry>> state;
+        state[MetadataPartitionKey::SCHEMA][entry->key] = *entry;
+        MetadataSnapshotManager snapshots(test_dir_ + "/snapshots", 10);
+        ASSERT_TRUE(snapshots.createSnapshot(config.shard_id, LSN(0, 0), state));
+    }
+
+    auto files = regularFiles(std::filesystem::path(test_dir_) / "wal");
+    const auto snapshots =
+        regularFiles(std::filesystem::path(test_dir_) / "snapshots");
+    ASSERT_FALSE(files.empty());
+    ASSERT_EQ(snapshots.size(), 1u);
+    files.insert(files.end(), snapshots.begin(), snapshots.end());
+    std::vector<std::string> original;
+    for (const auto& file : files) {
+        std::ifstream input(file, std::ios::binary);
+        ASSERT_TRUE(input.is_open());
+        original.emplace_back(std::istreambuf_iterator<char>(input),
+                              std::istreambuf_iterator<char>());
+    }
+
+    {
+        MetadataShard shard(config, nullptr);
+        EXPECT_FALSE(shard.initialize());
+        EXPECT_FALSE(shard.start());
+        EXPECT_THROW(shard.get(MetadataPartitionKey::SCHEMA, "preserved"),
+                     std::runtime_error);
+    }
+
+    for (size_t i = 0; i < files.size(); ++i) {
+        std::ifstream input(files[i], std::ios::binary);
+        ASSERT_TRUE(input.is_open());
+        const std::string after((std::istreambuf_iterator<char>(input)),
+                                std::istreambuf_iterator<char>());
+        EXPECT_EQ(after, original[i]) << files[i].string();
+    }
+
+}
+
+TEST_F(MetadataWALTest, PlausibleSnapshotCannotCoverEvictedWALPrefix) {
+    MetadataWALConfig wal_config;
+    wal_config.wal_directory = test_dir_ + "/wal";
+    wal_config.snapshot_directory = test_dir_ + "/snapshots";
+    {
+        MetadataWAL wal(wal_config);
+        ASSERT_TRUE(wal.initialize());
+        for (size_t i = 0; i < 10001; ++i) {
+            wal.logPut(MetadataPartitionKey::SCHEMA, "key",
+                       {{"value", i}}, 1);
+        }
+        wal.flush();
+    }
+
+    MetadataEntry entry;
+    entry.key = "key";
+    entry.partition = MetadataPartitionKey::SCHEMA;
+    entry.value = {{"value", "not-from-wal"}};
+    entry.version = 1;
+    entry.created_at = std::chrono::system_clock::now();
+    entry.updated_at = entry.created_at;
+    std::map<MetadataPartitionKey, std::map<std::string, MetadataEntry>> state;
+    state[MetadataPartitionKey::SCHEMA][entry.key] = entry;
+    MetadataSnapshotManager snapshots(wal_config.snapshot_directory, 10);
+    ASSERT_TRUE(snapshots.createSnapshot("test_shard_0", LSN(1, 10000), state));
+
+    MetadataShard shard(persistentShardConfig(test_dir_), nullptr);
+    EXPECT_FALSE(shard.initialize());
+    EXPECT_FALSE(shard.start());
+    EXPECT_THROW(shard.get(MetadataPartitionKey::SCHEMA, "key"),
+                 std::runtime_error);
+}
+
+TEST_F(MetadataWALTest, CorruptSnapshotFailsRecoveryWithoutDeletingWAL) {
+    const auto config = persistentShardConfig(test_dir_);
+    {
+        MetadataShard shard(config, nullptr);
+        ASSERT_TRUE(shard.initialize());
+        ASSERT_TRUE(shard.start());
+        ASSERT_TRUE(shard.put(
+            MetadataPartitionKey::SCHEMA, "preserved", {{"value", 42}}));
+        const auto entry = shard.get(MetadataPartitionKey::SCHEMA, "preserved");
+        ASSERT_TRUE(entry.has_value());
+        std::map<MetadataPartitionKey, std::map<std::string, MetadataEntry>> state;
+        state[MetadataPartitionKey::SCHEMA][entry->key] = *entry;
+        MetadataSnapshotManager snapshots(test_dir_ + "/snapshots", 10);
+        ASSERT_TRUE(snapshots.createSnapshot(config.shard_id, LSN(0, 0), state));
+    }
+
+    const auto wal_files_before =
+        regularFiles(std::filesystem::path(test_dir_) / "wal");
+    ASSERT_FALSE(wal_files_before.empty());
+    auto snapshots = regularFiles(
+        std::filesystem::path(test_dir_) / "snapshots");
+    ASSERT_FALSE(snapshots.empty());
+    {
+        std::ofstream corrupt(snapshots.front(), std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(corrupt.is_open());
+        corrupt << "not-json";
+    }
+
+    MetadataShard shard(config, nullptr);
+    EXPECT_FALSE(shard.initialize());
+    EXPECT_FALSE(shard.start());
+    EXPECT_THROW(shard.get(
+        MetadataPartitionKey::SCHEMA, "preserved"), std::runtime_error);
+    EXPECT_EQ(regularFiles(std::filesystem::path(test_dir_) / "wal").size(),
+              wal_files_before.size());
+}
+
+TEST_F(MetadataWALTest, DisabledSnapshotCreationKeepsRestartAvailable) {
+    auto config = persistentShardConfig(test_dir_);
+    config.snapshot_interval = 1;
+    {
+        MetadataShard shard(config, nullptr);
+        ASSERT_TRUE(shard.initialize());
+        ASSERT_TRUE(shard.start());
+        ASSERT_TRUE(shard.put(
+            MetadataPartitionKey::SCHEMA, "updated", {{"value", 1}}));
+        ASSERT_TRUE(shard.put(
+            MetadataPartitionKey::SCHEMA, "updated", {{"value", 2}}));
+        ASSERT_TRUE(shard.put(
+            MetadataPartitionKey::SCHEMA, "deleted", {{"value", 3}}));
+        ASSERT_TRUE(shard.remove(MetadataPartitionKey::SCHEMA, "deleted"));
+        EXPECT_FALSE(shard.createPeriodicSnapshot());
+        EXPECT_TRUE(regularFiles(std::filesystem::path(test_dir_) / "snapshots")
+                        .empty());
+    }
+
+    MetadataShard reopened(config, nullptr);
+    ASSERT_TRUE(reopened.initialize());
+    ASSERT_TRUE(reopened.start());
+    const auto updated = reopened.get(MetadataPartitionKey::SCHEMA, "updated");
+    ASSERT_TRUE(updated.has_value());
+    EXPECT_EQ(updated->value["value"], 2);
+    EXPECT_FALSE(reopened.get(MetadataPartitionKey::SCHEMA, "deleted").has_value());
+}
+
+TEST_F(MetadataWALTest, PersistentConsensusFailsClosedBeforeOpeningExistingWAL) {
+    auto config = persistentShardConfig(test_dir_);
+    config.enforce_strong_consistency = true;
+    MetadataWALConfig wal_config;
+    wal_config.wal_directory = test_dir_ + "/wal";
+    wal_config.snapshot_directory = test_dir_ + "/snapshots";
+    {
+        MetadataWAL wal(wal_config);
+        ASSERT_TRUE(wal.initialize());
+        wal.logPut(MetadataPartitionKey::SCHEMA, "unproven", {{"value", 42}}, 1);
+        wal.flush();
+    }
+
+    const auto files = regularFiles(wal_config.wal_directory);
+    ASSERT_FALSE(files.empty());
+    std::vector<std::string> original;
+    for (const auto& file : files) {
+        std::ifstream input(file, std::ios::binary);
+        ASSERT_TRUE(input.is_open());
+        original.emplace_back(std::istreambuf_iterator<char>(input),
+                              std::istreambuf_iterator<char>());
+    }
+
+    auto consensus = std::make_shared<RaftConsensusAdapter>(ConsensusConfig{});
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        MetadataShard shard(config, consensus);
+        EXPECT_FALSE(shard.initialize());
+        EXPECT_FALSE(shard.start());
+        EXPECT_FALSE(shard.put(
+            MetadataPartitionKey::SCHEMA, "rejected", {{"value", 42}}));
+        EXPECT_THROW(shard.get(MetadataPartitionKey::SCHEMA, "unproven"),
+                     std::runtime_error);
+    }
+
+    for (size_t i = 0; i < files.size(); ++i) {
+        std::ifstream input(files[i], std::ios::binary);
+        ASSERT_TRUE(input.is_open());
+        const std::string after((std::istreambuf_iterator<char>(input)),
+                                std::istreambuf_iterator<char>());
+        EXPECT_EQ(after, original[i]) << files[i].string();
+    }
+    auto empty_config = config;
+    empty_config.data_dir = test_dir_ + "/new-empty";
+    MetadataShard empty_shard(empty_config, consensus);
+    EXPECT_FALSE(empty_shard.initialize());
+    EXPECT_FALSE(empty_shard.start());
+    EXPECT_FALSE(std::filesystem::exists(
+        std::filesystem::path(empty_config.data_dir) / "wal"));
+
+    MetadataShard missing_consensus(empty_config, nullptr);
+    EXPECT_FALSE(missing_consensus.initialize());
+    EXPECT_FALSE(missing_consensus.start());
+    EXPECT_FALSE(std::filesystem::exists(
+        std::filesystem::path(empty_config.data_dir) / "wal"));
+}
+
+TEST_F(MetadataWALTest, VolatileConsensusInitializationRemainsAvailable) {
+    auto config = persistentShardConfig(test_dir_);
+    config.enable_persistence = false;
+    config.enforce_strong_consistency = true;
+    auto consensus = std::make_shared<RaftConsensusAdapter>(ConsensusConfig{});
+    MetadataShard shard(config, consensus);
+    EXPECT_TRUE(shard.initialize());
+    EXPECT_TRUE(shard.start());
+}

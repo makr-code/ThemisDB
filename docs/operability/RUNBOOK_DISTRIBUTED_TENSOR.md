@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-16"
-Last Updated: "2026-11-24"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -58,13 +58,16 @@ sharding:
       - property_name: "x509_subject_alternative_name"
         property_value: "spiffe://example.invalid/tenant-a/worker-2"
         principal_id: "tenant-a"
+        tenant_id: "tenant-a"
 ```
 
 `property_value` must exactly match the gRPC-authenticated certificate value.
-Choose `principal_id` as a tenant-bound storage authorization namespace; the
-server derives it from mTLS rather than accepting it from the request. Before
-advertising a manifest placement, the owner-side publisher must store the
-complete fragment with `ShardArtifactFragmentStore::put(principal_id,
+Each identity binding explicitly assigns its principal to one tenant. Multiple
+certificates may share a principal only when they use the same `tenant_id`;
+startup rejects missing tenant IDs or a principal mapped to multiple tenants.
+The server derives the principal from mTLS rather than accepting it from the
+request. Before advertising a manifest placement, the owner-side publisher
+must store the complete fragment with `ShardArtifactFragmentStore::put(principal_id,
 shard_id, artifact_id, bytes)`. The store uses a versioned RocksDB key derived
 from that tuple, permits identical replay, rejects replacement with different
 bytes, checks size metadata before loading payload bytes, and verifies SHA-256
@@ -95,10 +98,11 @@ sharding:
     top_k: 10
 ```
 
-The principal must occur in `tensor_fragment_rpc.identity_bindings`; that
-configuration pair is the operator's principal-to-tenant authorization
-binding. The RPC server must also be enabled, and its shard, TLS, listener, and
-identity configuration remain mandatory. At startup the host enumerates and
+The exact `principal_id`/`tenant_id` pair must occur in
+`tensor_fragment_rpc.identity_bindings`; certificate-to-principal presence
+without a matching tenant is not authorization. The RPC server must also be
+enabled, and its shard, TLS, listener, and identity configuration remain
+mandatory. At startup the host enumerates and
 loads the tenant's adapter records from RocksDB, rejects an invalid or
 unreadable record, builds a fingerprint graph, and publishes one query summary.
 Missing query data, no publishable candidates, incompatible optional build

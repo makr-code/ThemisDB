@@ -13,6 +13,7 @@
  * @date December 2025
  */
 
+#include "../bench_fixtures.h"
 #include <benchmark/benchmark.h>
 #include "plugins/image_analysis_interface.h"
 #include <vector>
@@ -125,7 +126,7 @@ private:
 
 std::vector<uint8_t> generateRandomImage(size_t size_bytes) {
     std::vector<uint8_t> data(size_bytes);
-    std::mt19937 gen(std::random_device{}());
+    std::mt19937 gen(static_cast<unsigned int>(themis::bench::kCanonicalRngSeed));
     std::uniform_int_distribution<int> dist(0, 255);
     for (auto& byte : data) {
         byte = static_cast<uint8_t>(dist(gen));

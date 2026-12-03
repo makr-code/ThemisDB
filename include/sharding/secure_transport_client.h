@@ -35,7 +35,8 @@ struct SecureTransportClientTestAccess;
  * - Retry logic with exponential backoff
  * - Integrity checks (checksums/signatures)
  * 
- * Used by both WALShipper and AdapterSyncManager to avoid code duplication.
+ * Shared generic transport used by WALShipper and other shard-transfer
+ * consumers; it does not define a LoRA distribution or publication protocol.
  */
 class SecureTransportClient {
 public:
@@ -103,7 +104,7 @@ public:
     /**
      * @brief Transfer payload to endpoint
      * @param endpoint Target endpoint (e.g., "https://shard-001:8080")
-     * @param path API path (e.g., "/api/v1/lora/receive")
+     * @param path API path selected by the caller
      * @param payload Data to transfer
      * @return Transfer result
      */

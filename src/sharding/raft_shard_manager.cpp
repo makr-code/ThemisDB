@@ -512,6 +512,77 @@ std::shared_ptr<RaftConsensus> RaftShardManager::getRaftInstance(const std::stri
     return nullptr;
 }
 
+RaftDbStateMachine::OwnerReadResult RaftShardManager::readOwnerStateWithQuorum(
+    const std::string& shard_id,
+    const RaftDbStateMachine::OwnerKey& key) {
+    std::shared_ptr<RaftConsensus> raft;
+    std::shared_ptr<RaftDbStateMachine> state_machine;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto raft_it = raft_instances_.find(shard_id);
+        const auto state_machine_it = db_state_machines_.find(shard_id);
+        if (raft_it == raft_instances_.end() || !raft_it->second ||
+            state_machine_it == db_state_machines_.end() || !state_machine_it->second) {
+            return {RaftDbStateMachine::Status::REJECTED, std::nullopt, std::nullopt,
+                    "Owner quorum read requires a registered Raft group and DB state machine"};
+        }
+        raft = raft_it->second;
+        state_machine = state_machine_it->second;
+    }
+
+    if (state_machine->getShardId() != shard_id) {
+        return {RaftDbStateMachine::Status::REJECTED, std::nullopt, std::nullopt,
+                "Owner quorum read DB state machine belongs to a different group"};
+    }
+
+    const auto preflight = state_machine->getOwnerState(key);
+    if (preflight.status != RaftDbStateMachine::Status::READY) {
+        return preflight;
+    }
+
+    std::string barrier_command;
+    try {
+        barrier_command =
+            RaftDbStateMachine::encodeOwnerReadBarrierCommand(shard_id, key);
+    } catch (const std::invalid_argument& error) {
+        return {RaftDbStateMachine::Status::REJECTED, std::nullopt, std::nullopt,
+                error.what()};
+    }
+    const auto barrier_index = raft->proposeWithIndex(barrier_command);
+    if (!barrier_index.has_value()) {
+        return {RaftDbStateMachine::Status::REJECTED, std::nullopt, std::nullopt,
+                "Owner read barrier did not reach quorum and local DB application"};
+    }
+
+    auto result = state_machine->getOwnerState(key);
+    if (result.status != RaftDbStateMachine::Status::READY) {
+        return result;
+    }
+    if (!result.watermark.has_value() ||
+        result.watermark->index < *barrier_index) {
+        return {RaftDbStateMachine::Status::STORAGE_ERROR, std::nullopt,
+                result.watermark,
+                "Owner DB watermark did not reach the quorum-committed read barrier"};
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto raft_it = raft_instances_.find(shard_id);
+        const auto state_machine_it = db_state_machines_.find(shard_id);
+        if (raft_it == raft_instances_.end() || raft_it->second != raft ||
+            state_machine_it == db_state_machines_.end() ||
+            state_machine_it->second != state_machine) {
+            return {RaftDbStateMachine::Status::REJECTED, std::nullopt, std::nullopt,
+                    "Raft group registration changed during owner quorum read"};
+        }
+    }
+
+    result.consistency =
+        RaftDbStateMachine::OwnerReadResult::Consistency::QUORUM_COMMITTED;
+    result.quorum_barrier_index = *barrier_index;
+    return result;
+}
+
 std::shared_ptr<themis::sharding::RaftTwoPhaseCommitDecisionStore>
 RaftShardManager::createTwoPhaseCommitDecisionStore(
     const std::string& shard_id,

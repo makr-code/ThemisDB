@@ -54,7 +54,9 @@ an active delivery commitment.
 - [x] `wal_manager.h`, `wal_applier.h`, `wal_shipper.h`, `metadata_wal.h` — durability and replication plumbing headers
 - [x] `auto_rebalancer.h`, `data_migrator.h`, `shard_repair_engine.h`, `auto_recovery_manager.h` — migration and repair surfaces
 - [x] `mtls_client.h`, `secure_transport_client.h`, `health_monitor.h`, `operational_metrics.h` — secure transport and observability contracts
-- [x] `lora_artifact_distribution.h` — adapter distribution store, Merkle proof, receipt, and recovery contracts
+- [x] Retired the in-memory `lora_artifact_distribution` API and its tests
+  (2026-12). This is an intentional breaking removal; no Raft replacement or
+  migration path is implemented in this block.
 
 ---
 

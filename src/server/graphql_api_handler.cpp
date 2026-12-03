@@ -224,7 +224,7 @@ http::response<http::string_body> GraphQLApiHandler::handlePost(
         //
         // GraphQLAqlResolverFactory wires:
         //   aql(query)          → executeAqlWithLimits (read queries)
-        //   aqlMutation(query)  → executeAqlWithLimits (DML statements)
+        //   aqlMutation(query)  → same query resolver; no DML dispatch
         //   apiVersion          → static version string
         //   schemaVersion       → static schema version string
         //

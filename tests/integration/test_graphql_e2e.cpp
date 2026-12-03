@@ -26,6 +26,14 @@ using json = nlohmann::json;
 /**
  * @brief Mock GraphQL executor for testing
  */
+// STUB/SIMULATION NOTE:
+// Purpose: Test GraphQL test-fixture parsing and result shape independently
+//          of the production HTTP, QueryEngine, and RocksDB paths.
+// Activation: Used only by tests/integration/test_graphql_e2e.cpp.
+// Production Delta: Returns fixed in-memory user/product objects and does not
+//                   call GraphQLApiHandler, AQL, transactions, or RocksDB.
+// Removal Plan: Replace these tests with a real HTTP + GraphQL + RocksDB E2E
+//               fixture and remove the mock executor once that fixture passes.
 class MockGraphQLExecutor {
 public:
     struct ExecutionResult {

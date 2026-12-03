@@ -58,16 +58,23 @@ echo "Output: ${OUTPUT_FILE}"
 echo ""
 
 # Create the archive
-# Note: git archive excludes .git automatically
+ARCHIVE_PATHS=(
+  "."
+  ":!external/"
+  ":!vcpkg/"
+  ":!llama.cpp/"
+  ":!.git/"
+)
+
+if [[ "$EDITION" == "community" || "$EDITION" == "minimal" ]]; then
+  ARCHIVE_PATHS+=(":!plugins/themisdb_llm_wiki/")
+fi
+
 git archive --format=zip \
   --output="${OUTPUT_FILE}" \
   --prefix="themisdb-${VERSION}/" \
   "${COMMIT_SHA}" \
-  -- . \
-  ':!external/' \
-  ':!vcpkg/' \
-  ':!llama.cpp/' \
-  ':!.git/'
+  -- "${ARCHIVE_PATHS[@]}"
 
 if [ ! -f "${OUTPUT_FILE}" ]; then
     echo "Error: Failed to create archive"

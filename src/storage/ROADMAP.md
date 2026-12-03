@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-07-19"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -19,6 +19,7 @@ Canonical_References:
   - "../../include/storage/mvcc_store.h"
   - "../../tests/storage/test_mvcc_range_export.cpp"
   - "../../include/storage/streaming_ingest_manager.h"
+  - "../main_server.cpp"
   - "../../tests/storage/test_streaming_ingest_rocksdb_failure.cpp"
   - "../../tests/storage/CMakeLists.txt"
   - "../../benchmarks/storage/CMakeLists.txt"
@@ -65,8 +66,43 @@ The source tree contains the storage, MVCC, WAL, backup/PITR, blob/tiering, and 
 
 ## In Progress
 
+- [ ] Provide the storage primitives required by the
+  [unified Themis WAL program](../../ROADMAP.md#unified-themis-wal-program-planned-2026-12-01)
+  (Target: v3.0.0). Stream isolation, durable cutover and retention must be
+  specified and verified before independent consumers share physical segments;
+  RocksDB retains its own WAL.
+  Windows local evidence on 2026-12-01: the registered
+  `WALProcessCrashRecoveryTests` and `WALProcessUnobservedAppendTests` each
+  passed 50 process-kill iterations against `WALStorage` with synchronous
+  writes and repeated reopen checks. Commands:
+  `cmake --build C:\Projects\ThemisDB\build-wal-compat --target test_wal_process_crash_worker --parallel 2`
+  and `ctest --test-dir C:\Projects\ThemisDB\build-wal-compat -C Release -R "^WALProcess(CrashRecovery|UnobservedAppend)Tests$" --output-on-failure --no-tests=error -j 1`.
+  The reports under that build's `test-results` contain the iteration
+  outcomes and binary/harness hashes. This is not the separate POSIX
+  checkpoint-boundary test above, a power-loss test, or evidence of
+  2PC/Raft/replica application; the STO-07 and release gates remain open.
+  The registered `WALStorageFocusedTests` timeout is 600 seconds because
+  the suite includes two 10,000-case file-backed corruption campaigns.
+  On Windows the registered CTest passed in 80.83 seconds after two earlier
+  180-second CTest timeouts; a prior direct run passed all 41 cases in
+  218 seconds. These timings are local evidence, not a performance guarantee.
+
 ### Core-to-client contract hardening (source review 2026-11-30)
 
+- [ ] **P1: Re-evaluate graph-lock serialization for non-graph batch commits**
+  (Target: v2.5.0). `WriteBatchWrapper::commit` and
+  `WriteBatchWithIndexWrapper::commit` acquire `graph_write_mutex_` for their
+  RocksDB writes even though both batch APIs reject graph-prefixed keys. This
+  serializes their commit sections with each other and with graph
+  preflight/commit. The lock does not cover index reads or staging, so it is
+  not a substitute for transaction isolation. Define the graph ordering
+  invariant, then remove the graph-only mutex from independent non-graph
+  commits unless a concrete shared-state invariant requires it. Acceptance: a
+  real-RocksDB contention benchmark reports throughput, p50/p95 commit latency
+  and graph-lock wait for 1/2/4/8 independent non-graph writers, both with and
+  without graph writes; unrelated non-graph commits show no graph-lock wait,
+  and mixed graph/non-graph correctness tests preserve the graph
+  preflight-to-commit invariant.
 - [ ] **P0: Make checkpoint restore staged and failure-safe**
   (Target: v2.5.0). `BackupManager` creates an actual RocksDB checkpoint,
   unlike `SnapshotManager` tags. However, `RocksDBWrapper::restoreFromCheckpoint`
@@ -203,8 +239,32 @@ The source tree contains the storage, MVCC, WAL, backup/PITR, blob/tiering, and 
   write-option setup assigns `disableWAL` from `disable_wal_for_benchmark`
   and `sync` from `force_sync_on_write`, rather than reading `enable_wal` at
   that assignment. Verify effective configuration and reconcile the
-  `enable_wal` contract, diagnostics and migration before changing behavior;
-  do not infer per-commit power-loss durability from periodic WAL syncing.
+  `enable_wal` contract, diagnostics and migration before changing behavior.
+  Include ordinary HTTP entity PUT and DELETE, which call
+  `SecondaryIndexManager::put` and `erase` and reach `DB::Write` through
+  `WriteBatchWrapper`, not a transaction wrapper. The
+  `THEMIS_ROCKSDB_SYNC=1` setting is suggested by a source comment
+  and warning, but no in-repository reader was found; verify it or remove the
+  claim. `StorageEngine::open()` sets only `db_path` and `enable_wal` on a
+  fresh wrapper config. The inspected `themis_server` bootstrap in
+  `src/main_server.cpp` constructs `RocksDBWrapper` directly and maps only a
+  subset of `storage` settings (memory-table/cache sizes, BlobDB,
+  parallel-tuning controls and compression); it does not map
+  `force_sync_on_write` or `wal_bytes_per_sync`. The edition YAMLs declare
+  `wal_bytes_per_sync: 1048576`, but this value does not reach that wrapper
+  through the inspected bootstrap. Its defaults leave per-write sync false and
+  periodic WAL sync disabled. The config path can be explicit through
+  `--config`/`THEMIS_CONFIG`; the default search paths do not enumerate
+  `config/editions/*.yaml`. Test the selected-file path and effective wrapper
+  options rather than treating config-file presence as evidence of application.
+  Distinguish per-write `force_sync_on_write` from periodic
+  `wal_bytes_per_sync`, and correct any wording that treats periodic syncing as
+  a guarantee for every acknowledged write. Do not infer per-commit power-loss
+  durability from process-crash/reopen tests. Correct the same stale
+  `wal_bytes_per_sync: 0` claim in `config/ingestion-optimized.yaml` and
+  `docs/de/performance/INGESTION_OPTIMIZATION_IDEAS.md`, and keep their examples
+  aligned with the actual configuration loader. Coordinate server-side config
+  parsing and startup validation with the [server roadmap](../server/ROADMAP.md).
 
 - [x] Fail closed when `RocksDBWrapper::open()` is requested read-only; verify no path creation or existing database mutation, and document that true read-only TransactionDB access is unsupported (Target: Q4 2026)
 - [ ] Design a separately owned read-only storage interface without weakening TransactionDB ownership or raw-handle contracts (Target: v3.0.0)

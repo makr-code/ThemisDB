@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-05-13
-Last Updated: 2026-10-31
+Last Updated: 2026-12-01
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -33,7 +33,9 @@ scope, not a production-readiness certification.
 ## Runtime configuration
 
 `MultiLevelEncryptedStorage::initialize(const char*)` expects JSON rooted at
-`multi_level_storage.levels`. Plain entries require `path`; encrypted entries
+`multi_level_storage.levels`; missing or null configuration is rejected
+instead of replaced by an implicit default. Plain entries require `path`;
+encrypted entries
 require `encrypted_dir`, `mount_point`, and nested `encryption.key_id`.
 Provider settings (`vault`, `hsm`, or `mock`) are in the nested `encryption`
 object. The shipped YAML example is
@@ -48,12 +50,19 @@ capabilities require separate caller wiring.
 ## Runtime behavior and limits
 
 - Encrypted lifecycle depends on gocryptfs and host FUSE support.
+- Mount success requires observed mounted state. A failed command attempts one
+  partial-mount cleanup and reports cleanup failure.
 - KDF mode depends on CMake's libargon2 discovery; fallback is
   PBKDF2-HMAC-SHA256.
 - Stale mount cleanup is best-effort and non-fatal.
+- Initialization fails closed. A failed level initialization triggers a
+  bounded cleanup attempt before returning `false`.
 - Health checks inspect backend presence/mount state, not provider or
   scheduler health.
-- `unmountAll()` ignores per-level unmount results.
+- `unmountAll()` attempts each configured level once and returns an aggregated
+  error if any unmount fails.
+- `listUsers()` and `listGroups()` return an error on enumeration or record
+  read/parse failure; they do not silently return partial success.
 - `KeyRotationScheduler` callbacks report `(level, true, "")`; exceptions are
   swallowed and `last_check_ms` advances after an attempt. Manual
   `triggerRotation()` invokes its callback on the caller's thread and does not
@@ -65,6 +74,8 @@ capabilities require separate caller wiring.
   `derive()` clears its temporary concatenated password, but does not wipe
   caller-owned master-key or salt inputs. See [API contract comparison](API.md).
 - `container_size_bytes` is emitted but is not updated by current source.
+- A selected injected KDF never silently falls back to a different built-in
+  algorithm after an error or exception.
 
 The separately declared error contract contains stronger guarantees than
 some operational paths demonstrate. See [API.md](API.md).

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -33,6 +33,39 @@ The normative sharding behavior is specified in `include/sharding/sharding_api_c
 - **WAL:** ordered, durable append/replay contract; checksum corruption halts replay with `WAL_CORRUPTION`.
 - **Migration:** explicit state transitions, conflict rejection, and rollback/fault reporting for incomplete work.
 - **Router calls:** `ShardRouter` accepts resolver/executor dependencies and exposes point operations; `ShardResult.success` must be checked before consuming its data.
+
+### Sharding WAL type domains
+
+`WALManager` keeps the historical constructor and `WALEntry::deserialize(bytes)`
+canonical contract: only logical types 1 through 8 are accepted. Typed sharding
+facades must use the additive
+`WALManager(config, WALTypeDomain)` constructor with an exclusive domain:
+Paxos accepts only persisted values 110..116, metadata accepts 120..122, and
+the transaction facade accepts 130..137. The domain is checked before append
+and before a recovery callback is invoked during startup, so foreign and
+unknown bytes fail closed without reaching coordinator, participant, or
+cross-shard consumers that otherwise intentionally ignore unrelated canonical
+records. The one-byte on-disk format, directory names, and LSN encoding are
+unchanged. There is no migration fallback and WAL directories remain
+single-owner domain-specific; do not share one directory across facades.
+
+The explicit domain overload changes `WALManager` C++ object layout by adding
+an immutable domain selector. Rebuild all `WALManager` consumers together; the
+old constructor remains source-compatible and selects the canonical domain.
+Because canonical type 7 is the only `WALManager::checkpoint()` record, typed
+custom domains reject that operation rather than persisting a canonical record
+into a custom stream. Their backing storage may still be checkpointed through
+domain-specific maintenance. `PaxosWAL::compact()` is currently fail-closed:
+it returns false without writing a marker or deleting segments.
+`WALStorage::checkpoint(true)` is segment-granular, but a logical tail LSN
+alone cannot prove that an independently created snapshot is durable,
+installed, valid, and selected by startup. The Paxos snapshot path currently
+publishes a checksummed file, yet does not bind it to WAL cleanup through a
+durable manifest; either deletion-first or marker-first ordering exposes a
+crash/append-failure window. `WALManager::truncate()` therefore throws without
+changing cache or files until a crash-safe snapshot-install protocol exists.
+Metadata and transaction facades currently expose no logical or physical WAL
+checkpoint operation; their consumers own snapshots separately.
 
 `RaftConsensusAdapter::propose` returns the index assigned by the Raft proposal only
 when the existing quorum mechanism reports commit; it no longer guesses the next
@@ -330,13 +363,20 @@ outcome and the shared DB watermark commit in one synchronous-WAL transaction;
 corruption or unknown commands stop apply. `getOwnerState()` reads the state
 and watermark from the same local DB snapshot.
 
-This is **not** a quorum-bound read, a cross-group ownership authority, a lease,
-or authorization. Independent groups can project conflicting owners. No
-training or publication path enforces the epoch; no exclusivity or fencing is
-claimed. Selecting one authoritative group, wiring admission and use-site
-fencing, and coordinating DB/Raft/2PC snapshots and crash recovery remain
-required. Compacted DB boundaries still fail closed; this projection does not
-add a snapshot restore path.
+`getOwnerState()` remains a local snapshot read. The manager additionally
+provides `readOwnerStateWithQuorum(group, key)`: it appends a recognized no-op
+barrier bound to the mandatory tenant/domain/base-model digest to that group's
+Raft log, waits for quorum commit and local DB apply, then returns the owner
+projection only when the persisted watermark reaches the barrier index. Its
+result marks `QUORUM_COMMITTED` and includes that index. The barrier consumes a
+durable log entry and should be used for lifecycle decisions, not hot-path reads.
+This is freshness evidence for the specified group only, not a cross-group
+ownership authority, lease, or authorization. Independent groups can still
+project conflicting owners. No training or publication path enforces the
+epoch; no exclusivity or fencing is claimed. Selecting one authoritative group,
+wiring admission and use-site fencing, and coordinating DB/Raft/2PC snapshots
+and crash recovery remain required. Compacted DB boundaries still fail closed;
+this projection does not add a snapshot restore path.
 
 An isolated Windows MSVC run compiled the changed applier and test source and
 linked existing archives: 28 selected Raft DB tests passed, including owner
@@ -345,6 +385,10 @@ owner compaction test first failed once with Windows `Access is denied` during
 atomic journal replacement; five isolated repetitions and the later selected
 suite passed. The intermittent failure's cause is unconfirmed. This is not a
 clean build, CTest, multi-process test or crash-atomicity proof.
+The later isolated MSVC barrier run compiled the current Raft consensus, DB
+applier, shard manager and test source against existing dependencies: three
+focused leader-change, missing-local-apply and malformed-barrier tests passed.
+This does not qualify network transport, full E2E or a clean build.
 
 Secondary-index metadata is scoped to the DB wrapper. Same-wrapper managers
 share invalidations; close clears the cache and move transfers ownership.
@@ -539,7 +583,11 @@ not reinterpret `TensorNetworkStorageEngine` field keys.
 `sharding.tensor_fragment_rpc.enabled` is explicitly true. Startup requires an
 explicit `sharding.shard_id` or non-empty `SHARD_ID`, listener address, server
 certificate, private key, client CA, and non-empty X.509 `identity_bindings`
-mapping to storage principals. It always requires mTLS/client-certificate
+mapping to storage principals and tenant IDs. A principal may have multiple
+certificate identities for rotation, but every identity for that principal
+must name the same tenant. The optional startup projection publisher must use
+an exact configured principal/tenant pair; certificate-to-principal presence
+alone does not authorize a tenant. It always requires mTLS/client-certificate
 verification, fails startup on invalid or unavailable configuration, and
 stops the listener before closing the shared database. The server uses the
 same RocksDB-backed fragment store as its reader. No mapping to tensor-field
@@ -562,7 +610,9 @@ Compatibility: the protobuf addition is additive and leaves existing RPCs
 unchanged. The new `ShardRPCClient::Config` and `ShardRPCServer::Config`
 members change C++ object layout, and `ShardArtifactFragmentStore` adds a
 public C++ API, so consumers must rebuild against matching headers;
-mixed-version binary ABI compatibility is not claimed. COMMIT/ABORT clients
+mixed-version binary ABI compatibility is not claimed. Existing opt-in
+fragment-serving configurations must add `tenant_id` to each identity binding
+and keep each principal mapped to only one tenant. COMMIT/ABORT clients
 must send the coordinator ID recorded at PREPARE; older clients that omit it
 are rejected by authenticated servers. There is no compatibility fallback.
 
@@ -778,7 +828,9 @@ that machine's durable watermark. The value alone does not establish a
 crash-atomic DB/Raft/2PC snapshot boundary.
 The separate payload boundary `RaftSnapshotManager::installTransferredSnapshot()`
 validates a complete serialized snapshot file, enforces
-`Config::max_transfer_bytes`, and installs it atomically. The RPC caller must
+`Config::max_transfer_bytes`, enforces
+`Config::max_uncompressed_snapshot_bytes` before accepting decoded payload
+bytes, and installs the file atomically. The RPC caller must
 coordinate the file with journal installation and application-state restoration.
 Its chunk overload rejects inconsistent indices/counts, missing or misplaced
 final markers, empty chunks, oversized aggregate input, and per-chunk SHA-256
@@ -832,6 +884,14 @@ limited to 16 MiB. Startup replay fails closed after 100,000 records or 256 MiB
 of physical value bytes by default. Eviction alone does not invalidate callback
 state. These limits bound accepted replay input and the raw cache, not the
 total heap used by callback-maintained transaction maps.
+`MetadataShard` startup also stages the physical metadata WAL replay before
+publishing state; evicted serving-cache entries do not alone prevent startup.
+An existing unbound snapshot or incomplete replay blocks startup. Explicit
+`recoverFromWAL()` still requires the complete cached prefix. Persistent
+strong-consistency mode and shard snapshot creation remain disabled until
+their respective durable consensus and snapshot-anchor contracts exist.
+`MetadataWAL::initialize` now accepts an optional synchronous replay callback;
+this is a C++ ABI change, so consumers must rebuild with matching libraries.
 `hasCompleteRecoveryReplay()` remains fail-closed for a missing
 sequence prefix, LSN gaps, non-complete storage recovery, explicit truncation,
 an append with an ambiguous failure outcome, or an unsuccessful durability

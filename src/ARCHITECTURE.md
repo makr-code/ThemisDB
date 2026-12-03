@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors  
 **Created:** 2026-07-28  
-**Last Updated:** 2026-09-14  
+**Last Updated:** 2026-12-01
 **Status:** active
 
 <!-- Status: current | validated: 2026-09-09 -->
@@ -124,11 +124,13 @@ index        ──→ acceleration, storage, security, observability, llm/lora_
 2. **`llm` ↔ `server` circular dep** — `mcp_tool_bridge.cpp` is the coupling point. Must be resolved before `llm` can be compiled independently.
 3. **`sharding` ↔ `transaction` bidirectional** — managed but not eliminated; 2PC correctness depends on ordered initialization.
 
-### Docs-Only Module Paths (no source implementation, 2026-09-09)
+### Docs-Only Module Paths (no source implementation, 2026-12-01)
 
 | Module | Path | Status |
 |--------|------|--------|
 | `llm_streaming` | `src/llm_streaming/` | `.gitkeep` only; implementation externalized or planned |
-| `vector_search` | `src/vector_search/` | `.gitkeep` only; implementation externalized or planned |
+| `vector_search` | `src/vector_search/` | Governance/documentation boundary; runtime owned by `src/index/` and `include/index/` |
 
-All implementation claims for these modules must be treated as aspirational until source is delivered.
+`llm_streaming` remains planned until colocated runtime ownership is established.
+Vector-search runtime claims must be read from the shared `index` subsystem and
+must retain module-specific test, benchmark, and release evidence.

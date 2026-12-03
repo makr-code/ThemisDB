@@ -42,8 +42,14 @@ This module exposes a small set of public tensor-facing contracts that are used 
   insertion order and replace the built-in chain; without pushed strategies,
   only the built-in TT-SVD strategy is tried because the other built-in
   compressors do not currently produce payloads. Exhaustion returns
-  `success=false` with per-strategy diagnostics. Exceptions from strategies
-  propagate.
+  `success=false` with per-strategy diagnostics after at most eight non-null
+  configured attempts. This bounds attempt count, not execution time; custom
+  strategies must enforce their own resource deadlines. Exceptions propagate.
+- `CompressionGuard` rejects a strategy result that reports success without a
+  payload and clears its unsupported size, ratio, error, rank, and metadata
+  claims. `getResultOrFallback()` returns the stored result unchanged: it does
+  not invent success or replace measured failure details with a fallback ratio.
+  Its legacy ratio argument is retained but ignored.
 - `CompressionFactory` synchronizes registered strategy lookup and replacement.
   Each `create()` result is uniquely owned but forwards to the shared registered
   implementation; replacing a registration does not invalidate existing
@@ -59,6 +65,29 @@ This module exposes a small set of public tensor-facing contracts that are used 
   failures propagate instead of terminating. Direct calls remain compatible;
   callers storing a pointer to its former `noexcept` member-function type must
   update that type.
+
+### `TensorCompressionRoutingAccelerator`
+
+- `tryCompressToInt8()` and `tryComputeRoutingScores()` are the evidence-facing
+  APIs: they distinguish successful empty output, invalid arguments and
+  backend failure, and report `degraded=true` for a CPU fallback.
+- The legacy vector-returning wrappers preserve successful callers but now
+  throw `std::invalid_argument` for invalid scale, non-finite values, ragged
+  route shapes, or CUDA dimension overflow.
+- CUDA-to-CPU recovery is bounded to one failed dispatch followed by one CPU
+  execution. It never retries indefinitely; aggregate fallback/error counts
+  remain available through `stats()`.
+
+### `TensorButterflyOperator` and TT decomposition
+
+- `TensorButterflyOperator::apply()` validates mode metadata, rank continuity,
+  terminal ranks, overflow-safe core sizes, data lengths and finite values
+  before invoking native or injected transforms. An injected transform that
+  changes fiber length is rejected rather than partially scattered.
+- `TensorTrainDecomposer::decompose()` rejects zero modes, overflowing shape
+  products, size mismatches, non-finite input and invalid epsilon values.
+  `eps == 0` is the supported exact-decomposition setting; positive epsilon
+  values request tolerance-based truncation.
 
 ### `TensorIndexManager`
 
@@ -169,6 +198,12 @@ Contract notes:
 - `tenantId()` exposes the repository's fixed namespace, not caller authentication
 - `store()` currently rejects non-empty `AdapterMetadata`; it does not report
   success while silently discarding provenance.
+- Explicit-tenant `store()` overloads require the supplied tenant to match the
+  repository's fixed namespace. The serialized-train overload validates and
+  deserializes the binary TTTrain payload before delegating to canonical store;
+  malformed payloads and tenant mismatches fail without writing. Exceptions
+  from serialization, backend, or graph operations propagate; an incomplete
+  graph-update rollback reports `std::runtime_error`.
 - `setFingerprintGraph()` rebuilds the tenant's graph entries from persisted
   adapters by staging and atomically replacing only that tenant's graph
   entries. Corrupt records or key collisions fail without partially changing
@@ -316,6 +351,8 @@ The module strongly prefers explicit failure to silent recovery. In API terms th
   from their source vectors.
 - invalid exact-similarity math is rejected/skipped with diagnostics on the relevant `findSimilar()` paths; empty fingerprint input and `k == 0` return empty results directly.
 - missing index or adapter is represented by `nullptr`, `false`, or an empty result according to the called API.
+- ingestion decomposition saturation returns an empty train with
+  `metadata["tt_failure"]="concurrency_limit_reached"`; it does not busy-wait.
 - data persistence and cleanup must remain paired
 
 This is the public behavior contract for the tensor module, and it is the contract that callers should rely on when integrating with higher-level retrieval flows.

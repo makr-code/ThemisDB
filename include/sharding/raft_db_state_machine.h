@@ -30,8 +30,9 @@ class RaftLog;
  * watermark after restart. Genesis initialization is restricted to an empty DB;
  * existing state must be installed from a coordinated application snapshot.
  * Versioned entity and owner commands mutate DB state; validated 2PC decision
- * commands are DB no-ops but advance the watermark. One shard group must own
- * the database. Calls on one instance are serialized; other database writers are not.
+ * and DomainKey-bound owner read-barrier commands are DB no-ops that advance
+ * the watermark. One shard group must own the database. Calls on one instance
+ * are serialized; other database writers are not.
  */
 class RaftDbStateMachine {
 public:
@@ -96,12 +97,19 @@ public:
         uint64_t command_term = 0;
     };
 
-    /** @brief Local projection read, with a consistent database watermark. */
+    /** @brief Owner projection read with a consistent database watermark. */
     struct OwnerReadResult {
         Status status = Status::REJECTED; ///< READY or an explicit failure.
         std::optional<OwnerState> owner; ///< Empty if no owner command was applied.
         std::optional<AppliedWatermark> watermark; ///< Read from the same DB snapshot.
         std::string error; ///< Diagnostic for failed reads.
+        /** @brief Evidence level attached by the read operation. */
+        enum class Consistency {
+            LOCAL_SNAPSHOT, ///< No consensus barrier was performed.
+            QUORUM_COMMITTED ///< A managed-group barrier committed at a quorum.
+        };
+        Consistency consistency = Consistency::LOCAL_SNAPSHOT; ///< Read evidence level.
+        uint64_t quorum_barrier_index = 0; ///< Non-zero only for a quorum-confirmed manager read.
     };
 
     /**
@@ -142,8 +150,8 @@ public:
 
     /**
      * @brief Apply one recognized, already-committed command with its Raft position.
-     * @param entry Committed entity or owner command, or same-group 2PC
-     *        decision; index and term must be non-zero.
+     * @param entry Committed entity/owner command, DomainKey-bound owner read
+     *        barrier, or same-group 2PC decision; index and term must be non-zero.
      * @return APPLIED on durable success, ALREADY_APPLIED for the exact latest
      *         replay, or a rejection/storage error. The mutation, index updates,
      *         and watermark are committed in one synchronous-WAL transaction.
@@ -213,6 +221,21 @@ public:
     [[nodiscard]] static std::string encodeOwnerTransitionCommand(
         std::string_view group_id, const OwnerKey& key, uint64_t expected_epoch,
         std::string_view expected_owner, std::string_view new_owner);
+
+    /**
+     * @brief Encode a DomainKey-bound no-op committed read barrier.
+     * @param group_id Logical Raft group whose committed owner state is read.
+     * @param key Mandatory tenant, domain and lowercase base-model SHA-256.
+     * @return Versioned command bytes that advance the DB watermark without
+     *         changing owner state. The key is included for command-level
+     *         auditability and is validated by every applying replica.
+     * @throws std::invalid_argument if the group ID or key is invalid, or the
+     *         command exceeds the Raft per-command size limit.
+     * @note Only RaftShardManager's quorum-read operation turns this command
+     *       into a quorum-confirmed read; applying it locally proves no quorum.
+     */
+    [[nodiscard]] static std::string encodeOwnerReadBarrierCommand(
+        std::string_view group_id, const OwnerKey& key);
 
     /**
      * @brief Encode one entity PUT command for Raft replication.

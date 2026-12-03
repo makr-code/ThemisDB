@@ -38,15 +38,15 @@ provides C-linkage entry points when plugin export support is enabled.
   `THEMIS_ENABLE_LLM`. Focused [tests](../../tests/llama_cpp/CMakeLists.txt)
   compile `THEMIS_LLAMA_CPP_STUB_MODE`; they are not production-model proof.
 - **Contract:** the registrar transfers a `unique_ptr` to the manager; plugin
-  destruction unloads its wrapper. Configured-path load failure is rejected in
-  non-stub builds, but `createPlugin()` ignores the load result. Generation
-  snapshots a raw wrapper pointer under the mutex and uses it after unlocking;
-  concurrent unload/reload lifetime safety is not established. Policy callbacks
-  are optional, not caller authorization. Native DLL admission, in-process
-  execution isolation and per-operation caller authorization are separate host
-  concerns; this static target does not establish a dynamic admission path.
-- **Target:** retain direct typed composition, and close registrar failure and
-  in-flight wrapper lifetime gaps under the existing
+  destruction unloads its wrapper. Configured-path load failure is rejected
+  and prevents registrar ownership transfer. Generation snapshots a
+  `shared_ptr<LlamaWrapper>` under the mutex, so an in-flight call retains the
+  wrapper after a concurrent unload or reload. Policy callbacks are optional,
+  not caller authorization. Native DLL admission, in-process execution
+  isolation and per-operation caller authorization are separate host concerns;
+  this static target does not establish a dynamic admission path.
+- **Target:** retain direct typed composition, verify response/model identity
+  and bounded batch behavior under the existing
   [roadmap waves](ROADMAP.md#v250--production-contract-and-evidence-closure).
   Measure real backend behavior rather than infer performance from stubs.
 
@@ -110,27 +110,27 @@ do not imply that a real llama.cpp model or a server startup path is active.
    the latter.
 
    [`llama_cpp_registrar.cpp`](llama_cpp_registrar.cpp) creates the plugin,
-   calls `loadModel()` for a non-empty `model_path`, but discards the boolean
-   result in `createPlugin()` and `registerWithLLMManager()` always transfers
-   ownership and returns true unless creation/registration throws. Only
+   calls `loadModel()` for a non-empty `model_path`, returns `nullptr` on load
+   failure, and `registerWithLLMManager()` does not transfer ownership or
+   report success for that case. Only
    `initFromServerConfig()` focused tests call this startup entry point; a
    repository call search found no server-startup caller. Direct composition is
    currently `LlamaCppPlugin -> LlamaWrapper -> llama.cpp bridge`; no host
    registrar, dynamic-admission or authorization role is established here.
 
 2. **Generate / policy / deadline / cancellation / result**
-   `generate()` snapshots `model_loaded_` and a raw `LlamaWrapper*` under
-   `mutex_`, then snapshots an optional `PolicyFn`. The callback runs before the
-   loaded-state, deadline and primary/additional-cancellation checks. A denial
+   `generate()` snapshots `model_loaded_` and a `shared_ptr<LlamaWrapper>` under
+   `mutex_`, then snapshots an optional `PolicyFn`. The shared owner keeps the
+   selected wrapper alive for the in-flight call if another thread unloads or
+   reloads the plugin. The callback runs before the loaded-state, deadline and
+   primary/additional-cancellation checks. A denial
    or pre-dispatch rejection returns a `success=false` response and does not call
    the wrapper or injected callback. The callback is a local policy hook, not
    authentication or caller authorization.
 
    Dispatch is live wrapper, then injected `GenerateFn`, then test-only echo,
    then unavailable-backend failure. A live wrapper exception is converted to
-   `success=false` and is not retried through `GenerateFn`. The wrapper branch
-   forcibly sets `success=true` after `LlamaWrapper::generate()` returns,
-   although the wrapper is not required to set that field itself. Trace and span
+   `success=false` and is not retried through `GenerateFn`.    The wrapper branch returns the wrapper result directly. Trace and span
    identifiers are copied into bridge/plugin failures; an injected bridge may
    supply its own `model_id` / `model_used`, otherwise the plugin path becomes
    both physical and response identity. Stream callbacks are best-effort:
@@ -264,30 +264,30 @@ metadata, not latency histograms.
 
 ## Source-supported risk and target trace
 
-### LLAMACPP-FUNC-01 — registrar and real-backend readiness
+### LLAMACPP-FUNC-01 — real-backend readiness and host integration
 
-`createPlugin()` calls `loadModel()` but ignores its result
-([llama_cpp_registrar.cpp:16-27](llama_cpp_registrar.cpp#L16-L27)); focused
-startup tests only prove that stub-mode `/stub/model.gguf` can be accepted
+Configured-path load failure now propagates as `nullptr` from `createPlugin()`
+and as `false` from registration
+([llama_cpp_registrar.cpp:16-73](llama_cpp_registrar.cpp#L16-L73)); focused
+startup tests prove that stub-mode `/stub/model.gguf` can be accepted
 ([test_llama_cpp_registrar_integration_focused.cpp:93-108](../../src/llama_cpp/tests/test_llama_cpp_registrar_integration_focused.cpp#L93-L108)).
 The static target and `THEMIS_ENABLE_LLM` gate are in
 [`CMakeLists.txt`](CMakeLists.txt), while server startup has no confirmed caller.
-Target: make configured-path load failure observable and reject registration
-before ownership transfer, separate no-config/stub behavior from production
-no-wrapper behavior, and add a real-wrapper/host-call acceptance test.
+Remaining target: retain the fail-closed registrar contract, verify a
+real-wrapper failure probe, and establish the optional host startup call
+explicitly before describing server integration as production wiring.
 
-### LLAMACPP-FUNC-02 — generation identity and in-flight lifetime
+### LLAMACPP-FUNC-02 — generation identity and bounded execution
 
-`generate()` reads a raw wrapper pointer outside the lifecycle lock
-([llama_cpp_plugin.cpp:328-388](llama_cpp_plugin.cpp#L328-L388)). It does not pin
-or borrow the wrapper across `unloadModel()`/reload, and wrapper destruction
-can race an in-flight call despite mutex-protected lifecycle state
-([llama_cpp_plugin.cpp:149-158](llama_cpp_plugin.cpp#L149-L158)).
+`generate()` copies the plugin's `shared_ptr<LlamaWrapper>` under the lifecycle
+lock before dispatch and therefore pins the selected wrapper across an in-flight
+call ([llama_cpp_plugin.cpp:414-425](llama_cpp_plugin.cpp#L414-L425)). This
+closes the wrapper-destruction race, but the plugin does not yet define
+generation-epoch semantics for responses crossing a reload.
 `generateBatch()` is a loop over `generate()` and has no queue/admission limit
 ([llama_cpp_plugin.cpp:928-935](llama_cpp_plugin.cpp#L928-L935)).
-Target: typed shared/lifetime ownership or a pinned call guard, explicit
-model-generation identity per dispatch, and bounded batch/deadline behavior;
-policy remains a callback, not authorization.
+Target: explicit model-generation identity per dispatch and bounded
+batch/deadline behavior; policy remains a callback, not authorization.
 
 ### LLAMACPP-FUNC-03 — RAG assembly and partial/failure semantics
 

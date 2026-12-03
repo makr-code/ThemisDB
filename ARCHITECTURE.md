@@ -2,7 +2,7 @@
 
 > **Auto-generated** — do not edit manually.
 > Source: `tools/architecture-generator/generate_architecture.py`
-> Generated: `2026-12-01T17:59:17.996947+00:00`
+> Generated: `2026-12-02T16:15:59.850582+00:00`
 
 ## Statistics
 
@@ -13,11 +13,11 @@
 | Modules with public plugin | 10 |
 | Modules with private plugin | 4 |
 | Modules with API contracts | 6 |
-| Documentation sources scanned | 1263 |
-| LLM Wiki source files | 8142 |
-| LLM Wiki module/API entries | 80 |
-| LLM Wiki generated | `2026-12-01T14:04:51+00:00` |
-| ai_working artifacts | 38 |
+| Documentation sources scanned | 1260 |
+| Developer Wiki source files | 9617 |
+| Developer Wiki module/API entries | 80 |
+| Developer Wiki generated | `2026-12-02T15:15:13+00:00` |
+| ai_working artifacts | 49 |
 
 ## Module Architecture Diagram
 
@@ -354,29 +354,29 @@ Isolated modules (no incoming/outgoing dependency): 30
 
 ## Knowledge Sources
 
-### Developer LLM Wiki
-- Generated at: `2026-12-01T14:04:51+00:00`
-- Source hash: `5b9e143a9bd25206aa0021969ab59ead34f011da0c77938a0bda1d5d8c4de65a`
-- Source file count: 8142
+### Developer Wiki
+- Generated at: `2026-12-02T15:15:13+00:00`
+- Source hash: `ab960cec423e16b95464ca47c9e61a8fe3dece7016c896a6a24096e0ad1b7b6d`
+- Source file count: 9617
 - Module/API entries indexed: 80
 
 ### ai_working Artifacts
 Wave/batch reports: 3
-JSON analysis artifacts: 8
+JSON analysis artifacts: 10
 
 ### Documentation Sources
-1263 documentation files scanned from `docs/` and repository root governance files.
+1260 documentation files scanned from `docs/` and repository root governance files.
 
 ## Source Hashes
 
 | Source | SHA-256 prefix |
 |--------|----------------|
-| `ARCHITECTURE.md` | `f8c137b5e29ad678` |
-| `FUTURE_ENHANCEMENTS.md` | `d9f033e9da09b940` |
-| `ROADMAP.md` | `4b487ffa16f801e2` |
+| `ARCHITECTURE.md` | `6489344135ae80a7` |
+| `FUTURE_ENHANCEMENTS.md` | `a7ea3f7f0e72090a` |
+| `ROADMAP.md` | `0c61c244b180b0b1` |
 | `ai_context/ARCHITECTURE_CLASSIFICATION.md` | `57a7f2182a1193c8` |
-| `ai_context/MODULES_AND_NAMESPACES.md` | `bf42dba44a39f8cb` |
-| `ai_context/api_contracts/` | `dd4aebf2993e19c3` |
-| `ai_context/developer_llm_wiki/` | `6ac2bcf42496e166` |
-| `ai_working/` | `f3d2d81a8b14bf61` |
-| `docs/` | `9c5366f68c5ae0f8` |
+| `ai_context/MODULES_AND_NAMESPACES.md` | `b76a31687665bacf` |
+| `ai_context/api_contracts/` | `d5117e070b33e0cc` |
+| `ai_context/developer_llm_wiki/` | `32dfce5157d3d53b` |
+| `ai_working/` | `f36d715f38a52acb` |
+| `docs/` | `00cd200c3d055178` |

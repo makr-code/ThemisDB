@@ -53,9 +53,10 @@ planes. Detailed engineering references include the
 - `ReleaseManifest` and `ReleaseFile` expose JSON conversion and manifest hash
   calculation. `ManifestDatabase::verifyManifest()` rejects a missing verifier,
   signature, or certificate; it requires a system-trusted certificate chain,
-  an issuer allowed by verifier policy, a matching payload hash, and a valid
-  signature. Parsed fields and cached verification results are not proof of
-  authenticity.
+  an exact SHA-256 signer certificate pin, an issuer allowed by verifier policy,
+  a matching payload hash, and a valid signature. Verification-disabled
+  policies and missing signer pins are rejected. Parsed fields and cached
+  verification results are not proof of authenticity.
 - `DeltaUpdateEngine` checks relative paths and, when supplied, base/target
   hashes and target size. Dependency ordering is applied only when
   `DeltaManifest::enforce_order` is set. The engine is not thread-safe, and

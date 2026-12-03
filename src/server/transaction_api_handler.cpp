@@ -142,6 +142,7 @@ http::response<http::string_body> TransactionApiHandler::handleTransaction(
     //   "errors": []
     // }
     auto span = Tracer::startSpan("POST /transaction");
+    std::optional<TransactionManager::TransactionId> active_txn_id;
     try {
         if (req.body().empty()) {
             span.setStatus(false, "Request body is required");
@@ -177,6 +178,7 @@ http::response<http::string_body> TransactionApiHandler::handleTransaction(
 
         // --- Begin transaction ---
         auto txn_id = tx_manager_->beginTransaction(isolation);
+        active_txn_id = txn_id;
         auto txn = tx_manager_->getTransaction(txn_id);
         if (!txn) {
             return makeErrorResponse(http::status::internal_server_error,
@@ -186,6 +188,8 @@ http::response<http::string_body> TransactionApiHandler::handleTransaction(
         // --- Apply operations ---
         int applied = 0;
         json errors_array = json::array();
+        TransactionManager::FinalizationOutcome operation_finalization =
+            TransactionManager::FinalizationOutcome::NotAttempted;
 
         for (size_t i = 0; i < ops.size(); ++i) {
             const json& op = ops[i];
@@ -258,12 +262,59 @@ http::response<http::string_body> TransactionApiHandler::handleTransaction(
                 ++applied;
             } else {
                 errors_array.push_back({{"index", i}, {"error", status.message}});
+                if (status.finalization_outcome !=
+                    TransactionManager::FinalizationOutcome::NotAttempted) {
+                    operation_finalization = status.finalization_outcome;
+                }
             }
         }
 
         // --- Commit or rollback depending on errors ---
         if (!errors_array.empty()) {
-            txn->rollback();
+            if (operation_finalization ==
+                TransactionManager::FinalizationOutcome::RolledBack) {
+                active_txn_id.reset();
+                json resp = {
+                    {"transaction_id", txn_id},
+                    {"status", "rolled_back"},
+                    {"applied", 0},
+                    {"errors", errors_array}
+                };
+                return makeResponse(http::status::conflict, resp.dump(2), req);
+            }
+            if (operation_finalization ==
+                TransactionManager::FinalizationOutcome::CleanupFailedOrUnknown) {
+                active_txn_id.reset();
+                json resp = {
+                    {"transaction_id", txn_id},
+                    {"status", "rollback_unknown"},
+                    {"applied", 0},
+                    {"errors", errors_array},
+                    {"rollback_outcome", "cleanup_failed_or_unknown"}
+                };
+                return makeResponse(
+                    http::status::internal_server_error, resp.dump(2), req);
+            }
+            const auto rollback_outcome =
+                tx_manager_->rollbackTransactionOutcome(txn_id);
+            active_txn_id.reset();
+            if (rollback_outcome != TransactionManager::RollbackOutcome::RolledBack) {
+                const bool cleanup_error =
+                    rollback_outcome ==
+                    TransactionManager::RollbackOutcome::CleanupFailedOrUnknown;
+                json resp = {
+                    {"transaction_id", txn_id},
+                    {"status", cleanup_error ? "rollback_unknown" : "finalization_conflict"},
+                    {"applied", 0},
+                    {"errors", errors_array},
+                    {"rollback_outcome", cleanup_error
+                        ? "cleanup_failed_or_unknown"
+                        : "decision_already_made"}
+                };
+                return makeResponse(cleanup_error
+                    ? http::status::internal_server_error
+                    : http::status::conflict, resp.dump(2), req);
+            }
             json resp = {
                 {"transaction_id", txn_id},
                 {"status", "rolled_back"},
@@ -274,12 +325,18 @@ http::response<http::string_body> TransactionApiHandler::handleTransaction(
         }
 
         auto commit_status = tx_manager_->commitTransaction(txn_id);
+        active_txn_id.reset();
         if (!commit_status.ok) {
             json resp = {
                 {"transaction_id", txn_id},
                 {"status", "failed"},
                 {"applied", applied},
-                {"error", commit_status.message}
+                {"error", commit_status.message},
+                {"cleanup_status",
+                    commit_status.finalization_outcome ==
+                    TransactionManager::FinalizationOutcome::CommitFailedRolledBack
+                        ? "rollback_confirmed"
+                        : "failed_or_unknown"}
             };
             return makeResponse(http::status::internal_server_error, resp.dump(2), req);
         }
@@ -294,9 +351,25 @@ http::response<http::string_body> TransactionApiHandler::handleTransaction(
         return makeResponse(http::status::ok, resp.dump(2), req);
 
     } catch (const json::exception& e) {
+        if (active_txn_id) {
+            const auto rollback = tx_manager_->rollbackTransactionOutcome(*active_txn_id);
+            return makeErrorResponse(http::status::bad_request,
+                "Invalid JSON: " + std::string(e.what()) +
+                (rollback == TransactionManager::RollbackOutcome::RolledBack
+                    ? "; rollback confirmed"
+                    : "; rollback cleanup failed, unknown, or superseded"), req);
+        }
         return makeErrorResponse(http::status::bad_request,
             "Invalid JSON: " + std::string(e.what()), req);
     } catch (const std::exception& e) {
+        if (active_txn_id) {
+            const auto rollback = tx_manager_->rollbackTransactionOutcome(*active_txn_id);
+            return makeErrorResponse(http::status::internal_server_error,
+                "Error: " + std::string(e.what()) +
+                (rollback == TransactionManager::RollbackOutcome::RolledBack
+                    ? "; rollback confirmed"
+                    : "; rollback cleanup failed, unknown, or superseded"), req);
+        }
         return makeErrorResponse(http::status::internal_server_error,
             "Error: " + std::string(e.what()), req);
     }
@@ -440,16 +513,46 @@ http::response<http::string_body> TransactionApiHandler::handleRollback(
         TransactionManager::TransactionId txn_id = body["transaction_id"];
         span.setAttribute("transaction.id", static_cast<int64_t>(txn_id));
         
-        tx_manager_->rollbackTransaction(txn_id);
-        
-        span.setStatus(true);
+        const auto outcome = tx_manager_->rollbackTransactionOutcome(txn_id);
+        http::status http_status = http::status::ok;
+        std::string status_text;
+        std::string message;
+        switch (outcome) {
+            case TransactionManager::RollbackOutcome::RolledBack:
+                span.setStatus(true);
+                status_text = "rolled_back";
+                message = "Transaction rolled back successfully";
+                break;
+            case TransactionManager::RollbackOutcome::NotFound:
+                http_status = http::status::not_found;
+                status_text = "not_found";
+                message = "Transaction ID is unknown";
+                break;
+            case TransactionManager::RollbackOutcome::AlreadyCompleted:
+                http_status = http::status::conflict;
+                status_text = "already_completed";
+                message = "Transaction is no longer active";
+                break;
+            case TransactionManager::RollbackOutcome::CompetingDecision:
+                http_status = http::status::conflict;
+                status_text = "competing_decision";
+                message = "Another terminal decision owns this transaction";
+                break;
+            case TransactionManager::RollbackOutcome::CleanupFailedOrUnknown:
+                http_status = http::status::internal_server_error;
+                status_text = "rollback_unknown";
+                message = "RocksDB did not confirm rollback cleanup";
+                break;
+        }
+        if (http_status != http::status::ok) {
+            span.setStatus(false, message);
+        }
         json response = {
             {"transaction_id", txn_id},
-            {"status", "rolled_back"},
-            {"message", "Transaction rolled back successfully"}
+            {"status", status_text},
+            {"message", message}
         };
-        
-        return makeResponse(http::status::ok, response.dump(2), req);
+        return makeResponse(http_status, response.dump(2), req);
     } catch (const json::exception& e) {
         span.recordError(e.what());
         span.setStatus(false, "Invalid JSON");

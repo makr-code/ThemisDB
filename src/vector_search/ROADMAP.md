@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -42,7 +42,7 @@ by ThemisDB.
 | Research / technical finding | Current code and evidence | Gap and roadmap implication |
 |---|---|---|
 | HNSW uses a hierarchy of proximity graphs and trades memory/build work against search quality and latency; parameter sweeps need a quality measure as well as time. | `VectorIndexManager` exposes HNSW `M`, `efConstruction`, `efSearch`, and optional advanced indexes in `include/index/vector_index.h`. `benchmarks/ann/bench_vector_search.cpp` sweeps `efSearch`, but does not calculate recall against an exact oracle. | For v2.5, benchmark recall@k against exact search alongside p50/p95/p99, throughput, build time, and memory; do not promote existing flat-fixture counters as HNSW results. |
-| DiskANN demonstrates an SSD-resident graph as a capacity/memory alternative, with outcomes dependent on the dataset, SSD, RAM, and hardware. | The API exposes optional DiskANN configuration, but module docs report that availability is build-dependent and unavailable support may fall back. The `DistributedVectorIndex` remains in-process, not an SSD-backed distributed service. | For v3, evaluate storage-aware alternatives with matched workloads and resource budgets before choosing a backend; do not infer scale or deployment support from the configuration enum. |
+| DiskANN demonstrates an SSD-resident graph as a capacity/memory alternative, with outcomes dependent on the dataset, SSD, RAM, and hardware. | The API exposes optional DiskANN configuration. Missing build support/path or advanced-index initialization failure now returns an error rather than silently falling back. The `DistributedVectorIndex` remains in-process, not an SSD-backed distributed service. | For v3, evaluate storage-aware alternatives with matched workloads and resource budgets before choosing a backend; do not infer scale or deployment support from the configuration enum. |
 | ANN-Benchmarks emphasizes comparable recall/quality and performance measurements over documented datasets and common interfaces. | The dedicated `benchmarks/vector_search/` suite uses a synthetic flat index and exports threshold counters; `tests/vector_search/` uses in-process flat-index fixtures. | Preserve fixture-level tests, add or identify runtime-backed lifecycle/search tests, and archive benchmark manifests that include dataset, metric, index settings, backend, hardware, sample count, and measured percentiles. |
 | Filtered ANN results vary with filter selectivity, predicate/data correlation, and strategy; a single unfiltered KNN result does not characterize filtered retrieval. | `VectorIndexManager` offers filtered search. The module-specific tests and dedicated gate benchmark do not cover filter selectivity/correlation, and `searchMultiField()` does not perform field-specific index routing. | Add a selectivity/correlation matrix and exact filtered baseline before changing filter routing or promising recall/latency behavior. Treat the 2026 filtered-ANN study as a preprint, not a normative SLO. |
 | Embedding research shows vectors can leak information about inputs, attributes, and membership; vector data must be treated as potentially sensitive. | The manager exposes optional encryption and audit hooks, but this module does not supply authentication/authorization or prove encryption, key-management, or audit-retention deployment settings. | Keep authorization at the integrating service boundary; document data classification, key handling, retention, and audit evidence. Do not claim that encryption alone prevents embedding leakage. |
@@ -100,9 +100,16 @@ approval; they are planning ranges, not schedule commitments.
   - [ ] Retain regression evidence for direct and manager-owned batch dimension
     and finite-value validation, and external batch/MVCC rejection; revisit
     those paths only with commit-aware publication (Target: v2.5.0; proposed).
-  - [ ] Verify and test the policy for NaN/Inf vectors and search results,
+  - [~] Verify and test the policy for NaN/Inf vectors and search results,
     malformed vectors, invalid `k`, and dimension mismatch; fail with the
-    existing status/result contracts (Target: v2.5.0).
+    existing status/result contracts. Query-path non-finite rejection is now
+    enforced in KNN/filtered/radius paths with focused tests; backend-output
+    numerical-policy and retained overload-level execution evidence remain open
+    (Target: v2.5.0).
+  - [~] Enforce fail-closed filtering semantics: unsupported evaluator types,
+    missing `SecondaryIndexManager`, unsupported pre-filter operators, and
+    secondary scan failures now return explicit errors; retain broader route/
+    observability evidence before status promotion (Target: v2.5.0).
   - [ ] Decide and document whether `searchMultiField()` performs actual
     field-specific routing; implement and test the selected contract, including
     `require_all_fields`, `index_name`, and `ef_search`, or narrow the API
@@ -340,8 +347,8 @@ approved by this roadmap.
   selection (Target: Q4 2026).
 - [~] Define the deployment and recovery contract for distributed indexing
   separately from the current in-process sharding implementation (Target: Q1 2027).
-- [~] Verify current write validation and define actual multi-field routing and
-  `SearchConfig` field behavior (Target: Q4 2026).
+- [~] Retain write-validation test evidence and define actual multi-field
+  routing and `SearchConfig` field behavior (Target: Q4 2026).
 
 ## Implementation Phases
 
@@ -364,8 +371,8 @@ approved by this roadmap.
 
 - [x] Document initialization, dimension, storage, and optional-backend failure
   paths using the public `Status` contract.
-- [ ] Verify and document numeric-value validation behavior from the actual
-  runtime before making finite-value guarantees.
+- [ ] Retain focused execution evidence for numeric-value validation from the
+  actual runtime.
 - [ ] Retain validation regression evidence and define actual behavior for
   multi-field routing and currently unused
   `SearchConfig` fields.
@@ -380,8 +387,9 @@ approved by this roadmap.
   repository-supported preset and attach the result to the issue.
 - [ ] Add or identify runtime-backed tests for production index lifecycle,
   search, persistence, and advanced-backend behavior.
-- [ ] Add focused tests for insertion-overload dimension checks, finite-value
-  handling, and field-specific routing/configuration behavior.
+- [~] Add focused tests for insertion-overload dimension checks and finite-value
+  handling and external transaction rejection; retain execution evidence and
+  field-routing/configuration tests as separate open items.
 
 ### Phase 5: Performance / Hardening
 
@@ -408,8 +416,8 @@ approved by this roadmap.
 - [ ] Focused vector-search CTest evidence is attached from a configured preset.
 - [ ] Production-runtime benchmark evidence meets agreed release gates.
 - [ ] Maintainer release sign-off is recorded.
-- [ ] Current write validation and multi-field routing/configuration behavior
-  are verified by focused tests.
+- [~] Current write/query validation is covered by focused tests; multi-field
+  routing/configuration behavior remains unverified.
 
 ## Known Issues & Limitations
 
@@ -422,17 +430,22 @@ approved by this roadmap.
 - `ai_working/sourcecode_graph.json` is absent in this checkout. The generated
   compliance report at `ai_context/developer_llm_wiki/SOLL_IST_GAP_REPORT.json`
   has a stale module-doc inventory.
-- Direct writes call `validateVectorWrite` for dimensions and finite values;
-  external batch/MVCC adds are rejected. Test execution remains to be verified
+- Manager-owned direct and batch writes call `validateVectorWrite` for fields,
+  dimensions, and finite values; external batch/MVCC mutations are rejected.
+  Test execution remains to be verified
   ([source](../index/vector_index.cpp), [header](../../include/index/vector_index.h)).
 - `searchMultiField()` does not perform field-specific routing, and the
   `SearchConfig::index_name` and `ef_search` fields are unused.
-- The `windows-release` configure preset disables tests in this checkout;
-  the 2026-11-11 requested CTest invocation found no registered tests in the
-  current tree. Focused tests require a test-enabled preset, a configured and
-  built tree, and retained CTest evidence. The direct-Doxygen checker also
-  reports non-zero documentation counters; see [audit](AUDIT.md).
+- The `windows-release` configure preset disables tests. Focused tests require
+  a test-enabled preset, a configured and built tree, and retained CTest
+  evidence. The direct-Doxygen checker must be evaluated from its detailed
+  counters, not only its exit status; see [audit](AUDIT.md).
 
 ## Breaking Changes
 
-No runtime or public API change is made by this documentation update.
+No signature or persisted-format change is made. This release hardens existing
+semantics: invalid numeric inputs, unsupported evaluators, unavailable advanced
+backends, and unavailable/failed filtering dependencies now fail instead of
+returning unfiltered or implicit fallback success. Callers that previously
+ignored `Status` failures or relied on those fallback semantics must update
+their handling.

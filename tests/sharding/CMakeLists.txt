@@ -106,7 +106,12 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_two_phase_commit.cpp")
     target_include_directories(test_two_phase_commit_focused PRIVATE ${THEMIS_ROOT_DIR}/include)
     # This suite does not use GMock; its Windows DLL can register tests in a
     # different GoogleTest instance than the one used by gtest_main.
-    target_link_libraries(test_two_phase_commit_focused PRIVATE GTest::gtest GTest::gtest_main themis_core spdlog::spdlog Threads::Threads)
+    if(THEMIS_BUILD_MODULAR AND TARGET themis_sharding)
+        set(_two_phase_commit_module themis_sharding)
+    else()
+        set(_two_phase_commit_module themis_core)
+    endif()
+    target_link_libraries(test_two_phase_commit_focused PRIVATE GTest::gtest GTest::gtest_main ${_two_phase_commit_module} spdlog::spdlog Threads::Threads)
     target_compile_definitions(test_two_phase_commit_focused PRIVATE THEMIS_TEST_BUILD=1)
     # Whole-suite CTest budget for variable durable-WAL and recovery runtimes;
     # this does not change RPC or election deadlines.
@@ -197,6 +202,31 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_raft_consensus_adapter.cpp")
         TIER unit
         TIMEOUT 120
         LABELS raft consensus adapter membership fail-closed)
+endif()
+
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_raft_consensus.cpp")
+    add_executable(test_raft_consensus_focused
+        ../test_raft_consensus.cpp)
+    target_include_directories(test_raft_consensus_focused PRIVATE
+        ${THEMIS_ROOT_DIR}/include)
+    if(THEMIS_BUILD_MODULAR AND TARGET themis_sharding)
+        target_link_libraries(test_raft_consensus_focused PRIVATE
+            themis_sharding)
+    else()
+        target_link_libraries(test_raft_consensus_focused PRIVATE themis_core)
+    endif()
+    target_link_libraries(test_raft_consensus_focused PRIVATE
+        GTest::gtest GTest::gtest_main spdlog::spdlog
+        nlohmann_json::nlohmann_json Threads::Threads)
+    target_compile_definitions(test_raft_consensus_focused PRIVATE
+        THEMIS_TEST_BUILD=1)
+    themis_register_module_focused_test(
+        MODULE sharding
+        NAME RaftConsensusFocusedTests
+        TARGET test_raft_consensus_focused
+        TIER unit
+        TIMEOUT 120
+        LABELS raft consensus lifecycle shutdown)
 endif()
 
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_raft_configuration.cpp")
@@ -493,41 +523,6 @@ elseif(NOT EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_sharding_phase5.cpp")
 endif()
 
 # ============================================================================
-# Phase 5 LoRA Artifact Distribution Tests (Issue #5418)
-# ============================================================================
-
-if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_sharding_phase5_lora_distribution.cpp")
-    message(STATUS "Adding Sharding: Phase 5 LoRA Artifact Distribution tests (#5418)")
-    add_executable(test_sharding_phase5_lora_distribution
-        test_sharding_phase5_lora_distribution.cpp)
-    target_include_directories(test_sharding_phase5_lora_distribution PRIVATE
-        ${THEMIS_ROOT_DIR}/include
-        ${THEMIS_ROOT_DIR}/src)
-    target_link_libraries(test_sharding_phase5_lora_distribution PRIVATE
-        ${TEST_LIBS} themis_core spdlog::spdlog Threads::Threads)
-    target_compile_definitions(test_sharding_phase5_lora_distribution PRIVATE
-        THEMIS_TEST_BUILD=1)
-    if(nlohmann_json_FOUND)
-        target_link_libraries(test_sharding_phase5_lora_distribution PRIVATE
-            nlohmann_json::nlohmann_json)
-    endif()
-    set_target_properties(test_sharding_phase5_lora_distribution PROPERTIES
-        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
-    themis_register_module_focused_test(
-        MODULE  sharding
-        NAME    ShardingPhase5LoRADistributionTests
-        TARGET  test_sharding_phase5_lora_distribution
-        TIER    unit
-        TIMEOUT 60
-        LABELS  phase5 lora-distribution sharding merkle receipt chain recovery artifact)
-    message(STATUS "  P5-L01..P5-L03: LoRAPackageRef validation")
-    message(STATUS "  P5-L04..P5-L10: InMemoryAdapterDistributionStore CRUD")
-    message(STATUS "  P5-L11..P5-L16: DefaultMerkleProofEngine tree & proof verification")
-    message(STATUS "  P5-L17..P5-L22: Distribution manager distribute/confirm/fail/recover")
-    message(STATUS "  P5-L23..P5-L24: ShardDistributionSnapshot & recovery ordering")
-    message(STATUS "  P5-L25:         End-to-end artifact receipt chain (Send/Confirm/Recover)")
-endif()
-
 # ============================================================================
 # RAID-Paxos and Dual-Consensus Tests
 # ============================================================================
@@ -746,6 +741,79 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_sharding_thread_safety_lock_order_focu
 endif()
 
 
+
+# The typed-WAL restart suite intentionally links the provider modules directly.
+# This keeps focused WAL validation independent of unrelated aggregate-test
+# dependencies while still using production libraries and CMake's normal link.
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_wal_type_domains.cpp")
+    add_executable(test_sharding_wal_type_domains_focused
+        test_wal_type_domains.cpp
+    )
+    target_include_directories(test_sharding_wal_type_domains_focused PRIVATE
+        ${THEMIS_ROOT_DIR}/include
+        ${THEMIS_ROOT_DIR}/src
+    )
+    if(THEMIS_BUILD_MODULAR AND TARGET themis_sharding)
+        target_link_libraries(test_sharding_wal_type_domains_focused PRIVATE
+            themis_sharding
+            themis_storage
+        )
+    else()
+        target_link_libraries(test_sharding_wal_type_domains_focused PRIVATE
+            themis_core
+        )
+    endif()
+
+    if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_metadata_wal_recovery.cpp")
+        add_executable(test_metadata_wal_recovery_focused
+            ../test_metadata_wal_recovery.cpp
+        )
+        target_include_directories(test_metadata_wal_recovery_focused PRIVATE
+            ${THEMIS_ROOT_DIR}/include
+        )
+        if(THEMIS_BUILD_MODULAR AND TARGET themis_sharding)
+            target_link_libraries(test_metadata_wal_recovery_focused PRIVATE
+                themis_sharding
+                themis_storage
+            )
+        else()
+            target_link_libraries(test_metadata_wal_recovery_focused PRIVATE
+                themis_core
+            )
+        endif()
+        target_link_libraries(test_metadata_wal_recovery_focused PRIVATE
+            GTest::gtest
+            GTest::gtest_main
+            spdlog::spdlog
+            Threads::Threads
+            nlohmann_json::nlohmann_json
+        )
+        themis_register_module_focused_test(
+            MODULE sharding
+            NAME MetadataWALRecoveryFocusedTests
+            TARGET test_metadata_wal_recovery_focused
+            TIER integration
+            # Full-prefix and snapshot-boundary tests each write at least 10,001 WAL records.
+            TIMEOUT 300
+            LABELS sharding wal metadata recovery fail-closed persistence
+        )
+    endif()
+    target_link_libraries(test_sharding_wal_type_domains_focused PRIVATE
+        GTest::gtest
+        GTest::gtest_main
+        spdlog::spdlog
+        Threads::Threads
+        nlohmann_json::nlohmann_json
+    )
+    themis_register_module_focused_test(
+        MODULE sharding
+        NAME ShardingWALTypeDomainsFocusedTests
+        TARGET test_sharding_wal_type_domains_focused
+        TIER unit
+        TIMEOUT 120
+        LABELS sharding wal recovery restart type-domain security
+    )
+endif()
 
 # AUTOGEN PREFIX BLOCK: sharding
 file(GLOB SHARDING_AUTOGEN_PREFIX_TEST_SOURCES

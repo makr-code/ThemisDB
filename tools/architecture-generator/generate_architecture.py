@@ -10,7 +10,7 @@ Source inputs (in priority order):
   ai_context/MODULES_AND_NAMESPACES.md     — canonical module/namespace table
   ai_context/ARCHITECTURE_CLASSIFICATION.md — tier model (T0–T5)
   ai_context/api_contracts/                — per-module API contracts
-  ai_context/developer_llm_wiki/           — LLM wiki artifacts (MODULES_AND_APIS,
+  ai_context/developer_llm_wiki/           — Developer Wiki artifacts (MODULES_AND_APIS,
                                              GOVERNANCE_AND_ROADMAP, WIKI_STATUS)
   ai_working/                              — working artifacts, wave/batch status
   ARCHITECTURE.md                          — root architecture document
@@ -34,6 +34,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -141,6 +142,33 @@ def _dir_hash(directory: Path) -> str:
     return h.hexdigest()[:16]
 
 
+def _tracked_repo_files(repo_root: Path, directory: str) -> list[Path]:
+    """Return existing, non-symlink files tracked under a repository path."""
+    result = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo_root),
+            "ls-files",
+            "--cached",
+            "-z",
+            "--",
+            directory,
+        ],
+        check=True,
+        capture_output=True,
+    )
+    relative_paths = result.stdout.decode("utf-8").split("\0")
+    tracked_files = []
+    for relative_path in relative_paths:
+        if not relative_path:
+            continue
+        path = repo_root / Path(relative_path)
+        if path.is_file() and not path.is_symlink():
+            tracked_files.append(path)
+    return tracked_files
+
+
 # ---------------------------------------------------------------------------
 # Module extraction from ai_context/MODULES_AND_NAMESPACES.md
 # ---------------------------------------------------------------------------
@@ -220,11 +248,11 @@ def _parse_api_contracts(repo_root: Path) -> dict[str, list[dict[str, str]]]:
 
 
 # ---------------------------------------------------------------------------
-# LLM Wiki metadata extraction
+# Developer Wiki metadata extraction
 # ---------------------------------------------------------------------------
 
-def _parse_llm_wiki(repo_root: Path) -> dict[str, Any]:
-    """Extract metadata from the developer LLM wiki artifacts."""
+def _parse_developer_wiki(repo_root: Path) -> dict[str, Any]:
+    """Extract metadata from the Developer Wiki artifacts."""
     wiki_dir = repo_root / "ai_context" / "developer_llm_wiki"
     result: dict[str, Any] = {
         "wiki_status": {},
@@ -272,14 +300,12 @@ def _parse_llm_wiki(repo_root: Path) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 def _parse_ai_working(repo_root: Path) -> list[dict[str, str]]:
-    """List ai_working artifacts with type classification."""
+    """List tracked ai_working artifacts with type classification."""
     working_dir = repo_root / "ai_working"
     if not working_dir.exists():
         return []
     artifacts = []
-    for p in sorted(working_dir.iterdir()):
-        if not p.is_file():
-            continue
+    for p in _tracked_repo_files(repo_root, "ai_working"):
         suffix = p.suffix.lower()
         artifact_type = "unknown"
         if suffix == ".json":
@@ -480,10 +506,20 @@ def _compute_source_hashes(repo_root: Path) -> dict[str, str]:
             hashes[str(p.relative_to(repo_root))] = _file_sha256(p)
 
     # Directory hashes
-    for d_name in ("ai_context/api_contracts", "ai_context/developer_llm_wiki", "ai_working", "docs"):
+    for d_name in ("ai_context/api_contracts", "ai_context/developer_llm_wiki", "docs"):
         d = repo_root / d_name
         if d.exists():
             hashes[d_name + "/"] = _dir_hash(d)
+
+    ai_working_dir = repo_root / "ai_working"
+    if ai_working_dir.exists():
+        h = hashlib.sha256()
+        for path in _tracked_repo_files(repo_root, "ai_working"):
+            try:
+                h.update(path.read_bytes())
+            except OSError:
+                pass
+        hashes["ai_working/"] = h.hexdigest()[:16]
 
     return hashes
 
@@ -496,7 +532,7 @@ def build_architecture_model(repo_root: Path) -> dict[str, Any]:
     """Assemble the full architecture model from all knowledge sources."""
     modules = _parse_modules_table(repo_root)
     api_contracts = _parse_api_contracts(repo_root)
-    llm_wiki = _parse_llm_wiki(repo_root)
+    developer_wiki = _parse_developer_wiki(repo_root)
     ai_working = _parse_ai_working(repo_root)
     docs_sources = _parse_docs_sources(repo_root)
     relationships = _build_graph_relationships(modules)
@@ -525,7 +561,7 @@ def build_architecture_model(repo_root: Path) -> dict[str, Any]:
     analysis = _build_dependency_analysis(modules, relationships, consumers, providers)
 
     model: dict[str, Any] = {
-        "schema_version": "1.0.0",
+        "schema_version": "2.0.0",
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "generator": "tools/architecture-generator/generate_architecture.py",
         "source_hashes": source_hashes,
@@ -533,12 +569,12 @@ def build_architecture_model(repo_root: Path) -> dict[str, Any]:
         "tier_summary": tier_summary,
         "relationships": relationships,
         "analysis": analysis,
-        "llm_wiki": {
-            "source_count": llm_wiki["source_count"],
-            "wiki_generated_at": llm_wiki["generated_at"],
-            "wiki_source_hash": llm_wiki["source_hash"],
-            "module_api_count": llm_wiki["module_api_count"],
-            "governance_summary_preview": llm_wiki["governance_summary"],
+        "developer_wiki": {
+            "source_count": developer_wiki["source_count"],
+            "wiki_generated_at": developer_wiki["generated_at"],
+            "wiki_source_hash": developer_wiki["source_hash"],
+            "module_api_count": developer_wiki["module_api_count"],
+            "governance_summary_preview": developer_wiki["governance_summary"],
         },
         "ai_working_artifacts": ai_working,
         "documentation_sources": docs_sources,
@@ -768,7 +804,7 @@ def render_mermaid(model: dict[str, Any]) -> str:
 def render_markdown(model: dict[str, Any]) -> str:
     stats = model.get("statistics", {})
     generated_at = model.get("generated_at", "")
-    llm_wiki = model.get("llm_wiki", {})
+    developer_wiki = model.get("developer_wiki", {})
     mermaid = render_mermaid(model)
 
     tier_table_rows = []
@@ -816,9 +852,9 @@ def render_markdown(model: dict[str, Any]) -> str:
     json_artifacts = [a["name"] for a in ai_working if a["type"] == "json"]
 
     docs_count = stats.get("documentation_source_count", 0)
-    wiki_src_count = llm_wiki.get("source_count", 0)
-    wiki_gen = llm_wiki.get("wiki_generated_at", "")
-    wiki_api_count = llm_wiki.get("module_api_count", 0)
+    wiki_src_count = developer_wiki.get("source_count", 0)
+    wiki_gen = developer_wiki.get("wiki_generated_at", "")
+    wiki_api_count = developer_wiki.get("module_api_count", 0)
 
     md = f"""\
 # ThemisDB Architecture
@@ -837,9 +873,9 @@ def render_markdown(model: dict[str, Any]) -> str:
 | Modules with private plugin | {stats.get('modules_with_private_plugin', 0)} |
 | Modules with API contracts | {stats.get('modules_with_api_contracts', 0)} |
 | Documentation sources scanned | {docs_count} |
-| LLM Wiki source files | {wiki_src_count} |
-| LLM Wiki module/API entries | {wiki_api_count} |
-| LLM Wiki generated | `{wiki_gen}` |
+| Developer Wiki source files | {wiki_src_count} |
+| Developer Wiki module/API entries | {wiki_api_count} |
+| Developer Wiki generated | `{wiki_gen}` |
 | ai_working artifacts | {stats.get('ai_working_artifact_count', 0)} |
 
 ## Module Architecture Diagram
@@ -890,9 +926,9 @@ Isolated modules (no incoming/outgoing dependency): {len(isolated_modules)}
 
 ## Knowledge Sources
 
-### Developer LLM Wiki
+### Developer Wiki
 - Generated at: `{wiki_gen}`
-- Source hash: `{llm_wiki.get('wiki_source_hash', 'n/a')}`
+- Source hash: `{developer_wiki.get('wiki_source_hash', 'n/a')}`
 - Source file count: {wiki_src_count}
 - Module/API entries indexed: {wiki_api_count}
 

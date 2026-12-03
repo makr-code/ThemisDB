@@ -1,8 +1,12 @@
 /**
  * @file temporal_api_contract.h
- * @brief Frozen temporal runtime contract semantics for the active v1.x line.
+ * @brief Frozen, legacy-named temporal evidence contract.
  *
- * This header defines the normative contract for the temporal module covering
+ * This header defines a distinct `themis::temporal` evidence contract. It is
+ * not the `themisdb::temporal` runtime API: runtime timestamps are milliseconds
+ * since epoch and runtime intervals are half-open `[start, end)`.
+ *
+ * It describes:
  * bi-temporal data management, interval-tree indexing, snapshot reads, data
  * retention, and point-in-time recovery (PITR).
  *
@@ -77,8 +81,9 @@ inline constexpr std::size_t kIntervalTreeMaxDepth = 64;
 //
 // Consistency guarantee:
 //   snapshot_at(T) returns all rows whose valid_time interval contains T
-//   (i.e., valid_start ≤ T ≤ valid_end) and whose transaction_time interval
-//   also contains T.  The result set is a point-in-time consistent view; no
+//   and whose transaction_time interval also contains T. Endpoint interpretation
+//   is contract-specific; runtime `themisdb::temporal::TimeRange` is half-open.
+//   The result set is a point-in-time consistent view; no
 //   write committed after the snapshot is requested is visible.
 //
 // Concurrent write isolation:

@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-02-12"
+Last Updated: "2026-12-02"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "unknown"
+---
+
+> Exact model backend not verifiable from final document text alone.
+
 # ThemisDB - Build System Guide
 
 ## Modern Build Architecture (v2.1 - Jan 2026)
@@ -7,9 +21,10 @@
 ```
 themis/
 ├── CMakeLists.txt                    # Root CMake (delegates to cmake/)
+├── CMakePresets.json                 # Root build presets used by VS Code and CLI
 ├── cmake/                            # ✨ Centralized
 │   ├── CMakeLists.txt                # Main configuration (2600+ lines)
-│   ├── CMakePresets.json             # All build profiles (MSVC, WSL, Docker)
+│   ├── CMakePresets.json             # Presets for the cmake/ subproject
 │   ├── config/                       # Feature configuration
 │   ├── modules/                      # CMake modules
 │   └── ModularBuild.cmake
@@ -53,7 +68,7 @@ vcpkg/
 
 ## Quick Start Commands
 
-All builds use **CMake Presets** (defined in `cmake/CMakePresets.json`).
+Root-project builds use **CMake Presets** (defined in `CMakePresets.json`).
 
 ### Recommended: VSCode CMake Tools
 

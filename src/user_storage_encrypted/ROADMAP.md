@@ -38,6 +38,11 @@ No release dates are inferred.
   scheduler. See `src/user_storage_encrypted/{gocryptfs_backend.cpp,
   key_derivation_service.cpp,key_rotation_scheduler.cpp,multi_level_storage.cpp}`
   and `include/user_storage_encrypted/`.
+- Issue #7554 hardening reconciled selected invalid/degraded paths: missing or
+  ambiguous configuration, unsupported backend selection, invalid scheduler
+  intervals/state, selected-KDF failure, partial list results, initialization
+  rollback, and per-level unmount aggregation now fail explicitly. Focused
+  tests cover the behavior that can run without gocryptfs/FUSE.
 - The KDF uses Argon2id when CMake finds libargon2 and PBKDF2-HMAC-SHA256 as
   fallback (`src/user_storage_encrypted/CMakeLists.txt`,
   `src/user_storage_encrypted/key_derivation_service.cpp`). The plugin creates
@@ -46,8 +51,8 @@ No release dates are inferred.
   `KeyRotationScheduler` (`src/user_storage_encrypted/multi_level_storage.cpp`).
 - Source does not establish transactional key rotation:
   `MultiLevelEncryptedStorage::rotateKey()` includes ignored unmount/rollback
-  outcomes and does not roll back after a remount failure. `unmountAll()` ignores
-  per-level results. Health checks cover backend presence/mount state rather
+  outcomes and does not roll back after a remount failure. `unmountAll()` now
+  aggregates per-level errors. Health checks cover backend presence/mount state rather
   than provider/scheduler health; `user_storage_container_size_bytes` is emitted
   but its gauge is not updated. Details and contract comparison are in
   `src/user_storage_encrypted/API.md` and `src/user_storage_encrypted/AUDIT.md`.
@@ -88,7 +93,7 @@ v2.5.0.
      - [ ] Obtain owner decisions on the normative operational contract and lifecycle error semantics (Target: v2.5.0; proposal).
      - [ ] Specify partial-mount cleanup, per-level unmount error aggregation, and rotation failure/rollback behavior (Target: v2.5.0; proposal).
      - [ ] Implement only approved lifecycle decisions and add regression tests for each approved error path (Target: v2.5.0; proposal).
-     - [ ] Define child-process timeout and cleanup semantics for the POSIX gocryptfs path; inject a child that does not exit after I/O timeout and verify bounded teardown and reaping without leaking resources (Target: v2.5.0; proposal). The current read-timeout branch calls `waitpid` ([source](gocryptfs_backend.cpp)).
+     - [x] Define child-process timeout and cleanup semantics for the POSIX gocryptfs path; add finite waits plus graceful/forceful termination and a focused no-exit recovery test (Target: v2.5.0; issue #7554).
      - [ ] Align contract/API documentation with approved behavior in a separately scoped change (Target: v2.5.0; proposal).
      - [ ] Define and enforce user/group identifier confinement and the integrating caller's tenant/level authorization, including symlinks and unknown levels; validate traversal, cross-tenant denial and direct-handler versus server authorization with real filesystem tests (Target: v2.5.0; proposal). `getUserPath`/`getGroupPath` concatenate IDs; the handler's unknown scope maps to `OFFEN` ([source](multi_level_storage.cpp), [handler](../server/encrypted_storage_api_handler.cpp)).
      - [ ] Decide initialization ownership for the server-created instance and explicit incomplete-list outcomes; test failed initialization, unreadable/malformed records and iteration errors without reporting a complete list (Target: v2.5.0; proposal). The current server constructs without initializing it, and list operations skip read failures ([server](../server/http_server.cpp), [storage](multi_level_storage.cpp)).
@@ -317,7 +322,8 @@ roadmap):
 - `src/user_storage_encrypted/multi_level_storage.cpp`: plugin constructs
   `GocryptfsBackend` without KDF injection; parsed rotation configuration is not
   wired to `KeyRotationScheduler`; `unmountAll()` ignores per-level errors;
-  `rotateKey()` is non-transactional in current source; health checks do not
+  `rotateKey()` is non-transactional in current source; list and unmount
+  operations now reject partial/degraded success, while health checks do not
   establish provider/scheduler health; content-size gauge is not updated.
 - `src/user_storage_encrypted/key_derivation_service.cpp` and
   `src/user_storage_encrypted/CMakeLists.txt`: build-dependent Argon2id versus

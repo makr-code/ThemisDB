@@ -19,6 +19,8 @@
 #include "temporal/bi_temporal.h"
 #include <algorithm>
 #include <limits>
+#include <stdexcept>
+#include <thread>
 
 namespace themisdb {
 namespace temporal {
@@ -39,6 +41,9 @@ BiTemporalTable::BiTemporalTable(std::string table_name,
 bool TemporalForeignKey::validate(const BiTemporalTable& parent_table,
                                    const std::string& parent_key,
                                    const TimeRange& child_period) const {
+    if (!child_period.isValid()) {
+        return false;
+    }
     // Guard: reject if the caller passed the wrong parent table.
     if (!parent_table_name.empty() &&
         parent_table.tableName() != parent_table_name) {
@@ -75,25 +80,39 @@ bool TemporalForeignKey::validate(const BiTemporalTable& parent_table,
 bool BiTemporalTable::insertWithValidTime(const std::string& key,
                                           const Document& doc,
                                           const TimeRange& valid_time) {
+    if (key.empty() || !valid_time.isValid()) {
+        return false;
+    }
+
     std::lock_guard<std::mutex> lock(mutex_);
 
-    auto& versions = rows_[key];
+    auto existing = rows_.find(key);
 
     // Check for valid-time overlap with existing current rows
-    for (const auto& v : versions) {
-        if (v.isCurrent() && v.valid_time.overlaps(valid_time)) {
-            return false; // Overlap detected – reject insert
+    if (existing != rows_.end()) {
+        for (const auto& v : existing->second) {
+            if (v.isCurrent() && v.valid_time.overlaps(valid_time)) {
+                return false; // Overlap detected – reject insert
+            }
+        }
+    }
+
+    Timestamp previous = kMinTimestamp;
+    if (existing != rows_.end()) {
+        for (const auto& version : existing->second) {
+            previous = std::max(previous, version.sys_time.start);
         }
     }
 
     VersionedDocument vdoc;
+    const Timestamp system_timestamp = nextSystemTimestamp(previous);
     vdoc.key         = key;
     vdoc.data        = doc;
-    vdoc.sys_time    = {now(), kMaxTimestamp};
+    vdoc.sys_time    = {system_timestamp, kMaxTimestamp};
     vdoc.valid_time  = valid_time;
     vdoc.modified_by = source_node_;
 
-    versions.push_back(std::move(vdoc));
+    rows_[key].push_back(std::move(vdoc));
     return true;
 }
 
@@ -117,10 +136,13 @@ bool BiTemporalTable::updateForValidTime(const std::string& key,
 
     auto& versions = it->second;
     VersionedDocument* target = nullptr;
+    size_t target_index = 0;
 
-    for (auto& v : versions) {
+    for (size_t i = 0; i < versions.size(); ++i) {
+        auto& v = versions[i];
         if (v.isCurrent() && v.valid_time.contains(valid_at)) {
             target = &v;
+            target_index = i;
             break;
         }
     }
@@ -129,20 +151,14 @@ bool BiTemporalTable::updateForValidTime(const std::string& key,
         return false;
     }
 
-    Timestamp ts = now();
-
-    // Preserve the valid_time of the old version
-    TimeRange old_valid = target->valid_time;
-
-    // Close the old system-time period
-    target->sys_time.end = ts;
-
-    // Create a new version with merged data
+    // Stage the replacement before closing the old version.
+    const TimeRange old_valid = target->valid_time;
     Document merged = target->data;
     for (auto& [k, val] : updates.items()) {
         merged[k] = val;
     }
 
+    const Timestamp ts = nextSystemTimestamp(target->sys_time.start);
     VersionedDocument vdoc;
     vdoc.key         = key;
     vdoc.data        = std::move(merged);
@@ -151,6 +167,7 @@ bool BiTemporalTable::updateForValidTime(const std::string& key,
     vdoc.modified_by = source_node_;
 
     versions.push_back(std::move(vdoc));
+    versions[target_index].sys_time.end = ts;
     return true;
 }
 
@@ -170,12 +187,17 @@ size_t BiTemporalTable::deleteForValidTime(const std::string& key,
         return 0;
     }
 
-    Timestamp ts = now();
-    return closeCurrentRows(
+    Timestamp previous = kMinTimestamp;
+    for (const auto& version : it->second) {
+        previous = std::max(previous, version.sys_time.start);
+    }
+    const Timestamp ts = nextSystemTimestamp(previous);
+    const size_t closed = closeCurrentRows(
         it->second, ts,
         [valid_at](const VersionedDocument& v) {
             return v.valid_time.contains(valid_at);
         });
+    return closed;
 }
 
 // ============================================================================
@@ -527,6 +549,29 @@ BiTemporalTable::MergeResult BiTemporalTable::merge(const BiTemporalTable& other
     }
 
     return result;
+}
+
+Timestamp BiTemporalTable::nextSystemTimestamp(Timestamp previous_timestamp) {
+    Timestamp wall_clock = now();
+    if (previous_timestamp == kMaxTimestamp) {
+        throw std::overflow_error("temporal system timestamp exhausted");
+    }
+    if (previous_timestamp > wall_clock &&
+        previous_timestamp - wall_clock > kMaxLogicalClockSkewMs) {
+        throw std::runtime_error(
+            "temporal system clock regression exceeds bounded correction");
+    }
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds(2);
+    while (wall_clock <= previous_timestamp) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            throw std::runtime_error(
+                "temporal system clock did not advance within bound");
+        }
+        std::this_thread::yield();
+        wall_clock = now();
+    }
+    return wall_clock;
 }
 
 } // namespace temporal

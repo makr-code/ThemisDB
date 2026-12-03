@@ -1,6 +1,6 @@
 # Developer LLM Wiki — Governance and Roadmap
 
-Datum: 2026-12-01
+Datum: 2026-12-02
 Status: Active
 
 ## AI_WIKI_INTEGRATION_PLAYBOOK.md
@@ -14,16 +14,16 @@ Status: Active
 
 ## BRANCHING_STRATEGY.md
 - Kategorie: governance_and_docs
-- Hash: `bc5b076360285457`
+- Hash: `718fd0bb7d4e2301`
 - Titel: ThemisDB Branching Strategy
 - Auszug:
+  - > Author: ThemisDB Contributors
+  - > Created: 2026-08-28
   - > Status: Active
-  - > Last Updated: 2026-08-28
-  - This file is the canonical branch model reference used by root onboarding and release governance documents.
 
 ## CHANGELOG.md
 - Kategorie: governance_and_docs
-- Hash: `7cbe8a8749d83852`
+- Hash: `38ac09d7806d8234`
 - Titel: Changelog
 - Auszug:
   - All notable changes to ThemisDB will be documented in this file.
@@ -41,7 +41,7 @@ Status: Active
 
 ## FUTURE_ENHANCEMENTS.md
 - Kategorie: governance_and_docs
-- Hash: `d9f033e9da09b940`
+- Hash: `a7ea3f7f0e72090a`
 - Titel: ThemisDB Future Enhancements (Root Index)
 - Auszug:
   - ---
@@ -68,7 +68,7 @@ Status: Active
 
 ## ROADMAP.md
 - Kategorie: governance_and_docs
-- Hash: `3e94bb55fd77f9f5`
+- Hash: `0c61c244b180b0b1`
 - Titel: ThemisDB Project Roadmap
 - Auszug:
   - ---
@@ -77,21 +77,21 @@ Status: Active
 
 ## VERSIONING.md
 - Kategorie: governance_and_docs
-- Hash: `c1b80d9f69110cb9`
+- Hash: `285e16afdaacf741`
 - Titel: ThemisDB — Versioning Policy
 - Auszug:
   - > **Status:** Active
-  - > **Applies to:** All ThemisDB editions (MINIMAL, COMMUNITY, ENTERPRISE, MILITARY, HYPERSCALER)
+  - > **Applies to:** All ThemisDB editions (Minimal, Community, Enterprise, Military, Hyperscaler)
   - This document defines the versioning scheme, release cadence, and support lifecycle for ThemisDB.
 
 ## ai_context/AI_CONTEXT_NAMESPACE_INDEX.md
 - Kategorie: governance_and_docs
-- Hash: `3f8825ec499245ce`
+- Hash: `7359fb5caaee2d5b`
 - Titel: Namespace Index (Alphabetical)
 - Auszug:
-  - Datum: 2026-08-03
-  - **Status:** Active
-  - **Primary:** include/<module>/*.h, src/<module>/*.cpp
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-08-03"
 
 ## ai_context/API_CONTRACT_TEMPLATES.md
 - Kategorie: governance_and_docs
@@ -230,12 +230,12 @@ Status: Active
 
 ## ai_context/MODULES_AND_NAMESPACES.md
 - Kategorie: governance_and_docs
-- Hash: `bf42dba44a39f8cb`
+- Hash: `b76a31687665bacf`
 - Titel: Modules & Namespaces Overview
 - Auszug:
-  - Datum: 2026-08-03
-  - **Status:** Active
-  - **Primary:** src/<module>/ROADMAP.md, include/<module>/*.h
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-08-03"
 
 ## ai_context/MODULE_DOCUMENTATION_REMEDIATION_CHECKLIST.md
 - Kategorie: governance_and_docs
@@ -329,7 +329,7 @@ Status: Active
 
 ## ai_context/api_contracts/excerpt_api_contracts.md
 - Kategorie: governance_and_docs
-- Hash: `263f0d8af1de56ed`
+- Hash: `b0f74bcd9a1e075d`
 - Titel: Excerpt API contracts
 - Auszug:
   - ---
@@ -356,7 +356,7 @@ Status: Active
 
 ## ai_context/api_contracts/storage.md
 - Kategorie: governance_and_docs
-- Hash: `7e85ac1381f528d8`
+- Hash: `11e7872a3cfd93ee`
 - Titel: Storage API contract and conformance evidence
 - Auszug:
   - ---
@@ -401,7 +401,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/DISTRIBUTED_TENSOR.md
 - Kategorie: governance_and_docs
-- Hash: `22fcb55e019639f6`
+- Hash: `c4d6881876e0d659`
 - Titel: Distributed Tensor — Developer LLM Wiki
 - Auszug:
   - ---
@@ -425,6 +425,15 @@ Status: Active
   - ---
   - Author: "ThemisDB Team"
   - Created: "2026-10-31"
+
+## ai_context/developer_llm_wiki/EXCERPT.md
+- Kategorie: governance_and_docs
+- Hash: `66226e7a89100ef7`
+- Titel: Excerpt module context
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-02"
 
 ## ai_context/developer_llm_wiki/GEO.md
 - Kategorie: governance_and_docs
@@ -464,7 +473,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/LLM_SKILLS.md
 - Kategorie: governance_and_docs
-- Hash: `574c7aa86cbf0531`
+- Hash: `8e395c38d930dbb7`
 - Titel: LLM Agent Skills
 - Auszug:
   - ---
@@ -497,6 +506,15 @@ Status: Active
   - ---
   - Author: "ThemisDB Team"
   - Created: "2026-11-01"
+
+## ai_context/developer_llm_wiki/METADATA.md
+- Kategorie: governance_and_docs
+- Hash: `0484e5a10ce7f5a9`
+- Titel: Metadata module context
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-01"
 
 ## ai_context/developer_llm_wiki/MODULE_DIRECT_DOXYGEN_CHECK.md
 - Kategorie: governance_and_docs
@@ -561,6 +579,15 @@ Status: Active
   - Author: "ThemisDB Team"
   - Created: "2026-11-01"
 
+## ai_context/developer_llm_wiki/PROJECTS.md
+- Kategorie: governance_and_docs
+- Hash: `a68ec2270ee6943f`
+- Titel: Projects module context
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-01"
+
 ## ai_context/developer_llm_wiki/PROMPT_ENGINEERING.md
 - Kategorie: governance_and_docs
 - Hash: `687437d213dbc7f0`
@@ -569,6 +596,15 @@ Status: Active
   - ---
   - Author: "ThemisDB Team"
   - Created: "2026-11-01"
+
+## ai_context/developer_llm_wiki/RETRIEVAL.md
+- Kategorie: governance_and_docs
+- Hash: `0fc37178ca198ac1`
+- Titel: Retrieval module context
+- Auszug:
+  - ---
+  - Author: "ThemisDB Contributors"
+  - Created: "2026-12-01"
 
 ## ai_context/developer_llm_wiki/RETRIEVAL_DIRECT_DOXYGEN_CHECK.md
 - Kategorie: governance_and_docs
@@ -579,18 +615,36 @@ Status: Active
   - Status: Generated
   - Bezug: Automated module doxygen analysis and documentation inventory
 
+## ai_context/developer_llm_wiki/SCRAPER.md
+- Kategorie: governance_and_docs
+- Hash: `cb21d9ef2c7abe23`
+- Titel: Scraper evidence context
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-01"
+
 ## ai_context/developer_llm_wiki/SOLL_IST_GAP_SUMMARY.md
 - Kategorie: governance_and_docs
-- Hash: `80978d7c340d4b6f`
+- Hash: `4d88727d90244dcd`
 - Titel: Soll-Ist Gap Summary
 - Auszug:
-  - - Generated At: 2026-09-28T16:29:22Z
+  - - Generated At: 2026-12-01T23:12:49Z
   - - Modules: 72
-  - - Modules with docs gaps: 7
+  - - Modules with docs gaps: 6
+
+## ai_context/developer_llm_wiki/STABLE_DIFFUSION.md
+- Kategorie: governance_and_docs
+- Hash: `4423b4baedd70f59`
+- Titel: Stable Diffusion Context
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-01"
 
 ## ai_context/developer_llm_wiki/STORAGE.md
 - Kategorie: governance_and_docs
-- Hash: `de99eace2f68feb8`
+- Hash: `a9b08c1eb67942a3`
 - Titel: Storage — Developer LLM Wiki
 - Auszug:
   - ---
@@ -599,12 +653,21 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/TEMPORAL.md
 - Kategorie: governance_and_docs
-- Hash: `4f614935b868eb33`
+- Hash: `12afb418faf5b457`
 - Titel: Temporal — Developer LLM Wiki
 - Auszug:
   - ---
   - Author: "ThemisDB Team"
   - Created: "2026-11-01"
+
+## ai_context/developer_llm_wiki/TENSOR.md
+- Kategorie: governance_and_docs
+- Hash: `8d876ef3bf1e0ad5`
+- Titel: Tensor Module Context
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-01"
 
 ## ai_context/developer_llm_wiki/TENSOR_DREAM_MODE.md
 - Kategorie: governance_and_docs
@@ -615,9 +678,18 @@ Status: Active
   - Author: "ThemisDB Team"
   - Created: "2026-11-23"
 
+## ai_context/developer_llm_wiki/TOOLBOX.md
+- Kategorie: governance_and_docs
+- Hash: `c04d5188555854f0`
+- Titel: Toolbox module context
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-01"
+
 ## ai_context/developer_llm_wiki/UPDATES.md
 - Kategorie: governance_and_docs
-- Hash: `2ecd227b5751dfb9`
+- Hash: `c12d8d6f21531562`
 - Titel: Updates — Developer LLM Wiki
 - Auszug:
   - ---
@@ -626,7 +698,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/USER_STORAGE_ENCRYPTED.md
 - Kategorie: governance_and_docs
-- Hash: `52626cc8841c8a0c`
+- Hash: `fbb4b2c80240286e`
 - Titel: User Storage Encrypted — Developer LLM Wiki
 - Auszug:
   - ---
@@ -642,83 +714,11 @@ Status: Active
   - Author: "ThemisDB Team"
   - Created: "2026-11-24"
 
-## ai_context/developer_llm_wiki/module_doxygen_artifacts/temporal/direct_doxygen_coverage.md
+## ai_context/developer_llm_wiki/VOICE.md
 - Kategorie: governance_and_docs
-- Hash: `84e5aeb0d5994675`
-- Titel: Module Doxygen Coverage Summary
+- Hash: `37a12638b7c05beb`
+- Titel: Voice Module Context
 - Auszug:
-  - - Module: temporal
-  - - Source mode: direct_doxygen_markers
-  - - Symbol presence ratio: 0.897
-
-## ai_context/developer_llm_wiki/module_doxygen_artifacts/temporal/direct_doxygen_summary.md
-- Kategorie: governance_and_docs
-- Hash: `780ad5c40b6206b9`
-- Titel: Direct Doxygen Check: temporal
-- Auszug:
-  - - Source mode: direct_doxygen_markers
-  - - Source files scanned: 56
-  - - Source symbols (raw/filter): 351 / 324
-
-## ai_context/legacy_status/STATUS_2026_08_01.md
-- Kategorie: governance_and_docs
-- Hash: `4b9fb2277f428edc`
-- Titel: Historical
-- Auszug:
-  - **Author:** ThemisDB Contributors
-  - **Created:** 2026-08-01
-  - **Last Updated:** 2026-10-02
-
-## ai_context/memory_management_policy.md
-- Kategorie: governance_and_docs
-- Hash: `dfe9ce223dae2a36`
-- Titel: Memory Management Policy — Core Rules
-- Auszug:
-  - Datum: 2026-10-29
-  - **Status:** Active, Enforced
-  - **Primary:** src/base/resource.h, include/base/*.h
-
-## docs/00_DOCUMENTATION_INDEX.md
-- Kategorie: governance_and_docs
-- Hash: `8f72c077dedd155c`
-- Titel: ThemisDB Documentation Index
-- Auszug:
-  - Stand: 2026-08-12
-  - Status: aktiv gepflegt
-  - Diese Uebersicht verlinkt nur auf stabile Einstiegsseiten und reduziert Root-Rauschen.
-
-## docs/API_TRANSPORT_RUNBOOK.md
-- Kategorie: governance_and_docs
-- Hash: `aeccbb6a8a2f6852`
-- Titel: API Transport Operations Runbook
-- Auszug:
-  - **ThemisDB API Transport Critical-Path Operations Guide**
-  - Version: 1.0
-  - Last Updated: 2026-08-19
-
-## docs/ARCHIVED/README.md
-- Kategorie: governance_and_docs
-- Hash: `5ad7b32ba7421985`
-- Titel: ThemisDB Documentation Archive
-- Auszug:
-  - **Archive Updated:** 2026-08-24
-  - **Version Status:** 2.4.0-rc1 (GA hardening)
   - ---
-
-## docs/ARCHIVED/ai-working-history/01_WAVE_C_D_NEXT_ACTIONS_2026_09_02.md
-- Kategorie: governance_and_docs
-- Hash: `32bc306063602eb5`
-- Titel: Wave C Validation + Wave D Execution Planning
-- Auszug:
-  - **Date:** 2026-09-02, 15:45 UTC
-  - **Status:** Wave B Phase 1 complete; Wave C already complete; Wave D in progress
-  - **Branch:** copilot/update-documentation-for-gaps-again
-
-## docs/ARCHIVED/ai-working-history/03_WAVE_A_COMPLETION_PLAN_2026_09_02.md
-- Kategorie: governance_and_docs
-- Hash: `8988b6aa3ce9d068`
-- Titel: Wave A Completion Plan — Runtime Reliability First
-- Auszug:
-  - **Date:** 2026-09-02, 16:30 UTC
-  - **Status:** Wave A code delivery complete; CI execution + evidence validation required
-  - **Branch:** copilot/update-documentation-for-gaps-again
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-01"

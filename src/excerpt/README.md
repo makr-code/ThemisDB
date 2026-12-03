@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -19,14 +19,17 @@ Developer Wiki, the legacy `llm_wiki` implementation and Agent Skills. Public
 interfaces are under `include/excerpt/`; source and focused tests are under
 `src/excerpt/` and `tests/excerpt/`. The version-1 JSON codecs validate one
 base with a matching domain or personal profile, a separate source-located
-evidence draft and a synthesis draft referencing excerpt revisions. An evidence
+evidence draft and a synthesis draft referencing excerpt revisions. The bounded
+`checkExcerptDraftBindings` API checks source selectors against an
+entity-scoped caller snapshot. An evidence
 draft distinguishes quotations from paraphrases and keeps annotations separate;
 a synthesis keeps support, counterevidence and open questions distinct. These
 codecs do not verify source fidelity or rights, authorize access, create
 durable entities, publish, ingest sources or execute skills.
-The synthesis reference check validates exact revisions and entity scope
-against a bounded caller-supplied snapshot; it does not resolve trusted storage
-or establish authorization, freshness or publication readiness.
+The source and synthesis reference checks validate exact revisions and entity
+scope against bounded caller-supplied snapshots; they do not resolve trusted
+storage or establish admission, authorization, freshness or publication
+readiness.
 See the [data contract](../../docs/architecture/EXCERPT_DATA_CONTRACTS.md).
 
 The root project adds this target separately before module tests. It can also

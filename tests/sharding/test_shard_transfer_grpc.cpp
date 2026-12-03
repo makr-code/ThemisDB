@@ -1100,7 +1100,7 @@ TEST(ShardFragmentGrpc, FetchesBoundedManifestVerifiedPayloadOverMtls) {
         (root.path / "trusted-clients.pem").string();
     server_config.tensor_fragment_shard_id = "shard-a";
     server_config.tensor_fragment_identity_bindings.push_back(
-        {"x509_subject_alternative_name", "node1.test", "principal-a"});
+        {"x509_subject_alternative_name", "node1.test", "principal-a", "tenant-a"});
     server_config.tensor_fragment_reader =
         [payload, digest](const std::string& principal,
                          const std::string& shard_id,
@@ -1120,6 +1120,21 @@ TEST(ShardFragmentGrpc, FetchesBoundedManifestVerifiedPayloadOverMtls) {
         return themis::sharding::TensorFragmentPayload{
             std::vector<uint8_t>(stored_bytes.begin(), stored_bytes.end()), digest};
     };
+
+    auto missing_tenant_config = server_config;
+    missing_tenant_config.listen_address =
+        "127.0.0.1:" + std::to_string(loopbackPort());
+    missing_tenant_config.tensor_fragment_identity_bindings.front().tenant_id.clear();
+    ShardRPCServer missing_tenant_server(missing_tenant_config);
+    EXPECT_FALSE(missing_tenant_server.start());
+
+    auto conflicting_tenant_config = server_config;
+    conflicting_tenant_config.listen_address =
+        "127.0.0.1:" + std::to_string(loopbackPort());
+    conflicting_tenant_config.tensor_fragment_identity_bindings.push_back(
+        {"x509_subject_alternative_name", "node3.test", "principal-a", "tenant-b"});
+    ShardRPCServer conflicting_tenant_server(conflicting_tenant_config);
+    EXPECT_FALSE(conflicting_tenant_server.start());
 
     ShardRPCServer server(server_config);
     ASSERT_TRUE(server.start());
@@ -1328,7 +1343,7 @@ TEST(ShardFragmentGrpc, StoredProjectionFlowsThroughMtlsAndManifestBoundPlanner)
     config.tls_ca_cert_path = (root.path / "trusted-clients.pem").string();
     config.tensor_fragment_shard_id = "shard-a";
     config.tensor_fragment_identity_bindings.push_back(
-        {"x509_subject_alternative_name", "node1.test", "principal-a"});
+        {"x509_subject_alternative_name", "node1.test", "principal-a", "tenant-a"});
     config.tensor_fragment_reader =
         [store](const std::string& principal, const std::string& shard,
                 const std::string& artifact, uint64_t max_bytes) {
@@ -1884,6 +1899,147 @@ TEST(RaftPeerGrpc, AuthenticatedVoteAndDurableAppendEntries) {
         unbound_stub->RequestVote(&forged_context, forged_vote, &forged_response);
     EXPECT_EQ(forged_status.error_code(), grpc::StatusCode::PERMISSION_DENIED);
     EXPECT_EQ(raft->getCurrentTerm(), 1u);
+}
+
+TEST(RaftPeerGrpc, LaggingFollowerInstallsBoundedSnapshotAndResumesAppendEntries) {
+    const FixtureDirectory root;
+    const auto certificates = writeRaftCertificates(root.path, {"node1", "node2"});
+    (void)certificates;
+
+    const auto endpoint = "127.0.0.1:" + std::to_string(loopbackPort());
+    const auto follower_journal = root.path / "node2.journal";
+    themisdb::sharding::RaftConsensus::Config follower_config;
+    follower_config.raft_config.node_id = "node2";
+    follower_config.raft_config.cluster_members = {"node1", "node2"};
+    follower_config.raft_config.persistence_path = follower_journal.string();
+    auto follower = std::make_shared<themisdb::sharding::RaftConsensus>(follower_config);
+
+    themisdb::sharding::RaftSnapshotManager::Config receiver_snapshot_config;
+    receiver_snapshot_config.snapshot_directory =
+        (root.path / "receiver-snapshots").string();
+    auto receiver_snapshots =
+        std::make_shared<themisdb::sharding::RaftSnapshotManager>(
+            receiver_snapshot_config);
+    std::atomic<int> installs{0};
+
+    auto make_server = [&]() {
+        ShardRPCServer::Config server_config;
+        server_config.listen_address = endpoint;
+        server_config.tls_cert_path = (root.path / "node2-cert.pem").string();
+        server_config.tls_key_path = (root.path / "node2-key.pem").string();
+        server_config.tls_ca_cert_path = (root.path / "trusted-clients.pem").string();
+        server_config.raft_identity_bindings = {
+            {"x509_subject_alternative_name", "node1.test", "node1"},
+            {"x509_subject_alternative_name", "node2.test", "node2"},
+        };
+        server_config.raft_group_resolver =
+            [&](const std::string& group_id)
+                -> std::shared_ptr<themisdb::sharding::RaftConsensus> {
+                return group_id == kRaftGroup ? follower : nullptr;
+            };
+        server_config.raft_snapshot_manager_resolver =
+            [&](const std::string& group_id)
+                -> std::shared_ptr<themisdb::sharding::RaftSnapshotManager> {
+                return group_id == kRaftGroup ? receiver_snapshots : nullptr;
+            };
+        server_config.raft_snapshot_install_handler =
+            [&installs](
+                themisdb::sharding::RaftConsensus& raft,
+                themisdb::sharding::RaftSnapshotManager&,
+                const std::string& leader_id,
+                uint64_t leader_term,
+                const themisdb::sharding::RaftSnapshot& snapshot) {
+                ++installs;
+                return raft.getRaftState().installSnapshotFromLeader(
+                    leader_id, leader_term,
+                    snapshot.snapshot_index, snapshot.snapshot_term);
+            };
+        server_config.max_raft_snapshot_bytes = 16ULL * 1024ULL * 1024ULL;
+        return std::make_unique<themis::sharding::ShardRPCServer>(server_config);
+    };
+
+    auto server = make_server();
+    ASSERT_TRUE(server->start());
+    auto client_config = raftClientConfig(root.path, endpoint, "node1", "node2");
+    client_config.max_raft_snapshot_bytes = 16ULL * 1024ULL * 1024ULL;
+
+    themisdb::sharding::RaftSnapshotManager::Config source_snapshot_config;
+    source_snapshot_config.snapshot_directory =
+        (root.path / "leader-snapshots").string();
+    auto source_snapshots =
+        std::make_shared<themisdb::sharding::RaftSnapshotManager>(
+            source_snapshot_config);
+
+    themisdb::sharding::RaftShardManager::Config manager_config;
+    manager_config.raft_config.raft_config.node_id = "node1";
+    manager_config.raft_config.raft_config.cluster_members = {"node1", "node2"};
+    manager_config.raft_config.raft_config.persistence_path =
+        (root.path / "node1.journal").string();
+    manager_config.raft_config.raft_config.election_timeout_min_ms = 100;
+    manager_config.raft_config.raft_config.election_timeout_max_ms = 150;
+    manager_config.raft_config.raft_config.heartbeat_interval_ms = 25;
+    manager_config.replication_factor = 2;
+    manager_config.enable_auto_start = false;
+    manager_config.raft_peer_config_resolver =
+        [client_config](const std::string& peer_node_id) mutable
+            -> std::optional<ShardRPCClient::Config> {
+            if (peer_node_id != "node2") {
+                return std::nullopt;
+            }
+            return client_config;
+        };
+    manager_config.raft_snapshot_manager_resolver =
+        [source_snapshots](const std::string& group_id) {
+            return group_id == kRaftGroup ? source_snapshots : nullptr;
+        };
+    manager_config.raft_snapshot_timeout_ms = 5000;
+
+    themisdb::sharding::RaftShardManager manager(manager_config);
+    ASSERT_TRUE(manager.initializeShard(kRaftGroup, {"node1", "node2"}));
+    ASSERT_TRUE(manager.startShard(kRaftGroup));
+    const auto leader = manager.getRaftInstance(kRaftGroup);
+    ASSERT_NE(leader, nullptr);
+    const auto election_deadline = std::chrono::steady_clock::now() + 5s;
+    while (!leader->isLeader() && std::chrono::steady_clock::now() < election_deadline) {
+        std::this_thread::sleep_for(10ms);
+    }
+    ASSERT_TRUE(leader->isLeader());
+
+    ASSERT_TRUE(manager.proposeWrite(kRaftGroup, "before-snapshot").get());
+    const auto first_entry = leader->getRaftState().getLog().getEntry(1);
+    ASSERT_TRUE(first_entry.has_value());
+    ASSERT_TRUE(source_snapshots->createAndInstall(
+        leader->getRaftState(), first_entry->index, first_entry->term,
+        std::vector<uint8_t>{'b', 'o', 'u', 'n', 'd', 'e', 'd'}));
+
+    server.reset();
+    follower.reset();
+    receiver_snapshots.reset();
+    std::error_code error;
+    std::filesystem::remove(follower_journal, error);
+    ASSERT_FALSE(error);
+    follower = std::make_shared<themisdb::sharding::RaftConsensus>(follower_config);
+    themisdb::sharding::RaftSnapshotManager::Config fresh_receiver_snapshot_config;
+    fresh_receiver_snapshot_config.snapshot_directory =
+        (root.path / "receiver-snapshots-fresh").string();
+    receiver_snapshots =
+        std::make_shared<themisdb::sharding::RaftSnapshotManager>(
+            fresh_receiver_snapshot_config);
+    server = make_server();
+    ASSERT_TRUE(server->start());
+
+    (void)manager.proposeWrite(kRaftGroup, "requires-snapshot").get();
+    ASSERT_TRUE(manager.proposeWrite(kRaftGroup, "after-snapshot").get());
+
+    EXPECT_GE(installs.load(), 1);
+    EXPECT_EQ(follower->getRaftState().getSnapshotIndex(), first_entry->index);
+    EXPECT_EQ(follower->getRaftState().getSnapshotTerm(), first_entry->term);
+    ASSERT_TRUE(receiver_snapshots->loadSnapshot(first_entry->index).has_value());
+    const auto committed = leader->getRaftState().getLog().getCommitIndex();
+    ASSERT_GE(committed, 2u);
+    const auto follower_entry = follower->getRaftState().getLog().getEntry(committed);
+    ASSERT_TRUE(follower_entry.has_value());
+    EXPECT_EQ(follower_entry->command, "after-snapshot");
 }
 
 TEST(RaftPeerGrpc, VolatileFollowerCannotGrantVoteOrAppendAck) {

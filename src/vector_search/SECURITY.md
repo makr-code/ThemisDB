@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-11-11"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -24,15 +24,19 @@ the integrating service is responsible for access control.
 
 ## Source-supported controls
 
-- Index initialization requires a non-empty namespace and positive dimension.
-- `searchKnn()` validates query dimension. Batch and MVCC entity-write overloads
-  validate vector dimension; direct-commit `addEntity()` currently does not.
-- The source does not establish that NaN/Inf input values are rejected.
+- Index initialization requires a non-empty namespace, positive dimension,
+  and positive HNSW tuning values.
+- Direct and manager-owned batch writes validate the `embedding` field and
+  dimension and reject non-finite values. External batch/MVCC writes reject
+  before mutation. Retained overload-level execution evidence remains open.
+- KNN, filtered KNN, and radius searches reject dimension mismatch and
+  non-finite query values.
 - Optional index encryption controls and an audit-logger hook are exposed by
   `VectorIndexManager`.
 - Save/load and configuration methods expose status failures for their
-  documented error cases; optional-backend shutdown failures may be logged
-  without being propagated, and unsupported backends can follow fallback paths.
+  documented error cases; selected but unavailable advanced backends and
+  advanced-index load/init failures return errors rather than silently falling
+  back. Shutdown save failures remain explicitly reported through `Status`.
 
 These interfaces do not establish that encryption is enabled in a deployment,
 that key management is configured securely, or that audit events are retained.
@@ -41,8 +45,9 @@ Those are deployment responsibilities and require separate evidence.
 ## Risks and required handling
 
 - **Malformed or mismatched vectors:** check operation status and reject
-  failed writes or searches. Until the direct-commit dimension gap is resolved,
-  validate vector lengths in the caller or use a dimension-checking overload.
+  failed writes or searches. The runtime validates supported direct and
+  manager-owned paths, but the caller must still check every returned `Status`.
+  Keep caller-side schema checks for defense in depth.
 - **Optional backend mismatch:** confirm build support and configuration before
   enabling advanced indexing.
 - **Persisted index state:** validate save/load and recovery behavior for the
@@ -57,8 +62,8 @@ Those are deployment responsibilities and require separate evidence.
 The in-process flat-index stress/soak fixtures do not validate production
 encryption, authorization, persistence, or backend security behavior. A security
 review and deployment-specific validation are required before making security
-assurance claims. The 2026-11-11 focused CTest invocation found no registered
-tests in this checkout and therefore provides no security validation evidence.
+assurance claims. A CTest preset with tests disabled provides no security
+validation evidence.
 
 ## References
 

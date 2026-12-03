@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-02-21"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -22,6 +22,13 @@ Exact model backend not verifiable from final document text alone. -->
 
 The source contains adaptive L1/L2/L3 query caching, exact-key semantic caching, embedding similarity caching, warmup/prefetch, tenant-aware paths, and asynchronous distributed coordination/replication. `EmbeddingCache` initializes `VectorIndexManager` when configured; if index initialization is unavailable, query falls back to a linear in-memory scan. Tenant isolation is opt-in in `AdaptiveQueryCache::Config`, while authorization, freshness, and write/invalidation ordering remain caller responsibilities.
 
+Source review 2026-12-02 found that L1/L2 tenant-aware reads use
+`tenant:<tenant_id>:<fingerprint>`, while the inspected L3 RocksDB
+read/write helpers use `query_cache:<fingerprint>` without tenant-key
+composition in that boundary. This is not documented as a tenant-safe L3
+contract; callers must not infer cross-tenant isolation from a tenant-aware
+L1/L2 result or from an enabled cache configuration alone.
+
 Implementation and focused test coverage are substantial, but release-validation maturity is incomplete: the cache benchmark runbook documents a gap in aggregating three benchmark outputs and mapping all manifest metrics, and the manifest's claim that the embedding index is a stub is not supported by the current implementation. No cache tests or benchmarks were run for issue `#7406`; the latest module roadmap evidence still records a RocksDB configure dependency block. Treat performance gates as unverified until the planned evidence is captured.
 
 ## In Progress
@@ -32,6 +39,23 @@ These are refinements of Wave 2 and Wave 5, not new claims of implementation.
 Owners identify the modules that must agree on direct typed boundaries; no
 universal cache service or result envelope is required. Evidence and
 activation limits are in the [functional paths](ARCHITECTURE.md#functional-cache-paths-and-publication-boundaries-source-review-2026-11-30).
+
+- [ ] **CACHE-FUNC-05 — Prove AdaptiveQueryCache L3 tenant-key isolation**
+  (Target: v2.5.0; owners: cache and query/server; files:
+  `src/cache/adaptive_query_cache.cpp`, `include/cache/adaptive_query_cache.h`,
+  `src/query/query_cache_manager.cpp`, `src/server/http_server.cpp`,
+  `tests/cache/`).
+  Canonicalize tenant scope at every tier. L3 RocksDB keys must use the same
+  tenant-qualified namespace as L1/L2 when tenant isolation is enabled,
+  or the implementation must establish and document a separate fail-closed
+  caller contract. An already tenant-qualified fingerprint must not create
+  double-qualification or compatibility ambiguity.
+  - **Acceptance:** enabled-isolation cross-tenant get/put/eviction/PII
+    invalidation and L3 restart tests cannot return or delete another tenant's
+    entry; disabled-isolation behavior is explicitly global and not used for
+    tenant-owned data; stale fill after mutation/clear cannot repopulate after
+    invalidation; key construction and deleted counts are checked in real
+    RocksDB fixtures. Cache benchmark hits are not isolation evidence.
 
 - [ ] **CACHE-FUNC-01 — Isolate semantic-cache storage and cleanup** (Target:
   v2.5.0; owners: cache and storage/server; files:

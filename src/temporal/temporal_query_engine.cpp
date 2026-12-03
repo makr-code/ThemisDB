@@ -362,43 +362,11 @@ std::vector<VersionedDocument> TemporalQueryEngine::queryAsOfWithIndex(
     Timestamp as_of,
     const std::vector<RowFilter>& filters) {
 
-    // Use the temporal index to identify candidate keys whose period contains
-    // as_of, then fetch only those rows from the table (version pruning).
-    auto candidates = index.queryPoint(as_of);
-
-    if (candidates.empty()) {
-        // An empty candidate list from a populated index means there are
-        // genuinely no rows that contain as_of — return an empty result rather
-        // than silently performing an O(n) full scan.  Only fall back to a
-        // full scan when the index itself has no entries (uninitialized /
-        // not yet populated), because in that case the index cannot be trusted
-        // to answer the query correctly.
-        if (index.size() == 0) {
-            return queryAsOf(table, as_of, filters);
-        }
-        return {};
-    }
-
-    std::vector<VersionedDocument> result = {};
-
-    result.reserve(candidates.size());
-
-    // Build a narrow range [as_of, as_of+1) to limit the history scan per key.
-    // Guard against overflow: when as_of is the max sentinel the range [as_of, kMaxTimestamp)
-    // is equivalent for the contains() check that follows.
-    Timestamp range_end = (as_of < kMaxTimestamp) ? as_of + 1 : kMaxTimestamp;
-
-    for (const auto& entry : candidates) {
-        auto versions = table.getHistoryInRange(entry.key, {as_of, range_end});
-        for (auto& v : versions) {
-            if (v.sys_time.contains(as_of)) {
-                if (filters.empty() || matchesFilters(v, filters)) {
-                    result.push_back(std::move(v));
-                }
-            }
-        }
-    }
-    return result;
+    // The externally populated index has no source generation or invalidation
+    // token. It therefore cannot establish completeness. Fail safe to the
+    // authoritative table view instead of returning a partial result.
+    (void)index;
+    return queryAsOf(table, as_of, filters);
 }
 
 // ============================================================================

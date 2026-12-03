@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -27,7 +27,7 @@ Relevant contracts:
 ## Data flow
 
 1. `ContentToolboxBridge::ingest` sends raw bytes through `ContentManager::ingestRawBlob` and retrieves assembled text.
-2. If no text is available, the bridge returns success with the stored content identifiers and skips toolbox enrichment.
+2. If no text is available, the bridge retains the stored content identifiers, returns legacy `ok=true`, and explicitly marks `degraded=true` with `kNoData` extraction state.
 3. For available text, the bridge calls `extractEntitySet`; its `chunks` become `BridgeResult::vectors`.
 4. If a vector writer was configured and the vector list is non-empty, the bridge calls `writeVectors`.
 5. A vector-sink failure increments `vectorWriteFailuresTotal()` and is logged, but is a soft failure: the bridge result can still have `ok == true`. Check the sink-failure counter as well as `ok`.
@@ -37,7 +37,7 @@ The corresponding implementation is [`content_toolbox_bridge.cpp`](./content_too
 ## Integration invariants
 
 - Treat `BridgeResult::vectors` as workflow output, not proof that vectors were durably persisted.
-- `sinks_written` is true if at least one configured graph or vector sink write succeeds; it does not mean every configured sink succeeded.
+- `sinks_written` is the legacy OR-of-success flag. Inspect `degraded`, `graph_write`, and `vector_write`; graph nodes and relations are attempted as one graph stage, and independent stores provide no rollback.
 - An absent vector writer is permitted. In that case the bridge may return vector records without persisting them through that sink.
 - Empty or unextractable text can produce an `ok` result with no vectors. Distinguish this from sink failure using result fields and the bridge's separate counters.
 - The bridge does not validate compatibility between an embedding model and the vector index. The integrating service must enforce its own model/version/dimension and collection-schema contract.

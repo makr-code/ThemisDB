@@ -3,6 +3,7 @@
 #include "stable_diffusion/sd_generator.h"
 #include "stable_diffusion/sd_plugin.h"
 
+#include <limits>
 #include <vector>
 
 using namespace themis::imggen;
@@ -21,6 +22,8 @@ TEST(StableDiffusionImageGeneration, GeneratesNonEmptyPngForSimplePrompt) {
     EXPECT_EQ(image.height, 1);
     EXPECT_EQ(image.seed_used, 7ULL);
     EXPECT_FALSE(image.prompt_hash.empty());
+    EXPECT_EQ(plugin.getBackendMode(), "test");
+    EXPECT_TRUE(plugin.isDegraded());
 }
 
 TEST(StableDiffusionImageGeneration, GenerateBatchReturnsSameNumberOfResultsAsInputs) {
@@ -86,6 +89,34 @@ TEST(StableDiffusionImageGeneration, InvalidDimensionsAreRejectedBeforeEncoding)
     EXPECT_EQ(image.error_message, "invalid image dimensions");
 }
 
+TEST(StableDiffusionImageGeneration, UnsupportedSamplerFailsBeforeGeneration) {
+    SDPlugin plugin(std::make_unique<InMemorySDGenerator>(), SDPromptSanitizer({}));
+    ASSERT_TRUE(plugin.initialize("", {}));
+
+    SDGenerationConfig cfg;
+    cfg.sampler = "unknown_sampler";
+    const auto image = plugin.generate("valid prompt", cfg);
+
+    EXPECT_FALSE(image.success);
+    EXPECT_EQ(image.error_message, "unsupported sampler");
+}
+
+TEST(StableDiffusionImageGeneration, StubRejectsUnsupportedControlNetRequest) {
+    SDPlugin plugin(std::make_unique<SDStubGenerator>(), SDPromptSanitizer({}));
+    ASSERT_TRUE(plugin.initialize("", {}));
+
+    SDGenerationConfig cfg;
+    cfg.control_image_rgb = {0, 0, 0};
+    cfg.control_width = 1;
+    cfg.control_height = 1;
+    const auto image = plugin.generate("valid prompt", cfg);
+
+    EXPECT_FALSE(image.success);
+    EXPECT_EQ(image.error_message, "backend does not support ControlNet");
+    EXPECT_EQ(plugin.getBackendMode(), "stub");
+    EXPECT_TRUE(plugin.isDegraded());
+}
+
 TEST(StableDiffusionImageGeneration, Img2ImgInputUsesExistingImageWhenProvided) {
     auto generator = std::make_unique<InMemorySDGenerator>();
     generator->setNextPixels({10, 20, 30, 40, 50, 60}, 2, 1, 90);
@@ -104,6 +135,38 @@ TEST(StableDiffusionImageGeneration, Img2ImgInputUsesExistingImageWhenProvided) 
     EXPECT_EQ(image.width, 2);
     EXPECT_EQ(image.height, 1);
     EXPECT_EQ(image.seed_used, 90ULL);
+}
+
+TEST(StableDiffusionImageGeneration, Img2ImgRejectsUnsupportedMaskAndInvalidStrength) {
+    SDPlugin plugin(std::make_unique<InMemorySDGenerator>(), SDPromptSanitizer({}));
+    ASSERT_TRUE(plugin.initialize("", {}));
+
+    Img2ImgConfig cfg;
+    cfg.input_image_rgb = {0, 0, 0};
+    cfg.input_width = 1;
+    cfg.input_height = 1;
+    cfg.mask_rgb = {255, 255, 255};
+
+    const auto masked = plugin.generateImg2Img("valid prompt", cfg);
+    EXPECT_FALSE(masked.success);
+    EXPECT_EQ(masked.error_message, "img2img masks are not supported");
+
+    cfg.mask_rgb.clear();
+    cfg.strength = std::numeric_limits<float>::quiet_NaN();
+    const auto invalid_strength = plugin.generateImg2Img("valid prompt", cfg);
+    EXPECT_FALSE(invalid_strength.success);
+    EXPECT_EQ(invalid_strength.error_message, "invalid img2img strength");
+}
+
+TEST(StableDiffusionImageGeneration, GeneratorCannotReturnTrailingRgbBytes) {
+    auto generator = std::make_unique<InMemorySDGenerator>();
+    generator->setNextPixels({0, 0, 0, 255}, 1, 1);
+    SDPlugin plugin(std::move(generator), SDPromptSanitizer({}));
+    ASSERT_TRUE(plugin.initialize("", {}));
+
+    const auto image = plugin.generate("valid prompt", SDGenerationConfig{});
+    EXPECT_FALSE(image.success);
+    EXPECT_EQ(image.error_message, "generator returned invalid RGB buffer size");
 }
 
 TEST(StableDiffusionImageGeneration, ControlNetSettingsFlowToGenerator) {

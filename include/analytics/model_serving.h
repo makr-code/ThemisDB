@@ -22,7 +22,10 @@
  *   - Batch inference (predictBatch)
  *   - Class-probability output (predictProba, classification only)
  *   - Per-model health metrics (prediction count, latency percentiles)
- *   - Metadata serialization via AutoMLModel (not an inference-ready snapshot)
+ *   - Versioned AutoML snapshots restore supported trained-model state,
+ *     including KNN classification and regression
+ *   - KNN snapshots include the normalized training matrix and targets, so
+ *     payload size grows with training-set cardinality
  *   - Configurable registry capacity and latency-tracking window
  *
  * Thread-safety:
@@ -236,8 +239,13 @@ public:
      * @throws std::invalid_argument if integrity policy requires an explicit digest or
      *         the name or version is empty.
      * @throws std::runtime_error if the snapshot has no trained model or registration fails.
-     * @note Current AutoML snapshots contain metadata only and are rejected; failure leaves
-     *       existing registry entries unchanged. Parsing errors may also propagate.
+     * @note Trained linear-regression, logistic-regression, decision-tree,
+     *       random-forest, KNN, and regression or binary-classification
+     *       gradient-boosting snapshots are inference-ready. KNN snapshots
+     *       restore their saved normalized training rows and targets. Other
+     *       algorithms and legacy metadata-only snapshots are rejected;
+     *       failure leaves existing registry entries unchanged. Parsing
+     *       errors may propagate.
      */
     void loadModel(const std::string& name,
                    const std::string& version,
@@ -252,8 +260,14 @@ public:
      * @throws std::invalid_argument if the digest is absent or malformed, or the name
      *         or version is empty.
      * @throws std::runtime_error on a digest mismatch, missing trained model or registration failure.
-     * @note Current AutoML snapshots contain metadata only and are rejected even with a
-     *       matching digest; failure leaves existing entries unchanged. Parsing errors may propagate.
+     * @note Trained linear-regression, logistic-regression, decision-tree,
+     *       random-forest, KNN, and regression or binary-classification
+     *       gradient-boosting snapshots are inference-ready after digest
+     *       verification. KNN snapshots restore their saved normalized
+     *       training rows and targets. Other algorithms and legacy
+     *       metadata-only snapshots are rejected even with a matching digest;
+     *       failure leaves existing entries unchanged. Parsing errors may
+     *       propagate.
      */
     void loadModel(const std::string& name,
                    const std::string& version,

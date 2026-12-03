@@ -87,6 +87,10 @@ public:
      *         invalid limits, malformed/ambiguous metadata, invalid UTF-8
      *         frontmatter, size limits, duplicate names, unsafe paths, or
      *         filesystem failures.
+     * @note Limit validation, including overflow of the combined manifest
+     *       limit, occurs even if the configured roots contain no packages.
+     *       Each published descriptor's metadata and revision digest are
+     *       derived from the same bounded manifest read.
      */
     [[nodiscard]] ::themis::Result<std::size_t> refresh();
 

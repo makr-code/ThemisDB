@@ -51,9 +51,11 @@
  *     GraphQLAqlResolverFactory wires QueryEngine resolvers into a
  *     graphql::ExecutionContext so that:
  *       query  { aql(query: "FOR d IN docs RETURN d") }
- *       mutation { aqlMutation(query: "INSERT {x:1} INTO docs") }
  *       query  { apiVersion schemaVersion }
- *     all execute real AQL and return typed JSON.
+ *     aql executes through the QueryEngine and returns typed JSON.
+ *     aqlMutation is currently declared in the GraphQL Mutation schema but
+ *     aliases the same query resolver; it does not dispatch transaction-block
+ *     DML or establish mutation persistence.
  *
  *   Layer 2 – Cost model bridge
  *     GraphQLComplexityEstimator scores a GraphQL document using the same
@@ -64,7 +66,7 @@
  * Cost scoring rules (additive):
  *   - Every selected field:       +1
  *   - Every argument on a field:  +0.5
- *   - aql / aqlMutation field:    +50  (full AQL execution)
+ *   - aql / aqlMutation field:    +50  (query resolver cost surcharge)
  *   - Depth multiplier per level: × depth (1-based)
  *
  * AQL resource limits derived from score:

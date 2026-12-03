@@ -52,11 +52,15 @@
  *     sample and measure the change in model output.  Normalised to sum to 1.
  *
  * Serialisation:
- *   - Simple key=value; text format (mirrors anomaly_detection.cpp).
+ *   - Key/value metadata with versioned JSON inference snapshots for supported
+ *     trained-model algorithms.
  */
 
 #include "analytics/automl.h"
 
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <fstream>
@@ -1312,7 +1316,11 @@ struct KNNModel : ModelBase {
             dists.emplace_back(l2sq(x, X_train[i]), static_cast<int>(i));
         }
         size_t kk = std::min(static_cast<size_t>(k), dists.size());
-        std::nth_element(dists.begin(), dists.begin() + static_cast<ptrdiff_t>(kk), dists.end());
+        if (kk < dists.size()) {
+            std::nth_element(dists.begin(),
+                             dists.begin() + static_cast<ptrdiff_t>(kk),
+                             dists.end());
+        }
         dists.resize(kk);
         return dists;
     }
@@ -2176,20 +2184,694 @@ std::string AutoMLModel::exportONNX(const std::string &path) const {
     return ""; // success
 }
 
+namespace {
+
+bool validDecisionTreeState(const DecisionTree& tree,
+                            std::size_t feature_count,
+                            const std::vector<std::string>& labels,
+                            AutoMLTask task) {
+    if (tree.nodes.empty() ||
+        tree.nodes.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
+        feature_count == 0 || tree.max_depth < 0 || tree.min_samples_leaf < 1 ||
+        tree.is_classifier != (task == AutoMLTask::CLASSIFICATION)) {
+        return false;
+    }
+
+    if (tree.is_classifier) {
+        if (tree.n_classes < 2 ||
+            static_cast<std::size_t>(tree.n_classes) != labels.size() ||
+            std::set<std::string>(labels.begin(), labels.end()).size() != labels.size()) {
+            return false;
+        }
+    } else if (tree.n_classes != 1 || !labels.empty()) {
+        return false;
+    }
+
+    std::vector<std::size_t> incoming(tree.nodes.size(), 0);
+    std::vector<std::size_t> depths(tree.nodes.size(), 0);
+    std::vector<bool> reachable(tree.nodes.size(), false);
+    reachable.front() = true;
+
+    for (std::size_t i = 0; i < tree.nodes.size(); ++i) {
+        const auto& node = tree.nodes[i];
+        if (!std::isfinite(node.threshold) || !std::isfinite(node.leaf_value)) {
+            return false;
+        }
+        for (const auto probability : node.class_probs) {
+            if (!std::isfinite(probability) || probability < 0.0 || probability > 1.0) {
+                return false;
+            }
+        }
+
+        if (node.is_leaf) {
+            if (node.feature != -1 || node.left != -1 || node.right != -1) {
+                return false;
+            }
+            if (tree.is_classifier) {
+                if (node.class_probs.size() != static_cast<std::size_t>(tree.n_classes) ||
+                    node.leaf_value < 0.0 ||
+                    node.leaf_value >= static_cast<double>(tree.n_classes) ||
+                    std::floor(node.leaf_value) != node.leaf_value) {
+                    return false;
+                }
+                double probability_sum = 0.0;
+                std::size_t majority_class = 0;
+                for (std::size_t class_index = 0; class_index < node.class_probs.size(); ++class_index) {
+                    probability_sum += node.class_probs[class_index];
+                    if (node.class_probs[class_index] >
+                        node.class_probs[majority_class]) {
+                        majority_class = class_index;
+                    }
+                }
+                if (std::abs(probability_sum - 1.0) > 1e-6 ||
+                    static_cast<std::size_t>(node.leaf_value) != majority_class) {
+                    return false;
+                }
+            } else if (!node.class_probs.empty()) {
+                return false;
+            }
+            continue;
+        }
+
+        if (!node.class_probs.empty() ||
+            node.feature < 0 ||
+            static_cast<std::size_t>(node.feature) >= feature_count ||
+            node.left <= static_cast<int>(i) ||
+            node.right <= static_cast<int>(i) ||
+            node.left == node.right ||
+            static_cast<std::size_t>(node.left) >= tree.nodes.size() ||
+            static_cast<std::size_t>(node.right) >= tree.nodes.size()) {
+            return false;
+        }
+
+        for (const int child : {node.left, node.right}) {
+            const auto child_index = static_cast<std::size_t>(child);
+            if (++incoming[child_index] != 1) {
+                return false;
+            }
+            reachable[child_index] = reachable[i];
+            depths[child_index] = depths[i] + 1;
+        }
+        if (depths[i] >= static_cast<std::size_t>(tree.max_depth)) {
+            return false;
+        }
+    }
+
+    if (incoming.front() != 0) {
+        return false;
+    }
+    for (std::size_t i = 1; i < incoming.size(); ++i) {
+        if (incoming[i] != 1) {
+            return false;
+        }
+    }
+    return std::all_of(reachable.begin(), reachable.end(),
+                       [](bool value) { return value; });
+}
+
+nlohmann::json serializeDecisionTreeState(const DecisionTree& tree) {
+    using Json = nlohmann::json;
+    Json nodes = Json::array();
+    nodes.get_ref<Json::array_t&>().reserve(tree.nodes.size());
+    for (const auto& node : tree.nodes) {
+        nodes.push_back(Json{
+            {"is_leaf", node.is_leaf},
+            {"feature", node.feature},
+            {"threshold", node.threshold},
+            {"leaf_value", node.leaf_value},
+            {"class_probs", node.class_probs},
+            {"left", node.left},
+            {"right", node.right}
+        });
+    }
+
+    return Json{
+        {"nodes", std::move(nodes)},
+        {"max_depth", tree.max_depth},
+        {"min_samples_leaf", tree.min_samples_leaf},
+        {"is_classifier", tree.is_classifier},
+        {"n_classes", tree.n_classes}
+    };
+}
+
+DecisionTree deserializeDecisionTreeState(const nlohmann::json& state) {
+    if (!state.is_object()) {
+        throw std::invalid_argument(
+            "AutoMLModel::deserialize: invalid decision-tree state");
+    }
+
+    DecisionTree tree;
+    tree.max_depth = state.at("max_depth").get<int>();
+    tree.min_samples_leaf = state.at("min_samples_leaf").get<int>();
+    tree.is_classifier = state.at("is_classifier").get<bool>();
+    tree.n_classes = state.at("n_classes").get<int>();
+
+    const auto& nodes_json = state.at("nodes");
+    if (!nodes_json.is_array()) {
+        throw std::invalid_argument(
+            "AutoMLModel::deserialize: invalid decision-tree nodes");
+    }
+    tree.nodes.reserve(nodes_json.size());
+    for (const auto& node_json : nodes_json) {
+        if (!node_json.is_object()) {
+            throw std::invalid_argument(
+                "AutoMLModel::deserialize: invalid decision-tree node");
+        }
+        TreeNode node;
+        node.is_leaf = node_json.at("is_leaf").get<bool>();
+        node.feature = node_json.at("feature").get<int>();
+        node.threshold = node_json.at("threshold").get<double>();
+        node.leaf_value = node_json.at("leaf_value").get<double>();
+        node.class_probs =
+            node_json.at("class_probs").get<std::vector<double>>();
+        node.left = node_json.at("left").get<int>();
+        node.right = node_json.at("right").get<int>();
+        tree.nodes.push_back(std::move(node));
+    }
+    return tree;
+}
+
+bool validRandomForestState(const RFModel& forest,
+                            std::size_t feature_count,
+                            const std::vector<std::string>& labels,
+                            AutoMLTask task) {
+    if (forest.trees.empty() ||
+        forest.is_classifier != (task == AutoMLTask::CLASSIFICATION)) {
+        return false;
+    }
+    if (forest.is_classifier) {
+        if (forest.n_classes < 2 ||
+            static_cast<std::size_t>(forest.n_classes) != labels.size() ||
+            std::set<std::string>(labels.begin(), labels.end()).size() != labels.size()) {
+            return false;
+        }
+    } else if (forest.n_classes != 1 || !labels.empty()) {
+        return false;
+    }
+
+    return std::all_of(forest.trees.begin(), forest.trees.end(),
+                       [&](const DecisionTree& tree) {
+                           return validDecisionTreeState(
+                               tree, feature_count, labels, task);
+                       });
+}
+
+bool validGradientBoostingState(const GBModel& booster,
+                                std::size_t feature_count,
+                                const std::vector<std::string>& labels,
+                                AutoMLTask task) {
+    if (booster.stages.empty() || feature_count == 0 ||
+        !std::isfinite(booster.base_value) ||
+        booster.is_classifier != (task == AutoMLTask::CLASSIFICATION)) {
+        return false;
+    }
+
+    if (booster.is_classifier) {
+        if (booster.n_classes != 2 || labels.size() != 2 ||
+            std::set<std::string>(labels.begin(), labels.end()).size() != 2) {
+            return false;
+        }
+    } else if (booster.n_classes != 1 || !labels.empty()) {
+        return false;
+    }
+
+    return std::all_of(
+        booster.stages.begin(), booster.stages.end(),
+        [&](const GBModel::Stage& stage) {
+            return std::isfinite(stage.lr) && stage.lr > 0.0 &&
+                   validDecisionTreeState(
+                       stage.tree, feature_count, {}, AutoMLTask::REGRESSION);
+        });
+}
+
+bool validKNNState(const KNNModel& knn,
+                   std::size_t feature_count,
+                   const std::vector<std::string>& labels,
+                   AutoMLTask task) {
+    if (knn.X_train.empty() ||
+        knn.X_train.size() >
+            static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
+        feature_count == 0 || knn.k < 1 ||
+        knn.is_classifier != (task == AutoMLTask::CLASSIFICATION) ||
+        knn.y_cls.size() != knn.X_train.size() ||
+        knn.y_reg.size() != knn.X_train.size()) {
+        return false;
+    }
+
+    if (!std::all_of(knn.X_train.begin(), knn.X_train.end(),
+                     [feature_count](const std::vector<double>& row) {
+                         return row.size() == feature_count &&
+                                std::all_of(row.begin(), row.end(),
+                                            [](double value) {
+                                                return std::isfinite(value);
+                                            });
+                     }) ||
+        !std::all_of(knn.y_reg.begin(), knn.y_reg.end(),
+                     [](double value) { return std::isfinite(value); })) {
+        return false;
+    }
+
+    if (knn.is_classifier) {
+        return knn.n_classes >= 1 &&
+               static_cast<std::size_t>(knn.n_classes) == labels.size() &&
+               std::set<std::string>(labels.begin(), labels.end()).size() ==
+                   labels.size() &&
+               std::all_of(knn.y_cls.begin(), knn.y_cls.end(),
+                           [&knn](int label) {
+                               return label >= 0 && label < knn.n_classes;
+                           });
+    }
+
+    return knn.n_classes == 1 && labels.empty() &&
+           std::all_of(knn.y_cls.begin(), knn.y_cls.end(),
+                       [](int label) { return label == 0; });
+}
+
+bool validLogisticRegressionState(
+    const LogisticRegression& logistic,
+    std::size_t feature_count,
+    const std::vector<std::string>& labels,
+    AutoMLTask task) {
+    if (feature_count == 0 || logistic.n_classes < 2 ||
+        logistic.W.size() != static_cast<std::size_t>(logistic.n_classes) ||
+        logistic.b.size() != static_cast<std::size_t>(logistic.n_classes) ||
+        !std::isfinite(logistic.lr) || logistic.lr <= 0.0 ||
+        !std::isfinite(logistic.l2) || logistic.l2 < 0.0 ||
+        logistic.max_epochs < 1 || logistic.batch_size < 1) {
+        return false;
+    }
+
+    if (task == AutoMLTask::CLASSIFICATION) {
+        if (labels.size() != static_cast<std::size_t>(logistic.n_classes) ||
+            std::set<std::string>(labels.begin(), labels.end()).size() != labels.size()) {
+            return false;
+        }
+    } else if (task != AutoMLTask::REGRESSION ||
+               logistic.n_classes != 2 || !labels.empty()) {
+        return false;
+    }
+
+    for (std::size_t class_index = 0;
+         class_index < static_cast<std::size_t>(logistic.n_classes);
+         ++class_index) {
+        if (logistic.W[class_index].size() != feature_count ||
+            !std::all_of(logistic.W[class_index].begin(),
+                         logistic.W[class_index].end(),
+                         [](double value) { return std::isfinite(value); }) ||
+            !std::isfinite(logistic.b[class_index])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
 std::string AutoMLModel::serialize() const {
-    std::lock_guard<std::recursive_mutex> lk(impl_->access_mutex);
-    // Minimal serialisation: stores metadata only (not the full model weights)
+    auto& impl = checkedImpl();
+    std::lock_guard<std::recursive_mutex> lk(impl.access_mutex);
+
+    using Json = nlohmann::json;
+    std::optional<Json> model_snapshot;
+    std::string snapshot_format;
+    bool snapshot_includes_label_classes = false;
+    if (impl.model && impl.algo == ModelAlgorithm::LINEAR_REGRESSION) {
+        if (impl.task != AutoMLTask::REGRESSION) {
+            throw std::logic_error(
+                "AutoMLModel::serialize: linear regression model has a non-regression task");
+        }
+
+        const auto* linear_model = dynamic_cast<const LinRegModel*>(impl.model.get());
+        if (linear_model == nullptr) {
+            throw std::logic_error(
+                "AutoMLModel::serialize: model algorithm does not match its implementation");
+        }
+
+        const auto feature_count = impl.feat_names.size();
+        const auto& linear = linear_model->lr;
+        const auto values_are_finite = [](const std::vector<double>& values) {
+            return std::all_of(values.begin(), values.end(),
+                               [](double value) { return std::isfinite(value); });
+        };
+        if (feature_count == 0 || linear.w.size() < 2 ||
+            linear.w.size() - 1 != feature_count ||
+            impl.scaler.mean.size() != feature_count ||
+            impl.scaler.std_dev.size() != feature_count ||
+            !std::isfinite(linear.l2) || linear.l2 < 0.0 ||
+            !values_are_finite(linear.w) ||
+            !values_are_finite(impl.scaler.mean) ||
+            !values_are_finite(impl.scaler.std_dev) ||
+            std::any_of(impl.scaler.std_dev.begin(), impl.scaler.std_dev.end(),
+                        [](double value) { return value <= 0.0; })) {
+            throw std::logic_error(
+                "AutoMLModel::serialize: trained linear regression state is inconsistent");
+        }
+        if (impl.use_poly) {
+            if (feature_count % 2 != 0) {
+                throw std::logic_error(
+                    "AutoMLModel::serialize: polynomial feature state has an invalid dimension");
+            }
+            const auto raw_feature_count = feature_count / 2;
+            for (std::size_t i = 0; i < raw_feature_count; ++i) {
+                if (impl.feat_names[i + raw_feature_count] != impl.feat_names[i] + "^2") {
+                    throw std::logic_error(
+                        "AutoMLModel::serialize: polynomial feature names are inconsistent");
+                }
+            }
+        }
+        for (const auto& [name, importance] : impl.feat_importance) {
+            (void)name;
+            if (!std::isfinite(importance)) {
+                throw std::logic_error(
+                    "AutoMLModel::serialize: feature importance contains a non-finite value");
+            }
+        }
+
+        snapshot_format = "themisdb.automl.linear-regression";
+        model_snapshot = Json{
+            {"format", "themisdb.automl.linear-regression"},
+            {"version", 1},
+            {"weights", linear.w},
+            {"l2", linear.l2},
+            {"feature_names", impl.feat_names},
+            {"use_poly", impl.use_poly},
+            {"scaler_mean", impl.scaler.mean},
+            {"scaler_std_dev", impl.scaler.std_dev},
+            {"feature_importance", impl.feat_importance}
+        };
+    } else if (impl.model &&
+               impl.algo == ModelAlgorithm::LOGISTIC_REGRESSION) {
+        const auto* logistic_model =
+            dynamic_cast<const LRModel*>(impl.model.get());
+        if (logistic_model == nullptr) {
+            throw std::logic_error(
+                "AutoMLModel::serialize: model algorithm does not match its implementation");
+        }
+
+        const auto& logistic = logistic_model->lr;
+        const auto feature_count = impl.feat_names.size();
+        if (impl.scaler.mean.size() != feature_count ||
+            impl.scaler.std_dev.size() != feature_count ||
+            feature_count == 0 ||
+            !std::all_of(impl.scaler.mean.begin(), impl.scaler.mean.end(),
+                         [](double value) { return std::isfinite(value); }) ||
+            !std::all_of(impl.scaler.std_dev.begin(), impl.scaler.std_dev.end(),
+                         [](double value) { return std::isfinite(value) && value > 0.0; }) ||
+            (impl.use_poly &&
+             (feature_count % 2 != 0 ||
+              !std::equal(impl.feat_names.begin(),
+                          impl.feat_names.begin() +
+                              static_cast<std::ptrdiff_t>(feature_count / 2),
+                          impl.feat_names.begin() +
+                              static_cast<std::ptrdiff_t>(feature_count / 2),
+                          [](const std::string& base, const std::string& squared) {
+                              return squared == base + "^2";
+                          }))) ||
+            !validLogisticRegressionState(
+                logistic, feature_count, impl.label_enc.classes, impl.task)) {
+            throw std::logic_error(
+                "AutoMLModel::serialize: trained logistic-regression state is inconsistent");
+        }
+        for (const auto& [name, importance] : impl.feat_importance) {
+            (void)name;
+            if (!std::isfinite(importance)) {
+                throw std::logic_error(
+                    "AutoMLModel::serialize: feature importance contains a non-finite value");
+            }
+        }
+
+        snapshot_format = "themisdb.automl.logistic-regression";
+        model_snapshot = Json{
+            {"format", snapshot_format},
+            {"version", 1},
+            {"weights", logistic.W},
+            {"bias", logistic.b},
+            {"n_classes", logistic.n_classes},
+            {"learning_rate", logistic.lr},
+            {"l2", logistic.l2},
+            {"max_epochs", logistic.max_epochs},
+            {"batch_size", logistic.batch_size},
+            {"label_classes", impl.label_enc.classes},
+            {"feature_names", impl.feat_names},
+            {"use_poly", impl.use_poly},
+            {"scaler_mean", impl.scaler.mean},
+            {"scaler_std_dev", impl.scaler.std_dev},
+            {"feature_importance", impl.feat_importance}
+        };
+        snapshot_includes_label_classes = true;
+    } else if (impl.model && impl.algo == ModelAlgorithm::DECISION_TREE) {
+        const auto* tree_model = dynamic_cast<const DTModel*>(impl.model.get());
+        if (tree_model == nullptr) {
+            throw std::logic_error(
+                "AutoMLModel::serialize: model algorithm does not match its implementation");
+        }
+
+        const auto& tree = tree_model->tree;
+        if (impl.scaler.mean.size() != impl.feat_names.size() ||
+            impl.scaler.std_dev.size() != impl.feat_names.size() ||
+            impl.feat_names.empty() ||
+            !std::all_of(impl.scaler.mean.begin(), impl.scaler.mean.end(),
+                         [](double value) { return std::isfinite(value); }) ||
+            !std::all_of(impl.scaler.std_dev.begin(), impl.scaler.std_dev.end(),
+                         [](double value) { return std::isfinite(value) && value > 0.0; }) ||
+            (impl.use_poly &&
+             (impl.feat_names.size() % 2 != 0 ||
+              !std::equal(impl.feat_names.begin(),
+                          impl.feat_names.begin() +
+                              static_cast<std::ptrdiff_t>(impl.feat_names.size() / 2),
+                          impl.feat_names.begin() +
+                              static_cast<std::ptrdiff_t>(impl.feat_names.size() / 2),
+                          [](const std::string& base, const std::string& squared) {
+                              return squared == base + "^2";
+                          }))) ||
+            !validDecisionTreeState(tree, impl.feat_names.size(),
+                                    impl.label_enc.classes, impl.task)) {
+            throw std::logic_error(
+                "AutoMLModel::serialize: trained decision-tree state is inconsistent");
+        }
+        for (const auto& [name, importance] : impl.feat_importance) {
+            (void)name;
+            if (!std::isfinite(importance)) {
+                throw std::logic_error(
+                    "AutoMLModel::serialize: feature importance contains a non-finite value");
+            }
+        }
+
+        snapshot_format = "themisdb.automl.decision-tree";
+        model_snapshot = serializeDecisionTreeState(tree);
+        (*model_snapshot)["format"] = snapshot_format;
+        (*model_snapshot)["version"] = 1;
+        (*model_snapshot)["label_classes"] = impl.label_enc.classes;
+        (*model_snapshot)["feature_names"] = impl.feat_names;
+        (*model_snapshot)["use_poly"] = impl.use_poly;
+        (*model_snapshot)["scaler_mean"] = impl.scaler.mean;
+        (*model_snapshot)["scaler_std_dev"] = impl.scaler.std_dev;
+        (*model_snapshot)["feature_importance"] = impl.feat_importance;
+        snapshot_includes_label_classes = true;
+    } else if (impl.model && impl.algo == ModelAlgorithm::RANDOM_FOREST) {
+        const auto* forest_model = dynamic_cast<const RFModel*>(impl.model.get());
+        if (forest_model == nullptr) {
+            throw std::logic_error(
+                "AutoMLModel::serialize: model algorithm does not match its implementation");
+        }
+
+        const auto& forest = *forest_model;
+        const auto feature_count = impl.feat_names.size();
+        if (impl.scaler.mean.size() != feature_count ||
+            impl.scaler.std_dev.size() != feature_count ||
+            feature_count == 0 ||
+            !std::all_of(impl.scaler.mean.begin(), impl.scaler.mean.end(),
+                         [](double value) { return std::isfinite(value); }) ||
+            !std::all_of(impl.scaler.std_dev.begin(), impl.scaler.std_dev.end(),
+                         [](double value) { return std::isfinite(value) && value > 0.0; }) ||
+            (impl.use_poly &&
+             (feature_count % 2 != 0 ||
+              !std::equal(impl.feat_names.begin(),
+                          impl.feat_names.begin() +
+                              static_cast<std::ptrdiff_t>(feature_count / 2),
+                          impl.feat_names.begin() +
+                              static_cast<std::ptrdiff_t>(feature_count / 2),
+                          [](const std::string& base, const std::string& squared) {
+                              return squared == base + "^2";
+                          }))) ||
+            !validRandomForestState(forest, feature_count,
+                                    impl.label_enc.classes, impl.task)) {
+            throw std::logic_error(
+                "AutoMLModel::serialize: trained random-forest state is inconsistent");
+        }
+        for (const auto& [name, importance] : impl.feat_importance) {
+            (void)name;
+            if (!std::isfinite(importance)) {
+                throw std::logic_error(
+                    "AutoMLModel::serialize: feature importance contains a non-finite value");
+            }
+        }
+
+        Json trees = Json::array();
+        trees.get_ref<Json::array_t&>().reserve(forest.trees.size());
+        for (const auto& tree : forest.trees) {
+            trees.push_back(serializeDecisionTreeState(tree));
+        }
+
+        snapshot_format = "themisdb.automl.random-forest";
+        model_snapshot = Json{
+            {"format", snapshot_format},
+            {"version", 1},
+            {"trees", std::move(trees)},
+            {"is_classifier", forest.is_classifier},
+            {"n_classes", forest.n_classes},
+            {"label_classes", impl.label_enc.classes},
+            {"feature_names", impl.feat_names},
+            {"use_poly", impl.use_poly},
+            {"scaler_mean", impl.scaler.mean},
+            {"scaler_std_dev", impl.scaler.std_dev},
+            {"feature_importance", impl.feat_importance}
+        };
+        snapshot_includes_label_classes = true;
+    } else if (impl.model &&
+               impl.algo == ModelAlgorithm::GRADIENT_BOOSTING) {
+        const auto* booster = dynamic_cast<const GBModel*>(impl.model.get());
+        if (booster == nullptr) {
+            throw std::logic_error(
+                "AutoMLModel::serialize: model algorithm does not match its implementation");
+        }
+
+        const auto feature_count = impl.feat_names.size();
+        if (impl.scaler.mean.size() != feature_count ||
+            impl.scaler.std_dev.size() != feature_count ||
+            feature_count == 0 ||
+            !std::all_of(impl.scaler.mean.begin(), impl.scaler.mean.end(),
+                         [](double value) { return std::isfinite(value); }) ||
+            !std::all_of(impl.scaler.std_dev.begin(), impl.scaler.std_dev.end(),
+                         [](double value) {
+                             return std::isfinite(value) && value > 0.0;
+                         }) ||
+            (impl.use_poly &&
+             (feature_count % 2 != 0 ||
+              !std::equal(impl.feat_names.begin(),
+                          impl.feat_names.begin() +
+                              static_cast<std::ptrdiff_t>(feature_count / 2),
+                          impl.feat_names.begin() +
+                              static_cast<std::ptrdiff_t>(feature_count / 2),
+                          [](const std::string& base, const std::string& squared) {
+                              return squared == base + "^2";
+                          }))) ||
+            !validGradientBoostingState(
+                *booster, feature_count, impl.label_enc.classes, impl.task)) {
+            throw std::logic_error(
+                "AutoMLModel::serialize: trained gradient-boosting state is inconsistent");
+        }
+        for (const auto& [name, importance] : impl.feat_importance) {
+            (void)name;
+            if (!std::isfinite(importance)) {
+                throw std::logic_error(
+                    "AutoMLModel::serialize: feature importance contains a non-finite value");
+            }
+        }
+
+        Json stages = Json::array();
+        stages.get_ref<Json::array_t&>().reserve(booster->stages.size());
+        for (const auto& stage : booster->stages) {
+            stages.push_back(Json{
+                {"learning_rate", stage.lr},
+                {"tree", serializeDecisionTreeState(stage.tree)}
+            });
+        }
+
+        snapshot_format = "themisdb.automl.gradient-boosting";
+        model_snapshot = Json{
+            {"format", snapshot_format},
+            {"version", 1},
+            {"stages", std::move(stages)},
+            {"base_value", booster->base_value},
+            {"is_classifier", booster->is_classifier},
+            {"n_classes", booster->n_classes},
+            {"label_classes", impl.label_enc.classes},
+            {"feature_names", impl.feat_names},
+            {"use_poly", impl.use_poly},
+            {"scaler_mean", impl.scaler.mean},
+            {"scaler_std_dev", impl.scaler.std_dev},
+            {"feature_importance", impl.feat_importance}
+        };
+        snapshot_includes_label_classes = true;
+    } else if (impl.model && impl.algo == ModelAlgorithm::KNN) {
+        const auto* knn = dynamic_cast<const KNNModel*>(impl.model.get());
+        if (knn == nullptr) {
+            throw std::logic_error(
+                "AutoMLModel::serialize: model algorithm does not match its implementation");
+        }
+
+        const auto feature_count = impl.feat_names.size();
+        if (impl.scaler.mean.size() != feature_count ||
+            impl.scaler.std_dev.size() != feature_count ||
+            feature_count == 0 ||
+            !std::all_of(impl.scaler.mean.begin(), impl.scaler.mean.end(),
+                         [](double value) { return std::isfinite(value); }) ||
+            !std::all_of(impl.scaler.std_dev.begin(), impl.scaler.std_dev.end(),
+                         [](double value) {
+                             return std::isfinite(value) && value > 0.0;
+                         }) ||
+            (impl.use_poly &&
+             (feature_count % 2 != 0 ||
+              !std::equal(impl.feat_names.begin(),
+                          impl.feat_names.begin() +
+                              static_cast<std::ptrdiff_t>(feature_count / 2),
+                          impl.feat_names.begin() +
+                              static_cast<std::ptrdiff_t>(feature_count / 2),
+                          [](const std::string& base, const std::string& squared) {
+                              return squared == base + "^2";
+                          }))) ||
+            !validKNNState(*knn, feature_count,
+                           impl.label_enc.classes, impl.task)) {
+            throw std::logic_error(
+                "AutoMLModel::serialize: trained KNN state is inconsistent");
+        }
+        for (const auto& [name, importance] : impl.feat_importance) {
+            (void)name;
+            if (!std::isfinite(importance)) {
+                throw std::logic_error(
+                    "AutoMLModel::serialize: feature importance contains a non-finite value");
+            }
+        }
+
+        snapshot_format = "themisdb.automl.knn";
+        model_snapshot = Json{
+            {"format", snapshot_format},
+            {"version", 1},
+            {"training_features", knn->X_train},
+            {"class_targets", knn->y_cls},
+            {"regression_targets", knn->y_reg},
+            {"k", knn->k},
+            {"is_classifier", knn->is_classifier},
+            {"n_classes", knn->n_classes},
+            {"label_classes", impl.label_enc.classes},
+            {"feature_names", impl.feat_names},
+            {"use_poly", impl.use_poly},
+            {"scaler_mean", impl.scaler.mean},
+            {"scaler_std_dev", impl.scaler.std_dev},
+            {"feature_importance", impl.feat_importance}
+        };
+        snapshot_includes_label_classes = true;
+    }
+
     std::ostringstream ss = {};
-    ss << "task=" << static_cast<int>(impl_->task) << "\n";
-    ss << "algorithm=" << static_cast<int>(impl_->algo) << "\n";
-    ss << "name=" << impl_->name_str << "\n";
-    ss << "accuracy=" << impl_->metrics_val.accuracy << "\n";
-    ss << "f1=" << impl_->metrics_val.f1 << "\n";
-    ss << "r2=" << impl_->metrics_val.r2 << "\n";
-    ss << "rmse=" << impl_->metrics_val.rmse << "\n";
-    ss << "n_classes=" << impl_->label_enc.numClasses() << "\n";
-    for (const auto &c : impl_->label_enc.classes) {
-        ss << "class=" << c << "\n";
+    ss << "task=" << static_cast<int>(impl.task) << "\n";
+    ss << "algorithm=" << static_cast<int>(impl.algo) << "\n";
+    ss << "name=" << impl.name_str << "\n";
+    ss << "accuracy=" << impl.metrics_val.accuracy << "\n";
+    ss << "f1=" << impl.metrics_val.f1 << "\n";
+    ss << "r2=" << impl.metrics_val.r2 << "\n";
+    ss << "rmse=" << impl.metrics_val.rmse << "\n";
+    ss << "n_classes=" << impl.label_enc.numClasses() << "\n";
+    if (!model_snapshot || !snapshot_includes_label_classes) {
+        for (const auto &c : impl.label_enc.classes) {
+            ss << "class=" << c << "\n";
+        }
+    }
+    if (model_snapshot) {
+        ss << "snapshot_format=" << snapshot_format << "\n";
+        ss << "snapshot_version=1\n";
+        ss << "snapshot_json=" << model_snapshot->dump() << "\n";
     }
     return ss.str();
 }
@@ -2204,6 +2886,9 @@ AutoMLModel AutoMLModel::deserialize(const std::string &data) {
     AutoMLModel m;
     std::istringstream ss(data);
     std::string line = {};
+    std::optional<std::string> snapshot_format;
+    std::optional<int> snapshot_version;
+    std::optional<std::string> snapshot_json;
     while (std::getline(ss, line)) {
         auto pos = line.find('=');
         if (pos == std::string::npos) {
@@ -2227,11 +2912,593 @@ AutoMLModel AutoMLModel::deserialize(const std::string &data) {
             m.impl_->metrics_val.rmse = std::stod(val);
         } else if (key == "class") {
             m.impl_->label_enc.classes.push_back(val);
+        } else if (key == "snapshot_format") {
+            if (snapshot_format) {
+                throw std::invalid_argument(
+                    "AutoMLModel::deserialize: duplicate snapshot_format field");
+            }
+            snapshot_format = val;
+        } else if (key == "snapshot_version") {
+            if (snapshot_version) {
+                throw std::invalid_argument(
+                    "AutoMLModel::deserialize: duplicate snapshot_version field");
+            }
+            snapshot_version = std::stoi(val);
+        } else if (key == "snapshot_json") {
+            if (snapshot_json) {
+                throw std::invalid_argument(
+                    "AutoMLModel::deserialize: duplicate snapshot_json field");
+            }
+            snapshot_json = val;
         }
     }
+
     // Rebuild label encoder index
     for (size_t i = 0; i < m.impl_->label_enc.classes.size(); ++i) {
         m.impl_->label_enc.index[m.impl_->label_enc.classes[i]] = static_cast<int>(i);
+    }
+
+    if (snapshot_format || snapshot_version || snapshot_json) {
+        if (!snapshot_format || !snapshot_version || !snapshot_json) {
+            throw std::invalid_argument(
+                "AutoMLModel::deserialize: incomplete trained-model snapshot");
+        }
+        const bool is_linear_snapshot =
+            *snapshot_format == "themisdb.automl.linear-regression";
+        const bool is_logistic_snapshot =
+            *snapshot_format == "themisdb.automl.logistic-regression";
+        const bool is_decision_tree_snapshot =
+            *snapshot_format == "themisdb.automl.decision-tree";
+        const bool is_random_forest_snapshot =
+            *snapshot_format == "themisdb.automl.random-forest";
+        const bool is_gradient_boosting_snapshot =
+            *snapshot_format == "themisdb.automl.gradient-boosting";
+        const bool is_knn_snapshot =
+            *snapshot_format == "themisdb.automl.knn";
+        if (*snapshot_version != 1 ||
+            (!is_linear_snapshot && !is_logistic_snapshot &&
+             !is_decision_tree_snapshot &&
+             !is_random_forest_snapshot && !is_gradient_boosting_snapshot &&
+             !is_knn_snapshot) ||
+            (is_linear_snapshot &&
+             (m.impl_->task != AutoMLTask::REGRESSION ||
+              m.impl_->algo != ModelAlgorithm::LINEAR_REGRESSION)) ||
+            (is_logistic_snapshot &&
+             (m.impl_->algo != ModelAlgorithm::LOGISTIC_REGRESSION ||
+              (m.impl_->task != AutoMLTask::CLASSIFICATION &&
+               m.impl_->task != AutoMLTask::REGRESSION))) ||
+            (is_decision_tree_snapshot &&
+             (m.impl_->algo != ModelAlgorithm::DECISION_TREE ||
+              (m.impl_->task != AutoMLTask::CLASSIFICATION &&
+               m.impl_->task != AutoMLTask::REGRESSION))) ||
+            (is_random_forest_snapshot &&
+             (m.impl_->algo != ModelAlgorithm::RANDOM_FOREST ||
+              (m.impl_->task != AutoMLTask::CLASSIFICATION &&
+               m.impl_->task != AutoMLTask::REGRESSION))) ||
+            (is_gradient_boosting_snapshot &&
+             (m.impl_->algo != ModelAlgorithm::GRADIENT_BOOSTING ||
+              (m.impl_->task != AutoMLTask::CLASSIFICATION &&
+               m.impl_->task != AutoMLTask::REGRESSION))) ||
+            (is_knn_snapshot &&
+             (m.impl_->algo != ModelAlgorithm::KNN ||
+              (m.impl_->task != AutoMLTask::CLASSIFICATION &&
+               m.impl_->task != AutoMLTask::REGRESSION)))) {
+            throw std::invalid_argument(
+                "AutoMLModel::deserialize: unsupported model snapshot format or identity");
+        }
+
+        using Json = nlohmann::json;
+        try {
+            const auto state = Json::parse(*snapshot_json);
+            if (!state.is_object() ||
+                state.at("format").get<std::string>() != *snapshot_format ||
+                state.at("version").get<int>() != *snapshot_version) {
+                throw std::invalid_argument(
+                    "AutoMLModel::deserialize: snapshot envelope does not match payload");
+            }
+
+            if (is_linear_snapshot) {
+                auto weights = state.at("weights").get<std::vector<double>>();
+                auto feature_names =
+                    state.at("feature_names").get<std::vector<std::string>>();
+                auto scaler_mean =
+                    state.at("scaler_mean").get<std::vector<double>>();
+                auto scaler_std_dev =
+                    state.at("scaler_std_dev").get<std::vector<double>>();
+                const auto l2 = state.at("l2").get<double>();
+                const auto use_poly = state.at("use_poly").get<bool>();
+                const auto& importance_json = state.at("feature_importance");
+
+                const auto feature_count = feature_names.size();
+                const auto values_are_finite = [](const std::vector<double>& values) {
+                    return std::all_of(values.begin(), values.end(),
+                                       [](double value) { return std::isfinite(value); });
+                };
+                if (feature_count == 0 || weights.size() < 2 ||
+                    weights.size() - 1 != feature_count ||
+                    scaler_mean.size() != feature_count ||
+                    scaler_std_dev.size() != feature_count ||
+                    !std::isfinite(l2) || l2 < 0.0 ||
+                    !values_are_finite(weights) ||
+                    !values_are_finite(scaler_mean) ||
+                    !values_are_finite(scaler_std_dev) ||
+                    std::any_of(scaler_std_dev.begin(), scaler_std_dev.end(),
+                                [](double value) { return value <= 0.0; }) ||
+                    !importance_json.is_object()) {
+                    throw std::invalid_argument(
+                        "AutoMLModel::deserialize: invalid linear regression dimensions or values");
+                }
+                if (use_poly) {
+                    if (feature_count % 2 != 0) {
+                        throw std::invalid_argument(
+                            "AutoMLModel::deserialize: invalid polynomial feature dimension");
+                    }
+                    const auto raw_feature_count = feature_count / 2;
+                    for (std::size_t i = 0; i < raw_feature_count; ++i) {
+                        if (feature_names[i + raw_feature_count] !=
+                            feature_names[i] + "^2") {
+                            throw std::invalid_argument(
+                                "AutoMLModel::deserialize: inconsistent polynomial feature names");
+                        }
+                    }
+                }
+
+                std::map<std::string, double> feature_importance;
+                for (auto it = importance_json.begin(); it != importance_json.end(); ++it) {
+                    if (!it.value().is_number()) {
+                        throw std::invalid_argument(
+                            "AutoMLModel::deserialize: invalid feature importance value");
+                    }
+                    const auto importance = it.value().get<double>();
+                    if (!std::isfinite(importance)) {
+                        throw std::invalid_argument(
+                            "AutoMLModel::deserialize: non-finite feature importance value");
+                    }
+                    feature_importance.emplace(it.key(), importance);
+                }
+
+                LinearReg linear;
+                linear.w = std::move(weights);
+                linear.l2 = l2;
+                m.impl_->model = std::make_unique<LinRegModel>(std::move(linear));
+                m.impl_->feat_names = std::move(feature_names);
+                m.impl_->use_poly = use_poly;
+                m.impl_->scaler.mean = std::move(scaler_mean);
+                m.impl_->scaler.std_dev = std::move(scaler_std_dev);
+                m.impl_->feat_importance = std::move(feature_importance);
+            } else if (is_logistic_snapshot) {
+                auto weights =
+                    state.at("weights").get<std::vector<std::vector<double>>>();
+                auto bias = state.at("bias").get<std::vector<double>>();
+                auto feature_names =
+                    state.at("feature_names").get<std::vector<std::string>>();
+                auto scaler_mean =
+                    state.at("scaler_mean").get<std::vector<double>>();
+                auto scaler_std_dev =
+                    state.at("scaler_std_dev").get<std::vector<double>>();
+                const auto n_classes = state.at("n_classes").get<int>();
+                const auto learning_rate =
+                    state.at("learning_rate").get<double>();
+                const auto l2 = state.at("l2").get<double>();
+                const auto max_epochs = state.at("max_epochs").get<int>();
+                const auto batch_size = state.at("batch_size").get<int>();
+                const auto use_poly = state.at("use_poly").get<bool>();
+                auto label_classes =
+                    state.at("label_classes").get<std::vector<std::string>>();
+                const auto& importance_json = state.at("feature_importance");
+
+                if (!m.impl_->label_enc.classes.empty() ||
+                    !importance_json.is_object() ||
+                    feature_names.empty() ||
+                    scaler_mean.size() != feature_names.size() ||
+                    scaler_std_dev.size() != feature_names.size() ||
+                    !std::all_of(scaler_mean.begin(), scaler_mean.end(),
+                                 [](double value) { return std::isfinite(value); }) ||
+                    !std::all_of(scaler_std_dev.begin(), scaler_std_dev.end(),
+                                 [](double value) {
+                                     return std::isfinite(value) && value > 0.0;
+                                 })) {
+                    throw std::invalid_argument(
+                        "AutoMLModel::deserialize: invalid logistic-regression feature state");
+                }
+                if (use_poly) {
+                    if (feature_names.size() % 2 != 0) {
+                        throw std::invalid_argument(
+                            "AutoMLModel::deserialize: invalid polynomial feature dimension");
+                    }
+                    const auto raw_feature_count = feature_names.size() / 2;
+                    for (std::size_t i = 0; i < raw_feature_count; ++i) {
+                        if (feature_names[i + raw_feature_count] !=
+                            feature_names[i] + "^2") {
+                            throw std::invalid_argument(
+                                "AutoMLModel::deserialize: inconsistent polynomial feature names");
+                        }
+                    }
+                }
+
+                LogisticRegression logistic;
+                logistic.W = std::move(weights);
+                logistic.b = std::move(bias);
+                logistic.n_classes = n_classes;
+                logistic.lr = learning_rate;
+                logistic.l2 = l2;
+                logistic.max_epochs = max_epochs;
+                logistic.batch_size = batch_size;
+                if (!validLogisticRegressionState(
+                        logistic, feature_names.size(), label_classes,
+                        m.impl_->task)) {
+                    throw std::invalid_argument(
+                        "AutoMLModel::deserialize: invalid logistic-regression weights or task state");
+                }
+
+                std::map<std::string, double> feature_importance;
+                for (auto it = importance_json.begin(); it != importance_json.end(); ++it) {
+                    if (!it.value().is_number()) {
+                        throw std::invalid_argument(
+                            "AutoMLModel::deserialize: invalid feature importance value");
+                    }
+                    const auto importance = it.value().get<double>();
+                    if (!std::isfinite(importance)) {
+                        throw std::invalid_argument(
+                            "AutoMLModel::deserialize: non-finite feature importance value");
+                    }
+                    feature_importance.emplace(it.key(), importance);
+                }
+
+                m.impl_->label_enc.classes = std::move(label_classes);
+                for (std::size_t i = 0; i < m.impl_->label_enc.classes.size(); ++i) {
+                    m.impl_->label_enc.index[m.impl_->label_enc.classes[i]] =
+                        static_cast<int>(i);
+                }
+                m.impl_->model = std::make_unique<LRModel>(std::move(logistic));
+                m.impl_->feat_names = std::move(feature_names);
+                m.impl_->use_poly = use_poly;
+                m.impl_->scaler.mean = std::move(scaler_mean);
+                m.impl_->scaler.std_dev = std::move(scaler_std_dev);
+                m.impl_->feat_importance = std::move(feature_importance);
+            } else if (is_decision_tree_snapshot) {
+                auto feature_names = state.at("feature_names").get<std::vector<std::string>>();
+                auto scaler_mean = state.at("scaler_mean").get<std::vector<double>>();
+                auto scaler_std_dev = state.at("scaler_std_dev").get<std::vector<double>>();
+                const auto use_poly = state.at("use_poly").get<bool>();
+                auto label_classes =
+                    state.at("label_classes").get<std::vector<std::string>>();
+                const auto& importance_json = state.at("feature_importance");
+
+                if (!m.impl_->label_enc.classes.empty() ||
+                    !importance_json.is_object() ||
+                    feature_names.empty() ||
+                    scaler_mean.size() != feature_names.size() ||
+                    scaler_std_dev.size() != feature_names.size() ||
+                    !std::all_of(scaler_mean.begin(), scaler_mean.end(),
+                                 [](double value) { return std::isfinite(value); }) ||
+                    !std::all_of(scaler_std_dev.begin(), scaler_std_dev.end(),
+                                 [](double value) {
+                                     return std::isfinite(value) && value > 0.0;
+                                 })) {
+                    throw std::invalid_argument(
+                        "AutoMLModel::deserialize: invalid decision-tree feature state");
+                }
+                if (use_poly) {
+                    if (feature_names.size() % 2 != 0) {
+                        throw std::invalid_argument(
+                            "AutoMLModel::deserialize: invalid polynomial feature dimension");
+                    }
+                    const auto raw_feature_count = feature_names.size() / 2;
+                    for (std::size_t i = 0; i < raw_feature_count; ++i) {
+                        if (feature_names[i + raw_feature_count] !=
+                            feature_names[i] + "^2") {
+                            throw std::invalid_argument(
+                                "AutoMLModel::deserialize: inconsistent polynomial feature names");
+                        }
+                    }
+                }
+
+                auto tree = deserializeDecisionTreeState(state);
+
+                std::map<std::string, double> feature_importance;
+                for (auto it = importance_json.begin(); it != importance_json.end(); ++it) {
+                    if (!it.value().is_number()) {
+                        throw std::invalid_argument(
+                            "AutoMLModel::deserialize: invalid feature importance value");
+                    }
+                    const auto importance = it.value().get<double>();
+                    if (!std::isfinite(importance)) {
+                        throw std::invalid_argument(
+                            "AutoMLModel::deserialize: non-finite feature importance value");
+                    }
+                    feature_importance.emplace(it.key(), importance);
+                }
+
+                if (!validDecisionTreeState(tree, feature_names.size(),
+                                            label_classes, m.impl_->task)) {
+                    throw std::invalid_argument(
+                        "AutoMLModel::deserialize: invalid decision-tree structure or task state");
+                }
+
+                m.impl_->label_enc.classes = std::move(label_classes);
+                for (std::size_t i = 0; i < m.impl_->label_enc.classes.size(); ++i) {
+                    m.impl_->label_enc.index[m.impl_->label_enc.classes[i]] =
+                        static_cast<int>(i);
+                }
+                m.impl_->model = std::make_unique<DTModel>(std::move(tree));
+                m.impl_->feat_names = std::move(feature_names);
+                m.impl_->use_poly = use_poly;
+                m.impl_->scaler.mean = std::move(scaler_mean);
+                m.impl_->scaler.std_dev = std::move(scaler_std_dev);
+                m.impl_->feat_importance = std::move(feature_importance);
+            } else if (is_random_forest_snapshot) {
+                auto feature_names =
+                    state.at("feature_names").get<std::vector<std::string>>();
+                auto scaler_mean =
+                    state.at("scaler_mean").get<std::vector<double>>();
+                auto scaler_std_dev =
+                    state.at("scaler_std_dev").get<std::vector<double>>();
+                const auto use_poly = state.at("use_poly").get<bool>();
+                const auto is_classifier =
+                    state.at("is_classifier").get<bool>();
+                const auto n_classes = state.at("n_classes").get<int>();
+                auto label_classes =
+                    state.at("label_classes").get<std::vector<std::string>>();
+                const auto& trees_json = state.at("trees");
+                const auto& importance_json = state.at("feature_importance");
+
+                if (!m.impl_->label_enc.classes.empty() ||
+                    !trees_json.is_array() || trees_json.empty() ||
+                    !importance_json.is_object() || feature_names.empty() ||
+                    scaler_mean.size() != feature_names.size() ||
+                    scaler_std_dev.size() != feature_names.size() ||
+                    !std::all_of(scaler_mean.begin(), scaler_mean.end(),
+                                 [](double value) { return std::isfinite(value); }) ||
+                    !std::all_of(scaler_std_dev.begin(), scaler_std_dev.end(),
+                                 [](double value) {
+                                     return std::isfinite(value) && value > 0.0;
+                                 })) {
+                    throw std::invalid_argument(
+                        "AutoMLModel::deserialize: invalid random-forest feature state");
+                }
+                if (use_poly) {
+                    if (feature_names.size() % 2 != 0) {
+                        throw std::invalid_argument(
+                            "AutoMLModel::deserialize: invalid polynomial feature dimension");
+                    }
+                    const auto raw_feature_count = feature_names.size() / 2;
+                    for (std::size_t i = 0; i < raw_feature_count; ++i) {
+                        if (feature_names[i + raw_feature_count] !=
+                            feature_names[i] + "^2") {
+                            throw std::invalid_argument(
+                                "AutoMLModel::deserialize: inconsistent polynomial feature names");
+                        }
+                    }
+                }
+
+                RFModel forest;
+                forest.is_classifier = is_classifier;
+                forest.n_classes = n_classes;
+                forest.trees.reserve(trees_json.size());
+                for (const auto& tree_state : trees_json) {
+                    auto tree = deserializeDecisionTreeState(tree_state);
+                    if (!validDecisionTreeState(
+                            tree, feature_names.size(), label_classes,
+                            m.impl_->task)) {
+                        throw std::invalid_argument(
+                            "AutoMLModel::deserialize: invalid random-forest tree state");
+                    }
+                    forest.trees.push_back(std::move(tree));
+                }
+                if (!validRandomForestState(
+                        forest, feature_names.size(), label_classes,
+                        m.impl_->task)) {
+                    throw std::invalid_argument(
+                        "AutoMLModel::deserialize: invalid random-forest identity or class state");
+                }
+
+                std::map<std::string, double> feature_importance;
+                for (auto it = importance_json.begin(); it != importance_json.end(); ++it) {
+                    if (!it.value().is_number()) {
+                        throw std::invalid_argument(
+                            "AutoMLModel::deserialize: invalid feature importance value");
+                    }
+                    const auto importance = it.value().get<double>();
+                    if (!std::isfinite(importance)) {
+                        throw std::invalid_argument(
+                            "AutoMLModel::deserialize: non-finite feature importance value");
+                    }
+                    feature_importance.emplace(it.key(), importance);
+                }
+
+                m.impl_->label_enc.classes = std::move(label_classes);
+                for (std::size_t i = 0; i < m.impl_->label_enc.classes.size(); ++i) {
+                    m.impl_->label_enc.index[m.impl_->label_enc.classes[i]] =
+                        static_cast<int>(i);
+                }
+                m.impl_->model = std::make_unique<RFModel>(std::move(forest));
+                m.impl_->feat_names = std::move(feature_names);
+                m.impl_->use_poly = use_poly;
+                m.impl_->scaler.mean = std::move(scaler_mean);
+                m.impl_->scaler.std_dev = std::move(scaler_std_dev);
+                m.impl_->feat_importance = std::move(feature_importance);
+            } else if (is_gradient_boosting_snapshot) {
+                auto feature_names =
+                    state.at("feature_names").get<std::vector<std::string>>();
+                auto scaler_mean =
+                    state.at("scaler_mean").get<std::vector<double>>();
+                auto scaler_std_dev =
+                    state.at("scaler_std_dev").get<std::vector<double>>();
+                const auto use_poly = state.at("use_poly").get<bool>();
+                const auto base_value = state.at("base_value").get<double>();
+                const auto is_classifier =
+                    state.at("is_classifier").get<bool>();
+                const auto n_classes = state.at("n_classes").get<int>();
+                auto label_classes =
+                    state.at("label_classes").get<std::vector<std::string>>();
+                const auto& stages_json = state.at("stages");
+                const auto& importance_json = state.at("feature_importance");
+
+                if (!m.impl_->label_enc.classes.empty() ||
+                    !stages_json.is_array() || stages_json.empty() ||
+                    !importance_json.is_object() || feature_names.empty() ||
+                    scaler_mean.size() != feature_names.size() ||
+                    scaler_std_dev.size() != feature_names.size() ||
+                    !std::all_of(scaler_mean.begin(), scaler_mean.end(),
+                                 [](double value) { return std::isfinite(value); }) ||
+                    !std::all_of(scaler_std_dev.begin(), scaler_std_dev.end(),
+                                 [](double value) {
+                                     return std::isfinite(value) && value > 0.0;
+                                 })) {
+                    throw std::invalid_argument(
+                        "AutoMLModel::deserialize: invalid gradient-boosting feature state");
+                }
+                if (use_poly) {
+                    if (feature_names.size() % 2 != 0) {
+                        throw std::invalid_argument(
+                            "AutoMLModel::deserialize: invalid polynomial feature dimension");
+                    }
+                    const auto raw_feature_count = feature_names.size() / 2;
+                    for (std::size_t i = 0; i < raw_feature_count; ++i) {
+                        if (feature_names[i + raw_feature_count] !=
+                            feature_names[i] + "^2") {
+                            throw std::invalid_argument(
+                                "AutoMLModel::deserialize: inconsistent polynomial feature names");
+                        }
+                    }
+                }
+
+                GBModel booster;
+                booster.base_value = base_value;
+                booster.is_classifier = is_classifier;
+                booster.n_classes = n_classes;
+                booster.stages.reserve(stages_json.size());
+                for (const auto& stage_json : stages_json) {
+                    if (!stage_json.is_object()) {
+                        throw std::invalid_argument(
+                            "AutoMLModel::deserialize: invalid gradient-boosting stage");
+                    }
+                    auto tree = deserializeDecisionTreeState(stage_json.at("tree"));
+                    booster.stages.push_back(
+                        {std::move(tree),
+                         stage_json.at("learning_rate").get<double>()});
+                }
+                if (!validGradientBoostingState(
+                        booster, feature_names.size(), label_classes,
+                        m.impl_->task)) {
+                    throw std::invalid_argument(
+                        "AutoMLModel::deserialize: invalid gradient-boosting stages or task state");
+                }
+
+                std::map<std::string, double> feature_importance;
+                for (auto it = importance_json.begin(); it != importance_json.end(); ++it) {
+                    if (!it.value().is_number()) {
+                        throw std::invalid_argument(
+                            "AutoMLModel::deserialize: invalid feature importance value");
+                    }
+                    const auto importance = it.value().get<double>();
+                    if (!std::isfinite(importance)) {
+                        throw std::invalid_argument(
+                            "AutoMLModel::deserialize: non-finite feature importance value");
+                    }
+                    feature_importance.emplace(it.key(), importance);
+                }
+
+                m.impl_->label_enc.classes = std::move(label_classes);
+                for (std::size_t i = 0; i < m.impl_->label_enc.classes.size(); ++i) {
+                    m.impl_->label_enc.index[m.impl_->label_enc.classes[i]] =
+                        static_cast<int>(i);
+                }
+                m.impl_->model = std::make_unique<GBModel>(std::move(booster));
+                m.impl_->feat_names = std::move(feature_names);
+                m.impl_->use_poly = use_poly;
+                m.impl_->scaler.mean = std::move(scaler_mean);
+                m.impl_->scaler.std_dev = std::move(scaler_std_dev);
+                m.impl_->feat_importance = std::move(feature_importance);
+            } else {
+                auto feature_names =
+                    state.at("feature_names").get<std::vector<std::string>>();
+                auto scaler_mean =
+                    state.at("scaler_mean").get<std::vector<double>>();
+                auto scaler_std_dev =
+                    state.at("scaler_std_dev").get<std::vector<double>>();
+                const auto use_poly = state.at("use_poly").get<bool>();
+                KNNModel knn;
+                knn.X_train =
+                    state.at("training_features")
+                        .get<std::vector<std::vector<double>>>();
+                knn.y_cls =
+                    state.at("class_targets").get<std::vector<int>>();
+                knn.y_reg =
+                    state.at("regression_targets").get<std::vector<double>>();
+                knn.k = state.at("k").get<int>();
+                knn.is_classifier =
+                    state.at("is_classifier").get<bool>();
+                knn.n_classes = state.at("n_classes").get<int>();
+                auto label_classes =
+                    state.at("label_classes").get<std::vector<std::string>>();
+                const auto& importance_json = state.at("feature_importance");
+
+                if (!m.impl_->label_enc.classes.empty() ||
+                    !importance_json.is_object() || feature_names.empty() ||
+                    scaler_mean.size() != feature_names.size() ||
+                    scaler_std_dev.size() != feature_names.size() ||
+                    !std::all_of(scaler_mean.begin(), scaler_mean.end(),
+                                 [](double value) { return std::isfinite(value); }) ||
+                    !std::all_of(scaler_std_dev.begin(), scaler_std_dev.end(),
+                                 [](double value) {
+                                     return std::isfinite(value) && value > 0.0;
+                                 })) {
+                    throw std::invalid_argument(
+                        "AutoMLModel::deserialize: invalid KNN feature state");
+                }
+                if (use_poly) {
+                    if (feature_names.size() % 2 != 0) {
+                        throw std::invalid_argument(
+                            "AutoMLModel::deserialize: invalid polynomial feature dimension");
+                    }
+                    const auto raw_feature_count = feature_names.size() / 2;
+                    for (std::size_t i = 0; i < raw_feature_count; ++i) {
+                        if (feature_names[i + raw_feature_count] !=
+                            feature_names[i] + "^2") {
+                            throw std::invalid_argument(
+                                "AutoMLModel::deserialize: inconsistent polynomial feature names");
+                        }
+                    }
+                }
+                if (!validKNNState(knn, feature_names.size(), label_classes,
+                                   m.impl_->task)) {
+                    throw std::invalid_argument(
+                        "AutoMLModel::deserialize: invalid KNN training state or task identity");
+                }
+
+                std::map<std::string, double> feature_importance;
+                for (auto it = importance_json.begin(); it != importance_json.end(); ++it) {
+                    if (!it.value().is_number()) {
+                        throw std::invalid_argument(
+                            "AutoMLModel::deserialize: invalid feature importance value");
+                    }
+                    const auto importance = it.value().get<double>();
+                    if (!std::isfinite(importance)) {
+                        throw std::invalid_argument(
+                            "AutoMLModel::deserialize: non-finite feature importance value");
+                    }
+                    feature_importance.emplace(it.key(), importance);
+                }
+
+                m.impl_->label_enc.classes = std::move(label_classes);
+                for (std::size_t i = 0; i < m.impl_->label_enc.classes.size(); ++i) {
+                    m.impl_->label_enc.index[m.impl_->label_enc.classes[i]] =
+                        static_cast<int>(i);
+                }
+                m.impl_->model = std::make_unique<KNNModel>(std::move(knn));
+                m.impl_->feat_names = std::move(feature_names);
+                m.impl_->use_poly = use_poly;
+                m.impl_->scaler.mean = std::move(scaler_mean);
+                m.impl_->scaler.std_dev = std::move(scaler_std_dev);
+                m.impl_->feat_importance = std::move(feature_importance);
+            }
+        } catch (const Json::exception& error) {
+            throw std::invalid_argument(
+                std::string("AutoMLModel::deserialize: invalid JSON snapshot: ") +
+                error.what());
+        }
     }
     return m;
 }

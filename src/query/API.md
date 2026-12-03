@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-11-29"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Exact model backend not verifiable from final document text alone.
 
 Source level: 1
 SOT domain: api-contract
-Canonical references: `include/query/aql_parser.h`, `include/query/query_engine.h`, `src/query/aql_parser.cpp`, `src/query/query_engine.cpp`, `tests/query/test_aql_parser_service.cpp`
+Canonical references: `include/query/aql_parser.h`, `include/query/query_engine.h`, `include/query/mutation_execution_plan.h`, `include/query/mutation_executor.h`, `include/query/mutation_transaction.h`, `src/query/aql_parser.cpp`, `src/query/aql_mutation_translator.cpp`, `src/query/mutation_executor.cpp`, `src/query/aql_runner.cpp`, `tests/query/test_aql_parser_service.cpp`
 Related issues: #7093, #7167
 
 # Query API contract
@@ -26,6 +26,7 @@ This page is for callers and maintainers integrating the AQL parser and query ex
 ## Public surfaces
 
 - `AQLParser::parse(const std::string&)` returns `Result<std::shared_ptr<Query>>`. The header also declares transaction-block, DDL, mutation, and schema-DDL parse methods with typed results.
+- `AQLParser::parse()` is query-only; mutation AST parsing and transaction-block parsing are separate paths. Parser acceptance does not imply executable or production-ready DML.
 - `ParserScopeContext` registers collections, tracks scopes, and exposes `validateCollectionAccess()` as `Result<bool>`.
 - `QueryEngine` exposes typed `Result<T>` execution methods for query forms including traversal, conjunction/disjunction, joins, grouping, and vector/geospatial operations. Consult the declaration for the exact method and result type.
 - In the request-aware `executeAndKeysWithFallback` full-scan paths, an observed cancellation remains an error without partial keys even if the cancellation probe subsequently clears, including when `stop_reason` is omitted. Polling is cooperative and does not impose a scan-work bound.
@@ -51,6 +52,18 @@ This page is for callers and maintainers integrating the AQL parser and query ex
   `RequestContext` layout changed; rebuild dependent binaries together.
 - `QueryResourceGuard` counts attempted rows and caller-reported row-byte estimates. Its counters saturate on `size_t` overflow; timeout takes precedence over row-count and byte-limit violations. The byte limit is not a measurement of actual or peak heap usage, and the guard only bounds work when callers check it before materializing each row.
 - Process-mining functions are evaluated in AQL `LET` expressions with a query-local `ProcessMining` engine when the `QueryEngine` has a RocksDB backend. Collection-reading functions use the query's collection-access policy; an unavailable engine, denied collection, or mining failure returns an explicit function error rather than a placeholder result.
+
+## Mutation execution status
+
+The separate transaction-block runner currently uses a mutation plan/executor
+prototype. Plans do not carry the parsed document values, keys, or executable
+predicates; the executor uses placeholder values/keys and no-op serialization,
+validation, lock, and index steps. The undo-log context writes through
+immediately and does not provide storage-native atomic commit or guaranteed
+rollback. No in-tree RocksDB-backed `StorageContext` was found, and current
+mutation tests use mocks. Do not rely on this path for production writes. The
+HTTP `POST /query/aql` route remains query-only; see
+[`AQL_MUTATIONS_ROADMAP.md`](AQL_MUTATIONS_ROADMAP.md) for the production gate.
 
 ## Caller obligations and failure handling
 
@@ -80,7 +93,11 @@ these paths.
 
 ## Validation references
 
-Use `tests/query/test_aql_parser_service.cpp` and the focused test closest to the changed executor. Test targets are registered under `tests/query/CMakeLists.txt`.
+Use `tests/query/test_aql_parser_service.cpp` and the focused test closest to
+the changed executor. WITH/CTE parser coverage is registered by
+`tests/aql/CMakeLists.txt` as `test_aql_with_clause_AqlFocusedTests`; the PR
+build-components gate runs it with strict CTest evidence, so an empty or
+skipped executable is a CI failure rather than placeholder success.
 
 See `IMPLEMENTATION.md` for source locations and `MODULE_GUIDE.md` for maintainer workflow.
 

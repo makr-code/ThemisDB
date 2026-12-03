@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -56,12 +56,14 @@ Full references are listed under [Research references](#research-references).
 
 ### Excerpt migration proposal
 
-The [proposed ADR](../../docs/architecture/ADR-excerpt-knowledge-entities.md)
-defines the requested Domain-/Personal-Entity direction and the proposed
-standalone `excerpt` successor (`themis_excerpt`). On 2026-11-30 the user
-authorized continuation; unresolved contract details and the stated gate
-evidence still require resolution. The current `llm_wiki` module remains the
-implementation until an approved cutover; it is not the target Excerpt module.
+The [ADR](../../docs/architecture/ADR-excerpt-knowledge-entities.md) defines
+the Domain-/Personal-Entity direction and standalone `excerpt` target
+(`themis_excerpt`). On 2026-12-02 the user directed a hard migration to
+Excerpt, without compatibility aliases or dual-write. This confirms the
+destination, not completion of the cutover: unresolved operation mappings,
+consumer inventory, private-plugin ownership and migration evidence remain
+open. The current `llm_wiki` module remains the runtime implementation until
+the coordinated replacement is evidence-complete; it is not the target module.
 Existing `LW-GAP-*`, `LWP-*` and release requirements remain open; this plan
 does not imply their completion. The
 [gap and acceptance crosswalk](../../docs/architecture/ADR-excerpt-knowledge-entities.md#existing-gap-and-acceptance-traceability)
@@ -81,8 +83,8 @@ requires a dedicated knowledge aggregate root, not changes to storage
 before the coordinated rename or runtime integration:
 
 - [~] EXC-E01: Implement `KnowledgeBaseEntity` and separate domain/personal profile contracts with independent version rules, reference identity and strict validation; reject missing/mixed/wrong-kind profiles. The user authorized a version-1 codec slice; its focused target passed in an isolated Community project configuration. Other configurations and remaining G2 evidence are open. (Target: entity implementation gate)
-- [~] EXC-E02: Define separate source/excerpt/synthesis and entity-skill-binding data contracts; preserve distinct record/base/skill identities and prohibit shared content/grant property bags. Bounded draft-only excerpt and synthesis codecs and an in-memory same-entity exact-revision reference check are implemented; source, binding, trusted host checks and gate evidence remain open. Depends on EXC-E01. (Target: evidence/binding contract gate; prerequisite of EXC-S01)
-- [ ] EXC-E03: Implement trusted host context and explicit generic-storage mapping, with atomic base/profile readiness and revision conflict handling; test forged authority and cross-entity references. Depends on EXC-E01. (Target: entity integration gate; prerequisite of EXC-S03)
+- [~] EXC-E02: Define separate source/excerpt/synthesis and entity-skill-binding data contracts; preserve distinct record/base/skill identities and prohibit shared content/grant property bags. Bounded draft-only excerpt and synthesis codecs, exact same-entity excerpt reference checks and an entity-scoped source-binding snapshot check are implemented; authoritative source resolution, admission, rights, trusted-host checks and gate evidence remain open. Depends on EXC-E01. (Target: evidence/binding contract gate; prerequisite of EXC-S01)
+- [?] EXC-E03: Implement trusted host context and explicit generic-storage mapping, with atomic base/profile readiness and revision conflict handling; test forged authority and cross-entity references. Blocked until the integration owner selects the canonical host identity/policy provider and storage transaction contract. `IStorageEngine` has no atomic compare-and-write API; `RocksDBWrapper::TransactionWrapper` is backend-specific and is not an approved generic adapter. Caller-supplied context must not be represented as trusted authority. Depends on EXC-E01. (Target: entity integration gate; prerequisite of EXC-S03)
 - [ ] EXC-E04: Map installed records to base/profile/evidence identities through a rehearsed versioned migration with quarantine, reindex and restore. Depends on EXC-E01, EXC-E02, EXC-E03 and EXC-03. (Target: entity migration gate; prerequisite of EXC-04)
   - Classify actual writer and format, preserve the captured source snapshot,
     and reconcile each inventoried unit to a converted, quarantined or
@@ -91,8 +93,38 @@ before the coordinated rename or runtime integration:
     `sha256:`-prefixed FNV checksum as SHA-256. Follow the
     [migration discovery and reconciliation contract](../../docs/architecture/ADR-excerpt-knowledge-entities.md#data-migration-discovery-and-reconciliation-contract).
 
-- [ ] EXC-01: Approve the entity model and classified inventory of SDK, CLI, build, schema, deployment and private-plugin consumers; distinguish knowledge-entity identity from existing record identity. Resolve the observed regular-file versus private-submodule ownership discrepancy and verify supported plugin placement and actual deployed consumers. (Target: design gate G1)
-- [ ] EXC-02: Define supported operations, trusted entity context, publication/revocation, errors, lifecycle and schema mapping; separately record core/plugin test source and linkage per configuration and retain the real baseline. Depends on EXC-01 and the EXC-E01 contract design, not its implementation. (Target: contract gate G2)
+- [~] EXC-01: Approve the entity model and classified inventory of SDK, CLI, build, schema, deployment and private-plugin consumers; distinguish knowledge-entity identity from existing record identity. The in-tree inventory and operation crosswalk are underway; external/deployed consumers and private-plugin ownership remain unresolved. (Target: design gate G1)
+  - Checkout evidence: `plugins/themisdb_llm_wiki/` is tracked as a regular
+    directory, not a Git submodule. The root build compiles a static target
+    from `src/llm_wiki/`; the plugin directory independently builds a static
+    implementation and shared plugin from its own source tree. Their
+    same-named implementation, workspace orchestrator and factory sources
+    differ. The root install copies the public `include/` tree but its modular
+    install-target list excludes `themis_llm_wiki`; the separate plugin CMake
+    has install rules for its library, plugin and headers. Confirm actual
+    package outputs, source ownership, authoritative implementation and
+    approved destination before consolidation, file moves, deletion or
+    packaging. The CMake private-plugin registration uses the root plugin path,
+    while its implementation header describes `plugins/private/...` and the
+    architecture diagram places it under that path. The source-archive script,
+    CPack source configuration, runtime install and ZIP staging exclude this
+    tracked plugin tree from Community/Minimal packages; edition behavior is
+    covered by isolated archive/package probes, not published packages.
+  - The C++ language-service workspace index currently returns zero references
+    for selected legacy symbols and the Excerpt control symbol. Treat it as
+    incomplete; use tracked source/build/test inventory and keep external or
+    deployed consumers unresolved until owners provide evidence.
+- [~] EXC-02: Define supported operations, trusted entity context, publication/revocation, errors, lifecycle and schema mapping; separately record core/plugin test source and linkage per configuration and retain the real baseline. The operation crosswalk is drafted but not owner-approved. Depends on EXC-01 and the EXC-E01 contract design, not its implementation. (Target: contract gate G2)
+  - Review and approve the operation-by-operation crosswalk in the
+    [ADR](../../docs/architecture/ADR-excerpt-knowledge-entities.md#legacy-api-operation-crosswalk-g1g2):
+    identify each public method's declared behavior, provider/consumer/host
+    owner, replacement contract or explicit retirement, failure semantics and
+    focused acceptance test. Do not remove any operation based on a symbol
+    rename alone.
+  - Record the authoritative implementation and selected translation units
+    for both the root static target and private-plugin build in each supported
+    configuration; existing focused tests currently reference both source
+    trees and do not establish deployment equivalence.
   - Specify retry identity, scope and retention, including rejection of changed
     payloads under the same identity and resolution of an ambiguous commit
     after restart; report per-source partial-ingest outcomes without duplicate

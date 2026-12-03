@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-18"
-Last Updated: "2026-11-01"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -41,7 +41,7 @@ Use the root [`../ROADMAP.md`](../ROADMAP.md) module-status table as canonical s
 | Production-ready / minor gaps | `server`, `storage`, `network`, `auth`, `security`, `cache`, `failover`, `maintenance`, `process`, `execution`, `analytics` | Source and audit evidence are largely closed; remaining work is mostly hardening, diagnostics, or benchmark refresh. |
 | Hardening in progress | `themis`, `transaction`, `query`, `index`, `sharding`, `replication`, `graph`, `cdc`, `llm`, `rag`, `gpu`, `acceleration`, `geo`, `voice`, `access_model`, `ethics_ai`, `search`, `training`, `updates` | Code exists and is production-shaped, but the module still carries real source gaps or evidence debt. |
 | Thin / placeholder (minimal source) | `retrieval` | Module directory exists with one implementation file (`lora_package`); classified as `THIN/PLACEHOLDER` in [`MODULE_INDEX.md`](../MODULE_INDEX.md). Roadmap work is needed before production hardening begins. |
-| Docs-only module path (evidence mismatch) | `llm_streaming`, `vector_search` | Module-local roadmaps still describe production-candidate delivery, but local module directories currently contain docs artefacts only and no colocated `.cpp/.h` implementation files. |
+| Docs-only governance path | `llm_streaming`, `vector_search` | These module directories contain no colocated `.cpp/.h` runtime. `vector_search` now maintains the full governance doc set and maps to the shared implementation in `index`; release evidence remains subject to module gates. |
 | Planned / externalization | `chimera`, selected plugin-externalization paths | The feature surface is documented and tracked, but the implementation boundary is still being finalized. |
 
 ## Structure

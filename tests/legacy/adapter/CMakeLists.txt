@@ -14,15 +14,6 @@ foreach(_src IN LISTS ADAPTER_PREFIX_TEST_SOURCES)
         continue()
     endif()
 
-    if(_stem STREQUAL "test_adapter_sync")
-        list(APPEND _extra_sources
-            ${THEMIS_ROOT_DIR}/src/llm/lora_framework/adapter_sync_manager.cpp
-            ${THEMIS_ROOT_DIR}/src/llm/lora_framework/adapter_consistency_checker.cpp
-            ${THEMIS_ROOT_DIR}/src/llm/lora_framework/lora_storage_service.cpp
-            ${THEMIS_ROOT_DIR}/src/sharding/shard_topology.cpp
-        )
-    endif()
-
     add_executable(${_target}
         "${_src}"
         ${_extra_sources}

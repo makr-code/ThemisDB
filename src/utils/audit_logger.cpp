@@ -76,12 +76,16 @@ static const char* THEMISDB_VERSION = THEMIS_VERSION_STRING;
 
 namespace {
 
+/**
+ * @brief Return a path-free label for externally visible audit diagnostics.
+ * @param path Configured audit path. Deliberately not included in the result.
+ * @return A constant label that contains neither directory nor filename data.
+ * @note Keep this intentionally independent of std::filesystem normalization:
+ *       diagnostics must not expose absolute, relative, POSIX, or Windows paths.
+ */
 std::string auditFileLabel(const std::string& path) {
-    const auto separator = path.find_last_of("/\\");
-    const auto label = separator == std::string::npos
-                           ? path
-                           : path.substr(separator + 1);
-    return label.empty() ? "configured audit file" : label;
+    (void)path;
+    return "[redacted audit file]";
 }
 
 } // namespace

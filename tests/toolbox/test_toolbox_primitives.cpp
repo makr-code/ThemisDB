@@ -227,6 +227,18 @@ TEST(ContentFingerprinterTest, CFP08_BytesOverloadMatchesStringView) {
     EXPECT_EQ(fp_sv.byte_len,   fp_raw.byte_len);
 }
 
+TEST(ContentFingerprinterTest, CFP09_NullDataWithPositiveLengthThrows) {
+    themis::toolbox::ContentFingerprinter printer;
+    EXPECT_THROW(printer.compute(nullptr, 1), std::invalid_argument);
+}
+
+TEST(ContentFingerprinterTest, CFP10_NullDataWithZeroLengthIsInvalid) {
+    themis::toolbox::ContentFingerprinter printer;
+    auto fp = printer.compute(nullptr, 0);
+    EXPECT_FALSE(fp.valid());
+    EXPECT_EQ(fp.byte_len, 0u);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // TQS — TextQualityScorer
 // ─────────────────────────────────────────────────────────────────────────────

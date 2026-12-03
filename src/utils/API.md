@@ -57,6 +57,10 @@ not supersede them. Internal `.cpp` files under `src/utils` are not public API.
   event and never writes plaintext; callers must monitor the emitted safe
   diagnostic on stderr because the interface has no persistence result. These
   diagnostics are not appended as unencrypted, unchained audit records.
+- Audit persistence and verification diagnostics identify the affected audit
+  backend with a constant path-free label. Configured directory and filename
+  components are never included in externally visible errors, including paths
+  using mixed POSIX/Windows separators.
 - Audit chain updates are serialized with the primary append and follow a
   successful append. The log and chain-state files are not an atomic crash
   transaction; a crash between their writes requires integrity investigation.

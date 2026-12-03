@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -43,6 +43,15 @@ setup are described in the [catalog](../../config/agent_skills/README.md).
 
 The module can be configured independently from this directory using installed
 yaml-cpp, spdlog, nlohmann_json, OpenSSL and, for tests, Google Test. The standalone
-CTest target links the registry without `themis_llm`. Consumers using
-`themis::Error::message()` must also link the shared error-registry
-implementation provided by the host.
+CTest target links the registry without `themis_llm`. Standalone development
+installs provide `ThemisAgentSkillsConfig.cmake`; consumers can use:
+
+```cmake
+find_package(ThemisAgentSkills CONFIG REQUIRED)
+target_link_libraries(my_target PRIVATE ThemisAgentSkills::themis_agent_skills)
+```
+
+The package locates its dependencies but does not install them or provide a
+version file. Consumers using `themis::Error::message()` must also link the
+shared error-registry implementation provided by the host. This package export
+is specific to the standalone install; root-build installation is unchanged.

@@ -1,8 +1,8 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-01"
-Last Updated: "2026-11-01"
-Status: "active"
+Last Updated: "2026-12-02"
+Status: "review"
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
@@ -54,6 +54,8 @@ Out of scope:
 ## Runtime Behavior and Limits
 
 - behavior depends on configured cache tiers, limits, and feature flags. An empty `l3_db_path` disables the optional RocksDB cold tier while retaining L1/L2 operation.
+- tenant isolation is tier-sensitive in the inspected implementation: L1/L2 use tenant-qualified keys, but AdaptiveQueryCache L3 read/write helpers use `query_cache:<fingerprint>` and do not yet compose the tenant key at the RocksDB boundary. This remains an open P0 contract (`CACHE-FUNC-05`) and must not be described as cross-tenant isolation evidence.
+- cache-administration authentication and instance targeting are separate server integration gates. The module cannot demonstrate that real HTTP routes protect or invalidate the intended live cache instance.
 - distributed paths depend on selected coordination backends.
 - cache operations return structured failure paths for invalid/degraded conditions.
 

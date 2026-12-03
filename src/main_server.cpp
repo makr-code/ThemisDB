@@ -1819,11 +1819,14 @@ int main(int argc, char* argv[]) {
                     binding.value("property_value", std::string{});
                 identity_binding.principal_id =
                     binding.value("principal_id", std::string{});
+                identity_binding.tenant_id =
+                    binding.value("tenant_id", std::string{});
                 if (identity_binding.property_name.empty() ||
                     identity_binding.property_value.empty() ||
-                    identity_binding.principal_id.empty()) {
+                    identity_binding.principal_id.empty() ||
+                    identity_binding.tenant_id.empty()) {
                     THEMIS_CRITICAL(
-                        "Tensor fragment identity bindings require property_name, property_value, and principal_id");
+                        "Tensor fragment identity bindings require property_name, property_value, principal_id, and tenant_id");
                     return 1;
                 }
                 fragment_server_cfg.tensor_fragment_identity_bindings.emplace_back(
@@ -1897,19 +1900,21 @@ int main(int argc, char* argv[]) {
             const auto top_k = publisher_cfg.value("top_k", uint64_t{10});
             const auto& identity_bindings =
                 sharding_cfg["tensor_fragment_rpc"]["identity_bindings"];
-            const bool principal_is_bound = identity_bindings.is_array() &&
+            const bool principal_tenant_is_authorized = identity_bindings.is_array() &&
                 std::any_of(identity_bindings.begin(), identity_bindings.end(),
-                    [&principal_id](const auto& binding) {
+                    [&principal_id, &tenant_id](const auto& binding) {
                         return binding.is_object() &&
-                            binding.value("principal_id", std::string{}) == principal_id;
+                            binding.value("principal_id", std::string{}) == principal_id &&
+                            binding.value("tenant_id", std::string{}) == tenant_id;
                     });
             if (principal_id.empty() || tenant_id.empty() ||
                 source_snapshot_id.empty() || node_id.empty() ||
                 query_domain.empty() || query_model.empty() ||
-                top_k == 0 || top_k > 1024 || !principal_is_bound) {
+                top_k == 0 || top_k > 1024 || !principal_tenant_is_authorized) {
                 THEMIS_CRITICAL(
                     "Tensor projection publisher requires explicit identity, tenant, "
-                    "source snapshot, node, query, bounded top_k, and an RPC-bound principal");
+                    "source snapshot, node, query, bounded top_k, and an RPC-authorized "
+                    "principal/tenant binding");
                 return 1;
             }
 

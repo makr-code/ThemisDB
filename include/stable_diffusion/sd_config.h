@@ -34,8 +34,20 @@ struct SDConfig {
     std::string negative_prompt;
     std::string model_sha256;           // optional expected SHA-256 for model_path
 
-    static SDConfig fromJson(const json& j);
-    json toJson() const;
+    /**
+     * @brief Parse initialization configuration without silently repairing invalid values.
+     * @param j JSON object containing zero or more SDConfig fields.
+     * @return Validated runtime configuration.
+     * @throws nlohmann::json::exception for wrong field types.
+     * @throws std::invalid_argument for invalid dimensions, steps, CFG scale, or sampler.
+     */
+    [[nodiscard]] static SDConfig fromJson(const json& j);
+
+    /**
+     * @brief Serialize the configured values for transport or diagnostics.
+     * @return JSON object containing all SDConfig fields.
+     */
+    [[nodiscard]] json toJson() const;
 };
 
 } // namespace imggen

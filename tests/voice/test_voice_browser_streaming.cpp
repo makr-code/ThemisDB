@@ -42,6 +42,18 @@ TEST(VoiceStreamingSession, InvalidMaxDurationThrows) {
     EXPECT_THROW(VoiceStreamingSession::create(cfg), std::invalid_argument);
 }
 
+TEST(VoiceStreamingSession, EmptySessionIdThrows) {
+    auto cfg = makeConfig();
+    cfg.session_id.clear();
+    EXPECT_THROW(VoiceStreamingSession::create(cfg), std::invalid_argument);
+}
+
+TEST(VoiceStreamingSession, InvalidPcmFormatThrows) {
+    auto cfg = makeConfig();
+    cfg.audio_format.bits_per_sample = 8;
+    EXPECT_THROW(VoiceStreamingSession::create(cfg), std::invalid_argument);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Lifecycle
 // ─────────────────────────────────────────────────────────────────────────────
@@ -186,6 +198,19 @@ TEST(VoiceStreamingSession, TtsChunkCallbackWhenEnabled) {
     auto session = VoiceStreamingSession::create(cfg);
     session->start();
 
+    session->setTranscribeBackend(
+        [](const std::vector<uint8_t>&, bool is_final, uint32_t) {
+            PartialTranscript transcript;
+            transcript.text = is_final ? "recognized speech" : "recognized";
+            transcript.is_final = is_final;
+            transcript.confidence = 0.95f;
+            return transcript;
+        });
+    session->setSynthesisBackend(
+        [](const FinalTranscript& transcript) {
+            return std::vector<uint8_t>(transcript.text.begin(), transcript.text.end());
+        });
+
     bool tts_called = false;
     session->onTtsChunk([&tts_called](const std::vector<uint8_t>&){
         tts_called = true;
@@ -195,6 +220,62 @@ TEST(VoiceStreamingSession, TtsChunkCallbackWhenEnabled) {
     session->sendAudioChunk(chunk);
     session->endOfUtterance();
     EXPECT_TRUE(tts_called);
+}
+
+TEST(VoiceStreamingSession, MissingTtsBackendIsObservableAndDoesNotEmitAudio) {
+    auto cfg = makeConfig();
+    cfg.enable_tts = true;
+    auto session = VoiceStreamingSession::create(cfg);
+    session->start();
+    session->setTranscribeBackend(
+        [](const std::vector<uint8_t>&, bool, uint32_t) {
+            PartialTranscript transcript;
+            transcript.text = "recognized";
+            transcript.confidence = 0.95f;
+            return transcript;
+        });
+
+    bool tts_called = false;
+    bool error_called = false;
+    session->onTtsChunk([&tts_called](const std::vector<uint8_t>&) {
+        tts_called = true;
+    });
+    session->onError([&error_called](const std::string& message) {
+        error_called = error_called || message.find("TTS suppressed") != std::string::npos;
+    });
+
+    session->sendAudioChunk(std::vector<uint8_t>(64, 0x01));
+    session->endOfUtterance();
+
+    EXPECT_TRUE(error_called);
+    EXPECT_FALSE(tts_called);
+}
+
+TEST(VoiceStreamingSession, MissingTtsCallbackIsObservable) {
+    auto cfg = makeConfig();
+    cfg.enable_tts = true;
+    auto session = VoiceStreamingSession::create(cfg);
+    session->start();
+    session->setTranscribeBackend(
+        [](const std::vector<uint8_t>&, bool, uint32_t) {
+            PartialTranscript transcript;
+            transcript.text = "recognized";
+            transcript.confidence = 0.95f;
+            return transcript;
+        });
+    session->setSynthesisBackend([](const FinalTranscript&) {
+        return std::vector<uint8_t>{0x01, 0x02};
+    });
+
+    bool error_called = false;
+    session->onError([&error_called](const std::string& message) {
+        error_called = error_called ||
+            message.find("no TTS callback") != std::string::npos;
+    });
+
+    session->sendAudioChunk(std::vector<uint8_t>(64, 0x01));
+    session->endOfUtterance();
+    EXPECT_TRUE(error_called);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -275,6 +356,40 @@ TEST(VoiceStreamingSession, TranscribeBackendInjected) {
     EXPECT_FALSE(pt.stream_id.empty());
 }
 
+TEST(VoiceStreamingSession, BackendFinalizesSameBufferOnce) {
+    auto session = VoiceStreamingSession::create(makeConfig());
+    session->start();
+
+    std::vector<uint8_t> expected_audio(128, 0x10);
+    size_t final_calls = 0;
+    std::vector<uint8_t> final_audio;
+    session->setTranscribeBackend(
+        [&](const std::vector<uint8_t>& audio, bool is_final, uint32_t) {
+            if (is_final) {
+                ++final_calls;
+                final_audio = audio;
+            }
+            PartialTranscript transcript;
+            transcript.text = is_final ? "final text" : "partial text";
+            transcript.is_final = is_final;
+            transcript.confidence = 0.9f;
+            return transcript;
+        });
+
+    FinalTranscript final_transcript;
+    session->onFinalTranscript([&](const FinalTranscript& transcript) {
+        final_transcript = transcript;
+    });
+    session->sendAudioChunk(expected_audio);
+    session->endOfUtterance();
+    session->endOfUtterance();
+
+    EXPECT_EQ(final_calls, 1u);
+    EXPECT_EQ(final_audio, expected_audio);
+    EXPECT_EQ(final_transcript.text, "final text");
+    EXPECT_FALSE(final_transcript.degraded);
+}
+
 // VBS-10  Without injected backend, placeholder text is returned
 TEST(VoiceStreamingSession, PlaceholderTextReturnedWithoutBackend) {
     auto cfg = makeConfig();
@@ -287,6 +402,8 @@ TEST(VoiceStreamingSession, PlaceholderTextReturnedWithoutBackend) {
     // Placeholder text contains "[partial#"
     EXPECT_NE(pt.text.find("[partial#"), std::string::npos);
     EXPECT_FALSE(pt.stream_id.empty());
+    EXPECT_TRUE(pt.degraded);
+    EXPECT_FALSE(pt.degradation_reason.empty());
 }
 
 // VBS-11  setTranscribeBackend(null) reverts to placeholder
@@ -312,6 +429,7 @@ TEST(VoiceStreamingSession, NullBackendRevertsToPlaceholder) {
     // Should now return placeholder (does not contain "INJECTED")
     EXPECT_EQ(pt.text.find("INJECTED"), std::string::npos);
     EXPECT_NE(pt.text.find("[partial#"), std::string::npos);
+    EXPECT_TRUE(pt.degraded);
 }
 
 } // anonymous namespace

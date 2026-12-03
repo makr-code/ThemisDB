@@ -1,6 +1,6 @@
 # Distributed Tensor Module Architecture
 
-**Last Updated:** 2026-11-30
+**Last Updated:** 2026-12-02
 **Source level:** Level 1 — module implementation
 **SOT domain:** architecture-governance
 **Canonical references:** `src/distributed_tensor/CMakeLists.txt`, `include/distributed_tensor/*.h`, `include/sharding/shard_artifact_fragment_store.h`, `include/sharding/shard_rpc_server.h`, `src/sharding/shard_artifact_fragment_store.cpp`, `src/main_server.cpp`, `cmake/CMakeLists.txt`
@@ -79,10 +79,10 @@ storage selection or distributed manifest consensus.
   Publication can leave partial local state between commits; retry is
   idempotent. Fetch failures remain unsuccessful, missing validation fails
   closed, and SHA-256 does not authenticate a producer. The host authenticates
-  the mTLS principal; current startup validation checks only that the configured
-  principal occurs in `identity_bindings`, not that it is authorized for the
-  configured tenant. Tenant authorization remains an external host-policy
-  requirement. The in-process training
+  the mTLS principal and binds each fragment identity to exactly one tenant;
+  startup rejects principals mapped to multiple tenants. The startup publisher
+  must match the configured principal/tenant pair. This is static operator-owned
+  host policy, not a dynamic authorization service. The in-process training
   coordinator holds workers by shared ownership but has no established
   concurrent-access contract ([implementation](tensor_training_coordinator.cc)).
 - **Target:** Preserve the separate typed adapter rather than creating a
@@ -142,8 +142,8 @@ file:
 |---|---|
 | `DistributedTensorPlanner::Config` | Summary TTL, minimum fragment success rate, fallback routing, fragment-load timeout, strict graph validation |
 | `FragmentLoadRequest` / `ShardRPCFragmentFetcher::Config` | Manifest-selected peer and digest, positive timeout, per-fragment and aggregate response byte ceilings |
-| `sharding.tensor_fragment_rpc` host config | Explicit enable flag, listen address, certificate/key/client CA, identity-to-principal bindings, maximum payload, chunk size, and maximum deadline |
-| `sharding.tensor_projection_publisher` host config | Explicit opt-in; configured principal and tenant, operator snapshot label, node, query domain/model, and bounded top-k; requires the fragment RPC server and a matching identity binding, while principal-to-tenant authorization remains a host policy |
+| `sharding.tensor_fragment_rpc` host config | Explicit enable flag, listen address, certificate/key/client CA, X.509 identity-to-principal-and-tenant bindings (one tenant per principal), maximum payload, chunk size, and maximum deadline |
+| `sharding.tensor_projection_publisher` host config | Explicit opt-in; configured principal and tenant, operator snapshot label, node, query domain/model, and bounded top-k; requires the fragment RPC server and an exact principal/tenant binding |
 | `StripeTransport` | Protocol, compression/encryption flags and algorithms, streams, timeout, retries, backoff |
 | `StorageStrategyAssessor::Config` | Quantization constraints, NVMe, multi-consumer, mmap support, and page-lock availability |
 | `ShardPlacementStrategy::compute_placement()` | Node capacities, optional factorization hints, and placement constraints |
@@ -159,10 +159,11 @@ using explicit principal, source-snapshot label, node, and query settings. The
 source-snapshot ID is operator-supplied metadata, not proof of a source
 revision. `LocalProjectionPublisher::publish()` writes the payload fragment,
 then a durable manifest record, then a manifest fragment; these stages are not
-one transaction and failures can leave partial local state. Retry is
+one transaction and failures can leave partial local state. retry is
 idempotent, but cleanup/recovery across process failure is not established.
-The configured principal must occur in the mTLS identity bindings; the host
-does not check a principal-to-tenant authorization mapping. This is a one-time
+The configured principal/tenant pair must match an explicit mTLS identity
+binding; the server rejects missing tenant assignments and any principal bound
+to multiple tenants. This is a one-time
 process-start snapshot; it does not track later adapter writes or provide
 discovery, freshness, revocation, or multi-shard coordination. Invalid
 configuration or publication failure aborts startup.

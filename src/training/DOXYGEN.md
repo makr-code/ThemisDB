@@ -1,69 +1,71 @@
----
-Author: "ThemisDB Team"
-Created: "2026-11-01"
-Last Updated: "2026-11-01"
-Status: "review"
-AI_Used: true
-AI_Models: "unknown"
-AI_Contributor: "GitHub Copilot"
-Human_Review: false
-Human_Author: "ThemisDB Team"
----
-
-Exact model backend not verifiable from final document text alone.
-
 # TRAINING DOXYGEN
 
 Author: ThemisDB Contributors
-Created: 2026-11-01
-Last Updated: 2026-11-01
-Status: review
+Created: "2026-11-01"
+Last Updated: 2026-12-02
+Status: active
+AI_Used: true
+AI_Models: unknown
+AI_Contributor: GitHub Copilot coding agent
+Human_Review: false
+Human_Author: ThemisDB Contributors
+Source_Level: level1
+SOT_Domain: module-behavior
+Canonical_References: include/training/; src/training/; tests/training/; benchmarks/training/
+source: include/training/; src/training/; tests/training/; benchmarks/training/
+source_class: generated
+source_weight: 60
+
+> Exact model backend not verifiable from final document text alone.
 
 ## Source
 - This file is generated from module-scoped Doxygen XML.
-- Generated with Doxygen 1.9.8 using `Doxyfile.audit` and
-  `scripts/generate_module_doxygen_xml.py`.
-- Run: 2026-11-01T06:40:29Z; training module result: PASS (exit code 0).
-- The XML index and warning log were written to a temporary output directory
-  and are not checked into the repository.
-- Warning-log length: 191 lines, including multiline warning continuations.
+- XML index (relative to the artifact output root): `training/xml/index.xml`
+- Warnings log (relative to the artifact output root): `training/doxygen-warnings.log`
 
 ## Structure Metrics
-- C/C++ Files (scanned): 62
-- Compounds: 278
-- Classes/Structs: 173
-- Namespaces: 34
-- File Compounds: 62
+- C/C++ Files (scanned): 71
+- Compounds: 316
+- Classes/Structs: 195
+- Namespaces: 41
+- File Compounds: 71
 
 ## Namespaces
-- @29
-- @32
-- @36
-- @39
-- @41
-- @42
-- @43
-- @48
-- @56
-- @60
-- @61
+- @035103364310234067031314020266162237253004034111
+- @035134340331343315204171003220207362241324105200
+- @064131232112155210374202205231321173365217150034
+- @104247121114244277251040355373232133267142234006
+- @105177243144272223067224055341123341042172042377
+- @117100132273223242246103051122136066066316371302
+- @134177327164312220257356066113105321014024030314
+- @151032016256231145307034325345340342261350171306
+- @251260161047165327134102240347331236160141333350
+- @263032340165364307045261024315363016233124164247
+- @266326253255133230023037015033025271046044266326
+- @317130012017053126216144232111275347027002005112
+- @351377241121160244255100072041312253377172310242
+- @353167352166063324020137236027245145204275330264
+- @375233211367330314273015226077210154147376026303
 - gates
 - std
 - std::chrono_literals
 - testing
 - themis
-- themis::@49
+- themis::@311102272032135057126032037243066123303010061340
 - themis::analytics
+- themis::llm
 - themis::llm::lora
 - themis::query
 - themis::sharding
 - themis::training
-- themis::training::@21
-- themis::training::@22
-- themis::training::@24
-- themis::training::@25
-- themis::training::@27
-- themis::training::@40
+- themis::training::@023116274235024336132332000203124121211051336062
+- themis::training::@033367135005133133371145144171046233124257074202
+- themis::training::@111123347262177213143161027027143351204142244350
+- themis::training::@153131046371305372244072120266273120076340345251
+- themis::training::@172260015270123206021262306325063237151340361043
+- themis::training::@223244034112165370257241121200173007247122137016
+- themis::training::@360142137027144076337206146172017153051030066105
+- themis::training::@372204352027114372206272253163142153235077166245
 - themis::training::aql_templates
 - themis::training::checkpoint
 - themis::training::detail
@@ -77,6 +79,9 @@ Status: review
 - CheckpointResumeGpuStressTest
 - CheckpointResumeStressTest
 - CitationExtractorTest
+- DataSelectionPipeline
+- DataSelectionPipeline::Impl
+- DatabaseDomainAutoLabeler
 - DeployVersionExTest
 - MergeConflictTest
 - MockLLMRouter
@@ -93,8 +98,11 @@ Status: review
 - TrainingPipelineE2ETest
 - TrainingServiceRegistryTest
 - UnavailableLLMRouter
+- themis::DataSelectionPipeline
+- themis::DataSelectionPipeline::Impl
 - themis::training::AdaLoRAAdapter
 - themis::training::AdaLoRAAdapter::Impl
+- themis::training::AdaLoRATrainingPipeline
 - themis::training::AdaLoraTTBridge
 - themis::training::AdapterMergeFailsafe
 - themis::training::CheckpointException
@@ -105,6 +113,8 @@ Status: review
 - themis::training::DataSelectionPipeline::Impl
 - themis::training::DatabaseDomainAutoLabeler
 - themis::training::DatasetException
+- themis::training::DocsDbTrainingSampleProvider
+- themis::training::DocsDbTrainingSampleProvider::Impl
 - themis::training::EnrichmentCache
 - themis::training::EnrichmentException
 - themis::training::EnrichmentGapHandler
@@ -116,6 +126,7 @@ Status: review
 - themis::training::ILoRACheckpointManager
 - themis::training::ISampleProvenanceTracker
 - themis::training::ITrainingPipeline
+- themis::training::ITrainingSampleProvider
 - themis::training::IncrementalLoRATrainer
 - themis::training::IncrementalLoRATrainer::Impl
 - themis::training::KnowledgeGraphEnricher
@@ -153,10 +164,21 @@ Status: review
 - themis::training::TrainingSession
 
 ### Structs
+- DataSample
+- FeedbackEntry
+- LabeledDbSample
+- LoRADataSelectionConfig
 - SimpleCheckpointManager::CheckpointData
+- themis::DataSample
+- themis::LoRADataSelectionConfig
+- themis::PipelineConfig
 - themis::training::AcceptanceGateMetrics
+- themis::training::AdaLoRAAdapter::Impl::BudgetSchedule
 - themis::training::AdaLoRAAdapter::Impl::Layer
 - themis::training::AdaLoRALayerStats
+- themis::training::AdaLoRATrainStepResult
+- themis::training::AdaLoRATrainingConfig
+- themis::training::AdaLoRATrainingResult
 - themis::training::AdaLoraTTBridge::BridgeStats
 - themis::training::AdaLoraTTBridge::Impl
 - themis::training::AdaLoraTTBridge::SimilarAdapter
@@ -188,6 +210,7 @@ Status: review
 - themis::training::DataSelectionMetrics
 - themis::training::DataSelectionResult
 - themis::training::DeployResult
+- themis::training::DocsDbTrainingSampleProvider::Config
 - themis::training::DomainGatingResult
 - themis::training::DriftReport
 - themis::training::EnrichmentCache::Stats
@@ -243,6 +266,7 @@ Status: review
 - themis::training::TrainingMetrics
 - themis::training::TrainingResult
 - themis::training::TrainingSample
+- themis::training::TrainingSampleRecord
 - themis::training::TrainingSession::CleanupStats
 - themis::training::VersionRecord
 - themis::training::WeightUpdateBatch
@@ -251,10 +275,11 @@ Status: review
 
 ## Notes
 - This is a derived artifact. Do not manually edit semantic content.
-- Regenerate via scripts/generate_module_doxygen_xml.py --write-module-markdown.
+- Exact model backend is not verifiable from the generated document.
+- Regenerate with `python3 scripts/generate_module_doxygen_xml.py --repo-root . --modules training --output-root build/module-doxygen --manifest build/module-doxygen/manifest.json --summary-md build/module-doxygen/summary.md --write-module-markdown`.
 
 ## Detailed Function Documentation (Soll-Ist)
-- Functions extracted: 1070
+- Functions extracted: 1205
 
 ### CheckpointRecoveryTest
 
@@ -332,6 +357,270 @@ Status: review
 - Source: `tests/training/test_training_convergence.cpp`:332
 - Brief: n/a
 - Parameters: none
+
+### DataSample
+
+#### `DataSample()=default`
+- Source: `include/training/lora_data_selection.h`:137
+- Brief: n/a
+- Parameters: none
+
+#### `DataSample(std::string id_, std::string text_)`
+- Source: `include/training/lora_data_selection.h`:138
+- Brief: n/a
+- Parameters:
+  - `id_` (std::string): n/a
+  - `text_` (std::string): n/a
+
+### DataSelectionPipeline
+
+#### `DataSelectionPipeline(const DataSelectionPipeline &)=delete`
+- Source: `include/training/lora_data_selection.h`:288
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const DataSelectionPipeline &): n/a
+
+#### `DataSelectionPipeline(const LoRADataSelectionConfig &config)`
+- Source: `include/training/lora_data_selection.h`:285
+- Brief: Construct pipeline with the given configuration.
+- Parameters:
+  - `config` (const LoRADataSelectionConfig &): n/a
+
+#### `std::vector< DataSample > clusterAndSample(const std::vector< DataSample > &samples, size_t k=0) const`
+- Source: `include/training/lora_data_selection.h`:326
+- Brief: Run only Stage 3: cluster-based diversity sampling.
+- Parameters:
+  - `samples` (const std::vector< DataSample > &): Samples to cluster.
+  - `k` (size_t): Number of clusters (computed from config if 0).
+- Return: Centroid-nearest samples covering diverse clusters.
+- Details: samples Samples to cluster. k Number of clusters (computed from config if 0). Centroid-nearest samples covering diverse clusters.
+
+#### `DataSelectionMetrics computeMetrics(const DataSelectionResult &result)`
+- Source: `include/training/lora_data_selection.h`:368
+- Brief: Derive a DataSelectionMetrics snapshot from a completed pipeline result.
+- Parameters:
+  - `result` (const DataSelectionResult &): Input parameter.
+- Return: Populated metrics snapshot (all fields 0.0 for empty results).
+- Details: Compute Metrics. Computes per-stage rejection rates and average quality/difficulty/ diversity scores from the returned samples. Useful for feeding the result directly into SelfImprovementModule::applyAdaptiveRules() and SelfImprovementModule::needsRollback(). result The result returned by a previous run() call. Populated metrics snapshot (all fields 0.0 for empty results). result Input parameter. Return value. Calls: DataSelectionMetrics(), empty(), ss(), reserve(), size(), std::isalpha(), std::tolower(), std::isdigit().
+
+#### `std::vector< DataSample > deduplicate(const std::vector< DataSample > &samples) const`
+- Source: `include/training/lora_data_selection.h`:317
+- Brief: Run only Stage 2: MinHash deduplication.
+- Parameters:
+  - `samples` (const std::vector< DataSample > &): n/a
+- Return: Samples with duplicates removed.
+- Details: Samples with duplicates removed.
+
+#### `std::vector< DataSample > filterByQuality(const std::vector< DataSample > &samples) const`
+- Source: `include/training/lora_data_selection.h`:310
+- Brief: Run only Stage 1: quality filtering.
+- Parameters:
+  - `samples` (const std::vector< DataSample > &): n/a
+- Return: Samples that pass all quality filters.
+- Details: Applies the shared prompt-safety policy before token/language/toxicity checks. Samples matching blocked prompt-injection patterns are rejected (fail-closed). Allowed samples continue with sanitized control-token redaction applied to their text. Samples that pass all quality filters.
+
+#### `const LoRADataSelectionConfig & getConfig() const`
+- Source: `include/training/lora_data_selection.h`:354
+- Brief: Get the current pipeline configuration.
+- Parameters: none
+
+#### `DataSelectionPipeline & operator=(const DataSelectionPipeline &)=delete`
+- Source: `include/training/lora_data_selection.h`:289
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const DataSelectionPipeline &): n/a
+
+#### `DataSelectionResult run(const std::vector< DataSample > &input_samples, SelectionProgressCallback callback=nullptr)`
+- Source: `include/training/lora_data_selection.h`:297
+- Brief: Execute all five pipeline stages on input_samples.
+- Parameters:
+  - `input_samples` (const std::vector< DataSample > &): Input parameter.
+  - `callback` (SelectionProgressCallback): Input parameter.
+- Return: Selection result including selected samples and audit entry.
+- Details: Run. input_samples Raw samples loaded from the training collection. callback Optional per-stage progress callback. Selection result including selected samples and audit entry. input_samples Input parameter. callback Input parameter. Return value. Calls: std::move(), getConfig(), empty(), detail::appendAuditJSONL(), toJSONL().
+
+#### `void scoreQualityAndDifficulty(std::vector< DataSample > &samples) const`
+- Source: `include/training/lora_data_selection.h`:334
+- Brief: Run only Stage 4: quality/difficulty scoring. Modifies quality_score and difficulty_score in-place.
+- Parameters:
+  - `samples` (std::vector< DataSample > &): n/a
+
+#### `void setConfig(const LoRADataSelectionConfig &config)`
+- Source: `include/training/lora_data_selection.h`:349
+- Brief: Update the pipeline configuration (live reload support).
+- Parameters:
+  - `config` (const LoRADataSelectionConfig &): Input parameter.
+- Details: Set Config. config Input parameter. Implements setConfig without additional internal calls.
+
+#### `std::vector< DataSample > stratifiedSample(const std::vector< DataSample > &scored_samples, size_t target=0) const`
+- Source: `include/training/lora_data_selection.h`:342
+- Brief: Run only Stage 5: curriculum stratified sampling.
+- Parameters:
+  - `scored_samples` (const std::vector< DataSample > &): Samples with difficulty_score populated.
+  - `target` (size_t): Total samples to return (0 = use config).
+- Return: Stratified subset (easy + medium + hard).
+- Details: scored_samples Samples with difficulty_score populated. target Total samples to return (0 = use config). Stratified subset (easy + medium + hard).
+
+#### `~DataSelectionPipeline()`
+- Source: `include/training/lora_data_selection.h`:286
+- Brief: n/a
+- Parameters: none
+
+### DataSelectionPipeline::Impl
+
+#### `Impl(const LoRADataSelectionConfig &config)`
+- Source: `src/training/lora_data_selection.cpp`:404
+- Brief: n/a
+- Parameters:
+  - `config` (const LoRADataSelectionConfig &): n/a
+
+#### `std::vector< DataSample > clusterAndSample(const std::vector< DataSample > &samples, size_t k) const`
+- Source: `src/training/lora_data_selection.cpp`:506
+- Brief: n/a
+- Parameters:
+  - `samples` (const std::vector< DataSample > &): n/a
+  - `k` (size_t): n/a
+
+#### `std::vector< DataSample > deduplicate(const std::vector< DataSample > &samples) const`
+- Source: `src/training/lora_data_selection.cpp`:466
+- Brief: n/a
+- Parameters:
+  - `samples` (const std::vector< DataSample > &): n/a
+
+#### `std::vector< DataSample > filterByQuality(const std::vector< DataSample > &samples) const`
+- Source: `src/training/lora_data_selection.cpp`:407
+- Brief: n/a
+- Parameters:
+  - `samples` (const std::vector< DataSample > &): n/a
+
+#### `const LoRADataSelectionConfig & getConfig() const`
+- Source: `src/training/lora_data_selection.cpp`:798
+- Brief: n/a
+- Parameters: none
+
+#### `DataSelectionResult run(const std::vector< DataSample > &input, SelectionProgressCallback cb)`
+- Source: `src/training/lora_data_selection.cpp`:722
+- Brief: - Full pipeline run ----------------------------------------------
+- Parameters:
+  - `input` (const std::vector< DataSample > &): Input parameter.
+  - `cb` (SelectionProgressCallback): Input parameter.
+- Return: Return value.
+- Details: input Input parameter. cb Input parameter. Return value. Calls: DataSelectionResult(), std::chrono::steady_clock::now(), filterByQuality(), cb(), size(), deduplicate(), clusterAndSample(), scoreQualityAndDifficulty().
+
+#### `void scoreQualityAndDifficulty(std::vector< DataSample > &samples) const`
+- Source: `src/training/lora_data_selection.cpp`:628
+- Brief: n/a
+- Parameters:
+  - `samples` (std::vector< DataSample > &): n/a
+
+#### `void setConfig(const LoRADataSelectionConfig &config)`
+- Source: `src/training/lora_data_selection.cpp`:797
+- Brief: Set Config.
+- Parameters:
+  - `config` (const LoRADataSelectionConfig &): Input parameter.
+- Details: config Input parameter. Implements setConfig without additional internal calls.
+
+#### `std::vector< DataSample > stratifiedSample(const std::vector< DataSample > &scored, size_t target) const`
+- Source: `src/training/lora_data_selection.cpp`:655
+- Brief: n/a
+- Parameters:
+  - `scored` (const std::vector< DataSample > &): n/a
+  - `target` (size_t): n/a
+
+### DatabaseDomainAutoLabeler
+
+#### `DatabaseDomainAutoLabeler(double sensitivity_ms=10.0)`
+- Source: `include/training/database_domain_auto_labeler.h`:68
+- Brief: Construct with optional sensitivity parameter.
+- Parameters:
+  - `sensitivity_ms` (double): Latency delta (ms) that maps to sigmoid inflection point (confidence = 0.73). Default: 10.0 ms.
+- Details: sensitivity_ms Latency delta (ms) that maps to sigmoid inflection point (confidence = 0.73). Default: 10.0 ms.
+
+#### `LabeledDbSample buildSample(const std::string &query, const std::string &plan_json, double delta_p99_ms, const std::string &source) const`
+- Source: `include/training/database_domain_auto_labeler.h`:152
+- Brief: Internal: build a LabeledDbSample from raw components.
+- Parameters:
+  - `query` (const std::string &): n/a
+  - `plan_json` (const std::string &): n/a
+  - `delta_p99_ms` (double): n/a
+  - `source` (const std::string &): n/a
+
+#### `double computeConfidence(double delta_p99_ms) const`
+- Source: `include/training/database_domain_auto_labeler.h`:123
+- Brief: Map a latency delta to a confidence score in [0.0, 1.0].
+- Parameters:
+  - `delta_p99_ms` (double): Measured latency improvement (sign is ignored).
+- Return: Confidence in [0.5, 1.0). Returns exactly 0.5 when delta == 0.
+- Details: confidence = sigmoid(\|delta_p99_ms\| / sensitivity_ms) delta_p99_ms Measured latency improvement (sign is ignored). Confidence in [0.5, 1.0). Returns exactly 0.5 when delta == 0.
+
+#### `std::string exportToJsonl(const std::vector< LabeledDbSample > &samples)`
+- Source: `include/training/database_domain_auto_labeler.h`:145
+- Brief: Serialize a batch of labeled samples to a JSONL string.
+- Parameters:
+  - `samples` (const std::vector< LabeledDbSample > &): Input parameter.
+- Return: JSONL string; empty string when samples is empty.
+- Details: static Each sample is emitted as one compact JSON object on its own line: {"query":"SELECT…","explain_plan":"…","latency_delta_ms":-42.5} The output is suitable for appending to a .jsonl log file or piping to a downstream ingestion tool. samples Samples to serialize (may be empty). JSONL string; empty string when samples is empty. samples Input parameter. Return value.
+
+#### `LabeledDbSample labelFromBaoDecision(const std::string &query, const std::string &bao_plan_json, double delta_p99_ms) const`
+- Source: `include/training/database_domain_auto_labeler.h`:80
+- Brief: Create a labeled sample from a BaoOptimizer decision log entry.
+- Parameters:
+  - `query` (const std::string &): SQL query string.
+  - `bao_plan_json` (const std::string &): JSON-serialized BaoOptimizer plan.
+  - `delta_p99_ms` (double): Latency improvement: negative = query got faster.
+- Return: LabeledDbSample with source = "bao_log".
+- Details: query SQL query string. bao_plan_json JSON-serialized BaoOptimizer plan. delta_p99_ms Latency improvement: negative = query got faster. LabeledDbSample with source = "bao_log".
+
+#### `LabeledDbSample labelFromDBAFeedback(const FeedbackEntry &entry) const`
+- Source: `include/training/database_domain_auto_labeler.h`:94
+- Brief: Create a labeled sample from a DBA feedback entry.
+- Parameters:
+  - `entry` (const FeedbackEntry &): FeedbackEntry from the DBA or system operator.
+- Return: LabeledDbSample with source = "dba_feedback".
+- Details: Negative (is_positive=false) feedback receives confidence ≥ 0.9, reflecting high signal strength. entry FeedbackEntry from the DBA or system operator. LabeledDbSample with source = "dba_feedback".
+
+#### `std::vector< LabeledDbSample > labelFromLogFile(const std::string &log_path, size_t max_samples=50000, double min_confidence=0.0) const`
+- Source: `include/training/database_domain_auto_labeler.h`:108
+- Brief: Batch-label samples from a query log file.
+- Parameters:
+  - `log_path` (const std::string &): Path to the query log file.
+  - `max_samples` (size_t): Maximum number of samples to return (0 = unlimited).
+  - `min_confidence` (double): Filter: samples below this threshold are discarded.
+- Return: Vector of labeled samples (may be empty if file is missing / empty).
+- Details: Each line in the file must be a JSON object with at least the fields "query", "plan", and "delta_p99_ms". Lines that cannot be parsed are silently skipped and counted in the returned stats. log_path Path to the query log file. max_samples Maximum number of samples to return (0 = unlimited). min_confidence Filter: samples below this threshold are discarded. Vector of labeled samples (may be empty if file is missing / empty).
+
+#### `double sensitivityMs() const`
+- Source: `include/training/database_domain_auto_labeler.h`:127
+- Brief: n/a
+- Parameters: none
+
+### LoRADataSelectionConfig
+
+#### `LoRADataSelectionConfig()=default`
+- Source: `include/training/lora_data_selection.h`:84
+- Brief: n/a
+- Parameters: none
+
+#### `LoRADataSelectionConfig fromYAMLString(const std::string &yaml_text, const std::string &section="lora_data_selection")`
+- Source: `include/training/lora_data_selection.h`:111
+- Brief: Parse configuration from an in-memory YAML string.
+- Parameters:
+  - `yaml_text` (const std::string &): Input parameter.
+  - `section` (const std::string &): Input parameter.
+- Return: Return value.
+- Details: From YAMLString. Useful for unit testing or when the YAML content is already loaded. yaml_text YAML text containing the data-selection section. section Top-level key to read (default: lora_data_selection). yaml_text Input parameter. section Input parameter. Return value. Calls: yaml_detail::parseYAMLText().
+
+#### `LoRADataSelectionConfig loadFromYAML(const std::string &path, const std::string &section="lora_data_selection")`
+- Source: `include/training/lora_data_selection.h`:99
+- Brief: Load configuration from a YAML file.
+- Parameters:
+  - `path` (const std::string &): Input parameter.
+  - `section` (const std::string &): Input parameter.
+- Return: Return value.
+- Throws:
+  - std::runtime_error: if the file cannot be opened.
+  - std::runtime_error: if an error occurs.
+- Details: Load From YAML. Reads the section block (default: lora_data_selection) from the YAML file at path and fills a new config object. Uses a built-in line-by-line parser – no external yaml-cpp dependency. Supports live-reload: call again at any time to obtain an updated config. path Path to the YAML configuration file. section Top-level YAML key containing the data-selection block. std::runtime_error if the file cannot be opened. path Input parameter. section Input parameter. Return value. std::runtime_error if an error occurs. Calls: f(), is_open(), rdbuf(), yaml_detail::parseYAMLText(), str().
 
 ### MergeConflictTest
 
@@ -537,6 +826,181 @@ Status: review
 - Return: true on success; false if the version is unknown to the router (the caller may retry after loading the adapter).
 - Details: Sets the fraction of incoming inference requests that should be routed to version. Implementations must normalise weights across all registered versions so that the total sums to 1.0. version Adapter version identifier (e.g., "legal_v1.1"). weight Desired traffic fraction in [0.0, 1.0]. true on success; false if the version is unknown to the router (the caller may retry after loading the adapter).
 
+### bench_lora_data_paths.cpp
+
+#### `BENCHMARK(BM_LoRADataPath_AQLBuiltin) -> Iterations(100)`
+- Source: `benchmarks/training/bench_lora_data_paths.cpp`:183
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BM_LoRADataPath_AQLBuiltin): n/a
+
+#### `BENCHMARK(BM_LoRADataPath_CustomSamples) -> Iterations(100)`
+- Source: `benchmarks/training/bench_lora_data_paths.cpp`:200
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BM_LoRADataPath_CustomSamples): n/a
+
+#### `BENCHMARK(BM_LoRADataPath_IncrementalTrainerCollection) -> UseRealTime() ->Arg(32) ->Arg(128)`
+- Source: `benchmarks/training/bench_lora_data_paths.cpp`:449
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BM_LoRADataPath_IncrementalTrainerCollection): n/a
+
+#### `BENCHMARK(BM_LoRADataPath_JsonFile) -> Iterations(100)`
+- Source: `benchmarks/training/bench_lora_data_paths.cpp`:245
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BM_LoRADataPath_JsonFile): n/a
+
+#### `BENCHMARK(BM_LoRADataPath_JsonObject) -> Iterations(100)`
+- Source: `benchmarks/training/bench_lora_data_paths.cpp`:214
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BM_LoRADataPath_JsonObject): n/a
+
+#### `BENCHMARK(BM_LoRADataPath_PreparedBatchMerge) -> Iterations(100)`
+- Source: `benchmarks/training/bench_lora_data_paths.cpp`:271
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BM_LoRADataPath_PreparedBatchMerge): n/a
+
+#### `BENCHMARK(BM_LoRADataPath_TrainBatchWithModel) -> UseRealTime() ->Iterations(1)`
+- Source: `benchmarks/training/bench_lora_data_paths.cpp`:566
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BM_LoRADataPath_TrainBatchWithModel): n/a
+
+#### `BENCHMARK(BM_LoRADataPath_TrainingDataIteratorAql) -> UseRealTime() ->Arg(128) ->Arg(512)`
+- Source: `benchmarks/training/bench_lora_data_paths.cpp`:399
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BM_LoRADataPath_TrainingDataIteratorAql): n/a
+
+#### `BENCHMARK(BM_LoRADataPath_TrainingPipelineEndToEnd) -> UseRealTime() ->Iterations(5)`
+- Source: `benchmarks/training/bench_lora_data_paths.cpp`:520
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BM_LoRADataPath_TrainingPipelineEndToEnd): n/a
+
+#### `BENCHMARK(BM_LoRATrainFromAQLBuiltin) -> UseRealTime() ->Iterations(1)`
+- Source: `benchmarks/training/bench_lora_data_paths.cpp`:279
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BM_LoRATrainFromAQLBuiltin): n/a
+
+#### `BENCHMARK(BM_LoRATrainFromCustomSamples) -> UseRealTime() ->Iterations(1)`
+- Source: `benchmarks/training/bench_lora_data_paths.cpp`:291
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BM_LoRATrainFromCustomSamples): n/a
+
+#### `BENCHMARK(BM_LoRATrainFromJsonFile) -> UseRealTime() ->Iterations(1)`
+- Source: `benchmarks/training/bench_lora_data_paths.cpp`:325
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BM_LoRATrainFromJsonFile): n/a
+
+#### `BENCHMARK(BM_LoRATrainFromJsonObject) -> UseRealTime() ->Iterations(1)`
+- Source: `benchmarks/training/bench_lora_data_paths.cpp`:300
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BM_LoRATrainFromJsonObject): n/a
+
+#### `BENCHMARK(BM_LoRATrainFromPreparedBatch) -> UseRealTime() ->Iterations(1)`
+- Source: `benchmarks/training/bench_lora_data_paths.cpp`:345
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BM_LoRATrainFromPreparedBatch): n/a
+
+#### `BENCHMARK_MAIN()`
+- Source: `benchmarks/training/bench_lora_data_paths.cpp`:568
+- Brief: n/a
+- Parameters: none
+
+#### `void BM_LoRADataPath_AQLBuiltin(benchmark::State &state)`
+- Source: `benchmarks/training/bench_lora_data_paths.cpp`:172
+- Brief: n/a
+- Parameters:
+  - `state` (benchmark::State &): n/a
+
+#### `void BM_LoRADataPath_CustomSamples(benchmark::State &state)`
+- Source: `benchmarks/training/bench_lora_data_paths.cpp`:185
+- Brief: n/a
+- Parameters:
+  - `state` (benchmark::State &): n/a
+
+#### `void BM_LoRADataPath_IncrementalTrainerCollection(benchmark::State &state)`
+- Source: `benchmarks/training/bench_lora_data_paths.cpp`:401
+- Brief: n/a
+- Parameters:
+  - `state` (benchmark::State &): n/a
+
+#### `void BM_LoRADataPath_JsonFile(benchmark::State &state)`
+- Source: `benchmarks/training/bench_lora_data_paths.cpp`:216
+- Brief: n/a
+- Parameters:
+  - `state` (benchmark::State &): n/a
+
+#### `void BM_LoRADataPath_JsonObject(benchmark::State &state)`
+- Source: `benchmarks/training/bench_lora_data_paths.cpp`:202
+- Brief: n/a
+- Parameters:
+  - `state` (benchmark::State &): n/a
+
+#### `void BM_LoRADataPath_PreparedBatchMerge(benchmark::State &state)`
+- Source: `benchmarks/training/bench_lora_data_paths.cpp`:247
+- Brief: n/a
+- Parameters:
+  - `state` (benchmark::State &): n/a
+
+#### `void BM_LoRADataPath_TrainBatchWithModel(benchmark::State &state)`
+- Source: `benchmarks/training/bench_lora_data_paths.cpp`:522
+- Brief: n/a
+- Parameters:
+  - `state` (benchmark::State &): n/a
+
+#### `void BM_LoRADataPath_TrainingDataIteratorAql(benchmark::State &state)`
+- Source: `benchmarks/training/bench_lora_data_paths.cpp`:347
+- Brief: n/a
+- Parameters:
+  - `state` (benchmark::State &): n/a
+
+#### `void BM_LoRADataPath_TrainingPipelineEndToEnd(benchmark::State &state)`
+- Source: `benchmarks/training/bench_lora_data_paths.cpp`:451
+- Brief: n/a
+- Parameters:
+  - `state` (benchmark::State &): n/a
+
+#### `void BM_LoRATrainFromAQLBuiltin(benchmark::State &state)`
+- Source: `benchmarks/training/bench_lora_data_paths.cpp`:273
+- Brief: n/a
+- Parameters:
+  - `state` (benchmark::State &): n/a
+
+#### `void BM_LoRATrainFromCustomSamples(benchmark::State &state)`
+- Source: `benchmarks/training/bench_lora_data_paths.cpp`:281
+- Brief: n/a
+- Parameters:
+  - `state` (benchmark::State &): n/a
+
+#### `void BM_LoRATrainFromJsonFile(benchmark::State &state)`
+- Source: `benchmarks/training/bench_lora_data_paths.cpp`:302
+- Brief: n/a
+- Parameters:
+  - `state` (benchmark::State &): n/a
+
+#### `void BM_LoRATrainFromJsonObject(benchmark::State &state)`
+- Source: `benchmarks/training/bench_lora_data_paths.cpp`:293
+- Brief: n/a
+- Parameters:
+  - `state` (benchmark::State &): n/a
+
+#### `void BM_LoRATrainFromPreparedBatch(benchmark::State &state)`
+- Source: `benchmarks/training/bench_lora_data_paths.cpp`:327
+- Brief: n/a
+- Parameters:
+  - `state` (benchmark::State &): n/a
+
 ### bench_training_dedicated_gates.cpp
 
 #### `BENCHMARK_MAIN()`
@@ -725,6 +1189,36 @@ Status: review
 - Parameters:
   - `<unnamed>` (TrainingAdaLoRAEdgeRegressions): n/a
   - `<unnamed>` (ReallocateRanksZeroImportanceDeterministicDistribution): n/a
+
+### test_adalora_tt_bridge_hardening.cpp
+
+#### `TEST(AdaLoraTTBridgeHardening, ExportPreservesEffectiveScalingAndUpdate)`
+- Source: `tests/training/test_adalora_tt_bridge_hardening.cpp`:33
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (AdaLoraTTBridgeHardening): n/a
+  - `<unnamed>` (ExportPreservesEffectiveScalingAndUpdate): n/a
+
+#### `TEST(AdaLoraTTBridgeHardening, FalseOrthogonalityClaimIsRejected)`
+- Source: `tests/training/test_adalora_tt_bridge_hardening.cpp`:62
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (AdaLoraTTBridgeHardening): n/a
+  - `<unnamed>` (FalseOrthogonalityClaimIsRejected): n/a
+
+#### `TEST(AdaLoraTTBridgeHardening, NonOrthogonalExportIsNotMarkedValidated)`
+- Source: `tests/training/test_adalora_tt_bridge_hardening.cpp`:51
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (AdaLoraTTBridgeHardening): n/a
+  - `<unnamed>` (NonOrthogonalExportIsNotMarkedValidated): n/a
+
+#### `TEST(AdaLoraTTBridgeHardening, StoreRequiresEngineAndReloadsFromStorage)`
+- Source: `tests/training/test_adalora_tt_bridge_hardening.cpp`:72
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (AdaLoraTTBridgeHardening): n/a
+  - `<unnamed>` (StoreRequiresEngineAndReloadsFromStorage): n/a
 
 ### test_checkpoint_recovery.cpp
 
@@ -3183,6 +3677,210 @@ Status: review
   - `<unnamed>` (TrainingServiceRegistryTest): n/a
   - `<unnamed>` (Singleton_ReturnsSameInstance): n/a
 
+### themis::DataSample
+
+#### `DataSample()=default`
+- Source: `include/training/lora_data_selection.h`:137
+- Brief: n/a
+- Parameters: none
+
+#### `DataSample(std::string id_, std::string text_)`
+- Source: `include/training/lora_data_selection.h`:138
+- Brief: n/a
+- Parameters:
+  - `id_` (std::string): n/a
+  - `text_` (std::string): n/a
+
+### themis::DataSelectionPipeline
+
+#### `DataSelectionPipeline(const DataSelectionPipeline &)=delete`
+- Source: `include/training/lora_data_selection.h`:288
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const DataSelectionPipeline &): n/a
+
+#### `DataSelectionPipeline(const LoRADataSelectionConfig &config)`
+- Source: `include/training/lora_data_selection.h`:285
+- Brief: Construct pipeline with the given configuration.
+- Parameters:
+  - `config` (const LoRADataSelectionConfig &): n/a
+
+#### `std::vector< DataSample > clusterAndSample(const std::vector< DataSample > &samples, size_t k=0) const`
+- Source: `include/training/lora_data_selection.h`:326
+- Brief: Run only Stage 3: cluster-based diversity sampling.
+- Parameters:
+  - `samples` (const std::vector< DataSample > &): Samples to cluster.
+  - `k` (size_t): Number of clusters (computed from config if 0).
+- Return: Centroid-nearest samples covering diverse clusters.
+- Details: samples Samples to cluster. k Number of clusters (computed from config if 0). Centroid-nearest samples covering diverse clusters.
+
+#### `DataSelectionMetrics computeMetrics(const DataSelectionResult &result)`
+- Source: `include/training/lora_data_selection.h`:368
+- Brief: Derive a DataSelectionMetrics snapshot from a completed pipeline result.
+- Parameters:
+  - `result` (const DataSelectionResult &): Input parameter.
+- Return: Populated metrics snapshot (all fields 0.0 for empty results).
+- Details: Compute Metrics. Computes per-stage rejection rates and average quality/difficulty/ diversity scores from the returned samples. Useful for feeding the result directly into SelfImprovementModule::applyAdaptiveRules() and SelfImprovementModule::needsRollback(). result The result returned by a previous run() call. Populated metrics snapshot (all fields 0.0 for empty results). result Input parameter. Return value. Calls: DataSelectionMetrics(), empty(), ss(), reserve(), size(), std::isalpha(), std::tolower(), std::isdigit().
+
+#### `std::vector< DataSample > deduplicate(const std::vector< DataSample > &samples) const`
+- Source: `include/training/lora_data_selection.h`:317
+- Brief: Run only Stage 2: MinHash deduplication.
+- Parameters:
+  - `samples` (const std::vector< DataSample > &): n/a
+- Return: Samples with duplicates removed.
+- Details: Samples with duplicates removed.
+
+#### `std::vector< DataSample > filterByQuality(const std::vector< DataSample > &samples) const`
+- Source: `include/training/lora_data_selection.h`:310
+- Brief: Run only Stage 1: quality filtering.
+- Parameters:
+  - `samples` (const std::vector< DataSample > &): n/a
+- Return: Samples that pass all quality filters.
+- Details: Applies the shared prompt-safety policy before token/language/toxicity checks. Samples matching blocked prompt-injection patterns are rejected (fail-closed). Allowed samples continue with sanitized control-token redaction applied to their text. Samples that pass all quality filters.
+
+#### `const LoRADataSelectionConfig & getConfig() const`
+- Source: `include/training/lora_data_selection.h`:354
+- Brief: Get the current pipeline configuration.
+- Parameters: none
+
+#### `DataSelectionPipeline & operator=(const DataSelectionPipeline &)=delete`
+- Source: `include/training/lora_data_selection.h`:289
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const DataSelectionPipeline &): n/a
+
+#### `DataSelectionResult run(const std::vector< DataSample > &input_samples, SelectionProgressCallback callback=nullptr)`
+- Source: `include/training/lora_data_selection.h`:297
+- Brief: Execute all five pipeline stages on input_samples.
+- Parameters:
+  - `input_samples` (const std::vector< DataSample > &): Input parameter.
+  - `callback` (SelectionProgressCallback): Input parameter.
+- Return: Selection result including selected samples and audit entry.
+- Details: Run. input_samples Raw samples loaded from the training collection. callback Optional per-stage progress callback. Selection result including selected samples and audit entry. input_samples Input parameter. callback Input parameter. Return value. Calls: std::move(), getConfig(), empty(), detail::appendAuditJSONL(), toJSONL().
+
+#### `void scoreQualityAndDifficulty(std::vector< DataSample > &samples) const`
+- Source: `include/training/lora_data_selection.h`:334
+- Brief: Run only Stage 4: quality/difficulty scoring. Modifies quality_score and difficulty_score in-place.
+- Parameters:
+  - `samples` (std::vector< DataSample > &): n/a
+
+#### `void setConfig(const LoRADataSelectionConfig &config)`
+- Source: `include/training/lora_data_selection.h`:349
+- Brief: Update the pipeline configuration (live reload support).
+- Parameters:
+  - `config` (const LoRADataSelectionConfig &): Input parameter.
+- Details: Set Config. config Input parameter. Implements setConfig without additional internal calls.
+
+#### `std::vector< DataSample > stratifiedSample(const std::vector< DataSample > &scored_samples, size_t target=0) const`
+- Source: `include/training/lora_data_selection.h`:342
+- Brief: Run only Stage 5: curriculum stratified sampling.
+- Parameters:
+  - `scored_samples` (const std::vector< DataSample > &): Samples with difficulty_score populated.
+  - `target` (size_t): Total samples to return (0 = use config).
+- Return: Stratified subset (easy + medium + hard).
+- Details: scored_samples Samples with difficulty_score populated. target Total samples to return (0 = use config). Stratified subset (easy + medium + hard).
+
+#### `~DataSelectionPipeline()`
+- Source: `include/training/lora_data_selection.h`:286
+- Brief: n/a
+- Parameters: none
+
+### themis::DataSelectionPipeline::Impl
+
+#### `Impl(const LoRADataSelectionConfig &config)`
+- Source: `src/training/lora_data_selection.cpp`:404
+- Brief: n/a
+- Parameters:
+  - `config` (const LoRADataSelectionConfig &): n/a
+
+#### `std::vector< DataSample > clusterAndSample(const std::vector< DataSample > &samples, size_t k) const`
+- Source: `src/training/lora_data_selection.cpp`:506
+- Brief: n/a
+- Parameters:
+  - `samples` (const std::vector< DataSample > &): n/a
+  - `k` (size_t): n/a
+
+#### `std::vector< DataSample > deduplicate(const std::vector< DataSample > &samples) const`
+- Source: `src/training/lora_data_selection.cpp`:466
+- Brief: n/a
+- Parameters:
+  - `samples` (const std::vector< DataSample > &): n/a
+
+#### `std::vector< DataSample > filterByQuality(const std::vector< DataSample > &samples) const`
+- Source: `src/training/lora_data_selection.cpp`:407
+- Brief: n/a
+- Parameters:
+  - `samples` (const std::vector< DataSample > &): n/a
+
+#### `const LoRADataSelectionConfig & getConfig() const`
+- Source: `src/training/lora_data_selection.cpp`:798
+- Brief: n/a
+- Parameters: none
+
+#### `DataSelectionResult run(const std::vector< DataSample > &input, SelectionProgressCallback cb)`
+- Source: `src/training/lora_data_selection.cpp`:722
+- Brief: - Full pipeline run ----------------------------------------------
+- Parameters:
+  - `input` (const std::vector< DataSample > &): Input parameter.
+  - `cb` (SelectionProgressCallback): Input parameter.
+- Return: Return value.
+- Details: input Input parameter. cb Input parameter. Return value. Calls: DataSelectionResult(), std::chrono::steady_clock::now(), filterByQuality(), cb(), size(), deduplicate(), clusterAndSample(), scoreQualityAndDifficulty().
+
+#### `void scoreQualityAndDifficulty(std::vector< DataSample > &samples) const`
+- Source: `src/training/lora_data_selection.cpp`:628
+- Brief: n/a
+- Parameters:
+  - `samples` (std::vector< DataSample > &): n/a
+
+#### `void setConfig(const LoRADataSelectionConfig &config)`
+- Source: `src/training/lora_data_selection.cpp`:797
+- Brief: Set Config.
+- Parameters:
+  - `config` (const LoRADataSelectionConfig &): Input parameter.
+- Details: config Input parameter. Implements setConfig without additional internal calls.
+
+#### `std::vector< DataSample > stratifiedSample(const std::vector< DataSample > &scored, size_t target) const`
+- Source: `src/training/lora_data_selection.cpp`:655
+- Brief: n/a
+- Parameters:
+  - `scored` (const std::vector< DataSample > &): n/a
+  - `target` (size_t): n/a
+
+### themis::LoRADataSelectionConfig
+
+#### `LoRADataSelectionConfig()=default`
+- Source: `include/training/lora_data_selection.h`:84
+- Brief: n/a
+- Parameters: none
+
+#### `LoRADataSelectionConfig fromYAMLString(const std::string &yaml_text, const std::string &section="lora_data_selection")`
+- Source: `include/training/lora_data_selection.h`:111
+- Brief: Parse configuration from an in-memory YAML string.
+- Parameters:
+  - `yaml_text` (const std::string &): Input parameter.
+  - `section` (const std::string &): Input parameter.
+- Return: Return value.
+- Details: From YAMLString. Useful for unit testing or when the YAML content is already loaded. yaml_text YAML text containing the data-selection section. section Top-level key to read (default: lora_data_selection). yaml_text Input parameter. section Input parameter. Return value. Calls: yaml_detail::parseYAMLText().
+
+#### `LoRADataSelectionConfig loadFromYAML(const std::string &path, const std::string &section="lora_data_selection")`
+- Source: `include/training/lora_data_selection.h`:99
+- Brief: Load configuration from a YAML file.
+- Parameters:
+  - `path` (const std::string &): Input parameter.
+  - `section` (const std::string &): Input parameter.
+- Return: Return value.
+- Throws:
+  - std::runtime_error: if the file cannot be opened.
+  - std::runtime_error: if an error occurs.
+- Details: Load From YAML. Reads the section block (default: lora_data_selection) from the YAML file at path and fills a new config object. Uses a built-in line-by-line parser – no external yaml-cpp dependency. Supports live-reload: call again at any time to obtain an updated config. path Path to the YAML configuration file. section Top-level YAML key containing the data-selection block. std::runtime_error if the file cannot be opened. path Input parameter. section Input parameter. Return value. std::runtime_error if an error occurs. Calls: f(), is_open(), rdbuf(), yaml_detail::parseYAMLText(), str().
+
+### themis::PipelineConfig
+
+#### `PipelineConfig()=default`
+- Source: `include/training/training_pipeline.h`:302
+- Brief: n/a
+- Parameters: none
+
 ### themis::training
 
 #### `std::string computeDeploymentFingerprint(const std::string &adapter_version, const std::string &checkpoint_sha256)`
@@ -3231,19 +3929,19 @@ Status: review
 ### themis::training::AdaLoRAAdapter
 
 #### `AdaLoRAAdapter(AdaLoRAAdapter &&) noexcept`
-- Source: `include/training/ada_lora_adapter.h`:78
+- Source: `include/training/ada_lora_adapter.h`:86
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AdaLoRAAdapter &&): n/a
 
 #### `AdaLoRAAdapter(const AdaLoRAAdapter &)=delete`
-- Source: `include/training/ada_lora_adapter.h`:76
+- Source: `include/training/ada_lora_adapter.h`:84
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const AdaLoRAAdapter &): n/a
 
 #### `AdaLoRAAdapter(size_t default_rank=4, float default_alpha=8.0f, size_t rank_budget=64)`
-- Source: `include/training/ada_lora_adapter.h`:70
+- Source: `include/training/ada_lora_adapter.h`:78
 - Brief: Construct AdaLoRA adapter.
 - Parameters:
   - `default_rank` (size_t): Default maximum rank per layer (> 0)
@@ -3252,7 +3950,7 @@ Status: review
 - Details: default_rank Default maximum rank per layer (> 0) default_alpha Default LoRA alpha (> 0) rank_budget Global rank budget used by reallocateRanks() (> 0)
 
 #### `void addLayer(const std::string &layer_name, size_t in_dim, size_t out_dim, size_t max_rank=0, float alpha=0.0f)`
-- Source: `include/training/ada_lora_adapter.h`:98
+- Source: `include/training/ada_lora_adapter.h`:106
 - Brief: Register a new adapter layer.
 - Parameters:
   - `layer_name` (const std::string &): Name of the layer.
@@ -3264,8 +3962,20 @@ Status: review
   - std::invalid_argument: on bad dimensions or duplicate name
 - Details: Add Layer. B is Kaiming-uniform initialised; A is zero-initialised. The effective rank starts at max_rank (or the adapter default if 0). layer_name Unique identifier (must not already exist) in_dim Input feature dimension (> 0) out_dim Output feature dimension (> 0) max_rank Maximum rank for this layer (0 = use adapter default) alpha LoRA alpha override (0.0 = use adapter default) std::invalid_argument on bad dimensions or duplicate name layer_name Name of the layer. in_dim Input parameter. out_dim Input parameter. max_rank Input parameter. alpha Input parameter. Implements addLayer without additional internal calls.
 
+#### `size_t budgetAt(size_t step, size_t total_steps) const`
+- Source: `include/training/ada_lora_adapter.h`:247
+- Brief: Budget b(t) of the configured cubic schedule.
+- Parameters:
+  - `step` (size_t): Current step t
+  - `total_steps` (size_t): Total number of training steps T (> t_i + t_f)
+- Return: Scheduled budget, with exact integer flooring; steps at or beyond T - t_f return the target budget.
+- Throws:
+  - std::logic_error: if no schedule was configured
+  - std::invalid_argument: if total_steps <= t_i + t_f
+- Details: b(t) = b(0) t < t_i b(t) = floor(b(T) + (b(0)-b(T)) · (1 - (t-t_i)/(T-t_i-t_f))³) t_i <= t < T-t_f b(t) = b(T) otherwise step Current step t total_steps Total number of training steps T (> t_i + t_f) Scheduled budget, with exact integer flooring; steps at or beyond T - t_f return the target budget. std::logic_error if no schedule was configured std::invalid_argument if total_steps <= t_i + t_f
+
 #### `std::vector< float > forward(const std::string &layer_name, const std::vector< float > &input, size_t batch_size) const`
-- Source: `include/training/ada_lora_adapter.h`:235
+- Source: `include/training/ada_lora_adapter.h`:363
 - Brief: Compute the LoRA contribution using only the active rank components.
 - Parameters:
   - `layer_name` (const std::string &): Layer whose weights are applied
@@ -3278,7 +3988,7 @@ Status: review
 - Details: Performs (using only the first active_rank columns of B / rows of A): hidden = input @ B[:, :active_rank] (batch_size × active_rank) output = hidden @ A[:active_rank, :] (batch_size × out_dim) return output × scaling where scaling = alpha / max_rank layer_name Layer whose weights are applied input Flat row-major input (batch_size × in_dim) batch_size Number of rows in input Flat row-major output (batch_size × out_dim) std::out_of_range if the layer does not exist std::invalid_argument if input size != batch_size × in_dim
 
 #### `size_t getActiveRank(const std::string &layer_name) const`
-- Source: `include/training/ada_lora_adapter.h`:166
+- Source: `include/training/ada_lora_adapter.h`:283
 - Brief: Current active rank for a layer.
 - Parameters:
   - `layer_name` (const std::string &): n/a
@@ -3287,8 +3997,8 @@ Status: review
 - Details: std::out_of_range if the layer does not exist
 
 #### `float getImportance(const std::string &layer_name) const`
-- Source: `include/training/ada_lora_adapter.h`:178
-- Brief: Current importance score for a layer.
+- Source: `include/training/ada_lora_adapter.h`:295
+- Brief: Mean magnitude score over the active rank at the last update.
 - Parameters:
   - `layer_name` (const std::string &): n/a
 - Throws:
@@ -3296,14 +4006,14 @@ Status: review
 - Details: std::out_of_range if the layer does not exist
 
 #### `std::vector< AdaLoRALayerStats > getLayerStats() const`
-- Source: `include/training/ada_lora_adapter.h`:184
+- Source: `include/training/ada_lora_adapter.h`:301
 - Brief: Snapshot of all layer statistics.
 - Parameters: none
 - Return: Vector of AdaLoRALayerStats (one per registered layer)
 - Details: Vector of AdaLoRALayerStats (one per registered layer)
 
 #### `size_t getMaxRank(const std::string &layer_name) const`
-- Source: `include/training/ada_lora_adapter.h`:172
+- Source: `include/training/ada_lora_adapter.h`:289
 - Brief: Maximum rank for a layer.
 - Parameters:
   - `layer_name` (const std::string &): n/a
@@ -3311,8 +4021,17 @@ Status: review
   - std::out_of_range: if the layer does not exist
 - Details: std::out_of_range if the layer does not exist
 
+#### `std::vector< float > getTripletScores(const std::string &layer_name) const`
+- Source: `include/training/ada_lora_adapter.h`:188
+- Brief: Current per-triplet scores S_i of a layer (max_rank entries).
+- Parameters:
+  - `layer_name` (const std::string &): n/a
+- Throws:
+  - std::out_of_range: if the layer does not exist
+- Details: Entry i corresponds to rank component i in the current physical order (entries [0, active_rank) are the active triplets). std::out_of_range if the layer does not exist
+
 #### `std::pair< std::vector< float >, std::vector< float > > getWeights(const std::string &layer_name) const`
-- Source: `include/training/ada_lora_adapter.h`:214
+- Source: `include/training/ada_lora_adapter.h`:342
 - Brief: Read B and A weight matrices for a layer.
 - Parameters:
   - `layer_name` (const std::string &): n/a
@@ -3321,77 +4040,109 @@ Status: review
 - Details: std::out_of_range if the layer does not exist
 
 #### `bool hasLayer(const std::string &layer_name) const`
-- Source: `include/training/ada_lora_adapter.h`:111
+- Source: `include/training/ada_lora_adapter.h`:119
 - Brief: Whether a layer with the given name is registered.
 - Parameters:
   - `layer_name` (const std::string &): n/a
 
 #### `bool isCacheValid(const std::string &checkpoint_path, const std::string &current_fingerprint)`
-- Source: `include/training/ada_lora_adapter.h`:304
+- Source: `include/training/ada_lora_adapter.h`:513
 - Brief: Check whether a saved checkpoint is still valid for the given model.
 - Parameters:
   - `checkpoint_path` (const std::string &): Path to the checkpoint.
   - `current_fingerprint` (const std::string &): Input parameter.
 - Return: true — checkpoint exists and fingerprint matches (no rebuild needed).
-- Details: ─── isCacheValid ───────────────────────────────────────────────────────────── Reads only the header of checkpoint_path and compares the stored fingerprint against current_fingerprint. checkpoint_path Path to a checkpoint written by saveToFile(). current_fingerprint SHA-256 fingerprint of the current base model. true — checkpoint exists and fingerprint matches (no rebuild needed). false — checkpoint absent, unreadable, or fingerprint differs (rebuild required). checkpoint_path Path to the checkpoint. current_fingerprint Input parameter. True when the operation succeeds. Calls: ifs(), read(), std::memcmp(), data(), stored_fp(), empty().
+- Details: ─── isCacheValid ───────────────────────────────────────────────────────────── Reads only the header of checkpoint_path and compares the stored fingerprint against current_fingerprint. It does not validate the payload or checksum; a subsequent load can still fail. checkpoint_path Path to a checkpoint written by saveToFile(). current_fingerprint SHA-256 fingerprint of the current base model. true — checkpoint exists and fingerprint matches (no rebuild needed). false — checkpoint absent, unreadable, unsupported, or fingerprint absent or different (rebuild required). checkpoint_path Path to the checkpoint. current_fingerprint Input parameter. True when the operation succeeds. Calls: ifs(), read(), std::memcmp(), data(), stored_fp(), empty().
 
 #### `size_t layerCount() const`
-- Source: `include/training/ada_lora_adapter.h`:117
+- Source: `include/training/ada_lora_adapter.h`:125
 - Brief: Number of registered layers.
 - Parameters: none
 
 #### `std::vector< std::string > layerNames() const`
-- Source: `include/training/ada_lora_adapter.h`:114
-- Brief: Names of all registered layers (order unspecified).
+- Source: `include/training/ada_lora_adapter.h`:122
+- Brief: Names of all registered layers in insertion order.
 - Parameters: none
 
 #### `std::string loadFromFile(const std::string &path)`
-- Source: `include/training/ada_lora_adapter.h`:290
+- Source: `include/training/ada_lora_adapter.h`:498
 - Brief: Restore adapter state from a binary checkpoint file.
 - Parameters:
   - `path` (const std::string &): Input parameter.
-- Return: The model fingerprint string stored in the checkpoint header (64 hex chars, may be all zeros if none was stored).
+- Return: The model fingerprint string stored in the checkpoint header (empty if none was stored).
 - Throws:
-  - std::runtime_error: on I/O failure or format mismatch.
+  - std::runtime_error: on I/O failure, bad magic, unsupported format version, size limit, checksum failure or inconsistent content.
   - std::runtime_error: if an error occurs.
-- Details: ─── loadFromFile ───────────────────────────────────────────────────────────── Replaces all current layers with the layers stored in the file. The adapter's rank_budget is updated to match the stored budget (sum of stored max_ranks). path Source file path. The model fingerprint string stored in the checkpoint header (64 hex chars, may be all zeros if none was stored). std::runtime_error on I/O failure or format mismatch. path Input parameter. Return value. std::runtime_error if an error occurs. Calls: ifs(), read(), std::memcmp(), data(), std::to_string(), fingerprint(), layerNames(), removeLayer().
+- Details: ─── loadFromFile ───────────────────────────────────────────────────────────── Replaces implemented adapter state: defaults, rank budget, ordered layers, dimensions, active ranks, alpha, importance and weights. Sensitivity EMA and triplet scores do not exist in this implementation. The current format has no schedule; a successful load clears any configured schedule. On any error the current state is left unchanged. Version 1 and all other versions are rejected. path Source file path. The model fingerprint string stored in the checkpoint header (empty if none was stored). std::runtime_error on I/O failure, bad magic, unsupported format version, size limit, checksum failure or inconsistent content. path Input parameter. Return value. std::runtime_error if an error occurs. Validates a temporary implementation before replacing current state.
+
+#### `bool matchesLayerLayout(const std::vector< AdaLoRALayerStats > &expected) const`
+- Source: `include/training/ada_lora_adapter.h`:311
+- Brief: Compare ordered layer identities and projection layouts.
+- Parameters:
+  - `expected` (const std::vector< AdaLoRALayerStats > &): Snapshot to compare with this adapter, in insertion order.
+- Return: True iff count, names, input/output dimensions, maximum ranks and alpha values match exactly. Active ranks and importance are not layout fields and are not compared. Empty layouts match each other.
+- Details: expected Snapshot to compare with this adapter, in insertion order. True iff count, names, input/output dimensions, maximum ranks and alpha values match exactly. Active ranks and importance are not layout fields and are not compared. Empty layouts match each other. Compares metadata only; does not copy weight tensors.
 
 #### `AdaLoRAAdapter & operator=(AdaLoRAAdapter &&) noexcept`
-- Source: `include/training/ada_lora_adapter.h`:79
+- Source: `include/training/ada_lora_adapter.h`:87
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AdaLoRAAdapter &&): n/a
 
 #### `AdaLoRAAdapter & operator=(const AdaLoRAAdapter &)=delete`
-- Source: `include/training/ada_lora_adapter.h`:77
+- Source: `include/training/ada_lora_adapter.h`:85
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const AdaLoRAAdapter &): n/a
 
+#### `double orthogonalityPenalty(const std::string &layer_name) const`
+- Source: `include/training/ada_lora_adapter.h`:258
+- Brief: Orthogonality regulariser R(P,Q) = ||PᵀP − I||²_F + ||QQᵀ − I||²_F for a layer, with P = B and Q = A over all max_rank components.
+- Parameters:
+  - `layer_name` (const std::string &): Registered layer.
+- Return: Unweighted penalty, including inactive rank components.
+- Throws:
+  - std::out_of_range: if the layer does not exist
+  - std::runtime_error: if weights or the computed penalty are non-finite.
+- Details: layer_name Registered layer. Unweighted penalty, including inactive rank components. std::out_of_range if the layer does not exist std::runtime_error if weights or the computed penalty are non-finite. This is a calculation only; the training methods do not add it to their loss.
+
+#### `std::pair< std::vector< float >, std::vector< float > > orthogonalityPenaltyGradients(const std::string &layer_name) const`
+- Source: `include/training/ada_lora_adapter.h`:273
+- Brief: Gradients of R(P,Q) w.r.t. B and A.
+- Parameters:
+  - `layer_name` (const std::string &): Registered layer.
+- Return: Unweighted gradients in B, A order.
+- Throws:
+  - std::out_of_range: if the layer does not exist
+  - std::runtime_error: if weights or gradients are non-finite or a gradient cannot be represented as float.
+- Details: ∂R/∂B = 4 · B (BᵀB − I), ∂R/∂A = 4 · (AAᵀ − I) A, returned in the same layouts as getWeights(), including inactive components. layer_name Registered layer. Unweighted gradients in B, A order. std::out_of_range if the layer does not exist std::runtime_error if weights or gradients are non-finite or a gradient cannot be represented as float. The caller must apply any regularisation weight and optimiser update.
+
 #### `size_t rankBudget() const`
-- Source: `include/training/ada_lora_adapter.h`:244
+- Source: `include/training/ada_lora_adapter.h`:431
 - Brief: Global rank budget used by reallocateRanks().
 - Parameters: none
 
 #### `ReallocResult reallocateRanks()`
-- Source: `include/training/ada_lora_adapter.h`:156
+- Source: `include/training/ada_lora_adapter.h`:210
 - Brief: Reallocate using the adapter's configured rank_budget.
 - Parameters: none
 - Return: Return value.
-- Details: Reallocate Ranks. Return value. Calls: rankBudget().
+- Throws:
+  - std::invalid_argument: under the same conditions as reallocateRanks(size_t).
+- Details: Reallocate Ranks. std::invalid_argument under the same conditions as reallocateRanks(size_t). Return value. Calls: rankBudget().
 
 #### `ReallocResult reallocateRanks(size_t total_budget)`
-- Source: `include/training/ada_lora_adapter.h`:151
-- Brief: Reallocate rank budget across layers based on current importance scores.
+- Source: `include/training/ada_lora_adapter.h`:203
+- Brief: Adjust layer ranks using their relative magnitude importance.
 - Parameters:
   - `total_budget` (size_t): Input parameter.
-- Return: ReallocResult describing the changes made
+- Return: Actual total and the numbers of layers pruned and expanded.
 - Throws:
-  - std::invalid_argument: if total_budget is zero
-- Details: Reallocate Ranks. Distributes total_budget rank slots proportionally to each layer's normalised importance score, subject to [1, max_rank] per-layer bounds. Layers with zero importance receive rank 1 (minimum). total_budget Global rank budget to distribute (> 0) ReallocResult describing the changes made std::invalid_argument if total_budget is zero total_budget Input parameter. Return value. Implements reallocateRanks without additional internal calls.
+  - std::invalid_argument: if total_budget == 0
+- Details: Reallocate Ranks. Every layer receives at least one rank, up to its maximum. When all importances are zero the budget is divided evenly, rounded down. Otherwise ranks are allocated proportionally, with a rounding adjustment to the most important layer. The resulting total can differ from the requested budget. Rank components are not reordered. total_budget Requested total number of active ranks (> 0) Actual total and the numbers of layers pruned and expanded. std::invalid_argument if total_budget == 0 total_budget Input parameter. Return value. Implements reallocateRanks without additional internal calls.
 
 #### `bool removeLayer(const std::string &layer_name)`
-- Source: `include/training/ada_lora_adapter.h`:108
+- Source: `include/training/ada_lora_adapter.h`:116
 - Brief: Remove a registered layer.
 - Parameters:
   - `layer_name` (const std::string &): Name of the layer.
@@ -3399,24 +4150,51 @@ Status: review
 - Details: Remove Layer. true if the layer existed and was removed; false otherwise. layer_name Name of the layer. True when the operation succeeds. Implements removeLayer without additional internal calls.
 
 #### `void saveToFile(const std::string &path, const std::string &model_fingerprint="") const`
-- Source: `include/training/ada_lora_adapter.h`:275
+- Source: `include/training/ada_lora_adapter.h`:479
 - Brief: Persist the complete adapter state to a binary checkpoint file.
 - Parameters:
   - `path` (const std::string &): Destination file path (parent directory must exist).
-  - `model_fingerprint` (const std::string &): Optional SHA-256 fingerprint of the base model (64 hex chars); stored in the header for cache invalidation. Empty string stores all-zero bytes.
+  - `model_fingerprint` (const std::string &): Optional SHA-256 fingerprint of the base model (up to 64 bytes, without NUL); stored for cache invalidation. Empty stores all-zero bytes.
 - Throws:
-  - std::runtime_error: on I/O failure.
-- Details: The file format is self-describing: 8-byte magic ("ADALORA\0") 4-byte uint32 version (currently 1) 64-byte model fingerprint (SHA-256 hex, NUL-padded) 4-byte uint32 layer count For each layer (in insertion order): 4-byte uint32 name length name bytes (UTF-8, no NUL) 8-byte uint64 in_dim, out_dim, max_rank, active_rank 4-byte float alpha, importance B matrix: (in_dim × max_rank) float32 values A matrix: (max_rank × out_dim) float32 values path Destination file path (parent directory must exist). model_fingerprint Optional SHA-256 fingerprint of the base model (64 hex chars); stored in the header for cache invalidation. Empty string stores all-zero bytes. std::runtime_error on I/O failure.
+  - std::runtime_error: on a configured schedule, invalid or non-finite state, size limit, invalid fingerprint or I/O failure.
+- Details: The bounded format uses host byte order and IEEE-754 32-bit floats: 8-byte magic ("ADALORA\0") 4-byte uint32 version (currently 2; other versions are rejected) 64-byte model fingerprint (SHA-256 hex, NUL-padded) uint64 default_rank, float default_alpha, uint64 rank_budget 4-byte uint32 layer count For each layer (in insertion order): uint32 name length, nonempty name bytes (no NUL, at most 4096) uint64 in_dim, out_dim, max_rank, active_rank float alpha, float importance B (in_dim × max_rank) and A (max_rank × out_dim) float32 values uint64 FNV-1a checksum of all preceding bytes Files are limited to 256 MiB and 65536 layers. Default rank and budget are stored independently of these limits as uint64 values, and must be representable as size_t on load. The checksum detects accidental corruption, not malicious tampering. Saving truncates the destination and is not atomic; use a temporary file and atomic rename when required. The checkpoint covers implemented adapter state only. Sensitivity EMA and triplet scores are not implemented. A configured schedule cannot be saved in this format: save fails before opening the destination. The caller must separately persist training progress, optimizer state, random state, data position, and any base-model or tokenizer state needed to resume training. path Destination file path (parent directory must exist). model_fingerprint Optional SHA-256 fingerprint of the base model (up to 64 bytes, without NUL); stored for cache invalidation. Empty stores all-zero bytes. std::runtime_error on a configured schedule, invalid or non-finite state, size limit, invalid fingerprint or I/O failure.
+
+#### `std::pair< float, float > sensitivityBetas() const`
+- Source: `include/training/ada_lora_adapter.h`:179
+- Brief: Current (β1, β2) EMA coefficients.
+- Parameters: none
+
+#### `void setBudgetSchedule(size_t initial_budget, size_t target_budget, size_t warmup_steps, size_t final_steps)`
+- Source: `include/training/ada_lora_adapter.h`:228
+- Brief: Configure the cubic AdaLoRA budget schedule.
+- Parameters:
+  - `initial_budget` (size_t): b(0) (>= target_budget)
+  - `target_budget` (size_t): b(T) (> 0)
+  - `warmup_steps` (size_t): t_i: steps that keep b(0)
+  - `final_steps` (size_t): t_f: final steps that keep b(T)
+- Throws:
+  - std::invalid_argument: if target_budget == 0 or initial_budget < target_budget
+- Details: initial_budget b(0) (>= target_budget) target_budget b(T) (> 0) warmup_steps t_i: steps that keep b(0) final_steps t_f: final steps that keep b(T) std::invalid_argument if target_budget == 0 or initial_budget < target_budget Invalid input leaves a previously configured schedule unchanged. The schedule is not applied automatically and cannot be saved in v2.
 
 #### `void setRankBudget(size_t budget)`
-- Source: `include/training/ada_lora_adapter.h`:247
-- Brief: Update the global rank budget.
+- Source: `include/training/ada_lora_adapter.h`:438
+- Brief: Update the global rank budget, including to zero.
 - Parameters:
   - `budget` (size_t): Input parameter.
-- Details: Set Rank Budget. budget Input parameter. Implements setRankBudget without additional internal calls.
+- Details: Set Rank Budget. budget New budget. Zero is retained and checkpointed, but the no-argument reallocateRanks() throws until a positive budget is set. budget Input parameter. Implements setRankBudget without additional internal calls.
+
+#### `void setSensitivityBetas(float beta1, float beta2)`
+- Source: `include/training/ada_lora_adapter.h`:176
+- Brief: Configure the EMA coefficients for sensitivity smoothing.
+- Parameters:
+  - `beta1` (float): Sensitivity EMA coefficient β1, in [0, 1) (default 0.85)
+  - `beta2` (float): Uncertainty EMA coefficient β2, in [0, 1) (default 0.85)
+- Throws:
+  - std::invalid_argument: if a coefficient is outside [0, 1)
+- Details: beta1 Sensitivity EMA coefficient β1, in [0, 1) (default 0.85) beta2 Uncertainty EMA coefficient β2, in [0, 1) (default 0.85) std::invalid_argument if a coefficient is outside [0, 1)
 
 #### `void setWeights(const std::string &layer_name, const std::vector< float > &B, const std::vector< float > &A)`
-- Source: `include/training/ada_lora_adapter.h`:205
+- Source: `include/training/ada_lora_adapter.h`:333
 - Brief: Overwrite B and A matrices for a layer.
 - Parameters:
   - `layer_name` (const std::string &): Name of the layer.
@@ -3428,34 +4206,92 @@ Status: review
 - Details: Set Weights. layer_name Target layer B Flat row-major B data (in_dim × max_rank floats) A Flat row-major A data (max_rank × out_dim floats) std::out_of_range if the layer does not exist std::invalid_argument if the vector sizes do not match layer_name Name of the layer. B Input parameter. A Input parameter. Implements setWeights without additional internal calls.
 
 #### `size_t totalActiveParameterCount() const`
-- Source: `include/training/ada_lora_adapter.h`:190
+- Source: `include/training/ada_lora_adapter.h`:318
 - Brief: Total active parameter count (sum over layers of 2 * active_rank * (in_dim + out_dim) / 2).
 - Parameters: none
 
+#### `AdaLoRATrainStepResult trainBatch(const std::string &layer_name, const std::vector< float > &input, const std::vector< float > &targets, size_t batch_size, float learning_rate)`
+- Source: `include/training/ada_lora_adapter.h`:380
+- Brief: Apply one supervised gradient-descent step to a layer's active LoRA factors.
+- Parameters:
+  - `layer_name` (const std::string &): Registered projection layer to update.
+  - `input` (const std::vector< float > &): Flat row-major frozen-model activations, shaped batch_size × in_dim.
+  - `targets` (const std::vector< float > &): Flat row-major desired adapter residuals, shaped batch_size × out_dim.
+  - `batch_size` (size_t): Number of feature rows; must be greater than zero.
+  - `learning_rate` (float): Positive finite SGD learning rate.
+- Return: Mean half-squared error and gradient norm measured before the update.
+- Throws:
+  - std::out_of_range: if layer_name is not registered.
+  - std::invalid_argument: if shapes do not match or learning_rate is invalid.
+- Details: layer_name Registered projection layer to update. input Flat row-major frozen-model activations, shaped batch_size × in_dim. targets Flat row-major desired adapter residuals, shaped batch_size × out_dim. batch_size Number of feature rows; must be greater than zero. learning_rate Positive finite SGD learning rate. Mean half-squared error and gradient norm measured before the update. std::out_of_range if layer_name is not registered. std::invalid_argument if shapes do not match or learning_rate is invalid. This computes gradients for the AdaLoRA factors only; callers supply activations and residual targets from their frozen base-model training backend.
+
+#### `AdaLoRATrainStepResult trainCausalLmBatch(const std::vector< float > &input, const std::vector< float > &base_logits, const std::vector< size_t > &target_token_ids, const std::vector< float > &sample_weights, size_t batch_size, float learning_rate, float max_gradient_norm=1.0f)`
+- Source: `include/training/ada_lora_adapter.h`:417
+- Brief: Train the same causal-LM objective with per-token sample weights.
+- Parameters:
+  - `input` (const std::vector< float > &): n/a
+  - `base_logits` (const std::vector< float > &): n/a
+  - `target_token_ids` (const std::vector< size_t > &): n/a
+  - `sample_weights` (const std::vector< float > &): One positive finite weight per token row.
+  - `batch_size` (size_t): Number of token positions.
+  - `learning_rate` (float): n/a
+  - `max_gradient_norm` (float): n/a
+- Return: Weighted mean next-token cross-entropy and pre-clipping gradient norm.
+- Throws:
+  - std::invalid_argument: if sample_weights does not match batch_size or contains a non-positive/non-finite value; all other constraints match trainCausalLmBatch().
+- Details: sample_weights One positive finite weight per token row. batch_size Number of token positions. Weighted mean next-token cross-entropy and pre-clipping gradient norm. std::invalid_argument if sample_weights does not match batch_size or contains a non-positive/non-finite value; all other constraints match trainCausalLmBatch().
+
+#### `AdaLoRATrainStepResult trainCausalLmBatch(const std::vector< float > &input, const std::vector< float > &base_logits, const std::vector< size_t > &target_token_ids, size_t batch_size, float learning_rate, float max_gradient_norm=1.0f)`
+- Source: `include/training/ada_lora_adapter.h`:401
+- Brief: Train block-sharded output adapters with next-token cross-entropy.
+- Parameters:
+  - `input` (const std::vector< float > &): Flat [batch_size, hidden_size] frozen-model final hidden states.
+  - `base_logits` (const std::vector< float > &): Flat [batch_size, vocabulary_size] logits from the frozen model.
+  - `target_token_ids` (const std::vector< size_t > &): One target token index per row in the concatenated output shards.
+  - `batch_size` (size_t): Number of token positions; must be greater than zero.
+  - `learning_rate` (float): Positive finite SGD learning rate.
+  - `max_gradient_norm` (float): Positive finite global A/B gradient-norm ceiling.
+- Return: Mean next-token cross-entropy, pre-clipping gradient norm, and token count.
+- Throws:
+  - std::invalid_argument: if shards, tensor shapes, token ids, or optimizer values are invalid.
+- Details: input Flat [batch_size, hidden_size] frozen-model final hidden states. base_logits Flat [batch_size, vocabulary_size] logits from the frozen model. target_token_ids One target token index per row in the concatenated output shards. batch_size Number of token positions; must be greater than zero. learning_rate Positive finite SGD learning rate. max_gradient_norm Positive finite global A/B gradient-norm ceiling. Mean next-token cross-entropy, pre-clipping gradient norm, and token count. std::invalid_argument if shards, tensor shapes, token ids, or optimizer values are invalid. Registered layers partition the vocabulary dimension in insertion order. Their LoRA deltas are concatenated into one output projection at serving/export time. The frozen base model must produce the activations and base logits for each row.
+
 #### `void updateAllImportances()`
-- Source: `include/training/ada_lora_adapter.h`:138
-- Brief: Update importance for all registered layers.
+- Source: `include/training/ada_lora_adapter.h`:146
+- Brief: Apply the magnitude fallback updateImportance() to all layers.
 - Parameters: none
 - Details: Update All Importances. Implements updateAllImportances without additional internal calls.
 
 #### `void updateImportance(const std::string &layer_name)`
-- Source: `include/training/ada_lora_adapter.h`:133
-- Brief: Recompute the importance score for a layer.
+- Source: `include/training/ada_lora_adapter.h`:141
+- Brief: Weight-magnitude fallback score (no gradients available).
 - Parameters:
   - `layer_name` (const std::string &): Name of the layer.
 - Throws:
   - std::out_of_range: if the layer does not exist
-- Details: Update Importance. Importance is estimated as the mean squared Frobenius norm of the rank- component contributions: sum_i( \|\|B[:,i]\|\|^2 * \|\|A[i,:]\|\|^2 ) / active_rank. This approximates the singular-value importance without a full SVD. layer_name Target layer std::out_of_range if the layer does not exist layer_name Name of the layer. Implements updateImportance without additional internal calls.
+- Details: Update Importance. Sets layer importance to the mean of \|\|B[:,i]\|\|² · \|\|A[i,:]\|\|² over the active rank prefix. This is a magnitude heuristic, not the AdaLoRA sensitivity score. layer_name Target layer std::out_of_range if the layer does not exist layer_name Name of the layer. Implements updateImportance without additional internal calls.
+
+#### `void updateImportanceFromGradients(const std::string &layer_name, const std::vector< float > &grad_B, const std::vector< float > &grad_A)`
+- Source: `include/training/ada_lora_adapter.h`:166
+- Brief: AdaLoRA sensitivity-based importance update for one layer.
+- Parameters:
+  - `layer_name` (const std::string &): Target layer
+  - `grad_B` (const std::vector< float > &): ∂L/∂B, same layout as B (in_dim × max_rank, row-major)
+  - `grad_A` (const std::vector< float > &): ∂L/∂A, same layout as A (max_rank × out_dim, row-major)
+- Throws:
+  - std::out_of_range: if the layer does not exist
+  - std::invalid_argument: on size mismatch or non-finite gradients
+- Details: For every element w of B and A (using the currently stored weights and the gradients of the loss w.r.t. them at the same step): I(t) = \|w · ∂L/∂w\| Ī(t) = β1 · Ī(t-1) + (1-β1) · I(t) Ū(t) = β2 · Ū(t-1) + (1-β2) · \|I(t) - Ī(t)\| s = Ī(t) · Ū(t) and the triplet score becomes S_i = mean_j s(B[j,i]) + mean_j s(A[i,j]). Ī and Ū start at zero. Call before the optimiser updates the weights. layer_name Target layer grad_B ∂L/∂B, same layout as B (in_dim × max_rank, row-major) grad_A ∂L/∂A, same layout as A (max_rank × out_dim, row-major) std::out_of_range if the layer does not exist std::invalid_argument on size mismatch or non-finite gradients
 
 #### `~AdaLoRAAdapter()`
-- Source: `include/training/ada_lora_adapter.h`:74
+- Source: `include/training/ada_lora_adapter.h`:82
 - Brief: n/a
 - Parameters: none
 
 ### themis::training::AdaLoRAAdapter::Impl
 
 #### `Impl(size_t default_rank, float default_alpha, size_t rank_budget)`
-- Source: `src/training/ada_lora_adapter.cpp`:91
+- Source: `src/training/ada_lora_adapter.cpp`:95
 - Brief: Impl.
 - Parameters:
   - `default_rank` (size_t): Input parameter.
@@ -3465,7 +4301,7 @@ Status: review
 - Details: default_rank Input parameter. default_alpha Input parameter. rank_budget Input parameter. Return value.
 
 #### `void addLayer(const std::string &name, size_t in_dim, size_t out_dim, size_t max_rank, float alpha)`
-- Source: `src/training/ada_lora_adapter.cpp`:111
+- Source: `src/training/ada_lora_adapter.cpp`:115
 - Brief: Add Layer.
 - Parameters:
   - `name` (const std::string &): Input parameter.
@@ -3477,8 +4313,15 @@ Status: review
   - std::invalid_argument: if an error occurs.
 - Details: name Input parameter. in_dim Input parameter. out_dim Input parameter. max_rank Input parameter. alpha Input parameter. std::invalid_argument if an error occurs. Calls: empty(), count(), kaimingUniform(), zeros(), std::move(), push_back().
 
+#### `size_t budgetAt(size_t step, size_t total_steps) const`
+- Source: `src/training/ada_lora_adapter.cpp`:760
+- Brief: n/a
+- Parameters:
+  - `step` (size_t): n/a
+  - `total_steps` (size_t): n/a
+
 #### `std::vector< float > forward(const std::string &name, const std::vector< float > &input, size_t batch_size) const`
-- Source: `src/training/ada_lora_adapter.cpp`:377
+- Source: `src/training/ada_lora_adapter.cpp`:457
 - Brief: n/a
 - Parameters:
   - `name` (const std::string &): n/a
@@ -3486,19 +4329,19 @@ Status: review
   - `batch_size` (size_t): n/a
 
 #### `size_t getActiveRank(const std::string &name) const`
-- Source: `src/training/ada_lora_adapter.cpp`:312
+- Source: `src/training/ada_lora_adapter.cpp`:317
 - Brief: n/a
 - Parameters:
   - `name` (const std::string &): n/a
 
 #### `float getImportance(const std::string &name) const`
-- Source: `src/training/ada_lora_adapter.cpp`:320
+- Source: `src/training/ada_lora_adapter.cpp`:325
 - Brief: n/a
 - Parameters:
   - `name` (const std::string &): n/a
 
 #### `Layer & getLayer(const std::string &name)`
-- Source: `src/training/ada_lora_adapter.cpp`:439
+- Source: `src/training/ada_lora_adapter.cpp`:815
 - Brief: Get Layer.
 - Parameters:
   - `name` (const std::string &): Input parameter.
@@ -3508,51 +4351,65 @@ Status: review
 - Details: name Input parameter. Return value. std::out_of_range if an error occurs. Calls: find(), end().
 
 #### `const Layer & getLayerConst(const std::string &name) const`
-- Source: `src/training/ada_lora_adapter.cpp`:446
+- Source: `src/training/ada_lora_adapter.cpp`:822
 - Brief: n/a
 - Parameters:
   - `name` (const std::string &): n/a
 
 #### `std::vector< AdaLoRALayerStats > getLayerStats() const`
-- Source: `src/training/ada_lora_adapter.cpp`:324
+- Source: `src/training/ada_lora_adapter.cpp`:329
 - Brief: n/a
 - Parameters: none
 
 #### `size_t getMaxRank(const std::string &name) const`
-- Source: `src/training/ada_lora_adapter.cpp`:316
+- Source: `src/training/ada_lora_adapter.cpp`:321
 - Brief: n/a
 - Parameters:
   - `name` (const std::string &): n/a
 
 #### `std::pair< std::vector< float >, std::vector< float > > getWeights(const std::string &name) const`
-- Source: `src/training/ada_lora_adapter.cpp`:368
+- Source: `src/training/ada_lora_adapter.cpp`:390
 - Brief: n/a
 - Parameters:
   - `name` (const std::string &): n/a
 
 #### `bool hasLayer(const std::string &name) const`
-- Source: `src/training/ada_lora_adapter.cpp`:158
+- Source: `src/training/ada_lora_adapter.cpp`:162
 - Brief: n/a
 - Parameters:
   - `name` (const std::string &): n/a
 
 #### `size_t layerCount() const`
-- Source: `src/training/ada_lora_adapter.cpp`:166
+- Source: `src/training/ada_lora_adapter.cpp`:170
 - Brief: n/a
 - Parameters: none
 
 #### `std::vector< std::string > layerNames() const`
-- Source: `src/training/ada_lora_adapter.cpp`:162
+- Source: `src/training/ada_lora_adapter.cpp`:166
 - Brief: n/a
 - Parameters: none
 
+#### `bool matchesLayerLayout(const std::vector< AdaLoRALayerStats > &expected) const`
+- Source: `src/training/ada_lora_adapter.cpp`:348
+- Brief: n/a
+- Parameters:
+  - `expected` (const std::vector< AdaLoRALayerStats > &): n/a
+
+#### `double orthogonality(const std::string &name, std::vector< float > *grad_B, std::vector< float > *grad_A) const`
+- Source: `src/training/ada_lora_adapter.cpp`:396
+- Brief: n/a
+- Parameters:
+  - `name` (const std::string &): n/a
+  - `grad_B` (std::vector< float > *): n/a
+  - `grad_A` (std::vector< float > *): n/a
+
 #### `size_t rankBudget() const`
-- Source: `src/training/ada_lora_adapter.cpp`:416
+- Source: `src/training/ada_lora_adapter.cpp`:753
 - Brief: n/a
 - Parameters: none
 
 #### `ReallocResult reallocateRanks(size_t total_budget)`
-- Source: `src/training/ada_lora_adapter.cpp`:227
+- Source: `src/training/ada_lora_adapter.cpp`:231
 - Brief: Reallocate Ranks.
 - Parameters:
   - `total_budget` (size_t): Input parameter.
@@ -3562,22 +4419,31 @@ Status: review
 - Details: total_budget Input parameter. Return value. std::invalid_argument if an error occurs. Calls: empty(), size(), std::min(), allocs(), at(), std::round().
 
 #### `bool removeLayer(const std::string &name)`
-- Source: `src/training/ada_lora_adapter.cpp`:146
+- Source: `src/training/ada_lora_adapter.cpp`:150
 - Brief: Remove Layer.
 - Parameters:
   - `name` (const std::string &): Input parameter.
 - Return: True when the operation succeeds.
 - Details: name Input parameter. True when the operation succeeds. Calls: find(), end(), erase(), std::remove(), begin().
 
+#### `void setBudgetSchedule(size_t initial, size_t target, size_t warmup, size_t final)`
+- Source: `src/training/ada_lora_adapter.cpp`:754
+- Brief: n/a
+- Parameters:
+  - `initial` (size_t): n/a
+  - `target` (size_t): n/a
+  - `warmup` (size_t): n/a
+  - `final` (size_t): n/a
+
 #### `void setRankBudget(size_t b)`
-- Source: `src/training/ada_lora_adapter.cpp`:422
+- Source: `src/training/ada_lora_adapter.cpp`:790
 - Brief: Set Rank Budget.
 - Parameters:
   - `b` (size_t): Input parameter.
 - Details: b Input parameter. Implements setRankBudget without additional internal calls.
 
 #### `void setWeights(const std::string &name, const std::vector< float > &B, const std::vector< float > &A)`
-- Source: `src/training/ada_lora_adapter.cpp`:355
+- Source: `src/training/ada_lora_adapter.cpp`:377
 - Brief: Set Weights.
 - Parameters:
   - `name` (const std::string &): Input parameter.
@@ -3588,66 +4454,130 @@ Status: review
 - Details: name Input parameter. B Input parameter. A Input parameter. std::invalid_argument if an error occurs. Calls: getLayer(), size().
 
 #### `size_t totalActiveParameterCount() const`
-- Source: `src/training/ada_lora_adapter.cpp`:340
+- Source: `src/training/ada_lora_adapter.cpp`:362
 - Brief: n/a
 - Parameters: none
 
+#### `AdaLoRATrainStepResult trainBatch(const std::string &name, const std::vector< float > &input, const std::vector< float > &targets, size_t batch_size, float learning_rate)`
+- Source: `src/training/ada_lora_adapter.cpp`:496
+- Brief: n/a
+- Parameters:
+  - `name` (const std::string &): n/a
+  - `input` (const std::vector< float > &): n/a
+  - `targets` (const std::vector< float > &): n/a
+  - `batch_size` (size_t): n/a
+  - `learning_rate` (float): n/a
+
+#### `AdaLoRATrainStepResult trainCausalLmBatch(const std::vector< float > &input, const std::vector< float > &base_logits, const std::vector< size_t > &target_token_ids, const std::vector< float > &sample_weights, size_t batch_size, float learning_rate, float max_gradient_norm)`
+- Source: `src/training/ada_lora_adapter.cpp`:574
+- Brief: n/a
+- Parameters:
+  - `input` (const std::vector< float > &): n/a
+  - `base_logits` (const std::vector< float > &): n/a
+  - `target_token_ids` (const std::vector< size_t > &): n/a
+  - `sample_weights` (const std::vector< float > &): n/a
+  - `batch_size` (size_t): n/a
+  - `learning_rate` (float): n/a
+  - `max_gradient_norm` (float): n/a
+
 #### `void updateAllImportances()`
-- Source: `src/training/ada_lora_adapter.cpp`:210
+- Source: `src/training/ada_lora_adapter.cpp`:214
 - Brief: Update All Importances.
 - Parameters: none
 - Details: Calls: updateImportance().
 
 #### `void updateImportance(const std::string &name)`
-- Source: `src/training/ada_lora_adapter.cpp`:177
+- Source: `src/training/ada_lora_adapter.cpp`:181
 - Brief: Importance ≈ mean_i( ||B[:,i]||_F^2 * ||A[i,:]||_F^2 ) for i in active_rank.
 - Parameters:
   - `name` (const std::string &): Input parameter.
 - Details: name Input parameter. This is a rank-component outer-product approximation to the nuclear-norm importance used in the original AdaLoRA paper. Calls: getLayer().
 
+### themis::training::AdaLoRATrainingPipeline
+
+#### `AdaLoRATrainingResult train(llm::TrainingDataIterator &data_iterator, llm::LlamaWrapper &model, const AdaLoRATrainingConfig &config)`
+- Source: `include/training/adalora_training_pipeline.h`:76
+- Brief: Run one bounded training job.
+- Parameters:
+  - `data_iterator` (llm::TrainingDataIterator &): Open, configured iterator whose QueryEngine outlives the call.
+  - `model` (llm::LlamaWrapper &): Dedicated LlamaWrapper; its loaded base-model SHA-256 must match the configured GGUF file, or this call fails before training/checkpoint reuse.
+  - `config` (const AdaLoRATrainingConfig &): Model, AQL, rank, optimizer, checkpoint, and output settings.
+- Return: Counts, measured loss, fingerprint, and adapter path; failures are fail-closed.
+- Throws:
+  - std::invalid_argument: if required configuration or query is invalid.
+- Details: data_iterator Open, configured iterator whose QueryEngine outlives the call. model Dedicated LlamaWrapper; its loaded base-model SHA-256 must match the configured GGUF file, or this call fails before training/checkpoint reuse. config Model, AQL, rank, optimizer, checkpoint, and output settings. Counts, measured loss, fingerprint, and adapter path; failures are fail-closed. std::invalid_argument if required configuration or query is invalid. Do not share model with concurrent inference during training; the wrapper serializes its context, and adapter loading changes that context's lifecycle.
+
+#### `AdaLoRATrainingResult trainFromDocsDatabase(const std::string &docs_db_path, llm::LlamaWrapper &model, const AdaLoRATrainingConfig &config)`
+- Source: `include/training/adalora_training_pipeline.h`:114
+- Brief: Train an AdaLoRA adapter directly from a generated documentation RocksDB.
+- Parameters:
+  - `docs_db_path` (const std::string &): Path to the docs.db RocksDB directory produced by the repository documentation importer.
+  - `model` (llm::LlamaWrapper &): Dedicated LlamaWrapper; its loaded base-model SHA-256 must match the configured GGUF file, or this call fails before training/checkpoint reuse.
+  - `config` (const AdaLoRATrainingConfig &): Model, rank, optimizer, checkpoint, and output settings; aql_query is not used by this source path.
+- Return: Counts, measured loss, fingerprint, and adapter path; malformed or empty databases and invalid model paths fail closed.
+- Throws:
+  - std::invalid_argument: if the path or training configuration is invalid.
+- Details: docs_db_path Path to the docs.db RocksDB directory produced by the repository documentation importer. model Dedicated LlamaWrapper; its loaded base-model SHA-256 must match the configured GGUF file, or this call fails before training/checkpoint reuse. config Model, rank, optimizer, checkpoint, and output settings; aql_query is not used by this source path. Counts, measured loss, fingerprint, and adapter path; malformed or empty databases and invalid model paths fail closed. std::invalid_argument if the path or training configuration is invalid. The database is opened read-only. Complete chunk_ records are preferred; older databases fall back to doc_ records containing a text preview. The caller must ensure the documentation database is authorized for training. This method is synchronous; schedule it outside latency-sensitive request threads.
+
+#### `AdaLoRATrainingResult trainFromProvider(ITrainingSampleProvider &provider, llm::LlamaWrapper &model, const AdaLoRATrainingConfig &config)`
+- Source: `include/training/adalora_training_pipeline.h`:93
+- Brief: Consume normalized batches from an injected source and train one adapter.
+- Parameters:
+  - `provider` (ITrainingSampleProvider &): Source-specific provider; initialized by this call and not used concurrently.
+  - `model` (llm::LlamaWrapper &): Dedicated LlamaWrapper; its loaded base-model SHA-256 must match the configured GGUF file, or this call fails before training/checkpoint reuse.
+  - `config` (const AdaLoRATrainingConfig &): Model, rank, optimizer, checkpoint, and output settings.
+- Return: Training result; provider, model, checkpoint, and export failures are explicit.
+- Throws:
+  - std::bad_alloc: if bounded sample or model buffers cannot be allocated.
+- Details: provider Source-specific provider; initialized by this call and not used concurrently. model Dedicated LlamaWrapper; its loaded base-model SHA-256 must match the configured GGUF file, or this call fails before training/checkpoint reuse. config Model, rank, optimizer, checkpoint, and output settings. Training result; provider, model, checkpoint, and export failures are explicit. std::bad_alloc if bounded sample or model buffers cannot be allocated. The caller remains responsible for authorizing the provider's source before use. A successful result is an artifact only; this method does not load it into the serving model or authorize publication.
+
 ### themis::training::AdaLoraTTBridge
 
 #### `AdaLoraTTBridge(const AdaLoraTTBridge &)=delete`
-- Source: `include/training/adalora_tt_bridge.h`:176
+- Source: `include/training/adalora_tt_bridge.h`:184
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const AdaLoraTTBridge &): n/a
 
 #### `AdaLoraTTBridge(std::shared_ptr< storage::TensorNetworkStorageEngine > engine, AdaLoraTTBridgeConfig cfg={})`
-- Source: `include/training/adalora_tt_bridge.h`:169
+- Source: `include/training/adalora_tt_bridge.h`:177
 - Brief: n/a
 - Parameters:
   - `engine` (std::shared_ptr< storage::TensorNetworkStorageEngine >): n/a
   - `cfg` (AdaLoraTTBridgeConfig): n/a
 
 #### `void clearMapAdapterFn()`
-- Source: `include/training/adalora_tt_bridge.h`:350
-- Brief: Clear Map Adapter Fn.
+- Source: `include/training/adalora_tt_bridge.h`:393
+- Brief: Remove the injected adapter-mapping callback.
 - Parameters: none
-- Details: Calls: lk().
+- Details: Clear Map Adapter Fn. After clearing, mapAdapter() returns false until a callback is set again. The callback update is protected by the bridge's instance-level mutex. Calls: lk().
 
 #### `void clearTrainingStepFn()`
-- Source: `include/training/adalora_tt_bridge.h`:385
+- Source: `include/training/adalora_tt_bridge.h`:428
 - Brief: Clear the Phase 4 training-loop backend.
 - Parameters: none
 - Details: Clear Training Step Fn. Calls: lk(), trainingStepFnMutex(), trainingStepFnStorage().
 
 #### `const AdaLoraTTBridgeConfig & config() const noexcept`
-- Source: `include/training/adalora_tt_bridge.h`:326
-- Brief: n/a
+- Source: `include/training/adalora_tt_bridge.h`:362
+- Brief: Return the configuration used by this bridge.
 - Parameters: none
+- Return: A const reference valid for the lifetime of this bridge.
+- Details: A const reference valid for the lifetime of this bridge.
 
 #### `AdaLoraTTLayerExport exportLayer(const AdaLoRAAdapter &adapter, const std::string &layer_name) const`
-- Source: `include/training/adalora_tt_bridge.h`:208
+- Source: `include/training/adalora_tt_bridge.h`:220
 - Brief: Export a single named layer.
 - Parameters:
   - `adapter` (const AdaLoRAAdapter &): Source AdaLoRAAdapter.
   - `layer_name` (const std::string &): Name of the layer to export.
 - Return: TT-export for that layer.
-- Details: adapter Source AdaLoRAAdapter. layer_name Name of the layer to export. TT-export for that layer.
+- Throws:
+  - std::invalid_argument: if the layer rank, scaling, matrix shape, or configured orthogonality tolerance is invalid.
+- Details: adapter Source AdaLoRAAdapter. layer_name Name of the layer to export. TT-export for that layer. std::invalid_argument if the layer rank, scaling, matrix shape, or configured orthogonality tolerance is invalid.
 
 #### `AdaLoraTTExport exportToTT(const AdaLoRAAdapter &adapter, const std::string &adapter_name, const std::string &tenant="") const`
-- Source: `include/training/adalora_tt_bridge.h`:197
+- Source: `include/training/adalora_tt_bridge.h`:207
 - Brief: Export all layers of an AdaLoRAAdapter to TT-format.
 - Parameters:
   - `adapter` (const AdaLoRAAdapter &): Source AdaLoRAAdapter (must have at least one layer).
@@ -3655,37 +4585,39 @@ Status: review
   - `tenant` (const std::string &): ThemisDB tenant ID.
 - Return: Complete AdaLoraTTExport with one entry per layer.
 - Throws:
-  - std::invalid_argument: if any layer has active_rank == 0 or if active_rank > config.max_tt_rank (use native storage instead).
-- Details: For each registered layer, converts B/A matrices to TT-cores G₀, G₁. Applies QR sign-normalisation and optional TT-rounding per the config. adapter Source AdaLoRAAdapter (must have at least one layer). adapter_name Logical name for storage (used as field key). tenant ThemisDB tenant ID. Complete AdaLoraTTExport with one entry per layer. std::invalid_argument if any layer has active_rank == 0 or if active_rank > config.max_tt_rank (use native storage instead).
+  - std::invalid_argument: if rank/scaling metadata or eps_orth is invalid, a layer rank exceeds max_tt_rank, or no layer is exportable.
+- Details: For each registered layer, converts B/A matrices to TT-cores G₀, G₁. Applies sign normalization and optional TT-rounding per the config. Export reports whether normalized active B-column and A-row directions satisfy eps_orth; the bridge does not orthogonalize them. adapter Source AdaLoRAAdapter (must have at least one layer). adapter_name Logical name for storage (used as field key). tenant ThemisDB tenant ID. Complete AdaLoraTTExport with one entry per layer. std::invalid_argument if rank/scaling metadata or eps_orth is invalid, a layer rank exceeds max_tt_rank, or no layer is exportable.
 
 #### `std::vector< SimilarAdapter > findSimilarAdapters(const AdaLoraTTExport &query_exp, std::size_t top_k=5, const std::string &tenant="") const`
-- Source: `include/training/adalora_tt_bridge.h`:306
+- Source: `include/training/adalora_tt_bridge.h`:334
 - Brief: Find adapters in storage similar to a query adapter.
 - Parameters:
   - `query_exp` (const AdaLoraTTExport &): TT-export to compare against stored adapters.
   - `top_k` (std::size_t): Maximum number of results.
   - `tenant` (const std::string &): Tenant scope (empty = all tenants).
-- Details: Uses TensorFingerprintGraph::findSimilar() on the stored TT-cores. Primary use-case: FLARE live adapter selection (≤ 15 ms per call). query_exp TT-export to compare against stored adapters. top_k Maximum number of results. tenant Tenant scope (empty = all tenants).
+- Details: Uses the in-process TensorFingerprintGraph over adapter fingerprints. Runtime suitability for live adapter selection is not guaranteed; measure representative p50/p95/p99 latency before enabling it in serving paths. query_exp TT-export to compare against stored adapters. top_k Maximum number of results. tenant Tenant scope (empty = all tenants).
 
 #### `AdaLoRAAdapter importFromTT(const AdaLoraTTExport &exp) const`
-- Source: `include/training/adalora_tt_bridge.h`:224
+- Source: `include/training/adalora_tt_bridge.h`:239
 - Brief: Reconstruct an AdaLoRAAdapter from TT-format.
 - Parameters:
   - `exp` (const AdaLoraTTExport &): TT-export to import from.
 - Return: Reconstructed AdaLoRAAdapter with weights set to G₀/G₁ columns.
-- Details: Inverse of exportToTT(). Validates orthogonality of reconstructed P/Q matrices (‖P^T·P - I‖_F < eps_orth) and logs a warning if violated. exp TT-export to import from. Reconstructed AdaLoRAAdapter with weights set to G₀/G₁ columns.
+- Throws:
+  - std::invalid_argument: if the export is empty, malformed, non-finite, or falsely claims orthogonality validation.
+- Details: Reconstructs the active-rank update and its effective scaling. A claimed orthogonality validation is rechecked against eps_orth; invalid core shapes, non-finite values, or a false validation claim throw. exp TT-export to import from. Reconstructed AdaLoRAAdapter with weights set to G₀/G₁ columns. std::invalid_argument if the export is empty, malformed, non-finite, or falsely claims orthogonality validation.
 
 #### `std::optional< AdaLoRAAdapter > loadAdapter(const std::string &tenant, const std::string &adapter_name) const`
-- Source: `include/training/adalora_tt_bridge.h`:257
+- Source: `include/training/adalora_tt_bridge.h`:284
 - Brief: Load an adapter from storage and reconstruct as AdaLoRAAdapter.
 - Parameters:
   - `tenant` (const std::string &): ThemisDB tenant.
   - `adapter_name` (const std::string &): Adapter logical name.
-- Return: Reconstructed AdaLoRAAdapter, or nullopt if not found.
-- Details: tenant ThemisDB tenant. adapter_name Adapter logical name. Reconstructed AdaLoRAAdapter, or nullopt if not found.
+- Return: Reconstructed AdaLoRAAdapter, or nullopt if unavailable, missing, or invalid in storage.
+- Details: tenant ThemisDB tenant. adapter_name Adapter logical name. Reconstructed AdaLoRAAdapter, or nullopt if unavailable, missing, or invalid in storage.
 
 #### `bool mapAdapter(const AdaLoraTTExport &exp) const`
-- Source: `include/training/adalora_tt_bridge.h`:361
+- Source: `include/training/adalora_tt_bridge.h`:404
 - Brief: Map a stored adapter into the GGML context (Phase 3 bridge).
 - Parameters:
   - `exp` (const AdaLoraTTExport &): AdaLoraTTExport to inject.
@@ -3693,13 +4625,13 @@ Status: review
 - Details: Delegates to the injected MapAdapterFn when set. Returns false when no fn is injected (Phase 3 not yet wired — STUB #271). exp AdaLoraTTExport to inject. true on success; false when the bridge is not yet wired.
 
 #### `AdaLoraTTBridge & operator=(const AdaLoraTTBridge &)=delete`
-- Source: `include/training/adalora_tt_bridge.h`:177
+- Source: `include/training/adalora_tt_bridge.h`:185
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const AdaLoraTTBridge &): n/a
 
 #### `std::size_t roundAndReallocate(AdaLoraTTExport &exp, double eps) const`
-- Source: `include/training/adalora_tt_bridge.h`:284
+- Source: `include/training/adalora_tt_bridge.h`:311
 - Brief: Apply TT-rounding (globally optimal rank cut) to an exported adapter.
 - Parameters:
   - `exp` (AdaLoraTTExport &): TT-export to round (modified in-place).
@@ -3708,55 +4640,62 @@ Status: review
 - Details: TT-rounding minimises ‖ΔW - ΔW_approx‖_F for a given ε budget, making it globally optimal vs. AdaLoRA's greedy singular-value pruning. After rounding, the new active_rank per layer is set to the number of kept singular values and can be fed back to AdaLoRAAdapter::reallocateRanks(). exp TT-export to round (modified in-place). eps Target Frobenius relative error (e.g. 0.01 = 1%). Total active rank after rounding. STUB/SIMULATION NOTE: Purpose: Calls TensorTrainDecomposer::round() per layer. Activation: Used only post-training (not during backprop). Production Delta: Full integration with AdaLoRA training loop requires differentiable TT-layer (ggml-autograd or libtorch custom op). Removal Plan: Not removed; training-loop integration added in Phase 4.
 
 #### `void setMapAdapterFn(MapAdapterFn fn)`
-- Source: `include/training/adalora_tt_bridge.h`:349
+- Source: `include/training/adalora_tt_bridge.h`:385
 - Brief: Set the Phase 3 GgmlTensorBridge::mapAdapter() bridge.
 - Parameters:
   - `fn` (MapAdapterFn): Input parameter.
 - Details: Set Map Adapter Fn. fn Function called by mapAdapter() to inject TT-cores into llama.cpp. fn Input parameter. Calls: lk(), std::move().
 
 #### `void setTrainingStepFn(TrainingStepFn fn)`
-- Source: `include/training/adalora_tt_bridge.h`:383
+- Source: `include/training/adalora_tt_bridge.h`:426
 - Brief: Inject the Phase 4 training-loop backend. Thread-safe.
 - Parameters:
   - `fn` (TrainingStepFn): Input parameter.
 - Details: Set Training Step Fn. fn Input parameter. Calls: lk(), trainingStepFnMutex(), trainingStepFnStorage(), std::move().
 
 #### `BridgeStats stats() const noexcept`
-- Source: `include/training/adalora_tt_bridge.h`:324
-- Brief: n/a
+- Source: `include/training/adalora_tt_bridge.h`:356
+- Brief: Return the bridge's current diagnostic counters and aggregates.
 - Parameters: none
+- Return: A copy of the current statistics.
+- Details: A copy of the current statistics.
 
 #### `bool store(const AdaLoraTTExport &exp)`
-- Source: `include/training/adalora_tt_bridge.h`:240
-- Brief: Store an AdaLoraTTExport in TensorNetworkStorageEngine.
+- Source: `include/training/adalora_tt_bridge.h`:261
+- Brief: Persist an AdaLoraTTExport in TensorNetworkStorageEngine metadata.
 - Parameters:
   - `exp` (const AdaLoraTTExport &): Input parameter.
-- Return: true on success.
-- Details: Store. Each layer is stored under key: __lora_adapters__:<tenant>:<adapter_name>:<layer_name>:G<0\|1> If config.auto_deduplicate is true, inserts into TensorFingerprintGraph. true on success. exp Input parameter. True when the operation succeeds. Calls: empty(), lk(), cacheKey(), fg_lk(), insert().
+- Return: true only after the metadata write succeeds. Returns false for invalid exports, absent storage, oversized serialization, or a failed metadata write.
+- Details: Store. The complete export and layer metadata are serialized under a tenant/name-scoped metadata key. Durability depends on the configured storage backend; an absent engine or failed write returns false. If config.auto_deduplicate is true, inserts into the in-process TensorFingerprintGraph; that similarity index is not persisted here. exp Export to validate and store; its name and layers must be non-empty, and any orthogonality claim must pass validation. true only after the metadata write succeeds. Returns false for invalid exports, absent storage, oversized serialization, or a failed metadata write. exp Input parameter. True when the operation succeeds. Calls: empty(), lk(), cacheKey(), fg_lk(), insert().
 
 #### `bool storeAdapter(const AdaLoraTTExport &exp)`
-- Source: `include/training/adalora_tt_bridge.h`:248
+- Source: `include/training/adalora_tt_bridge.h`:274
 - Brief: Backward-compatible alias for store().
 - Parameters:
-  - `exp` (const AdaLoraTTExport &): n/a
-- Details: Forwards to store(exp) to preserve existing call sites and tests that still use the historical method name.
+  - `exp` (const AdaLoraTTExport &): Export to validate and store; subject to the same constraints and failures as store().
+- Return: true if store() persists the export; false otherwise.
+- Details: Forwards to store(exp) to preserve existing call sites and tests that still use the historical method name. Performs no validation or persistence beyond store(). exp Export to validate and store; subject to the same constraints and failures as store(). true if store() persists the export; false otherwise.
 
 #### `~AdaLoraTTBridge()`
-- Source: `include/training/adalora_tt_bridge.h`:173
+- Source: `include/training/adalora_tt_bridge.h`:181
 - Brief: n/a
 - Parameters: none
 
 ### themis::training::AdaLoraTTExport
 
 #### `std::size_t totalActiveRank() const noexcept`
-- Source: `include/training/adalora_tt_bridge.h`:59
-- Brief: Total active TT-rank (sum across layers).
+- Source: `include/training/adalora_tt_bridge.h`:64
+- Brief: Return the sum of active TT ranks across exported layers.
 - Parameters: none
+- Return: Total active rank; zero when the export has no layers.
+- Details: Sums each layer's active rank without modifying the export. Total active rank; zero when the export has no layers.
 
 #### `std::size_t totalParameters() const noexcept`
-- Source: `include/training/adalora_tt_bridge.h`:68
-- Brief: Total number of float32 parameters stored (TT-cores only, not base weights).
+- Source: `include/training/adalora_tt_bridge.h`:76
+- Brief: Count float32 parameters in the exported TT cores.
 - Parameters: none
+- Return: Total core parameter count, excluding base-model weights.
+- Details: Total core parameter count, excluding base-model weights.
 
 ### themis::training::AdapterMergeFailsafe
 
@@ -4238,6 +5177,83 @@ Status: review
   - `version` (const std::string &): n/a
   - `split` (float): n/a
 
+### themis::training::DocsDbTrainingSampleProvider
+
+#### `DocsDbTrainingSampleProvider(Config config)`
+- Source: `include/training/docs_db_training_sample_provider.h`:28
+- Brief: Construct a provider using the given database path and resource bounds.
+- Parameters:
+  - `config` (Config): n/a
+
+#### `DocsDbTrainingSampleProvider(DocsDbTrainingSampleProvider &&) noexcept`
+- Source: `include/training/docs_db_training_sample_provider.h`:33
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DocsDbTrainingSampleProvider &&): n/a
+
+#### `DocsDbTrainingSampleProvider(const DocsDbTrainingSampleProvider &)=delete`
+- Source: `include/training/docs_db_training_sample_provider.h`:31
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const DocsDbTrainingSampleProvider &): n/a
+
+#### `bool hasNext() const noexcept override`
+- Source: `include/training/docs_db_training_sample_provider.h`:49
+- Brief: Check whether the bounded source has more usable records.
+- Parameters: none
+- Return: True when another batch may be read.
+- Details: True when another batch may be read.
+
+#### `void initialize(size_t max_samples, size_t batch_size) override`
+- Source: `include/training/docs_db_training_sample_provider.h`:43
+- Brief: Open the existing RocksDB read-only and select chunk or legacy document records.
+- Parameters:
+  - `max_samples` (size_t): Maximum accepted records; must be positive.
+  - `batch_size` (size_t): Maximum records returned by each nextBatch() call; must be positive.
+- Throws:
+  - std::invalid_argument: for a missing/non-directory path or zero bounds.
+  - std::runtime_error: if the DB cannot be opened or has no supported key prefix.
+- Details: max_samples Maximum accepted records; must be positive. batch_size Maximum records returned by each nextBatch() call; must be positive. std::invalid_argument for a missing/non-directory path or zero bounds. std::runtime_error if the DB cannot be opened or has no supported key prefix.
+
+#### `std::vector< TrainingSampleRecord > nextBatch() override`
+- Source: `include/training/docs_db_training_sample_provider.h`:56
+- Brief: Read one bounded batch, skipping short documentation fragments.
+- Parameters: none
+- Return: Normalized samples; empty only when the key prefix is exhausted.
+- Throws:
+  - std::runtime_error: for oversized, malformed, or unreadable records.
+- Details: Normalized samples; empty only when the key prefix is exhausted. std::runtime_error for oversized, malformed, or unreadable records.
+
+#### `DocsDbTrainingSampleProvider & operator=(DocsDbTrainingSampleProvider &&) noexcept`
+- Source: `include/training/docs_db_training_sample_provider.h`:34
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DocsDbTrainingSampleProvider &&): n/a
+
+#### `DocsDbTrainingSampleProvider & operator=(const DocsDbTrainingSampleProvider &)=delete`
+- Source: `include/training/docs_db_training_sample_provider.h`:32
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const DocsDbTrainingSampleProvider &): n/a
+
+#### `std::string_view sourceName() const noexcept override`
+- Source: `include/training/docs_db_training_sample_provider.h`:59
+- Brief: Return the stable provenance source identifier docs.db.
+- Parameters: none
+
+#### `~DocsDbTrainingSampleProvider() override`
+- Source: `include/training/docs_db_training_sample_provider.h`:29
+- Brief: n/a
+- Parameters: none
+
+### themis::training::DocsDbTrainingSampleProvider::Impl
+
+#### `Impl(Config provider_config)`
+- Source: `src/training/docs_db_training_sample_provider.cpp`:90
+- Brief: n/a
+- Parameters:
+  - `provider_config` (Config): n/a
+
 ### themis::training::DriftReport
 
 #### `DriftReport()=default`
@@ -4685,6 +5701,46 @@ Status: review
 - Brief: n/a
 - Parameters: none
 
+### themis::training::ITrainingSampleProvider
+
+#### `bool hasNext() const noexcept=0`
+- Source: `include/training/training_sample_provider.h`:46
+- Brief: Whether another bounded batch can be read.
+- Parameters: none
+- Return: True when nextBatch() can return records; false after exhaustion.
+- Details: True when nextBatch() can return records; false after exhaustion.
+
+#### `void initialize(size_t max_samples, size_t batch_size)=0`
+- Source: `include/training/training_sample_provider.h`:40
+- Brief: Initialize the source and enforce per-run sample and batch bounds.
+- Parameters:
+  - `max_samples` (size_t): Maximum accepted samples; must be positive.
+  - `batch_size` (size_t): Maximum records returned by each nextBatch() call; must be positive.
+- Throws:
+  - std::invalid_argument: for zero bounds or invalid source configuration.
+  - std::runtime_error: when the source cannot be opened or validated.
+- Details: max_samples Maximum accepted samples; must be positive. batch_size Maximum records returned by each nextBatch() call; must be positive. std::invalid_argument for zero bounds or invalid source configuration. std::runtime_error when the source cannot be opened or validated.
+
+#### `std::vector< TrainingSampleRecord > nextBatch()=0`
+- Source: `include/training/training_sample_provider.h`:52
+- Brief: Read the next batch; returns an empty vector only when the source is exhausted.
+- Parameters: none
+- Throws:
+  - std::runtime_error: for malformed records or source I/O errors.
+- Details: std::runtime_error for malformed records or source I/O errors.
+
+#### `std::string_view sourceName() const noexcept=0`
+- Source: `include/training/training_sample_provider.h`:58
+- Brief: Stable, non-content identifier for source provenance metadata.
+- Parameters: none
+- Return: A view that remains valid for the provider lifetime.
+- Details: A view that remains valid for the provider lifetime.
+
+#### `~ITrainingSampleProvider()=default`
+- Source: `include/training/training_sample_provider.h`:31
+- Brief: n/a
+- Parameters: none
+
 ### themis::training::IncrementalLoRATrainer
 
 #### `IncrementalLoRATrainer(const IncrementalLoRATrainer &)=delete`
@@ -4711,14 +5767,14 @@ Status: review
 - Details: config Training configuration. db_connection Connection label retained for checkpoint paths. query_engine Non-owning pointer used to fetch training_data_collection; it must outlive the trainer. With an engine, DB failures and empty datasets fail closed instead of using synthetic input.
 
 #### `void applyGlobalDelta(const themis::distributed_knowledge::GlobalAdapterDelta &delta)`
-- Source: `include/training/incremental_lora_trainer.h`:440
+- Source: `include/training/incremental_lora_trainer.h`:457
 - Brief: Incorporate an aggregated global delta into the local adapter weights.
 - Parameters:
   - `delta` (const themis::distributed_knowledge::GlobalAdapterDelta &): Input parameter.
 - Details: Apply Global Delta. Applies: local_weight[layer] += federated_lr * delta.delta[layer] for every layer name present in delta.delta. Unknown layer names in the delta are silently ignored (forward-compatible with larger global models). delta Aggregated weight delta produced by LoRAFederationCoordinator. delta Input parameter. Implements applyGlobalDelta without additional internal calls.
 
 #### `bool deployVersion(const std::string &adapter_version, float traffic_split=1.0f)`
-- Source: `include/training/incremental_lora_trainer.h`:293
+- Source: `include/training/incremental_lora_trainer.h`:310
 - Brief: Deploy adapter version to production.
 - Parameters:
   - `adapter_version` (const std::string &): Input parameter.
@@ -4727,7 +5783,7 @@ Status: review
 - Details: Deploy Version. adapter_version Version to deploy traffic_split Traffic split for A/B testing (0.0-1.0) true if deployment successful (including integrity verification) adapter_version Input parameter. traffic_split Input parameter. True when the operation succeeds. Implements deployVersion without additional internal calls.
 
 #### `DeployResult deployVersionEx(const std::string &adapter_version, float traffic_split=1.0f)`
-- Source: `include/training/incremental_lora_trainer.h`:315
+- Source: `include/training/incremental_lora_trainer.h`:332
 - Brief: Deploy adapter version with full result details.
 - Parameters:
   - `adapter_version` (const std::string &): Input parameter.
@@ -4736,7 +5792,7 @@ Status: review
 - Details: Deploy Version Ex. Equivalent to deployVersion() but returns a DeployResult that includes the active version, applied split fraction, and a human-readable error message on failure. When an ILLMRouter has been injected via setLLMRouter(), the router's setAdapterWeight() is called atomically after the local version registry is updated. Error codes in DeployResult::error: "version_not_found" – version is unknown and not in checkpoint dir "integrity_failure" – checkpoint checksum validation failed "router_unavailable" – router is not reachable "router_update_failed" – router rejected the weight update and local state was reverted "invalid_split" – traffic_split outside [0, 1] adapter_version Version identifier to deploy. traffic_split Fraction of traffic routed to this version [0,1]. DeployResult with success flag, active_version, split_applied, error. adapter_version Input parameter. traffic_split Input parameter. Return value. Implements deployVersionEx without additional internal calls.
 
 #### `void enableIntermediateCheckpointing(bool enabled, size_t save_interval=100)`
-- Source: `include/training/incremental_lora_trainer.h`:504
+- Source: `include/training/incremental_lora_trainer.h`:521
 - Brief: Phase 2: Enable intermediate checkpoint saving during training.
 - Parameters:
   - `enabled` (bool): Input parameter.
@@ -4744,7 +5800,7 @@ Status: review
 - Details: Enable Intermediate Checkpointing. When enabled, saves adapter state to checkpoint every N steps. This allows resuming from the most recent checkpoint on interruption. enabled Whether to enable intermediate checkpoints save_interval Steps between intermediate saves (default: 100) enabled Input parameter. save_interval Input parameter. Calls: setCheckpointing().
 
 #### `TrainingResult evaluate(const std::string &adapter_version)`
-- Source: `include/training/incremental_lora_trainer.h`:285
+- Source: `include/training/incremental_lora_trainer.h`:302
 - Brief: Evaluate adapter on validation set.
 - Parameters:
   - `adapter_version` (const std::string &): Input parameter.
@@ -4752,7 +5808,7 @@ Status: review
 - Details: Evaluate. adapter_version Adapter version to evaluate Evaluation metrics adapter_version Input parameter. Return value. Implements evaluate without additional internal calls.
 
 #### `themis::distributed_knowledge::EncryptedGradient exportGradient(uint64_t federation_round)`
-- Source: `include/training/incremental_lora_trainer.h`:429
+- Source: `include/training/incremental_lora_trainer.h`:446
 - Brief: Export the accumulated gradient delta as a federated contribution.
 - Parameters:
   - `federation_round` (uint64_t): Current federated round number (embedded in the result).
@@ -4762,7 +5818,7 @@ Status: review
 - Details: Reads the gradient accumulator that has been filled during train() calls since the last exportGradient() invocation (or since construction). The gradient is normalised: data[layer] = Σ(deltas) / update_count. After a successful export the accumulator is reset to zero so that the next export only reflects new training steps. federation_round Current federated round number (embedded in the result). EncryptedGradient with non-empty data map. std::runtime_error When no training has occurred since the last export.
 
 #### `double getLocalWeight(const std::string &layer_name) const`
-- Source: `include/training/incremental_lora_trainer.h`:452
+- Source: `include/training/incremental_lora_trainer.h`:469
 - Brief: Return the current local weight for a named layer.
 - Parameters:
   - `layer_name` (const std::string &): Layer identifier (e.g. "lora_A_layer_0").
@@ -4770,27 +5826,27 @@ Status: review
 - Details: Used by tests and observability tooling to verify that applyGlobalDelta() has modified the local weight map. layer_name Layer identifier (e.g. "lora_A_layer_0"). Current weight value, or 0.0 if the layer is not yet tracked.
 
 #### `TrainingMetrics getMetrics() const`
-- Source: `include/training/incremental_lora_trainer.h`:388
+- Source: `include/training/incremental_lora_trainer.h`:405
 - Brief: Get training metrics accumulated during the last train() call.
 - Parameters: none
 - Details: Returns per-epoch and per-step losses, best loss values, and timing. The metrics are reset at the start of each train() call.
 
 #### `std::string getRecoveryStatus() const`
-- Source: `include/training/incremental_lora_trainer.h`:493
+- Source: `include/training/incremental_lora_trainer.h`:510
 - Brief: Phase 2: Get training interruption status and recovery options.
 - Parameters: none
 - Return: Recovery status string (empty if no interruption).
 - Details: Returns information about any previous training interruption: Whether a checkpoint can be resumed from Recommended recovery action Time since interruption Recovery status string (empty if no interruption).
 
 #### `std::string getTrainingDiagnostics() const`
-- Source: `include/training/incremental_lora_trainer.h`:481
+- Source: `include/training/incremental_lora_trainer.h`:498
 - Brief: Phase 2: Get detailed training diagnostics and recovery info.
 - Parameters: none
 - Return: Formatted diagnostics string.
 - Details: Returns human-readable diagnostics including: Current training state (IDLE/TRAINING/SAVING/RECOVERING) Last error encountered (if any) Checkpoint recovery status Performance metrics summary Formatted diagnostics string.
 
 #### `std::vector< std::string > listVersions() const`
-- Source: `include/training/incremental_lora_trainer.h`:340
+- Source: `include/training/incremental_lora_trainer.h`:357
 - Brief: Get list of available adapter versions.
 - Parameters: none
 - Return: Vector of version identifiers
@@ -4803,7 +5859,7 @@ Status: review
   - `<unnamed>` (const IncrementalLoRATrainer &): n/a
 
 #### `TrainingResult resumeFromCheckpoint(const std::string &checkpoint_path, TrainingCallback callback=nullptr)`
-- Source: `include/training/incremental_lora_trainer.h`:277
+- Source: `include/training/incremental_lora_trainer.h`:294
 - Brief: Resume training from checkpoint.
 - Parameters:
   - `checkpoint_path` (const std::string &): Path to the checkpoint.
@@ -4812,7 +5868,7 @@ Status: review
 - Details: Resume From Checkpoint. checkpoint_path Path to checkpoint file callback Optional progress callback Training result checkpoint_path Path to the checkpoint. callback Input parameter. Return value. Implements resumeFromCheckpoint without additional internal calls.
 
 #### `bool rollbackVersion(const std::string &target_version)`
-- Source: `include/training/incremental_lora_trainer.h`:323
+- Source: `include/training/incremental_lora_trainer.h`:340
 - Brief: Rollback to previous adapter version.
 - Parameters:
   - `target_version` (const std::string &): Input parameter.
@@ -4820,7 +5876,7 @@ Status: review
 - Details: Rollback Version. target_version Version to roll back to true if rollback successful target_version Input parameter. True when the operation succeeds. Implements rollbackVersion without additional internal calls.
 
 #### `DeployResult rollbackVersionEx(const std::string &target_version)`
-- Source: `include/training/incremental_lora_trainer.h`:334
+- Source: `include/training/incremental_lora_trainer.h`:351
 - Brief: Roll back to a target version with full result details.
 - Parameters:
   - `target_version` (const std::string &): Input parameter.
@@ -4828,14 +5884,14 @@ Status: review
 - Details: Rollback Version Ex. Equivalent to rollbackVersion() but returns a DeployResult. When an ILLMRouter has been injected, the router weight is updated atomically. target_version Version to roll back to. DeployResult describing the outcome. target_version Input parameter. Return value. Implements rollbackVersionEx without additional internal calls.
 
 #### `std::string selectAdapterForRequest() const`
-- Source: `include/training/incremental_lora_trainer.h`:351
+- Source: `include/training/incremental_lora_trainer.h`:368
 - Brief: Select an adapter version for the next request using weighted-random traffic routing.
 - Parameters: none
 - Return: Selected adapter version name, or empty string if no version is active.
 - Details: Returns the adapter version name chosen according to the traffic_split weights set via deployVersion(). When multiple versions are active, each call independently samples from the configured distribution, enabling A/B-test-style canary rollouts. Selected adapter version name, or empty string if no version is active.
 
 #### `void setCheckpointing(bool enabled, size_t checkpoint_steps=100)`
-- Source: `include/training/incremental_lora_trainer.h`:366
+- Source: `include/training/incremental_lora_trainer.h`:383
 - Brief: Enable/disable checkpointing.
 - Parameters:
   - `enabled` (bool): Input parameter.
@@ -4843,14 +5899,14 @@ Status: review
 - Details: Set Checkpointing. enabled Whether to save checkpoints checkpoint_steps Steps between checkpoints enabled Input parameter. checkpoint_steps Input parameter. Implements setCheckpointing without additional internal calls.
 
 #### `void setFederatedLearningRate(double lr)`
-- Source: `include/training/incremental_lora_trainer.h`:412
+- Source: `include/training/incremental_lora_trainer.h`:429
 - Brief: Set the learning rate applied when incorporating a global delta.
 - Parameters:
   - `lr` (double): Input parameter.
 - Details: Set Federated Learning Rate. Controls the weight update in applyGlobalDelta(): local_weight[layer] += federated_lr * global_delta[layer] Defaults to 0.01. Must be positive. lr Federated learning rate (> 0). lr Input parameter. Implements setFederatedLearningRate without additional internal calls.
 
 #### `void setHyperparameters(int rank, float alpha, float learning_rate)`
-- Source: `include/training/incremental_lora_trainer.h`:359
+- Source: `include/training/incremental_lora_trainer.h`:376
 - Brief: Set training hyperparameters.
 - Parameters:
   - `rank` (int): Input parameter.
@@ -4859,14 +5915,14 @@ Status: review
 - Details: Set Hyperparameters. rank LoRA rank alpha LoRA alpha learning_rate Learning rate rank Input parameter. alpha Input parameter. learning_rate Input parameter. Implements setHyperparameters without additional internal calls.
 
 #### `void setLLMRouter(ILLMRouter *router)`
-- Source: `include/training/incremental_lora_trainer.h`:380
+- Source: `include/training/incremental_lora_trainer.h`:397
 - Brief: Inject an LLM router for adapter serving integration.
 - Parameters:
   - `router` (ILLMRouter *): Input/output parameter.
 - Details: Set LLMRouter. When a non-null router is set, deployVersionEx() and rollbackVersionEx() call router->setAdapterWeight() after updating the local version registry to propagate the traffic split to the live inference layer. The trainer does NOT take ownership; the router must remain valid for the lifetime of this trainer. router Pointer to ILLMRouter implementation, or nullptr to detach. router Input/output parameter. Implements setLLMRouter without additional internal calls.
 
 #### `void setShardId(const std::string &shard_id)`
-- Source: `include/training/incremental_lora_trainer.h`:400
+- Source: `include/training/incremental_lora_trainer.h`:417
 - Brief: Set the shard identifier used in exported gradients.
 - Parameters:
   - `shard_id` (const std::string &): Identifier of the shard.
@@ -4881,8 +5937,18 @@ Status: review
 - Return: Training result with version info
 - Details: Train. mode Training mode (INITIAL/INCREMENTAL/FINETUNE) callback Optional progress callback Training result with version info mode Input parameter. callback Input parameter. Return value. Implements train without additional internal calls.
 
+#### `TrainingResult trainSelected(TrainingMode mode, const std::vector< std::string > &selected_sample_ids, TrainingCallback callback=nullptr)`
+- Source: `include/training/incremental_lora_trainer.h`:283
+- Brief: Train using only sample records selected from the configured DB collection.
+- Parameters:
+  - `mode` (TrainingMode): Training mode for this run.
+  - `selected_sample_ids` (const std::vector< std::string > &): Non-empty collection _key values selected by the caller. IDs must be unique and non-empty. The query filters on these IDs before applying its result limit; the caller retains ownership.
+  - `callback` (TrainingCallback): Optional progress callback, invoked with the same contract as train().
+- Return: Training result; success is false when the DB is unavailable, the selection is empty/invalid, the query fails, or any selected record is missing or lacks valid non-empty input/output.
+- Details: mode Training mode for this run. selected_sample_ids Non-empty collection _key values selected by the caller. IDs must be unique and non-empty. The query filters on these IDs before applying its result limit; the caller retains ownership. callback Optional progress callback, invoked with the same contract as train(). Training result; success is false when the DB is unavailable, the selection is empty/invalid, the query fails, or any selected record is missing or lacks valid non-empty input/output. This overload requires a live QueryEngine and never falls back to synthetic data.
+
 #### `std::string validateTrainingState() const`
-- Source: `include/training/incremental_lora_trainer.h`:468
+- Source: `include/training/incremental_lora_trainer.h`:485
 - Brief: Phase 2: Validate training state machine for correctness.
 - Parameters: none
 - Return: Empty string if state is valid; error message otherwise.
@@ -4896,7 +5962,7 @@ Status: review
 ### themis::training::IncrementalLoRATrainer::Impl
 
 #### `Impl(const IncrementalTrainingConfig &config, const std::string &db_connection, ::themis::query::QueryEngine *query_engine)`
-- Source: `src/training/incremental_lora_trainer.cpp`:275
+- Source: `src/training/incremental_lora_trainer.cpp`:276
 - Brief: Impl.
 - Parameters:
   - `config` (const IncrementalTrainingConfig &): Input parameter.
@@ -4906,28 +5972,20 @@ Status: review
 - Details: config Input parameter. db_connection Input parameter. Return value.
 
 #### `int activeGpuCount() const`
-- Source: `src/training/incremental_lora_trainer.cpp`:1865
+- Source: `src/training/incremental_lora_trainer.cpp`:1956
 - Brief: n/a
 - Parameters: none
 
 #### `void applyGlobalDelta(const themis::distributed_knowledge::GlobalAdapterDelta &delta)`
-- Source: `src/training/incremental_lora_trainer.cpp`:864
+- Source: `src/training/incremental_lora_trainer.cpp`:899
 - Brief: Apply Global Delta.
 - Parameters:
   - `delta` (const themis::distributed_knowledge::GlobalAdapterDelta &): Input parameter.
 - Details: delta Input parameter. Calls: items(), count(), is_number().
 
-#### `double computeAccuracy(double loss)`
-- Source: `src/training/incremental_lora_trainer.cpp`:1895
-- Brief: Estimate accuracy from loss (Phase 3)
-- Parameters:
-  - `loss` (double): Input parameter.
-- Return: Return value.
-- Details: loss Input parameter. Return value. Calls: std::exp().
-
 #### `double computeSimulatedLoss(size_t step, float learning_rate)`
-- Source: `src/training/incremental_lora_trainer.cpp`:1882
-- Brief: Simulate a decreasing loss curve (Phase 3)
+- Source: `src/training/incremental_lora_trainer.cpp`:1973
+- Brief: Simulate a decreasing loss curve (Phase 3).
 - Parameters:
   - `step` (size_t): Input parameter.
   - `learning_rate` (float): Input parameter.
@@ -4935,7 +5993,7 @@ Status: review
 - Details: step Input parameter. learning_rate Input parameter. Return value. Calls: std::exp().
 
 #### `bool deployVersion(const std::string &adapter_version, float traffic_split)`
-- Source: `src/training/incremental_lora_trainer.cpp`:601
+- Source: `src/training/incremental_lora_trainer.cpp`:636
 - Brief: ---------------------------------------------------------------------- Phase 4: Deployment and version management ----------------------------------------------------------------------
 - Parameters:
   - `adapter_version` (const std::string &): Input parameter.
@@ -4944,7 +6002,7 @@ Status: review
 - Details: adapter_version Input parameter. traffic_split Input parameter. True when the operation succeeds. Calls: empty(), version_lock(), find(), end(), VersionRecord(), std::chrono::system_clock::now().
 
 #### `DeployResult deployVersionEx(const std::string &adapter_version, float traffic_split)`
-- Source: `src/training/incremental_lora_trainer.cpp`:989
+- Source: `src/training/incremental_lora_trainer.cpp`:1024
 - Brief: Deploy Version Ex.
 - Parameters:
   - `adapter_version` (const std::string &): Input parameter.
@@ -4953,45 +6011,54 @@ Status: review
 - Details: adapter_version Input parameter. traffic_split Input parameter. Return value. Calls: empty(), DeployResult::fail(), verifyAdapterIntegrity(), version_lock(), deployVersion(), lk(), isAvailable(), setAdapterWeight().
 
 #### `std::vector< float > encodeSample(const std::string &text, size_t feature_dim) const`
-- Source: `src/training/incremental_lora_trainer.cpp`:1399
+- Source: `src/training/incremental_lora_trainer.cpp`:1490
 - Brief: n/a
 - Parameters:
   - `text` (const std::string &): n/a
   - `feature_dim` (size_t): n/a
 
 #### `TrainingResult evaluate(const std::string &adapter_version)`
-- Source: `src/training/incremental_lora_trainer.cpp`:549
+- Source: `src/training/incremental_lora_trainer.cpp`:594
 - Brief: ---------------------------------------------------------------------- Phase 4: Evaluation ----------------------------------------------------------------------
 - Parameters:
   - `adapter_version` (const std::string &): Input parameter.
 - Return: Return value.
-- Details: adapter_version Input parameter. Return value. Calls: TrainingResult(), std::chrono::steady_clock::now(), empty(), size(), computeAccuracy(), std::string(), what(), count().
+- Details: adapter_version Input parameter. Return value. Calls: TrainingResult(), std::chrono::steady_clock::now(), std::string(), what(), count(). No validation data source is wired for stored versions; metrics are reported as 0.0 with samples_trained == 0 (not measured).
+
+#### `std::optional< double > evaluateHoldoutLoss(const std::vector< std::pair< std::string, std::string > > &holdout, size_t steps_done)`
+- Source: `src/training/incremental_lora_trainer.cpp`:2025
+- Brief: Measure the mean MSE of the trained LoRA layer on the holdout.
+- Parameters:
+  - `holdout` (const std::vector< std::pair< std::string, std::string > > &): Holdout samples; when empty (offline mode) a synthetic holdout drawn with seeds disjoint from the training batches is used.
+  - `steps_done` (size_t): Number of training steps executed (unused for seeding; kept for diagnostics symmetry).
+- Return: Mean squared error with the training objective, or std::nullopt when no forward-only evaluation path is available (no-LLM build or multi-GPU layer). Forward passes only; no gradients or weight updates.
+- Details: holdout Holdout samples; when empty (offline mode) a synthetic holdout drawn with seeds disjoint from the training batches is used. steps_done Number of training steps executed (unused for seeding; kept for diagnostics symmetry). Mean squared error with the training objective, or std::nullopt when no forward-only evaluation path is available (no-LLM build or multi-GPU layer). Forward passes only; no gradients or weight updates.
 
 #### `themis::distributed_knowledge::EncryptedGradient exportGradient(uint64_t federation_round)`
-- Source: `src/training/incremental_lora_trainer.cpp`:835
+- Source: `src/training/incremental_lora_trainer.cpp`:870
 - Brief: n/a
 - Parameters:
   - `federation_round` (uint64_t): n/a
 
 #### `std::string generateVersionId(const std::string &base_version) const`
-- Source: `src/training/incremental_lora_trainer.cpp`:2042
+- Source: `src/training/incremental_lora_trainer.cpp`:2245
 - Brief: n/a
 - Parameters:
   - `base_version` (const std::string &): n/a
 
 #### `double getLocalWeight(const std::string &layer_name) const`
-- Source: `src/training/incremental_lora_trainer.cpp`:878
+- Source: `src/training/incremental_lora_trainer.cpp`:913
 - Brief: n/a
 - Parameters:
   - `layer_name` (const std::string &): n/a
 
 #### `TrainingMetrics getMetrics() const`
-- Source: `src/training/incremental_lora_trainer.cpp`:808
+- Source: `src/training/incremental_lora_trainer.cpp`:843
 - Brief: n/a
 - Parameters: none
 
 #### `void initLoRAComponents()`
-- Source: `src/training/incremental_lora_trainer.cpp`:1237
+- Source: `src/training/incremental_lora_trainer.cpp`:1328
 - Brief: Init Lo RAComponents.
 - Parameters: none
 - Throws:
@@ -4999,12 +6066,12 @@ Status: review
 - Details: std::runtime_error if an error occurs. Calls: std::max(), defined(), num_gpus(), std::to_string(), empty(), create_layer(), spdlog::info(), reset().
 
 #### `std::vector< std::string > listVersions() const`
-- Source: `src/training/incremental_lora_trainer.cpp`:685
+- Source: `src/training/incremental_lora_trainer.cpp`:720
 - Brief: n/a
 - Parameters: none
 
 #### `bool loadCheckpoint(const std::string &path, std::string &version, size_t &epoch, size_t &step, double &loss, double &accuracy, std::string *error_reason=nullptr) const`
-- Source: `src/training/incremental_lora_trainer.cpp`:1974
+- Source: `src/training/incremental_lora_trainer.cpp`:2177
 - Brief: n/a
 - Parameters:
   - `path` (const std::string &): n/a
@@ -5015,22 +6082,23 @@ Status: review
   - `accuracy` (double &): n/a
   - `error_reason` (std::string *): n/a
 
-#### `bool loadTrainingDataFromDatabase(std::vector< std::pair< std::string, std::string > > &training_data, std::string &error_message) const`
-- Source: `src/training/incremental_lora_trainer.cpp`:1163
+#### `bool loadTrainingDataFromDatabase(std::vector< std::pair< std::string, std::string > > &training_data, std::string &error_message, const std::vector< std::string > *selected_sample_ids) const`
+- Source: `src/training/incremental_lora_trainer.cpp`:1198
 - Brief: n/a
 - Parameters:
   - `training_data` (std::vector< std::pair< std::string, std::string > > &): n/a
   - `error_message` (std::string &): n/a
+  - `selected_sample_ids` (const std::vector< std::string > *): n/a
 
 #### `void registerVersion(const TrainingResult &result)`
-- Source: `src/training/incremental_lora_trainer.cpp`:2028
+- Source: `src/training/incremental_lora_trainer.cpp`:2231
 - Brief: ---------------------------------------------------------------------- Phase 4: Version registry helpers ----------------------------------------------------------------------
 - Parameters:
   - `result` (const TrainingResult &): Input parameter.
 - Details: result Input parameter. Calls: std::chrono::system_clock::now().
 
 #### `TrainingResult resumeFromCheckpoint(const std::string &checkpoint_path, TrainingCallback callback)`
-- Source: `src/training/incremental_lora_trainer.cpp`:467
+- Source: `src/training/incremental_lora_trainer.cpp`:510
 - Brief: ---------------------------------------------------------------------- Phase 5: Resume from checkpoint ----------------------------------------------------------------------
 - Parameters:
   - `checkpoint_path` (const std::string &): Path to the checkpoint.
@@ -5039,7 +6107,7 @@ Status: review
 - Details: checkpoint_path Path to the checkpoint. callback Input parameter. Return value. Calls: TrainingResult(), std::chrono::steady_clock::now(), empty(), loadCheckpoint(), verifyCheckpointPayloadIntegrity(), initLoRAComponents(), loadCheckpointWeights(), train().
 
 #### `bool rollbackVersion(const std::string &target_version)`
-- Source: `src/training/incremental_lora_trainer.cpp`:653
+- Source: `src/training/incremental_lora_trainer.cpp`:688
 - Brief: Rollback Version.
 - Parameters:
   - `target_version` (const std::string &): Input parameter.
@@ -5047,7 +6115,7 @@ Status: review
 - Details: target_version Input parameter. True when the operation succeeds. Calls: empty(), version_lock(), find(), end(), VersionRecord(), std::chrono::system_clock::now().
 
 #### `DeployResult rollbackVersionEx(const std::string &target_version)`
-- Source: `src/training/incremental_lora_trainer.cpp`:1049
+- Source: `src/training/incremental_lora_trainer.cpp`:1084
 - Brief: Rollback Version Ex.
 - Parameters:
   - `target_version` (const std::string &): Input parameter.
@@ -5055,7 +6123,7 @@ Status: review
 - Details: target_version Input parameter. Return value. Calls: empty(), DeployResult::fail(), verifyAdapterIntegrity(), version_lock(), rollbackVersion(), lk(), isAvailable(), setAdapterWeight().
 
 #### `double runTrainingStep(const std::vector< std::pair< std::string, std::string > > &training_data, size_t batch_offset, size_t step_idx)`
-- Source: `src/training/incremental_lora_trainer.cpp`:1664
+- Source: `src/training/incremental_lora_trainer.cpp`:1755
 - Brief: n/a
 - Parameters:
   - `training_data` (const std::vector< std::pair< std::string, std::string > > &): n/a
@@ -5063,7 +6131,7 @@ Status: review
   - `step_idx` (size_t): n/a
 
 #### `void saveCheckpoint(const std::string &version, size_t epoch, size_t step, double loss, double accuracy) const`
-- Source: `src/training/incremental_lora_trainer.cpp`:1903
+- Source: `src/training/incremental_lora_trainer.cpp`:2106
 - Brief: n/a
 - Parameters:
   - `version` (const std::string &): n/a
@@ -5073,12 +6141,12 @@ Status: review
   - `accuracy` (double): n/a
 
 #### `std::string selectAdapterForRequest() const`
-- Source: `src/training/incremental_lora_trainer.cpp`:703
+- Source: `src/training/incremental_lora_trainer.cpp`:738
 - Brief: n/a
 - Parameters: none
 
 #### `void setCheckpointing(bool enabled, size_t checkpoint_steps)`
-- Source: `src/training/incremental_lora_trainer.cpp`:793
+- Source: `src/training/incremental_lora_trainer.cpp`:828
 - Brief: Set Checkpointing.
 - Parameters:
   - `enabled` (bool): Input parameter.
@@ -5086,7 +6154,7 @@ Status: review
 - Details: enabled Input parameter. checkpoint_steps Input parameter. Implements setCheckpointing without additional internal calls.
 
 #### `void setFederatedLearningRate(double lr)`
-- Source: `src/training/incremental_lora_trainer.cpp`:828
+- Source: `src/training/incremental_lora_trainer.cpp`:863
 - Brief: Set Federated Learning Rate.
 - Parameters:
   - `lr` (double): Input parameter.
@@ -5095,7 +6163,7 @@ Status: review
 - Details: lr Input parameter. std::invalid_argument if an error occurs. Implements setFederatedLearningRate without additional internal calls.
 
 #### `void setHyperparameters(int rank, float alpha, float learning_rate)`
-- Source: `src/training/incremental_lora_trainer.cpp`:749
+- Source: `src/training/incremental_lora_trainer.cpp`:784
 - Brief: ---------------------------------------------------------------------- Phase 3: Hyperparameter API ----------------------------------------------------------------------
 - Parameters:
   - `rank` (int): Input parameter.
@@ -5106,41 +6174,50 @@ Status: review
 - Details: rank Input parameter. alpha Input parameter. learning_rate Input parameter. std::invalid_argument if an error occurs. Calls: reset(), defined().
 
 #### `void setLLMRouter(ILLMRouter *router)`
-- Source: `src/training/incremental_lora_trainer.cpp`:803
+- Source: `src/training/incremental_lora_trainer.cpp`:838
 - Brief: Set LLMRouter.
 - Parameters:
   - `router` (ILLMRouter *): Input/output parameter.
 - Details: router Input/output parameter. Calls: lk().
 
 #### `void setShardId(const std::string &shard_id)`
-- Source: `src/training/incremental_lora_trainer.cpp`:818
+- Source: `src/training/incremental_lora_trainer.cpp`:853
 - Brief: ── IMPL-A3: Federation bridges ──────────────────────────────────────────
 - Parameters:
   - `shard_id` (const std::string &): Identifier of the shard.
 - Details: shard_id Identifier of the shard. Calls: empty().
 
-#### `TrainingResult train(TrainingMode mode, TrainingCallback callback)`
-- Source: `src/training/incremental_lora_trainer.cpp`:294
+#### `void splitHoldout(std::vector< std::pair< std::string, std::string > > &training_data, std::vector< std::pair< std::string, std::string > > &holdout) const`
+- Source: `src/training/incremental_lora_trainer.cpp`:1998
+- Brief: Move a deterministic holdout partition out of training_data.
+- Parameters:
+  - `training_data` (std::vector< std::pair< std::string, std::string > > &): All loaded samples; on return only the training part.
+  - `holdout` (std::vector< std::pair< std::string, std::string > > &): Samples reserved for validation (never trained on).
+- Details: training_data All loaded samples; on return only the training part. holdout Samples reserved for validation (never trained on). Uses config_.validation_split in (0,1). Requires >= 2 samples; at least one sample stays in each partition. With fewer samples or a split outside (0,1) the holdout stays empty (offline synthetic mode then uses a disjoint synthetic holdout, see evaluateHoldoutLoss()).
+
+#### `TrainingResult train(TrainingMode mode, TrainingCallback callback, const std::vector< std::string > *selected_sample_ids=nullptr)`
+- Source: `src/training/incremental_lora_trainer.cpp`:304
 - Brief: ---------------------------------------------------------------------- Phase 3: Training implementation ----------------------------------------------------------------------
 - Parameters:
   - `mode` (TrainingMode): Input parameter.
   - `callback` (TrainingCallback): Input parameter.
+  - `selected_sample_ids` (const std::vector< std::string > *): n/a
 - Return: Return value.
-- Details: mode Input parameter. callback Input parameter. Return value. Calls: exchange(), TrainingResult(), THEMIS_ERROR(), std::chrono::steady_clock::now(), sanitizeTrainingPromptLikeText(), store(), reset(), generateVersionId().
+- Details: Objective: embedding-regression (MSE between a LoRA projection of a hashed input feature vector and the hashed target feature vector). This is NOT causal-LM fine-tuning and does not produce a llama.cpp-servable adapter; real LoRA/AdaLoRA adapter training goes through ILoRATrainingBackend (llm/lora_framework/lora_training_backend.h). validation_loss is measured on a deterministic holdout split (config.validation_split, seed 42) with the same objective, or 0.0 when no forward-only evaluation path exists; accuracy is always 0.0 because a regression objective has no accuracy (it is not estimated). mode Input parameter. callback Input parameter. Return value. Calls: exchange(), TrainingResult(), THEMIS_ERROR(), std::chrono::steady_clock::now(), sanitizeTrainingPromptLikeText(), store(), reset(), generateVersionId().
 
 #### `void validateHyperparameters() const`
-- Source: `src/training/incremental_lora_trainer.cpp`:1847
+- Source: `src/training/incremental_lora_trainer.cpp`:1938
 - Brief: n/a
 - Parameters: none
 
 #### `bool verifyAdapterIntegrity(const std::string &adapter_version) const`
-- Source: `src/training/incremental_lora_trainer.cpp`:891
+- Source: `src/training/incremental_lora_trainer.cpp`:926
 - Brief: n/a
 - Parameters:
   - `adapter_version` (const std::string &): n/a
 
 #### `bool verifyCheckpointPayloadIntegrity(const std::string &checkpoint_prefix, const std::string &adapter_version, size_t epoch, size_t step, std::string *error_reason) const`
-- Source: `src/training/incremental_lora_trainer.cpp`:917
+- Source: `src/training/incremental_lora_trainer.cpp`:952
 - Brief: n/a
 - Parameters:
   - `checkpoint_prefix` (const std::string &): n/a
@@ -5150,7 +6227,7 @@ Status: review
   - `error_reason` (std::string *): n/a
 
 #### `~Impl()=default`
-- Source: `src/training/incremental_lora_trainer.cpp`:285
+- Source: `src/training/incremental_lora_trainer.cpp`:286
 - Brief: n/a
 - Parameters: none
 
@@ -5265,7 +6342,7 @@ Status: review
 
 #### `std::string getQueryTemplate(const std::string &query_name) const`
 - Source: `include/training/knowledge_graph_enricher.h`:260
-- Brief: Get AQL query template by name (Phase 6)
+- Brief: Get AQL query template by name (Phase 6).
 - Parameters:
   - `query_name` (const std::string &): Built-in name ("find_provisions", "find_case_law", "find_guidance", "find_similar", "update_context", "fetch_all") or custom name
 - Return: AQL query template string, or empty string if not found
@@ -5600,14 +6677,14 @@ Status: review
   - `sample_storage` (::themis::SecondaryIndexManager *): n/a
 
 #### `std::string buildQuery(const std::string &tmpl, const std::vector< std::pair< std::string, std::string > > &bindings) const`
-- Source: `src/training/auto_labeler.cpp`:808
+- Source: `src/training/auto_labeler.cpp`:810
 - Brief: n/a
 - Parameters:
   - `tmpl` (const std::string &): n/a
   - `bindings` (const std::vector< std::pair< std::string, std::string > > &): n/a
 
 #### `TrainingSample createSampleFromModality(const std::string &document_id, const std::string &text, const analytics::LegalModality &modality) const`
-- Source: `src/training/auto_labeler.cpp`:877
+- Source: `src/training/auto_labeler.cpp`:879
 - Brief: n/a
 - Parameters:
   - `document_id` (const std::string &): n/a
@@ -5615,51 +6692,51 @@ Status: review
   - `modality` (const analytics::LegalModality &): n/a
 
 #### `std::vector< std::string > executeAqlQuery(const std::string &aql) const`
-- Source: `src/training/auto_labeler.cpp`:556
+- Source: `src/training/auto_labeler.cpp`:558
 - Brief: n/a
 - Parameters:
   - `aql` (const std::string &): n/a
 
 #### `std::optional< nlohmann::json > executeAqlWithRetry(const std::string &aql) const`
-- Source: `src/training/auto_labeler.cpp`:856
+- Source: `src/training/auto_labeler.cpp`:858
 - Brief: n/a
 - Parameters:
   - `aql` (const std::string &): n/a
 
 #### `std::vector< analytics::LegalModality > extractFallbackModalities(const std::string &text) const`
-- Source: `src/training/auto_labeler.cpp`:669
+- Source: `src/training/auto_labeler.cpp`:671
 - Brief: n/a
 - Parameters:
   - `text` (const std::string &): n/a
 
 #### `std::vector< std::string > fetchAllDocumentIdsDirect() const`
-- Source: `src/training/auto_labeler.cpp`:503
+- Source: `src/training/auto_labeler.cpp`:505
 - Brief: n/a
 - Parameters: none
 
 #### `std::vector< BaseEntity > fetchAllDocumentsDirect() const`
-- Source: `src/training/auto_labeler.cpp`:490
+- Source: `src/training/auto_labeler.cpp`:492
 - Brief: n/a
 - Parameters: none
 
 #### `std::string fetchDocumentText(const std::string &document_id) const`
-- Source: `src/training/auto_labeler.cpp`:594
+- Source: `src/training/auto_labeler.cpp`:596
 - Brief: n/a
 - Parameters:
   - `document_id` (const std::string &): n/a
 
 #### `std::string getBatchInsertQuery() const`
-- Source: `src/training/auto_labeler.cpp`:461
+- Source: `src/training/auto_labeler.cpp`:463
 - Brief: n/a
 - Parameters: none
 
 #### `std::string getFetchAllQuery() const`
-- Source: `src/training/auto_labeler.cpp`:456
+- Source: `src/training/auto_labeler.cpp`:458
 - Brief: n/a
 - Parameters: none
 
 #### `std::vector< TrainingSample > getLowConfidenceSamples(float min_confidence)`
-- Source: `src/training/auto_labeler.cpp`:416
+- Source: `src/training/auto_labeler.cpp`:418
 - Brief: Get Low Confidence Samples.
 - Parameters:
   - `min_confidence` (float): Input parameter.
@@ -5667,17 +6744,17 @@ Status: review
 - Details: min_confidence Input parameter. Return value. Implements getLowConfidenceSamples without additional internal calls.
 
 #### `size_t getTotalErrors() const`
-- Source: `src/training/auto_labeler.cpp`:453
+- Source: `src/training/auto_labeler.cpp`:455
 - Brief: n/a
 - Parameters: none
 
 #### `size_t getTotalProcessed() const`
-- Source: `src/training/auto_labeler.cpp`:452
+- Source: `src/training/auto_labeler.cpp`:454
 - Brief: n/a
 - Parameters: none
 
 #### `bool isReadOnlyAqlQuery(const std::string &aql)`
-- Source: `src/training/auto_labeler.cpp`:828
+- Source: `src/training/auto_labeler.cpp`:830
 - Brief: Is Read Only Aql Query.
 - Parameters:
   - `aql` (const std::string &): Input parameter.
@@ -5685,7 +6762,7 @@ Status: review
 - Details: aql Input parameter. True when the operation succeeds. Calls: empty(), reserve(), size(), push_back(), std::toupper(), find().
 
 #### `bool isValidCollectionIdentifier(const std::string &collection)`
-- Source: `src/training/auto_labeler.cpp`:787
+- Source: `src/training/auto_labeler.cpp`:789
 - Brief: n/a
 - Parameters:
   - `collection` (const std::string &): n/a
@@ -5699,7 +6776,7 @@ Status: review
 - Details: callback Input parameter. Return value. Calls: LabelingStats(), std::chrono::steady_clock::now(), buildQuery(), executeAqlQuery(), empty(), fetchAllDocumentIdsDirect(), reserve(), labelDocument().
 
 #### `std::vector< TrainingSample > labelDocument(const std::string &document_id)`
-- Source: `src/training/auto_labeler.cpp`:199
+- Source: `src/training/auto_labeler.cpp`:200
 - Brief: Label Document.
 - Parameters:
   - `document_id` (const std::string &): Identifier of the document.
@@ -5707,7 +6784,7 @@ Status: review
 - Details: document_id Identifier of the document. Return value. Calls: empty(), fetchDocumentText(), lock(), parseDocument(), THEMIS_INFO(), mean_conf(), push_back(), std::move().
 
 #### `LabelingStats labelQuery(const std::string &aql_query, LabelingCallback callback)`
-- Source: `src/training/auto_labeler.cpp`:342
+- Source: `src/training/auto_labeler.cpp`:343
 - Brief: Label Query.
 - Parameters:
   - `aql_query` (const std::string &): Input parameter.
@@ -5716,7 +6793,7 @@ Status: review
 - Details: aql_query Input parameter. callback Input parameter. Return value. Calls: LabelingStats(), std::chrono::steady_clock::now(), empty(), isReadOnlyAqlQuery(), executeAqlQuery(), reserve(), labelDocument(), updateStats().
 
 #### `bool persistSampleBatch(const std::vector< TrainingSample > &batch, size_t &persisted, std::string &error)`
-- Source: `src/training/auto_labeler.cpp`:747
+- Source: `src/training/auto_labeler.cpp`:749
 - Brief: n/a
 - Parameters:
   - `batch` (const std::vector< TrainingSample > &): n/a
@@ -5724,7 +6801,7 @@ Status: review
   - `error` (std::string &): n/a
 
 #### `void registerDocument(const std::string &document_id, const std::string &text)`
-- Source: `src/training/auto_labeler.cpp`:485
+- Source: `src/training/auto_labeler.cpp`:487
 - Brief: Register Document.
 - Parameters:
   - `document_id` (const std::string &): Identifier of the document.
@@ -5732,13 +6809,13 @@ Status: review
 - Details: document_id Identifier of the document. text Input parameter. Calls: lock().
 
 #### `std::vector< std::string > tryDirectKeyQueryFallback(const std::string &aql) const`
-- Source: `src/training/auto_labeler.cpp`:515
+- Source: `src/training/auto_labeler.cpp`:517
 - Brief: n/a
 - Parameters:
   - `aql` (const std::string &): n/a
 
 #### `void updateSampleConfidence(const std::string &sample_id, float new_confidence, const std::string &reviewed_by)`
-- Source: `src/training/auto_labeler.cpp`:437
+- Source: `src/training/auto_labeler.cpp`:439
 - Brief: Update Sample Confidence.
 - Parameters:
   - `sample_id` (const std::string &): Identifier of the sample.
@@ -5747,7 +6824,7 @@ Status: review
 - Details: sample_id Identifier of the sample. new_confidence Input parameter. reviewed_by Input parameter. Calls: empty(), std::max(), std::min().
 
 #### `void updateStats(LabelingStats &stats, const TrainingSample &sample) const`
-- Source: `src/training/auto_labeler.cpp`:798
+- Source: `src/training/auto_labeler.cpp`:800
 - Brief: n/a
 - Parameters:
   - `stats` (LabelingStats &): n/a
@@ -7585,7 +8662,7 @@ Status: review
 - Details: config Input parameter. db_connection Input parameter. Return value.
 
 #### `void addCalibrationSample(const std::string &category, float confidence, bool correct)`
-- Source: `src/training/training_pipeline.cpp`:586
+- Source: `src/training/training_pipeline.cpp`:598
 - Brief: Add Calibration Sample.
 - Parameters:
   - `category` (const std::string &): Input parameter.
@@ -7594,7 +8671,7 @@ Status: review
 - Details: category Input parameter. confidence Input parameter. correct Input parameter. Calls: addSample().
 
 #### `DataQualityReport checkDataQuality(float min_confidence)`
-- Source: `src/training/training_pipeline.cpp`:494
+- Source: `src/training/training_pipeline.cpp`:506
 - Brief: ---------------------------------------------------------------------- Phase 7: Data-quality checks ----------------------------------------------------------------------
 - Parameters:
   - `min_confidence` (float): Input parameter.
@@ -7602,7 +8679,7 @@ Status: review
 - Details: min_confidence Input parameter. Return value. Calls: DataQualityReport().
 
 #### `DriftReport detectLabelDrift(const std::vector< std::string > &reference_samples)`
-- Source: `src/training/training_pipeline.cpp`:525
+- Source: `src/training/training_pipeline.cpp`:537
 - Brief: ---------------------------------------------------------------------- Phase 7: Label-drift detection ----------------------------------------------------------------------
 - Parameters:
   - `reference_samples` (const std::vector< std::string > &): Input parameter.
@@ -7610,7 +8687,7 @@ Status: review
 - Details: reference_samples Input parameter. Return value. Calls: DriftReport().
 
 #### `PipelineStats getLastStats() const`
-- Source: `src/training/training_pipeline.cpp`:544
+- Source: `src/training/training_pipeline.cpp`:556
 - Brief: n/a
 - Parameters: none
 
@@ -7623,14 +8700,14 @@ Status: review
 - Details: callback Input parameter. Return value. Calls: PipelineStats(), PipelineMetrics(), std::chrono::steady_clock::now(), empty(), callback(), sanitizeTrainingPipelineMessage(), beginStage(), emitCallback().
 
 #### `CalibrationResult runCalibration()`
-- Source: `src/training/training_pipeline.cpp`:565
+- Source: `src/training/training_pipeline.cpp`:577
 - Brief: ---------------------------------------------------------------------- Phase 3: Calibration wrappers ----------------------------------------------------------------------
 - Parameters: none
 - Return: Return value.
 - Details: Return value. Calls: calibrate(), empty(), serializeCalibrationResult(), saveCalibrationJson().
 
 #### `DataSelectionResult runDataSelection(SelectionProgressCallback callback)`
-- Source: `src/training/training_pipeline.cpp`:427
+- Source: `src/training/training_pipeline.cpp`:439
 - Brief: ---------------------------------------------------------------------- Data selection stage (Quality & Diversity Layer) ----------------------------------------------------------------------
 - Parameters:
   - `callback` (SelectionProgressCallback): Input parameter.
@@ -7638,7 +8715,7 @@ Status: review
 - Details: callback Input parameter. Return value. Calls: setConfig(), run(), std::move(), callback(), sanitizeTrainingPipelineMessage().
 
 #### `EnrichmentStats runEnrichment(EnrichmentCallback callback)`
-- Source: `src/training/training_pipeline.cpp`:394
+- Source: `src/training/training_pipeline.cpp`:406
 - Brief: Run Enrichment.
 - Parameters:
   - `callback` (EnrichmentCallback): Input parameter.
@@ -7646,7 +8723,7 @@ Status: review
 - Details: callback Input parameter. Return value. Calls: enrichAll(), callback(), sanitizeTrainingPipelineMessage().
 
 #### `HyperparamResult runHyperparamSearch(const HyperparamSearchConfig &cfg, HyperparamSearchCallback callback)`
-- Source: `src/training/training_pipeline.cpp`:597
+- Source: `src/training/training_pipeline.cpp`:609
 - Brief: ---------------------------------------------------------------------- Phase 2: Automated hyperparameter search (rank × lr grid sweep) ----------------------------------------------------------------------
 - Parameters:
   - `cfg` (const HyperparamSearchConfig &): Input parameter.
@@ -7655,7 +8732,7 @@ Status: review
 - Details: cfg Input parameter. callback Input parameter. Return value. Calls: empty(), std::chrono::steady_clock::now(), reserve(), size(), push_back(), std::swap(), shuffle_lcg(), resize().
 
 #### `LabelingStats runLabeling(LabelingCallback callback)`
-- Source: `src/training/training_pipeline.cpp`:378
+- Source: `src/training/training_pipeline.cpp`:390
 - Brief: ---------------------------------------------------------------------- Phase 7: Stage-specific entry points ----------------------------------------------------------------------
 - Parameters:
   - `callback` (LabelingCallback): Input parameter.
@@ -7663,7 +8740,7 @@ Status: review
 - Details: callback Input parameter. Return value. Calls: labelAll(), callback(), sanitizeTrainingPipelineMessage().
 
 #### `TrainingResult runTraining(TrainingCallback callback)`
-- Source: `src/training/training_pipeline.cpp`:410
+- Source: `src/training/training_pipeline.cpp`:422
 - Brief: Run Training.
 - Parameters:
   - `callback` (TrainingCallback): Input parameter.
@@ -7671,15 +8748,15 @@ Status: review
 - Details: callback Input parameter. Return value. Calls: train(), callback(), sanitizeTrainingPipelineMessage().
 
 #### `void scheduleRetraining(size_t interval_hours, PipelineCallback callback)`
-- Source: `src/training/training_pipeline.cpp`:554
-- Brief: Phase 7: Schedule retraining (stored for reference; actual scheduling requires a thread/timer service in production)
+- Source: `src/training/training_pipeline.cpp`:566
+- Brief: Phase 7: Schedule retraining (stored for reference; actual scheduling requires a thread/timer service in production).
 - Parameters:
   - `interval_hours` (size_t): Input parameter.
   - `callback` (PipelineCallback): Input parameter.
 - Details: interval_hours Input parameter. callback Input parameter. Implements scheduleRetraining without additional internal calls.
 
 #### `std::string serializeCalibrationResult(const CalibrationResult &r)`
-- Source: `src/training/training_pipeline.cpp`:741
+- Source: `src/training/training_pipeline.cpp`:753
 - Brief: Serialise a CalibrationResult to a key=value text format (no JSON dep).
 - Parameters:
   - `r` (const CalibrationResult &): Input parameter.
@@ -7773,7 +8850,7 @@ Status: review
 ### themis::training::checkpoint
 
 #### `bool parseDoubleStrict(const std::string &value, double &out)`
-- Source: `src/training/incremental_lora_trainer.cpp`:147
+- Source: `src/training/incremental_lora_trainer.cpp`:148
 - Brief: Parse Double Strict.
 - Parameters:
   - `value` (const std::string &): Input parameter.
@@ -7782,7 +8859,7 @@ Status: review
 - Details: value Input parameter. out Input/output parameter. True when the operation succeeds. Calls: empty(), std::strtod(), c_str(), std::isfinite().
 
 #### `bool parseMetadata(const std::string &data, std::string &version, size_t &epoch, size_t &step, double &loss, double &accuracy, std::string *error_reason=nullptr)`
-- Source: `src/training/incremental_lora_trainer.cpp`:188
+- Source: `src/training/incremental_lora_trainer.cpp`:189
 - Brief: n/a
 - Parameters:
   - `data` (const std::string &): n/a
@@ -7794,7 +8871,7 @@ Status: review
   - `error_reason` (std::string *): n/a
 
 #### `bool parseSizeTStrict(const std::string &value, size_t &out)`
-- Source: `src/training/incremental_lora_trainer.cpp`:119
+- Source: `src/training/incremental_lora_trainer.cpp`:120
 - Brief: Parse Size TStrict.
 - Parameters:
   - `value` (const std::string &): Input parameter.
@@ -7803,7 +8880,7 @@ Status: review
 - Details: value Input parameter. out Input/output parameter. True when the operation succeeds. Calls: empty(), front(), std::strtoull(), c_str(), max().
 
 #### `std::string serializeMetadata(const std::string &version, size_t epoch, size_t step, double loss, double accuracy)`
-- Source: `src/training/incremental_lora_trainer.cpp`:172
+- Source: `src/training/incremental_lora_trainer.cpp`:173
 - Brief: Serialize checkpoint metadata to a simple key=value string.
 - Parameters:
   - `version` (const std::string &): Input parameter.
@@ -7927,7 +9004,7 @@ Status: review
 
 #### `uint32_t fnv1a(const std::string &s)`
 - Source: `src/training/lora_data_selection.cpp`:163
-- Brief: Compute a lightweight FNV-1a hash of a string (for MinHash shingle hashing)
+- Brief: Compute a lightweight FNV-1a hash of a string (for MinHash shingle hashing).
 - Parameters:
   - `s` (const std::string &): Input parameter.
 - Return: Return value.
@@ -7935,7 +9012,7 @@ Status: review
 
 #### `std::string hashConfig(const LoRADataSelectionConfig &cfg)`
 - Source: `src/training/lora_data_selection.cpp`:352
-- Brief: Build a compact FNV hash string for the config (provenance fingerprint)
+- Brief: Build a compact FNV hash string for the config (provenance fingerprint).
 - Parameters:
   - `cfg` (const LoRADataSelectionConfig &): Input parameter.
 - Return: Return value.
@@ -7959,7 +9036,7 @@ Status: review
 
 #### `bool isTableSeparator(const std::string &line)`
 - Source: `src/training/modality_parser.cpp`:106
-- Brief: Return true if the line consists primarily of dashes (table separator)
+- Brief: Return true if the line consists primarily of dashes (table separator).
 - Parameters:
   - `line` (const std::string &): Input parameter.
 - Return: True when the operation succeeds.

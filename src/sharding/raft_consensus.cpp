@@ -14,7 +14,6 @@
 
 #include "sharding/raft_consensus.h"
 #include "utils/logger.h"
-#include "utils/thread_join_utils.h"
 #include <algorithm>
 #include <iostream>
 #include <limits>
@@ -73,46 +72,106 @@ RaftConsensus::~RaftConsensus() {
     stop();
 }
 
+RaftConsensus::InFlightProposalGuard::~InFlightProposalGuard() {
+    if (active_) {
+        owner_.finishProposal();
+    }
+}
+
+bool RaftConsensus::beginProposal() {
+    std::lock_guard<std::mutex> lock(lifecycle_mutex_);
+    if (!proposals_enabled_) {
+        return false;
+    }
+    ++in_flight_proposals_;
+    return true;
+}
+
+void RaftConsensus::finishProposal() {
+    {
+        std::lock_guard<std::mutex> lock(lifecycle_mutex_);
+        --in_flight_proposals_;
+    }
+    lifecycle_cv_.notify_all();
+}
+
 /**
  * @brief Start.
- * @details Calls: exchange(), std::thread().
+ * @details Enables proposals and starts background worker threads.
  */
 void RaftConsensus::start() {
-    if (running_.exchange(true)) {
+    std::lock_guard<std::mutex> operation_lock(lifecycle_operation_mutex_);
+    if (running_.load()) {
         return;  // Already running
     }
-    
-    // Start background threads
-    heartbeat_thread_ = std::thread(&RaftConsensus::heartbeatLoop, this);
-    election_thread_ = std::thread(&RaftConsensus::electionLoop, this);
-    
-    if (config_.enable_partition_detection) {
-        partition_detector_thread_ = std::thread(&RaftConsensus::partitionDetectionLoop, this);
+
+    {
+        std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
+        proposals_enabled_ = true;
+        running_.store(true);
+    }
+
+    try {
+        heartbeat_thread_ = std::thread(&RaftConsensus::heartbeatLoop, this);
+        election_thread_ = std::thread(&RaftConsensus::electionLoop, this);
+        if (config_.enable_partition_detection) {
+            partition_detector_thread_ =
+                std::thread(&RaftConsensus::partitionDetectionLoop, this);
+        }
+    } catch (...) {
+        {
+            std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
+            proposals_enabled_ = false;
+            running_.store(false);
+        }
+        cv_.notify_all();
+        if (heartbeat_thread_.joinable()) {
+            heartbeat_thread_.join();
+        }
+        if (election_thread_.joinable()) {
+            election_thread_.join();
+        }
+        if (partition_detector_thread_.joinable()) {
+            partition_detector_thread_.join();
+        }
+        std::unique_lock<std::mutex> lifecycle_lock(lifecycle_mutex_);
+        lifecycle_cv_.wait(lifecycle_lock, [this] {
+            return in_flight_proposals_ == 0;
+        });
+        throw;
     }
 }
 
 /**
  * @brief Stop.
- * @details Calls: exchange(), notify_all(), themis::utils::joinThreadWithin(), THEMIS_WARN().
+ * @details Fences new proposals, then blocks until workers and admitted
+ *          proposals have drained.
  */
 void RaftConsensus::stop() {
-    if (!running_.exchange(false)) {
-        return;  // Already stopped
+    std::lock_guard<std::mutex> operation_lock(lifecycle_operation_mutex_);
+    {
+        std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
+        proposals_enabled_ = false;
+        running_.store(false);
     }
-    
-    // Wake up all threads
+
     cv_.notify_all();
-    
-    // thread_join_no_timeout (W4): bounded join via joinThreadWithin
-    if (!themis::utils::joinThreadWithin(heartbeat_thread_)) {
-        THEMIS_WARN("[RaftConsensus] heartbeat thread did not finish within shutdown deadline; detaching.");
+
+    // Do not detach: each worker owns a raw reference to this consensus object.
+    if (heartbeat_thread_.joinable()) {
+        heartbeat_thread_.join();
     }
-    if (!themis::utils::joinThreadWithin(election_thread_)) {
-        THEMIS_WARN("[RaftConsensus] election thread did not finish within shutdown deadline; detaching.");
+    if (election_thread_.joinable()) {
+        election_thread_.join();
     }
-    if (!themis::utils::joinThreadWithin(partition_detector_thread_)) {
-        THEMIS_WARN("[RaftConsensus] partition detector thread did not finish within shutdown deadline; detaching.");
+    if (partition_detector_thread_.joinable()) {
+        partition_detector_thread_.join();
     }
+
+    std::unique_lock<std::mutex> lifecycle_lock(lifecycle_mutex_);
+    lifecycle_cv_.wait(lifecycle_lock, [this] {
+        return in_flight_proposals_ == 0;
+    });
 }
 
 /**
@@ -124,17 +183,37 @@ void RaftConsensus::stop() {
 std::future<bool> RaftConsensus::propose(const std::string& command) {
     std::promise<bool> promise;
     auto future = promise.get_future();
-    promise.set_value(proposeWithIndex(command).has_value());
+    InFlightProposalGuard proposal_guard(*this);
+    if (!beginProposal()) {
+        promise.set_value(false);
+        return future;
+    }
+    proposal_guard.activate();
+    promise.set_value(proposeWithIndexAdmitted(command).has_value());
     return future;
 }
 
 std::optional<uint64_t> RaftConsensus::proposeWithIndex(const std::string& command) {
+    InFlightProposalGuard proposal_guard(*this);
+    if (!beginProposal()) {
+        return std::nullopt;
+    }
+    proposal_guard.activate();
+    return proposeWithIndexAdmitted(command);
+}
 
+std::optional<uint64_t> RaftConsensus::proposeWithIndexAdmitted(
+    const std::string& command) {
     ReplicationCallback cb;
     CommittedEntriesCallback apply_committed_entries;
     AppendEntriesRequest request;
     LogEntry captured_entry;
     {
+        std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
+        if (!proposals_enabled_) {
+            return std::nullopt;
+        }
+        // Lock order is lifecycle_mutex_ then replica_mutex_ when both are held.
         std::lock_guard<std::mutex> lock(replica_mutex_);
         if (isReadOnly()) {
             return std::nullopt;
@@ -207,6 +286,7 @@ std::optional<uint64_t> RaftConsensus::proposeWithIndex(const std::string& comma
     }
 
     {
+        std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
         std::lock_guard<std::mutex> lock(replica_mutex_);
         if (failure_read_only_.load()) {
             return std::nullopt;
@@ -252,6 +332,7 @@ std::optional<uint64_t> RaftConsensus::proposeWithIndex(const std::string& comma
         }
     }
 
+    std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
     std::lock_guard<std::mutex> lock(replica_mutex_);
     return failure_read_only_.load() || raft_state_.hasLocalBlock()
         ? std::nullopt

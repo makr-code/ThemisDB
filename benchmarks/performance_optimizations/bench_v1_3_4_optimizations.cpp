@@ -1,3 +1,4 @@
+#include "../bench_fixtures.h"
 #include <benchmark/benchmark.h>
 #include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
@@ -9,7 +10,7 @@
 namespace {
     std::string makeRandomString(size_t len) {
         static const char charset[] = "abcdefghijklmnopqrstuvwxyz0123456789";
-        static std::mt19937 rng{std::random_device{}()};
+        static std::mt19937 rng{static_cast<unsigned int>(themis::bench::kCanonicalRngSeed)};
         static std::uniform_int_distribution<size_t> dist(0, sizeof(charset) - 2);
         std::string s = {};
         s.reserve(len);

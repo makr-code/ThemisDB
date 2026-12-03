@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-07"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -21,7 +21,15 @@ This file replaces the earlier Phase 3 coverage claims with a source inventory.
 It records test declarations and CMake registration, not test execution,
 coverage percentage, or runtime performance.
 
-## Current test source
+## Current test sources
+
+[`test_sto08_temporal_correctness.cpp`](test_sto08_temporal_correctness.cpp)
+uses production `TSStore`, `TimeSeriesStore`, `RetentionManager`, and
+`CompactionManager` paths over temporary RocksDB databases. It covers signed
+ordering, delimiter validation, large aggregation windows, concurrent
+acknowledged ingestion, close/reopen persistence, explicit compaction failure
+and recovery, compressed retention at an exact cutoff, disabled retention, and
+descending legacy range bounds.
 
 [`test_timeseries_error_path_phase3.cpp`](test_timeseries_error_path_phase3.cpp)
 contains tests using the incident types and helpers declared in
@@ -37,6 +45,10 @@ component emits those incidents or that every documented incident code is
 covered by an implementation-level test.
 
 ## Module test registration
+
+Every `test_*.cpp` source is registered once under its canonical
+`*_TimeseriesFocusedTests` CTest name. Alias registrations are intentionally
+not used.
 
 [`CMakeLists.txt`](CMakeLists.txt) discovers `test_*.cpp` files, creates
 `module_timeseries_<source-stem>_focused` targets, and registers CTest names

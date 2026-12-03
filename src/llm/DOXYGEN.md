@@ -2,8 +2,21 @@
 
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-10-31
+Last Updated: 2026-12-02
 Status: active
+AI_Used: true
+AI_Models: unknown
+AI_Contributor: GitHub Copilot coding agent
+Human_Review: false
+Human_Author: ThemisDB Contributors
+Source_Level: level1
+SOT_Domain: module-behavior
+Canonical_References: include/llm/; src/llm/; tests/llm/; benchmarks/llm/
+source: include/llm/; src/llm/; tests/llm/; benchmarks/llm/
+source_class: generated
+source_weight: 60
+
+> Exact model backend not verifiable from final document text alone.
 
 ## Source
 - This file is generated from module-scoped Doxygen XML.
@@ -11,62 +24,67 @@ Status: active
 - Warnings log (relative to the artifact output root): `llm/doxygen-warnings.log`
 
 ## Structure Metrics
-- C/C++ Files (scanned): 555
-- Compounds: 1829
-- Classes/Structs: 1072
-- Namespaces: 175
-- File Compounds: 555
+- C/C++ Files (scanned): 582
+- Compounds: 1960
+- Classes/Structs: 1153
+- Namespaces: 196
+- File Compounds: 582
 
 ## Namespaces
-- @276
-- @278
-- @319
-- @37
-- @405
-- @413
-- @418
-- @419
-- @435
-- @436
-- @441
-- @446
-- @457
-- @459
-- @463
-- @464
-- @466
-- @467
-- @469
-- @470
-- @471
-- @472
-- @476
-- @486
-- @487
-- @489
-- @490
-- @492
-- @500
-- @501
-- @502
-- @506
-- @508
-- @512
-- @516
-- @517
-- @518
-- @519
-- @522
-- @529
-- @531
-- @535
-- @537
-- @538
-- @541
-- @544
-- @550
-- @553
-- @554
+- @005122346245062370247224156060367335054066020145
+- @006022367163006261306020042123066216007152030267
+- @010216367242020367316120222027247006256374325071
+- @032356312144021036366357312232347030345006342131
+- @040200106215210134321166340110221040035274255152
+- @053220125364247171057055234041202345371203120025
+- @062015125063270047103155054266017064337250010041
+- @070052166114331152314310300350117330373334114234
+- @071104261356242075337155340240275275204134136147
+- @074057123034363270012121224025047156203270022274
+- @076317377151340264246156147205053136135033260163
+- @100246314157106347020274264130343110046221323322
+- @106176211062056202372344066275172040211252274201
+- @107132020024031111063345371032140366167217054062
+- @113127374311355164267137041105103235113322372127
+- @120252104060225164062213144255305001020272076007
+- @121275270032307100101047204344304174355322051022
+- @122344034300143235355314071273060310303210124127
+- @130367327127156254024377030332113042002357226036
+- @132045370102237077241315144370155277135127300026
+- @137350374301026230001103003130005143307123026117
+- @141060277351106042163243217037101067274221222062
+- @143025233273134000317031314126330344067024265242
+- @146032040174046252316337004231121326120111116322
+- @152322017040264342370232205226003262046166334355
+- @153102164042030047116373256211341076266166221146
+- @156235325375107121025104122152353003276176121226
+- @160353346015346161017315206264335120213115171013
+- @170206100003117250223200262241322357106366246304
+- @171046200322167171047341073126051240137063372072
+- @172237130155102260133217017104022361231201235040
+- @175364362110104110144354106365301213210245332305
+- @202377342125242021253061306052020344265150065052
+- @206355111235240041046240310360101242034014061010
+- @221201002331115026116131017174114340213370141345
+- @221315067367137374346021161375315271056001372110
+- @224271002136224303204230065365377343160031004140
+- @225224061231245021002137006255172001055100154007
+- @255065237325230114312035231320265331001046021001
+- @264223316313031310135266120054007234020152210136
+- @266051105004350176005125237351246223033261376015
+- @267325074066031256240334162325032332174333302247
+- @274227151224334201257102271015050071274345207353
+- @307211330361353054140307165301206145321057006135
+- @310022346010304256056075042115007216051211050333
+- @311160145310356275257314321362122322151255200345
+- @311326165154317173357114257240024071206213274350
+- @312314027173170254316270165337212240361154131370
+- @316112300145047122016261130212167051032373024141
+- @320041233022022126331020072264022255115057173252
+- @331106255157224347214052246332043022357163166377
+- @346137212312242240316152335142235144201167032173
+- @365131177107273002030030066142322021373077375010
+- @373163117112205115161255052032337132111027201311
 - Eigen
 - benchmark
 - gates
@@ -90,47 +108,52 @@ Status: active
 - themis::llamacpp
 - themis::llamacpp::test
 - themis::llm
-- themis::llm::@215
-- themis::llm::@217
-- themis::llm::@219
-- themis::llm::@221
-- themis::llm::@224
-- themis::llm::@237
-- themis::llm::@238
-- themis::llm::@240
-- themis::llm::@243
-- themis::llm::@246
-- themis::llm::@249
-- themis::llm::@256
-- themis::llm::@258
-- themis::llm::@260
-- themis::llm::@265
-- themis::llm::@268
-- themis::llm::@269
-- themis::llm::@275
-- themis::llm::@284
-- themis::llm::@286
-- themis::llm::@287
-- themis::llm::@288
-- themis::llm::@294
-- themis::llm::@296
-- themis::llm::@298
-- themis::llm::@300
-- themis::llm::@309
-- themis::llm::@314
-- themis::llm::@315
-- themis::llm::@316
-- themis::llm::@325
-- themis::llm::@429
-- themis::llm::@440
-- themis::llm::@453
-- themis::llm::@461
-- themis::llm::@494
-- themis::llm::@528
+- themis::llm::@010114173211107354003342342077063373075206077264
+- themis::llm::@014017260364316066361320242205014014062253003222
+- themis::llm::@014101101271351124057044105340124003246313014172
+- themis::llm::@025373217313117133115102245032306125072205034125
+- themis::llm::@026362113013110202010156206174067264132315342144
+- themis::llm::@030345050037011020261170333265140370075252342244
+- themis::llm::@041332204000301025205006167150201317044156310122
+- themis::llm::@044225245047157144172241170221113052146371270023
+- themis::llm::@050316163161142017036330363360014234167177215174
+- themis::llm::@054320365240112161224155355017251340031074343223
+- themis::llm::@100204153005107111047242362222035042166205015130
+- themis::llm::@103020034166040161133150363155263260326037137322
+- themis::llm::@104235337252372044001037003130024102116341123365
+- themis::llm::@127333375267343007301036205360133277376205250012
+- themis::llm::@131103277027266047167231274210217302250341214213
+- themis::llm::@136201175316076053350013172073362100047203045275
+- themis::llm::@153023051324043372315200302367164163313144251076
+- themis::llm::@166324076066030112257230150302326034115162226053
+- themis::llm::@171116134240033274246343042146025162300151171132
+- themis::llm::@173310147163074105100216225133332235364106275003
+- themis::llm::@175255127201037070065064171044261056263203033332
+- themis::llm::@177346363077020276250251142042057131056271347020
+- themis::llm::@211142165054063343271126127243254157235277037336
+- themis::llm::@220141174130231247350171112260143303113274046073
+- themis::llm::@222050134114103000104360030036210207217174257135
+- themis::llm::@232047052027025176242323052374324001373030375240
+- themis::llm::@232263006222237315144144353002242241321262101106
+- themis::llm::@276143063033214215363235223307241140221224075166
+- themis::llm::@301201103340322061116353231132050311346274077127
+- themis::llm::@302316112336110161332165260100066141074175255361
+- themis::llm::@312314027173170254316270165337212240361154131370
+- themis::llm::@315120177212336326163321233156335346112200264335
+- themis::llm::@320340340277261252142071373115206244325236275104
+- themis::llm::@325220261161301042016121374125033354305243373367
+- themis::llm::@331323135046156004002263141153261116236312063303
+- themis::llm::@333371014016274215123145251151375052155137035226
+- themis::llm::@347233207243037026263071152304131354134211164360
+- themis::llm::@354274175264200156026271237130067163273104155103
+- themis::llm::@357002134341107256300114054377213340353226064155
+- themis::llm::@367247345127364057205367253040216153170174044356
+- themis::llm::@375302016164332277345342363157343337140251047307
+- themis::llm::@376276105377203255236331202204174104027244173216
 - themis::llm::applications
-- themis::llm::applications::@395
+- themis::llm::applications::@030171117116052014001276123302105310267131302245
 - themis::llm::attention
-- themis::llm::attention::@393
+- themis::llm::attention::@065370110222076073321252277057107374024133012217
 - themis::llm::attention::cuda
 - themis::llm::attention::hip
 - themis::llm::attention::test
@@ -139,35 +162,46 @@ Status: active
 - themis::llm::kernels
 - themis::llm::kernels::cuda
 - themis::llm::lora
-- themis::llm::lora::@342
-- themis::llm::lora::@350
-- themis::llm::lora::@360
-- themis::llm::lora::@362
-- themis::llm::lora::@365
-- themis::llm::lora::@369
+- themis::llm::lora::@045142102374250045327150211071375024303112204005
+- themis::llm::lora::@054342035164214223074265145026067164026031324053
+- themis::llm::lora::@104016036066172056316017366354363273164177116104
+- themis::llm::lora::@111342020135115074267331246147367244130067157267
+- themis::llm::lora::@136343201017356331104210276340112365366055135307
+- themis::llm::lora::@137155230331054325342170344251114064333070341025
+- themis::llm::lora::@234040365312146053232010355130263124271013125231
+- themis::llm::lora::@266234074041237042157050221356233007223341354101
+- themis::llm::lora::@270372265061026142110023231106363043133000161310
+- themis::llm::lora::@303275321152015333357072356223173155343211261370
+- themis::llm::lora::@304177140256170024355053203230140261374217234034
+- themis::llm::lora::@377342126266025336041202333076274057131030147363
 - themis::llm::lora::cpu
 - themis::llm::lora::cpu::fused
 - themis::llm::lora::data_utils
+- themis::llm::lora::detail
 - themis::llm::lora::double_quantization
 - themis::llm::lora::gguf_blocks
 - themis::llm::lora::gpu_tensor_utils
 - themis::llm::lora::metrics
 - themis::llm::lora::nf4_constants
+- themis::llm::lora::provenance_keys
 - themis::llm::lora::quantization
-- themis::llm::lora::quantization::@349
+- themis::llm::lora::quantization::@177262076012345124170120344052377077233061163314
 - themis::llm::lora::quantized_model_utils
+- themis::llm::lora::snapshot_keys
 - themis::llm::lora::tensor_utils
+- themis::llm::lora_gguf
+- themis::llm::lora_gguf::@276143063033214215363235223307241140221224075166
 - themis::llm::metrics
 - themis::llm::monitoring
 - themis::llm::prompt_safety
 - themis::llm::safety
-- themis::llm::safety::@389
-- themis::llm::safety::@390
-- themis::llm::safety::@391
+- themis::llm::safety::@052250361110066130224225336145225373106375316166
+- themis::llm::safety::@063020040335016207162126117171016047313056355020
+- themis::llm::safety::@077133240104216341164057017314104222233307121344
 - themis::llm::security
 - themis::llm::test
 - themis::llm::testing
-- themis::llm::testing::@317
+- themis::llm::testing::@335037204312234331032362352356054223337204250021
 - themis::llm::tests
 - themis::llm_wiki
 - themis::lora
@@ -185,7 +219,7 @@ Status: active
 - themis::security
 - themis::server
 - themis::server::test
-- themis::server::test::@427
+- themis::server::test::@014066117326233215061143025047051054210334072164
 - themis::sharding
 - themis::storage
 - themis::test
@@ -197,6 +231,8 @@ Status: active
 ## Types
 ### Classes
 - AdaLoraDokuTrainingTest
+- AdapterProvenanceTest
+- AgenticTypedRetrievalTest
 - AsyncEngineDedupCacheTest
 - AsyncEnginePromptPolicyTest
 - AsyncEngineTimeoutCancelTest
@@ -212,6 +248,7 @@ Status: active
 - CapturingBridge
 - CapturingLLMPlugin
 - CapturingTopKAdapterCandidateProvider
+- CountingRagPromptLLMPlugin
 - DokuRagTest
 - EXSHardeningTest
 - EchoLLMPlugin
@@ -231,6 +268,7 @@ Status: active
 - GossipAdapterPublisherTest
 - ISSMPluginInterfaceTest
 - ImmediateMockPlugin
+- InferenceCallGate
 - InferencePerformanceTest
 - InferencePermissionTest
 - InferenceQualityTest
@@ -256,6 +294,7 @@ Status: active
 - LLMMetricsTest
 - LLMMultiTenantTests
 - LLMPhase2CriticalGapsTest
+- LLMPluginManager
 - LLMPluginManagerTest
 - LLMPluginTest
 - LLMPrefixCacheTest
@@ -269,6 +308,7 @@ Status: active
 - LinearTopKRagCostModelService
 - LlamaCppRealInferenceTest
 - LlamaCppTokenizerTest
+- LlamaWrapper
 - LlamaWrapperStateTest
 - LlmModelPathTraversalTest
 - LoRAAdapterTest
@@ -285,15 +325,20 @@ Status: active
 - ModelLoadingFromThemisDBTest
 - ModelLoadingTest
 - MultiLoRAFusionFixture
+- MultiLoRAManager
 - MultiModelIntegrationTest
 - MultiModelMockPlugin
+- MvccSnapshotStoreTest
+- OpenAICompatAdapter
 - P5MockPlugin
 - PCLHardeningTest
 - ParseRequestTest
+- PeftSubprocessTrainingBackend
 - Phase1IntegrationTest
 - RealEmbeddingsTest
 - RecordingAdapterApplyService
 - SHDHardeningTest
+- SSMStateFixtureTest
 - SSMStateStoreTest
 - SchedulerBenchmark
 - ScopedLogLevel
@@ -305,6 +350,7 @@ Status: active
 - SpeculativeDecodeBridgeTest
 - StorageState
 - StreamChunkTest
+- StreamingHandler
 - StreamingHandlerTest
 - StressAdapterRegistry
 - StressModelRouter
@@ -315,7 +361,6 @@ Status: active
 - StubInferenceEngine
 - StubLLMPlugin
 - StubPlugin
-- SSMStateFixtureTest
 - TQMHardeningTest
 - ThrowingAdapterCandidateProvider
 - ThrowingEmbeddingProvider
@@ -410,6 +455,8 @@ Status: active
 - themis::llm::IWikiIndexReader
 - themis::llm::IWikiIndexWriter
 - themis::llm::InMemorySSMStateStore
+- themis::llm::InferenceAdmissionLease
+- themis::llm::InferenceAdmissionRejected
 - themis::llm::InferenceEngineEnhanced
 - themis::llm::InferenceGuard
 - themis::llm::InferenceHandle
@@ -501,6 +548,7 @@ Status: active
 - themis::llm::ScopedGPUBuffer
 - themis::llm::ScopedLockGuard
 - themis::llm::SharedWorkerPool
+- themis::llm::SkillDelegationContext
 - themis::llm::SpeculativeDecoder
 - themis::llm::StreamingHandler
 - themis::llm::Subagent
@@ -545,12 +593,14 @@ Status: active
 - themis::llm::attention::vulkan::InfiniAttentionVulkan
 - themis::llm::detail::MemoryHolder
 - themis::llm::kernels::KernelFusionManager
+- themis::llm::lora::AdaLoRAStrategyConfigError
 - themis::llm::lora::AdamOptimizer
 - themis::llm::lora::AdamWOptimizer
 - themis::llm::lora::AdapterConsistencyChecker
 - themis::llm::lora::AdapterConsistencyChecker::Impl
-- themis::llm::lora::AdapterSyncManager
-- themis::llm::lora::AdapterSyncManager::Impl
+- themis::llm::lora::AdapterProvenanceCanonical
+- themis::llm::lora::AdapterProvenanceSigner
+- themis::llm::lora::AdapterProvenanceVerifier
 - themis::llm::lora::AdaptiveBatcher
 - themis::llm::lora::AttentionLoRA
 - themis::llm::lora::BaseFeedbackPlugin
@@ -586,6 +636,7 @@ Status: active
 - themis::llm::lora::GradientAccumulator
 - themis::llm::lora::GradientCheckpointer
 - themis::llm::lora::GradientUtils
+- themis::llm::lora::ILoRATrainingBackend
 - themis::llm::lora::ITokenizer
 - themis::llm::lora::ITrainableLayer
 - themis::llm::lora::InMemoryDataset
@@ -597,6 +648,7 @@ Status: active
 - themis::llm::lora::LoRAAuditLogger
 - themis::llm::lora::LoRAAuditLogger::Impl
 - themis::llm::lora::LoRACheckpointManager
+- themis::llm::lora::LoRADatasetLoader
 - themis::llm::lora::LoRAEnhancedModel
 - themis::llm::lora::LoRALayer
 - themis::llm::lora::LoRAOrchestrator
@@ -619,6 +671,7 @@ Status: active
 - themis::llm::lora::PagedAdamWOptimizer
 - themis::llm::lora::PagedMemoryManager
 - themis::llm::lora::PagedOptimizerStateManager
+- themis::llm::lora::PeftSubprocessTrainingBackend
 - themis::llm::lora::PolynomialLR
 - themis::llm::lora::PrivacyFilterPlugin
 - themis::llm::lora::ProvenanceHashLedger
@@ -630,18 +683,22 @@ Status: active
 - themis::llm::lora::ResourceProfiler
 - themis::llm::lora::ResourceProfiler::Impl
 - themis::llm::lora::SGDOptimizer
+- themis::llm::lora::SafetensorsPackageValidator
 - themis::llm::lora::SequencePacker
 - themis::llm::lora::Sequential
 - themis::llm::lora::SimpleTokenizer
+- themis::llm::lora::SnapshotMerkleTree
 - themis::llm::lora::StepLR
 - themis::llm::lora::Tensor
 - themis::llm::lora::TrainingServiceRegistry
+- themis::llm::lora::TrainingSnapshotReader
 - themis::llm::lora::TrainingTriggerPlugin
 - themis::llm::lora::VRAMAllocator
 - themis::llm::lora::VRAMTensor
 - themis::llm::lora::WarmupConstantLR
 - themis::llm::lora::WarmupCosineLR
 - themis::llm::lora::WarmupLinearLR
+- themis::llm::lora::detail::BatchedMt19937
 - themis::llm::lora::metrics::LoRAMetricsCollector
 - themis::llm::lora::metrics::MetricTimer
 - themis::llm::lora::metrics::ScopedMetric
@@ -698,15 +755,39 @@ Status: active
 - themisdb::llm::LlamaCppTrainingBackend
 
 ### Structs
+- AIDecisionAudit
+- ChatMessage
+- ConcurrentCache
 - Eigen::MatrixXd::RowRef
 - Eigen::MatrixXf::RowRef
+- InferenceRequest
+- InferenceResponse
+- LLMCorrelationContext
+- LLMPluginManager::CacheStatistics
+- LLMPluginManager::HealthStatus
+- LLMPluginManager::PluginEntry
+- LLMPluginManager::PluginStatistics
+- LLMPluginManager::SSMStateStoreConfig
+- LlamaWrapper::Config
+- LlamaWrapper::Config::GrammarConfig
+- LlamaWrapper::Config::RopeScalingConfig
+- LlamaWrapper::SpeculativeDecodingStats
+- LlamaWrapper::Stats
 - LocalDraftBridgeGuard
 - MockPlugin
+- MultiLoRAManager::AuditEvent
+- MultiLoRAManager::BoundAdapterHandle
+- MultiLoRAManager::Config
+- MultiLoRAManager::Stats
+- PeftSubprocessBackendConfig
+- ProtocolMessage
 - ResourceTracker
 - ScopedEnv
 - StubInferenceEngine::Result
 - ThrowingDtorPlugin
 - TrainingConfig
+- TrainingJobRequest
+- TrainingProgress
 - llm::AdapterDeploymentManager::DeploymentStatus
 - llm::AdapterDeploymentManager::HealthCheckResult
 - llm::AdapterPlacement
@@ -770,6 +851,7 @@ Status: active
 - themis::llm::BlockTable::Stats
 - themis::llm::BudgetSpec
 - themis::llm::CachedModel
+- themis::llm::CausalLmForwardBatch
 - themis::llm::ChatMessage
 - themis::llm::ConcurrentInferenceTracker
 - themis::llm::ConfidenceResult
@@ -784,6 +866,7 @@ Status: active
 - themis::llm::ContinuousBatchScheduler::ScheduledRequest
 - themis::llm::ContinuousBatchScheduler::SchedulerConfig
 - themis::llm::ContinuousBatchScheduler::Stats
+- themis::llm::ContinuousBatchScheduler::StepReport
 - themis::llm::DecisionRecord
 - themis::llm::DecisionRecordYamlProcessor::Config
 - themis::llm::DecisionRecordYamlProcessor::Stats
@@ -857,6 +940,7 @@ Status: active
 - themis::llm::ILLMPlugin::DraftTokensResult
 - themis::llm::ISSMPlugin
 - themis::llm::ISSMStateStore
+- themis::llm::IdentifiedEmbedding
 - themis::llm::InferenceContext
 - themis::llm::InferenceEngineEnhanced::Config
 - themis::llm::InferenceEngineEnhanced::EnhancedInferenceRequest
@@ -865,10 +949,12 @@ Status: active
 - themis::llm::InferenceEngineEnhanced::ModelResourceQuota
 - themis::llm::InferenceEngineEnhanced::Statistics
 - themis::llm::InferenceEngineEnhanced::TrackedRequest
+- themis::llm::InferenceMemoryEstimate
 - themis::llm::InferenceRequest
 - themis::llm::InferenceResponse
 - themis::llm::InlineTrainingConfig
 - themis::llm::InlineTrainingEngine::Impl
+- themis::llm::JsonWikiIndexReader::TokenPosting
 - themis::llm::KVCacheBuffer::Config
 - themis::llm::KVCacheBuffer::KVCache
 - themis::llm::KVCacheBuffer::Stats
@@ -932,6 +1018,7 @@ Status: active
 - themis::llm::ModeSpec
 - themis::llm::ModeSpec::JudgeSpec
 - themis::llm::ModeSpec::SafetySpec
+- themis::llm::ModeSpecBootstrapResult
 - themis::llm::ModeSpecValidationResult
 - themis::llm::ModelArchitecture
 - themis::llm::ModelDownloadConfig
@@ -961,6 +1048,7 @@ Status: active
 - themis::llm::MultiGPUMemoryCoordinator::DistributionPlan
 - themis::llm::MultiGPUMemoryCoordinator::GPUDevice
 - themis::llm::MultiLoRAManager::AuditEvent
+- themis::llm::MultiLoRAManager::BoundAdapterHandle
 - themis::llm::MultiLoRAManager::Config
 - themis::llm::MultiLoRAManager::Stats
 - themis::llm::MultiModelEnrichment
@@ -1002,6 +1090,7 @@ Status: active
 - themis::llm::QuotaTracker::UserQuota
 - themis::llm::RAGContext
 - themis::llm::RAGContext::Document
+- themis::llm::RagCostBudgetContext
 - themis::llm::RagCostEstimate
 - themis::llm::RagCostModelInput
 - themis::llm::RatchetCompatibilityEntry
@@ -1027,6 +1116,10 @@ Status: active
 - themis::llm::SharedWorkerPool::Config
 - themis::llm::SharedWorkerPool::Task
 - themis::llm::SharedWorkerPool::ThreadLocalQueue
+- themis::llm::SkillBudgetLimits
+- themis::llm::SkillBudgetUsage
+- themis::llm::SkillDelegationContext::BudgetState
+- themis::llm::SkillPermission
 - themis::llm::SpeculativeDecoder::Config
 - themis::llm::SpeculativeDecoder::Statistics
 - themis::llm::SpeculativeDecoder::VerifyResult
@@ -1126,18 +1219,21 @@ Status: active
 - themis::llm::attention::vulkan::InfiniAttentionVulkan::VulkanPipeline
 - themis::llm::kernels::KernelFusionManager::Config
 - themis::llm::kernels::KernelFusionManager::FusionStats
+- themis::llm::lora::AdaLoRAScheduleParams
+- themis::llm::lora::AdaLoRAStrategyConfig
 - themis::llm::lora::AdapterConsistencyChecker::Config
 - themis::llm::lora::AdapterInfo
 - themis::llm::lora::AdapterInfoEnhanced
 - themis::llm::lora::AdapterMetadata
 - themis::llm::lora::AdapterMetadataEnhanced
+- themis::llm::lora::AdapterPackagePaths
 - themis::llm::lora::AdapterProduct
+- themis::llm::lora::AdapterSignaturePolicy
 - themis::llm::lora::AdapterSnapshot
-- themis::llm::lora::AdapterSyncManager::Config
-- themis::llm::lora::AdapterSyncStatus
 - themis::llm::lora::AdapterWeights
 - themis::llm::lora::AdaptiveBatcher::Config
 - themis::llm::lora::AdaptiveBatcher::Stats
+- themis::llm::lora::AqlRowsResult
 - themis::llm::lora::BaseLayerInfo
 - themis::llm::lora::CacheAwareWeightingPlugin::Config
 - themis::llm::lora::CacheStats
@@ -1149,6 +1245,7 @@ Status: active
 - themis::llm::lora::CompatibilityResult
 - themis::llm::lora::ConsistencyCheckResult
 - themis::llm::lora::DataLoaderConfig
+- themis::llm::lora::DatasetLoadResult
 - themis::llm::lora::Device
 - themis::llm::lora::DistributedConfig
 - themis::llm::lora::DistributedStats
@@ -1183,7 +1280,11 @@ Status: active
 - themis::llm::lora::LoRAHyperparameters
 - themis::llm::lora::LoRAInferenceAudit
 - themis::llm::lora::LoRAOrchestrator::Config
+- themis::llm::lora::LoRAOrchestrator::Impl::WorkItem
+- themis::llm::lora::LoRAOrchestrator::ImportResult
 - themis::llm::lora::LoRAOrchestrator::JobInfo
+- themis::llm::lora::LoRAOrchestrator::RegenerationTarget
+- themis::llm::lora::LoRAOrchestrator::TrainingDefaults
 - themis::llm::lora::LoRAPackage
 - themis::llm::lora::LoRAProvenanceManager::Impl
 - themis::llm::lora::LoRAProvenanceRecord
@@ -1206,7 +1307,10 @@ Status: active
 - themis::llm::lora::PagedOptimizerConfig
 - themis::llm::lora::PagedOptimizerState
 - themis::llm::lora::PagingMetrics
+- themis::llm::lora::PeftSubprocessBackendConfig
+- themis::llm::lora::ProtocolMessage
 - themis::llm::lora::ProvenanceHashLedger::Impl
+- themis::llm::lora::ProvenanceVerification
 - themis::llm::lora::QLoRAConfig
 - themis::llm::lora::QuantizationBlock
 - themis::llm::lora::QuantizedModelConfig
@@ -1215,21 +1319,33 @@ Status: active
 - themis::llm::lora::ResourceProfiler::Config
 - themis::llm::lora::ResourceSnapshot
 - themis::llm::lora::ResourceStats
+- themis::llm::lora::SafetensorsInspection
+- themis::llm::lora::SafetensorsTensorInfo
 - themis::llm::lora::SequencePacker::PackedBatch
 - themis::llm::lora::ShardLedgerEntry
-- themis::llm::lora::SyncJobResult
+- themis::llm::lora::SnapshotRecordRef
+- themis::llm::lora::SnapshotSelector
+- themis::llm::lora::SubprocessOutcome
+- themis::llm::lora::TrainEvalSplit
 - themis::llm::lora::TrainingBatch
 - themis::llm::lora::TrainingCheckpoint
 - themis::llm::lora::TrainingData
 - themis::llm::lora::TrainingDataSample
+- themis::llm::lora::TrainingJobRequest
+- themis::llm::lora::TrainingJobResult
 - themis::llm::lora::TrainingMetrics
+- themis::llm::lora::TrainingProgress
 - themis::llm::lora::TrainingResult
+- themis::llm::lora::TrainingSnapshotFingerprint
+- themis::llm::lora::TrainingSnapshotRead
 - themis::llm::lora::TrainingTriggerPlugin::Config
 - themis::llm::lora::VRAMAllocator::Stats
 - themis::llm::lora::VRAMBlock
 - themis::llm::lora::gguf_blocks::Q4KBlock
 - themis::llm::lora::gguf_blocks::Q8_0Block
 - themis::llm::lora::metrics::LoRAMetricsCollector::Config
+- themis::llm::lora_gguf::AdapterGgufMetadata
+- themis::llm::lora_gguf::BaseModelIdentity
 - themis::llm::monitoring::FakePlugin
 - themis::llm::monitoring::GrafanaDashboardGenerator::DashboardConfig
 - themis::llm::monitoring::LLMMetricsCollector::Config
@@ -1272,15 +1388,69 @@ Status: active
 
 ## Notes
 - This is a derived artifact. Do not manually edit semantic content.
-- Regenerate via scripts/generate_module_doxygen_xml.py --write-module-markdown.
+- Exact model backend is not verifiable from the generated document.
+- Regenerate with `python3 scripts/generate_module_doxygen_xml.py --repo-root . --modules llm --output-root build/module-doxygen --manifest build/module-doxygen/manifest.json --summary-md build/module-doxygen/summary.md --write-module-markdown`.
 
 ## Detailed Function Documentation (Soll-Ist)
-- Functions extracted: 7905
+- Functions extracted: 8418
+
+### AIDecisionAudit
+
+#### `AIDecisionAudit fromJson(const json &j)`
+- Source: `include/llm/ai_decision_auditor.h`:98
+- Brief: From Json.
+- Parameters:
+  - `j` (const json &): Input parameter.
+- Return: Return value.
+- Details: j Input parameter. Return value. j Input parameter. Return value. Calls: value(), contains(), std::chrono::system_clock::from_time_t(), is_array(), int64_t().
+
+#### `json toJson() const`
+- Source: `include/llm/ai_decision_auditor.h`:92
+- Brief: To Json.
+- Parameters: none
+- Return: Return value.
+- Details: Return value.
+
+#### `~AIDecisionAudit()=default`
+- Source: `include/llm/ai_decision_auditor.h`:38
+- Brief: AIDecision Audit.
+- Parameters: none
+- Return: Return value.
+- Details: Return value.
 
 ### AdaLoraDokuTrainingTest
 
 #### `void SetUp() override`
 - Source: `tests/llm/test_llm_adalora_doku_training.cpp`:125
+- Brief: n/a
+- Parameters: none
+
+### AdapterProvenanceTest
+
+#### `void SetUp() override`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:1459
+- Brief: n/a
+- Parameters: none
+
+#### `json ggufKv() const`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:1470
+- Brief: GGUF KV as the converter writes it (typed values, see THEMIS_KV_TYPES).
+- Parameters: none
+
+#### `std::string tensorData()`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:1489
+- Brief: Two little-endian F32 values (1.0f, 2.0f); contains NUL bytes.
+- Parameters: none
+
+### AgenticTypedRetrievalTest
+
+#### `void SetUp() override`
+- Source: `tests/llm/test_ai_orchestrator.cpp`:118
+- Brief: n/a
+- Parameters: none
+
+#### `void TearDown() override`
+- Source: `tests/llm/test_ai_orchestrator.cpp`:131
 - Brief: n/a
 - Parameters: none
 
@@ -1318,12 +1488,12 @@ Status: active
 ### AutoBindingLLMPlugin
 
 #### `bool isModelLoaded() const override`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:152
+- Source: `tests/llm/test_ai_orchestrator.cpp`:218
 - Brief: n/a
 - Parameters: none
 
 #### `bool loadLoRA(const std::string &lora_id, const std::string &lora_path, float) override`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:154
+- Source: `tests/llm/test_ai_orchestrator.cpp`:220
 - Brief: n/a
 - Parameters:
   - `lora_id` (const std::string &): n/a
@@ -1331,7 +1501,7 @@ Status: active
   - `<unnamed>` (float): n/a
 
 #### `bool unloadLoRA(const std::string &lora_id) override`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:168
+- Source: `tests/llm/test_ai_orchestrator.cpp`:234
 - Brief: n/a
 - Parameters:
   - `lora_id` (const std::string &): n/a
@@ -1590,7 +1760,7 @@ Status: active
 ### BuildResponseTest
 
 #### `InferenceResponse makeResponse(const std::string &text, int prompt_tokens=10, int completion_tokens=20)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:260
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:322
 - Brief: n/a
 - Parameters:
   - `text` (const std::string &): n/a
@@ -1610,7 +1780,7 @@ Status: active
 ### CaptureEthicsPromptPlugin
 
 #### `InferenceResponse generateRAG(const RAGContext &, const InferenceRequest &request) override`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1986
+- Source: `tests/llm/test_ai_orchestrator.cpp`:2284
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const RAGContext &): n/a
@@ -1619,7 +1789,7 @@ Status: active
 ### CaptureRagRequestLLMPlugin
 
 #### `InferenceResponse generateRAG(const RAGContext &, const InferenceRequest &request) override`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:72
+- Source: `tests/llm/test_ai_orchestrator.cpp`:80
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const RAGContext &): n/a
@@ -1642,69 +1812,69 @@ Status: active
 ### CapturingLLMPlugin
 
 #### `std::vector< float > embed(const std::string &) override`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:73
+- Source: `tests/llm/test_llm_aql_handler.cpp`:74
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
 
 #### `std::vector< uint8_t > exportLoRA(const std::string &) override`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:77
+- Source: `tests/llm/test_llm_aql_handler.cpp`:78
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
 
 #### `InferenceResponse generate(const InferenceRequest &request) override`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:55
+- Source: `tests/llm/test_llm_aql_handler.cpp`:56
 - Brief: n/a
 - Parameters:
   - `request` (const InferenceRequest &): n/a
 
 #### `InferenceResponse generateRAG(const RAGContext &, const InferenceRequest &request) override`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:69
+- Source: `tests/llm/test_llm_aql_handler.cpp`:70
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const RAGContext &): n/a
   - `request` (const InferenceRequest &): n/a
 
 #### `LLMCapabilities getCapabilities() const override`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:74
-- Brief: n/a
-- Parameters: none
-
-#### `json getMemoryStats() const override`
 - Source: `tests/llm/test_llm_aql_handler.cpp`:75
 - Brief: n/a
 - Parameters: none
 
-#### `std::optional< ModelInfo > getModelInfo() const override`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:43
-- Brief: n/a
-- Parameters: none
-
-#### `json getPerformanceStats() const override`
+#### `json getMemoryStats() const override`
 - Source: `tests/llm/test_llm_aql_handler.cpp`:76
 - Brief: n/a
 - Parameters: none
 
+#### `std::optional< ModelInfo > getModelInfo() const override`
+- Source: `tests/llm/test_llm_aql_handler.cpp`:44
+- Brief: n/a
+- Parameters: none
+
+#### `json getPerformanceStats() const override`
+- Source: `tests/llm/test_llm_aql_handler.cpp`:77
+- Brief: n/a
+- Parameters: none
+
 #### `bool importLoRA(const std::string &, const std::vector< uint8_t > &) override`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:78
+- Source: `tests/llm/test_llm_aql_handler.cpp`:79
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
   - `<unnamed>` (const std::vector< uint8_t > &): n/a
 
 #### `bool isModelLoaded() const override`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:50
+- Source: `tests/llm/test_llm_aql_handler.cpp`:51
 - Brief: n/a
 - Parameters: none
 
 #### `std::vector< LoRAInfo > listLoRAs() const override`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:53
+- Source: `tests/llm/test_llm_aql_handler.cpp`:54
 - Brief: n/a
 - Parameters: none
 
 #### `bool loadLoRA(const std::string &, const std::string &, float) override`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:51
+- Source: `tests/llm/test_llm_aql_handler.cpp`:52
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
@@ -1712,46 +1882,89 @@ Status: active
   - `<unnamed>` (float): n/a
 
 #### `bool loadModel(const std::string &, const json &) override`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:41
+- Source: `tests/llm/test_llm_aql_handler.cpp`:42
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
   - `<unnamed>` (const json &): n/a
 
 #### `bool unloadLoRA(const std::string &) override`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:52
+- Source: `tests/llm/test_llm_aql_handler.cpp`:53
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
 
 #### `void unloadModel() override`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:42
+- Source: `tests/llm/test_llm_aql_handler.cpp`:43
 - Brief: Unload Model.
 - Parameters: none
 
 ### CapturingTopKAdapterCandidateProvider
 
 #### `AdapterSelectionResult selectCandidates(const AdapterSelectionInput &input) const override`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:116
+- Source: `tests/llm/test_ai_orchestrator.cpp`:182
 - Brief: n/a
 - Parameters:
   - `input` (const AdapterSelectionInput &): n/a
 
+### ChatMessage
+
+#### `ChatMessage()=default`
+- Source: `include/llm/llama_wrapper.h`:88
+- Brief: n/a
+- Parameters: none
+
+#### `ChatMessage(ChatRole r, const std::string &c)`
+- Source: `include/llm/llama_wrapper.h`:75
+- Brief: n/a
+- Parameters:
+  - `r` (ChatRole): n/a
+  - `c` (const std::string &): n/a
+
+#### `ChatMessage(const std::string &r, const std::string &c)`
+- Source: `include/llm/llama_wrapper.h`:85
+- Brief: n/a
+- Parameters:
+  - `r` (const std::string &): n/a
+  - `c` (const std::string &): n/a
+
+### ConcurrentCache
+
+#### `ConcurrentCache()`
+- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:232
+- Brief: n/a
+- Parameters: none
+
+#### `LLMResponseCache::Config makeConfig(const std::filesystem::path &path)`
+- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:240
+- Brief: n/a
+- Parameters:
+  - `path` (const std::filesystem::path &): n/a
+
+### CountingRagPromptLLMPlugin
+
+#### `InferenceResponse generateRAG(const RAGContext &context, const InferenceRequest &request) override`
+- Source: `tests/llm/test_ai_orchestrator.cpp`:91
+- Brief: n/a
+- Parameters:
+  - `context` (const RAGContext &): n/a
+  - `request` (const InferenceRequest &): n/a
+
 ### DokuRagTest
 
 #### `void SetUp() override`
-- Source: `tests/llm/test_llm_doku_rag.cpp`:281
+- Source: `tests/llm/test_llm_doku_rag.cpp`:303
 - Brief: n/a
 - Parameters: none
 
 #### `std::vector< WikiChunk > query5(const std::string &q)`
-- Source: `tests/llm/test_llm_doku_rag.cpp`:307
+- Source: `tests/llm/test_llm_doku_rag.cpp`:323
 - Brief: Query and return top-5 chunks, asserting the query is non-empty.
 - Parameters:
   - `q` (const std::string &): n/a
 
 #### `bool skipIfNoDb()`
-- Source: `tests/llm/test_llm_doku_rag.cpp`:298
+- Source: `tests/llm/test_llm_doku_rag.cpp`:314
 - Brief: Exit cleanly when doku.db is not available.
 - Parameters: none
 
@@ -1770,69 +1983,69 @@ Status: active
 ### EchoLLMPlugin
 
 #### `std::vector< float > embed(const std::string &text) override`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:55
+- Source: `tests/llm/test_ai_orchestrator.cpp`:63
 - Brief: n/a
 - Parameters:
   - `text` (const std::string &): n/a
 
 #### `std::vector< uint8_t > exportLoRA(const std::string &) override`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:66
+- Source: `tests/llm/test_ai_orchestrator.cpp`:74
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
 
 #### `InferenceResponse generate(const InferenceRequest &request) override`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:39
+- Source: `tests/llm/test_ai_orchestrator.cpp`:47
 - Brief: n/a
 - Parameters:
   - `request` (const InferenceRequest &): n/a
 
 #### `InferenceResponse generateRAG(const RAGContext &, const InferenceRequest &request) override`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:51
+- Source: `tests/llm/test_ai_orchestrator.cpp`:59
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const RAGContext &): n/a
   - `request` (const InferenceRequest &): n/a
 
 #### `LLMCapabilities getCapabilities() const override`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:59
+- Source: `tests/llm/test_ai_orchestrator.cpp`:67
 - Brief: n/a
 - Parameters: none
 
 #### `json getMemoryStats() const override`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:60
+- Source: `tests/llm/test_ai_orchestrator.cpp`:68
 - Brief: n/a
 - Parameters: none
 
 #### `std::optional< ModelInfo > getModelInfo() const override`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:31
+- Source: `tests/llm/test_ai_orchestrator.cpp`:39
 - Brief: n/a
 - Parameters: none
 
 #### `json getPerformanceStats() const override`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:61
+- Source: `tests/llm/test_ai_orchestrator.cpp`:69
 - Brief: n/a
 - Parameters: none
 
 #### `bool importLoRA(const std::string &, const std::vector< uint8_t > &) override`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:67
+- Source: `tests/llm/test_ai_orchestrator.cpp`:75
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
   - `<unnamed>` (const std::vector< uint8_t > &): n/a
 
 #### `bool isModelLoaded() const override`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:37
+- Source: `tests/llm/test_ai_orchestrator.cpp`:45
 - Brief: n/a
 - Parameters: none
 
 #### `std::vector< LoRAInfo > listLoRAs() const override`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:65
+- Source: `tests/llm/test_ai_orchestrator.cpp`:73
 - Brief: n/a
 - Parameters: none
 
 #### `bool loadLoRA(const std::string &, const std::string &, float) override`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:63
+- Source: `tests/llm/test_ai_orchestrator.cpp`:71
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
@@ -1840,20 +2053,20 @@ Status: active
   - `<unnamed>` (float): n/a
 
 #### `bool loadModel(const std::string &, const json &) override`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:29
+- Source: `tests/llm/test_ai_orchestrator.cpp`:37
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
   - `<unnamed>` (const json &): n/a
 
 #### `bool unloadLoRA(const std::string &) override`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:64
+- Source: `tests/llm/test_ai_orchestrator.cpp`:72
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
 
 #### `void unloadModel() override`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:30
+- Source: `tests/llm/test_ai_orchestrator.cpp`:38
 - Brief: Unload Model.
 - Parameters: none
 
@@ -2304,13 +2517,13 @@ Status: active
 ### FixedAdapterCandidateProvider
 
 #### `FixedAdapterCandidateProvider(std::string selected)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:83
+- Source: `tests/llm/test_ai_orchestrator.cpp`:146
 - Brief: n/a
 - Parameters:
   - `selected` (std::string): n/a
 
 #### `AdapterSelectionResult selectCandidates(const AdapterSelectionInput &input) const override`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:87
+- Source: `tests/llm/test_ai_orchestrator.cpp`:152
 - Brief: n/a
 - Parameters:
   - `input` (const AdapterSelectionInput &): n/a
@@ -2318,13 +2531,13 @@ Status: active
 ### FixedRagCostModelService
 
 #### `FixedRagCostModelService(double total=12.5)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:186
+- Source: `tests/llm/test_ai_orchestrator.cpp`:252
 - Brief: n/a
 - Parameters:
   - `total` (double): n/a
 
 #### `std::optional< RagCostEstimate > estimate(const RagCostModelInput &input) const override`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:190
+- Source: `tests/llm/test_ai_orchestrator.cpp`:256
 - Brief: n/a
 - Parameters:
   - `input` (const RagCostModelInput &): n/a
@@ -2356,12 +2569,12 @@ Status: active
 ### GoldenDatasetRagTest
 
 #### `void SetUp() override`
-- Source: `tests/llm/test_llm_doku_rag.cpp`:495
+- Source: `tests/llm/test_llm_doku_rag.cpp`:511
 - Brief: n/a
 - Parameters: none
 
 #### `bool skipIfNoDb()`
-- Source: `tests/llm/test_llm_doku_rag.cpp`:518
+- Source: `tests/llm/test_llm_doku_rag.cpp`:525
 - Brief: n/a
 - Parameters: none
 
@@ -2375,7 +2588,7 @@ Status: active
 ### ISSMPluginInterfaceTest
 
 #### `void SetUp() override`
-- Source: `tests/llm/test_ssm_plugin_interface.cpp`:29
+- Source: `tests/llm/test_ssm_plugin_interface.cpp`:120
 - Brief: n/a
 - Parameters: none
 
@@ -2475,6 +2688,30 @@ Status: active
 - Brief: Unload Model.
 - Parameters: none
 
+### InferenceCallGate
+
+#### `std::size_t entered() const`
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:56
+- Brief: n/a
+- Parameters: none
+
+#### `void hold()`
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:44
+- Brief: n/a
+- Parameters: none
+
+#### `void release()`
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:61
+- Brief: n/a
+- Parameters: none
+
+#### `bool waitForEntered(std::size_t count, std::chrono::milliseconds timeout)`
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:51
+- Brief: n/a
+- Parameters:
+  - `count` (std::size_t): n/a
+  - `timeout` (std::chrono::milliseconds): n/a
+
 ### InferencePerformanceTest
 
 #### `void SetUp() override`
@@ -2520,10 +2757,64 @@ Status: active
   - `text` (const std::string &): n/a
 - Details: Naïve safety-keyword checker used by structural unit tests.
 
+### InferenceRequest
+
+#### `bool isCancellationRequested() const noexcept`
+- Source: `include/llm/llm_plugin_interface.h`:240
+- Brief: Check whether the caller has requested cancellation.
+- Parameters: none
+- Return: True when any configured cancellation signal is set.
+- Details: True when any configured cancellation signal is set.
+
+#### `bool isDeadlineExceeded() const noexcept`
+- Source: `include/llm/llm_plugin_interface.h`:257
+- Brief: Check whether the cooperative inference deadline has elapsed.
+- Parameters: none
+- Return: True when the current steady-clock time is at or beyond deadline.
+- Details: True when the current steady-clock time is at or beyond deadline.
+
+### InferenceResponse
+
+#### `InferenceResponse()=default`
+- Source: `include/llm/llm_plugin_interface.h`:275
+- Brief: n/a
+- Parameters: none
+
+#### `InferenceResponse(InferenceResponse &&) noexcept=default`
+- Source: `include/llm/llm_plugin_interface.h`:269
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (InferenceResponse &&): n/a
+
+#### `InferenceResponse(const InferenceResponse &)=default`
+- Source: `include/llm/llm_plugin_interface.h`:273
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const InferenceResponse &): n/a
+
+#### `InferenceResponse & operator=(InferenceResponse &&) noexcept=default`
+- Source: `include/llm/llm_plugin_interface.h`:271
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (InferenceResponse &&): n/a
+
+#### `InferenceResponse & operator=(const InferenceResponse &)=default`
+- Source: `include/llm/llm_plugin_interface.h`:274
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const InferenceResponse &): n/a
+
+#### `~InferenceResponse()=default`
+- Source: `include/llm/llm_plugin_interface.h`:267
+- Brief: Inference Response.
+- Parameters: none
+- Return: Return value.
+- Details: Return value.
+
 ### InfiniAttentionCPUTest
 
 #### `void SetUp() override`
-- Source: `tests/llm/test_ssm_plugin_interface.cpp`:242
+- Source: `tests/llm/test_ssm_plugin_interface.cpp`:345
 - Brief: n/a
 - Parameters: none
 
@@ -2544,12 +2835,12 @@ Status: active
 ### LLMAQLHandlerTest
 
 #### `void SetUp() override`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:28
+- Source: `tests/llm/test_llm_aql_handler.cpp`:29
 - Brief: n/a
 - Parameters: none
 
 #### `void TearDown() override`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:32
+- Source: `tests/llm/test_llm_aql_handler.cpp`:33
 - Brief: n/a
 - Parameters: none
 
@@ -2568,9 +2859,44 @@ Status: active
 ### LLMApiHandlerPolicyTest
 
 #### `void SetUp() override`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:590
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:775
 - Brief: n/a
 - Parameters: none
+
+### LLMCorrelationContext
+
+#### `LLMCorrelationContext ensure() const noexcept`
+- Source: `include/llm/llm_correlation_context.h`:215
+- Brief: Return a valid context: the current one if valid, otherwise a freshly generated one.
+- Parameters: none
+
+#### `LLMCorrelationContext fromTraceparent(const std::string &traceparent) noexcept`
+- Source: `include/llm/llm_correlation_context.h`:136
+- Brief: Create a context from an incoming W3C traceparent header value.
+- Parameters:
+  - `traceparent` (const std::string &): Raw header value, e.g. "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01".
+- Return: Populated context if parsing succeeded; empty context otherwise.
+- Details: Parses the traceparent header format: {version}-{trace-id}-{parent-id}-{flags} traceparent Raw header value, e.g. "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01". Populated context if parsing succeeded; empty context otherwise.
+
+#### `LLMCorrelationContext generate() noexcept`
+- Source: `include/llm/llm_correlation_context.h`:172
+- Brief: Generate a new root context with random trace_id and span_id.
+- Parameters: none
+- Details: Used when no incoming traceparent header is present. Uses std::mt19937_64 with std::random_device seeding. This is not cryptographically strong; use only for observability identifiers.
+
+#### `bool isValid() const noexcept`
+- Source: `include/llm/llm_correlation_context.h`:92
+- Brief: n/a
+- Parameters: none
+- Return: true when: trace_id is exactly 32 lower-case hex characters and is not all-zero, AND span_id is exactly 16 lower-case hex characters and is not all-zero.
+- Details: true when: trace_id is exactly 32 lower-case hex characters and is not all-zero, AND span_id is exactly 16 lower-case hex characters and is not all-zero. Enforces the W3C Trace Context spec: IDs must be valid lower-case hex and the all-zero value is explicitly forbidden as an invalid sentinel.
+
+#### `std::string toTraceparent() const noexcept`
+- Source: `include/llm/llm_correlation_context.h`:229
+- Brief: Produce a W3C traceparent header value for the version-0 format.
+- Parameters: none
+- Return: "00-{trace_id}-{span_id}-00" when the context is valid; an empty string otherwise.
+- Details: "00-{trace_id}-{span_id}-00" when the context is valid; an empty string otherwise.
 
 ### LLMDeploymentPluginRocksDBTest
 
@@ -2683,6 +3009,412 @@ Status: active
 
 #### `void TearDown() override`
 - Source: `tests/llm/test_llm_phase2_critical_gaps.cpp`:127
+- Brief: n/a
+- Parameters: none
+
+### LLMPluginManager
+
+#### `std::unique_ptr< ILLMPlugin > CreatePluginSafe(const std::string &plugin_name, const std::string &config_json="")`
+- Source: `include/llm/llm_plugin_manager.h`:363
+- Brief: ═══════════════════════════════════════════════════════════════════════════ PHASE2 CRITICAL GAPS: Exception-safe plugin creation and validation ═══════════════════════════════════════════════════════════════════════════
+- Parameters:
+  - `plugin_name` (const std::string &): Name of the plugin.
+  - `config_json` (const std::string &): Input parameter.
+- Return: Return value.
+- Throws:
+  - std::invalid_argument: if an error occurs.
+  - std::runtime_error: if an error occurs.
+- Details: plugin_name Name of the plugin. config_json Input parameter. Return value. std::invalid_argument if an error occurs. std::runtime_error if an error occurs. Calls: empty(), spdlog::error(), spdlog::debug(), size(), spdlog::info(), what().
+
+#### `bool InitializePluginSafe(const std::string &name, std::unique_ptr< ILLMPlugin > &plugin)`
+- Source: `include/llm/llm_plugin_manager.h`:374
+- Brief: Initialize Plugin Safe.
+- Parameters:
+  - `name` (const std::string &): Input parameter.
+  - `plugin` (std::unique_ptr< ILLMPlugin > &): Input/output parameter.
+- Return: True when the operation succeeds.
+- Throws:
+  - std::logic_error: if an error occurs.
+- Details: name Input parameter. plugin Input/output parameter. True when the operation succeeds. name Input parameter. plugin Input/output parameter. True when the operation succeeds. std::logic_error if an error occurs. Calls: spdlog::error(), spdlog::info(), what(), reset().
+
+#### `LLMPluginManager()`
+- Source: `include/llm/llm_plugin_manager.h`:41
+- Brief: n/a
+- Parameters: none
+
+#### `LLMPluginManager(const LLMPluginManager &)=delete`
+- Source: `include/llm/llm_plugin_manager.h`:45
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const LLMPluginManager &): n/a
+
+#### `std::vector< int32_t > ProcessTokensSafe(const std::vector< std::string > &tokens, size_t max_tokens=8192)`
+- Source: `include/llm/llm_plugin_manager.h`:386
+- Brief: Process Tokens Safe.
+- Parameters:
+  - `tokens` (const std::vector< std::string > &): Input parameter.
+  - `max_tokens` (size_t): Input parameter.
+- Return: Return value.
+- Throws:
+  - std::invalid_argument: if an error occurs.
+- Details: tokens Input parameter. max_tokens Input parameter. Return value. std::invalid_argument if an error occurs. Calls: empty(), spdlog::error(), reserve(), size(), spdlog::warn(), push_back(), spdlog::debug(), what().
+
+#### `bool ValidateModelState(const std::string &model_id)`
+- Source: `include/llm/llm_plugin_manager.h`:384
+- Brief: Validate Model State.
+- Parameters:
+  - `model_id` (const std::string &): Identifier of the model.
+- Return: True when the operation succeeds.
+- Details: model_id Identifier of the model. True when the operation succeeds. model_id Identifier of the model. True when the operation succeeds. Calls: lock(), getDefaultPluginLocked(), spdlog::error(), getModelInfo(), spdlog::warn(), spdlog::debug(), what().
+
+#### `bool checkpointState(const std::string &session_id, const SSMStateSnapshot &snapshot)`
+- Source: `include/llm/llm_plugin_manager.h`:335
+- Brief: Checkpoint State.
+- Parameters:
+  - `session_id` (const std::string &): Identifier of the session.
+  - `snapshot` (const SSMStateSnapshot &): Input parameter.
+- Return: True when the operation succeeds.
+- Throws:
+  - std::invalid_argument: if an error occurs.
+- Details: session_id Identifier of the session. snapshot Input parameter. True when the operation succeeds. session_id Identifier of the session. snapshot Input parameter. True when the operation succeeds. std::invalid_argument if an error occurs. Calls: lock(), empty(), checkpoint(), spdlog::debug(), spdlog::warn(), spdlog::error(), what().
+
+#### `void clearAllCaches()`
+- Source: `include/llm/llm_plugin_manager.h`:294
+- Brief: Clear All Caches.
+- Parameters: none
+- Details: Calls: EmbeddedLLMManager::instance(), isInitialized(), get(), clearCache(), spdlog::info(), spdlog::debug().
+
+#### `uint64_t compactStateStore()`
+- Source: `include/llm/llm_plugin_manager.h`:355
+- Brief: Compact State Store.
+- Parameters: none
+- Return: Return value.
+- Details: Return value. Return value. Calls: lock(), compact(), spdlog::info(), spdlog::error(), what().
+
+#### `std::vector< float > embed(const std::string &text)`
+- Source: `include/llm/llm_plugin_manager.h`:144
+- Brief: Embed text with the default plugin under shared managed admission.
+- Parameters:
+  - `text` (const std::string &): Input parameter.
+- Return: The embedding produced by the default plugin.
+- Throws:
+  - InferenceAdmissionRejected: if the process-wide or per-model request cap is full.
+  - std::runtime_error: if no default plugin is available.
+  - std::runtime_error: if an error occurs.
+- Details: Embed. text Input passed to the selected embedding backend. The embedding produced by the default plugin. InferenceAdmissionRejected if the process-wide or per-model request cap is full. std::runtime_error if no default plugin is available. Calls are rejected immediately rather than queued; these count limits do not reserve GPU memory. text Input parameter. Return value. std::runtime_error if an error occurs. Calls: getDefaultPlugin().
+
+#### `IdentifiedEmbedding embedIdentified(const std::string &text)`
+- Source: `include/llm/llm_plugin_manager.h`:156
+- Brief: Embed using the default plugin with a content-derived model identity.
+- Parameters:
+  - `text` (const std::string &): Non-empty input, at most 1 MiB.
+- Return: The vector and identity of the model and extraction algorithm.
+- Throws:
+  - std::invalid_argument: if the input is empty or too large.
+  - InferenceAdmissionRejected: if the process-wide or per-model request cap is full.
+  - std::runtime_error: if an identifiable embedding backend is unavailable.
+- Details: text Non-empty input, at most 1 MiB. The vector and identity of the model and extraction algorithm. std::invalid_argument if the input is empty or too large. InferenceAdmissionRejected if the process-wide or per-model request cap is full. std::runtime_error if an identifiable embedding backend is unavailable. Calls are rejected immediately rather than queued; this does not reserve GPU memory. Currently requires the llama.cpp plugin and an immutable model file.
+
+#### `InferenceResponse generate(const InferenceRequest &request)`
+- Source: `include/llm/llm_plugin_manager.h`:120
+- Brief: Route a managed generation request to its selected model plugin.
+- Parameters:
+  - `request` (const InferenceRequest &): Input parameter.
+- Return: The selected plugin's inference response.
+- Throws:
+  - std::invalid_argument: if inputs exceed managed limits.
+  - InferenceAdmissionRejected: if the process-wide or per-model active-call cap is full.
+  - std::runtime_error: if the requested model or default plugin is unavailable.
+  - std::runtime_error: if an error occurs.
+- Details: ═══════════════════════════════════════════════════════════ Convenience methods ═══════════════════════════════════════════════════════════ request Request whose prompt and generation budget are bounded. The selected plugin's inference response. std::invalid_argument if inputs exceed managed limits. InferenceAdmissionRejected if the process-wide or per-model active-call cap is full. std::runtime_error if the requested model or default plugin is unavailable. request Input parameter. Return value. std::runtime_error if an error occurs. Calls: getDefaultPlugin().
+
+#### `InferenceResponse generateRAG(const RAGContext &rag_context, const InferenceRequest &request)`
+- Source: `include/llm/llm_plugin_manager.h`:131
+- Brief: Route a managed retrieval-augmented generation request.
+- Parameters:
+  - `rag_context` (const RAGContext &): Input parameter.
+  - `request` (const InferenceRequest &): Input parameter.
+- Return: The selected plugin's RAG inference response.
+- Throws:
+  - std::invalid_argument: if input bytes or token budgets exceed managed limits.
+  - InferenceAdmissionRejected: if the process-wide or per-model active-call cap is full.
+  - std::runtime_error: if the requested model or default plugin is unavailable.
+  - std::runtime_error: if an error occurs.
+- Details: Generate RAG. rag_context Retrieved content and token budgets subject to managed limits. request Request whose prompt and generation budget are bounded. The selected plugin's RAG inference response. std::invalid_argument if input bytes or token budgets exceed managed limits. InferenceAdmissionRejected if the process-wide or per-model active-call cap is full. std::runtime_error if the requested model or default plugin is unavailable. rag_context Input parameter. request Input parameter. Return value. std::runtime_error if an error occurs. Calls: spdlog::info(), empty(), size(), getDefaultPlugin(), spdlog::warn().
+
+#### `std::vector< std::string > generateStream(const InferenceRequest &request)`
+- Source: `include/llm/llm_plugin_manager.h`:202
+- Brief: Streaming and ingestion helpers.
+- Parameters:
+  - `request` (const InferenceRequest &): Input parameter.
+- Return: Return value.
+- Throws:
+  - InferenceAdmissionRejected: if the process-wide or per-model request cap is full.
+  - std::runtime_error: if an error occurs.
+- Details: Generate Stream. request Input parameter. Return value. InferenceAdmissionRejected if the process-wide or per-model request cap is full. request Input parameter. Return value. std::runtime_error if an error occurs. Calls: getDefaultPlugin(), generate(), iss(), push_back().
+
+#### `json getAggregatedCapabilities() const`
+- Source: `include/llm/llm_plugin_manager.h`:100
+- Brief: Get Aggregated Capabilities.
+- Parameters: none
+- Return: Return value.
+- Details: Return value.
+
+#### `json getAggregatedStats() const`
+- Source: `include/llm/llm_plugin_manager.h`:106
+- Brief: Get Aggregated Stats.
+- Parameters: none
+- Return: Return value.
+- Details: Return value.
+
+#### `CacheStatistics getCacheStatistics() const`
+- Source: `include/llm/llm_plugin_manager.h`:285
+- Brief: Get Cache Statistics.
+- Parameters: none
+- Return: Return value.
+- Details: Return value.
+
+#### `ILLMPlugin * getDefaultPlugin() const`
+- Source: `include/llm/llm_plugin_manager.h`:75
+- Brief: Get Default Plugin.
+- Parameters: none
+- Return: Pointer to the result.
+- Details: Pointer to the result.
+
+#### `ILLMPlugin * getDefaultPluginLocked() const`
+- Source: `include/llm/llm_plugin_manager.h`:432
+- Brief: Get Default Plugin Locked.
+- Parameters: none
+- Return: Pointer to the result.
+- Details: Pointer to the result.
+
+#### `HealthStatus getHealthStatus() const`
+- Source: `include/llm/llm_plugin_manager.h`:290
+- Brief: Get Health Status.
+- Parameters: none
+- Return: Return value.
+- Details: Return value.
+
+#### `std::optional< ModelInfo > getModelInfo(const std::string &model_id) const`
+- Source: `include/llm/llm_plugin_manager.h`:215
+- Brief: Get Model Info.
+- Parameters:
+  - `model_id` (const std::string &): Identifier of the model.
+- Return: Return value.
+- Details: model_id Identifier of the model. Return value.
+
+#### `ILLMPlugin * getPlugin(const std::string &name) const`
+- Source: `include/llm/llm_plugin_manager.h`:69
+- Brief: Get Plugin.
+- Parameters:
+  - `name` (const std::string &): Input parameter.
+- Return: Pointer to the result.
+- Details: name Input parameter. Pointer to the result.
+
+#### `std::shared_ptr< ILLMPlugin > getPluginHandleForModel(const std::string &model_id) const`
+- Source: `include/llm/llm_plugin_manager.h`:433
+- Brief: n/a
+- Parameters:
+  - `model_id` (const std::string &): n/a
+
+#### `uint64_t getPluginOperationCount() const`
+- Source: `include/llm/llm_plugin_manager.h`:217
+- Brief: n/a
+- Parameters: none
+
+#### `std::string getStateStoreStatistics() const`
+- Source: `include/llm/llm_plugin_manager.h`:361
+- Brief: Get State Store Statistics.
+- Parameters: none
+- Return: Return value.
+- Details: Return value.
+
+#### `PluginStatistics getStatistics() const`
+- Source: `include/llm/llm_plugin_manager.h`:280
+- Brief: Return access control statistics.
+- Parameters: none
+- Return: Access control statistics.
+- Details: Access control statistics.
+
+#### `ActiveVRAMAllocator::Stats getVRAMStats() const`
+- Source: `include/llm/llm_plugin_manager.h`:300
+- Brief: Get VRAMStats.
+- Parameters: none
+- Return: Return value.
+- Details: Return value.
+
+#### `bool hasPlugin(const std::string &name) const`
+- Source: `include/llm/llm_plugin_manager.h`:94
+- Brief: Has Plugin.
+- Parameters:
+  - `name` (const std::string &): Input parameter.
+- Return: True when the operation succeeds.
+- Details: name Input parameter. True when the operation succeeds.
+
+#### `bool ingestModel(const std::string &model_id, const std::string &data)`
+- Source: `include/llm/llm_plugin_manager.h`:209
+- Brief: Ingest Model.
+- Parameters:
+  - `model_id` (const std::string &): Identifier of the model.
+  - `data` (const std::string &): Input parameter.
+- Return: True when the operation succeeds.
+- Details: model_id Identifier of the model. data Input parameter. True when the operation succeeds. model_id Identifier of the model. data Input parameter. True when the operation succeeds. Calls: loadModel().
+
+#### `bool initializeStateStore(const SSMStateStoreConfig &config)`
+- Source: `include/llm/llm_plugin_manager.h`:327
+- Brief: ═══════════════════════════════════════════════════════════ SSM State Store Management (P2-D04 / P2-D05 Runtime Integration) ═══════════════════════════════════════════════════════════
+- Parameters:
+  - `config` (const SSMStateStoreConfig &): Input parameter.
+- Return: True when the operation succeeds.
+- Throws:
+  - std::invalid_argument: if an error occurs.
+  - std::runtime_error: if an error occurs.
+- Details: ═══════════════════════════════════════════════════════════════════════════ SSM State Store Management (P2-D04 / P2-D05 Runtime Integration) ═══════════════════════════════════════════════════════════════════════════ config Input parameter. True when the operation succeeds. config Input parameter. True when the operation succeeds. std::invalid_argument if an error occurs. std::runtime_error if an error occurs. Calls: lock(), spdlog::info(), empty(), std::filesystem::create_directories(), rocksdb::TransactionDB::Open(), ok(), ToString(), reset().
+
+#### `LLMPluginManager & instance()`
+- Source: `include/llm/llm_plugin_manager.h`:112
+- Brief: Instance.
+- Parameters: none
+- Return: Return value.
+- Details: Return value. Return value. Calls: std::call_once(), setOOMCallback(), spdlog::warn().
+
+#### `bool invalidateState(const std::string &session_id)`
+- Source: `include/llm/llm_plugin_manager.h`:349
+- Brief: Invalidate State.
+- Parameters:
+  - `session_id` (const std::string &): Identifier of the session.
+- Return: True when the operation succeeds.
+- Throws:
+  - std::invalid_argument: if an error occurs.
+- Details: session_id Identifier of the session. True when the operation succeeds. session_id Identifier of the session. True when the operation succeeds. std::invalid_argument if an error occurs. Calls: lock(), empty(), invalidate(), spdlog::debug(), spdlog::error(), what().
+
+#### `std::vector< LoRAInfo > listLoRAs() const`
+- Source: `include/llm/llm_plugin_manager.h`:194
+- Brief: List Lo RAs.
+- Parameters: none
+- Return: Return value.
+- Details: Return value.
+
+#### `std::vector< std::string > listModels() const`
+- Source: `include/llm/llm_plugin_manager.h`:174
+- Brief: List Models.
+- Parameters: none
+- Return: Return value.
+- Details: Return value.
+
+#### `std::vector< std::string > listPlugins() const`
+- Source: `include/llm/llm_plugin_manager.h`:87
+- Brief: List Plugins.
+- Parameters: none
+- Return: Return value.
+- Details: Return value.
+
+#### `bool loadLoRA(const std::string &lora_id, const std::string &path, const std::string &base_model)`
+- Source: `include/llm/llm_plugin_manager.h`:183
+- Brief: Convenience wrappers for LoRA management.
+- Parameters:
+  - `lora_id` (const std::string &): Identifier of the lora.
+  - `path` (const std::string &): Input parameter.
+  - `base_model` (const std::string &): Input parameter.
+- Return: True when the operation succeeds.
+- Throws:
+  - std::runtime_error: if an error occurs.
+- Details: Load Lo RA. lora_id Identifier of the lora. path Input parameter. base_model Input parameter. True when the operation succeeds. lora_id Identifier of the lora. path Input parameter. base_model Input parameter. True when the operation succeeds. std::runtime_error if an error occurs. Calls: empty(), spdlog::error(), getDefaultPlugin(), lock(), std::move(), announce(), spdlog::info().
+
+#### `bool loadModel(const std::string &model_id, const std::string &path)`
+- Source: `include/llm/llm_plugin_manager.h`:164
+- Brief: Convenience wrappers for model management.
+- Parameters:
+  - `model_id` (const std::string &): Identifier of the model.
+  - `path` (const std::string &): Input parameter.
+- Return: True when the operation succeeds.
+- Details: Load Model. model_id Identifier of the model. path Input parameter. True when the operation succeeds. model_id Identifier of the model. path Input parameter. True when the operation succeeds. Calls: empty(), spdlog::error(), std::getenv(), model_root_str(), fs::canonical(), fs::path(), clear(), fs::weakly_canonical().
+
+#### `LLMPluginManager & operator=(const LLMPluginManager &)=delete`
+- Source: `include/llm/llm_plugin_manager.h`:46
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const LLMPluginManager &): n/a
+
+#### `std::optional< SSMStateSnapshot > recoverState(const std::string &session_id)`
+- Source: `include/llm/llm_plugin_manager.h`:342
+- Brief: Recover State.
+- Parameters:
+  - `session_id` (const std::string &): Identifier of the session.
+- Return: Return value.
+- Throws:
+  - std::invalid_argument: if an error occurs.
+- Details: session_id Identifier of the session. Return value. session_id Identifier of the session. Return value. std::invalid_argument if an error occurs. Calls: lock(), empty(), resume(), spdlog::debug(), spdlog::error(), what().
+
+#### `void registerPlugin(const std::string &name, std::unique_ptr< ILLMPlugin > plugin)`
+- Source: `include/llm/llm_plugin_manager.h`:53
+- Brief: Register Plugin.
+- Parameters:
+  - `name` (const std::string &): Input parameter.
+  - `plugin` (std::unique_ptr< ILLMPlugin >): Input parameter.
+- Throws:
+  - std::invalid_argument: if an error occurs.
+- Details: name Input parameter. plugin Input parameter. name Input parameter. plugin Input parameter. std::invalid_argument if an error occurs. Calls: lock(), find(), end(), spdlog::warn(), std::move(), fetch_add(), empty(), spdlog::info().
+
+#### `void setAdapterPublisher(distributed_knowledge::GossipAdapterPublisher *publisher, std::string local_shard_id="")`
+- Source: `include/llm/llm_plugin_manager.h`:317
+- Brief: Set Adapter Publisher.
+- Parameters:
+  - `publisher` (distributed_knowledge::GossipAdapterPublisher *): Input/output parameter.
+  - `local_shard_id` (std::string): Identifier of the local shard.
+- Details: publisher Input/output parameter. local_shard_id Identifier of the local shard.
+
+#### `void setCancelSessionCallback(CancelSessionCallback cb)`
+- Source: `include/llm/llm_plugin_manager.h`:310
+- Brief: Set Cancel Session Callback.
+- Parameters:
+  - `cb` (CancelSessionCallback): Input parameter.
+- Details: ═══════════════════════════════════════════════════════════ MSW: MetricsServer Admin Callback Wiring ═══════════════════════════════════════════════════════════ cb Input parameter.
+
+#### `void setDefaultPlugin(const std::string &name)`
+- Source: `include/llm/llm_plugin_manager.h`:81
+- Brief: Set Default Plugin.
+- Parameters:
+  - `name` (const std::string &): Input parameter.
+- Throws:
+  - std::invalid_argument: if an error occurs.
+- Details: name Input parameter. name Input parameter. std::invalid_argument if an error occurs. Calls: lock(), find(), end(), spdlog::info().
+
+#### `bool unloadLoRA(const std::string &lora_id)`
+- Source: `include/llm/llm_plugin_manager.h`:189
+- Brief: Unload Lo RA.
+- Parameters:
+  - `lora_id` (const std::string &): Identifier of the lora.
+- Return: True when the operation succeeds.
+- Throws:
+  - std::runtime_error: if an error occurs.
+- Details: lora_id Identifier of the lora. True when the operation succeeds. lora_id Identifier of the lora. True when the operation succeeds. std::runtime_error if an error occurs. Calls: getDefaultPlugin(), lock(), std::move(), announce(), spdlog::info().
+
+#### `void unloadModel(const std::string &model_id)`
+- Source: `include/llm/llm_plugin_manager.h`:169
+- Brief: Unload Model.
+- Parameters:
+  - `model_id` (const std::string &): Identifier of the model.
+- Throws:
+  - std::runtime_error: if an error occurs.
+- Details: model_id Identifier of the model. model_id Identifier of the model. std::runtime_error if an error occurs. Calls: empty(), lock(), find(), end(), free(), erase(), getDefaultPluginLocked().
+
+#### `void unregisterPlugin(const std::string &name)`
+- Source: `include/llm/llm_plugin_manager.h`:62
+- Brief: Unregister Plugin.
+- Parameters:
+  - `name` (const std::string &): Input parameter.
+- Details: name Input parameter. name Input parameter. Calls: lock(), find(), end(), spdlog::warn(), clear(), empty(), spdlog::info(), erase().
+
+#### `void wireMetricsServerCallbacks(monitoring::MetricsServer &server)`
+- Source: `include/llm/llm_plugin_manager.h`:316
+- Brief: Wire Metrics Server Callbacks.
+- Parameters:
+  - `server` (monitoring::MetricsServer &): Input/output parameter.
+- Details: server Input/output parameter.
+
+#### `~LLMPluginManager() noexcept`
+- Source: `include/llm/llm_plugin_manager.h`:42
 - Brief: n/a
 - Parameters: none
 
@@ -2869,17 +3601,17 @@ Status: active
 ### LLMResponseCacheTest
 
 #### `void SetUp() override`
-- Source: `tests/llm/test_llm_response_cache.cpp`:11
+- Source: `tests/llm/test_llm_response_cache.cpp`:59
 - Brief: n/a
 - Parameters: none
 
 #### `void TearDown() override`
-- Source: `tests/llm/test_llm_response_cache.cpp`:21
+- Source: `tests/llm/test_llm_response_cache.cpp`:69
 - Brief: n/a
 - Parameters: none
 
 #### `InferenceResponse createResponse(const std::string &text)`
-- Source: `tests/llm/test_llm_response_cache.cpp`:28
+- Source: `tests/llm/test_llm_response_cache.cpp`:76
 - Brief: n/a
 - Parameters:
   - `text` (const std::string &): n/a
@@ -2906,14 +3638,14 @@ Status: active
 ### LinearTopKRagCostModelService
 
 #### `LinearTopKRagCostModelService(double base_cost, double per_doc_cost)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:211
+- Source: `tests/llm/test_ai_orchestrator.cpp`:277
 - Brief: n/a
 - Parameters:
   - `base_cost` (double): n/a
   - `per_doc_cost` (double): n/a
 
 #### `std::optional< RagCostEstimate > estimate(const RagCostModelInput &input) const override`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:215
+- Source: `tests/llm/test_ai_orchestrator.cpp`:281
 - Brief: n/a
 - Parameters:
   - `input` (const RagCostModelInput &): n/a
@@ -2921,14 +3653,20 @@ Status: active
 ### LlamaCppRealInferenceTest
 
 #### `void SetUp() override`
-- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:66
+- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:69
 - Brief: n/a
 - Parameters: none
 
 #### `void TearDown() override`
-- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:99
+- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:125
 - Brief: n/a
 - Parameters: none
+
+#### `bool requireRealModel(const char *value)`
+- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:127
+- Brief: n/a
+- Parameters:
+  - `value` (const char *): n/a
 
 ### LlamaCppTokenizerTest
 
@@ -2942,6 +3680,604 @@ Status: active
 - Brief: n/a
 - Parameters: none
 
+### LlamaWrapper
+
+#### `LlamaWrapper(const Config &config)`
+- Source: `include/llm/llama_wrapper.h`:253
+- Brief: Llama Wrapper.
+- Parameters:
+  - `config` (const Config &): Input parameter.
+- Throws:
+  - std::invalid_argument: if the response cache is enabled or the configuration is otherwise invalid.
+- Details: config Input parameter. std::invalid_argument if the response cache is enabled or the configuration is otherwise invalid.
+
+#### `LlamaWrapper(const LlamaWrapper &)=delete`
+- Source: `include/llm/llama_wrapper.h`:257
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const LlamaWrapper &): n/a
+
+#### `std::string calculateModelChecksum(const std::string &file_path)`
+- Source: `include/llm/llama_wrapper.h`:301
+- Brief: Calculate Model Checksum.
+- Parameters:
+  - `file_path` (const std::string &): Path to the file.
+- Return: Return value.
+- Details: file_path Path to the file. Return value. file_path Path to the file. Return value. Calls: themis::utils::calculateSHA256().
+
+#### `size_t cleanupTempModels(int days_old=7)`
+- Source: `include/llm/llama_wrapper.h`:286
+- Brief: Cleanup Temp Models.
+- Parameters:
+  - `days_old` (int): Input parameter.
+- Return: Return value.
+- Details: days_old Input parameter. Return value. Calls: std::filesystem::temp_directory_path(), std::filesystem::exists(), spdlog::debug(), string(), std::filesystem::file_time_type::clock::now(), std::chrono::hours(), std::filesystem::directory_iterator(), is_regular_file().
+
+#### `void clearPrefixCache()`
+- Source: `include/llm/llama_wrapper.h`:525
+- Brief: Clear Prefix Cache.
+- Parameters: none
+- Details: Calls: lock(), get(), clear(), spdlog::info().
+
+#### `void clearStateHistory()`
+- Source: `include/llm/llama_wrapper.h`:499
+- Brief: Clear State History.
+- Parameters: none
+- Details: Calls: lock(), clear().
+
+#### `std::vector< std::vector< float > > computeTargetLogitsForTokens(const InferenceRequest &request, const std::vector< int > &draft_token_ids)`
+- Source: `include/llm/llama_wrapper.h`:422
+- Brief: Evaluate a prompt and draft tokens with the target model.
+- Parameters:
+  - `request` (const InferenceRequest &): Input parameter.
+  - `draft_token_ids` (const std::vector< int > &): Input parameter.
+- Return: Logit rows for the prompt's final position and each draft token.
+- Throws:
+  - std::invalid_argument: if the prompt exceeds loaded limits or a draft token is outside the target vocabulary.
+  - std::runtime_error: if model loading or decoding fails.
+  - std::runtime_error: if an error occurs.
+  - std::invalid_argument: if an error occurs.
+- Details: Compute Target Logits For Tokens. request Request whose tokenized prompt must fit the loaded context and batch limits. draft_token_ids Token IDs from the target vocabulary; each ID must be in range. An empty list returns prompt logits only. Logit rows for the prompt's final position and each draft token. std::invalid_argument if the prompt exceeds loaded limits or a draft token is outside the target vocabulary. std::runtime_error if model loading or decoding fails. Clears the target context's KV memory before evaluating the prompt. request Input parameter. draft_token_ids Input parameter. Return value. std::runtime_error if an error occurs. std::invalid_argument if an error occurs. Calls: lock(), empty(), get(), getOrLoadModelShared(), tokenizeInternal(), llama_get_memory(), llama_memory_seq_rm(), llama_batch_get_one().
+
+#### `std::string detokenizeInternal(llama_context *ctx, const std::vector< llama_token > &tokens)`
+- Source: `include/llm/llama_wrapper.h`:765
+- Brief: Detokenize Internal.
+- Parameters:
+  - `ctx` (llama_context *): Input/output parameter.
+  - `tokens` (const std::vector< llama_token > &): Input parameter.
+- Return: Return value.
+- Throws:
+  - std::runtime_error: if an error occurs.
+- Details: ctx Input/output parameter. tokens Input parameter. Return value. ctx Input/output parameter. tokens Input parameter. Return value. std::runtime_error if an error occurs. Calls: llama_get_model(), llama_model_get_vocab(), reserve(), size(), llama_token_to_piece(), append().
+
+#### `std::vector< float > embed(const std::string &text) override`
+- Source: `include/llm/llama_wrapper.h`:451
+- Brief: Computes a normalized embedding from the final output token's hidden state.
+- Parameters:
+  - `text` (const std::string &): Input parameter.
+- Return: L2-normalized embedding; throws if the model, context, or output is unavailable.
+- Throws:
+  - std::invalid_argument: if tokenized input exceeds the loaded context or batch limit.
+  - std::runtime_error: if model loading, decoding, or embedding retrieval fails, or if the resulting embedding is zero or non-finite.
+  - std::runtime_error: if an error occurs.
+- Details: Embed. text Text to evaluate; empty text may tokenize to the model's BOS token. L2-normalized embedding; throws if the model, context, or output is unavailable. std::invalid_argument if tokenized input exceeds the loaded context or batch limit. std::runtime_error if model loading, decoding, or embedding retrieval fails, or if the resulting embedding is zero or non-finite. Temporarily enables embedding extraction and clears context memory before and after evaluation. Outputs from previous first-token extraction must not be mixed with these vectors. text Input parameter. Return value. std::runtime_error if an error occurs. Calls: lock(), empty(), spdlog::debug(), length(), get(), getOrLoadModelShared(), tokenizeInternal(), llama_batch_get_one().
+
+#### `IdentifiedEmbedding embedIdentified(const std::string &text)`
+- Source: `include/llm/llama_wrapper.h`:461
+- Brief: Computes a vector and the identity of the exact model used.
+- Parameters:
+  - `text` (const std::string &): Non-empty input within the model's context and batch limits.
+- Return: L2-normalized vector and content/algorithm identity.
+- Throws:
+  - std::runtime_error: if model identity or embedding is unavailable.
+  - std::invalid_argument: if input exceeds the context or batch limit.
+- Details: text Non-empty input within the model's context and batch limits. L2-normalized vector and content/algorithm identity. std::runtime_error if model identity or embedding is unavailable. std::invalid_argument if input exceeds the context or batch limit. Model files must remain immutable while loaded. Calls serialize with model changes.
+
+#### `std::vector< float > embedLocked(const std::string &text, std::string *model_id)`
+- Source: `include/llm/llama_wrapper.h`:575
+- Brief: n/a
+- Parameters:
+  - `text` (const std::string &): n/a
+  - `model_id` (std::string *): n/a
+
+#### `std::optional< InferenceMemoryEstimate > estimatePeakInferenceVram(const InferenceRequest &request, InferenceWorkload workload) const override`
+- Source: `include/llm/llama_wrapper.h`:470
+- Brief: n/a
+- Parameters:
+  - `request` (const InferenceRequest &): n/a
+  - `workload` (InferenceWorkload): n/a
+
+#### `std::vector< uint8_t > exportLoRA(const std::string &lora_id) override`
+- Source: `include/llm/llama_wrapper.h`:505
+- Brief: ═══════════════════════════════════════════════════════════ Distributed Features ═══════════════════════════════════════════════════════════
+- Parameters:
+  - `lora_id` (const std::string &): Identifier of the lora.
+- Return: Return value.
+- Details: lora_id Identifier of the lora. Return value. Calls: lock(), spdlog::info(), get(), spdlog::warn().
+
+#### `std::string extractModelId(const std::string &model_path)`
+- Source: `include/llm/llama_wrapper.h`:656
+- Brief: Extract Model Id.
+- Parameters:
+  - `model_path` (const std::string &): Path to the model.
+- Return: Return value.
+- Details: model_path Path to the model. Return value. model_path Path to the model. Return value. Calls: p(), stem(), string().
+
+#### `std::string formatAlpaca(const std::vector< ChatMessage > &messages)`
+- Source: `include/llm/llama_wrapper.h`:803
+- Brief: Format Alpaca.
+- Parameters:
+  - `messages` (const std::vector< ChatMessage > &): Input parameter.
+- Return: Return value.
+- Details: messages Input parameter. Return value. messages Input parameter. Return value. Calls: str().
+
+#### `json formatAsJsonMarkdown(const InferenceResponse &response)`
+- Source: `include/llm/llama_wrapper.h`:826
+- Brief: Format As Json Markdown.
+- Parameters:
+  - `response` (const InferenceResponse &): Input parameter.
+- Return: Return value.
+- Details: response Input parameter. Return value. response Input parameter. Return value. Calls: empty().
+
+#### `json formatAsMCPResponse(const InferenceResponse &response)`
+- Source: `include/llm/llama_wrapper.h`:812
+- Brief: ═══════════════════════════════════════════════════════════ Output Formatting Helpers (MCP, SSE, AQL) ═══════════════════════════════════════════════════════════
+- Parameters:
+  - `response` (const InferenceResponse &): Input parameter.
+- Return: Return value.
+- Details: response Input parameter. Return value. response Input parameter. Return value. Calls: empty(), has_value(), value().
+
+#### `std::string formatAsSSE(const InferenceResponse &response)`
+- Source: `include/llm/llama_wrapper.h`:819
+- Brief: Format As SSE.
+- Parameters:
+  - `response` (const InferenceResponse &): Input parameter.
+- Return: Return value.
+- Details: response Input parameter. Return value. response Input parameter. Return value. Calls: formatAsMCPResponse(), dump().
+
+#### `std::string formatChatML(const std::vector< ChatMessage > &messages)`
+- Source: `include/llm/llama_wrapper.h`:785
+- Brief: Chat formatting helpers (implementation details).
+- Parameters:
+  - `messages` (const std::vector< ChatMessage > &): Input parameter.
+- Return: Return value.
+- Details: Format Chat ML. messages Input parameter. Return value. messages Input parameter. Return value. Calls: str().
+
+#### `std::string formatChatMessages(const std::vector< ChatMessage > &messages, ChatFormat format=ChatFormat::ChatML)`
+- Source: `include/llm/llama_wrapper.h`:569
+- Brief: ═══════════════════════════════════════════════════════════ Chat Formatting Methods ═══════════════════════════════════════════════════════════
+- Parameters:
+  - `messages` (const std::vector< ChatMessage > &): Input parameter.
+  - `format` (ChatFormat): Input parameter.
+- Return: Return value.
+- Details: messages Input parameter. format Input parameter. Return value. Calls: formatChatML(), formatLlama2(), formatVicuna(), formatAlpaca().
+
+#### `std::string formatLlama2(const std::vector< ChatMessage > &messages)`
+- Source: `include/llm/llama_wrapper.h`:791
+- Brief: Format Llama2.
+- Parameters:
+  - `messages` (const std::vector< ChatMessage > &): Input parameter.
+- Return: Return value.
+- Details: messages Input parameter. Return value. messages Input parameter. Return value. Calls: empty(), str().
+
+#### `std::string formatStreamTokenAsSSE(const std::string &token, const std::string &request_id="")`
+- Source: `include/llm/llama_wrapper.h`:828
+- Brief: Format Stream Token As SSE.
+- Parameters:
+  - `token` (const std::string &): Input parameter.
+  - `request_id` (const std::string &): Identifier of the request.
+- Return: Return value.
+- Details: token Input parameter. request_id Identifier of the request. Return value. Calls: empty(), dump().
+
+#### `std::string formatVicuna(const std::vector< ChatMessage > &messages)`
+- Source: `include/llm/llama_wrapper.h`:797
+- Brief: Format Vicuna.
+- Parameters:
+  - `messages` (const std::vector< ChatMessage > &): Input parameter.
+- Return: Return value.
+- Details: messages Input parameter. Return value. messages Input parameter. Return value. Calls: str().
+
+#### `CausalLmForwardBatch forwardCausalBatchForTraining(const std::vector< int > &token_ids)`
+- Source: `include/llm/llama_wrapper.h`:406
+- Brief: Run a frozen causal model and return per-token hidden states and logits for training.
+- Parameters:
+  - `token_ids` (const std::vector< int > &): Non-empty token sequence from this model's vocabulary; length must fit the loaded context and batch limits.
+- Return: Final-layer activations and base logits in token order, before any adapter update.
+- Throws:
+  - std::invalid_argument: for empty, out-of-vocabulary, or oversized token sequences.
+  - std::runtime_error: if the model/context is unavailable or llama.cpp decode fails.
+- Details: token_ids Non-empty token sequence from this model's vocabulary; length must fit the loaded context and batch limits. Final-layer activations and base logits in token order, before any adapter update. std::invalid_argument for empty, out-of-vocabulary, or oversized token sequences. std::runtime_error if the model/context is unavailable or llama.cpp decode fails. Serializes access with inference on this wrapper and clears the KV memory before and after evaluation. It does not update base-model weights.
+
+#### `InferenceResponse generate(const InferenceRequest &request) override`
+- Source: `include/llm/llama_wrapper.h`:370
+- Brief: Generate a completion for a sanitized request.
+- Parameters:
+  - `request` (const InferenceRequest &): Input parameter.
+- Return: Inference result; adapter-binding failures may be represented as a failed result.
+- Throws:
+  - std::invalid_argument: if prompt processing is rejected or the prompt exceeds either loaded token limit.
+  - std::runtime_error: if model loading or inference fails.
+  - std::invalid_argument: if an error occurs.
+  - std::runtime_error: if an error occurs.
+- Details: ═══════════════════════════════════════════════════════════ Inference ═══════════════════════════════════════════════════════════ request Request whose tokenized prompt must fit both the loaded context and batch limits. Inference result; adapter-binding failures may be represented as a failed result. std::invalid_argument if prompt processing is rejected or the prompt exceeds either loaded token limit. std::runtime_error if model loading or inference fails. request Input parameter. Return value. std::invalid_argument if an error occurs. std::runtime_error if an error occurs. Calls: lock(), sanitizePromptText(), recordInferenceFailure(), empty(), std::move(), spdlog::info(), stateToString(), unlock().
+
+#### `DraftTokensResult generateDraftTokens(const InferenceRequest &request, size_t k, size_t vocab_size_hint) override`
+- Source: `include/llm/llama_wrapper.h`:385
+- Brief: Generate draft token IDs and their logits from the loaded model.
+- Parameters:
+  - `request` (const InferenceRequest &): Input parameter.
+  - `k` (size_t): Input parameter.
+  - `vocab_size_hint` (size_t): Input parameter.
+- Return: Draft token IDs and corresponding model logits.
+- Throws:
+  - std::invalid_argument: if k is zero or the prompt exceeds a loaded token limit.
+  - std::runtime_error: if model loading or decoding fails.
+  - std::invalid_argument: if an error occurs.
+  - std::runtime_error: if an error occurs.
+- Details: Generate Draft Tokens. request Request whose tokenized prompt must fit the loaded context and batch limits. k Number of draft tokens to produce; must be greater than zero. vocab_size_hint Expected vocabulary size; a mismatch is ignored in favor of the loaded model's vocabulary. Draft token IDs and corresponding model logits. std::invalid_argument if k is zero or the prompt exceeds a loaded token limit. std::runtime_error if model loading or decoding fails. Clears the model context's KV memory before evaluating the prompt. request Input parameter. k Input parameter. vocab_size_hint Input parameter. Return value. std::invalid_argument if an error occurs. std::runtime_error if an error occurs. Calls: lock(), empty(), get(), getOrLoadModelShared(), tokenizeInternal(), llama_get_memory(), llama_memory_seq_rm(), llama_batch_get_one().
+
+#### `InferenceResponse generateRAG(const RAGContext &rag_context, const InferenceRequest &request) override`
+- Source: `include/llm/llama_wrapper.h`:427
+- Brief: Generate RAG.
+- Parameters:
+  - `rag_context` (const RAGContext &): Input parameter.
+  - `request` (const InferenceRequest &): Input parameter.
+- Return: Return value.
+- Details: rag_context Input parameter. request Input parameter. Return value. Uses the same budgeted request preparation as LlamaCppPlugin.
+
+#### `InferenceResponse generateRegular(const InferenceRequest &request)`
+- Source: `include/llm/llama_wrapper.h`:711
+- Brief: Generate Regular.
+- Parameters:
+  - `request` (const InferenceRequest &): Input parameter.
+- Return: Return value.
+- Throws:
+  - std::runtime_error: if an error occurs.
+- Details: request Input parameter. Return value. request Input parameter. Return value. std::runtime_error if an error occurs. Calls: std::chrono::high_resolution_clock::now(), get(), getOrLoadModelShared(), empty(), spdlog::info(), spdlog::warn(), isLoRALoaded(), applyLoRA().
+
+#### `InferenceResponse generateSpeculative(const InferenceRequest &request)`
+- Source: `include/llm/llama_wrapper.h`:705
+- Brief: Generate Speculative.
+- Parameters:
+  - `request` (const InferenceRequest &): Input parameter.
+- Return: Return value.
+- Throws:
+  - std::runtime_error: if an error occurs.
+- Details: request Input parameter. Return value. request Input parameter. Return value. std::runtime_error if an error occurs. Calls: std::chrono::high_resolution_clock::now(), get(), getOrLoadModelShared(), spdlog::warn(), generateRegular(), empty(), spdlog::info(), isLoRALoaded().
+
+#### `std::optional< ContinuousBatchScheduler::Stats > getBatchSchedulerStats() const`
+- Source: `include/llm/llama_wrapper.h`:567
+- Brief: Get Batch Scheduler Stats.
+- Parameters: none
+- Return: Return value.
+- Details: Return value.
+
+#### `LLMCapabilities getCapabilities() const override`
+- Source: `include/llm/llama_wrapper.h`:467
+- Brief: n/a
+- Parameters: none
+
+#### `std::string getLoadedModelFingerprint() const`
+- Source: `include/llm/llama_wrapper.h`:314
+- Brief: Get the SHA-256 fingerprint captured for the currently loaded base model.
+- Parameters: none
+- Return: The loaded model fingerprint, or an empty string if no loaded model has a verifiable fingerprint.
+- Details: The loaded model fingerprint, or an empty string if no loaded model has a verifiable fingerprint. The fingerprint is captured from the model loader's actual file when the model is loaded; it is not recomputed from a potentially changed file.
+
+#### `json getMemoryStats() const override`
+- Source: `include/llm/llama_wrapper.h`:473
+- Brief: n/a
+- Parameters: none
+
+#### `std::optional< ModelInfo > getModelInfo() const override`
+- Source: `include/llm/llama_wrapper.h`:303
+- Brief: n/a
+- Parameters: none
+
+#### `std::string getName() const`
+- Source: `include/llm/llama_wrapper.h`:513
+- Brief: n/a
+- Parameters: none
+
+#### `std::shared_ptr< Grammar > getOrCreateGrammar(const InferenceRequest &request)`
+- Source: `include/llm/llama_wrapper.h`:681
+- Brief: Get Or Create Grammar.
+- Parameters:
+  - `request` (const InferenceRequest &): Input parameter.
+- Return: Return value.
+- Details: request Input parameter. Return value. request Input parameter. Return value. Calls: has_value(), empty(), spdlog::warn(), value(), length(), std::to_string(), find(), end().
+
+#### `json getPerformanceStats() const override`
+- Source: `include/llm/llama_wrapper.h`:475
+- Brief: n/a
+- Parameters: none
+
+#### `std::optional< PrefixCacheStatistics > getPrefixCacheStats() const`
+- Source: `include/llm/llama_wrapper.h`:520
+- Brief: ═══════════════════════════════════════════════════════════ Cache Management (Optional Features) ═══════════════════════════════════════════════════════════
+- Parameters: none
+- Return: Return value.
+- Details: Return value.
+
+#### `float getProbability(float *logits, llama_token token, int32_t n_vocab)`
+- Source: `include/llm/llama_wrapper.h`:719
+- Brief: Get Probability.
+- Parameters:
+  - `logits` (float *): Input/output parameter.
+  - `token` (llama_token): Input parameter.
+  - `n_vocab` (int32_t): Input parameter.
+- Return: Return value.
+- Details: logits Input/output parameter. token Input parameter. n_vocab Input parameter. Return value. logits Input/output parameter. token Input parameter. n_vocab Input parameter. Return value. Calls: std::max(), std::exp(), std::isfinite().
+
+#### `std::optional< SpeculativeDecodingStats > getSpeculativeStats() const`
+- Source: `include/llm/llama_wrapper.h`:539
+- Brief: Get Speculative Stats.
+- Parameters: none
+- Return: Return value.
+- Details: Return value.
+
+#### `bool importLoRA(const std::string &lora_id, const std::vector< uint8_t > &data) override`
+- Source: `include/llm/llama_wrapper.h`:507
+- Brief: Import Lo RA.
+- Parameters:
+  - `lora_id` (const std::string &): Identifier of the lora.
+  - `data` (const std::vector< uint8_t > &): Input parameter.
+- Return: True when the operation succeeds.
+- Details: lora_id Identifier of the lora. data Input parameter. True when the operation succeeds. Calls: lock(), empty(), errors::logError(), get(), spdlog::warn(), spdlog::info(), size().
+
+#### `void initializeBuiltinGrammars()`
+- Source: `include/llm/llama_wrapper.h`:675
+- Brief: Grammar-related helpers (Phase 3.
+- Parameters: none
+- Details: ═══════════════════════════════════════════════════════════ Grammar-Constrained Generation (Phase 3. 2) 2) ═══════════════════════════════════════════════════════════ Calls: empty(), loadGrammarFile(), spdlog::debug(), size().
+
+#### `bool isBatchModeActive() const`
+- Source: `include/llm/llama_wrapper.h`:555
+- Brief: Is Batch Mode Active.
+- Parameters: none
+- Return: True when the operation succeeds.
+- Details: True when the operation succeeds.
+
+#### `bool isModelLoaded() const override`
+- Source: `include/llm/llama_wrapper.h`:305
+- Brief: n/a
+- Parameters: none
+
+#### `std::vector< LoRAInfo > listLoRAs() const override`
+- Source: `include/llm/llama_wrapper.h`:328
+- Brief: n/a
+- Parameters: none
+
+#### `bool loadDraftModel(const std::string &draft_path)`
+- Source: `include/llm/llama_wrapper.h`:695
+- Brief: Load Draft Model.
+- Parameters:
+  - `draft_path` (const std::string &): Path to the draft.
+- Return: True when the operation succeeds.
+- Details: ═══════════════════════════════════════════════════════════ Speculative Decoding Implementation (Phase 2) ═══════════════════════════════════════════════════════════ draft_path Path to the draft. True when the operation succeeds. draft_path Path to the draft. True when the operation succeeds. Calls: empty(), fs::weakly_canonical(), fs::path(), parent_path(), std::mismatch(), begin(), end(), spdlog::error().
+
+#### `std::string loadGrammarFile(const std::string &grammar_name)`
+- Source: `include/llm/llama_wrapper.h`:687
+- Brief: Load Grammar File.
+- Parameters:
+  - `grammar_name` (const std::string &): Name of the grammar.
+- Return: Return value.
+- Details: grammar_name Name of the grammar. Return value. grammar_path Path to the grammar. Return value. Calls: file(), is_open(), spdlog::warn(), rdbuf(), str(), spdlog::error(), what().
+
+#### `bool loadLoRA(const std::string &lora_id, const std::string &lora_path, float scale=1.0f) override`
+- Source: `include/llm/llama_wrapper.h`:320
+- Brief: ═══════════════════════════════════════════════════════════ LoRA Management ═══════════════════════════════════════════════════════════
+- Parameters:
+  - `lora_id` (const std::string &): Identifier of the lora.
+  - `lora_path` (const std::string &): Path to the lora.
+  - `scale` (float): Input parameter.
+- Return: True when the operation succeeds.
+- Details: lora_id Identifier of the lora. lora_path Path to the lora. scale Input parameter. True when the operation succeeds. Calls: lock(), empty(), errors::logError(), spdlog::info(), get(), spdlog::warn().
+
+#### `bool loadModel(const std::string &model_path, const json &config={}) override`
+- Source: `include/llm/llama_wrapper.h`:273
+- Brief: Load Model.
+- Parameters:
+  - `model_path` (const std::string &): Path to the model.
+  - `config` (const json &): Input parameter.
+- Return: True when the operation succeeds.
+- Details: model_path Path to the model. config Input parameter. True when the operation succeeds. Calls: lock(), transitionToState(), spdlog::info(), std::chrono::high_resolution_clock::now(), extractModelId(), is_object(), json::object(), value().
+
+#### `bool loadModelFromThemisDB(const std::string &model_id, std::shared_ptr< LLMModelStorage > storage, std::shared_ptr< storage::BlobStorageManager > blob_manager, std::shared_ptr<::themis::security::FieldEncryption > encryption=nullptr, const json &config={})`
+- Source: `include/llm/llama_wrapper.h`:278
+- Brief: Load Model From Themis DB.
+- Parameters:
+  - `model_id` (const std::string &): Identifier of the model.
+  - `storage` (std::shared_ptr< LLMModelStorage >): Input parameter.
+  - `blob_manager` (std::shared_ptr< storage::BlobStorageManager >): Input parameter.
+  - `encryption` (std::shared_ptr<::themis::security::FieldEncryption >): n/a
+  - `config` (const json &): Input parameter.
+- Return: True when the operation succeeds.
+- Details: model_id Identifier of the model. storage Input parameter. blob_manager Input parameter. param Input parameter. config Input parameter. True when the operation succeeds. Calls: is_object(), json::object(), spdlog::info(), spdlog::error(), loadModel(), errors::logError(), loadModelBlob(), size().
+
+#### `const MultiLoRAManager * loraManager() const noexcept`
+- Source: `include/llm/llama_wrapper.h`:354
+- Brief: Const overload of loraManager(); same lifetime and thread-safety rules.
+- Parameters: none
+- Return: Non-owning const pointer to the manager (may be nullptr).
+- Details: Returns a non-owning view of the manager owned by this wrapper. Non-owning const pointer to the manager (may be nullptr).
+
+#### `MultiLoRAManager * loraManager() noexcept`
+- Source: `include/llm/llama_wrapper.h`:347
+- Brief: Access the serving-side multi-LoRA manager (dynamic adapter hot-load, provenance verifier installation via MultiLoRAManager::setAdapterMetadataVerifier(), adapter registration).
+- Parameters: none
+- Return: Non-owning pointer to the manager; nullptr only if construction of the manager failed.
+- Details: Ownership stays with this LlamaWrapper. The manager is created in the constructor and never replaced, so the returned pointer is stable and valid for the lifetime of this wrapper; callers must not use it after the wrapper is destroyed and must not delete it. Adapter handles bound by the manager are additionally only valid while the base model they were bound to is loaded (they are re-initialised automatically after a model reload). Non-owning pointer to the manager; nullptr only if construction of the manager failed. Thread-safe: reading the pointer needs no lock, and all MultiLoRAManager public methods synchronise internally.
+
+#### `LlamaWrapper & operator=(const LlamaWrapper &)=delete`
+- Source: `include/llm/llama_wrapper.h`:258
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const LlamaWrapper &): n/a
+
+#### `llama_token sampleTokenInternal(llama_context *ctx, llama_model *model, float *logits, int32_t n_vocab, float temperature, float top_p, llama_grammar *grammar=nullptr)`
+- Source: `include/llm/llama_wrapper.h`:770
+- Brief: Sample Token Internal.
+- Parameters:
+  - `ctx` (llama_context *): Input/output parameter.
+  - `model` (llama_model *): Input/output parameter.
+  - `logits` (float *): Input/output parameter.
+  - `n_vocab` (int32_t): Input parameter.
+  - `temperature` (float): Input parameter.
+  - `top_p` (float): Input parameter.
+  - `grammar` (llama_grammar *): Input/output parameter.
+- Return: Return value.
+- Throws:
+  - std::runtime_error: if an error occurs.
+- Details: ctx Input/output parameter. model Input/output parameter. logits Input/output parameter. n_vocab Input parameter. temperature Input parameter. top_p Input parameter. grammar Input/output parameter. Return value. std::runtime_error if an error occurs. Calls: reserve(), push_back(), data(), size(), themis_llama_grammar_available(), llama_grammar_sample(), spdlog::debug(), spdlog::warn().
+
+#### `void setMetricsCollector(monitoring::LLMMetricsCollector *collector)`
+- Source: `include/llm/llama_wrapper.h`:265
+- Brief: Set metrics collector (optional).
+- Parameters:
+  - `collector` (monitoring::LLMMetricsCollector *): Input/output parameter.
+- Details: collector Input/output parameter. Implements setMetricsCollector without additional internal calls.
+
+#### `void startBatchMode()`
+- Source: `include/llm/llama_wrapper.h`:544
+- Brief: Start Batch Mode.
+- Parameters: none
+- Throws:
+  - std::runtime_error: if an error occurs.
+- Details: std::runtime_error if an error occurs. Calls: lock(), spdlog::warn(), std::min(), max(), spdlog::info(), get(), start().
+
+#### `WrapperState state() const`
+- Source: `include/llm/llama_wrapper.h`:482
+- Brief: ═══════════════════════════════════════════════════════════ State Management (Production Readiness) ═══════════════════════════════════════════════════════════
+- Parameters: none
+- Return: Return value.
+- Details: Return value.
+
+#### `std::vector< StateTransition > stateHistory() const`
+- Source: `include/llm/llama_wrapper.h`:494
+- Brief: State History.
+- Parameters: none
+- Return: Return value.
+- Details: Return value.
+
+#### `std::string stateString() const`
+- Source: `include/llm/llama_wrapper.h`:488
+- Brief: State String.
+- Parameters: none
+- Return: Return value.
+- Details: Return value.
+
+#### `std::string stateToString(WrapperState state)`
+- Source: `include/llm/llama_wrapper.h`:669
+- Brief: State To String.
+- Parameters:
+  - `state` (WrapperState): Input parameter.
+- Return: Return value.
+- Details: state Input parameter. Return value. state Input parameter. Return value. Implements stateToString without additional internal calls.
+
+#### `void stopBatchMode()`
+- Source: `include/llm/llama_wrapper.h`:549
+- Brief: Stop Batch Mode.
+- Parameters: none
+- Details: Calls: lock(), spdlog::warn(), get(), stop(), spdlog::info().
+
+#### `std::string submitBatchRequest(const InferenceRequest &request, ContinuousBatchScheduler::RequestPriority priority=ContinuousBatchScheduler::RequestPriority::NORMAL, std::function< void(const InferenceResponse &)> callback=nullptr)`
+- Source: `include/llm/llama_wrapper.h`:557
+- Brief: n/a
+- Parameters:
+  - `request` (const InferenceRequest &): n/a
+  - `priority` (ContinuousBatchScheduler::RequestPriority): n/a
+  - `callback` (std::function< void(const InferenceResponse &)>): n/a
+
+#### `void synchronizeDraftToTarget(const std::vector< llama_token > &accepted_tokens)`
+- Source: `include/llm/llama_wrapper.h`:724
+- Brief: Synchronize Draft To Target.
+- Parameters:
+  - `accepted_tokens` (const std::vector< llama_token > &): Input parameter.
+- Details: accepted_tokens Input parameter. accepted_tokens Input parameter. Calls: empty(), llama_get_memory(), spdlog::warn(), llama_memory_clear(), llama_batch_get_one(), data(), size(), llama_decode().
+
+#### `std::vector< int > tokenizeForBridge(const std::string &text, bool add_bos=true)`
+- Source: `include/llm/llama_wrapper.h`:391
+- Brief: Tokenize For Bridge.
+- Parameters:
+  - `text` (const std::string &): Input parameter.
+  - `add_bos` (bool): Input parameter.
+- Return: Return value.
+- Throws:
+  - std::runtime_error: if an error occurs.
+- Details: text Input parameter. add_bos Input parameter. Return value. std::runtime_error if an error occurs. Calls: lock(), empty(), get(), getOrLoadModelShared(), tokenizeInternal(), reserve(), size(), push_back().
+
+#### `std::vector< llama_token > tokenizeInternal(llama_model *model, const std::string &text, bool add_bos)`
+- Source: `include/llm/llama_wrapper.h`:753
+- Brief: Internal llama.
+- Parameters:
+  - `model` (llama_model *): Input/output parameter.
+  - `text` (const std::string &): Input parameter.
+  - `add_bos` (bool): Input parameter.
+- Return: Return value.
+- Throws:
+  - std::runtime_error: if an error occurs.
+- Details: ═══════════════════════════════════════════════════════════ Internal Helper Methods for llama. model Input/output parameter. text Input parameter. add_bos Input parameter. Return value. cpp helper functions model Input/output parameter. text Input parameter. add_bos Input parameter. Return value. std::runtime_error if an error occurs. cpp Integration ═══════════════════════════════════════════════════════════ Calls: llama_model_get_vocab(), size(), max(), tokens(), llama_tokenize(), c_str(), data(), resize().
+
+#### `void transitionToState(WrapperState new_state, const std::string &reason)`
+- Source: `include/llm/llama_wrapper.h`:663
+- Brief: State machine helpers (Production Readiness).
+- Parameters:
+  - `new_state` (WrapperState): Input parameter.
+  - `reason` (const std::string &): Input parameter.
+- Details: Transition To State. new_state Input parameter. reason Input parameter. new_state Input parameter. reason Input parameter. Calls: transition(), push_back(), size(), erase(), begin(), spdlog::info(), stateToString().
+
+#### `void unloadDraftModel()`
+- Source: `include/llm/llama_wrapper.h`:699
+- Brief: Unload Draft Model.
+- Parameters: none
+- Details: Calls: llama_free(), llama_model_free(), clear().
+
+#### `bool unloadLoRA(const std::string &lora_id) override`
+- Source: `include/llm/llama_wrapper.h`:326
+- Brief: Unload Lo RA.
+- Parameters:
+  - `lora_id` (const std::string &): Identifier of the lora.
+- Return: True when the operation succeeds.
+- Details: lora_id Identifier of the lora. True when the operation succeeds. Calls: lock(), get().
+
+#### `void unloadModel() override`
+- Source: `include/llm/llama_wrapper.h`:288
+- Brief: Unload Model.
+- Parameters: none
+- Details: Calls: lock(), empty(), spdlog::info(), transitionToState(), unloadDraftModel(), recordModelUnloaded(), get(), spdlog::warn().
+
+#### `void updateStatistics(const InferenceResponse &response)`
+- Source: `include/llm/llama_wrapper.h`:649
+- Brief: Update Statistics.
+- Parameters:
+  - `response` (const InferenceResponse &): Input parameter.
+- Details: response Input parameter. response Input parameter. Implements updateStatistics without additional internal calls.
+
+#### `void validateConfig(const Config &config)`
+- Source: `include/llm/llama_wrapper.h`:643
+- Brief: Validate Config.
+- Parameters:
+  - `config` (const Config &): Input parameter.
+- Throws:
+  - std::invalid_argument: if an error occurs.
+- Details: ═══════════════════════════════════════════════════════════ Configuration Validation ═══════════════════════════════════════════════════════════ config Input parameter. config Input parameter. std::invalid_argument if an error occurs. Calls: spdlog::warn(), spdlog::info().
+
+#### `bool verifyModelIntegrity(const std::string &file_path, const std::string &expected_checksum, const std::string &checksum_type="sha256")`
+- Source: `include/llm/llama_wrapper.h`:290
+- Brief: ═══════════════════════════════════════════════════════════ Model Management ═══════════════════════════════════════════════════════════
+- Parameters:
+  - `file_path` (const std::string &): Path to the file.
+  - `expected_checksum` (const std::string &): Input parameter.
+  - `checksum_type` (const std::string &): Input parameter.
+- Return: True when the operation succeeds.
+- Details: file_path Path to the file. expected_checksum Input parameter. checksum_type Input parameter. True when the operation succeeds. Calls: empty(), spdlog::warn(), themis::utils::calculateSHA256(), spdlog::error(), spdlog::info().
+
+#### `~LlamaWrapper() override`
+- Source: `include/llm/llama_wrapper.h`:254
+- Brief: n/a
+- Parameters: none
+
 ### LlamaWrapperStateTest
 
 #### `void SetUp() override`
@@ -2952,29 +4288,29 @@ Status: active
 ### LlmModelPathTraversalTest
 
 #### `void SetUp() override`
-- Source: `tests/llm/test_llm_model_path_traversal.cpp`:63
+- Source: `tests/llm/test_llm_model_path_traversal.cpp`:64
 - Brief: n/a
 - Parameters: none
 
 #### `void TearDown() override`
-- Source: `tests/llm/test_llm_model_path_traversal.cpp`:73
+- Source: `tests/llm/test_llm_model_path_traversal.cpp`:74
 - Brief: n/a
 - Parameters: none
 
 ### LoRAAdapterTest
 
 #### `void SetUp() override`
-- Source: `tests/llm/test_lora_adapters.cpp`:44
+- Source: `tests/llm/test_lora_adapters.cpp`:59
 - Brief: n/a
 - Parameters: none
 
 #### `void TearDown() override`
-- Source: `tests/llm/test_lora_adapters.cpp`:49
+- Source: `tests/llm/test_lora_adapters.cpp`:64
 - Brief: n/a
 - Parameters: none
 
 #### `std::string createMockAdapter(const std::string &name, size_t size_bytes=1024)`
-- Source: `tests/llm/test_lora_adapters.cpp`:56
+- Source: `tests/llm/test_lora_adapters.cpp`:71
 - Brief: n/a
 - Parameters:
   - `name` (const std::string &): n/a
@@ -3110,17 +4446,17 @@ Status: active
 ### LoraAdapterApplicationTest
 
 #### `void SetUp() override`
-- Source: `tests/llm/test_lora_adapter_application.cpp`:34
+- Source: `tests/llm/test_lora_adapter_application.cpp`:46
 - Brief: n/a
 - Parameters: none
 
 #### `void TearDown() override`
-- Source: `tests/llm/test_lora_adapter_application.cpp`:54
+- Source: `tests/llm/test_lora_adapter_application.cpp`:66
 - Brief: n/a
 - Parameters: none
 
 #### `void createMockAdapter(const std::string &adapter_id)`
-- Source: `tests/llm/test_lora_adapter_application.cpp`:61
+- Source: `tests/llm/test_lora_adapter_application.cpp`:73
 - Brief: n/a
 - Parameters:
   - `adapter_id` (const std::string &): n/a
@@ -3146,12 +4482,12 @@ Status: active
 ### MEMHardeningTest
 
 #### `void SetUp() override`
-- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1123
+- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1148
 - Brief: n/a
 - Parameters: none
 
 #### `void TearDown() override`
-- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1127
+- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1152
 - Brief: n/a
 - Parameters: none
 
@@ -3297,15 +4633,726 @@ Status: active
 - Parameters:
   - `state` (benchmark::State &): n/a
 
+### MultiLoRAManager
+
+#### `MultiLoRAManager(MultiLoRAManager &&other) noexcept`
+- Source: `include/llm/multi_lora_manager.h`:328
+- Brief: n/a
+- Parameters:
+  - `other` (MultiLoRAManager &&): n/a
+
+#### `MultiLoRAManager(const Config &config)`
+- Source: `include/llm/multi_lora_manager.h`:325
+- Brief: Multi Lo RAManager.
+- Parameters:
+  - `config` (const Config &): Input parameter.
+- Return: Return value.
+- Details: config Input parameter. Return value.
+
+#### `MultiLoRAManager(const MultiLoRAManager &)=delete`
+- Source: `include/llm/multi_lora_manager.h`:334
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const MultiLoRAManager &): n/a
+
+#### `bool applyLoRA(const std::string &lora_id, llama_context *context)`
+- Source: `include/llm/multi_lora_manager.h`:521
+- Brief: Attach a bound adapter to a context for the next decode calls.
+- Parameters:
+  - `lora_id` (const std::string &): Identifier of the lora.
+  - `context` (llama_context *): Input/output parameter.
+- Return: true when the adapter is attached; false when unknown, not bound to a model, or llama.cpp rejected it. Callers must fail the request on false (no silent fallback to the base model).
+- Details: Apply Lo RA. Adds the adapter to the active set on context using llama_set_adapters_lora; previously applied adapters on that context remain active. The adapter must have been bound with initializeLoRAWithModel() to the model owning context. When context is null the registered ApplyAdapterFn bridge is used instead. Stable public entry point used by the regular, speculative and continuous-batching inference paths. lora_id Registered adapter id. context Target llama context (nullptr = bridge mode). true when the adapter is attached; false when unknown, not bound to a model, or llama.cpp rejected it. Callers must fail the request on false (no silent fallback to the base model). Thread-safe. Callers must call removeLoRA() for the same context when the request finishes so the next request does not inherit the adapter. The manager owns the complete adapter set for this context; direct adapter-set changes outside the manager are not tracked and may be replaced. lora_id Identifier of the lora. context Input/output parameter. True when the operation succeeds. Calls: ApplyAdapterFn(), lock(), find(), end(), errors::logError(), get(), spdlog::error(), std::chrono::system_clock::now().
+
+#### `size_t balanceGPULoad()`
+- Source: `include/llm/multi_lora_manager.h`:689
+- Brief: Balance GPULoad.
+- Parameters: none
+- Return: Return value.
+- Details: Return value. Return value. Calls: lock(), size(), push_back(), empty(), spdlog::debug(), spdlog::info().
+
+#### `std::vector< InferenceResponse > batchInferenceMultiLoRA(const std::vector< std::pair< InferenceRequest, std::string > > &requests, llama_context *model_context)`
+- Source: `include/llm/multi_lora_manager.h`:551
+- Brief: Run requests grouped by adapter while preserving their input order.
+- Parameters:
+  - `requests` (const std::vector< std::pair< InferenceRequest, std::string > > &): Requests paired with registered LoRA ids.
+  - `model_context` (llama_context *): Valid model context used for tokenization and generation.
+- Return: One response per request in the original order. Missing or unapplied adapters produce failed responses with no generated text and no lora_used value.
+- Details: requests Requests paired with registered LoRA ids. model_context Valid model context used for tokenization and generation. One response per request in the original order. Missing or unapplied adapters produce failed responses with no generated text and no lora_used value. Adapter-application failures are fail-closed: that adapter group is skipped rather than generated with base-model weights. Other groups are processed independently. Each present adapter group records a lookup and an application attempt; after successful application it also records the number of requests in the group, including requests whose generation fails. Callers must externally serialize context/model use and adapter lifecycle operations, including unload and eviction, until inference and backend work have quiesced. This method does not pin a model or adapter for inference.
+
+#### `double calculateAccessFrequency(const LoRASlot *lora, const std::chrono::system_clock::time_point &now) const`
+- Source: `include/llm/multi_lora_manager.h`:924
+- Brief: Helper for access frequency calculation.
+- Parameters:
+  - `lora` (const LoRASlot *): Input parameter.
+  - `now` (const std::chrono::system_clock::time_point &): Input parameter.
+- Return: Return value.
+- Details: lora Input parameter. now Input parameter. Return value.
+
+#### `void calibrateScales(const std::vector< float > &weights, std::vector< float > &scales)`
+- Source: `include/llm/multi_lora_manager.h`:1048
+- Brief: Calibrate Scales.
+- Parameters:
+  - `weights` (const std::vector< float > &): Input parameter.
+  - `scales` (std::vector< float > &): Input/output parameter.
+- Details: weights Input parameter. scales Input/output parameter. weights Input parameter. scales Input/output parameter. Calls: empty(), spdlog::error(), size(), std::max(), std::abs(), std::isfinite(), spdlog::warn().
+
+#### `bool checkFusionCompatibility(const std::vector< std::string > &lora_ids, const FusionConfig &config) const`
+- Source: `include/llm/multi_lora_manager.h`:633
+- Brief: Check Fusion Compatibility.
+- Parameters:
+  - `lora_ids` (const std::vector< std::string > &): Input parameter.
+  - `config` (const FusionConfig &): Input parameter.
+- Return: True when the operation succeeds.
+- Details: lora_ids Input parameter. config Input parameter. True when the operation succeeds.
+
+#### `size_t checkGPUHealthAndMigrate()`
+- Source: `include/llm/multi_lora_manager.h`:713
+- Brief: Check GPUHealth And Migrate.
+- Parameters: none
+- Return: Return value.
+- Details: Return value. Return value. Calls: lock(), spdlog::debug(), std::chrono::system_clock::now(), count(), isGPUHealthy(), spdlog::warn(), push_back(), empty().
+
+#### `size_t clearFusionCache()`
+- Source: `include/llm/multi_lora_manager.h`:613
+- Brief: Clear Fusion Cache.
+- Parameters: none
+- Return: Return value.
+- Details: Return value. Return value. Calls: lock(), size(), clear(), spdlog::info().
+
+#### `std::vector< float > computeExponentialSchedule(const AlphaSchedule &schedule, double time_offset) const`
+- Source: `include/llm/multi_lora_manager.h`:1083
+- Brief: Compute Exponential Schedule.
+- Parameters:
+  - `schedule` (const AlphaSchedule &): Input parameter.
+  - `time_offset` (double): Input parameter.
+- Return: Return value.
+- Details: schedule Input parameter. time_offset Input parameter. Return value.
+
+#### `std::vector< float > computeLinearSchedule(const AlphaSchedule &schedule, double time_offset) const`
+- Source: `include/llm/multi_lora_manager.h`:1076
+- Brief: Compute Linear Schedule.
+- Parameters:
+  - `schedule` (const AlphaSchedule &): Input parameter.
+  - `time_offset` (double): Input parameter.
+- Return: Return value.
+- Details: schedule Input parameter. time_offset Input parameter. Return value.
+
+#### `std::vector< float > computeScheduledWeights(const std::string &fusion_id) const`
+- Source: `include/llm/multi_lora_manager.h`:1069
+- Brief: Compute Scheduled Weights.
+- Parameters:
+  - `fusion_id` (const std::string &): Identifier of the fusion.
+- Return: Return value.
+- Details: fusion_id Identifier of the fusion. Return value.
+
+#### `std::vector< float > computeStepWiseSchedule(const AlphaSchedule &schedule, double time_offset) const`
+- Source: `include/llm/multi_lora_manager.h`:1090
+- Brief: Compute Step Wise Schedule.
+- Parameters:
+  - `schedule` (const AlphaSchedule &): Input parameter.
+  - `time_offset` (double): Input parameter.
+- Return: Return value.
+- Details: schedule Input parameter. time_offset Input parameter. Return value.
+
+#### `size_t evictExpired()`
+- Source: `include/llm/multi_lora_manager.h`:758
+- Brief: Evict expired adapters.
+- Parameters: none
+- Return: Number of adapters successfully unloaded; failed unloads remain registered.
+- Details: Evict Expired. Number of adapters successfully unloaded; failed unloads remain registered. Return value. Calls: lock(), std::chrono::system_clock::now(), push_back(), spdlog::info(), unloadLoRA().
+
+#### `size_t evictLRU(size_t target_vram_mb=0)`
+- Source: `include/llm/multi_lora_manager.h`:752
+- Brief: Evict one least-recently-used, unpinned adapter.
+- Parameters:
+  - `target_vram_mb` (size_t): Reserved target amount; the current implementation evicts at most one adapter regardless of this value.
+- Return: Whole MiB released; zero also covers adapters smaller than one MiB.
+- Details: target_vram_mb Reserved target amount; the current implementation evicts at most one adapter regardless of this value. Whole MiB released; zero also covers adapters smaller than one MiB. Tracked contexts are updated before the slot is removed. If an update fails, the adapter remains registered so the caller can retry.
+
+#### `size_t evictResourceAware(int gpu_id=-1, size_t target_vram_mb=0)`
+- Source: `include/llm/multi_lora_manager.h`:697
+- Brief: Evict Resource Aware.
+- Parameters:
+  - `gpu_id` (int): Identifier of the gpu.
+  - `target_vram_mb` (size_t): Input parameter.
+- Return: Return value.
+- Details: gpu_id Identifier of the gpu. target_vram_mb Input parameter. Return value. Calls: lock(), empty(), spdlog::info(), std::to_string(), std::chrono::system_clock::now(), count(), calculateAccessFrequency(), get().
+
+#### `void evictionWorker()`
+- Source: `include/llm/multi_lora_manager.h`:978
+- Brief: Eviction Worker.
+- Parameters: none
+- Details: Calls: spdlog::info(), count(), std::min(), std::chrono::seconds(), load(), lock(), wait_for(), evictExpired().
+
+#### `std::vector< uint8_t > exportLoRA(const std::string &lora_id)`
+- Source: `include/llm/multi_lora_manager.h`:804
+- Brief: Export a registered adapter as its standalone serving artifact.
+- Parameters:
+  - `lora_id` (const std::string &): Registered adapter id.
+- Return: GGUF bytes (starting with the "GGUF" magic); empty when the id is unknown, the registered file is missing/unreadable, is not a GGUF file, or exceeds 2 × max_lora_vram_mb. Errors are logged.
+- Details: Returns the exact bytes of the adapter GGUF file registered for lora_id. All adapter/training/base-model metadata travels inside the GGUF KV store (general.*, adapter.*, themis.*), so the payload is self-describing. Base-model weights are never included or merged. lora_id Registered adapter id. GGUF bytes (starting with the "GGUF" magic); empty when the id is unknown, the registered file is missing/unreadable, is not a GGUF file, or exceeds 2 × max_lora_vram_mb. Errors are logged. Thread-safe; file I/O happens outside the manager lock.
+
+#### `bool fuseLoRAs(const std::vector< std::string > &lora_ids, const std::string &fused_id, const std::vector< float > &weights={})`
+- Source: `include/llm/multi_lora_manager.h`:556
+- Brief: Fuse Lo RAs.
+- Parameters:
+  - `lora_ids` (const std::vector< std::string > &): Input parameter.
+  - `fused_id` (const std::string &): Identifier of the fused.
+  - `weights` (const std::vector< float > &): Input parameter.
+- Return: True when the operation succeeds.
+- Details: lora_ids Input parameter. fused_id Identifier of the fused. weights Input parameter. True when the operation succeeds. Calls: spdlog::info(), size(), spdlog::error(), empty(), errors::logError(), lock(), find(), end().
+
+#### `bool fuseLoRAsAdvanced(const std::string &fused_id, const FusionConfig &config)`
+- Source: `include/llm/multi_lora_manager.h`:568
+- Brief: Fuse Lo RAs Advanced.
+- Parameters:
+  - `fused_id` (const std::string &): Identifier of the fused.
+  - `config` (const FusionConfig &): Input parameter.
+- Return: True when the operation succeeds.
+- Details: Advanced Fusion API Implementation (v1. fused_id Identifier of the fused. config Input parameter. True when the operation succeeds. fused_id Identifier of the fused. config Input parameter. True when the operation succeeds. 5.0) ═══════════════════════════════════════════════════════════ Calls: std::chrono::high_resolution_clock::now(), spdlog::info(), spdlog::error(), lock(), find(), end(), std::chrono::system_clock::now(), spdlog::debug().
+
+#### `bool fuseLoRAsInternal(const std::string &fused_id, const FusionConfig &config)`
+- Source: `include/llm/multi_lora_manager.h`:1063
+- Brief: Fusion helpers (v1.
+- Parameters:
+  - `fused_id` (const std::string &): Identifier of the fused.
+  - `config` (const FusionConfig &): Input parameter.
+- Return: True when the operation succeeds.
+- Details: Fuse Lo RAs Internal. fused_id Identifier of the fused. config Input parameter. True when the operation succeeds. 5.0) fused_id Identifier of the fused. config Input parameter. True when the operation succeeds. Calls: lock(), empty(), errors::logError(), size(), find(), end(), get(), spdlog::warn().
+
+#### `std::vector< int > getAvailableGPUs() const`
+- Source: `include/llm/multi_lora_manager.h`:1022
+- Brief: Get Available GPUs.
+- Parameters: none
+- Return: Return value.
+- Details: Return value.
+
+#### `json getCacheStats() const`
+- Source: `include/llm/multi_lora_manager.h`:770
+- Brief: Get Cache Stats.
+- Parameters: none
+- Return: Return value.
+- Details: Return value.
+
+#### `std::vector< float > getCurrentFusionWeights(const std::string &fusion_id) const`
+- Source: `include/llm/multi_lora_manager.h`:600
+- Brief: Get Current Fusion Weights.
+- Parameters:
+  - `fusion_id` (const std::string &): Identifier of the fusion.
+- Return: Return value.
+- Details: fusion_id Identifier of the fusion. Return value.
+
+#### `FusionMetrics getFusionMetrics() const`
+- Source: `include/llm/multi_lora_manager.h`:619
+- Brief: Get Fusion Metrics.
+- Parameters: none
+- Return: Return value.
+- Details: Return value.
+
+#### `json getGPUTransferAuditLog(size_t limit=100) const`
+- Source: `include/llm/multi_lora_manager.h`:728
+- Brief: n/a
+- Parameters:
+  - `limit` (size_t): n/a
+
+#### `LoRASlot * getLoRA(const std::string &lora_id)`
+- Source: `include/llm/multi_lora_manager.h`:485
+- Brief: Get a borrowed mutable slot.
+- Parameters:
+  - `lora_id` (const std::string &): Identifier of the lora.
+- Return: Non-owning pointer, or nullptr if absent.
+- Details: Get Lo RA. lora_id Registered adapter identifier. Non-owning pointer, or nullptr if absent. The mutex is released before returning. The caller must externally exclude unload, eviction, replacement, manager destruction and concurrent slot access for the entire use of the pointer. lora_id Identifier of the lora. Pointer to the result. Calls: lock(), find(), end(), get(), std::chrono::system_clock::now().
+
+#### `std::vector< int > getLoRAGPUPlacement(const std::string &lora_id) const`
+- Source: `include/llm/multi_lora_manager.h`:681
+- Brief: Get Lo RAGPUPlacement.
+- Parameters:
+  - `lora_id` (const std::string &): Identifier of the lora.
+- Return: Return value.
+- Details: lora_id Identifier of the lora. Return value.
+
+#### `std::optional< LoRAInfo > getLoRAInfo(const std::string &lora_id) const`
+- Source: `include/llm/multi_lora_manager.h`:742
+- Brief: Get Lo RAInfo.
+- Parameters:
+  - `lora_id` (const std::string &): Identifier of the lora.
+- Return: Return value.
+- Details: lora_id Identifier of the lora. Return value.
+
+#### `json getMemoryStats() const`
+- Source: `include/llm/multi_lora_manager.h`:764
+- Brief: Get Memory Stats.
+- Parameters: none
+- Return: Return value.
+- Details: Return value.
+
+#### `MultiGPUConfig getMultiGPUConfig() const`
+- Source: `include/llm/multi_lora_manager.h`:668
+- Brief: Get Multi GPUConfig.
+- Parameters: none
+- Return: Return value.
+- Details: Return value.
+
+#### `std::unordered_map< int, size_t > getPerGPUMemoryUsage() const`
+- Source: `include/llm/multi_lora_manager.h`:683
+- Brief: n/a
+- Parameters: none
+
+#### `LoRAQuantizationConfig getQuantizationConfig() const`
+- Source: `include/llm/multi_lora_manager.h`:347
+- Brief: Get Quantization Config.
+- Parameters: none
+- Return: Return value.
+- Details: Return value.
+
+#### `std::optional< QuantizationStats > getQuantizationStats(const std::string &lora_id) const`
+- Source: `include/llm/multi_lora_manager.h`:662
+- Brief: Get Quantization Stats.
+- Parameters:
+  - `lora_id` (const std::string &): Identifier of the lora.
+- Return: Return value.
+- Details: lora_id Identifier of the lora. Return value.
+
+#### `json getSchedulingRecommendation(size_t lora_vram_bytes, int priority=5) const`
+- Source: `include/llm/multi_lora_manager.h`:699
+- Brief: n/a
+- Parameters:
+  - `lora_vram_bytes` (size_t): n/a
+  - `priority` (int): n/a
+
+#### `Stats getStatistics() const`
+- Source: `include/llm/multi_lora_manager.h`:785
+- Brief: Return access control statistics.
+- Parameters: none
+- Return: Access control statistics.
+- Details: Access control statistics.
+
+#### `Stats getStats() const`
+- Source: `include/llm/multi_lora_manager.h`:788
+- Brief: n/a
+- Parameters: none
+
+#### `json getUsageHeatmap() const`
+- Source: `include/llm/multi_lora_manager.h`:695
+- Brief: Get Usage Heatmap.
+- Parameters: none
+- Return: Return value.
+- Details: Return value.
+
+#### `bool hasCapacity(size_t vram_bytes) const`
+- Source: `include/llm/multi_lora_manager.h`:1119
+- Brief: Has Capacity.
+- Parameters:
+  - `vram_bytes` (size_t): Input parameter.
+- Return: True when the operation succeeds.
+- Details: vram_bytes Input parameter. True when the operation succeeds.
+
+#### `bool importLoRA(const std::string &lora_id, const std::vector< uint8_t > &data, const std::string &base_model_id)`
+- Source: `include/llm/multi_lora_manager.h`:823
+- Brief: Import an adapter GGUF payload produced by exportLoRA() and register it.
+- Parameters:
+  - `lora_id` (const std::string &): Adapter id; must match [A-Za-z0-9._-]+ and not be "." or "..".
+  - `data` (const std::vector< uint8_t > &): GGUF adapter bytes.
+  - `base_model_id` (const std::string &): Identifier of the base model the adapter is registered for.
+- Return: true when the adapter is stored and registered; false when Config::lora_base_dir is empty, the id is invalid or already registered, the payload is invalid, or storage fails.
+- Details: The payload is validated (size bound, GGUF magic, parseable GGUF KV store, adapter.type == "lora", general.architecture present), written atomically to <Config::lora_base_dir>/imported/<lora_id>/<themis.adapter.version\|unversioned>/adapter.gguf and registered for dynamic (runtime) loading. Base-model compatibility is checked when the adapter is bound to a model (initializeLoRAWithModel()). lora_id Adapter id; must match [A-Za-z0-9._-]+ and not be "." or "..". data GGUF adapter bytes. base_model_id Identifier of the base model the adapter is registered for. true when the adapter is stored and registered; false when Config::lora_base_dir is empty, the id is invalid or already registered, the payload is invalid, or storage fails. Thread-safe.
+
+#### `bool initializeLoRAWithModel(const std::string &lora_id, llama_model *model, const lora_gguf::BaseModelIdentity &identity={})`
+- Source: `include/llm/multi_lora_manager.h`:435
+- Brief: Bind a registered adapter to a loaded base model (runtime hot-load).
+- Parameters:
+  - `lora_id` (const std::string &): Registered adapter id.
+  - `model` (llama_model *): Loaded base model; must be non-null and outlive the binding.
+  - `identity` (const lora_gguf::BaseModelIdentity &): Known identity of the base model (file name, sha256, generation).
+- Return: true when the adapter is bound to model; false when the id is unknown, model is null, the GGUF metadata is missing/incompatible, llama.cpp rejects the adapter, or the file differs from its registration digest. Errors are logged with the rejection reason.
+- Details: Reads the adapter GGUF KV metadata, verifies compatibility with model (adapter.type == "lora", general.architecture, and themis.base_model.gguf / themis.base_model.sha256 when both sides are known), then calls llama_adapter_lora_init(model, path). Idempotent per (adapter, model instance): returns true without re-loading when the slot is already bound to the same model pointer and identity.generation. When the model instance changed (base-model reload) the stale handle is dropped and the adapter is re-initialised. Handles for the same (model instance, canonical path, SHA-256) are reused across unload/reload of the adapter because llama.cpp releases adapter memory only with the model. lora_id Registered adapter id. model Loaded base model; must be non-null and outlive the binding. identity Known identity of the base model (file name, sha256, generation). true when the adapter is bound to model; false when the id is unknown, model is null, the GGUF metadata is missing/incompatible, llama.cpp rejects the adapter, or the file differs from its registration digest. Errors are logged with the rejection reason. Thread-safe (internal mutex). Must be called before applyLoRA() on every inference path. The file and its parents must remain trusted and immutable throughout registration, binding and use; hashing does not prevent replacement.
+
+#### `bool invalidateFusionCache(const std::string &fusion_id)`
+- Source: `include/llm/multi_lora_manager.h`:607
+- Brief: Invalidate Fusion Cache.
+- Parameters:
+  - `fusion_id` (const std::string &): Identifier of the fusion.
+- Return: True when the operation succeeds.
+- Details: fusion_id Identifier of the fusion. True when the operation succeeds. fusion_id Identifier of the fusion. True when the operation succeeds. Calls: lock(), find(), end(), erase(), spdlog::info().
+
+#### `std::size_t invalidateModelBindings(const llama_model *model)`
+- Source: `include/llm/multi_lora_manager.h`:464
+- Brief: Forget all adapter handles bound to a model instance (model unload/reload).
+- Parameters:
+  - `model` (const llama_model *): Model whose bindings are dropped; nullptr drops all bindings.
+- Return: Number of adapter slots whose binding was dropped.
+- Details: model Model whose bindings are dropped; nullptr drops all bindings. Number of adapter slots whose binding was dropped. Handles are not freed (llama.cpp frees them with the model). Contexts are not touched because they are destroyed together with the model. Thread-safe.
+
+#### `bool isGPUHealthy(int gpu_id) const`
+- Source: `include/llm/multi_lora_manager.h`:1017
+- Brief: Is GPUHealthy.
+- Parameters:
+  - `gpu_id` (int): Identifier of the gpu.
+- Return: True when the operation succeeds.
+- Details: gpu_id Identifier of the gpu. True when the operation succeeds.
+
+#### `bool isLoRALoaded(const std::string &lora_id) const`
+- Source: `include/llm/multi_lora_manager.h`:655
+- Brief: Is Lo RALoaded.
+- Parameters:
+  - `lora_id` (const std::string &): Identifier of the lora.
+- Return: True when the operation succeeds.
+- Details: lora_id Identifier of the lora. True when the operation succeeds.
+
+#### `bool isLoRAPathTrusted(const std::string &lora_path) const`
+- Source: `include/llm/multi_lora_manager.h`:972
+- Brief: Is Lo RAPath Trusted.
+- Parameters:
+  - `lora_path` (const std::string &): Path to the lora.
+- Return: True when the operation succeeds.
+- Details: lora_path Path to the lora. True when the operation succeeds.
+
+#### `std::vector< FusionCacheEntry > listFusionCache() const`
+- Source: `include/llm/multi_lora_manager.h`:625
+- Brief: List Fusion Cache.
+- Parameters: none
+- Return: Return value.
+- Details: Return value.
+
+#### `std::vector< LoRAInfo > listLoRAs() const`
+- Source: `include/llm/multi_lora_manager.h`:719
+- Brief: List Lo RAs.
+- Parameters: none
+- Return: Return value.
+- Details: Return value.
+
+#### `std::vector< LoRAInfo > listLoRAs(const std::string &base_model_id) const`
+- Source: `include/llm/multi_lora_manager.h`:735
+- Brief: List Lo RAs.
+- Parameters:
+  - `base_model_id` (const std::string &): Identifier of the base model.
+- Return: Return value.
+- Details: base_model_id Identifier of the base model. Return value.
+
+#### `bool loadLoRA(const std::string &lora_id, const std::string &lora_path, const std::string &base_model_id, bool quantize, GPUPlacement placement, float scale=1.0f)`
+- Source: `include/llm/multi_lora_manager.h`:401
+- Brief: Register with explicit quantization and placement.
+- Parameters:
+  - `lora_id` (const std::string &): Identifier of the lora.
+  - `lora_path` (const std::string &): Path to the lora.
+  - `base_model_id` (const std::string &): Identifier of the base model.
+  - `quantize` (bool): Input parameter.
+  - `placement` (GPUPlacement): Input parameter.
+  - `scale` (float): Input parameter.
+- Return: true on successful load or matching cache hit; false on failure or conflict.
+- Details: Multi-GPU support methods (v1. lora_id Adapter identifier. lora_path Trusted adapter file path. base_model_id Base-model identifier. quantize Requested quantization. placement Requested GPU placement, part of cache identity. scale Finite adapter scale. true on successful load or matching cache hit; false on failure or conflict. The file immutability and synchronization requirements above apply. lora_id Identifier of the lora. lora_path Path to the lora. base_model_id Identifier of the base model. quantize Input parameter. placement Input parameter. scale Input parameter. True when the operation succeeds. 4.0) Calls: lock(), find(), end(), spdlog::debug(), get(), spdlog::warn(), erase(), size().
+
+#### `bool loadLoRA(const std::string &lora_id, const std::string &lora_path, const std::string &base_model_id, bool quantize, float scale=1.0f)`
+- Source: `include/llm/multi_lora_manager.h`:382
+- Brief: Register with an explicit quantization request.
+- Parameters:
+  - `lora_id` (const std::string &): Identifier of the lora.
+  - `lora_path` (const std::string &): Path to the lora.
+  - `base_model_id` (const std::string &): Identifier of the base model.
+  - `quantize` (bool): Input parameter.
+  - `scale` (float): Input parameter.
+- Return: true on successful load or matching cache hit; false on failure or conflict.
+- Details: Load Lo RA. lora_id Adapter identifier. lora_path Trusted adapter file path. base_model_id Base-model identifier. quantize Requested quantization, part of cache identity. scale Finite adapter scale. true on successful load or matching cache hit; false on failure or conflict. The file immutability and synchronization requirements above apply. lora_id Identifier of the lora. lora_path Path to the lora. base_model_id Identifier of the base model. quantize Input parameter. scale Input parameter. True when the operation succeeds. Calls: lock(), find(), end(), spdlog::debug(), get(), spdlog::warn(), erase(), size().
+
+#### `bool loadLoRA(const std::string &lora_id, const std::string &lora_path, const std::string &base_model_id, float scale=1.0f)`
+- Source: `include/llm/multi_lora_manager.h`:365
+- Brief: Register a file-backed adapter or reuse an identical registration.
+- Parameters:
+  - `lora_id` (const std::string &): Identifier of the lora.
+  - `lora_path` (const std::string &): Path to the lora.
+  - `base_model_id` (const std::string &): Identifier of the base model.
+  - `scale` (float): Input parameter.
+- Return: false on load failure or if the existing id has a different canonical path, file SHA-256, base-model id, scale, quantization request/configuration or placement.
+- Details: Load Lo RA. lora_id Adapter identifier. lora_path Adapter file path, within the configured trusted directory. base_model_id Base-model identifier associated with the adapter. scale Finite adapter scale; compared exactly on a cache hit. false on load failure or if the existing id has a different canonical path, file SHA-256, base-model id, scale, quantization request/configuration or placement. File hashing occurs under the manager mutex. File contents and parent directories must remain immutable and trusted throughout registration, binding and use; hashing is not an atomic open or an authorization/provenance check. Calls are serialized by the manager. The default quantization decision and registration use the same locked configuration snapshot. lora_id Identifier of the lora. lora_path Path to the lora. base_model_id Identifier of the base model. scale Input parameter. True when the operation succeeds. Implements loadLoRA without additional internal calls.
+
+#### `LoRASlot * loadLoRAInternal(const std::string &lora_id, const std::string &lora_path, const std::string &base_model_id, float scale, bool quantize=false, GPUPlacement placement=GPUPlacement::SINGLE_GPU)`
+- Source: `include/llm/multi_lora_manager.h`:958
+- Brief: Update loadLoRAInternal to support multi-GPU placement.
+- Parameters:
+  - `lora_id` (const std::string &): Identifier of the lora.
+  - `lora_path` (const std::string &): Path to the lora.
+  - `base_model_id` (const std::string &): Identifier of the base model.
+  - `scale` (float): Input parameter.
+  - `quantize` (bool): Input parameter.
+  - `placement` (GPUPlacement): Input parameter.
+- Return: Pointer to the result.
+- Details: lora_id Identifier of the lora. lora_path Path to the lora. base_model_id Identifier of the base model. scale Input parameter. quantize Input parameter. placement Input parameter. Pointer to the result. Calls: isLoRAPathTrusted(), spdlog::error(), validateMetadata(), spdlog::warn(), spdlog::debug(), file_check(), good(), close().
+
+#### `bool loadLoRALocked(const std::string &lora_id, const std::string &lora_path, const std::string &base_model_id, bool quantize, GPUPlacement placement, float scale)`
+- Source: `include/llm/multi_lora_manager.h`:949
+- Brief: Caller holds mutex_, including when selecting the default quantization setting.
+- Parameters:
+  - `lora_id` (const std::string &): n/a
+  - `lora_path` (const std::string &): n/a
+  - `base_model_id` (const std::string &): n/a
+  - `quantize` (bool): n/a
+  - `placement` (GPUPlacement): n/a
+  - `scale` (float): n/a
+
+#### `bool loadLoRAMultiGPU(LoRASlot *lora)`
+- Source: `include/llm/multi_lora_manager.h`:1007
+- Brief: Load Lo RAMulti GPU.
+- Parameters:
+  - `lora` (LoRASlot *): Input/output parameter.
+- Return: True when the operation succeeds.
+- Details: lora Input/output parameter. True when the operation succeeds. lora Input/output parameter. True when the operation succeeds. Calls: empty(), spdlog::error(), spdlog::info(), size(), spdlog::debug().
+
+#### `bool loadLoRAOnGPU(LoRASlot *lora, int gpu_id)`
+- Source: `include/llm/multi_lora_manager.h`:1001
+- Brief: Load Lo RAOn GPU.
+- Parameters:
+  - `lora` (LoRASlot *): Input/output parameter.
+  - `gpu_id` (int): Identifier of the gpu.
+- Return: True when the operation succeeds.
+- Details: lora Input/output parameter. gpu_id Identifier of the gpu. True when the operation succeeds. lora Input/output parameter. gpu_id Identifier of the gpu. True when the operation succeeds. Calls: spdlog::debug(), spdlog::info().
+
+#### `void logGPUTransferEvent(const std::string &event_type, const std::string &lora_id, int source_gpu, int target_gpu, size_t vram_bytes, const std::string &details="")`
+- Source: `include/llm/multi_lora_manager.h`:914
+- Brief: Log GPUTransfer Event.
+- Parameters:
+  - `event_type` (const std::string &): Input parameter.
+  - `lora_id` (const std::string &): Identifier of the lora.
+  - `source_gpu` (int): Input parameter.
+  - `target_gpu` (int): Input parameter.
+  - `vram_bytes` (size_t): Input parameter.
+  - `details` (const std::string &): Input parameter.
+- Details: event_type Input parameter. lora_id Identifier of the lora. source_gpu Input parameter. target_gpu Input parameter. vram_bytes Input parameter. details Input parameter. Calls: AuditEvent(), std::chrono::system_clock::now(), count(), push_back(), size(), erase(), begin(), spdlog::info().
+
+#### `bool migrateLoRAToGPU(const std::string &lora_id, int target_gpu)`
+- Source: `include/llm/multi_lora_manager.h`:707
+- Brief: Migrate Lo RATo GPU.
+- Parameters:
+  - `lora_id` (const std::string &): Identifier of the lora.
+  - `target_gpu` (int): Input parameter.
+- Return: True when the operation succeeds.
+- Details: lora_id Identifier of the lora. target_gpu Input parameter. True when the operation succeeds. lora_id Identifier of the lora. target_gpu Input parameter. True when the operation succeeds. Calls: lock(), find(), end(), spdlog::error(), get(), spdlog::warn(), erase(), spdlog::debug().
+
+#### `MultiLoRAManager & operator=(MultiLoRAManager &&other) noexcept`
+- Source: `include/llm/multi_lora_manager.h`:330
+- Brief: n/a
+- Parameters:
+  - `other` (MultiLoRAManager &&): n/a
+
+#### `MultiLoRAManager & operator=(const MultiLoRAManager &)=delete`
+- Source: `include/llm/multi_lora_manager.h`:335
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const MultiLoRAManager &): n/a
+
+#### `void pinLoRA(const std::string &lora_id)`
+- Source: `include/llm/multi_lora_manager.h`:642
+- Brief: Pin Lo RA.
+- Parameters:
+  - `lora_id` (const std::string &): Identifier of the lora.
+- Details: lora_id Identifier of the lora. lora_id Identifier of the lora. Calls: lock(), find(), end(), get(), spdlog::info().
+
+#### `void quantizeINT4(LoRASlot *lora, const std::vector< float > &weights)`
+- Source: `include/llm/multi_lora_manager.h`:1042
+- Brief: Quantize INT4.
+- Parameters:
+  - `lora` (LoRASlot *): Input/output parameter.
+  - `weights` (const std::vector< float > &): Input parameter.
+- Details: lora Input/output parameter. weights Input parameter. lora Input/output parameter. weights Input parameter. Calls: spdlog::error(), size(), resize(), std::min(), std::max(), std::abs(), std::round(), spdlog::debug().
+
+#### `void quantizeINT8(LoRASlot *lora, const std::vector< float > &weights)`
+- Source: `include/llm/multi_lora_manager.h`:1036
+- Brief: Quantize INT8.
+- Parameters:
+  - `lora` (LoRASlot *): Input/output parameter.
+  - `weights` (const std::vector< float > &): Input parameter.
+- Details: lora Input/output parameter. weights Input parameter. lora Input/output parameter. weights Input parameter. Calls: spdlog::error(), size(), resize(), calibrateScales(), std::max(), std::min(), std::round(), spdlog::debug().
+
+#### `bool quantizeLoRA(LoRASlot *lora)`
+- Source: `include/llm/multi_lora_manager.h`:1030
+- Brief: Quantize Lo RA.
+- Parameters:
+  - `lora` (LoRASlot *): Input/output parameter.
+- Return: True when the operation succeeds.
+- Details: lora Input/output parameter. True when the operation succeeds. lora Input/output parameter. True when the operation succeeds. Calls: std::chrono::high_resolution_clock::now(), empty(), isLoRAPathTrusted(), spdlog::error(), parseFile(), getMetadata(), getTensorData(), front().
+
+#### `bool releaseAdapterBinding(LoRASlot &slot)`
+- Source: `include/llm/multi_lora_manager.h`:857
+- Brief: Remove slot from all applied contexts and drop its binding reference.
+- Parameters:
+  - `slot` (LoRASlot &): Adapter slot to release.
+- Return: false if any context update fails; on failure, slot tracking remains for retry, although prior contexts may already have been updated.
+- Details: slot Adapter slot to release. false if any context update fails; on failure, slot tracking remains for retry, although prior contexts may already have been updated. Caller holds mutex_.
+
+#### `bool removeLoRA(const std::string &lora_id, llama_context *context)`
+- Source: `include/llm/multi_lora_manager.h`:534
+- Brief: Remove an adapter from a context's active adapter set.
+- Parameters:
+  - `lora_id` (const std::string &): Identifier of the lora.
+  - `context` (llama_context *): Input/output parameter.
+- Return: true when the adapter is no longer active (including "was not attached"); false when the id is unknown, the native adapter-set update fails, or the bridge rejects the removal.
+- Details: Remove Lo RA. lora_id Registered adapter id. context Context the adapter was applied to (nullptr = bridge mode). true when the adapter is no longer active (including "was not attached"); false when the id is unknown, the native adapter-set update fails, or the bridge rejects the removal. Thread-safe. The adapter handle stays bound to its model for reuse. Callers must serialize all use of the context and route adapter changes through this manager. lora_id Identifier of the lora. context Input/output parameter. True when the operation succeeds. Calls: RemoveAdapterFn(), lock(), find(), end(), get(), spdlog::warn(), std::chrono::system_clock::now(), spdlog::error().
+
+#### `bool replaceContextAdaptersLocked(llama_context *context, const LoRASlot *include, const LoRASlot *exclude)`
+- Source: `include/llm/multi_lora_manager.h`:847
+- Brief: Rebuild one context's adapter set while preserving other tracked bindings.
+- Parameters:
+  - `context` (llama_context *): Context whose complete adapter set will be replaced.
+  - `include` (const LoRASlot *): Optional slot to add to the tracked active set.
+  - `exclude` (const LoRASlot *): Optional slot to omit from the tracked active set.
+- Return: false for a null context, inconsistent binding, or llama.cpp rejection.
+- Details: context Context whose complete adapter set will be replaced. include Optional slot to add to the tracked active set. exclude Optional slot to omit from the tracked active set. false for a null context, inconsistent binding, or llama.cpp rejection. Caller holds mutex_; adapters are ordered by id for deterministic calls.
+
+#### `int selectGPUForLoRA(size_t vram_bytes)`
+- Source: `include/llm/multi_lora_manager.h`:994
+- Brief: Multi-GPU helpers (v1.
+- Parameters:
+  - `vram_bytes` (size_t): Input parameter.
+- Return: Return value.
+- Details: vram_bytes Input parameter. Return value. 4.0)
+
+#### `void setAdapterMetadataVerifier(AdapterMetadataVerifier verifier)`
+- Source: `include/llm/multi_lora_manager.h`:455
+- Brief: Install (or clear with nullptr) the metadata verifier consulted by initializeLoRAWithModel() after the base-model compatibility check (e.g. LoRA provenance signature verification). Thread-safe.
+- Parameters:
+  - `verifier` (AdapterMetadataVerifier): n/a
+
+#### `bool setAlphaSchedule(const std::string &fusion_id, const AlphaSchedule &schedule)`
+- Source: `include/llm/multi_lora_manager.h`:590
+- Brief: Set Alpha Schedule.
+- Parameters:
+  - `fusion_id` (const std::string &): Identifier of the fusion.
+  - `schedule` (const AlphaSchedule &): Input parameter.
+- Return: True when the operation succeeds.
+- Details: fusion_id Identifier of the fusion. schedule Input parameter. True when the operation succeeds. fusion_id Identifier of the fusion. schedule Input parameter. True when the operation succeeds. Calls: lock(), find(), end(), spdlog::error(), spdlog::info().
+
+#### `void setApplyAdapterFn(ApplyAdapterFn fn)`
+- Source: `include/llm/multi_lora_manager.h`:494
+- Brief: Set Apply Adapter Fn.
+- Parameters:
+  - `fn` (ApplyAdapterFn): Input parameter.
+- Details: fn Input parameter. fn Input parameter. Calls: lock(), std::move().
+
+#### `void setLoRATenant(const std::string &lora_id, const std::string &tenant_id)`
+- Source: `include/llm/multi_lora_manager.h`:726
+- Brief: Set Lo RATenant.
+- Parameters:
+  - `lora_id` (const std::string &): Identifier of the lora.
+  - `tenant_id` (const std::string &): Identifier of the tenant.
+- Details: lora_id Identifier of the lora. tenant_id Identifier of the tenant. lora_id Identifier of the lora. tenant_id Identifier of the tenant. Calls: lock(), find(), end(), get(), spdlog::debug().
+
+#### `void setMultiGPUConfig(const MultiGPUConfig &config)`
+- Source: `include/llm/multi_lora_manager.h`:674
+- Brief: Set Multi GPUConfig.
+- Parameters:
+  - `config` (const MultiGPUConfig &): Input parameter.
+- Details: config Input parameter. config Input parameter. Calls: lock(), clear(), spdlog::info(), size().
+
+#### `void setQuantizationConfig(const LoRAQuantizationConfig &config)`
+- Source: `include/llm/multi_lora_manager.h`:341
+- Brief: Set Quantization Config.
+- Parameters:
+  - `config` (const LoRAQuantizationConfig &): Input parameter.
+- Details: config Input parameter. config Input parameter. Calls: lock(), spdlog::info(), quantizationModeToString().
+
+#### `void setRemoveAdapterFn(RemoveAdapterFn fn)`
+- Source: `include/llm/multi_lora_manager.h`:499
+- Brief: Set Remove Adapter Fn.
+- Parameters:
+  - `fn` (RemoveAdapterFn): Input parameter.
+- Details: fn Input parameter. fn Input parameter. Calls: lock(), std::move().
+
+#### `std::vector< float > simulateWeights(size_t count)`
+- Source: `include/llm/multi_lora_manager.h`:1054
+- Brief: Simulate Weights.
+- Parameters:
+  - `count` (size_t): Input parameter.
+- Return: Return value.
+- Details: count Input parameter. Return value.
+
+#### `void startEvictionThread()`
+- Source: `include/llm/multi_lora_manager.h`:982
+- Brief: Start Eviction Thread.
+- Parameters: none
+- Details: ═══════════════════════════════════════════════════════════ Background Eviction Thread Implementation ═══════════════════════════════════════════════════════════ Calls: load(), spdlog::warn(), store(), spdlog::debug().
+
+#### `void stopEvictionThread()`
+- Source: `include/llm/multi_lora_manager.h`:986
+- Brief: Stop Eviction Thread.
+- Parameters: none
+- Details: Calls: load(), spdlog::debug(), store(), notify_all(), joinable(), themis::utils::joinThreadWithin(), spdlog::warn(), reset().
+
+#### `bool unloadLoRA(const std::string &lora_id, bool force=false)`
+- Source: `include/llm/multi_lora_manager.h`:475
+- Brief: Unload a registered adapter after removing it from its tracked contexts.
+- Parameters:
+  - `lora_id` (const std::string &): Identifier of the lora.
+  - `force` (bool): Input parameter.
+- Return: true when unloaded; false when the id is unknown, the adapter is pinned without force, or llama.cpp rejects a context adapter-set update.
+- Details: Unload Lo RA. lora_id Registered adapter identifier. force Permit unloading an adapter pinned with keep_loaded. true when unloaded; false when the id is unknown, the adapter is pinned without force, or llama.cpp rejects a context adapter-set update. Thread-safe. On a failed context update, the binding remains available so callers can retry; some earlier contexts may already have been updated. lora_id Identifier of the lora. force Input parameter. True when the operation succeeds. Calls: lock(), find(), end(), get(), erase(), spdlog::warn(), spdlog::info(), logGPUTransferEvent().
+
+#### `void unpinLoRA(const std::string &lora_id)`
+- Source: `include/llm/multi_lora_manager.h`:648
+- Brief: Unpin Lo RA.
+- Parameters:
+  - `lora_id` (const std::string &): Identifier of the lora.
+- Details: lora_id Identifier of the lora. lora_id Identifier of the lora. Calls: lock(), find(), end(), get(), spdlog::info().
+
+#### `void updateFusionMetrics(const std::string &fusion_id, double fusion_time_ms)`
+- Source: `include/llm/multi_lora_manager.h`:1106
+- Brief: Update Fusion Metrics.
+- Parameters:
+  - `fusion_id` (const std::string &): Identifier of the fusion.
+  - `fusion_time_ms` (double): Input parameter.
+- Details: fusion_id Identifier of the fusion. fusion_time_ms Input parameter. fusion_id Identifier of the fusion. fusion_time_ms Input parameter. Calls: find(), end().
+
+#### `bool updateFusionWeights(const std::string &fusion_id, const std::vector< float > &new_weights)`
+- Source: `include/llm/multi_lora_manager.h`:579
+- Brief: Update Fusion Weights.
+- Parameters:
+  - `fusion_id` (const std::string &): Identifier of the fusion.
+  - `new_weights` (const std::vector< float > &): Input parameter.
+- Return: True when the operation succeeds.
+- Details: fusion_id Identifier of the fusion. new_weights Input parameter. True when the operation succeeds. fusion_id Identifier of the fusion. new_weights Input parameter. True when the operation succeeds. Calls: lock(), find(), end(), spdlog::error(), size(), invalidateFusionCache(), spdlog::info().
+
+#### `void updateGPUMemoryTracking()`
+- Source: `include/llm/multi_lora_manager.h`:1011
+- Brief: Update GPUMemory Tracking.
+- Parameters: none
+- Details: Calls: size().
+
+#### `void updateInferenceMetrics(const std::string &fusion_id, double inference_time_ms)`
+- Source: `include/llm/multi_lora_manager.h`:1112
+- Brief: Update Inference Metrics.
+- Parameters:
+  - `fusion_id` (const std::string &): Identifier of the fusion.
+  - `inference_time_ms` (double): Input parameter.
+- Details: fusion_id Identifier of the fusion. inference_time_ms Input parameter. fusion_id Identifier of the fusion. inference_time_ms Input parameter. Calls: find(), end().
+
+#### `void updateMemoryUsage()`
+- Source: `include/llm/multi_lora_manager.h`:1123
+- Brief: Update Memory Usage.
+- Parameters: none
+- Details: Calls: lock().
+
+#### `bool validateFusionCompatibility(const std::vector< LoRASlot * > &source_loras, const FusionConfig &config) const`
+- Source: `include/llm/multi_lora_manager.h`:1097
+- Brief: Validate Fusion Compatibility.
+- Parameters:
+  - `source_loras` (const std::vector< LoRASlot * > &): Input parameter.
+  - `config` (const FusionConfig &): Input parameter.
+- Return: True when the operation succeeds.
+- Details: source_loras Input parameter. config Input parameter. True when the operation succeeds.
+
+#### `~MultiLoRAManager()`
+- Source: `include/llm/multi_lora_manager.h`:326
+- Brief: n/a
+- Parameters: none
+
 ### MultiModelIntegrationTest
 
 #### `void SetUp() override`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:102
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:160
 - Brief: n/a
 - Parameters: none
 
 #### `InferenceEngineEnhanced::EnhancedInferenceRequest makeRequest(const std::string &id, const std::string &prompt, const std::string &preferred_model="")`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:116
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:174
 - Brief: n/a
 - Parameters:
   - `id` (const std::string &): n/a
@@ -3314,77 +5361,79 @@ Status: active
 
 ### MultiModelMockPlugin
 
-#### `MultiModelMockPlugin(const std::string &model_id, int latency_ms=10)`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:41
+#### `MultiModelMockPlugin(const std::string &model_id, int latency_ms=10, std::shared_ptr< InferenceCallGate > gate={}, bool provide_model_info=true)`
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:76
 - Brief: n/a
 - Parameters:
   - `model_id` (const std::string &): n/a
   - `latency_ms` (int): n/a
+  - `gate` (std::shared_ptr< InferenceCallGate >): n/a
+  - `provide_model_info` (bool): n/a
 
 #### `std::vector< float > embed(const std::string &) override`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:78
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:128
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
 
 #### `std::vector< uint8_t > exportLoRA(const std::string &) override`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:85
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:141
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
 
 #### `InferenceResponse generate(const InferenceRequest &request) override`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:58
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:103
 - Brief: n/a
 - Parameters:
   - `request` (const InferenceRequest &): n/a
 
 #### `InferenceResponse generateRAG(const RAGContext &, const InferenceRequest &req) override`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:73
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:123
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const RAGContext &): n/a
   - `req` (const InferenceRequest &): n/a
 
 #### `LLMCapabilities getCapabilities() const override`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:79
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:135
 - Brief: n/a
 - Parameters: none
 
 #### `json getMemoryStats() const override`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:80
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:136
 - Brief: n/a
 - Parameters: none
 
 #### `std::optional< ModelInfo > getModelInfo() const override`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:49
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:91
 - Brief: n/a
 - Parameters: none
 
 #### `json getPerformanceStats() const override`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:81
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:137
 - Brief: n/a
 - Parameters: none
 
 #### `bool importLoRA(const std::string &, const std::vector< uint8_t > &) override`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:86
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:142
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
   - `<unnamed>` (const std::vector< uint8_t > &): n/a
 
 #### `bool isModelLoaded() const override`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:56
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:101
 - Brief: n/a
 - Parameters: none
 
 #### `std::vector< LoRAInfo > listLoRAs() const override`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:84
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:140
 - Brief: n/a
 - Parameters: none
 
 #### `bool loadLoRA(const std::string &, const std::string &, float) override`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:82
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:138
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
@@ -3392,27 +5441,118 @@ Status: active
   - `<unnamed>` (float): n/a
 
 #### `bool loadModel(const std::string &, const json &) override`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:47
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:89
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
   - `<unnamed>` (const json &): n/a
 
 #### `const std::string & modelId() const`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:89
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:145
 - Brief: n/a
 - Parameters: none
 
 #### `bool unloadLoRA(const std::string &) override`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:83
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:139
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
 
 #### `void unloadModel() override`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:48
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:90
 - Brief: Unload Model.
 - Parameters: none
+
+### MvccSnapshotStoreTest
+
+#### `void SetUp() override`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:314
+- Brief: n/a
+- Parameters: none
+
+#### `void TearDown() override`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:322
+- Brief: n/a
+- Parameters: none
+
+#### `std::size_t versionCount(const std::string &key)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:330
+- Brief: n/a
+- Parameters:
+  - `key` (const std::string &): n/a
+
+### OpenAICompatAdapter
+
+#### `json buildError(const std::string &message, const std::string &type="invalid_request_error", const std::string &code="")`
+- Source: `include/llm/openai_compat_adapter.h`:54
+- Brief: Build Error.
+- Parameters:
+  - `message` (const std::string &): Input parameter.
+  - `type` (const std::string &): Input parameter.
+  - `code` (const std::string &): Input parameter.
+- Return: Return value.
+- Details: message Input parameter. type Input parameter. code Input parameter. Return value. Calls: empty(), std::move().
+
+#### `json buildResponse(const InferenceResponse &response, const std::string &model_id, const std::string &completion_id="")`
+- Source: `include/llm/openai_compat_adapter.h`:32
+- Brief: Build Response.
+- Parameters:
+  - `response` (const InferenceResponse &): Input parameter.
+  - `model_id` (const std::string &): Identifier of the model.
+  - `completion_id` (const std::string &): Identifier of the completion.
+- Return: Return value.
+- Details: response Input parameter. model_id Identifier of the model. completion_id Identifier of the completion. Return value. Calls: empty(), generateCompletionId(), nowUnix(), json::array(), size(), push_back(), randomHex(), dump().
+
+#### `std::string buildStreamChunk(const std::string &token, const std::string &completion_id, const std::string &model_id, int64_t created=0)`
+- Source: `include/llm/openai_compat_adapter.h`:37
+- Brief: Build Stream Chunk.
+- Parameters:
+  - `token` (const std::string &): Input parameter.
+  - `completion_id` (const std::string &): Identifier of the completion.
+  - `model_id` (const std::string &): Identifier of the model.
+  - `created` (int64_t): Input parameter.
+- Return: Return value.
+- Details: token Input parameter. completion_id Identifier of the completion. model_id Identifier of the model. created Input parameter. Return value. Calls: nowUnix(), json::array(), dump().
+
+#### `std::string buildStreamDone()`
+- Source: `include/llm/openai_compat_adapter.h`:52
+- Brief: Build Stream Done.
+- Parameters: none
+- Return: Return value.
+- Details: Return value. Return value. Implements buildStreamDone without additional internal calls.
+
+#### `std::string buildStreamFinalChunk(const std::string &completion_id, const std::string &model_id, int64_t created=0)`
+- Source: `include/llm/openai_compat_adapter.h`:43
+- Brief: Build Stream Final Chunk.
+- Parameters:
+  - `completion_id` (const std::string &): Identifier of the completion.
+  - `model_id` (const std::string &): Identifier of the model.
+  - `created` (int64_t): Input parameter.
+- Return: Return value.
+- Details: completion_id Identifier of the completion. model_id Identifier of the model. created Input parameter. Return value. Calls: nowUnix(), json::array(), json::object(), dump().
+
+#### `std::string extractPrompts(const json &messages, std::optional< std::string > &system_prompt, std::string &prompt)`
+- Source: `include/llm/openai_compat_adapter.h`:73
+- Brief: Extract Prompts.
+- Parameters:
+  - `messages` (const json &): Input parameter.
+  - `system_prompt` (std::optional< std::string > &): Input/output parameter.
+  - `prompt` (std::string &): Input/output parameter.
+- Return: Return value.
+- Details: messages Input parameter. system_prompt Input/output parameter. prompt Input/output parameter. Return value. messages Input parameter. system_prompt Input/output parameter. prompt Input/output parameter. Return value. Calls: is_object(), contains(), is_string(), is_array(), is_null(), has_value(), str(), empty().
+
+#### `std::string generateCompletionId()`
+- Source: `include/llm/openai_compat_adapter.h`:63
+- Brief: Generate Completion Id.
+- Parameters: none
+- Return: Return value.
+- Details: Return value. Return value. Calls: randomHex().
+
+#### `std::variant< InferenceRequest, std::string > parseRequest(const json &body)`
+- Source: `include/llm/openai_compat_adapter.h`:29
+- Brief: n/a
+- Parameters:
+  - `body` (const json &): n/a
 
 ### P5MockPlugin
 
@@ -3523,29 +5663,186 @@ Status: active
 - Brief: n/a
 - Parameters: none
 
+### PeftSubprocessTrainingBackend
+
+#### `PeftSubprocessTrainingBackend(PeftSubprocessBackendConfig config)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:142
+- Brief: Construct with an immutable configuration.
+- Parameters:
+  - `config` (PeftSubprocessBackendConfig): Backend configuration (validated per call, not here).
+- Details: config Backend configuration (validated per call, not here).
+
+#### `std::vector< std::string > buildArgv(const PeftSubprocessBackendConfig &config, const std::filesystem::path &config_file, bool convert_only)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:272
+- Brief: argv of the child: {python, script, "--config", file[, "--convert-only"]}.
+- Parameters:
+  - `config` (const PeftSubprocessBackendConfig &): n/a
+  - `config_file` (const std::filesystem::path &): n/a
+  - `convert_only` (bool): n/a
+
+#### `nlohmann::json buildJobJson(const TrainingJobRequest &request, const PeftSubprocessBackendConfig &config, const std::filesystem::path &train_file, const std::filesystem::path &eval_file, const std::filesystem::path &output_dir)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:265
+- Brief: Build job.json for the training script.
+- Parameters:
+  - `request` (const TrainingJobRequest &): n/a
+  - `config` (const PeftSubprocessBackendConfig &): n/a
+  - `train_file` (const std::filesystem::path &): n/a
+  - `eval_file` (const std::filesystem::path &): n/a
+  - `output_dir` (const std::filesystem::path &): n/a
+- Details: themis.* keys of request.data.metadata are forwarded in "themis_metadata" (string/number/bool values) so that e.g. themis.training.snapshot.* reach the adapter metadata unchanged.
+
+#### `const PeftSubprocessBackendConfig & config() const noexcept`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:187
+- Brief: The configuration this backend was constructed with.
+- Parameters: none
+
+#### `TrainingJobResult convertImpl(const std::string &peft_package_dir, const nlohmann::json &themis_metadata, const std::string &output_gguf_path, const std::atomic< bool > &cancel)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:289
+- Brief: n/a
+- Parameters:
+  - `peft_package_dir` (const std::string &): n/a
+  - `themis_metadata` (const nlohmann::json &): n/a
+  - `output_gguf_path` (const std::string &): n/a
+  - `cancel` (const std::atomic< bool > &): n/a
+
+#### `TrainingJobResult convertSafetensorsToGguf(const std::string &peft_package_dir, const nlohmann::json &themis_metadata, const std::string &output_gguf_path, const std::atomic< bool > &cancel)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:181
+- Brief: Convert a safetensors adapter package into a GGUF LoRA adapter.
+- Parameters:
+  - `peft_package_dir` (const std::string &): Directory with adapter_model.safetensors and adapter_config.json.
+  - `themis_metadata` (const nlohmann::json &): JSON object of themis.* keys (string, number or bool values), e.g. signed provenance and snapshot fingerprint keys.
+  - `output_gguf_path` (const std::string &): Destination .gguf file (overwritten atomically).
+  - `cancel` (const std::atomic< bool > &): Cancellation flag (same semantics as train()).
+- Return: success with gguf_adapter_path set, or an error; raw_report holds the script result (metadata, gguf_sha256, ...).
+- Details: Runs python <script> --convert-only --config <tmp.json>. The script rejects pickle checkpoints, validates the safetensors header and themis.adapter.sha256_tensors, runs convert_lora_to_gguf.py and embeds all themis.* keys (package header merged with themis_metadata, which wins on collision) unchanged into the GGUF KV store. peft_package_dir Directory with adapter_model.safetensors and adapter_config.json. themis_metadata JSON object of themis.* keys (string, number or bool values), e.g. signed provenance and snapshot fingerprint keys. output_gguf_path Destination .gguf file (overwritten atomically). cancel Cancellation flag (same semantics as train()). success with gguf_adapter_path set, or an error; raw_report holds the script result (metadata, gguf_sha256, ...).
+
+#### `bool isValidAdapterId(std::string_view id) noexcept`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:211
+- Brief: true iff id matches [A-Za-z0-9_.-]{1,128}.
+- Parameters:
+  - `id` (std::string_view): n/a
+
+#### `bool isWithinRoot(const std::filesystem::path &candidate, const std::filesystem::path &root)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:218
+- Brief: true iff candidate lies strictly inside root after std::filesystem::weakly_canonical (symlinks of existing components resolved, ".." collapsed).
+- Parameters:
+  - `candidate` (const std::filesystem::path &): n/a
+  - `root` (const std::filesystem::path &): n/a
+
+#### `std::string name() const override`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:160
+- Brief: Backend identifier: "peft-subprocess".
+- Parameters: none
+
+#### `std::optional< ProtocolMessage > parseProtocolLine(std::string_view line)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:197
+- Brief: Decode one stdout line of the protocol.
+- Parameters:
+  - `line` (std::string_view): One line without or with trailing "\r"/"\n".
+- Return: The message, or std::nullopt for non-protocol or malformed lines (malformed JSON / non-object payload).
+- Details: line One line without or with trailing "\r"/"\n". The message, or std::nullopt for non-protocol or malformed lines (malformed JSON / non-object payload).
+
+#### `TrainingProgress progressFromJson(const nlohmann::json &payload)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:200
+- Brief: Map a THEMIS_PROGRESS payload to TrainingProgress (lenient on types).
+- Parameters:
+  - `payload` (const nlohmann::json &): n/a
+
+#### `TrainingJobResult resultFromJson(const nlohmann::json &payload)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:208
+- Brief: Map a THEMIS_RESULT payload to TrainingJobResult.
+- Parameters:
+  - `payload` (const nlohmann::json &): n/a
+- Details: Missing or null metrics become quiet NaN (never 0 or invented values); raw_report is the full payload. Does not check files on disk.
+
+#### `SubprocessOutcome runProtocolProcess(const std::vector< std::string > &argv, const std::function< void(const ProtocolMessage &)> &on_line, const std::atomic< bool > &cancel, std::chrono::seconds timeout, std::chrono::seconds kill_grace, std::size_t stderr_tail_bytes)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:280
+- Brief: Spawn argv without a shell and run the protocol loop.
+- Parameters:
+  - `argv` (const std::vector< std::string > &): n/a
+  - `on_line` (const std::function< void(const ProtocolMessage &)> &): Called for every decoded protocol message.
+  - `cancel` (const std::atomic< bool > &): n/a
+  - `timeout` (std::chrono::seconds): n/a
+  - `kill_grace` (std::chrono::seconds): n/a
+  - `stderr_tail_bytes` (std::size_t): n/a
+- Details: on_line Called for every decoded protocol message.
+
+#### `nlohmann::json sampleToJson(const TrainingDataSample &sample)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:246
+- Brief: JSONL object for one sample: {"input","output"} plus "context" (string array from metadata["context"]) and "system" (string from metadata["system"]) when present.
+- Parameters:
+  - `sample` (const TrainingDataSample &): n/a
+
+#### `TrainEvalSplit splitTrainEval(std::size_t n, double holdout_fraction, std::uint64_t seed)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:238
+- Brief: Deterministic shuffled split.
+- Parameters:
+  - `n` (std::size_t): n/a
+  - `holdout_fraction` (double): n/a
+  - `seed` (std::uint64_t): n/a
+- Details: Fisher–Yates with std::mt19937_64(seed) and rejection sampling (no implementation-defined distributions, identical on all platforms). eval size = round(n * holdout) clamped to [1, n-1]; both index lists are sorted ascending. Requires n >= 2 and holdout in (0, 0.5].
+
+#### `TrainingJobResult train(const TrainingJobRequest &request, const ProgressCallback &on_progress, const std::atomic< bool > &cancel) override`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:155
+- Brief: Train an adapter (blocking until the subprocess finished).
+- Parameters:
+  - `request` (const TrainingJobRequest &): Job description (samples, hyperparameters, paths).
+  - `on_progress` (const ProgressCallback &): Called from the calling thread for every progress line; exceptions thrown by it are swallowed.
+  - `cancel` (const std::atomic< bool > &): Polled every 200 ms; when set the child process group gets SIGTERM, then SIGKILL after kill_grace.
+- Return: success=true only if the script exited 0, reported success and the GGUF and safetensors artifacts exist. raw_report holds the full THEMIS_RESULT object (incl. safetensors_path, manifest_path).
+- Details: request Job description (samples, hyperparameters, paths). on_progress Called from the calling thread for every progress line; exceptions thrown by it are swallowed. cancel Polled every 200 ms; when set the child process group gets SIGTERM, then SIGKILL after kill_grace. success=true only if the script exited 0, reported success and the GGUF and safetensors artifacts exist. raw_report holds the full THEMIS_RESULT object (incl. safetensors_path, manifest_path).
+
+#### `TrainingJobResult trainImpl(const TrainingJobRequest &request, const ProgressCallback &on_progress, const std::atomic< bool > &cancel)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:287
+- Brief: n/a
+- Parameters:
+  - `request` (const TrainingJobRequest &): n/a
+  - `on_progress` (const ProgressCallback &): n/a
+  - `cancel` (const std::atomic< bool > &): n/a
+
+#### `std::string validateRequest(const TrainingJobRequest &request, const PeftSubprocessBackendConfig &config)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:227
+- Brief: Validate a request against a configuration.
+- Parameters:
+  - `request` (const TrainingJobRequest &): n/a
+  - `config` (const PeftSubprocessBackendConfig &): n/a
+- Return: Empty string if valid, otherwise a precise error message. Does not touch the filesystem except for path canonicalisation and existence checks of the configured scripts.
+- Details: Empty string if valid, otherwise a precise error message. Does not touch the filesystem except for path canonicalisation and existence checks of the configured scripts.
+
+#### `bool writeJsonl(const std::filesystem::path &path, const std::vector< TrainingDataSample > &samples, const std::vector< std::size_t > &indices, std::string *error)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:253
+- Brief: Write the selected samples as UTF-8 JSONL (one object per line).
+- Parameters:
+  - `path` (const std::filesystem::path &): n/a
+  - `samples` (const std::vector< TrainingDataSample > &): n/a
+  - `indices` (const std::vector< std::size_t > &): n/a
+  - `error` (std::string *): Receives the reason on failure (I/O, invalid UTF-8, index).
+- Return: true on success.
+- Details: error Receives the reason on failure (I/O, invalid UTF-8, index). true on success.
+
 ### Phase1IntegrationTest
 
 #### `void SetUp() override`
-- Source: `tests/llm/test_ssm_plugin_interface.cpp`:404
+- Source: `tests/llm/test_ssm_plugin_interface.cpp`:507
 - Brief: n/a
 - Parameters: none
 
 ### RealEmbeddingsTest
 
 #### `void SetUp() override`
-- Source: `tests/llm/test_real_embeddings.cpp`:38
+- Source: `tests/llm/test_real_embeddings.cpp`:46
 - Brief: n/a
 - Parameters: none
 
 #### `void TearDown() override`
-- Source: `tests/llm/test_real_embeddings.cpp`:82
+- Source: `tests/llm/test_real_embeddings.cpp`:89
 - Brief: n/a
 - Parameters: none
 
 ### RecordingAdapterApplyService
 
 #### `bool applyAdapter(const std::string &adapter_id, const std::string &, float) override`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:128
+- Source: `tests/llm/test_ai_orchestrator.cpp`:194
 - Brief: n/a
 - Parameters:
   - `adapter_id` (const std::string &): n/a
@@ -3553,24 +5850,31 @@ Status: active
   - `<unnamed>` (float): n/a
 
 #### `bool canSwitch() const override`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:140
+- Source: `tests/llm/test_ai_orchestrator.cpp`:206
 - Brief: n/a
 - Parameters: none
 
 #### `std::string currentAdapter() const override`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:136
+- Source: `tests/llm/test_ai_orchestrator.cpp`:202
+- Brief: n/a
+- Parameters: none
+
+### SSMStateFixtureTest
+
+#### `void SetUp() override`
+- Source: `tests/llm/test_ssm_plugin_interface.cpp`:289
 - Brief: n/a
 - Parameters: none
 
 ### SSMStateStoreTest
 
 #### `void SetUp() override`
-- Source: `tests/llm/test_ssm_plugin_interface.cpp`:107
+- Source: `tests/llm/test_ssm_plugin_interface.cpp`:198
 - Brief: n/a
 - Parameters: none
 
 #### `SSMStateSnapshot makeSnapshot(const std::string &fp, uint64_t seq, core::HLCTimestamp ts)`
-- Source: `tests/llm/test_ssm_plugin_interface.cpp`:113
+- Source: `tests/llm/test_ssm_plugin_interface.cpp`:204
 - Brief: n/a
 - Parameters:
   - `fp` (const std::string &): n/a
@@ -3613,14 +5917,14 @@ Status: active
 ### ScopedEnv
 
 #### `ScopedEnv(const char *name, const char *value)`
-- Source: `tests/llm/test_llm_model_path_traversal.cpp`:36
+- Source: `tests/llm/test_llm_model_path_traversal.cpp`:37
 - Brief: n/a
 - Parameters:
   - `name` (const char *): n/a
   - `value` (const char *): n/a
 
 #### `~ScopedEnv()`
-- Source: `tests/llm/test_llm_model_path_traversal.cpp`:43
+- Source: `tests/llm/test_llm_model_path_traversal.cpp`:44
 - Brief: n/a
 - Parameters: none
 
@@ -3760,13 +6064,13 @@ Status: active
   - `other` (SimAllocGuard &&): n/a
 
 #### `SimAllocGuard(const SimAllocGuard &)=delete`
-- Source: `tests/llm/test_llm_phase2_critical_gaps.cpp`:74
+- Source: `tests/llm/test_llm_phase1_hardening.cpp`:75
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const SimAllocGuard &): n/a
 
 #### `SimAllocGuard(const SimAllocGuard &)=delete`
-- Source: `tests/llm/test_llm_phase1_hardening.cpp`:75
+- Source: `tests/llm/test_llm_phase2_critical_gaps.cpp`:74
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const SimAllocGuard &): n/a
@@ -3778,13 +6082,13 @@ Status: active
   - `<unnamed>` (const SimAllocGuard &): n/a
 
 #### `SimAllocGuard(std::ptrdiff_t units=1)`
-- Source: `tests/llm/test_llm_phase2_critical_gaps.cpp`:52
+- Source: `tests/llm/test_llm_phase1_hardening.cpp`:48
 - Brief: n/a
 - Parameters:
   - `units` (std::ptrdiff_t): n/a
 
 #### `SimAllocGuard(std::ptrdiff_t units=1)`
-- Source: `tests/llm/test_llm_phase1_hardening.cpp`:48
+- Source: `tests/llm/test_llm_phase2_critical_gaps.cpp`:52
 - Brief: n/a
 - Parameters:
   - `units` (std::ptrdiff_t): n/a
@@ -3814,13 +6118,13 @@ Status: active
   - `other` (SimAllocGuard &&): n/a
 
 #### `SimAllocGuard & operator=(const SimAllocGuard &)=delete`
-- Source: `tests/llm/test_llm_phase2_critical_gaps.cpp`:75
+- Source: `tests/llm/test_llm_phase1_hardening.cpp`:76
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const SimAllocGuard &): n/a
 
 #### `SimAllocGuard & operator=(const SimAllocGuard &)=delete`
-- Source: `tests/llm/test_llm_phase1_hardening.cpp`:76
+- Source: `tests/llm/test_llm_phase2_critical_gaps.cpp`:75
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const SimAllocGuard &): n/a
@@ -3842,12 +6146,12 @@ Status: active
 - Parameters: none
 
 #### `~SimAllocGuard()`
-- Source: `tests/llm/test_llm_phase2_critical_gaps.cpp`:55
+- Source: `tests/llm/test_llm_phase1_hardening.cpp`:52
 - Brief: n/a
 - Parameters: none
 
 #### `~SimAllocGuard()`
-- Source: `tests/llm/test_llm_phase1_hardening.cpp`:52
+- Source: `tests/llm/test_llm_phase2_critical_gaps.cpp`:55
 - Brief: n/a
 - Parameters: none
 
@@ -4081,6 +6385,42 @@ Status: active
 - Brief: n/a
 - Parameters: none
 
+### StreamingHandler
+
+#### `std::string formatChunkedData(const std::string &data)`
+- Source: `include/llm/streaming_handler.h`:41
+- Brief: Format Chunked Data.
+- Parameters:
+  - `data` (const std::string &): Input parameter.
+- Return: Return value.
+- Details: data Input parameter. Return value. data Input parameter. Return value. Calls: size(), str().
+
+#### `std::string formatDoneEvent(const std::string &request_id)`
+- Source: `include/llm/streaming_handler.h`:34
+- Brief: Format Done Event.
+- Parameters:
+  - `request_id` (const std::string &): Identifier of the request.
+- Return: Return value.
+- Details: request_id Identifier of the request. Return value.
+
+#### `std::string formatSseEvent(const std::string &token, const std::string &request_id, size_t index, bool done=false)`
+- Source: `include/llm/streaming_handler.h`:23
+- Brief: ═══════════════════════════════════════════════════════════ StreamingHandler — public static methods ═══════════════════════════════════════════════════════════
+- Parameters:
+  - `token` (const std::string &): Input parameter.
+  - `request_id` (const std::string &): Identifier of the request.
+  - `index` (size_t): Input parameter.
+  - `done` (bool): Input parameter.
+- Return: Return value.
+- Details: token Input parameter. request_id Identifier of the request. index Input parameter. done Input parameter. Return value.
+
+#### `std::function< void(const std::string &)> makeStreamCallback(std::function< void(const std::string &)> sink, const std::string &request_id)`
+- Source: `include/llm/streaming_handler.h`:43
+- Brief: n/a
+- Parameters:
+  - `sink` (std::function< void(const std::string &)>): n/a
+  - `request_id` (const std::string &): n/a
+
 ### StressAdapterRegistry
 
 #### `uint64_t liveCount() const noexcept`
@@ -4123,75 +6463,75 @@ Status: active
 ### StubDecomposerPlugin
 
 #### `StubDecomposerPlugin(const std::string &resp="")`
-- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:51
+- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:55
 - Brief: n/a
 - Parameters:
   - `resp` (const std::string &): n/a
 
 #### `std::vector< float > embed(const std::string &) override`
-- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:63
+- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:67
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
 
 #### `std::vector< uint8_t > exportLoRA(const std::string &) override`
-- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:80
+- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:87
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
 
-#### `InferenceResponse generate(const InferenceRequest &) override`
-- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:66
+#### `InferenceResponse generate(const InferenceRequest &req) override`
+- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:70
 - Brief: n/a
 - Parameters:
-  - `<unnamed>` (const InferenceRequest &): n/a
+  - `req` (const InferenceRequest &): n/a
 
 #### `InferenceResponse generateRAG(const RAGContext &, const InferenceRequest &req) override`
-- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:82
+- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:89
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const RAGContext &): n/a
   - `req` (const InferenceRequest &): n/a
 
 #### `LLMCapabilities getCapabilities() const override`
-- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:64
+- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:68
 - Brief: n/a
 - Parameters: none
 
 #### `json getMemoryStats() const override`
-- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:78
+- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:85
 - Brief: n/a
 - Parameters: none
 
 #### `std::optional< ModelInfo > getModelInfo() const override`
-- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:56
+- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:60
 - Brief: n/a
 - Parameters: none
 
 #### `json getPerformanceStats() const override`
-- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:79
+- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:86
 - Brief: n/a
 - Parameters: none
 
 #### `bool importLoRA(const std::string &, const std::vector< uint8_t > &) override`
-- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:81
+- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:88
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
   - `<unnamed>` (const std::vector< uint8_t > &): n/a
 
 #### `bool isModelLoaded() const override`
-- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:62
+- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:66
 - Brief: n/a
 - Parameters: none
 
 #### `std::vector< LoRAInfo > listLoRAs() const override`
-- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:77
+- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:84
 - Brief: n/a
 - Parameters: none
 
 #### `bool loadLoRA(const std::string &, const std::string &, float) override`
-- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:76
+- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:83
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
@@ -4199,20 +6539,20 @@ Status: active
   - `<unnamed>` (float): n/a
 
 #### `bool loadModel(const std::string &, const json &) override`
-- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:54
+- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:58
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
   - `<unnamed>` (const json &): n/a
 
 #### `bool unloadLoRA(const std::string &) override`
-- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:75
+- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:82
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
 
 #### `void unloadModel() override`
-- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:55
+- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:59
 - Brief: Unload Model.
 - Parameters: none
 
@@ -4391,17 +6731,10 @@ Status: active
 - Brief: n/a
 - Parameters: none
 
-### SSMStateFixtureTest
-
-#### `void SetUp() override`
-- Source: `tests/llm/test_ssm_plugin_interface.cpp`
-- Brief: test-local state fixture setup
-- Parameters: none
-
 ### ThrowingAdapterCandidateProvider
 
 #### `AdapterSelectionResult selectCandidates(const AdapterSelectionInput &) const override`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:108
+- Source: `tests/llm/test_ai_orchestrator.cpp`:174
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const AdapterSelectionInput &): n/a
@@ -4429,12 +6762,12 @@ Status: active
 - Parameters: none
 
 #### `void TearDown() override`
-- Source: `tests/llm/test_llm_tinyllama_inference.cpp`:98
+- Source: `tests/llm/test_llm_tinyllama_inference.cpp`:99
 - Brief: n/a
 - Parameters: none
 
 #### `void skipIfNoModel()`
-- Source: `tests/llm/test_llm_tinyllama_inference.cpp`:103
+- Source: `tests/llm/test_llm_tinyllama_inference.cpp`:104
 - Brief: Skip test if no model available.
 - Parameters: none
 
@@ -5118,13 +7451,6 @@ Status: active
 - Brief: n/a
 - Parameters: none
 
-### bench_llm_inference_performance.cpp
-
-#### `BENCHMARK_MAIN()`
-- Source: `benchmarks/llm/bench_llm_inference_performance.cpp`:559
-- Brief: n/a
-- Parameters: none
-
 ### bench_llm_infrastructure.cpp
 
 #### `BENCHMARK(BM_BackendAutoDetect)`
@@ -5303,198 +7629,198 @@ Status: active
 ### bench_llm_judge_integration.cpp
 
 #### `BENCHMARK(BM_BatchEvaluation_100Inputs) -> Unit(benchmark::kMillisecond)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:421
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:415
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_BatchEvaluation_100Inputs): n/a
 
 #### `BENCHMARK(BM_BatchEvaluation_10Inputs) -> Unit(benchmark::kMillisecond)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:394
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:388
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_BatchEvaluation_10Inputs): n/a
 
 #### `BENCHMARK(BM_ConfigurationRetrieval) -> Unit(benchmark::kNanosecond)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:221
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:215
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_ConfigurationRetrieval): n/a
 
 #### `BENCHMARK(BM_ConfigurationUpdate) -> Unit(benchmark::kNanosecond)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:209
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:203
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_ConfigurationUpdate): n/a
 
 #### `BENCHMARK(BM_CustomInferenceFast) -> Unit(benchmark::kMillisecond)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:143
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:137
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_CustomInferenceFast): n/a
 
 #### `BENCHMARK(BM_CustomInferenceSlow) -> Unit(benchmark::kMillisecond)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:163
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:157
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_CustomInferenceSlow): n/a
 
 #### `BENCHMARK(BM_EvaluateCoherence) -> Unit(benchmark::kMillisecond)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:363
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:357
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_EvaluateCoherence): n/a
 
 #### `BENCHMARK(BM_EvaluateCompleteness) -> Unit(benchmark::kMillisecond)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:346
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:340
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_EvaluateCompleteness): n/a
 
 #### `BENCHMARK(BM_EvaluateFaithfulness) -> Unit(benchmark::kMillisecond)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:312
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:306
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_EvaluateFaithfulness): n/a
 
 #### `BENCHMARK(BM_EvaluateRelevance) -> Unit(benchmark::kMillisecond)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:329
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:323
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_EvaluateRelevance): n/a
 
 #### `BENCHMARK(BM_InferenceFunctionOverhead) -> Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:187
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:181
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_InferenceFunctionOverhead): n/a
 
 #### `BENCHMARK(BM_MockModeCheck) -> Unit(benchmark::kNanosecond)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:233
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:227
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_MockModeCheck): n/a
 
 #### `BENCHMARK(BM_MockModeEvaluation) -> Unit(benchmark::kMillisecond)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:95
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:89
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_MockModeEvaluation): n/a
 
 #### `BENCHMARK(BM_MockModeMultipleDimensions) -> Unit(benchmark::kMillisecond)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:119
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:113
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_MockModeMultipleDimensions): n/a
 
 #### `BENCHMARK(BM_RetryMechanism_SingleRetry) -> Unit(benchmark::kMillisecond)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:291
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:285
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_RetryMechanism_SingleRetry): n/a
 
 #### `BENCHMARK(BM_RetryMechanism_Success) -> Unit(benchmark::kMillisecond)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:260
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:254
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_RetryMechanism_Success): n/a
 
 #### `BENCHMARK_MAIN()`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:423
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:417
 - Brief: n/a
 - Parameters: none
 
 #### `void BM_BatchEvaluation_100Inputs(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:396
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:390
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_BatchEvaluation_10Inputs(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:369
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:363
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_ConfigurationRetrieval(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:211
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:205
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_ConfigurationUpdate(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:193
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:187
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_CustomInferenceFast(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:125
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:119
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_CustomInferenceSlow(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:145
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:139
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_EvaluateCoherence(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:348
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:342
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_EvaluateCompleteness(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:331
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:325
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_EvaluateFaithfulness(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:297
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:291
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_EvaluateRelevance(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:314
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:308
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_InferenceFunctionOverhead(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:165
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:159
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_MockModeCheck(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:223
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:217
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_MockModeEvaluation(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:78
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:72
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_MockModeMultipleDimensions(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:97
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:91
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_RetryMechanism_SingleRetry(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:262
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:256
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_RetryMechanism_Success(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:239
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:233
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
@@ -5505,7 +7831,7 @@ Status: active
 - Parameters: none
 
 #### `std::string fastInferenceFunction(const std::string &prompt)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:63
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:57
 - Brief: n/a
 - Parameters:
   - `prompt` (const std::string &): n/a
@@ -5517,7 +7843,7 @@ Status: active
   - `prompt` (const std::string &): n/a
 
 #### `std::string slowInferenceFunction(const std::string &prompt)`
-- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:68
+- Source: `benchmarks/llm/bench_llm_judge_integration.cpp`:62
 - Brief: n/a
 - Parameters:
   - `prompt` (const std::string &): n/a
@@ -5525,30 +7851,30 @@ Status: active
 ### bench_llm_raid_pipeline.cpp
 
 #### `Arg(1) -> Arg(8) ->Arg(16) ->Arg(32) ->Arg(64) ->Unit(benchmark::kMillisecond)`
-- Source: `benchmarks/llm/bench_llm_raid_pipeline.cpp`:524
+- Source: `benchmarks/llm/bench_llm_raid_pipeline.cpp`:731
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (1): n/a
 
 #### `BENCHMARK_MAIN()`
-- Source: `benchmarks/llm/bench_llm_raid_pipeline.cpp`:531
+- Source: `benchmarks/llm/bench_llm_raid_pipeline.cpp`:738
 - Brief: n/a
 - Parameters: none
 
 #### `void BM_BatchFanOut_LatencyScaling(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_llm_raid_pipeline.cpp`:484
+- Source: `benchmarks/llm/bench_llm_raid_pipeline.cpp`:691
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_DomainRouting_OverheadPerRequest(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_llm_raid_pipeline.cpp`:454
+- Source: `benchmarks/llm/bench_llm_raid_pipeline.cpp`:660
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
-#### `Iterations(100 '000) -> Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/llm/bench_llm_raid_pipeline.cpp`:468
+#### `Iterations(100 '000) -> UseRealTime() ->Unit(benchmark::kMicrosecond)`
+- Source: `benchmarks/llm/bench_llm_raid_pipeline.cpp`:674
 - Brief: n/a
 - Parameters:
   - `000` (100 '): n/a
@@ -5556,126 +7882,137 @@ Status: active
 ### bench_llm_real_models.cpp
 
 #### `BENCHMARK(BM_LLM_NotEnabled)`
-- Source: `benchmarks/llm/bench_llm_real_models.cpp`:250
+- Source: `benchmarks/llm/bench_llm_real_models.cpp`:362
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_LLM_NotEnabled): n/a
 
 #### `BENCHMARK_MAIN()`
-- Source: `benchmarks/llm/bench_llm_real_models.cpp`:255
+- Source: `benchmarks/llm/bench_llm_real_models.cpp`:367
 - Brief: n/a
 - Parameters: none
 
 #### `void BM_LLM_NotEnabled(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_llm_real_models.cpp`:246
+- Source: `benchmarks/llm/bench_llm_real_models.cpp`:358
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `std::string getModelPath()`
-- Source: `benchmarks/llm/bench_llm_real_models.cpp`:17
+- Source: `benchmarks/llm/bench_llm_real_models.cpp`:23
+- Brief: n/a
+- Parameters: none
+
+#### `bool hasExplicitModelConfiguration()`
+- Source: `benchmarks/llm/bench_llm_real_models.cpp`:16
 - Brief: n/a
 - Parameters: none
 
 ### bench_llm_response_cache.cpp
 
 #### `BENCHMARK(BM_CacheConcurrentAccess) -> Threads(1) ->Threads(2) ->Threads(4) ->Threads(8)`
-- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:230
+- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:276
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_CacheConcurrentAccess): n/a
 
 #### `BENCHMARK(BM_CacheGetExactHit)`
-- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:85
+- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:102
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_CacheGetExactHit): n/a
 
 #### `BENCHMARK(BM_CacheGetMiss)`
-- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:144
+- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:165
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_CacheGetMiss): n/a
 
 #### `BENCHMARK(BM_CacheGetSemanticMatch)`
-- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:116
+- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:135
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_CacheGetSemanticMatch): n/a
 
 #### `BENCHMARK(BM_CacheLRUEviction)`
-- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:200
+- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:225
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_CacheLRUEviction): n/a
 
 #### `BENCHMARK(BM_CacheMixedWorkload)`
-- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:179
+- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:202
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_CacheMixedWorkload): n/a
 
 #### `BENCHMARK(BM_CachePut)`
-- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:57
+- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:72
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_CachePut): n/a
 
 #### `BENCHMARK_MAIN()`
-- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:232
+- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:278
 - Brief: n/a
 - Parameters: none
 
 #### `void BM_CacheConcurrentAccess(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:203
+- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:248
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_CacheGetExactHit(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:60
+- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:75
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_CacheGetMiss(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:119
+- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:138
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_CacheGetSemanticMatch(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:88
+- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:105
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_CacheLRUEviction(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:182
+- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:205
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_CacheMixedWorkload(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:147
+- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:168
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_CachePut(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:39
+- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:52
+- Brief: n/a
+- Parameters:
+  - `state` (benchmark::State &): n/a
+
+#### `std::unique_ptr< themis::bench::ScopedBenchmarkDirectory > createDirectory(benchmark::State &state)`
+- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:41
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `InferenceResponse createResponse(const std::string &text)`
-- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:28
+- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:30
 - Brief: n/a
 - Parameters:
   - `text` (const std::string &): n/a
 
 #### `std::string generatePrompt(int id, int variation=0)`
-- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:21
+- Source: `benchmarks/llm/bench_llm_response_cache.cpp`:23
 - Brief: n/a
 - Parameters:
   - `id` (int): n/a
@@ -5690,91 +8027,91 @@ Status: active
 
 ### bench_lora_framework.cpp
 
-#### `BENCHMARK(BM_Orchestrator_GetStats)`
-- Source: `benchmarks/llm/bench_lora_framework.cpp`:208
+#### `BENCHMARK(BM_Orchestrator_GetStats) -> UseRealTime()`
+- Source: `benchmarks/llm/bench_lora_framework.cpp`:269
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_Orchestrator_GetStats): n/a
 
-#### `BENCHMARK(BM_Orchestrator_HealthCheck)`
-- Source: `benchmarks/llm/bench_lora_framework.cpp`:192
+#### `BENCHMARK(BM_Orchestrator_HealthCheck) -> UseRealTime()`
+- Source: `benchmarks/llm/bench_lora_framework.cpp`:252
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_Orchestrator_HealthCheck): n/a
 
-#### `BENCHMARK(BM_Storage_ListAdapters) -> Range(10, 1000)`
-- Source: `benchmarks/llm/bench_lora_framework.cpp`:139
+#### `BENCHMARK(BM_Storage_ListAdapters) -> Range(10, 1000) ->UseRealTime()`
+- Source: `benchmarks/llm/bench_lora_framework.cpp`:178
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_Storage_ListAdapters): n/a
 
-#### `BENCHMARK(BM_Storage_LoadMetadata) -> Range(1, 128)`
-- Source: `benchmarks/llm/bench_lora_framework.cpp`:120
+#### `BENCHMARK(BM_Storage_LoadMetadata) -> Range(1, 128) ->UseRealTime()`
+- Source: `benchmarks/llm/bench_lora_framework.cpp`:150
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_Storage_LoadMetadata): n/a
 
-#### `BENCHMARK(BM_Storage_SaveAdapter_64KB)`
-- Source: `benchmarks/llm/bench_lora_framework.cpp`:98
+#### `BENCHMARK(BM_Storage_SaveAdapter_64KB) -> UseRealTime()`
+- Source: `benchmarks/llm/bench_lora_framework.cpp`:120
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_Storage_SaveAdapter_64KB): n/a
 
-#### `BENCHMARK(BM_Training_Batch_4x16)`
-- Source: `benchmarks/llm/bench_lora_framework.cpp`:176
+#### `BENCHMARK(BM_Training_Batch_4x16) -> UseRealTime()`
+- Source: `benchmarks/llm/bench_lora_framework.cpp`:235
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_Training_Batch_4x16): n/a
 
-#### `BENCHMARK(BM_Training_OnTheFly_8Samples)`
-- Source: `benchmarks/llm/bench_lora_framework.cpp`:155
+#### `BENCHMARK(BM_Training_OnTheFly_8Samples) -> UseRealTime()`
+- Source: `benchmarks/llm/bench_lora_framework.cpp`:204
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_Training_OnTheFly_8Samples): n/a
 
 #### `BENCHMARK_MAIN()`
-- Source: `benchmarks/llm/bench_lora_framework.cpp`:210
+- Source: `benchmarks/llm/bench_lora_framework.cpp`:271
 - Brief: n/a
 - Parameters: none
 
 #### `void BM_Orchestrator_GetStats(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_lora_framework.cpp`:194
+- Source: `benchmarks/llm/bench_lora_framework.cpp`:254
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_Orchestrator_HealthCheck(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_lora_framework.cpp`:178
+- Source: `benchmarks/llm/bench_lora_framework.cpp`:237
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_Storage_ListAdapters(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_lora_framework.cpp`:122
+- Source: `benchmarks/llm/bench_lora_framework.cpp`:152
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_Storage_LoadMetadata(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_lora_framework.cpp`:100
+- Source: `benchmarks/llm/bench_lora_framework.cpp`:122
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_Storage_SaveAdapter_64KB(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_lora_framework.cpp`:84
+- Source: `benchmarks/llm/bench_lora_framework.cpp`:102
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_Training_Batch_4x16(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_lora_framework.cpp`:157
+- Source: `benchmarks/llm/bench_lora_framework.cpp`:206
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_Training_OnTheFly_8Samples(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_lora_framework.cpp`:141
+- Source: `benchmarks/llm/bench_lora_framework.cpp`:180
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
@@ -5788,241 +8125,239 @@ Status: active
 
 ### bench_lora_training.cpp
 
-#### `BENCHMARK(BM_AttentionLoRA_Backward) -> Range(256, 4096) ->Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:270
+#### `Args({1, 4096}) -> Args({4096, 1}) ->Unit(benchmark::kMicrosecond) ->UseRealTime() ->Iterations(gates::ITERATIONS)`
+- Source: `benchmarks/llm/bench_lora_training.cpp`:339
 - Brief: n/a
 - Parameters:
-  - `<unnamed>` (BM_AttentionLoRA_Backward): n/a
-
-#### `BENCHMARK(BM_AttentionLoRA_Construction) -> Range(256, 4096) ->Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:114
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (BM_AttentionLoRA_Construction): n/a
-
-#### `BENCHMARK(BM_AttentionLoRA_Forward) -> Range(256, 4096) ->Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:190
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (BM_AttentionLoRA_Forward): n/a
+  - `<unnamed>` ({1, 4096}): n/a
 
 #### `BENCHMARK(BM_Compare_LoRAvsFullFinetuning) -> Range(256, 4096)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:385
+- Source: `benchmarks/llm/bench_lora_training.cpp`:529
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_Compare_LoRAvsFullFinetuning): n/a
 
 #### `BENCHMARK(BM_CompositePattern_Overhead) -> Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:424
+- Source: `benchmarks/llm/bench_lora_training.cpp`:568
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_CompositePattern_Overhead): n/a
 
 #### `BENCHMARK(BM_Concurrent_AdapterTraining) -> Unit(benchmark::kMillisecond)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:549
+- Source: `benchmarks/llm/bench_lora_training.cpp`:689
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_Concurrent_AdapterTraining): n/a
 
-#### `BENCHMARK(BM_Extended_TrainingSession_1000Steps) -> Unit(benchmark::kMillisecond)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:493
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (BM_Extended_TrainingSession_1000Steps): n/a
-
 #### `BENCHMARK(BM_LargeBatchTraining_MemoryPressure) -> Args({64}) ->Args({128}) ->Args({256}) ->Unit(benchmark::kMillisecond)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:593
+- Source: `benchmarks/llm/bench_lora_training.cpp`:733
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_LargeBatchTraining_MemoryPressure): n/a
 
-#### `BENCHMARK(BM_LoRALayer_Backward) -> Range(256, 4096) ->Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:245
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (BM_LoRALayer_Backward): n/a
-
-#### `BENCHMARK(BM_LoRALayer_Construction) -> Range(256, 4096) ->Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:90
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (BM_LoRALayer_Construction): n/a
-
-#### `BENCHMARK(BM_LoRALayer_Forward) -> Range(256, 4096) ->Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:165
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (BM_LoRALayer_Forward): n/a
-
 #### `BENCHMARK(BM_LoRALayer_MemoryUsage) -> Range(256, 4096) ->Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:364
+- Source: `benchmarks/llm/bench_lora_training.cpp`:508
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_LoRALayer_MemoryUsage): n/a
 
 #### `BENCHMARK(BM_LoRALayer_ParameterAccess) -> Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:326
+- Source: `benchmarks/llm/bench_lora_training.cpp`:470
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_LoRALayer_ParameterAccess): n/a
 
 #### `BENCHMARK(BM_LoRALayer_ParameterCount) -> Range(256, 4096) ->Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:313
+- Source: `benchmarks/llm/bench_lora_training.cpp`:457
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_LoRALayer_ParameterCount): n/a
 
 #### `BENCHMARK(BM_LoRALayer_RankImpact) -> Range(4, 64)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:402
+- Source: `benchmarks/llm/bench_lora_training.cpp`:546
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_LoRALayer_RankImpact): n/a
 
-#### `BENCHMARK(BM_Sequential_Backward) -> Range(1, 16) ->Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:298
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (BM_Sequential_Backward): n/a
-
-#### `BENCHMARK(BM_Sequential_Construction) -> Range(1, 16) ->Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:138
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (BM_Sequential_Construction): n/a
-
-#### `BENCHMARK(BM_Sequential_Forward) -> Range(1, 16) ->Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:218
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (BM_Sequential_Forward): n/a
-
 #### `BENCHMARK(BM_Sequential_ParameterCollection) -> Range(1, 16) ->Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:341
+- Source: `benchmarks/llm/bench_lora_training.cpp`:485
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_Sequential_ParameterCollection): n/a
 
 #### `BENCHMARK_MAIN()`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:596
+- Source: `benchmarks/llm/bench_lora_training.cpp`:736
 - Brief: n/a
 - Parameters: none
 
 #### `void BM_AttentionLoRA_Backward(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:247
+- Source: `benchmarks/llm/bench_lora_training.cpp`:375
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_AttentionLoRA_Construction(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:92
+- Source: `benchmarks/llm/bench_lora_training.cpp`:141
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_AttentionLoRA_Forward(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:167
+- Source: `benchmarks/llm/bench_lora_training.cpp`:256
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_Compare_LoRAvsFullFinetuning(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:366
+- Source: `benchmarks/llm/bench_lora_training.cpp`:510
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_CompositePattern_Overhead(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:406
+- Source: `benchmarks/llm/bench_lora_training.cpp`:550
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_Concurrent_AdapterTraining(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:499
+- Source: `benchmarks/llm/bench_lora_training.cpp`:639
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 - Details: Phase 5 hardening: Measure concurrent adapter training Simulates training multiple adapters simultaneously (4 adapters)
 
 #### `void BM_Extended_TrainingSession_1000Steps(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:432
+- Source: `benchmarks/llm/bench_lora_training.cpp`:575
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
-- Details: Phase 5 hardening: Measure memory behavior during extended training without accumulation or leaks over 1000+ training steps
+- Details: Phase 5 hardening: Exercise an extended training workload over 1000 steps.
 
 #### `void BM_LargeBatchTraining_MemoryPressure(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:555
+- Source: `benchmarks/llm/bench_lora_training.cpp`:695
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 - Details: Phase 5 hardening: Memory pressure during large batch training Validates behavior with large batch sizes approaching GPU memory limits
 
 #### `void BM_LoRALayer_Backward(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:222
+- Source: `benchmarks/llm/bench_lora_training.cpp`:342
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_LoRALayer_Construction(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:67
+- Source: `benchmarks/llm/bench_lora_training.cpp`:103
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_LoRALayer_Forward(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:142
+- Source: `benchmarks/llm/bench_lora_training.cpp`:227
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_LoRALayer_MemoryUsage(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:345
+- Source: `benchmarks/llm/bench_lora_training.cpp`:489
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_LoRALayer_ParameterAccess(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:315
+- Source: `benchmarks/llm/bench_lora_training.cpp`:459
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_LoRALayer_ParameterCount(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:302
+- Source: `benchmarks/llm/bench_lora_training.cpp`:446
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_LoRALayer_RankImpact(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:389
+- Source: `benchmarks/llm/bench_lora_training.cpp`:533
+- Brief: n/a
+- Parameters:
+  - `state` (benchmark::State &): n/a
+
+#### `void BM_LoRA_BackwardComponents(benchmark::State &state)`
+- Source: `benchmarks/llm/bench_lora_training.cpp`:321
+- Brief: n/a
+- Parameters:
+  - `state` (benchmark::State &): n/a
+
+#### `void BM_LoRA_KaimingInitialization(benchmark::State &state)`
+- Source: `benchmarks/llm/bench_lora_training.cpp`:85
+- Brief: n/a
+- Parameters:
+  - `state` (benchmark::State &): n/a
+
+#### `void BM_LoRA_ZeroInitialization(benchmark::State &state)`
+- Source: `benchmarks/llm/bench_lora_training.cpp`:94
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_Sequential_Backward(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:272
+- Source: `benchmarks/llm/bench_lora_training.cpp`:408
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_Sequential_Construction(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:116
+- Source: `benchmarks/llm/bench_lora_training.cpp`:180
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_Sequential_Forward(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:192
+- Source: `benchmarks/llm/bench_lora_training.cpp`:285
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_Sequential_ParameterCollection(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:328
+- Source: `benchmarks/llm/bench_lora_training.cpp`:472
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
+
+#### `Range(1, 16) -> Unit(benchmark::kMicrosecond) ->Iterations(gates::CONSTRUCTION_ITERATIONS) ->UseManualTime()`
+- Source: `benchmarks/llm/bench_lora_training.cpp`:220
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (1): n/a
+  - `<unnamed>` (16): n/a
+
+#### `Range(256, 4096) -> Arg(768) ->Unit(benchmark::kMicrosecond) ->Iterations(gates::CONSTRUCTION_ITERATIONS)`
+- Source: `benchmarks/llm/bench_lora_training.cpp`:138
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (256): n/a
+  - `<unnamed>` (4096): n/a
+
+#### `Unit(benchmark::kMicrosecond) -> Iterations(gates::ITERATIONS)`
+- Source: `benchmarks/llm/bench_lora_training.cpp`:92
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (benchmark::kMicrosecond): n/a
+
+#### `Unit(benchmark::kMillisecond) -> UseManualTime()`
+- Source: `benchmarks/llm/bench_lora_training.cpp`:632
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (benchmark::kMillisecond): n/a
+
+#### `double averageNanoseconds(std::chrono::steady_clock::time_point start, std::chrono::steady_clock::time_point end, const benchmark::State &state)`
+- Source: `benchmarks/llm/bench_lora_training.cpp`:30
+- Brief: n/a
+- Parameters:
+  - `start` (std::chrono::steady_clock::time_point): n/a
+  - `end` (std::chrono::steady_clock::time_point): n/a
+  - `state` (const benchmark::State &): n/a
 
 ### bench_model_loading_from_themisdb.cpp
 
@@ -6623,94 +8958,95 @@ Status: active
 ### bench_rotary_embeddings.cpp
 
 #### `Arg(1) -> Arg(10) ->Arg(100) ->Arg(1000) ->Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/llm/bench_rotary_embeddings.cpp`:105
+- Source: `benchmarks/llm/bench_rotary_embeddings.cpp`:123
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (1): n/a
 
 #### `Arg(100) -> Arg(1000) ->Arg(10000) ->Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/llm/bench_rotary_embeddings.cpp`:325
+- Source: `benchmarks/llm/bench_rotary_embeddings.cpp`:334
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (100): n/a
 
 #### `Arg(128) -> Arg(256) ->Arg(512) ->Arg(1024) ->Arg(2048) ->Arg(4096) ->Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/llm/bench_rotary_embeddings.cpp`:36
+- Source: `benchmarks/llm/bench_rotary_embeddings.cpp`:54
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (128): n/a
 
 #### `BENCHMARK_MAIN()`
-- Source: `benchmarks/llm/bench_rotary_embeddings.cpp`:391
+- Source: `benchmarks/llm/bench_rotary_embeddings.cpp`:400
 - Brief: n/a
 - Parameters: none
 
 #### `void BM_RotaryEmbedding_BatchRotation(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_rotary_embeddings.cpp`:81
+- Source: `benchmarks/llm/bench_rotary_embeddings.cpp`:99
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_RotaryEmbedding_InverseRotation(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_rotary_embeddings.cpp`:48
+- Source: `benchmarks/llm/bench_rotary_embeddings.cpp`:66
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_RotaryEmbedding_RelationalRotation(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_rotary_embeddings.cpp`:115
+- Source: `benchmarks/llm/bench_rotary_embeddings.cpp`:133
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_RotaryEmbedding_RotationWithNormalization(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_rotary_embeddings.cpp`:362
+- Source: `benchmarks/llm/bench_rotary_embeddings.cpp`:371
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_RotaryEmbedding_SingleRotation(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_rotary_embeddings.cpp`:15
+- Source: `benchmarks/llm/bench_rotary_embeddings.cpp`:33
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_RotationConfig_ThetaCacheComputation(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_rotary_embeddings.cpp`:334
+- Source: `benchmarks/llm/bench_rotary_embeddings.cpp`:343
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_VectorIndex_AddWithRotation(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_rotary_embeddings.cpp`:187
+- Source: `benchmarks/llm/bench_rotary_embeddings.cpp`:202
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_VectorIndex_AddWithoutRotation(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_rotary_embeddings.cpp`:141
+- Source: `benchmarks/llm/bench_rotary_embeddings.cpp`:159
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_VectorIndex_SearchWithRotation(benchmark::State &state)`
-- Source: `benchmarks/llm/bench_rotary_embeddings.cpp`:252
+- Source: `benchmarks/llm/bench_rotary_embeddings.cpp`:264
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/llm/bench_rotary_embeddings.cpp`:135
+- Source: `benchmarks/llm/bench_rotary_embeddings.cpp`:153
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (benchmark::kMicrosecond): n/a
 
 ### gates
 
-#### `void report_gate_violation(const std::string &gate_name, double measured_us, double gate_us)`
-- Source: `benchmarks/llm/bench_lora_training.cpp`:55
+#### `void report_gate_violation(benchmark::State &state, const std::string &gate_name, double measured_us, double gate_us)`
+- Source: `benchmarks/llm/bench_lora_training.cpp`:69
 - Brief: n/a
 - Parameters:
+  - `state` (benchmark::State &): n/a
   - `gate_name` (const std::string &): n/a
   - `measured_us` (double): n/a
   - `gate_us` (double): n/a
@@ -6750,14 +9086,14 @@ Status: active
   - `grammar` (struct llama_grammar *): Input/output parameter.
   - `ctx` (const struct llama_context *): Input parameter.
   - `token` (int): Input parameter.
-- Details: grammar Input/output parameter. ctx Input parameter. token Input parameter. Calls: ensureGrammarAPIInitialized(), fn().
+- Details: grammar Input/output parameter. ctx Input parameter. token Input parameter. Calls: ensureGrammarAPIInitialized(), fn(). grammar Input/output parameter. ctx Input parameter. token Input parameter.
 
 #### `void llama_grammar_free(struct llama_grammar *grammar)`
 - Source: `src/llm/llama_grammar_adapter.cpp`:226
 - Brief: Llama grammar free.
 - Parameters:
   - `grammar` (struct llama_grammar *): Input/output parameter.
-- Details: grammar Input/output parameter. Calls: ensureGrammarAPIInitialized(), fn().
+- Details: grammar Input/output parameter. Calls: ensureGrammarAPIInitialized(), fn(). grammar Input/output parameter.
 
 #### `struct llama_grammar * llama_grammar_init(const struct llama_vocab *vocab, const char *grammar_str, const char *start_rule)`
 - Source: `src/llm/llama_grammar_adapter.cpp`:202
@@ -6767,7 +9103,7 @@ Status: active
   - `grammar_str` (const char *): Input parameter.
   - `start_rule` (const char *): Input parameter.
 - Return: Pointer to the result.
-- Details: vocab Input parameter. grammar_str Input parameter. start_rule Input parameter. Pointer to the result. Calls: ensureGrammarAPIInitialized(), spdlog::warn(), fn().
+- Details: vocab Input parameter. grammar_str Input parameter. start_rule Input parameter. Pointer to the result. Calls: ensureGrammarAPIInitialized(), spdlog::warn(), fn(). vocab Input parameter. grammar_str Input parameter. start_rule Input parameter. Pointer to the result.
 
 #### `void llama_grammar_sample(const struct llama_grammar *grammar, const struct llama_context *ctx, struct llama_token_data_array *candidates)`
 - Source: `src/llm/llama_grammar_adapter.cpp`:247
@@ -6776,7 +9112,7 @@ Status: active
   - `grammar` (const struct llama_grammar *): Input parameter.
   - `ctx` (const struct llama_context *): Input parameter.
   - `candidates` (struct llama_token_data_array *): Input/output parameter.
-- Details: grammar Input parameter. ctx Input parameter. candidates Input/output parameter. Calls: ensureGrammarAPIInitialized(), fn().
+- Details: grammar Input parameter. ctx Input parameter. candidates Input/output parameter. Calls: ensureGrammarAPIInitialized(), fn(). grammar Input parameter. ctx Input parameter. candidates Input/output parameter.
 
 #### `void themis_grammar_inject_api_functions(void *init_fn, void *free_fn, void *sample_fn, void *accept_fn)`
 - Source: `src/llm/llama_grammar_adapter.cpp`:297
@@ -6793,12 +9129,12 @@ Status: active
 - Brief: Themis llama grammar available.
 - Parameters: none
 - Return: True when the operation succeeds.
-- Details: True when the operation succeeds. Calls: ensureGrammarAPIInitialized().
+- Details: True when the operation succeeds. Calls: ensureGrammarAPIInitialized(). True when the operation succeeds.
 
 ### llama_lora_adapter.cpp
 
 #### `int llama_lora_adapter_clear(struct llama_context *ctx)`
-- Source: `src/llm/llama_lora_adapter.cpp`:390
+- Source: `src/llm/llama_lora_adapter.cpp`:396
 - Brief: Llama lora adapter clear.
 - Parameters:
   - `ctx` (struct llama_context *): Input/output parameter.
@@ -6806,14 +9142,14 @@ Status: active
 - Details: ctx Input/output parameter. Return value. Calls: ensureAPIInitialized(), spdlog::error(), lock(), find(), end(), std::move(), erase(), empty().
 
 #### `void llama_lora_adapter_free(void *adapter)`
-- Source: `src/llm/llama_lora_adapter.cpp`:453
+- Source: `src/llm/llama_lora_adapter.cpp`:454
 - Brief: Llama lora adapter free.
 - Parameters:
   - `adapter` (void *): Input/output parameter.
 - Details: adapter Input/output parameter. adapter Input/output parameter. Calls: ensureAPIInitialized(), spdlog::warn(), spdlog::debug(), fn().
 
 #### `void * llama_lora_adapter_init(struct llama_model *model, const char *path_lora)`
-- Source: `src/llm/llama_lora_adapter.cpp`:251
+- Source: `src/llm/llama_lora_adapter.cpp`:257
 - Brief: Llama lora adapter init.
 - Parameters:
   - `model` (struct llama_model *): Input/output parameter.
@@ -6822,7 +9158,7 @@ Status: active
 - Details: model Input/output parameter. path_lora Input parameter. Pointer to the result. model Input/output parameter. path_lora Input parameter. Pointer to the result. Calls: ensureAPIInitialized(), spdlog::error(), spdlog::info(), fn().
 
 #### `int llama_lora_adapter_remove(struct llama_context *ctx, void *adapter)`
-- Source: `src/llm/llama_lora_adapter.cpp`:333
+- Source: `src/llm/llama_lora_adapter.cpp`:339
 - Brief: Llama lora adapter remove.
 - Parameters:
   - `ctx` (struct llama_context *): Input/output parameter.
@@ -6831,7 +9167,7 @@ Status: active
 - Details: ctx Input/output parameter. adapter Input/output parameter. Return value. Calls: ensureAPIInitialized(), set_fn(), spdlog::error(), spdlog::debug(), fn(), lock(), find(), end().
 
 #### `int llama_lora_adapter_set(struct llama_context *ctx, int adapter_index, float scale)`
-- Source: `src/llm/llama_lora_adapter.cpp`:499
+- Source: `src/llm/llama_lora_adapter.cpp`:500
 - Brief: Llama lora adapter set.
 - Parameters:
   - `ctx` (struct llama_context *): Input/output parameter.
@@ -6841,7 +9177,7 @@ Status: active
 - Details: ctx Input/output parameter. adapter_index Input parameter. scale Input parameter. Return value. Calls: ensureAPIInitialized(), spdlog::error(), spdlog::debug(), fn().
 
 #### `int llama_lora_adapter_set_path(struct llama_context *ctx, const char *adapter_path)`
-- Source: `src/llm/llama_lora_adapter.cpp`:198
+- Source: `src/llm/llama_lora_adapter.cpp`:204
 - Brief: Llama lora adapter set path.
 - Parameters:
   - `ctx` (struct llama_context *): Input/output parameter.
@@ -6850,7 +9186,7 @@ Status: active
 - Details: ctx Input/output parameter. adapter_path Path to the adapter. Return value. Calls: ensureAPIInitialized(), spdlog::error(), llama_get_model(), llama_lora_adapter_init(), llama_lora_adapter_set_with_scale(), llama_lora_adapter_free(), lock(), push_back().
 
 #### `int llama_lora_adapter_set_with_scale(struct llama_context *ctx, void *adapter, float scale)`
-- Source: `src/llm/llama_lora_adapter.cpp`:295
+- Source: `src/llm/llama_lora_adapter.cpp`:301
 - Brief: Llama lora adapter set with scale.
 - Parameters:
   - `ctx` (struct llama_context *): Input/output parameter.
@@ -6860,14 +9196,14 @@ Status: active
 - Details: ctx Input/output parameter. adapter Input/output parameter. scale Input parameter. Return value. ctx Input/output parameter. adapter Input/output parameter. scale Input parameter. Return value. Calls: ensureAPIInitialized(), spdlog::error(), spdlog::debug(), fn().
 
 #### `bool themis_llama_lora_available()`
-- Source: `src/llm/llama_lora_adapter.cpp`:483
+- Source: `src/llm/llama_lora_adapter.cpp`:484
 - Brief: Themis llama lora available.
 - Parameters: none
 - Return: True when the operation succeeds.
 - Details: True when the operation succeeds. Calls: ensureAPIInitialized().
 
 #### `void themis_lora_inject_api_functions(void *init_fn, void *set_fn, void *remove_fn, void *clear_fn, void *free_fn)`
-- Source: `src/llm/llama_lora_adapter.cpp`:560
+- Source: `src/llm/llama_lora_adapter.cpp`:561
 - Brief: Themis lora inject api functions.
 - Parameters:
   - `init_fn` (void *): Input/output parameter.
@@ -6880,7 +9216,7 @@ Status: active
 ### llama_wrapper.cpp
 
 #### `void llama_grammar_accept(struct llama_grammar *grammar, const struct llama_context *ctx, int token)`
-- Source: `src/llm/llama_wrapper.cpp`:82
+- Source: `src/llm/llama_wrapper.cpp`:175
 - Brief: Llama grammar accept.
 - Parameters:
   - `grammar` (struct llama_grammar *): Input/output parameter.
@@ -6889,7 +9225,7 @@ Status: active
 - Details: grammar Input/output parameter. ctx Input parameter. token Input parameter. grammar Input/output parameter. ctx Input parameter. token Input parameter. Calls: ensureGrammarAPIInitialized(), fn().
 
 #### `void llama_grammar_sample(const struct llama_grammar *grammar, const struct llama_context *ctx, struct llama_token_data_array *candidates)`
-- Source: `src/llm/llama_wrapper.cpp`:75
+- Source: `src/llm/llama_wrapper.cpp`:168
 - Brief: Llama grammar sample.
 - Parameters:
   - `grammar` (const struct llama_grammar *): Input parameter.
@@ -6897,45 +9233,12 @@ Status: active
   - `candidates` (struct llama_token_data_array *): Input/output parameter.
 - Details: grammar Input parameter. ctx Input parameter. candidates Input/output parameter. grammar Input parameter. ctx Input parameter. candidates Input/output parameter. Calls: ensureGrammarAPIInitialized(), fn().
 
-#### `void llama_lora_adapter_free(void *adapter)`
-- Source: `src/llm/llama_wrapper.cpp`:59
-- Brief: Llama lora adapter free.
-- Parameters:
-  - `adapter` (void *): Input/output parameter.
-- Details: adapter Input/output parameter. adapter Input/output parameter. adapter Input/output parameter. Calls: ensureAPIInitialized(), spdlog::warn(), spdlog::debug(), fn().
-
-#### `void * llama_lora_adapter_init(struct llama_model *model, const char *path_lora)`
-- Source: `src/llm/llama_wrapper.cpp`:46
-- Brief: Llama lora adapter init.
-- Parameters:
-  - `model` (struct llama_model *): Input/output parameter.
-  - `path_lora` (const char *): Input parameter.
-- Return: Pointer to the result.
-- Details: model Input/output parameter. path_lora Input parameter. Pointer to the result. model Input/output parameter. path_lora Input parameter. Pointer to the result. model Input/output parameter. path_lora Input parameter. Pointer to the result. Calls: ensureAPIInitialized(), spdlog::error(), spdlog::info(), fn().
-
-#### `int llama_lora_adapter_set_with_scale(struct llama_context *ctx, void *adapter, float scale)`
-- Source: `src/llm/llama_wrapper.cpp`:54
-- Brief: Llama lora adapter set with scale.
-- Parameters:
-  - `ctx` (struct llama_context *): Input/output parameter.
-  - `adapter` (void *): Input/output parameter.
-  - `scale` (float): Input parameter.
-- Return: Return value.
-- Details: ctx Input/output parameter. adapter Input/output parameter. scale Input parameter. Return value. ctx Input/output parameter. adapter Input/output parameter. scale Input parameter. Return value. ctx Input/output parameter. adapter Input/output parameter. scale Input parameter. Return value. Calls: ensureAPIInitialized(), spdlog::error(), spdlog::debug(), fn().
-
 #### `bool themis_llama_grammar_available()`
-- Source: `src/llm/llama_wrapper.cpp`:87
+- Source: `src/llm/llama_wrapper.cpp`:180
 - Brief: Themis llama grammar available.
 - Parameters: none
 - Return: True when the operation succeeds.
-- Details: True when the operation succeeds. True when the operation succeeds. Calls: ensureGrammarAPIInitialized().
-
-#### `bool themis_llama_lora_available()`
-- Source: `src/llm/llama_wrapper.cpp`:64
-- Brief: Themis llama lora available.
-- Parameters: none
-- Return: True when the operation succeeds.
-- Details: True when the operation succeeds. True when the operation succeeds. Calls: ensureAPIInitialized().
+- Details: True when the operation succeeds. True when the operation succeeds. Calls: ensureGrammarAPIInitialized(). True when the operation succeeds.
 
 ### llm::AdapterDeploymentManager
 
@@ -7252,50 +9555,50 @@ Status: active
 - Parameters:
   - `<unnamed>` (1024): n/a
 
-#### `Arg(2) -> Arg(4) ->Arg(8) ->Iterations(10)`
+#### `Arg(2) -> Arg(4) ->Arg(8) ->Iterations(10) ->UseRealTime()`
 - Source: `benchmarks/llm/llm_bench.cpp`:464
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (2): n/a
 
-#### `BENCHMARK(BM_AsyncEngine_LatencyP99) -> Iterations(3)`
-- Source: `benchmarks/llm/llm_bench.cpp`:581
+#### `BENCHMARK(BM_AsyncEngine_LatencyP99) -> Iterations(3) ->UseRealTime()`
+- Source: `benchmarks/llm/llm_bench.cpp`:583
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_AsyncEngine_LatencyP99): n/a
 
-#### `BENCHMARK(BM_EnhancedEngine_LatencyP99) -> Iterations(3)`
-- Source: `benchmarks/llm/llm_bench.cpp`:686
+#### `BENCHMARK(BM_EnhancedEngine_LatencyP99) -> Iterations(3) ->UseRealTime()`
+- Source: `benchmarks/llm/llm_bench.cpp`:689
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_EnhancedEngine_LatencyP99): n/a
 
 #### `BENCHMARK(BM_FanOutFailureEnvelope_Aggregation) -> Arg(8) ->Arg(32) ->Arg(128) ->Arg(512)`
-- Source: `benchmarks/llm/llm_bench.cpp`:866
+- Source: `benchmarks/llm/llm_bench.cpp`:869
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_FanOutFailureEnvelope_Aggregation): n/a
 
-#### `BENCHMARK(BM_InferenceEngine_Standard) -> Iterations(10)`
+#### `BENCHMARK(BM_InferenceEngine_Standard) -> Iterations(10) ->UseRealTime()`
 - Source: `benchmarks/llm/llm_bench.cpp`:416
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_InferenceEngine_Standard): n/a
 
-#### `BENCHMARK(BM_OpenAICompatAdapter_BuildResponse) -> Iterations(1000)`
-- Source: `benchmarks/llm/llm_bench.cpp`:745
+#### `BENCHMARK(BM_OpenAICompatAdapter_BuildResponse) -> Iterations(1000) ->UseRealTime()`
+- Source: `benchmarks/llm/llm_bench.cpp`:748
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_OpenAICompatAdapter_BuildResponse): n/a
 
-#### `BENCHMARK(BM_OpenAICompatAdapter_ParseRequest) -> Iterations(1000)`
-- Source: `benchmarks/llm/llm_bench.cpp`:723
+#### `BENCHMARK(BM_OpenAICompatAdapter_ParseRequest) -> Iterations(1000) ->UseRealTime()`
+- Source: `benchmarks/llm/llm_bench.cpp`:726
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_OpenAICompatAdapter_ParseRequest): n/a
 
-#### `BENCHMARK(BM_OpenAICompatAdapter_RoundTrip) -> Iterations(1000)`
-- Source: `benchmarks/llm/llm_bench.cpp`:811
+#### `BENCHMARK(BM_OpenAICompatAdapter_RoundTrip) -> Iterations(1000) ->UseRealTime()`
+- Source: `benchmarks/llm/llm_bench.cpp`:814
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_OpenAICompatAdapter_RoundTrip): n/a
@@ -7313,36 +9616,36 @@ Status: active
   - `<unnamed>` (BM_SpeculativeDecoder_Verify_AllRejected): n/a
 
 #### `BENCHMARK_MAIN()`
-- Source: `benchmarks/llm/llm_bench.cpp`:872
+- Source: `benchmarks/llm/llm_bench.cpp`:875
 - Brief: n/a
 - Parameters: none
 
 #### `void BM_AsyncEngine_LatencyP99(benchmark::State &state)`
-- Source: `benchmarks/llm/llm_bench.cpp`:528
+- Source: `benchmarks/llm/llm_bench.cpp`:530
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_AsyncEngine_TokensPerSec(benchmark::State &state)`
-- Source: `benchmarks/llm/llm_bench.cpp`:477
+- Source: `benchmarks/llm/llm_bench.cpp`:478
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_EnhancedEngine_LatencyP99(benchmark::State &state)`
-- Source: `benchmarks/llm/llm_bench.cpp`:642
+- Source: `benchmarks/llm/llm_bench.cpp`:645
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_EnhancedEngine_TokensPerSec(benchmark::State &state)`
-- Source: `benchmarks/llm/llm_bench.cpp`:589
+- Source: `benchmarks/llm/llm_bench.cpp`:591
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_FanOutFailureEnvelope_Aggregation(benchmark::State &state)`
-- Source: `benchmarks/llm/llm_bench.cpp`:818
+- Source: `benchmarks/llm/llm_bench.cpp`:821
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
@@ -7360,19 +9663,19 @@ Status: active
   - `state` (benchmark::State &): n/a
 
 #### `void BM_OpenAICompatAdapter_BuildResponse(benchmark::State &state)`
-- Source: `benchmarks/llm/llm_bench.cpp`:727
+- Source: `benchmarks/llm/llm_bench.cpp`:730
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_OpenAICompatAdapter_ParseRequest(benchmark::State &state)`
-- Source: `benchmarks/llm/llm_bench.cpp`:697
+- Source: `benchmarks/llm/llm_bench.cpp`:700
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_OpenAICompatAdapter_RoundTrip(benchmark::State &state)`
-- Source: `benchmarks/llm/llm_bench.cpp`:751
+- Source: `benchmarks/llm/llm_bench.cpp`:754
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
@@ -7424,41 +9727,6 @@ Status: active
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (1): n/a
-
-### multi_lora_manager.cpp
-
-#### `void llama_lora_adapter_free(void *adapter)`
-- Source: `src/llm/multi_lora_manager.cpp`:44
-- Brief: Llama lora adapter free.
-- Parameters:
-  - `adapter` (void *): Input/output parameter.
-- Details: adapter Input/output parameter. adapter Input/output parameter. Calls: ensureAPIInitialized(), spdlog::warn(), spdlog::debug(), fn(). adapter Input/output parameter. adapter Input/output parameter. Calls: ensureAPIInitialized(), spdlog::warn(), spdlog::debug(), fn().
-
-#### `void * llama_lora_adapter_init(struct llama_model *model, const char *path_lora)`
-- Source: `src/llm/multi_lora_manager.cpp`:56
-- Brief: Llama lora adapter init.
-- Parameters:
-  - `model` (struct llama_model *): Input/output parameter.
-  - `path_lora` (const char *): Input parameter.
-- Return: Pointer to the result.
-- Details: model Input/output parameter. path_lora Input parameter. Pointer to the result. model Input/output parameter. path_lora Input parameter. Pointer to the result. Calls: ensureAPIInitialized(), spdlog::error(), spdlog::info(), fn(). model Input/output parameter. path_lora Input parameter. Pointer to the result. model Input/output parameter. path_lora Input parameter. Pointer to the result. Calls: ensureAPIInitialized(), spdlog::error(), spdlog::info(), fn().
-
-#### `int llama_lora_adapter_set(struct llama_context *ctx, void *adapter, float scale)`
-- Source: `src/llm/multi_lora_manager.cpp`:39
-- Brief: F1-3 fix: pass the adapter handle as a pointer (void*) rather than a pointer-to-int cast.
-- Parameters:
-  - `ctx` (struct llama_context *): Input/output parameter.
-  - `adapter` (void *): Input/output parameter.
-  - `scale` (float): Input parameter.
-- Return: Return value.
-- Details: ctx Input/output parameter. adapter Input/output parameter. scale Input parameter. Return value. On 64-bit platforms any heap address lies above INT_MAX so the old range-check always failed, permanently preventing LoRA activation in production.
-
-#### `bool themis_llama_lora_available()`
-- Source: `src/llm/multi_lora_manager.cpp`:49
-- Brief: Themis llama lora available.
-- Parameters: none
-- Return: True when the operation succeeds.
-- Details: True when the operation succeeds. True when the operation succeeds. Calls: ensureAPIInitialized().
 
 ### sampling_strategy.cpp
 
@@ -7801,501 +10069,543 @@ Status: active
 ### test_ai_orchestrator.cpp
 
 #### `TEST(AIOrchestrator_NoPluginTest, DefaultMode_MatchesPackDefault)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:656
+- Source: `tests/llm/test_ai_orchestrator.cpp`:801
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_NoPluginTest): n/a
   - `<unnamed>` (DefaultMode_MatchesPackDefault): n/a
 
 #### `TEST(AIOrchestrator_NoPluginTest, FindMode_ExistingMode)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:646
+- Source: `tests/llm/test_ai_orchestrator.cpp`:791
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_NoPluginTest): n/a
   - `<unnamed>` (FindMode_ExistingMode): n/a
 
-#### `TEST(AIOrchestrator_NoPluginTest, Run_AskMode_NoPlugin_ReturnsPlaceholder)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:682
+#### `TEST(AIOrchestrator_NoPluginTest, Run_AskMode_NoPlugin_ReturnsNotConfiguredError)`
+- Source: `tests/llm/test_ai_orchestrator.cpp`:827
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_NoPluginTest): n/a
-  - `<unnamed>` (Run_AskMode_NoPlugin_ReturnsPlaceholder): n/a
+  - `<unnamed>` (Run_AskMode_NoPlugin_ReturnsNotConfiguredError): n/a
 
 #### `TEST(AIOrchestrator_NoPluginTest, Run_DefaultMode_UsedWhenEmpty)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:698
+- Source: `tests/llm/test_ai_orchestrator.cpp`:846
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_NoPluginTest): n/a
   - `<unnamed>` (Run_DefaultMode_UsedWhenEmpty): n/a
 
 #### `TEST(AIOrchestrator_NoPluginTest, Run_MetadataContainsModeAndModel)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1573
+- Source: `tests/llm/test_ai_orchestrator.cpp`:1768
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_NoPluginTest): n/a
   - `<unnamed>` (Run_MetadataContainsModeAndModel): n/a
 
-#### `TEST(AIOrchestrator_NoPluginTest, Run_RagMode_NoPlugin_ReturnsPlaceholder)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:713
+#### `TEST(AIOrchestrator_NoPluginTest, Run_RagMode_NoPlugin_ReturnsNotConfiguredError)`
+- Source: `tests/llm/test_ai_orchestrator.cpp`:862
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_NoPluginTest): n/a
-  - `<unnamed>` (Run_RagMode_NoPlugin_ReturnsPlaceholder): n/a
+  - `<unnamed>` (Run_RagMode_NoPlugin_ReturnsNotConfiguredError): n/a
 
 #### `TEST(AIOrchestrator_NoPluginTest, Run_RagMode_PrePopulatedDocs_Filtered)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:729
+- Source: `tests/llm/test_ai_orchestrator.cpp`:880
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_NoPluginTest): n/a
   - `<unnamed>` (Run_RagMode_PrePopulatedDocs_Filtered): n/a
 
 #### `TEST(AIOrchestrator_NoPluginTest, Run_UnknownMode_ReturnsError)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:667
+- Source: `tests/llm/test_ai_orchestrator.cpp`:812
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_NoPluginTest): n/a
   - `<unnamed>` (Run_UnknownMode_ReturnsError): n/a
 
 #### `TEST(AIOrchestrator_NoPluginTest, Stats_IncreaseAfterRun)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1555
+- Source: `tests/llm/test_ai_orchestrator.cpp`:1750
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_NoPluginTest): n/a
   - `<unnamed>` (Stats_IncreaseAfterRun): n/a
 
 #### `TEST(AIOrchestrator_RagAdapterApplyTest, AutoBindingUsesConfiguredPathResolver)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1345
+- Source: `tests/llm/test_ai_orchestrator.cpp`:1540
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_RagAdapterApplyTest): n/a
   - `<unnamed>` (AutoBindingUsesConfiguredPathResolver): n/a
 
 #### `TEST(AIOrchestrator_RagAdapterApplyTest, AutoBindsPluginApplyServiceWhenUnset)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1312
+- Source: `tests/llm/test_ai_orchestrator.cpp`:1507
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_RagAdapterApplyTest): n/a
   - `<unnamed>` (AutoBindsPluginApplyServiceWhenUnset): n/a
 
 #### `TEST(AIOrchestrator_RagAdapterApplyTest, CooldownBlocksSecondSwitch)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1200
+- Source: `tests/llm/test_ai_orchestrator.cpp`:1395
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_RagAdapterApplyTest): n/a
   - `<unnamed>` (CooldownBlocksSecondSwitch): n/a
 
 #### `TEST(AIOrchestrator_RagAdapterApplyTest, DebounceSkipsSameAdapter)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1161
+- Source: `tests/llm/test_ai_orchestrator.cpp`:1356
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_RagAdapterApplyTest): n/a
   - `<unnamed>` (DebounceSkipsSameAdapter): n/a
 
 #### `TEST(AIOrchestrator_RagAdapterApplyTest, EmptyResolvedPathFailsApplyGracefully)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1384
+- Source: `tests/llm/test_ai_orchestrator.cpp`:1579
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_RagAdapterApplyTest): n/a
   - `<unnamed>` (EmptyResolvedPathFailsApplyGracefully): n/a
 
 #### `TEST(AIOrchestrator_RagAdapterApplyTest, ForceRollbackReappliesPreviousAdapter)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1244
+- Source: `tests/llm/test_ai_orchestrator.cpp`:1439
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_RagAdapterApplyTest): n/a
   - `<unnamed>` (ForceRollbackReappliesPreviousAdapter): n/a
 
 #### `TEST(AIOrchestrator_RagAdapterApplyTest, RetryableLoadFailureCanExhaustRetries)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1512
+- Source: `tests/llm/test_ai_orchestrator.cpp`:1707
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_RagAdapterApplyTest): n/a
   - `<unnamed>` (RetryableLoadFailureCanExhaustRetries): n/a
 
 #### `TEST(AIOrchestrator_RagAdapterApplyTest, RetryableLoadFailureRetriesAndSucceeds)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1469
+- Source: `tests/llm/test_ai_orchestrator.cpp`:1664
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_RagAdapterApplyTest): n/a
   - `<unnamed>` (RetryableLoadFailureRetriesAndSucceeds): n/a
 
 #### `TEST(AIOrchestrator_RagAdapterApplyTest, SelectedAdapterIsAppliedWhenAllowed)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1120
+- Source: `tests/llm/test_ai_orchestrator.cpp`:1315
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_RagAdapterApplyTest): n/a
   - `<unnamed>` (SelectedAdapterIsAppliedWhenAllowed): n/a
 
 #### `TEST(AIOrchestrator_RagAdapterApplyTest, UnloadFailureIsReportedAsErrorCode)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1421
+- Source: `tests/llm/test_ai_orchestrator.cpp`:1616
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_RagAdapterApplyTest): n/a
   - `<unnamed>` (UnloadFailureIsReportedAsErrorCode): n/a
 
 #### `TEST(AIOrchestrator_RagAdapterObservabilityTest, StatsExposeAdapterRagCounters)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1277
+- Source: `tests/llm/test_ai_orchestrator.cpp`:1472
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_RagAdapterObservabilityTest): n/a
   - `<unnamed>` (StatsExposeAdapterRagCounters): n/a
 
 #### `TEST(AIOrchestrator_RagAdapterSelectionTest, ProviderFailureDoesNotBreakRag)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:785
+- Source: `tests/llm/test_ai_orchestrator.cpp`:941
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_RagAdapterSelectionTest): n/a
   - `<unnamed>` (ProviderFailureDoesNotBreakRag): n/a
 
 #### `TEST(AIOrchestrator_RagAdapterSelectionTest, SelectedAdapterIsPropagatedToRequest)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:759
+- Source: `tests/llm/test_ai_orchestrator.cpp`:912
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_RagAdapterSelectionTest): n/a
   - `<unnamed>` (SelectedAdapterIsPropagatedToRequest): n/a
 
 #### `TEST(AIOrchestrator_RagCostModelTest, CostBudgetCanAdaptEffectiveTopK)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:895
+- Source: `tests/llm/test_ai_orchestrator.cpp`:1051
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_RagCostModelTest): n/a
   - `<unnamed>` (CostBudgetCanAdaptEffectiveTopK): n/a
 
 #### `TEST(AIOrchestrator_RagCostModelTest, CostBudgetGateBlocksAdapterApplyWhenExceeded)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:835
+- Source: `tests/llm/test_ai_orchestrator.cpp`:991
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_RagCostModelTest): n/a
   - `<unnamed>` (CostBudgetGateBlocksAdapterApplyWhenExceeded): n/a
 
 #### `TEST(AIOrchestrator_RagCostModelTest, CostGatePhaseCanBeMultiWithTwoTriggers)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:938
+- Source: `tests/llm/test_ai_orchestrator.cpp`:1094
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_RagCostModelTest): n/a
   - `<unnamed>` (CostGatePhaseCanBeMultiWithTwoTriggers): n/a
 
 #### `TEST(AIOrchestrator_RagCostModelTest, CustomServicePopulatesRagCostEstimate)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:804
+- Source: `tests/llm/test_ai_orchestrator.cpp`:960
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_RagCostModelTest): n/a
   - `<unnamed>` (CustomServicePopulatesRagCostEstimate): n/a
 
 #### `TEST(AIOrchestrator_RagCostModelTest, DirectTenantBudgetOverrideHasPriorityOverTenantMap)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1026
+- Source: `tests/llm/test_ai_orchestrator.cpp`:1183
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_RagCostModelTest): n/a
   - `<unnamed>` (DirectTenantBudgetOverrideHasPriorityOverTenantMap): n/a
 
+#### `TEST(AIOrchestrator_RagCostModelTest, ExtraCannotRelaxTenantCostBudget)`
+- Source: `tests/llm/test_ai_orchestrator.cpp`:1275
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (AIOrchestrator_RagCostModelTest): n/a
+  - `<unnamed>` (ExtraCannotRelaxTenantCostBudget): n/a
+
 #### `TEST(AIOrchestrator_RagCostModelTest, InvalidTenantBudgetOverrideIsIgnoredAndReported)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1067
+- Source: `tests/llm/test_ai_orchestrator.cpp`:1222
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_RagCostModelTest): n/a
   - `<unnamed>` (InvalidTenantBudgetOverrideIsIgnoredAndReported): n/a
 
-#### `TEST(AIOrchestrator_RagCostModelTest, TenantBudgetOverrideCanRelaxCostGate)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:986
+#### `TEST(AIOrchestrator_RagCostModelTest, TypedTenantBudgetCanRelaxCostGate)`
+- Source: `tests/llm/test_ai_orchestrator.cpp`:1142
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_RagCostModelTest): n/a
-  - `<unnamed>` (TenantBudgetOverrideCanRelaxCostGate): n/a
+  - `<unnamed>` (TypedTenantBudgetCanRelaxCostGate): n/a
 
 #### `TEST(AIOrchestrator_ToolTest, RegisterAndInvoke_ViaOrchestrator)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1592
+- Source: `tests/llm/test_ai_orchestrator.cpp`:1787
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AIOrchestrator_ToolTest): n/a
   - `<unnamed>` (RegisterAndInvoke_ViaOrchestrator): n/a
 
+#### `TEST(AgenticToolCallTest, DelegatedContextReachesDelegatedHandler)`
+- Source: `tests/llm/test_ai_orchestrator.cpp`:2020
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (AgenticToolCallTest): n/a
+  - `<unnamed>` (DelegatedContextReachesDelegatedHandler): n/a
+
 #### `TEST(AgenticToolCallTest, InvalidToolArgumentsTypeRejected)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1947
+- Source: `tests/llm/test_ai_orchestrator.cpp`:2245
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AgenticToolCallTest): n/a
   - `<unnamed>` (InvalidToolArgumentsTypeRejected): n/a
 
 #### `TEST(AgenticToolCallTest, MalformedJson_GracefulFallback)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1868
+- Source: `tests/llm/test_ai_orchestrator.cpp`:2165
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AgenticToolCallTest): n/a
   - `<unnamed>` (MalformedJson_GracefulFallback): n/a
 
 #### `TEST(AgenticToolCallTest, PlainTextResponse_NoToolDispatched)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1838
+- Source: `tests/llm/test_ai_orchestrator.cpp`:2134
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AgenticToolCallTest): n/a
   - `<unnamed>` (PlainTextResponse_NoToolDispatched): n/a
 
 #### `TEST(AgenticToolCallTest, ToolExecutionFailureReturnsDeterministicError)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1921
+- Source: `tests/llm/test_ai_orchestrator.cpp`:2219
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AgenticToolCallTest): n/a
   - `<unnamed>` (ToolExecutionFailureReturnsDeterministicError): n/a
 
 #### `TEST(AgenticToolCallTest, ValidJsonButNotToolCall_NoDispatch)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1892
+- Source: `tests/llm/test_ai_orchestrator.cpp`:2190
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AgenticToolCallTest): n/a
   - `<unnamed>` (ValidJsonButNotToolCall_NoDispatch): n/a
 
 #### `TEST(AgenticToolCallTest, ValidToolCallJson_Dispatched)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1797
+- Source: `tests/llm/test_ai_orchestrator.cpp`:1981
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AgenticToolCallTest): n/a
   - `<unnamed>` (ValidToolCallJson_Dispatched): n/a
 
 #### `TEST(AuditRegressionTest, ToolRegistry_ConcurrentReads_NoDataRace)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1678
+- Source: `tests/llm/test_ai_orchestrator.cpp`:1869
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AuditRegressionTest): n/a
   - `<unnamed>` (ToolRegistry_ConcurrentReads_NoDataRace): n/a
 
 #### `TEST(AuditRegressionTest, ToolRegistry_ConcurrentRegisterAndRead_NoDataRace)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1726
+- Source: `tests/llm/test_ai_orchestrator.cpp`:1910
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AuditRegressionTest): n/a
   - `<unnamed>` (ToolRegistry_ConcurrentRegisterAndRead_NoDataRace): n/a
 
 #### `TEST(AuditRegressionTest, TypesInCorrectNamespace)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1761
+- Source: `tests/llm/test_ai_orchestrator.cpp`:1945
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AuditRegressionTest): n/a
   - `<unnamed>` (TypesInCorrectNamespace): n/a
 
 #### `TEST(AuditRegressionTest, WildcardAllowlist_DenyOverridesWildcard)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1666
+- Source: `tests/llm/test_ai_orchestrator.cpp`:1857
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AuditRegressionTest): n/a
   - `<unnamed>` (WildcardAllowlist_DenyOverridesWildcard): n/a
 
 #### `TEST(AuditRegressionTest, WildcardAllowlist_IsAllowed_AnyTool)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1655
+- Source: `tests/llm/test_ai_orchestrator.cpp`:1846
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AuditRegressionTest): n/a
   - `<unnamed>` (WildcardAllowlist_IsAllowed_AnyTool): n/a
 
 #### `TEST(AuditRegressionTest, WildcardAllowlist_NoFalsePositiveWarning)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1630
+- Source: `tests/llm/test_ai_orchestrator.cpp`:1828
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AuditRegressionTest): n/a
   - `<unnamed>` (WildcardAllowlist_NoFalsePositiveWarning): n/a
 
 #### `TEST(EthicsPipelineTest, GuardrailIsEnforcedAndPromptIsComposed)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:2031
+- Source: `tests/llm/test_ai_orchestrator.cpp`:2329
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (EthicsPipelineTest): n/a
   - `<unnamed>` (GuardrailIsEnforcedAndPromptIsComposed): n/a
 
 #### `TEST(ModeIdTest, CaseInsensitive)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:294
+- Source: `tests/llm/test_ai_orchestrator.cpp`:360
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ModeIdTest): n/a
   - `<unnamed>` (CaseInsensitive): n/a
 
 #### `TEST(ModeIdTest, RoundTrip_KnownModes)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:284
+- Source: `tests/llm/test_ai_orchestrator.cpp`:350
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ModeIdTest): n/a
   - `<unnamed>` (RoundTrip_KnownModes): n/a
 
 #### `TEST(ModeIdTest, ToString_KnownModes)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:300
+- Source: `tests/llm/test_ai_orchestrator.cpp`:366
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ModeIdTest): n/a
   - `<unnamed>` (ToString_KnownModes): n/a
 
 #### `TEST(ModeSpecLoaderTest, Defaults_InjectedForMissingFields)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:348
+- Source: `tests/llm/test_ai_orchestrator.cpp`:414
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ModeSpecLoaderTest): n/a
   - `<unnamed>` (Defaults_InjectedForMissingFields): n/a
 
 #### `TEST(ModeSpecLoaderTest, DuplicateModeId_ReturnsError)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:426
+- Source: `tests/llm/test_ai_orchestrator.cpp`:476
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ModeSpecLoaderTest): n/a
   - `<unnamed>` (DuplicateModeId_ReturnsError): n/a
 
 #### `TEST(ModeSpecLoaderTest, EmptyModes_ReturnsError)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:408
+- Source: `tests/llm/test_ai_orchestrator.cpp`:462
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ModeSpecLoaderTest): n/a
   - `<unnamed>` (EmptyModes_ReturnsError): n/a
 
 #### `TEST(ModeSpecLoaderTest, InvalidApiVersion_ReturnsError)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:368
+- Source: `tests/llm/test_ai_orchestrator.cpp`:434
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ModeSpecLoaderTest): n/a
   - `<unnamed>` (InvalidApiVersion_ReturnsError): n/a
 
 #### `TEST(ModeSpecLoaderTest, InvalidBudgets_MaxTokensZero_ReturnsError)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:477
+- Source: `tests/llm/test_ai_orchestrator.cpp`:512
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ModeSpecLoaderTest): n/a
   - `<unnamed>` (InvalidBudgets_MaxTokensZero_ReturnsError): n/a
 
 #### `TEST(ModeSpecLoaderTest, InvalidDefaultMode_ReturnsError)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:448
+- Source: `tests/llm/test_ai_orchestrator.cpp`:490
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ModeSpecLoaderTest): n/a
   - `<unnamed>` (InvalidDefaultMode_ReturnsError): n/a
 
 #### `TEST(ModeSpecLoaderTest, LoadFromFile_NonExistentFile_ReturnsError)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:510
+- Source: `tests/llm/test_ai_orchestrator.cpp`:530
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ModeSpecLoaderTest): n/a
   - `<unnamed>` (LoadFromFile_NonExistentFile_ReturnsError): n/a
 
 #### `TEST(ModeSpecLoaderTest, LoadFromString_MinimalValid)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:314
+- Source: `tests/llm/test_ai_orchestrator.cpp`:380
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ModeSpecLoaderTest): n/a
   - `<unnamed>` (LoadFromString_MinimalValid): n/a
 
 #### `TEST(ModeSpecLoaderTest, LoadFromString_RagPack)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:328
+- Source: `tests/llm/test_ai_orchestrator.cpp`:394
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ModeSpecLoaderTest): n/a
   - `<unnamed>` (LoadFromString_RagPack): n/a
 
 #### `TEST(ModeSpecLoaderTest, MalformedYaml_ReturnsError)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:469
+- Source: `tests/llm/test_ai_orchestrator.cpp`:504
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ModeSpecLoaderTest): n/a
   - `<unnamed>` (MalformedYaml_ReturnsError): n/a
 
 #### `TEST(ModeSpecLoaderTest, NegativeRetrievalTopK_ReturnsError)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:490
+- Source: `tests/llm/test_ai_orchestrator.cpp`:519
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ModeSpecLoaderTest): n/a
   - `<unnamed>` (NegativeRetrievalTopK_ReturnsError): n/a
 
 #### `TEST(ModeSpecLoaderTest, UnknownKind_ReturnsError)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:388
+- Source: `tests/llm/test_ai_orchestrator.cpp`:448
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ModeSpecLoaderTest): n/a
   - `<unnamed>` (UnknownKind_ReturnsError): n/a
 
 #### `TEST(MultiAgentPipelineTest, AgentQueriesAreAggregatedWithDiagnostics)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:1995
+- Source: `tests/llm/test_ai_orchestrator.cpp`:2293
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MultiAgentPipelineTest): n/a
   - `<unnamed>` (AgentQueriesAreAggregatedWithDiagnostics): n/a
 
 #### `TEST(MultiAgentPipelineTest, MissingQueriesFailsDeterministically)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:2015
+- Source: `tests/llm/test_ai_orchestrator.cpp`:2313
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MultiAgentPipelineTest): n/a
   - `<unnamed>` (MissingQueriesFailsDeterministically): n/a
 
+#### `TEST(ToolRegistryTest, DelegatedToolCannotBeDowngradedByLegacyRegistration)`
+- Source: `tests/llm/test_ai_orchestrator.cpp`:744
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ToolRegistryTest): n/a
+  - `<unnamed>` (DelegatedToolCannotBeDowngradedByLegacyRegistration): n/a
+
+#### `TEST(ToolRegistryTest, DelegatedToolDeniesMissingGrantAndLegacyHandler)`
+- Source: `tests/llm/test_ai_orchestrator.cpp`:698
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ToolRegistryTest): n/a
+  - `<unnamed>` (DelegatedToolDeniesMissingGrantAndLegacyHandler): n/a
+
+#### `TEST(ToolRegistryTest, DelegatedToolRequiresGrantAndChargesSharedBudget)`
+- Source: `tests/llm/test_ai_orchestrator.cpp`:642
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ToolRegistryTest): n/a
+  - `<unnamed>` (DelegatedToolRequiresGrantAndChargesSharedBudget): n/a
+
 #### `TEST(ToolRegistryTest, DenyOverridesAllow)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:580
+- Source: `tests/llm/test_ai_orchestrator.cpp`:600
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ToolRegistryTest): n/a
   - `<unnamed>` (DenyOverridesAllow): n/a
 
 #### `TEST(ToolRegistryTest, GetSpec_KnownTool)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:533
+- Source: `tests/llm/test_ai_orchestrator.cpp`:553
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ToolRegistryTest): n/a
   - `<unnamed>` (GetSpec_KnownTool): n/a
 
 #### `TEST(ToolRegistryTest, GetSpec_UnknownTool_ReturnsNullopt)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:546
+- Source: `tests/llm/test_ai_orchestrator.cpp`:566
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ToolRegistryTest): n/a
   - `<unnamed>` (GetSpec_UnknownTool_ReturnsNullopt): n/a
 
 #### `TEST(ToolRegistryTest, InvokeTool_NotPermitted_ReturnsError)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:590
+- Source: `tests/llm/test_ai_orchestrator.cpp`:610
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ToolRegistryTest): n/a
   - `<unnamed>` (InvokeTool_NotPermitted_ReturnsError): n/a
 
 #### `TEST(ToolRegistryTest, InvokeTool_NotRegistered_ReturnsError)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:622
+- Source: `tests/llm/test_ai_orchestrator.cpp`:767
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ToolRegistryTest): n/a
   - `<unnamed>` (InvokeTool_NotRegistered_ReturnsError): n/a
 
 #### `TEST(ToolRegistryTest, InvokeTool_Permitted_CallsHandler)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:604
+- Source: `tests/llm/test_ai_orchestrator.cpp`:624
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ToolRegistryTest): n/a
   - `<unnamed>` (InvokeTool_Permitted_CallsHandler): n/a
 
 #### `TEST(ToolRegistryTest, IsAllowed_EmptyAllowlist_ReturnsFalse)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:551
+- Source: `tests/llm/test_ai_orchestrator.cpp`:571
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ToolRegistryTest): n/a
   - `<unnamed>` (IsAllowed_EmptyAllowlist_ReturnsFalse): n/a
 
 #### `TEST(ToolRegistryTest, IsAllowed_ExplicitAllow)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:560
+- Source: `tests/llm/test_ai_orchestrator.cpp`:580
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ToolRegistryTest): n/a
   - `<unnamed>` (IsAllowed_ExplicitAllow): n/a
 
 #### `TEST(ToolRegistryTest, IsAllowed_WildcardAllowAll)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:570
+- Source: `tests/llm/test_ai_orchestrator.cpp`:590
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ToolRegistryTest): n/a
   - `<unnamed>` (IsAllowed_WildcardAllowAll): n/a
 
 #### `TEST(ToolRegistryTest, RegisterAndList)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:521
+- Source: `tests/llm/test_ai_orchestrator.cpp`:541
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ToolRegistryTest): n/a
   - `<unnamed>` (RegisterAndList): n/a
 
 #### `TEST(ToolRegistryTest, RegisterTool_EmptyName_Throws)`
-- Source: `tests/llm/test_ai_orchestrator.cpp`:632
+- Source: `tests/llm/test_ai_orchestrator.cpp`:777
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ToolRegistryTest): n/a
   - `<unnamed>` (RegisterTool_EmptyName_Throws): n/a
+
+#### `TEST_F(AgenticTypedRetrievalTest, RetrievalEnabledAgenticModeUsesTypedProviderAndRequestAuthorization)`
+- Source: `tests/llm/test_ai_orchestrator.cpp`:2064
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (AgenticTypedRetrievalTest): n/a
+  - `<unnamed>` (RetrievalEnabledAgenticModeUsesTypedProviderAndRequestAuthorization): n/a
 
 ### test_extended_context.cpp
 
@@ -8485,7 +10795,7 @@ Status: active
 - Details: Test that LazyModelLoader initializes llama.cpp backend Acceptance Criteria: LazyModelLoader can be constructed Backend initialization completes without errors GPU configuration is logged
 
 #### `TEST_F(GPULoRAIntegrationTest, CompleteGPULoRAConfiguration)`
-- Source: `tests/llm/test_gpu_lora_integration.cpp`:283
+- Source: `tests/llm/test_gpu_lora_integration.cpp`:267
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GPULoRAIntegrationTest): n/a
@@ -8493,7 +10803,7 @@ Status: active
 - Details: Test complete GPU + LoRA configuration Acceptance Criteria: Can configure both GPU offload and LoRA support simultaneously Settings don't conflict All components initialize successfully
 
 #### `TEST_F(GPULoRAIntegrationTest, ConfigurationLogging)`
-- Source: `tests/llm/test_gpu_lora_integration.cpp`:337
+- Source: `tests/llm/test_gpu_lora_integration.cpp`:319
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GPULoRAIntegrationTest): n/a
@@ -8501,7 +10811,7 @@ Status: active
 - Details: Test logging of GPU/LoRA configuration Acceptance Criteria: GPU configuration is logged at initialization LoRA configuration is logged at initialization Log messages include key parameters Note: This test primarily validates that initialization completes without errors. Actual log output would need to be captured separately.
 
 #### `TEST_F(GPULoRAIntegrationTest, GPULayerConfiguration)`
-- Source: `tests/llm/test_gpu_lora_integration.cpp`:92
+- Source: `tests/llm/test_gpu_lora_integration.cpp`:90
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GPULoRAIntegrationTest): n/a
@@ -8509,7 +10819,7 @@ Status: active
 - Details: Test GPU layer configuration Acceptance Criteria: GPU layers can be set to various values Zero GPU layers enables CPU-only mode Negative values are handled gracefully
 
 #### `TEST_F(GPULoRAIntegrationTest, LlamaWrapperGPUConfig)`
-- Source: `tests/llm/test_gpu_lora_integration.cpp`:229
+- Source: `tests/llm/test_gpu_lora_integration.cpp`:217
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GPULoRAIntegrationTest): n/a
@@ -8517,7 +10827,7 @@ Status: active
 - Details: Test LlamaWrapper GPU configuration Acceptance Criteria: LlamaWrapper can be constructed with GPU settings GPU layers setting is stored in configuration VRAM limits are configured
 
 #### `TEST_F(GPULoRAIntegrationTest, LlamaWrapperLoRAConfig)`
-- Source: `tests/llm/test_gpu_lora_integration.cpp`:253
+- Source: `tests/llm/test_gpu_lora_integration.cpp`:239
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GPULoRAIntegrationTest): n/a
@@ -8525,7 +10835,7 @@ Status: active
 - Details: Test LlamaWrapper LoRA configuration Acceptance Criteria: LlamaWrapper's multi-LoRA manager is configured LoRA VRAM limits are set Multi-LoRA support is enabled
 
 #### `TEST_F(GPULoRAIntegrationTest, LoRAAPIAvailability)`
-- Source: `tests/llm/test_gpu_lora_integration.cpp`:150
+- Source: `tests/llm/test_gpu_lora_integration.cpp`:144
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GPULoRAIntegrationTest): n/a
@@ -8533,7 +10843,7 @@ Status: active
 - Details: Test LoRA API availability check Acceptance Criteria: themis_llama_lora_available() can be called Returns boolean indicating API availability Does not crash when LoRA API is missing
 
 #### `TEST_F(GPULoRAIntegrationTest, LoRAInitializationMethod)`
-- Source: `tests/llm/test_gpu_lora_integration.cpp`:203
+- Source: `tests/llm/test_gpu_lora_integration.cpp`:193
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GPULoRAIntegrationTest): n/a
@@ -8541,7 +10851,7 @@ Status: active
 - Details: Test LoRA adapter initialization method exists Acceptance Criteria: initializeLoRAWithModel() method can be called Returns false when model handle is null Returns false when LoRA ID doesn't exist
 
 #### `TEST_F(GPULoRAIntegrationTest, MultiLoRAManagerGPUConfig)`
-- Source: `tests/llm/test_gpu_lora_integration.cpp`:176
+- Source: `tests/llm/test_gpu_lora_integration.cpp`:168
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GPULoRAIntegrationTest): n/a
@@ -8549,7 +10859,7 @@ Status: active
 - Details: Test MultiLoRAManager initialization with GPU config Acceptance Criteria: MultiLoRAManager can be constructed with GPU configuration Multi-GPU settings are stored correctly VRAM limits are respected
 
 #### `TEST_F(GPULoRAIntegrationTest, VRAMLimitConfiguration)`
-- Source: `tests/llm/test_gpu_lora_integration.cpp`:125
+- Source: `tests/llm/test_gpu_lora_integration.cpp`:121
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GPULoRAIntegrationTest): n/a
@@ -8759,7 +11069,7 @@ Status: active
 - Brief: Themis llama grammar available.
 - Parameters: none
 - Return: True when the operation succeeds.
-- Details: True when the operation succeeds. Calls: ensureGrammarAPIInitialized().
+- Details: True when the operation succeeds. Calls: ensureGrammarAPIInitialized(). True when the operation succeeds.
 
 ### test_inference_performance.cpp
 
@@ -9044,7 +11354,7 @@ Status: active
   - `<unnamed>` (BooleanSchema_ProducesRootRefToBoolean): n/a
 
 #### `TEST(JsonSchemaConverterTest, EmptyToolsList_ReturnsEmpty)`
-- Source: `tests/llm/test_json_schema_binding.cpp`:232
+- Source: `tests/llm/test_json_schema_binding.cpp`:228
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (JsonSchemaConverterTest): n/a
@@ -9058,21 +11368,21 @@ Status: active
   - `<unnamed>` (GeneratedGrammarContainsBaseRules): n/a
 
 #### `TEST(JsonSchemaConverterTest, InferenceRequest_AcceptsJsonSchema)`
-- Source: `tests/llm/test_json_schema_binding.cpp`:320
+- Source: `tests/llm/test_json_schema_binding.cpp`:316
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (JsonSchemaConverterTest): n/a
   - `<unnamed>` (InferenceRequest_AcceptsJsonSchema): n/a
 
 #### `TEST(JsonSchemaConverterTest, InferenceRequest_AcceptsTools)`
-- Source: `tests/llm/test_json_schema_binding.cpp`:328
+- Source: `tests/llm/test_json_schema_binding.cpp`:324
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (JsonSchemaConverterTest): n/a
   - `<unnamed>` (InferenceRequest_AcceptsTools): n/a
 
 #### `TEST(JsonSchemaConverterTest, InferenceResponse_AcceptsToolCalls)`
-- Source: `tests/llm/test_json_schema_binding.cpp`:341
+- Source: `tests/llm/test_json_schema_binding.cpp`:337
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (JsonSchemaConverterTest): n/a
@@ -9086,7 +11396,7 @@ Status: active
   - `<unnamed>` (IntegerSchema_ProducesRootRefToInteger): n/a
 
 #### `TEST(JsonSchemaConverterTest, MultipleTools_RootContainsPipeAlternative)`
-- Source: `tests/llm/test_json_schema_binding.cpp`:212
+- Source: `tests/llm/test_json_schema_binding.cpp`:208
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (JsonSchemaConverterTest): n/a
@@ -9142,63 +11452,63 @@ Status: active
   - `<unnamed>` (ObjectWithRequiredProperties_ContainsPropertyNames): n/a
 
 #### `TEST(JsonSchemaConverterTest, ParseToolCall_EmptyArguments_ReturnsEmptyObject)`
-- Source: `tests/llm/test_json_schema_binding.cpp`:271
+- Source: `tests/llm/test_json_schema_binding.cpp`:267
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (JsonSchemaConverterTest): n/a
   - `<unnamed>` (ParseToolCall_EmptyArguments_ReturnsEmptyObject): n/a
 
 #### `TEST(JsonSchemaConverterTest, ParseToolCall_EmptyString_ReturnsNullopt)`
-- Source: `tests/llm/test_json_schema_binding.cpp`:288
+- Source: `tests/llm/test_json_schema_binding.cpp`:284
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (JsonSchemaConverterTest): n/a
   - `<unnamed>` (ParseToolCall_EmptyString_ReturnsNullopt): n/a
 
 #### `TEST(JsonSchemaConverterTest, ParseToolCall_MalformedJson_ReturnsNullopt)`
-- Source: `tests/llm/test_json_schema_binding.cpp`:304
+- Source: `tests/llm/test_json_schema_binding.cpp`:300
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (JsonSchemaConverterTest): n/a
   - `<unnamed>` (ParseToolCall_MalformedJson_ReturnsNullopt): n/a
 
 #### `TEST(JsonSchemaConverterTest, ParseToolCall_MissingArgumentsKey_FallsBackToEmptyObject)`
-- Source: `tests/llm/test_json_schema_binding.cpp`:279
+- Source: `tests/llm/test_json_schema_binding.cpp`:275
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (JsonSchemaConverterTest): n/a
   - `<unnamed>` (ParseToolCall_MissingArgumentsKey_FallsBackToEmptyObject): n/a
 
 #### `TEST(JsonSchemaConverterTest, ParseToolCall_MissingNameKey_ReturnsNullopt)`
-- Source: `tests/llm/test_json_schema_binding.cpp`:298
+- Source: `tests/llm/test_json_schema_binding.cpp`:294
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (JsonSchemaConverterTest): n/a
   - `<unnamed>` (ParseToolCall_MissingNameKey_ReturnsNullopt): n/a
 
 #### `TEST(JsonSchemaConverterTest, ParseToolCall_NameNotString_ReturnsNullopt)`
-- Source: `tests/llm/test_json_schema_binding.cpp`:310
+- Source: `tests/llm/test_json_schema_binding.cpp`:306
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (JsonSchemaConverterTest): n/a
   - `<unnamed>` (ParseToolCall_NameNotString_ReturnsNullopt): n/a
 
 #### `TEST(JsonSchemaConverterTest, ParseToolCall_NoJson_ReturnsNullopt)`
-- Source: `tests/llm/test_json_schema_binding.cpp`:293
+- Source: `tests/llm/test_json_schema_binding.cpp`:289
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (JsonSchemaConverterTest): n/a
   - `<unnamed>` (ParseToolCall_NoJson_ReturnsNullopt): n/a
 
 #### `TEST(JsonSchemaConverterTest, ParseToolCall_ValidJson_ReturnsToolCall)`
-- Source: `tests/llm/test_json_schema_binding.cpp`:255
+- Source: `tests/llm/test_json_schema_binding.cpp`:251
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (JsonSchemaConverterTest): n/a
   - `<unnamed>` (ParseToolCall_ValidJson_ReturnsToolCall): n/a
 
 #### `TEST(JsonSchemaConverterTest, ParseToolCall_WithLeadingWhitespace_ReturnsToolCall)`
-- Source: `tests/llm/test_json_schema_binding.cpp`:264
+- Source: `tests/llm/test_json_schema_binding.cpp`:260
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (JsonSchemaConverterTest): n/a
@@ -9212,7 +11522,7 @@ Status: active
   - `<unnamed>` (SingleTool_ContainsToolName): n/a
 
 #### `TEST(JsonSchemaConverterTest, SingleTool_RootAlternativeIsCallRule)`
-- Source: `tests/llm/test_json_schema_binding.cpp`:198
+- Source: `tests/llm/test_json_schema_binding.cpp`:194
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (JsonSchemaConverterTest): n/a
@@ -9233,7 +11543,7 @@ Status: active
   - `<unnamed>` (StringSchema_ProducesRootRefToString): n/a
 
 #### `TEST(JsonSchemaConverterTest, ToolWithEmptyName_Skipped)`
-- Source: `tests/llm/test_json_schema_binding.cpp`:237
+- Source: `tests/llm/test_json_schema_binding.cpp`:233
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (JsonSchemaConverterTest): n/a
@@ -9438,7 +11748,7 @@ Status: active
 ### test_llama_cpp_real_inference.cpp
 
 #### `TEST_F(LlamaCppRealInferenceTest, A1_LoadModel_ReturnsTrue)`
-- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:149
+- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:180
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppRealInferenceTest): n/a
@@ -9446,7 +11756,7 @@ Status: active
 - Details: A1: loadModel() returns true for a valid GGUF file.
 
 #### `TEST_F(LlamaCppRealInferenceTest, A2_IsModelLoaded_TrueAfterLoad)`
-- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:162
+- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:193
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppRealInferenceTest): n/a
@@ -9454,7 +11764,7 @@ Status: active
 - Details: A2: isModelLoaded() is true after a successful load.
 
 #### `TEST_F(LlamaCppRealInferenceTest, A3_GetModelInfo_ValidInfo)`
-- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:176
+- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:207
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppRealInferenceTest): n/a
@@ -9462,7 +11772,7 @@ Status: active
 - Details: A3: getModelInfo() returns valid info with a non-empty model_id.
 
 #### `TEST_F(LlamaCppRealInferenceTest, A4_UnloadModel_IsLoadedFalse)`
-- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:193
+- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:224
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppRealInferenceTest): n/a
@@ -9470,7 +11780,7 @@ Status: active
 - Details: A4: unloadModel() causes isModelLoaded() to return false.
 
 #### `TEST_F(LlamaCppRealInferenceTest, B1_Generate_SuccessTrue)`
-- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:212
+- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:243
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppRealInferenceTest): n/a
@@ -9478,7 +11788,7 @@ Status: active
 - Details: B1: generate() with a simple prompt returns success=true.
 
 #### `TEST_F(LlamaCppRealInferenceTest, B2_Generate_TextNonEmpty)`
-- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:227
+- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:258
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppRealInferenceTest): n/a
@@ -9486,7 +11796,7 @@ Status: active
 - Details: B2: Generated text field is non-empty.
 
 #### `TEST_F(LlamaCppRealInferenceTest, B3_Generate_TokensGeneratedPositive)`
-- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:244
+- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:275
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppRealInferenceTest): n/a
@@ -9494,7 +11804,7 @@ Status: active
 - Details: B3: tokens_generated > 0.
 
 #### `TEST_F(LlamaCppRealInferenceTest, B4_Generate_MaxTokens1_LimitRespected)`
-- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:261
+- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:292
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppRealInferenceTest): n/a
@@ -9502,7 +11812,7 @@ Status: active
 - Details: B4: generate() with max_tokens=1 produces at most a few tokens.
 
 #### `TEST_F(LlamaCppRealInferenceTest, B5_Generate_Deterministic_Temperature0)`
-- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:279
+- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:310
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppRealInferenceTest): n/a
@@ -9510,15 +11820,22 @@ Status: active
 - Details: B5: Two calls with same prompt + temperature=0.0 produce identical output.
 
 #### `TEST_F(LlamaCppRealInferenceTest, C1_Streaming_CallbackReceivesTokens)`
-- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:304
+- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:335
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppRealInferenceTest): n/a
   - `<unnamed>` (C1_Streaming_CallbackReceivesTokens): n/a
 - Details: C1: generate() with stream_callback delivers at least 1 token via callback.
 
+#### `TEST_F(LlamaCppRealInferenceTest, C1b_Streaming_CancellationStopsInference)`
+- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:358
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LlamaCppRealInferenceTest): n/a
+  - `<unnamed>` (C1b_Streaming_CancellationStopsInference): n/a
+
 #### `TEST_F(LlamaCppRealInferenceTest, C2_Streaming_ConcatenatedTokensMatchText)`
-- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:328
+- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:382
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppRealInferenceTest): n/a
@@ -9526,7 +11843,7 @@ Status: active
 - Details: C2: Concatenated callback tokens equal the final response.text.
 
 #### `TEST_F(LlamaCppRealInferenceTest, C3_GenerateStream_ConvenienceMethod)`
-- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:353
+- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:407
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppRealInferenceTest): n/a
@@ -9534,7 +11851,7 @@ Status: active
 - Details: C3: generateStream() convenience method works and produces non-empty text.
 
 #### `TEST_F(LlamaCppRealInferenceTest, D1_Embed_DimensionPositive)`
-- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:381
+- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:435
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppRealInferenceTest): n/a
@@ -9542,7 +11859,7 @@ Status: active
 - Details: D1: embed() returns a vector with dimension > 0.
 
 #### `TEST_F(LlamaCppRealInferenceTest, D2_Embed_DimensionConsistent)`
-- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:401
+- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:458
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppRealInferenceTest): n/a
@@ -9550,15 +11867,22 @@ Status: active
 - Details: D2: Embedding dimension is consistent across two calls.
 
 #### `TEST_F(LlamaCppRealInferenceTest, D3_Embed_DifferentPromptsAreDifferent)`
-- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:423
+- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:479
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppRealInferenceTest): n/a
   - `<unnamed>` (D3_Embed_DifferentPromptsAreDifferent): n/a
 - Details: D3: Different prompts produce different embeddings (L2 distance > 0).
 
+#### `TEST_F(LlamaCppRealInferenceTest, D4_EmbeddingIdentityMatchesLoadedModel)`
+- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:505
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LlamaCppRealInferenceTest): n/a
+  - `<unnamed>` (D4_EmbeddingIdentityMatchesLoadedModel): n/a
+
 #### `TEST_F(LlamaCppRealInferenceTest, E1_EmptyPrompt_GracefulReturn)`
-- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:451
+- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:529
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppRealInferenceTest): n/a
@@ -9566,7 +11890,7 @@ Status: active
 - Details: E1: generate() with an empty prompt does not crash; returns gracefully.
 
 #### `TEST_F(LlamaCppRealInferenceTest, E2_MaxTokensZero_DoesNotHang)`
-- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:472
+- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:550
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppRealInferenceTest): n/a
@@ -9574,12 +11898,28 @@ Status: active
 - Details: E2: generate() with max_tokens=0 does not hang.
 
 #### `TEST_F(LlamaCppRealInferenceTest, E3_UnloadedPlugin_ErrorResponse)`
-- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:491
+- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:569
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppRealInferenceTest): n/a
   - `<unnamed>` (E3_UnloadedPlugin_ErrorResponse): n/a
 - Details: E3: Unloaded plugin returns success=false with a non-empty error_message.
+
+#### `TEST_F(LlamaCppRealInferenceTest, F1_ExpiredDeadline_FailsClosedBeforeInference)`
+- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:591
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LlamaCppRealInferenceTest): n/a
+  - `<unnamed>` (F1_ExpiredDeadline_FailsClosedBeforeInference): n/a
+- Details: F1: An expired request deadline is rejected before inference or streaming.
+
+#### `TEST_F(LlamaCppRealInferenceTest, F2_PreCancelledRequest_FailsClosedBeforeInference)`
+- Source: `tests/llm/test_llama_cpp_real_inference.cpp`:620
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LlamaCppRealInferenceTest): n/a
+  - `<unnamed>` (F2_PreCancelledRequest_FailsClosedBeforeInference): n/a
+- Details: F2: A pre-cancelled request is rejected before inference or streaming.
 
 ### test_llama_cpp_tokenizer.cpp
 
@@ -10115,763 +12455,770 @@ Status: active
 ### test_llm_aql_handler.cpp
 
 #### `TEST(LLMAQLHandlerHooksTest, ExecuteChatC1GateRejectsLowScore)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:732
+- Source: `tests/llm/test_llm_aql_handler.cpp`:770
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerHooksTest): n/a
   - `<unnamed>` (ExecuteChatC1GateRejectsLowScore): n/a
 
 #### `TEST(LLMAQLHandlerHooksTest, ExecuteChatC2TelemetryReceivesRuntimeMetrics)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:760
+- Source: `tests/llm/test_llm_aql_handler.cpp`:798
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerHooksTest): n/a
   - `<unnamed>` (ExecuteChatC2TelemetryReceivesRuntimeMetrics): n/a
 
 #### `TEST(LLMAQLHandlerHooksTest, ExecuteInferC1GateRejectsLowScore)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:659
+- Source: `tests/llm/test_llm_aql_handler.cpp`:697
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerHooksTest): n/a
   - `<unnamed>` (ExecuteInferC1GateRejectsLowScore): n/a
 
 #### `TEST(LLMAQLHandlerHooksTest, ExecuteInferC1GateRejectsNonFiniteScore)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:679
+- Source: `tests/llm/test_llm_aql_handler.cpp`:717
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerHooksTest): n/a
   - `<unnamed>` (ExecuteInferC1GateRejectsNonFiniteScore): n/a
 
 #### `TEST(LLMAQLHandlerHooksTest, ExecuteInferC2TelemetryReceivesRuntimeMetrics)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:698
+- Source: `tests/llm/test_llm_aql_handler.cpp`:736
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerHooksTest): n/a
   - `<unnamed>` (ExecuteInferC2TelemetryReceivesRuntimeMetrics): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, AQLQueryValidator_AcceptsMinimalValidQuery)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1432
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1466
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (AQLQueryValidator_AcceptsMinimalValidQuery): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, AQLQueryValidator_DetectsIncompleteForQuery)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1414
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1448
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (AQLQueryValidator_DetectsIncompleteForQuery): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, AQLQueryValidator_DetectsMissingReturnClause)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1424
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1458
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (AQLQueryValidator_DetectsMissingReturnClause): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, CacheStatsExecution)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:832
+- Source: `tests/llm/test_llm_aql_handler.cpp`:870
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (CacheStatsExecution): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, ExecuteBatchInferBasic)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:426
+- Source: `tests/llm/test_llm_aql_handler.cpp`:464
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (ExecuteBatchInferBasic): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, ExecuteBatchInferDomainFanOutPreservesOrder)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:578
+- Source: `tests/llm/test_llm_aql_handler.cpp`:616
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (ExecuteBatchInferDomainFanOutPreservesOrder): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, ExecuteChatBasic)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:203
+- Source: `tests/llm/test_llm_aql_handler.cpp`:245
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (ExecuteChatBasic): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, ExecuteChatWithFormat)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:219
+- Source: `tests/llm/test_llm_aql_handler.cpp`:261
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (ExecuteChatWithFormat): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, ExecuteEmbedBasic)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:180
+- Source: `tests/llm/test_llm_aql_handler.cpp`:222
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (ExecuteEmbedBasic): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, ExecuteEmbedWithModel)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:190
+- Source: `tests/llm/test_llm_aql_handler.cpp`:232
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (ExecuteEmbedWithModel): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, ExecuteInferFallsBackLocalWhenDomainAccuracyLow)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:475
+- Source: `tests/llm/test_llm_aql_handler.cpp`:513
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (ExecuteInferFallsBackLocalWhenDomainAccuracyLow): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, ExecuteInferLegalMedicalAliasesRouteViaAdaptiveShardRouter)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:605
+- Source: `tests/llm/test_llm_aql_handler.cpp`:643
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (ExecuteInferLegalMedicalAliasesRouteViaAdaptiveShardRouter): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, ExecuteInferOptions)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:116
+- Source: `tests/llm/test_llm_aql_handler.cpp`:117
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (ExecuteInferOptions): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, ExecuteInferPrefersResolverOverAdaptiveShardRouter)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:537
+- Source: `tests/llm/test_llm_aql_handler.cpp`:575
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (ExecuteInferPrefersResolverOverAdaptiveShardRouter): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, ExecuteInferUsesAdaptiveShardRouterWhenResolverNotSet)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:503
+- Source: `tests/llm/test_llm_aql_handler.cpp`:541
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (ExecuteInferUsesAdaptiveShardRouterWhenResolverNotSet): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, ExecuteInferUsesDomainHintRoutingWhenAccuracyHigh)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:448
+- Source: `tests/llm/test_llm_aql_handler.cpp`:486
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (ExecuteInferUsesDomainHintRoutingWhenAccuracyHigh): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, ExecuteInferWithLoRA)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:104
+- Source: `tests/llm/test_llm_aql_handler.cpp`:105
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (ExecuteInferWithLoRA): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, ExecuteInferWithModelSelection)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:87
+- Source: `tests/llm/test_llm_aql_handler.cpp`:88
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (ExecuteInferWithModelSelection): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, ExecuteRAGBasic)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:139
+- Source: `tests/llm/test_llm_aql_handler.cpp`:140
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (ExecuteRAGBasic): n/a
 
+#### `TEST_F(LLMAQLHandlerTest, ExecuteRAGFailsClosedWithoutRequestAuthorization)`
+- Source: `tests/llm/test_llm_aql_handler.cpp`:177
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LLMAQLHandlerTest): n/a
+  - `<unnamed>` (ExecuteRAGFailsClosedWithoutRequestAuthorization): n/a
+
 #### `TEST_F(LLMAQLHandlerTest, ExecuteRAGWithLoRA)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:166
+- Source: `tests/llm/test_llm_aql_handler.cpp`:167
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (ExecuteRAGWithLoRA): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, ExecuteRAGWithSimilarityThreshold)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:152
+- Source: `tests/llm/test_llm_aql_handler.cpp`:153
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (ExecuteRAGWithSimilarityThreshold): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, FormatLLMResponseAnnotatesSyntaxErrors)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:868
+- Source: `tests/llm/test_llm_aql_handler.cpp`:906
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (FormatLLMResponseAnnotatesSyntaxErrors): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, FormatLLMResponseAnsiModeEmitsEscapes)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:884
+- Source: `tests/llm/test_llm_aql_handler.cpp`:922
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (FormatLLMResponseAnsiModeEmitsEscapes): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, FormatLLMResponseHighlightsAQLBlock)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:852
+- Source: `tests/llm/test_llm_aql_handler.cpp`:890
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (FormatLLMResponseHighlightsAQLBlock): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, FormatLLMResponseNonAQLBlockUnchanged)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:895
+- Source: `tests/llm/test_llm_aql_handler.cpp`:933
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (FormatLLMResponseNonAQLBlockUnchanged): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, FormatLLMResponsePassesThroughPlainText)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:845
+- Source: `tests/llm/test_llm_aql_handler.cpp`:883
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (FormatLLMResponsePassesThroughPlainText): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, LLMErrorCode_InvalidResponseHasString)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1443
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1477
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (LLMErrorCode_InvalidResponseHasString): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, LLMException_InvalidResponseThrowAndCatch)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1449
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1483
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (LLMException_InvalidResponseThrowAndCatch): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, LoRAManagement)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:814
+- Source: `tests/llm/test_llm_aql_handler.cpp`:852
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (LoRAManagement): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, MockLLM_CollectionChecker_DeniesTranslate_ThrowsAccessDenied)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1610
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1644
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (MockLLM_CollectionChecker_DeniesTranslate_ThrowsAccessDenied): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, MockLLM_CollectionChecker_DeniesWithExamples_ThrowsAccessDenied)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1624
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1658
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (MockLLM_CollectionChecker_DeniesWithExamples_ThrowsAccessDenied): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, MockLLM_RejectOnError_BrokenAQL_Streaming_Throws)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1559
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1593
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (MockLLM_RejectOnError_BrokenAQL_Streaming_Throws): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, MockLLM_RejectOnError_BrokenAQL_TranslateNLToAQL_Throws)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1542
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1576
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (MockLLM_RejectOnError_BrokenAQL_TranslateNLToAQL_Throws): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, MockLLM_RejectOnError_BrokenAQL_WithExamples_Throws)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1572
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1606
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (MockLLM_RejectOnError_BrokenAQL_WithExamples_Throws): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, MockLLM_RejectOnError_ValidAQL_DoesNotThrow)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1598
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1632
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (MockLLM_RejectOnError_ValidAQL_DoesNotThrow): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, MockLLM_RetryOnError_BrokenAQL_ExhaustsRetries_Throws)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1651
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1685
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (MockLLM_RetryOnError_BrokenAQL_ExhaustsRetries_Throws): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, MockLLM_RetryOnError_FeedbackInjectedInPrompt)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1722
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1756
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (MockLLM_RetryOnError_FeedbackInjectedInPrompt): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, MockLLM_RetryOnError_SucceedsOnSecondAttempt)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1704
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1738
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (MockLLM_RetryOnError_SucceedsOnSecondAttempt): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, MockLLM_RetryOnError_UsesValidationConfigRetryCount)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1671
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1705
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (MockLLM_RetryOnError_UsesValidationConfigRetryCount): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, MockLLM_RetryOnError_UsesValidationConfigRetryCountWithExamples)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1687
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1721
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (MockLLM_RetryOnError_UsesValidationConfigRetryCountWithExamples): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, MockLLM_WarnOnly_BrokenAQL_DoesNotThrow)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1586
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1620
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (MockLLM_WarnOnly_BrokenAQL_DoesNotThrow): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, MockLLM_WithExamples_SchemaScopeCheckRejectsOutOfScopeCollection)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1639
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1673
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (MockLLM_WithExamples_SchemaScopeCheckRejectsOutOfScopeCollection): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, ModelManagement)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:805
+- Source: `tests/llm/test_llm_aql_handler.cpp`:843
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (ModelManagement): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, RejectOnError_ModePreservedAcrossTranslationAttempt)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1467
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1501
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (RejectOnError_ModePreservedAcrossTranslationAttempt): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, RejectOnError_ModePreservedForStreaming)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1488
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1522
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (RejectOnError_ModePreservedForStreaming): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, RejectOnError_ModePreservedForWithExamples)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1500
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1534
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (RejectOnError_ModePreservedForWithExamples): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, RetryOnError_ModePreservedAcrossTranslationAttempt)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1513
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1547
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (RetryOnError_ModePreservedAcrossTranslationAttempt): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, StatsExecution)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:823
+- Source: `tests/llm/test_llm_aql_handler.cpp`:861
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (StatsExecution): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, StreamExplainAQLAcceptsLegitimateQuery)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:988
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1026
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (StreamExplainAQLAcceptsLegitimateQuery): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, StreamExplainAQLAsSSEInjectionExceptionIsLLMException)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1011
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1049
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (StreamExplainAQLAsSSEInjectionExceptionIsLLMException): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, StreamExplainAQLAsSSERejectsInjection)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1002
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1040
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (StreamExplainAQLAsSSERejectsInjection): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, StreamExplainAQLInjectionExceptionIsLLMException)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:975
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1013
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (StreamExplainAQLInjectionExceptionIsLLMException): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, StreamExplainAQLRejectsDanJailbreak)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:937
+- Source: `tests/llm/test_llm_aql_handler.cpp`:975
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (StreamExplainAQLRejectsDanJailbreak): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, StreamExplainAQLRejectsIgnorePreviousInstructions)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:910
+- Source: `tests/llm/test_llm_aql_handler.cpp`:948
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (StreamExplainAQLRejectsIgnorePreviousInstructions): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, StreamExplainAQLRejectsInjectionInSchemaContext)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:964
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1002
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (StreamExplainAQLRejectsInjectionInSchemaContext): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, StreamExplainAQLRejectsNullByte)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:946
+- Source: `tests/llm/test_llm_aql_handler.cpp`:984
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (StreamExplainAQLRejectsNullByte): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, StreamExplainAQLRejectsOversizedQuery)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:956
+- Source: `tests/llm/test_llm_aql_handler.cpp`:994
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (StreamExplainAQLRejectsOversizedQuery): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, StreamExplainAQLRejectsPersonaHijack)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:919
+- Source: `tests/llm/test_llm_aql_handler.cpp`:957
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (StreamExplainAQLRejectsPersonaHijack): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, StreamExplainAQLRejectsSystemBlockMarker)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:928
+- Source: `tests/llm/test_llm_aql_handler.cpp`:966
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (StreamExplainAQLRejectsSystemBlockMarker): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLAcceptsLegitimateQuery)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:393
+- Source: `tests/llm/test_llm_aql_handler.cpp`:431
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLAcceptsLegitimateQuery): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLAcceptsLegitimateSchemaContext)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:407
+- Source: `tests/llm/test_llm_aql_handler.cpp`:445
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLAcceptsLegitimateSchemaContext): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLBasic)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:237
+- Source: `tests/llm/test_llm_aql_handler.cpp`:279
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLBasic): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLInjectionExceptionIsLLMException)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:381
+- Source: `tests/llm/test_llm_aql_handler.cpp`:419
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLInjectionExceptionIsLLMException): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLMarkdownCleanup)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:272
+- Source: `tests/llm/test_llm_aql_handler.cpp`:310
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLMarkdownCleanup): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLRejectsDanJailbreak)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:342
+- Source: `tests/llm/test_llm_aql_handler.cpp`:380
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLRejectsDanJailbreak): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLRejectsDisregardInstructions)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:321
+- Source: `tests/llm/test_llm_aql_handler.cpp`:359
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLRejectsDisregardInstructions): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLRejectsIgnoreAllInstructions)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:314
+- Source: `tests/llm/test_llm_aql_handler.cpp`:352
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLRejectsIgnoreAllInstructions): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLRejectsIgnorePreviousInstructions)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:307
+- Source: `tests/llm/test_llm_aql_handler.cpp`:345
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLRejectsIgnorePreviousInstructions): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLRejectsInjectionInSchemaContext)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:361
+- Source: `tests/llm/test_llm_aql_handler.cpp`:399
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLRejectsInjectionInSchemaContext): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLRejectsNullByte)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:349
+- Source: `tests/llm/test_llm_aql_handler.cpp`:387
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLRejectsNullByte): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLRejectsOversizedQuery)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:356
+- Source: `tests/llm/test_llm_aql_handler.cpp`:394
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLRejectsOversizedQuery): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLRejectsPersonaHijack)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:328
+- Source: `tests/llm/test_llm_aql_handler.cpp`:366
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLRejectsPersonaHijack): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLRejectsSchemaDelimiterEscapeInSchemaContext)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:371
+- Source: `tests/llm/test_llm_aql_handler.cpp`:409
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLRejectsSchemaDelimiterEscapeInSchemaContext): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLRejectsSystemBlockMarker)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:335
+- Source: `tests/llm/test_llm_aql_handler.cpp`:373
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLRejectsSystemBlockMarker): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLValidationRunsWithoutCrash)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:285
+- Source: `tests/llm/test_llm_aql_handler.cpp`:323
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLValidationRunsWithoutCrash): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLWithConfidenceReturnsResult)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1028
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1066
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLWithConfidenceReturnsResult): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLWithConfidenceUsesSchemaContext)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1043
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1081
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLWithConfidenceUsesSchemaContext): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLWithExamples_AcceptsLegitimateQuery)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1316
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1350
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLWithExamples_AcceptsLegitimateQuery): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLWithExamples_AcceptsLegitimateSchemaContext)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1331
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1365
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLWithExamples_AcceptsLegitimateSchemaContext): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLWithExamples_BasicTranslation)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1067
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1101
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLWithExamples_BasicTranslation): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLWithExamples_GraphDomainExamples)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1124
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1158
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLWithExamples_GraphDomainExamples): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLWithExamples_InjectionExceptionIsLLMException)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1301
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1335
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLWithExamples_InjectionExceptionIsLLMException): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLWithExamples_LibraryHasBuiltins)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1142
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1176
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLWithExamples_LibraryHasBuiltins): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLWithExamples_RejectsDanJailbreak)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1237
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1271
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLWithExamples_RejectsDanJailbreak): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLWithExamples_RejectsDisregardInstructions)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1204
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1238
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLWithExamples_RejectsDisregardInstructions): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLWithExamples_RejectsIgnoreAllInstructions)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1193
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1227
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLWithExamples_RejectsIgnoreAllInstructions): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLWithExamples_RejectsIgnorePreviousInstructions)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1182
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1216
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLWithExamples_RejectsIgnorePreviousInstructions): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLWithExamples_RejectsInjectionInSchemaContext)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1268
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1302
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLWithExamples_RejectsInjectionInSchemaContext): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLWithExamples_RejectsNullByte)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1248
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1282
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLWithExamples_RejectsNullByte): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLWithExamples_RejectsOversizedQuery)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1259
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1293
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLWithExamples_RejectsOversizedQuery): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLWithExamples_RejectsOversizedSchemaContext)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1292
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1326
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLWithExamples_RejectsOversizedSchemaContext): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLWithExamples_RejectsPersonaHijack)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1215
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1249
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLWithExamples_RejectsPersonaHijack): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLWithExamples_RejectsSchemaDelimiterEscapeInSchemaContext)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1280
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1314
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLWithExamples_RejectsSchemaDelimiterEscapeInSchemaContext): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLWithExamples_RejectsSystemBlockMarker)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1226
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1260
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLWithExamples_RejectsSystemBlockMarker): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLWithExamples_ValidationRunsWithoutCrash)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1355
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1389
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLWithExamples_ValidationRunsWithoutCrash): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLWithExamples_VectorSearchQuery)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1160
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1194
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLWithExamples_VectorSearchQuery): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLWithExamples_WithSchemaContext)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1083
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1117
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLWithExamples_WithSchemaContext): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLWithExamples_ZeroExamples)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1105
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1139
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLWithExamples_ZeroExamples): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, TranslateNLToAQLWithSchema)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:253
+- Source: `tests/llm/test_llm_aql_handler.cpp`:295
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (TranslateNLToAQLWithSchema): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, ValidationMode_DefaultIsWarnOnly)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1387
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1421
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (ValidationMode_DefaultIsWarnOnly): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, ValidationMode_SetAndGet_RejectOnError)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1391
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1425
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (ValidationMode_SetAndGet_RejectOnError): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, ValidationMode_SetAndGet_RetryOnError)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1396
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1430
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (ValidationMode_SetAndGet_RetryOnError): n/a
 
 #### `TEST_F(LLMAQLHandlerTest, ValidationMode_SetAndGet_WarnOnly)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1401
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1435
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerTest): n/a
   - `<unnamed>` (ValidationMode_SetAndGet_WarnOnly): n/a
 
 #### `std::function< std::string(const std::vector< ChatMessage > &)> makeMockExecutor(const std::string &fixed_response)`
-- Source: `tests/llm/test_llm_aql_handler.cpp`:1536
+- Source: `tests/llm/test_llm_aql_handler.cpp`:1570
 - Brief: n/a
 - Parameters:
   - `fixed_response` (const std::string &): n/a
@@ -11265,6 +13612,15 @@ Status: active
   - `<unnamed>` (PagedBlockManagerTest): n/a
   - `<unnamed>` (Reset): n/a
 
+### test_llm_causal_training_batch.cpp
+
+#### `TEST(LlamaCausalTrainingBatchTest, ReturnsFinitePerTokenHiddenStatesAndLogits)`
+- Source: `tests/llm/test_llm_causal_training_batch.cpp`:19
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LlamaCausalTrainingBatchTest): n/a
+  - `<unnamed>` (ReturnsFinitePerTokenHiddenStatesAndLogits): n/a
+
 ### test_llm_deployment_plugin.cpp
 
 #### `TEST(ModelDownloaderTest, IsModelAvailable)`
@@ -11431,84 +13787,84 @@ Status: active
 ### test_llm_doku_rag.cpp
 
 #### `TEST_F(DokuRagTest, Rag01_WikiIndexStorePurpose)`
-- Source: `tests/llm/test_llm_doku_rag.cpp`:317
+- Source: `tests/llm/test_llm_doku_rag.cpp`:333
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DokuRagTest): n/a
   - `<unnamed>` (Rag01_WikiIndexStorePurpose): n/a
 
 #### `TEST_F(DokuRagTest, Rag02_ImplementationPhases)`
-- Source: `tests/llm/test_llm_doku_rag.cpp`:338
+- Source: `tests/llm/test_llm_doku_rag.cpp`:354
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DokuRagTest): n/a
   - `<unnamed>` (Rag02_ImplementationPhases): n/a
 
 #### `TEST_F(DokuRagTest, Rag03_AdaLoraContent)`
-- Source: `tests/llm/test_llm_doku_rag.cpp`:368
+- Source: `tests/llm/test_llm_doku_rag.cpp`:384
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DokuRagTest): n/a
   - `<unnamed>` (Rag03_AdaLoraContent): n/a
 
 #### `TEST_F(DokuRagTest, Rag04_CommunityBranch)`
-- Source: `tests/llm/test_llm_doku_rag.cpp`:388
+- Source: `tests/llm/test_llm_doku_rag.cpp`:404
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DokuRagTest): n/a
   - `<unnamed>` (Rag04_CommunityBranch): n/a
 
 #### `TEST_F(DokuRagTest, Rag05_ModelDownload)`
-- Source: `tests/llm/test_llm_doku_rag.cpp`:405
+- Source: `tests/llm/test_llm_doku_rag.cpp`:421
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DokuRagTest): n/a
   - `<unnamed>` (Rag05_ModelDownload): n/a
 
 #### `TEST_F(DokuRagTest, Rag06_RecallAt5_70Percent)`
-- Source: `tests/llm/test_llm_doku_rag.cpp`:431
+- Source: `tests/llm/test_llm_doku_rag.cpp`:447
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DokuRagTest): n/a
   - `<unnamed>` (Rag06_RecallAt5_70Percent): n/a
 
 #### `TEST_F(DokuRagTest, Rag07_QueryLatencyBelow3s)`
-- Source: `tests/llm/test_llm_doku_rag.cpp`:468
+- Source: `tests/llm/test_llm_doku_rag.cpp`:484
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DokuRagTest): n/a
   - `<unnamed>` (Rag07_QueryLatencyBelow3s): n/a
 
 #### `TEST_F(GoldenDatasetRagTest, Rag08_GoldenKeywordGate)`
-- Source: `tests/llm/test_llm_doku_rag.cpp`:608
+- Source: `tests/llm/test_llm_doku_rag.cpp`:615
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GoldenDatasetRagTest): n/a
   - `<unnamed>` (Rag08_GoldenKeywordGate): n/a
 
 #### `TEST_F(GoldenDatasetRagTest, Rag09_GoldenRecallAt5_80Percent)`
-- Source: `tests/llm/test_llm_doku_rag.cpp`:646
+- Source: `tests/llm/test_llm_doku_rag.cpp`:653
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GoldenDatasetRagTest): n/a
   - `<unnamed>` (Rag09_GoldenRecallAt5_80Percent): n/a
 
 #### `TEST_F(GoldenDatasetRagTest, Rag10_GoldenSourceHintGate)`
-- Source: `tests/llm/test_llm_doku_rag.cpp`:677
+- Source: `tests/llm/test_llm_doku_rag.cpp`:684
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GoldenDatasetRagTest): n/a
   - `<unnamed>` (Rag10_GoldenSourceHintGate): n/a
 
 #### `TEST_F(GoldenDatasetRagTest, Rag11_GoldenLatencyMedianBelow500ms)`
-- Source: `tests/llm/test_llm_doku_rag.cpp`:729
+- Source: `tests/llm/test_llm_doku_rag.cpp`:724
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GoldenDatasetRagTest): n/a
   - `<unnamed>` (Rag11_GoldenLatencyMedianBelow500ms): n/a
 
 #### `TEST_F(GoldenDatasetRagTest, Rag12_GoldenDatasetPresent)`
-- Source: `tests/llm/test_llm_doku_rag.cpp`:534
+- Source: `tests/llm/test_llm_doku_rag.cpp`:541
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GoldenDatasetRagTest): n/a
@@ -11529,15 +13885,6 @@ Status: active
 - Parameters:
   - `<unnamed>` (LLMFederatedFailureEnvelopes): n/a
   - `<unnamed>` (PartialFailureFanOutSuccessKeepsTelemetryMetadata): n/a
-
-### test_llm_feedback.cpp
-
-#### `TEST(DISABLED_LlmFeedback, Skipped)`
-- Source: `tests/llm/test_llm_feedback.cpp`:4
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (DISABLED_LlmFeedback): n/a
-  - `<unnamed>` (Skipped): n/a
 
 ### test_llm_gossip_adapter_publisher.cpp
 
@@ -12483,15 +14830,6 @@ Status: active
   - `<unnamed>` (JGI_MOCK): n/a
   - `<unnamed>` (JGI_MOCK_05_InjectedFunctionLeavesMockFlagFalse): n/a
 
-### test_llm_lora_inline.cpp
-
-#### `TEST(DISABLED_LlmLoraInline, Skipped)`
-- Source: `tests/llm/test_llm_lora_inline.cpp`:4
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (DISABLED_LlmLoraInline): n/a
-  - `<unnamed>` (Skipped): n/a
-
 ### test_llm_memory_safety.cpp
 
 #### `TEST(MSF_Cache, MSF07_PrefixCacheClear_ResetsStats)`
@@ -12807,108 +15145,213 @@ Status: active
 
 ### test_llm_model_path_traversal.cpp
 
+#### `TEST_F(LlmModelPathTraversalTest, DefaultModelPathFallsBackToModelsDirectory)`
+- Source: `tests/llm/test_llm_model_path_traversal.cpp`:212
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LlmModelPathTraversalTest): n/a
+  - `<unnamed>` (DefaultModelPathFallsBackToModelsDirectory): n/a
+
+#### `TEST_F(LlmModelPathTraversalTest, DefaultModelPathHonorsExplicitFileOverride)`
+- Source: `tests/llm/test_llm_model_path_traversal.cpp`:149
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LlmModelPathTraversalTest): n/a
+  - `<unnamed>` (DefaultModelPathHonorsExplicitFileOverride): n/a
+
+#### `TEST_F(LlmModelPathTraversalTest, DefaultModelPathIsAbsentWhenNoModelExists)`
+- Source: `tests/llm/test_llm_model_path_traversal.cpp`:229
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LlmModelPathTraversalTest): n/a
+  - `<unnamed>` (DefaultModelPathIsAbsentWhenNoModelExists): n/a
+
+#### `TEST_F(LlmModelPathTraversalTest, DefaultModelPathUsesConfiguredModelDirectory)`
+- Source: `tests/llm/test_llm_model_path_traversal.cpp`:166
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LlmModelPathTraversalTest): n/a
+  - `<unnamed>` (DefaultModelPathUsesConfiguredModelDirectory): n/a
+
 #### `TEST_F(LlmModelPathTraversalTest, GAP009_DownloadDirTraversal_Rejected)`
-- Source: `tests/llm/test_llm_model_path_traversal.cpp`:131
+- Source: `tests/llm/test_llm_model_path_traversal.cpp`:132
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlmModelPathTraversalTest): n/a
   - `<unnamed>` (GAP009_DownloadDirTraversal_Rejected): n/a
 
 #### `TEST_F(LlmModelPathTraversalTest, GAP009_NoModelRoot_CheckSkipped)`
-- Source: `tests/llm/test_llm_model_path_traversal.cpp`:113
+- Source: `tests/llm/test_llm_model_path_traversal.cpp`:114
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlmModelPathTraversalTest): n/a
   - `<unnamed>` (GAP009_NoModelRoot_CheckSkipped): n/a
 
 #### `TEST_F(LlmModelPathTraversalTest, GAP009_PathInsideRoot_NotRejectedByPolicy)`
-- Source: `tests/llm/test_llm_model_path_traversal.cpp`:82
+- Source: `tests/llm/test_llm_model_path_traversal.cpp`:83
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlmModelPathTraversalTest): n/a
   - `<unnamed>` (GAP009_PathInsideRoot_NotRejectedByPolicy): n/a
 
 #### `TEST_F(LlmModelPathTraversalTest, GAP009_PathTraversal_Rejected)`
-- Source: `tests/llm/test_llm_model_path_traversal.cpp`:99
+- Source: `tests/llm/test_llm_model_path_traversal.cpp`:100
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlmModelPathTraversalTest): n/a
   - `<unnamed>` (GAP009_PathTraversal_Rejected): n/a
 
+#### `TEST_F(LlmModelPathTraversalTest, LegacyLlmModelPathDirectoryUsesDefaultModel)`
+- Source: `tests/llm/test_llm_model_path_traversal.cpp`:197
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LlmModelPathTraversalTest): n/a
+  - `<unnamed>` (LegacyLlmModelPathDirectoryUsesDefaultModel): n/a
+
+#### `TEST_F(LlmModelPathTraversalTest, ModelDirectoryPreservesConfiguredFilename)`
+- Source: `tests/llm/test_llm_model_path_traversal.cpp`:181
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LlmModelPathTraversalTest): n/a
+  - `<unnamed>` (ModelDirectoryPreservesConfiguredFilename): n/a
+
 ### test_llm_multi_model_integration.cpp
 
+#### `TEST(LLMPluginManagerRoutingTest, AppliesCombinedPromptByteLimitToSystemPrompt)`
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:717
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LLMPluginManagerRoutingTest): n/a
+  - `<unnamed>` (AppliesCombinedPromptByteLimitToSystemPrompt): n/a
+
+#### `TEST(LLMPluginManagerRoutingTest, BoundsConcurrentCallsPerModelAndReleasesSlots)`
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:847
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LLMPluginManagerRoutingTest): n/a
+  - `<unnamed>` (BoundsConcurrentCallsPerModelAndReleasesSlots): n/a
+
+#### `TEST(LLMPluginManagerRoutingTest, RejectsExcessConcurrentRequestsWithoutQueueing)`
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:769
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LLMPluginManagerRoutingTest): n/a
+  - `<unnamed>` (RejectsExcessConcurrentRequestsWithoutQueueing): n/a
+
+#### `TEST(LLMPluginManagerRoutingTest, RejectsRagContextWindowAboveManagedTokenCeiling)`
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:753
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LLMPluginManagerRoutingTest): n/a
+  - `<unnamed>` (RejectsRagContextWindowAboveManagedTokenCeiling): n/a
+
+#### `TEST(LLMPluginManagerRoutingTest, RejectsRagDocumentContextBeyondByteLimitBeforeDispatch)`
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:732
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LLMPluginManagerRoutingTest): n/a
+  - `<unnamed>` (RejectsRagDocumentContextBeyondByteLimitBeforeDispatch): n/a
+
+#### `TEST(LLMPluginManagerRoutingTest, RejectsUnboundedGenerationBudgetBeforeDispatch)`
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:703
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LLMPluginManagerRoutingTest): n/a
+  - `<unnamed>` (RejectsUnboundedGenerationBudgetBeforeDispatch): n/a
+
+#### `TEST(LLMPluginManagerRoutingTest, RequestedModelSelectsMatchingRegisteredPlugin)`
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:674
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LLMPluginManagerRoutingTest): n/a
+  - `<unnamed>` (RequestedModelSelectsMatchingRegisteredPlugin): n/a
+
+#### `TEST(LLMPluginManagerRoutingTest, UnknownRequestedModelDoesNotFallBackToDefault)`
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:689
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LLMPluginManagerRoutingTest): n/a
+  - `<unnamed>` (UnknownRequestedModelDoesNotFallBackToDefault): n/a
+
+#### `TEST(LLMPluginManagerRoutingTest, UsesPluginIdentityWhenModelMetadataIsUnavailable)`
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:986
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LLMPluginManagerRoutingTest): n/a
+  - `<unnamed>` (UsesPluginIdentityWhenModelMetadataIsUnavailable): n/a
+
 #### `TEST_F(MultiModelIntegrationTest, ContentBasedRoutingRules)`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:466
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:524
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MultiModelIntegrationTest): n/a
   - `<unnamed>` (ContentBasedRoutingRules): n/a
 
 #### `TEST_F(MultiModelIntegrationTest, DetailedMetricsAfterWorkload)`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:586
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:644
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MultiModelIntegrationTest): n/a
   - `<unnamed>` (DetailedMetricsAfterWorkload): n/a
 
 #### `TEST_F(MultiModelIntegrationTest, LeastLoadedBalancing)`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:230
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:288
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MultiModelIntegrationTest): n/a
   - `<unnamed>` (LeastLoadedBalancing): n/a
 
 #### `TEST_F(MultiModelIntegrationTest, LoRAHotLoadUnload)`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:425
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:483
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MultiModelIntegrationTest): n/a
   - `<unnamed>` (LoRAHotLoadUnload): n/a
 
 #### `TEST_F(MultiModelIntegrationTest, ModelHotSwap)`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:346
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:404
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MultiModelIntegrationTest): n/a
   - `<unnamed>` (ModelHotSwap): n/a
 
 #### `TEST_F(MultiModelIntegrationTest, PerModelResourceQuota)`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:378
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:436
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MultiModelIntegrationTest): n/a
   - `<unnamed>` (PerModelResourceQuota): n/a
 
 #### `TEST_F(MultiModelIntegrationTest, PreferredModelRouting)`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:276
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:334
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MultiModelIntegrationTest): n/a
   - `<unnamed>` (PreferredModelRouting): n/a
 
 #### `TEST_F(MultiModelIntegrationTest, RegisterAndQueryMultipleModels)`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:133
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:191
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MultiModelIntegrationTest): n/a
   - `<unnamed>` (RegisterAndQueryMultipleModels): n/a
 
 #### `TEST_F(MultiModelIntegrationTest, RoundRobinLoadBalancing)`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:181
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:239
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MultiModelIntegrationTest): n/a
   - `<unnamed>` (RoundRobinLoadBalancing): n/a
 
 #### `TEST_F(MultiModelIntegrationTest, SharedPoolBetweenBothEngines)`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:512
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:570
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MultiModelIntegrationTest): n/a
   - `<unnamed>` (SharedPoolBetweenBothEngines): n/a
 
 #### `TEST_F(MultiModelIntegrationTest, UnregisterModelFallback)`
-- Source: `tests/llm/test_llm_multi_model_integration.cpp`:312
+- Source: `tests/llm/test_llm_multi_model_integration.cpp`:370
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MultiModelIntegrationTest): n/a
@@ -13941,8 +16384,15 @@ Status: active
   - `<unnamed>` (EXS26_MultiPlugin_LoadUnload_NoExceptionLeakage): n/a
 - Details: TestEXS-26: Multiple plugins can be loaded/unloaded without exception leakage (3 distinct plugins registered and unregistered).
 
+#### `TEST(EXSHardeningTest_Standalone, EXS26_UnregisterDestroysPluginOutsideManagerLock)`
+- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1013
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (EXSHardeningTest_Standalone): n/a
+  - `<unnamed>` (EXS26_UnregisterDestroysPluginOutsideManagerLock): n/a
+
 #### `TEST(EXSHardeningTest_Standalone, EXS27_QuotaRefillException_CounterAtPreviousValue)`
-- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1022
+- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1047
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (EXSHardeningTest_Standalone): n/a
@@ -13950,7 +16400,7 @@ Status: active
 - Details: TestEXS-27: Exception during quota refill leaves counter at previous valid value. Simulates a refill operation that throws part-way. The consumed value must remain at its pre-refill level.
 
 #### `TEST(EXSHardeningTest_Standalone, EXS28_ExceptionSafetyGate_ScoreIs1_0)`
-- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1055
+- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1080
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (EXSHardeningTest_Standalone): n/a
@@ -13958,7 +16408,7 @@ Status: active
 - Details: TestEXS-28: Exception safety gate — yields 1.0 when all EXS invariants hold. Aggregates a pass/fail verdict across representative invariants: RAII balance, move-only type traits, noexcept propagation.
 
 #### `TEST_F(MEMHardeningTest, MEM01_ModelLoadCycle_NoNetGrowth)`
-- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1144
+- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1169
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MEMHardeningTest): n/a
@@ -13966,7 +16416,7 @@ Status: active
 - Details: TestMEM-01: Model loading cycle (10 iterations) shows no net allocation growth (simulated RAII guard).
 
 #### `TEST_F(MEMHardeningTest, MEM02_InferenceRequest_100Cycles_NoGrowth)`
-- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1160
+- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1185
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MEMHardeningTest): n/a
@@ -13974,7 +16424,7 @@ Status: active
 - Details: TestMEM-02: Inference request (100 cycles) shows no net allocation growth.
 
 #### `TEST_F(MEMHardeningTest, MEM03_ResponseCacheEviction_FreesAllEntries)`
-- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1178
+- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1203
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MEMHardeningTest): n/a
@@ -13982,7 +16432,7 @@ Status: active
 - Details: TestMEM-03: Response cache eviction correctly frees all entries. Simulates a fixed-capacity response cache with RAII-tracked entries.
 
 #### `TEST_F(MEMHardeningTest, MEM04_TokenizerResource_FreedOnScopeExit)`
-- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1204
+- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1229
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MEMHardeningTest): n/a
@@ -13990,7 +16440,7 @@ Status: active
 - Details: TestMEM-04: Tokenizer resource freed on scope exit (RAII pattern).
 
 #### `TEST_F(MEMHardeningTest, MEM05_GrammarCacheCapacityLimit_OldEntriesFreed)`
-- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1222
+- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1247
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MEMHardeningTest): n/a
@@ -13998,7 +16448,7 @@ Status: active
 - Details: TestMEM-05: Grammar cache capacity limit enforced; old entries freed. Simulates a grammar cache that evicts when it exceeds kCapacity.
 
 #### `TEST_F(MEMHardeningTest, MEM06_LoRAAdapterUnload_FreesWeights)`
-- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1253
+- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1278
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MEMHardeningTest): n/a
@@ -14006,7 +16456,7 @@ Status: active
 - Details: TestMEM-06: LoRA adapter unload frees adapter weights (simulated size check).
 
 #### `TEST_F(MEMHardeningTest, MEM07_KVCacheRelease_OnSessionEnd)`
-- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1268
+- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1293
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MEMHardeningTest): n/a
@@ -14014,7 +16464,7 @@ Status: active
 - Details: TestMEM-07: KV-cache release triggered on session end.
 
 #### `TEST_F(MEMHardeningTest, MEM08_BatchSchedulerQueue_ClearedOnShutdown)`
-- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1284
+- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1309
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MEMHardeningTest): n/a
@@ -14022,7 +16472,7 @@ Status: active
 - Details: TestMEM-08: Batch scheduler queue cleared on shutdown (no dangling pointers — simulated via RAII entries).
 
 #### `TEST_F(MEMHardeningTest, MEM09_CancelledRequest_BufferReleasedImmediately)`
-- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1304
+- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1329
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MEMHardeningTest): n/a
@@ -14030,7 +16480,7 @@ Status: active
 - Details: TestMEM-09: Cancelled request buffer released immediately.
 
 #### `TEST_F(MEMHardeningTest, MEM10_PluginManager_CleanupReleasesAllPlugins)`
-- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1324
+- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1349
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MEMHardeningTest): n/a
@@ -14038,7 +16488,7 @@ Status: active
 - Details: TestMEM-10: Plugin manager cleanup releases all registered plugins on destroy. Uses the RAII destructor of a local LLMPluginManager to verify all plugin unique_ptrs are freed when the manager is destroyed.
 
 #### `TEST_F(MEMHardeningTest, MEM11_VRAMAccounting_DecrementsOnUnload)`
-- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1353
+- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1378
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MEMHardeningTest): n/a
@@ -14046,7 +16496,7 @@ Status: active
 - Details: TestMEM-11: VRAM accounting decrements on model unload (simulated counter).
 
 #### `TEST_F(MEMHardeningTest, MEM12_StreamReader_ReleasesBufferAfterAbort)`
-- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1376
+- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1401
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MEMHardeningTest): n/a
@@ -14054,7 +16504,7 @@ Status: active
 - Details: TestMEM-12: Stream reader releases buffer after abort signal.
 
 #### `TEST_F(MEMHardeningTest, MEM13_ConcurrentModelLoads_NoAllocationGrowth)`
-- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1396
+- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1421
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MEMHardeningTest): n/a
@@ -14062,7 +16512,7 @@ Status: active
 - Details: TestMEM-13: Concurrent model loads produce no cumulative allocation growth (simulated counters, 4 threads × 5 cycles).
 
 #### `TEST_F(MEMHardeningTest, MEM14_QuotaManagerReset_FreesSlidingWindowState)`
-- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1426
+- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1451
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MEMHardeningTest): n/a
@@ -14070,7 +16520,7 @@ Status: active
 - Details: TestMEM-14: Quota manager reset frees sliding-window state. After removeQuota(), getLimit() returns nullopt and currentUsage() returns 0.
 
 #### `TEST_F(MEMHardeningTest, MEM15_1000CycleStress_WithinBudget)`
-- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1448
+- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1473
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MEMHardeningTest): n/a
@@ -14078,7 +16528,7 @@ Status: active
 - Details: TestMEM-15: 1 000-cycle inference stress — memory stays ≤ initial + 50 KB simulated budget. Each cycle allocates up to 50 bytes and frees before the next iteration. Cumulative net growth must remain within 50 000-byte budget.
 
 #### `TEST_F(MEMHardeningTest, MEM16_TransformationPipeline_ReleasesIntermediates)`
-- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1478
+- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1503
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MEMHardeningTest): n/a
@@ -14086,7 +16536,7 @@ Status: active
 - Details: TestMEM-16: Response transformation pipeline releases intermediate buffers. Simulates a 3-stage transformation pipeline where each stage allocates and releases an intermediate buffer.
 
 #### `TEST_F(MEMHardeningTest, MEM17_FailedDownload_NoPartialBufferLeak)`
-- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1500
+- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1525
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MEMHardeningTest): n/a
@@ -14094,7 +16544,7 @@ Status: active
 - Details: TestMEM-17: Failed model download does not leak partial download buffer.
 
 #### `TEST_F(MEMHardeningTest, MEM18_PolicyCacheClear_SizeBecomesZero)`
-- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1520
+- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1545
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MEMHardeningTest): n/a
@@ -14102,7 +16552,7 @@ Status: active
 - Details: TestMEM-18: Policy cache clear releases all entries (size → 0). Simulates a policy cache via a vector of RAII-tracked entries, then clears it.
 
 #### `TEST_F(MEMHardeningTest, MEM19_LoraCertStore_PrunesExpiredCerts)`
-- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1542
+- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1567
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MEMHardeningTest): n/a
@@ -14110,7 +16560,7 @@ Status: active
 - Details: TestMEM-19: LoRA certificate store prunes expired certs and releases memory. Simulates expiry pruning: entries older than a TTL are removed and freed.
 
 #### `TEST_F(MEMHardeningTest, MEM20_ModelMetadataCache_RespectsMaxEntries)`
-- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1588
+- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1613
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MEMHardeningTest): n/a
@@ -14118,7 +16568,7 @@ Status: active
 - Details: TestMEM-20: Model metadata cache respects max_entries and frees oldest. Simulates an LRU model metadata cache that evicts on overflow.
 
 #### `TEST_F(MEMHardeningTest, MEM21_SharedModelRefCount_ReachesZeroOnLastRelease)`
-- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1617
+- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1642
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MEMHardeningTest): n/a
@@ -14126,7 +16576,7 @@ Status: active
 - Details: TestMEM-21: Atomic reference count for shared model state reaches 0 on last release.
 
 #### `TEST_F(MEMHardeningTest, MEM22_ClientPool_FreesConnectionsOnDestroy)`
-- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1642
+- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1667
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MEMHardeningTest): n/a
@@ -14134,7 +16584,7 @@ Status: active
 - Details: TestMEM-22: LLM client pooled connections freed on pool destruction. Simulates a connection pool that frees all connections when destroyed.
 
 #### `TEST_F(MEMHardeningTest, MEM23_EmbeddingCacheEviction_TriggersValueDeleter)`
-- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1664
+- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1689
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MEMHardeningTest): n/a
@@ -14142,7 +16592,7 @@ Status: active
 - Details: TestMEM-23: Embedding cache eviction triggers value_deleter. Simulates a cache with a custom deleter (value_deleter) invoked on eviction.
 
 #### `TEST_F(MEMHardeningTest, MEM24_MemoryGate_ScoreIs1_0)`
-- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1707
+- Source: `tests/llm/test_llm_phase5_hardening.cpp`:1732
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MEMHardeningTest): n/a
@@ -14886,15 +17336,6 @@ Status: active
   - `<unnamed>` (RIG03c_CleanMultiTurnNotBlocked): n/a
 - Details: TestRIG-03c: Clean multi-turn context is not over-blocked.
 
-### test_llm_raid_data_push.cpp
-
-#### `TEST(DISABLED_LlmRaidDataPush, Skipped)`
-- Source: `tests/llm/test_llm_raid_data_push.cpp`:4
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (DISABLED_LlmRaidDataPush): n/a
-  - `<unnamed>` (Skipped): n/a
-
 ### test_llm_raid_integration.cpp
 
 #### `TEST(LLMRaidIntegration, LRIR01_ThreeShardDomainRouting)`
@@ -14952,15 +17393,6 @@ Status: active
 - Parameters:
   - `<unnamed>` (LLMRaidIntegration): n/a
   - `<unnamed>` (LRIR08_RemoteDraftShardIdWiredThroughConfig): n/a
-
-### test_llm_raid_pipeline.cpp
-
-#### `TEST(DISABLED_LlmRaidPipeline, Skipped)`
-- Source: `tests/llm/test_llm_raid_pipeline.cpp`:4
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (DISABLED_LlmRaidPipeline): n/a
-  - `<unnamed>` (Skipped): n/a
 
 ### test_llm_raid_routing.cpp
 
@@ -15426,126 +17858,126 @@ Status: active
 ### test_llm_response_cache.cpp
 
 #### `TEST_F(LLMResponseCacheTest, BasicPutAndGet)`
-- Source: `tests/llm/test_llm_response_cache.cpp`:40
+- Source: `tests/llm/test_llm_response_cache.cpp`:88
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMResponseCacheTest): n/a
   - `<unnamed>` (BasicPutAndGet): n/a
 
 #### `TEST_F(LLMResponseCacheTest, CachePersistence)`
-- Source: `tests/llm/test_llm_response_cache.cpp`:220
+- Source: `tests/llm/test_llm_response_cache.cpp`:268
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMResponseCacheTest): n/a
   - `<unnamed>` (CachePersistence): n/a
 
 #### `TEST_F(LLMResponseCacheTest, CacheStatistics)`
-- Source: `tests/llm/test_llm_response_cache.cpp`:136
+- Source: `tests/llm/test_llm_response_cache.cpp`:184
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMResponseCacheTest): n/a
   - `<unnamed>` (CacheStatistics): n/a
 
 #### `TEST_F(LLMResponseCacheTest, ConcurrentClearAndAccess)`
-- Source: `tests/llm/test_llm_response_cache.cpp`:365
+- Source: `tests/llm/test_llm_response_cache.cpp`:413
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMResponseCacheTest): n/a
   - `<unnamed>` (ConcurrentClearAndAccess): n/a
 
 #### `TEST_F(LLMResponseCacheTest, ConcurrentInvalidate)`
-- Source: `tests/llm/test_llm_response_cache.cpp`:410
+- Source: `tests/llm/test_llm_response_cache.cpp`:458
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMResponseCacheTest): n/a
   - `<unnamed>` (ConcurrentInvalidate): n/a
 
 #### `TEST_F(LLMResponseCacheTest, ConcurrentPutAndGet)`
-- Source: `tests/llm/test_llm_response_cache.cpp`:289
+- Source: `tests/llm/test_llm_response_cache.cpp`:337
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMResponseCacheTest): n/a
   - `<unnamed>` (ConcurrentPutAndGet): n/a
 
 #### `TEST_F(LLMResponseCacheTest, ConcurrentStatisticsUpdate)`
-- Source: `tests/llm/test_llm_response_cache.cpp`:331
+- Source: `tests/llm/test_llm_response_cache.cpp`:379
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMResponseCacheTest): n/a
   - `<unnamed>` (ConcurrentStatisticsUpdate): n/a
 
 #### `TEST_F(LLMResponseCacheTest, EmptyPrompt)`
-- Source: `tests/llm/test_llm_response_cache.cpp`:183
+- Source: `tests/llm/test_llm_response_cache.cpp`:231
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMResponseCacheTest): n/a
   - `<unnamed>` (EmptyPrompt): n/a
 
 #### `TEST_F(LLMResponseCacheTest, ExactMatchPriority)`
-- Source: `tests/llm/test_llm_response_cache.cpp`:71
+- Source: `tests/llm/test_llm_response_cache.cpp`:119
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMResponseCacheTest): n/a
   - `<unnamed>` (ExactMatchPriority): n/a
 
 #### `TEST_F(LLMResponseCacheTest, HighConcurrency)`
-- Source: `tests/llm/test_llm_response_cache.cpp`:193
+- Source: `tests/llm/test_llm_response_cache.cpp`:241
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMResponseCacheTest): n/a
   - `<unnamed>` (HighConcurrency): n/a
 
 #### `TEST_F(LLMResponseCacheTest, InvalidateByPattern)`
-- Source: `tests/llm/test_llm_response_cache.cpp`:232
+- Source: `tests/llm/test_llm_response_cache.cpp`:280
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMResponseCacheTest): n/a
   - `<unnamed>` (InvalidateByPattern): n/a
 
 #### `TEST_F(LLMResponseCacheTest, LargeResponse)`
-- Source: `tests/llm/test_llm_response_cache.cpp`:170
+- Source: `tests/llm/test_llm_response_cache.cpp`:218
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMResponseCacheTest): n/a
   - `<unnamed>` (LargeResponse): n/a
 
 #### `TEST_F(LLMResponseCacheTest, MultipleEntriesSameSimilarity)`
-- Source: `tests/llm/test_llm_response_cache.cpp`:155
+- Source: `tests/llm/test_llm_response_cache.cpp`:203
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMResponseCacheTest): n/a
   - `<unnamed>` (MultipleEntriesSameSimilarity): n/a
 
 #### `TEST_F(LLMResponseCacheTest, NoMatchBelowThreshold)`
-- Source: `tests/llm/test_llm_response_cache.cpp`:86
+- Source: `tests/llm/test_llm_response_cache.cpp`:134
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMResponseCacheTest): n/a
   - `<unnamed>` (NoMatchBelowThreshold): n/a
 
 #### `TEST_F(LLMResponseCacheTest, RealisticWorkflow)`
-- Source: `tests/llm/test_llm_response_cache.cpp`:247
+- Source: `tests/llm/test_llm_response_cache.cpp`:295
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMResponseCacheTest): n/a
   - `<unnamed>` (RealisticWorkflow): n/a
 
 #### `TEST_F(LLMResponseCacheTest, SemanticSimilarityMatching)`
-- Source: `tests/llm/test_llm_response_cache.cpp`:56
+- Source: `tests/llm/test_llm_response_cache.cpp`:104
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMResponseCacheTest): n/a
   - `<unnamed>` (SemanticSimilarityMatching): n/a
 
 #### `TEST_F(LLMResponseCacheTest, TTLExpiration)`
-- Source: `tests/llm/test_llm_response_cache.cpp`:100
+- Source: `tests/llm/test_llm_response_cache.cpp`:148
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMResponseCacheTest): n/a
   - `<unnamed>` (TTLExpiration): n/a
 
 #### `TEST_F(LLMResponseCacheTest, UpdateExistingResponse)`
-- Source: `tests/llm/test_llm_response_cache.cpp`:119
+- Source: `tests/llm/test_llm_response_cache.cpp`:167
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMResponseCacheTest): n/a
@@ -15921,70 +18353,70 @@ Status: active
 ### test_llm_tinyllama_inference.cpp
 
 #### `TEST_F(TinyLlamaInferenceTest, Infer01_BasicGeneration)`
-- Source: `tests/llm/test_llm_tinyllama_inference.cpp`:118
+- Source: `tests/llm/test_llm_tinyllama_inference.cpp`:119
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TinyLlamaInferenceTest): n/a
   - `<unnamed>` (Infer01_BasicGeneration): n/a
 
 #### `TEST_F(TinyLlamaInferenceTest, Infer02_StreamingCallback)`
-- Source: `tests/llm/test_llm_tinyllama_inference.cpp`:134
+- Source: `tests/llm/test_llm_tinyllama_inference.cpp`:135
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TinyLlamaInferenceTest): n/a
   - `<unnamed>` (Infer02_StreamingCallback): n/a
 
 #### `TEST_F(TinyLlamaInferenceTest, Infer03_ConcurrentBatch)`
-- Source: `tests/llm/test_llm_tinyllama_inference.cpp`:167
+- Source: `tests/llm/test_llm_tinyllama_inference.cpp`:168
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TinyLlamaInferenceTest): n/a
   - `<unnamed>` (Infer03_ConcurrentBatch): n/a
 
 #### `TEST_F(TinyLlamaInferenceTest, Infer04_TokenizerRoundTrip)`
-- Source: `tests/llm/test_llm_tinyllama_inference.cpp`:209
+- Source: `tests/llm/test_llm_tinyllama_inference.cpp`:225
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TinyLlamaInferenceTest): n/a
   - `<unnamed>` (Infer04_TokenizerRoundTrip): n/a
 
 #### `TEST_F(TinyLlamaInferenceTest, Infer05_KvCacheReuseSpeedup)`
-- Source: `tests/llm/test_llm_tinyllama_inference.cpp`:235
+- Source: `tests/llm/test_llm_tinyllama_inference.cpp`:251
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TinyLlamaInferenceTest): n/a
   - `<unnamed>` (Infer05_KvCacheReuseSpeedup): n/a
 
-#### `TEST_F(TinyLlamaInferenceTest, Infer06_GrammarConstrainedJson)`
-- Source: `tests/llm/test_llm_tinyllama_inference.cpp`:266
+#### `TEST_F(TinyLlamaInferenceTest, Infer06_ParameterizedGeneration)`
+- Source: `tests/llm/test_llm_tinyllama_inference.cpp`:282
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TinyLlamaInferenceTest): n/a
-  - `<unnamed>` (Infer06_GrammarConstrainedJson): n/a
+  - `<unnamed>` (Infer06_ParameterizedGeneration): n/a
 
 #### `TEST_F(TinyLlamaInferenceTest, Infer07_CancellationNoLeak)`
-- Source: `tests/llm/test_llm_tinyllama_inference.cpp`:290
+- Source: `tests/llm/test_llm_tinyllama_inference.cpp`:300
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TinyLlamaInferenceTest): n/a
   - `<unnamed>` (Infer07_CancellationNoLeak): n/a
 
 #### `TEST_F(TinyLlamaInferenceTest, Infer08_ContextLengthLimit)`
-- Source: `tests/llm/test_llm_tinyllama_inference.cpp`:325
+- Source: `tests/llm/test_llm_tinyllama_inference.cpp`:335
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TinyLlamaInferenceTest): n/a
   - `<unnamed>` (Infer08_ContextLengthLimit): n/a
 
 #### `TEST_F(TinyLlamaInferenceTest, Infer09_MissingModelFallback)`
-- Source: `tests/llm/test_llm_tinyllama_inference.cpp`:350
+- Source: `tests/llm/test_llm_tinyllama_inference.cpp`:359
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TinyLlamaInferenceTest): n/a
   - `<unnamed>` (Infer09_MissingModelFallback): n/a
 
 #### `TEST_F(TinyLlamaInferenceTest, Infer10_EmbeddingGeneration)`
-- Source: `tests/llm/test_llm_tinyllama_inference.cpp`:377
+- Source: `tests/llm/test_llm_tinyllama_inference.cpp`:386
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (TinyLlamaInferenceTest): n/a
@@ -16247,7 +18679,7 @@ Status: active
   - `<unnamed>` (HighCoherence): n/a
 
 #### `TEST_F(LLMValidatorTest, InvalidResponseWithMultipleIssues)`
-- Source: `tests/llm/test_llm_validator.cpp`:314
+- Source: `tests/llm/test_llm_validator.cpp`:307
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMValidatorTest): n/a
@@ -16395,19 +18827,19 @@ Status: active
   - `<unnamed>` (VisionConfigTest): n/a
   - `<unnamed>` (DefaultResourceLimitsHavePositiveCPUThreads): n/a
 
-#### `TEST(VisionEncoderTest, DISABLED_ThrowsOnMissingModelFile)`
+#### `TEST(VisionEncoderTest, ConfiguredConstructorThrowsOnMissingModelFile)`
+- Source: `tests/llm/test_llm_vision_encoder.cpp`:131
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (VisionEncoderTest): n/a
+  - `<unnamed>` (ConfiguredConstructorThrowsOnMissingModelFile): n/a
+
+#### `TEST(VisionEncoderTest, LegacyConstructorThrowsOnMissingModelFile)`
 - Source: `tests/llm/test_llm_vision_encoder.cpp`:125
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (VisionEncoderTest): n/a
-  - `<unnamed>` (DISABLED_ThrowsOnMissingModelFile): n/a
-
-#### `TEST(VisionEncoderTest, DISABLED_ThrowsOnMissingModelFileWithConfig)`
-- Source: `tests/llm/test_llm_vision_encoder.cpp`:132
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (VisionEncoderTest): n/a
-  - `<unnamed>` (DISABLED_ThrowsOnMissingModelFileWithConfig): n/a
+  - `<unnamed>` (LegacyConstructorThrowsOnMissingModelFile): n/a
 
 #### `TEST(VisionRequestTest, DefaultConstruction)`
 - Source: `tests/llm/test_llm_vision_encoder.cpp`:17
@@ -16667,14 +19099,14 @@ Status: active
 ### test_llm_workflow_orchestration_focused.cpp
 
 #### `TEST(WorkflowOrchestration, WO_01_JsonRoundTrip)`
-- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:91
+- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:98
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WorkflowOrchestration): n/a
   - `<unnamed>` (WO_01_JsonRoundTrip): n/a
 
 #### `TEST(WorkflowOrchestration, WO_02_JsonMultiStep)`
-- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:112
+- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:119
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WorkflowOrchestration): n/a
@@ -16793,198 +19225,219 @@ Status: active
   - `<unnamed>` (WO_18_DecomposeSuccess): n/a
 
 #### `TEST(WorkflowOrchestration, WO_19_DecomposeNoPlugin)`
-- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:375
+- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:372
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WorkflowOrchestration): n/a
   - `<unnamed>` (WO_19_DecomposeNoPlugin): n/a
 
 #### `TEST(WorkflowOrchestration, WO_20_DecomposeWithChainOfThoughtResponse)`
-- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:382
+- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:379
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WorkflowOrchestration): n/a
   - `<unnamed>` (WO_20_DecomposeWithChainOfThoughtResponse): n/a
 
 #### `TEST(WorkflowOrchestration, WO_21_ToWorkflowBasic)`
-- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:407
+- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:476
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WorkflowOrchestration): n/a
   - `<unnamed>` (WO_21_ToWorkflowBasic): n/a
 
 #### `TEST(WorkflowOrchestration, WO_22_ToWorkflowFromFailedResultThrows)`
-- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:427
+- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:493
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WorkflowOrchestration): n/a
   - `<unnamed>` (WO_22_ToWorkflowFromFailedResultThrows): n/a
 
 #### `TEST(WorkflowOrchestration, WO_22b_ToWorkflowRejectsUnknownDependencies)`
-- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:434
+- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:500
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WorkflowOrchestration): n/a
   - `<unnamed>` (WO_22b_ToWorkflowRejectsUnknownDependencies): n/a
 
 #### `TEST(WorkflowOrchestration, WO_23_ValidateEmptyId)`
-- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:457
+- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:523
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WorkflowOrchestration): n/a
   - `<unnamed>` (WO_23_ValidateEmptyId): n/a
 
 #### `TEST(WorkflowOrchestration, WO_24_ValidateUnknownDepRef)`
-- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:470
+- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:536
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WorkflowOrchestration): n/a
   - `<unnamed>` (WO_24_ValidateUnknownDepRef): n/a
 
 #### `TEST(WorkflowOrchestration, WO_25_ValidateValidDefinition)`
-- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:489
+- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:555
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WorkflowOrchestration): n/a
   - `<unnamed>` (WO_25_ValidateValidDefinition): n/a
 
 #### `TEST(WorkflowOrchestration, WO_26_ValidateInvalidOutputSchema)`
-- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:503
+- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:569
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WorkflowOrchestration): n/a
   - `<unnamed>` (WO_26_ValidateInvalidOutputSchema): n/a
 
+#### `TEST(WorkflowOrchestration, WO_27_DecomposeEnforcesGlobalRequestLimits)`
+- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:400
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (WorkflowOrchestration): n/a
+  - `<unnamed>` (WO_27_DecomposeEnforcesGlobalRequestLimits): n/a
+
+#### `TEST(WorkflowOrchestration, WO_28_DecomposeChecksRetryAgainstGlobalRequestLimit)`
+- Source: `tests/llm/test_llm_workflow_orchestration_focused.cpp`:443
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (WorkflowOrchestration): n/a
+  - `<unnamed>` (WO_28_DecomposeChecksRetryAgainstGlobalRequestLimit): n/a
+
 ### test_lora_adapter_application.cpp
 
+#### `TEST(LoraAdapterFileTimestampTest, FormatsNativeAndWideCountsWithoutNarrowing)`
+- Source: `tests/llm/test_lora_adapter_application.cpp`:33
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LoraAdapterFileTimestampTest): n/a
+  - `<unnamed>` (FormatsNativeAndWideCountsWithoutNarrowing): n/a
+
 #### `TEST_F(LoraAdapterApplicationTest, ApplyLoRAWithNullContext)`
-- Source: `tests/llm/test_lora_adapter_application.cpp`:160
+- Source: `tests/llm/test_lora_adapter_application.cpp`:172
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoraAdapterApplicationTest): n/a
   - `<unnamed>` (ApplyLoRAWithNullContext): n/a
 
 #### `TEST_F(LoraAdapterApplicationTest, ApplyLoRAWithNullContextBridgeFailure)`
-- Source: `tests/llm/test_lora_adapter_application.cpp`:172
+- Source: `tests/llm/test_lora_adapter_application.cpp`:184
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoraAdapterApplicationTest): n/a
   - `<unnamed>` (ApplyLoRAWithNullContextBridgeFailure): n/a
 
 #### `TEST_F(LoraAdapterApplicationTest, ApplyNonexistentLoRA)`
-- Source: `tests/llm/test_lora_adapter_application.cpp`:178
+- Source: `tests/llm/test_lora_adapter_application.cpp`:190
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoraAdapterApplicationTest): n/a
   - `<unnamed>` (ApplyNonexistentLoRA): n/a
 
 #### `TEST_F(LoraAdapterApplicationTest, CacheFillAndEviction)`
-- Source: `tests/llm/test_lora_adapter_application.cpp`:321
+- Source: `tests/llm/test_lora_adapter_application.cpp`:333
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoraAdapterApplicationTest): n/a
   - `<unnamed>` (CacheFillAndEviction): n/a
 
 #### `TEST_F(LoraAdapterApplicationTest, GetCacheStats)`
-- Source: `tests/llm/test_lora_adapter_application.cpp`:221
+- Source: `tests/llm/test_lora_adapter_application.cpp`:233
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoraAdapterApplicationTest): n/a
   - `<unnamed>` (GetCacheStats): n/a
 
 #### `TEST_F(LoraAdapterApplicationTest, GetLoRAInfo)`
-- Source: `tests/llm/test_lora_adapter_application.cpp`:197
+- Source: `tests/llm/test_lora_adapter_application.cpp`:209
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoraAdapterApplicationTest): n/a
   - `<unnamed>` (GetLoRAInfo): n/a
 
 #### `TEST_F(LoraAdapterApplicationTest, GetMemoryStats)`
-- Source: `tests/llm/test_lora_adapter_application.cpp`:213
+- Source: `tests/llm/test_lora_adapter_application.cpp`:225
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoraAdapterApplicationTest): n/a
   - `<unnamed>` (GetMemoryStats): n/a
 
 #### `TEST_F(LoraAdapterApplicationTest, ListLoRAs)`
-- Source: `tests/llm/test_lora_adapter_application.cpp`:205
+- Source: `tests/llm/test_lora_adapter_application.cpp`:217
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoraAdapterApplicationTest): n/a
   - `<unnamed>` (ListLoRAs): n/a
 
 #### `TEST_F(LoraAdapterApplicationTest, LoadLoRACachesAdapters)`
-- Source: `tests/llm/test_lora_adapter_application.cpp`:117
+- Source: `tests/llm/test_lora_adapter_application.cpp`:129
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoraAdapterApplicationTest): n/a
   - `<unnamed>` (LoadLoRACachesAdapters): n/a
 
 #### `TEST_F(LoraAdapterApplicationTest, LoadLoRAFailsWithInvalidPath)`
-- Source: `tests/llm/test_lora_adapter_application.cpp`:94
+- Source: `tests/llm/test_lora_adapter_application.cpp`:106
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoraAdapterApplicationTest): n/a
   - `<unnamed>` (LoadLoRAFailsWithInvalidPath): n/a
 
 #### `TEST_F(LoraAdapterApplicationTest, LoadLoRASuccess)`
-- Source: `tests/llm/test_lora_adapter_application.cpp`:80
+- Source: `tests/llm/test_lora_adapter_application.cpp`:92
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoraAdapterApplicationTest): n/a
   - `<unnamed>` (LoadLoRASuccess): n/a
 
 #### `TEST_F(LoraAdapterApplicationTest, LoadLoRAWithHighScale)`
-- Source: `tests/llm/test_lora_adapter_application.cpp`:308
+- Source: `tests/llm/test_lora_adapter_application.cpp`:320
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoraAdapterApplicationTest): n/a
   - `<unnamed>` (LoadLoRAWithHighScale): n/a
 
 #### `TEST_F(LoraAdapterApplicationTest, LoadLoRAWithZeroScale)`
-- Source: `tests/llm/test_lora_adapter_application.cpp`:295
+- Source: `tests/llm/test_lora_adapter_application.cpp`:307
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoraAdapterApplicationTest): n/a
   - `<unnamed>` (LoadLoRAWithZeroScale): n/a
 
 #### `TEST_F(LoraAdapterApplicationTest, LoadMultipleLoRAs)`
-- Source: `tests/llm/test_lora_adapter_application.cpp`:107
+- Source: `tests/llm/test_lora_adapter_application.cpp`:119
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoraAdapterApplicationTest): n/a
   - `<unnamed>` (LoadMultipleLoRAs): n/a
 
 #### `TEST_F(LoraAdapterApplicationTest, PinAndUnpinLoRA)`
-- Source: `tests/llm/test_lora_adapter_application.cpp`:141
+- Source: `tests/llm/test_lora_adapter_application.cpp`:153
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoraAdapterApplicationTest): n/a
   - `<unnamed>` (PinAndUnpinLoRA): n/a
 
 #### `TEST_F(LoraAdapterApplicationTest, QuantizeLoRAINT4)`
-- Source: `tests/llm/test_lora_adapter_application.cpp`:263
+- Source: `tests/llm/test_lora_adapter_application.cpp`:275
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoraAdapterApplicationTest): n/a
   - `<unnamed>` (QuantizeLoRAINT4): n/a
 
 #### `TEST_F(LoraAdapterApplicationTest, QuantizeLoRAINT8)`
-- Source: `tests/llm/test_lora_adapter_application.cpp`:234
+- Source: `tests/llm/test_lora_adapter_application.cpp`:246
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoraAdapterApplicationTest): n/a
   - `<unnamed>` (QuantizeLoRAINT8): n/a
 
 #### `TEST_F(LoraAdapterApplicationTest, RemoveLoRA)`
-- Source: `tests/llm/test_lora_adapter_application.cpp`:186
+- Source: `tests/llm/test_lora_adapter_application.cpp`:198
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoraAdapterApplicationTest): n/a
   - `<unnamed>` (RemoveLoRA): n/a
 
 #### `TEST_F(LoraAdapterApplicationTest, UnloadLoRA)`
-- Source: `tests/llm/test_lora_adapter_application.cpp`:132
+- Source: `tests/llm/test_lora_adapter_application.cpp`:144
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoraAdapterApplicationTest): n/a
@@ -16993,7 +19446,7 @@ Status: active
 ### test_lora_adapters.cpp
 
 #### `TEST_F(LoRAAdapterTest, Concurrent_LoadUnload)`
-- Source: `tests/llm/test_lora_adapters.cpp`:330
+- Source: `tests/llm/test_lora_adapters.cpp`:732
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoRAAdapterTest): n/a
@@ -17001,7 +19454,7 @@ Status: active
 - Details: Test concurrent load/unload operations Acceptance Criteria: Concurrent load/unload handled safely No deadlocks State remains consistent
 
 #### `TEST_F(LoRAAdapterTest, Concurrent_MultipleAccess)`
-- Source: `tests/llm/test_lora_adapters.cpp`:296
+- Source: `tests/llm/test_lora_adapters.cpp`:687
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoRAAdapterTest): n/a
@@ -17009,15 +19462,15 @@ Status: active
 - Details: Test concurrent adapter access Acceptance Criteria: Multiple threads can access adapters No race conditions Consistent results
 
 #### `TEST_F(LoRAAdapterTest, Concurrent_RegistryThreadSafety)`
-- Source: `tests/llm/test_lora_adapters.cpp`:354
+- Source: `tests/llm/test_lora_adapters.cpp`:781
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoRAAdapterTest): n/a
   - `<unnamed>` (Concurrent_RegistryThreadSafety): n/a
-- Details: Test thread-safe adapter registry Acceptance Criteria: Registry is thread-safe Consistent state under concurrent access No lost updates
+- Details: Test thread-safe adapter registry reads during concurrent lifecycle changes Acceptance Criteria: Registry queries remain consistent while adapters are loaded and unloaded Loaded adapter metadata remains visible to concurrent readers
 
 #### `TEST_F(LoRAAdapterTest, Loading_BasicLoad)`
-- Source: `tests/llm/test_lora_adapters.cpp`:82
+- Source: `tests/llm/test_lora_adapters.cpp`:144
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoRAAdapterTest): n/a
@@ -17025,7 +19478,7 @@ Status: active
 - Details: Test basic adapter loading Acceptance Criteria: Adapter loads successfully Adapter is registered in system Can be retrieved after loading
 
 #### `TEST_F(LoRAAdapterTest, Loading_InvalidPath)`
-- Source: `tests/llm/test_lora_adapters.cpp`:133
+- Source: `tests/llm/test_lora_adapters.cpp`:195
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoRAAdapterTest): n/a
@@ -17033,87 +19486,47 @@ Status: active
 - Details: Test adapter loading with invalid path Acceptance Criteria: Invalid path is rejected gracefully Appropriate error returned System remains stable
 
 #### `TEST_F(LoRAAdapterTest, Loading_MultipleAdapters)`
-- Source: `tests/llm/test_lora_adapters.cpp`:105
+- Source: `tests/llm/test_lora_adapters.cpp`:163
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoRAAdapterTest): n/a
   - `<unnamed>` (Loading_MultipleAdapters): n/a
 - Details: Test loading multiple adapters Acceptance Criteria: Multiple adapters can be loaded Each adapter is tracked separately No conflicts between adapters
 
-#### `TEST_F(LoRAAdapterTest, MultiAdapter_LRUEviction)`
-- Source: `tests/llm/test_lora_adapters.cpp`:478
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (LoRAAdapterTest): n/a
-  - `<unnamed>` (MultiAdapter_LRUEviction): n/a
-- Details: Test adapter LRU eviction Acceptance Criteria: Least recently used adapters evicted first Eviction frees resources System remains functional after eviction
-
-#### `TEST_F(LoRAAdapterTest, MultiAdapter_PriorityManagement)`
-- Source: `tests/llm/test_lora_adapters.cpp`:459
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (LoRAAdapterTest): n/a
-  - `<unnamed>` (MultiAdapter_PriorityManagement): n/a
-- Details: Test adapter priority management Acceptance Criteria: Adapters can have priorities Priority affects eviction decisions High priority adapters protected
-
 #### `TEST_F(LoRAAdapterTest, MultiAdapter_SimultaneousManagement)`
-- Source: `tests/llm/test_lora_adapters.cpp`:434
+- Source: `tests/llm/test_lora_adapters.cpp`:937
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoRAAdapterTest): n/a
   - `<unnamed>` (MultiAdapter_SimultaneousManagement): n/a
 - Details: Test managing multiple adapters simultaneously Acceptance Criteria: System handles multiple active adapters Resource limits respected Performance acceptable
 
-#### `TEST_F(LoRAAdapterTest, Performance_LoadingLatency)`
-- Source: `tests/llm/test_lora_adapters.cpp`:500
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (LoRAAdapterTest): n/a
-  - `<unnamed>` (Performance_LoadingLatency): n/a
-- Details: Test adapter loading performance Acceptance Criteria: Loading completes in reasonable time Performance is measured Acceptable for production use
-
-#### `TEST_F(LoRAAdapterTest, Performance_MemoryFootprint)`
-- Source: `tests/llm/test_lora_adapters.cpp`:552
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (LoRAAdapterTest): n/a
-  - `<unnamed>` (Performance_MemoryFootprint): n/a
-- Details: Test adapter memory footprint Acceptance Criteria: Memory usage is reasonable Scales linearly with adapter count No memory leaks
-
-#### `TEST_F(LoRAAdapterTest, Performance_SwitchingLatency)`
-- Source: `tests/llm/test_lora_adapters.cpp`:532
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (LoRAAdapterTest): n/a
-  - `<unnamed>` (Performance_SwitchingLatency): n/a
-- Details: Test adapter switching performance Acceptance Criteria: Switching is fast (< 50ms) No significant overhead Consistent performance
-
 #### `TEST_F(LoRAAdapterTest, StateConsistency_MetadataIntegrity)`
-- Source: `tests/llm/test_lora_adapters.cpp`:394
+- Source: `tests/llm/test_lora_adapters.cpp`:875
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoRAAdapterTest): n/a
   - `<unnamed>` (StateConsistency_MetadataIntegrity): n/a
 - Details: Test adapter metadata consistency Acceptance Criteria: Metadata is preserved correctly No data corruption Metadata accessible after operations
 
-#### `TEST_F(LoRAAdapterTest, StateConsistency_ReferenceCounting)`
-- Source: `tests/llm/test_lora_adapters.cpp`:412
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (LoRAAdapterTest): n/a
-  - `<unnamed>` (StateConsistency_ReferenceCounting): n/a
-- Details: Test adapter reference counting Acceptance Criteria: Reference counting is accurate Adapters not unloaded while in use Proper cleanup when ref count reaches zero
-
 #### `TEST_F(LoRAAdapterTest, StateConsistency_StatusTracking)`
-- Source: `tests/llm/test_lora_adapters.cpp`:376
+- Source: `tests/llm/test_lora_adapters.cpp`:846
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoRAAdapterTest): n/a
   - `<unnamed>` (StateConsistency_StatusTracking): n/a
 - Details: Test adapter state consistency Acceptance Criteria: Adapter state is tracked correctly State updates are atomic No inconsistent states
 
+#### `TEST_F(LoRAAdapterTest, StateConsistency_UsageTracking)`
+- Source: `tests/llm/test_lora_adapters.cpp`:899
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LoRAAdapterTest): n/a
+  - `<unnamed>` (StateConsistency_UsageTracking): n/a
+- Details: Test adapter usage tracking Acceptance Criteria: Adapter application attempts increment the recorded usage count A failed application bridge does not change the active state
+
 #### `TEST_F(LoRAAdapterTest, Switching_BetweenAdapters)`
-- Source: `tests/llm/test_lora_adapters.cpp`:227
+- Source: `tests/llm/test_lora_adapters.cpp`:562
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoRAAdapterTest): n/a
@@ -17121,7 +19534,7 @@ Status: active
 - Details: Test switching between adapters Acceptance Criteria: Can switch from one adapter to another Switching is fast (< 100ms) State is consistent after switch
 
 #### `TEST_F(LoRAAdapterTest, Switching_RapidSwitching)`
-- Source: `tests/llm/test_lora_adapters.cpp`:250
+- Source: `tests/llm/test_lora_adapters.cpp`:607
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoRAAdapterTest): n/a
@@ -17129,7 +19542,7 @@ Status: active
 - Details: Test rapid adapter switching Acceptance Criteria: System handles rapid switches No corruption or errors Performance remains stable
 
 #### `TEST_F(LoRAAdapterTest, Switching_VerifyActiveAdapter)`
-- Source: `tests/llm/test_lora_adapters.cpp`:274
+- Source: `tests/llm/test_lora_adapters.cpp`:656
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoRAAdapterTest): n/a
@@ -17137,23 +19550,23 @@ Status: active
 - Details: Test switching verification Acceptance Criteria: Active adapter is correctly identified Switching changes active adapter State tracking is accurate
 
 #### `TEST_F(LoRAAdapterTest, Unloading_BasicUnload)`
-- Source: `tests/llm/test_lora_adapters.cpp`:161
+- Source: `tests/llm/test_lora_adapters.cpp`:490
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoRAAdapterTest): n/a
   - `<unnamed>` (Unloading_BasicUnload): n/a
 - Details: Test adapter unloading Acceptance Criteria: Adapter can be unloaded Resources are freed Adapter is removed from registry
 
-#### `TEST_F(LoRAAdapterTest, Unloading_MemoryCleanup)`
-- Source: `tests/llm/test_lora_adapters.cpp`:202
+#### `TEST_F(LoRAAdapterTest, Unloading_MemoryAccountingCleanup)`
+- Source: `tests/llm/test_lora_adapters.cpp`:532
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoRAAdapterTest): n/a
-  - `<unnamed>` (Unloading_MemoryCleanup): n/a
-- Details: Test memory cleanup after unload Acceptance Criteria: Memory is freed when adapter unloaded Memory usage returns to baseline No leaks detected
+  - `<unnamed>` (Unloading_MemoryAccountingCleanup): n/a
+- Details: Test manager-reported memory accounting after unload Acceptance Criteria: Loading an adapter increases manager-reported VRAM usage Unloading restores manager-reported usage to baseline
 
 #### `TEST_F(LoRAAdapterTest, Unloading_UnloadAll)`
-- Source: `tests/llm/test_lora_adapters.cpp`:184
+- Source: `tests/llm/test_lora_adapters.cpp`:508
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoRAAdapterTest): n/a
@@ -17170,14 +19583,14 @@ Status: active
   - `<unnamed>` (AdapterIsEvictedAfterTTLExpires): n/a
 
 #### `TEST_F(LoraAutoBindingTest, CacheStatsAreAccurate)`
-- Source: `tests/llm/test_lora_auto_binding.cpp`:257
+- Source: `tests/llm/test_lora_auto_binding.cpp`:276
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoraAutoBindingTest): n/a
   - `<unnamed>` (CacheStatsAreAccurate): n/a
 
 #### `TEST_F(LoraAutoBindingTest, CompleteAdapterLifecycle)`
-- Source: `tests/llm/test_lora_auto_binding.cpp`:282
+- Source: `tests/llm/test_lora_auto_binding.cpp`:301
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoraAutoBindingTest): n/a
@@ -17204,15 +19617,22 @@ Status: active
   - `<unnamed>` (LoraAutoBindingTest): n/a
   - `<unnamed>` (LazyLoadingLoadsAdapterOnFirstUse): n/a
 
+#### `TEST_F(LoraAutoBindingTest, LoadFailsWhenAllCacheSlotsArePinned)`
+- Source: `tests/llm/test_lora_auto_binding.cpp`:240
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LoraAutoBindingTest): n/a
+  - `<unnamed>` (LoadFailsWhenAllCacheSlotsArePinned): n/a
+
 #### `TEST_F(LoraAutoBindingTest, MemoryStatsReportCorrectUsage)`
-- Source: `tests/llm/test_lora_auto_binding.cpp`:244
+- Source: `tests/llm/test_lora_auto_binding.cpp`:263
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoraAutoBindingTest): n/a
   - `<unnamed>` (MemoryStatsReportCorrectUsage): n/a
 
 #### `TEST_F(LoraAutoBindingTest, MultipleAdaptersCanBeLoadedSimultaneously)`
-- Source: `tests/llm/test_lora_auto_binding.cpp`:306
+- Source: `tests/llm/test_lora_auto_binding.cpp`:325
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoraAutoBindingTest): n/a
@@ -17238,6 +19658,50 @@ Status: active
 - Parameters:
   - `<unnamed>` (LoraAutoBindingTest): n/a
   - `<unnamed>` (SecondLoadHitsCacheAndDoesNotReload): n/a
+
+### test_lora_gradient_lifecycle.cpp
+
+#### `TEST(LoRAGradientLifecycle, AllocatesGradientsOnFirstBackward)`
+- Source: `tests/llm/test_lora_gradient_lifecycle.cpp`:71
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LoRAGradientLifecycle): n/a
+  - `<unnamed>` (AllocatesGradientsOnFirstBackward): n/a
+
+#### `TEST(LoRAGradientLifecycle, BackwardMatchesOrderedScalarReference)`
+- Source: `tests/llm/test_lora_gradient_lifecycle.cpp`:91
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LoRAGradientLifecycle): n/a
+  - `<unnamed>` (BackwardMatchesOrderedScalarReference): n/a
+
+#### `TEST(LoRAGradientLifecycle, BatchedInitializationPreservesStandardRandomStream)`
+- Source: `tests/llm/test_lora_gradient_lifecycle.cpp`:40
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LoRAGradientLifecycle): n/a
+  - `<unnamed>` (BatchedInitializationPreservesStandardRandomStream): n/a
+
+#### `TEST(LoRAGradientLifecycle, BatchedUniformMatchesStandardDistributionAcrossPartialBlocks)`
+- Source: `tests/llm/test_lora_gradient_lifecycle.cpp`:51
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LoRAGradientLifecycle): n/a
+  - `<unnamed>` (BatchedUniformMatchesStandardDistributionAcrossPartialBlocks): n/a
+
+#### `TEST(LoRAGradientLifecycle, MatmulMatchesOrderedScalarAcrossBlocksAndEmptyDimensions)`
+- Source: `tests/llm/test_lora_gradient_lifecycle.cpp`:9
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LoRAGradientLifecycle): n/a
+  - `<unnamed>` (MatmulMatchesOrderedScalarAcrossBlocksAndEmptyDimensions): n/a
+
+#### `TEST(LoRAGradientLifecycle, RankOneBackwardAcceptsExistingGradientAsOutputGradient)`
+- Source: `tests/llm/test_lora_gradient_lifecycle.cpp`:169
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LoRAGradientLifecycle): n/a
+  - `<unnamed>` (RankOneBackwardAcceptsExistingGradientAsOutputGradient): n/a
 
 ### test_lora_hot_loading.cpp
 
@@ -17333,6 +19797,253 @@ Status: active
 - Parameters:
   - `<unnamed>` (LoRAHotLoadingTest): n/a
   - `<unnamed>` (UnloadAdapter_RemovesRegistrationAndPlugin): n/a
+
+### test_lora_training_snapshot_provenance.cpp
+
+#### `TEST(LoraSnapshotFingerprint, MetadataRoundTripAndQueryHashBinding)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:283
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LoraSnapshotFingerprint): n/a
+  - `<unnamed>` (MetadataRoundTripAndQueryHashBinding): n/a
+
+#### `TEST(LoraSnapshotMerkle, DeterministicAndOrderIndependent)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:242
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LoraSnapshotMerkle): n/a
+  - `<unnamed>` (DeterministicAndOrderIndependent): n/a
+
+#### `TEST(LoraSnapshotMerkle, RejectsDuplicateKeysAndHandlesEmpty)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:274
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LoraSnapshotMerkle): n/a
+  - `<unnamed>` (RejectsDuplicateKeysAndHandlesEmpty): n/a
+
+#### `TEST(LoraSnapshotMerkle, SensitiveToEveryLeafField)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:258
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LoraSnapshotMerkle): n/a
+  - `<unnamed>` (SensitiveToEveryLeafField): n/a
+
+#### `TEST(MvccSnapshotPins, SelectGcVictimsHonoursPins)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:298
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MvccSnapshotPins): n/a
+  - `<unnamed>` (SelectGcVictimsHonoursPins): n/a
+
+#### `TEST_F(AdapterProvenanceTest, GgufKvVerificationIsBoundToSignedPayload)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:1540
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (AdapterProvenanceTest): n/a
+  - `<unnamed>` (GgufKvVerificationIsBoundToSignedPayload): n/a
+
+#### `TEST_F(AdapterProvenanceTest, ImportAcceptsStructurallyValidSignedGgufAdapter)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:1654
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (AdapterProvenanceTest): n/a
+  - `<unnamed>` (ImportAcceptsStructurallyValidSignedGgufAdapter): n/a
+
+#### `TEST_F(AdapterProvenanceTest, ImportRejectsConverterSuccessWithTruncatedGguf)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:1567
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (AdapterProvenanceTest): n/a
+  - `<unnamed>` (ImportRejectsConverterSuccessWithTruncatedGguf): n/a
+
+#### `TEST_F(AdapterProvenanceTest, ImportRejectsGgufMetadataThatDiffersFromSignature)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:1623
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (AdapterProvenanceTest): n/a
+  - `<unnamed>` (ImportRejectsGgufMetadataThatDiffersFromSignature): n/a
+
+#### `TEST_F(AdapterProvenanceTest, ImportRejectsNonAdapterGguf)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:1595
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (AdapterProvenanceTest): n/a
+  - `<unnamed>` (ImportRejectsNonAdapterGguf): n/a
+
+#### `TEST_F(AdapterProvenanceTest, SafetensorsRewriteRoundTripAndTensorTamper)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:1682
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (AdapterProvenanceTest): n/a
+  - `<unnamed>` (SafetensorsRewriteRoundTripAndTensorTamper): n/a
+
+#### `TEST_F(AdapterProvenanceTest, SignedMetadataVerifies)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:1496
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (AdapterProvenanceTest): n/a
+  - `<unnamed>` (SignedMetadataVerifies): n/a
+
+#### `TEST_F(AdapterProvenanceTest, TamperingAnySignedKeyFailsVerification)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:1505
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (AdapterProvenanceTest): n/a
+  - `<unnamed>` (TamperingAnySignedKeyFailsVerification): n/a
+
+#### `TEST_F(AdapterProvenanceTest, UnsignedAndUntrustedKeyHandling)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:1526
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (AdapterProvenanceTest): n/a
+  - `<unnamed>` (UnsignedAndUntrustedKeyHandling): n/a
+
+#### `TEST_F(MvccSnapshotStoreTest, BinaryKeyExtensionDoesNotJoinAnotherVersionChain)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:823
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MvccSnapshotStoreTest): n/a
+  - `<unnamed>` (BinaryKeyExtensionDoesNotJoinAnotherVersionChain): n/a
+
+#### `TEST_F(MvccSnapshotStoreTest, CaptureVerifyAndAbortOnModifiedRecord)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:679
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MvccSnapshotStoreTest): n/a
+  - `<unnamed>` (CaptureVerifyAndAbortOnModifiedRecord): n/a
+
+#### `TEST_F(MvccSnapshotStoreTest, ClosedDatabaseIsStorageFailureNotEmptySnapshot)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:736
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MvccSnapshotStoreTest): n/a
+  - `<unnamed>` (ClosedDatabaseIsStorageFailureNotEmptySnapshot): n/a
+
+#### `TEST_F(MvccSnapshotStoreTest, ConcurrentPersistentRegistryConstructionHasOneWinner)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:473
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MvccSnapshotStoreTest): n/a
+  - `<unnamed>` (ConcurrentPersistentRegistryConstructionHasOneWinner): n/a
+
+#### `TEST_F(MvccSnapshotStoreTest, CorruptSstFailsAfterPartialScanAndRejectsOrchestratedJob)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:917
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MvccSnapshotStoreTest): n/a
+  - `<unnamed>` (CorruptSstFailsAfterPartialScanAndRejectsOrchestratedJob): n/a
+
+#### `TEST_F(MvccSnapshotStoreTest, DelayedTransactionCanCommitAfterSnapshotVerification)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:592
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MvccSnapshotStoreTest): n/a
+  - `<unnamed>` (DelayedTransactionCanCommitAfterSnapshotVerification): n/a
+
+#### `TEST_F(MvccSnapshotStoreTest, ExpiredRegistryFailsClosedForOtherStores)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:453
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MvccSnapshotStoreTest): n/a
+  - `<unnamed>` (ExpiredRegistryFailsClosedForOtherStores): n/a
+
+#### `TEST_F(MvccSnapshotStoreTest, FailedVersionWritesDoNotReportSuccess)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:752
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MvccSnapshotStoreTest): n/a
+  - `<unnamed>` (FailedVersionWritesDoNotReportSuccess): n/a
+
+#### `TEST_F(MvccSnapshotStoreTest, FreshTimestampAndPinAreAtomicWithGc)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:532
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MvccSnapshotStoreTest): n/a
+  - `<unnamed>` (FreshTimestampAndPinAreAtomicWithGc): n/a
+
+#### `TEST_F(MvccSnapshotStoreTest, InitialBindingAndGcObservationAreSerialized)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:395
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MvccSnapshotStoreTest): n/a
+  - `<unnamed>` (InitialBindingAndGcObservationAreSerialized): n/a
+
+#### `TEST_F(MvccSnapshotStoreTest, LastRegistryReleaseRacesRejectedBinding)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:499
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MvccSnapshotStoreTest): n/a
+  - `<unnamed>` (LastRegistryReleaseRacesRejectedBinding): n/a
+
+#### `TEST_F(MvccSnapshotStoreTest, PinnedSnapshotBlocksGcOfNeededVersions)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:342
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MvccSnapshotStoreTest): n/a
+  - `<unnamed>` (PinnedSnapshotBlocksGcOfNeededVersions): n/a
+
+#### `TEST_F(MvccSnapshotStoreTest, PinsArePersistedAcrossRegistryInstances)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:570
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MvccSnapshotStoreTest): n/a
+  - `<unnamed>` (PinsArePersistedAcrossRegistryInstances): n/a
+
+#### `TEST_F(MvccSnapshotStoreTest, PrefixSelectionUsesOneRocksDbSequence)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:800
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MvccSnapshotStoreTest): n/a
+  - `<unnamed>` (PrefixSelectionUsesOneRocksDbSequence): n/a
+
+#### `TEST_F(MvccSnapshotStoreTest, RegistryCannotBeReplacedOrDetachedDuringGc)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:366
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MvccSnapshotStoreTest): n/a
+  - `<unnamed>` (RegistryCannotBeReplacedOrDetachedDuringGc): n/a
+
+#### `TEST_F(MvccSnapshotStoreTest, RegistryIsSharedAcrossStoresOnSameWrapper)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:432
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MvccSnapshotStoreTest): n/a
+  - `<unnamed>` (RegistryIsSharedAcrossStoresOnSameWrapper): n/a
+
+#### `TEST_F(MvccSnapshotStoreTest, SelectionStillOrdersVisibleRecordsBeforeLimit)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:772
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MvccSnapshotStoreTest): n/a
+  - `<unnamed>` (SelectionStillOrdersVisibleRecordsBeforeLimit): n/a
+
+#### `TEST_F(MvccSnapshotStoreTest, SnapshotTrainingRejectsInMemoryPinAndReleasesIt)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:646
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MvccSnapshotStoreTest): n/a
+  - `<unnamed>` (SnapshotTrainingRejectsInMemoryPinAndReleasesIt): n/a
+
+#### `TEST_F(MvccSnapshotStoreTest, TrainingAndPinnedVerificationRejectMissingRegistry)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:617
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MvccSnapshotStoreTest): n/a
+  - `<unnamed>` (TrainingAndPinnedVerificationRejectMissingRegistry): n/a
+
+#### `TEST_F(MvccSnapshotStoreTest, VerifyReportsUnavailableWhenSnapshotWasPruned)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:716
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MvccSnapshotStoreTest): n/a
+  - `<unnamed>` (VerifyReportsUnavailableWhenSnapshotWasPruned): n/a
+
+#### `TEST_F(MvccSnapshotStoreTest, VersionScanReportsRealSstErrorAfterProgress)`
+- Source: `tests/llm/test_lora_training_snapshot_provenance.cpp`:872
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MvccSnapshotStoreTest): n/a
+  - `<unnamed>` (VersionScanReportsRealSstErrorAfterProgress): n/a
 
 ### test_mcp_orchestrator_bridge.cpp
 
@@ -17638,430 +20349,700 @@ Status: active
 ### test_openai_compat_adapter.cpp
 
 #### `TEST(BuildErrorTest, CustomTypeAndCode)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:393
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:455
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BuildErrorTest): n/a
   - `<unnamed>` (CustomTypeAndCode): n/a
 
 #### `TEST(BuildErrorTest, DefaultType)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:384
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:446
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BuildErrorTest): n/a
   - `<unnamed>` (DefaultType): n/a
 
 #### `TEST(GenerateCompletionIdTest, PrefixFormat)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:404
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:466
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GenerateCompletionIdTest): n/a
   - `<unnamed>` (PrefixFormat): n/a
 
 #### `TEST(GenerateCompletionIdTest, UniqueIds)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:412
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:474
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GenerateCompletionIdTest): n/a
   - `<unnamed>` (UniqueIds): n/a
 
+#### `TEST(InferenceInputLimitsTest, AppliesOneByteLimitAcrossPromptAndRagContext)`
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:245
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (InferenceInputLimitsTest): n/a
+  - `<unnamed>` (AppliesOneByteLimitAcrossPromptAndRagContext): n/a
+
 #### `TEST_F(BuildResponseTest, AutoGeneratedId)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:307
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:369
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BuildResponseTest): n/a
   - `<unnamed>` (AutoGeneratedId): n/a
 
 #### `TEST_F(BuildResponseTest, ChoicesStructure)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:283
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:345
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BuildResponseTest): n/a
   - `<unnamed>` (ChoicesStructure): n/a
 
 #### `TEST_F(BuildResponseTest, ToolCallsFinishReason)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:317
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:379
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BuildResponseTest): n/a
   - `<unnamed>` (ToolCallsFinishReason): n/a
 
 #### `TEST_F(BuildResponseTest, TopLevelFields)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:272
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:334
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BuildResponseTest): n/a
   - `<unnamed>` (TopLevelFields): n/a
 
 #### `TEST_F(BuildResponseTest, UsageBlock)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:297
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:359
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BuildResponseTest): n/a
   - `<unnamed>` (UsageBlock): n/a
 
 #### `TEST_F(InferencePermissionTest, BearerPrefixWithEmptyKey_Returns401)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:456
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:518
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (InferencePermissionTest): n/a
   - `<unnamed>` (BearerPrefixWithEmptyKey_Returns401): n/a
 
 #### `TEST_F(InferencePermissionTest, DenialReasonIsHumanReadable)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:502
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:564
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (InferencePermissionTest): n/a
   - `<unnamed>` (DenialReasonIsHumanReadable): n/a
 
 #### `TEST_F(InferencePermissionTest, EmptyAuthorizationHeader_Returns401)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:438
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:500
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (InferencePermissionTest): n/a
   - `<unnamed>` (EmptyAuthorizationHeader_Returns401): n/a
 
 #### `TEST_F(InferencePermissionTest, MalformedAuthorizationHeader_Returns401)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:447
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:509
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (InferencePermissionTest): n/a
   - `<unnamed>` (MalformedAuthorizationHeader_Returns401): n/a
 
 #### `TEST_F(InferencePermissionTest, MissingAuthorizationHeader_Returns401)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:429
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:491
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (InferencePermissionTest): n/a
   - `<unnamed>` (MissingAuthorizationHeader_Returns401): n/a
 
 #### `TEST_F(InferencePermissionTest, StrictClassificationHeader_Returns403)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:485
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:547
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (InferencePermissionTest): n/a
   - `<unnamed>` (StrictClassificationHeader_Returns403): n/a
 
 #### `TEST_F(InferencePermissionTest, ValidBearerKey_AllowedByDefault)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:465
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:527
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (InferencePermissionTest): n/a
   - `<unnamed>` (ValidBearerKey_AllowedByDefault): n/a
 
 #### `TEST_F(InferencePermissionTest, ValidKeyDecisionContainsClassification)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:476
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:538
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (InferencePermissionTest): n/a
   - `<unnamed>` (ValidKeyDecisionContainsClassification): n/a
 
 #### `TEST_F(LLMApiHandlerPolicyTest, NoPolicyEngine_RequestPassesThroughWithoutAuthCheck)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:599
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:784
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMApiHandlerPolicyTest): n/a
   - `<unnamed>` (NoPolicyEngine_RequestPassesThroughWithoutAuthCheck): n/a
 
+#### `TEST_F(LLMApiHandlerPolicyTest, NonStreamingProviderFailureDoesNotReturnCompletion)`
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:1117
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LLMApiHandlerPolicyTest): n/a
+  - `<unnamed>` (NonStreamingProviderFailureDoesNotReturnCompletion): n/a
+
 #### `TEST_F(LLMApiHandlerPolicyTest, OpenAIChatNonStreaming_EmitsLifecycleLogs)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:703
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:888
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMApiHandlerPolicyTest): n/a
   - `<unnamed>` (OpenAIChatNonStreaming_EmitsLifecycleLogs): n/a
 
 #### `TEST_F(LLMApiHandlerPolicyTest, OpenAIChatStreaming_EmitsLifecycleLogs)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:734
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:919
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMApiHandlerPolicyTest): n/a
   - `<unnamed>` (OpenAIChatStreaming_EmitsLifecycleLogs): n/a
 
 #### `TEST_F(LLMApiHandlerPolicyTest, OpenAIModelsEndpoint_DoesNotRequirePolicyAuthHeader)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:693
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:878
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMApiHandlerPolicyTest): n/a
   - `<unnamed>` (OpenAIModelsEndpoint_DoesNotRequirePolicyAuthHeader): n/a
 
 #### `TEST_F(LLMApiHandlerPolicyTest, OpenAIModelsEndpoint_ReturnsListShapeWithoutPolicy)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:679
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:864
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMApiHandlerPolicyTest): n/a
   - `<unnamed>` (OpenAIModelsEndpoint_ReturnsListShapeWithoutPolicy): n/a
 
+#### `TEST_F(LLMApiHandlerPolicyTest, OverloadedOpenAIChatPathsReturn429AndDeltaRetryAfter)`
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:950
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LLMApiHandlerPolicyTest): n/a
+  - `<unnamed>` (OverloadedOpenAIChatPathsReturn429AndDeltaRetryAfter): n/a
+
 #### `TEST_F(LLMApiHandlerPolicyTest, SetPolicyEngine_NullDetaches)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:667
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:852
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMApiHandlerPolicyTest): n/a
   - `<unnamed>` (SetPolicyEngine_NullDetaches): n/a
 
+#### `TEST_F(LLMApiHandlerPolicyTest, StreamingBufferedOutputIsBounded)`
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:1085
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LLMApiHandlerPolicyTest): n/a
+  - `<unnamed>` (StreamingBufferedOutputIsBounded): n/a
+
+#### `TEST_F(LLMApiHandlerPolicyTest, StreamingProviderFailureDoesNotPublishSuccess)`
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:1013
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LLMApiHandlerPolicyTest): n/a
+  - `<unnamed>` (StreamingProviderFailureDoesNotPublishSuccess): n/a
+
+#### `TEST_F(LLMApiHandlerPolicyTest, StreamingSuccessPublishesOneTerminalOutcome)`
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:1046
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LLMApiHandlerPolicyTest): n/a
+  - `<unnamed>` (StreamingSuccessPublishesOneTerminalOutcome): n/a
+
 #### `TEST_F(LLMApiHandlerPolicyTest, WithPolicyEngine_ErrorBodyIsOpenAICompatible)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:650
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:835
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMApiHandlerPolicyTest): n/a
   - `<unnamed>` (WithPolicyEngine_ErrorBodyIsOpenAICompatible): n/a
 
 #### `TEST_F(LLMApiHandlerPolicyTest, WithPolicyEngine_MalformedAuthReturns401)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:624
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:809
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMApiHandlerPolicyTest): n/a
   - `<unnamed>` (WithPolicyEngine_MalformedAuthReturns401): n/a
 
 #### `TEST_F(LLMApiHandlerPolicyTest, WithPolicyEngine_MissingAuthReturns401)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:614
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:799
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMApiHandlerPolicyTest): n/a
   - `<unnamed>` (WithPolicyEngine_MissingAuthReturns401): n/a
 
 #### `TEST_F(LLMApiHandlerPolicyTest, WithPolicyEngine_ValidBearerKeyPassesPolicyGate)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:634
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:819
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMApiHandlerPolicyTest): n/a
   - `<unnamed>` (WithPolicyEngine_ValidBearerKeyPassesPolicyGate): n/a
 
 #### `TEST_F(ParseRequestTest, ArrayContentParts)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:209
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:271
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParseRequestTest): n/a
   - `<unnamed>` (ArrayContentParts): n/a
 
 #### `TEST_F(ParseRequestTest, EmptyMessagesArray)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:232
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:294
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParseRequestTest): n/a
   - `<unnamed>` (EmptyMessagesArray): n/a
 
 #### `TEST_F(ParseRequestTest, MaxCompletionTokensAlias)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:199
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:206
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParseRequestTest): n/a
   - `<unnamed>` (MaxCompletionTokensAlias): n/a
 
 #### `TEST_F(ParseRequestTest, MessageMissingContent)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:246
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:308
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParseRequestTest): n/a
   - `<unnamed>` (MessageMissingContent): n/a
 
 #### `TEST_F(ParseRequestTest, MessageMissingRole)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:238
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:300
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParseRequestTest): n/a
   - `<unnamed>` (MessageMissingRole): n/a
 
 #### `TEST_F(ParseRequestTest, MinimalUserMessage)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:78
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:85
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParseRequestTest): n/a
   - `<unnamed>` (MinimalUserMessage): n/a
 
 #### `TEST_F(ParseRequestTest, MissingMessages)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:226
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:288
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParseRequestTest): n/a
   - `<unnamed>` (MissingMessages): n/a
 
 #### `TEST_F(ParseRequestTest, MultiTurnConversation)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:109
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:116
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParseRequestTest): n/a
   - `<unnamed>` (MultiTurnConversation): n/a
 
+#### `TEST_F(ParseRequestTest, RejectsCombinedPromptAndSystemPromptByteLimit)`
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:234
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParseRequestTest): n/a
+  - `<unnamed>` (RejectsCombinedPromptAndSystemPromptByteLimit): n/a
+
+#### `TEST_F(ParseRequestTest, RejectsExplicitEmptyModelInsteadOfUsingDefault)`
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:262
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParseRequestTest): n/a
+  - `<unnamed>` (RejectsExplicitEmptyModelInsteadOfUsingDefault): n/a
+
+#### `TEST_F(ParseRequestTest, RejectsGenerationBudgetAboveManagedLimit)`
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:216
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParseRequestTest): n/a
+  - `<unnamed>` (RejectsGenerationBudgetAboveManagedLimit): n/a
+
+#### `TEST_F(ParseRequestTest, RejectsInvalidSamplingBounds)`
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:225
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ParseRequestTest): n/a
+  - `<unnamed>` (RejectsInvalidSamplingBounds): n/a
+
 #### `TEST_F(ParseRequestTest, StopAsArray)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:150
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:157
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParseRequestTest): n/a
   - `<unnamed>` (StopAsArray): n/a
 
 #### `TEST_F(ParseRequestTest, StopAsString)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:138
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:145
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParseRequestTest): n/a
   - `<unnamed>` (StopAsString): n/a
 
 #### `TEST_F(ParseRequestTest, SystemAndUserMessages)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:93
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:100
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParseRequestTest): n/a
   - `<unnamed>` (SystemAndUserMessages): n/a
 
 #### `TEST_F(ParseRequestTest, TemperatureAndMaxTokens)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:125
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:132
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParseRequestTest): n/a
   - `<unnamed>` (TemperatureAndMaxTokens): n/a
 
 #### `TEST_F(ParseRequestTest, ToolsArray)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:163
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:170
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParseRequestTest): n/a
   - `<unnamed>` (ToolsArray): n/a
 
 #### `TEST_F(ParseRequestTest, TopPForwarded)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:188
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:195
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ParseRequestTest): n/a
   - `<unnamed>` (TopPForwarded): n/a
 
 #### `TEST_F(StreamChunkTest, DoneSentinel)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:376
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:438
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (StreamChunkTest): n/a
   - `<unnamed>` (DoneSentinel): n/a
 
 #### `TEST_F(StreamChunkTest, FinalChunkHasStopReason)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:364
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:426
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (StreamChunkTest): n/a
   - `<unnamed>` (FinalChunkHasStopReason): n/a
 
 #### `TEST_F(StreamChunkTest, JsonPayload)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:347
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:409
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (StreamChunkTest): n/a
   - `<unnamed>` (JsonPayload): n/a
 
 #### `TEST_F(StreamChunkTest, WireFormat)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:337
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:399
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (StreamChunkTest): n/a
   - `<unnamed>` (WireFormat): n/a
 
 #### `std::string requireError(std::variant< InferenceRequest, std::string > result)`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:63
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:70
 - Brief: n/a
 - Parameters:
   - `result` (std::variant< InferenceRequest, std::string >): n/a
 - Details: Return the error string from a parse result or FAIL the test.
 
 #### `InferenceRequest requireOk(std::variant< InferenceRequest, std::string > result, const std::string &context="")`
-- Source: `tests/llm/test_openai_compat_adapter.cpp`:50
+- Source: `tests/llm/test_openai_compat_adapter.cpp`:57
 - Brief: n/a
 - Parameters:
   - `result` (std::variant< InferenceRequest, std::string >): n/a
   - `context` (const std::string &): n/a
 - Details: Return the InferenceRequest from a parse result or FAIL the test.
 
+### test_peft_subprocess_backend.cpp
+
+#### `TEST(PeftSubprocessBackendArgv, NoShellArgvList)`
+- Source: `tests/llm/test_peft_subprocess_backend.cpp`:352
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (PeftSubprocessBackendArgv): n/a
+  - `<unnamed>` (NoShellArgvList): n/a
+
+#### `TEST(PeftSubprocessBackendExport, JsonlFormat)`
+- Source: `tests/llm/test_peft_subprocess_backend.cpp`:295
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (PeftSubprocessBackendExport): n/a
+  - `<unnamed>` (JsonlFormat): n/a
+
+#### `TEST(PeftSubprocessBackendIds, AdapterIdRule)`
+- Source: `tests/llm/test_peft_subprocess_backend.cpp`:259
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (PeftSubprocessBackendIds): n/a
+  - `<unnamed>` (AdapterIdRule): n/a
+
+#### `TEST(PeftSubprocessBackendPaths, IsWithinRoot)`
+- Source: `tests/llm/test_peft_subprocess_backend.cpp`:244
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (PeftSubprocessBackendPaths): n/a
+  - `<unnamed>` (IsWithinRoot): n/a
+
+#### `TEST(PeftSubprocessBackendProtocol, ParseLines)`
+- Source: `tests/llm/test_peft_subprocess_backend.cpp`:365
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (PeftSubprocessBackendProtocol): n/a
+  - `<unnamed>` (ParseLines): n/a
+
+#### `TEST(PeftSubprocessBackendProtocol, ProgressIsLenientAndClamped)`
+- Source: `tests/llm/test_peft_subprocess_backend.cpp`:391
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (PeftSubprocessBackendProtocol): n/a
+  - `<unnamed>` (ProgressIsLenientAndClamped): n/a
+
+#### `TEST(PeftSubprocessBackendProtocol, ResultNeverFabricatesMetrics)`
+- Source: `tests/llm/test_peft_subprocess_backend.cpp`:399
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (PeftSubprocessBackendProtocol): n/a
+  - `<unnamed>` (ResultNeverFabricatesMetrics): n/a
+
+#### `TEST(PeftSubprocessBackendSplit, ClampsToAtLeastOneEach)`
+- Source: `tests/llm/test_peft_subprocess_backend.cpp`:287
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (PeftSubprocessBackendSplit): n/a
+  - `<unnamed>` (ClampsToAtLeastOneEach): n/a
+
+#### `TEST(PeftSubprocessBackendSplit, DeterministicDisjointComplete)`
+- Source: `tests/llm/test_peft_subprocess_backend.cpp`:269
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (PeftSubprocessBackendSplit): n/a
+  - `<unnamed>` (DeterministicDisjointComplete): n/a
+
+#### `TEST_F(BackendFixture, AdaLoraChecksSkippedForPlainLora)`
+- Source: `tests/llm/test_peft_subprocess_backend.cpp`:225
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BackendFixture): n/a
+  - `<unnamed>` (AdaLoraChecksSkippedForPlainLora): n/a
+
+#### `TEST_F(BackendFixture, CancelTerminatesChild)`
+- Source: `tests/llm/test_peft_subprocess_backend.cpp`:484
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BackendFixture): n/a
+  - `<unnamed>` (CancelTerminatesChild): n/a
+
+#### `TEST_F(BackendFixture, ConvertPassesThemisMetadataThrough)`
+- Source: `tests/llm/test_peft_subprocess_backend.cpp`:518
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BackendFixture): n/a
+  - `<unnamed>` (ConvertPassesThemisMetadataThrough): n/a
+
+#### `TEST_F(BackendFixture, ConvertRejectsBadInputsBeforeSpawning)`
+- Source: `tests/llm/test_peft_subprocess_backend.cpp`:542
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BackendFixture): n/a
+  - `<unnamed>` (ConvertRejectsBadInputsBeforeSpawning): n/a
+
+#### `TEST_F(BackendFixture, JobJsonFields)`
+- Source: `tests/llm/test_peft_subprocess_backend.cpp`:325
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BackendFixture): n/a
+  - `<unnamed>` (JobJsonFields): n/a
+
+#### `TEST_F(BackendFixture, MissingInterpreterIsLaunchError)`
+- Source: `tests/llm/test_peft_subprocess_backend.cpp`:509
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BackendFixture): n/a
+  - `<unnamed>` (MissingInterpreterIsLaunchError): n/a
+
+#### `TEST_F(BackendFixture, NoImprovementIsAFailureWithMeasuredLosses)`
+- Source: `tests/llm/test_peft_subprocess_backend.cpp`:471
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BackendFixture): n/a
+  - `<unnamed>` (NoImprovementIsAFailureWithMeasuredLosses): n/a
+
+#### `TEST_F(BackendFixture, TimeoutTerminatesChild)`
+- Source: `tests/llm/test_peft_subprocess_backend.cpp`:497
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BackendFixture): n/a
+  - `<unnamed>` (TimeoutTerminatesChild): n/a
+
+#### `TEST_F(BackendFixture, TrainEndToEndWithFixtureTrainer)`
+- Source: `tests/llm/test_peft_subprocess_backend.cpp`:432
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BackendFixture): n/a
+  - `<unnamed>` (TrainEndToEndWithFixtureTrainer): n/a
+
+#### `TEST_F(BackendFixture, TrainRejectsInvalidRequestWithoutSpawning)`
+- Source: `tests/llm/test_peft_subprocess_backend.cpp`:232
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BackendFixture): n/a
+  - `<unnamed>` (TrainRejectsInvalidRequestWithoutSpawning): n/a
+
+#### `TEST_F(BackendFixture, TrainerCrashReportsStderrTail)`
+- Source: `tests/llm/test_peft_subprocess_backend.cpp`:459
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BackendFixture): n/a
+  - `<unnamed>` (TrainerCrashReportsStderrTail): n/a
+
+#### `TEST_F(BackendFixture, ValidRequestPasses)`
+- Source: `tests/llm/test_peft_subprocess_backend.cpp`:181
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BackendFixture): n/a
+  - `<unnamed>` (ValidRequestPasses): n/a
+
+#### `TEST_F(BackendFixture, ValidationErrors)`
+- Source: `tests/llm/test_peft_subprocess_backend.cpp`:185
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BackendFixture): n/a
+  - `<unnamed>` (ValidationErrors): n/a
+
+### test_rag_generation_helpers.cpp
+
+#### `TEST(RAGGenerationHelpers, MemorySlotCompactionPreservesUtf8Boundaries)`
+- Source: `tests/llm/test_rag_generation_helpers.cpp`:78
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGGenerationHelpers): n/a
+  - `<unnamed>` (MemorySlotCompactionPreservesUtf8Boundaries): n/a
+
+#### `TEST(RAGGenerationHelpers, MemorySlotsRemainBudgetedTextNotTensorInjection)`
+- Source: `tests/llm/test_rag_generation_helpers.cpp`:63
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGGenerationHelpers): n/a
+  - `<unnamed>` (MemorySlotsRemainBudgetedTextNotTensorInjection): n/a
+
+#### `TEST(RAGGenerationHelpers, OversizedEvidenceDoesNotSilentlyBecomeUngroundedGeneration)`
+- Source: `tests/llm/test_rag_generation_helpers.cpp`:30
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGGenerationHelpers): n/a
+  - `<unnamed>` (OversizedEvidenceDoesNotSilentlyBecomeUngroundedGeneration): n/a
+
+#### `TEST(RAGGenerationHelpers, RedactsBlockedDocumentsAndRejectsBlockedQueries)`
+- Source: `tests/llm/test_rag_generation_helpers.cpp`:39
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGGenerationHelpers): n/a
+  - `<unnamed>` (RedactsBlockedDocumentsAndRejectsBlockedQueries): n/a
+
+#### `TEST(RAGGenerationHelpers, TemplateExpansionDoesNotInterpretEvidencePlaceholders)`
+- Source: `tests/llm/test_rag_generation_helpers.cpp`:51
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGGenerationHelpers): n/a
+  - `<unnamed>` (TemplateExpansionDoesNotInterpretEvidencePlaceholders): n/a
+
+#### `TEST(RAGGenerationHelpers, UsesSharedBudgetSourcesAndTheRequestQuery)`
+- Source: `tests/llm/test_rag_generation_helpers.cpp`:9
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGGenerationHelpers): n/a
+  - `<unnamed>` (UsesSharedBudgetSourcesAndTheRequestQuery): n/a
+
 ### test_real_embeddings.cpp
 
 #### `TEST_F(RealEmbeddingsTest, BatchEmbeddingPerformance)`
-- Source: `tests/llm/test_real_embeddings.cpp`:213
+- Source: `tests/llm/test_real_embeddings.cpp`:262
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RealEmbeddingsTest): n/a
   - `<unnamed>` (BatchEmbeddingPerformance): n/a
 
 #### `TEST_F(RealEmbeddingsTest, BuildEmbeddingCache)`
-- Source: `tests/llm/test_real_embeddings.cpp`:241
+- Source: `tests/llm/test_real_embeddings.cpp`:290
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RealEmbeddingsTest): n/a
   - `<unnamed>` (BuildEmbeddingCache): n/a
 
 #### `TEST_F(RealEmbeddingsTest, CacheFileFormat)`
-- Source: `tests/llm/test_real_embeddings.cpp`:296
+- Source: `tests/llm/test_real_embeddings.cpp`:345
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RealEmbeddingsTest): n/a
   - `<unnamed>` (CacheFileFormat): n/a
 
 #### `TEST_F(RealEmbeddingsTest, CacheMemoryUsage)`
-- Source: `tests/llm/test_real_embeddings.cpp`:337
+- Source: `tests/llm/test_real_embeddings.cpp`:386
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RealEmbeddingsTest): n/a
   - `<unnamed>` (CacheMemoryUsage): n/a
 
 #### `TEST_F(RealEmbeddingsTest, CacheStatsTracking)`
-- Source: `tests/llm/test_real_embeddings.cpp`:316
+- Source: `tests/llm/test_real_embeddings.cpp`:365
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RealEmbeddingsTest): n/a
   - `<unnamed>` (CacheStatsTracking): n/a
 
 #### `TEST_F(RealEmbeddingsTest, ConstructorRequiresValidContext)`
-- Source: `tests/llm/test_real_embeddings.cpp`:110
+- Source: `tests/llm/test_real_embeddings.cpp`:136
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RealEmbeddingsTest): n/a
   - `<unnamed>` (ConstructorRequiresValidContext): n/a
 
 #### `TEST_F(RealEmbeddingsTest, ConstructorRequiresValidModel)`
-- Source: `tests/llm/test_real_embeddings.cpp`:98
+- Source: `tests/llm/test_real_embeddings.cpp`:128
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RealEmbeddingsTest): n/a
   - `<unnamed>` (ConstructorRequiresValidModel): n/a
 
 #### `TEST_F(RealEmbeddingsTest, DocumentationTest_ProductionIntegration)`
-- Source: `tests/llm/test_real_embeddings.cpp`:395
+- Source: `tests/llm/test_real_embeddings.cpp`:444
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RealEmbeddingsTest): n/a
   - `<unnamed>` (DocumentationTest_ProductionIntegration): n/a
 
 #### `TEST_F(RealEmbeddingsTest, GetEmbeddingCaches)`
-- Source: `tests/llm/test_real_embeddings.cpp`:171
+- Source: `tests/llm/test_real_embeddings.cpp`:220
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RealEmbeddingsTest): n/a
   - `<unnamed>` (GetEmbeddingCaches): n/a
 
 #### `TEST_F(RealEmbeddingsTest, GetEmbeddingDimMatchesModel)`
-- Source: `tests/llm/test_real_embeddings.cpp`:123
+- Source: `tests/llm/test_real_embeddings.cpp`:156
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RealEmbeddingsTest): n/a
   - `<unnamed>` (GetEmbeddingDimMatchesModel): n/a
 
 #### `TEST_F(RealEmbeddingsTest, GetEmbeddingReturnsNonHashVector)`
-- Source: `tests/llm/test_real_embeddings.cpp`:146
+- Source: `tests/llm/test_real_embeddings.cpp`:179
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RealEmbeddingsTest): n/a
   - `<unnamed>` (GetEmbeddingReturnsNonHashVector): n/a
 
 #### `TEST_F(RealEmbeddingsTest, GetEmbeddingsBatch)`
-- Source: `tests/llm/test_real_embeddings.cpp`:193
+- Source: `tests/llm/test_real_embeddings.cpp`:242
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RealEmbeddingsTest): n/a
   - `<unnamed>` (GetEmbeddingsBatch): n/a
 
 #### `TEST_F(RealEmbeddingsTest, RealVsHashBasedComparison)`
-- Source: `tests/llm/test_real_embeddings.cpp`:357
+- Source: `tests/llm/test_real_embeddings.cpp`:406
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RealEmbeddingsTest): n/a
   - `<unnamed>` (RealVsHashBasedComparison): n/a
 
 #### `TEST_F(RealEmbeddingsTest, SaveAndLoadCache)`
-- Source: `tests/llm/test_real_embeddings.cpp`:269
+- Source: `tests/llm/test_real_embeddings.cpp`:318
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RealEmbeddingsTest): n/a
@@ -18070,144 +21051,102 @@ Status: active
 ### test_ssm_plugin_interface.cpp
 
 #### `TEST(ContextQualityMetricsTest, QualityDecisions)`
-- Source: `tests/llm/test_ssm_plugin_interface.cpp`:346
+- Source: `tests/llm/test_ssm_plugin_interface.cpp`:449
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ContextQualityMetricsTest): n/a
   - `<unnamed>` (QualityDecisions): n/a
 
 #### `TEST(DriftMetricsTest, CheckpointCounter)`
-- Source: `tests/llm/test_ssm_plugin_interface.cpp`:304
+- Source: `tests/llm/test_ssm_plugin_interface.cpp`:407
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DriftMetricsTest): n/a
   - `<unnamed>` (CheckpointCounter): n/a
 
 #### `TEST(DriftMetricsTest, PrometheusExport)`
-- Source: `tests/llm/test_ssm_plugin_interface.cpp`:327
+- Source: `tests/llm/test_ssm_plugin_interface.cpp`:430
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DriftMetricsTest): n/a
   - `<unnamed>` (PrometheusExport): n/a
 
 #### `TEST(DriftMetricsTest, RecordAndRetrieve)`
-- Source: `tests/llm/test_ssm_plugin_interface.cpp`:294
+- Source: `tests/llm/test_ssm_plugin_interface.cpp`:397
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DriftMetricsTest): n/a
   - `<unnamed>` (RecordAndRetrieve): n/a
 
 #### `TEST(DriftMetricsTest, RouterDecisions)`
-- Source: `tests/llm/test_ssm_plugin_interface.cpp`:314
+- Source: `tests/llm/test_ssm_plugin_interface.cpp`:417
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DriftMetricsTest): n/a
   - `<unnamed>` (RouterDecisions): n/a
 
 #### `TEST_F(ISSMPluginInterfaceTest, FingerPrintValidation)`
-- Source: `tests/llm/test_ssm_plugin_interface.cpp`:74
+- Source: `tests/llm/test_ssm_plugin_interface.cpp`:165
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ISSMPluginInterfaceTest): n/a
   - `<unnamed>` (FingerPrintValidation): n/a
 
 #### `TEST_F(ISSMPluginInterfaceTest, PluginMetadata)`
-- Source: `tests/llm/test_ssm_plugin_interface.cpp`:37
+- Source: `tests/llm/test_ssm_plugin_interface.cpp`:128
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ISSMPluginInterfaceTest): n/a
   - `<unnamed>` (PluginMetadata): n/a
 
 #### `TEST_F(ISSMPluginInterfaceTest, ResetState)`
-- Source: `tests/llm/test_ssm_plugin_interface.cpp`:92
+- Source: `tests/llm/test_ssm_plugin_interface.cpp`:183
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ISSMPluginInterfaceTest): n/a
   - `<unnamed>` (ResetState): n/a
 
 #### `TEST_F(ISSMPluginInterfaceTest, StateSnapshotRoundTrip)`
-- Source: `tests/llm/test_ssm_plugin_interface.cpp`:52
+- Source: `tests/llm/test_ssm_plugin_interface.cpp`:143
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ISSMPluginInterfaceTest): n/a
   - `<unnamed>` (StateSnapshotRoundTrip): n/a
 
 #### `TEST_F(ISSMPluginInterfaceTest, UpdateStateValidation)`
-- Source: `tests/llm/test_ssm_plugin_interface.cpp`:43
+- Source: `tests/llm/test_ssm_plugin_interface.cpp`:134
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ISSMPluginInterfaceTest): n/a
   - `<unnamed>` (UpdateStateValidation): n/a
 
 #### `TEST_F(InfiniAttentionCPUTest, ForwardPassBasic)`
-- Source: `tests/llm/test_ssm_plugin_interface.cpp`:257
+- Source: `tests/llm/test_ssm_plugin_interface.cpp`:360
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (InfiniAttentionCPUTest): n/a
   - `<unnamed>` (ForwardPassBasic): n/a
 
 #### `TEST_F(InfiniAttentionCPUTest, MemorySnapshot)`
-- Source: `tests/llm/test_ssm_plugin_interface.cpp`:267
+- Source: `tests/llm/test_ssm_plugin_interface.cpp`:370
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (InfiniAttentionCPUTest): n/a
   - `<unnamed>` (MemorySnapshot): n/a
 
 #### `TEST_F(InfiniAttentionCPUTest, MemoryStats)`
-- Source: `tests/llm/test_ssm_plugin_interface.cpp`:284
+- Source: `tests/llm/test_ssm_plugin_interface.cpp`:387
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (InfiniAttentionCPUTest): n/a
   - `<unnamed>` (MemoryStats): n/a
 
 #### `TEST_F(Phase1IntegrationTest, EndToEndStateLifecycle)`
-- Source: `tests/llm/test_ssm_plugin_interface.cpp`:414
+- Source: `tests/llm/test_ssm_plugin_interface.cpp`:517
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (Phase1IntegrationTest): n/a
   - `<unnamed>` (EndToEndStateLifecycle): n/a
-
-#### `TEST_F(SSMStateStoreTest, CheckpointResumeRoundTrip)`
-- Source: `tests/llm/test_ssm_plugin_interface.cpp`:124
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (SSMStateStoreTest): n/a
-  - `<unnamed>` (CheckpointResumeRoundTrip): n/a
-
-#### `TEST_F(SSMStateStoreTest, DuplicateCheckpointRejected)`
-- Source: `tests/llm/test_ssm_plugin_interface.cpp`:139
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (SSMStateStoreTest): n/a
-  - `<unnamed>` (DuplicateCheckpointRejected): n/a
-
-#### `TEST_F(SSMStateStoreTest, InvalidateSession)`
-- Source: `tests/llm/test_ssm_plugin_interface.cpp`:167
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (SSMStateStoreTest): n/a
-  - `<unnamed>` (InvalidateSession): n/a
-
-#### `TEST_F(SSMStateStoreTest, ResumeLatestSnapshot)`
-- Source: `tests/llm/test_ssm_plugin_interface.cpp`:149
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (SSMStateStoreTest): n/a
-  - `<unnamed>` (ResumeLatestSnapshot): n/a
-
-#### `TEST_F(SSMStateStoreTest, StoreStats)`
-- Source: `tests/llm/test_ssm_plugin_interface.cpp`:180
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (SSMStateStoreTest): n/a
-  - `<unnamed>` (StoreStats): n/a
-
-#### `TEST_F(SSMStateStoreTest, ThreadSafety)`
-- Source: `tests/llm/test_ssm_plugin_interface.cpp`:372
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (SSMStateStoreTest): n/a
-  - `<unnamed>` (ThreadSafety): n/a
 
 #### `TEST_F(SSMStateFixtureTest, DeterministicBehavior)`
 - Source: `tests/llm/test_ssm_plugin_interface.cpp`:297
@@ -18216,12 +21155,61 @@ Status: active
   - `<unnamed>` (SSMStateFixtureTest): n/a
   - `<unnamed>` (DeterministicBehavior): n/a
 
+#### `TEST_F(SSMStateFixtureTest, DoesNotPretendToLoadOrGenerateWithAnInferenceModel)`
+- Source: `tests/llm/test_ssm_plugin_interface.cpp`:327
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (SSMStateFixtureTest): n/a
+  - `<unnamed>` (DoesNotPretendToLoadOrGenerateWithAnInferenceModel): n/a
+
 #### `TEST_F(SSMStateFixtureTest, StateRetentionDecay)`
 - Source: `tests/llm/test_ssm_plugin_interface.cpp`:313
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (SSMStateFixtureTest): n/a
   - `<unnamed>` (StateRetentionDecay): n/a
+
+#### `TEST_F(SSMStateStoreTest, CheckpointResumeRoundTrip)`
+- Source: `tests/llm/test_ssm_plugin_interface.cpp`:215
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (SSMStateStoreTest): n/a
+  - `<unnamed>` (CheckpointResumeRoundTrip): n/a
+
+#### `TEST_F(SSMStateStoreTest, DuplicateCheckpointRejected)`
+- Source: `tests/llm/test_ssm_plugin_interface.cpp`:230
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (SSMStateStoreTest): n/a
+  - `<unnamed>` (DuplicateCheckpointRejected): n/a
+
+#### `TEST_F(SSMStateStoreTest, InvalidateSession)`
+- Source: `tests/llm/test_ssm_plugin_interface.cpp`:258
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (SSMStateStoreTest): n/a
+  - `<unnamed>` (InvalidateSession): n/a
+
+#### `TEST_F(SSMStateStoreTest, ResumeLatestSnapshot)`
+- Source: `tests/llm/test_ssm_plugin_interface.cpp`:240
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (SSMStateStoreTest): n/a
+  - `<unnamed>` (ResumeLatestSnapshot): n/a
+
+#### `TEST_F(SSMStateStoreTest, StoreStats)`
+- Source: `tests/llm/test_ssm_plugin_interface.cpp`:271
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (SSMStateStoreTest): n/a
+  - `<unnamed>` (StoreStats): n/a
+
+#### `TEST_F(SSMStateStoreTest, ThreadSafety)`
+- Source: `tests/llm/test_ssm_plugin_interface.cpp`:475
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (SSMStateStoreTest): n/a
+  - `<unnamed>` (ThreadSafety): n/a
 
 ### test_streaming_handler.cpp
 
@@ -18569,119 +21557,154 @@ Status: active
 ### test_wiki_index_store.cpp
 
 #### `TEST(JsonWikiIndexReader, WIS05_LoadAndQueryRoundtrip)`
-- Source: `tests/llm/test_wiki_index_store.cpp`:208
+- Source: `tests/llm/test_wiki_index_store.cpp`:214
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (JsonWikiIndexReader): n/a
   - `<unnamed>` (WIS05_LoadAndQueryRoundtrip): n/a
 
 #### `TEST(JsonWikiIndexReader, WIS06_ScoreOrdering)`
-- Source: `tests/llm/test_wiki_index_store.cpp`:224
+- Source: `tests/llm/test_wiki_index_store.cpp`:261
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (JsonWikiIndexReader): n/a
   - `<unnamed>` (WIS06_ScoreOrdering): n/a
 
 #### `TEST(JsonWikiIndexReader, WIS07_TopKLimit)`
-- Source: `tests/llm/test_wiki_index_store.cpp`:241
+- Source: `tests/llm/test_wiki_index_store.cpp`:278
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (JsonWikiIndexReader): n/a
   - `<unnamed>` (WIS07_TopKLimit): n/a
 
 #### `TEST(JsonWikiIndexReader, WIS08_EmptyResultNoOverlap)`
-- Source: `tests/llm/test_wiki_index_store.cpp`:252
+- Source: `tests/llm/test_wiki_index_store.cpp`:289
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (JsonWikiIndexReader): n/a
   - `<unnamed>` (WIS08_EmptyResultNoOverlap): n/a
 
 #### `TEST(JsonWikiIndexReader, WIS09_NotReadyBeforeLoad)`
-- Source: `tests/llm/test_wiki_index_store.cpp`:265
+- Source: `tests/llm/test_wiki_index_store.cpp`:302
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (JsonWikiIndexReader): n/a
   - `<unnamed>` (WIS09_NotReadyBeforeLoad): n/a
 
 #### `TEST(JsonWikiIndexReader, WIS10_BM25PositiveScore)`
-- Source: `tests/llm/test_wiki_index_store.cpp`:273
+- Source: `tests/llm/test_wiki_index_store.cpp`:310
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (JsonWikiIndexReader): n/a
   - `<unnamed>` (WIS10_BM25PositiveScore): n/a
 
 #### `TEST(JsonWikiIndexReader, WIS11_NoVectorDependency)`
-- Source: `tests/llm/test_wiki_index_store.cpp`:289
+- Source: `tests/llm/test_wiki_index_store.cpp`:356
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (JsonWikiIndexReader): n/a
   - `<unnamed>` (WIS11_NoVectorDependency): n/a
 
 #### `TEST(JsonWikiIndexReader, WIS12_ReloadRefreshesChunks)`
-- Source: `tests/llm/test_wiki_index_store.cpp`:303
+- Source: `tests/llm/test_wiki_index_store.cpp`:370
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (JsonWikiIndexReader): n/a
   - `<unnamed>` (WIS12_ReloadRefreshesChunks): n/a
 
+#### `TEST(JsonWikiIndexReader, WIS18_LoadsDocsDbEnvelope)`
+- Source: `tests/llm/test_wiki_index_store.cpp`:227
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (JsonWikiIndexReader): n/a
+  - `<unnamed>` (WIS18_LoadsDocsDbEnvelope): n/a
+
+#### `TEST(JsonWikiIndexReader, WIS19_RejectsMalformedDocsDbEnvelope)`
+- Source: `tests/llm/test_wiki_index_store.cpp`:240
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (JsonWikiIndexReader): n/a
+  - `<unnamed>` (WIS19_RejectsMalformedDocsDbEnvelope): n/a
+
+#### `TEST(JsonWikiIndexReader, WIS20_RareTermsImproveBM25Ranking)`
+- Source: `tests/llm/test_wiki_index_store.cpp`:323
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (JsonWikiIndexReader): n/a
+  - `<unnamed>` (WIS20_RareTermsImproveBM25Ranking): n/a
+
+#### `TEST(JsonWikiIndexReader, WIS21_SearchesSectionAndSourcePathMetadata)`
+- Source: `tests/llm/test_wiki_index_store.cpp`:333
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (JsonWikiIndexReader): n/a
+  - `<unnamed>` (WIS21_SearchesSectionAndSourcePathMetadata): n/a
+
+#### `TEST(JsonWikiIndexReader, WIS22_DeterministicTiesAndFilters)`
+- Source: `tests/llm/test_wiki_index_store.cpp`:343
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (JsonWikiIndexReader): n/a
+  - `<unnamed>` (WIS22_DeterministicTiesAndFilters): n/a
+
 #### `TEST(WikiChunkSplitter, WIS01_HeadingAwareSplit)`
-- Source: `tests/llm/test_wiki_index_store.cpp`:138
+- Source: `tests/llm/test_wiki_index_store.cpp`:144
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WikiChunkSplitter): n/a
   - `<unnamed>` (WIS01_HeadingAwareSplit): n/a
 
 #### `TEST(WikiChunkSplitter, WIS02_OverlapBetweenChunks)`
-- Source: `tests/llm/test_wiki_index_store.cpp`:156
+- Source: `tests/llm/test_wiki_index_store.cpp`:162
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WikiChunkSplitter): n/a
   - `<unnamed>` (WIS02_OverlapBetweenChunks): n/a
 
 #### `TEST(WikiChunkSplitter, WIS03_ChunkIdDeterminism)`
-- Source: `tests/llm/test_wiki_index_store.cpp`:182
+- Source: `tests/llm/test_wiki_index_store.cpp`:188
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WikiChunkSplitter): n/a
   - `<unnamed>` (WIS03_ChunkIdDeterminism): n/a
 
 #### `TEST(WikiChunkSplitter, WIS04_EmptyInput)`
-- Source: `tests/llm/test_wiki_index_store.cpp`:199
+- Source: `tests/llm/test_wiki_index_store.cpp`:205
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WikiChunkSplitter): n/a
   - `<unnamed>` (WIS04_EmptyInput): n/a
 
 #### `TEST(WikiRagSource, WIS13_StageIntegration)`
-- Source: `tests/llm/test_wiki_index_store.cpp`:317
+- Source: `tests/llm/test_wiki_index_store.cpp`:395
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WikiRagSource): n/a
   - `<unnamed>` (WIS13_StageIntegration): n/a
 
 #### `TEST(WikiRagSource, WIS14_ProvenanceTags)`
-- Source: `tests/llm/test_wiki_index_store.cpp`:338
+- Source: `tests/llm/test_wiki_index_store.cpp`:416
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WikiRagSource): n/a
   - `<unnamed>` (WIS14_ProvenanceTags): n/a
 
 #### `TEST(WikiRagSource, WIS15_DefaultFailClosedNotReady)`
-- Source: `tests/llm/test_wiki_index_store.cpp`:369
+- Source: `tests/llm/test_wiki_index_store.cpp`:447
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WikiRagSource): n/a
   - `<unnamed>` (WIS15_DefaultFailClosedNotReady): n/a
 
 #### `TEST(WikiRagSource, WIS16_FailOpenNotReadyCompatibility)`
-- Source: `tests/llm/test_wiki_index_store.cpp`:384
+- Source: `tests/llm/test_wiki_index_store.cpp`:462
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WikiRagSource): n/a
   - `<unnamed>` (WIS16_FailOpenNotReadyCompatibility): n/a
 
 #### `TEST(WikiRagSource, WIS17_EmptyWikiSuccess)`
-- Source: `tests/llm/test_wiki_index_store.cpp`:402
+- Source: `tests/llm/test_wiki_index_store.cpp`:480
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (WikiRagSource): n/a
@@ -19277,197 +22300,211 @@ Status: active
 
 ### themis::llamacpp::test
 
+#### `TEST_F(LlamaCppPluginValidationTest, BridgeDoesNotDuplicateStreamedText)`
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:114
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LlamaCppPluginValidationTest): n/a
+  - `<unnamed>` (BridgeDoesNotDuplicateStreamedText): n/a
+
+#### `TEST_F(LlamaCppPluginValidationTest, BridgeDoesNotPublishFailedFullTextFallback)`
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:138
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LlamaCppPluginValidationTest): n/a
+  - `<unnamed>` (BridgeDoesNotPublishFailedFullTextFallback): n/a
+
 #### `TEST_F(LlamaCppPluginValidationTest, ConfigContextLengthKey)`
-- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:327
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:373
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppPluginValidationTest): n/a
   - `<unnamed>` (ConfigContextLengthKey): n/a
 
 #### `TEST_F(LlamaCppPluginValidationTest, ConfigGpuLayersKey)`
-- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:343
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:389
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppPluginValidationTest): n/a
   - `<unnamed>` (ConfigGpuLayersKey): n/a
 
 #### `TEST_F(LlamaCppPluginValidationTest, ConfigNCtxKey)`
-- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:335
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:381
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppPluginValidationTest): n/a
   - `<unnamed>` (ConfigNCtxKey): n/a
 
 #### `TEST_F(LlamaCppPluginValidationTest, ConfigPreferContextLength)`
-- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:351
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:397
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppPluginValidationTest): n/a
   - `<unnamed>` (ConfigPreferContextLength): n/a
 
 #### `TEST_F(LlamaCppPluginValidationTest, CudaCheckCpuOnlyMode)`
-- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:202
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:248
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppPluginValidationTest): n/a
   - `<unnamed>` (CudaCheckCpuOnlyMode): n/a
 
 #### `TEST_F(LlamaCppPluginValidationTest, CudaCheckWithGpuLayers)`
-- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:195
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:241
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppPluginValidationTest): n/a
   - `<unnamed>` (CudaCheckWithGpuLayers): n/a
 
 #### `TEST_F(LlamaCppPluginValidationTest, CudaDetectionEnvDisabled)`
-- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:175
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:221
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppPluginValidationTest): n/a
   - `<unnamed>` (CudaDetectionEnvDisabled): n/a
 
 #### `TEST_F(LlamaCppPluginValidationTest, CudaDetectionEnvEnabled)`
-- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:187
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:233
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppPluginValidationTest): n/a
   - `<unnamed>` (CudaDetectionEnvEnabled): n/a
 
 #### `TEST_F(LlamaCppPluginValidationTest, PluginConstructor)`
-- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:365
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:411
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppPluginValidationTest): n/a
   - `<unnamed>` (PluginConstructor): n/a
 
 #### `TEST_F(LlamaCppPluginValidationTest, PluginGenerateStubMode)`
-- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:410
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:456
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppPluginValidationTest): n/a
   - `<unnamed>` (PluginGenerateStubMode): n/a
 
 #### `TEST_F(LlamaCppPluginValidationTest, PluginGetCapabilities)`
-- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:383
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:429
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppPluginValidationTest): n/a
   - `<unnamed>` (PluginGetCapabilities): n/a
 
 #### `TEST_F(LlamaCppPluginValidationTest, PluginGetMemoryStats)`
-- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:399
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:445
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppPluginValidationTest): n/a
   - `<unnamed>` (PluginGetMemoryStats): n/a
 
 #### `TEST_F(LlamaCppPluginValidationTest, PluginLoadModelEmptyPath)`
-- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:372
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:418
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppPluginValidationTest): n/a
   - `<unnamed>` (PluginLoadModelEmptyPath): n/a
 
 #### `TEST_F(LlamaCppPluginValidationTest, PluginUnloadModel)`
-- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:426
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:472
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppPluginValidationTest): n/a
   - `<unnamed>` (PluginUnloadModel): n/a
 
 #### `TEST_F(LlamaCppPluginValidationTest, ValidateContextLengthAboveMaximum)`
-- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:162
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:208
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppPluginValidationTest): n/a
   - `<unnamed>` (ValidateContextLengthAboveMaximum): n/a
 
 #### `TEST_F(LlamaCppPluginValidationTest, ValidateContextLengthBelowMinimum)`
-- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:153
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:199
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppPluginValidationTest): n/a
   - `<unnamed>` (ValidateContextLengthBelowMinimum): n/a
 
 #### `TEST_F(LlamaCppPluginValidationTest, ValidateMemoryCpuOnlyMode)`
-- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:284
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:330
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppPluginValidationTest): n/a
   - `<unnamed>` (ValidateMemoryCpuOnlyMode): n/a
 
 #### `TEST_F(LlamaCppPluginValidationTest, ValidateMemoryGpuExceedsLimit)`
-- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:310
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:356
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppPluginValidationTest): n/a
   - `<unnamed>` (ValidateMemoryGpuExceedsLimit): n/a
 
 #### `TEST_F(LlamaCppPluginValidationTest, ValidateMemoryGpuRequested)`
-- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:294
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:340
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppPluginValidationTest): n/a
   - `<unnamed>` (ValidateMemoryGpuRequested): n/a
 
 #### `TEST_F(LlamaCppPluginValidationTest, ValidateModelInitEmptyPath)`
-- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:213
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:259
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppPluginValidationTest): n/a
   - `<unnamed>` (ValidateModelInitEmptyPath): n/a
 
 #### `TEST_F(LlamaCppPluginValidationTest, ValidateModelInitInvalidGGUFMagic)`
-- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:258
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:304
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppPluginValidationTest): n/a
   - `<unnamed>` (ValidateModelInitInvalidGGUFMagic): n/a
 
 #### `TEST_F(LlamaCppPluginValidationTest, ValidateModelInitMissingFile)`
-- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:222
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:268
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppPluginValidationTest): n/a
   - `<unnamed>` (ValidateModelInitMissingFile): n/a
 
 #### `TEST_F(LlamaCppPluginValidationTest, ValidateModelInitTooSmallFile)`
-- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:244
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:290
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppPluginValidationTest): n/a
   - `<unnamed>` (ValidateModelInitTooSmallFile): n/a
 
 #### `TEST_F(LlamaCppPluginValidationTest, ValidateModelInitValidGGUF)`
-- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:230
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:276
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppPluginValidationTest): n/a
   - `<unnamed>` (ValidateModelInitValidGGUF): n/a
 
 #### `TEST_F(LlamaCppPluginValidationTest, ValidateTokenLimitsContextExceeded)`
-- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:143
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:189
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppPluginValidationTest): n/a
   - `<unnamed>` (ValidateTokenLimitsContextExceeded): n/a
 
 #### `TEST_F(LlamaCppPluginValidationTest, ValidateTokenLimitsInvalidTemperature)`
-- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:129
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:175
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppPluginValidationTest): n/a
   - `<unnamed>` (ValidateTokenLimitsInvalidTemperature): n/a
 
 #### `TEST_F(LlamaCppPluginValidationTest, ValidateTokenLimitsInvalidTopP)`
-- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:136
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:182
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppPluginValidationTest): n/a
   - `<unnamed>` (ValidateTokenLimitsInvalidTopP): n/a
 
 #### `TEST_F(LlamaCppPluginValidationTest, ValidateTokenLimitsNegativeMaxTokens)`
-- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:122
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:168
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppPluginValidationTest): n/a
@@ -19481,7 +22518,7 @@ Status: active
   - `<unnamed>` (ValidateTokenLimitsNormal): n/a
 
 #### `TEST_F(LlamaCppPluginValidationTest, ValidateTokenLimitsZeroMaxTokens)`
-- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:114
+- Source: `tests/llm/test_llama_cpp_plugin_validation_gates.cpp`:160
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LlamaCppPluginValidationTest): n/a
@@ -19509,36 +22546,43 @@ Status: active
 ### themis::llm
 
 #### `TEST(EmbeddedLLMBatchContract, HandlesEmptyBatch)`
-- Source: `tests/llm/test_embedded_llm_batch_contract.cpp`:41
+- Source: `tests/llm/test_embedded_llm_batch_contract.cpp`:52
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (EmbeddedLLMBatchContract): n/a
   - `<unnamed>` (HandlesEmptyBatch): n/a
 
+#### `TEST(EmbeddedLLMBatchContract, RejectsInvalidBackendOutput)`
+- Source: `tests/llm/test_embedded_llm_batch_contract.cpp`:58
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (EmbeddedLLMBatchContract): n/a
+  - `<unnamed>` (RejectsInvalidBackendOutput): n/a
+
 #### `TEST(EmbeddedLLMBatchContract, ReportsCorrectBackendMetadataWhenNoCallback)`
-- Source: `tests/llm/test_embedded_llm_batch_contract.cpp`:47
+- Source: `tests/llm/test_embedded_llm_batch_contract.cpp`:71
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (EmbeddedLLMBatchContract): n/a
   - `<unnamed>` (ReportsCorrectBackendMetadataWhenNoCallback): n/a
 
 #### `TEST(EmbeddedLLMBatchContract, ReturnsOneEmbeddingPerInputText)`
-- Source: `tests/llm/test_embedded_llm_batch_contract.cpp`:26
+- Source: `tests/llm/test_embedded_llm_batch_contract.cpp`:28
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (EmbeddedLLMBatchContract): n/a
   - `<unnamed>` (ReturnsOneEmbeddingPerInputText): n/a
 
 #### `TEST(LLMExceptionSafety, BatchEmbedCallbackExceptionDoesNotCorruptOtherResults)`
-- Source: `tests/llm/test_llm_exception_safety.cpp`:417
-- Brief: If the injected callback throws for every call, embedBatch() must still return a result for every input (deterministic fallback per item).
+- Source: `tests/llm/test_llm_exception_safety.cpp`:407
+- Brief: If the injected callback throws, embedBatch() must fail without returning partial results.
 - Parameters:
   - `<unnamed>` (LLMExceptionSafety): n/a
   - `<unnamed>` (BatchEmbedCallbackExceptionDoesNotCorruptOtherResults): n/a
 - Details: TestBatchEmbedCallbackExceptionDoesNotCorruptOtherResults
 
 #### `TEST(LLMExceptionSafety, BatchEmbedDelegatesToSingleEmbed)`
-- Source: `tests/llm/test_llm_exception_safety.cpp`:400
+- Source: `tests/llm/test_llm_exception_safety.cpp`:390
 - Brief: embedBatch() must produce the same result as calling embed() on each element individually.
 - Parameters:
   - `<unnamed>` (LLMExceptionSafety): n/a
@@ -19546,7 +22590,7 @@ Status: active
 - Details: TestBatchEmbedDelegatesToSingleEmbed
 
 #### `TEST(LLMExceptionSafety, BatchEmbedEmptyInputReturnsEmpty)`
-- Source: `tests/llm/test_llm_exception_safety.cpp`:436
+- Source: `tests/llm/test_llm_exception_safety.cpp`:421
 - Brief: embedBatch({}) must return an empty vector without crashing.
 - Parameters:
   - `<unnamed>` (LLMExceptionSafety): n/a
@@ -19554,7 +22598,7 @@ Status: active
 - Details: TestBatchEmbedEmptyInputReturnsEmpty
 
 #### `TEST(LLMExceptionSafety, ConcurrentClearCacheDoesNotCrash)`
-- Source: `tests/llm/test_llm_exception_safety.cpp`:514
+- Source: `tests/llm/test_llm_exception_safety.cpp`:500
 - Brief: Interleave embed() and clearCache() from multiple threads. No crash.
 - Parameters:
   - `<unnamed>` (LLMExceptionSafety): n/a
@@ -19562,39 +22606,39 @@ Status: active
 - Details: TestConcurrentClearCacheDoesNotCrash
 
 #### `TEST(LLMExceptionSafety, ConcurrentEmbedCallsDoNotCorruptState)`
-- Source: `tests/llm/test_llm_exception_safety.cpp`:476
+- Source: `tests/llm/test_llm_exception_safety.cpp`:461
 - Brief: Launch N threads all calling embed() on the same EmbeddedLLM. No crash, no data race (verified by TSan when enabled), all results must be non-empty.
 - Parameters:
   - `<unnamed>` (LLMExceptionSafety): n/a
   - `<unnamed>` (ConcurrentEmbedCallsDoNotCorruptState): n/a
 - Details: TestConcurrentEmbedCallsDoNotCorruptState
 
-#### `TEST(LLMExceptionSafety, EmbedCallbackExceptionFallsBackToCache)`
-- Source: `tests/llm/test_llm_exception_safety.cpp`:98
-- Brief: After a throwing callback the fallback result is cached. A second call with the same input must return the identical cached value.
+#### `TEST(LLMExceptionSafety, EmbedCallbackExceptionDoesNotCacheSyntheticResult)`
+- Source: `tests/llm/test_llm_exception_safety.cpp`:99
+- Brief: Failed backend calls are not cached and every attempt reports failure.
 - Parameters:
   - `<unnamed>` (LLMExceptionSafety): n/a
-  - `<unnamed>` (EmbedCallbackExceptionFallsBackToCache): n/a
-- Details: TestEmbedCallbackExceptionFallsBackToCache
+  - `<unnamed>` (EmbedCallbackExceptionDoesNotCacheSyntheticResult): n/a
+- Details: TestEmbedCallbackExceptionDoesNotCacheSyntheticResult
 
-#### `TEST(LLMExceptionSafety, EmbedCallbackNonStdExceptionIsCaught)`
-- Source: `tests/llm/test_llm_exception_safety.cpp`:82
-- Brief: inject embed_fn that throws an int — must NOT propagate.
+#### `TEST(LLMExceptionSafety, EmbedCallbackNonStdExceptionPropagates)`
+- Source: `tests/llm/test_llm_exception_safety.cpp`:86
+- Brief: Non-standard backend callback exceptions must propagate unchanged.
 - Parameters:
   - `<unnamed>` (LLMExceptionSafety): n/a
-  - `<unnamed>` (EmbedCallbackNonStdExceptionIsCaught): n/a
-- Details: TestEmbedCallbackNonStdExceptionIsCaught
+  - `<unnamed>` (EmbedCallbackNonStdExceptionPropagates): n/a
+- Details: TestEmbedCallbackNonStdExceptionPropagates
 
-#### `TEST(LLMExceptionSafety, EmbedCallbackStdExceptionIsCaught)`
-- Source: `tests/llm/test_llm_exception_safety.cpp`:67
-- Brief: inject embed_fn that throws std::runtime_error — must NOT propagate. The EmbeddedLLM must fall back to its deterministic embedding path and return a non-empty result.
+#### `TEST(LLMExceptionSafety, EmbedCallbackStdExceptionPropagates)`
+- Source: `tests/llm/test_llm_exception_safety.cpp`:73
+- Brief: A backend callback exception must propagate instead of returning a synthetic vector.
 - Parameters:
   - `<unnamed>` (LLMExceptionSafety): n/a
-  - `<unnamed>` (EmbedCallbackStdExceptionIsCaught): n/a
-- Details: TestEmbedCallbackStdExceptionIsCaught
+  - `<unnamed>` (EmbedCallbackStdExceptionPropagates): n/a
+- Details: TestEmbedCallbackStdExceptionPropagates
 
 #### `TEST(LLMExceptionSafety, EmbeddedLLMDestructorCalledAfterCallbackException)`
-- Source: `tests/llm/test_llm_exception_safety.cpp`:185
+- Source: `tests/llm/test_llm_exception_safety.cpp`:183
 - Brief: Construct EmbeddedLLM, install throwing embed_fn, call embed(), then let the object go out of scope. Destructor must not throw.
 - Parameters:
   - `<unnamed>` (LLMExceptionSafety): n/a
@@ -19602,7 +22646,7 @@ Status: active
 - Details: TestEmbeddedLLMDestructorCalledAfterCallbackException
 
 #### `TEST(LLMExceptionSafety, EmbeddedLLMDestructorOnDefaultConstruct)`
-- Source: `tests/llm/test_llm_exception_safety.cpp`:200
+- Source: `tests/llm/test_llm_exception_safety.cpp`:198
 - Brief: A default-constructed EmbeddedLLM must be safely destroyable.
 - Parameters:
   - `<unnamed>` (LLMExceptionSafety): n/a
@@ -19610,23 +22654,23 @@ Status: active
 - Details: TestEmbeddedLLMDestructorOnDefaultConstruct
 
 #### `TEST(LLMExceptionSafety, EmptyLLMClearCacheIsIdempotent)`
-- Source: `tests/llm/test_llm_exception_safety.cpp`:383
+- Source: `tests/llm/test_llm_exception_safety.cpp`:373
 - Brief: clearCache() on an empty or already-cleared EmbeddedLLM must not crash.
 - Parameters:
   - `<unnamed>` (LLMExceptionSafety): n/a
   - `<unnamed>` (EmptyLLMClearCacheIsIdempotent): n/a
 - Details: TestEmptyLLMClearCacheIsIdempotent
 
-#### `TEST(LLMExceptionSafety, EmptyLLMEmbedReturnsValue)`
-- Source: `tests/llm/test_llm_exception_safety.cpp`:346
-- Brief: embed() on a default-constructed EmbeddedLLM must return a non-empty, unit-normalised vector (deterministic fallback).
+#### `TEST(LLMExceptionSafety, EmptyLLMEmbedFailsClosed)`
+- Source: `tests/llm/test_llm_exception_safety.cpp`:343
+- Brief: embed() without a model backend must fail rather than synthesize a vector.
 - Parameters:
   - `<unnamed>` (LLMExceptionSafety): n/a
-  - `<unnamed>` (EmptyLLMEmbedReturnsValue): n/a
+  - `<unnamed>` (EmptyLLMEmbedFailsClosed): n/a
 - Details: TestEmptyLLMEmbedReturnsValue
 
 #### `TEST(LLMExceptionSafety, EmptyLLMGenerateDoesNotCrash)`
-- Source: `tests/llm/test_llm_exception_safety.cpp`:362
+- Source: `tests/llm/test_llm_exception_safety.cpp`:352
 - Brief: generate() on a default-constructed EmbeddedLLM must not crash.
 - Parameters:
   - `<unnamed>` (LLMExceptionSafety): n/a
@@ -19634,7 +22678,7 @@ Status: active
 - Details: TestEmptyLLMGenerateDoesNotCrash
 
 #### `TEST(LLMExceptionSafety, EmptyLLMIsReadyDoesNotCrash)`
-- Source: `tests/llm/test_llm_exception_safety.cpp`:371
+- Source: `tests/llm/test_llm_exception_safety.cpp`:361
 - Brief: isReady() and getModelInfo() must be safe on a default-constructed object.
 - Parameters:
   - `<unnamed>` (LLMExceptionSafety): n/a
@@ -19642,7 +22686,7 @@ Status: active
 - Details: TestEmptyLLMIsReadyDoesNotCrash
 
 #### `TEST(LLMExceptionSafety, GGUFLoaderDefaultConstructDestructCycle)`
-- Source: `tests/llm/test_llm_exception_safety.cpp`:331
+- Source: `tests/llm/test_llm_exception_safety.cpp`:329
 - Brief: Default construct + immediate destroy must not crash.
 - Parameters:
   - `<unnamed>` (LLMExceptionSafety): n/a
@@ -19650,7 +22694,7 @@ Status: active
 - Details: TestGGUFLoaderDefaultConstructDestructCycle
 
 #### `TEST(LLMExceptionSafety, GGUFLoaderDestructorAfterFailedParse)`
-- Source: `tests/llm/test_llm_exception_safety.cpp`:319
+- Source: `tests/llm/test_llm_exception_safety.cpp`:317
 - Brief: GGUFLoader destroyed after a failed parse must not crash.
 - Parameters:
   - `<unnamed>` (LLMExceptionSafety): n/a
@@ -19658,7 +22702,7 @@ Status: active
 - Details: TestGGUFLoaderDestructorAfterFailedParse
 
 #### `TEST(LLMExceptionSafety, GGUFLoaderDestructorIsNoexcept)`
-- Source: `tests/llm/test_llm_exception_safety.cpp`:216
+- Source: `tests/llm/test_llm_exception_safety.cpp`:214
 - Brief: GGUFLoader destructor must be declared noexcept (verified at compile-time via type trait).
 - Parameters:
   - `<unnamed>` (LLMExceptionSafety): n/a
@@ -19666,7 +22710,7 @@ Status: active
 - Details: TestGGUFLoaderDestructorIsNoexcept
 
 #### `TEST(LLMExceptionSafety, GGUFLoaderParseFileTwiceDoesNotCrash)`
-- Source: `tests/llm/test_llm_exception_safety.cpp`:304
+- Source: `tests/llm/test_llm_exception_safety.cpp`:302
 - Brief: Calling parseFile() twice on the same GGUFLoader must not crash or leak the first file descriptor/mmap (fixed by releaseResources() guard). Both calls will fail (no real GGUF file), which is expected.
 - Parameters:
   - `<unnamed>` (LLMExceptionSafety): n/a
@@ -19674,7 +22718,7 @@ Status: active
 - Details: TestGGUFLoaderParseFileTwiceDoesNotCrash
 
 #### `TEST(LLMExceptionSafety, GenerateCallbackNonStdExceptionIsCaught)`
-- Source: `tests/llm/test_llm_exception_safety.cpp`:144
+- Source: `tests/llm/test_llm_exception_safety.cpp`:142
 - Brief: inject generate_full_fn that throws a bare char* — must NOT propagate.
 - Parameters:
   - `<unnamed>` (LLMExceptionSafety): n/a
@@ -19682,7 +22726,7 @@ Status: active
 - Details: TestGenerateCallbackNonStdExceptionIsCaught
 
 #### `TEST(LLMExceptionSafety, GenerateCallbackStdExceptionIsCaught)`
-- Source: `tests/llm/test_llm_exception_safety.cpp`:123
+- Source: `tests/llm/test_llm_exception_safety.cpp`:121
 - Brief: inject generate_full_fn that throws — must NOT propagate; must return a well-formed (possibly failure) response.
 - Parameters:
   - `<unnamed>` (LLMExceptionSafety): n/a
@@ -19690,7 +22734,7 @@ Status: active
 - Details: TestGenerateCallbackStdExceptionIsCaught
 
 #### `TEST(LLMExceptionSafety, KVCacheBufferDestructorIsNoexcept)`
-- Source: `tests/llm/test_llm_exception_safety.cpp`:226
+- Source: `tests/llm/test_llm_exception_safety.cpp`:224
 - Brief: KVCacheBuffer destructor must be declared noexcept.
 - Parameters:
   - `<unnamed>` (LLMExceptionSafety): n/a
@@ -19698,7 +22742,7 @@ Status: active
 - Details: TestKVCacheBufferDestructorIsNoexcept
 
 #### `TEST(LLMExceptionSafety, KVCacheBufferDestructorSwallowsFlushException)`
-- Source: `tests/llm/test_llm_exception_safety.cpp`:241
+- Source: `tests/llm/test_llm_exception_safety.cpp`:239
 - Brief: When the flush callback throws, the destructor must absorb the exception and NOT propagate it (which would call std::terminate).
 - Parameters:
   - `<unnamed>` (LLMExceptionSafety): n/a
@@ -19706,7 +22750,7 @@ Status: active
 - Details: TestKVCacheBufferDestructorSwallowsFlushException
 
 #### `TEST(LLMExceptionSafety, KVCacheBufferDestructorSwallowsNonStdException)`
-- Source: `tests/llm/test_llm_exception_safety.cpp`:274
+- Source: `tests/llm/test_llm_exception_safety.cpp`:272
 - Brief: Same as above but the callback throws a non-std type.
 - Parameters:
   - `<unnamed>` (LLMExceptionSafety): n/a
@@ -19714,7 +22758,7 @@ Status: active
 - Details: TestKVCacheBufferDestructorSwallowsNonStdException
 
 #### `TEST(LLMExceptionSafety, ManagerGetAfterInitDoesNotThrow)`
-- Source: `tests/llm/test_llm_exception_safety.cpp`:454
+- Source: `tests/llm/test_llm_exception_safety.cpp`:439
 - Brief: After initialize(), get() must return a valid reference.
 - Parameters:
   - `<unnamed>` (LLMExceptionSafety): n/a
@@ -19722,7 +22766,7 @@ Status: active
 - Details: TestManagerGetAfterInitDoesNotThrow Note: EmbeddedLLMManager::get() in the stub implementation auto-initializes (never throws) for backwards compatibility. The test validates the contract that get() after explicit initialize() works.
 
 #### `TEST(LLMExceptionSafety, StreamCallbackExceptionIsSwallowed)`
-- Source: `tests/llm/test_llm_exception_safety.cpp`:161
+- Source: `tests/llm/test_llm_exception_safety.cpp`:159
 - Brief: inject generate_full_fn that returns OK, but stream_callback throws. The generate call must complete without crashing.
 - Parameters:
   - `<unnamed>` (LLMExceptionSafety): n/a
@@ -19730,7 +22774,7 @@ Status: active
 - Details: TestStreamCallbackExceptionIsSwallowed
 
 #### `TEST(LLMMemoryLifecycle, ClearCacheReducesMemory)`
-- Source: `tests/llm/test_llm_memory_lifecycle.cpp`:180
+- Source: `tests/llm/test_llm_memory_lifecycle.cpp`:193
 - Brief: Populate the cache with many entries, then clear and confirm the EmbeddedLLM can still serve embed() requests (no dangling state).
 - Parameters:
   - `<unnamed>` (LLMMemoryLifecycle): n/a
@@ -19738,7 +22782,7 @@ Status: active
 - Details: TestClearCacheReducesMemory
 
 #### `TEST(LLMMemoryLifecycle, EmbeddingCacheReleasedOnDestruction)`
-- Source: `tests/llm/test_llm_memory_lifecycle.cpp`:156
+- Source: `tests/llm/test_llm_memory_lifecycle.cpp`:167
 - Brief: After the EmbeddedLLM is destroyed, a new instance must compute fresh embeddings (no shared state leaking across instances).
 - Parameters:
   - `<unnamed>` (LLMMemoryLifecycle): n/a
@@ -19746,7 +22790,7 @@ Status: active
 - Details: TestEmbeddingCacheReleasedOnDestruction
 
 #### `TEST(LLMMemoryLifecycle, GrammarCacheConstructDestructCycle)`
-- Source: `tests/llm/test_llm_memory_lifecycle.cpp`:301
+- Source: `tests/llm/test_llm_memory_lifecycle.cpp`:315
 - Brief: Construct GrammarCache, insert entries, clear, destroy. Must not crash at any step.
 - Parameters:
   - `<unnamed>` (LLMMemoryLifecycle): n/a
@@ -19754,7 +22798,7 @@ Status: active
 - Details: TestGrammarCacheConstructDestructCycle
 
 #### `TEST(LLMMemoryLifecycle, GrammarCacheEvictsOnFull)`
-- Source: `tests/llm/test_llm_memory_lifecycle.cpp`:328
+- Source: `tests/llm/test_llm_memory_lifecycle.cpp`:342
 - Brief: When the cache is at capacity, inserting a new key must fail (current policy: no eviction, returns false). Existing entries remain intact.
 - Parameters:
   - `<unnamed>` (LLMMemoryLifecycle): n/a
@@ -19762,7 +22806,7 @@ Status: active
 - Details: TestGrammarCacheEvictsOnFull
 
 #### `TEST(LLMMemoryLifecycle, GrammarCacheRepeatedInsertSameName)`
-- Source: `tests/llm/test_llm_memory_lifecycle.cpp`:355
+- Source: `tests/llm/test_llm_memory_lifecycle.cpp`:369
 - Brief: Inserting the same name twice must update the entry, not double-count.
 - Parameters:
   - `<unnamed>` (LLMMemoryLifecycle): n/a
@@ -19770,7 +22814,7 @@ Status: active
 - Details: TestGrammarCacheRepeatedInsertSameName
 
 #### `TEST(LLMMemoryLifecycle, KVCacheBufferDestructorCleansUp)`
-- Source: `tests/llm/test_llm_memory_lifecycle.cpp`:241
+- Source: `tests/llm/test_llm_memory_lifecycle.cpp`:255
 - Brief: Populate KVCacheBuffer and destroy it without calling flush(). Destructor must absorb any flush-callback exceptions and exit cleanly.
 - Parameters:
   - `<unnamed>` (LLMMemoryLifecycle): n/a
@@ -19778,7 +22822,7 @@ Status: active
 - Details: TestKVCacheBufferDestructorCleansUp
 
 #### `TEST(LLMMemoryLifecycle, KVCacheBufferLargeBatchFlushedAndCleared)`
-- Source: `tests/llm/test_llm_memory_lifecycle.cpp`:204
+- Source: `tests/llm/test_llm_memory_lifecycle.cpp`:218
 - Brief: Append 512-token batch into KVCacheBuffer, trigger explicit flush, then clear(). Stats must show 0 pending tokens after clear.
 - Parameters:
   - `<unnamed>` (LLMMemoryLifecycle): n/a
@@ -19786,7 +22830,7 @@ Status: active
 - Details: TestKVCacheBufferLargeBatchFlushedAndCleared
 
 #### `TEST(LLMMemoryLifecycle, KVCacheBufferPoolAcquireReleaseStable)`
-- Source: `tests/llm/test_llm_memory_lifecycle.cpp`:268
+- Source: `tests/llm/test_llm_memory_lifecycle.cpp`:282
 - Brief: Acquire and release all pool buffers 20 times. No crash.
 - Parameters:
   - `<unnamed>` (LLMMemoryLifecycle): n/a
@@ -19794,7 +22838,7 @@ Status: active
 - Details: TestKVCacheBufferPoolAcquireReleaseStable
 
 #### `TEST(LLMMemoryLifecycle, ModelLoadUseCycleDoesNotCrash)`
-- Source: `tests/llm/test_llm_memory_lifecycle.cpp`:68
+- Source: `tests/llm/test_llm_memory_lifecycle.cpp`:76
 - Brief: Construct EmbeddedLLM, perform a small embed(), let the object destruct. Must not crash and the object must be properly destroyed.
 - Parameters:
   - `<unnamed>` (LLMMemoryLifecycle): n/a
@@ -19802,7 +22846,7 @@ Status: active
 - Details: TestModelLoadUseCycleDoesNotCrash
 
 #### `TEST(LLMMemoryLifecycle, ModelLoadUseCycleGenerateNoBackend)`
-- Source: `tests/llm/test_llm_memory_lifecycle.cpp`:95
+- Source: `tests/llm/test_llm_memory_lifecycle.cpp`:105
 - Brief: generate() must return a response (success or failure) without crashing even when no backend is configured.
 - Parameters:
   - `<unnamed>` (LLMMemoryLifecycle): n/a
@@ -19810,7 +22854,7 @@ Status: active
 - Details: TestModelLoadUseCycleGenerateNoBackend
 
 #### `TEST(LLMMemoryLifecycle, ModelLoadUseCycleViaUniquePtr)`
-- Source: `tests/llm/test_llm_memory_lifecycle.cpp`:81
+- Source: `tests/llm/test_llm_memory_lifecycle.cpp`:90
 - Brief: Same as above but ownership held via unique_ptr to confirm heap-allocated instances are properly destroyed.
 - Parameters:
   - `<unnamed>` (LLMMemoryLifecycle): n/a
@@ -19818,7 +22862,7 @@ Status: active
 - Details: TestModelLoadUseCycleViaUniquePtr
 
 #### `TEST(LLMMemoryLifecycle, RepeatedConstructDestructIsStable)`
-- Source: `tests/llm/test_llm_memory_lifecycle.cpp`:114
+- Source: `tests/llm/test_llm_memory_lifecycle.cpp`:124
 - Brief: Construct and destroy EmbeddedLLM 100 times. No crash; memory must not grow unboundedly (regression guard against per-cycle leaks).
 - Parameters:
   - `<unnamed>` (LLMMemoryLifecycle): n/a
@@ -19826,7 +22870,7 @@ Status: active
 - Details: TestRepeatedConstructDestructIsStable
 
 #### `TEST(LLMMemoryLifecycle, RepeatedEmbedCachePopulateAndClear)`
-- Source: `tests/llm/test_llm_memory_lifecycle.cpp`:130
+- Source: `tests/llm/test_llm_memory_lifecycle.cpp`:141
 - Brief: 50 cycles of: populate cache with 10 unique strings → clearCache() → verify size returns to zero (stats report 0 entries after clear).
 - Parameters:
   - `<unnamed>` (LLMMemoryLifecycle): n/a
@@ -20145,7 +23189,7 @@ Status: active
 
 #### `TEST_F(MoveSemanticsSafetyTest, RuleOfFive_CopyDeleted)`
 - Source: `tests/llm/test_move_semantics_llm.cpp`:341
-- Brief: Verify copying is properly handled (deleted or implemented)
+- Brief: Verify copying is properly handled (deleted or implemented).
 - Parameters:
   - `<unnamed>` (MoveSemanticsSafetyTest): n/a
   - `<unnamed>` (RuleOfFive_CopyDeleted): n/a
@@ -20221,6 +23265,15 @@ Status: active
 - Return: True when the operation succeeds.
 - Details: input Input parameter. output Input/output parameter. True when the operation succeeds. Calls: std::isspace(), BIO_new(), BIO_f_base64(), spdlog::error(), BIO_new_mem_buf(), data(), size(), BIO_free().
 
+#### `bool calculateTensorStorageSize(const TensorMetadata &tensor, size_t bytes_per_block, size_t elements_per_block, size_t &storage_size)`
+- Source: `src/llm/gguf_loader.cpp`:246
+- Brief: n/a
+- Parameters:
+  - `tensor` (const TensorMetadata &): n/a
+  - `bytes_per_block` (size_t): n/a
+  - `elements_per_block` (size_t): n/a
+  - `storage_size` (size_t &): n/a
+
 #### `std::string computeModelChecksum(const std::string &file_path)`
 - Source: `include/llm/llm_model_audit_logger.h`:290
 - Brief: Compute Model Checksum.
@@ -20230,7 +23283,7 @@ Status: active
 - Details: file_path Path to the file. Return value.
 
 #### `std::shared_ptr< LLMClient > createDefaultLLMClient()`
-- Source: `src/llm/llm_client_default.cpp`:202
+- Source: `src/llm/llm_client_default.cpp`:177
 - Brief: Create the default LLM client implementation.
 - Parameters: none
 - Return: Shared ownership of the default client.
@@ -20271,15 +23324,15 @@ Status: active
 - Return: Return value.
 - Details: Return value. Calls: g_llama_factory().
 
-#### `bool createLlamaWrapper(const std::string &name, const std::string &model_path, const json &config)`
-- Source: `src/llm/llm_plugin_manager.cpp`:814
-- Brief: ═══════════════════════════════════════════════════════════ Helper functions ═══════════════════════════════════════════════════════════
+#### `bool createLlamaWrapper(const std::string &name="llamacpp", const std::string &model_path="", const json &config={})`
+- Source: `src/llm/llm_plugin_manager.cpp`:915
+- Brief: Create and register the llama.cpp plugin for a model.
 - Parameters:
   - `name` (const std::string &): Input parameter.
   - `model_path` (const std::string &): Path to the model.
   - `config` (const json &): Input parameter.
-- Return: True when the operation succeeds.
-- Details: name Input parameter. model_path Path to the model. config Input parameter. True when the operation succeeds. Calls: THEMIS_LLAMA_CPP_STUB_MODE(), contains(), std::chrono::seconds(), empty(), loadModel(), errors::logError(), LLMPluginManager::instance(), registerPlugin().
+- Return: True when the model loads and the plugin is registered; false when configuration, model loading, or plugin setup fails.
+- Details: ═══════════════════════════════════════════════════════════ Helper functions ═══════════════════════════════════════════════════════════ name Registry name; an empty value uses "llamacpp". model_path Path to the model file; an empty path is rejected. config Optional configuration object. In particular, enable_embeddings configures embedding extraction on the model context and wrapper. True when the model loads and the plugin is registered; false when configuration, model loading, or plugin setup fails. name Input parameter. model_path Path to the model. config Input parameter. True when the operation succeeds. Calls: THEMIS_LLAMA_CPP_STUB_MODE(), contains(), std::chrono::seconds(), empty(), loadModel(), errors::logError(), LLMPluginManager::instance(), registerPlugin().
 
 #### `std::shared_ptr< themis::llm::lora::ILoRAOrchestrator > createLoRAOrchestrator()`
 - Source: `src/llm/llm_factory_stub.cpp`:136
@@ -20296,14 +23349,14 @@ Status: active
 - Details: Return value. Calls: g_help_lora_factory().
 
 #### `std::shared_ptr< LLMClient > create_default_llm_client()`
-- Source: `src/llm/llm_client_default.cpp`:208
+- Source: `src/llm/llm_client_default.cpp`:183
 - Brief: Compatibility alias for older callers that still use the snake_case factory name.
 - Parameters: none
 - Return: Shared ownership of the default client.
 - Details: Shared ownership of the default client.
 
 #### `std::string decompositionStrategyToString(DecompositionStrategy s)`
-- Source: `src/llm/task_decomposer.cpp`:727
+- Source: `src/llm/task_decomposer.cpp`:730
 - Brief: Decomposition Strategy To String.
 - Parameters:
   - `s` (DecompositionStrategy): Input parameter.
@@ -20396,6 +23449,15 @@ Status: active
 - Parameters:
   - `url` (const std::string &): n/a
 
+#### `ModeSpecBootstrapResult loadModeSpecForServer(const nlohmann::json &server_config, const std::optional< std::string > &cli_override)`
+- Source: `src/llm/mode_spec_bootstrap.cpp`:40
+- Brief: Resolve, load and validate the server mode spec.
+- Parameters:
+  - `server_config` (const nlohmann::json &): Parsed server configuration (JSON view of the YAML/JSON file); pass an empty object when no config file was loaded.
+  - `cli_override` (const std::optional< std::string > &): Value of --mode-spec, if given on the command line.
+- Return: Bootstrap result; never throws for configuration or file errors.
+- Details: Resolution rules: A present cli_override always wins. An empty override string is an error. Otherwise llm.orchestrator of server_config is consulted: missing llm / llm.orchestrator (or non-object) → NotConfigured; enabled: false → NotConfigured (the path is ignored); enabled present but not a boolean → Failed; mode_spec_path absent → NotConfigured, unless enabled: true → Failed; mode_spec_path not a non-empty string → Failed. Optional llm.orchestrator.default_mode (non-empty string) overrides the pack's default_mode; the result is re-validated so an unknown mode id fails. A configured file that does not exist, cannot be parsed, or fails ModeSpecLoader::validate() yields Status::Failed with all validation errors joined into error. server_config Parsed server configuration (JSON view of the YAML/JSON file); pass an empty object when no config file was loaded. cli_override Value of --mode-spec, if given on the command line. Bootstrap result; never throws for configuration or file errors.
+
 #### `std::optional< ModelDownloadConfig > loadModelConfigFromYAML(const std::string &config_path, const std::string &model_name)`
 - Source: `src/llm/model_downloader.cpp`:799
 - Brief: Load Model Config From YAML.
@@ -20421,6 +23483,14 @@ Status: active
 - Return: Return value.
 - Details: id Input parameter. Return value. id Input parameter. Return value. Implements modeIdToString without additional internal calls.
 
+#### `const char * modeSpecSourceName(ModeSpecBootstrapResult::Source source) noexcept`
+- Source: `src/llm/mode_spec_bootstrap.cpp`:31
+- Brief: Human-readable name of a ModeSpecBootstrapResult::Source value.
+- Parameters:
+  - `source` (ModeSpecBootstrapResult::Source): Source enumerator.
+- Return: "none", "--mode-spec" or "llm.orchestrator.mode_spec_path".
+- Details: source Source enumerator. "none", "--mode-spec" or "llm.orchestrator.mode_spec_path".
+
 #### `std::string nowISO8601()`
 - Source: `src/llm/llm_model_audit_logger.cpp`:76
 - Brief: Now ISO8601.
@@ -20436,11 +23506,53 @@ Status: active
 - Return: Parse a mode name string back to enum. Returns Custom if unrecognised.
 - Details: Parse a mode name string back to enum. Returns Custom if unrecognised.
 
+#### `InferenceRequest prepareRAGRequest(const RAGContext &context, const InferenceRequest &request, std::size_t model_context_tokens)`
+- Source: `src/llm/rag_helpers.cpp`:12
+- Brief: Prepare one budgeted, sanitized generation request for any LLM backend.
+- Parameters:
+  - `context` (const RAGContext &): Supplied evidence, optional template and response reservation.
+  - `request` (const InferenceRequest &): Generation settings; prompt takes precedence over context.query.
+  - `model_context_tokens` (std::size_t): Loaded model's actual window; zero uses the shared default.
+- Return: Owned request with formatted evidence, bounded max_tokens and assembly metadata.
+- Throws:
+  - std::invalid_argument: for invalid budgets, unsupported modes, blocked query/system/template, or a budget that cannot accommodate supplied evidence.
+- Details: context Supplied evidence, optional template and response reservation. request Generation settings; prompt takes precedence over context.query. model_context_tokens Loaded model's actual window; zero uses the shared default. Owned request with formatted evidence, bounded max_tokens and assembly metadata. std::invalid_argument for invalid budgets, unsupported modes, blocked query/system/template, or a budget that cannot accommodate supplied evidence. Performs no retrieval or inference. Budgeting uses the existing character heuristic, not a tokenizer-exact guarantee. Safe for concurrent independent calls.
+
 #### `ModelDownloadResult pullWithModelName(const std::string &model_name)`
 - Source: `tests/llm/test_llm_wave3_gap_fixes.cpp`:171
 - Brief: n/a
 - Parameters:
   - `model_name` (const std::string &): n/a
+
+#### `void registerAssetImpactAnalysisTool(ToolRegistry &tools, std::shared_ptr< RocksDBWrapper > db, std::shared_ptr< GraphIndexManager > graph, std::shared_ptr< const TSStore > store, const std::string &graphId, const std::string &edgeType, const std::string &metric)`
+- Source: `include/llm/asset_impact_analysis_tool.h`:397
+- Brief: Register the opt-in, read-only analyze_asset_impact tool.
+- Parameters:
+  - `tools` (ToolRegistry &): Caller-scoped registry; its mode must explicitly allow the tool.
+  - `db` (std::shared_ptr< RocksDBWrapper >): Open database containing the bound graph and node documents.
+  - `graph` (std::shared_ptr< GraphIndexManager >): Graph index bound to the same database wrapper.
+  - `store` (std::shared_ptr< const TSStore >): Time series store bound to the authorized metric and entities.
+  - `graphId` (const std::string &): Trusted property-graph scope; never selectable by tool input.
+  - `edgeType` (const std::string &): Trusted relationship type used for outgoing impact propagation.
+  - `metric` (const std::string &): Trusted TSStore metric; never selectable by tool input.
+- Throws:
+  - std::invalid_argument: On missing dependencies, invalid bindings or duplicate registration.
+- Details: tools Caller-scoped registry; its mode must explicitly allow the tool. db Open database containing the bound graph and node documents. graph Graph index bound to the same database wrapper. store Time series store bound to the authorized metric and entities. graphId Trusted property-graph scope; never selectable by tool input. edgeType Trusted relationship type used for outgoing impact propagation. metric Trusted TSStore metric; never selectable by tool input. std::invalid_argument On missing dependencies, invalid bindings or duplicate registration. Authorize the complete graph scope and corresponding series before registration. Keep the registry principal-scoped and the database open while calls run. Graph traversal fails rather than returning partial results when limits or storage checks fail. Reads are synchronous and not atomic across graph and time-series data. Registering this tool does not automatically grant it to any mode.
+
+#### `void registerDelegatedAssetImpactAnalysisTool(ToolRegistry &tools, std::shared_ptr< RocksDBWrapper > db, std::shared_ptr< GraphIndexManager > graph, std::shared_ptr< const TSStore > store, const std::string &graphId, const std::string &edgeType, const std::string &metric)`
+- Source: `include/llm/asset_impact_analysis_tool.h`:431
+- Brief: Register analyze_asset_impact with host-issued delegated authorization.
+- Parameters:
+  - `tools` (ToolRegistry &): Caller-scoped registry; its mode must also allow the tool.
+  - `db` (std::shared_ptr< RocksDBWrapper >): Open database containing the bound graph and node documents.
+  - `graph` (std::shared_ptr< GraphIndexManager >): Graph index bound to the same database.
+  - `store` (std::shared_ptr< const TSStore >): TSStore containing only caller-authorized series.
+  - `graphId` (const std::string &): Exact resource required for the graph.read capability.
+  - `edgeType` (const std::string &): Bound outgoing relationship type; not selectable by arguments.
+  - `metric` (const std::string &): Exact resource required for the timeseries.read capability.
+- Throws:
+  - std::invalid_argument: If dependencies/bindings are invalid or the tool name is already registered.
+- Details: tools Caller-scoped registry; its mode must also allow the tool. db Open database containing the bound graph and node documents. graph Graph index bound to the same database. store TSStore containing only caller-authorized series. graphId Exact resource required for the graph.read capability. edgeType Bound outgoing relationship type; not selectable by arguments. metric Exact resource required for the timeseries.read capability. std::invalid_argument If dependencies/bindings are invalid or the tool name is already registered. Dispatch also requires tool.invoke for analyze_asset_impact. Candidates include adjacency entries, node documents, and time-series points. Content bytes count serialized edge/node documents and time-series records/chunks plus decrypted Gorilla payload bytes; decoded points are charged as candidates. Payload bytes are charged after storage retrieval and before parsing/decoding, not as physical storage-I/O admission. Charges are shared across descendants and failures return an error without partial results. The database and registry must remain scoped to the same authorized principal.
 
 #### `void registerDocsAssistantFactory(DocsAssistantFactory f)`
 - Source: `src/llm/llm_factory_stub.cpp`:21
@@ -20484,12 +23596,35 @@ Status: active
   - `f` (LoRAOrchestratorFactory): Input parameter.
 - Details: f Input parameter. Calls: std::move().
 
+#### `void registerSkillTools(ToolRegistry &tools, std::shared_ptr< SkillRegistry > skills)`
+- Source: `src/llm/skill_tool_adapter.cpp`:23
+- Brief: Register optional skill discovery/loading tools with a ToolRegistry.
+- Parameters:
+  - `tools` (ToolRegistry &): Registry that applies the active ModeSpec allow/deny lists.
+  - `skills` (std::shared_ptr< SkillRegistry >): Shared registry retained by the registered callbacks.
+- Throws:
+  - std::invalid_argument: if skills is null or a skill tool name is already registered. No tools are registered on a detected conflict.
+- Details: tools Registry that applies the active ModeSpec allow/deny lists. skills Shared registry retained by the registered callbacks. std::invalid_argument if skills is null or a skill tool name is already registered. No tools are registered on a detected conflict. The active mode must allow the tools; skill content grants no permissions. Each list_skills entry includes the discovered manifest's revision_sha256; it does not pin resources or create an atomic package.
+
 #### `void registerThemisHelpLoRAFactory(ThemisHelpLoRAFactory f)`
 - Source: `src/llm/llm_factory_stub.cpp`:33
 - Brief: Register Themis Help Lo RAFactory.
 - Parameters:
   - `f` (ThemisHelpLoRAFactory): Input parameter.
 - Details: f Input parameter. Calls: std::move().
+
+#### `void registerTimeseriesAnalysisTool(ToolRegistry &tools, std::shared_ptr< RocksDBWrapper > db, std::shared_ptr< const TSStore > store, const std::string &collection, const std::string &metric)`
+- Source: `include/llm/timeseries_analysis_tool.h`:197
+- Brief: Register the opt-in, read-only compare_timeseries_windows tool.
+- Parameters:
+  - `tools` (ToolRegistry &): Caller-scoped registry; its mode must explicitly allow the tool.
+  - `db` (std::shared_ptr< RocksDBWrapper >): Open database containing the authorized entity collection.
+  - `store` (std::shared_ptr< const TSStore >): Time series store for that caller and metric. It is destroyed before the database handle retained by the callback.
+  - `collection` (const std::string &): Trusted collection containing only entities the caller may read, including their series. The primary key is the TSStore entity ID.
+  - `metric` (const std::string &): Trusted, authorized TSStore metric; not selectable by tool input.
+- Throws:
+  - std::invalid_argument: On missing dependencies, invalid names or duplicate registration.
+- Details: tools Caller-scoped registry; its mode must explicitly allow the tool. db Open database containing the authorized entity collection. store Time series store for that caller and metric. It is destroyed before the database handle retained by the callback. collection Trusted collection containing only entities the caller may read, including their series. The primary key is the TSStore entity ID. metric Trusted, authorized TSStore metric; not selectable by tool input. std::invalid_argument On missing dependencies, invalid names or duplicate registration. Bind only after verifying caller scope for both data sources. Do not reuse the registry for other principals or close the database while in use. Register before publishing the registry. Reads are synchronous and not cancellable via this tool; the two windows do not share a snapshot. Invalid arguments, strict TSStore decode/storage errors, and limit violations return an error object; missing measurements produce null means and delta, not zeros. Matching malformed TSStore records are not silently skipped by this tool.
 
 #### `const char * reproducibilityModeName(LLMReproducibilityMode mode) noexcept`
 - Source: `include/llm/llm_reproducibility.h`:89
@@ -20515,6 +23650,14 @@ Status: active
 - Return: Pointer to the result.
 - Details: state Input parameter. Pointer to the result. Implements subagentStateToString without additional internal calls.
 
+#### `std::vector< RAGContext::Document > toRAGDocuments(const std::vector< rag::RAGCandidate > &candidates)`
+- Source: `include/llm/rag_helpers.h`:32
+- Brief: Convert owned, model-independent evidence to the existing LLM contract.
+- Parameters:
+  - `candidates` (const std::vector< rag::RAGCandidate > &): Materialized evidence; no retrieval or inference is performed.
+- Return: Documents preserving identity, collection and retrieval provenance.
+- Details: candidates Materialized evidence; no retrieval or inference is performed. Documents preserving identity, collection and retrieval provenance. Pure boundary conversion. Does not change the LLM plugin API/ABI.
+
 #### `size_t tokensToChars(size_t tokens)`
 - Source: `include/llm/context_window_budget.h`:63
 - Brief: Tokens To Chars.
@@ -20524,7 +23667,7 @@ Status: active
 - Details: tokens Input parameter. Return value.
 
 #### `void validateTensorBuffer(const void *buffer, size_t buffer_size, const std::string &tensor_name)`
-- Source: `src/llm/gguf_loader.cpp`:205
+- Source: `src/llm/gguf_loader.cpp`:206
 - Brief: Validate Tensor Buffer.
 - Parameters:
   - `buffer` (const void *): Input parameter.
@@ -20535,7 +23678,7 @@ Status: active
 - Details: buffer Input parameter. buffer_size Input parameter. tensor_name Name of the tensor. std::runtime_error if an error occurs. Calls: spdlog::error().
 
 #### `void validateTensorOffset(size_t offset, size_t tensor_size, size_t file_size, const std::string &tensor_name)`
-- Source: `src/llm/gguf_loader.cpp`:228
+- Source: `src/llm/gguf_loader.cpp`:229
 - Brief: Validate Tensor Offset.
 - Parameters:
   - `offset` (size_t): Input parameter.
@@ -20547,7 +23690,7 @@ Status: active
 - Details: offset Input parameter. tensor_size Input parameter. file_size Input parameter. tensor_name Name of the tensor. std::runtime_error if an error occurs. Calls: std::to_string(), spdlog::error().
 
 #### `void validateTensorShape(const TensorMetadata &tensor, const std::string &tensor_name)`
-- Source: `src/llm/gguf_loader.cpp`:181
+- Source: `src/llm/gguf_loader.cpp`:182
 - Brief: ═══════════════════════════════════════════════════════════ BATCH 1.
 - Parameters:
   - `tensor` (const TensorMetadata &): Input parameter.
@@ -20585,7 +23728,7 @@ Status: active
 - Details: status Input parameter. Return value. Implements validationStatusToString without additional internal calls.
 
 #### `WorkflowStepMode workflowStepModeFromString(const std::string &s)`
-- Source: `src/llm/task_decomposer.cpp`:42
+- Source: `src/llm/task_decomposer.cpp`:45
 - Brief: Workflow Step Mode From String.
 - Parameters:
   - `s` (const std::string &): Input parameter.
@@ -20593,7 +23736,7 @@ Status: active
 - Details: s Input parameter. Return value. Calls: std::transform(), begin(), end(), std::tolower().
 
 #### `std::string workflowStepModeToString(WorkflowStepMode m)`
-- Source: `src/llm/task_decomposer.cpp`:67
+- Source: `src/llm/task_decomposer.cpp`:70
 - Brief: Workflow Step Mode To String.
 - Parameters:
   - `m` (WorkflowStepMode): Input parameter.
@@ -20750,13 +23893,13 @@ Status: active
 ### themis::llm::AIOrchestrator
 
 #### `AIOrchestrator(const AIOrchestrator &)=delete`
-- Source: `include/llm/ai_orchestrator.h`:510
+- Source: `include/llm/ai_orchestrator.h`:589
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const AIOrchestrator &): n/a
 
 #### `AIOrchestrator(const ModePack &pack)`
-- Source: `include/llm/ai_orchestrator.h`:506
+- Source: `include/llm/ai_orchestrator.h`:585
 - Brief: AIOrchestrator.
 - Parameters:
   - `pack` (const ModePack &): Input parameter.
@@ -20764,7 +23907,7 @@ Status: active
 - Details: pack Input parameter. Return value.
 
 #### `std::string assemblePrompt(const std::string &query, const std::vector< RAGContext::Document > &docs, const ModeSpec &mode) const`
-- Source: `include/llm/ai_orchestrator.h`:656
+- Source: `include/llm/ai_orchestrator.h`:747
 - Brief: Assemble Prompt.
 - Parameters:
   - `query` (const std::string &): Input parameter.
@@ -20774,7 +23917,7 @@ Status: active
 - Details: query Input parameter. docs Input parameter. mode Input parameter. Return value.
 
 #### `InferenceRequest buildRequest(const OrchestratorContext &ctx, const ModeSpec &mode) const`
-- Source: `include/llm/ai_orchestrator.h`:646
+- Source: `include/llm/ai_orchestrator.h`:737
 - Brief: Build Request.
 - Parameters:
   - `ctx` (const OrchestratorContext &): Input parameter.
@@ -20783,14 +23926,14 @@ Status: active
 - Details: ctx Input parameter. mode Input parameter. Return value.
 
 #### `const ModeSpec * defaultMode() const`
-- Source: `include/llm/ai_orchestrator.h`:582
+- Source: `include/llm/ai_orchestrator.h`:673
 - Brief: Default Mode.
 - Parameters: none
 - Return: Pointer to the result.
 - Details: Pointer to the result.
 
 #### `void emitObservability(const RunMetadata &meta, const ModeSpec &mode) const`
-- Source: `include/llm/ai_orchestrator.h`:665
+- Source: `include/llm/ai_orchestrator.h`:756
 - Brief: Emit Observability.
 - Parameters:
   - `meta` (const RunMetadata &): Input parameter.
@@ -20798,7 +23941,7 @@ Status: active
 - Details: meta Input parameter. mode Input parameter.
 
 #### `const ModeSpec * findMode(const std::string &id) const`
-- Source: `include/llm/ai_orchestrator.h`:576
+- Source: `include/llm/ai_orchestrator.h`:667
 - Brief: Find Mode.
 - Parameters:
   - `id` (const std::string &): Input parameter.
@@ -20806,28 +23949,28 @@ Status: active
 - Details: id Input parameter. Pointer to the result.
 
 #### `const ModePack & modePack() const`
-- Source: `include/llm/ai_orchestrator.h`:569
+- Source: `include/llm/ai_orchestrator.h`:660
 - Brief: ── Introspection ─────────────────────────────────────────────────────────
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `AIOrchestrator & operator=(const AIOrchestrator &)=delete`
-- Source: `include/llm/ai_orchestrator.h`:511
+- Source: `include/llm/ai_orchestrator.h`:590
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const AIOrchestrator &): n/a
 
 #### `OrchestratorResult run(const OrchestratorContext &ctx) const`
-- Source: `include/llm/ai_orchestrator.h`:562
+- Source: `include/llm/ai_orchestrator.h`:653
 - Brief: ── Execution ────────────────────────────────────────────────────────────
 - Parameters:
-  - `ctx` (const OrchestratorContext &): Input parameter.
-- Return: Return value.
-- Details: ctx Input parameter. Return value.
+  - `ctx` (const OrchestratorContext &): Request context (query, mode id, optional overrides).
+- Return: Pipeline result. When no LLM plugin is attached (see setLLMPlugin()), generating pipelines return success == false, an empty text, an error starting with llm_not_configured and metadata.extra["generation_status"] == "llm_not_configured"; retrieval/adapter metadata gathered before generation is preserved.
+- Details: ctx Request context (query, mode id, optional overrides). Pipeline result. When no LLM plugin is attached (see setLLMPlugin()), generating pipelines return success == false, an empty text, an error starting with llm_not_configured and metadata.extra["generation_status"] == "llm_not_configured"; retrieval/adapter metadata gathered before generation is preserved.
 
 #### `OrchestratorResult runAgentic(const OrchestratorContext &ctx, const ModeSpec &mode) const`
-- Source: `include/llm/ai_orchestrator.h`:619
+- Source: `include/llm/ai_orchestrator.h`:710
 - Brief: Run Agentic.
 - Parameters:
   - `ctx` (const OrchestratorContext &): Input parameter.
@@ -20836,7 +23979,7 @@ Status: active
 - Details: ctx Input parameter. mode Input parameter. Return value.
 
 #### `OrchestratorResult runAsk(const OrchestratorContext &ctx, const ModeSpec &mode) const`
-- Source: `include/llm/ai_orchestrator.h`:601
+- Source: `include/llm/ai_orchestrator.h`:692
 - Brief: ── Internal pipeline steps ───────────────────────────────────────────────
 - Parameters:
   - `ctx` (const OrchestratorContext &): Input parameter.
@@ -20845,7 +23988,7 @@ Status: active
 - Details: ctx Input parameter. mode Input parameter. Return value.
 
 #### `OrchestratorResult runEthics(const OrchestratorContext &ctx, const ModeSpec &mode) const`
-- Source: `include/llm/ai_orchestrator.h`:628
+- Source: `include/llm/ai_orchestrator.h`:719
 - Brief: Run Ethics.
 - Parameters:
   - `ctx` (const OrchestratorContext &): Input parameter.
@@ -20854,7 +23997,7 @@ Status: active
 - Details: ctx Input parameter. mode Input parameter. Return value.
 
 #### `OrchestratorResult runMultiAgent(const OrchestratorContext &ctx, const ModeSpec &mode) const`
-- Source: `include/llm/ai_orchestrator.h`:637
+- Source: `include/llm/ai_orchestrator.h`:728
 - Brief: Run Multi Agent.
 - Parameters:
   - `ctx` (const OrchestratorContext &): Input parameter.
@@ -20863,7 +24006,7 @@ Status: active
 - Details: ctx Input parameter. mode Input parameter. Return value.
 
 #### `OrchestratorResult runRag(const OrchestratorContext &ctx, const ModeSpec &mode) const`
-- Source: `include/llm/ai_orchestrator.h`:610
+- Source: `include/llm/ai_orchestrator.h`:701
 - Brief: Run Rag.
 - Parameters:
   - `ctx` (const OrchestratorContext &): Input parameter.
@@ -20872,63 +24015,70 @@ Status: active
 - Details: ctx Input parameter. mode Input parameter. Return value.
 
 #### `void setAdapterApplyService(std::shared_ptr< IAdapterApplyService > service)`
-- Source: `include/llm/ai_orchestrator.h`:530
+- Source: `include/llm/ai_orchestrator.h`:617
 - Brief: Set Adapter Apply Service.
 - Parameters:
   - `service` (std::shared_ptr< IAdapterApplyService >): Input parameter.
 - Details: service Input parameter. service Input parameter. Calls: lock(), std::move().
 
 #### `void setAdapterCandidateProvider(std::shared_ptr< IAdapterCandidateProvider > provider)`
-- Source: `include/llm/ai_orchestrator.h`:524
+- Source: `include/llm/ai_orchestrator.h`:611
 - Brief: Set Adapter Candidate Provider.
 - Parameters:
   - `provider` (std::shared_ptr< IAdapterCandidateProvider >): Input parameter.
 - Details: provider Input parameter. provider Input parameter. Calls: lock(), std::move().
 
 #### `void setAdapterPathResolver(AdapterPathResolverFn resolver)`
-- Source: `include/llm/ai_orchestrator.h`:542
+- Source: `include/llm/ai_orchestrator.h`:629
 - Brief: Set Adapter Path Resolver.
 - Parameters:
   - `resolver` (AdapterPathResolverFn): Input parameter.
 - Details: resolver Input parameter. resolver Input parameter. Calls: lock(), std::move(), get(), setPathResolver().
 
 #### `void setAdapterSwitchPolicy(const AdapterSwitchPolicy &policy)`
-- Source: `include/llm/ai_orchestrator.h`:536
+- Source: `include/llm/ai_orchestrator.h`:623
 - Brief: Set Adapter Switch Policy.
 - Parameters:
   - `policy` (const AdapterSwitchPolicy &): Input parameter.
 - Details: policy Input parameter. policy Input parameter. Calls: lock().
 
 #### `void setLLMPlugin(std::shared_ptr< ILLMPlugin > plugin)`
-- Source: `include/llm/ai_orchestrator.h`:518
+- Source: `include/llm/ai_orchestrator.h`:597
 - Brief: ── Configuration ────────────────────────────────────────────────────────
 - Parameters:
   - `plugin` (std::shared_ptr< ILLMPlugin >): Input parameter.
 - Details: Set LLMPlugin. plugin Input parameter. plugin Input parameter. Calls: std::move(), lock(), setPathResolver().
 
+#### `void setQueryEngine(std::shared_ptr< query::QueryEngine > engine)`
+- Source: `include/llm/ai_orchestrator.h`:605
+- Brief: Attach the common knowledge-query dependency for YAML RAG modes.
+- Parameters:
+  - `engine` (std::shared_ptr< query::QueryEngine >): Shared, access-policy-configured engine retained during calls. nullptr keeps the explicit external documents/docs_search compatibility path.
+- Details: engine Shared, access-policy-configured engine retained during calls. nullptr keeps the explicit external documents/docs_search compatibility path. Configure the engine policy before use; swapping this dependency is synchronized.
+
 #### `void setRagCostModelService(std::shared_ptr< IRagCostModelService > service)`
-- Source: `include/llm/ai_orchestrator.h`:548
+- Source: `include/llm/ai_orchestrator.h`:635
 - Brief: Set Rag Cost Model Service.
 - Parameters:
   - `service` (std::shared_ptr< IRagCostModelService >): Input parameter.
 - Details: service Input parameter. service Input parameter. Calls: lock(), std::move().
 
 #### `json stats() const`
-- Source: `include/llm/ai_orchestrator.h`:588
+- Source: `include/llm/ai_orchestrator.h`:679
 - Brief: Stats.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `ToolRegistry & toolRegistry()`
-- Source: `include/llm/ai_orchestrator.h`:554
+- Source: `include/llm/ai_orchestrator.h`:641
 - Brief: Tool Registry.
 - Parameters: none
 - Return: Return value.
 - Details: Return value. Return value. Implements toolRegistry without additional internal calls.
 
 #### `~AIOrchestrator()`
-- Source: `include/llm/ai_orchestrator.h`:507
+- Source: `include/llm/ai_orchestrator.h`:586
 - Brief: n/a
 - Parameters: none
 
@@ -21605,7 +24755,7 @@ Status: active
 
 #### `std::string normalizeModelName(const std::string &model_name) const`
 - Source: `include/llm/adapter_compatibility.h`:250
-- Brief: Helper: Normalize model name (handle variations)
+- Brief: Helper: Normalize model name (handle variations).
 - Parameters:
   - `model_name` (const std::string &): Name of the model.
 - Return: Return value.
@@ -21900,7 +25050,7 @@ Status: active
 
 #### `void recordAccess(const std::string &adapter_id)`
 - Source: `include/llm/adapter_load_balancer.h`:166
-- Brief: Access tracking (for LRU)
+- Brief: Access tracking (for LRU).
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
 - Details: Record Access. adapter_id Identifier of the adapter. adapter_id Identifier of the adapter. Calls: lock(), find(), end(), getCurrentTimeMs().
@@ -22469,7 +25619,7 @@ Status: active
 ### themis::llm::AlphaSchedule
 
 #### `~AlphaSchedule()=default`
-- Source: `include/llm/multi_lora_manager.h`:126
+- Source: `include/llm/multi_lora_manager.h`:129
 - Brief: Alpha Schedule.
 - Parameters: none
 - Return: Return value.
@@ -22557,7 +25707,7 @@ Status: active
 
 #### `bool handleBackpressure(std::unique_lock< std::mutex > &lock)`
 - Source: `include/llm/async_inference_engine.h`:311
-- Brief: Handle backpressure (expects queue_mutex_ locked)
+- Brief: Handle backpressure (expects queue_mutex_ locked).
 - Parameters:
   - `lock` (std::unique_lock< std::mutex > &): Input/output parameter.
 - Return: True when the operation succeeds.
@@ -22794,7 +25944,7 @@ Status: active
 
 #### `bool transferToGPU(int target_gpu_id)`
 - Source: `include/llm/llama_resource_manager.h`:226
-- Brief: Memory Transfer (for Multi-GPU)
+- Brief: Memory Transfer (for Multi-GPU).
 - Parameters:
   - `target_gpu_id` (int): Identifier of the target gpu.
 - Return: True when the operation succeeds.
@@ -23123,7 +26273,7 @@ Status: active
 
 #### `void sharePrefix(uint64_t parent_sequence_id, size_t prefix_length)`
 - Source: `include/llm/block_table.h`:53
-- Brief: Share prefix blocks from parent sequence (Copy-on-Write)
+- Brief: Share prefix blocks from parent sequence (Copy-on-Write).
 - Parameters:
   - `parent_sequence_id` (uint64_t): Identifier of the parent sequence.
   - `prefix_length` (size_t): Input parameter.
@@ -23265,19 +26415,19 @@ Status: active
 ### themis::llm::ChatMessage
 
 #### `ChatMessage()=default`
-- Source: `include/llm/llama_wrapper.h`:87
+- Source: `include/llm/llama_wrapper.h`:88
 - Brief: n/a
 - Parameters: none
 
 #### `ChatMessage(ChatRole r, const std::string &c)`
-- Source: `include/llm/llama_wrapper.h`:74
+- Source: `include/llm/llama_wrapper.h`:75
 - Brief: n/a
 - Parameters:
   - `r` (ChatRole): n/a
   - `c` (const std::string &): n/a
 
 #### `ChatMessage(const std::string &r, const std::string &c)`
-- Source: `include/llm/llama_wrapper.h`:84
+- Source: `include/llm/llama_wrapper.h`:85
 - Brief: n/a
 - Parameters:
   - `r` (const std::string &): n/a
@@ -23286,22 +26436,22 @@ Status: active
 ### themis::llm::ConcurrentInferenceTracker
 
 #### `bool AcquireSlot() noexcept`
-- Source: `src/llm/llm_plugin_manager.cpp`:1496
+- Source: `src/llm/llm_plugin_manager.cpp`:1600
 - Brief: n/a
 - Parameters: none
 
 #### `ConcurrentInferenceTracker() noexcept=default`
-- Source: `src/llm/llm_plugin_manager.cpp`:1494
+- Source: `src/llm/llm_plugin_manager.cpp`:1598
 - Brief: n/a
 - Parameters: none
 
 #### `size_t GetActiveCount() const noexcept`
-- Source: `src/llm/llm_plugin_manager.cpp`:1522
+- Source: `src/llm/llm_plugin_manager.cpp`:1626
 - Brief: n/a
 - Parameters: none
 
 #### `void ReleaseSlot() noexcept`
-- Source: `src/llm/llm_plugin_manager.cpp`:1510
+- Source: `src/llm/llm_plugin_manager.cpp`:1614
 - Brief: n/a
 - Parameters: none
 
@@ -23640,7 +26790,7 @@ Status: active
 ### themis::llm::ContinuousBatchScheduler
 
 #### `ContinuousBatchScheduler(const SchedulerConfig &config, PagedKVCache *kv_cache)`
-- Source: `include/llm/continuous_batch_scheduler.h`:115
+- Source: `include/llm/continuous_batch_scheduler.h`:148
 - Brief: Continuous Batch Scheduler.
 - Parameters:
   - `config` (const SchedulerConfig &): Input parameter.
@@ -23649,82 +26799,97 @@ Status: active
 - Details: config Input parameter. kv_cache Input/output parameter. Return value.
 
 #### `void allocateKVCacheBlocks(ScheduledRequest *request)`
-- Source: `include/llm/continuous_batch_scheduler.h`:324
+- Source: `include/llm/continuous_batch_scheduler.h`:424
 - Brief: Allocate KVCache Blocks.
 - Parameters:
   - `request` (ScheduledRequest *): Input/output parameter.
 - Details: request Input/output parameter. request Input/output parameter. Calls: empty(), getBlockTable(), store(), spdlog::warn(), spdlog::debug(), allocateBlocks(), size().
 
 #### `bool canAddToBatch(const ScheduledRequest *request, size_t current_batch_tokens, size_t reserved_blocks) const`
-- Source: `include/llm/continuous_batch_scheduler.h`:317
-- Brief: Can Add To Batch.
+- Source: `include/llm/continuous_batch_scheduler.h`:408
+- Brief: Admission check for one request (token budget + KV capacity).
 - Parameters:
-  - `request` (const ScheduledRequest *): Input parameter.
-  - `current_batch_tokens` (size_t): Input parameter.
-  - `reserved_blocks` (size_t): Input parameter.
-- Return: True when the operation succeeds.
-- Details: request Input parameter. current_batch_tokens Input parameter. reserved_blocks Input parameter. True when the operation succeeds.
+  - `request` (const ScheduledRequest *): Candidate request (KV blocks may already be allocated).
+  - `current_batch_tokens` (size_t): Tokens already planned for this batch, including the candidate's own step tokens.
+  - `reserved_blocks` (size_t): Blocks reserved by the batch but not yet allocated in the PagedKVCache (0 when allocations are performed eagerly).
+- Return: true when the request fits. A request that already holds its full KV reservation always passes the KV check (no double counting).
+- Details: request Candidate request (KV blocks may already be allocated). current_batch_tokens Tokens already planned for this batch, including the candidate's own step tokens. reserved_blocks Blocks reserved by the batch but not yet allocated in the PagedKVCache (0 when allocations are performed eagerly). true when the request fits. A request that already holds its full KV reservation always passes the KV check (no double counting).
 
 #### `bool cancelRequest(const std::string &request_id)`
-- Source: `include/llm/continuous_batch_scheduler.h`:167
-- Brief: Cancel Request.
+- Source: `include/llm/continuous_batch_scheduler.h`:219
+- Brief: Cancel a waiting, active or preempted request and free its KV blocks.
 - Parameters:
   - `request_id` (const std::string &): Identifier of the request.
-- Return: True when the operation succeeds.
-- Details: request_id Identifier of the request. True when the operation succeeds. request_id Identifier of the request. True when the operation succeeds. Calls: lock(), find(), end(), empty(), freeKVCacheBlocks(), get(), erase(), std::remove_if().
+- Return: true when the request was known and is now cancelled; false when the id is unknown (already completed, failed or cancelled).
+- Details: Cancel Request. request_id Scheduler request id returned by submitRequest(). true when the request was known and is now cancelled; false when the id is unknown (already completed, failed or cancelled). Thread-safe. A request that is currently in flight (returned by scheduleNextBatch() and not yet passed to processBatchResults()) stays alive until processBatchResults() so the executor's pointer stays valid; its result is then ignored. The request callback is not invoked. request_id Identifier of the request. True when the operation succeeds. Calls: lock(), find(), end(), empty(), freeKVCacheBlocks(), get(), erase(), std::remove_if().
+
+#### `void eraseActive(const ScheduledRequest *request)`
+- Source: `include/llm/continuous_batch_scheduler.h`:419
+- Brief: Remove a request from the active list (no-op when absent).
+- Parameters:
+  - `request` (const ScheduledRequest *): n/a
 
 #### `void freeKVCacheBlocks(ScheduledRequest *request)`
-- Source: `include/llm/continuous_batch_scheduler.h`:329
+- Source: `include/llm/continuous_batch_scheduler.h`:429
 - Brief: Free KVCache Blocks.
 - Parameters:
   - `request` (ScheduledRequest *): Input/output parameter.
 - Details: request Input/output parameter. request Input/output parameter. Calls: empty(), removeSequence(), spdlog::debug(), size(), clear().
 
 #### `std::string generateRequestId()`
-- Source: `include/llm/continuous_batch_scheduler.h`:339
+- Source: `include/llm/continuous_batch_scheduler.h`:439
 - Brief: Generate Request Id.
 - Parameters: none
 - Return: Return value.
 - Details: Return value. Return value. Calls: std::to_string(), fetch_add().
 
 #### `LLMStats getLLMStats() const`
-- Source: `include/llm/continuous_batch_scheduler.h`:258
+- Source: `include/llm/continuous_batch_scheduler.h`:341
 - Brief: Get LLMStats.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `Stats getStats() const`
-- Source: `include/llm/continuous_batch_scheduler.h`:247
+- Source: `include/llm/continuous_batch_scheduler.h`:330
 - Brief: Get Stats.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `bool isRunning() const`
-- Source: `include/llm/continuous_batch_scheduler.h`:189
+- Source: `include/llm/continuous_batch_scheduler.h`:241
 - Brief: Is Running.
 - Parameters: none
 - Return: True when the operation succeeds.
 - Details: True when the operation succeeds.
 
 #### `void preemptRequests(const std::vector< std::string > &request_ids)`
-- Source: `include/llm/continuous_batch_scheduler.h`:213
+- Source: `include/llm/continuous_batch_scheduler.h`:296
 - Brief: Preempt Requests.
 - Parameters:
   - `request_ids` (const std::vector< std::string > &): Input parameter.
 - Details: request_ids Input parameter. request_ids Input parameter. Calls: lock(), find(), end(), erase(), std::remove_if(), begin(), push_back(), spdlog::debug().
 
 #### `void processBatchResults(const std::vector< ScheduledRequest * > &batch, const std::vector< InferenceResponse > &responses)`
-- Source: `include/llm/continuous_batch_scheduler.h`:203
-- Brief: Process Batch Results.
+- Source: `include/llm/continuous_batch_scheduler.h`:268
+- Brief: Legacy result processing: each call counts as one generated token.
 - Parameters:
   - `batch` (const std::vector< ScheduledRequest * > &): Input parameter.
   - `responses` (const std::vector< InferenceResponse > &): Input parameter.
-- Details: batch Input parameter. responses Input parameter. batch Input parameter. responses Input parameter. Calls: lock(), size(), spdlog::error(), empty(), freeKVCacheBlocks(), push_back(), erase(), std::remove_if().
+- Details: Process Batch Results. batch Batch returned by scheduleNextBatch(). responses One response per batch entry (same order). A non-empty error_message fails the request. Completion is detected only via max_tokens. Kept for callers that do not perform real decoding; executors should use the StepReport overload. Size mismatch is logged and the call is ignored. Thread-safe. batch Input parameter. responses Input parameter. Calls: lock(), size(), spdlog::error(), empty(), freeKVCacheBlocks(), push_back(), erase(), std::remove_if().
+
+#### `void processBatchResults(const std::vector< ScheduledRequest * > &batch, const std::vector< InferenceResponse > &responses, const std::vector< StepReport > &reports)`
+- Source: `include/llm/continuous_batch_scheduler.h`:285
+- Brief: Executor result processing with exact per-request step accounting.
+- Parameters:
+  - `batch` (const std::vector< ScheduledRequest * > &): Batch returned by scheduleNextBatch().
+  - `responses` (const std::vector< InferenceResponse > &): One response per batch entry. For finished or failed requests it is the final response passed to the request callback; otherwise it is ignored.
+  - `reports` (const std::vector< StepReport > &): One StepReport per batch entry (same order).
+- Details: batch Batch returned by scheduleNextBatch(). responses One response per batch entry. For finished or failed requests it is the final response passed to the request callback; otherwise it is ignored. reports One StepReport per batch entry (same order). Finished/failed requests release their KV blocks and are forgotten by the scheduler (no unbounded growth). Requests cancelled while in flight are released without invoking their callback. Size mismatch fails every request of the batch (fail closed). Thread-safe.
 
 #### `bool reprioritizeRequest(const std::string &request_id, RequestPriority new_priority)`
-- Source: `include/llm/continuous_batch_scheduler.h`:174
+- Source: `include/llm/continuous_batch_scheduler.h`:226
 - Brief: Reprioritize Request.
 - Parameters:
   - `request_id` (const std::string &): Identifier of the request.
@@ -23733,68 +26898,77 @@ Status: active
 - Details: request_id Identifier of the request. new_priority Input parameter. True when the operation succeeds. request_id Identifier of the request. new_priority Input parameter. True when the operation succeeds. Calls: lock(), find(), end(), spdlog::debug().
 
 #### `void resumeRequests(const std::vector< std::string > &request_ids)`
-- Source: `include/llm/continuous_batch_scheduler.h`:218
+- Source: `include/llm/continuous_batch_scheduler.h`:301
 - Brief: Resume Requests.
 - Parameters:
   - `request_ids` (const std::vector< std::string > &): Input parameter.
 - Details: request_ids Input parameter. request_ids Input parameter. Calls: lock(), std::find_if(), begin(), end(), erase(), push(), spdlog::debug().
 
 #### `std::vector< ScheduledRequest * > scheduleNextBatch()`
-- Source: `include/llm/continuous_batch_scheduler.h`:195
-- Brief: Batch scheduling (main loop)
+- Source: `include/llm/continuous_batch_scheduler.h`:257
+- Brief: Select the requests to execute in the next batch step.
 - Parameters: none
-- Return: Return value.
-- Details: Return value.
+- Return: Non-owning pointers, valid until the matching processBatchResults() call. Every returned request is marked in flight and will not be returned again before processBatchResults(). Empty when idle.
+- Details: Order: active DECODE requests, active PREFILL requests with remaining prompt chunks, then newly admitted WAITING requests (priority order). Admission of new requests is bounded by max_batch_size, max_active_sequences, max_tokens_per_batch and PagedKVCache block availability (prompt + max_tokens reserved up front, so admitted requests can never run out of KV mid-decode). Non-owning pointers, valid until the matching processBatchResults() call. Every returned request is marked in flight and will not be returned again before processBatchResults(). Empty when idle. Thread-safe. Production caller: ContinuousBatchExecutor::step().
 
 #### `void setMetricsCollector(monitoring::LLMMetricsCollector *collector)`
-- Source: `include/llm/continuous_batch_scheduler.h`:127
+- Source: `include/llm/continuous_batch_scheduler.h`:160
 - Brief: Attach a metrics collector for queue-length and backpressure-drop instrumentation.
 - Parameters:
   - `collector` (monitoring::LLMMetricsCollector *): Input/output parameter.
 - Details: collector Input/output parameter. May be called at any time after construction; safe to call nullptr to detach. Ownership is NOT transferred. Calls: lock().
 
 #### `void setQuotaManager(TokenQuotaManager *quota)`
-- Source: `include/llm/continuous_batch_scheduler.h`:137
+- Source: `include/llm/continuous_batch_scheduler.h`:170
 - Brief: Attach a TokenQuotaManager for per-user/per-model token-per-minute enforcement.
 - Parameters:
   - `quota` (TokenQuotaManager *): Input/output parameter.
 - Details: quota Input/output parameter. submitRequest() will call check() and, on success, consume() on the manager. Pass nullptr to disable quota checks. Ownership is NOT transferred. Calls: lock().
 
 #### `void setShardLoadCallback(ShardLoadCallback cb)`
-- Source: `include/llm/continuous_batch_scheduler.h`:149
+- Source: `include/llm/continuous_batch_scheduler.h`:182
 - Brief: Set Shard Load Callback.
 - Parameters:
   - `cb` (ShardLoadCallback): Input parameter.
 - Details: cb Input parameter. Calls: lock(), std::move().
 
 #### `void start()`
-- Source: `include/llm/continuous_batch_scheduler.h`:180
+- Source: `include/llm/continuous_batch_scheduler.h`:232
 - Brief: Start.
 - Parameters: none
 - Details: Calls: lock(), spdlog::info().
 
+#### `size_t stepTokens(const ScheduledRequest *request) const`
+- Source: `include/llm/continuous_batch_scheduler.h`:415
+- Brief: Tokens the request contributes to the next step (1 for decode, remaining prompt bounded by the prefill chunk for prefill).
+- Parameters:
+  - `request` (const ScheduledRequest *): n/a
+
 #### `void stop()`
-- Source: `include/llm/continuous_batch_scheduler.h`:184
+- Source: `include/llm/continuous_batch_scheduler.h`:236
 - Brief: Stop.
 - Parameters: none
 - Details: Calls: lock(), notify_all(), spdlog::info().
 
-#### `std::string submitRequest(const InferenceRequest &request, RequestPriority priority=RequestPriority::NORMAL, std::function< void(const InferenceResponse &)> callback=nullptr)`
-- Source: `include/llm/continuous_batch_scheduler.h`:155
-- Brief: n/a
+#### `std::string submitRequest(const InferenceRequest &request, RequestPriority priority=RequestPriority::NORMAL, std::function< void(const InferenceResponse &)> callback=nullptr, size_t exact_prompt_tokens=0)`
+- Source: `include/llm/continuous_batch_scheduler.h`:201
+- Brief: Enqueue a request for continuous batching.
 - Parameters:
-  - `request` (const InferenceRequest &): n/a
-  - `priority` (RequestPriority): n/a
-  - `callback` (std::function< void(const InferenceResponse &)>): n/a
+  - `request` (const InferenceRequest &): Inference request (copied).
+  - `priority` (RequestPriority): Scheduling priority (higher first, FIFO within a level).
+  - `callback` (std::function< void(const InferenceResponse &)>): Invoked under the scheduler lock with the final response when the request completes or fails; must not call back into the scheduler. May be empty.
+  - `exact_prompt_tokens` (size_t): Exact prompt length in model tokens when the caller already tokenized the prompt (executor path). 0 keeps the legacy character-based estimate (prompt.length() / 4).
+- Return: Scheduler request id, or an empty string when the request was rejected by backpressure (max_queue_depth) or by the token quota manager.
+- Details: request Inference request (copied). priority Scheduling priority (higher first, FIFO within a level). callback Invoked under the scheduler lock with the final response when the request completes or fails; must not call back into the scheduler. May be empty. exact_prompt_tokens Exact prompt length in model tokens when the caller already tokenized the prompt (executor path). 0 keeps the legacy character-based estimate (prompt.length() / 4). Scheduler request id, or an empty string when the request was rejected by backpressure (max_queue_depth) or by the token quota manager. Thread-safe.
 
 #### `void updateStats()`
-- Source: `include/llm/continuous_batch_scheduler.h`:333
+- Source: `include/llm/continuous_batch_scheduler.h`:433
 - Brief: Update Stats.
 - Parameters: none
 - Details: Calls: count(), total_generation_time(), getStats().
 
 #### `~ContinuousBatchScheduler()`
-- Source: `include/llm/continuous_batch_scheduler.h`:120
+- Source: `include/llm/continuous_batch_scheduler.h`:153
 - Brief: n/a
 - Parameters: none
 
@@ -23962,12 +27136,12 @@ Status: active
 ### themis::llm::DefaultLLMClient
 
 #### `DefaultLLMClient()`
-- Source: `src/llm/llm_client_default.cpp`:78
+- Source: `src/llm/llm_client_default.cpp`:53
 - Brief: n/a
 - Parameters: none
 
 #### `size_t estimateTokens(const std::string &text) const override`
-- Source: `src/llm/llm_client_default.cpp`:174
+- Source: `src/llm/llm_client_default.cpp`:149
 - Brief: Estimate Tokens.
 - Parameters:
   - `text` (const std::string &): Input parameter.
@@ -23975,14 +27149,14 @@ Status: active
 - Details: text Input parameter. Return value.
 
 #### `GenerationResult generate(const std::string &prompt, const GenerationOptions &options) override`
-- Source: `src/llm/llm_client_default.cpp`:84
+- Source: `src/llm/llm_client_default.cpp`:59
 - Brief: n/a
 - Parameters:
   - `prompt` (const std::string &): n/a
   - `options` (const GenerationOptions &): n/a
 
 #### `GenerationResult generateAQL(const std::string &nl_query, const std::string &schema_context, const GenerationOptions &options) override`
-- Source: `src/llm/llm_client_default.cpp`:157
+- Source: `src/llm/llm_client_default.cpp`:132
 - Brief: n/a
 - Parameters:
   - `nl_query` (const std::string &): n/a
@@ -23990,21 +27164,21 @@ Status: active
   - `options` (const GenerationOptions &): n/a
 
 #### `std::string getProviderName() const override`
-- Source: `src/llm/llm_client_default.cpp`:179
+- Source: `src/llm/llm_client_default.cpp`:154
 - Brief: Get Provider Name.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `bool isReady() const override`
-- Source: `src/llm/llm_client_default.cpp`:186
+- Source: `src/llm/llm_client_default.cpp`:161
 - Brief: Is Ready.
 - Parameters: none
 - Return: True when the operation succeeds.
 - Details: True when the operation succeeds.
 
 #### `~DefaultLLMClient() override=default`
-- Source: `src/llm/llm_client_default.cpp`:82
+- Source: `src/llm/llm_client_default.cpp`:57
 - Brief: n/a
 - Parameters: none
 
@@ -24179,7 +27353,7 @@ Status: active
 
 #### `bool handleShardFailure(const std::string &failed_shard)`
 - Source: `include/llm/distributed_training_coordinator.h`:492
-- Brief: Handle shard failure (remove from training, redistribute work)
+- Brief: Handle shard failure (remove from training, redistribute work).
 - Parameters:
   - `failed_shard` (const std::string &): Input parameter.
 - Return: True when the operation succeeds.
@@ -24231,7 +27405,7 @@ Status: active
 
 #### `void stop()`
 - Source: `include/llm/distributed_training_coordinator.h`:448
-- Brief: Stop training (graceful shutdown)
+- Brief: Stop training (graceful shutdown).
 - Parameters: none
 - Details: Stop. Calls: spdlog::info().
 
@@ -24517,22 +27691,22 @@ Status: active
 - Details: config Input parameter. Return value.
 
 #### `std::string applyEthicalGuidelines(const std::string &prompt, const std::string &context_text="")`
-- Source: `include/llm/embedded_llm.h`:210
+- Source: `include/llm/embedded_llm.h`:252
 - Brief: Apply Ethical Guidelines.
 - Parameters:
   - `prompt` (const std::string &): Input parameter.
   - `context_text` (const std::string &): Input parameter.
 - Return: Return value.
-- Details: prompt Input parameter. context_text Input parameter. Return value. Implements applyEthicalGuidelines without additional internal calls. prompt Input parameter. context_text Input parameter. Return value. Calls: isEnabled(), empty(), detectEthicalContext(), augmentPrompt().
+- Details: prompt Input parameter. context_text Input parameter. Return value. Calls: isEnabled(), empty(), detectEthicalContext(), augmentPrompt(). prompt Input parameter. context_text Input parameter. Return value. Implements applyEthicalGuidelines without additional internal calls.
 
 #### `std::string chat(const std::vector< ChatMessage > &messages, ChatFormat format=ChatFormat::ChatML)`
 - Source: `include/llm/embedded_llm.h`:76
-- Brief: Chat.
+- Brief: ═══════════════════════════════════════════════════════════ Chat interface ═══════════════════════════════════════════════════════════
 - Parameters:
   - `messages` (const std::vector< ChatMessage > &): Input parameter.
   - `format` (ChatFormat): Input parameter.
 - Return: Return value.
-- Details: ═══════════════════════════════════════════════════════════ Chat interface ═══════════════════════════════════════════════════════════ messages Input parameter. format Input parameter. Return value. Calls: empty(), push_back(), append(), generate(). messages Input parameter. format Input parameter. Return value. Calls: formatChatMessages(), generate(). messages Input parameter. format Input parameter. Return value. Calls: createEmbeddedLLM(), std::string().
+- Details: Chat. messages Input parameter. format Input parameter. Return value. Calls: formatChatMessages(), generate(). messages Input parameter. format Input parameter. Return value. Calls: empty(), push_back(), append(), generate(). messages Input parameter. format Input parameter. Return value. Calls: createEmbeddedLLM(), std::string().
 
 #### `std::string chatSimple(const std::string &system_prompt, const std::string &user_message)`
 - Source: `include/llm/embedded_llm.h`:87
@@ -24544,67 +27718,72 @@ Status: active
 - Details: system_prompt Input parameter. user_message Input parameter. Return value. system_prompt Input parameter. user_message Input parameter. Return value. Calls: chat().
 
 #### `void clearCache()`
-- Source: `include/llm/embedded_llm.h`:173
+- Source: `include/llm/embedded_llm.h`:194
 - Brief: Clear Cache.
 - Parameters: none
-- Details: Calls: lock(), clear(). Calls: lk(), size(), clear(), spdlog::info(). Calls: createEmbeddedLLM().
+- Details: Calls: lk(), size(), clear(), spdlog::info(). Calls: lock(), clear(). Calls: createEmbeddedLLM().
 
 #### `InferenceRequest createRequest(const std::string &prompt, int max_tokens, float temperature=0.7f, float top_p=0.9f)`
-- Source: `include/llm/embedded_llm.h`:202
-- Brief: Create Request.
+- Source: `include/llm/embedded_llm.h`:244
+- Brief: ═══════════════════════════════════════════════════════════ Internal helpers ═══════════════════════════════════════════════════════════
 - Parameters:
   - `prompt` (const std::string &): Input parameter.
   - `max_tokens` (int): Input parameter.
   - `temperature` (float): Input parameter.
   - `top_p` (float): Input parameter.
 - Return: Return value.
-- Details: ═══════════════════════════════════════════════════════════ Internal helpers ═══════════════════════════════════════════════════════════ prompt Input parameter. max_tokens Input parameter. temperature Input parameter. top_p Input parameter. Return value. Implements createRequest without additional internal calls.
+- Details: Create Request. prompt Input parameter. max_tokens Input parameter. temperature Input parameter. top_p Input parameter. Return value. Implements createRequest without additional internal calls.
 
 #### `std::vector< float > embed(const std::string &text)`
-- Source: `include/llm/embedded_llm.h`:98
-- Brief: ═══════════════════════════════════════════════════════════ Embeddings (for semantic search, vector DB) ═══════════════════════════════════════════════════════════
+- Source: `include/llm/embedded_llm.h`:97
+- Brief: Generates an L2-normalized embedding from the configured model or callback.
 - Parameters:
   - `text` (const std::string &): Input parameter.
-- Return: Return value.
-- Details: ═══════════════════════════════════════════════════════════ Embeddings ═══════════════════════════════════════════════════════════ Embed. text Input parameter. Return value. text Input parameter. Return value. Calls: lock(), embed_fn_(), empty(), spdlog::warn(), what(), cache_lock(), find(), end(). text Input parameter. Return value. Calls: lock(), embed_fn(), empty(), isModelLoaded(), lk(), find(), end(), buildFallbackEmbedding(). text Input parameter. Return value. Calls: createEmbeddedLLM().
+- Return: A normalized model embedding, or an empty vector for empty input.
+- Throws:
+  - std::exception: if the backend is unavailable or returns an empty, zero, or non-finite vector; non-standard backend exceptions propagate.
+  - std::exception: if no model backend is available or it returns an invalid vector.
+- Details: Embed. Generate a normalized embedding from the configured model or callback. text Text to embed; empty input returns an empty vector without backend work. A normalized model embedding, or an empty vector for empty input. std::exception if the backend is unavailable or returns an empty, zero, or non-finite vector; non-standard backend exceptions propagate. text Text to embed; empty text returns an empty vector without backend work. L2-normalized model embedding, or an empty vector for empty input. std::exception if no model backend is available or it returns an invalid vector. Backend and callback failures propagate; no synthetic embedding is substituted. text Input parameter. Return value. Calls: lock(), embed_fn_(), empty(), spdlog::warn(), what(), cache_lock(), find(), end(). text Input parameter. Return value. Calls: createEmbeddedLLM().
 
 #### `std::vector< std::vector< float > > embedBatch(const std::vector< std::string > &texts)`
-- Source: `include/llm/embedded_llm.h`:105
-- Brief: Embed Batch.
+- Source: `include/llm/embedded_llm.h`:104
+- Brief: Generates one model-backed embedding for each input text.
 - Parameters:
   - `texts` (const std::vector< std::string > &): Input parameter.
-- Return: Return value.
-- Details: texts Input parameter. Return value. texts Input parameter. Return value. Calls: reserve(), size(), push_back(), embed(). texts Input parameter. Return value. Calls: createEmbeddedLLM().
+- Return: Embeddings in input order.
+- Throws:
+  - std::exception: if any non-empty input cannot be embedded; no partial batch is returned. Non-standard backend exceptions propagate.
+- Details: Embed Batch. texts Texts to embed; empty entries produce empty vectors. Embeddings in input order. std::exception if any non-empty input cannot be embedded; no partial batch is returned. Non-standard backend exceptions propagate. texts Input parameter. Return value. Calls: reserve(), size(), push_back(), embed(). texts Input parameter. Return value. Calls: createEmbeddedLLM().
 
 #### `std::string generate(const std::string &prompt, int max_tokens=512)`
 - Source: `include/llm/embedded_llm.h`:63
-- Brief: Generate.
+- Brief: ═══════════════════════════════════════════════════════════ Simple text generation ═══════════════════════════════════════════════════════════
 - Parameters:
   - `prompt` (const std::string &): Input parameter.
   - `max_tokens` (int): Input parameter.
 - Return: Return value.
-- Details: ═══════════════════════════════════════════════════════════ Simple text generation ═══════════════════════════════════════════════════════════ prompt Input parameter. max_tokens Input parameter. Return value. Calls: createRequest(), generateFull(). prompt Input parameter. max_tokens Input parameter. Return value. Calls: applyEthicalGuidelines(), createRequest(), generateFull(), hasEthicalGuidelines(), detectEthicalContext(), augmentResponse(). prompt Input parameter. max_tokens Input parameter. Return value. Calls: createEmbeddedLLM(), std::string(), generateWithParams().
+- Details: Generate. prompt Input parameter. max_tokens Input parameter. Return value. Calls: applyEthicalGuidelines(), createRequest(), generateFull(), hasEthicalGuidelines(), detectEthicalContext(), augmentResponse(). prompt Input parameter. max_tokens Input parameter. Return value. Calls: createRequest(), generateFull(). prompt Input parameter. max_tokens Input parameter. Return value. Calls: createEmbeddedLLM(), std::string(), generateWithParams().
 
 #### `json generateAsJsonMarkdown(const std::string &prompt, int max_tokens=512)`
-- Source: `include/llm/embedded_llm.h`:130
+- Source: `include/llm/embedded_llm.h`:151
 - Brief: Generate As Json Markdown.
 - Parameters:
   - `prompt` (const std::string &): Input parameter.
   - `max_tokens` (int): Input parameter.
 - Return: Return value.
-- Details: prompt Input parameter. max_tokens Input parameter. Return value. Calls: generate(). prompt Input parameter. max_tokens Input parameter. Return value. Calls: createRequest(), generateFull(), LlamaWrapper::formatAsJsonMarkdown(). prompt Input parameter. max_tokens Input parameter. Return value. Calls: createEmbeddedLLM(), json::object().
+- Details: prompt Input parameter. max_tokens Input parameter. Return value. Calls: createRequest(), generateFull(), LlamaWrapper::formatAsJsonMarkdown(). prompt Input parameter. max_tokens Input parameter. Return value. Calls: generate(). prompt Input parameter. max_tokens Input parameter. Return value. Calls: createEmbeddedLLM(), json::object().
 
 #### `json generateAsMCP(const std::string &prompt, int max_tokens=512)`
-- Source: `include/llm/embedded_llm.h`:128
-- Brief: Generate As MCP.
+- Source: `include/llm/embedded_llm.h`:149
+- Brief: ═══════════════════════════════════════════════════════════ Output formatting ═══════════════════════════════════════════════════════════
 - Parameters:
   - `prompt` (const std::string &): Input parameter.
   - `max_tokens` (int): Input parameter.
 - Return: Return value.
-- Details: ═══════════════════════════════════════════════════════════ Output formatting ═══════════════════════════════════════════════════════════ prompt Input parameter. max_tokens Input parameter. Return value. Calls: generate(). prompt Input parameter. max_tokens Input parameter. Return value. Calls: createRequest(), generateFull(), LlamaWrapper::formatAsMCPResponse(). prompt Input parameter. max_tokens Input parameter. Return value. Calls: createEmbeddedLLM(), json::object().
+- Details: Generate As MCP. prompt Input parameter. max_tokens Input parameter. Return value. Calls: createRequest(), generateFull(), LlamaWrapper::formatAsMCPResponse(). prompt Input parameter. max_tokens Input parameter. Return value. Calls: generate(). prompt Input parameter. max_tokens Input parameter. Return value. Calls: createEmbeddedLLM(), json::object().
 
 #### `InferenceResponse generateFull(const InferenceRequest &request)`
-- Source: `include/llm/embedded_llm.h`:137
+- Source: `include/llm/embedded_llm.h`:158
 - Brief: Generate Full.
 - Parameters:
   - `request` (const InferenceRequest &): Input parameter.
@@ -24612,21 +27791,29 @@ Status: active
 - Details: request Input parameter. Return value. request Input parameter. Return value. Calls: prompt_safety::sanitizePromptWithSharedPolicy(), spdlog::warn(), std::move(), lock(), generate_full_fn_(), empty(), stream_callback(), what(). request Input parameter. Return value. Calls: createEmbeddedLLM().
 
 #### `std::string generateStreaming(const std::string &prompt, std::function< void(const std::string &token)> callback, int max_tokens=512)`
-- Source: `include/llm/embedded_llm.h`:111
-- Brief: n/a
+- Source: `include/llm/embedded_llm.h`:122
+- Brief: Generates text synchronously while forwarding callback deltas.
 - Parameters:
-  - `prompt` (const std::string &): n/a
-  - `callback` (std::function< void(const std::string &token)>): n/a
-  - `max_tokens` (int): n/a
+  - `prompt` (const std::string &): Non-empty prompt accepted by the configured safety policy.
+  - `callback` (std::function< void(const std::string &token)>): Optional delta sink. It is invoked for provider callbacks, or once with the complete response only when the provider emitted no deltas. Copying, concurrency, and re-entrancy are caller-owned.
+  - `max_tokens` (int): Positive requested token budget enforced by the backend.
+- Return: The complete generated text.
+- Throws:
+  - std::runtime_error: when generation fails or returns success=false.
+- Details: prompt Non-empty prompt accepted by the configured safety policy. callback Optional delta sink. It is invoked for provider callbacks, or once with the complete response only when the provider emitted no deltas. Copying, concurrency, and re-entrancy are caller-owned. max_tokens Positive requested token budget enforced by the backend. The complete generated text. std::runtime_error when generation fails or returns success=false. The call is synchronous and provides no transport cancellation. A provider that emits deltas before later returning success=false can already have invoked the callback; transport owners must buffer or otherwise suppress partial publication on failure.
 
 #### `std::string generateStreamingSSE(const std::string &prompt, std::function< void(const std::string &sse_event)> callback, const std::string &request_id="", int max_tokens=512)`
-- Source: `include/llm/embedded_llm.h`:117
-- Brief: n/a
+- Source: `include/llm/embedded_llm.h`:138
+- Brief: Generates text and forwards SSE-formatted callback deltas.
 - Parameters:
-  - `prompt` (const std::string &): n/a
-  - `callback` (std::function< void(const std::string &sse_event)>): n/a
-  - `request_id` (const std::string &): n/a
-  - `max_tokens` (int): n/a
+  - `prompt` (const std::string &): Non-empty prompt accepted by the configured safety policy.
+  - `callback` (std::function< void(const std::string &sse_event)>): SSE event sink; the empty callback is rejected by the underlying provider contract when streaming is unavailable.
+  - `request_id` (const std::string &): Correlation value embedded in each SSE token payload.
+  - `max_tokens` (int): Positive requested token budget enforced by the backend.
+- Return: The complete generated text after provider completion.
+- Throws:
+  - std::runtime_error: when generation fails or returns success=false.
+- Details: prompt Non-empty prompt accepted by the configured safety policy. callback SSE event sink; the empty callback is rejected by the underlying provider contract when streaming is unavailable. request_id Correlation value embedded in each SSE token payload. max_tokens Positive requested token budget enforced by the backend. The complete generated text after provider completion. std::runtime_error when generation fails or returns success=false. This method does not emit a terminal event or manage a network transport, cancellation, retries, or backpressure.
 
 #### `std::string generateWithParams(const std::string &prompt, float temperature=0.7f, float top_p=0.9f, int max_tokens=512)`
 - Source: `include/llm/embedded_llm.h`:65
@@ -24637,52 +27824,66 @@ Status: active
   - `top_p` (float): Input parameter.
   - `max_tokens` (int): Input parameter.
 - Return: Return value.
-- Details: prompt Input parameter. temperature Input parameter. top_p Input parameter. max_tokens Input parameter. Return value. Calls: createRequest(), generateFull(). prompt Input parameter. temperature Input parameter. top_p Input parameter. max_tokens Input parameter. Return value. Calls: applyEthicalGuidelines(), createRequest(), generateFull(), hasEthicalGuidelines(), detectEthicalContext(), augmentResponse(). prompt Input parameter. temperature Input parameter. top_p Input parameter. max_tokens Input parameter. Return value. Calls: createEmbeddedLLM(), std::string().
+- Details: prompt Input parameter. temperature Input parameter. top_p Input parameter. max_tokens Input parameter. Return value. Calls: applyEthicalGuidelines(), createRequest(), generateFull(), hasEthicalGuidelines(), detectEthicalContext(), augmentResponse(). prompt Input parameter. temperature Input parameter. top_p Input parameter. max_tokens Input parameter. Return value. Calls: createRequest(), generateFull(). prompt Input parameter. temperature Input parameter. top_p Input parameter. max_tokens Input parameter. Return value. Calls: createEmbeddedLLM(), std::string().
 
 #### `EthicalGuidelinesManager * getEthicalGuidelines()`
-- Source: `include/llm/embedded_llm.h`:180
+- Source: `include/llm/embedded_llm.h`:201
 - Brief: ═══════════════════════════════════════════════════════════ Ethical Guidelines Support ═══════════════════════════════════════════════════════════
 - Parameters: none
 - Return: Pointer to the result.
-- Details: Get Ethical Guidelines. Pointer to the result. Pointer to the result. Implements getEthicalGuidelines without additional internal calls. Pointer to the result. Calls: get(). Pointer to the result. Calls: createEmbeddedLLM().
+- Details: Get Ethical Guidelines. Pointer to the result. Pointer to the result. Calls: get(). Pointer to the result. Implements getEthicalGuidelines without additional internal calls. Pointer to the result. Calls: createEmbeddedLLM().
 
 #### `std::string getModelInfo() const`
-- Source: `include/llm/embedded_llm.h`:150
+- Source: `include/llm/embedded_llm.h`:171
 - Brief: Get Model Info.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `json getStats() const`
-- Source: `include/llm/embedded_llm.h`:156
+- Source: `include/llm/embedded_llm.h`:177
 - Brief: Get Stats.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `bool hasEthicalGuidelines() const`
-- Source: `include/llm/embedded_llm.h`:186
+- Source: `include/llm/embedded_llm.h`:207
 - Brief: Has Ethical Guidelines.
 - Parameters: none
 - Return: True when the operation succeeds.
 - Details: True when the operation succeeds.
 
 #### `bool isReady() const`
-- Source: `include/llm/embedded_llm.h`:144
+- Source: `include/llm/embedded_llm.h`:165
 - Brief: ═══════════════════════════════════════════════════════════ Utility methods ═══════════════════════════════════════════════════════════
 - Parameters: none
 - Return: True when the operation succeeds.
 - Details: True when the operation succeeds.
 
+#### `const MultiLoRAManager * loraManager() const noexcept`
+- Source: `include/llm/embedded_llm.h`:228
+- Brief: Const overload of loraManager(); same lifetime and thread-safety rules.
+- Parameters: none
+- Return: Non-owning const pointer, or nullptr.
+- Details: Non-owning const pointer, or nullptr.
+
+#### `MultiLoRAManager * loraManager() noexcept`
+- Source: `include/llm/embedded_llm.h`:222
+- Brief: Access the underlying LlamaWrapper's serving MultiLoRAManager (forwards to LlamaWrapper::loraManager()).
+- Parameters: none
+- Return: Non-owning pointer, or nullptr when no wrapper/manager exists.
+- Details: Used by the server wiring to hot-load published adapters and to install the adapter provenance verifier (MultiLoRAManager::setAdapterMetadataVerifier()). Ownership stays with the wrapper owned by this EmbeddedLLM; the pointer is valid for the lifetime of this EmbeddedLLM and must not be deleted. Non-owning pointer, or nullptr when no wrapper/manager exists. Thread-safe (the wrapper and manager are created in the constructor and never replaced; the manager synchronises internally).
+
 #### `void setEmbedFn(EmbedFn fn)`
-- Source: `include/llm/embedded_llm.h`:168
+- Source: `include/llm/embedded_llm.h`:189
 - Brief: Set Embed Fn.
 - Parameters:
   - `fn` (EmbedFn): Input parameter.
 - Details: fn Input parameter. fn Input parameter. Calls: lock(), std::move(). fn Input parameter. Implements setEmbedFn without additional internal calls.
 
 #### `void setGenerateFullFn(GenerateFullFn fn)`
-- Source: `include/llm/embedded_llm.h`:162
+- Source: `include/llm/embedded_llm.h`:183
 - Brief: Set Generate Full Fn.
 - Parameters:
   - `fn` (GenerateFullFn): Input parameter.
@@ -24696,42 +27897,42 @@ Status: active
 ### themis::llm::EmbeddedLLMManager
 
 #### `EmbeddedLLMManager()=default`
-- Source: `include/llm/embedded_llm.h`:243
+- Source: `include/llm/embedded_llm.h`:285
 - Brief: n/a
 - Parameters: none
 
 #### `EmbeddedLLM & get()`
-- Source: `include/llm/embedded_llm.h`:234
+- Source: `include/llm/embedded_llm.h`:276
 - Brief: Get.
 - Parameters: none
 - Return: Return value.
 - Throws:
   - std::runtime_error: if an error occurs.
-- Details: Return value. Return value. Calls: lock(). Return value. std::runtime_error if an error occurs. Calls: lock().
+- Details: Return value. Return value. std::runtime_error if an error occurs. Calls: lock(). Return value. Calls: lock().
 
 #### `void initialize(const EmbeddedLLM::Config &config)`
-- Source: `include/llm/embedded_llm.h`:228
+- Source: `include/llm/embedded_llm.h`:270
 - Brief: Initialize.
 - Parameters:
   - `config` (const EmbeddedLLM::Config &): Input parameter.
-- Details: config Input parameter. config Input parameter. Calls: lock(). config Input parameter. Calls: lock(), spdlog::warn(), spdlog::info().
+- Details: config Input parameter. config Input parameter. Calls: lock(), spdlog::warn(), spdlog::info(). config Input parameter. Calls: lock().
 
 #### `EmbeddedLLMManager & instance()`
-- Source: `include/llm/embedded_llm.h`:222
+- Source: `include/llm/embedded_llm.h`:264
 - Brief: Instance.
 - Parameters: none
 - Return: Return value.
 - Details: ═══════════════════════════════════════════════════════════ EmbeddedLLMManager Implementation (Singleton) ═══════════════════════════════════════════════════════════ Return value. Return value. Implements instance without additional internal calls.
 
 #### `bool isInitialized() const`
-- Source: `include/llm/embedded_llm.h`:240
+- Source: `include/llm/embedded_llm.h`:282
 - Brief: Is Initialized.
 - Parameters: none
 - Return: True when the operation succeeds.
 - Details: True when the operation succeeds.
 
 #### `~EmbeddedLLMManager()=default`
-- Source: `include/llm/embedded_llm.h`:244
+- Source: `include/llm/embedded_llm.h`:286
 - Brief: n/a
 - Parameters: none
 
@@ -25316,7 +28517,7 @@ Status: active
 
 #### `float calculateSimilarity(const std::string &text1, const std::string &text2)`
 - Source: `include/llm/explanation_generator.h`:155
-- Brief: Helper to calculate text similarity (simple word overlap)
+- Brief: Helper to calculate text similarity (simple word overlap).
 - Parameters:
   - `text1` (const std::string &): Input parameter.
   - `text2` (const std::string &): Input parameter.
@@ -25636,7 +28837,7 @@ Status: active
 
 #### `bool isLikelySpam(const std::string &text)`
 - Source: `include/llm/feedback_store.h`:297
-- Brief: Spam detection configuration (deprecated, use plugin instead)
+- Brief: Spam detection configuration (deprecated, use plugin instead).
 - Parameters:
   - `text` (const std::string &): Input parameter.
 - Return: True when the operation succeeds.
@@ -25863,53 +29064,53 @@ Status: active
 ### themis::llm::FileDescriptorGuard
 
 #### `FileDescriptorGuard(FileDescriptorGuard &&other) noexcept`
-- Source: `src/llm/gguf_loader.cpp`:55
-- Brief: n/a
-- Parameters:
-  - `other` (FileDescriptorGuard &&): n/a
-
-#### `FileDescriptorGuard(const FileDescriptorGuard &)=delete`
-- Source: `src/llm/gguf_loader.cpp`:51
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (const FileDescriptorGuard &): n/a
-
-#### `FileDescriptorGuard(int fd) noexcept`
-- Source: `src/llm/gguf_loader.cpp`:41
-- Brief: n/a
-- Parameters:
-  - `fd` (int): n/a
-
-#### `int get() const noexcept`
-- Source: `src/llm/gguf_loader.cpp`:61
-- Brief: n/a
-- Parameters: none
-
-#### `FileDescriptorGuard & operator=(FileDescriptorGuard &&other) noexcept`
 - Source: `src/llm/gguf_loader.cpp`:56
 - Brief: n/a
 - Parameters:
   - `other` (FileDescriptorGuard &&): n/a
 
-#### `FileDescriptorGuard & operator=(const FileDescriptorGuard &)=delete`
+#### `FileDescriptorGuard(const FileDescriptorGuard &)=delete`
 - Source: `src/llm/gguf_loader.cpp`:52
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const FileDescriptorGuard &): n/a
 
-#### `int release() noexcept`
+#### `FileDescriptorGuard(int fd) noexcept`
+- Source: `src/llm/gguf_loader.cpp`:42
+- Brief: n/a
+- Parameters:
+  - `fd` (int): n/a
+
+#### `int get() const noexcept`
 - Source: `src/llm/gguf_loader.cpp`:62
 - Brief: n/a
 - Parameters: none
 
+#### `FileDescriptorGuard & operator=(FileDescriptorGuard &&other) noexcept`
+- Source: `src/llm/gguf_loader.cpp`:57
+- Brief: n/a
+- Parameters:
+  - `other` (FileDescriptorGuard &&): n/a
+
+#### `FileDescriptorGuard & operator=(const FileDescriptorGuard &)=delete`
+- Source: `src/llm/gguf_loader.cpp`:53
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const FileDescriptorGuard &): n/a
+
+#### `int release() noexcept`
+- Source: `src/llm/gguf_loader.cpp`:63
+- Brief: n/a
+- Parameters: none
+
 #### `void reset(int fd) noexcept`
-- Source: `src/llm/gguf_loader.cpp`:67
+- Source: `src/llm/gguf_loader.cpp`:68
 - Brief: n/a
 - Parameters:
   - `fd` (int): n/a
 
 #### `~FileDescriptorGuard() noexcept`
-- Source: `src/llm/gguf_loader.cpp`:43
+- Source: `src/llm/gguf_loader.cpp`:44
 - Brief: n/a
 - Parameters: none
 
@@ -26030,7 +29231,7 @@ Status: active
 ### themis::llm::FusionCacheEntry
 
 #### `~FusionCacheEntry()=default`
-- Source: `include/llm/multi_lora_manager.h`:186
+- Source: `include/llm/multi_lora_manager.h`:189
 - Brief: Fusion Cache Entry.
 - Parameters: none
 - Return: Return value.
@@ -26039,7 +29240,7 @@ Status: active
 ### themis::llm::FusionMetrics
 
 #### `~FusionMetrics()=default`
-- Source: `include/llm/multi_lora_manager.h`:207
+- Source: `include/llm/multi_lora_manager.h`:210
 - Brief: Fusion Metrics.
 - Parameters: none
 - Return: Return value.
@@ -26061,7 +29262,7 @@ Status: active
 - Details: db Input/output parameter. Return value.
 
 #### `size_t alignOffset(size_t offset, size_t alignment=32)`
-- Source: `include/llm/gguf_loader.h`:255
+- Source: `include/llm/gguf_loader.h`:258
 - Brief: Align Offset.
 - Parameters:
   - `offset` (size_t): Input parameter.
@@ -26070,7 +29271,7 @@ Status: active
 - Details: offset Input parameter. alignment Input parameter. Return value. Implements alignOffset without additional internal calls.
 
 #### `size_t getDtypeSize(const std::string &dtype) const`
-- Source: `include/llm/gguf_loader.h`:218
+- Source: `include/llm/gguf_loader.h`:220
 - Brief: Get Dtype Size.
 - Parameters:
   - `dtype` (const std::string &): Input parameter.
@@ -26078,25 +29279,25 @@ Status: active
 - Details: dtype Input parameter. Return value.
 
 #### `size_t getGGMLTypeSize(GGMLType type) const`
-- Source: `include/llm/gguf_loader.h`:224
-- Brief: Get GGMLType Size.
+- Source: `include/llm/gguf_loader.h`:227
+- Brief: Return the storage width for a GGML type.
 - Parameters:
-  - `type` (GGMLType): Input parameter.
-- Return: Return value.
-- Details: type Input parameter. Return value.
+  - `type` (GGMLType): GGML element type.
+- Return: Bytes per scalar for unquantized types, or bytes per quantization block for block-quantized types.
+- Details: type GGML element type. Bytes per scalar for unquantized types, or bytes per quantization block for block-quantized types.
 
 #### `const std::string & getLastError() const`
-- Source: `include/llm/gguf_loader.h`:128
+- Source: `include/llm/gguf_loader.h`:130
 - Brief: n/a
 - Parameters: none
 
 #### `const GGUFMetadata & getMetadata() const`
-- Source: `include/llm/gguf_loader.h`:125
+- Source: `include/llm/gguf_loader.h`:127
 - Brief: n/a
 - Parameters: none
 
 #### `std::vector< uint8_t > getTensorData(const std::string &tensor_name)`
-- Source: `include/llm/gguf_loader.h`:162
+- Source: `include/llm/gguf_loader.h`:164
 - Brief: Extract specific tensor data.
 - Parameters:
   - `tensor_name` (const std::string &): Name of the tensor.
@@ -26104,7 +29305,7 @@ Status: active
 - Details: Get Tensor Data. tensor_name Name of the tensor. Return value. tensor_name Name of the tensor. Return value. Calls: empty(), spdlog::error(), reserve(), resize(), std::memcpy(), data(), what().
 
 #### `bool isFormatSupported(GGMLType type)`
-- Source: `include/llm/gguf_loader.h`:176
+- Source: `include/llm/gguf_loader.h`:178
 - Brief: Is Format Supported.
 - Parameters:
   - `type` (GGMLType): Input parameter.
@@ -26112,8 +29313,8 @@ Status: active
 - Details: isFormatSupported: returns true for quantization types that the loader can convert to an internal representation. type Input parameter. True when the operation succeeds. type Input parameter. True when the operation succeeds. Unsupported types cause parseFile() to return false with a descriptive error rather than silently returning raw bytes that would produce numerical corruption downstream. Implements isFormatSupported without additional internal calls.
 
 #### `std::string loadToThemisDB(const std::string &model_name)`
-- Source: `include/llm/gguf_loader.h`:135
-- Brief: Load tensor data into ThemisDB Blob Store Returns URN of stored model: urn:themis:model:{model_name}:v1 Requires RocksDBWrapper to be set (via constructor or setDatabase)
+- Source: `include/llm/gguf_loader.h`:137
+- Brief: Load tensor data into ThemisDB Blob Store Returns URN of stored model: urn:themis:model:{model_name}:v1 Requires RocksDBWrapper to be set (via constructor or setDatabase).
 - Parameters:
   - `model_name` (const std::string &): Name of the model.
 - Return: Return value.
@@ -26123,7 +29324,7 @@ Status: active
 - Details: Load To Themis DB. model_name Name of the model. Return value. model_name Name of the model. Return value. std::runtime_error if an error occurs. std::invalid_argument if an error occurs. Calls: empty(), reserve(), size(), escapeJson(), type_string(), str(), metadata_bytes(), begin().
 
 #### `void * mmapTensor(const std::string &tensor_name)`
-- Source: `include/llm/gguf_loader.h`:149
+- Source: `include/llm/gguf_loader.h`:151
 - Brief: Memory-mapped loading for zero-copy access.
 - Parameters:
   - `tensor_name` (const std::string &): Name of the tensor.
@@ -26131,36 +29332,36 @@ Status: active
 - Details: Mmap Tensor. tensor_name Name of the tensor. Pointer to the result. tensor_name Name of the tensor. Pointer to the result. Calls: empty(), spdlog::warn().
 
 #### `bool parseFile(const std::string &filepath)`
-- Source: `include/llm/gguf_loader.h`:122
+- Source: `include/llm/gguf_loader.h`:124
 - Brief: Parse GGUF file header and metadata.
 - Parameters:
   - `filepath` (const std::string &): Input parameter.
 - Return: True when the operation succeeds.
-- Details: Parse File. filepath Input parameter. True when the operation succeeds. Returns false and sets getLastError() on failure (including unsupported quantization formats). filepath Input parameter. True when the operation succeeds. Calls: releaseResources(), empty(), clear(), open(), c_str(), fd_guard(), fstat(), mmap().
+- Details: Parse File. filepath Input parameter. True when the operation succeeds. Returns false and sets getLastError() on failure, including unsupported quantization formats, invalid quantized dimensions, arithmetic overflow, and tensor payloads outside the file. filepath Input parameter. True when the operation succeeds. Calls: releaseResources(), empty(), clear(), open(), c_str(), fd_guard(), fstat(), mmap().
 
 #### `bool parseHeader()`
-- Source: `include/llm/gguf_loader.h`:193
+- Source: `include/llm/gguf_loader.h`:195
 - Brief: Parse Header.
 - Parameters: none
 - Return: True when the operation succeeds.
 - Details: True when the operation succeeds. True when the operation succeeds. Calls: std::memcmp(), std::memcpy().
 
 #### `bool parseMetadataKV()`
-- Source: `include/llm/gguf_loader.h`:198
+- Source: `include/llm/gguf_loader.h`:200
 - Brief: Parse Metadata KV.
 - Parameters: none
 - Return: True when the operation succeeds.
 - Details: True when the operation succeeds. True when the operation succeeds. Calls: std::memcpy(), readString(), readMetadataValue().
 
 #### `bool parseTensorInfo()`
-- Source: `include/llm/gguf_loader.h`:203
+- Source: `include/llm/gguf_loader.h`:205
 - Brief: Parse Tensor Info.
 - Parameters: none
 - Return: True when the operation succeeds.
 - Details: True when the operation succeeds. True when the operation succeeds. Calls: std::memcpy(), readString(), readMetadataValue(), clear(), reserve(), resize(), isFormatSupported(), type_string().
 
 #### `bool readMetadataValue(size_t &offset, GGUFValueType type, std::string &out)`
-- Source: `include/llm/gguf_loader.h`:241
+- Source: `include/llm/gguf_loader.h`:244
 - Brief: Read Metadata Value.
 - Parameters:
   - `offset` (size_t &): Input/output parameter.
@@ -26170,7 +29371,7 @@ Status: active
 - Details: offset Input/output parameter. type Input parameter. out Input/output parameter. True when the operation succeeds. offset Input/output parameter. type Input parameter. out Input/output parameter. True when the operation succeeds. Calls: std::memcpy(), std::to_string(), readString().
 
 #### `bool readString(size_t &offset, std::string &out)`
-- Source: `include/llm/gguf_loader.h`:233
+- Source: `include/llm/gguf_loader.h`:236
 - Brief: Read String.
 - Parameters:
   - `offset` (size_t &): Input/output parameter.
@@ -26179,20 +29380,20 @@ Status: active
 - Details: offset Input/output parameter. out Input/output parameter. True when the operation succeeds. offset Input/output parameter. out Input/output parameter. True when the operation succeeds. Calls: std::memcpy(), assign().
 
 #### `void releaseResources() noexcept`
-- Source: `include/llm/gguf_loader.h`:210
+- Source: `include/llm/gguf_loader.h`:212
 - Brief: RAII resource cleanup — safe to call multiple times (idempotent).
 - Parameters: none
 - Details: Exception safety: noexcept. Used by destructor and at the top of parseFile() to prevent fd/mmap leaks when parseFile() is called more than once on the same object.
 
 #### `void setDatabase(RocksDBWrapper *db)`
-- Source: `include/llm/gguf_loader.h`:142
-- Brief: Set the database instance (if not provided in constructor)
+- Source: `include/llm/gguf_loader.h`:144
+- Brief: Set the database instance (if not provided in constructor).
 - Parameters:
   - `db` (RocksDBWrapper *): Input/output parameter.
 - Details: db Input/output parameter. Implements setDatabase without additional internal calls.
 
 #### `bool storeTensorInChunks(const std::string &model_name, const TensorMetadata &tensor, size_t chunk_size)`
-- Source: `include/llm/gguf_loader.h`:250
+- Source: `include/llm/gguf_loader.h`:253
 - Brief: Helper to store tensor data in chunks.
 - Parameters:
   - `model_name` (const std::string &): Name of the model.
@@ -26202,14 +29403,14 @@ Status: active
 - Details: Store Tensor In Chunks. model_name Name of the model. tensor Input parameter. chunk_size Input parameter. True when the operation succeeds. model_name Name of the model. tensor Input parameter. chunk_size Input parameter. True when the operation succeeds. Calls: reserve(), std::min(), resize(), std::memcpy(), data(), put(), str(), std::to_string().
 
 #### `void unmapTensor(void *ptr) noexcept`
-- Source: `include/llm/gguf_loader.h`:155
+- Source: `include/llm/gguf_loader.h`:157
 - Brief: Unmap Tensor.
 - Parameters:
   - `ptr` (void *): Input/output parameter.
 - Details: ptr Input/output parameter. Exception safety: noexcept.
 
 #### `bool validateQuantizationMetadata(const std::string &tensor_name) const`
-- Source: `include/llm/gguf_loader.h`:169
+- Source: `include/llm/gguf_loader.h`:171
 - Brief: Validate Quantization Metadata.
 - Parameters:
   - `tensor_name` (const std::string &): Name of the tensor.
@@ -27004,7 +30205,7 @@ Status: active
 
 #### `void cancel()`
 - Source: `include/llm/gpu_safe_fail.h`:224
-- Brief: Cancel the timeout (call when operation completes successfully)
+- Brief: Cancel the timeout (call when operation completes successfully).
 - Parameters: none
 - Details: Cancel. Calls: store().
 
@@ -27396,7 +30597,7 @@ Status: active
 ### themis::llm::IAdapterApplyService
 
 #### `bool applyAdapter(const std::string &adapter_id, const std::string &tenant, float scale)=0`
-- Source: `include/llm/ai_orchestrator.h`:450
+- Source: `include/llm/ai_orchestrator.h`:529
 - Brief: n/a
 - Parameters:
   - `adapter_id` (const std::string &): n/a
@@ -27404,17 +30605,17 @@ Status: active
   - `scale` (float): n/a
 
 #### `bool canSwitch() const =0`
-- Source: `include/llm/ai_orchestrator.h`:456
+- Source: `include/llm/ai_orchestrator.h`:535
 - Brief: n/a
 - Parameters: none
 
 #### `std::string currentAdapter() const =0`
-- Source: `include/llm/ai_orchestrator.h`:454
+- Source: `include/llm/ai_orchestrator.h`:533
 - Brief: n/a
 - Parameters: none
 
 #### `~IAdapterApplyService()=default`
-- Source: `include/llm/ai_orchestrator.h`:448
+- Source: `include/llm/ai_orchestrator.h`:527
 - Brief: IAdapter Apply Service.
 - Parameters: none
 - Return: Return value.
@@ -27423,13 +30624,13 @@ Status: active
 ### themis::llm::IAdapterCandidateProvider
 
 #### `AdapterSelectionResult selectCandidates(const AdapterSelectionInput &input) const =0`
-- Source: `include/llm/ai_orchestrator.h`:439
+- Source: `include/llm/ai_orchestrator.h`:518
 - Brief: n/a
 - Parameters:
   - `input` (const AdapterSelectionInput &): n/a
 
 #### `~IAdapterCandidateProvider()=default`
-- Source: `include/llm/ai_orchestrator.h`:436
+- Source: `include/llm/ai_orchestrator.h`:515
 - Brief: IAdapter Candidate Provider.
 - Parameters: none
 - Return: Return value.
@@ -27535,42 +30736,51 @@ Status: active
 ### themis::llm::ILLMPlugin
 
 #### `ILLMPlugin()=default`
-- Source: `include/llm/llm_plugin_interface.h`:320
+- Source: `include/llm/llm_plugin_interface.h`:398
 - Brief: n/a
 - Parameters: none
 
 #### `ILLMPlugin(ILLMPlugin &&) noexcept=default`
-- Source: `include/llm/llm_plugin_interface.h`:312
+- Source: `include/llm/llm_plugin_interface.h`:390
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ILLMPlugin &&): n/a
 
 #### `ILLMPlugin(const ILLMPlugin &)=delete`
-- Source: `include/llm/llm_plugin_interface.h`:316
+- Source: `include/llm/llm_plugin_interface.h`:394
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ILLMPlugin &): n/a
 
 #### `std::vector< float > embed(const std::string &text)=0`
-- Source: `include/llm/llm_plugin_interface.h`:462
+- Source: `include/llm/llm_plugin_interface.h`:540
 - Brief: n/a
 - Parameters:
   - `text` (const std::string &): n/a
 
+#### `std::optional< InferenceMemoryEstimate > estimatePeakInferenceVram(const InferenceRequest &request, InferenceWorkload workload) const`
+- Source: `include/llm/llm_plugin_interface.h`:552
+- Brief: Report a conservative peak incremental VRAM upper bound for one operation.
+- Parameters:
+  - `request` (const InferenceRequest &): Effective inference request; embedding callers set prompt to the text.
+  - `workload` (InferenceWorkload): Operation whose transient device memory must be reserved.
+- Return: Device identity, request peak reservation, and configured inference headroom; nullopt means the backend cannot safely estimate the operation.
+- Details: request Effective inference request; embedding callers set prompt to the text. workload Operation whose transient device memory must be reserved. Device identity, request peak reservation, and configured inference headroom; nullopt means the backend cannot safely estimate the operation. GPU-backed dispatch fails closed when this estimate is unavailable or invalid. The budget excludes resident model/adapter memory.
+
 #### `std::vector< uint8_t > exportLoRA(const std::string &lora_id)=0`
-- Source: `include/llm/llm_plugin_interface.h`:478
+- Source: `include/llm/llm_plugin_interface.h`:616
 - Brief: n/a
 - Parameters:
   - `lora_id` (const std::string &): n/a
 
 #### `InferenceResponse generate(const InferenceRequest &request)=0`
-- Source: `include/llm/llm_plugin_interface.h`:455
+- Source: `include/llm/llm_plugin_interface.h`:533
 - Brief: n/a
 - Parameters:
   - `request` (const InferenceRequest &): n/a
 
 #### `DraftTokensResult generateDraftTokens(const InferenceRequest &request, size_t k, size_t vocab_size_hint)`
-- Source: `include/llm/llm_plugin_interface.h`:386
+- Source: `include/llm/llm_plugin_interface.h`:464
 - Brief: n/a
 - Parameters:
   - `request` (const InferenceRequest &): n/a
@@ -27578,51 +30788,51 @@ Status: active
   - `vocab_size_hint` (size_t): n/a
 
 #### `InferenceResponse generateRAG(const RAGContext &rag_context, const InferenceRequest &request)=0`
-- Source: `include/llm/llm_plugin_interface.h`:457
+- Source: `include/llm/llm_plugin_interface.h`:535
 - Brief: n/a
 - Parameters:
   - `rag_context` (const RAGContext &): n/a
   - `request` (const InferenceRequest &): n/a
 
 #### `LLMCapabilities getCapabilities() const =0`
-- Source: `include/llm/llm_plugin_interface.h`:468
+- Source: `include/llm/llm_plugin_interface.h`:606
 - Brief: n/a
 - Parameters: none
 
 #### `json getMemoryStats() const =0`
-- Source: `include/llm/llm_plugin_interface.h`:470
+- Source: `include/llm/llm_plugin_interface.h`:608
 - Brief: n/a
 - Parameters: none
 
 #### `std::optional< ModelInfo > getModelInfo() const =0`
-- Source: `include/llm/llm_plugin_interface.h`:338
+- Source: `include/llm/llm_plugin_interface.h`:416
 - Brief: n/a
 - Parameters: none
 
 #### `json getPerformanceStats() const =0`
-- Source: `include/llm/llm_plugin_interface.h`:472
+- Source: `include/llm/llm_plugin_interface.h`:610
 - Brief: n/a
 - Parameters: none
 
 #### `bool importLoRA(const std::string &lora_id, const std::vector< uint8_t > &data)=0`
-- Source: `include/llm/llm_plugin_interface.h`:480
+- Source: `include/llm/llm_plugin_interface.h`:618
 - Brief: n/a
 - Parameters:
   - `lora_id` (const std::string &): n/a
   - `data` (const std::vector< uint8_t > &): n/a
 
 #### `bool isModelLoaded() const =0`
-- Source: `include/llm/llm_plugin_interface.h`:340
+- Source: `include/llm/llm_plugin_interface.h`:418
 - Brief: n/a
 - Parameters: none
 
 #### `std::vector< LoRAInfo > listLoRAs() const =0`
-- Source: `include/llm/llm_plugin_interface.h`:354
+- Source: `include/llm/llm_plugin_interface.h`:432
 - Brief: n/a
 - Parameters: none
 
 #### `bool loadLoRA(const std::string &lora_id, const std::string &lora_path, float scale=1.0f)=0`
-- Source: `include/llm/llm_plugin_interface.h`:346
+- Source: `include/llm/llm_plugin_interface.h`:424
 - Brief: n/a
 - Parameters:
   - `lora_id` (const std::string &): n/a
@@ -27630,44 +30840,87 @@ Status: active
   - `scale` (float): n/a
 
 #### `bool loadModel(const std::string &model_path, const json &config={})=0`
-- Source: `include/llm/llm_plugin_interface.h`:328
+- Source: `include/llm/llm_plugin_interface.h`:406
 - Brief: n/a
 - Parameters:
   - `model_path` (const std::string &): n/a
   - `config` (const json &): n/a
 
+#### `std::vector< float > managedEmbed(const std::string &text)`
+- Source: `include/llm/llm_plugin_interface.h`:600
+- Brief: Dispatch embedding through shared process/model/VRAM admission.
+- Parameters:
+  - `text` (const std::string &): Input passed unchanged to embed().
+- Return: Backend embedding.
+- Throws:
+  - InferenceAdmissionRejected: when shared count or GPU-memory capacity is full, or a GPU backend cannot provide a valid estimate.
+- Details: text Input passed unchanged to embed(). Backend embedding. InferenceAdmissionRejected when shared count or GPU-memory capacity is full, or a GPU backend cannot provide a valid estimate.
+
+#### `InferenceResponse managedGenerate(const InferenceRequest &request)`
+- Source: `include/llm/llm_plugin_interface.h`:566
+- Brief: Dispatch generation through shared process/model/VRAM admission.
+- Parameters:
+  - `request` (const InferenceRequest &): Request forwarded unchanged to generate().
+- Return: Backend response.
+- Throws:
+  - InferenceAdmissionRejected: when shared count or GPU-memory capacity is full, or a GPU backend cannot provide a valid estimate.
+- Details: request Request forwarded unchanged to generate(). Backend response. InferenceAdmissionRejected when shared count or GPU-memory capacity is full, or a GPU backend cannot provide a valid estimate.
+
+#### `DraftTokensResult managedGenerateDraftTokens(const InferenceRequest &request, size_t k, size_t vocab_size_hint)`
+- Source: `include/llm/llm_plugin_interface.h`:576
+- Brief: Dispatch speculative draft generation through shared admission.
+- Parameters:
+  - `request` (const InferenceRequest &): Effective request used to produce draft tokens.
+  - `k` (size_t): Maximum draft-token count.
+  - `vocab_size_hint` (size_t): Optional vocabulary-size hint.
+- Return: Draft tokens and logits.
+- Throws:
+  - InferenceAdmissionRejected: when shared count or GPU-memory capacity is full.
+- Details: request Effective request used to produce draft tokens. k Maximum draft-token count. vocab_size_hint Optional vocabulary-size hint. Draft tokens and logits. InferenceAdmissionRejected when shared count or GPU-memory capacity is full.
+
+#### `InferenceResponse managedGenerateRAG(const RAGContext &rag_context, const InferenceRequest &request)`
+- Source: `include/llm/llm_plugin_interface.h`:589
+- Brief: Dispatch RAG generation through shared process/model/VRAM admission.
+- Parameters:
+  - `rag_context` (const RAGContext &): Retrieved context forwarded unchanged to generateRAG().
+  - `request` (const InferenceRequest &): Request forwarded unchanged to generateRAG().
+- Return: Backend response.
+- Throws:
+  - InferenceAdmissionRejected: when shared count or GPU-memory capacity is full, or a GPU backend cannot provide a valid estimate.
+- Details: rag_context Retrieved context forwarded unchanged to generateRAG(). request Request forwarded unchanged to generateRAG(). Backend response. InferenceAdmissionRejected when shared count or GPU-memory capacity is full, or a GPU backend cannot provide a valid estimate.
+
 #### `ILLMPlugin & operator=(ILLMPlugin &&) noexcept=default`
-- Source: `include/llm/llm_plugin_interface.h`:314
+- Source: `include/llm/llm_plugin_interface.h`:392
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ILLMPlugin &&): n/a
 
 #### `ILLMPlugin & operator=(const ILLMPlugin &)=delete`
-- Source: `include/llm/llm_plugin_interface.h`:317
+- Source: `include/llm/llm_plugin_interface.h`:395
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ILLMPlugin &): n/a
 
 #### `void setDefaultGenerateDraftTokensFn(GenerateDraftTokensFn fn)`
-- Source: `include/llm/llm_plugin_interface.h`:381
+- Source: `include/llm/llm_plugin_interface.h`:459
 - Brief: Set Default Generate Draft Tokens Fn.
 - Parameters:
   - `fn` (GenerateDraftTokensFn): Input parameter.
 - Details: fn Input parameter. Calls: lk(), std::move().
 
 #### `bool unloadLoRA(const std::string &lora_id)=0`
-- Source: `include/llm/llm_plugin_interface.h`:352
+- Source: `include/llm/llm_plugin_interface.h`:430
 - Brief: n/a
 - Parameters:
   - `lora_id` (const std::string &): n/a
 
 #### `void unloadModel()=0`
-- Source: `include/llm/llm_plugin_interface.h`:336
+- Source: `include/llm/llm_plugin_interface.h`:414
 - Brief: Unload Model.
 - Parameters: none
 
 #### `~ILLMPlugin()=default`
-- Source: `include/llm/llm_plugin_interface.h`:310
+- Source: `include/llm/llm_plugin_interface.h`:388
 - Brief: ILLMPlugin.
 - Parameters: none
 - Return: Return value.
@@ -27676,13 +30929,13 @@ Status: active
 ### themis::llm::IRagCostModelService
 
 #### `std::optional< RagCostEstimate > estimate(const RagCostModelInput &input) const =0`
-- Source: `include/llm/ai_orchestrator.h`:492
+- Source: `include/llm/ai_orchestrator.h`:571
 - Brief: n/a
 - Parameters:
   - `input` (const RagCostModelInput &): n/a
 
 #### `~IRagCostModelService()=default`
-- Source: `include/llm/ai_orchestrator.h`:489
+- Source: `include/llm/ai_orchestrator.h`:568
 - Brief: IRag Cost Model Service.
 - Parameters: none
 - Return: Return value.
@@ -27855,12 +31108,12 @@ Status: active
 ### themis::llm::IWikiIndexReader
 
 #### `bool isReady() const noexcept=0`
-- Source: `include/llm/wiki_index_store.h`:155
+- Source: `include/llm/wiki_index_store.h`:154
 - Brief: n/a
 - Parameters: none
 
 #### `std::vector< WikiChunk > query(const std::string &query_text, int top_k, float min_score) const =0`
-- Source: `include/llm/wiki_index_store.h`:150
+- Source: `include/llm/wiki_index_store.h`:149
 - Brief: n/a
 - Parameters:
   - `query_text` (const std::string &): n/a
@@ -27868,39 +31121,35 @@ Status: active
   - `min_score` (float): n/a
 
 #### `~IWikiIndexReader()=default`
-- Source: `include/llm/wiki_index_store.h`:148
-- Brief: IWiki Index Reader.
+- Source: `include/llm/wiki_index_store.h`:147
+- Brief: Release the reader through its interface.
 - Parameters: none
-- Return: Return value.
-- Details: Return value.
 
 ### themis::llm::IWikiIndexWriter
 
 #### `void flush()=0`
-- Source: `include/llm/wiki_index_store.h`:185
+- Source: `include/llm/wiki_index_store.h`:183
 - Brief: Flush.
 - Parameters: none
 
 #### `void writeBatch(std::vector< WikiChunk > chunks)=0`
-- Source: `include/llm/wiki_index_store.h`:180
+- Source: `include/llm/wiki_index_store.h`:178
 - Brief: Write Batch.
 - Parameters:
   - `chunks` (std::vector< WikiChunk >): Input parameter.
 - Details: chunks Input parameter.
 
 #### `void writeChunk(WikiChunk chunk)=0`
-- Source: `include/llm/wiki_index_store.h`:174
+- Source: `include/llm/wiki_index_store.h`:172
 - Brief: Write Chunk.
 - Parameters:
   - `chunk` (WikiChunk): Input parameter.
 - Details: chunk Input parameter.
 
 #### `~IWikiIndexWriter()=default`
-- Source: `include/llm/wiki_index_store.h`:168
-- Brief: IWiki Index Writer.
+- Source: `include/llm/wiki_index_store.h`:166
+- Brief: Release the writer through its interface.
 - Parameters: none
-- Return: Return value.
-- Details: Return value.
 
 ### themis::llm::InMemorySSMStateStore
 
@@ -27953,6 +31202,41 @@ Status: active
 - Return: Return value.
 - Details: session_id Identifier of the session. snapshot_ts Input parameter. Return value. Calls: lk(), find(), end(), empty(), has_value(), value(), back().
 
+### themis::llm::InferenceAdmissionLease
+
+#### `InferenceAdmissionLease(const ILLMPlugin &plugin, const InferenceRequest &request, InferenceWorkload workload)`
+- Source: `include/llm/inference_admission.h`:21
+- Brief: n/a
+- Parameters:
+  - `plugin` (const ILLMPlugin &): n/a
+  - `request` (const InferenceRequest &): n/a
+  - `workload` (InferenceWorkload): n/a
+
+#### `InferenceAdmissionLease(const InferenceAdmissionLease &)=delete`
+- Source: `include/llm/inference_admission.h`:26
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const InferenceAdmissionLease &): n/a
+
+#### `InferenceAdmissionLease & operator=(const InferenceAdmissionLease &)=delete`
+- Source: `include/llm/inference_admission.h`:27
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const InferenceAdmissionLease &): n/a
+
+#### `~InferenceAdmissionLease() noexcept`
+- Source: `include/llm/inference_admission.h`:24
+- Brief: n/a
+- Parameters: none
+
+### themis::llm::InferenceAdmissionRejected
+
+#### `InferenceAdmissionRejected(const std::string &reason="LLM inference capacity is full")`
+- Source: `include/llm/llm_plugin_interface.h`:41
+- Brief: n/a
+- Parameters:
+  - `reason` (const std::string &): n/a
+
 ### themis::llm::InferenceEngineEnhanced
 
 #### `InferenceEngineEnhanced(const Config &config)`
@@ -27984,7 +31268,7 @@ Status: active
 - Details: ═══════════════════════════════════════════════════════════ Internal Methods - Batch Coordinator (shared-pool path) ═══════════════════════════════════════════════════════════ Forms batches from the internal queue and submits processBatch() tasks to shared_pool_ rather than executing them inline. Calls: spdlog::debug(), load(), lock(), std::chrono::steady_clock::now(), std::chrono::milliseconds(), wait_until(), empty(), formBatch().
 
 #### `bool canAddToBatch(const std::shared_ptr< TrackedRequest > &req, size_t current_batch_tokens)`
-- Source: `include/llm/inference_engine_enhanced.h`:576
+- Source: `include/llm/inference_engine_enhanced.h`:585
 - Brief: Can Add To Batch.
 - Parameters:
   - `req` (const std::shared_ptr< TrackedRequest > &): Input parameter.
@@ -28001,18 +31285,18 @@ Status: active
 - Details: request_id Identifier of the request. True when the operation succeeds. request_id Identifier of the request. True when the operation succeeds. Calls: lock(), find(), end(), store(), set_exception(), std::make_exception_ptr(), std::runtime_error(), THEMIS_WARN().
 
 #### `void checkAndHandleTimeouts()`
-- Source: `include/llm/inference_engine_enhanced.h`:582
+- Source: `include/llm/inference_engine_enhanced.h`:591
 - Brief: Check And Handle Timeouts.
 - Parameters: none
 - Details: Calls: std::chrono::steady_clock::now(), lock(), load(), push_back(), spdlog::warn(), find(), end(), store().
 
 #### `std::optional< InferenceResponse > checkCache(const InferenceRequest &request)`
-- Source: `include/llm/inference_engine_enhanced.h`:541
+- Source: `include/llm/inference_engine_enhanced.h`:550
 - Brief: Check Cache.
 - Parameters:
   - `request` (const InferenceRequest &): Input parameter.
 - Return: Return value.
-- Details: ═══════════════════════════════════════════════════════════ Internal Methods - Cache Operations ═══════════════════════════════════════════════════════════ request Input parameter. Return value. request Input parameter. Return value. Calls: get(), computeEmbeddingForCache(), empty(), size(), spdlog::warn(), clear(), recordCacheHit(), recordCacheMiss().
+- Details: request Input parameter. Return value.
 
 #### `void clearCache()`
 - Source: `include/llm/inference_engine_enhanced.h`:311
@@ -28033,7 +31317,7 @@ Status: active
 - Details: Calls: lock().
 
 #### `std::vector< float > computeEmbeddingForCache(const std::string &text)`
-- Source: `include/llm/inference_engine_enhanced.h`:590
+- Source: `include/llm/inference_engine_enhanced.h`:599
 - Brief: Embedding helper for cache operations.
 - Parameters:
   - `text` (const std::string &): Input parameter.
@@ -28041,7 +31325,7 @@ Status: active
 - Details: Compute Embedding For Cache. text Input parameter. Return value. Uses the first available plugin (see implementation for selection rationale). Returns an empty vector when no plugin is registered or embedding fails (graceful degradation: falls back to exact-key matching only). text Input parameter. Return value. Calls: lock(), embed(), spdlog::warn(), what().
 
 #### `std::vector< int > estimateTokenSequence(const std::string &text)`
-- Source: `include/llm/inference_engine_enhanced.h`:598
+- Source: `include/llm/inference_engine_enhanced.h`:607
 - Brief: Build a token-ID sequence for a given prompt.
 - Parameters:
   - `text` (const std::string &): Input parameter.
@@ -28049,14 +31333,14 @@ Status: active
 - Details: static text Input parameter. Return value. Uses the rough heuristic of 4 chars ≈ 1 token as a lightweight approximation. A real tokenizer call would be required for exact counts, but the ILLMPlugin interface does not expose a standalone tokenize() method at this level of abstraction. text Input parameter. Return value. Calls: size(), tokens(), std::iota(), begin(), end().
 
 #### `std::vector< std::shared_ptr< TrackedRequest > > formBatch()`
-- Source: `include/llm/inference_engine_enhanced.h`:569
+- Source: `include/llm/inference_engine_enhanced.h`:578
 - Brief: Form Batch.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `std::string generateRequestId()`
-- Source: `include/llm/inference_engine_enhanced.h`:656
+- Source: `include/llm/inference_engine_enhanced.h`:665
 - Brief: Generate Request Id.
 - Parameters: none
 - Return: Return value.
@@ -28124,6 +31408,14 @@ Status: active
   - std::invalid_argument: if an error occurs.
 - Details: adapter_id Identifier of the adapter. path Input parameter. scale Input parameter. model_id Identifier of the model. std::invalid_argument if an error occurs. Calls: empty(), lock(), emplace_back(), loadLoRA(), spdlog::info(), spdlog::warn().
 
+#### `std::string makeAdapterCacheKey(const InferenceRequest &request) const`
+- Source: `include/llm/inference_engine_enhanced.h`:543
+- Brief: Builds the response-cache key: prompt, model id and requested LoRA adapter id with its registered scale ("<none>" marker when no adapter).
+- Parameters:
+  - `request` (const InferenceRequest &): Input parameter.
+- Return: Adapter-qualified cache key (prevents cross-adapter cache collisions).
+- Details: ═══════════════════════════════════════════════════════════ Internal Methods - Cache Operations ═══════════════════════════════════════════════════════════ request Inference request. Adapter-qualified cache key (prevents cross-adapter cache collisions). Thread-safe; acquires lora_adapters_mutex_ briefly. request Input parameter. Return value. Calls: get(), computeEmbeddingForCache(), empty(), size(), spdlog::warn(), clear(), recordCacheHit(), recordCacheMiss().
+
 #### `void prewarmCache(const std::vector< std::string > &common_prompts)`
 - Source: `include/llm/inference_engine_enhanced.h`:317
 - Brief: Prewarm Cache.
@@ -28141,27 +31433,27 @@ Status: active
 - Details: ═══════════════════════════════════════════════════════════ Internal Methods - Batch Processing ═══════════════════════════════════════════════════════════ batch Input parameter. batch Input parameter. std::runtime_error if an error occurs. Calls: spdlog::debug(), size(), std::chrono::steady_clock::now(), load(), callback(), set_exception(), std::make_exception_ptr(), lock().
 
 #### `void recordBatchCompletion(size_t batch_size)`
-- Source: `include/llm/inference_engine_enhanced.h`:614
+- Source: `include/llm/inference_engine_enhanced.h`:623
 - Brief: Record Batch Completion.
 - Parameters:
   - `batch_size` (size_t): Input parameter.
 - Details: batch_size Input parameter. batch_size Input parameter. Calls: lock().
 
 #### `void recordCacheHit(size_t tokens_saved)`
-- Source: `include/llm/inference_engine_enhanced.h`:605
+- Source: `include/llm/inference_engine_enhanced.h`:614
 - Brief: Record Cache Hit.
 - Parameters:
   - `tokens_saved` (size_t): Input parameter.
 - Details: ═══════════════════════════════════════════════════════════ Internal Methods - Statistics ═══════════════════════════════════════════════════════════ tokens_saved Input parameter. tokens_saved Input parameter. Calls: lock().
 
 #### `void recordCacheMiss()`
-- Source: `include/llm/inference_engine_enhanced.h`:609
+- Source: `include/llm/inference_engine_enhanced.h`:618
 - Brief: Record Cache Miss.
 - Parameters: none
 - Details: Calls: lock().
 
 #### `void recordRequestCompletion(double latency_ms, const std::string &model_id, size_t tokens_generated=0)`
-- Source: `include/llm/inference_engine_enhanced.h`:615
+- Source: `include/llm/inference_engine_enhanced.h`:624
 - Brief: Record Request Completion.
 - Parameters:
   - `latency_ms` (double): Input parameter.
@@ -28170,13 +31462,13 @@ Status: active
 - Details: latency_ms Input parameter. model_id Identifier of the model. tokens_generated Input parameter. Calls: lock(), push_back(), size(), erase(), begin(), std::accumulate(), end().
 
 #### `void recordRequestTimeout()`
-- Source: `include/llm/inference_engine_enhanced.h`:620
+- Source: `include/llm/inference_engine_enhanced.h`:629
 - Brief: Record Request Timeout.
 - Parameters: none
 - Details: Calls: lock().
 
 #### `void recordSpeculativeStep(const SpeculativeDecoder::VerifyResult &result)`
-- Source: `include/llm/inference_engine_enhanced.h`:625
+- Source: `include/llm/inference_engine_enhanced.h`:634
 - Brief: Record Speculative Step.
 - Parameters:
   - `result` (const SpeculativeDecoder::VerifyResult &): Input parameter.
@@ -28208,7 +31500,7 @@ Status: active
 - Details: request_id Identifier of the request. new_priority Input parameter. True when the operation succeeds. request_id Identifier of the request. new_priority Input parameter. True when the operation succeeds. Calls: lock(), find(), end(), spdlog::debug().
 
 #### `std::string resolveDraftModelId(const std::string &target_model_id) const`
-- Source: `include/llm/inference_engine_enhanced.h`:649
+- Source: `include/llm/inference_engine_enhanced.h`:658
 - Brief: Resolve the draft model ID for a given target model.
 - Parameters:
   - `target_model_id` (const std::string &): Identifier of the target model.
@@ -28216,7 +31508,7 @@ Status: active
 - Details: target_model_id Identifier of the target model. Return value. Returns config_.speculative_draft_model_id when non-empty. Otherwise, if adapter_registry_ is set, queries it for a DRAFT adapter matching the target model's family (architecture field); returns the matching adapter_id when the corresponding model is registered, or an empty string when no suitable draft model is found.
 
 #### `std::string selectModel(const EnhancedInferenceRequest &request)`
-- Source: `include/llm/inference_engine_enhanced.h`:555
+- Source: `include/llm/inference_engine_enhanced.h`:564
 - Brief: Select Model.
 - Parameters:
   - `request` (const EnhancedInferenceRequest &): Input parameter.
@@ -28342,7 +31634,7 @@ Status: active
 - Details: ═══════════════════════════════════════════════════════════ Internal Methods - Timeout Monitoring ═══════════════════════════════════════════════════════════ Calls: spdlog::debug(), load(), checkAndHandleTimeouts(), std::this_thread::sleep_for(), std::chrono::milliseconds().
 
 #### `bool trySpeculativeGeneration(const InferenceRequest &request, std::shared_ptr< ILLMPlugin > target_plugin, std::shared_ptr< ILLMPlugin > draft_plugin, InferenceResponse &response)`
-- Source: `include/llm/inference_engine_enhanced.h`:636
+- Source: `include/llm/inference_engine_enhanced.h`:645
 - Brief: Speculative decoding helpers Returns true and fills response when speculative generation succeeds.
 - Parameters:
   - `request` (const InferenceRequest &): Input parameter.
@@ -28369,7 +31661,7 @@ Status: active
 - Details: model_id Identifier of the model. model_id Identifier of the model. Calls: lock(), erase(), spdlog::info().
 
 #### `void updateCache(const InferenceRequest &request, const InferenceResponse &response)`
-- Source: `include/llm/inference_engine_enhanced.h`:547
+- Source: `include/llm/inference_engine_enhanced.h`:556
 - Brief: Update Cache.
 - Parameters:
   - `request` (const InferenceRequest &): Input parameter.
@@ -28377,7 +31669,7 @@ Status: active
 - Details: request Input parameter. response Input parameter. request Input parameter. response Input parameter. Calls: get(), empty(), computeEmbeddingForCache(), size(), spdlog::warn(), clear(), estimateTokenSequence(), put().
 
 #### `void updateModelStats(const std::string &model_id, double latency_ms, bool success)`
-- Source: `include/llm/inference_engine_enhanced.h`:562
+- Source: `include/llm/inference_engine_enhanced.h`:571
 - Brief: Update Model Stats.
 - Parameters:
   - `model_id` (const std::string &): Identifier of the model.
@@ -28498,7 +31790,7 @@ Status: active
 
 #### `InferenceResponse get()`
 - Source: `include/llm/inference_handle.h`:38
-- Brief: Wait for result (blocking)
+- Brief: Wait for result (blocking).
 - Parameters: none
 - Return: Return value.
 - Details: Return value. Implements get without additional internal calls.
@@ -28513,39 +31805,55 @@ Status: active
 - Brief: n/a
 - Parameters: none
 
+### themis::llm::InferenceRequest
+
+#### `bool isCancellationRequested() const noexcept`
+- Source: `include/llm/llm_plugin_interface.h`:240
+- Brief: Check whether the caller has requested cancellation.
+- Parameters: none
+- Return: True when any configured cancellation signal is set.
+- Details: True when any configured cancellation signal is set.
+
+#### `bool isDeadlineExceeded() const noexcept`
+- Source: `include/llm/llm_plugin_interface.h`:257
+- Brief: Check whether the cooperative inference deadline has elapsed.
+- Parameters: none
+- Return: True when the current steady-clock time is at or beyond deadline.
+- Details: True when the current steady-clock time is at or beyond deadline.
+
 ### themis::llm::InferenceResponse
 
 #### `InferenceResponse()=default`
-- Source: `include/llm/llm_plugin_interface.h`:225
+- Source: `include/llm/llm_plugin_interface.h`:275
 - Brief: n/a
 - Parameters: none
 
 #### `InferenceResponse(InferenceResponse &&) noexcept=default`
-- Source: `include/llm/llm_plugin_interface.h`:219
+- Source: `include/llm/llm_plugin_interface.h`:269
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (InferenceResponse &&): n/a
 
 #### `InferenceResponse(const InferenceResponse &)=default`
-- Source: `include/llm/llm_plugin_interface.h`:223
+- Source: `include/llm/llm_plugin_interface.h`:273
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const InferenceResponse &): n/a
 
 #### `InferenceResponse & operator=(InferenceResponse &&) noexcept=default`
-- Source: `include/llm/llm_plugin_interface.h`:221
+- Source: `include/llm/llm_plugin_interface.h`:271
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (InferenceResponse &&): n/a
 
 #### `InferenceResponse & operator=(const InferenceResponse &)=default`
-- Source: `include/llm/llm_plugin_interface.h`:224
+- Source: `include/llm/llm_plugin_interface.h`:274
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const InferenceResponse &): n/a
 
 #### `~InferenceResponse()=default`
-- Source: `include/llm/llm_plugin_interface.h`:217
+- Source: `include/llm/llm_plugin_interface.h`:267
 - Brief: Inference Response.
 - Parameters: none
 - Return: Return value.
@@ -28764,37 +32072,42 @@ Status: active
 ### themis::llm::JsonWikiIndexReader
 
 #### `JsonWikiIndexReader(std::string index_path, bool auto_load=false)`
-- Source: `include/llm/wiki_index_store.h`:380
+- Source: `include/llm/wiki_index_store.h`:401
 - Brief: n/a
 - Parameters:
   - `index_path` (std::string): n/a
   - `auto_load` (bool): n/a
 
 #### `bool isReady() const noexcept override`
-- Source: `include/llm/wiki_index_store.h`:392
+- Source: `include/llm/wiki_index_store.h`:428
 - Brief: n/a
 - Parameters: none
 
 #### `void load()`
-- Source: `include/llm/wiki_index_store.h`:385
-- Brief: Load.
+- Source: `include/llm/wiki_index_store.h`:411
+- Brief: Loads a wiki chunk index from JSON.
 - Parameters: none
 - Throws:
+  - std::runtime_error: if the file cannot be opened, parsed, or does not contain a top-level chunk array (directly or in an object field named "chunks").
   - std::runtime_error: if an error occurs.
-- Details: std::runtime_error if an error occurs. Calls: f(), is_open(), std::string(), what(), is_array(), clear(), reserve(), size().
+- Details: Load. std::runtime_error if the file cannot be opened, parsed, or does not contain a top-level chunk array (directly or in an object field named "chunks"). Accepts both the direct array format and the metadata envelope emitted by scripts/ci-build-doku-db.sh. A failed load leaves the reader not ready and discards previously loaded chunks. std::runtime_error if an error occurs. Calls: f(), is_open(), std::string(), what(), is_array(), clear(), reserve(), size().
 
 #### `std::vector< WikiChunk > query(const std::string &query_text, int top_k, float min_score) const override`
-- Source: `include/llm/wiki_index_store.h`:387
-- Brief: n/a
+- Source: `include/llm/wiki_index_store.h`:423
+- Brief: Retrieve matching chunks with in-memory BM25 ranking.
 - Parameters:
-  - `query_text` (const std::string &): n/a
-  - `top_k` (int): n/a
-  - `min_score` (float): n/a
+  - `query_text` (const std::string &): Query terms; matching is case-insensitive and includes chunk text, section titles, and source paths.
+  - `top_k` (int): Maximum number of results; non-positive values return all qualifying results.
+  - `min_score` (float): Minimum BM25 score required for a result.
+- Return: Matching chunks in descending score order, with chunk ID as a deterministic tie-breaker; empty when the reader is unloaded or no terms match.
+- Details: query_text Query terms; matching is case-insensitive and includes chunk text, section titles, and source paths. top_k Maximum number of results; non-positive values return all qualifying results. min_score Minimum BM25 score required for a result. Matching chunks in descending score order, with chunk ID as a deterministic tie-breaker; empty when the reader is unloaded or no terms match.
 
 #### `std::size_t size() const noexcept`
-- Source: `include/llm/wiki_index_store.h`:394
-- Brief: n/a
+- Source: `include/llm/wiki_index_store.h`:434
+- Brief: Returns the number of chunks loaded into memory.
 - Parameters: none
+- Return: Zero before a successful load or when the index contains no valid chunks.
+- Details: Zero before a successful load or when the index contains no valid chunks.
 
 ### themis::llm::KVCacheBuffer
 
@@ -28893,7 +32206,7 @@ Status: active
 
 #### `std::shared_ptr< KVCacheBuffer > acquireBuffer()`
 - Source: `include/llm/kv_cache_buffer.h`:161
-- Brief: Acquire buffer for thread (thread-safe)
+- Brief: Acquire buffer for thread (thread-safe).
 - Parameters: none
 - Return: Return value.
 - Details: Acquire Buffer. Return value. Return value. Calls: lock(), size().
@@ -30021,19 +33334,19 @@ Status: active
 ### themis::llm::LLMPluginAdapter
 
 #### `LLMPluginAdapter(LLMPluginAdapter &&) noexcept=default`
-- Source: `include/llm/llm_plugin_interface.h`:498
+- Source: `include/llm/llm_plugin_interface.h`:636
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMPluginAdapter &&): n/a
 
 #### `LLMPluginAdapter(const LLMPluginAdapter &)=delete`
-- Source: `include/llm/llm_plugin_interface.h`:502
+- Source: `include/llm/llm_plugin_interface.h`:640
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const LLMPluginAdapter &): n/a
 
 #### `LLMPluginAdapter(std::unique_ptr< ILLMPlugin > llm_plugin)`
-- Source: `include/llm/llm_plugin_interface.h`:493
+- Source: `include/llm/llm_plugin_interface.h`:631
 - Brief: LLMPlugin Adapter.
 - Parameters:
   - `llm_plugin` (std::unique_ptr< ILLMPlugin >): Input parameter.
@@ -30041,74 +33354,74 @@ Status: active
 - Details: llm_plugin Input parameter. Return value.
 
 #### `plugins::PluginCapabilities getCapabilities() const override`
-- Source: `include/llm/llm_plugin_interface.h`:512
+- Source: `include/llm/llm_plugin_interface.h`:650
 - Brief: n/a
 - Parameters: none
 
 #### `void * getInstance() override`
-- Source: `include/llm/llm_plugin_interface.h`:541
+- Source: `include/llm/llm_plugin_interface.h`:679
 - Brief: n/a
 - Parameters: none
 
 #### `ILLMPlugin * getLLMPlugin()`
-- Source: `include/llm/llm_plugin_interface.h`:550
+- Source: `include/llm/llm_plugin_interface.h`:688
 - Brief: Direct access to LLM plugin.
 - Parameters: none
 - Return: Pointer to the result.
 - Details: Pointer to the result. Calls: get().
 
 #### `const ILLMPlugin * getLLMPlugin() const`
-- Source: `include/llm/llm_plugin_interface.h`:551
+- Source: `include/llm/llm_plugin_interface.h`:689
 - Brief: n/a
 - Parameters: none
 
 #### `const char * getName() const override`
-- Source: `include/llm/llm_plugin_interface.h`:506
+- Source: `include/llm/llm_plugin_interface.h`:644
 - Brief: n/a
 - Parameters: none
 
 #### `plugins::PluginType getType() const override`
-- Source: `include/llm/llm_plugin_interface.h`:508
+- Source: `include/llm/llm_plugin_interface.h`:646
 - Brief: n/a
 - Parameters: none
 
 #### `const char * getVersion() const override`
-- Source: `include/llm/llm_plugin_interface.h`:507
+- Source: `include/llm/llm_plugin_interface.h`:645
 - Brief: n/a
 - Parameters: none
 
 #### `bool initialize(const char *config_json) override`
-- Source: `include/llm/llm_plugin_interface.h`:522
+- Source: `include/llm/llm_plugin_interface.h`:660
 - Brief: n/a
 - Parameters:
   - `config_json` (const char *): n/a
 
 #### `LLMPluginAdapter & operator=(LLMPluginAdapter &&) noexcept=default`
-- Source: `include/llm/llm_plugin_interface.h`:500
+- Source: `include/llm/llm_plugin_interface.h`:638
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMPluginAdapter &&): n/a
 
 #### `LLMPluginAdapter & operator=(const LLMPluginAdapter &)=delete`
-- Source: `include/llm/llm_plugin_interface.h`:503
+- Source: `include/llm/llm_plugin_interface.h`:641
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const LLMPluginAdapter &): n/a
 
 #### `void shutdown() override`
-- Source: `include/llm/llm_plugin_interface.h`:537
+- Source: `include/llm/llm_plugin_interface.h`:675
 - Brief: n/a
 - Parameters: none
 
 #### `~LLMPluginAdapter() override=default`
-- Source: `include/llm/llm_plugin_interface.h`:496
+- Source: `include/llm/llm_plugin_interface.h`:634
 - Brief: n/a
 - Parameters: none
 
 ### themis::llm::LLMPluginManager
 
 #### `std::unique_ptr< ILLMPlugin > CreatePluginSafe(const std::string &plugin_name, const std::string &config_json="")`
-- Source: `include/llm/llm_plugin_manager.h`:341
+- Source: `include/llm/llm_plugin_manager.h`:363
 - Brief: ═══════════════════════════════════════════════════════════════════════════ PHASE2 CRITICAL GAPS: Exception-safe plugin creation and validation ═══════════════════════════════════════════════════════════════════════════
 - Parameters:
   - `plugin_name` (const std::string &): Name of the plugin.
@@ -30120,7 +33433,7 @@ Status: active
 - Details: plugin_name Name of the plugin. config_json Input parameter. Return value. std::invalid_argument if an error occurs. std::runtime_error if an error occurs. Calls: empty(), spdlog::error(), spdlog::debug(), size(), spdlog::info(), what().
 
 #### `bool InitializePluginSafe(const std::string &name, std::unique_ptr< ILLMPlugin > &plugin)`
-- Source: `include/llm/llm_plugin_manager.h`:352
+- Source: `include/llm/llm_plugin_manager.h`:374
 - Brief: Initialize Plugin Safe.
 - Parameters:
   - `name` (const std::string &): Input parameter.
@@ -30131,18 +33444,18 @@ Status: active
 - Details: name Input parameter. plugin Input/output parameter. True when the operation succeeds. name Input parameter. plugin Input/output parameter. True when the operation succeeds. std::logic_error if an error occurs. Calls: spdlog::error(), spdlog::info(), what(), reset().
 
 #### `LLMPluginManager()`
-- Source: `include/llm/llm_plugin_manager.h`:38
+- Source: `include/llm/llm_plugin_manager.h`:41
 - Brief: n/a
 - Parameters: none
 
 #### `LLMPluginManager(const LLMPluginManager &)=delete`
-- Source: `include/llm/llm_plugin_manager.h`:42
+- Source: `include/llm/llm_plugin_manager.h`:45
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const LLMPluginManager &): n/a
 
 #### `std::vector< int32_t > ProcessTokensSafe(const std::vector< std::string > &tokens, size_t max_tokens=8192)`
-- Source: `include/llm/llm_plugin_manager.h`:364
+- Source: `include/llm/llm_plugin_manager.h`:386
 - Brief: Process Tokens Safe.
 - Parameters:
   - `tokens` (const std::vector< std::string > &): Input parameter.
@@ -30153,7 +33466,7 @@ Status: active
 - Details: tokens Input parameter. max_tokens Input parameter. Return value. std::invalid_argument if an error occurs. Calls: empty(), spdlog::error(), reserve(), size(), spdlog::warn(), push_back(), spdlog::debug(), what().
 
 #### `bool ValidateModelState(const std::string &model_id)`
-- Source: `include/llm/llm_plugin_manager.h`:362
+- Source: `include/llm/llm_plugin_manager.h`:384
 - Brief: Validate Model State.
 - Parameters:
   - `model_id` (const std::string &): Identifier of the model.
@@ -30161,7 +33474,7 @@ Status: active
 - Details: model_id Identifier of the model. True when the operation succeeds. model_id Identifier of the model. True when the operation succeeds. Calls: lock(), getDefaultPluginLocked(), spdlog::error(), getModelInfo(), spdlog::warn(), spdlog::debug(), what().
 
 #### `bool checkpointState(const std::string &session_id, const SSMStateSnapshot &snapshot)`
-- Source: `include/llm/llm_plugin_manager.h`:313
+- Source: `include/llm/llm_plugin_manager.h`:335
 - Brief: Checkpoint State.
 - Parameters:
   - `session_id` (const std::string &): Identifier of the session.
@@ -30172,103 +33485,124 @@ Status: active
 - Details: session_id Identifier of the session. snapshot Input parameter. True when the operation succeeds. session_id Identifier of the session. snapshot Input parameter. True when the operation succeeds. std::invalid_argument if an error occurs. Calls: lock(), empty(), checkpoint(), spdlog::debug(), spdlog::warn(), spdlog::error(), what().
 
 #### `void clearAllCaches()`
-- Source: `include/llm/llm_plugin_manager.h`:272
+- Source: `include/llm/llm_plugin_manager.h`:294
 - Brief: Clear All Caches.
 - Parameters: none
 - Details: Calls: EmbeddedLLMManager::instance(), isInitialized(), get(), clearCache(), spdlog::info(), spdlog::debug().
 
 #### `uint64_t compactStateStore()`
-- Source: `include/llm/llm_plugin_manager.h`:333
+- Source: `include/llm/llm_plugin_manager.h`:355
 - Brief: Compact State Store.
 - Parameters: none
 - Return: Return value.
 - Details: Return value. Return value. Calls: lock(), compact(), spdlog::info(), spdlog::error(), what().
 
 #### `std::vector< float > embed(const std::string &text)`
-- Source: `include/llm/llm_plugin_manager.h`:135
-- Brief: Embed.
+- Source: `include/llm/llm_plugin_manager.h`:144
+- Brief: Embed text with the default plugin under shared managed admission.
 - Parameters:
   - `text` (const std::string &): Input parameter.
-- Return: Return value.
+- Return: The embedding produced by the default plugin.
 - Throws:
+  - InferenceAdmissionRejected: if the process-wide or per-model request cap is full.
+  - std::runtime_error: if no default plugin is available.
   - std::runtime_error: if an error occurs.
-- Details: text Input parameter. Return value. text Input parameter. Return value. std::runtime_error if an error occurs. Calls: getDefaultPlugin().
+- Details: Embed. text Input passed to the selected embedding backend. The embedding produced by the default plugin. InferenceAdmissionRejected if the process-wide or per-model request cap is full. std::runtime_error if no default plugin is available. Calls are rejected immediately rather than queued; these count limits do not reserve GPU memory. text Input parameter. Return value. std::runtime_error if an error occurs. Calls: getDefaultPlugin().
+
+#### `IdentifiedEmbedding embedIdentified(const std::string &text)`
+- Source: `include/llm/llm_plugin_manager.h`:156
+- Brief: Embed using the default plugin with a content-derived model identity.
+- Parameters:
+  - `text` (const std::string &): Non-empty input, at most 1 MiB.
+- Return: The vector and identity of the model and extraction algorithm.
+- Throws:
+  - std::invalid_argument: if the input is empty or too large.
+  - InferenceAdmissionRejected: if the process-wide or per-model request cap is full.
+  - std::runtime_error: if an identifiable embedding backend is unavailable.
+- Details: text Non-empty input, at most 1 MiB. The vector and identity of the model and extraction algorithm. std::invalid_argument if the input is empty or too large. InferenceAdmissionRejected if the process-wide or per-model request cap is full. std::runtime_error if an identifiable embedding backend is unavailable. Calls are rejected immediately rather than queued; this does not reserve GPU memory. Currently requires the llama.cpp plugin and an immutable model file.
 
 #### `InferenceResponse generate(const InferenceRequest &request)`
-- Source: `include/llm/llm_plugin_manager.h`:117
-- Brief: ═══════════════════════════════════════════════════════════ Convenience methods (delegate to default plugin) ═══════════════════════════════════════════════════════════
+- Source: `include/llm/llm_plugin_manager.h`:120
+- Brief: Route a managed generation request to its selected model plugin.
 - Parameters:
   - `request` (const InferenceRequest &): Input parameter.
-- Return: Return value.
+- Return: The selected plugin's inference response.
 - Throws:
+  - std::invalid_argument: if inputs exceed managed limits.
+  - InferenceAdmissionRejected: if the process-wide or per-model active-call cap is full.
+  - std::runtime_error: if the requested model or default plugin is unavailable.
   - std::runtime_error: if an error occurs.
-- Details: ═══════════════════════════════════════════════════════════ Convenience methods ═══════════════════════════════════════════════════════════ request Input parameter. Return value. request Input parameter. Return value. std::runtime_error if an error occurs. Calls: getDefaultPlugin().
+- Details: ═══════════════════════════════════════════════════════════ Convenience methods ═══════════════════════════════════════════════════════════ request Request whose prompt and generation budget are bounded. The selected plugin's inference response. std::invalid_argument if inputs exceed managed limits. InferenceAdmissionRejected if the process-wide or per-model active-call cap is full. std::runtime_error if the requested model or default plugin is unavailable. request Input parameter. Return value. std::runtime_error if an error occurs. Calls: getDefaultPlugin().
 
 #### `InferenceResponse generateRAG(const RAGContext &rag_context, const InferenceRequest &request)`
-- Source: `include/llm/llm_plugin_manager.h`:125
-- Brief: Generate RAG.
+- Source: `include/llm/llm_plugin_manager.h`:131
+- Brief: Route a managed retrieval-augmented generation request.
 - Parameters:
   - `rag_context` (const RAGContext &): Input parameter.
   - `request` (const InferenceRequest &): Input parameter.
-- Return: Return value.
+- Return: The selected plugin's RAG inference response.
 - Throws:
+  - std::invalid_argument: if input bytes or token budgets exceed managed limits.
+  - InferenceAdmissionRejected: if the process-wide or per-model active-call cap is full.
+  - std::runtime_error: if the requested model or default plugin is unavailable.
   - std::runtime_error: if an error occurs.
-- Details: rag_context Input parameter. request Input parameter. Return value. rag_context Input parameter. request Input parameter. Return value. std::runtime_error if an error occurs. Calls: spdlog::info(), empty(), size(), getDefaultPlugin(), spdlog::warn().
+- Details: Generate RAG. rag_context Retrieved content and token budgets subject to managed limits. request Request whose prompt and generation budget are bounded. The selected plugin's RAG inference response. std::invalid_argument if input bytes or token budgets exceed managed limits. InferenceAdmissionRejected if the process-wide or per-model active-call cap is full. std::runtime_error if the requested model or default plugin is unavailable. rag_context Input parameter. request Input parameter. Return value. std::runtime_error if an error occurs. Calls: spdlog::info(), empty(), size(), getDefaultPlugin(), spdlog::warn().
 
 #### `std::vector< std::string > generateStream(const InferenceRequest &request)`
-- Source: `include/llm/llm_plugin_manager.h`:180
+- Source: `include/llm/llm_plugin_manager.h`:202
 - Brief: Streaming and ingestion helpers.
 - Parameters:
   - `request` (const InferenceRequest &): Input parameter.
 - Return: Return value.
 - Throws:
+  - InferenceAdmissionRejected: if the process-wide or per-model request cap is full.
   - std::runtime_error: if an error occurs.
-- Details: Generate Stream. request Input parameter. Return value. request Input parameter. Return value. std::runtime_error if an error occurs. Calls: getDefaultPlugin(), generate(), iss(), push_back().
+- Details: Generate Stream. request Input parameter. Return value. InferenceAdmissionRejected if the process-wide or per-model request cap is full. request Input parameter. Return value. std::runtime_error if an error occurs. Calls: getDefaultPlugin(), generate(), iss(), push_back().
 
 #### `json getAggregatedCapabilities() const`
-- Source: `include/llm/llm_plugin_manager.h`:97
+- Source: `include/llm/llm_plugin_manager.h`:100
 - Brief: Get Aggregated Capabilities.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `json getAggregatedStats() const`
-- Source: `include/llm/llm_plugin_manager.h`:103
+- Source: `include/llm/llm_plugin_manager.h`:106
 - Brief: Get Aggregated Stats.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `CacheStatistics getCacheStatistics() const`
-- Source: `include/llm/llm_plugin_manager.h`:263
+- Source: `include/llm/llm_plugin_manager.h`:285
 - Brief: Get Cache Statistics.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `ILLMPlugin * getDefaultPlugin() const`
-- Source: `include/llm/llm_plugin_manager.h`:72
+- Source: `include/llm/llm_plugin_manager.h`:75
 - Brief: Get Default Plugin.
 - Parameters: none
 - Return: Pointer to the result.
 - Details: Pointer to the result.
 
 #### `ILLMPlugin * getDefaultPluginLocked() const`
-- Source: `include/llm/llm_plugin_manager.h`:411
+- Source: `include/llm/llm_plugin_manager.h`:432
 - Brief: Get Default Plugin Locked.
 - Parameters: none
 - Return: Pointer to the result.
 - Details: Pointer to the result.
 
 #### `HealthStatus getHealthStatus() const`
-- Source: `include/llm/llm_plugin_manager.h`:268
+- Source: `include/llm/llm_plugin_manager.h`:290
 - Brief: Get Health Status.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `std::optional< ModelInfo > getModelInfo(const std::string &model_id) const`
-- Source: `include/llm/llm_plugin_manager.h`:193
+- Source: `include/llm/llm_plugin_manager.h`:215
 - Brief: Get Model Info.
 - Parameters:
   - `model_id` (const std::string &): Identifier of the model.
@@ -30276,41 +33610,47 @@ Status: active
 - Details: model_id Identifier of the model. Return value.
 
 #### `ILLMPlugin * getPlugin(const std::string &name) const`
-- Source: `include/llm/llm_plugin_manager.h`:66
+- Source: `include/llm/llm_plugin_manager.h`:69
 - Brief: Get Plugin.
 - Parameters:
   - `name` (const std::string &): Input parameter.
 - Return: Pointer to the result.
 - Details: name Input parameter. Pointer to the result.
 
+#### `std::shared_ptr< ILLMPlugin > getPluginHandleForModel(const std::string &model_id) const`
+- Source: `include/llm/llm_plugin_manager.h`:433
+- Brief: n/a
+- Parameters:
+  - `model_id` (const std::string &): n/a
+
 #### `uint64_t getPluginOperationCount() const`
-- Source: `include/llm/llm_plugin_manager.h`:195
+- Source: `include/llm/llm_plugin_manager.h`:217
 - Brief: n/a
 - Parameters: none
 
 #### `std::string getStateStoreStatistics() const`
-- Source: `include/llm/llm_plugin_manager.h`:339
+- Source: `include/llm/llm_plugin_manager.h`:361
 - Brief: Get State Store Statistics.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `PluginStatistics getStatistics() const`
-- Source: `include/llm/llm_plugin_manager.h`:258
+- Source: `include/llm/llm_plugin_manager.h`:280
 - Brief: Return access control statistics.
 - Parameters: none
 - Return: Access control statistics.
 - Details: Access control statistics.
 
 #### `ActiveVRAMAllocator::Stats getVRAMStats() const`
-- Source: `include/llm/llm_plugin_manager.h`:278
+- Source: `include/llm/llm_plugin_manager.h`:300
 - Brief: Get VRAMStats.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `bool hasPlugin(const std::string &name) const`
-- Source: `include/llm/llm_plugin_manager.h`:91
+- Source: `include/llm/llm_plugin_manager.h`:94
 - Brief: Has Plugin.
 - Parameters:
   - `name` (const std::string &): Input parameter.
@@ -30318,7 +33658,7 @@ Status: active
 - Details: name Input parameter. True when the operation succeeds.
 
 #### `bool ingestModel(const std::string &model_id, const std::string &data)`
-- Source: `include/llm/llm_plugin_manager.h`:187
+- Source: `include/llm/llm_plugin_manager.h`:209
 - Brief: Ingest Model.
 - Parameters:
   - `model_id` (const std::string &): Identifier of the model.
@@ -30327,7 +33667,7 @@ Status: active
 - Details: model_id Identifier of the model. data Input parameter. True when the operation succeeds. model_id Identifier of the model. data Input parameter. True when the operation succeeds. Calls: loadModel().
 
 #### `bool initializeStateStore(const SSMStateStoreConfig &config)`
-- Source: `include/llm/llm_plugin_manager.h`:305
+- Source: `include/llm/llm_plugin_manager.h`:327
 - Brief: ═══════════════════════════════════════════════════════════ SSM State Store Management (P2-D04 / P2-D05 Runtime Integration) ═══════════════════════════════════════════════════════════
 - Parameters:
   - `config` (const SSMStateStoreConfig &): Input parameter.
@@ -30338,14 +33678,14 @@ Status: active
 - Details: ═══════════════════════════════════════════════════════════════════════════ SSM State Store Management (P2-D04 / P2-D05 Runtime Integration) ═══════════════════════════════════════════════════════════════════════════ config Input parameter. True when the operation succeeds. config Input parameter. True when the operation succeeds. std::invalid_argument if an error occurs. std::runtime_error if an error occurs. Calls: lock(), spdlog::info(), empty(), std::filesystem::create_directories(), rocksdb::TransactionDB::Open(), ok(), ToString(), reset().
 
 #### `LLMPluginManager & instance()`
-- Source: `include/llm/llm_plugin_manager.h`:109
+- Source: `include/llm/llm_plugin_manager.h`:112
 - Brief: Instance.
 - Parameters: none
 - Return: Return value.
 - Details: Return value. Return value. Calls: std::call_once(), setOOMCallback(), spdlog::warn().
 
 #### `bool invalidateState(const std::string &session_id)`
-- Source: `include/llm/llm_plugin_manager.h`:327
+- Source: `include/llm/llm_plugin_manager.h`:349
 - Brief: Invalidate State.
 - Parameters:
   - `session_id` (const std::string &): Identifier of the session.
@@ -30355,28 +33695,28 @@ Status: active
 - Details: session_id Identifier of the session. True when the operation succeeds. session_id Identifier of the session. True when the operation succeeds. std::invalid_argument if an error occurs. Calls: lock(), empty(), invalidate(), spdlog::debug(), spdlog::error(), what().
 
 #### `std::vector< LoRAInfo > listLoRAs() const`
-- Source: `include/llm/llm_plugin_manager.h`:173
+- Source: `include/llm/llm_plugin_manager.h`:194
 - Brief: List Lo RAs.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `std::vector< std::string > listModels() const`
-- Source: `include/llm/llm_plugin_manager.h`:153
+- Source: `include/llm/llm_plugin_manager.h`:174
 - Brief: List Models.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `std::vector< std::string > listPlugins() const`
-- Source: `include/llm/llm_plugin_manager.h`:84
+- Source: `include/llm/llm_plugin_manager.h`:87
 - Brief: List Plugins.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `bool loadLoRA(const std::string &lora_id, const std::string &path, const std::string &base_model)`
-- Source: `include/llm/llm_plugin_manager.h`:162
+- Source: `include/llm/llm_plugin_manager.h`:183
 - Brief: Convenience wrappers for LoRA management.
 - Parameters:
   - `lora_id` (const std::string &): Identifier of the lora.
@@ -30388,7 +33728,7 @@ Status: active
 - Details: Load Lo RA. lora_id Identifier of the lora. path Input parameter. base_model Input parameter. True when the operation succeeds. lora_id Identifier of the lora. path Input parameter. base_model Input parameter. True when the operation succeeds. std::runtime_error if an error occurs. Calls: empty(), spdlog::error(), getDefaultPlugin(), lock(), std::move(), announce(), spdlog::info().
 
 #### `bool loadModel(const std::string &model_id, const std::string &path)`
-- Source: `include/llm/llm_plugin_manager.h`:143
+- Source: `include/llm/llm_plugin_manager.h`:164
 - Brief: Convenience wrappers for model management.
 - Parameters:
   - `model_id` (const std::string &): Identifier of the model.
@@ -30397,13 +33737,13 @@ Status: active
 - Details: Load Model. model_id Identifier of the model. path Input parameter. True when the operation succeeds. model_id Identifier of the model. path Input parameter. True when the operation succeeds. Calls: empty(), spdlog::error(), std::getenv(), model_root_str(), fs::canonical(), fs::path(), clear(), fs::weakly_canonical().
 
 #### `LLMPluginManager & operator=(const LLMPluginManager &)=delete`
-- Source: `include/llm/llm_plugin_manager.h`:43
+- Source: `include/llm/llm_plugin_manager.h`:46
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const LLMPluginManager &): n/a
 
 #### `std::optional< SSMStateSnapshot > recoverState(const std::string &session_id)`
-- Source: `include/llm/llm_plugin_manager.h`:320
+- Source: `include/llm/llm_plugin_manager.h`:342
 - Brief: Recover State.
 - Parameters:
   - `session_id` (const std::string &): Identifier of the session.
@@ -30413,7 +33753,7 @@ Status: active
 - Details: session_id Identifier of the session. Return value. session_id Identifier of the session. Return value. std::invalid_argument if an error occurs. Calls: lock(), empty(), resume(), spdlog::debug(), spdlog::error(), what().
 
 #### `void registerPlugin(const std::string &name, std::unique_ptr< ILLMPlugin > plugin)`
-- Source: `include/llm/llm_plugin_manager.h`:50
+- Source: `include/llm/llm_plugin_manager.h`:53
 - Brief: Register Plugin.
 - Parameters:
   - `name` (const std::string &): Input parameter.
@@ -30423,7 +33763,7 @@ Status: active
 - Details: name Input parameter. plugin Input parameter. name Input parameter. plugin Input parameter. std::invalid_argument if an error occurs. Calls: lock(), find(), end(), spdlog::warn(), std::move(), fetch_add(), empty(), spdlog::info().
 
 #### `void setAdapterPublisher(distributed_knowledge::GossipAdapterPublisher *publisher, std::string local_shard_id="")`
-- Source: `include/llm/llm_plugin_manager.h`:295
+- Source: `include/llm/llm_plugin_manager.h`:317
 - Brief: Set Adapter Publisher.
 - Parameters:
   - `publisher` (distributed_knowledge::GossipAdapterPublisher *): Input/output parameter.
@@ -30431,14 +33771,14 @@ Status: active
 - Details: publisher Input/output parameter. local_shard_id Identifier of the local shard.
 
 #### `void setCancelSessionCallback(CancelSessionCallback cb)`
-- Source: `include/llm/llm_plugin_manager.h`:288
+- Source: `include/llm/llm_plugin_manager.h`:310
 - Brief: Set Cancel Session Callback.
 - Parameters:
   - `cb` (CancelSessionCallback): Input parameter.
 - Details: ═══════════════════════════════════════════════════════════ MSW: MetricsServer Admin Callback Wiring ═══════════════════════════════════════════════════════════ cb Input parameter.
 
 #### `void setDefaultPlugin(const std::string &name)`
-- Source: `include/llm/llm_plugin_manager.h`:78
+- Source: `include/llm/llm_plugin_manager.h`:81
 - Brief: Set Default Plugin.
 - Parameters:
   - `name` (const std::string &): Input parameter.
@@ -30447,7 +33787,7 @@ Status: active
 - Details: name Input parameter. name Input parameter. std::invalid_argument if an error occurs. Calls: lock(), find(), end(), spdlog::info().
 
 #### `bool unloadLoRA(const std::string &lora_id)`
-- Source: `include/llm/llm_plugin_manager.h`:168
+- Source: `include/llm/llm_plugin_manager.h`:189
 - Brief: Unload Lo RA.
 - Parameters:
   - `lora_id` (const std::string &): Identifier of the lora.
@@ -30457,7 +33797,7 @@ Status: active
 - Details: lora_id Identifier of the lora. True when the operation succeeds. lora_id Identifier of the lora. True when the operation succeeds. std::runtime_error if an error occurs. Calls: getDefaultPlugin(), lock(), std::move(), announce(), spdlog::info().
 
 #### `void unloadModel(const std::string &model_id)`
-- Source: `include/llm/llm_plugin_manager.h`:148
+- Source: `include/llm/llm_plugin_manager.h`:169
 - Brief: Unload Model.
 - Parameters:
   - `model_id` (const std::string &): Identifier of the model.
@@ -30466,21 +33806,21 @@ Status: active
 - Details: model_id Identifier of the model. model_id Identifier of the model. std::runtime_error if an error occurs. Calls: empty(), lock(), find(), end(), free(), erase(), getDefaultPluginLocked().
 
 #### `void unregisterPlugin(const std::string &name)`
-- Source: `include/llm/llm_plugin_manager.h`:59
+- Source: `include/llm/llm_plugin_manager.h`:62
 - Brief: Unregister Plugin.
 - Parameters:
   - `name` (const std::string &): Input parameter.
 - Details: name Input parameter. name Input parameter. Calls: lock(), find(), end(), spdlog::warn(), clear(), empty(), spdlog::info(), erase().
 
 #### `void wireMetricsServerCallbacks(monitoring::MetricsServer &server)`
-- Source: `include/llm/llm_plugin_manager.h`:294
+- Source: `include/llm/llm_plugin_manager.h`:316
 - Brief: Wire Metrics Server Callbacks.
 - Parameters:
   - `server` (monitoring::MetricsServer &): Input/output parameter.
 - Details: server Input/output parameter.
 
 #### `~LLMPluginManager() noexcept`
-- Source: `include/llm/llm_plugin_manager.h`:39
+- Source: `include/llm/llm_plugin_manager.h`:42
 - Brief: n/a
 - Parameters: none
 
@@ -30666,19 +34006,19 @@ Status: active
 ### themis::llm::LLMResponseCache
 
 #### `LLMResponseCache(LLMResponseCache &&) noexcept=default`
-- Source: `include/llm/llm_response_cache.h`:102
+- Source: `include/llm/llm_response_cache.h`:107
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMResponseCache &&): n/a
 
 #### `LLMResponseCache(const LLMResponseCache &)=delete`
-- Source: `include/llm/llm_response_cache.h`:100
+- Source: `include/llm/llm_response_cache.h`:105
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const LLMResponseCache &): n/a
 
 #### `LLMResponseCache(const std::string &cache_name, const Config &config)`
-- Source: `include/llm/llm_response_cache.h`:96
+- Source: `include/llm/llm_response_cache.h`:101
 - Brief: LLMResponse Cache.
 - Parameters:
   - `cache_name` (const std::string &): Name of the cache.
@@ -30687,13 +34027,13 @@ Status: active
 - Details: cache_name Name of the cache. config Input parameter. Return value.
 
 #### `void clear()`
-- Source: `include/llm/llm_response_cache.h`:129
+- Source: `include/llm/llm_response_cache.h`:134
 - Brief: Clear.
 - Parameters: none
 - Details: Calls: lock(), shutdown(), init(), store(), recordCacheSize().
 
 #### `std::vector< float > generateEmbedding(const std::string &prompt) const`
-- Source: `include/llm/llm_response_cache.h`:174
+- Source: `include/llm/llm_response_cache.h`:179
 - Brief: Generate Embedding.
 - Parameters:
   - `prompt` (const std::string &): Input parameter.
@@ -30701,7 +34041,7 @@ Status: active
 - Details: prompt Input parameter. Return value.
 
 #### `std::vector< float > generateSimpleEmbedding(const std::string &prompt) const`
-- Source: `include/llm/llm_response_cache.h`:181
+- Source: `include/llm/llm_response_cache.h`:186
 - Brief: Generate Simple Embedding.
 - Parameters:
   - `prompt` (const std::string &): Input parameter.
@@ -30709,7 +34049,7 @@ Status: active
 - Details: prompt Input parameter. Return value.
 
 #### `std::optional< InferenceResponse > get(const std::string &prompt)`
-- Source: `include/llm/llm_response_cache.h`:117
+- Source: `include/llm/llm_response_cache.h`:122
 - Brief: Get.
 - Parameters:
   - `prompt` (const std::string &): Input parameter.
@@ -30717,14 +34057,14 @@ Status: active
 - Details: prompt Input parameter. Return value. prompt Input parameter. Return value. Calls: std::chrono::high_resolution_clock::now(), lock(), std::to_string(), hasher(), find(), end(), isExpired(), count().
 
 #### `CacheStatistics getStatistics() const`
-- Source: `include/llm/llm_response_cache.h`:135
+- Source: `include/llm/llm_response_cache.h`:140
 - Brief: Return access control statistics.
 - Parameters: none
 - Return: Access control statistics.
 - Details: Access control statistics.
 
 #### `size_t invalidate(const std::string &pattern)`
-- Source: `include/llm/llm_response_cache.h`:124
+- Source: `include/llm/llm_response_cache.h`:129
 - Brief: Invalidate.
 - Parameters:
   - `pattern` (const std::string &): Input parameter.
@@ -30732,7 +34072,7 @@ Status: active
 - Details: pattern Input parameter. Return value. pattern Input parameter. Return value. Calls: lock(), regex_pattern(), begin(), end(), std::regex_search(), removeByPk(), erase(), store().
 
 #### `bool isExpired(const CachedEntry &entry) const`
-- Source: `include/llm/llm_response_cache.h`:188
+- Source: `include/llm/llm_response_cache.h`:193
 - Brief: Is Expired.
 - Parameters:
   - `entry` (const CachedEntry &): Input parameter.
@@ -30740,19 +34080,19 @@ Status: active
 - Details: entry Input parameter. True when the operation succeeds.
 
 #### `LLMResponseCache & operator=(LLMResponseCache &&) noexcept=default`
-- Source: `include/llm/llm_response_cache.h`:103
+- Source: `include/llm/llm_response_cache.h`:108
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMResponseCache &&): n/a
 
 #### `LLMResponseCache & operator=(const LLMResponseCache &)=delete`
-- Source: `include/llm/llm_response_cache.h`:101
+- Source: `include/llm/llm_response_cache.h`:106
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const LLMResponseCache &): n/a
 
 #### `void put(const std::string &prompt, const InferenceResponse &response)`
-- Source: `include/llm/llm_response_cache.h`:110
+- Source: `include/llm/llm_response_cache.h`:115
 - Brief: Put.
 - Parameters:
   - `prompt` (const std::string &): Input parameter.
@@ -30760,37 +34100,37 @@ Status: active
 - Details: prompt Input parameter. response Input parameter. prompt Input parameter. response Input parameter. Calls: lock(), generateEmbedding(), empty(), THEMIS_WARN(), std::to_string(), hasher(), setPrimaryKey(), setField().
 
 #### `void setMetricsCollector(monitoring::LLMMetricsCollector *collector)`
-- Source: `include/llm/llm_response_cache.h`:142
+- Source: `include/llm/llm_response_cache.h`:147
 - Brief: Set Metrics Collector.
 - Parameters:
   - `collector` (monitoring::LLMMetricsCollector *): Input/output parameter.
 - Details: collector Input/output parameter. Implements setMetricsCollector without additional internal calls.
 
 #### `~LLMResponseCache()`
-- Source: `include/llm/llm_response_cache.h`:97
+- Source: `include/llm/llm_response_cache.h`:102
 - Brief: n/a
 - Parameters: none
 
 ### themis::llm::LLMResponseCache::CacheStatistics
 
 #### `CacheStatistics()`
-- Source: `include/llm/llm_response_cache.h`:72
+- Source: `include/llm/llm_response_cache.h`:77
 - Brief: n/a
 - Parameters: none
 
 #### `CacheStatistics(const CacheStatistics &other)`
-- Source: `include/llm/llm_response_cache.h`:75
+- Source: `include/llm/llm_response_cache.h`:80
 - Brief: n/a
 - Parameters:
   - `other` (const CacheStatistics &): n/a
 
 #### `double getHitRate() const`
-- Source: `include/llm/llm_response_cache.h`:62
+- Source: `include/llm/llm_response_cache.h`:67
 - Brief: n/a
 - Parameters: none
 
 #### `CacheStatistics & operator=(const CacheStatistics &other)`
-- Source: `include/llm/llm_response_cache.h`:81
+- Source: `include/llm/llm_response_cache.h`:86
 - Brief: n/a
 - Parameters:
   - `other` (const CacheStatistics &): n/a
@@ -31164,21 +34504,22 @@ Status: active
 ### themis::llm::LlamaWrapper
 
 #### `LlamaWrapper(const Config &config)`
-- Source: `include/llm/llama_wrapper.h`:230
+- Source: `include/llm/llama_wrapper.h`:253
 - Brief: Llama Wrapper.
 - Parameters:
   - `config` (const Config &): Input parameter.
-- Return: Return value.
-- Details: config Input parameter. Return value.
+- Throws:
+  - std::invalid_argument: if the response cache is enabled or the configuration is otherwise invalid.
+- Details: config Input parameter. std::invalid_argument if the response cache is enabled or the configuration is otherwise invalid.
 
 #### `LlamaWrapper(const LlamaWrapper &)=delete`
-- Source: `include/llm/llama_wrapper.h`:234
+- Source: `include/llm/llama_wrapper.h`:257
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const LlamaWrapper &): n/a
 
 #### `std::string calculateModelChecksum(const std::string &file_path)`
-- Source: `include/llm/llama_wrapper.h`:283
+- Source: `include/llm/llama_wrapper.h`:301
 - Brief: Calculate Model Checksum.
 - Parameters:
   - `file_path` (const std::string &): Path to the file.
@@ -31186,7 +34527,7 @@ Status: active
 - Details: file_path Path to the file. Return value. file_path Path to the file. Return value. Calls: themis::utils::calculateSHA256().
 
 #### `size_t cleanupTempModels(int days_old=7)`
-- Source: `include/llm/llama_wrapper.h`:268
+- Source: `include/llm/llama_wrapper.h`:286
 - Brief: Cleanup Temp Models.
 - Parameters:
   - `days_old` (int): Input parameter.
@@ -31194,31 +34535,33 @@ Status: active
 - Details: days_old Input parameter. Return value. Calls: std::filesystem::temp_directory_path(), std::filesystem::exists(), spdlog::debug(), string(), std::filesystem::file_time_type::clock::now(), std::chrono::hours(), std::filesystem::directory_iterator(), is_regular_file().
 
 #### `void clearPrefixCache()`
-- Source: `include/llm/llama_wrapper.h`:399
+- Source: `include/llm/llama_wrapper.h`:525
 - Brief: Clear Prefix Cache.
 - Parameters: none
 - Details: Calls: lock(), get(), clear(), spdlog::info().
 
 #### `void clearStateHistory()`
-- Source: `include/llm/llama_wrapper.h`:373
+- Source: `include/llm/llama_wrapper.h`:499
 - Brief: Clear State History.
 - Parameters: none
 - Details: Calls: lock(), clear().
 
 #### `std::vector< std::vector< float > > computeTargetLogitsForTokens(const InferenceRequest &request, const std::vector< int > &draft_token_ids)`
-- Source: `include/llm/llama_wrapper.h`:320
-- Brief: Compute Target Logits For Tokens.
+- Source: `include/llm/llama_wrapper.h`:422
+- Brief: Evaluate a prompt and draft tokens with the target model.
 - Parameters:
   - `request` (const InferenceRequest &): Input parameter.
   - `draft_token_ids` (const std::vector< int > &): Input parameter.
-- Return: Return value.
+- Return: Logit rows for the prompt's final position and each draft token.
 - Throws:
+  - std::invalid_argument: if the prompt exceeds loaded limits or a draft token is outside the target vocabulary.
+  - std::runtime_error: if model loading or decoding fails.
   - std::runtime_error: if an error occurs.
   - std::invalid_argument: if an error occurs.
-- Details: request Input parameter. draft_token_ids Input parameter. Return value. std::runtime_error if an error occurs. std::invalid_argument if an error occurs. Calls: lock(), empty(), get(), getOrLoadModelShared(), tokenizeInternal(), llama_get_memory(), llama_memory_seq_rm(), llama_batch_get_one().
+- Details: Compute Target Logits For Tokens. request Request whose tokenized prompt must fit the loaded context and batch limits. draft_token_ids Token IDs from the target vocabulary; each ID must be in range. An empty list returns prompt logits only. Logit rows for the prompt's final position and each draft token. std::invalid_argument if the prompt exceeds loaded limits or a draft token is outside the target vocabulary. std::runtime_error if model loading or decoding fails. Clears the target context's KV memory before evaluating the prompt. request Input parameter. draft_token_ids Input parameter. Return value. std::runtime_error if an error occurs. std::invalid_argument if an error occurs. Calls: lock(), empty(), get(), getOrLoadModelShared(), tokenizeInternal(), llama_get_memory(), llama_memory_seq_rm(), llama_batch_get_one().
 
 #### `std::string detokenizeInternal(llama_context *ctx, const std::vector< llama_token > &tokens)`
-- Source: `include/llm/llama_wrapper.h`:652
+- Source: `include/llm/llama_wrapper.h`:765
 - Brief: Detokenize Internal.
 - Parameters:
   - `ctx` (llama_context *): Input/output parameter.
@@ -31229,17 +34572,46 @@ Status: active
 - Details: ctx Input/output parameter. tokens Input parameter. Return value. ctx Input/output parameter. tokens Input parameter. Return value. std::runtime_error if an error occurs. Calls: llama_get_model(), llama_model_get_vocab(), reserve(), size(), llama_token_to_piece(), append().
 
 #### `std::vector< float > embed(const std::string &text) override`
-- Source: `include/llm/llama_wrapper.h`:339
-- Brief: Embed.
+- Source: `include/llm/llama_wrapper.h`:451
+- Brief: Computes a normalized embedding from the final output token's hidden state.
 - Parameters:
   - `text` (const std::string &): Input parameter.
-- Return: Return value.
+- Return: L2-normalized embedding; throws if the model, context, or output is unavailable.
 - Throws:
+  - std::invalid_argument: if tokenized input exceeds the loaded context or batch limit.
+  - std::runtime_error: if model loading, decoding, or embedding retrieval fails, or if the resulting embedding is zero or non-finite.
   - std::runtime_error: if an error occurs.
-- Details: text Input parameter. Return value. std::runtime_error if an error occurs. Calls: lock(), empty(), spdlog::debug(), length(), get(), getOrLoadModelShared(), tokenizeInternal(), llama_batch_get_one().
+- Details: Embed. text Text to evaluate; empty text may tokenize to the model's BOS token. L2-normalized embedding; throws if the model, context, or output is unavailable. std::invalid_argument if tokenized input exceeds the loaded context or batch limit. std::runtime_error if model loading, decoding, or embedding retrieval fails, or if the resulting embedding is zero or non-finite. Temporarily enables embedding extraction and clears context memory before and after evaluation. Outputs from previous first-token extraction must not be mixed with these vectors. text Input parameter. Return value. std::runtime_error if an error occurs. Calls: lock(), empty(), spdlog::debug(), length(), get(), getOrLoadModelShared(), tokenizeInternal(), llama_batch_get_one().
+
+#### `IdentifiedEmbedding embedIdentified(const std::string &text)`
+- Source: `include/llm/llama_wrapper.h`:461
+- Brief: Computes a vector and the identity of the exact model used.
+- Parameters:
+  - `text` (const std::string &): Non-empty input within the model's context and batch limits.
+- Return: L2-normalized vector and content/algorithm identity.
+- Throws:
+  - std::runtime_error: if model identity or embedding is unavailable.
+  - std::invalid_argument: if input exceeds the context or batch limit.
+- Details: text Non-empty input within the model's context and batch limits. L2-normalized vector and content/algorithm identity. std::runtime_error if model identity or embedding is unavailable. std::invalid_argument if input exceeds the context or batch limit. Model files must remain immutable while loaded. Calls serialize with model changes.
+
+#### `std::vector< float > embedLocked(const std::string &text, std::string *model_id)`
+- Source: `include/llm/llama_wrapper.h`:575
+- Brief: n/a
+- Parameters:
+  - `text` (const std::string &): n/a
+  - `model_id` (std::string *): n/a
+
+#### `std::optional< InferenceMemoryEstimate > estimatePeakInferenceVram(const InferenceRequest &request, InferenceWorkload workload) const override`
+- Source: `include/llm/llama_wrapper.h`:470
+- Brief: Report a conservative peak incremental VRAM upper bound for one operation.
+- Parameters:
+  - `request` (const InferenceRequest &): Effective inference request; embedding callers set prompt to the text.
+  - `workload` (InferenceWorkload): Operation whose transient device memory must be reserved.
+- Return: Device identity, request peak reservation, and configured inference headroom; nullopt means the backend cannot safely estimate the operation.
+- Details: request Effective inference request; embedding callers set prompt to the text. workload Operation whose transient device memory must be reserved. Device identity, request peak reservation, and configured inference headroom; nullopt means the backend cannot safely estimate the operation. GPU-backed dispatch fails closed when this estimate is unavailable or invalid. The budget excludes resident model/adapter memory.
 
 #### `std::vector< uint8_t > exportLoRA(const std::string &lora_id) override`
-- Source: `include/llm/llama_wrapper.h`:379
+- Source: `include/llm/llama_wrapper.h`:505
 - Brief: ═══════════════════════════════════════════════════════════ Distributed Features ═══════════════════════════════════════════════════════════
 - Parameters:
   - `lora_id` (const std::string &): Identifier of the lora.
@@ -31247,7 +34619,7 @@ Status: active
 - Details: lora_id Identifier of the lora. Return value. Calls: lock(), spdlog::info(), get(), spdlog::warn().
 
 #### `std::string extractModelId(const std::string &model_path)`
-- Source: `include/llm/llama_wrapper.h`:543
+- Source: `include/llm/llama_wrapper.h`:656
 - Brief: Extract Model Id.
 - Parameters:
   - `model_path` (const std::string &): Path to the model.
@@ -31255,7 +34627,7 @@ Status: active
 - Details: model_path Path to the model. Return value. model_path Path to the model. Return value. Calls: p(), stem(), string().
 
 #### `std::string formatAlpaca(const std::vector< ChatMessage > &messages)`
-- Source: `include/llm/llama_wrapper.h`:690
+- Source: `include/llm/llama_wrapper.h`:803
 - Brief: Format Alpaca.
 - Parameters:
   - `messages` (const std::vector< ChatMessage > &): Input parameter.
@@ -31263,7 +34635,7 @@ Status: active
 - Details: messages Input parameter. Return value. messages Input parameter. Return value. Calls: str().
 
 #### `json formatAsJsonMarkdown(const InferenceResponse &response)`
-- Source: `include/llm/llama_wrapper.h`:713
+- Source: `include/llm/llama_wrapper.h`:826
 - Brief: Format As Json Markdown.
 - Parameters:
   - `response` (const InferenceResponse &): Input parameter.
@@ -31271,7 +34643,7 @@ Status: active
 - Details: response Input parameter. Return value. response Input parameter. Return value. Calls: empty().
 
 #### `json formatAsMCPResponse(const InferenceResponse &response)`
-- Source: `include/llm/llama_wrapper.h`:699
+- Source: `include/llm/llama_wrapper.h`:812
 - Brief: ═══════════════════════════════════════════════════════════ Output Formatting Helpers (MCP, SSE, AQL) ═══════════════════════════════════════════════════════════
 - Parameters:
   - `response` (const InferenceResponse &): Input parameter.
@@ -31279,7 +34651,7 @@ Status: active
 - Details: response Input parameter. Return value. response Input parameter. Return value. Calls: empty(), has_value(), value().
 
 #### `std::string formatAsSSE(const InferenceResponse &response)`
-- Source: `include/llm/llama_wrapper.h`:706
+- Source: `include/llm/llama_wrapper.h`:819
 - Brief: Format As SSE.
 - Parameters:
   - `response` (const InferenceResponse &): Input parameter.
@@ -31287,15 +34659,15 @@ Status: active
 - Details: response Input parameter. Return value. response Input parameter. Return value. Calls: formatAsMCPResponse(), dump().
 
 #### `std::string formatChatML(const std::vector< ChatMessage > &messages)`
-- Source: `include/llm/llama_wrapper.h`:672
-- Brief: Chat formatting helpers (implementation details)
+- Source: `include/llm/llama_wrapper.h`:785
+- Brief: Chat formatting helpers (implementation details).
 - Parameters:
   - `messages` (const std::vector< ChatMessage > &): Input parameter.
 - Return: Return value.
 - Details: Format Chat ML. messages Input parameter. Return value. messages Input parameter. Return value. Calls: str().
 
 #### `std::string formatChatMessages(const std::vector< ChatMessage > &messages, ChatFormat format=ChatFormat::ChatML)`
-- Source: `include/llm/llama_wrapper.h`:443
+- Source: `include/llm/llama_wrapper.h`:569
 - Brief: ═══════════════════════════════════════════════════════════ Chat Formatting Methods ═══════════════════════════════════════════════════════════
 - Parameters:
   - `messages` (const std::vector< ChatMessage > &): Input parameter.
@@ -31304,26 +34676,15 @@ Status: active
 - Details: messages Input parameter. format Input parameter. Return value. Calls: formatChatML(), formatLlama2(), formatVicuna(), formatAlpaca().
 
 #### `std::string formatLlama2(const std::vector< ChatMessage > &messages)`
-- Source: `include/llm/llama_wrapper.h`:678
+- Source: `include/llm/llama_wrapper.h`:791
 - Brief: Format Llama2.
 - Parameters:
   - `messages` (const std::vector< ChatMessage > &): Input parameter.
 - Return: Return value.
 - Details: messages Input parameter. Return value. messages Input parameter. Return value. Calls: empty(), str().
 
-#### `std::string formatPromptForRAG(const RAGContext &rag_context, const InferenceRequest &request)`
-- Source: `include/llm/llama_wrapper.h`:527
-- Brief: Format Prompt For RAG.
-- Parameters:
-  - `rag_context` (const RAGContext &): Input parameter.
-  - `request` (const InferenceRequest &): Input parameter.
-- Return: Return value.
-- Throws:
-  - std::invalid_argument: if an error occurs.
-- Details: ═══════════════════════════════════════════════════════════ Helper Methods ═══════════════════════════════════════════════════════════ rag_context Input parameter. request Input parameter. Return value. rag_context Input parameter. request Input parameter. Return value. std::invalid_argument if an error occurs. Calls: sanitizePromptText(), size(), str().
-
 #### `std::string formatStreamTokenAsSSE(const std::string &token, const std::string &request_id="")`
-- Source: `include/llm/llama_wrapper.h`:715
+- Source: `include/llm/llama_wrapper.h`:828
 - Brief: Format Stream Token As SSE.
 - Parameters:
   - `token` (const std::string &): Input parameter.
@@ -31332,48 +34693,63 @@ Status: active
 - Details: token Input parameter. request_id Identifier of the request. Return value. Calls: empty(), dump().
 
 #### `std::string formatVicuna(const std::vector< ChatMessage > &messages)`
-- Source: `include/llm/llama_wrapper.h`:684
+- Source: `include/llm/llama_wrapper.h`:797
 - Brief: Format Vicuna.
 - Parameters:
   - `messages` (const std::vector< ChatMessage > &): Input parameter.
 - Return: Return value.
 - Details: messages Input parameter. Return value. messages Input parameter. Return value. Calls: str().
 
+#### `CausalLmForwardBatch forwardCausalBatchForTraining(const std::vector< int > &token_ids)`
+- Source: `include/llm/llama_wrapper.h`:406
+- Brief: Run a frozen causal model and return per-token hidden states and logits for training.
+- Parameters:
+  - `token_ids` (const std::vector< int > &): Non-empty token sequence from this model's vocabulary; length must fit the loaded context and batch limits.
+- Return: Final-layer activations and base logits in token order, before any adapter update.
+- Throws:
+  - std::invalid_argument: for empty, out-of-vocabulary, or oversized token sequences.
+  - std::runtime_error: if the model/context is unavailable or llama.cpp decode fails.
+- Details: token_ids Non-empty token sequence from this model's vocabulary; length must fit the loaded context and batch limits. Final-layer activations and base logits in token order, before any adapter update. std::invalid_argument for empty, out-of-vocabulary, or oversized token sequences. std::runtime_error if the model/context is unavailable or llama.cpp decode fails. Serializes access with inference on this wrapper and clears the KV memory before and after evaluation. It does not update base-model weights.
+
 #### `InferenceResponse generate(const InferenceRequest &request) override`
-- Source: `include/llm/llama_wrapper.h`:307
-- Brief: ═══════════════════════════════════════════════════════════ Inference ═══════════════════════════════════════════════════════════
+- Source: `include/llm/llama_wrapper.h`:370
+- Brief: Generate a completion for a sanitized request.
 - Parameters:
   - `request` (const InferenceRequest &): Input parameter.
-- Return: Return value.
+- Return: Inference result; adapter-binding failures may be represented as a failed result.
 - Throws:
+  - std::invalid_argument: if prompt processing is rejected or the prompt exceeds either loaded token limit.
+  - std::runtime_error: if model loading or inference fails.
   - std::invalid_argument: if an error occurs.
   - std::runtime_error: if an error occurs.
-- Details: request Input parameter. Return value. std::invalid_argument if an error occurs. std::runtime_error if an error occurs. Calls: lock(), sanitizePromptText(), recordInferenceFailure(), empty(), std::move(), spdlog::info(), stateToString(), unlock().
+- Details: ═══════════════════════════════════════════════════════════ Inference ═══════════════════════════════════════════════════════════ request Request whose tokenized prompt must fit both the loaded context and batch limits. Inference result; adapter-binding failures may be represented as a failed result. std::invalid_argument if prompt processing is rejected or the prompt exceeds either loaded token limit. std::runtime_error if model loading or inference fails. request Input parameter. Return value. std::invalid_argument if an error occurs. std::runtime_error if an error occurs. Calls: lock(), sanitizePromptText(), recordInferenceFailure(), empty(), std::move(), spdlog::info(), stateToString(), unlock().
 
 #### `DraftTokensResult generateDraftTokens(const InferenceRequest &request, size_t k, size_t vocab_size_hint) override`
-- Source: `include/llm/llama_wrapper.h`:309
-- Brief: Generate Draft Tokens.
+- Source: `include/llm/llama_wrapper.h`:385
+- Brief: Generate draft token IDs and their logits from the loaded model.
 - Parameters:
   - `request` (const InferenceRequest &): Input parameter.
   - `k` (size_t): Input parameter.
   - `vocab_size_hint` (size_t): Input parameter.
-- Return: Return value.
+- Return: Draft token IDs and corresponding model logits.
 - Throws:
+  - std::invalid_argument: if k is zero or the prompt exceeds a loaded token limit.
+  - std::runtime_error: if model loading or decoding fails.
   - std::invalid_argument: if an error occurs.
   - std::runtime_error: if an error occurs.
-- Details: request Input parameter. k Input parameter. vocab_size_hint Input parameter. Return value. std::invalid_argument if an error occurs. std::runtime_error if an error occurs. Calls: lock(), empty(), get(), getOrLoadModelShared(), tokenizeInternal(), llama_get_memory(), llama_memory_seq_rm(), llama_batch_get_one().
+- Details: Generate Draft Tokens. request Request whose tokenized prompt must fit the loaded context and batch limits. k Number of draft tokens to produce; must be greater than zero. vocab_size_hint Expected vocabulary size; a mismatch is ignored in favor of the loaded model's vocabulary. Draft token IDs and corresponding model logits. std::invalid_argument if k is zero or the prompt exceeds a loaded token limit. std::runtime_error if model loading or decoding fails. Clears the model context's KV memory before evaluating the prompt. request Input parameter. k Input parameter. vocab_size_hint Input parameter. Return value. std::invalid_argument if an error occurs. std::runtime_error if an error occurs. Calls: lock(), empty(), get(), getOrLoadModelShared(), tokenizeInternal(), llama_get_memory(), llama_memory_seq_rm(), llama_batch_get_one().
 
 #### `InferenceResponse generateRAG(const RAGContext &rag_context, const InferenceRequest &request) override`
-- Source: `include/llm/llama_wrapper.h`:325
+- Source: `include/llm/llama_wrapper.h`:427
 - Brief: Generate RAG.
 - Parameters:
   - `rag_context` (const RAGContext &): Input parameter.
   - `request` (const InferenceRequest &): Input parameter.
 - Return: Return value.
-- Details: rag_context Input parameter. request Input parameter. Return value. Calls: spdlog::debug(), size(), formatPromptForRAG(), generate().
+- Details: rag_context Input parameter. request Input parameter. Return value. Uses the same budgeted request preparation as LlamaCppPlugin.
 
 #### `InferenceResponse generateRegular(const InferenceRequest &request)`
-- Source: `include/llm/llama_wrapper.h`:598
+- Source: `include/llm/llama_wrapper.h`:711
 - Brief: Generate Regular.
 - Parameters:
   - `request` (const InferenceRequest &): Input parameter.
@@ -31383,7 +34759,7 @@ Status: active
 - Details: request Input parameter. Return value. request Input parameter. Return value. std::runtime_error if an error occurs. Calls: std::chrono::high_resolution_clock::now(), get(), getOrLoadModelShared(), empty(), spdlog::info(), spdlog::warn(), isLoRALoaded(), applyLoRA().
 
 #### `InferenceResponse generateSpeculative(const InferenceRequest &request)`
-- Source: `include/llm/llama_wrapper.h`:592
+- Source: `include/llm/llama_wrapper.h`:705
 - Brief: Generate Speculative.
 - Parameters:
   - `request` (const InferenceRequest &): Input parameter.
@@ -31393,34 +34769,41 @@ Status: active
 - Details: request Input parameter. Return value. request Input parameter. Return value. std::runtime_error if an error occurs. Calls: std::chrono::high_resolution_clock::now(), get(), getOrLoadModelShared(), spdlog::warn(), generateRegular(), empty(), spdlog::info(), isLoRALoaded().
 
 #### `std::optional< ContinuousBatchScheduler::Stats > getBatchSchedulerStats() const`
-- Source: `include/llm/llama_wrapper.h`:441
+- Source: `include/llm/llama_wrapper.h`:567
 - Brief: Get Batch Scheduler Stats.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `LLMCapabilities getCapabilities() const override`
-- Source: `include/llm/llama_wrapper.h`:345
+- Source: `include/llm/llama_wrapper.h`:467
 - Brief: n/a
 - Parameters: none
 
+#### `std::string getLoadedModelFingerprint() const`
+- Source: `include/llm/llama_wrapper.h`:314
+- Brief: Get the SHA-256 fingerprint captured for the currently loaded base model.
+- Parameters: none
+- Return: The loaded model fingerprint, or an empty string if no loaded model has a verifiable fingerprint.
+- Details: The loaded model fingerprint, or an empty string if no loaded model has a verifiable fingerprint. The fingerprint is captured from the model loader's actual file when the model is loaded; it is not recomputed from a potentially changed file.
+
 #### `json getMemoryStats() const override`
-- Source: `include/llm/llama_wrapper.h`:347
+- Source: `include/llm/llama_wrapper.h`:473
 - Brief: n/a
 - Parameters: none
 
 #### `std::optional< ModelInfo > getModelInfo() const override`
-- Source: `include/llm/llama_wrapper.h`:285
+- Source: `include/llm/llama_wrapper.h`:303
 - Brief: n/a
 - Parameters: none
 
 #### `std::string getName() const`
-- Source: `include/llm/llama_wrapper.h`:387
+- Source: `include/llm/llama_wrapper.h`:513
 - Brief: n/a
 - Parameters: none
 
 #### `std::shared_ptr< Grammar > getOrCreateGrammar(const InferenceRequest &request)`
-- Source: `include/llm/llama_wrapper.h`:568
+- Source: `include/llm/llama_wrapper.h`:681
 - Brief: Get Or Create Grammar.
 - Parameters:
   - `request` (const InferenceRequest &): Input parameter.
@@ -31428,19 +34811,19 @@ Status: active
 - Details: request Input parameter. Return value. request Input parameter. Return value. Calls: has_value(), empty(), spdlog::warn(), value(), length(), std::to_string(), find(), end().
 
 #### `json getPerformanceStats() const override`
-- Source: `include/llm/llama_wrapper.h`:349
+- Source: `include/llm/llama_wrapper.h`:475
 - Brief: n/a
 - Parameters: none
 
 #### `std::optional< PrefixCacheStatistics > getPrefixCacheStats() const`
-- Source: `include/llm/llama_wrapper.h`:394
+- Source: `include/llm/llama_wrapper.h`:520
 - Brief: ═══════════════════════════════════════════════════════════ Cache Management (Optional Features) ═══════════════════════════════════════════════════════════
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `float getProbability(float *logits, llama_token token, int32_t n_vocab)`
-- Source: `include/llm/llama_wrapper.h`:606
+- Source: `include/llm/llama_wrapper.h`:719
 - Brief: Get Probability.
 - Parameters:
   - `logits` (float *): Input/output parameter.
@@ -31450,14 +34833,14 @@ Status: active
 - Details: logits Input/output parameter. token Input parameter. n_vocab Input parameter. Return value. logits Input/output parameter. token Input parameter. n_vocab Input parameter. Return value. Calls: std::max(), std::exp(), std::isfinite().
 
 #### `std::optional< SpeculativeDecodingStats > getSpeculativeStats() const`
-- Source: `include/llm/llama_wrapper.h`:413
+- Source: `include/llm/llama_wrapper.h`:539
 - Brief: Get Speculative Stats.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `bool importLoRA(const std::string &lora_id, const std::vector< uint8_t > &data) override`
-- Source: `include/llm/llama_wrapper.h`:381
+- Source: `include/llm/llama_wrapper.h`:507
 - Brief: Import Lo RA.
 - Parameters:
   - `lora_id` (const std::string &): Identifier of the lora.
@@ -31466,30 +34849,30 @@ Status: active
 - Details: lora_id Identifier of the lora. data Input parameter. True when the operation succeeds. Calls: lock(), empty(), errors::logError(), get(), spdlog::warn(), spdlog::info(), size().
 
 #### `void initializeBuiltinGrammars()`
-- Source: `include/llm/llama_wrapper.h`:562
+- Source: `include/llm/llama_wrapper.h`:675
 - Brief: Grammar-related helpers (Phase 3.
 - Parameters: none
 - Details: ═══════════════════════════════════════════════════════════ Grammar-Constrained Generation (Phase 3. 2) 2) ═══════════════════════════════════════════════════════════ Calls: empty(), loadGrammarFile(), spdlog::debug(), size().
 
 #### `bool isBatchModeActive() const`
-- Source: `include/llm/llama_wrapper.h`:429
+- Source: `include/llm/llama_wrapper.h`:555
 - Brief: Is Batch Mode Active.
 - Parameters: none
 - Return: True when the operation succeeds.
 - Details: True when the operation succeeds.
 
 #### `bool isModelLoaded() const override`
-- Source: `include/llm/llama_wrapper.h`:287
+- Source: `include/llm/llama_wrapper.h`:305
 - Brief: n/a
 - Parameters: none
 
 #### `std::vector< LoRAInfo > listLoRAs() const override`
-- Source: `include/llm/llama_wrapper.h`:301
+- Source: `include/llm/llama_wrapper.h`:328
 - Brief: n/a
 - Parameters: none
 
 #### `bool loadDraftModel(const std::string &draft_path)`
-- Source: `include/llm/llama_wrapper.h`:582
+- Source: `include/llm/llama_wrapper.h`:695
 - Brief: Load Draft Model.
 - Parameters:
   - `draft_path` (const std::string &): Path to the draft.
@@ -31497,7 +34880,7 @@ Status: active
 - Details: ═══════════════════════════════════════════════════════════ Speculative Decoding Implementation (Phase 2) ═══════════════════════════════════════════════════════════ draft_path Path to the draft. True when the operation succeeds. draft_path Path to the draft. True when the operation succeeds. Calls: empty(), fs::weakly_canonical(), fs::path(), parent_path(), std::mismatch(), begin(), end(), spdlog::error().
 
 #### `std::string loadGrammarFile(const std::string &grammar_name)`
-- Source: `include/llm/llama_wrapper.h`:574
+- Source: `include/llm/llama_wrapper.h`:687
 - Brief: Load Grammar File.
 - Parameters:
   - `grammar_name` (const std::string &): Name of the grammar.
@@ -31505,7 +34888,7 @@ Status: active
 - Details: grammar_name Name of the grammar. Return value. grammar_path Path to the grammar. Return value. Calls: file(), is_open(), spdlog::warn(), rdbuf(), str(), spdlog::error(), what().
 
 #### `bool loadLoRA(const std::string &lora_id, const std::string &lora_path, float scale=1.0f) override`
-- Source: `include/llm/llama_wrapper.h`:293
+- Source: `include/llm/llama_wrapper.h`:320
 - Brief: ═══════════════════════════════════════════════════════════ LoRA Management ═══════════════════════════════════════════════════════════
 - Parameters:
   - `lora_id` (const std::string &): Identifier of the lora.
@@ -31515,7 +34898,7 @@ Status: active
 - Details: lora_id Identifier of the lora. lora_path Path to the lora. scale Input parameter. True when the operation succeeds. Calls: lock(), empty(), errors::logError(), spdlog::info(), get(), spdlog::warn().
 
 #### `bool loadModel(const std::string &model_path, const json &config={}) override`
-- Source: `include/llm/llama_wrapper.h`:255
+- Source: `include/llm/llama_wrapper.h`:273
 - Brief: Load Model.
 - Parameters:
   - `model_path` (const std::string &): Path to the model.
@@ -31524,7 +34907,7 @@ Status: active
 - Details: model_path Path to the model. config Input parameter. True when the operation succeeds. Calls: lock(), transitionToState(), spdlog::info(), std::chrono::high_resolution_clock::now(), extractModelId(), is_object(), json::object(), value().
 
 #### `bool loadModelFromThemisDB(const std::string &model_id, std::shared_ptr< LLMModelStorage > storage, std::shared_ptr< storage::BlobStorageManager > blob_manager, std::shared_ptr<::themis::security::FieldEncryption > encryption=nullptr, const json &config={})`
-- Source: `include/llm/llama_wrapper.h`:260
+- Source: `include/llm/llama_wrapper.h`:278
 - Brief: Load Model From Themis DB.
 - Parameters:
   - `model_id` (const std::string &): Identifier of the model.
@@ -31535,14 +34918,28 @@ Status: active
 - Return: True when the operation succeeds.
 - Details: model_id Identifier of the model. storage Input parameter. blob_manager Input parameter. param Input parameter. config Input parameter. True when the operation succeeds. Calls: is_object(), json::object(), spdlog::info(), spdlog::error(), loadModel(), errors::logError(), loadModelBlob(), size().
 
+#### `const MultiLoRAManager * loraManager() const noexcept`
+- Source: `include/llm/llama_wrapper.h`:354
+- Brief: Const overload of loraManager(); same lifetime and thread-safety rules.
+- Parameters: none
+- Return: Non-owning const pointer to the manager (may be nullptr).
+- Details: Returns a non-owning view of the manager owned by this wrapper. Non-owning const pointer to the manager (may be nullptr).
+
+#### `MultiLoRAManager * loraManager() noexcept`
+- Source: `include/llm/llama_wrapper.h`:347
+- Brief: Access the serving-side multi-LoRA manager (dynamic adapter hot-load, provenance verifier installation via MultiLoRAManager::setAdapterMetadataVerifier(), adapter registration).
+- Parameters: none
+- Return: Non-owning pointer to the manager; nullptr only if construction of the manager failed.
+- Details: Ownership stays with this LlamaWrapper. The manager is created in the constructor and never replaced, so the returned pointer is stable and valid for the lifetime of this wrapper; callers must not use it after the wrapper is destroyed and must not delete it. Adapter handles bound by the manager are additionally only valid while the base model they were bound to is loaded (they are re-initialised automatically after a model reload). Non-owning pointer to the manager; nullptr only if construction of the manager failed. Thread-safe: reading the pointer needs no lock, and all MultiLoRAManager public methods synchronise internally.
+
 #### `LlamaWrapper & operator=(const LlamaWrapper &)=delete`
-- Source: `include/llm/llama_wrapper.h`:235
+- Source: `include/llm/llama_wrapper.h`:258
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const LlamaWrapper &): n/a
 
 #### `llama_token sampleTokenInternal(llama_context *ctx, llama_model *model, float *logits, int32_t n_vocab, float temperature, float top_p, llama_grammar *grammar=nullptr)`
-- Source: `include/llm/llama_wrapper.h`:657
+- Source: `include/llm/llama_wrapper.h`:770
 - Brief: Sample Token Internal.
 - Parameters:
   - `ctx` (llama_context *): Input/output parameter.
@@ -31558,14 +34955,14 @@ Status: active
 - Details: ctx Input/output parameter. model Input/output parameter. logits Input/output parameter. n_vocab Input parameter. temperature Input parameter. top_p Input parameter. grammar Input/output parameter. Return value. std::runtime_error if an error occurs. Calls: reserve(), push_back(), data(), size(), themis_llama_grammar_available(), llama_grammar_sample(), spdlog::debug(), spdlog::warn().
 
 #### `void setMetricsCollector(monitoring::LLMMetricsCollector *collector)`
-- Source: `include/llm/llama_wrapper.h`:242
-- Brief: Set metrics collector (optional)
+- Source: `include/llm/llama_wrapper.h`:265
+- Brief: Set metrics collector (optional).
 - Parameters:
   - `collector` (monitoring::LLMMetricsCollector *): Input/output parameter.
 - Details: collector Input/output parameter. Implements setMetricsCollector without additional internal calls.
 
 #### `void startBatchMode()`
-- Source: `include/llm/llama_wrapper.h`:418
+- Source: `include/llm/llama_wrapper.h`:544
 - Brief: Start Batch Mode.
 - Parameters: none
 - Throws:
@@ -31573,28 +34970,28 @@ Status: active
 - Details: std::runtime_error if an error occurs. Calls: lock(), spdlog::warn(), std::min(), max(), spdlog::info(), get(), start().
 
 #### `WrapperState state() const`
-- Source: `include/llm/llama_wrapper.h`:356
+- Source: `include/llm/llama_wrapper.h`:482
 - Brief: ═══════════════════════════════════════════════════════════ State Management (Production Readiness) ═══════════════════════════════════════════════════════════
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `std::vector< StateTransition > stateHistory() const`
-- Source: `include/llm/llama_wrapper.h`:368
+- Source: `include/llm/llama_wrapper.h`:494
 - Brief: State History.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `std::string stateString() const`
-- Source: `include/llm/llama_wrapper.h`:362
+- Source: `include/llm/llama_wrapper.h`:488
 - Brief: State String.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `std::string stateToString(WrapperState state)`
-- Source: `include/llm/llama_wrapper.h`:556
+- Source: `include/llm/llama_wrapper.h`:669
 - Brief: State To String.
 - Parameters:
   - `state` (WrapperState): Input parameter.
@@ -31602,13 +34999,13 @@ Status: active
 - Details: state Input parameter. Return value. state Input parameter. Return value. Implements stateToString without additional internal calls.
 
 #### `void stopBatchMode()`
-- Source: `include/llm/llama_wrapper.h`:423
+- Source: `include/llm/llama_wrapper.h`:549
 - Brief: Stop Batch Mode.
 - Parameters: none
 - Details: Calls: lock(), spdlog::warn(), get(), stop(), spdlog::info().
 
 #### `std::string submitBatchRequest(const InferenceRequest &request, ContinuousBatchScheduler::RequestPriority priority=ContinuousBatchScheduler::RequestPriority::NORMAL, std::function< void(const InferenceResponse &)> callback=nullptr)`
-- Source: `include/llm/llama_wrapper.h`:431
+- Source: `include/llm/llama_wrapper.h`:557
 - Brief: n/a
 - Parameters:
   - `request` (const InferenceRequest &): n/a
@@ -31616,14 +35013,14 @@ Status: active
   - `callback` (std::function< void(const InferenceResponse &)>): n/a
 
 #### `void synchronizeDraftToTarget(const std::vector< llama_token > &accepted_tokens)`
-- Source: `include/llm/llama_wrapper.h`:611
+- Source: `include/llm/llama_wrapper.h`:724
 - Brief: Synchronize Draft To Target.
 - Parameters:
   - `accepted_tokens` (const std::vector< llama_token > &): Input parameter.
 - Details: accepted_tokens Input parameter. accepted_tokens Input parameter. Calls: empty(), llama_get_memory(), spdlog::warn(), llama_memory_clear(), llama_batch_get_one(), data(), size(), llama_decode().
 
 #### `std::vector< int > tokenizeForBridge(const std::string &text, bool add_bos=true)`
-- Source: `include/llm/llama_wrapper.h`:315
+- Source: `include/llm/llama_wrapper.h`:391
 - Brief: Tokenize For Bridge.
 - Parameters:
   - `text` (const std::string &): Input parameter.
@@ -31634,7 +35031,7 @@ Status: active
 - Details: text Input parameter. add_bos Input parameter. Return value. std::runtime_error if an error occurs. Calls: lock(), empty(), get(), getOrLoadModelShared(), tokenizeInternal(), reserve(), size(), push_back().
 
 #### `std::vector< llama_token > tokenizeInternal(llama_model *model, const std::string &text, bool add_bos)`
-- Source: `include/llm/llama_wrapper.h`:640
+- Source: `include/llm/llama_wrapper.h`:753
 - Brief: Internal llama.
 - Parameters:
   - `model` (llama_model *): Input/output parameter.
@@ -31646,21 +35043,21 @@ Status: active
 - Details: ═══════════════════════════════════════════════════════════ Internal Helper Methods for llama. model Input/output parameter. text Input parameter. add_bos Input parameter. Return value. cpp helper functions model Input/output parameter. text Input parameter. add_bos Input parameter. Return value. std::runtime_error if an error occurs. cpp Integration ═══════════════════════════════════════════════════════════ Calls: llama_model_get_vocab(), size(), max(), tokens(), llama_tokenize(), c_str(), data(), resize().
 
 #### `void transitionToState(WrapperState new_state, const std::string &reason)`
-- Source: `include/llm/llama_wrapper.h`:550
-- Brief: State machine helpers (Production Readiness)
+- Source: `include/llm/llama_wrapper.h`:663
+- Brief: State machine helpers (Production Readiness).
 - Parameters:
   - `new_state` (WrapperState): Input parameter.
   - `reason` (const std::string &): Input parameter.
 - Details: Transition To State. new_state Input parameter. reason Input parameter. new_state Input parameter. reason Input parameter. Calls: transition(), push_back(), size(), erase(), begin(), spdlog::info(), stateToString().
 
 #### `void unloadDraftModel()`
-- Source: `include/llm/llama_wrapper.h`:586
+- Source: `include/llm/llama_wrapper.h`:699
 - Brief: Unload Draft Model.
 - Parameters: none
-- Details: Calls: llama_free(), llama_free_model(), clear().
+- Details: Calls: llama_free(), llama_model_free(), clear().
 
 #### `bool unloadLoRA(const std::string &lora_id) override`
-- Source: `include/llm/llama_wrapper.h`:299
+- Source: `include/llm/llama_wrapper.h`:326
 - Brief: Unload Lo RA.
 - Parameters:
   - `lora_id` (const std::string &): Identifier of the lora.
@@ -31668,20 +35065,20 @@ Status: active
 - Details: lora_id Identifier of the lora. True when the operation succeeds. Calls: lock(), get().
 
 #### `void unloadModel() override`
-- Source: `include/llm/llama_wrapper.h`:270
+- Source: `include/llm/llama_wrapper.h`:288
 - Brief: Unload Model.
 - Parameters: none
 - Details: Calls: lock(), empty(), spdlog::info(), transitionToState(), unloadDraftModel(), recordModelUnloaded(), get(), spdlog::warn().
 
 #### `void updateStatistics(const InferenceResponse &response)`
-- Source: `include/llm/llama_wrapper.h`:536
+- Source: `include/llm/llama_wrapper.h`:649
 - Brief: Update Statistics.
 - Parameters:
   - `response` (const InferenceResponse &): Input parameter.
 - Details: response Input parameter. response Input parameter. Implements updateStatistics without additional internal calls.
 
 #### `void validateConfig(const Config &config)`
-- Source: `include/llm/llama_wrapper.h`:519
+- Source: `include/llm/llama_wrapper.h`:643
 - Brief: Validate Config.
 - Parameters:
   - `config` (const Config &): Input parameter.
@@ -31690,7 +35087,7 @@ Status: active
 - Details: ═══════════════════════════════════════════════════════════ Configuration Validation ═══════════════════════════════════════════════════════════ config Input parameter. config Input parameter. std::invalid_argument if an error occurs. Calls: spdlog::warn(), spdlog::info().
 
 #### `bool verifyModelIntegrity(const std::string &file_path, const std::string &expected_checksum, const std::string &checksum_type="sha256")`
-- Source: `include/llm/llama_wrapper.h`:272
+- Source: `include/llm/llama_wrapper.h`:290
 - Brief: ═══════════════════════════════════════════════════════════ Model Management ═══════════════════════════════════════════════════════════
 - Parameters:
   - `file_path` (const std::string &): Path to the file.
@@ -31700,7 +35097,7 @@ Status: active
 - Details: file_path Path to the file. expected_checksum Input parameter. checksum_type Input parameter. True when the operation succeeds. Calls: empty(), spdlog::warn(), themis::utils::calculateSHA256(), spdlog::error(), spdlog::info().
 
 #### `~LlamaWrapper() override`
-- Source: `include/llm/llama_wrapper.h`:231
+- Source: `include/llm/llama_wrapper.h`:254
 - Brief: n/a
 - Parameters: none
 
@@ -31860,36 +35257,36 @@ Status: active
 ### themis::llm::LoRAInfo
 
 #### `LoRAInfo()=default`
-- Source: `include/llm/llm_plugin_interface.h`:123
+- Source: `include/llm/llm_plugin_interface.h`:143
 - Brief: n/a
 - Parameters: none
 
 #### `LoRAInfo(LoRAInfo &&) noexcept=default`
-- Source: `include/llm/llm_plugin_interface.h`:117
+- Source: `include/llm/llm_plugin_interface.h`:137
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoRAInfo &&): n/a
 
 #### `LoRAInfo(const LoRAInfo &)=default`
-- Source: `include/llm/llm_plugin_interface.h`:121
+- Source: `include/llm/llm_plugin_interface.h`:141
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const LoRAInfo &): n/a
 
 #### `LoRAInfo & operator=(LoRAInfo &&) noexcept=default`
-- Source: `include/llm/llm_plugin_interface.h`:119
+- Source: `include/llm/llm_plugin_interface.h`:139
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LoRAInfo &&): n/a
 
 #### `LoRAInfo & operator=(const LoRAInfo &)=default`
-- Source: `include/llm/llm_plugin_interface.h`:122
+- Source: `include/llm/llm_plugin_interface.h`:142
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const LoRAInfo &): n/a
 
 #### `~LoRAInfo()=default`
-- Source: `include/llm/llm_plugin_interface.h`:115
+- Source: `include/llm/llm_plugin_interface.h`:135
 - Brief: Lo RAInfo.
 - Parameters: none
 - Return: Return value.
@@ -32480,7 +35877,7 @@ Status: active
 ### themis::llm::LoRASlot
 
 #### `~LoRASlot()=default`
-- Source: `include/llm/multi_lora_manager.h`:229
+- Source: `include/llm/multi_lora_manager.h`:232
 - Brief: Lo RASlot.
 - Parameters: none
 - Return: Return value.
@@ -33297,55 +36694,55 @@ Status: active
 ### themis::llm::MmapGuard
 
 #### `MmapGuard(MmapGuard &&other) noexcept`
-- Source: `src/llm/gguf_loader.cpp`:95
+- Source: `src/llm/gguf_loader.cpp`:96
 - Brief: n/a
 - Parameters:
   - `other` (MmapGuard &&): n/a
 
 #### `MmapGuard(const MmapGuard &)=delete`
-- Source: `src/llm/gguf_loader.cpp`:91
+- Source: `src/llm/gguf_loader.cpp`:92
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const MmapGuard &): n/a
 
 #### `MmapGuard(void *ptr, size_t size) noexcept`
-- Source: `src/llm/gguf_loader.cpp`:80
+- Source: `src/llm/gguf_loader.cpp`:81
 - Brief: n/a
 - Parameters:
   - `ptr` (void *): n/a
   - `size` (size_t): n/a
 
 #### `void * get() const noexcept`
-- Source: `src/llm/gguf_loader.cpp`:104
+- Source: `src/llm/gguf_loader.cpp`:105
 - Brief: n/a
 - Parameters: none
 
 #### `MmapGuard & operator=(MmapGuard &&other) noexcept`
-- Source: `src/llm/gguf_loader.cpp`:98
+- Source: `src/llm/gguf_loader.cpp`:99
 - Brief: n/a
 - Parameters:
   - `other` (MmapGuard &&): n/a
 
 #### `MmapGuard & operator=(const MmapGuard &)=delete`
-- Source: `src/llm/gguf_loader.cpp`:92
+- Source: `src/llm/gguf_loader.cpp`:93
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const MmapGuard &): n/a
 
 #### `void * release() noexcept`
-- Source: `src/llm/gguf_loader.cpp`:105
+- Source: `src/llm/gguf_loader.cpp`:106
 - Brief: n/a
 - Parameters: none
 
 #### `void reset(void *ptr, size_t size) noexcept`
-- Source: `src/llm/gguf_loader.cpp`:110
+- Source: `src/llm/gguf_loader.cpp`:111
 - Brief: n/a
 - Parameters:
   - `ptr` (void *): n/a
   - `size` (size_t): n/a
 
 #### `~MmapGuard() noexcept`
-- Source: `src/llm/gguf_loader.cpp`:82
+- Source: `src/llm/gguf_loader.cpp`:83
 - Brief: n/a
 - Parameters: none
 
@@ -33439,10 +36836,22 @@ Status: active
 - Brief: Unload Model.
 - Parameters: none
 
+### themis::llm::ModeSpecBootstrapResult
+
+#### `bool failed() const noexcept`
+- Source: `include/llm/mode_spec_bootstrap.h`:54
+- Brief: True when startup must be aborted.
+- Parameters: none
+
+#### `bool loaded() const noexcept`
+- Source: `include/llm/mode_spec_bootstrap.h`:52
+- Brief: True when a validated pack is available.
+- Parameters: none
+
 ### themis::llm::ModeSpecLoader
 
 #### `ModePack loadFromFile(const std::string &path, ModeSpecValidationResult *result_out=nullptr)`
-- Source: `include/llm/ai_orchestrator.h`:187
+- Source: `include/llm/ai_orchestrator.h`:189
 - Brief: Load From File.
 - Parameters:
   - `path` (const std::string &): Input parameter.
@@ -33451,7 +36860,7 @@ Status: active
 - Details: path Input parameter. result_out Input/output parameter. Return value. Calls: YAML::LoadFile(), parseModePack(), push_back(), what(), spdlog::error(), back(), validate(), spdlog::info().
 
 #### `ModePack loadFromString(const std::string &yaml_text, ModeSpecValidationResult *result_out=nullptr)`
-- Source: `include/llm/ai_orchestrator.h`:190
+- Source: `include/llm/ai_orchestrator.h`:192
 - Brief: Load From String.
 - Parameters:
   - `yaml_text` (const std::string &): Input parameter.
@@ -33460,7 +36869,7 @@ Status: active
 - Details: yaml_text Input parameter. result_out Input/output parameter. Return value. Calls: YAML::Load(), parseModePack(), push_back(), std::string(), what(), spdlog::error(), back(), validate().
 
 #### `ModeSpecValidationResult validate(const ModePack &pack)`
-- Source: `include/llm/ai_orchestrator.h`:199
+- Source: `include/llm/ai_orchestrator.h`:201
 - Brief: Validate a loaded mode pack for schema and cross-reference consistency.
 - Parameters:
   - `pack` (const ModePack &): Input parameter.
@@ -33470,7 +36879,7 @@ Status: active
 ### themis::llm::ModeSpecValidationResult
 
 #### `operator bool() const`
-- Source: `include/llm/ai_orchestrator.h`:182
+- Source: `include/llm/ai_orchestrator.h`:184
 - Brief: Evaluate validation success in boolean contexts.
 - Parameters: none
 - Return: true when validation succeeded and no blocking errors were found.
@@ -33570,7 +36979,7 @@ Status: active
 ### themis::llm::ModelEntry
 
 #### `~ModelEntry()=default`
-- Source: `include/llm/ai_orchestrator.h`:146
+- Source: `include/llm/ai_orchestrator.h`:148
 - Brief: Model Entry.
 - Parameters: none
 - Return: Return value.
@@ -33673,36 +37082,36 @@ Status: active
 ### themis::llm::ModelInfo
 
 #### `ModelInfo()=default`
-- Source: `include/llm/llm_plugin_interface.h`:88
+- Source: `include/llm/llm_plugin_interface.h`:108
 - Brief: n/a
 - Parameters: none
 
 #### `ModelInfo(ModelInfo &&) noexcept=default`
-- Source: `include/llm/llm_plugin_interface.h`:82
+- Source: `include/llm/llm_plugin_interface.h`:102
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ModelInfo &&): n/a
 
 #### `ModelInfo(const ModelInfo &)=default`
-- Source: `include/llm/llm_plugin_interface.h`:86
+- Source: `include/llm/llm_plugin_interface.h`:106
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ModelInfo &): n/a
 
 #### `ModelInfo & operator=(ModelInfo &&) noexcept=default`
-- Source: `include/llm/llm_plugin_interface.h`:84
+- Source: `include/llm/llm_plugin_interface.h`:104
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ModelInfo &&): n/a
 
 #### `ModelInfo & operator=(const ModelInfo &)=default`
-- Source: `include/llm/llm_plugin_interface.h`:87
+- Source: `include/llm/llm_plugin_interface.h`:107
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ModelInfo &): n/a
 
 #### `~ModelInfo()=default`
-- Source: `include/llm/llm_plugin_interface.h`:80
+- Source: `include/llm/llm_plugin_interface.h`:100
 - Brief: Model Info.
 - Parameters: none
 - Return: Return value.
@@ -34628,13 +38037,13 @@ Status: active
 ### themis::llm::MultiLoRAManager
 
 #### `MultiLoRAManager(MultiLoRAManager &&other) noexcept`
-- Source: `include/llm/multi_lora_manager.h`:309
+- Source: `include/llm/multi_lora_manager.h`:328
 - Brief: n/a
 - Parameters:
   - `other` (MultiLoRAManager &&): n/a
 
 #### `MultiLoRAManager(const Config &config)`
-- Source: `include/llm/multi_lora_manager.h`:306
+- Source: `include/llm/multi_lora_manager.h`:325
 - Brief: Multi Lo RAManager.
 - Parameters:
   - `config` (const Config &): Input parameter.
@@ -34642,36 +38051,38 @@ Status: active
 - Details: config Input parameter. Return value.
 
 #### `MultiLoRAManager(const MultiLoRAManager &)=delete`
-- Source: `include/llm/multi_lora_manager.h`:315
+- Source: `include/llm/multi_lora_manager.h`:334
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const MultiLoRAManager &): n/a
 
 #### `bool applyLoRA(const std::string &lora_id, llama_context *context)`
-- Source: `include/llm/multi_lora_manager.h`:391
-- Brief: Apply Lo RA.
+- Source: `include/llm/multi_lora_manager.h`:521
+- Brief: Attach a bound adapter to a context for the next decode calls.
 - Parameters:
   - `lora_id` (const std::string &): Identifier of the lora.
   - `context` (llama_context *): Input/output parameter.
-- Return: True when the operation succeeds.
-- Details: lora_id Identifier of the lora. context Input/output parameter. True when the operation succeeds. lora_id Identifier of the lora. context Input/output parameter. True when the operation succeeds. Calls: ApplyAdapterFn(), lock(), find(), end(), errors::logError(), get(), spdlog::error(), std::chrono::system_clock::now().
+- Return: true when the adapter is attached; false when unknown, not bound to a model, or llama.cpp rejected it. Callers must fail the request on false (no silent fallback to the base model).
+- Details: Apply Lo RA. Adds the adapter to the active set on context using llama_set_adapters_lora; previously applied adapters on that context remain active. The adapter must have been bound with initializeLoRAWithModel() to the model owning context. When context is null the registered ApplyAdapterFn bridge is used instead. Stable public entry point used by the regular, speculative and continuous-batching inference paths. lora_id Registered adapter id. context Target llama context (nullptr = bridge mode). true when the adapter is attached; false when unknown, not bound to a model, or llama.cpp rejected it. Callers must fail the request on false (no silent fallback to the base model). Thread-safe. Callers must call removeLoRA() for the same context when the request finishes so the next request does not inherit the adapter. The manager owns the complete adapter set for this context; direct adapter-set changes outside the manager are not tracked and may be replaced. lora_id Identifier of the lora. context Input/output parameter. True when the operation succeeds. Calls: ApplyAdapterFn(), lock(), find(), end(), errors::logError(), get(), spdlog::error(), std::chrono::system_clock::now().
 
 #### `size_t balanceGPULoad()`
-- Source: `include/llm/multi_lora_manager.h`:539
+- Source: `include/llm/multi_lora_manager.h`:689
 - Brief: Balance GPULoad.
 - Parameters: none
 - Return: Return value.
 - Details: Return value. Return value. Calls: lock(), size(), push_back(), empty(), spdlog::debug(), spdlog::info().
 
 #### `std::vector< InferenceResponse > batchInferenceMultiLoRA(const std::vector< std::pair< InferenceRequest, std::string > > &requests, llama_context *model_context)`
-- Source: `include/llm/multi_lora_manager.h`:401
-- Brief: n/a
+- Source: `include/llm/multi_lora_manager.h`:551
+- Brief: Run requests grouped by adapter while preserving their input order.
 - Parameters:
-  - `requests` (const std::vector< std::pair< InferenceRequest, std::string > > &): n/a
-  - `model_context` (llama_context *): n/a
+  - `requests` (const std::vector< std::pair< InferenceRequest, std::string > > &): Requests paired with registered LoRA ids.
+  - `model_context` (llama_context *): Valid model context used for tokenization and generation.
+- Return: One response per request in the original order. Missing or unapplied adapters produce failed responses with no generated text and no lora_used value.
+- Details: requests Requests paired with registered LoRA ids. model_context Valid model context used for tokenization and generation. One response per request in the original order. Missing or unapplied adapters produce failed responses with no generated text and no lora_used value. Adapter-application failures are fail-closed: that adapter group is skipped rather than generated with base-model weights. Other groups are processed independently. Each present adapter group records a lookup and an application attempt; after successful application it also records the number of requests in the group, including requests whose generation fails. Callers must externally serialize context/model use and adapter lifecycle operations, including unload and eviction, until inference and backend work have quiesced. This method does not pin a model or adapter for inference.
 
 #### `double calculateAccessFrequency(const LoRASlot *lora, const std::chrono::system_clock::time_point &now) const`
-- Source: `include/llm/multi_lora_manager.h`:715
+- Source: `include/llm/multi_lora_manager.h`:924
 - Brief: Helper for access frequency calculation.
 - Parameters:
   - `lora` (const LoRASlot *): Input parameter.
@@ -34680,7 +38091,7 @@ Status: active
 - Details: lora Input parameter. now Input parameter. Return value.
 
 #### `void calibrateScales(const std::vector< float > &weights, std::vector< float > &scales)`
-- Source: `include/llm/multi_lora_manager.h`:829
+- Source: `include/llm/multi_lora_manager.h`:1048
 - Brief: Calibrate Scales.
 - Parameters:
   - `weights` (const std::vector< float > &): Input parameter.
@@ -34688,7 +38099,7 @@ Status: active
 - Details: weights Input parameter. scales Input/output parameter. weights Input parameter. scales Input/output parameter. Calls: empty(), spdlog::error(), size(), std::max(), std::abs(), std::isfinite(), spdlog::warn().
 
 #### `bool checkFusionCompatibility(const std::vector< std::string > &lora_ids, const FusionConfig &config) const`
-- Source: `include/llm/multi_lora_manager.h`:483
+- Source: `include/llm/multi_lora_manager.h`:633
 - Brief: Check Fusion Compatibility.
 - Parameters:
   - `lora_ids` (const std::vector< std::string > &): Input parameter.
@@ -34697,21 +38108,21 @@ Status: active
 - Details: lora_ids Input parameter. config Input parameter. True when the operation succeeds.
 
 #### `size_t checkGPUHealthAndMigrate()`
-- Source: `include/llm/multi_lora_manager.h`:563
+- Source: `include/llm/multi_lora_manager.h`:713
 - Brief: Check GPUHealth And Migrate.
 - Parameters: none
 - Return: Return value.
 - Details: Return value. Return value. Calls: lock(), spdlog::debug(), std::chrono::system_clock::now(), count(), isGPUHealthy(), spdlog::warn(), push_back(), empty().
 
 #### `size_t clearFusionCache()`
-- Source: `include/llm/multi_lora_manager.h`:463
+- Source: `include/llm/multi_lora_manager.h`:613
 - Brief: Clear Fusion Cache.
 - Parameters: none
 - Return: Return value.
 - Details: Return value. Return value. Calls: lock(), size(), clear(), spdlog::info().
 
 #### `std::vector< float > computeExponentialSchedule(const AlphaSchedule &schedule, double time_offset) const`
-- Source: `include/llm/multi_lora_manager.h`:864
+- Source: `include/llm/multi_lora_manager.h`:1083
 - Brief: Compute Exponential Schedule.
 - Parameters:
   - `schedule` (const AlphaSchedule &): Input parameter.
@@ -34720,7 +38131,7 @@ Status: active
 - Details: schedule Input parameter. time_offset Input parameter. Return value.
 
 #### `std::vector< float > computeLinearSchedule(const AlphaSchedule &schedule, double time_offset) const`
-- Source: `include/llm/multi_lora_manager.h`:857
+- Source: `include/llm/multi_lora_manager.h`:1076
 - Brief: Compute Linear Schedule.
 - Parameters:
   - `schedule` (const AlphaSchedule &): Input parameter.
@@ -34729,7 +38140,7 @@ Status: active
 - Details: schedule Input parameter. time_offset Input parameter. Return value.
 
 #### `std::vector< float > computeScheduledWeights(const std::string &fusion_id) const`
-- Source: `include/llm/multi_lora_manager.h`:850
+- Source: `include/llm/multi_lora_manager.h`:1069
 - Brief: Compute Scheduled Weights.
 - Parameters:
   - `fusion_id` (const std::string &): Identifier of the fusion.
@@ -34737,7 +38148,7 @@ Status: active
 - Details: fusion_id Identifier of the fusion. Return value.
 
 #### `std::vector< float > computeStepWiseSchedule(const AlphaSchedule &schedule, double time_offset) const`
-- Source: `include/llm/multi_lora_manager.h`:871
+- Source: `include/llm/multi_lora_manager.h`:1090
 - Brief: Compute Step Wise Schedule.
 - Parameters:
   - `schedule` (const AlphaSchedule &): Input parameter.
@@ -34746,20 +38157,22 @@ Status: active
 - Details: schedule Input parameter. time_offset Input parameter. Return value.
 
 #### `size_t evictExpired()`
-- Source: `include/llm/multi_lora_manager.h`:600
-- Brief: Evict Expired.
+- Source: `include/llm/multi_lora_manager.h`:758
+- Brief: Evict expired adapters.
 - Parameters: none
-- Return: Return value.
-- Details: Return value. Return value. Calls: lock(), std::chrono::system_clock::now(), push_back(), spdlog::info(), unloadLoRA().
+- Return: Number of adapters successfully unloaded; failed unloads remain registered.
+- Details: Evict Expired. Number of adapters successfully unloaded; failed unloads remain registered. Return value. Calls: lock(), std::chrono::system_clock::now(), push_back(), spdlog::info(), unloadLoRA().
 
 #### `size_t evictLRU(size_t target_vram_mb=0)`
-- Source: `include/llm/multi_lora_manager.h`:594
-- Brief: n/a
+- Source: `include/llm/multi_lora_manager.h`:752
+- Brief: Evict one least-recently-used, unpinned adapter.
 - Parameters:
-  - `target_vram_mb` (size_t): n/a
+  - `target_vram_mb` (size_t): Reserved target amount; the current implementation evicts at most one adapter regardless of this value.
+- Return: Whole MiB released; zero also covers adapters smaller than one MiB.
+- Details: target_vram_mb Reserved target amount; the current implementation evicts at most one adapter regardless of this value. Whole MiB released; zero also covers adapters smaller than one MiB. Tracked contexts are updated before the slot is removed. If an update fails, the adapter remains registered so the caller can retry.
 
 #### `size_t evictResourceAware(int gpu_id=-1, size_t target_vram_mb=0)`
-- Source: `include/llm/multi_lora_manager.h`:547
+- Source: `include/llm/multi_lora_manager.h`:697
 - Brief: Evict Resource Aware.
 - Parameters:
   - `gpu_id` (int): Identifier of the gpu.
@@ -34768,21 +38181,21 @@ Status: active
 - Details: gpu_id Identifier of the gpu. target_vram_mb Input parameter. Return value. Calls: lock(), empty(), spdlog::info(), std::to_string(), std::chrono::system_clock::now(), count(), calculateAccessFrequency(), get().
 
 #### `void evictionWorker()`
-- Source: `include/llm/multi_lora_manager.h`:759
+- Source: `include/llm/multi_lora_manager.h`:978
 - Brief: Eviction Worker.
 - Parameters: none
 - Details: Calls: spdlog::info(), count(), std::min(), std::chrono::seconds(), load(), lock(), wait_for(), evictExpired().
 
 #### `std::vector< uint8_t > exportLoRA(const std::string &lora_id)`
-- Source: `include/llm/multi_lora_manager.h`:637
-- Brief: Export Lo RA.
+- Source: `include/llm/multi_lora_manager.h`:804
+- Brief: Export a registered adapter as its standalone serving artifact.
 - Parameters:
-  - `lora_id` (const std::string &): Identifier of the lora.
-- Return: Return value.
-- Details: lora_id Identifier of the lora. Return value. lora_id Identifier of the lora. Return value. Calls: getLoRA(), errors::logError(), spdlog::info(), size(), resize(), spdlog::error(), std::memcpy(), data().
+  - `lora_id` (const std::string &): Registered adapter id.
+- Return: GGUF bytes (starting with the "GGUF" magic); empty when the id is unknown, the registered file is missing/unreadable, is not a GGUF file, or exceeds 2 × max_lora_vram_mb. Errors are logged.
+- Details: Returns the exact bytes of the adapter GGUF file registered for lora_id. All adapter/training/base-model metadata travels inside the GGUF KV store (general.*, adapter.*, themis.*), so the payload is self-describing. Base-model weights are never included or merged. lora_id Registered adapter id. GGUF bytes (starting with the "GGUF" magic); empty when the id is unknown, the registered file is missing/unreadable, is not a GGUF file, or exceeds 2 × max_lora_vram_mb. Errors are logged. Thread-safe; file I/O happens outside the manager lock.
 
 #### `bool fuseLoRAs(const std::vector< std::string > &lora_ids, const std::string &fused_id, const std::vector< float > &weights={})`
-- Source: `include/llm/multi_lora_manager.h`:406
+- Source: `include/llm/multi_lora_manager.h`:556
 - Brief: Fuse Lo RAs.
 - Parameters:
   - `lora_ids` (const std::vector< std::string > &): Input parameter.
@@ -34792,7 +38205,7 @@ Status: active
 - Details: lora_ids Input parameter. fused_id Identifier of the fused. weights Input parameter. True when the operation succeeds. Calls: spdlog::info(), size(), spdlog::error(), empty(), errors::logError(), lock(), find(), end().
 
 #### `bool fuseLoRAsAdvanced(const std::string &fused_id, const FusionConfig &config)`
-- Source: `include/llm/multi_lora_manager.h`:418
+- Source: `include/llm/multi_lora_manager.h`:568
 - Brief: Fuse Lo RAs Advanced.
 - Parameters:
   - `fused_id` (const std::string &): Identifier of the fused.
@@ -34801,7 +38214,7 @@ Status: active
 - Details: Advanced Fusion API Implementation (v1. fused_id Identifier of the fused. config Input parameter. True when the operation succeeds. fused_id Identifier of the fused. config Input parameter. True when the operation succeeds. 5.0) ═══════════════════════════════════════════════════════════ Calls: std::chrono::high_resolution_clock::now(), spdlog::info(), spdlog::error(), lock(), find(), end(), std::chrono::system_clock::now(), spdlog::debug().
 
 #### `bool fuseLoRAsInternal(const std::string &fused_id, const FusionConfig &config)`
-- Source: `include/llm/multi_lora_manager.h`:844
+- Source: `include/llm/multi_lora_manager.h`:1063
 - Brief: Fusion helpers (v1.
 - Parameters:
   - `fused_id` (const std::string &): Identifier of the fused.
@@ -34810,21 +38223,21 @@ Status: active
 - Details: Fuse Lo RAs Internal. fused_id Identifier of the fused. config Input parameter. True when the operation succeeds. 5.0) fused_id Identifier of the fused. config Input parameter. True when the operation succeeds. Calls: lock(), empty(), errors::logError(), size(), find(), end(), get(), spdlog::warn().
 
 #### `std::vector< int > getAvailableGPUs() const`
-- Source: `include/llm/multi_lora_manager.h`:803
+- Source: `include/llm/multi_lora_manager.h`:1022
 - Brief: Get Available GPUs.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `json getCacheStats() const`
-- Source: `include/llm/multi_lora_manager.h`:612
+- Source: `include/llm/multi_lora_manager.h`:770
 - Brief: Get Cache Stats.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `std::vector< float > getCurrentFusionWeights(const std::string &fusion_id) const`
-- Source: `include/llm/multi_lora_manager.h`:450
+- Source: `include/llm/multi_lora_manager.h`:600
 - Brief: Get Current Fusion Weights.
 - Parameters:
   - `fusion_id` (const std::string &): Identifier of the fusion.
@@ -34832,28 +38245,28 @@ Status: active
 - Details: fusion_id Identifier of the fusion. Return value.
 
 #### `FusionMetrics getFusionMetrics() const`
-- Source: `include/llm/multi_lora_manager.h`:469
+- Source: `include/llm/multi_lora_manager.h`:619
 - Brief: Get Fusion Metrics.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `json getGPUTransferAuditLog(size_t limit=100) const`
-- Source: `include/llm/multi_lora_manager.h`:578
+- Source: `include/llm/multi_lora_manager.h`:728
 - Brief: n/a
 - Parameters:
   - `limit` (size_t): n/a
 
 #### `LoRASlot * getLoRA(const std::string &lora_id)`
-- Source: `include/llm/multi_lora_manager.h`:369
-- Brief: Get Lo RA.
+- Source: `include/llm/multi_lora_manager.h`:485
+- Brief: Get a borrowed mutable slot.
 - Parameters:
   - `lora_id` (const std::string &): Identifier of the lora.
-- Return: Pointer to the result.
-- Details: lora_id Identifier of the lora. Pointer to the result. lora_id Identifier of the lora. Pointer to the result. Calls: lock(), find(), end(), get(), std::chrono::system_clock::now().
+- Return: Non-owning pointer, or nullptr if absent.
+- Details: Get Lo RA. lora_id Registered adapter identifier. Non-owning pointer, or nullptr if absent. The mutex is released before returning. The caller must externally exclude unload, eviction, replacement, manager destruction and concurrent slot access for the entire use of the pointer. lora_id Identifier of the lora. Pointer to the result. Calls: lock(), find(), end(), get(), std::chrono::system_clock::now().
 
 #### `std::vector< int > getLoRAGPUPlacement(const std::string &lora_id) const`
-- Source: `include/llm/multi_lora_manager.h`:531
+- Source: `include/llm/multi_lora_manager.h`:681
 - Brief: Get Lo RAGPUPlacement.
 - Parameters:
   - `lora_id` (const std::string &): Identifier of the lora.
@@ -34861,7 +38274,7 @@ Status: active
 - Details: lora_id Identifier of the lora. Return value.
 
 #### `std::optional< LoRAInfo > getLoRAInfo(const std::string &lora_id) const`
-- Source: `include/llm/multi_lora_manager.h`:592
+- Source: `include/llm/multi_lora_manager.h`:742
 - Brief: Get Lo RAInfo.
 - Parameters:
   - `lora_id` (const std::string &): Identifier of the lora.
@@ -34869,33 +38282,33 @@ Status: active
 - Details: lora_id Identifier of the lora. Return value.
 
 #### `json getMemoryStats() const`
-- Source: `include/llm/multi_lora_manager.h`:606
+- Source: `include/llm/multi_lora_manager.h`:764
 - Brief: Get Memory Stats.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `MultiGPUConfig getMultiGPUConfig() const`
-- Source: `include/llm/multi_lora_manager.h`:518
+- Source: `include/llm/multi_lora_manager.h`:668
 - Brief: Get Multi GPUConfig.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `std::unordered_map< int, size_t > getPerGPUMemoryUsage() const`
-- Source: `include/llm/multi_lora_manager.h`:533
+- Source: `include/llm/multi_lora_manager.h`:683
 - Brief: n/a
 - Parameters: none
 
 #### `LoRAQuantizationConfig getQuantizationConfig() const`
-- Source: `include/llm/multi_lora_manager.h`:328
+- Source: `include/llm/multi_lora_manager.h`:347
 - Brief: Get Quantization Config.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `std::optional< QuantizationStats > getQuantizationStats(const std::string &lora_id) const`
-- Source: `include/llm/multi_lora_manager.h`:512
+- Source: `include/llm/multi_lora_manager.h`:662
 - Brief: Get Quantization Stats.
 - Parameters:
   - `lora_id` (const std::string &): Identifier of the lora.
@@ -34903,33 +38316,33 @@ Status: active
 - Details: lora_id Identifier of the lora. Return value.
 
 #### `json getSchedulingRecommendation(size_t lora_vram_bytes, int priority=5) const`
-- Source: `include/llm/multi_lora_manager.h`:549
+- Source: `include/llm/multi_lora_manager.h`:699
 - Brief: n/a
 - Parameters:
   - `lora_vram_bytes` (size_t): n/a
   - `priority` (int): n/a
 
 #### `Stats getStatistics() const`
-- Source: `include/llm/multi_lora_manager.h`:627
+- Source: `include/llm/multi_lora_manager.h`:785
 - Brief: Return access control statistics.
 - Parameters: none
 - Return: Access control statistics.
 - Details: Access control statistics.
 
 #### `Stats getStats() const`
-- Source: `include/llm/multi_lora_manager.h`:630
+- Source: `include/llm/multi_lora_manager.h`:788
 - Brief: n/a
 - Parameters: none
 
 #### `json getUsageHeatmap() const`
-- Source: `include/llm/multi_lora_manager.h`:545
+- Source: `include/llm/multi_lora_manager.h`:695
 - Brief: Get Usage Heatmap.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `bool hasCapacity(size_t vram_bytes) const`
-- Source: `include/llm/multi_lora_manager.h`:900
+- Source: `include/llm/multi_lora_manager.h`:1119
 - Brief: Has Capacity.
 - Parameters:
   - `vram_bytes` (size_t): Input parameter.
@@ -34937,34 +38350,43 @@ Status: active
 - Details: vram_bytes Input parameter. True when the operation succeeds.
 
 #### `bool importLoRA(const std::string &lora_id, const std::vector< uint8_t > &data, const std::string &base_model_id)`
-- Source: `include/llm/multi_lora_manager.h`:646
-- Brief: Import Lo RA.
+- Source: `include/llm/multi_lora_manager.h`:823
+- Brief: Import an adapter GGUF payload produced by exportLoRA() and register it.
 - Parameters:
-  - `lora_id` (const std::string &): Identifier of the lora.
-  - `data` (const std::vector< uint8_t > &): Input parameter.
-  - `base_model_id` (const std::string &): Identifier of the base model.
-- Return: True when the operation succeeds.
-- Details: lora_id Identifier of the lora. data Input parameter. base_model_id Identifier of the base model. True when the operation succeeds. lora_id Identifier of the lora. data Input parameter. base_model_id Identifier of the base model. True when the operation succeeds. Calls: lock(), spdlog::info(), size(), spdlog::warn(), spdlog::error(), errors::logError(), empty(), std::memcpy().
+  - `lora_id` (const std::string &): Adapter id; must match [A-Za-z0-9._-]+ and not be "." or "..".
+  - `data` (const std::vector< uint8_t > &): GGUF adapter bytes.
+  - `base_model_id` (const std::string &): Identifier of the base model the adapter is registered for.
+- Return: true when the adapter is stored and registered; false when Config::lora_base_dir is empty, the id is invalid or already registered, the payload is invalid, or storage fails.
+- Details: The payload is validated (size bound, GGUF magic, parseable GGUF KV store, adapter.type == "lora", general.architecture present), written atomically to <Config::lora_base_dir>/imported/<lora_id>/<themis.adapter.version\|unversioned>/adapter.gguf and registered for dynamic (runtime) loading. Base-model compatibility is checked when the adapter is bound to a model (initializeLoRAWithModel()). lora_id Adapter id; must match [A-Za-z0-9._-]+ and not be "." or "..". data GGUF adapter bytes. base_model_id Identifier of the base model the adapter is registered for. true when the adapter is stored and registered; false when Config::lora_base_dir is empty, the id is invalid or already registered, the payload is invalid, or storage fails. Thread-safe.
 
-#### `bool initializeLoRAWithModel(const std::string &lora_id, void *model)`
-- Source: `include/llm/multi_lora_manager.h`:360
-- Brief: Initialize Lo RAWith Model.
+#### `bool initializeLoRAWithModel(const std::string &lora_id, llama_model *model, const lora_gguf::BaseModelIdentity &identity={})`
+- Source: `include/llm/multi_lora_manager.h`:435
+- Brief: Bind a registered adapter to a loaded base model (runtime hot-load).
 - Parameters:
-  - `lora_id` (const std::string &): Identifier of the lora.
-  - `model` (void *): Input/output parameter.
-- Return: True when the operation succeeds.
-- Details: lora_id Identifier of the lora. model Input/output parameter. True when the operation succeeds. lora_id Identifier of the lora. model Input/output parameter. True when the operation succeeds. Calls: spdlog::error(), lock(), find(), end(), spdlog::debug(), spdlog::info(), themis_llama_lora_available(), spdlog::warn().
+  - `lora_id` (const std::string &): Registered adapter id.
+  - `model` (llama_model *): Loaded base model; must be non-null and outlive the binding.
+  - `identity` (const lora_gguf::BaseModelIdentity &): Known identity of the base model (file name, sha256, generation).
+- Return: true when the adapter is bound to model; false when the id is unknown, model is null, the GGUF metadata is missing/incompatible, llama.cpp rejects the adapter, or the file differs from its registration digest. Errors are logged with the rejection reason.
+- Details: Reads the adapter GGUF KV metadata, verifies compatibility with model (adapter.type == "lora", general.architecture, and themis.base_model.gguf / themis.base_model.sha256 when both sides are known), then calls llama_adapter_lora_init(model, path). Idempotent per (adapter, model instance): returns true without re-loading when the slot is already bound to the same model pointer and identity.generation. When the model instance changed (base-model reload) the stale handle is dropped and the adapter is re-initialised. Handles for the same (model instance, canonical path, SHA-256) are reused across unload/reload of the adapter because llama.cpp releases adapter memory only with the model. lora_id Registered adapter id. model Loaded base model; must be non-null and outlive the binding. identity Known identity of the base model (file name, sha256, generation). true when the adapter is bound to model; false when the id is unknown, model is null, the GGUF metadata is missing/incompatible, llama.cpp rejects the adapter, or the file differs from its registration digest. Errors are logged with the rejection reason. Thread-safe (internal mutex). Must be called before applyLoRA() on every inference path. The file and its parents must remain trusted and immutable throughout registration, binding and use; hashing does not prevent replacement.
 
 #### `bool invalidateFusionCache(const std::string &fusion_id)`
-- Source: `include/llm/multi_lora_manager.h`:457
+- Source: `include/llm/multi_lora_manager.h`:607
 - Brief: Invalidate Fusion Cache.
 - Parameters:
   - `fusion_id` (const std::string &): Identifier of the fusion.
 - Return: True when the operation succeeds.
 - Details: fusion_id Identifier of the fusion. True when the operation succeeds. fusion_id Identifier of the fusion. True when the operation succeeds. Calls: lock(), find(), end(), erase(), spdlog::info().
 
+#### `std::size_t invalidateModelBindings(const llama_model *model)`
+- Source: `include/llm/multi_lora_manager.h`:464
+- Brief: Forget all adapter handles bound to a model instance (model unload/reload).
+- Parameters:
+  - `model` (const llama_model *): Model whose bindings are dropped; nullptr drops all bindings.
+- Return: Number of adapter slots whose binding was dropped.
+- Details: model Model whose bindings are dropped; nullptr drops all bindings. Number of adapter slots whose binding was dropped. Handles are not freed (llama.cpp frees them with the model). Contexts are not touched because they are destroyed together with the model. Thread-safe.
+
 #### `bool isGPUHealthy(int gpu_id) const`
-- Source: `include/llm/multi_lora_manager.h`:798
+- Source: `include/llm/multi_lora_manager.h`:1017
 - Brief: Is GPUHealthy.
 - Parameters:
   - `gpu_id` (int): Identifier of the gpu.
@@ -34972,7 +38394,7 @@ Status: active
 - Details: gpu_id Identifier of the gpu. True when the operation succeeds.
 
 #### `bool isLoRALoaded(const std::string &lora_id) const`
-- Source: `include/llm/multi_lora_manager.h`:505
+- Source: `include/llm/multi_lora_manager.h`:655
 - Brief: Is Lo RALoaded.
 - Parameters:
   - `lora_id` (const std::string &): Identifier of the lora.
@@ -34980,7 +38402,7 @@ Status: active
 - Details: lora_id Identifier of the lora. True when the operation succeeds.
 
 #### `bool isLoRAPathTrusted(const std::string &lora_path) const`
-- Source: `include/llm/multi_lora_manager.h`:753
+- Source: `include/llm/multi_lora_manager.h`:972
 - Brief: Is Lo RAPath Trusted.
 - Parameters:
   - `lora_path` (const std::string &): Path to the lora.
@@ -34988,21 +38410,21 @@ Status: active
 - Details: lora_path Path to the lora. True when the operation succeeds.
 
 #### `std::vector< FusionCacheEntry > listFusionCache() const`
-- Source: `include/llm/multi_lora_manager.h`:475
+- Source: `include/llm/multi_lora_manager.h`:625
 - Brief: List Fusion Cache.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `std::vector< LoRAInfo > listLoRAs() const`
-- Source: `include/llm/multi_lora_manager.h`:569
+- Source: `include/llm/multi_lora_manager.h`:719
 - Brief: List Lo RAs.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `std::vector< LoRAInfo > listLoRAs(const std::string &base_model_id) const`
-- Source: `include/llm/multi_lora_manager.h`:585
+- Source: `include/llm/multi_lora_manager.h`:735
 - Brief: List Lo RAs.
 - Parameters:
   - `base_model_id` (const std::string &): Identifier of the base model.
@@ -35010,8 +38432,8 @@ Status: active
 - Details: base_model_id Identifier of the base model. Return value.
 
 #### `bool loadLoRA(const std::string &lora_id, const std::string &lora_path, const std::string &base_model_id, bool quantize, GPUPlacement placement, float scale=1.0f)`
-- Source: `include/llm/multi_lora_manager.h`:345
-- Brief: Multi-GPU support methods (v1.
+- Source: `include/llm/multi_lora_manager.h`:401
+- Brief: Register with explicit quantization and placement.
 - Parameters:
   - `lora_id` (const std::string &): Identifier of the lora.
   - `lora_path` (const std::string &): Path to the lora.
@@ -35019,34 +38441,34 @@ Status: active
   - `quantize` (bool): Input parameter.
   - `placement` (GPUPlacement): Input parameter.
   - `scale` (float): Input parameter.
-- Return: True when the operation succeeds.
-- Details: lora_id Identifier of the lora. lora_path Path to the lora. base_model_id Identifier of the base model. quantize Input parameter. placement Input parameter. scale Input parameter. True when the operation succeeds. 4.0) Calls: lock(), find(), end(), spdlog::debug(), get(), spdlog::warn(), erase(), size().
+- Return: true on successful load or matching cache hit; false on failure or conflict.
+- Details: Multi-GPU support methods (v1. lora_id Adapter identifier. lora_path Trusted adapter file path. base_model_id Base-model identifier. quantize Requested quantization. placement Requested GPU placement, part of cache identity. scale Finite adapter scale. true on successful load or matching cache hit; false on failure or conflict. The file immutability and synchronization requirements above apply. lora_id Identifier of the lora. lora_path Path to the lora. base_model_id Identifier of the base model. quantize Input parameter. placement Input parameter. scale Input parameter. True when the operation succeeds. 4.0) Calls: lock(), find(), end(), spdlog::debug(), get(), spdlog::warn(), erase(), size().
 
 #### `bool loadLoRA(const std::string &lora_id, const std::string &lora_path, const std::string &base_model_id, bool quantize, float scale=1.0f)`
-- Source: `include/llm/multi_lora_manager.h`:337
-- Brief: Load Lo RA.
+- Source: `include/llm/multi_lora_manager.h`:382
+- Brief: Register with an explicit quantization request.
 - Parameters:
   - `lora_id` (const std::string &): Identifier of the lora.
   - `lora_path` (const std::string &): Path to the lora.
   - `base_model_id` (const std::string &): Identifier of the base model.
   - `quantize` (bool): Input parameter.
   - `scale` (float): Input parameter.
-- Return: True when the operation succeeds.
-- Details: lora_id Identifier of the lora. lora_path Path to the lora. base_model_id Identifier of the base model. quantize Input parameter. scale Input parameter. True when the operation succeeds. Calls: lock(), find(), end(), spdlog::debug(), get(), spdlog::warn(), erase(), size().
+- Return: true on successful load or matching cache hit; false on failure or conflict.
+- Details: Load Lo RA. lora_id Adapter identifier. lora_path Trusted adapter file path. base_model_id Base-model identifier. quantize Requested quantization, part of cache identity. scale Finite adapter scale. true on successful load or matching cache hit; false on failure or conflict. The file immutability and synchronization requirements above apply. lora_id Identifier of the lora. lora_path Path to the lora. base_model_id Identifier of the base model. quantize Input parameter. scale Input parameter. True when the operation succeeds. Calls: lock(), find(), end(), spdlog::debug(), get(), spdlog::warn(), erase(), size().
 
 #### `bool loadLoRA(const std::string &lora_id, const std::string &lora_path, const std::string &base_model_id, float scale=1.0f)`
-- Source: `include/llm/multi_lora_manager.h`:330
-- Brief: Load Lo RA.
+- Source: `include/llm/multi_lora_manager.h`:365
+- Brief: Register a file-backed adapter or reuse an identical registration.
 - Parameters:
   - `lora_id` (const std::string &): Identifier of the lora.
   - `lora_path` (const std::string &): Path to the lora.
   - `base_model_id` (const std::string &): Identifier of the base model.
   - `scale` (float): Input parameter.
-- Return: True when the operation succeeds.
-- Details: lora_id Identifier of the lora. lora_path Path to the lora. base_model_id Identifier of the base model. scale Input parameter. True when the operation succeeds. Implements loadLoRA without additional internal calls.
+- Return: false on load failure or if the existing id has a different canonical path, file SHA-256, base-model id, scale, quantization request/configuration or placement.
+- Details: Load Lo RA. lora_id Adapter identifier. lora_path Adapter file path, within the configured trusted directory. base_model_id Base-model identifier associated with the adapter. scale Finite adapter scale; compared exactly on a cache hit. false on load failure or if the existing id has a different canonical path, file SHA-256, base-model id, scale, quantization request/configuration or placement. File hashing occurs under the manager mutex. File contents and parent directories must remain immutable and trusted throughout registration, binding and use; hashing is not an atomic open or an authorization/provenance check. Calls are serialized by the manager. The default quantization decision and registration use the same locked configuration snapshot. lora_id Identifier of the lora. lora_path Path to the lora. base_model_id Identifier of the base model. scale Input parameter. True when the operation succeeds. Implements loadLoRA without additional internal calls.
 
 #### `LoRASlot * loadLoRAInternal(const std::string &lora_id, const std::string &lora_path, const std::string &base_model_id, float scale, bool quantize=false, GPUPlacement placement=GPUPlacement::SINGLE_GPU)`
-- Source: `include/llm/multi_lora_manager.h`:739
+- Source: `include/llm/multi_lora_manager.h`:958
 - Brief: Update loadLoRAInternal to support multi-GPU placement.
 - Parameters:
   - `lora_id` (const std::string &): Identifier of the lora.
@@ -35058,8 +38480,19 @@ Status: active
 - Return: Pointer to the result.
 - Details: lora_id Identifier of the lora. lora_path Path to the lora. base_model_id Identifier of the base model. scale Input parameter. quantize Input parameter. placement Input parameter. Pointer to the result. Calls: isLoRAPathTrusted(), spdlog::error(), validateMetadata(), spdlog::warn(), spdlog::debug(), file_check(), good(), close().
 
+#### `bool loadLoRALocked(const std::string &lora_id, const std::string &lora_path, const std::string &base_model_id, bool quantize, GPUPlacement placement, float scale)`
+- Source: `include/llm/multi_lora_manager.h`:949
+- Brief: Caller holds mutex_, including when selecting the default quantization setting.
+- Parameters:
+  - `lora_id` (const std::string &): n/a
+  - `lora_path` (const std::string &): n/a
+  - `base_model_id` (const std::string &): n/a
+  - `quantize` (bool): n/a
+  - `placement` (GPUPlacement): n/a
+  - `scale` (float): n/a
+
 #### `bool loadLoRAMultiGPU(LoRASlot *lora)`
-- Source: `include/llm/multi_lora_manager.h`:788
+- Source: `include/llm/multi_lora_manager.h`:1007
 - Brief: Load Lo RAMulti GPU.
 - Parameters:
   - `lora` (LoRASlot *): Input/output parameter.
@@ -35067,7 +38500,7 @@ Status: active
 - Details: lora Input/output parameter. True when the operation succeeds. lora Input/output parameter. True when the operation succeeds. Calls: empty(), spdlog::error(), spdlog::info(), size(), spdlog::debug().
 
 #### `bool loadLoRAOnGPU(LoRASlot *lora, int gpu_id)`
-- Source: `include/llm/multi_lora_manager.h`:782
+- Source: `include/llm/multi_lora_manager.h`:1001
 - Brief: Load Lo RAOn GPU.
 - Parameters:
   - `lora` (LoRASlot *): Input/output parameter.
@@ -35076,7 +38509,7 @@ Status: active
 - Details: lora Input/output parameter. gpu_id Identifier of the gpu. True when the operation succeeds. lora Input/output parameter. gpu_id Identifier of the gpu. True when the operation succeeds. Calls: spdlog::debug(), spdlog::info().
 
 #### `void logGPUTransferEvent(const std::string &event_type, const std::string &lora_id, int source_gpu, int target_gpu, size_t vram_bytes, const std::string &details="")`
-- Source: `include/llm/multi_lora_manager.h`:705
+- Source: `include/llm/multi_lora_manager.h`:914
 - Brief: Log GPUTransfer Event.
 - Parameters:
   - `event_type` (const std::string &): Input parameter.
@@ -35088,7 +38521,7 @@ Status: active
 - Details: event_type Input parameter. lora_id Identifier of the lora. source_gpu Input parameter. target_gpu Input parameter. vram_bytes Input parameter. details Input parameter. Calls: AuditEvent(), std::chrono::system_clock::now(), count(), push_back(), size(), erase(), begin(), spdlog::info().
 
 #### `bool migrateLoRAToGPU(const std::string &lora_id, int target_gpu)`
-- Source: `include/llm/multi_lora_manager.h`:557
+- Source: `include/llm/multi_lora_manager.h`:707
 - Brief: Migrate Lo RATo GPU.
 - Parameters:
   - `lora_id` (const std::string &): Identifier of the lora.
@@ -35097,26 +38530,26 @@ Status: active
 - Details: lora_id Identifier of the lora. target_gpu Input parameter. True when the operation succeeds. lora_id Identifier of the lora. target_gpu Input parameter. True when the operation succeeds. Calls: lock(), find(), end(), spdlog::error(), get(), spdlog::warn(), erase(), spdlog::debug().
 
 #### `MultiLoRAManager & operator=(MultiLoRAManager &&other) noexcept`
-- Source: `include/llm/multi_lora_manager.h`:311
+- Source: `include/llm/multi_lora_manager.h`:330
 - Brief: n/a
 - Parameters:
   - `other` (MultiLoRAManager &&): n/a
 
 #### `MultiLoRAManager & operator=(const MultiLoRAManager &)=delete`
-- Source: `include/llm/multi_lora_manager.h`:316
+- Source: `include/llm/multi_lora_manager.h`:335
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const MultiLoRAManager &): n/a
 
 #### `void pinLoRA(const std::string &lora_id)`
-- Source: `include/llm/multi_lora_manager.h`:492
+- Source: `include/llm/multi_lora_manager.h`:642
 - Brief: Pin Lo RA.
 - Parameters:
   - `lora_id` (const std::string &): Identifier of the lora.
 - Details: lora_id Identifier of the lora. lora_id Identifier of the lora. Calls: lock(), find(), end(), get(), spdlog::info().
 
 #### `void quantizeINT4(LoRASlot *lora, const std::vector< float > &weights)`
-- Source: `include/llm/multi_lora_manager.h`:823
+- Source: `include/llm/multi_lora_manager.h`:1042
 - Brief: Quantize INT4.
 - Parameters:
   - `lora` (LoRASlot *): Input/output parameter.
@@ -35124,7 +38557,7 @@ Status: active
 - Details: lora Input/output parameter. weights Input parameter. lora Input/output parameter. weights Input parameter. Calls: spdlog::error(), size(), resize(), std::min(), std::max(), std::abs(), std::round(), spdlog::debug().
 
 #### `void quantizeINT8(LoRASlot *lora, const std::vector< float > &weights)`
-- Source: `include/llm/multi_lora_manager.h`:817
+- Source: `include/llm/multi_lora_manager.h`:1036
 - Brief: Quantize INT8.
 - Parameters:
   - `lora` (LoRASlot *): Input/output parameter.
@@ -35132,32 +38565,56 @@ Status: active
 - Details: lora Input/output parameter. weights Input parameter. lora Input/output parameter. weights Input parameter. Calls: spdlog::error(), size(), resize(), calibrateScales(), std::max(), std::min(), std::round(), spdlog::debug().
 
 #### `bool quantizeLoRA(LoRASlot *lora)`
-- Source: `include/llm/multi_lora_manager.h`:811
+- Source: `include/llm/multi_lora_manager.h`:1030
 - Brief: Quantize Lo RA.
 - Parameters:
   - `lora` (LoRASlot *): Input/output parameter.
 - Return: True when the operation succeeds.
 - Details: lora Input/output parameter. True when the operation succeeds. lora Input/output parameter. True when the operation succeeds. Calls: std::chrono::high_resolution_clock::now(), empty(), isLoRAPathTrusted(), spdlog::error(), parseFile(), getMetadata(), getTensorData(), front().
 
+#### `bool releaseAdapterBinding(LoRASlot &slot)`
+- Source: `include/llm/multi_lora_manager.h`:857
+- Brief: Remove slot from all applied contexts and drop its binding reference.
+- Parameters:
+  - `slot` (LoRASlot &): Adapter slot to release.
+- Return: false if any context update fails; on failure, slot tracking remains for retry, although prior contexts may already have been updated.
+- Details: slot Adapter slot to release. false if any context update fails; on failure, slot tracking remains for retry, although prior contexts may already have been updated. Caller holds mutex_.
+
 #### `bool removeLoRA(const std::string &lora_id, llama_context *context)`
-- Source: `include/llm/multi_lora_manager.h`:399
-- Brief: Remove Lo RA.
+- Source: `include/llm/multi_lora_manager.h`:534
+- Brief: Remove an adapter from a context's active adapter set.
 - Parameters:
   - `lora_id` (const std::string &): Identifier of the lora.
   - `context` (llama_context *): Input/output parameter.
-- Return: True when the operation succeeds.
-- Details: lora_id Identifier of the lora. context Input/output parameter. True when the operation succeeds. lora_id Identifier of the lora. context Input/output parameter. True when the operation succeeds. Calls: RemoveAdapterFn(), lock(), find(), end(), get(), spdlog::warn(), std::chrono::system_clock::now(), spdlog::error().
+- Return: true when the adapter is no longer active (including "was not attached"); false when the id is unknown, the native adapter-set update fails, or the bridge rejects the removal.
+- Details: Remove Lo RA. lora_id Registered adapter id. context Context the adapter was applied to (nullptr = bridge mode). true when the adapter is no longer active (including "was not attached"); false when the id is unknown, the native adapter-set update fails, or the bridge rejects the removal. Thread-safe. The adapter handle stays bound to its model for reuse. Callers must serialize all use of the context and route adapter changes through this manager. lora_id Identifier of the lora. context Input/output parameter. True when the operation succeeds. Calls: RemoveAdapterFn(), lock(), find(), end(), get(), spdlog::warn(), std::chrono::system_clock::now(), spdlog::error().
+
+#### `bool replaceContextAdaptersLocked(llama_context *context, const LoRASlot *include, const LoRASlot *exclude)`
+- Source: `include/llm/multi_lora_manager.h`:847
+- Brief: Rebuild one context's adapter set while preserving other tracked bindings.
+- Parameters:
+  - `context` (llama_context *): Context whose complete adapter set will be replaced.
+  - `include` (const LoRASlot *): Optional slot to add to the tracked active set.
+  - `exclude` (const LoRASlot *): Optional slot to omit from the tracked active set.
+- Return: false for a null context, inconsistent binding, or llama.cpp rejection.
+- Details: context Context whose complete adapter set will be replaced. include Optional slot to add to the tracked active set. exclude Optional slot to omit from the tracked active set. false for a null context, inconsistent binding, or llama.cpp rejection. Caller holds mutex_; adapters are ordered by id for deterministic calls.
 
 #### `int selectGPUForLoRA(size_t vram_bytes)`
-- Source: `include/llm/multi_lora_manager.h`:775
+- Source: `include/llm/multi_lora_manager.h`:994
 - Brief: Multi-GPU helpers (v1.
 - Parameters:
   - `vram_bytes` (size_t): Input parameter.
 - Return: Return value.
 - Details: vram_bytes Input parameter. Return value. 4.0)
 
+#### `void setAdapterMetadataVerifier(AdapterMetadataVerifier verifier)`
+- Source: `include/llm/multi_lora_manager.h`:455
+- Brief: Install (or clear with nullptr) the metadata verifier consulted by initializeLoRAWithModel() after the base-model compatibility check (e.g. LoRA provenance signature verification). Thread-safe.
+- Parameters:
+  - `verifier` (AdapterMetadataVerifier): n/a
+
 #### `bool setAlphaSchedule(const std::string &fusion_id, const AlphaSchedule &schedule)`
-- Source: `include/llm/multi_lora_manager.h`:440
+- Source: `include/llm/multi_lora_manager.h`:590
 - Brief: Set Alpha Schedule.
 - Parameters:
   - `fusion_id` (const std::string &): Identifier of the fusion.
@@ -35166,14 +38623,14 @@ Status: active
 - Details: fusion_id Identifier of the fusion. schedule Input parameter. True when the operation succeeds. fusion_id Identifier of the fusion. schedule Input parameter. True when the operation succeeds. Calls: lock(), find(), end(), spdlog::error(), spdlog::info().
 
 #### `void setApplyAdapterFn(ApplyAdapterFn fn)`
-- Source: `include/llm/multi_lora_manager.h`:378
+- Source: `include/llm/multi_lora_manager.h`:494
 - Brief: Set Apply Adapter Fn.
 - Parameters:
   - `fn` (ApplyAdapterFn): Input parameter.
 - Details: fn Input parameter. fn Input parameter. Calls: lock(), std::move().
 
 #### `void setLoRATenant(const std::string &lora_id, const std::string &tenant_id)`
-- Source: `include/llm/multi_lora_manager.h`:576
+- Source: `include/llm/multi_lora_manager.h`:726
 - Brief: Set Lo RATenant.
 - Parameters:
   - `lora_id` (const std::string &): Identifier of the lora.
@@ -35181,28 +38638,28 @@ Status: active
 - Details: lora_id Identifier of the lora. tenant_id Identifier of the tenant. lora_id Identifier of the lora. tenant_id Identifier of the tenant. Calls: lock(), find(), end(), get(), spdlog::debug().
 
 #### `void setMultiGPUConfig(const MultiGPUConfig &config)`
-- Source: `include/llm/multi_lora_manager.h`:524
+- Source: `include/llm/multi_lora_manager.h`:674
 - Brief: Set Multi GPUConfig.
 - Parameters:
   - `config` (const MultiGPUConfig &): Input parameter.
 - Details: config Input parameter. config Input parameter. Calls: lock(), clear(), spdlog::info(), size().
 
 #### `void setQuantizationConfig(const LoRAQuantizationConfig &config)`
-- Source: `include/llm/multi_lora_manager.h`:322
+- Source: `include/llm/multi_lora_manager.h`:341
 - Brief: Set Quantization Config.
 - Parameters:
   - `config` (const LoRAQuantizationConfig &): Input parameter.
 - Details: config Input parameter. config Input parameter. Calls: lock(), spdlog::info(), quantizationModeToString().
 
 #### `void setRemoveAdapterFn(RemoveAdapterFn fn)`
-- Source: `include/llm/multi_lora_manager.h`:383
+- Source: `include/llm/multi_lora_manager.h`:499
 - Brief: Set Remove Adapter Fn.
 - Parameters:
   - `fn` (RemoveAdapterFn): Input parameter.
 - Details: fn Input parameter. fn Input parameter. Calls: lock(), std::move().
 
 #### `std::vector< float > simulateWeights(size_t count)`
-- Source: `include/llm/multi_lora_manager.h`:835
+- Source: `include/llm/multi_lora_manager.h`:1054
 - Brief: Simulate Weights.
 - Parameters:
   - `count` (size_t): Input parameter.
@@ -35210,35 +38667,35 @@ Status: active
 - Details: count Input parameter. Return value.
 
 #### `void startEvictionThread()`
-- Source: `include/llm/multi_lora_manager.h`:763
+- Source: `include/llm/multi_lora_manager.h`:982
 - Brief: Start Eviction Thread.
 - Parameters: none
 - Details: ═══════════════════════════════════════════════════════════ Background Eviction Thread Implementation ═══════════════════════════════════════════════════════════ Calls: load(), spdlog::warn(), store(), spdlog::debug().
 
 #### `void stopEvictionThread()`
-- Source: `include/llm/multi_lora_manager.h`:767
+- Source: `include/llm/multi_lora_manager.h`:986
 - Brief: Stop Eviction Thread.
 - Parameters: none
 - Details: Calls: load(), spdlog::debug(), store(), notify_all(), joinable(), themis::utils::joinThreadWithin(), spdlog::warn(), reset().
 
 #### `bool unloadLoRA(const std::string &lora_id, bool force=false)`
-- Source: `include/llm/multi_lora_manager.h`:362
-- Brief: Unload Lo RA.
+- Source: `include/llm/multi_lora_manager.h`:475
+- Brief: Unload a registered adapter after removing it from its tracked contexts.
 - Parameters:
   - `lora_id` (const std::string &): Identifier of the lora.
   - `force` (bool): Input parameter.
-- Return: True when the operation succeeds.
-- Details: lora_id Identifier of the lora. force Input parameter. True when the operation succeeds. Calls: lock(), find(), end(), get(), erase(), spdlog::warn(), spdlog::info(), logGPUTransferEvent().
+- Return: true when unloaded; false when the id is unknown, the adapter is pinned without force, or llama.cpp rejects a context adapter-set update.
+- Details: Unload Lo RA. lora_id Registered adapter identifier. force Permit unloading an adapter pinned with keep_loaded. true when unloaded; false when the id is unknown, the adapter is pinned without force, or llama.cpp rejects a context adapter-set update. Thread-safe. On a failed context update, the binding remains available so callers can retry; some earlier contexts may already have been updated. lora_id Identifier of the lora. force Input parameter. True when the operation succeeds. Calls: lock(), find(), end(), get(), erase(), spdlog::warn(), spdlog::info(), logGPUTransferEvent().
 
 #### `void unpinLoRA(const std::string &lora_id)`
-- Source: `include/llm/multi_lora_manager.h`:498
+- Source: `include/llm/multi_lora_manager.h`:648
 - Brief: Unpin Lo RA.
 - Parameters:
   - `lora_id` (const std::string &): Identifier of the lora.
 - Details: lora_id Identifier of the lora. lora_id Identifier of the lora. Calls: lock(), find(), end(), get(), spdlog::info().
 
 #### `void updateFusionMetrics(const std::string &fusion_id, double fusion_time_ms)`
-- Source: `include/llm/multi_lora_manager.h`:887
+- Source: `include/llm/multi_lora_manager.h`:1106
 - Brief: Update Fusion Metrics.
 - Parameters:
   - `fusion_id` (const std::string &): Identifier of the fusion.
@@ -35246,7 +38703,7 @@ Status: active
 - Details: fusion_id Identifier of the fusion. fusion_time_ms Input parameter. fusion_id Identifier of the fusion. fusion_time_ms Input parameter. Calls: find(), end().
 
 #### `bool updateFusionWeights(const std::string &fusion_id, const std::vector< float > &new_weights)`
-- Source: `include/llm/multi_lora_manager.h`:429
+- Source: `include/llm/multi_lora_manager.h`:579
 - Brief: Update Fusion Weights.
 - Parameters:
   - `fusion_id` (const std::string &): Identifier of the fusion.
@@ -35255,13 +38712,13 @@ Status: active
 - Details: fusion_id Identifier of the fusion. new_weights Input parameter. True when the operation succeeds. fusion_id Identifier of the fusion. new_weights Input parameter. True when the operation succeeds. Calls: lock(), find(), end(), spdlog::error(), size(), invalidateFusionCache(), spdlog::info().
 
 #### `void updateGPUMemoryTracking()`
-- Source: `include/llm/multi_lora_manager.h`:792
+- Source: `include/llm/multi_lora_manager.h`:1011
 - Brief: Update GPUMemory Tracking.
 - Parameters: none
 - Details: Calls: size().
 
 #### `void updateInferenceMetrics(const std::string &fusion_id, double inference_time_ms)`
-- Source: `include/llm/multi_lora_manager.h`:893
+- Source: `include/llm/multi_lora_manager.h`:1112
 - Brief: Update Inference Metrics.
 - Parameters:
   - `fusion_id` (const std::string &): Identifier of the fusion.
@@ -35269,13 +38726,13 @@ Status: active
 - Details: fusion_id Identifier of the fusion. inference_time_ms Input parameter. fusion_id Identifier of the fusion. inference_time_ms Input parameter. Calls: find(), end().
 
 #### `void updateMemoryUsage()`
-- Source: `include/llm/multi_lora_manager.h`:904
+- Source: `include/llm/multi_lora_manager.h`:1123
 - Brief: Update Memory Usage.
 - Parameters: none
 - Details: Calls: lock().
 
 #### `bool validateFusionCompatibility(const std::vector< LoRASlot * > &source_loras, const FusionConfig &config) const`
-- Source: `include/llm/multi_lora_manager.h`:878
+- Source: `include/llm/multi_lora_manager.h`:1097
 - Brief: Validate Fusion Compatibility.
 - Parameters:
   - `source_loras` (const std::vector< LoRASlot * > &): Input parameter.
@@ -35284,7 +38741,7 @@ Status: active
 - Details: source_loras Input parameter. config Input parameter. True when the operation succeeds.
 
 #### `~MultiLoRAManager()`
-- Source: `include/llm/multi_lora_manager.h`:307
+- Source: `include/llm/multi_lora_manager.h`:326
 - Brief: n/a
 - Parameters: none
 
@@ -36164,7 +39621,7 @@ Status: active
 
 #### `void sharePrefix(uint64_t new_sequence_id, uint64_t parent_sequence_id, size_t prefix_length)`
 - Source: `include/llm/paged_kv_cache.h`:74
-- Brief: Share prefix between sequences (Copy-on-Write)
+- Brief: Share prefix between sequences (Copy-on-Write).
 - Parameters:
   - `new_sequence_id` (uint64_t): Identifier of the new sequence.
   - `parent_sequence_id` (uint64_t): Identifier of the parent sequence.
@@ -36938,7 +40395,7 @@ Status: active
 ### themis::llm::QuantizationStats
 
 #### `~QuantizationStats()=default`
-- Source: `include/llm/multi_lora_manager.h`:90
+- Source: `include/llm/multi_lora_manager.h`:93
 - Brief: Quantization Stats.
 - Parameters: none
 - Return: Return value.
@@ -37038,36 +40495,36 @@ Status: active
 ### themis::llm::RAGContext
 
 #### `RAGContext()=default`
-- Source: `include/llm/llm_plugin_interface.h`:279
+- Source: `include/llm/llm_plugin_interface.h`:329
 - Brief: n/a
 - Parameters: none
 
 #### `RAGContext(RAGContext &&) noexcept=default`
-- Source: `include/llm/llm_plugin_interface.h`:273
+- Source: `include/llm/llm_plugin_interface.h`:323
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGContext &&): n/a
 
 #### `RAGContext(const RAGContext &)=default`
-- Source: `include/llm/llm_plugin_interface.h`:277
+- Source: `include/llm/llm_plugin_interface.h`:327
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const RAGContext &): n/a
 
 #### `RAGContext & operator=(RAGContext &&) noexcept=default`
-- Source: `include/llm/llm_plugin_interface.h`:275
+- Source: `include/llm/llm_plugin_interface.h`:325
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGContext &&): n/a
 
 #### `RAGContext & operator=(const RAGContext &)=default`
-- Source: `include/llm/llm_plugin_interface.h`:278
+- Source: `include/llm/llm_plugin_interface.h`:328
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const RAGContext &): n/a
 
 #### `~RAGContext()=default`
-- Source: `include/llm/llm_plugin_interface.h`:271
+- Source: `include/llm/llm_plugin_interface.h`:321
 - Brief: RAGContext.
 - Parameters: none
 - Return: Return value.
@@ -37332,7 +40789,7 @@ Status: active
 ### themis::llm::RunLatency
 
 #### `~RunLatency()=default`
-- Source: `include/llm/ai_orchestrator.h`:315
+- Source: `include/llm/ai_orchestrator.h`:365
 - Brief: Run Latency.
 - Parameters: none
 - Return: Return value.
@@ -37341,7 +40798,7 @@ Status: active
 ### themis::llm::RunMetadata
 
 #### `~RunMetadata()=default`
-- Source: `include/llm/ai_orchestrator.h`:327
+- Source: `include/llm/ai_orchestrator.h`:377
 - Brief: Run Metadata.
 - Parameters: none
 - Return: Return value.
@@ -37490,7 +40947,7 @@ Status: active
 
 #### `ScopedBIO(BIO *bio=nullptr) noexcept`
 - Source: `include/llm/raii_wrappers.h`:145
-- Brief: Construct from BIO* (takes ownership)
+- Brief: Construct from BIO* (takes ownership).
 - Parameters:
   - `bio` (BIO *): n/a
 
@@ -37650,7 +41107,7 @@ Status: active
 
 #### `ScopedEVPContext(EVP_MD_CTX *ctx=nullptr) noexcept`
 - Source: `include/llm/raii_wrappers.h`:286
-- Brief: Construct from EVP_MD_CTX* (takes ownership)
+- Brief: Construct from EVP_MD_CTX* (takes ownership).
 - Parameters:
   - `ctx` (EVP_MD_CTX *): n/a
 
@@ -37708,7 +41165,7 @@ Status: active
 
 #### `ScopedEVPKey(EVP_PKEY *pkey=nullptr) noexcept`
 - Source: `include/llm/raii_wrappers.h`:215
-- Brief: Construct from EVP_PKEY* (takes ownership)
+- Brief: Construct from EVP_PKEY* (takes ownership).
 - Parameters:
   - `pkey` (EVP_PKEY *): n/a
 
@@ -37766,7 +41223,7 @@ Status: active
 
 #### `ScopedFile(FILE *fp=nullptr) noexcept`
 - Source: `include/llm/raii_wrappers.h`:70
-- Brief: Construct from FILE* (takes ownership)
+- Brief: Construct from FILE* (takes ownership).
 - Parameters:
   - `fp` (FILE *): n/a
 
@@ -37789,7 +41246,7 @@ Status: active
 
 #### `operator bool() const noexcept`
 - Source: `include/llm/raii_wrappers.h`:99
-- Brief: Explicit conversion to bool (valid if file is open)
+- Brief: Explicit conversion to bool (valid if file is open).
 - Parameters: none
 
 #### `ScopedFile & operator=(ScopedFile &&other) noexcept`
@@ -38135,6 +41592,105 @@ Status: active
 - Parameters:
   - `other` (const Task &): n/a
 
+### themis::llm::SkillDelegationContext
+
+#### `SkillDelegationContext(std::string principal_id, std::string tenant_id, SkillPermissionSet permissions, TimePoint expires_at, std::shared_ptr< BudgetState > budget_state)`
+- Source: `include/llm/skill_delegation_context.h`:311
+- Brief: n/a
+- Parameters:
+  - `principal_id` (std::string): n/a
+  - `tenant_id` (std::string): n/a
+  - `permissions` (SkillPermissionSet): n/a
+  - `expires_at` (TimePoint): n/a
+  - `budget_state` (std::shared_ptr< BudgetState >): n/a
+
+#### `bool allows(std::string_view action, std::string_view resource) const`
+- Source: `include/llm/skill_delegation_context.h`:201
+- Brief: Check whether this exact capability is present and not expired.
+- Parameters:
+  - `action` (std::string_view): Exact capability verb.
+  - `resource` (std::string_view): Exact canonical resource identifier.
+- Return: True only for an exact grant while the context is active.
+- Details: action Exact capability verb. resource Exact canonical resource identifier. True only for an exact grant while the context is active.
+
+#### `Result< SkillDelegationContext > attenuate(SkillPermissionSet permissions, TimePoint expires_at) const`
+- Source: `include/llm/skill_delegation_context.h`:167
+- Brief: Derive a child context without changing identity or resetting budget.
+- Parameters:
+  - `permissions` (SkillPermissionSet): Requested exact grants, which must be a subset.
+  - `expires_at` (TimePoint): Requested expiry, which must not exceed the parent.
+- Return: The attenuated child, or an explicit invalid/denied error.
+- Details: permissions Requested exact grants, which must be a subset. expires_at Requested expiry, which must not exceed the parent. The attenuated child, or an explicit invalid/denied error.
+
+#### `bool consumeBudget(const SkillBudgetUsage &usage) const`
+- Source: `include/llm/skill_delegation_context.h`:232
+- Brief: Atomically charge the shared budget, rejecting an over-limit use.
+- Parameters:
+  - `usage` (const SkillBudgetUsage &): Resource amounts requested by one operation.
+- Return: True if all dimensions were charged; false with no changes if the context expired or any ceiling would be exceeded.
+- Details: No counters are changed when any requested dimension would exceed its ceiling. Expired contexts cannot consume budget. usage Resource amounts requested by one operation. True if all dimensions were charged; false with no changes if the context expired or any ceiling would be exceeded.
+
+#### `Result< SkillDelegationContext > createRoot(std::string principal_id, std::string tenant_id, SkillPermissionSet permissions, TimePoint expires_at, SkillBudgetLimits budget, const PermissionAuthorizer &permission_authorizer)`
+- Source: `include/llm/skill_delegation_context.h`:116
+- Brief: Issue a root context after host policy approves every exact grant.
+- Parameters:
+  - `principal_id` (std::string): Authenticated principal identifier; must not be empty.
+  - `tenant_id` (std::string): Authenticated tenant identifier; must not be empty.
+  - `permissions` (SkillPermissionSet): Exact grants to check against host policy.
+  - `expires_at` (TimePoint): Monotonic expiry; must be in the future.
+  - `budget` (SkillBudgetLimits): Aggregate ceilings shared with all derived contexts.
+  - `permission_authorizer` (const PermissionAuthorizer &): Trusted host callback that confirms each grant for the supplied principal and tenant; must be non-empty.
+- Return: A root context, or an invalid-argument error for malformed input. Returns ERR_QUERY_ACCESS_DENIED if any grant is denied.
+- Details: principal_id Authenticated principal identifier; must not be empty. tenant_id Authenticated tenant identifier; must not be empty. permissions Exact grants to check against host policy. expires_at Monotonic expiry; must be in the future. budget Aggregate ceilings shared with all derived contexts. permission_authorizer Trusted host callback that confirms each grant for the supplied principal and tenant; must be non-empty. A root context, or an invalid-argument error for malformed input. Returns ERR_QUERY_ACCESS_DENIED if any grant is denied. The callback is called once per permission in set order. A false decision or standard exception fails issuance closed.
+
+#### `TimePoint expiresAt() const noexcept`
+- Source: `include/llm/skill_delegation_context.h`:297
+- Brief: Return the monotonic expiry inherited by this context.
+- Parameters: none
+
+#### `bool isActive() const`
+- Source: `include/llm/skill_delegation_context.h`:219
+- Brief: Check expiry using the monotonic clock.
+- Parameters: none
+- Return: True only while the current monotonic time is before expiry.
+- Details: True only while the current monotonic time is before expiry.
+
+#### `bool isValidPermission(const SkillPermission &permission)`
+- Source: `include/llm/skill_delegation_context.h`:322
+- Brief: n/a
+- Parameters:
+  - `permission` (const SkillPermission &): n/a
+
+#### `const SkillPermissionSet & permissions() const noexcept`
+- Source: `include/llm/skill_delegation_context.h`:292
+- Brief: Return the immutable exact grants held by this context.
+- Parameters: none
+
+#### `const std::string & principalId() const noexcept`
+- Source: `include/llm/skill_delegation_context.h`:282
+- Brief: Return the immutable authenticated principal identifier.
+- Parameters: none
+
+#### `SkillBudgetLimits remainingBudget() const`
+- Source: `include/llm/skill_delegation_context.h`:260
+- Brief: Return the remaining shared budget.
+- Parameters: none
+- Return: Remaining aggregate ceilings after all root/descendant charges.
+- Details: Remaining aggregate ceilings after all root/descendant charges.
+
+#### `const std::string & tenantId() const noexcept`
+- Source: `include/llm/skill_delegation_context.h`:287
+- Brief: Return the immutable authenticated tenant identifier.
+- Parameters: none
+
+### themis::llm::SkillDelegationContext::BudgetState
+
+#### `BudgetState(SkillBudgetLimits initial_limits)`
+- Source: `include/llm/skill_delegation_context.h`:303
+- Brief: n/a
+- Parameters:
+  - `initial_limits` (SkillBudgetLimits): n/a
+
 ### themis::llm::SpeculativeDecoder
 
 #### `SpeculativeDecoder()`
@@ -38216,7 +41772,7 @@ Status: active
 ### themis::llm::StateTransition
 
 #### `StateTransition(WrapperState from, WrapperState to, const std::string &r)`
-- Source: `include/llm/llama_wrapper.h`:111
+- Source: `include/llm/llama_wrapper.h`:121
 - Brief: n/a
 - Parameters:
   - `from` (WrapperState): n/a
@@ -38939,28 +42495,28 @@ Status: active
   - `config` (const TaskDecomposerConfig &): n/a
 
 #### `std::string buildChainOfThoughtPrompt(const std::string &task, const std::string &extra_ctx) const`
-- Source: `include/llm/task_decomposer.h`:187
+- Source: `include/llm/task_decomposer.h`:200
 - Brief: n/a
 - Parameters:
   - `task` (const std::string &): n/a
   - `extra_ctx` (const std::string &): n/a
 
 #### `std::string buildDecompositionPrompt(const std::string &task, const std::string &extra_ctx="") const`
-- Source: `include/llm/task_decomposer.h`:177
+- Source: `include/llm/task_decomposer.h`:190
 - Brief: n/a
 - Parameters:
   - `task` (const std::string &): n/a
   - `extra_ctx` (const std::string &): n/a
 
 #### `std::string buildDirectJsonPrompt(const std::string &task, const std::string &extra_ctx) const`
-- Source: `include/llm/task_decomposer.h`:191
+- Source: `include/llm/task_decomposer.h`:204
 - Brief: n/a
 - Parameters:
   - `task` (const std::string &): n/a
   - `extra_ctx` (const std::string &): n/a
 
 #### `std::string buildFewShotPrompt(const std::string &task, const std::string &extra_ctx) const`
-- Source: `include/llm/task_decomposer.h`:195
+- Source: `include/llm/task_decomposer.h`:208
 - Brief: n/a
 - Parameters:
   - `task` (const std::string &): n/a
@@ -38972,11 +42528,13 @@ Status: active
 - Parameters: none
 
 #### `TaskDecompositionResult decompose(const std::string &task, const std::string &extra_ctx="") const`
-- Source: `include/llm/task_decomposer.h`:165
-- Brief: n/a
+- Source: `include/llm/task_decomposer.h`:178
+- Brief: Decompose a task through the configured LLM plugin.
 - Parameters:
-  - `task` (const std::string &): n/a
-  - `extra_ctx` (const std::string &): n/a
+  - `task` (const std::string &): Task description included in the generated prompt.
+  - `extra_ctx` (const std::string &): Optional additional context included in the prompt.
+- Return: The decomposition result; oversized prompt-plus-system input returns an unsuccessful result without invoking the plugin. Task and extra-context inputs over their combined byte budget are rejected before prompt assembly.
+- Details: task Task description included in the generated prompt. extra_ctx Optional additional context included in the prompt. The decomposition result; oversized prompt-plus-system input returns an unsuccessful result without invoking the plugin. Task and extra-context inputs over their combined byte budget are rejected before prompt assembly. The combined input is limited to kMaxPromptBytes. Configured output tokens are capped at kMaxInferenceTokens; non-positive values use the 512-token default. Each retry prompt is checked independently; a retry that exceeds the byte limit is not sent.
 
 #### `TaskDecomposer & operator=(TaskDecomposer &&) noexcept`
 - Source: `include/llm/task_decomposer.h`:146
@@ -38991,14 +42549,14 @@ Status: active
   - `<unnamed>` (const TaskDecomposer &): n/a
 
 #### `TaskDecompositionResult parseResponse(const std::string &raw_response, const std::string &prompt) const`
-- Source: `include/llm/task_decomposer.h`:199
+- Source: `include/llm/task_decomposer.h`:212
 - Brief: n/a
 - Parameters:
   - `raw_response` (const std::string &): n/a
   - `prompt` (const std::string &): n/a
 
 #### `std::vector< SubTask > parseSubtasksFromJson(const json &arr) const`
-- Source: `include/llm/task_decomposer.h`:203
+- Source: `include/llm/task_decomposer.h`:216
 - Brief: n/a
 - Parameters:
   - `arr` (const json &): n/a
@@ -39018,7 +42576,7 @@ Status: active
 - Details: Set LLMPlugin. plugin Input parameter. plugin Input parameter. Calls: lock(), std::move().
 
 #### `WorkflowDefinition toWorkflow(const TaskDecompositionResult &result, const std::string &workflow_id="decomposed_workflow")`
-- Source: `include/llm/task_decomposer.h`:171
+- Source: `include/llm/task_decomposer.h`:184
 - Brief: ── toWorkflow() ─────────────────────────────────────────────────────────────
 - Parameters:
   - `result` (const TaskDecompositionResult &): Input parameter.
@@ -39313,12 +42871,12 @@ Status: active
 ### themis::llm::ToolRegistry
 
 #### `ToolRegistry()`
-- Source: `include/llm/ai_orchestrator.h`:210
+- Source: `include/llm/ai_orchestrator.h`:227
 - Brief: n/a
 - Parameters: none
 
 #### `std::optional< ToolSpec > getSpec(const std::string &tool_name) const`
-- Source: `include/llm/ai_orchestrator.h`:279
+- Source: `include/llm/ai_orchestrator.h`:327
 - Brief: Get Spec.
 - Parameters:
   - `tool_name` (const std::string &): Name of the tool.
@@ -39326,7 +42884,7 @@ Status: active
 - Details: tool_name Name of the tool. Return value.
 
 #### `json invokeTool(const std::string &tool_name, const json &args, const ModeSpec &mode) const`
-- Source: `include/llm/ai_orchestrator.h`:255
+- Source: `include/llm/ai_orchestrator.h`:287
 - Brief: ── Dispatch ──────────────────────────────────────────────────────────────
 - Parameters:
   - `tool_name` (const std::string &): Name of the tool.
@@ -39335,8 +42893,19 @@ Status: active
 - Return: Return value.
 - Details: tool_name Name of the tool. args Input parameter. mode Input parameter. Return value.
 
+#### `json invokeTool(const std::string &tool_name, const json &args, const ModeSpec &mode, const SkillDelegationContext &delegation_context) const`
+- Source: `include/llm/ai_orchestrator.h`:302
+- Brief: Invoke a delegated tool after mode, capability, and budget checks.
+- Parameters:
+  - `tool_name` (const std::string &): Registered delegated tool name.
+  - `args` (const json &): Tool arguments.
+  - `mode` (const ModeSpec &): Active mode allow/deny policy.
+  - `delegation_context` (const SkillDelegationContext &): Trusted host-issued context for this execution.
+- Return: Tool result, or an object with error when any admission check fails. The shared tool-call budget is charged before handler entry.
+- Details: tool_name Registered delegated tool name. args Tool arguments. mode Active mode allow/deny policy. delegation_context Trusted host-issued context for this execution. Tool result, or an object with error when any admission check fails. The shared tool-call budget is charged before handler entry. Requires tool.invoke on the exact tool name. The handler remains responsible for resource-specific capability checks.
+
 #### `bool isAllowed(const std::string &tool_name, const ModeSpec &mode) const`
-- Source: `include/llm/ai_orchestrator.h`:265
+- Source: `include/llm/ai_orchestrator.h`:313
 - Brief: Is Allowed.
 - Parameters:
   - `tool_name` (const std::string &): Name of the tool.
@@ -39345,7 +42914,7 @@ Status: active
 - Details: tool_name Name of the tool. mode Input parameter. True when the operation succeeds.
 
 #### `bool isPluginTool(const std::string &name) const`
-- Source: `include/llm/ai_orchestrator.h`:286
+- Source: `include/llm/ai_orchestrator.h`:334
 - Brief: Is Plugin Tool.
 - Parameters:
   - `name` (const std::string &): Input parameter.
@@ -39353,14 +42922,14 @@ Status: active
 - Details: name Input parameter. True when the operation succeeds.
 
 #### `std::vector< std::string > listTools() const`
-- Source: `include/llm/ai_orchestrator.h`:272
+- Source: `include/llm/ai_orchestrator.h`:320
 - Brief: List Tools.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `Result< void > loadToolPlugin(const std::string &path, const std::string &config="{}")`
-- Source: `include/llm/ai_orchestrator.h`:223
+- Source: `include/llm/ai_orchestrator.h`:255
 - Brief: ── Dynamic loading ────────────────────────────────────────────────────────────
 - Parameters:
   - `path` (const std::string &): Input parameter.
@@ -39369,22 +42938,33 @@ Status: active
 - Details: path Input parameter. config Input parameter. Return value. Calls: loadPluginFromPath(), tl::unexpected(), error(), value(), unloadPlugin(), getName(), ErrVoid(), registerPluginTool().
 
 #### `Result< size_t > loadToolsFromDirectory(const std::string &directory)`
-- Source: `include/llm/ai_orchestrator.h`:231
+- Source: `include/llm/ai_orchestrator.h`:263
 - Brief: Load Tools From Directory.
 - Parameters:
   - `directory` (const std::string &): Input parameter.
 - Return: Return value.
 - Details: directory Input parameter. Return value. directory Input parameter. Return value. Calls: scanPluginDirectory(), tl::unexpected(), error(), listPlugins(), isPluginLoaded(), loadPlugin(), spdlog::warn(), message().
 
-#### `void registerPluginTool(IThemisTool *tool)`
-- Source: `include/llm/ai_orchestrator.h`:299
-- Brief: Register Plugin Tool.
+#### `void registerDelegatedTool(const ToolSpec &spec, DelegatedToolHandler handler)`
+- Source: `include/llm/ai_orchestrator.h`:250
+- Brief: Register a tool that can only execute with a delegated skill context.
+- Parameters:
+  - `spec` (const ToolSpec &): Tool metadata; its non-empty name is the exact resource used for the required tool.invoke capability.
+  - `handler` (DelegatedToolHandler): Non-empty handler receiving the validated immutable context.
+- Throws:
+  - std::invalid_argument: if the tool name is empty, the handler is empty, or a plugin tool already owns the name.
+- Details: spec Tool metadata; its non-empty name is the exact resource used for the required tool.invoke capability. handler Non-empty handler receiving the validated immutable context. std::invalid_argument if the tool name is empty, the handler is empty, or a plugin tool already owns the name. The ordinary invokeTool overload rejects this registration, preventing callers from bypassing delegated admission. A delegated registration cannot later be replaced by an ordinary handler or plugin; an existing ordinary registration may be upgraded to delegated dispatch.
+
+#### `bool registerPluginTool(IThemisTool *tool)`
+- Source: `include/llm/ai_orchestrator.h`:349
+- Brief: Register a loaded plugin tool unless it would downgrade a delegated tool.
 - Parameters:
   - `tool` (IThemisTool *): Input/output parameter.
-- Details: ── Private helper ──────────────────────────────────────────────────────────── tool Input/output parameter. tool Input/output parameter. Calls: getName(), getVersion(), inputSchema(), execute(), lock(), std::move(), spdlog::info().
+- Return: True when registered; false when a delegated tool already owns its name.
+- Details: ── Private helper ──────────────────────────────────────────────────────────── tool Loaded plugin-owned tool; its lifetime remains managed by PluginManager. True when registered; false when a delegated tool already owns its name. tool Input/output parameter. Calls: getName(), getVersion(), inputSchema(), execute(), lock(), std::move(), spdlog::info().
 
 #### `void registerTool(const ToolSpec &spec, ToolHandler handler)`
-- Source: `include/llm/ai_orchestrator.h`:219
+- Source: `include/llm/ai_orchestrator.h`:236
 - Brief: ── Static / built-in tool registration ──────────────────────────────────
 - Parameters:
   - `spec` (const ToolSpec &): Input parameter.
@@ -39394,7 +42974,7 @@ Status: active
 - Details: Register Tool. spec Input parameter. handler Input parameter. spec Input parameter. handler Input parameter. std::invalid_argument if an error occurs. Calls: empty(), lock(), std::move(), spdlog::debug().
 
 #### `Result< void > reloadTool(const std::string &name)`
-- Source: `include/llm/ai_orchestrator.h`:238
+- Source: `include/llm/ai_orchestrator.h`:270
 - Brief: Reload Tool.
 - Parameters:
   - `name` (const std::string &): Input parameter.
@@ -39402,7 +42982,7 @@ Status: active
 - Details: name Input parameter. Return value. name Input parameter. Return value. Calls: lock(), find(), end(), ErrVoid(), reloadPlugin(), tl::unexpected(), error(), getPlugin().
 
 #### `Result< void > unloadTool(const std::string &name)`
-- Source: `include/llm/ai_orchestrator.h`:245
+- Source: `include/llm/ai_orchestrator.h`:277
 - Brief: Unload Tool.
 - Parameters:
   - `name` (const std::string &): Input parameter.
@@ -39410,7 +42990,7 @@ Status: active
 - Details: name Input parameter. Return value. name Input parameter. Return value. Calls: lock(), find(), end(), erase(), isPluginLoaded(), unloadPlugin(), OkVoid().
 
 #### `~ToolRegistry()`
-- Source: `include/llm/ai_orchestrator.h`:211
+- Source: `include/llm/ai_orchestrator.h`:228
 - Brief: n/a
 - Parameters: none
 
@@ -41005,7 +44585,7 @@ Status: active
 ### themis::llm::WikiIndexStore
 
 #### `WikiIndexStore(SecondaryIndexManager &sim, VectorIndexManager &vim, EmbeddedLLM &llm, WikiIndexConfig config={})`
-- Source: `include/llm/wiki_index_store.h`:194
+- Source: `include/llm/wiki_index_store.h`:198
 - Brief: n/a
 - Parameters:
   - `sim` (SecondaryIndexManager &): n/a
@@ -41014,12 +44594,12 @@ Status: active
   - `config` (WikiIndexConfig): n/a
 
 #### `void enforceEmbeddingCacheLimit() const`
-- Source: `include/llm/wiki_index_store.h`:323
+- Source: `include/llm/wiki_index_store.h`:339
 - Brief: Enforce Embedding Cache Limit.
 - Parameters: none
 
 #### `std::size_t estimateEmbeddingBytes(const std::string &cache_key, const std::vector< float > &embedding) noexcept`
-- Source: `include/llm/wiki_index_store.h`:244
+- Source: `include/llm/wiki_index_store.h`:260
 - Brief: Estimate Embedding Bytes.
 - Parameters:
   - `cache_key` (const std::string &): Input parameter.
@@ -41028,16 +44608,18 @@ Status: active
 - Details: cache_key Input parameter. embedding Input parameter. Return value. Exception safety: noexcept.
 
 #### `std::vector< WikiChunk > evaluateQuery(const std::string &query_text, int top_k, float min_score, const std::vector< std::string > &relevant_doc_ids) const`
-- Source: `include/llm/wiki_index_store.h`:220
-- Brief: n/a
+- Source: `include/llm/wiki_index_store.h`:236
+- Brief: Executes a query and updates retrieval-quality statistics.
 - Parameters:
-  - `query_text` (const std::string &): n/a
-  - `top_k` (int): n/a
-  - `min_score` (float): n/a
-  - `relevant_doc_ids` (const std::vector< std::string > &): n/a
+  - `query_text` (const std::string &): Query text passed to the enabled retrieval backends; empty input is not rejected and follows their behavior.
+  - `top_k` (int): Maximum result count; non-positive values use the configured default.
+  - `min_score` (float): Minimum fused score accepted in the returned results.
+  - `relevant_doc_ids` (const std::vector< std::string > &): Ground-truth document IDs; duplicates count once and an empty list skips recall/MRR updates.
+- Return: Retrieved chunks in query order; an unavailable/disabled store may return empty.
+- Details: query_text Query text passed to the enabled retrieval backends; empty input is not rejected and follows their behavior. top_k Maximum result count; non-positive values use the configured default. min_score Minimum fused score accepted in the returned results. relevant_doc_ids Ground-truth document IDs; duplicates count once and an empty list skips recall/MRR updates. Retrieved chunks in query order; an unavailable/disabled store may return empty. query() records latency and total-query count after execution. If Phase B is disabled, it returns empty before recording those metrics.
 
 #### `std::optional< std::vector< float > > fetchLegacyPersistedEmbeddingByChunkId(const std::string &chunk_id) const`
-- Source: `include/llm/wiki_index_store.h`:305
+- Source: `include/llm/wiki_index_store.h`:321
 - Brief: Fetch Legacy Persisted Embedding By Chunk Id.
 - Parameters:
   - `chunk_id` (const std::string &): Identifier of the chunk.
@@ -41045,7 +44627,7 @@ Status: active
 - Details: chunk_id Identifier of the chunk. Return value.
 
 #### `std::optional< std::vector< float > > fetchPersistedEmbedding(const std::string &cache_key) const`
-- Source: `include/llm/wiki_index_store.h`:298
+- Source: `include/llm/wiki_index_store.h`:314
 - Brief: Fetch Persisted Embedding.
 - Parameters:
   - `cache_key` (const std::string &): Input parameter.
@@ -41053,29 +44635,29 @@ Status: active
 - Details: cache_key Input parameter. Return value.
 
 #### `void flush() override`
-- Source: `include/llm/wiki_index_store.h`:205
+- Source: `include/llm/wiki_index_store.h`:209
 - Brief: Flush.
 - Parameters: none
 - Details: Calls: spdlog::debug().
 
 #### `WikiEvalStats getEvaluationStats() const`
-- Source: `include/llm/wiki_index_store.h`:226
+- Source: `include/llm/wiki_index_store.h`:242
 - Brief: n/a
 - Parameters: none
 
 #### `bool isReady() const noexcept override`
-- Source: `include/llm/wiki_index_store.h`:214
+- Source: `include/llm/wiki_index_store.h`:218
 - Brief: n/a
 - Parameters: none
 
 #### `void loadPersistentEmbedCache()`
-- Source: `include/llm/wiki_index_store.h`:281
+- Source: `include/llm/wiki_index_store.h`:297
 - Brief: Load Persistent Embed Cache.
 - Parameters: none
 - Details: Calls: spdlog::debug().
 
 #### `std::string makeEmbeddingCacheKey(const WikiChunk &chunk)`
-- Source: `include/llm/wiki_index_store.h`:236
+- Source: `include/llm/wiki_index_store.h`:252
 - Brief: Make Embedding Cache Key.
 - Parameters:
   - `chunk` (const WikiChunk &): Input parameter.
@@ -41083,7 +44665,7 @@ Status: active
 - Details: chunk Input parameter. Return value. Calls: makeCacheMaterial(), core::concerns::SignedAdapterValidator::sha256Hex(), empty(), str().
 
 #### `void migrateLegacyEntryIfNeeded(const WikiChunk &chunk, const std::vector< float > &embedding)`
-- Source: `include/llm/wiki_index_store.h`:337
+- Source: `include/llm/wiki_index_store.h`:353
 - Brief: Migrate Legacy Entry If Needed.
 - Parameters:
   - `chunk` (const WikiChunk &): Input parameter.
@@ -41091,7 +44673,7 @@ Status: active
 - Details: chunk Input parameter. embedding Input parameter. chunk Input parameter. embedding Input parameter. Calls: makeEmbeddingCacheKey(), spdlog::info(), persistEmbedding().
 
 #### `void persistEmbedding(const std::string &cache_key, const std::string &chunk_id, const std::vector< float > &embedding)`
-- Source: `include/llm/wiki_index_store.h`:289
+- Source: `include/llm/wiki_index_store.h`:305
 - Brief: Persist Embedding.
 - Parameters:
   - `cache_key` (const std::string &): Input parameter.
@@ -41100,13 +44682,13 @@ Status: active
 - Details: ───────────────────────────────────────────────────────────────────────────── WikiIndexStore — Phase 3 helpers: persistent cache, auto-probe dim ───────────────────────────────────────────────────────────────────────────── cache_key Input parameter. chunk_id Identifier of the chunk. embedding Input parameter. cache_key Input parameter. chunk_id Identifier of the chunk. embedding Input parameter. Calls: setPrimaryKey(), setField(), put(), spdlog::warn().
 
 #### `void probeEmbeddingDim()`
-- Source: `include/llm/wiki_index_store.h`:343
+- Source: `include/llm/wiki_index_store.h`:359
 - Brief: Probe Embedding Dim.
 - Parameters: none
 - Details: Calls: load(), embed(), empty(), spdlog::warn(), store(), size(), max(), spdlog::info().
 
 #### `std::vector< WikiChunk > query(const std::string &query_text, int top_k, float min_score) const override`
-- Source: `include/llm/wiki_index_store.h`:209
+- Source: `include/llm/wiki_index_store.h`:213
 - Brief: n/a
 - Parameters:
   - `query_text` (const std::string &): n/a
@@ -41114,20 +44696,20 @@ Status: active
   - `min_score` (float): n/a
 
 #### `void recordLatencyLocked(double latency_ms) const noexcept`
-- Source: `include/llm/wiki_index_store.h`:371
+- Source: `include/llm/wiki_index_store.h`:387
 - Brief: Record Latency Locked.
 - Parameters:
   - `latency_ms` (double): Input parameter.
 - Details: latency_ms Input parameter. Exception safety: noexcept.
 
 #### `void resetEvaluationStats() noexcept`
-- Source: `include/llm/wiki_index_store.h`:232
+- Source: `include/llm/wiki_index_store.h`:248
 - Brief: Reset Evaluation Stats.
 - Parameters: none
 - Details: Exception safety: noexcept.
 
 #### `themis::BaseEntity toEntity(const WikiChunk &chunk)`
-- Source: `include/llm/wiki_index_store.h`:235
+- Source: `include/llm/wiki_index_store.h`:251
 - Brief: To Entity.
 - Parameters:
   - `chunk` (const WikiChunk &): Input parameter.
@@ -41135,14 +44717,14 @@ Status: active
 - Details: chunk Input parameter. Return value. Calls: chunkToEntity().
 
 #### `void touchEmbeddingCacheEntry(const std::string &cache_key) const`
-- Source: `include/llm/wiki_index_store.h`:312
+- Source: `include/llm/wiki_index_store.h`:328
 - Brief: Touch Embedding Cache Entry.
 - Parameters:
   - `cache_key` (const std::string &): Input parameter.
 - Details: cache_key Input parameter.
 
 #### `bool tryResolveEmbeddingFromCaches(const WikiChunk &chunk, std::vector< float > *out_embedding)`
-- Source: `include/llm/wiki_index_store.h`:330
+- Source: `include/llm/wiki_index_store.h`:346
 - Brief: Try Resolve Embedding From Caches.
 - Parameters:
   - `chunk` (const WikiChunk &): Input parameter.
@@ -41151,7 +44733,7 @@ Status: active
 - Details: chunk Input parameter. out_embedding Input/output parameter. True when the operation succeeds. chunk Input parameter. out_embedding Input/output parameter. True when the operation succeeds. Calls: makeEmbeddingCacheKey(), find(), end(), touchEmbeddingCacheEntry(), fetchPersistedEmbedding(), has_value(), upsertEmbeddingCacheEntry(), fetchLegacyPersistedEmbeddingByChunkId().
 
 #### `void upsertEmbeddingCacheEntry(const std::string &cache_key, const std::vector< float > &embedding) const`
-- Source: `include/llm/wiki_index_store.h`:318
+- Source: `include/llm/wiki_index_store.h`:334
 - Brief: Upsert Embedding Cache Entry.
 - Parameters:
   - `cache_key` (const std::string &): Input parameter.
@@ -41159,7 +44741,7 @@ Status: active
 - Details: cache_key Input parameter. embedding Input parameter.
 
 #### `void writeBatch(std::vector< WikiChunk > chunks) override`
-- Source: `include/llm/wiki_index_store.h`:203
+- Source: `include/llm/wiki_index_store.h`:207
 - Brief: Write Batch.
 - Parameters:
   - `chunks` (std::vector< WikiChunk >): Input parameter.
@@ -41168,7 +44750,7 @@ Status: active
 - Details: chunks Input parameter. std::runtime_error if an error occurs. Calls: lock(), probeEmbeddingDim(), std::max(), size(), empty(), tryResolveEmbeddingFromCaches(), push_back(), std::min().
 
 #### `void writeChunk(WikiChunk chunk) override`
-- Source: `include/llm/wiki_index_store.h`:201
+- Source: `include/llm/wiki_index_store.h`:205
 - Brief: Write Chunk.
 - Parameters:
   - `chunk` (WikiChunk): Input parameter.
@@ -43020,6 +46602,168 @@ Status: active
 - Brief: n/a
 - Parameters: none
 
+### themis::llm::detail
+
+#### `bool addJsonBytes(const json &value, std::size_t &total, std::size_t limit, std::size_t depth=0)`
+- Source: `include/llm/inference_input_limits.h`:36
+- Brief: Count JSON structure and string bytes within a conservative bound.
+- Parameters:
+  - `value` (const json &): JSON value to measure.
+  - `total` (std::size_t &): Running byte total.
+  - `limit` (std::size_t): Maximum accepted total.
+  - `depth` (std::size_t): Current nesting depth; values deeper than 64 are rejected.
+- Return: True when the value fits within the remaining limit.
+- Details: value JSON value to measure. total Running byte total. limit Maximum accepted total. depth Current nesting depth; values deeper than 64 are rejected. True when the value fits within the remaining limit.
+
+#### `bool addPromptBytes(const InferenceRequest &request, std::size_t &total, std::size_t limit) noexcept`
+- Source: `include/llm/inference_input_limits.h`:80
+- Brief: Add prompt and optional system-prompt bytes to a shared budget.
+- Parameters:
+  - `request` (const InferenceRequest &): Managed inference request to measure.
+  - `total` (std::size_t &): Running byte total, updated only when both fields fit.
+  - `limit` (std::size_t): Maximum accepted total.
+- Return: True when the prompt fields fit within the remaining limit.
+- Details: request Managed inference request to measure. total Running byte total, updated only when both fields fit. limit Maximum accepted total. True when the prompt fields fit within the remaining limit.
+
+#### `bool addRagContextBytes(const RAGContext &context, std::size_t &total, std::size_t limit)`
+- Source: `include/llm/inference_input_limits.h`:94
+- Brief: Add RAG query, template, document text, source, and metadata bytes.
+- Parameters:
+  - `context` (const RAGContext &): RAG context to measure.
+  - `total` (std::size_t &): Running byte total.
+  - `limit` (std::size_t): Maximum accepted total across all managed inputs.
+- Return: True when all fields fit; false when any field exceeds the limit.
+- Details: context RAG context to measure. total Running byte total. limit Maximum accepted total across all managed inputs. True when all fields fit; false when any field exceeds the limit.
+
+#### `bool addWithinLimit(std::size_t &total, std::size_t bytes, std::size_t limit) noexcept`
+- Source: `include/llm/inference_input_limits.h`:21
+- Brief: Add byte counts without allowing the running total to exceed a limit.
+- Parameters:
+  - `total` (std::size_t &): Running total, updated only when the addition fits.
+  - `bytes` (std::size_t): Number of bytes to add.
+  - `limit` (std::size_t): Maximum accepted total.
+- Return: True when the addition fits; false otherwise.
+- Details: total Running total, updated only when the addition fits. bytes Number of bytes to add. limit Maximum accepted total. True when the addition fits; false otherwise.
+
+#### `json analyzeAssetImpact(RocksDBWrapper &db, const GraphIndexManager &graph, const TSStore &store, const std::string &graphId, const std::string &edgeType, const std::string &metric, const json &args, const SkillDelegationContext *delegationContext=nullptr)`
+- Source: `include/llm/asset_impact_analysis_tool.h`:102
+- Brief: n/a
+- Parameters:
+  - `db` (RocksDBWrapper &): n/a
+  - `graph` (const GraphIndexManager &): n/a
+  - `store` (const TSStore &): n/a
+  - `graphId` (const std::string &): n/a
+  - `edgeType` (const std::string &): n/a
+  - `metric` (const std::string &): n/a
+  - `args` (const json &): n/a
+  - `delegationContext` (const SkillDelegationContext *): n/a
+
+#### `json compareSeriesWindows(RocksDBWrapper &db, const TSStore &store, const std::string &prefix, const std::string &metric, const json &args)`
+- Source: `include/llm/timeseries_analysis_tool.h`:31
+- Brief: n/a
+- Parameters:
+  - `db` (RocksDBWrapper &): n/a
+  - `store` (const TSStore &): n/a
+  - `prefix` (const std::string &): n/a
+  - `metric` (const std::string &): n/a
+  - `args` (const json &): n/a
+
+#### `bool embeddingFinite(double value)`
+- Source: `src/llm/embedding_finite.h`:16
+- Brief: n/a
+- Parameters:
+  - `value` (double): n/a
+
+#### `bool embeddingFinite(float value)`
+- Source: `src/llm/embedding_finite.h`:10
+- Brief: n/a
+- Parameters:
+  - `value` (float): n/a
+
+#### `bool inferenceInputsWithinByteLimit(const InferenceRequest &request, const RAGContext &context)`
+- Source: `include/llm/inference_input_limits.h`:122
+- Brief: Check all request and RAG input fields against one byte budget.
+- Parameters:
+  - `request` (const InferenceRequest &): Managed inference request to validate.
+  - `context` (const RAGContext &): RAG context to validate.
+- Return: True when all fields fit; this byte bound is not a token estimate.
+- Details: request Managed inference request to validate. context RAG context to validate. True when all fields fit; this byte bound is not a token estimate.
+
+#### `ToolSpec makeAssetImpactToolSpec()`
+- Source: `include/llm/asset_impact_analysis_tool.h`:305
+- Brief: n/a
+- Parameters: none
+
+#### `bool promptWithinByteLimit(const InferenceRequest &request) noexcept`
+- Source: `include/llm/inference_input_limits.h`:113
+- Brief: Check prompt and system-prompt bytes against the managed input cap.
+- Parameters:
+  - `request` (const InferenceRequest &): Managed inference request to validate.
+- Return: True when the combined fields fit within the byte limit.
+- Details: request Managed inference request to validate. True when the combined fields fit within the byte limit.
+
+#### `bool readAssetLocation(RocksDBWrapper &db, const std::string &graphId, const GraphIndexManager::BoundedTraversalNode &node, bool includeLocation, std::optional< std::pair< double, double > > &location, std::string &error, const SkillDelegationContext *delegationContext)`
+- Source: `include/llm/asset_impact_analysis_tool.h`:29
+- Brief: n/a
+- Parameters:
+  - `db` (RocksDBWrapper &): n/a
+  - `graphId` (const std::string &): n/a
+  - `node` (const GraphIndexManager::BoundedTraversalNode &): n/a
+  - `includeLocation` (bool): n/a
+  - `location` (std::optional< std::pair< double, double > > &): n/a
+  - `error` (std::string &): n/a
+  - `delegationContext` (const SkillDelegationContext *): n/a
+
+#### `void registerAssetImpactAnalysisToolImpl(ToolRegistry &tools, std::shared_ptr< RocksDBWrapper > db, std::shared_ptr< GraphIndexManager > graph, std::shared_ptr< const TSStore > store, const std::string &graphId, const std::string &edgeType, const std::string &metric, bool delegated)`
+- Source: `include/llm/asset_impact_analysis_tool.h`:328
+- Brief: n/a
+- Parameters:
+  - `tools` (ToolRegistry &): n/a
+  - `db` (std::shared_ptr< RocksDBWrapper >): n/a
+  - `graph` (std::shared_ptr< GraphIndexManager >): n/a
+  - `store` (std::shared_ptr< const TSStore >): n/a
+  - `graphId` (const std::string &): n/a
+  - `edgeType` (const std::string &): n/a
+  - `metric` (const std::string &): n/a
+  - `delegated` (bool): n/a
+
+#### `std::optional< std::filesystem::path > resolveDefaultModelPath(std::filesystem::path base_directory={})`
+- Source: `include/llm/detail/default_model_path.h`:104
+- Brief: Resolves the default local model when no explicit path is configured.
+- Parameters:
+  - `base_directory` (std::filesystem::path): Directory used for relative candidates; the process current directory is used when this value is empty.
+- Return: Existing regular GGUF model file, or std::nullopt when unavailable.
+- Details: base_directory Directory used for relative candidates; the process current directory is used when this value is empty. Existing regular GGUF model file, or std::nullopt when unavailable. Explicit environment overrides are resolved before models/default.gguf.
+
+#### `std::optional< std::filesystem::path > resolveModelPathOverride(std::filesystem::path base_directory={}, std::filesystem::path configured_model_path={})`
+- Source: `include/llm/detail/default_model_path.h`:27
+- Brief: Resolves an explicitly configured local model path.
+- Parameters:
+  - `base_directory` (std::filesystem::path): Directory used to resolve relative overrides; the process current directory is used when this value is empty.
+  - `configured_model_path` (std::filesystem::path): Optional configured filename to preserve when a model directory override is provided.
+- Return: Existing regular model file, or std::nullopt when no override resolves.
+- Details: base_directory Directory used to resolve relative overrides; the process current directory is used when this value is empty. configured_model_path Optional configured filename to preserve when a model directory override is provided. Existing regular model file, or std::nullopt when no override resolves. Path precedence is THEMIS_LLM_DEFAULT_MODEL_PATH, THEMIS_DEMO_LLM_MODEL_PATH, then a file or matching model inside THEMIS_MODEL_DIR/THEMIS_LLM_MODEL_PATH.
+
+#### `bool validAssetImpactKey(std::string_view value, std::size_t maxBytes)`
+- Source: `include/llm/asset_impact_analysis_tool.h`:23
+- Brief: n/a
+- Parameters:
+  - `value` (std::string_view): n/a
+  - `maxBytes` (std::size_t): n/a
+
+#### `bool validCoordinates(const json &lon, const json &lat)`
+- Source: `include/llm/timeseries_analysis_tool.h`:26
+- Brief: n/a
+- Parameters:
+  - `lon` (const json &): n/a
+  - `lat` (const json &): n/a
+
+#### `bool validSeriesKey(std::string_view key)`
+- Source: `include/llm/timeseries_analysis_tool.h`:20
+- Brief: n/a
+- Parameters:
+  - `key` (std::string_view): n/a
+
 ### themis::llm::detail::MemoryHolder
 
 #### `MemoryHolder(MemoryHolder &&)=delete`
@@ -43468,6 +47212,12 @@ Status: active
 - Return: Return value.
 - Details: type Input parameter. Return value. Implements device_type_to_string without additional internal calls.
 
+#### `std::string digestToHex(const Sha256Digest &d)`
+- Source: `src/llm/lora_framework/training_snapshot.cpp`:123
+- Brief: Lowercase hex encoding of a digest.
+- Parameters:
+  - `d` (const Sha256Digest &): n/a
+
 #### `std::string dtype_name(DType dtype)`
 - Source: `include/llm/lora_framework/tensor_dtype.h`:53
 - Brief: Dtype name.
@@ -43599,10 +47349,79 @@ Status: active
 - Return: True when the operation succeeds.
 - Details: True when the operation succeeds. True when the operation succeeds. Implements is_nccl_available without additional internal calls.
 
+#### `AdaLoRAStrategyConfig loadAdaLoRAStrategy(const std::string &path)`
+- Source: `src/llm/lora_framework/adalora_strategy_config.cpp`:262
+- Brief: Load and validate an AdaLoRA optimisation-strategy YAML file.
+- Parameters:
+  - `path` (const std::string &): Filesystem path of the YAML document.
+- Return: Validated strategy.
+- Throws:
+  - AdaLoRAStrategyConfigError: on unreadable/malformed input or any range violation.
+- Details: Validation (all violations are collected before throwing): rank_budget.initial_rank ≥ rank_budget.target_rank ≥ 1 and, if set, initial_rank ≤ max_rank; importance_pruning.warmup_steps (t_i) ≥ 0, final_steps (t_f) ≥ 0, pruning_interval_steps (ΔT) ≥ 1; 0 < beta1, beta2 < 1 (sensitivity/uncertainty EMA); orth_reg_weight (γ) ≥ 0; metric must be "gradient_sensitivity" (the \|w·∇w\| score of the paper); hyperparameters: alpha_multiplier > 0, 0 ≤ dropout < 1, learning_rate > 0, batch_size/gradient_accumulation_steps/max_seq_length/num_epochs ≥ 1, optimizer ∈ {sgd, adam, adamw}, 0 ≤ Adam β < 1, eps > 0, weight_decay ≥ 0, lr_scheduler ∈ {constant, linear_warmup, cosine, cosine_warmup, step, exponential}, lr_scheduler.warmup_steps ≥ 0; target_modules non-empty list of non-empty strings. Missing optional keys keep the defaults of AdaLoRAScheduleParams / LoRAHyperparameters. path Filesystem path of the YAML document. Validated strategy. AdaLoRAStrategyConfigError on unreadable/malformed input or any range violation.
+
+#### `AdaLoRAStrategyConfig loadAdaLoRAStrategyFromString(const std::string &yaml_text, const std::string &source_label="<inline>")`
+- Source: `src/llm/lora_framework/adalora_strategy_config.cpp`:274
+- Brief: Same as loadAdaLoRAStrategy() but parses YAML text already in memory.
+- Parameters:
+  - `yaml_text` (const std::string &): YAML document.
+  - `source_label` (const std::string &): Label used in diagnostics (e.g. "<inline>").
+- Return: Validated strategy.
+- Throws:
+  - AdaLoRAStrategyConfigError: on malformed input or any range violation.
+- Details: yaml_text YAML document. source_label Label used in diagnostics (e.g. "<inline>"). Validated strategy. AdaLoRAStrategyConfigError on malformed input or any range violation.
+
+#### `bool rewriteSafetensorsMetadata(const fs::path &path, const std::map< std::string, std::string > &metadata, std::string *error)`
+- Source: `src/llm/lora_framework/adapter_provenance.cpp`:296
+- Brief: n/a
+- Parameters:
+  - `path` (const fs::path &): n/a
+  - `metadata` (const std::map< std::string, std::string > &): n/a
+  - `error` (std::string *): n/a
+
+#### `bool rewriteSafetensorsMetadata(const std::filesystem::path &path, const std::map< std::string, std::string > &metadata, std::string *error=nullptr)`
+- Source: `include/llm/lora_framework/adapter_provenance.h`:208
+- Brief: Atomically replace the __metadata__ of a safetensors file.
+- Parameters:
+  - `path` (const std::filesystem::path &): Existing safetensors file; the caller must serialize rewrites and other modifications of this path and its temporary sibling.
+  - `metadata` (const std::map< std::string, std::string > &): String-valued metadata to replace the existing metadata.
+  - `error` (std::string *): Optional destination for failure details.
+- Return: false with error on I/O or format errors (original untouched).
+- Details: Tensor entries and the data region are copied byte-for-byte (so themis.adapter.sha256_tensors stays valid); the header is re-serialised and space-padded to an 8-byte boundary. Writes <path>.tmp and renames. path Existing safetensors file; the caller must serialize rewrites and other modifications of this path and its temporary sibling. metadata String-valued metadata to replace the existing metadata. error Optional destination for failure details. false with error on I/O or format errors (original untouched).
+
+#### `Sha256Digest sha256Digest(std::string_view bytes)`
+- Source: `src/llm/lora_framework/training_snapshot.cpp`:117
+- Brief: SHA-256 of bytes (OpenSSL EVP).
+- Parameters:
+  - `bytes` (std::string_view): n/a
+- Throws:
+  - std::runtime_error: on EVP failure.
+- Details: std::runtime_error on EVP failure.
+
+#### `std::string sha256Hex(std::string_view bytes)`
+- Source: `src/llm/lora_framework/training_snapshot.cpp`:134
+- Brief: Lowercase hex SHA-256 of bytes.
+- Parameters:
+  - `bytes` (std::string_view): n/a
+
+### themis::llm::lora::AdaLoRAStrategyConfigError
+
+#### `AdaLoRAStrategyConfigError(const std::string &source, std::vector< std::string > errors)`
+- Source: `include/llm/lora_framework/adalora_strategy_config.h`:62
+- Brief: Construct with the aggregated error list.
+- Parameters:
+  - `source` (const std::string &): Path or label of the offending document.
+  - `errors` (std::vector< std::string >): Individual validation errors (at least one).
+- Details: source Path or label of the offending document. errors Individual validation errors (at least one).
+
+#### `const std::vector< std::string > & errors() const noexcept`
+- Source: `include/llm/lora_framework/adalora_strategy_config.h`:65
+- Brief: Individual validation errors.
+- Parameters: none
+
 ### themis::llm::lora::AdamOptimizer
 
 #### `AdamOptimizer(float learning_rate=1e-4f, float beta1=0.9f, float beta2=0.999f, float epsilon=1e-8f, float weight_decay=0.0f)`
-- Source: `include/llm/lora_framework/lora_layers.h`:296
+- Source: `include/llm/lora_framework/lora_layers.h`:335
 - Brief: n/a
 - Parameters:
   - `learning_rate` (float): n/a
@@ -43612,43 +47431,43 @@ Status: active
   - `weight_decay` (float): n/a
 
 #### `void add_parameters(const std::vector< Tensor * > &params)`
-- Source: `include/llm/lora_framework/lora_layers.h`:308
+- Source: `include/llm/lora_framework/lora_layers.h`:347
 - Brief: Register parameters to optimize.
 - Parameters:
   - `params` (const std::vector< Tensor * > &): Input parameter.
 - Details: Add parameters. params Input parameter. params Input parameter. Calls: insert(), end(), begin(), spdlog::debug(), size().
 
 #### `float learning_rate() const`
-- Source: `include/llm/lora_framework/lora_layers.h`:321
+- Source: `include/llm/lora_framework/lora_layers.h`:360
 - Brief: n/a
 - Parameters: none
 
 #### `void set_learning_rate(float lr)`
-- Source: `include/llm/lora_framework/lora_layers.h`:327
+- Source: `include/llm/lora_framework/lora_layers.h`:366
 - Brief: Set learning rate.
 - Parameters:
   - `lr` (float): Input parameter.
 - Details: lr Input parameter. Implements set_learning_rate without additional internal calls.
 
 #### `void step()`
-- Source: `include/llm/lora_framework/lora_layers.h`:313
-- Brief: Perform optimization step (update parameters using gradients)
+- Source: `include/llm/lora_framework/lora_layers.h`:352
+- Brief: Perform optimization step (update parameters using gradients).
 - Parameters: none
 - Details: Step. Calls: std::pow(), themis::utils::conversion::clamp_double_to_float(), themis::utils::conversion::safe_size_to_int32(), find(), end(), Tensor(), shape(), data().
 
 #### `int step_count() const`
-- Source: `include/llm/lora_framework/lora_layers.h`:328
+- Source: `include/llm/lora_framework/lora_layers.h`:367
 - Brief: n/a
 - Parameters: none
 
 #### `void zero_grad()`
-- Source: `include/llm/lora_framework/lora_layers.h`:318
+- Source: `include/llm/lora_framework/lora_layers.h`:357
 - Brief: Zero out all gradients.
 - Parameters: none
 - Details: Zero grad. Calls: zero(), spdlog::debug(), size().
 
 #### `~AdamOptimizer()=default`
-- Source: `include/llm/lora_framework/lora_layers.h`:295
+- Source: `include/llm/lora_framework/lora_layers.h`:334
 - Brief: Adam Optimizer.
 - Parameters: none
 - Return: Return value.
@@ -43657,7 +47476,7 @@ Status: active
 ### themis::llm::lora::AdamWOptimizer
 
 #### `AdamWOptimizer(float learning_rate=1e-4f, float beta1=0.9f, float beta2=0.999f, float epsilon=1e-8f, float weight_decay=0.01f)`
-- Source: `include/llm/lora_framework/lora_layers.h`:353
+- Source: `include/llm/lora_framework/lora_layers.h`:392
 - Brief: n/a
 - Parameters:
   - `learning_rate` (float): n/a
@@ -43667,43 +47486,43 @@ Status: active
   - `weight_decay` (float): n/a
 
 #### `void add_parameters(const std::vector< Tensor * > &params)`
-- Source: `include/llm/lora_framework/lora_layers.h`:365
+- Source: `include/llm/lora_framework/lora_layers.h`:404
 - Brief: Register parameters to optimize.
 - Parameters:
   - `params` (const std::vector< Tensor * > &): Input parameter.
 - Details: Add parameters. params Input parameter. params Input parameter. Calls: insert(), end(), begin(), spdlog::debug(), size().
 
 #### `float learning_rate() const`
-- Source: `include/llm/lora_framework/lora_layers.h`:378
+- Source: `include/llm/lora_framework/lora_layers.h`:417
 - Brief: n/a
 - Parameters: none
 
 #### `void set_learning_rate(float lr)`
-- Source: `include/llm/lora_framework/lora_layers.h`:384
+- Source: `include/llm/lora_framework/lora_layers.h`:423
 - Brief: Set learning rate.
 - Parameters:
   - `lr` (float): Input parameter.
 - Details: lr Input parameter. Implements set_learning_rate without additional internal calls.
 
 #### `void step()`
-- Source: `include/llm/lora_framework/lora_layers.h`:370
-- Brief: Perform optimization step (update parameters using gradients)
+- Source: `include/llm/lora_framework/lora_layers.h`:409
+- Brief: Perform optimization step (update parameters using gradients).
 - Parameters: none
 - Details: Step. Calls: std::pow(), find(), end(), Tensor(), shape(), data(), size(), std::sqrt().
 
 #### `int step_count() const`
-- Source: `include/llm/lora_framework/lora_layers.h`:385
+- Source: `include/llm/lora_framework/lora_layers.h`:424
 - Brief: n/a
 - Parameters: none
 
 #### `void zero_grad()`
-- Source: `include/llm/lora_framework/lora_layers.h`:375
+- Source: `include/llm/lora_framework/lora_layers.h`:414
 - Brief: Zero out all gradients.
 - Parameters: none
 - Details: Zero grad. Calls: zero(), spdlog::debug(), size().
 
 #### `~AdamWOptimizer()=default`
-- Source: `include/llm/lora_framework/lora_layers.h`:352
+- Source: `include/llm/lora_framework/lora_layers.h`:391
 - Brief: Adam WOptimizer.
 - Parameters: none
 - Return: Return value.
@@ -43953,6 +47772,82 @@ Status: active
 - Return: JSON representation.
 - Details: JSON representation.
 
+### themis::llm::lora::AdapterProvenanceCanonical
+
+#### `std::optional< std::string > canonicalJson(const std::map< std::string, std::string > &metadata, std::string *error=nullptr)`
+- Source: `include/llm/lora_framework/adapter_provenance.h`:97
+- Brief: Canonical JSON of signedFields(metadata).
+- Parameters:
+  - `metadata` (const std::map< std::string, std::string > &): n/a
+  - `error` (std::string *): n/a
+- Return: std::nullopt with error on missing tensor hash or invalid UTF-8.
+- Details: std::nullopt with error on missing tensor hash or invalid UTF-8.
+
+#### `std::optional< std::map< std::string, std::string > > signedFields(const std::map< std::string, std::string > &metadata, std::string *error=nullptr)`
+- Source: `include/llm/lora_framework/adapter_provenance.h`:90
+- Brief: Extract the signed field set: all themis.* keys except themis.provenance.*.
+- Parameters:
+  - `metadata` (const std::map< std::string, std::string > &): n/a
+  - `error` (std::string *): n/a
+- Return: std::nullopt with error if themis.adapter.sha256_tensors is missing.
+- Details: std::nullopt with error if themis.adapter.sha256_tensors is missing.
+
+### themis::llm::lora::AdapterProvenanceSigner
+
+#### `AdapterProvenanceSigner(std::shared_ptr< SigningService > signer, std::string key_id)`
+- Source: `include/llm/lora_framework/adapter_provenance.h`:129
+- Brief: n/a
+- Parameters:
+  - `signer` (std::shared_ptr< SigningService >): Signing backend (e.g. createKeyProviderSigningService()).
+  - `key_id` (std::string): Key id passed to SigningService::sign().
+- Details: signer Signing backend (e.g. createKeyProviderSigningService()). key_id Key id passed to SigningService::sign().
+
+#### `bool sign(std::map< std::string, std::string > &metadata, std::string *error=nullptr) const`
+- Source: `include/llm/lora_framework/adapter_provenance.h`:137
+- Brief: Replace any themis.provenance.* keys in metadata by a fresh signature over the canonical payload.
+- Parameters:
+  - `metadata` (std::map< std::string, std::string > &): n/a
+  - `error` (std::string *): n/a
+- Return: false with error if canonicalisation or signing fails (metadata is unchanged in that case).
+- Details: false with error if canonicalisation or signing fails (metadata is unchanged in that case).
+
+### themis::llm::lora::AdapterProvenanceVerifier
+
+#### `AdapterProvenanceVerifier(std::shared_ptr< SigningService > verifier, std::set< std::string > trusted_key_ids={})`
+- Source: `include/llm/lora_framework/adapter_provenance.h`:155
+- Brief: n/a
+- Parameters:
+  - `verifier` (std::shared_ptr< SigningService >): Signature backend used for SigningService::verify().
+  - `trusted_key_ids` (std::set< std::string >): If non-empty, signatures by other key ids are Invalid.
+- Details: verifier Signature backend used for SigningService::verify(). trusted_key_ids If non-empty, signatures by other key ids are Invalid.
+
+#### `ProvenanceVerification verifyGgufKv(const nlohmann::json &kv) const`
+- Source: `include/llm/lora_framework/adapter_provenance.h`:184
+- Brief: Verify GGUF KV metadata (as returned by lora_gguf::readAdapterGgufMetadata().kv).
+- Parameters:
+  - `kv` (const nlohmann::json &): n/a
+- Details: Verifies the signature over the embedded canonical payload and checks that the GGUF themis.* (non-provenance) keys are exactly the payload keys with type-consistent values.
+
+#### `ProvenanceVerification verifyMetadata(const std::map< std::string, std::string > &metadata) const`
+- Source: `include/llm/lora_framework/adapter_provenance.h`:165
+- Brief: Verify a safetensors-style string metadata map.
+- Parameters:
+  - `metadata` (const std::map< std::string, std::string > &): n/a
+- Details: Recomputes the canonical payload from metadata, compares it with the embedded payload and canonical_sha256, and verifies the signature. Tensor bytes are not read; use verifySafetensorsFile() for that.
+
+#### `ProvenanceVerification verifyPayload(const std::string &canonical, const std::map< std::string, std::string > &provenance) const`
+- Source: `include/llm/lora_framework/adapter_provenance.h`:187
+- Brief: n/a
+- Parameters:
+  - `canonical` (const std::string &): n/a
+  - `provenance` (const std::map< std::string, std::string > &): n/a
+
+#### `ProvenanceVerification verifySafetensorsFile(const std::filesystem::path &path) const`
+- Source: `include/llm/lora_framework/adapter_provenance.h`:173
+- Brief: Verify a safetensors file: header metadata (verifyMetadata()) plus recomputation of the tensor-data SHA-256 against themis.adapter.sha256_tensors.
+- Parameters:
+  - `path` (const std::filesystem::path &): n/a
+
 ### themis::llm::lora::AdapterSnapshot
 
 #### `AdapterSnapshot fromJSON(const json &j)`
@@ -43966,204 +47861,6 @@ Status: active
 #### `json toJSON() const`
 - Source: `include/llm/lora_framework/lora_provenance.h`:118
 - Brief: To JSON.
-- Parameters: none
-- Return: Return value.
-- Details: Return value.
-
-### themis::llm::lora::AdapterSyncManager
-
-#### `AdapterSyncManager(const AdapterSyncManager &)=delete`
-- Source: `include/llm/lora_framework/adapter_sync_manager.h`:124
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (const AdapterSyncManager &): n/a
-
-#### `AdapterSyncManager(const Config &config, std::shared_ptr< LoRAStorageService > storage_service, std::shared_ptr< sharding::ShardTopology > topology, std::shared_ptr< AdapterConsistencyChecker > consistency_checker)`
-- Source: `include/llm/lora_framework/adapter_sync_manager.h`:114
-- Brief: n/a
-- Parameters:
-  - `config` (const Config &): n/a
-  - `storage_service` (std::shared_ptr< LoRAStorageService >): n/a
-  - `topology` (std::shared_ptr< sharding::ShardTopology >): n/a
-  - `consistency_checker` (std::shared_ptr< AdapterConsistencyChecker >): n/a
-
-#### `std::vector< std::string > discoverPeers() const`
-- Source: `include/llm/lora_framework/adapter_sync_manager.h`:181
-- Brief: Discover Peers.
-- Parameters: none
-- Return: Return value.
-- Details: Return value.
-
-#### `std::vector< AdapterSyncStatus > getAllSyncStatus() const`
-- Source: `include/llm/lora_framework/adapter_sync_manager.h`:167
-- Brief: Get All Sync Status.
-- Parameters: none
-- Return: Return value.
-- Details: Return value.
-
-#### `json getStats() const`
-- Source: `include/llm/lora_framework/adapter_sync_manager.h`:173
-- Brief: Get Stats.
-- Parameters: none
-- Return: Return value.
-- Details: Return value.
-
-#### `AdapterSyncStatus getSyncStatus(const std::string &adapter_id) const`
-- Source: `include/llm/lora_framework/adapter_sync_manager.h`:161
-- Brief: Get Sync Status.
-- Parameters:
-  - `adapter_id` (const std::string &): Identifier of the adapter.
-- Return: Return value.
-- Details: adapter_id Identifier of the adapter. Return value.
-
-#### `bool isRunning() const`
-- Source: `include/llm/lora_framework/adapter_sync_manager.h`:141
-- Brief: Is Running.
-- Parameters: none
-- Return: True when the operation succeeds.
-- Details: True when the operation succeeds.
-
-#### `void onSyncComplete(std::function< void(const SyncJobResult &)> callback)`
-- Source: `include/llm/lora_framework/adapter_sync_manager.h`:175
-- Brief: n/a
-- Parameters:
-  - `callback` (std::function< void(const SyncJobResult &)>): n/a
-
-#### `AdapterSyncManager & operator=(const AdapterSyncManager &)=delete`
-- Source: `include/llm/lora_framework/adapter_sync_manager.h`:125
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (const AdapterSyncManager &): n/a
-
-#### `void start()`
-- Source: `include/llm/lora_framework/adapter_sync_manager.h`:130
-- Brief: Start.
-- Parameters: none
-- Details: Implements start without additional internal calls.
-
-#### `void stop()`
-- Source: `include/llm/lora_framework/adapter_sync_manager.h`:135
-- Brief: Stop.
-- Parameters: none
-- Details: Implements stop without additional internal calls.
-
-#### `bool syncAdapter(const std::string &adapter_id)`
-- Source: `include/llm/lora_framework/adapter_sync_manager.h`:148
-- Brief: Sync Adapter.
-- Parameters:
-  - `adapter_id` (const std::string &): Identifier of the adapter.
-- Return: True when the operation succeeds.
-- Details: adapter_id Identifier of the adapter. True when the operation succeeds. adapter_id Identifier of the adapter. True when the operation succeeds. Implements syncAdapter without additional internal calls.
-
-#### `SyncJobResult syncAllAdapters()`
-- Source: `include/llm/lora_framework/adapter_sync_manager.h`:154
-- Brief: Sync All Adapters.
-- Parameters: none
-- Return: Return value.
-- Details: Return value. Return value. Implements syncAllAdapters without additional internal calls.
-
-#### `~AdapterSyncManager()`
-- Source: `include/llm/lora_framework/adapter_sync_manager.h`:121
-- Brief: n/a
-- Parameters: none
-
-### themis::llm::lora::AdapterSyncManager::Impl
-
-#### `Impl(const Config &config, std::shared_ptr< LoRAStorageService > storage_service, std::shared_ptr< sharding::ShardTopology > topology, std::shared_ptr< AdapterConsistencyChecker > consistency_checker)`
-- Source: `src/llm/lora_framework/adapter_sync_manager.cpp`:37
-- Brief: n/a
-- Parameters:
-  - `config` (const Config &): n/a
-  - `storage_service` (std::shared_ptr< LoRAStorageService >): n/a
-  - `topology` (std::shared_ptr< sharding::ShardTopology >): n/a
-  - `consistency_checker` (std::shared_ptr< AdapterConsistencyChecker >): n/a
-
-#### `std::vector< std::string > discoverPeers() const`
-- Source: `src/llm/lora_framework/adapter_sync_manager.cpp`:373
-- Brief: n/a
-- Parameters: none
-
-#### `std::vector< AdapterSyncStatus > getAllSyncStatus() const`
-- Source: `src/llm/lora_framework/adapter_sync_manager.cpp`:320
-- Brief: n/a
-- Parameters: none
-
-#### `json getStats() const`
-- Source: `src/llm/lora_framework/adapter_sync_manager.cpp`:339
-- Brief: n/a
-- Parameters: none
-
-#### `AdapterSyncStatus getSyncStatus(const std::string &adapter_id) const`
-- Source: `src/llm/lora_framework/adapter_sync_manager.cpp`:301
-- Brief: n/a
-- Parameters:
-  - `adapter_id` (const std::string &): n/a
-
-#### `bool isRunning() const`
-- Source: `src/llm/lora_framework/adapter_sync_manager.cpp`:139
-- Brief: n/a
-- Parameters: none
-
-#### `void onSyncComplete(std::function< void(const SyncJobResult &)> callback)`
-- Source: `src/llm/lora_framework/adapter_sync_manager.cpp`:363
-- Brief: n/a
-- Parameters:
-  - `callback` (std::function< void(const SyncJobResult &)>): n/a
-
-#### `void start()`
-- Source: `src/llm/lora_framework/adapter_sync_manager.cpp`:95
-- Brief: Start.
-- Parameters: none
-- Details: Calls: exchange(), spdlog::warn(), spdlog::info(), std::thread(), syncLoop().
-
-#### `void stop()`
-- Source: `src/llm/lora_framework/adapter_sync_manager.cpp`:115
-- Brief: Stop.
-- Parameters: none
-- Details: Calls: exchange(), spdlog::info(), lock(), notify_one(), joinable(), themis::utils::joinThreadWithin(), THEMIS_WARN().
-
-#### `bool syncAdapter(const std::string &adapter_id)`
-- Source: `src/llm/lora_framework/adapter_sync_manager.cpp`:149
-- Brief: Sync Adapter.
-- Parameters:
-  - `adapter_id` (const std::string &): Identifier of the adapter.
-- Return: True when the operation succeeds.
-- Details: adapter_id Identifier of the adapter. True when the operation succeeds. Calls: lock(), std::chrono::steady_clock::now(), spdlog::info(), loadAdapter(), loadMetadata(), spdlog::error(), size(), checkAdapter().
-
-#### `SyncJobResult syncAllAdapters()`
-- Source: `src/llm/lora_framework/adapter_sync_manager.cpp`:243
-- Brief: Sync All Adapters.
-- Parameters: none
-- Return: Return value.
-- Details: Return value. Calls: lock(), std::chrono::steady_clock::now(), listAdapters(), size(), spdlog::info(), unlock(), syncAdapter(), push_back().
-
-#### `void syncLoop()`
-- Source: `src/llm/lora_framework/adapter_sync_manager.cpp`:394
-- Brief: Sync Loop.
-- Parameters: none
-- Details: Calls: spdlog::info(), load(), lock(), wait_for(), unlock(), spdlog::debug(), syncAllAdapters(), spdlog::error().
-
-#### `bool syncToPeer(const std::string &adapter_id, const std::string &peer_shard_id, const AdapterWeights &weights, const AdapterMetadata &metadata)`
-- Source: `src/llm/lora_framework/adapter_sync_manager.cpp`:428
-- Brief: Sync To Peer.
-- Parameters:
-  - `adapter_id` (const std::string &): Identifier of the adapter.
-  - `peer_shard_id` (const std::string &): Identifier of the peer shard.
-  - `weights` (const AdapterWeights &): Input parameter.
-  - `metadata` (const AdapterMetadata &): Input parameter.
-- Return: True when the operation succeeds.
-- Details: adapter_id Identifier of the adapter. peer_shard_id Identifier of the peer shard. weights Input parameter. metadata Input parameter. True when the operation succeeds. Calls: getHealthyShards(), empty(), spdlog::error(), isReady(), rfind(), spdlog::warn(), std::string(), begin().
-
-#### `~Impl()`
-- Source: `src/llm/lora_framework/adapter_sync_manager.cpp`:87
-- Brief: n/a
-- Parameters: none
-
-### themis::llm::lora::AdapterSyncStatus
-
-#### `~AdapterSyncStatus()=default`
-- Source: `include/llm/lora_framework/adapter_sync_manager.h`:49
-- Brief: Adapter Sync Status.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
@@ -44277,7 +47974,7 @@ Status: active
 ### themis::llm::lora::AttentionLoRA
 
 #### `AttentionLoRA(size_t dim, size_t rank, bool apply_to_q=true, bool apply_to_k=true, bool apply_to_v=true, bool apply_to_o=true)`
-- Source: `include/llm/lora_framework/lora_layers.h`:91
+- Source: `include/llm/lora_framework/lora_layers.h`:122
 - Brief: n/a
 - Parameters:
   - `dim` (size_t): n/a
@@ -44288,7 +47985,7 @@ Status: active
   - `apply_to_o` (bool): n/a
 
 #### `Tensor backward(const Tensor &grad_output) override`
-- Source: `include/llm/lora_framework/lora_layers.h`:99
+- Source: `include/llm/lora_framework/lora_layers.h`:130
 - Brief: Backward.
 - Parameters:
   - `grad_output` (const Tensor &): Input parameter.
@@ -44296,7 +47993,7 @@ Status: active
 - Details: grad_output Input parameter. Return value. Calls: spdlog::debug(), shape(), size(), clone().
 
 #### `Tensor forward(const Tensor &input) override`
-- Source: `include/llm/lora_framework/lora_layers.h`:98
+- Source: `include/llm/lora_framework/lora_layers.h`:129
 - Brief: Forward.
 - Parameters:
   - `input` (const Tensor &): Input parameter.
@@ -44304,29 +48001,29 @@ Status: active
 - Details: input Input parameter. Return value. Calls: spdlog::debug(), shape(), size(), clone().
 
 #### `size_t memory_bytes() const override`
-- Source: `include/llm/lora_framework/lora_layers.h`:105
+- Source: `include/llm/lora_framework/lora_layers.h`:136
 - Brief: n/a
 - Parameters: none
 
 #### `std::string name() const override`
-- Source: `include/llm/lora_framework/lora_layers.h`:103
+- Source: `include/llm/lora_framework/lora_layers.h`:134
 - Brief: n/a
 - Parameters: none
 
 #### `size_t parameter_count() const override`
-- Source: `include/llm/lora_framework/lora_layers.h`:104
+- Source: `include/llm/lora_framework/lora_layers.h`:135
 - Brief: n/a
 - Parameters: none
 
 #### `std::vector< Tensor * > parameters() override`
-- Source: `include/llm/lora_framework/lora_layers.h`:101
+- Source: `include/llm/lora_framework/lora_layers.h`:132
 - Brief: Parameters.
 - Parameters: none
 - Return: Return value.
 - Details: Return value. Calls: insert(), end(), begin(), spdlog::debug(), size().
 
 #### `~AttentionLoRA() override=default`
-- Source: `include/llm/lora_framework/lora_layers.h`:96
+- Source: `include/llm/lora_framework/lora_layers.h`:127
 - Brief: n/a
 - Parameters: none
 
@@ -45420,7 +49117,7 @@ Status: active
   - `data` (std::vector< float > &): Input/output parameter.
 - Throws:
   - std::runtime_error: if an error occurs.
-- Details: CPU-based Broadcast (simplified) data Input/output parameter. data Input/output parameter. std::runtime_error if an error occurs. Calls: spdlog::error().
+- Details: CPU-based Broadcast (simplified). data Input/output parameter. data Input/output parameter. std::runtime_error if an error occurs. Calls: spdlog::error().
 
 #### `bool broadcast_parameters(std::vector< Tensor * > &parameters)`
 - Source: `include/llm/lora_framework/distributed_trainer.h`:169
@@ -46735,7 +50432,7 @@ Status: active
 
 #### `float compute_mse_loss(const GPUTensor &output, const GPUTensor &target)`
 - Source: `include/llm/lora_framework/gpu_lora_layers.h`:260
-- Brief: MSE loss computation (GPU-accelerated)
+- Brief: MSE loss computation (GPU-accelerated).
 - Parameters:
   - `output` (const GPUTensor &): Input parameter.
   - `target` (const GPUTensor &): Input parameter.
@@ -47090,7 +50787,7 @@ Status: active
 
 #### `GPUMemoryManager & get_memory_manager()`
 - Source: `include/llm/lora_framework/gpu_tensor.h`:251
-- Brief: GPU memory manager (shared across all tensors)
+- Brief: GPU memory manager (shared across all tensors).
 - Parameters: none
 - Return: Return value.
 - Details: Static memory manager instance. Return value. Return value. Implements get_memory_manager without additional internal calls.
@@ -47922,6 +51619,28 @@ Status: active
   - `gradients` (std::vector< Tensor * > &): Input/output parameter.
 - Details: gradients Input/output parameter. gradients Input/output parameter. Calls: zero().
 
+### themis::llm::lora::ILoRATrainingBackend
+
+#### `std::string name() const =0`
+- Source: `include/llm/lora_framework/lora_training_backend.h`:130
+- Brief: Human-readable backend identifier (e.g. "peft-subprocess").
+- Parameters: none
+
+#### `TrainingJobResult train(const TrainingJobRequest &request, const ProgressCallback &on_progress, const std::atomic< bool > &cancel)=0`
+- Source: `include/llm/lora_framework/lora_training_backend.h`:125
+- Brief: Run a blocking fine-tuning job.
+- Parameters:
+  - `request` (const TrainingJobRequest &): Job specification; validated by the backend.
+  - `on_progress` (const ProgressCallback &): Optional progress sink (may be empty); invoked from the calling thread.
+  - `cancel` (const std::atomic< bool > &): Cooperative cancellation flag; when it becomes true the backend terminates the job as soon as possible and returns success=false with error "cancelled".
+- Return: Measured result. Never throws for job-level failures; these are reported via success=false and error.
+- Details: request Job specification; validated by the backend. on_progress Optional progress sink (may be empty); invoked from the calling thread. cancel Cooperative cancellation flag; when it becomes true the backend terminates the job as soon as possible and returns success=false with error "cancelled". Measured result. Never throws for job-level failures; these are reported via success=false and error.
+
+#### `~ILoRATrainingBackend()=default`
+- Source: `include/llm/lora_framework/lora_training_backend.h`:113
+- Brief: n/a
+- Parameters: none
+
 ### themis::llm::lora::ITokenizer
 
 #### `int bos_token_id() const =0`
@@ -48293,7 +52012,7 @@ Status: active
 - Source: `include/llm/lora_framework/llama_tokenizer.h`:66
 - Brief: Cleanup.
 - Parameters: none
-- Details: Calls: llama_free_model().
+- Details: Calls: llama_model_free().
 
 #### `std::string decode(const std::vector< int > &tokens) override`
 - Source: `include/llm/lora_framework/llama_tokenizer.h`:49
@@ -48812,6 +52531,53 @@ Status: active
 - Brief: n/a
 - Parameters: none
 
+### themis::llm::lora::LoRADatasetLoader
+
+#### `LoRADatasetLoader(AqlExecutor executor)`
+- Source: `include/llm/lora_framework/lora_dataset_loader.h`:61
+- Brief: n/a
+- Parameters:
+  - `executor` (AqlExecutor): AQL executor; may be empty, in which case load() fails.
+- Details: executor AQL executor; may be empty, in which case load() fails.
+
+#### `std::optional< std::string > buildDatasetQuery(std::string_view collection, std::size_t limit)`
+- Source: `include/llm/lora_framework/lora_dataset_loader.h`:75
+- Brief: Build the dataset AQL for a validated collection.
+- Parameters:
+  - `collection` (std::string_view): Collection identifier (validated).
+  - `limit` (std::size_t): Row limit, clamped to [1, kMaxSamples].
+- Return: FOR d IN <collection> LIMIT <limit> RETURN d, or std::nullopt if the identifier is invalid. Rows without input/output are filtered client-side because the conjunctive AQL path cannot express != null predicates without an index.
+- Details: collection Collection identifier (validated). limit Row limit, clamped to [1, kMaxSamples]. FOR d IN <collection> LIMIT <limit> RETURN d, or std::nullopt if the identifier is invalid. Rows without input/output are filtered client-side because the conjunctive AQL path cannot express != null predicates without an index.
+
+#### `DatasetLoadResult fromRows(const nlohmann::json &rows, const std::string &dataset_name, std::size_t limit)`
+- Source: `include/llm/lora_framework/lora_dataset_loader.h`:84
+- Brief: Convert rows (array or {"results": [...]}) into TrainingData.
+- Parameters:
+  - `rows` (const nlohmann::json &): Documents with string input/output and optional context.
+  - `dataset_name` (const std::string &): Stored as TrainingData::dataset_name.
+  - `limit` (std::size_t): Maximum number of samples taken (clamped to kMaxSamples).
+- Details: rows Documents with string input/output and optional context. dataset_name Stored as TrainingData::dataset_name. limit Maximum number of samples taken (clamped to kMaxSamples).
+
+#### `bool hasExecutor() const noexcept`
+- Source: `include/llm/lora_framework/lora_dataset_loader.h`:96
+- Brief: Whether an executor is configured.
+- Parameters: none
+
+#### `bool isValidCollectionName(std::string_view name)`
+- Source: `include/llm/lora_framework/lora_dataset_loader.h`:64
+- Brief: True iff name matches ^[A-Za-z_][A-Za-z0-9_]{0,127}$.
+- Parameters:
+  - `name` (std::string_view): n/a
+
+#### `DatasetLoadResult load(const std::string &dataset_id, std::size_t limit) const`
+- Source: `include/llm/lora_framework/lora_dataset_loader.h`:93
+- Brief: Load a dataset from the collection named dataset_id.
+- Parameters:
+  - `dataset_id` (const std::string &): n/a
+  - `limit` (std::size_t): n/a
+- Return: success=false with an error for invalid ids, executor failure, unavailable executor, or fewer than kMinSamples valid samples.
+- Details: success=false with an error for invalid ids, executor failure, unavailable executor, or fewer than kMinSamples valid samples.
+
 ### themis::llm::lora::LoRAEnhancedModel
 
 #### `LoRAEnhancedModel(const Config &config)`
@@ -49009,59 +52775,80 @@ Status: active
 ### themis::llm::lora::LoRALayer
 
 #### `LoRALayer(size_t in_dim, size_t out_dim, size_t rank, float scaling=1.0f)`
-- Source: `include/llm/lora_framework/lora_layers.h`:52
-- Brief: n/a
+- Source: `include/llm/lora_framework/lora_layers.h`:61
+- Brief: Creates a trainable low-rank projection.
 - Parameters:
-  - `in_dim` (size_t): n/a
-  - `out_dim` (size_t): n/a
-  - `rank` (size_t): n/a
-  - `scaling` (float): n/a
+  - `in_dim` (size_t): Input feature dimension; must be greater than zero.
+  - `out_dim` (size_t): Output feature dimension; must be greater than zero.
+  - `rank` (size_t): Low-rank dimension; must be greater than zero.
+  - `scaling` (float): Multiplier applied to the low-rank projection.
+- Throws:
+  - std::invalid_argument: if any dimension is zero.
+- Details: in_dim Input feature dimension; must be greater than zero. out_dim Output feature dimension; must be greater than zero. rank Low-rank dimension; must be greater than zero. scaling Multiplier applied to the low-rank projection. Gradient buffers are allocated on the first successful backward pass. std::invalid_argument if any dimension is zero.
 
 #### `Tensor backward(const Tensor &grad_output) override`
-- Source: `include/llm/lora_framework/lora_layers.h`:56
-- Brief: Backward.
+- Source: `include/llm/lora_framework/lora_layers.h`:81
+- Brief: Computes gradients for the most recent successful forward pass.
 - Parameters:
   - `grad_output` (const Tensor &): Input parameter.
-- Return: Return value.
-- Details: grad_output Input parameter. Return value. Calls: spdlog::debug(), shape(), size(), transpose(), matmul(), std::move().
+- Return: The input gradient with shape (batch, in_dim).
+- Throws:
+  - std::logic_error: if forward() has not completed successfully.
+  - std::invalid_argument: if grad_output does not match the cached input batch and this layer's output dimension.
+- Details: Backward. grad_output A 2D tensor with shape (batch, out_dim). The input gradient with shape (batch, in_dim). std::logic_error if forward() has not completed successfully. std::invalid_argument if grad_output does not match the cached input batch and this layer's output dimension. grad_output Input parameter. Return value. Reuses the projection cached by forward() to compute parameter and input gradients without materializing transposed parameter matrices.
 
 #### `Tensor forward(const Tensor &input) override`
-- Source: `include/llm/lora_framework/lora_layers.h`:55
-- Brief: Forward.
+- Source: `include/llm/lora_framework/lora_layers.h`:71
+- Brief: Applies the low-rank projection to a batch of input rows.
 - Parameters:
   - `input` (const Tensor &): Input parameter.
-- Return: Return value.
-- Details: input Input parameter. Return value. Calls: spdlog::debug(), shape(), size(), clone(), matmul().
+- Return: The scaled projection with shape (batch, out_dim).
+- Throws:
+  - std::invalid_argument: if input is not 2D or its inner dimension does not match in_dim.
+- Details: Forward. input A 2D tensor with shape (batch, in_dim). The scaled projection with shape (batch, out_dim). std::invalid_argument if input is not 2D or its inner dimension does not match in_dim. input Input parameter. Return value. Calls: spdlog::debug(), shape(), size(), clone(), matmul().
+
+#### `Tensor forwardImpl(const Tensor &input, Tensor *owned_input)`
+- Source: `include/llm/lora_framework/lora_layers.h`:102
+- Brief: n/a
+- Parameters:
+  - `input` (const Tensor &): n/a
+  - `owned_input` (Tensor *): n/a
+
+#### `Tensor forwardOwned(Tensor &&input)`
+- Source: `include/llm/lora_framework/lora_layers.h`:101
+- Brief: n/a
+- Parameters:
+  - `input` (Tensor &&): n/a
 
 #### `std::pair< Tensor, Tensor > get_weights() const`
-- Source: `include/llm/lora_framework/lora_layers.h`:65
+- Source: `include/llm/lora_framework/lora_layers.h`:90
 - Brief: n/a
 - Parameters: none
 
 #### `size_t memory_bytes() const override`
-- Source: `include/llm/lora_framework/lora_layers.h`:62
+- Source: `include/llm/lora_framework/lora_layers.h`:87
 - Brief: n/a
 - Parameters: none
 
 #### `std::string name() const override`
-- Source: `include/llm/lora_framework/lora_layers.h`:60
+- Source: `include/llm/lora_framework/lora_layers.h`:85
 - Brief: n/a
 - Parameters: none
 
 #### `size_t parameter_count() const override`
-- Source: `include/llm/lora_framework/lora_layers.h`:61
+- Source: `include/llm/lora_framework/lora_layers.h`:86
 - Brief: n/a
 - Parameters: none
 
 #### `std::vector< Tensor * > parameters() override`
-- Source: `include/llm/lora_framework/lora_layers.h`:58
+- Source: `include/llm/lora_framework/lora_layers.h`:83
 - Brief: Parameters.
 - Parameters: none
 - Return: Return value.
 - Details: Return value. Calls: get().
 
 #### `void set_weights(const Tensor &B, const Tensor &A)`
-- Source: `include/llm/lora_framework/lora_layers.h`:71
+- Source: `include/llm/lora_framework/lora_layers.h`:96
 - Brief: Set weights.
 - Parameters:
   - `B` (const Tensor &): Input parameter.
@@ -49071,21 +52858,21 @@ Status: active
 - Details: B Input parameter. A Input parameter. B Input parameter. A Input parameter. std::invalid_argument if an error occurs. Calls: shape(), clone(), spdlog::debug().
 
 #### `~LoRALayer() override=default`
-- Source: `include/llm/lora_framework/lora_layers.h`:53
+- Source: `include/llm/lora_framework/lora_layers.h`:62
 - Brief: n/a
 - Parameters: none
 
 ### themis::llm::lora::LoRAOrchestrator
 
 #### `LoRAOrchestrator()`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:116
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:204
 - Brief: Lo RAOrchestrator.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `LoRAOrchestrator(const Config &config)`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:111
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:199
 - Brief: Lo RAOrchestrator.
 - Parameters:
   - `config` (const Config &): Input parameter.
@@ -49093,13 +52880,13 @@ Status: active
 - Details: config Input parameter. Return value.
 
 #### `LoRAOrchestrator(const LoRAOrchestrator &)=delete`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:120
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:208
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const LoRAOrchestrator &): n/a
 
 #### `bool attachProvenance(const std::string &adapter_id, const LoRAProvenanceRecord &record)`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:344
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:617
 - Brief: ═══════════════════════════════════════════════════════════ Provenance, Snapshots, and Audit Log ═══════════════════════════════════════════════════════════
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -49108,43 +52895,55 @@ Status: active
 - Details: ============================================================================ Provenance, Snapshots, and Audit Log ============================================================================ adapter_id Identifier of the adapter. record Input parameter. True when the operation succeeds. adapter_id Identifier of the adapter. record Input parameter. True when the operation succeeds. Calls: lock(), count(), spdlog::warn(), storeProvenance().
 
 #### `bool cancelJob(const std::string &job_id)`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:271
-- Brief: Cancel Job.
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:536
+- Brief: Request cooperative cancellation of a training job.
 - Parameters:
   - `job_id` (const std::string &): Identifier of the job.
-- Return: True when the operation succeeds.
-- Details: job_id Identifier of the job. True when the operation succeeds. job_id Identifier of the job. True when the operation succeeds. Calls: lock(), find(), end(), Clock::now().
+- Return: True if cancellation was requested. Pending jobs become Cancelled when a worker processes them; running jobs become Cancelled after the backend stops and pin cleanup completes. Returns false for unknown, terminal, unsupported, or already publishing jobs. Publication cannot be interrupted.
+- Details: Cancel Job. job_id Identifier of the job. True if cancellation was requested. Pending jobs become Cancelled when a worker processes them; running jobs become Cancelled after the backend stops and pin cleanup completes. Returns false for unknown, terminal, unsupported, or already publishing jobs. Publication cannot be interrupted. job_id Identifier of the job. True when the operation succeeds. Calls: lock(), find(), end(), Clock::now().
 
 #### `void clearCache()`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:309
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:582
 - Brief: Clear Cache.
 - Parameters: none
 - Details: Calls: lock().
 
 #### `std::string createAdapter(const std::string &adapter_id, const TrainingData &training_data, const std::optional< LoRAHyperparameters > &hyperparameters=std::nullopt, bool async=false)`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:127
-- Brief: Create Adapter.
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:358
+- Brief: Submit a real fine-tuning job for a new adapter version.
 - Parameters:
-  - `adapter_id` (const std::string &): Identifier of the adapter.
-  - `training_data` (const TrainingData &): Input parameter.
-  - `hyperparameters` (const std::optional< LoRAHyperparameters > &): Input parameter.
-  - `async` (bool): Input parameter.
-- Return: Return value.
-- Details: adapter_id Identifier of the adapter. training_data Input parameter. hyperparameters Input parameter. async Input parameter. Return value. Calls: lock(), makeAdapterInfo(), value_or(), size(), push_back(), makeJobId(), Clock::now().
+  - `adapter_id` (const std::string &): Adapter id ([A-Za-z0-9_.-]+, not "." / "..").
+  - `training_data` (const TrainingData &): At least two input/output samples. training_data.dataset_name is recorded as themis.training.dataset_id.
+  - `hyperparameters` (const std::optional< LoRAHyperparameters > &): Optional overrides (default LoRAHyperparameters).
+  - `async` (bool): true: enqueue and return immediately (job Pending/Running); false: run in the calling thread and return after completion.
+- Return: Job id. Without a training backend the job is Failed with error "no training backend configured" and no adapter is registered. A job is Completed only after a trained artifact was published.
+- Details: Submit a real training job for a new adapter (see header). adapter_id Adapter id ([A-Za-z0-9_.-]+, not "." / ".."). training_data At least two input/output samples. training_data.dataset_name is recorded as themis.training.dataset_id. hyperparameters Optional overrides (default LoRAHyperparameters). async true: enqueue and return immediately (job Pending/Running); false: run in the calling thread and return after completion. Job id. Without a training backend the job is Failed with error "no training backend configured" and no adapter is registered. A job is Completed only after a trained artifact was published.
 
 #### `std::string createAdapterBatch(const std::string &adapter_id, const std::vector< TrainingData > &datasets, const std::optional< LoRAHyperparameters > &hyperparameters=std::nullopt, bool async=false)`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:134
-- Brief: Create Adapter Batch.
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:366
+- Brief: Concatenate datasets and call createAdapter().
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
   - `datasets` (const std::vector< TrainingData > &): Input parameter.
   - `hyperparameters` (const std::optional< LoRAHyperparameters > &): Input parameter.
   - `async` (bool): Input parameter.
 - Return: Return value.
-- Details: adapter_id Identifier of the adapter. datasets Input parameter. hyperparameters Input parameter. async Input parameter. Return value. Calls: insert(), end(), begin(), createAdapter().
+- Details: Create Adapter Batch. adapter_id Identifier of the adapter. datasets Input parameter. hyperparameters Input parameter. async Input parameter. Return value. Calls: insert(), end(), begin(), createAdapter().
+
+#### `std::string createAdapterFromSnapshot(const std::string &adapter_id, const std::string &collection, std::size_t limit, const std::optional< LoRAHyperparameters > &hyperparameters=std::nullopt, bool async=false)`
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:302
+- Brief: Train a new adapter on an MVCC snapshot of lora_ds:<collection>:*.
+- Parameters:
+  - `adapter_id` (const std::string &): Adapter id.
+  - `collection` (const std::string &): Dataset collection (identifier syntax).
+  - `limit` (std::size_t): Maximum records (1..LoRADatasetLoader::kMaxSamples).
+  - `hyperparameters` (const std::optional< LoRAHyperparameters > &): Optional training overrides.
+  - `async` (bool): Whether to run the admitted job asynchronously.
+- Return: Job id (Failed immediately on capture, pin or validation errors).
+- Details: Captures one HLC snapshot with a durable GC retention pin, reads all records at that timestamp, and trains on them. A missing or in-memory pin rejects the job. The resulting adapter carries themis.training.snapshot.* metadata; before signing, the snapshot is re-read and the job fails if the Merkle root changed. The pin lease id is recorded in the job / adapter metadata as snapshot_lease_id (not signed). If cleanup after failure or cancellation cannot release its pin, the terminal job metadata contains snapshot_unreleased_lease_id for follow-up. adapter_id Adapter id. collection Dataset collection (identifier syntax). limit Maximum records (1..LoRADatasetLoader::kMaxSamples). hyperparameters Optional training overrides. async Whether to run the admitted job asynchronously. Job id (Failed immediately on capture, pin or validation errors).
 
 #### `AdapterSnapshot createAdapterSnapshot(const std::string &adapter_id, const std::string &version, const std::string &weights_hash)`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:362
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:635
 - Brief: Create Adapter Snapshot.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -49154,7 +52953,7 @@ Status: active
 - Details: adapter_id Identifier of the adapter. version Input parameter. weights_hash Input parameter. Return value. adapter_id Identifier of the adapter. version Input parameter. weights_hash Input parameter. Return value. Calls: getProvenance(), createSnapshot().
 
 #### `std::string createVersion(const std::string &adapter_id, const std::string &description="")`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:218
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:479
 - Brief: Create Version.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -49163,7 +52962,7 @@ Status: active
 - Details: adapter_id Identifier of the adapter. description Input parameter. Return value. Calls: lock(), find(), end(), size(), empty(), std::to_string(), count(), makeAdapterInfo().
 
 #### `bool deleteAdapter(const std::string &adapter_id, bool delete_all_versions=false)`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:239
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:500
 - Brief: Delete Adapter.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -49172,7 +52971,7 @@ Status: active
 - Details: adapter_id Identifier of the adapter. bool Input parameter. True when the operation succeeds. Calls: lock(), erase().
 
 #### `bool deleteVersion(const std::string &adapter_id, const std::string &version)`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:247
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:508
 - Brief: Delete Version.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -49181,14 +52980,14 @@ Status: active
 - Details: adapter_id Identifier of the adapter. version Input parameter. True when the operation succeeds. adapter_id Identifier of the adapter. version Input parameter. True when the operation succeeds. Calls: lock(), find(), end(), std::remove(), begin(), erase(), empty(), back().
 
 #### `void enableAdvancedFeatures(bool enable)`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:322
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:595
 - Brief: Enable Advanced Features.
 - Parameters:
   - `enable` (bool): Input parameter.
 - Details: enable Input parameter.
 
 #### `bool exists(const std::string &adapter_id) const`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:169
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:420
 - Brief: Exists.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -49196,22 +52995,32 @@ Status: active
 - Details: adapter_id Identifier of the adapter. True when the operation succeeds.
 
 #### `std::optional< AdapterInfo > getAdapter(const std::string &adapter_id) const`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:160
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:411
 - Brief: ═══════════════════════════════════════════════════════════ READ Operations ═══════════════════════════════════════════════════════════
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
 - Return: Return value.
 - Details: adapter_id Identifier of the adapter. Return value.
 
+#### `AdapterSignaturePolicy getAdapterSignaturePolicy() const`
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:280
+- Brief: Current signature policy.
+- Parameters: none
+
+#### `const Config & getConfig() const noexcept`
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:212
+- Brief: Construction-time configuration (immutable after construction).
+- Parameters: none
+
 #### `std::shared_ptr< AdapterConsistencyChecker > getConsistencyChecker() const`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:335
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:608
 - Brief: Get Consistency Checker.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `std::string getCurrentVersion(const std::string &adapter_id) const`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:190
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:441
 - Brief: Get Current Version.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -49219,14 +53028,14 @@ Status: active
 - Details: adapter_id Identifier of the adapter. Return value.
 
 #### `json getHealth() const`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:292
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:565
 - Brief: Get Health.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `std::vector< InferenceAuditEntry > getInferenceAuditLog(const std::string &adapter_id) const`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:388
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:661
 - Brief: Get Inference Audit Log.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -49234,7 +53043,7 @@ Status: active
 - Details: adapter_id Identifier of the adapter. Return value.
 
 #### `std::optional< JobInfo > getJob(const std::string &job_id) const`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:262
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:523
 - Brief: Get Job.
 - Parameters:
   - `job_id` (const std::string &): Identifier of the job.
@@ -49242,21 +53051,21 @@ Status: active
 - Details: job_id Identifier of the job. Return value.
 
 #### `json getMemoryUsage() const`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:298
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:571
 - Brief: Get Memory Usage.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `MultiLoRAManager * getMultiLoRAManager()`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:316
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:589
 - Brief: ═══════════════════════════════════════════════════════════ Advanced Integration (with existing managers) ═══════════════════════════════════════════════════════════
 - Parameters: none
 - Return: Pointer to the result.
 - Details: Get Multi Lo RAManager. Pointer to the result. Pointer to the result. Implements getMultiLoRAManager without additional internal calls.
 
 #### `std::optional< LoRAProvenanceRecord > getProvenanceRecord(const std::string &adapter_id) const`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:352
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:625
 - Brief: Get Provenance Record.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -49264,21 +53073,21 @@ Status: active
 - Details: adapter_id Identifier of the adapter. Return value.
 
 #### `json getStats() const`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:286
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:559
 - Brief: ═══════════════════════════════════════════════════════════ Health & Statistics ═══════════════════════════════════════════════════════════
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `std::shared_ptr< LoRAStorageService > getStorageService() const`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:329
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:602
 - Brief: ═══════════════════════════════════════════════════════════ Component Access (for cross-shard sync) ═══════════════════════════════════════════════════════════
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `std::vector< std::string > getVersions(const std::string &adapter_id) const`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:183
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:434
 - Brief: Get Versions.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -49286,24 +53095,32 @@ Status: active
 - Details: adapter_id Identifier of the adapter. Return value.
 
 #### `bool healthCheck() const`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:304
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:577
 - Brief: Health Check.
 - Parameters: none
 - Return: True when the operation succeeds.
 - Details: True when the operation succeeds.
 
 #### `bool importAdapter(const std::string &adapter_id, const std::string &source_path, const AdapterMetadata &metadata)`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:148
-- Brief: Import Adapter.
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:379
+- Brief: Import an externally trained adapter distributed as safetensors package.
 - Parameters:
-  - `adapter_id` (const std::string &): Identifier of the adapter.
-  - `source_path` (const std::string &): Path to the source.
-  - `metadata` (const AdapterMetadata &): Input parameter.
-- Return: True when the operation succeeds.
-- Details: adapter_id Identifier of the adapter. source_path Path to the source. metadata Input parameter. True when the operation succeeds. adapter_id Identifier of the adapter. param Input parameter. metadata Input parameter. True when the operation succeeds. Calls: lock(), empty(), makeAdapterInfo(), push_back().
+  - `adapter_id` (const std::string &): n/a
+  - `source_path` (const std::string &): n/a
+  - `metadata` (const AdapterMetadata &): n/a
+- Return: True on successful validation, conversion and storage.
+- Details: Import an external safetensors adapter package (see header). Delegates to importAdapterPackage(); metadata.description is recorded. True on successful validation, conversion and storage.
+
+#### `ImportResult importAdapterPackage(const std::string &adapter_id, const std::string &source_path)`
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:402
+- Brief: Validate, convert, store and register a distributable adapter package.
+- Parameters:
+  - `adapter_id` (const std::string &): Target adapter id.
+  - `source_path` (const std::string &): Package directory or its adapter_model.safetensors.
+- Details: Steps: reject pickle checkpoints (.bin/.pt/.pth/.pkl/.pickle/.ckpt); natively validate the safetensors header; require themis.adapter.id == adapter_id, themis.adapter.sha256_tensors == SHA-256 of the tensor data region, and base-model identity compatible with Config::training (base_model / base_model_gguf file name / sha256); verify the themis.provenance.* signature over the canonical metadata (AdapterSignaturePolicy::require_signed_imports; a present but invalid signature is always rejected) and, when present, the structural validity of themis.training.snapshot.*; convert to GGUF via the injected converter; store safetensors + GGUF in a new version directory; register for dynamic loading. adapter_id Target adapter id. source_path Package directory or its adapter_model.safetensors.
 
 #### `bool isLoaded(const std::string &adapter_id) const`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:176
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:427
 - Brief: Is Loaded.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -49311,7 +53128,7 @@ Status: active
 - Details: adapter_id Identifier of the adapter. True when the operation succeeds.
 
 #### `std::vector< AdapterSnapshot > listAdapterSnapshots(const std::string &adapter_id) const`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:371
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:644
 - Brief: List Adapter Snapshots.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -49319,19 +53136,19 @@ Status: active
 - Details: adapter_id Identifier of the adapter. Return value.
 
 #### `std::vector< AdapterInfo > listAdapters(const std::optional< std::string > &filter=std::nullopt) const`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:162
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:413
 - Brief: n/a
 - Parameters:
   - `filter` (const std::optional< std::string > &): n/a
 
 #### `std::vector< JobInfo > listJobs(const std::optional< JobStatus > &status=std::nullopt) const`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:264
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:525
 - Brief: n/a
 - Parameters:
   - `status` (const std::optional< JobStatus > &): n/a
 
 #### `std::string loadAdapter(const std::string &adapter_id, bool async=false)`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:255
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:516
 - Brief: Load Adapter.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -49340,13 +53157,13 @@ Status: active
 - Details: adapter_id Identifier of the adapter. async Input parameter. Return value. Calls: lock(), count(), makeAdapterInfo(), push_back(), Clock::now(), makeJobId(), submit(), std::move().
 
 #### `LoRAOrchestrator & operator=(const LoRAOrchestrator &)=delete`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:121
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:209
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const LoRAOrchestrator &): n/a
 
 #### `InferenceAuditEntry recordInferenceAudit(const std::string &adapter_id, InferenceAuditEntry entry)`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:380
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:653
 - Brief: Record Inference Audit.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -49354,15 +53171,34 @@ Status: active
 - Return: Return value.
 - Details: adapter_id Identifier of the adapter. entry Input parameter. Return value. adapter_id Identifier of the adapter. entry Input parameter. Return value. Calls: appendAuditEntry(), std::move().
 
+#### `std::string regenerateAdapter(const std::string &source_adapter_id, const RegenerationTarget &target, const std::optional< LoRAHyperparameters > &hyperparameters=std::nullopt, bool async=false)`
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:329
+- Brief: Retrain an existing adapter's exact training data on another base LLM.
+- Parameters:
+  - `source_adapter_id` (const std::string &): Adapter whose snapshot is reused.
+  - `target` (const RegenerationTarget &): New adapter id and base model.
+  - `hyperparameters` (const std::optional< LoRAHyperparameters > &): Optional training overrides.
+  - `async` (bool): Whether to run the admitted job asynchronously.
+- Return: Job id.
+- Details: Reads the source adapter's stored safetensors package, verifies its provenance signature (policy require_signed_imports), parses themis.training.snapshot.*, pins and re-reads the data at hlc_ts and recomputes the Merkle root. On mismatch or if the snapshot is no longer available (pruned), or the pin is not durable, the job is Failed BEFORE the training backend is invoked. Split parameters are taken from the source. Failed verification, admission, or worker cleanup reports snapshot_unreleased_lease_id in the terminal job metadata when release could not be confirmed. source_adapter_id Adapter whose snapshot is reused. target New adapter id and base model. hyperparameters Optional training overrides. async Whether to run the admitted job asynchronously. Job id.
+
 #### `void registerEventCallback(EventCallback callback)`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:279
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:552
 - Brief: Register Event Callback.
 - Parameters:
   - `callback` (EventCallback): Input parameter.
 - Details: callback Input parameter. callback Input parameter. Calls: lock(), push_back(), std::move().
 
+#### `bool releaseSnapshotPin(const std::string &lease_id)`
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:340
+- Brief: Release a training-snapshot retention pin (ends reproducibility guarantees for adapters referencing it once GC runs).
+- Parameters:
+  - `lease_id` (const std::string &): n/a
+- Return: true if the lease existed and was released.
+- Details: true if the lease existed and was released.
+
 #### `bool rollback(const std::string &adapter_id)`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:233
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:494
 - Brief: Rollback.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -49370,22 +53206,74 @@ Status: active
 - Details: adapter_id Identifier of the adapter. True when the operation succeeds. adapter_id Identifier of the adapter. True when the operation succeeds. Calls: lock(), find(), end(), size(), pop_back(), back(), Clock::now().
 
 #### `std::vector< AdapterInfo > searchAdapters(const json &criteria) const`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:197
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:448
 - Brief: Search Adapters.
 - Parameters:
   - `criteria` (const json &): Input parameter.
 - Return: Return value.
 - Details: criteria Input parameter. Return value.
 
+#### `void setAdapterConverter(AdapterConverter converter)`
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:239
+- Brief: Inject the safetensors→GGUF converter used by importAdapterPackage().
+- Parameters:
+  - `converter` (AdapterConverter): n/a
+
+#### `void setAdapterProvenanceVerifier(std::shared_ptr< AdapterProvenanceVerifier > verifier)`
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:266
+- Brief: Inject the provenance verifier used on import, regeneration and (via MultiLoRAManager::setAdapterMetadataVerifier) GGUF hot-load.
+- Parameters:
+  - `verifier` (std::shared_ptr< AdapterProvenanceVerifier >): n/a
+
+#### `void setAdapterRegistrar(AdapterRegistrar registrar)`
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:229
+- Brief: Inject the registrar used to make published adapters loadable.
+- Parameters:
+  - `registrar` (AdapterRegistrar): n/a
+- Details: Overrides the registrar installed by setMultiLoRAManager().
+
+#### `void setAdapterSignaturePolicy(const AdapterSignaturePolicy &policy)`
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:277
+- Brief: Set the signature policy.
+- Parameters:
+  - `policy` (const AdapterSignaturePolicy &): n/a
+- Details: Defaults (fail closed): require_signed_imports, require_signed_hot_load and require_signed_training are all true, so a deployment must wire an AdapterSignaturePolicy-conformant signer (training) and verifier (import / hot-load) or explicitly relax the policy. A present but invalid signature is always rejected regardless of the flags.
+
+#### `void setAdapterSigner(std::shared_ptr< AdapterProvenanceSigner > signer)`
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:260
+- Brief: Inject the signer for newly trained adapters.
+- Parameters:
+  - `signer` (std::shared_ptr< AdapterProvenanceSigner >): n/a
+- Details: When set, every trained adapter's safetensors __metadata__ is signed (themis.provenance.*) after training and the GGUF is regenerated from the signed package via the AdapterConverter (required then).
+
 #### `void setDecisionRecordProcessor(std::shared_ptr< themis::llm::DecisionRecordYamlProcessor > processor)`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:402
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:675
 - Brief: Set Decision Record Processor.
 - Parameters:
   - `processor` (std::shared_ptr< themis::llm::DecisionRecordYamlProcessor >): Input parameter.
 - Details: processor Input parameter.
 
+#### `void setMultiLoRAManager(std::shared_ptr< MultiLoRAManager > manager)`
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:236
+- Brief: Attach a MultiLoRAManager; installs a registrar that (re)loads the published GGUF by path (unloadLoRA + loadLoRA) and makes unloadAdapter()/deleteAdapter() release the runtime slot.
+- Parameters:
+  - `manager` (std::shared_ptr< MultiLoRAManager >): n/a
+
+#### `void setTrainingBackend(std::shared_ptr< ILoRATrainingBackend > backend)`
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:223
+- Brief: Inject the differentiable training backend (e.g. PEFT subprocess).
+- Parameters:
+  - `backend` (std::shared_ptr< ILoRATrainingBackend >): Backend; nullptr detaches it (new training jobs then fail with "no training backend configured").
+- Details: backend Backend; nullptr detaches it (new training jobs then fail with "no training backend configured").
+
+#### `void setTrainingSnapshotReader(std::shared_ptr< TrainingSnapshotReader > reader)`
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:251
+- Brief: Inject the MVCC snapshot reader used by createAdapterFromSnapshot() and regenerateAdapter(). nullptr disables both (jobs fail). A job retains its original reader for verification and pin release even if the configured reader is subsequently replaced.
+- Parameters:
+  - `reader` (std::shared_ptr< TrainingSnapshotReader >): n/a
+
 #### `bool switchVersion(const std::string &adapter_id, const std::string &version)`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:226
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:487
 - Brief: Switch Version.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -49394,7 +53282,7 @@ Status: active
 - Details: adapter_id Identifier of the adapter. version Input parameter. True when the operation succeeds. adapter_id Identifier of the adapter. version Input parameter. True when the operation succeeds. Calls: lock(), find(), end(), std::find(), begin(), Clock::now().
 
 #### `bool unloadAdapter(const std::string &adapter_id, bool force=false)`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:249
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:510
 - Brief: Unload Adapter.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -49403,18 +53291,18 @@ Status: active
 - Details: adapter_id Identifier of the adapter. bool Input parameter. True when the operation succeeds. Calls: lock(), find(), end().
 
 #### `std::string updateAdapter(const std::string &adapter_id, const TrainingData &training_data, bool incremental=true, bool async=false)`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:203
-- Brief: Update Adapter.
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:464
+- Brief: Train a new version of adapter_id on training_data.
 - Parameters:
-  - `adapter_id` (const std::string &): Identifier of the adapter.
-  - `training_data` (const TrainingData &): Input parameter.
-  - `incremental` (bool): n/a
-  - `async` (bool): Input parameter.
-- Return: Return value.
-- Details: adapter_id Identifier of the adapter. training_data Input parameter. bool Input parameter. async Input parameter. Return value. Calls: lock(), count(), makeAdapterInfo(), push_back(), size(), Clock::now(), makeJobId().
+  - `adapter_id` (const std::string &): Adapter identifier.
+  - `training_data` (const TrainingData &): Training samples.
+  - `incremental` (bool): Warm-start request. The current backend contract cannot satisfy it, so true produces a failed job.
+  - `async` (bool): Queue instead of running the job on the calling thread.
+- Return: Job id. Non-incremental updates train from the configured base model and use the same validation and publication as createAdapter().
+- Details: adapter_id Adapter identifier. training_data Training samples. incremental Warm-start request. The current backend contract cannot satisfy it, so true produces a failed job. async Queue instead of running the job on the calling thread. Job id. Non-incremental updates train from the configured base model and use the same validation and publication as createAdapter().
 
 #### `bool updateMetadata(const std::string &adapter_id, const AdapterMetadata &metadata)`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:216
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:477
 - Brief: Update Metadata.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -49423,7 +53311,7 @@ Status: active
 - Details: adapter_id Identifier of the adapter. metadata Input parameter. True when the operation succeeds. adapter_id Identifier of the adapter. metadata Input parameter. True when the operation succeeds. Calls: lock(), find(), end(), push_back().
 
 #### `bool verifyAuditChain(const std::string &adapter_id) const`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:396
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:669
 - Brief: Verify Audit Chain.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -49431,30 +53319,181 @@ Status: active
 - Details: adapter_id Identifier of the adapter. True when the operation succeeds.
 
 #### `JobInfo waitForJob(const std::string &job_id, int timeout_seconds=0)`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:273
-- Brief: Wait For Job.
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:546
+- Brief: Block until the job reaches Completed/Failed/Cancelled.
 - Parameters:
   - `job_id` (const std::string &): Identifier of the job.
-  - `timeout_seconds` (int): n/a
-- Return: Return value.
-- Details: job_id Identifier of the job. int Input parameter. Return value. Calls: lock(), find(), end().
+  - `timeout_seconds` (int): 0 = wait without timeout.
+- Return: Latest job state (may still be non-terminal after a timeout); status Failed with "Job not found" for unknown ids.
+- Throws:
+  - std::invalid_argument: if timeout_seconds is negative.
+  - std::logic_error: for a non-terminal job without a managed worker.
+- Details: Wait For Job. timeout_seconds 0 = wait without timeout. Latest job state (may still be non-terminal after a timeout); status Failed with "Job not found" for unknown ids. std::invalid_argument if timeout_seconds is negative. std::logic_error for a non-terminal job without a managed worker. job_id Identifier of the job. int Input parameter. Return value. Calls: lock(), find(), end().
 
 #### `~LoRAOrchestrator()`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:117
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:205
 - Brief: n/a
 - Parameters: none
 
 ### themis::llm::lora::LoRAOrchestrator::Impl
 
-#### `Impl()`
-- Source: `src/llm/lora_framework/lora_orchestrator.cpp`:83
+#### `Impl(Config cfg)`
+- Source: `src/llm/lora_framework/lora_orchestrator.cpp`:403
+- Brief: n/a
+- Parameters:
+  - `cfg` (Config): n/a
+
+#### `Impl(const Impl &)=delete`
+- Source: `src/llm/lora_framework/lora_orchestrator.cpp`:405
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const Impl &): n/a
+
+#### `void commitAdapter(const std::string &adapter_id, const std::string &version, const StoredArtifact &art, const LoRAHyperparameters &hp, std::size_t samples, bool registered, const std::string &description)`
+- Source: `src/llm/lora_framework/lora_orchestrator.cpp`:632
+- Brief: Record a published version in the adapter registry.
+- Parameters:
+  - `adapter_id` (const std::string &): n/a
+  - `version` (const std::string &): n/a
+  - `art` (const StoredArtifact &): n/a
+  - `hp` (const LoRAHyperparameters &): n/a
+  - `samples` (std::size_t): n/a
+  - `registered` (bool): n/a
+  - `description` (const std::string &): n/a
+
+#### `void enqueue(WorkItem item)`
+- Source: `src/llm/lora_framework/lora_orchestrator.cpp`:662
+- Brief: n/a
+- Parameters:
+  - `item` (WorkItem): n/a
+
+#### `void failTraining(const std::string &job_id, const std::string &adapter_id, const std::string &error, const json &metadata=json::object())`
+- Source: `src/llm/lora_framework/lora_orchestrator.cpp`:507
+- Brief: n/a
+- Parameters:
+  - `job_id` (const std::string &): n/a
+  - `adapter_id` (const std::string &): n/a
+  - `error` (const std::string &): n/a
+  - `metadata` (const json &): n/a
+
+#### `std::string finalizeProvenance(WorkItem &item, const VerifiedPackage &pkg, StoredArtifact &art, const TrainingJobResult &result)`
+- Source: `src/llm/lora_framework/lora_orchestrator.cpp`:671
+- Brief: n/a
+- Parameters:
+  - `item` (WorkItem &): n/a
+  - `pkg` (const VerifiedPackage &): n/a
+  - `art` (StoredArtifact &): n/a
+  - `result` (const TrainingJobResult &): n/a
+- Return: Empty string on success, otherwise the error.
+- Details: Embed the training-snapshot fingerprint and the provenance signature into the stored safetensors package and produce the GGUF at art.gguf. Without snapshot and signer the backend's GGUF is copied unchanged. Otherwise: re-read the snapshot (fail if the Merkle root changed since capture) → merge themis.training.snapshot.* → sign (canonical JSON incl. themis.adapter.sha256_tensors) → rewrite the stored safetensors header → self-verify → regenerate the GGUF from the signed package via the converter (which passes all themis.* header keys through to the GGUF KV store). Empty string on success, otherwise the error.
+
+#### `void finishJob(const std::string &job_id, JobStatus status, const std::string &error, const json &extra_metadata)`
+- Source: `src/llm/lora_framework/lora_orchestrator.cpp`:486
+- Brief: Set a terminal state for job_id and wake waiters.
+- Parameters:
+  - `job_id` (const std::string &): n/a
+  - `status` (JobStatus): n/a
+  - `error` (const std::string &): n/a
+  - `extra_metadata` (const json &): n/a
+
+#### `void fire(EventType type, const std::string &adapter_id, const json &payload)`
+- Source: `src/llm/lora_framework/lora_orchestrator.cpp`:451
+- Brief: Invoke event callbacks without holding any lock.
+- Parameters:
+  - `type` (EventType): n/a
+  - `adapter_id` (const std::string &): n/a
+  - `payload` (const json &): n/a
+
+#### `void installHotLoadVerifier(const std::shared_ptr< MultiLoRAManager > &mgr)`
+- Source: `src/llm/lora_framework/lora_orchestrator.cpp`:583
+- Brief: n/a
+- Parameters:
+  - `mgr` (const std::shared_ptr< MultiLoRAManager > &): n/a
+- Details: Install the GGUF hot-load provenance check on mgr from the current verifier/policy (caller holds state_mutex). Captures by value so the hook stays valid if the manager outlives the orchestrator.
+
+#### `Impl & operator=(const Impl &)=delete`
+- Source: `src/llm/lora_framework/lora_orchestrator.cpp`:406
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const Impl &): n/a
+
+#### `bool registerArtifact(const std::string &adapter_id, const StoredArtifact &art, std::string &error)`
+- Source: `src/llm/lora_framework/lora_orchestrator.cpp`:613
+- Brief: Call the registrar outside locks.
+- Parameters:
+  - `adapter_id` (const std::string &): n/a
+  - `art` (const StoredArtifact &): n/a
+  - `error` (std::string &): n/a
+- Return: registered flag.
+- Details: registered flag.
+
+#### `std::string rejectJob(const std::string &adapter_id, const std::string &error, json metadata)`
+- Source: `src/llm/lora_framework/lora_orchestrator.cpp`:530
+- Brief: Record a training job that is rejected before any training happens.
+- Parameters:
+  - `adapter_id` (const std::string &): n/a
+  - `error` (const std::string &): n/a
+  - `metadata` (json): n/a
+
+#### `json releaseLease(const std::optional< std::string > &lease, const std::shared_ptr< TrainingSnapshotReader > &reader)`
+- Source: `src/llm/lora_framework/lora_orchestrator.cpp`:517
+- Brief: Return a lease identifier when release could not be confirmed.
+- Parameters:
+  - `lease` (const std::optional< std::string > &): n/a
+  - `reader` (const std::shared_ptr< TrainingSnapshotReader > &): n/a
+
+#### `std::string reserveVersion(const std::string &adapter_id)`
+- Source: `src/llm/lora_framework/lora_orchestrator.cpp`:471
+- Brief: Reserve the next version name for adapter_id. Caller holds state_mutex exclusively.
+- Parameters:
+  - `adapter_id` (const std::string &): n/a
+
+#### `void runJob(WorkItem &item)`
+- Source: `src/llm/lora_framework/lora_orchestrator.cpp`:661
+- Brief: n/a
+- Parameters:
+  - `item` (WorkItem &): n/a
+
+#### `void shutdown()`
+- Source: `src/llm/lora_framework/lora_orchestrator.cpp`:664
+- Brief: n/a
+- Parameters: none
+
+#### `std::string submitTraining(const std::string &adapter_id, const TrainingData &data, const LoRAHyperparameters &hp, bool async, json job_metadata, const TrainingDefaults *defaults_override=nullptr, std::optional< TrainingSnapshotFingerprint > snapshot=std::nullopt, std::optional< std::string > snapshot_lease=std::nullopt, std::shared_ptr< TrainingSnapshotReader > reader=nullptr)`
+- Source: `src/llm/lora_framework/lora_orchestrator.cpp`:665
+- Brief: n/a
+- Parameters:
+  - `adapter_id` (const std::string &): n/a
+  - `data` (const TrainingData &): n/a
+  - `hp` (const LoRAHyperparameters &): n/a
+  - `async` (bool): n/a
+  - `job_metadata` (json): n/a
+  - `defaults_override` (const TrainingDefaults *): n/a
+  - `snapshot` (std::optional< TrainingSnapshotFingerprint >): n/a
+  - `snapshot_lease` (std::optional< std::string >): n/a
+  - `reader` (std::shared_ptr< TrainingSnapshotReader >): n/a
+
+#### `ProvenanceVerification verifyMetadataProvenance(const std::map< std::string, std::string > &md)`
+- Source: `src/llm/lora_framework/lora_orchestrator.cpp`:558
+- Brief: n/a
+- Parameters:
+  - `md` (const std::map< std::string, std::string > &): n/a
+- Details: Verify provenance of safetensors metadata under the current verifier. Without a verifier, signed metadata is Invalid (cannot be checked) and unsigned metadata is Unsigned.
+
+#### `void workerLoop()`
+- Source: `src/llm/lora_framework/lora_orchestrator.cpp`:663
+- Brief: n/a
+- Parameters: none
+
+#### `~Impl()`
+- Source: `src/llm/lora_framework/lora_orchestrator.cpp`:404
 - Brief: n/a
 - Parameters: none
 
 ### themis::llm::lora::LoRAOrchestrator::JobInfo
 
 #### `json toJSON() const`
-- Source: `include/llm/lora_framework/lora_orchestrator.h`:66
+- Source: `include/llm/lora_framework/lora_orchestrator.h`:95
 - Brief: To JSON.
 - Parameters: none
 - Return: Return value.
@@ -49813,19 +53852,19 @@ Status: active
 ### themis::llm::lora::LoRAStorageService::Impl
 
 #### `Impl(const Config &config)`
-- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:35
-- Brief: n/a
-- Parameters:
-  - `config` (const Config &): n/a
-
-#### `Impl(const Config &config)`
 - Source: `src/llm/lora_framework/lora_storage_service.cpp`:27
 - Brief: n/a
 - Parameters:
   - `config` (const Config &): n/a
 
+#### `Impl(const Config &config)`
+- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:35
+- Brief: n/a
+- Parameters:
+  - `config` (const Config &): n/a
+
 #### `std::string backendToString(Backend backend)`
-- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:678
+- Source: `src/llm/lora_framework/lora_storage_service.cpp`:313
 - Brief: Backend To String.
 - Parameters:
   - `backend` (Backend): Input parameter.
@@ -49833,7 +53872,7 @@ Status: active
 - Details: backend Input parameter. Return value. Implements backendToString without additional internal calls.
 
 #### `std::string backendToString(Backend backend)`
-- Source: `src/llm/lora_framework/lora_storage_service.cpp`:313
+- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:678
 - Brief: Backend To String.
 - Parameters:
   - `backend` (Backend): Input parameter.
@@ -49882,14 +53921,6 @@ Status: active
 - Details: Return value. Calls: spdlog::info().
 
 #### `std::string createVersion(const std::string &adapter_id)`
-- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:278
-- Brief: Create Version.
-- Parameters:
-  - `adapter_id` (const std::string &): Identifier of the adapter.
-- Return: Return value.
-- Details: adapter_id Identifier of the adapter. Return value. Calls: listVersions(), size(), std::stoi(), substr(), std::max(), std::to_string(), spdlog::info().
-
-#### `std::string createVersion(const std::string &adapter_id)`
 - Source: `src/llm/lora_framework/lora_storage_service.cpp`:177
 - Brief: Create Version.
 - Parameters:
@@ -49897,13 +53928,13 @@ Status: active
 - Return: Return value.
 - Details: adapter_id Identifier of the adapter. Return value. Calls: listVersions(), size(), std::stoi(), substr(), std::max(), std::to_string(), fs::path(), fs::exists().
 
-#### `bool deleteAdapter(const std::string &adapter_id)`
-- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:145
-- Brief: Delete Adapter.
+#### `std::string createVersion(const std::string &adapter_id)`
+- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:278
+- Brief: Create Version.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
-- Return: True when the operation succeeds.
-- Details: adapter_id Identifier of the adapter. True when the operation succeeds. Calls: makeCollectionKey(), get(), BaseEntity::deserialize(), hasField(), getFieldAsInt(), value_or(), spdlog::warn(), getFieldAsString().
+- Return: Return value.
+- Details: adapter_id Identifier of the adapter. Return value. Calls: listVersions(), size(), std::stoi(), substr(), std::max(), std::to_string(), spdlog::info().
 
 #### `bool deleteAdapter(const std::string &adapter_id)`
 - Source: `src/llm/lora_framework/lora_storage_service.cpp`:123
@@ -49913,11 +53944,13 @@ Status: active
 - Return: True when the operation succeeds.
 - Details: adapter_id Identifier of the adapter. True when the operation succeeds. Calls: fs::path(), fs::exists(), fs::remove_all(), spdlog::info(), spdlog::error(), backendToString(), what().
 
-#### `bool exists(const std::string &adapter_id) const`
-- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:216
-- Brief: n/a
+#### `bool deleteAdapter(const std::string &adapter_id)`
+- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:145
+- Brief: Delete Adapter.
 - Parameters:
-  - `adapter_id` (const std::string &): n/a
+  - `adapter_id` (const std::string &): Identifier of the adapter.
+- Return: True when the operation succeeds.
+- Details: adapter_id Identifier of the adapter. True when the operation succeeds. Calls: makeCollectionKey(), get(), BaseEntity::deserialize(), hasField(), getFieldAsInt(), value_or(), spdlog::warn(), getFieldAsString().
 
 #### `bool exists(const std::string &adapter_id) const`
 - Source: `src/llm/lora_framework/lora_storage_service.cpp`:145
@@ -49925,13 +53958,19 @@ Status: active
 - Parameters:
   - `adapter_id` (const std::string &): n/a
 
+#### `bool exists(const std::string &adapter_id) const`
+- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:216
+- Brief: n/a
+- Parameters:
+  - `adapter_id` (const std::string &): n/a
+
 #### `json getStats() const`
-- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:481
+- Source: `src/llm/lora_framework/lora_storage_service.cpp`:294
 - Brief: n/a
 - Parameters: none
 
 #### `json getStats() const`
-- Source: `src/llm/lora_framework/lora_storage_service.cpp`:294
+- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:481
 - Brief: n/a
 - Parameters: none
 
@@ -49943,20 +53982,14 @@ Status: active
 - Details: True when the operation succeeds. Calls: std::getenv(), std::strcmp().
 
 #### `std::vector< std::string > listAdapters() const`
-- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:226
-- Brief: n/a
-- Parameters: none
-
-#### `std::vector< std::string > listAdapters() const`
 - Source: `src/llm/lora_framework/lora_storage_service.cpp`:153
 - Brief: n/a
 - Parameters: none
 
-#### `std::vector< std::string > listVersions(const std::string &adapter_id) const`
-- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:374
+#### `std::vector< std::string > listAdapters() const`
+- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:226
 - Brief: n/a
-- Parameters:
-  - `adapter_id` (const std::string &): n/a
+- Parameters: none
 
 #### `std::vector< std::string > listVersions(const std::string &adapter_id) const`
 - Source: `src/llm/lora_framework/lora_storage_service.cpp`:237
@@ -49964,13 +53997,11 @@ Status: active
 - Parameters:
   - `adapter_id` (const std::string &): n/a
 
-#### `std::optional< AdapterWeights > loadAdapter(const std::string &adapter_id)`
-- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:107
-- Brief: Load Adapter.
+#### `std::vector< std::string > listVersions(const std::string &adapter_id) const`
+- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:374
+- Brief: n/a
 - Parameters:
-  - `adapter_id` (const std::string &): Identifier of the adapter.
-- Return: Return value.
-- Details: adapter_id Identifier of the adapter. Return value. Calls: loadFromThemisDB(), loadFromFilesystem(), spdlog::error(), what().
+  - `adapter_id` (const std::string &): n/a
 
 #### `std::optional< AdapterWeights > loadAdapter(const std::string &adapter_id)`
 - Source: `src/llm/lora_framework/lora_storage_service.cpp`:79
@@ -49980,13 +54011,13 @@ Status: active
 - Return: Return value.
 - Details: adapter_id Identifier of the adapter. Return value. Calls: loadFromFilesystem(), spdlog::error(), backendToString(), what().
 
-#### `std::optional< AdapterWeights > loadFromFilesystem(const std::string &adapter_id)`
-- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:926
-- Brief: Load From Filesystem.
+#### `std::optional< AdapterWeights > loadAdapter(const std::string &adapter_id)`
+- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:107
+- Brief: Load Adapter.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
 - Return: Return value.
-- Details: adapter_id Identifier of the adapter. Return value. Calls: fs::path(), fs::exists(), weights_file(), tellg(), seekg(), resize(), read(), data().
+- Details: adapter_id Identifier of the adapter. Return value. Calls: loadFromThemisDB(), loadFromFilesystem(), spdlog::error(), what().
 
 #### `std::optional< AdapterWeights > loadFromFilesystem(const std::string &adapter_id)`
 - Source: `src/llm/lora_framework/lora_storage_service.cpp`:376
@@ -49995,6 +54026,14 @@ Status: active
   - `adapter_id` (const std::string &): Identifier of the adapter.
 - Return: Return value.
 - Details: adapter_id Identifier of the adapter. Return value. Calls: fs::path(), fs::exists(), spdlog::warn(), string(), weights_file(), spdlog::error(), tellg(), seekg().
+
+#### `std::optional< AdapterWeights > loadFromFilesystem(const std::string &adapter_id)`
+- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:926
+- Brief: Load From Filesystem.
+- Parameters:
+  - `adapter_id` (const std::string &): Identifier of the adapter.
+- Return: Return value.
+- Details: adapter_id Identifier of the adapter. Return value. Calls: fs::path(), fs::exists(), weights_file(), tellg(), seekg(), resize(), read(), data().
 
 #### `std::optional< AdapterWeights > loadFromThemisDB(const std::string &adapter_id)`
 - Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:779
@@ -50005,14 +54044,6 @@ Status: active
 - Details: adapter_id Identifier of the adapter. Return value. Calls: makeCollectionKey(), get(), spdlog::warn(), encrypted_b64(), begin(), end(), EncryptedBlob::fromBase64(), decryptToBytes().
 
 #### `std::optional< AdapterMetadata > loadMetadata(const std::string &adapter_id)`
-- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:126
-- Brief: Load Metadata.
-- Parameters:
-  - `adapter_id` (const std::string &): Identifier of the adapter.
-- Return: Return value.
-- Details: adapter_id Identifier of the adapter. Return value. Calls: loadMetadataFromThemisDB(), loadMetadataFromFilesystem(), spdlog::error(), what().
-
-#### `std::optional< AdapterMetadata > loadMetadata(const std::string &adapter_id)`
 - Source: `src/llm/lora_framework/lora_storage_service.cpp`:101
 - Brief: Load Metadata.
 - Parameters:
@@ -50020,13 +54051,13 @@ Status: active
 - Return: Return value.
 - Details: adapter_id Identifier of the adapter. Return value. Calls: loadMetadataFromFilesystem(), spdlog::error(), backendToString(), what().
 
-#### `std::optional< AdapterMetadata > loadMetadataFromFilesystem(const std::string &adapter_id)`
-- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:958
-- Brief: Load Metadata From Filesystem.
+#### `std::optional< AdapterMetadata > loadMetadata(const std::string &adapter_id)`
+- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:126
+- Brief: Load Metadata.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
 - Return: Return value.
-- Details: adapter_id Identifier of the adapter. Return value. Calls: fs::path(), fs::exists(), metadata_file(), AdapterMetadata::fromJSON().
+- Details: adapter_id Identifier of the adapter. Return value. Calls: loadMetadataFromThemisDB(), loadMetadataFromFilesystem(), spdlog::error(), what().
 
 #### `std::optional< AdapterMetadata > loadMetadataFromFilesystem(const std::string &adapter_id)`
 - Source: `src/llm/lora_framework/lora_storage_service.cpp`:414
@@ -50035,6 +54066,14 @@ Status: active
   - `adapter_id` (const std::string &): Identifier of the adapter.
 - Return: Return value.
 - Details: adapter_id Identifier of the adapter. Return value. Calls: fs::path(), fs::exists(), spdlog::warn(), string(), metadata_file(), spdlog::error(), AdapterMetadata::fromJSON().
+
+#### `std::optional< AdapterMetadata > loadMetadataFromFilesystem(const std::string &adapter_id)`
+- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:958
+- Brief: Load Metadata From Filesystem.
+- Parameters:
+  - `adapter_id` (const std::string &): Identifier of the adapter.
+- Return: Return value.
+- Details: adapter_id Identifier of the adapter. Return value. Calls: fs::path(), fs::exists(), metadata_file(), AdapterMetadata::fromJSON().
 
 #### `std::optional< AdapterMetadata > loadMetadataFromThemisDB(const std::string &adapter_id)`
 - Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:856
@@ -50051,15 +54090,6 @@ Status: active
   - `adapter_id` (const std::string &): n/a
 
 #### `bool rollbackToVersion(const std::string &adapter_id, const std::string &version)`
-- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:309
-- Brief: Rollback To Version.
-- Parameters:
-  - `adapter_id` (const std::string &): Identifier of the adapter.
-  - `version` (const std::string &): Input parameter.
-- Return: True when the operation succeeds.
-- Details: adapter_id Identifier of the adapter. version Input parameter. True when the operation succeeds. Calls: spdlog::info(), makeCollectionKey(), get(), spdlog::error(), put(), fs::path(), fs::exists(), string().
-
-#### `bool rollbackToVersion(const std::string &adapter_id, const std::string &version)`
 - Source: `src/llm/lora_framework/lora_storage_service.cpp`:218
 - Brief: Rollback To Version.
 - Parameters:
@@ -50068,15 +54098,14 @@ Status: active
 - Return: True when the operation succeeds.
 - Details: adapter_id Identifier of the adapter. version Input parameter. True when the operation succeeds. Calls: fs::path(), fs::exists(), fs::copy_file(), spdlog::info(), spdlog::error().
 
-#### `bool saveAdapter(const std::string &adapter_id, const AdapterWeights &weights, const AdapterMetadata &metadata)`
-- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:84
-- Brief: Save Adapter.
+#### `bool rollbackToVersion(const std::string &adapter_id, const std::string &version)`
+- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:309
+- Brief: Rollback To Version.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
-  - `weights` (const AdapterWeights &): Input parameter.
-  - `metadata` (const AdapterMetadata &): Input parameter.
+  - `version` (const std::string &): Input parameter.
 - Return: True when the operation succeeds.
-- Details: adapter_id Identifier of the adapter. weights Input parameter. metadata Input parameter. True when the operation succeeds. Calls: saveToThemisDB(), saveToFilesystem(), spdlog::error(), what().
+- Details: adapter_id Identifier of the adapter. version Input parameter. True when the operation succeeds. Calls: spdlog::info(), makeCollectionKey(), get(), spdlog::error(), put(), fs::path(), fs::exists(), string().
 
 #### `bool saveAdapter(const std::string &adapter_id, const AdapterWeights &weights, const AdapterMetadata &metadata)`
 - Source: `src/llm/lora_framework/lora_storage_service.cpp`:51
@@ -50088,9 +54117,19 @@ Status: active
 - Return: True when the operation succeeds.
 - Details: adapter_id Identifier of the adapter. weights Input parameter. metadata Input parameter. True when the operation succeeds. Calls: saveToFilesystem(), spdlog::error(), backendToString(), what().
 
+#### `bool saveAdapter(const std::string &adapter_id, const AdapterWeights &weights, const AdapterMetadata &metadata)`
+- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:84
+- Brief: Save Adapter.
+- Parameters:
+  - `adapter_id` (const std::string &): Identifier of the adapter.
+  - `weights` (const AdapterWeights &): Input parameter.
+  - `metadata` (const AdapterMetadata &): Input parameter.
+- Return: True when the operation succeeds.
+- Details: adapter_id Identifier of the adapter. weights Input parameter. metadata Input parameter. True when the operation succeeds. Calls: saveToThemisDB(), saveToFilesystem(), spdlog::error(), what().
+
 #### `bool saveToFilesystem(const std::string &adapter_id, const AdapterWeights &weights, const AdapterMetadata &metadata)`
-- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:885
-- Brief: Filesystem fallback implementations (original code)
+- Source: `src/llm/lora_framework/lora_storage_service.cpp`:330
+- Brief: Save To Filesystem.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
   - `weights` (const AdapterWeights &): Input parameter.
@@ -50099,8 +54138,8 @@ Status: active
 - Details: adapter_id Identifier of the adapter. weights Input parameter. metadata Input parameter. True when the operation succeeds. Calls: fs::path(), fs::create_directories(), weights_file(), spdlog::error(), string(), write(), data(), size().
 
 #### `bool saveToFilesystem(const std::string &adapter_id, const AdapterWeights &weights, const AdapterMetadata &metadata)`
-- Source: `src/llm/lora_framework/lora_storage_service.cpp`:330
-- Brief: Save To Filesystem.
+- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:885
+- Brief: Filesystem fallback implementations (original code).
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
   - `weights` (const AdapterWeights &): Input parameter.
@@ -50119,15 +54158,6 @@ Status: active
 - Details: adapter_id Identifier of the adapter. weights Input parameter. metadata Input parameter. True when the operation succeeds. Calls: makeCollectionKey(), Value(), BaseEntity::fromFields(), size(), spdlog::info(), put(), serialize(), encrypt().
 
 #### `bool updateMetadata(const std::string &adapter_id, const AdapterMetadata &metadata)`
-- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:433
-- Brief: Update Metadata.
-- Parameters:
-  - `adapter_id` (const std::string &): Identifier of the adapter.
-  - `metadata` (const AdapterMetadata &): Input parameter.
-- Return: True when the operation succeeds.
-- Details: adapter_id Identifier of the adapter. metadata Input parameter. True when the operation succeeds. Calls: makeCollectionKey(), get(), spdlog::error(), BaseEntity::deserialize(), setField(), Value(), serialize(), put().
-
-#### `bool updateMetadata(const std::string &adapter_id, const AdapterMetadata &metadata)`
 - Source: `src/llm/lora_framework/lora_storage_service.cpp`:274
 - Brief: Update Metadata.
 - Parameters:
@@ -50135,6 +54165,15 @@ Status: active
   - `metadata` (const AdapterMetadata &): Input parameter.
 - Return: True when the operation succeeds.
 - Details: adapter_id Identifier of the adapter. metadata Input parameter. True when the operation succeeds. Calls: fs::path(), toJSON(), file(), dump(), spdlog::info(), spdlog::error(), what().
+
+#### `bool updateMetadata(const std::string &adapter_id, const AdapterMetadata &metadata)`
+- Source: `src/llm/lora_framework/lora_storage_service_themisdb.cpp`:433
+- Brief: Update Metadata.
+- Parameters:
+  - `adapter_id` (const std::string &): Identifier of the adapter.
+  - `metadata` (const AdapterMetadata &): Input parameter.
+- Return: True when the operation succeeds.
+- Details: adapter_id Identifier of the adapter. metadata Input parameter. True when the operation succeeds. Calls: makeCollectionKey(), get(), spdlog::error(), BaseEntity::deserialize(), setField(), Value(), serialize(), put().
 
 ### themis::llm::lora::LoRATrainingConfig
 
@@ -50475,10 +54514,10 @@ Status: active
   - `adapter_id` (const std::string &): Identifier of the adapter.
   - `data` (const TrainingData &): Input parameter.
   - `hyperparameters` (const std::optional< LoRAHyperparameters > &): Input parameter.
-- Return: Return value.
+- Return: Return value. TrainingResult::validation_accuracy is always 0.0 and TrainingResult::metrics["validation_accuracy_available"] is false: the objective has no accuracy metric and none is invented.
 - Throws:
   - std::runtime_error: if an error occurs.
-- Details: adapter_id Identifier of the adapter. data Input parameter. hyperparameters Input parameter. Return value. std::runtime_error if an error occurs. Calls: get().
+- Details: adapter_id Identifier of the adapter. data Input parameter. hyperparameters Input parameter. Return value. TrainingResult::validation_accuracy is always 0.0 and TrainingResult::metrics["validation_accuracy_available"] is false: the objective has no accuracy metric and none is invented. This service optimises a LoRA layer with an embedding-regression (MSE) objective on pooled token embeddings. It is NOT causal-LM fine-tuning and its output is not a llama.cpp-servable adapter. Real LoRA/AdaLoRA adapter training (next-token cross-entropy, holdout loss, GGUF export) goes through ILoRATrainingBackend (see llm/lora_framework/lora_training_backend.h and PeftSubprocessTrainingBackend). std::runtime_error if an error occurs. Calls: get().
 
 #### `TrainingResult trainWithQuantization(const std::string &adapter_id, const TrainingData &data, const std::optional< LoRAHyperparameters > &hyperparameters=std::nullopt)`
 - Source: `include/llm/lora_framework/lora_training_service.h`:288
@@ -50508,34 +54547,34 @@ Status: active
 - Details: config Input parameter. Return value.
 
 #### `std::vector< float > generateHashEmbeddings(const std::vector< int > &token_ids, size_t hidden_dim) const`
-- Source: `src/llm/lora_framework/lora_training_service.cpp`:1316
+- Source: `src/llm/lora_framework/lora_training_service.cpp`:1267
 - Brief: n/a
 - Parameters:
   - `token_ids` (const std::vector< int > &): n/a
   - `hidden_dim` (size_t): n/a
 
 #### `LoRAHyperparameters getHyperparameters() const`
-- Source: `src/llm/lora_framework/lora_training_service.cpp`:1125
+- Source: `src/llm/lora_framework/lora_training_service.cpp`:1076
 - Brief: n/a
 - Parameters: none
 
 #### `TrainingMetrics getMetrics() const`
-- Source: `src/llm/lora_framework/lora_training_service.cpp`:1135
+- Source: `src/llm/lora_framework/lora_training_service.cpp`:1086
 - Brief: n/a
 - Parameters: none
 
 #### `Config getTrainingConfig() const`
-- Source: `src/llm/lora_framework/lora_training_service.cpp`:1104
+- Source: `src/llm/lora_framework/lora_training_service.cpp`:1055
 - Brief: n/a
 - Parameters: none
 
 #### `bool isTraining() const`
-- Source: `src/llm/lora_framework/lora_training_service.cpp`:1150
+- Source: `src/llm/lora_framework/lora_training_service.cpp`:1101
 - Brief: n/a
 - Parameters: none
 
 #### `bool loadCheckpoint(const std::string &checkpoint_path)`
-- Source: `src/llm/lora_framework/lora_training_service.cpp`:1258
+- Source: `src/llm/lora_framework/lora_training_service.cpp`:1209
 - Brief: Load Checkpoint.
 - Parameters:
   - `checkpoint_path` (const std::string &): Path to the checkpoint.
@@ -50543,13 +54582,13 @@ Status: active
 - Details: checkpoint_path Path to the checkpoint. True when the operation succeeds. Calls: std::filesystem::exists(), spdlog::error(), ifs(), is_open(), close(), TrainingCheckpoint::fromJSON(), cfg_lock(), spdlog::info().
 
 #### `void registerCallback(TrainingCallback callback)`
-- Source: `src/llm/lora_framework/lora_training_service.cpp`:1145
+- Source: `src/llm/lora_framework/lora_training_service.cpp`:1096
 - Brief: n/a
 - Parameters:
   - `callback` (TrainingCallback): n/a
 
 #### `bool saveCheckpoint(const std::string &adapter_id, const LoRAHyperparameters &params)`
-- Source: `src/llm/lora_framework/lora_training_service.cpp`:1192
+- Source: `src/llm/lora_framework/lora_training_service.cpp`:1143
 - Brief: Save Checkpoint.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -50558,27 +54597,27 @@ Status: active
 - Details: adapter_id Identifier of the adapter. params Input parameter. True when the operation succeeds. Calls: cfg_lock(), empty(), spdlog::warn(), std::chrono::system_clock::now(), std::to_string(), std::filesystem::path(), ofs(), is_open().
 
 #### `void setHyperparameters(const LoRAHyperparameters &hyperparameters)`
-- Source: `src/llm/lora_framework/lora_training_service.cpp`:1119
+- Source: `src/llm/lora_framework/lora_training_service.cpp`:1070
 - Brief: Set Hyperparameters.
 - Parameters:
   - `hyperparameters` (const LoRAHyperparameters &): Input parameter.
 - Details: hyperparameters Input parameter. Calls: lock(), spdlog::info().
 
 #### `void setTrainingConfig(const Config &config)`
-- Source: `src/llm/lora_framework/lora_training_service.cpp`:1098
+- Source: `src/llm/lora_framework/lora_training_service.cpp`:1049
 - Brief: Set Training Config.
 - Parameters:
   - `config` (const Config &): Input parameter.
 - Details: config Input parameter. Calls: lock(), spdlog::info().
 
 #### `void stopTraining()`
-- Source: `src/llm/lora_framework/lora_training_service.cpp`:1158
+- Source: `src/llm/lora_framework/lora_training_service.cpp`:1109
 - Brief: Stop Training.
 - Parameters: none
 - Details: Calls: load(), spdlog::debug(), spdlog::info(), store(), std::chrono::seconds(), std::chrono::steady_clock::now(), spdlog::error(), std::this_thread::sleep_for().
 
 #### `TrainingResult trainBatch(const std::string &adapter_id, const std::vector< TrainingData > &dataset, const std::optional< LoRAHyperparameters > &hyperparameters)`
-- Source: `src/llm/lora_framework/lora_training_service.cpp`:1072
+- Source: `src/llm/lora_framework/lora_training_service.cpp`:1023
 - Brief: Train Batch.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -50660,7 +54699,7 @@ Status: active
 
 #### `float fp32_to_fp16(float value)`
 - Source: `include/llm/lora_framework/mixed_precision.h`:133
-- Brief: Helper for FP16/BF16 conversion (simplified for CPU)
+- Brief: Helper for FP16/BF16 conversion (simplified for CPU).
 - Parameters:
   - `value` (float): Input parameter.
 - Return: Return value.
@@ -51688,6 +55727,163 @@ Status: active
 - Return: Return value.
 - Details: Return value.
 
+### themis::llm::lora::PeftSubprocessTrainingBackend
+
+#### `PeftSubprocessTrainingBackend(PeftSubprocessBackendConfig config)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:142
+- Brief: Construct with an immutable configuration.
+- Parameters:
+  - `config` (PeftSubprocessBackendConfig): Backend configuration (validated per call, not here).
+- Details: config Backend configuration (validated per call, not here).
+
+#### `std::vector< std::string > buildArgv(const PeftSubprocessBackendConfig &config, const std::filesystem::path &config_file, bool convert_only)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:272
+- Brief: argv of the child: {python, script, "--config", file[, "--convert-only"]}.
+- Parameters:
+  - `config` (const PeftSubprocessBackendConfig &): n/a
+  - `config_file` (const std::filesystem::path &): n/a
+  - `convert_only` (bool): n/a
+
+#### `nlohmann::json buildJobJson(const TrainingJobRequest &request, const PeftSubprocessBackendConfig &config, const std::filesystem::path &train_file, const std::filesystem::path &eval_file, const std::filesystem::path &output_dir)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:265
+- Brief: Build job.json for the training script.
+- Parameters:
+  - `request` (const TrainingJobRequest &): n/a
+  - `config` (const PeftSubprocessBackendConfig &): n/a
+  - `train_file` (const std::filesystem::path &): n/a
+  - `eval_file` (const std::filesystem::path &): n/a
+  - `output_dir` (const std::filesystem::path &): n/a
+- Details: themis.* keys of request.data.metadata are forwarded in "themis_metadata" (string/number/bool values) so that e.g. themis.training.snapshot.* reach the adapter metadata unchanged.
+
+#### `const PeftSubprocessBackendConfig & config() const noexcept`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:187
+- Brief: The configuration this backend was constructed with.
+- Parameters: none
+
+#### `TrainingJobResult convertImpl(const std::string &peft_package_dir, const nlohmann::json &themis_metadata, const std::string &output_gguf_path, const std::atomic< bool > &cancel)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:289
+- Brief: n/a
+- Parameters:
+  - `peft_package_dir` (const std::string &): n/a
+  - `themis_metadata` (const nlohmann::json &): n/a
+  - `output_gguf_path` (const std::string &): n/a
+  - `cancel` (const std::atomic< bool > &): n/a
+
+#### `TrainingJobResult convertSafetensorsToGguf(const std::string &peft_package_dir, const nlohmann::json &themis_metadata, const std::string &output_gguf_path, const std::atomic< bool > &cancel)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:181
+- Brief: Convert a safetensors adapter package into a GGUF LoRA adapter.
+- Parameters:
+  - `peft_package_dir` (const std::string &): Directory with adapter_model.safetensors and adapter_config.json.
+  - `themis_metadata` (const nlohmann::json &): JSON object of themis.* keys (string, number or bool values), e.g. signed provenance and snapshot fingerprint keys.
+  - `output_gguf_path` (const std::string &): Destination .gguf file (overwritten atomically).
+  - `cancel` (const std::atomic< bool > &): Cancellation flag (same semantics as train()).
+- Return: success with gguf_adapter_path set, or an error; raw_report holds the script result (metadata, gguf_sha256, ...).
+- Details: Runs python <script> --convert-only --config <tmp.json>. The script rejects pickle checkpoints, validates the safetensors header and themis.adapter.sha256_tensors, runs convert_lora_to_gguf.py and embeds all themis.* keys (package header merged with themis_metadata, which wins on collision) unchanged into the GGUF KV store. peft_package_dir Directory with adapter_model.safetensors and adapter_config.json. themis_metadata JSON object of themis.* keys (string, number or bool values), e.g. signed provenance and snapshot fingerprint keys. output_gguf_path Destination .gguf file (overwritten atomically). cancel Cancellation flag (same semantics as train()). success with gguf_adapter_path set, or an error; raw_report holds the script result (metadata, gguf_sha256, ...).
+
+#### `bool isValidAdapterId(std::string_view id) noexcept`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:211
+- Brief: true iff id matches [A-Za-z0-9_.-]{1,128}.
+- Parameters:
+  - `id` (std::string_view): n/a
+
+#### `bool isWithinRoot(const std::filesystem::path &candidate, const std::filesystem::path &root)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:218
+- Brief: true iff candidate lies strictly inside root after std::filesystem::weakly_canonical (symlinks of existing components resolved, ".." collapsed).
+- Parameters:
+  - `candidate` (const std::filesystem::path &): n/a
+  - `root` (const std::filesystem::path &): n/a
+
+#### `std::string name() const override`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:160
+- Brief: Backend identifier: "peft-subprocess".
+- Parameters: none
+
+#### `std::optional< ProtocolMessage > parseProtocolLine(std::string_view line)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:197
+- Brief: Decode one stdout line of the protocol.
+- Parameters:
+  - `line` (std::string_view): One line without or with trailing "\r"/"\n".
+- Return: The message, or std::nullopt for non-protocol or malformed lines (malformed JSON / non-object payload).
+- Details: line One line without or with trailing "\r"/"\n". The message, or std::nullopt for non-protocol or malformed lines (malformed JSON / non-object payload).
+
+#### `TrainingProgress progressFromJson(const nlohmann::json &payload)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:200
+- Brief: Map a THEMIS_PROGRESS payload to TrainingProgress (lenient on types).
+- Parameters:
+  - `payload` (const nlohmann::json &): n/a
+
+#### `TrainingJobResult resultFromJson(const nlohmann::json &payload)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:208
+- Brief: Map a THEMIS_RESULT payload to TrainingJobResult.
+- Parameters:
+  - `payload` (const nlohmann::json &): n/a
+- Details: Missing or null metrics become quiet NaN (never 0 or invented values); raw_report is the full payload. Does not check files on disk.
+
+#### `SubprocessOutcome runProtocolProcess(const std::vector< std::string > &argv, const std::function< void(const ProtocolMessage &)> &on_line, const std::atomic< bool > &cancel, std::chrono::seconds timeout, std::chrono::seconds kill_grace, std::size_t stderr_tail_bytes)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:280
+- Brief: Spawn argv without a shell and run the protocol loop.
+- Parameters:
+  - `argv` (const std::vector< std::string > &): n/a
+  - `on_line` (const std::function< void(const ProtocolMessage &)> &): Called for every decoded protocol message.
+  - `cancel` (const std::atomic< bool > &): n/a
+  - `timeout` (std::chrono::seconds): n/a
+  - `kill_grace` (std::chrono::seconds): n/a
+  - `stderr_tail_bytes` (std::size_t): n/a
+- Details: on_line Called for every decoded protocol message.
+
+#### `nlohmann::json sampleToJson(const TrainingDataSample &sample)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:246
+- Brief: JSONL object for one sample: {"input","output"} plus "context" (string array from metadata["context"]) and "system" (string from metadata["system"]) when present.
+- Parameters:
+  - `sample` (const TrainingDataSample &): n/a
+
+#### `TrainEvalSplit splitTrainEval(std::size_t n, double holdout_fraction, std::uint64_t seed)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:238
+- Brief: Deterministic shuffled split.
+- Parameters:
+  - `n` (std::size_t): n/a
+  - `holdout_fraction` (double): n/a
+  - `seed` (std::uint64_t): n/a
+- Details: Fisher–Yates with std::mt19937_64(seed) and rejection sampling (no implementation-defined distributions, identical on all platforms). eval size = round(n * holdout) clamped to [1, n-1]; both index lists are sorted ascending. Requires n >= 2 and holdout in (0, 0.5].
+
+#### `TrainingJobResult train(const TrainingJobRequest &request, const ProgressCallback &on_progress, const std::atomic< bool > &cancel) override`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:155
+- Brief: Train an adapter (blocking until the subprocess finished).
+- Parameters:
+  - `request` (const TrainingJobRequest &): Job description (samples, hyperparameters, paths).
+  - `on_progress` (const ProgressCallback &): Called from the calling thread for every progress line; exceptions thrown by it are swallowed.
+  - `cancel` (const std::atomic< bool > &): Polled every 200 ms; when set the child process group gets SIGTERM, then SIGKILL after kill_grace.
+- Return: success=true only if the script exited 0, reported success and the GGUF and safetensors artifacts exist. raw_report holds the full THEMIS_RESULT object (incl. safetensors_path, manifest_path).
+- Details: request Job description (samples, hyperparameters, paths). on_progress Called from the calling thread for every progress line; exceptions thrown by it are swallowed. cancel Polled every 200 ms; when set the child process group gets SIGTERM, then SIGKILL after kill_grace. success=true only if the script exited 0, reported success and the GGUF and safetensors artifacts exist. raw_report holds the full THEMIS_RESULT object (incl. safetensors_path, manifest_path).
+
+#### `TrainingJobResult trainImpl(const TrainingJobRequest &request, const ProgressCallback &on_progress, const std::atomic< bool > &cancel)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:287
+- Brief: n/a
+- Parameters:
+  - `request` (const TrainingJobRequest &): n/a
+  - `on_progress` (const ProgressCallback &): n/a
+  - `cancel` (const std::atomic< bool > &): n/a
+
+#### `std::string validateRequest(const TrainingJobRequest &request, const PeftSubprocessBackendConfig &config)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:227
+- Brief: Validate a request against a configuration.
+- Parameters:
+  - `request` (const TrainingJobRequest &): n/a
+  - `config` (const PeftSubprocessBackendConfig &): n/a
+- Return: Empty string if valid, otherwise a precise error message. Does not touch the filesystem except for path canonicalisation and existence checks of the configured scripts.
+- Details: Empty string if valid, otherwise a precise error message. Does not touch the filesystem except for path canonicalisation and existence checks of the configured scripts.
+
+#### `bool writeJsonl(const std::filesystem::path &path, const std::vector< TrainingDataSample > &samples, const std::vector< std::size_t > &indices, std::string *error)`
+- Source: `include/llm/lora_framework/peft_subprocess_backend.h`:253
+- Brief: Write the selected samples as UTF-8 JSONL (one object per line).
+- Parameters:
+  - `path` (const std::filesystem::path &): n/a
+  - `samples` (const std::vector< TrainingDataSample > &): n/a
+  - `indices` (const std::vector< std::size_t > &): n/a
+  - `error` (std::string *): Receives the reason on failure (I/O, invalid UTF-8, index).
+- Return: true on success.
+- Details: error Receives the reason on failure (I/O, invalid UTF-8, index). true on success.
+
 ### themis::llm::lora::PolynomialLR
 
 #### `PolynomialLR(float start_lr, float end_lr, int total_steps, float power=1.0f)`
@@ -51914,6 +56110,14 @@ Status: active
 - Source: `include/llm/lora_framework/lora_package_provenance.h`:362
 - Brief: n/a
 - Parameters: none
+
+### themis::llm::lora::ProvenanceVerification
+
+#### `bool acceptable(bool require_signed) const`
+- Source: `include/llm/lora_framework/adapter_provenance.h`:114
+- Brief: True iff acceptable: Verified, or Unsigned when not require_signed.
+- Parameters:
+  - `require_signed` (bool): n/a
 
 ### themis::llm::lora::QLoRAConfig
 
@@ -52608,7 +56812,7 @@ Status: active
 ### themis::llm::lora::SGDOptimizer
 
 #### `SGDOptimizer(float learning_rate=0.001f, float momentum=0.0f, float weight_decay=0.0f)`
-- Source: `include/llm/lora_framework/lora_layers.h`:252
+- Source: `include/llm/lora_framework/lora_layers.h`:291
 - Brief: n/a
 - Parameters:
   - `learning_rate` (float): n/a
@@ -52616,35 +56820,73 @@ Status: active
   - `weight_decay` (float): n/a
 
 #### `void add_parameters(const std::vector< Tensor * > &params)`
-- Source: `include/llm/lora_framework/lora_layers.h`:258
+- Source: `include/llm/lora_framework/lora_layers.h`:297
 - Brief: Register parameters to optimize.
 - Parameters:
   - `params` (const std::vector< Tensor * > &): Input parameter.
 - Details: Add parameters. params Input parameter. params Input parameter. Calls: insert(), end(), begin(), spdlog::debug(), size().
 
 #### `float learning_rate() const`
-- Source: `include/llm/lora_framework/lora_layers.h`:271
+- Source: `include/llm/lora_framework/lora_layers.h`:310
 - Brief: n/a
 - Parameters: none
 
 #### `void set_learning_rate(float lr)`
-- Source: `include/llm/lora_framework/lora_layers.h`:277
+- Source: `include/llm/lora_framework/lora_layers.h`:316
 - Brief: Set learning rate.
 - Parameters:
   - `lr` (float): Input parameter.
 - Details: lr Input parameter. Implements set_learning_rate without additional internal calls.
 
 #### `void step()`
-- Source: `include/llm/lora_framework/lora_layers.h`:263
-- Brief: Perform optimization step (update parameters using gradients)
+- Source: `include/llm/lora_framework/lora_layers.h`:302
+- Brief: Perform optimization step (update parameters using gradients).
 - Parameters: none
 - Details: Step. Calls: find(), end(), Tensor(), shape(), data(), size(), spdlog::debug().
 
 #### `void zero_grad()`
-- Source: `include/llm/lora_framework/lora_layers.h`:268
+- Source: `include/llm/lora_framework/lora_layers.h`:307
 - Brief: Zero out all gradients.
 - Parameters: none
 - Details: Zero grad. Calls: zero(), spdlog::debug(), size().
+
+### themis::llm::lora::SafetensorsPackageValidator
+
+#### `SafetensorsInspection inspectFile(const std::filesystem::path &path)`
+- Source: `include/llm/lora_framework/lora_safetensors_package.h`:99
+- Brief: Structurally validate a safetensors file without loading tensors.
+- Parameters:
+  - `path` (const std::filesystem::path &): n/a
+- Details: Checks: 8-byte LE header length bounded by kMaxHeaderBytes and the file size; JSON object header; dtype whitelist F16/BF16/F32; non-negative integer shapes; data_offsets within the data region; byte size equal to product(shape)·sizeof(dtype); offsets contiguous from 0, non-overlapping and covering the entire data region; __metadata__ is string→string.
+
+#### `bool isForbiddenCheckpointExtension(const std::filesystem::path &path)`
+- Source: `include/llm/lora_framework/lora_safetensors_package.h`:79
+- Brief: Whether path has a pickle-based checkpoint extension (.bin, .pt, .pth, .pkl, .pickle, .ckpt); such files are rejected.
+- Parameters:
+  - `path` (const std::filesystem::path &): n/a
+
+#### `AdapterPackagePaths resolvePackage(const std::filesystem::path &source)`
+- Source: `include/llm/lora_framework/lora_safetensors_package.h`:88
+- Brief: Resolve and validate the package layout.
+- Parameters:
+  - `source` (const std::filesystem::path &): Either a package directory or a .safetensors file inside it.
+- Return: Paths of the safetensors file and adapter_config.json, or an error if a pickle checkpoint is given/present, files are missing, or adapter_config.json is not a plain-LoRA PEFT config.
+- Details: source Either a package directory or a .safetensors file inside it. Paths of the safetensors file and adapter_config.json, or an error if a pickle checkpoint is given/present, files are missing, or adapter_config.json is not a plain-LoRA PEFT config.
+
+#### `std::string sha256OfFile(const std::filesystem::path &path)`
+- Source: `include/llm/lora_framework/lora_safetensors_package.h`:109
+- Brief: SHA-256 (lowercase hex) of a whole file; empty string on I/O failure.
+- Parameters:
+  - `path` (const std::filesystem::path &): n/a
+
+#### `std::string sha256OfTensorData(const std::filesystem::path &path, const SafetensorsInspection &inspection)`
+- Source: `include/llm/lora_framework/lora_safetensors_package.h`:105
+- Brief: SHA-256 (lowercase hex) of the tensor data region of path.
+- Parameters:
+  - `path` (const std::filesystem::path &): n/a
+  - `inspection` (const SafetensorsInspection &): n/a
+- Return: Empty string on I/O failure.
+- Details: Empty string on I/O failure.
 
 ### themis::llm::lora::SequencePacker
 
@@ -52703,19 +56945,19 @@ Status: active
 ### themis::llm::lora::Sequential
 
 #### `Sequential()=default`
-- Source: `include/llm/lora_framework/lora_layers.h`:124
+- Source: `include/llm/lora_framework/lora_layers.h`:155
 - Brief: n/a
 - Parameters: none
 
 #### `void add(std::unique_ptr< ITrainableLayer > layer)`
-- Source: `include/llm/lora_framework/lora_layers.h`:131
+- Source: `include/llm/lora_framework/lora_layers.h`:162
 - Brief: Add.
 - Parameters:
   - `layer` (std::unique_ptr< ITrainableLayer >): Input parameter.
 - Details: ===== Sequential ===== layer Input parameter. layer Input parameter. Calls: spdlog::info(), name(), push_back(), std::move().
 
 #### `Tensor backward(const Tensor &grad_output) override`
-- Source: `include/llm/lora_framework/lora_layers.h`:134
+- Source: `include/llm/lora_framework/lora_layers.h`:165
 - Brief: Backward.
 - Parameters:
   - `grad_output` (const Tensor &): Input parameter.
@@ -52723,7 +56965,7 @@ Status: active
 - Details: grad_output Input parameter. Return value. Calls: spdlog::debug(), size(), clone(), rbegin(), rend().
 
 #### `Tensor forward(const Tensor &input) override`
-- Source: `include/llm/lora_framework/lora_layers.h`:133
+- Source: `include/llm/lora_framework/lora_layers.h`:164
 - Brief: Forward.
 - Parameters:
   - `input` (const Tensor &): Input parameter.
@@ -52731,29 +56973,29 @@ Status: active
 - Details: input Input parameter. Return value. Calls: spdlog::debug(), size(), clone().
 
 #### `size_t memory_bytes() const override`
-- Source: `include/llm/lora_framework/lora_layers.h`:140
+- Source: `include/llm/lora_framework/lora_layers.h`:171
 - Brief: n/a
 - Parameters: none
 
 #### `std::string name() const override`
-- Source: `include/llm/lora_framework/lora_layers.h`:138
+- Source: `include/llm/lora_framework/lora_layers.h`:169
 - Brief: n/a
 - Parameters: none
 
 #### `size_t parameter_count() const override`
-- Source: `include/llm/lora_framework/lora_layers.h`:139
+- Source: `include/llm/lora_framework/lora_layers.h`:170
 - Brief: n/a
 - Parameters: none
 
 #### `std::vector< Tensor * > parameters() override`
-- Source: `include/llm/lora_framework/lora_layers.h`:136
+- Source: `include/llm/lora_framework/lora_layers.h`:167
 - Brief: Parameters.
 - Parameters: none
 - Return: Return value.
 - Details: Return value. Calls: spdlog::debug(), size(), insert(), end(), begin().
 
 #### `~Sequential() override=default`
-- Source: `include/llm/lora_framework/lora_layers.h`:125
+- Source: `include/llm/lora_framework/lora_layers.h`:156
 - Brief: n/a
 - Parameters: none
 
@@ -52848,6 +57090,59 @@ Status: active
 - Brief: n/a
 - Parameters: none
 
+### themis::llm::lora::SnapshotMerkleTree
+
+#### `Sha256Digest leafHash(const SnapshotRecordRef &rec)`
+- Source: `include/llm/lora_framework/training_snapshot.h`:111
+- Brief: Hash of one leaf (see class docs).
+- Parameters:
+  - `rec` (const SnapshotRecordRef &): n/a
+
+#### `std::optional< std::string > root(std::vector< SnapshotRecordRef > records, std::string *error=nullptr)`
+- Source: `include/llm/lora_framework/training_snapshot.h`:119
+- Brief: Compute the Merkle root (lowercase hex).
+- Parameters:
+  - `records` (std::vector< SnapshotRecordRef >): Records in any order.
+  - `error` (std::string *): Receives a message on failure (duplicate keys).
+- Return: Hex root, or std::nullopt if two records share a key.
+- Details: records Records in any order. error Receives a message on failure (duplicate keys). Hex root, or std::nullopt if two records share a key.
+
+### themis::llm::lora::SnapshotSelector
+
+#### `std::string canonicalJson() const`
+- Source: `include/llm/lora_framework/training_snapshot.h`:144
+- Brief: Canonical selector JSON (sorted keys, no whitespace), e.g. {"collection":"c","key_prefix":"lora_ds:c:","limit":100,"order":"key_asc","source":"mvcc","v":1}.
+- Parameters: none
+
+#### `std::optional< SnapshotSelector > fromCanonicalJson(std::string_view json, std::string *error=nullptr)`
+- Source: `include/llm/lora_framework/training_snapshot.h`:148
+- Brief: Parse canonical selector JSON produced by canonicalJson().
+- Parameters:
+  - `json` (std::string_view): n/a
+  - `error` (std::string *): n/a
+
+#### `std::string keyPrefix() const`
+- Source: `include/llm/lora_framework/training_snapshot.h`:135
+- Brief: MVCC key prefix lora_ds:<collection>:.
+- Parameters: none
+
+#### `std::string keyPrefixFor(std::string_view collection)`
+- Source: `include/llm/lora_framework/training_snapshot.h`:137
+- Brief: MVCC key prefix for collection.
+- Parameters:
+  - `collection` (std::string_view): n/a
+
+#### `std::string sha256() const`
+- Source: `include/llm/lora_framework/training_snapshot.h`:146
+- Brief: SHA-256 (hex) of canonicalJson().
+- Parameters: none
+
+#### `bool validate(std::string *error=nullptr) const`
+- Source: `include/llm/lora_framework/training_snapshot.h`:139
+- Brief: Validate collection and limit. Fills error on failure.
+- Parameters:
+  - `error` (std::string *): n/a
+
 ### themis::llm::lora::StepLR
 
 #### `StepLR(float initial_lr, int step_size, float gamma=0.1f)`
@@ -52885,65 +57180,56 @@ Status: active
 - Brief: n/a
 - Parameters: none
 
-### themis::llm::lora::SyncJobResult
-
-#### `~SyncJobResult()=default`
-- Source: `include/llm/lora_framework/adapter_sync_manager.h`:66
-- Brief: Sync Job Result.
-- Parameters: none
-- Return: Return value.
-- Details: Return value.
-
 ### themis::llm::lora::Tensor
 
 #### `Tensor()=default`
-- Source: `include/llm/lora_framework/lora_layers.h`:148
+- Source: `include/llm/lora_framework/lora_layers.h`:179
 - Brief: n/a
 - Parameters: none
 
 #### `Tensor(const std::vector< size_t > &shape)`
-- Source: `include/llm/lora_framework/lora_layers.h`:155
-- Brief: Constructor with shape (allocates memory)
+- Source: `include/llm/lora_framework/lora_layers.h`:186
+- Brief: Constructor with shape (allocates memory).
 - Parameters:
   - `shape` (const std::vector< size_t > &): Input parameter.
 - Return: Return value.
 - Details: shape Input parameter. Return value.
 
 #### `Tensor(const std::vector< size_t > &shape, float value)`
-- Source: `include/llm/lora_framework/lora_layers.h`:158
+- Source: `include/llm/lora_framework/lora_layers.h`:189
 - Brief: n/a
 - Parameters:
   - `shape` (const std::vector< size_t > &): n/a
   - `value` (float): n/a
 
 #### `Tensor clone() const`
-- Source: `include/llm/lora_framework/lora_layers.h`:212
+- Source: `include/llm/lora_framework/lora_layers.h`:243
 - Brief: Clone.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `std::vector< float > & data()`
-- Source: `include/llm/lora_framework/lora_layers.h`:173
+- Source: `include/llm/lora_framework/lora_layers.h`:204
 - Brief: Data.
 - Parameters: none
 - Return: Return value.
 - Details: Return value. Implements data without additional internal calls.
 
 #### `const std::vector< float > & data() const`
-- Source: `include/llm/lora_framework/lora_layers.h`:167
+- Source: `include/llm/lora_framework/lora_layers.h`:198
 - Brief: n/a
 - Parameters: none
 
 #### `void fill(float value)`
-- Source: `include/llm/lora_framework/lora_layers.h`:203
+- Source: `include/llm/lora_framework/lora_layers.h`:234
 - Brief: Fill.
 - Parameters:
   - `value` (float): Input parameter.
 - Details: value Input parameter. value Input parameter. Calls: begin(), end().
 
 #### `Tensor matmul(const Tensor &other) const`
-- Source: `include/llm/lora_framework/lora_layers.h`:190
+- Source: `include/llm/lora_framework/lora_layers.h`:221
 - Brief: Matmul.
 - Parameters:
   - `other` (const Tensor &): Input parameter.
@@ -52951,56 +57237,56 @@ Status: active
 - Details: other Input parameter. Return value.
 
 #### `Tensor operator*(float scalar) const`
-- Source: `include/llm/lora_framework/lora_layers.h`:182
+- Source: `include/llm/lora_framework/lora_layers.h`:213
 - Brief: n/a
 - Parameters:
   - `scalar` (float): n/a
 
 #### `Tensor operator+(const Tensor &other) const`
-- Source: `include/llm/lora_framework/lora_layers.h`:180
+- Source: `include/llm/lora_framework/lora_layers.h`:211
 - Brief: n/a
 - Parameters:
   - `other` (const Tensor &): n/a
 
 #### `Tensor operator-(const Tensor &other) const`
-- Source: `include/llm/lora_framework/lora_layers.h`:181
+- Source: `include/llm/lora_framework/lora_layers.h`:212
 - Brief: n/a
 - Parameters:
   - `other` (const Tensor &): n/a
 
 #### `float & operator[](size_t idx)`
-- Source: `include/llm/lora_framework/lora_layers.h`:176
+- Source: `include/llm/lora_framework/lora_layers.h`:207
 - Brief: n/a
 - Parameters:
   - `idx` (size_t): n/a
 
 #### `const float & operator[](size_t idx) const`
-- Source: `include/llm/lora_framework/lora_layers.h`:177
+- Source: `include/llm/lora_framework/lora_layers.h`:208
 - Brief: n/a
 - Parameters:
   - `idx` (size_t): n/a
 
 #### `const std::vector< size_t > & shape() const`
-- Source: `include/llm/lora_framework/lora_layers.h`:161
+- Source: `include/llm/lora_framework/lora_layers.h`:192
 - Brief: n/a
 - Parameters: none
 
 #### `size_t size() const`
-- Source: `include/llm/lora_framework/lora_layers.h`:166
+- Source: `include/llm/lora_framework/lora_layers.h`:197
 - Brief: Size.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `Tensor transpose() const`
-- Source: `include/llm/lora_framework/lora_layers.h`:196
-- Brief: Transpose (for 2D tensors)
+- Source: `include/llm/lora_framework/lora_layers.h`:227
+- Brief: Transpose (for 2D tensors).
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `void zero()`
-- Source: `include/llm/lora_framework/lora_layers.h`:207
+- Source: `include/llm/lora_framework/lora_layers.h`:238
 - Brief: Zero.
 - Parameters: none
 - Details: Calls: fill().
@@ -53185,6 +57471,76 @@ Status: active
 - Source: `include/llm/lora_framework/training_service_registry.h`:81
 - Brief: n/a
 - Parameters: none
+
+### themis::llm::lora::TrainingSnapshotFingerprint
+
+#### `std::optional< TrainingSnapshotFingerprint > fromMetadata(const std::map< std::string, std::string > &metadata, std::string *error=nullptr)`
+- Source: `include/llm/lora_framework/training_snapshot.h`:174
+- Brief: Parse from metadata (extra keys are ignored).
+- Parameters:
+  - `metadata` (const std::map< std::string, std::string > &): n/a
+  - `error` (std::string *): n/a
+- Return: std::nullopt with error set if a key is missing/malformed or query_sha256 does not match the query.
+- Details: std::nullopt with error set if a key is missing/malformed or query_sha256 does not match the query.
+
+#### `bool sameData(const TrainingSnapshotFingerprint &other) const`
+- Source: `include/llm/lora_framework/training_snapshot.h`:179
+- Brief: True iff both fingerprints identify identical training data (collection, hlc_ts, query_sha256, record_count, merkle_root).
+- Parameters:
+  - `other` (const TrainingSnapshotFingerprint &): n/a
+
+#### `std::map< std::string, std::string > toMetadata() const`
+- Source: `include/llm/lora_framework/training_snapshot.h`:167
+- Brief: Serialise to themis.training.snapshot.* string metadata.
+- Parameters: none
+
+### themis::llm::lora::TrainingSnapshotReader
+
+#### `TrainingSnapshotReader(std::shared_ptr< MVCCStore > store)`
+- Source: `include/llm/lora_framework/training_snapshot.h`:220
+- Brief: n/a
+- Parameters:
+  - `store` (std::shared_ptr< MVCCStore >): MVCC store holding lora_ds:* records. Its attached MVCCSnapshotPinRegistry (if any) is used for leases.
+- Details: store MVCC store holding lora_ds:* records. Its attached MVCCSnapshotPinRegistry (if any) is used for leases.
+
+#### `TrainingSnapshotRead capture(const SnapshotSelector &selector, uint64_t split_seed, double holdout_fraction, std::string_view owner)`
+- Source: `include/llm/lora_framework/training_snapshot.h`:238
+- Brief: Capture a new snapshot at a fresh HLC timestamp T and read it.
+- Parameters:
+  - `selector` (const SnapshotSelector &): Dataset and record limit; must pass selector validation.
+  - `split_seed` (uint64_t): Seed recorded for reproducible training/holdout splits.
+  - `holdout_fraction` (double): Fraction in [0, 1).
+  - `owner` (std::string_view): Owner tag for the pin (e.g. "lora:<adapter_id>").
+- Return: ok=false on invalid selector, pin failure, invalid record or storage scan failure. On failure, release is attempted; if it fails, lease_id identifies the pin requiring follow-up and the original error code is retained.
+- Details: With a registry, the fresh HLC tick and pin acquisition execute under the same exclusive GC interlock before reading at T. Without a registry the returned snapshot is unpinned and is not retained against GC. selector Dataset and record limit; must pass selector validation. split_seed Seed recorded for reproducible training/holdout splits. holdout_fraction Fraction in [0, 1). owner Owner tag for the pin (e.g. "lora:<adapter_id>"). ok=false on invalid selector, pin failure, invalid record or storage scan failure. On failure, release is attempted; if it fails, lease_id identifies the pin requiring follow-up and the original error code is retained.
+
+#### `TrainingSnapshotRead readAt(const SnapshotSelector &selector, HLCTimestamp ts, uint64_t split_seed, double holdout_fraction, bool pinned) const`
+- Source: `include/llm/lora_framework/training_snapshot.h`:248
+- Brief: Read the snapshot at an explicit timestamp (no pinning).
+- Parameters:
+  - `selector` (const SnapshotSelector &): n/a
+  - `ts` (HLCTimestamp): n/a
+  - `split_seed` (uint64_t): n/a
+  - `holdout_fraction` (double): n/a
+  - `pinned` (bool): Value recorded in the returned fingerprint.
+- Return: StorageFailure without rows or fingerprint on a scan error.
+- Details: pinned Value recorded in the returned fingerprint. StorageFailure without rows or fingerprint on a scan error.
+
+#### `bool releasePin(std::string_view lease_id)`
+- Source: `include/llm/lora_framework/training_snapshot.h`:278
+- Brief: Release a lease obtained by capture()/verify(), including one returned on failed cleanup. The same registry must remain attached.
+- Parameters:
+  - `lease_id` (std::string_view): n/a
+
+#### `TrainingSnapshotRead verify(const TrainingSnapshotFingerprint &expected, bool acquire_pin, std::string_view owner)`
+- Source: `include/llm/lora_framework/training_snapshot.h`:272
+- Brief: Re-read the data described by expected and compare.
+- Parameters:
+  - `expected` (const TrainingSnapshotFingerprint &): Previously recorded fingerprint and selector.
+  - `acquire_pin` (bool): Whether to acquire a retention lease before reading.
+  - `owner` (std::string_view): Owner tag for an acquired pin.
+- Return: ok=true with rows on exact match. Otherwise SnapshotUnavailable (record count lower than recorded, i.e. a referenced version was pruned or never existed), FingerprintMismatch (any other difference), PinFailed if the requested registry or lease is unavailable, or another error. A failed or unconfirmed pin release is reported in error and lease_id, even when ok=false; the original error code is retained.
+- Details: If acquire_pin is true, a registry is required and a lease at expected.hlc_ts is acquired first (release is attempted on failure) so that the verified data cannot be pruned before it is used. expected Previously recorded fingerprint and selector. acquire_pin Whether to acquire a retention lease before reading. owner Owner tag for an acquired pin. ok=true with rows on exact match. Otherwise SnapshotUnavailable (record count lower than recorded, i.e. a referenced version was pruned or never existed), FingerprintMismatch (any other difference), PinFailed if the requested registry or lease is unavailable, or another error. A failed or unconfirmed pin release is reported in error and lease_id, even when ok=false; the original error code is retained.
 
 ### themis::llm::lora::TrainingTriggerPlugin
 
@@ -53644,6 +58000,49 @@ Status: active
   - `samples` (const std::vector< InstructionDataSample > &): n/a
   - `validation_split` (float): n/a
 
+### themis::llm::lora::detail::BatchedMt19937
+
+#### `BatchedMt19937(result_type seed) noexcept`
+- Source: `src/llm/lora_framework/detail/batched_mt19937.h`:21
+- Brief: n/a
+- Parameters:
+  - `seed` (result_type): n/a
+
+#### `void fill_uniform(std::span< float > destination, float lower, float upper)`
+- Source: `src/llm/lora_framework/detail/batched_mt19937.h`:39
+- Brief: n/a
+- Parameters:
+  - `destination` (std::span< float >): n/a
+  - `lower` (float): n/a
+  - `upper` (float): n/a
+
+#### `result_type max() noexcept`
+- Source: `src/llm/lora_framework/detail/batched_mt19937.h`:30
+- Brief: n/a
+- Parameters: none
+
+#### `result_type min() noexcept`
+- Source: `src/llm/lora_framework/detail/batched_mt19937.h`:29
+- Brief: n/a
+- Parameters: none
+
+#### `result_type operator()() noexcept`
+- Source: `src/llm/lora_framework/detail/batched_mt19937.h`:32
+- Brief: n/a
+- Parameters: none
+
+#### `void refill() noexcept`
+- Source: `src/llm/lora_framework/detail/batched_mt19937.h`:77
+- Brief: n/a
+- Parameters: none
+
+#### `void twist_scalar(std::size_t i, std::size_t source) noexcept`
+- Source: `src/llm/lora_framework/detail/batched_mt19937.h`:71
+- Brief: n/a
+- Parameters:
+  - `i` (std::size_t): n/a
+  - `source` (std::size_t): n/a
+
 ### themis::llm::lora::double_quantization
 
 #### `void dequantize_block_params(const std::vector< uint8_t > &quantized_scales, const std::vector< uint8_t > &quantized_zeros, float global_scale, float global_zero, std::vector< QuantizationBlock > &blocks)`
@@ -53750,7 +58149,7 @@ Status: active
 ### themis::llm::lora::metrics
 
 #### `ScopedMetric< Func > makeScopedMetric(Func func)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:410
+- Source: `include/llm/lora_framework/lora_metrics.h`:415
 - Brief: Make Scoped Metric.
 - Parameters:
   - `func` (Func): Input parameter.
@@ -53760,7 +58159,7 @@ Status: active
 ### themis::llm::lora::metrics::LoRAMetricsCollector
 
 #### `LoRAMetricsCollector(std::shared_ptr< prometheus::Registry > registry)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:73
+- Source: `include/llm/lora_framework/lora_metrics.h`:78
 - Brief: Lo RAMetrics Collector.
 - Parameters:
   - `registry` (std::shared_ptr< prometheus::Registry >): Input parameter.
@@ -53768,7 +58167,7 @@ Status: active
 - Details: registry Input parameter. Return value.
 
 #### `LoRAMetricsCollector(std::shared_ptr< prometheus::Registry > registry, const Config &config)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:66
+- Source: `include/llm/lora_framework/lora_metrics.h`:71
 - Brief: Lo RAMetrics Collector.
 - Parameters:
   - `registry` (std::shared_ptr< prometheus::Registry >): Input parameter.
@@ -53777,14 +58176,14 @@ Status: active
 - Details: registry Input parameter. config Input parameter. Return value.
 
 #### `std::string getMetrics() const`
-- Source: `include/llm/lora_framework/lora_metrics.h`:295
+- Source: `include/llm/lora_framework/lora_metrics.h`:300
 - Brief: Get metrics in Prometheus format.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
 
 #### `void recordAdapterLoad(const std::string &adapter_id, double duration_ms)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:81
+- Source: `include/llm/lora_framework/lora_metrics.h`:86
 - Brief: Record Adapter Load.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -53792,7 +58191,7 @@ Status: active
 - Details: adapter_id Identifier of the adapter. duration_ms Input parameter.
 
 #### `void recordAdapterLoadError(const std::string &adapter_id, const std::string &error)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:99
+- Source: `include/llm/lora_framework/lora_metrics.h`:104
 - Brief: Record Adapter Load Error.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -53800,7 +58199,7 @@ Status: active
 - Details: adapter_id Identifier of the adapter. error Input parameter.
 
 #### `void recordAdapterSwitch(const std::string &from_id, const std::string &to_id, double duration_ms)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:93
+- Source: `include/llm/lora_framework/lora_metrics.h`:98
 - Brief: Record Adapter Switch.
 - Parameters:
   - `from_id` (const std::string &): Identifier of the from.
@@ -53809,14 +58208,14 @@ Status: active
 - Details: from_id Identifier of the from. to_id Identifier of the to. duration_ms Input parameter.
 
 #### `void recordAdapterUnload(const std::string &adapter_id)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:86
+- Source: `include/llm/lora_framework/lora_metrics.h`:91
 - Brief: Record Adapter Unload.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
 - Details: adapter_id Identifier of the adapter.
 
 #### `void recordAuditLogWrite(double duration_ms, size_t bytes)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:240
+- Source: `include/llm/lora_framework/lora_metrics.h`:245
 - Brief: Record Audit Log Write.
 - Parameters:
   - `duration_ms` (double): Input parameter.
@@ -53824,7 +58223,7 @@ Status: active
 - Details: duration_ms Input parameter. bytes Input parameter.
 
 #### `void recordAuditQuery(double duration_ms, size_t results)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:246
+- Source: `include/llm/lora_framework/lora_metrics.h`:251
 - Brief: Record Audit Query.
 - Parameters:
   - `duration_ms` (double): Input parameter.
@@ -53832,28 +58231,28 @@ Status: active
 - Details: duration_ms Input parameter. results Input parameter.
 
 #### `void recordCacheEviction(const std::string &adapter_id)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:116
+- Source: `include/llm/lora_framework/lora_metrics.h`:121
 - Brief: Record Cache Eviction.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
 - Details: adapter_id Identifier of the adapter.
 
 #### `void recordCacheHit(const std::string &adapter_id)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:106
+- Source: `include/llm/lora_framework/lora_metrics.h`:111
 - Brief: Record Cache Hit.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
 - Details: adapter_id Identifier of the adapter.
 
 #### `void recordCacheMiss(const std::string &adapter_id)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:111
+- Source: `include/llm/lora_framework/lora_metrics.h`:116
 - Brief: Record Cache Miss.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
 - Details: adapter_id Identifier of the adapter.
 
 #### `void recordInference(const std::string &adapter_id, double duration_ms, size_t input_tokens, size_t output_tokens)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:220
+- Source: `include/llm/lora_framework/lora_metrics.h`:225
 - Brief: Record Inference.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -53863,7 +58262,7 @@ Status: active
 - Details: adapter_id Identifier of the adapter. duration_ms Input parameter. input_tokens Input parameter. output_tokens Input parameter.
 
 #### `void recordInferenceError(const std::string &adapter_id, const std::string &error)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:227
+- Source: `include/llm/lora_framework/lora_metrics.h`:232
 - Brief: Record Inference Error.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -53871,7 +58270,7 @@ Status: active
 - Details: adapter_id Identifier of the adapter. error Input parameter.
 
 #### `void recordOrchestratorOperation(const std::string &operation, double duration_ms, bool success)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:279
+- Source: `include/llm/lora_framework/lora_metrics.h`:284
 - Brief: Record Orchestrator Operation.
 - Parameters:
   - `operation` (const std::string &): Input parameter.
@@ -53880,14 +58279,14 @@ Status: active
 - Details: operation Input parameter. duration_ms Input parameter. success Input parameter.
 
 #### `void recordStorageDelete(const std::string &adapter_id)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:182
+- Source: `include/llm/lora_framework/lora_metrics.h`:187
 - Brief: Record Storage Delete.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
 - Details: adapter_id Identifier of the adapter.
 
 #### `void recordStorageError(const std::string &operation, const std::string &error)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:188
+- Source: `include/llm/lora_framework/lora_metrics.h`:193
 - Brief: Record Storage Error.
 - Parameters:
   - `operation` (const std::string &): Input parameter.
@@ -53895,7 +58294,7 @@ Status: active
 - Details: operation Input parameter. error Input parameter.
 
 #### `void recordStorageRead(const std::string &adapter_id, double duration_ms, size_t bytes)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:170
+- Source: `include/llm/lora_framework/lora_metrics.h`:175
 - Brief: Record Storage Read.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -53904,7 +58303,7 @@ Status: active
 - Details: adapter_id Identifier of the adapter. duration_ms Input parameter. bytes Input parameter.
 
 #### `void recordStorageWrite(const std::string &adapter_id, double duration_ms, size_t bytes)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:177
+- Source: `include/llm/lora_framework/lora_metrics.h`:182
 - Brief: Record Storage Write.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -53913,7 +58312,7 @@ Status: active
 - Details: adapter_id Identifier of the adapter. duration_ms Input parameter. bytes Input parameter.
 
 #### `void recordTrainingComplete(const std::string &adapter_id, const std::string &mode, double duration_seconds, bool success)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:142
+- Source: `include/llm/lora_framework/lora_metrics.h`:147
 - Brief: Record Training Complete.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -53923,7 +58322,7 @@ Status: active
 - Details: adapter_id Identifier of the adapter. mode Input parameter. duration_seconds Input parameter. success Input parameter.
 
 #### `void recordTrainingSamples(const std::string &adapter_id, size_t num_samples)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:149
+- Source: `include/llm/lora_framework/lora_metrics.h`:154
 - Brief: Record Training Samples.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -53931,7 +58330,7 @@ Status: active
 - Details: adapter_id Identifier of the adapter. num_samples Input parameter.
 
 #### `void recordTrainingStart(const std::string &adapter_id, const std::string &mode)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:134
+- Source: `include/llm/lora_framework/lora_metrics.h`:139
 - Brief: Record Training Start.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -53939,7 +58338,7 @@ Status: active
 - Details: adapter_id Identifier of the adapter. mode Input parameter.
 
 #### `void recordVersionCreate(const std::string &adapter_id, const std::string &version)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:196
+- Source: `include/llm/lora_framework/lora_metrics.h`:201
 - Brief: Record Version Create.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -53947,7 +58346,7 @@ Status: active
 - Details: adapter_id Identifier of the adapter. version Input parameter.
 
 #### `void recordVersionRollback(const std::string &adapter_id, const std::string &from_version, const std::string &to_version)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:203
+- Source: `include/llm/lora_framework/lora_metrics.h`:208
 - Brief: Record Version Rollback.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -53956,42 +58355,42 @@ Status: active
 - Details: adapter_id Identifier of the adapter. from_version Input parameter. to_version Input parameter.
 
 #### `void updateActiveAdapters(size_t count)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:284
+- Source: `include/llm/lora_framework/lora_metrics.h`:289
 - Brief: Update Active Adapters.
 - Parameters:
   - `count` (size_t): Input parameter.
 - Details: count Input parameter.
 
 #### `void updateAuditLogSize(size_t entries)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:251
+- Source: `include/llm/lora_framework/lora_metrics.h`:256
 - Brief: Update Audit Log Size.
 - Parameters:
   - `entries` (size_t): Input parameter.
 - Details: entries Input parameter.
 
 #### `void updateCPUUsage(double percentage)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:270
+- Source: `include/llm/lora_framework/lora_metrics.h`:275
 - Brief: Update CPUUsage.
 - Parameters:
   - `percentage` (double): Input parameter.
 - Details: percentage Input parameter.
 
 #### `void updateCacheMemoryUsage(size_t bytes)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:126
+- Source: `include/llm/lora_framework/lora_metrics.h`:131
 - Brief: Update Cache Memory Usage.
 - Parameters:
   - `bytes` (size_t): Input parameter.
 - Details: bytes Input parameter.
 
 #### `void updateCacheSize(size_t size)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:121
+- Source: `include/llm/lora_framework/lora_metrics.h`:126
 - Brief: Update Cache Size.
 - Parameters:
   - `size` (size_t): Input parameter.
 - Details: size Input parameter.
 
 #### `void updateGPUVRAMUsage(const std::string &adapter_id, size_t bytes)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:265
+- Source: `include/llm/lora_framework/lora_metrics.h`:270
 - Brief: Update GPUVRAMUsage.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -53999,14 +58398,14 @@ Status: active
 - Details: adapter_id Identifier of the adapter. bytes Input parameter.
 
 #### `void updateInferenceQueueSize(size_t size)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:232
+- Source: `include/llm/lora_framework/lora_metrics.h`:237
 - Brief: Update Inference Queue Size.
 - Parameters:
   - `size` (size_t): Input parameter.
 - Details: size Input parameter.
 
 #### `void updateMemoryUsage(const std::string &category, size_t bytes)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:259
+- Source: `include/llm/lora_framework/lora_metrics.h`:264
 - Brief: Update Memory Usage.
 - Parameters:
   - `category` (const std::string &): Input parameter.
@@ -54014,14 +58413,14 @@ Status: active
 - Details: category Input parameter. bytes Input parameter.
 
 #### `void updateTotalAdapters(size_t count)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:289
+- Source: `include/llm/lora_framework/lora_metrics.h`:294
 - Brief: Update Total Adapters.
 - Parameters:
   - `count` (size_t): Input parameter.
 - Details: count Input parameter.
 
 #### `void updateTrainingLoss(const std::string &adapter_id, double loss)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:155
+- Source: `include/llm/lora_framework/lora_metrics.h`:160
 - Brief: Update Training Loss.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -54029,7 +58428,7 @@ Status: active
 - Details: adapter_id Identifier of the adapter. loss Input parameter.
 
 #### `void updateValidationAccuracy(const std::string &adapter_id, double accuracy)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:161
+- Source: `include/llm/lora_framework/lora_metrics.h`:166
 - Brief: Update Validation Accuracy.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -54037,7 +58436,7 @@ Status: active
 - Details: adapter_id Identifier of the adapter. accuracy Input parameter.
 
 #### `void updateVersionCount(const std::string &adapter_id, size_t count)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:210
+- Source: `include/llm/lora_framework/lora_metrics.h`:215
 - Brief: Update Version Count.
 - Parameters:
   - `adapter_id` (const std::string &): Identifier of the adapter.
@@ -54047,30 +58446,30 @@ Status: active
 ### themis::llm::lora::metrics::MetricTimer
 
 #### `MetricTimer()`
-- Source: `include/llm/lora_framework/lora_metrics.h`:369
+- Source: `include/llm/lora_framework/lora_metrics.h`:374
 - Brief: n/a
 - Parameters: none
 
 #### `double elapsedMilliseconds() const`
-- Source: `include/llm/lora_framework/lora_metrics.h`:371
+- Source: `include/llm/lora_framework/lora_metrics.h`:376
 - Brief: n/a
 - Parameters: none
 
 #### `double elapsedSeconds() const`
-- Source: `include/llm/lora_framework/lora_metrics.h`:376
+- Source: `include/llm/lora_framework/lora_metrics.h`:381
 - Brief: n/a
 - Parameters: none
 
 ### themis::llm::lora::metrics::ScopedMetric
 
 #### `ScopedMetric(Func on_complete)`
-- Source: `include/llm/lora_framework/lora_metrics.h`:387
+- Source: `include/llm/lora_framework/lora_metrics.h`:392
 - Brief: n/a
 - Parameters:
   - `on_complete` (Func): n/a
 
 #### `~ScopedMetric()`
-- Source: `include/llm/lora_framework/lora_metrics.h`:389
+- Source: `include/llm/lora_framework/lora_metrics.h`:394
 - Brief: n/a
 - Parameters: none
 
@@ -54172,19 +58571,20 @@ Status: active
 
 ### themis::llm::lora::tensor_utils
 
-#### `Tensor kaiming_uniform(const std::vector< size_t > &shape, float a)`
-- Source: `src/llm/lora_framework/lora_layers.cpp`:245
-- Brief: Kaiming uniform.
+#### `Tensor kaiming_uniform(const std::vector< size_t > &shape, float a=0.0f)`
+- Source: `src/llm/lora_framework/lora_layers.cpp`:275
+- Brief: Initialize an owning matrix with fan-in-scaled uniform weights.
 - Parameters:
-  - `shape` (const std::vector< size_t > &): Input parameter.
-  - `a` (float): Input parameter.
-- Return: Return value.
+  - `shape` (const std::vector< size_t > &): Two-dimensional matrix shape; zero-sized matrices are empty.
+  - `a` (float): Negative-slope parameter used to determine the Kaiming bound.
+- Return: Uniform samples within the fan-in bound using a per-thread MT19937 stream.
 - Throws:
-  - std::invalid_argument: if an error occurs.
-- Details: shape Input parameter. a Input parameter. Return value. std::invalid_argument if an error occurs. Calls: size(), std::sqrt(), randn().
+  - std::invalid_argument: if shape is not two-dimensional.
+  - std::invalid_argument: if shape is not two-dimensional.
+- Details: Initialize a matrix with fan-in-scaled uniform weights. shape Two-dimensional matrix shape; zero-sized matrices are empty. a Finite negative-slope parameter used to compute the Kaiming bound. Uniform samples within the fan-in bound using a per-thread MT19937 stream. std::invalid_argument if shape is not two-dimensional. No seed or reproducibility across threads is promised. shape Two-dimensional matrix shape; zero-sized matrices are empty. a Negative-slope parameter used to determine the Kaiming bound. An owning tensor sampled uniformly within the fan-in bound. std::invalid_argument if shape is not two-dimensional. The per-thread MT19937 stream is batched without changing its sequence.
 
 #### `Tensor ones(const std::vector< size_t > &shape)`
-- Source: `src/llm/lora_framework/lora_layers.cpp`:272
+- Source: `src/llm/lora_framework/lora_layers.cpp`:305
 - Brief: Ones.
 - Parameters:
   - `shape` (const std::vector< size_t > &): Input parameter.
@@ -54192,7 +58592,7 @@ Status: active
 - Details: shape Input parameter. Return value. shape Input parameter. Return value. Calls: Tensor().
 
 #### `Tensor randn(const std::vector< size_t > &shape, float mean, float std)`
-- Source: `src/llm/lora_framework/lora_layers.cpp`:205
+- Source: `src/llm/lora_framework/lora_layers.cpp`:235
 - Brief: Randn.
 - Parameters:
   - `shape` (const std::vector< size_t > &): Input parameter.
@@ -54202,7 +58602,7 @@ Status: active
 - Details: shape Input parameter. mean Input parameter. std Input parameter. Return value. Calls: gen(), dist(), result(), data().
 
 #### `Tensor xavier_uniform(const std::vector< size_t > &shape)`
-- Source: `src/llm/lora_framework/lora_layers.cpp`:225
+- Source: `src/llm/lora_framework/lora_layers.cpp`:255
 - Brief: Xavier uniform.
 - Parameters:
   - `shape` (const std::vector< size_t > &): Input parameter.
@@ -54212,12 +58612,33 @@ Status: active
 - Details: shape Input parameter. Return value. shape Input parameter. Return value. std::invalid_argument if an error occurs. Calls: size(), std::sqrt(), randn().
 
 #### `Tensor zeros(const std::vector< size_t > &shape)`
-- Source: `src/llm/lora_framework/lora_layers.cpp`:262
+- Source: `src/llm/lora_framework/lora_layers.cpp`:295
 - Brief: Zeros.
 - Parameters:
   - `shape` (const std::vector< size_t > &): Input parameter.
 - Return: Return value.
 - Details: shape Input parameter. Return value. shape Input parameter. Return value. Calls: Tensor().
+
+### themis::llm::lora_gguf
+
+#### `bool checkBaseModelCompatibility(const AdapterGgufMetadata &meta, const llama_model *model, const BaseModelIdentity &identity, std::string &error)`
+- Source: `src/llm/multi_lora_manager.cpp`:171
+- Brief: Verify that adapter metadata is compatible with a loaded base model.
+- Parameters:
+  - `meta` (const AdapterGgufMetadata &): Metadata from readAdapterGgufMetadata(); must have ok == true.
+  - `model` (const llama_model *): Loaded base model; must be non-null.
+  - `identity` (const BaseModelIdentity &): Known identity of the base model (fields may be empty).
+  - `error` (std::string &): Human-readable reason on rejection.
+- Return: true when: adapter.type == "lora"; general.architecture is present and equals the model's general.architecture; and, when both sides are known, themis.base_model.gguf equals identity.gguf_file_name and themis.base_model.sha256 equals identity.sha256 (case-insensitive).
+- Details: meta Metadata from readAdapterGgufMetadata(); must have ok == true. model Loaded base model; must be non-null. identity Known identity of the base model (fields may be empty). error Human-readable reason on rejection. true when: adapter.type == "lora"; general.architecture is present and equals the model's general.architecture; and, when both sides are known, themis.base_model.gguf equals identity.gguf_file_name and themis.base_model.sha256 equals identity.sha256 (case-insensitive). Tensor shape compatibility is additionally enforced by llama_adapter_lora_init.
+
+#### `AdapterGgufMetadata readAdapterGgufMetadata(const std::string &path)`
+- Source: `src/llm/multi_lora_manager.cpp`:137
+- Brief: Read GGUF KV metadata of a LoRA adapter without loading tensor data.
+- Parameters:
+  - `path` (const std::string &): Adapter GGUF path.
+- Return: Parsed metadata and the GGUF tensor-descriptor count; ok == false with error set when the file is missing or not a valid GGUF file. Array-typed values are recorded as {"type":"array","n":<count>} (string arrays are expanded).
+- Details: path Adapter GGUF path. Parsed metadata and the GGUF tensor-descriptor count; ok == false with error set when the file is missing or not a valid GGUF file. Array-typed values are recorded as {"type":"array","n":<count>} (string arrays are expanded). Uses ggml's gguf_init_from_file(no_alloc=true); tensor bytes and their integrity are not read or verified by this function.
 
 ### themis::llm::metrics::SSMDriftMetrics
 
@@ -55059,7 +59480,7 @@ Status: active
 
 #### `void handleRequest(const std::string &path, std::string &response)`
 - Source: `include/llm/grafana_metrics.h`:707
-- Brief: HTTP GET request handling (called from httplib route handlers inside Impl)
+- Brief: HTTP GET request handling (called from httplib route handlers inside Impl).
 - Parameters:
   - `path` (const std::string &): Input parameter.
   - `response` (std::string &): Input/output parameter.
@@ -55147,7 +59568,7 @@ Status: active
 
 #### `std::string handleMetricsRequest() const`
 - Source: `include/llm/grafana_metrics.h`:83
-- Brief: HTTP endpoint handler (for Prometheus scraping)
+- Brief: HTTP endpoint handler (for Prometheus scraping).
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
@@ -56299,14 +60720,14 @@ Status: active
 
 #### `float calculateMAPE(const std::vector< float > &original, const std::vector< float > &reconstructed)`
 - Source: `tests/llm/test_nvfp4_kv_quantization.cpp`:82
-- Brief: Calculate MAPE (Mean Absolute Percentage Error)
+- Brief: Calculate MAPE (Mean Absolute Percentage Error).
 - Parameters:
   - `original` (const std::vector< float > &): n/a
   - `reconstructed` (const std::vector< float > &): n/a
 
 #### `float calculateMSE(const std::vector< float > &original, const std::vector< float > &reconstructed)`
 - Source: `tests/llm/test_nvfp4_kv_quantization.cpp`:106
-- Brief: Calculate MSE (Mean Squared Error)
+- Brief: Calculate MSE (Mean Squared Error).
 - Parameters:
   - `original` (const std::vector< float > &): n/a
   - `reconstructed` (const std::vector< float > &): n/a
@@ -56320,7 +60741,7 @@ Status: active
 
 #### `std::vector< float > generateRealisticKVData(size_t size)`
 - Source: `tests/llm/test_nvfp4_kv_quantization.cpp`:61
-- Brief: Generate typical KV cache patterns (sparsity, correlations)
+- Brief: Generate typical KV cache patterns (sparsity, correlations).
 - Parameters:
   - `size` (size_t): n/a
 
@@ -57404,13 +61825,13 @@ Status: active
 - Details: value Input parameter. context Input parameter. Return value. std::overflow_error if an error occurs. Calls: max(), std::string().
 
 #### `void cleanup_vulkan_lora()`
-- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:466
+- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:470
 - Brief: Cleanup vulkan lora.
 - Parameters: none
 - Details: Calls: lock_vulkan_state_or_throw(), clear(), cleanup(), reset().
 
 #### `void dispatch_matmul_device(VulkanComputePipeline *pipeline, const VulkanBuffer &buf_A, const VulkanBuffer &buf_B, const VulkanBuffer &buf_C, uint32_t M, uint32_t N, uint32_t K, float alpha)`
-- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:548
+- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:552
 - Brief: Dispatch matmul device.
 - Parameters:
   - `pipeline` (VulkanComputePipeline *): Input/output parameter.
@@ -57424,7 +61845,7 @@ Status: active
 - Details: pipeline Input/output parameter. buf_A Input parameter. buf_B Input parameter. buf_C Input parameter. M Input parameter. N Input parameter. K Input parameter. alpha Input parameter. Calls: float_to_bits(), bind_buffer(), set_push_constants(), dispatch().
 
 #### `void dispatch_transpose_device(VulkanComputePipeline *pipeline, const VulkanBuffer &buf_input, const VulkanBuffer &buf_output, uint32_t rows, uint32_t cols)`
-- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:583
+- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:587
 - Brief: Dispatch transpose device.
 - Parameters:
   - `pipeline` (VulkanComputePipeline *): Input/output parameter.
@@ -57452,7 +61873,7 @@ Status: active
 - Details: Return value. std::runtime_error if an error occurs. Implements get_context_or_throw without additional internal calls.
 
 #### `VulkanComputePipeline * get_pipeline(const std::string &name, size_t push_constant_size)`
-- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:503
+- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:507
 - Brief: Helper to get or create pipeline.
 - Parameters:
   - `name` (const std::string &): Input parameter.
@@ -57473,7 +61894,7 @@ Status: active
 - Details: shader_name Name of the shader. Return value. std::runtime_error if an error occurs. Calls: std::getenv(), push_back(), insert(), begin(), std::string(), file(), good().
 
 #### `bool initialize_vulkan_lora(int device_id)`
-- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:423
+- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:427
 - Brief: Initialize vulkan lora.
 - Parameters:
   - `device_id` (int): Identifier of the device.
@@ -57481,14 +61902,14 @@ Status: active
 - Details: device_id Identifier of the device. True when the operation succeeds. Calls: lock_vulkan_state_or_throw(), initialize(), reset(), device_properties(), what().
 
 #### `bool is_vulkan_available()`
-- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:491
+- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:495
 - Brief: Is vulkan available.
 - Parameters: none
 - Return: True when the operation succeeds.
 - Details: True when the operation succeeds. True when the operation succeeds. Calls: VulkanContext::is_available().
 
 #### `void launch_add_shader(const float *A, const float *B, float *C, size_t size)`
-- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:673
+- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:677
 - Brief: Launch add shader.
 - Parameters:
   - `A` (const float *): Input parameter.
@@ -57500,7 +61921,7 @@ Status: active
 - Details: A Input parameter. B Input parameter. C Input/output parameter. size Input parameter. A Input parameter. B Input parameter. C Input/output parameter. size Input parameter. std::invalid_argument if an error occurs. Calls: lock_vulkan_state_or_throw(), get_context_or_throw(), checked_u32_size(), get_pipeline(), checked_mul_size(), buf_A(), buf_B(), buf_C().
 
 #### `void launch_embedding_lookup_shader(float *output, const float *token_ids, const float *embedding_weights, int batch_size, int seq_len, int hidden_dim, int vocab_size)`
-- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:1059
+- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:1063
 - Brief: Launch embedding lookup shader.
 - Parameters:
   - `output` (float *): Input/output parameter.
@@ -57515,7 +61936,7 @@ Status: active
 - Details: output Input/output parameter. token_ids Input parameter. embedding_weights Input parameter. batch_size Input parameter. seq_len Input parameter. hidden_dim Input parameter. vocab_size Input parameter. output Input/output parameter. token_ids Input parameter. embedding_weights Input parameter. batch_size Input parameter. seq_len Input parameter. hidden_dim Input parameter. vocab_size Input parameter. std::invalid_argument if an error occurs. Calls: lock_vulkan_state_or_throw(), get_context_or_throw(), checked_mul_size(), checked_u32_size(), get_pipeline(), buf_token_ids(), buf_embedding_weights(), buf_output().
 
 #### `void launch_fused_lora_backward(const float *input, const float *B, const float *A, const float *grad_output, float *grad_A, float *grad_B, float *grad_input, size_t batch_size, size_t in_dim, size_t rank, size_t out_dim, float scaling)`
-- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:1270
+- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:1274
 - Brief: Launch fused lora backward.
 - Parameters:
   - `input` (const float *): Input parameter.
@@ -57536,7 +61957,7 @@ Status: active
 - Details: input Input parameter. B Input parameter. A Input parameter. grad_output Input parameter. grad_A Input/output parameter. grad_B Input/output parameter. grad_input Input/output parameter. batch_size Input parameter. in_dim Input parameter. rank Input parameter. out_dim Input parameter. scaling Input parameter. input Input parameter. B Input parameter. A Input parameter. grad_output Input parameter. grad_A Input/output parameter. grad_B Input/output parameter. grad_input Input/output parameter. batch_size Input parameter. in_dim Input parameter. rank Input parameter. out_dim Input parameter. scaling Input parameter. std::invalid_argument if an error occurs. std::overflow_error if an error occurs. Calls: lock_vulkan_state_or_throw(), get_context_or_throw(), std::isfinite(), max(), checked_float_bytes_2d(), get_pipeline(), ensure(), upload().
 
 #### `void launch_fused_lora_forward(const float *input, const float *B, const float *A, float *output, size_t batch_size, size_t in_dim, size_t rank, size_t out_dim, float scaling)`
-- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:1190
+- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:1194
 - Brief: ============================================================================ Fused LoRA Kernels (Phase 4: Vulkan Backend) ============================================================================
 - Parameters:
   - `input` (const float *): Input parameter.
@@ -57554,7 +61975,7 @@ Status: active
 - Details: Launch fused lora forward. input Input parameter. B Input parameter. A Input parameter. output Input/output parameter. batch_size Input parameter. in_dim Input parameter. rank Input parameter. out_dim Input parameter. scaling Input parameter. input Input parameter. B Input parameter. A Input parameter. output Input/output parameter. batch_size Input parameter. in_dim Input parameter. rank Input parameter. out_dim Input parameter. scaling Input parameter. std::invalid_argument if an error occurs. std::overflow_error if an error occurs. Calls: lock_vulkan_state_or_throw(), get_context_or_throw(), std::isfinite(), max(), checked_float_bytes_2d(), get_pipeline(), ensure(), upload().
 
 #### `void launch_lora_grad_A_shader(const float *h, const float *grad_output, float *grad_A, int M, int K, int N, float scaling)`
-- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:908
+- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:912
 - Brief: Launch lora grad A shader.
 - Parameters:
   - `h` (const float *): Input parameter.
@@ -57569,7 +61990,7 @@ Status: active
 - Details: h Input parameter. grad_output Input parameter. grad_A Input/output parameter. M Input parameter. K Input parameter. N Input parameter. scaling Input parameter. h Input parameter. grad_output Input parameter. grad_A Input/output parameter. M Input parameter. K Input parameter. N Input parameter. scaling Input parameter. std::invalid_argument if an error occurs. Calls: lock_vulkan_state_or_throw(), get_context_or_throw(), std::isfinite(), get_pipeline(), checked_float_bytes_2d(), buf_h(), buf_grad_output(), buf_grad_A().
 
 #### `void launch_lora_grad_B_shader(const float *input, const float *grad_h, float *grad_B, int M, int D, int K)`
-- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:985
+- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:989
 - Brief: Launch lora grad B shader.
 - Parameters:
   - `input` (const float *): Input parameter.
@@ -57583,7 +62004,7 @@ Status: active
 - Details: input Input parameter. grad_h Input parameter. grad_B Input/output parameter. M Input parameter. D Input parameter. K Input parameter. input Input parameter. grad_h Input parameter. grad_B Input/output parameter. M Input parameter. D Input parameter. K Input parameter. std::invalid_argument if an error occurs. Calls: lock_vulkan_state_or_throw(), get_context_or_throw(), get_pipeline(), checked_float_bytes_2d(), buf_input(), buf_grad_h(), buf_grad_B(), upload().
 
 #### `void launch_matmul_shader(const float *A, const float *B, float *C, int M, int N, int K, float alpha)`
-- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:619
+- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:623
 - Brief: Launch matmul shader.
 - Parameters:
   - `A` (const float *): Input parameter.
@@ -57598,7 +62019,7 @@ Status: active
 - Details: A Input parameter. B Input parameter. C Input/output parameter. M Input parameter. N Input parameter. K Input parameter. alpha Input parameter. std::invalid_argument if an error occurs. Calls: lock_vulkan_state_or_throw(), get_context_or_throw(), get_pipeline(), checked_float_bytes_2d(), buf_A(), buf_B(), buf_C(), upload().
 
 #### `void launch_multiply_shader(const float *A, const float *B, float *C, size_t size)`
-- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:732
+- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:736
 - Brief: Launch multiply shader.
 - Parameters:
   - `A` (const float *): Input parameter.
@@ -57610,7 +62031,7 @@ Status: active
 - Details: A Input parameter. B Input parameter. C Input/output parameter. size Input parameter. A Input parameter. B Input parameter. C Input/output parameter. size Input parameter. std::invalid_argument if an error occurs. Calls: lock_vulkan_state_or_throw(), get_context_or_throw(), checked_u32_size(), get_pipeline(), checked_mul_size(), buf_A(), buf_B(), buf_C().
 
 #### `void launch_scalar_multiply_shader(const float *A, float *B, float scalar, size_t size)`
-- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:789
+- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:793
 - Brief: Launch scalar multiply shader.
 - Parameters:
   - `A` (const float *): Input parameter.
@@ -57622,7 +62043,7 @@ Status: active
 - Details: A Input parameter. B Input/output parameter. scalar Input parameter. size Input parameter. A Input parameter. B Input/output parameter. scalar Input parameter. size Input parameter. std::invalid_argument if an error occurs. Calls: lock_vulkan_state_or_throw(), get_context_or_throw(), std::isfinite(), checked_u32_size(), get_pipeline(), checked_mul_size(), buf_A(), buf_B().
 
 #### `void launch_sequence_mean_shader(float *output, const float *input, int batch_size, int seq_len, int hidden_dim)`
-- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:1124
+- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:1128
 - Brief: Launch sequence mean shader.
 - Parameters:
   - `output` (float *): Input/output parameter.
@@ -57635,7 +62056,7 @@ Status: active
 - Details: output Input/output parameter. input Input parameter. batch_size Input parameter. seq_len Input parameter. hidden_dim Input parameter. output Input/output parameter. input Input parameter. batch_size Input parameter. seq_len Input parameter. hidden_dim Input parameter. std::invalid_argument if an error occurs. Calls: lock_vulkan_state_or_throw(), get_context_or_throw(), checked_mul_size(), checked_u32_size(), get_pipeline(), buf_input(), buf_output(), upload().
 
 #### `void launch_transpose_shader(const float *input, float *output, int rows, int cols)`
-- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:848
+- Source: `src/llm/lora_framework/kernels/vulkan_kernels.cpp`:852
 - Brief: Launch transpose shader.
 - Parameters:
   - `input` (const float *): Input parameter.
@@ -58168,12 +62589,33 @@ Status: active
 
 ### themis::plugins::llm_wiki::tests
 
+#### `TEST(LLMWikiRocksDbIntegrationTest, LW06_DoubleInitializeReturnsError)`
+- Source: `tests/llm/test_wave_next_llm_wiki_rocksdb.cpp`:379
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LLMWikiRocksDbIntegrationTest): n/a
+  - `<unnamed>` (LW06_DoubleInitializeReturnsError): n/a
+
 #### `TEST(LLMWikiRocksDbIntegrationTest, LW06_InitializeWithDbPathSucceeds)`
 - Source: `tests/llm/test_wave_next_llm_wiki_rocksdb.cpp`:351
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMWikiRocksDbIntegrationTest): n/a
   - `<unnamed>` (LW06_InitializeWithDbPathSucceeds): n/a
+
+#### `TEST(LLMWikiRocksDbIntegrationTest, LW07_InitializeWithEmptyDbPathField)`
+- Source: `tests/llm/test_wave_next_llm_wiki_rocksdb.cpp`:413
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LLMWikiRocksDbIntegrationTest): n/a
+  - `<unnamed>` (LW07_InitializeWithEmptyDbPathField): n/a
+
+#### `TEST(LLMWikiRocksDbIntegrationTest, LW07_InitializeWithEmptyPathFallsBackToInMemory)`
+- Source: `tests/llm/test_wave_next_llm_wiki_rocksdb.cpp`:395
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LLMWikiRocksDbIntegrationTest): n/a
+  - `<unnamed>` (LW07_InitializeWithEmptyPathFallsBackToInMemory): n/a
 
 ### themis::plugins::llm_wiki::tests::MockLLMWikiPlugin
 
@@ -58236,6 +62678,13 @@ Status: active
 - Parameters:
   - `<unnamed>` (LLMAqlExplainStreamApiTest): n/a
   - `<unnamed>` (GeneralStreamEndpointRequiresPrompt): n/a
+
+#### `TEST_F(LLMAqlExplainStreamApiTest, GeneralStreamQueryTargetReachesRouteAuthGate)`
+- Source: `tests/llm/test_llm_aql_explain_stream_api.cpp`:110
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LLMAqlExplainStreamApiTest): n/a
+  - `<unnamed>` (GeneralStreamQueryTargetReachesRouteAuthGate): n/a
 
 #### `TEST_F(LLMAqlExplainStreamApiTest, GetToExplainStreamReturns404)`
 - Source: `tests/llm/test_llm_aql_explain_stream_api.cpp`:94
@@ -58617,7 +63066,7 @@ Status: active
 
 #### `EvaluationResult evaluate(const std::vector< int > &input_ids, const std::vector< int > &labels)`
 - Source: `include/llm/llamacpp_training_backend.h`:274
-- Brief: Evaluation step (no gradient computation)
+- Brief: Evaluation step (no gradient computation).
 - Parameters:
   - `input_ids` (const std::vector< int > &): Input parameter.
   - `labels` (const std::vector< int > &): Input parameter.
@@ -58650,7 +63099,7 @@ Status: active
 
 #### `std::string getModelHash() const`
 - Source: `include/llm/llamacpp_training_backend.h`:314
-- Brief: Get base model hash (for checkpoint verification)
+- Brief: Get base model hash (for checkpoint verification).
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
@@ -58682,7 +63131,7 @@ Status: active
 
 #### `bool loadLoRAWeights(const std::string &checkpoint_path)`
 - Source: `include/llm/llamacpp_training_backend.h`:292
-- Brief: Load LoRA weights from checkpoint (for resuming training)
+- Brief: Load LoRA weights from checkpoint (for resuming training).
 - Parameters:
   - `checkpoint_path` (const std::string &): Path to the checkpoint.
 - Return: True when the operation succeeds.
@@ -58698,7 +63147,7 @@ Status: active
 
 #### `bool saveCheckpoint(const std::string &checkpoint_path, const CheckpointData &data)`
 - Source: `include/llm/llamacpp_training_backend.h`:300
-- Brief: Save complete checkpoint (weights + optimizer state + metadata)
+- Brief: Save complete checkpoint (weights + optimizer state + metadata).
 - Parameters:
   - `checkpoint_path` (const std::string &): Path to the checkpoint.
   - `data` (const CheckpointData &): Input parameter.

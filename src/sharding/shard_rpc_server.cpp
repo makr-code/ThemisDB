@@ -20,6 +20,7 @@
 #include "utils/logger.h"
 #include "utils/file_utils.h"
 #include <algorithm>
+#include <map>
 #include <optional>
 #include <chrono>
 #include <mutex>
@@ -752,8 +753,46 @@ public:
                 return {grpc::StatusCode::DATA_LOSS,
                         "installed Raft snapshot boundary does not match the stream"};
             }
-            if (!raft_snapshot_install_handler_(
-                    *raft, *snapshots, leader_id, leader_term, *snapshot)) {
+            const auto prior_snapshot_index =
+                raft->getRaftState().getSnapshotIndex();
+            const auto prior_snapshot_term =
+                raft->getRaftState().getSnapshotTerm();
+            const auto prior_current_term =
+                raft->getRaftState().getCurrentTerm();
+            bool installed = false;
+            try {
+                installed = raft_snapshot_install_handler_(
+                    *raft, *snapshots, leader_id, leader_term, *snapshot);
+            } catch (const std::exception& error) {
+                const auto& state = raft->getRaftState();
+                if (state.getSnapshotIndex() != prior_snapshot_index ||
+                    state.getSnapshotTerm() != prior_snapshot_term ||
+                    state.getCurrentTerm() != prior_current_term) {
+                    THEMIS_ERROR(
+                        "Raft snapshot installer changed state before throwing "
+                        "(group={}, leader={}, requested={}/{}, prior={}/{}): {}",
+                        group_id, leader_id, snapshot_index, snapshot_term,
+                        prior_snapshot_index, prior_snapshot_term, error.what());
+                    return {grpc::StatusCode::DATA_LOSS,
+                            "snapshot installer threw after mutating Raft state"};
+                }
+                THEMIS_ERROR("Raft snapshot installer failed: {}", error.what());
+                return {grpc::StatusCode::FAILED_PRECONDITION,
+                        "application and Raft snapshot restoration failed"};
+            }
+            if (!installed) {
+                const auto& state = raft->getRaftState();
+                if (state.getSnapshotIndex() != prior_snapshot_index ||
+                    state.getSnapshotTerm() != prior_snapshot_term ||
+                    state.getCurrentTerm() != prior_current_term) {
+                    THEMIS_ERROR(
+                        "Raft snapshot installer changed state despite reporting failure "
+                        "(group={}, leader={}, requested={}/{}, prior={}/{})",
+                        group_id, leader_id, snapshot_index, snapshot_term,
+                        prior_snapshot_index, prior_snapshot_term);
+                    return {grpc::StatusCode::DATA_LOSS,
+                            "snapshot installer mutated Raft state on failure"};
+                }
                 return {grpc::StatusCode::FAILED_PRECONDITION,
                         "application and Raft snapshot restoration was not committed"};
             }
@@ -1097,15 +1136,23 @@ bool ShardRPCServer::start() {
         validate_bindings(impl_->config.transfer_identity_bindings);
 
         std::set<std::pair<std::string, std::string>> fragment_identities;
+        std::map<std::string, std::string> fragment_principal_tenants;
         for (const auto& binding :
              impl_->config.tensor_fragment_identity_bindings) {
             if (binding.property_name.rfind("x509_", 0) != 0 ||
                 binding.property_value.empty() || binding.principal_id.empty() ||
+                binding.tenant_id.empty() ||
                 !fragment_identities.emplace(binding.property_name,
                                              binding.property_value).second) {
                 throw std::runtime_error(
                     "ShardRPCServer: tensor fragment identities must be unique, "
-                    "non-empty X.509 mappings");
+                    "non-empty X.509-to-principal-and-tenant mappings");
+            }
+            const auto [principal_tenant, inserted] =
+                fragment_principal_tenants.emplace(binding.principal_id, binding.tenant_id);
+            if (!inserted && principal_tenant->second != binding.tenant_id) {
+                throw std::runtime_error(
+                    "ShardRPCServer: a tensor fragment principal cannot be bound to multiple tenants");
             }
         }
 

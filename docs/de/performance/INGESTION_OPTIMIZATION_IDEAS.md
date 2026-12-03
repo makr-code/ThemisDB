@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Team"
+Created: "2025-12-25"
+Last Updated: "2026-12-01"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # ThemisDB Ingestion: Optimierungspotenziale und Ideen
 
 **Erstellt:** 25. Dezember 2025  
@@ -199,7 +213,7 @@ struct AsyncWALConfig {
     bool disableWAL = false;                    // WAL bleibt aktiv
     
     // NEW: Group Commit Settings
-    size_t wal_bytes_per_sync = 1024 * 1024;   // 1 MB (batch fsync)
+    size_t wal_bytes_per_sync = 1024 * 1024;   // Periodic WAL sync threshold, not per-write fsync
     std::chrono::microseconds max_write_delay{100};  // Max 100µs delay für group commit
     size_t max_writes_in_group = 100;          // Max 100 writes pro group
 };
@@ -215,18 +229,18 @@ struct AsyncWALConfig {
 // Konfiguration für verschiedene Szenarien
 AsyncWALConfig production = {
     .sync = true,                    // Volle Durability
-    .wal_bytes_per_sync = 0          // Jeder Write synced
+    .wal_bytes_per_sync = 0          // Periodic WAL sync disabled; .sync controls per-write sync
 };
 
 AsyncWALConfig read_replica = {
     .sync = false,                   // Async WAL
-    .wal_bytes_per_sync = 1MB,       // Batch fsync
+    .wal_bytes_per_sync = 1MB,       // Periodic WAL sync threshold; not per-write fsync
     .max_write_delay = 100µs         // Niedrige Latenz
 };
 
 AsyncWALConfig bulk_import = {
     .sync = false,                   // Async WAL
-    .wal_bytes_per_sync = 64MB,      // Große Batches
+    .wal_bytes_per_sync = 64MB,      // Larger periodic WAL sync interval
     .max_write_delay = 1000µs        // Höhere Latenz akzeptabel
 };
 ```

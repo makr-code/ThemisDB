@@ -521,6 +521,61 @@ TEST(AdaLoRAAdapterTest, CausalLmBatchRejectsInvalidTargetsAndNonFiniteInputs) {
                  std::invalid_argument);
 }
 
+TEST(AdaLoRAAdapterTest, CausalLmBatchRejectsNonFiniteLossWithoutUpdatingWeights) {
+    AdaLoRAAdapter adapter(1, 1.0f, 1);
+    adapter.addLayer("output_shard", 1, 2, 1, 1.0f);
+    adapter.setWeights("output_shard", {1.0f}, {0.0f, 0.0f});
+    const auto before = adapter.getWeights("output_shard");
+    const float max = std::numeric_limits<float>::max();
+
+    EXPECT_THROW(static_cast<void>(adapter.trainCausalLmBatch(
+                     {1.0f}, {max, -max}, {1}, 1, 0.01f)),
+                 std::runtime_error);
+    EXPECT_EQ(adapter.getWeights("output_shard"), before);
+}
+
+TEST(AdaLoRAAdapterTest, CausalLmBatchRejectsOverflowingUpdateWithoutUpdatingWeights) {
+    AdaLoRAAdapter adapter(1, 1.0f, 1);
+    adapter.addLayer("output_shard", 1, 2, 1, 1.0f);
+    adapter.setWeights("output_shard", {3.0f}, {0.0f, 0.0f});
+    const auto before = adapter.getWeights("output_shard");
+    const float max = std::numeric_limits<float>::max();
+
+    EXPECT_THROW(static_cast<void>(adapter.trainCausalLmBatch(
+                     {1.0f}, {0.0f, 0.0f}, {1}, 1, max, max)),
+                 std::runtime_error);
+    EXPECT_EQ(adapter.getWeights("output_shard"), before);
+}
+
+TEST(AdaLoRAAdapterTest, CausalLmBatchRejectsOverflowingImportanceWithoutUpdatingWeights) {
+    AdaLoRAAdapter adapter(1, 1.0f, 1);
+    adapter.addLayer("output_shard", 1, 2, 1, 1.0f);
+    adapter.setWeights("output_shard", {1.0e20f}, {0.0f, 0.0f});
+    const auto before = adapter.getWeights("output_shard");
+
+    EXPECT_THROW(static_cast<void>(adapter.trainCausalLmBatch(
+                     {0.0f}, {0.0f, 0.0f}, {1}, 1, 0.01f)),
+                 std::runtime_error);
+    EXPECT_EQ(adapter.getWeights("output_shard"), before);
+}
+
+TEST(AdaLoRAAdapterTest, CausalLmBatchRejectsLaterShardOverflowWithoutPartialUpdate) {
+    AdaLoRAAdapter adapter(1, 1.0f, 2);
+    adapter.addLayer("first", 1, 1, 1, 1.0f);
+    adapter.addLayer("second", 1, 1, 1, 1.0f);
+    adapter.setWeights("first", {1.0e-21f}, {0.0f});
+    adapter.setWeights("second", {1.0e20f}, {0.0f});
+    const auto first_before = adapter.getWeights("first");
+    const auto second_before = adapter.getWeights("second");
+
+    EXPECT_THROW(static_cast<void>(adapter.trainCausalLmBatch(
+                     {1.0f}, {0.0f, 0.0f}, {0}, 1, 1.0e20f,
+                     std::numeric_limits<float>::max())),
+                 std::runtime_error);
+    EXPECT_EQ(adapter.getWeights("first"), first_before);
+    EXPECT_EQ(adapter.getWeights("second"), second_before);
+}
+
 // ============================================================================
 // Layer stats and parameter count
 // ============================================================================

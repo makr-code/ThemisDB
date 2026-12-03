@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-07-29"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -21,9 +21,18 @@ Exact model backend not verifiable from final document text alone.
   policy wiring is absent. The
   [handler](../server/export_api_handler.cpp) accepts `requesting_user` from
   the body and passes an optional policy pointer; the
-  [JSONL guard](jsonl_llm_exporter.cpp) permits a null engine. **Validation:**
-  handler-level tests cover a forged body identity, missing policy, two tenants
-  and a denied collection; assert no unauthorized scan or output and verify
+  [JSONL guard](jsonl_llm_exporter.cpp) permits a null engine. In the HTTP
+  host, `HttpServer` owns `themis::PolicyEngine`, but `ExportApiHandler`
+  expects `themis::governance::PolicyEngine`; the handler is constructed with
+  storage/index and audit dependencies but the policy setter is not called.
+  Its body-supplied identity therefore reaches no wired policy engine, and its
+  export guard is invoked only after `ExportApiHandler` scans and materializes
+  records. Define one typed policy-provider contract without unsafe pointer
+  casting, bind a verified principal instead of trusting the body field, and
+  authorize the collection before storage scanning; exporter-level denial
+  remains a second boundary. **Validation:** configured HTTP ingress tests
+  cover a forged body identity, missing/unbound policy, two tenants and a
+  denied collection; assert denial before any storage scan or output and verify
   the principal used for policy and audit. Target: proposed v2.5.0; this
   extends, rather than duplicates, Wave 2.5-2's configured-denial tests.
 - [ ] Close the direct cursor policy gap:

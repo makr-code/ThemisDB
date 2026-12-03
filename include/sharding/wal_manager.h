@@ -129,6 +129,20 @@ enum class WALEntryType : uint8_t {
     PREPARE_TX = 8   // 2PC PREPARE phase log entry (in-doubt recovery)
 };
 
+/**
+ * @brief Explicit type namespace owned by one WAL manager instance.
+ *
+ * Canonical is the compatibility default and accepts only WALEntryType 1..8.
+ * Domain selections are exclusive: Paxos, metadata, and transaction WALs do
+ * not accept canonical or foreign-domain values.
+ */
+enum class WALTypeDomain : uint8_t {
+    CANONICAL = 0,
+    PAXOS = 1,
+    METADATA = 2,
+    TRANSACTION = 3
+};
+
 /** @brief One atomic WAL record including type, LSN, timestamp and payload. */
 struct WALEntry {
     LSN lsn;                    // Log sequence number
@@ -149,6 +163,17 @@ struct WALEntry {
      * @return Decoded WAL entry.
      */
     static WALEntry deserialize(const std::vector<uint8_t>& bytes);
+
+    /**
+     * @brief Deserialize while enforcing an explicit WAL type domain.
+     * @param bytes Binary payload produced by WALEntry::serialize().
+     * @param domain Exact type namespace accepted for this record.
+     * @return Decoded WAL entry.
+     * @throws std::runtime_error for malformed records or a type outside the
+     *         selected domain.
+     */
+    static WALEntry deserialize(const std::vector<uint8_t>& bytes,
+                                WALTypeDomain domain);
     
     /**
      * @brief Return serialized entry size in bytes.
@@ -183,6 +208,7 @@ struct WALManagerConfig {
      * @brief Optional callback for every valid WAL entry replayed from disk.
      * @note Runs in physical WAL order before the bounded in-memory serving
      *       cache is trimmed. Returning false aborts WAL initialization.
+     *       The callback is released when startup replay completes.
      */
     std::function<bool(const WALEntry&)> recovery_callback;
     /** @brief Reject rather than discard an incomplete physical WAL tail. */
@@ -194,6 +220,16 @@ class WALManager {
 public:
     /** @brief Construct WAL manager with configured directory/segment policy. */
     explicit WALManager(const WALManagerConfig& config);
+
+    /**
+     * @brief Construct a WAL manager restricted to one explicit type domain.
+     * @param config Directory, durability, and recovery policy.
+     * @param domain Exact type namespace accepted on append and startup replay.
+     * @throws std::invalid_argument for an unknown domain.
+     * @throws std::runtime_error when startup replay contains a foreign type or
+     *         another unrecoverable WAL failure.
+     */
+    WALManager(const WALManagerConfig& config, WALTypeDomain domain);
 
     /** @brief Destructor flushes buffered writes and closes the underlying WAL. */
     ~WALManager();
@@ -280,10 +316,13 @@ public:
     LSN checkpoint();
     
     /**
-     * @brief Evict cached entries before an LSN and checkpoint the backing WAL.
-     * @param lsn Exclusive cache-eviction boundary.
-     * @warning The backing checkpoint deletes all older segments, regardless
-     *          of this LSN; this is not transaction-aware retention.
+     * @brief Destructive WAL truncation boundary.
+     * @param lsn Proposed recovery cutoff.
+     * @throws std::runtime_error unconditionally because no verified durable
+     *         snapshot-manifest protocol currently binds this LSN to an
+     *         installed recovery image. No cache or file state is changed.
+     * @warning Do not use a tail LSN alone as evidence that physical segment
+     *          deletion is recoverable.
      */
     void truncate(const LSN& lsn);
     
@@ -308,6 +347,7 @@ public:
 
 private:
     WALManagerConfig config_;
+    const WALTypeDomain type_domain_;
     
     mutable std::mutex mutex_;
     std::unique_ptr<themis::WALStorage> durability_wal_;

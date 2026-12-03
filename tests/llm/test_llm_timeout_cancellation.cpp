@@ -38,6 +38,7 @@ public:
         resp.text = "fast response";
         resp.model_id = "fast";
         resp.inference_time_ms = 1.0f;
+        resp.success = true;
         return resp;
     }
     InferenceResponse generateRAG(const RAGContext&, const InferenceRequest& req) override {
@@ -117,6 +118,62 @@ private:
 };
 
 /**
+ * @brief Plugin that cooperatively observes request cancellation and deadlines.
+ */
+class CooperativeTimeoutPlugin : public ILLMPlugin {
+public:
+    std::atomic<bool> started{false};
+    std::atomic<bool> stopped{false};
+
+    bool loadModel(const std::string&, const json&) override { return true; }
+    void unloadModel() override {}
+    std::optional<ModelInfo> getModelInfo() const override {
+        ModelInfo info{};
+        info.model_id = "cooperative_timeout";
+        info.is_loaded = true;
+        return info;
+    }
+    bool isModelLoaded() const override { return true; }
+
+    InferenceResponse generate(const InferenceRequest& request) override {
+        started.store(true, std::memory_order_release);
+        for (int i = 0; i < 1000; ++i) {
+            if (request.isCancellationRequested() || request.isDeadlineExceeded()) {
+                stopped.store(true, std::memory_order_release);
+                InferenceResponse response;
+                response.request_id = request.request_id;
+                response.model_id = "cooperative_timeout";
+                response.success = false;
+                response.error_message = request.isCancellationRequested()
+                    ? "Request cancelled"
+                    : "Request deadline exceeded";
+                return response;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+
+        stopped.store(true, std::memory_order_release);
+        InferenceResponse response;
+        response.request_id = request.request_id;
+        response.model_id = "cooperative_timeout";
+        response.text = "completed without interruption";
+        return response;
+    }
+    InferenceResponse generateRAG(const RAGContext&, const InferenceRequest& req) override {
+        return generate(req);
+    }
+    std::vector<float> embed(const std::string&) override { return {}; }
+    LLMCapabilities getCapabilities() const override { return {}; }
+    json getMemoryStats() const override { return json::object(); }
+    json getPerformanceStats() const override { return json::object(); }
+    bool loadLoRA(const std::string&, const std::string&, float) override { return true; }
+    bool unloadLoRA(const std::string&) override { return true; }
+    std::vector<LoRAInfo> listLoRAs() const override { return {}; }
+    std::vector<uint8_t> exportLoRA(const std::string&) override { return {}; }
+    bool importLoRA(const std::string&, const std::vector<uint8_t>&) override { return true; }
+};
+
+/**
  * @brief Plugin that blocks until a shared gate is released.
  *
  * Used by queue/backpressure tests so the first request stays in-flight while
@@ -187,6 +244,58 @@ protected:
         cfg.max_queue_size = 100;
     }
 };
+
+TEST_F(AsyncEngineTimeoutCancelTest, FiniteTimeoutAllowsSuccessfulRequest) {
+    auto plugin = std::make_shared<FastMockPlugin>();
+    AsyncInferenceEngine engine(plugin, cfg);
+
+    InferenceRequest request;
+    request.prompt = "complete before deadline";
+    auto response = engine.submit(
+        request, 0, std::chrono::milliseconds(500)).get();
+
+    EXPECT_TRUE(response.success);
+    EXPECT_EQ(response.text, "fast response");
+    engine.shutdown();
+}
+
+TEST_F(AsyncEngineTimeoutCancelTest, ZeroTimeoutLeavesRequestUnbounded) {
+    auto plugin = std::make_shared<FastMockPlugin>();
+    AsyncInferenceEngine engine(plugin, cfg);
+
+    InferenceRequest request;
+    request.prompt = "default timeout";
+    auto response = engine.submit(request).get();
+
+    EXPECT_TRUE(response.success);
+    EXPECT_EQ(response.text, "fast response");
+    engine.shutdown();
+}
+
+TEST_F(AsyncEngineTimeoutCancelTest, TimeoutPropagatesToCooperativeBackend) {
+    auto plugin = std::make_shared<CooperativeTimeoutPlugin>();
+    AsyncInferenceEngine engine(plugin, cfg);
+
+    InferenceRequest request;
+    request.prompt = "cooperative timeout";
+    auto handle = engine.submit(
+        request, 0, std::chrono::milliseconds(100));
+
+    const auto start = std::chrono::steady_clock::now();
+    EXPECT_THROW(handle.get(), std::runtime_error);
+    EXPECT_LT(
+        std::chrono::steady_clock::now() - start,
+        std::chrono::milliseconds(500));
+
+    for (int i = 0; i < 100 && !plugin->stopped.load(std::memory_order_acquire); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+
+    EXPECT_TRUE(plugin->started.load(std::memory_order_acquire));
+    EXPECT_TRUE(plugin->stopped.load(std::memory_order_acquire))
+        << "The cooperative backend must observe the engine timeout";
+    engine.shutdown();
+}
 
 // Test 1: InferenceHandle::cancel() propagates — a queued request should
 // surface as a "Request cancelled" exception.
@@ -806,4 +915,3 @@ TEST_F(AsyncEngineDedupCacheTest, SetDedupCacheExternalInjection) {
 
     engine.shutdown();
 }
-

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-06"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-01"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -35,6 +35,53 @@ The maturity gap is primarily consistency across process failure, source integra
 **Maturity assessment:** strong core/API and deterministic unit-test foundation; intermediate integration/recovery maturity; release-grade performance and operational maturity are unverified. This assessment is based on the source references in this table and is not a production-readiness certification.
 
 ## In Progress
+
+### HTTP, SSE and tenant-bound delivery contract
+
+- [ ] **P0: Reconcile SSE replay, subscription, and acknowledged cursors**
+  (Target: v2.5.0). The HTTP async SSE path registers an event subscription
+  but does not replay the requested `from_seq` backlog; background polling
+  and async callback delivery have separate cursor and buffer ownership.
+  Queue overflow, disconnect, redelivery and acknowledged progress must produce
+  explicit gap/drop/redelivery outcomes rather than appearing as a normal
+  completed stream.
+  Acceptance: a request with `from_seq` receives backlog plus live events once
+  and may redeliver duplicates explicitly; overflow at the configured bound
+  returns fail-closed or a resumable cursor contract; disconnect/reconnect,
+  ACK timeout, process restart and concurrent callbacks cannot expose an
+  unverified cursor as complete. Add real HTTP/TCP or focused transport tests
+  for backlog, live handoff, overflow, heartbeat and teardown; retain logs or
+  artifacts for the exact test profile.
+
+- [ ] **P0: Bind CDC HTTP/SSE/WebSocket identity to tenant and consumer**
+  (Target: v2.5.0). Inspect `ChangefeedApiHandler`, `CdcWebSocketHandler`,
+  `SseConnectionManager` and auth middleware wiring. A caller-supplied
+  `consumer_id` must not grant access to another tenant's events or ACK state;
+  tenant identity must survive HTTP/WebSocket upgrade and partition lookup.
+  Acceptance: cross-tenant read and ACK denial, reconnect with stale
+  `consumer_id`, arbitrary ACK range, invalid tenant context and redacted
+  event fields fail closed or return an explicitly incomplete scope.
+  Add tenant/identity permutations to route authorization and CDC delivery tests.
+
+- [ ] **P1: Bound CDC HTTP replay and event polling**
+  (Target: v2.5.0). Apply shared, documented bounds to `limit`,
+  `long_poll_ms`, key/event filters and response size; reject overflow instead
+  of converting it to an implementation-specific `stoull/stoul` or large
+  RocksDB read. Define deadline behavior for exhausted polling and iterator
+  error, and ensure partial result cannot be labeled complete.
+  Acceptance: negative, overflow, missing, oversized and invalid filter values
+  have stable 4xx or explicit 503/partial outcomes; bounded polling and list
+  latency remain within the measured baseline without silent iterator gaps.
+
+- [ ] **P0: Complete source capture coverage matrix**
+  (Target: v3.0.0). HTTP entity and batch capture, direct entity APIs, RPC,
+  NDJSON/import, transactions and storage writes must have an explicit
+  supported or unsupported capture status. Do not claim universal CDC coverage
+  from `Changefeed::recordEvent` or individual server handlers.
+  Acceptance: a mutation matrix identifies primary commit, index outcome,
+  before/after images, CDC append, retry and response semantics; storage-wide
+  integration is source/transaction coordinated, not an unverified per-handler
+  convention.
 
 ### RocksDB-to-stream correctness (source review 2026-11-30)
 
@@ -145,18 +192,26 @@ The maturity gap is primarily consistency across process failure, source integra
   no status while incrementing its processed count for a nonempty collection.
   Outbox relay emits its value without before/after snapshots; HTTP captures
   the before image from stored bytes, which can be binary when a `BaseEntity`
-  has been rebuilt, while its after image is request JSON. These are source
-  format/contract risks if a host connects these components, not proof of
-  active wiring or a deployed incorrect view.
+  has been rebuilt, while its after image is request JSON. The HTTP entity
+  producer reads those before images with `RocksDBWrapper::get()`, which
+  collapses NotFound and backend read errors to `nullopt`; it still emits an
+  event without a snapshot in either case. Batch before-image reads occur
+  outside the `WriteBatch`, and post-commit event capture is best-effort.
+  These are source format/contract risks if a host connects these components,
+  not proof of active wiring or a deployed incorrect view.
   With [analytics](../analytics/ROADMAP.md), specify collection/tenant identity,
-  before/after encoding and missing/invalid-image behavior, duplicate and
-  out-of-order handling, bootstrap, retention gaps and the relationship
-  between view state and a durable checkpoint. Do not equate processed counts
-  or last-update time with a safe CDC cursor. Require visible failure or a
-  justified rebuild when an event cannot be applied, without changing feed
-  delivery promises silently. Test real HTTP and outbox event shapes,
-  same-key updates/deletes, binary and encrypted fields, malformed and empty
-  rows, duplicate/reordered delivery, batch interruption and restart; compare
+  before/after encoding and missing/invalid-image behavior; only confirmed
+  NotFound may mean an absent prior row, while a read failure must be surfaced
+  or represented as explicitly unknown. Define duplicate and out-of-order
+  handling, bootstrap, retention gaps and the relationship between view state
+  and a durable checkpoint. Do not equate processed counts or last-update time
+  with a safe CDC cursor. Require visible failure or a justified rebuild when
+  an event cannot be applied, without changing feed delivery promises silently.
+  Coordinate source-read and mutation-outcome tests with the
+  [server CDC task](../server/ROADMAP.md#in-progress). Test real HTTP and
+  outbox event shapes, same-key updates/deletes, injected before-image read
+  errors, binary and encrypted fields, malformed and empty rows,
+  duplicate/reordered delivery, mixed-success batches and restart; compare
   each view against a source snapshot under a defined consistent handoff.
   Existing `tests/cdc/test_cdc_materialized_view.cpp` constructs synthetic
   events, mostly with sequence zero and JSON snapshots; its malformed-JSON

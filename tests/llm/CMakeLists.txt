@@ -1,5 +1,18 @@
 # LLM focused module tests (flat hierarchy under tests/llm)
 
+find_package(Python3 3.10 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(
+        NAME module_llm_test_ssm_stub_removal_focused
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_LIST_DIR}/test_ssm_stub_removal.py"
+    )
+    set_tests_properties(module_llm_test_ssm_stub_removal_focused PROPERTIES
+        LABELS "llm;ssm;removal;unit"
+        TIMEOUT 30
+    )
+endif()
+
 file(GLOB LLM_MODULE_TEST_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/test_*.cpp"
 )

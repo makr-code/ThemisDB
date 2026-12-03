@@ -8,6 +8,7 @@
 // - Data completeness validation over extended runtime
 // - Memory stability and absence of resource leaks
 
+#include "../bench_fixtures.h"
 #include <benchmark/benchmark.h>
 #include <chrono>
 #include <cstdlib>
@@ -160,7 +161,7 @@ static void BenchmarkTelemetrySoak24h(benchmark::State& state) {
       "wave9-soak-metrics");
   
   // Network fault injector
-  std::random_device rd = {};
+  std::mt19937 rd{themis::bench::kCanonicalRngSeed};
   std::mt19937 gen(42);  // Fixed seed for reproducibility
   std::uniform_real_distribution<> fault_prob(0.0, 1.0);
   

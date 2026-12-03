@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-11-11"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -69,8 +69,8 @@ field-specific indexes; its field names are not used in the actual searches.
 
 The implementation expects all of the following to remain true during operation:
 
-1. Dimension consistency across index creation and query; the batch and MVCC
-   entity-write overloads also enforce it.
+1. Dimension consistency across index creation and query; manager-owned entity
+   writes also enforce finite values and the configured dimension.
 2. The index metric is selected at initialization; search calls have no metric
    parameter.
 3. Fail-closed behavior for unsupported or malformed runtime states.
@@ -84,25 +84,29 @@ When these invariants are not met, the code returns explicit statuses or logs wa
 The source treats invalid states as explicit operational failures. Examples include:
 
 - query dimension mismatch,
-- entity-vector dimension mismatch in batch/MVCC writes (the direct-commit
-  `addEntity()` overload currently does not check vector length),
-- unverified handling of NaN/Inf values,
+- entity-vector dimension mismatch or NaN/Inf values in direct and
+  manager-owned batch writes,
+- query rejection for non-finite (`NaN`/`Inf`) values on KNN, filtered KNN, and radius paths,
+- rejection of externally managed batch/MVCC writes until publication is
+  coordinated,
 - reindex triggers when storage drift becomes excessive,
-- advanced backend activation without runtime support.
+- advanced backend activation without runtime support,
+- unsupported evaluator types in evaluated search paths,
+- pre-filtered search invocation without `SecondaryIndexManager`, or with secondary-scan failures.
 
 This is consistent with the repository's documentation model: fail closed, make the error visible, and keep the operator or developer informed.
 
 ## Reindex and recovery flows
 
-The implementation exposes an incremental reindex path and a full rebuild path. This matters because vector indexes may drift out of sync with RocksDB-backed storage during updates or deletions.
+The implementation exposes incremental reindex and full rebuild APIs. Both
+currently fail closed when authoritative namespace ownership and generation
+cannot be verified.
 
 The important operational contract is:
 
-- detect drift using storage-vs-index comparison,
-- add missing entries,
-- remove stale entries,
-- update changed entries,
-- trigger a full rebuild when the stale proportion exceeds a threshold.
+- require verifiable namespace ownership and generation,
+- reject an unsafe rebuild or reindex without changing index state,
+- preserve storage and cache consistency during the failure.
 
 This is a reliability feature, not a hidden optimization.
 
@@ -140,6 +144,7 @@ When editing the vector-search runtime, keep the following priorities in order:
 ## Conclusion
 
 The vector-search implementation combines ANN search with explicit lifecycle,
-recovery, and persistence APIs. Input-validation guarantees are overload-specific;
-the direct-commit dimension check and finite-value handling remain open
-verification gaps.
+recovery, and persistence APIs. Input-validation now rejects malformed and
+non-finite vectors on supported write and query paths; remaining readiness work
+includes overload-level test execution, measurable backend-quality/performance
+evidence, and field-routing semantics.

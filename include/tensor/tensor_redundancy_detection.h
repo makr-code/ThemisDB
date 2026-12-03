@@ -31,10 +31,10 @@ struct RedundancyMetrics {
     /// Total candidates in input.
     std::size_t total_candidates = 0;
 
-    /// Redundant/duplicate candidates detected.
+    /// Input candidates classified as redundant; each candidate is counted once.
     std::size_t redundant_count = 0;
 
-    /// Unique candidates after deduplication.
+    /// Candidates retained after redundancy classification.
     std::size_t unique_count = 0;
 
     /// Redundancy ratio: redundant_count / total_candidates.
@@ -72,7 +72,8 @@ public:
      * 
      * @param summaries    Vector of tensor summaries to analyze.
      * @param threshold    Similarity threshold for redundancy (0.0-1.0).
-     * @return Redundancy metrics and indices of redundant items.
+     * @return Strategy metrics with candidate-level counts; matching pairs do
+     *         not count the same candidate more than once.
      */
     [[nodiscard]] virtual RedundancyMetrics detect(
         const std::vector<const BaseTensorSummary*>& summaries,
@@ -245,9 +246,12 @@ class CompositeDetector : public IRedundancyDetector {
 public:
     /**
      * @brief Add a detection strategy to the composite detector.
-     * 
-     * @param detector Strategy implementation to add.
-     * @param weight   Weight for this strategy in composite voting (0.0-1.0).
+     * @param detector Non-null strategy; ownership transfers on success. If
+     *        validation fails, the passed unique pointer is destroyed.
+     * @param weight Finite strategy weight in [0.0, 1.0]. A zero weight
+     *        excludes the strategy from weighted detection results.
+     * @throws std::invalid_argument if detector is null or weight is non-finite
+     *         or outside [0.0, 1.0].
      */
     void addDetector(
         std::unique_ptr<IRedundancyDetector> detector,

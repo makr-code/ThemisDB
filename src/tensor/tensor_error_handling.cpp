@@ -16,6 +16,10 @@
 namespace themis {
 namespace tensor {
 
+namespace {
+constexpr std::size_t kMaxFallbackAttempts = 8;
+}  // namespace
+
 /**
  * @brief ============================================================================ Helper: Get current ISO-8601 timestamp ============================================================================
  * @return Return value.
@@ -66,20 +70,15 @@ std::pair<bool, std::string> TensorErrorHandler::handleCompressionFailure(
         return {false, "No fallback strategy available"};
     }
 
-    try {
-        // Try fallback strategy
-        auto fallback_result = fallback_strategy->estimateRatio(nullptr, 0, config);
-        if (fallback_result > 0.0f) {
-            ErrorContext recovery_context = original_error;
-            recovery_context.recovery_action = "FALLBACK_COMPRESSION: " + fallback_strategy->name();
-            logError(recovery_context);
-            return {true, fallback_strategy->name()};
-        }
-    } catch (const std::exception&) {
-        // Fallback also failed
-    }
-
-    return {false, "All compression strategies failed"};
+    ErrorContext recovery_context = original_error;
+    recovery_context.recovery_action =
+        "FALLBACK_NOT_EXECUTED: no compression input is available";
+    logError(recovery_context);
+    return {
+        false,
+        "Fallback compression was not attempted because the recovery API "
+        "does not provide input data"
+    };
 }
 
 /**
@@ -172,12 +171,13 @@ CompressionGuard::CompressionGuard(
     : strategy_(std::move(strategy)),
       error_handler_(std::move(error_handler)) {
 
-    result_.success = strategy_ != nullptr;
-    result_.error_message = strategy_ ? "Ready" : "No compression strategy available";
+    result_.compression_ratio = 0.0f;
+    result_.error_message =
+        strategy_ ? "Not executed" : "No compression strategy available";
 }
 
 CompressionGuard::~CompressionGuard() {
-    if (error_handler_) {
+    if (error_handler_ && executed_) {
         error_handler_->recordOperation(
             strategy_ ? strategy_->name() : "UNKNOWN",
             result_.success,
@@ -196,12 +196,27 @@ CompressionResult CompressionGuard::execute(
 
     if (!strategy_) {
         result_.success = false;
+        result_.compression_ratio = 0.0f;
         result_.error_message = "No compression strategy available";
         return result_;
     }
 
+    executed_ = true;
+    result_ = CompressionResult{};
+    result_.compression_ratio = 0.0f;
     try {
         result_ = strategy_->compress(data, dim, mode_sizes, config);
+        if (result_.success && result_.compressed_data.empty()) {
+            result_.success = false;
+            result_.original_size = 0;
+            result_.compressed_size = 0;
+            result_.compression_ratio = 0.0f;
+            result_.achieved_error = 0.0f;
+            result_.achieved_rank = 0;
+            result_.compression_metadata.clear();
+            result_.error_message =
+                "Compression reported success without a serialized payload";
+        }
         return result_;
     } catch (const std::exception& e) {
         result_.success = false;
@@ -218,21 +233,17 @@ CompressionResult CompressionGuard::execute(
         }
         
         return result_;
+    } catch (...) {
+        result_.success = false;
+        result_.error_message = "Compression failed with a non-standard exception";
+        return result_;
     }
 }
 
 CompressionResult CompressionGuard::getResultOrFallback(
     float fallback_ratio) const noexcept {
-
-    if (result_.success) {
-        return result_;
-    }
-
-    CompressionResult fallback;
-    fallback.success = true;  // Synthetic success
-    fallback.compression_ratio = fallback_ratio;
-    fallback.error_message = "Using fallback ratio due to compression failure";
-    return fallback;
+    (void)fallback_ratio;
+    return result_;
 }
 
 // ============================================================================
@@ -364,8 +375,15 @@ CompressionResult FallbackCompressionStrategy::compressTTTrain(
     };
 
     if (has_pushed_strategy) {
+        std::size_t attempts = 0;
         for (const auto& strategy : strategies_) {
-            if (strategy && attempt(*strategy)) {
+            if (!strategy) {
+                continue;
+            }
+            if (attempts++ >= kMaxFallbackAttempts) {
+                break;
+            }
+            if (attempt(*strategy)) {
                 return successful_result;
             }
         }
@@ -377,7 +395,9 @@ CompressionResult FallbackCompressionStrategy::compressTTTrain(
     }
 
     CompressionResult result;
-    result.error_message = "No compression strategy produced a TTTrain payload";
+    result.error_message =
+        "No compression strategy produced a TTTrain payload within the " +
+        std::to_string(kMaxFallbackAttempts) + "-attempt limit";
     if (!failures.empty()) {
         result.error_message += ": " + failures;
     } else if (!has_pushed_strategy) {
@@ -434,8 +454,15 @@ CompressionResult FallbackCompressionStrategy::trySequentially(
     };
 
     if (has_pushed_strategy) {
+        std::size_t attempts = 0;
         for (const auto& strategy : strategies_) {
-            if (strategy && attempt(*strategy)) {
+            if (!strategy) {
+                continue;
+            }
+            if (attempts++ >= kMaxFallbackAttempts) {
+                break;
+            }
+            if (attempt(*strategy)) {
                 return successful_result;
             }
         }
@@ -447,7 +474,9 @@ CompressionResult FallbackCompressionStrategy::trySequentially(
     }
 
     CompressionResult result;
-    result.error_message = "No compression strategy produced a serialized payload";
+    result.error_message =
+        "No compression strategy produced a serialized payload within the " +
+        std::to_string(kMaxFallbackAttempts) + "-attempt limit";
     if (!failures.empty()) {
         result.error_message += ": " + failures;
     } else if (!has_pushed_strategy) {
@@ -716,4 +745,3 @@ void emitDedupDiagnostic(
 
 } // namespace tensor
 } // namespace themis
-

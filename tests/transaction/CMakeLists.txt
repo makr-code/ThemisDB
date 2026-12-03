@@ -163,6 +163,39 @@ else()
     message(STATUS "Transaction Manager focused tests not found at ${CMAKE_CURRENT_LIST_DIR}/test_transaction_manager.cpp")
 endif()
 
+add_executable(test_transaction_finalization_focused
+    test_transaction_finalization.cpp
+)
+
+target_include_directories(test_transaction_finalization_focused PRIVATE
+    ${THEMIS_ROOT_DIR}/include
+    ${THEMIS_ROOT_DIR}/src
+)
+
+target_link_libraries(test_transaction_finalization_focused PRIVATE
+    ${TEST_LIBS}
+    GTest::gtest
+    GTest::gtest_main
+    themis_core
+    RocksDB::rocksdb
+    spdlog::spdlog
+    Threads::Threads
+)
+
+target_compile_definitions(test_transaction_finalization_focused PRIVATE
+    THEMIS_TEST_BUILD=1
+)
+
+themis_register_module_test(
+    MODULE transaction
+    NAME TransactionFinalizationFocusedTests
+    TARGET test_transaction_finalization_focused
+    TIER unit
+    KIND focused
+    TIMEOUT 120
+    LABELS transaction finalization rollback concurrency timeout http
+)
+
 # Adaptive Deadlock Prevention Focused Tests (v1.9.0)
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_adaptive_deadlock_prevention.cpp")
     message(STATUS "Adding Adaptive Deadlock Prevention focused tests")
@@ -231,6 +264,10 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_transaction_distributed_2pc.cpp")
         spdlog::spdlog
         Threads::Threads
     )
+    if(THEMIS_BUILD_MODULAR AND TARGET themis_storage)
+        target_link_libraries(test_transaction_distributed_2pc_focused PRIVATE
+            themis_storage)
+    endif()
 
     target_compile_definitions(test_transaction_distributed_2pc_focused PRIVATE
         THEMIS_TEST_BUILD=1
@@ -272,8 +309,11 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_transaction_process_crash_recovery.cpp
         ${THEMIS_ROOT_DIR}/src
     )
 
+    set(_process_crash_test_libs ${TEST_LIBS})
+    list(REMOVE_ITEM _process_crash_test_libs
+        GTest::gtest_main GTest::gmock gmock::gmock)
     target_link_libraries(test_transaction_process_crash_recovery PRIVATE
-        ${TEST_LIBS}
+        ${_process_crash_test_libs}
         GTest::gtest
         RocksDB::rocksdb
         spdlog::spdlog
@@ -535,6 +575,10 @@ function(themis_register_transaction_autofocused_tests)
     foreach(_src IN LISTS _transaction_autogen_sources)
         if(_src MATCHES ".*/test_transaction_(chaos|stress|timeout_determinism)\\.cpp$" OR
            _src MATCHES ".*\\\\test_transaction_(chaos|stress|timeout_determinism)\\.cpp$")
+            continue()
+        endif()
+        if(_src MATCHES ".*/test_transaction_occ\\.cpp$" OR
+           _src MATCHES ".*\\\\test_transaction_occ\\.cpp$")
             continue()
         endif()
         if(_src MATCHES "test_transaction_isolation\\.cpp$")

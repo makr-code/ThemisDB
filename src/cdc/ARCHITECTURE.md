@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -71,10 +71,15 @@ The HTTP entity PUT/DELETE path commits the primary/index change first and
 then calls `recordEvent` best-effort; an event-record error is logged and the
 request can still succeed. The batch path emits events after commit for every
 validated operation, including operations whose index staging returned an
-error. This is not an atomic commit-to-CDC contract. The target is to define
-one supported capture boundary per ingress, with a durable event intent tied
-to the actual committed operation set and an explicit failure/retry contract;
-the existing outbox API is a candidate, not proof of runtime wiring.
+error. These handlers read before images through `RocksDBWrapper::get()`,
+which collapses a confirmed missing key and a backend read failure to
+`nullopt`; the batch reads occur outside the `WriteBatch`. Consumers therefore
+cannot treat an absent snapshot as proof of absence at mutation time. This is
+not an atomic commit-to-CDC contract. The target is to define one supported
+capture boundary per ingress, with status-aware and mutation-consistent
+before-image semantics, a durable event intent tied to the actual committed
+operation set, and an explicit failure/retry contract; the existing outbox API
+is a candidate, not proof of runtime wiring.
 
 On the inspected HTTP PUT path, event value and after-snapshot are the original
 request blob even if configured field encryption succeeds on the primary
@@ -128,6 +133,28 @@ acceptance, while the polling path advances its in-memory cursor on a
 successful delivery callback. Neither is by itself a persisted restart
 checkpoint or a stronger broker-durability guarantee than the configured
 Kafka acknowledgement policy.
+
+The HTTP/SSE surface has separate replay and subscription ownership.
+`SseConnectionManager` polls `Changefeed::listEvents` by `from_sequence` and
+buffers at most 100 events per poll behind a configurable queue, while
+`AsyncSSEStream` additionally registers a future-only callback subscription.
+The async path does not first replay the requested `from_seq` backlog; the
+backlog is returned only through the separate buffered/SSE polling path.
+Queue overflow may drop oldest events or reject a new event, and acknowledged
+delivery tracking may remain consumer-local. HTTP query parameters are parsed
+without a demonstrated shared limit for `limit` or `long_poll_ms`, and there
+is no source-level check tying a client-selected `consumer_id` to an authorized
+tenant or consumer ownership. A SSE/WebSocket session must therefore not be
+described as tenant-isolated or gap-free replay until identity propagation,
+cursor ownership and overflow outcomes are specified and tested.
+
+Capture coverage is ingress-specific, not storage-wide. Entity HTTP PUT/DELETE
+and batch handlers call `Changefeed::recordEvent` after their mutation path;
+the inspected RPC and NDJSON paths do not establish a matching CDC hook.
+Optional Kafka/WebSocket, GraphQL and HTTP/2 surfaces may exist in source or
+builds but are not evidence of an activated, end-to-end route to a
+production changefeed. Build matrices and deployment wiring must distinguish
+transport availability from live capture and delivery.
 
 `notifySubscribers` copies callbacks before invoking them; `unsubscribe`
 removes the registered callback but does not wait for copies already in flight.

@@ -2,46 +2,46 @@
 
 Author: ThemisDB Contributors
 Created: 2026-09-20
-Last Updated: 2026-10-31
-Status: review
+Last Updated: 2026-12-02
+Status: active
 AI_Used: true
 AI_Models: unknown
-AI_Contributor: GitHub Copilot
+AI_Contributor: GitHub Copilot coding agent
 Human_Review: false
 Human_Author: ThemisDB Contributors
 Source_Level: level1
 SOT_Domain: module-behavior
-Canonical_References: `include/sharding/`, `src/sharding/`
-Related_Issue: #7381
-Related_Milestone: DOC-WEEKLY-2026-W44
+Canonical_References: include/sharding/; src/sharding/; tests/sharding/; benchmarks/sharding/
+source: include/sharding/; src/sharding/; tests/sharding/; benchmarks/sharding/
+source_class: generated
+source_weight: 60
 
 > Exact model backend not verifiable from final document text alone.
->
-> **Historical generated snapshot:** The source XML and warning paths below point to an older
-> Windows workspace. Its counts and symbol listings are not a current sharding inventory and were
-> not regenerated for this audit. **TODO:** regenerate with the repository's current Doxygen
-> configuration before using this file for API coverage or source metrics.
 
 ## Source
 - This file is generated from module-scoped Doxygen XML.
-- XML index: `C:\Projects\ThemisDB\.tmp\module_doxygen_global_e2e\sharding\xml\index.xml`
-- Warnings log: `C:\Projects\ThemisDB\.tmp\module_doxygen_global_e2e\sharding\doxygen-warnings.log`
+- XML index (relative to the artifact output root): `sharding/xml/index.xml`
+- Warnings log (relative to the artifact output root): `sharding/doxygen-warnings.log`
 
 ## Structure Metrics
-- C/C++ Files (scanned): 240
-- Compounds: 927
-- Classes/Structs: 610
-- Namespaces: 66
-- File Compounds: 240
+- C/C++ Files (scanned): 263
+- Compounds: 989
+- Classes/Structs: 629
+- Namespaces: 85
+- File Compounds: 263
 
 ## Namespaces
+- @001031073104200021062173013213026250125262171225
+- @055252013164166177370007071360246146052216062204
 - @061203377367017236124072274356216171257020266103
 - @065301140023000121263047033055140024134263022122
 - @151140011273021240003343004066246057364205232121
 - @172161247350023030040244026120253260101174343030
+- @211344237271142024102377241253003114137304031126
+- @224161012303243107350024262023146376062373244072
 - @272233133275345366046247361327105347200065120156
 - @315110025006347224025116123375164255334146221373
-- @362374334375176116164033336122222165263352173226
+- @351365074011154043226133342127060367246242301206
 - benchmark
 - boost
 - boost::asio
@@ -58,23 +58,33 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - themis::bench
 - themis::bench::srg
 - themis::sharding
+- themis::sharding::@026152263153302313102113205120002135154057323340
+- themis::sharding::@030061220067233206210371017130042011052121020144
+- themis::sharding::@035223025132033365301231174274007140066042322364
+- themis::sharding::@051302000241332156021301040247310010230305156373
 - themis::sharding::@052216365277100343032110272364114125044301237151
 - themis::sharding::@061203377367017236124072274356216171257020266103
 - themis::sharding::@070221020122245137147015241376104106114222224126
 - themis::sharding::@075325021324140023161303217076111134013257145274
 - themis::sharding::@126107334373016026035027133251324051316133053251
 - themis::sharding::@127023172220047151304231157267055130312162333364
+- themis::sharding::@157364153054263035334334332066372204332221105303
 - themis::sharding::@162315074003360247150330257262204031361075357071
 - themis::sharding::@171131144154171155051076043052067237175202171334
-- themis::sharding::@206230012346254256150166374261230004204206333360
 - themis::sharding::@210233235214102123051015052045226261073176337245
+- themis::sharding::@226336366364041234122326075150005257220260332104
+- themis::sharding::@233152100312027320131217010353256373137243371076
 - themis::sharding::@246275034217254167252276173261374305050314064123
 - themis::sharding::@260123056154134013243320251351126046011374031156
+- themis::sharding::@261004063360050235325247256103352330261100055077
+- themis::sharding::@262140156253000224271122342157000331074035222032
 - themis::sharding::@301226277241057242206365077023237057356006247374
 - themis::sharding::@306113064234023334130212360115163165220265360307
 - themis::sharding::@344145322237305137053166316234116360317247123216
 - themis::sharding::@352011004041310173277355202136137170100260124264
+- themis::sharding::@354275367245347146312056063057012277035003023334
 - themis::sharding::WALLoggingHelper
+- themis::sharding::detail
 - themis::sharding::proto
 - themis::sharding::test
 - themis::test
@@ -83,8 +93,13 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - themisdb
 - themisdb::backpressure
 - themisdb::sharding
+- themisdb::sharding::@074325171333134306142135376025224231354272031006
+- themisdb::sharding::@161170160271104120325306025017274162272232171324
 - themisdb::sharding::@210247342046316324154372037050361064117314027152
+- themisdb::sharding::@213257116266153117250224313214275032035177275154
 - themisdb::sharding::@214147306060353272264226054157000265202355130052
+- themisdb::sharding::@263251003020117234046075101003127054012300110346
+- themisdb::sharding::@267241106250200237325157145206234347074154250117
 - themisdb::sharding::@301065260067051242057234345076064201156304066344
 - themisdb::sharding::@312157057372130230120072070035147040030002251202
 - themisdb::sharding::@371050073226310141273177155235157232223261014155
@@ -120,9 +135,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - MockShardRouter
 - MultiDCRoutingFixture
 - OperationalMetricsTest
-- P5DistributionManagerTest
-- P5DistributionStoreTest
-- P5MerkleProofTest
+- RaftProposalRecoveryTest
 - RebalancingFixture
 - ReedSolomonCoderTest
 - ScatterGatherFixture
@@ -166,8 +179,6 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - themis::sharding::ConsistentHash
 - themis::sharding::ConsistentHashRing
 - themis::sharding::DataMigrator
-- themis::sharding::DefaultLoRADistributionManager
-- themis::sharding::DefaultMerkleProofEngine
 - themis::sharding::DistributedCoordinator
 - themis::sharding::DistributedTransactionCoordinator
 - themis::sharding::EndpointConnectionPool
@@ -186,20 +197,16 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - themis::sharding::HealthMonitor
 - themis::sharding::HotShardSplitPolicy
 - themis::sharding::HotSpareManager
-- themis::sharding::IAdapterDistributionStore
 - themis::sharding::IAdaptiveRebalancer
-- themis::sharding::IArtifactMerkleProofEngine
 - themis::sharding::ICloudStorageProvider
 - themis::sharding::IConsistentHashRing
 - themis::sharding::ICrossShardQueryRouter
 - themis::sharding::IDistributedTxCoordinator
 - themis::sharding::IEndpointConnectionFactory
-- themis::sharding::ILoRADistributionManager
 - themis::sharding::IRaftSnapshotManager
 - themis::sharding::IShardRouter
 - themis::sharding::IStonithProvider
 - themis::sharding::IdempotentRecoveryOperation
-- themis::sharding::InMemoryAdapterDistributionStore
 - themis::sharding::LeaseManager
 - themis::sharding::LocalityAwareRouter
 - themis::sharding::LocallyRepairableCoder
@@ -215,6 +222,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - themis::sharding::PermissionDeniedError
 - themis::sharding::PrometheusMetrics
 - themis::sharding::RaftConfiguration
+- themis::sharding::RaftTwoPhaseCommitDecisionStore
 - themis::sharding::RebalanceLockHandle
 - themis::sharding::RebalanceOperation
 - themis::sharding::RedundancyConsistencyTest
@@ -223,11 +231,13 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - themis::sharding::RemoteExecutor
 - themis::sharding::ReplicaTopology
 - themis::sharding::ReplicationCoordinator
+- themis::sharding::RingOwnershipSnapshot
 - themis::sharding::S3StorageProvider
 - themis::sharding::SLOMonitor
 - themis::sharding::SLOReporter
 - themis::sharding::SLOWindow
 - themis::sharding::SecureTransportClient
+- themis::sharding::ShardArtifactFragmentStore
 - themis::sharding::ShardLoadBalancer
 - themis::sharding::ShardLoadDetector
 - themis::sharding::ShardRPCClient
@@ -238,6 +248,8 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - themis::sharding::ShardResourceManager
 - themis::sharding::ShardRouter
 - themis::sharding::ShardTopology
+- themis::sharding::ShardTransferStore
+- themis::sharding::ShardTransferStore::Impl
 - themis::sharding::ShardingManager
 - themis::sharding::ShardingMetricsRegistry
 - themis::sharding::SignedRequestSigner
@@ -301,7 +313,9 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - themisdb::sharding::RAIDPaxosConsensus
 - themisdb::sharding::RAIDPaxosTest
 - themisdb::sharding::RaftConsensus
+- themisdb::sharding::RaftConsensus::InFlightProposalGuard
 - themisdb::sharding::RaftConsensusAdapter
+- themisdb::sharding::RaftDbStateMachine
 - themisdb::sharding::RaftLog
 - themisdb::sharding::RaftShardManager
 - themisdb::sharding::RaftSnapshotManager
@@ -373,7 +387,6 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - sharding::TransactionWALConfig
 - sharding::TransactionWALEntry
 - themis::bench::srg::StubInMemoryWal::Entry
-- themis::sharding::AdapterDistributionReceipt
 - themis::sharding::AdaptiveShardRouter::AdaptiveConfig
 - themis::sharding::AdaptiveShardRouter::AdaptiveStats
 - themis::sharding::AdaptiveShardRouter::IterationStats
@@ -384,9 +397,11 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - themis::sharding::AdminOperations::Config
 - themis::sharding::AdminOperations::RebalanceOp
 - themis::sharding::ApplyResult
-- themis::sharding::ArtifactMerkleProof
 - themis::sharding::AutoRebalancer::Config
+- themis::sharding::AutoRebalancer::MigrationRequest
+- themis::sharding::AutoRebalancer::MigrationResult
 - themis::sharding::AutoRebalancer::OperationStatus
+- themis::sharding::AutoRebalancer::PlannedOperation
 - themis::sharding::BackupInfo
 - themis::sharding::CapabilityMatchResult
 - themis::sharding::CapabilityMatcher::Config
@@ -453,7 +468,6 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - themis::sharding::LeaseRecord
 - themis::sharding::LiveMigrationConfig
 - themis::sharding::LiveMigrationResult
-- themis::sharding::LoRAPackageRef
 - themis::sharding::LoadForecast
 - themis::sharding::LoadImbalanceResult
 - themis::sharding::LoadImbalanceResult::RebalanceRecommendation
@@ -484,6 +498,8 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - themis::sharding::PrometheusMetrics::RepairShardStatus
 - themis::sharding::QueryCostEstimate
 - themis::sharding::QueryPlan
+- themis::sharding::RaftSnapshotInstallResult
+- themis::sharding::RaftTwoPhaseCommitDecisionStore::State
 - themis::sharding::ReadResult
 - themis::sharding::RebalanceOperationConfig
 - themis::sharding::RebalancePlan
@@ -507,6 +523,10 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - themis::sharding::ReplicationTarget
 - themis::sharding::ResourceSnapshot
 - themis::sharding::ResultSet
+- themis::sharding::RingOwnershipSegment
+- themis::sharding::RingOwnershipSnapshot::Entry
+- themis::sharding::RingTokenBoundary
+- themis::sharding::RoutingKeyDescriptor
 - themis::sharding::SLOMonitor::Config
 - themis::sharding::SLOMonitor::RepairProgress
 - themis::sharding::SLOReporter::Config
@@ -516,7 +536,6 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - themis::sharding::SecureTransportClient::Payload
 - themis::sharding::SecureTransportClient::TransferResult
 - themis::sharding::ShardCertificateInfo
-- themis::sharding::ShardDistributionSnapshot
 - themis::sharding::ShardHealthInfo
 - themis::sharding::ShardHealthReport
 - themis::sharding::ShardInfo
@@ -535,8 +554,13 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - themis::sharding::ShardRPCClient::Impl
 - themis::sharding::ShardRPCClient::WaitForEdge
 - themis::sharding::ShardRPCServer::Config
+- themis::sharding::ShardRPCServer::Config::FragmentFetchIdentityBinding
+- themis::sharding::ShardRPCServer::CoordinatorIdentityBinding
 - themis::sharding::ShardRPCServer::HealthInfo
 - themis::sharding::ShardRPCServer::Impl
+- themis::sharding::ShardRPCServer::RaftIdentityBinding
+- themis::sharding::ShardRangeExport
+- themis::sharding::ShardRangeSnapshot
 - themis::sharding::ShardReplicaSet
 - themis::sharding::ShardResourceManager::Config
 - themis::sharding::ShardResourceManager::QuerySpec
@@ -546,6 +570,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - themis::sharding::ShardRpcRetryPolicy
 - themis::sharding::ShardStats
 - themis::sharding::ShardTopology::Config
+- themis::sharding::ShardTransferManifest
 - themis::sharding::SignedRequest
 - themis::sharding::SignedRequestSigner::Config
 - themis::sharding::SignedRequestVerifier::Config
@@ -557,10 +582,12 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - themis::sharding::StripeConfig
 - themis::sharding::StripeGroup
 - themis::sharding::TTInterval
+- themis::sharding::TensorFragmentPayload
 - themis::sharding::TimeoutError
 - themis::sharding::TransactionParticipant
 - themis::sharding::TrueTime::Config
 - themis::sharding::TwoPhaseCommitCoordinator::Config
+- themis::sharding::TwoPhaseCommitDecision
 - themis::sharding::TwoPhaseCommitParticipant::Config
 - themis::sharding::URN
 - themis::sharding::WALApplierConfig
@@ -654,8 +681,15 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - themisdb::sharding::QuorumManager::Statistics
 - themisdb::sharding::QuorumResult
 - themisdb::sharding::RAIDPaxosConfig
+- themisdb::sharding::RaftAppendEntriesLimits
 - themisdb::sharding::RaftConfig
 - themisdb::sharding::RaftConsensus::Config
+- themisdb::sharding::RaftDbStateMachine::AppliedWatermark
+- themisdb::sharding::RaftDbStateMachine::Config
+- themisdb::sharding::RaftDbStateMachine::OwnerKey
+- themisdb::sharding::RaftDbStateMachine::OwnerReadResult
+- themisdb::sharding::RaftDbStateMachine::OwnerState
+- themisdb::sharding::RaftDbStateMachine::Result
 - themisdb::sharding::RaftShardManager::Config
 - themisdb::sharding::RaftSnapshot
 - themisdb::sharding::RaftSnapshotChunk
@@ -719,10 +753,20 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 
 ## Notes
 - This is a derived artifact. Do not manually edit semantic content.
-- Regenerate via scripts/generate_module_doxygen_xml.py --write-module-markdown.
+- Exact model backend is not verifiable from the generated document.
+- Regenerate with `python3 scripts/generate_module_doxygen_xml.py --repo-root . --modules sharding --output-root build/module-doxygen --manifest build/module-doxygen/manifest.json --summary-md build/module-doxygen/summary.md --write-module-markdown`.
 
 ## Detailed Function Documentation (Soll-Ist)
-- Functions extracted: 3978
+- Functions extracted: 4120
+
+### .tensor_startup_smoke_helper.cpp
+
+#### `int main(int argc, char **argv)`
+- Source: `tests/sharding/.tensor_startup_smoke_helper.cpp`:10
+- Brief: n/a
+- Parameters:
+  - `argc` (int): n/a
+  - `argv` (char **): n/a
 
 ### AdminAPIHealthRepairTest
 
@@ -797,7 +841,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
   - `state` (const ::benchmark::State &): n/a
 
 #### `void TearDown(const ::benchmark::State &state) override`
-- Source: `benchmarks/sharding/bench_gossip_config.cpp`:48
+- Source: `benchmarks/sharding/bench_gossip_config.cpp`:49
 - Brief: n/a
 - Parameters:
   - `state` (const ::benchmark::State &): n/a
@@ -805,13 +849,13 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### GossipOverheadFixture
 
 #### `void SetUp(const ::benchmark::State &state) override`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1184
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1161
 - Brief: n/a
 - Parameters:
   - `state` (const ::benchmark::State &): n/a
 
 #### `void TearDown(const ::benchmark::State &) override`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1209
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1186
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ::benchmark::State &): n/a
@@ -1051,55 +1095,56 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### MultiDCRoutingFixture
 
 #### `void SetUp(const ::benchmark::State &state) override`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1413
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1391
 - Brief: n/a
 - Parameters:
   - `state` (const ::benchmark::State &): n/a
 
 #### `void TearDown(const ::benchmark::State &) override`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1450
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1428
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ::benchmark::State &): n/a
 
-### P5DistributionManagerTest
+### RaftProposalRecoveryTest
 
 #### `void SetUp() override`
-- Source: `tests/sharding/test_sharding_phase5_lora_distribution.cpp`:269
+- Source: `tests/sharding/test_raft_proposal_recovery_focused.cpp`:19
 - Brief: n/a
 - Parameters: none
 
-### P5DistributionStoreTest
-
-#### `void SetUp() override`
-- Source: `tests/sharding/test_sharding_phase5_lora_distribution.cpp`:89
+#### `void TearDown() override`
+- Source: `tests/sharding/test_raft_proposal_recovery_focused.cpp`:26
 - Brief: n/a
 - Parameters: none
 
-#### `AdapterDistributionReceipt makeReceipt(const std::string &event_id, const std::string &target_shard="shard-A")`
-- Source: `tests/sharding/test_sharding_phase5_lora_distribution.cpp`:94
-- Brief: Build a minimal receipt with all required fields set.
+#### `RaftConsensus::Config createConsensusConfig() const`
+- Source: `tests/sharding/test_raft_proposal_recovery_focused.cpp`:31
+- Brief: n/a
+- Parameters: none
+
+#### `std::unique_ptr< RaftState > createFollower(const std::string &node_id) const`
+- Source: `tests/sharding/test_raft_proposal_recovery_focused.cpp`:44
+- Brief: n/a
 - Parameters:
-  - `event_id` (const std::string &): n/a
-  - `target_shard` (const std::string &): n/a
+  - `node_id` (const std::string &): n/a
 
-### P5MerkleProofTest
-
-#### `void SetUp() override`
-- Source: `tests/sharding/test_sharding_phase5_lora_distribution.cpp`:200
+#### `void electLeader(RaftConsensus &consensus)`
+- Source: `tests/sharding/test_raft_proposal_recovery_focused.cpp`:52
 - Brief: n/a
-- Parameters: none
+- Parameters:
+  - `consensus` (RaftConsensus &): n/a
 
 ### RebalancingFixture
 
 #### `void SetUp(const ::benchmark::State &state) override`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:563
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:541
 - Brief: n/a
 - Parameters:
   - `state` (const ::benchmark::State &): n/a
 
 #### `void TearDown(const ::benchmark::State &) override`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:578
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:556
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ::benchmark::State &): n/a
@@ -1220,7 +1265,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
   - `state` (const ::benchmark::State &): n/a
 
 #### `void TearDown(const ::benchmark::State &) override`
-- Source: `benchmarks/sharding/bench_shard_routing.cpp`:92
+- Source: `benchmarks/sharding/bench_shard_routing.cpp`:95
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ::benchmark::State &): n/a
@@ -1228,19 +1273,19 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### ShardSplitDowntimeFixture
 
 #### `void SetUp(const ::benchmark::State &state) override`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:444
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:421
 - Brief: n/a
 - Parameters:
   - `state` (const ::benchmark::State &): n/a
 
 #### `void TearDown(const ::benchmark::State &) override`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:453
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:430
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ::benchmark::State &): n/a
 
 #### `bool readAvailable(size_t key, bool route_to_new) const`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:459
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:436
 - Brief: n/a
 - Parameters:
   - `key` (size_t): n/a
@@ -1377,31 +1422,31 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### StubHashRing
 
 #### `StubHashRing(int num_shards)`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:53
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:58
 - Brief: n/a
 - Parameters:
   - `num_shards` (int): n/a
 
 #### `void addShard()`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:65
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:70
 - Brief: Simulate shard addition: add one shard and re-route.
 - Parameters: none
 
 #### `int fallback(const std::string &key, int depth) const`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:70
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:75
 - Brief: Fallback: return the next shard in ring order when primary is unavailable.
 - Parameters:
   - `key` (const std::string &): n/a
   - `depth` (int): n/a
 
 #### `int route(const std::string &key) const`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:56
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:61
 - Brief: Route a key to its shard index (deterministic for the same key + ring).
 - Parameters:
   - `key` (const std::string &): n/a
 
 #### `ShardingErrorCode routeWithFallback(const std::string &key, const std::vector< bool > &healthy, int *out_shard) const`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:79
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:84
 - Brief: n/a
 - Parameters:
   - `key` (const std::string &): n/a
@@ -1409,20 +1454,20 @@ Related_Milestone: DOC-WEEKLY-2026-W44
   - `out_shard` (int *): n/a
 
 #### `int shardCount() const noexcept`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:67
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:72
 - Brief: n/a
 - Parameters: none
 
 ### StubMigrationManager
 
 #### `void completeMigration(int shard_id)`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:239
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:244
 - Brief: n/a
 - Parameters:
   - `shard_id` (int): n/a
 
 #### `ShardingErrorCode startMigration(int shard_id)`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:231
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:236
 - Brief: n/a
 - Parameters:
   - `shard_id` (int): n/a
@@ -1494,30 +1539,30 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### StubTwoPhaseCoordinator
 
 #### `ShardingErrorCode abort(const std::string &txn_id)`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:136
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:141
 - Brief: n/a
 - Parameters:
   - `txn_id` (const std::string &): n/a
 
 #### `ShardingErrorCode commit(const std::string &txn_id)`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:120
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:125
 - Brief: n/a
 - Parameters:
   - `txn_id` (const std::string &): n/a
 
 #### `ShardingErrorCode prepare(const std::string &txn_id)`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:110
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:115
 - Brief: n/a
 - Parameters:
   - `txn_id` (const std::string &): n/a
 
 #### `void simulateCoordinatorCrash()`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:150
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:155
 - Brief: Simulate coordinator crash: put in-flight prepared txns into IN_DOUBT.
 - Parameters: none
 
 #### `TxnState stateOf(const std::string &txn_id) const`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:158
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:163
 - Brief: n/a
 - Parameters:
   - `txn_id` (const std::string &): n/a
@@ -1525,35 +1570,35 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### StubWal
 
 #### `ShardingErrorCode append(const std::string &data)`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:188
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:193
 - Brief: n/a
 - Parameters:
   - `data` (const std::string &): n/a
 
 #### `void corruptEntry(std::size_t idx)`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:210
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:215
 - Brief: Inject corruption into an entry for testing.
 - Parameters:
   - `idx` (std::size_t): n/a
 
 #### `const std::vector< WalEntry > & entries() const noexcept`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:219
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:224
 - Brief: n/a
 - Parameters: none
 
 #### `uint64_t lastLsn() const noexcept`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:217
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:222
 - Brief: n/a
 - Parameters: none
 
 #### `ShardingErrorCode replay(std::vector< std::string > *out) const`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:198
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:203
 - Brief: Replay entries in LSN order into output; detects corruption.
 - Parameters:
   - `out` (std::vector< std::string > *): n/a
 
 #### `std::size_t size() const noexcept`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:216
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:221
 - Brief: n/a
 - Parameters: none
 
@@ -1578,7 +1623,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### WalEntry
 
 #### `uint32_t computeCrc(const std::string &d)`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:176
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:181
 - Brief: n/a
 - Parameters:
   - `d` (const std::string &): n/a
@@ -1713,95 +1758,95 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### bench_gossip_config.cpp
 
 #### `Arg(10) -> Arg(50) ->Arg(100) ->Arg(500) ->UseManualTime() ->Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/sharding/bench_gossip_config.cpp`:94
+- Source: `benchmarks/sharding/bench_gossip_config.cpp`:95
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (10): n/a
 
 #### `BENCHMARK(BM_ConfigUpdateSerialization) -> Unit(benchmark::kNanosecond)`
-- Source: `benchmarks/sharding/bench_gossip_config.cpp`:324
+- Source: `benchmarks/sharding/bench_gossip_config.cpp`:325
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_ConfigUpdateSerialization): n/a
 
 #### `BENCHMARK(BM_ResourceSnapshotSerialization) -> Unit(benchmark::kNanosecond)`
-- Source: `benchmarks/sharding/bench_gossip_config.cpp`:350
+- Source: `benchmarks/sharding/bench_gossip_config.cpp`:351
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_ResourceSnapshotSerialization): n/a
 
 #### `BENCHMARK(BM_VectorClockIncrement) -> Unit(benchmark::kNanosecond)`
-- Source: `benchmarks/sharding/bench_gossip_config.cpp`:117
+- Source: `benchmarks/sharding/bench_gossip_config.cpp`:118
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_VectorClockIncrement): n/a
 
 #### `BENCHMARK_DEFINE_F(GossipConfigBenchmarkFixture, BroadcastLatency)(benchmark`
-- Source: `benchmarks/sharding/bench_gossip_config.cpp`:64
+- Source: `benchmarks/sharding/bench_gossip_config.cpp`:65
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GossipConfigBenchmarkFixture): n/a
   - `<unnamed>` (BroadcastLatency): n/a
 
 #### `BENCHMARK_DEFINE_F(GossipConfigBenchmarkFixture, ConflictResolution)(benchmark`
-- Source: `benchmarks/sharding/bench_gossip_config.cpp`:179
+- Source: `benchmarks/sharding/bench_gossip_config.cpp`:180
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GossipConfigBenchmarkFixture): n/a
   - `<unnamed>` (ConflictResolution): n/a
 
 #### `BENCHMARK_DEFINE_F(GossipConfigBenchmarkFixture, MessageHandling)(benchmark`
-- Source: `benchmarks/sharding/bench_gossip_config.cpp`:252
+- Source: `benchmarks/sharding/bench_gossip_config.cpp`:253
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GossipConfigBenchmarkFixture): n/a
   - `<unnamed>` (MessageHandling): n/a
 
 #### `BENCHMARK_DEFINE_F(GossipConfigBenchmarkFixture, ResourceSnapshotPublish)(benchmark`
-- Source: `benchmarks/sharding/bench_gossip_config.cpp`:395
+- Source: `benchmarks/sharding/bench_gossip_config.cpp`:396
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GossipConfigBenchmarkFixture): n/a
   - `<unnamed>` (ResourceSnapshotPublish): n/a
 
 #### `BENCHMARK_DEFINE_F(GossipConfigBenchmarkFixture, ScalabilityTest)(benchmark`
-- Source: `benchmarks/sharding/bench_gossip_config.cpp`:356
+- Source: `benchmarks/sharding/bench_gossip_config.cpp`:357
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GossipConfigBenchmarkFixture): n/a
   - `<unnamed>` (ScalabilityTest): n/a
 
 #### `BENCHMARK_MAIN()`
-- Source: `benchmarks/sharding/bench_gossip_config.cpp`:438
+- Source: `benchmarks/sharding/bench_gossip_config.cpp`:439
 - Brief: n/a
 - Parameters: none
 
 #### `void BM_ConfigUpdateSerialization(benchmark::State &state)`
-- Source: `benchmarks/sharding/bench_gossip_config.cpp`:303
+- Source: `benchmarks/sharding/bench_gossip_config.cpp`:304
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_ResourceSnapshotSerialization(benchmark::State &state)`
-- Source: `benchmarks/sharding/bench_gossip_config.cpp`:326
+- Source: `benchmarks/sharding/bench_gossip_config.cpp`:327
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_VectorClockCompare(benchmark::State &state)`
-- Source: `benchmarks/sharding/bench_gossip_config.cpp`:148
+- Source: `benchmarks/sharding/bench_gossip_config.cpp`:149
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_VectorClockIncrement(benchmark::State &state)`
-- Source: `benchmarks/sharding/bench_gossip_config.cpp`:105
+- Source: `benchmarks/sharding/bench_gossip_config.cpp`:106
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_VectorClockMerge(benchmark::State &state)`
-- Source: `benchmarks/sharding/bench_gossip_config.cpp`:119
+- Source: `benchmarks/sharding/bench_gossip_config.cpp`:120
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
@@ -1858,54 +1903,54 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### bench_shard_resource_manager.cpp
 
 #### `Arg(10) -> Arg(50) ->Arg(100) ->Arg(500) ->Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/sharding/bench_shard_resource_manager.cpp`:81
+- Source: `benchmarks/sharding/bench_shard_resource_manager.cpp`:83
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (10): n/a
 
 #### `BENCHMARK(BM_ResourceManager_CalculateHealthScore) -> Unit(benchmark::kNanosecond)`
-- Source: `benchmarks/sharding/bench_shard_resource_manager.cpp`:127
+- Source: `benchmarks/sharding/bench_shard_resource_manager.cpp`:129
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_ResourceManager_CalculateHealthScore): n/a
 
 #### `BENCHMARK(BM_ResourceManager_CanAcceptQuery) -> Unit(benchmark::kNanosecond)`
-- Source: `benchmarks/sharding/bench_shard_resource_manager.cpp`:52
+- Source: `benchmarks/sharding/bench_shard_resource_manager.cpp`:54
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_ResourceManager_CanAcceptQuery): n/a
 
 #### `BENCHMARK(BM_ResourceManager_GetSnapshot) -> Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/sharding/bench_shard_resource_manager.cpp`:30
+- Source: `benchmarks/sharding/bench_shard_resource_manager.cpp`:32
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_ResourceManager_GetSnapshot): n/a
 
 #### `BENCHMARK(BM_ResourceManager_SnapshotSerialization) -> Unit(benchmark::kNanosecond)`
-- Source: `benchmarks/sharding/bench_shard_resource_manager.cpp`:146
+- Source: `benchmarks/sharding/bench_shard_resource_manager.cpp`:148
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (BM_ResourceManager_SnapshotSerialization): n/a
 
 #### `BENCHMARK_MAIN()`
-- Source: `benchmarks/sharding/bench_shard_resource_manager.cpp`:148
+- Source: `benchmarks/sharding/bench_shard_resource_manager.cpp`:150
 - Brief: n/a
 - Parameters: none
 
 #### `void BM_ResourceManager_CalculateHealthScore(benchmark::State &state)`
-- Source: `benchmarks/sharding/bench_shard_resource_manager.cpp`:111
+- Source: `benchmarks/sharding/bench_shard_resource_manager.cpp`:113
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_ResourceManager_CanAcceptQuery(benchmark::State &state)`
-- Source: `benchmarks/sharding/bench_shard_resource_manager.cpp`:32
+- Source: `benchmarks/sharding/bench_shard_resource_manager.cpp`:34
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_ResourceManager_GetHealthyPeers(benchmark::State &state)`
-- Source: `benchmarks/sharding/bench_shard_resource_manager.cpp`:84
+- Source: `benchmarks/sharding/bench_shard_resource_manager.cpp`:86
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
@@ -1917,13 +1962,13 @@ Related_Milestone: DOC-WEEKLY-2026-W44
   - `state` (benchmark::State &): n/a
 
 #### `void BM_ResourceManager_PeerLookup(benchmark::State &state)`
-- Source: `benchmarks/sharding/bench_shard_resource_manager.cpp`:54
+- Source: `benchmarks/sharding/bench_shard_resource_manager.cpp`:56
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_ResourceManager_SnapshotSerialization(benchmark::State &state)`
-- Source: `benchmarks/sharding/bench_shard_resource_manager.cpp`:129
+- Source: `benchmarks/sharding/bench_shard_resource_manager.cpp`:131
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
@@ -1931,59 +1976,59 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### bench_shard_routing.cpp
 
 #### `Arg(10) -> Arg(100) ->Arg(1000) ->Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/sharding/bench_shard_routing.cpp`:136
+- Source: `benchmarks/sharding/bench_shard_routing.cpp`:139
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (10): n/a
 
 #### `Arg(1000) -> Arg(10000) ->Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/sharding/bench_shard_routing.cpp`:272
+- Source: `benchmarks/sharding/bench_shard_routing.cpp`:275
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (1000): n/a
 
 #### `Args({10, 10}) -> Args({10, 100}) ->Args({100, 10}) ->Args({100, 100}) ->Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/sharding/bench_shard_routing.cpp`:201
+- Source: `benchmarks/sharding/bench_shard_routing.cpp`:204
 - Brief: n/a
 - Parameters:
   - `<unnamed>` ({10, 10}): n/a
 
 #### `BENCHMARK_DEFINE_F(ShardRoutingFixture, BatchRouting)(benchmark`
-- Source: `benchmarks/sharding/bench_shard_routing.cpp`:174
+- Source: `benchmarks/sharding/bench_shard_routing.cpp`:177
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ShardRoutingFixture): n/a
   - `<unnamed>` (BatchRouting): n/a
 
 #### `BENCHMARK_DEFINE_F(ShardRoutingFixture, ConsistentHashPerformance)(benchmark`
-- Source: `benchmarks/sharding/bench_shard_routing.cpp`:145
+- Source: `benchmarks/sharding/bench_shard_routing.cpp`:148
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ShardRoutingFixture): n/a
   - `<unnamed>` (ConsistentHashPerformance): n/a
 
 #### `BENCHMARK_DEFINE_F(ShardRoutingFixture, HotShardPattern)(benchmark`
-- Source: `benchmarks/sharding/bench_shard_routing.cpp`:351
+- Source: `benchmarks/sharding/bench_shard_routing.cpp`:354
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ShardRoutingFixture): n/a
   - `<unnamed>` (HotShardPattern): n/a
 
 #### `BENCHMARK_DEFINE_F(ShardRoutingFixture, SingleShardLookup)(benchmark`
-- Source: `benchmarks/sharding/bench_shard_routing.cpp`:116
+- Source: `benchmarks/sharding/bench_shard_routing.cpp`:119
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ShardRoutingFixture): n/a
   - `<unnamed>` (SingleShardLookup): n/a
 
 #### `void BM_ConnectionPoolHitRate(benchmark::State &state)`
-- Source: `benchmarks/sharding/bench_shard_routing.cpp`:211
+- Source: `benchmarks/sharding/bench_shard_routing.cpp`:214
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_DistributionQuality(benchmark::State &state)`
-- Source: `benchmarks/sharding/bench_shard_routing.cpp`:280
+- Source: `benchmarks/sharding/bench_shard_routing.cpp`:283
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
@@ -2058,37 +2103,37 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### bench_sharding_performance.cpp
 
 #### `Arg(1) -> Arg(2) ->Arg(4) ->Arg(8) ->Arg(16) ->Unit(benchmark::kMillisecond) ->UseRealTime()`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1587
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1565
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (1): n/a
 
-#### `Arg(10) -> Arg(20) ->Unit(benchmark::kMillisecond) ->Iterations(200)`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:433
+#### `Arg(10) -> Arg(20) ->Unit(benchmark::kMillisecond) ->UseRealTime() ->Iterations(200)`
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:409
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (10): n/a
 
-#### `Arg(100) -> Arg(150) ->Unit(benchmark::kMicrosecond) ->Iterations(150)`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1402
+#### `Arg(100) -> Arg(150) ->Unit(benchmark::kMicrosecond) ->UseRealTime() ->Iterations(150)`
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1379
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (100): n/a
 
 #### `Arg(128) -> Arg(256) ->Unit(benchmark::kMillisecond) ->Iterations(10)`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:980
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:957
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (128): n/a
 
 #### `Arg(64) -> Arg(128) ->Unit(benchmark::kMillisecond) ->Iterations(40)`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1111
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1088
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (64): n/a
 
 #### `Arg(8) -> Arg(16) ->Unit(benchmark::kMillisecond) ->Iterations(30)`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1037
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1014
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (8): n/a
@@ -2112,37 +2157,37 @@ Related_Milestone: DOC-WEEKLY-2026-W44
   - `<unnamed>` ({10, 1}): n/a
 
 #### `Args({10000, 100}) -> Args({10000, 500}) ->Args({10000, 1000}) ->Args({100000, 500}) ->Args({100000, 1000}) ->Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:613
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:591
 - Brief: n/a
 - Parameters:
   - `<unnamed>` ({10000, 100}): n/a
 
-#### `Args({10000, 1024}) -> Args({100000, 2048}) ->Unit(benchmark::kMicrosecond) ->Iterations(200)`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:732
+#### `Args({10000, 1024}) -> Args({100000, 2048}) ->Unit(benchmark::kMicrosecond) ->UseRealTime() ->Iterations(200)`
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:710
 - Brief: n/a
 - Parameters:
   - `<unnamed>` ({10000, 1024}): n/a
 
-#### `Args({10000, 256}) -> Args({100000, 1024}) ->Unit(benchmark::kMicrosecond) ->Iterations(200)`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:552
+#### `Args({10000, 256}) -> Args({100000, 1024}) ->Unit(benchmark::kMicrosecond) ->UseRealTime() ->Iterations(200)`
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:529
 - Brief: n/a
 - Parameters:
   - `<unnamed>` ({10000, 256}): n/a
 
-#### `Args({128, 8}) -> Args({512, 16}) ->Args({1024, 24}) ->Unit(benchmark::kMicrosecond) ->Iterations(200)`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:813
+#### `Args({128, 8}) -> Args({512, 16}) ->Args({1024, 24}) ->Unit(benchmark::kMicrosecond) ->UseRealTime() ->Iterations(200)`
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:792
 - Brief: n/a
 - Parameters:
   - `<unnamed>` ({128, 8}): n/a
 
 #### `Args({131072, 8}) -> Args({262144, 8}) ->Unit(benchmark::kMicrosecond) ->Iterations(120)`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:874
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:854
 - Brief: n/a
 - Parameters:
   - `<unnamed>` ({131072, 8}): n/a
 
 #### `Args({3, 10}) -> Args({3, 50}) ->Args({5, 20}) ->Args({10, 10}) ->Unit(benchmark::kNanosecond)`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1491
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1469
 - Brief: n/a
 - Parameters:
   - `<unnamed>` ({3, 10}): n/a
@@ -2162,105 +2207,105 @@ Related_Milestone: DOC-WEEKLY-2026-W44
   - `<unnamed>` (CoLocatedJoinSimulation): n/a
 
 #### `BENCHMARK_DEFINE_F(GossipOverheadFixture, FanoutSelection)(benchmark`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1242
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1219
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GossipOverheadFixture): n/a
   - `<unnamed>` (FanoutSelection): n/a
 
 #### `BENCHMARK_DEFINE_F(GossipOverheadFixture, MessageSerialization)(benchmark`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1220
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1197
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GossipOverheadFixture): n/a
   - `<unnamed>` (MessageSerialization): n/a
 
 #### `BENCHMARK_DEFINE_F(GossipOverheadFixture, TopologyPropagation100Nodes)(benchmark`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1327
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1304
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GossipOverheadFixture): n/a
   - `<unnamed>` (TopologyPropagation100Nodes): n/a
 
 #### `BENCHMARK_DEFINE_F(GossipOverheadFixture, VersionVectorMerge)(benchmark`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1286
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1263
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (GossipOverheadFixture): n/a
   - `<unnamed>` (VersionVectorMerge): n/a
 
 #### `BENCHMARK_DEFINE_F(MultiDCRoutingFixture, CrossDCLatencySimulation)(benchmark`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1497
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1475
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MultiDCRoutingFixture): n/a
   - `<unnamed>` (CrossDCLatencySimulation): n/a
 
 #### `BENCHMARK_DEFINE_F(MultiDCRoutingFixture, DCProximityRouting)(benchmark`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1465
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1443
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MultiDCRoutingFixture): n/a
   - `<unnamed>` (DCProximityRouting): n/a
 
 #### `BENCHMARK_DEFINE_F(RebalancingFixture, AntiEntropyScanThroughput)(benchmark`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:819
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:799
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RebalancingFixture): n/a
   - `<unnamed>` (AntiEntropyScanThroughput): n/a
 
 #### `BENCHMARK_DEFINE_F(RebalancingFixture, BatchDeserializationThroughput)(benchmark`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:620
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:598
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RebalancingFixture): n/a
   - `<unnamed>` (BatchDeserializationThroughput): n/a
 
 #### `BENCHMARK_DEFINE_F(RebalancingFixture, BatchSerializationThroughput)(benchmark`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:588
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:566
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RebalancingFixture): n/a
   - `<unnamed>` (BatchSerializationThroughput): n/a
 
 #### `BENCHMARK_DEFINE_F(RebalancingFixture, GpuReedSolomonThroughput)(benchmark`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:971
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:951
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RebalancingFixture): n/a
   - `<unnamed>` (GpuReedSolomonThroughput): n/a
 
 #### `BENCHMARK_DEFINE_F(RebalancingFixture, RebalancerDecisionCycle)(benchmark`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:737
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:716
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RebalancingFixture): n/a
   - `<unnamed>` (RebalancerDecisionCycle): n/a
 
 #### `BENCHMARK_DEFINE_F(RebalancingFixture, ReplicaCatchupThroughput)(benchmark`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1116
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1093
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RebalancingFixture): n/a
   - `<unnamed>` (ReplicaCatchupThroughput): n/a
 
 #### `BENCHMARK_DEFINE_F(RebalancingFixture, SnapshotCompressionRatioZstdL3)(benchmark`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1042
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1019
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RebalancingFixture): n/a
   - `<unnamed>` (SnapshotCompressionRatioZstdL3): n/a
 
 #### `BENCHMARK_DEFINE_F(RebalancingFixture, SnapshotTransfer1GB)(benchmark`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:985
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:962
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RebalancingFixture): n/a
   - `<unnamed>` (SnapshotTransfer1GB): n/a
 
 #### `BENCHMARK_DEFINE_F(RebalancingFixture, WriteLatencyDuringMigration)(benchmark`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:661
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:639
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RebalancingFixture): n/a
@@ -2274,14 +2319,14 @@ Related_Milestone: DOC-WEEKLY-2026-W44
   - `<unnamed>` (ScatterGatherLatency): n/a
 
 #### `BENCHMARK_DEFINE_F(ShardSplitDowntimeFixture, ZeroDowntimeReadAvailability)(benchmark`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:477
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:454
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ShardSplitDowntimeFixture): n/a
   - `<unnamed>` (ZeroDowntimeReadAvailability): n/a
 
 #### `void BM_ConcurrentShardAccess(benchmark::State &state)`
-- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1540
+- Source: `benchmarks/sharding/bench_sharding_performance.cpp`:1518
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
@@ -2911,115 +2956,251 @@ Related_Milestone: DOC-WEEKLY-2026-W44
   - `table` (const std::string &): n/a
   - `data` (const std::map< std::string, std::string > &): n/a
 
+### test_dis03_routing_contract_focused.cpp
+
+#### `TEST(DIS03RoutingContract, ExactSegmentsHandleZeroMaximumAndFullRing)`
+- Source: `tests/sharding/test_dis03_routing_contract_focused.cpp`:127
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DIS03RoutingContract): n/a
+  - `<unnamed>` (ExactSegmentsHandleZeroMaximumAndFullRing): n/a
+
+#### `TEST(DIS03RoutingContract, HalfOpenSegmentsPreserveClockwiseEndpointOwnership)`
+- Source: `tests/sharding/test_dis03_routing_contract_focused.cpp`:155
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DIS03RoutingContract): n/a
+  - `<unnamed>` (HalfOpenSegmentsPreserveClockwiseEndpointOwnership): n/a
+
+#### `TEST(DIS03RoutingContract, PreservesCurrentPartitionHashVectors)`
+- Source: `tests/sharding/test_dis03_routing_contract_focused.cpp`:17
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DIS03RoutingContract): n/a
+  - `<unnamed>` (PreservesCurrentPartitionHashVectors): n/a
+
+#### `TEST(DIS03RoutingContract, SnapshotMatchesActualRingRouting)`
+- Source: `tests/sharding/test_dis03_routing_contract_focused.cpp`:87
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DIS03RoutingContract): n/a
+  - `<unnamed>` (SnapshotMatchesActualRingRouting): n/a
+
+### test_dis10_real_transport_process_recovery.cpp
+
+#### `TEST(DIS10RealTransportProcessRecovery, LinuxOnly)`
+- Source: `tests/sharding/test_dis10_real_transport_process_recovery.cpp`:1360
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (DIS10RealTransportProcessRecovery): n/a
+  - `<unnamed>` (LinuxOnly): n/a
+
+#### `int main(int argc, char **argv)`
+- Source: `tests/sharding/test_dis10_real_transport_process_recovery.cpp`:1366
+- Brief: n/a
+- Parameters:
+  - `argc` (int): n/a
+  - `argv` (char **): n/a
+
+### test_dis14_async_retry_focused.cpp
+
+#### `TEST(StreamTransferRetryDIS14, AbortBeforeStartIsTerminal)`
+- Source: `tests/sharding/test_dis14_async_retry_focused.cpp`:121
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StreamTransferRetryDIS14): n/a
+  - `<unnamed>` (AbortBeforeStartIsTerminal): n/a
+
+#### `TEST(StreamTransferRetryDIS14, AckForFinalChunkCompletesWithoutRetryDelay)`
+- Source: `tests/sharding/test_dis14_async_retry_focused.cpp`:147
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StreamTransferRetryDIS14): n/a
+  - `<unnamed>` (AckForFinalChunkCompletesWithoutRetryDelay): n/a
+
+#### `TEST(StreamTransferRetryDIS14, DeadlineBoundsScheduledRetryDelay)`
+- Source: `tests/sharding/test_dis14_async_retry_focused.cpp`:199
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StreamTransferRetryDIS14): n/a
+  - `<unnamed>` (DeadlineBoundsScheduledRetryDelay): n/a
+
+#### `TEST(StreamTransferRetryDIS14, OneThousandFailuresUseBoundedWorkers)`
+- Source: `tests/sharding/test_dis14_async_retry_focused.cpp`:225
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StreamTransferRetryDIS14): n/a
+  - `<unnamed>` (OneThousandFailuresUseBoundedWorkers): n/a
+
+#### `TEST(StreamTransferRetryDIS14, RetriesTransientStagingFailureWithoutBlockingWorker)`
+- Source: `tests/sharding/test_dis14_async_retry_focused.cpp`:91
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StreamTransferRetryDIS14): n/a
+  - `<unnamed>` (RetriesTransientStagingFailureWithoutBlockingWorker): n/a
+
+#### `TEST(StreamTransferRetryDIS14, StopsAfterConfiguredRetryLimit)`
+- Source: `tests/sharding/test_dis14_async_retry_focused.cpp`:175
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StreamTransferRetryDIS14): n/a
+  - `<unnamed>` (StopsAfterConfiguredRetryLimit): n/a
+
+### test_raft_proposal_recovery_focused.cpp
+
+#### `TEST_F(RaftProposalRecoveryTest, HeartbeatCatchesUpLaggingDurableFollower)`
+- Source: `tests/sharding/test_raft_proposal_recovery_focused.cpp`:160
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RaftProposalRecoveryTest): n/a
+  - `<unnamed>` (HeartbeatCatchesUpLaggingDurableFollower): n/a
+
+#### `TEST_F(RaftProposalRecoveryTest, IdenticalCommandAfterQuorumRecoveryGetsDistinctEntry)`
+- Source: `tests/sharding/test_raft_proposal_recovery_focused.cpp`:62
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RaftProposalRecoveryTest): n/a
+  - `<unnamed>` (IdenticalCommandAfterQuorumRecoveryGetsDistinctEntry): n/a
+
+#### `TEST_F(RaftProposalRecoveryTest, NewCurrentTermEntryAdvancesRetainedPrefix)`
+- Source: `tests/sharding/test_raft_proposal_recovery_focused.cpp`:125
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RaftProposalRecoveryTest): n/a
+  - `<unnamed>` (NewCurrentTermEntryAdvancesRetainedPrefix): n/a
+
+#### `TEST_F(RaftProposalRecoveryTest, OversizedMultiNodeCommandIsRejectedBeforeAppend)`
+- Source: `tests/sharding/test_raft_proposal_recovery_focused.cpp`:100
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RaftProposalRecoveryTest): n/a
+  - `<unnamed>` (OversizedMultiNodeCommandIsRejectedBeforeAppend): n/a
+
+### test_shard_transfer_grpc.cpp
+
+#### `TEST(ShardTransferGrpc, ResumesAfterReceiverCrashAndRejectsInvalidTransfers)`
+- Source: `tests/sharding/test_shard_transfer_grpc.cpp`:2649
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ShardTransferGrpc): n/a
+  - `<unnamed>` (ResumesAfterReceiverCrashAndRejectsInvalidTransfers): n/a
+
+#### `int main(int argc, char **argv)`
+- Source: `tests/sharding/test_shard_transfer_grpc.cpp`:2655
+- Brief: n/a
+- Parameters:
+  - `argc` (int): n/a
+  - `argv` (char **): n/a
+
 ### test_sharding_contract_hardening_focused.cpp
 
 #### `TEST(ShardingContract2PC, SCR05_PrepareCommitSucceeds)`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:303
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:308
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ShardingContract2PC): n/a
   - `<unnamed>` (SCR05_PrepareCommitSucceeds): n/a
 
 #### `TEST(ShardingContract2PC, SCR06_PrepareAbortSucceeds)`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:312
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:317
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ShardingContract2PC): n/a
   - `<unnamed>` (SCR06_PrepareAbortSucceeds): n/a
 
 #### `TEST(ShardingContract2PC, SCR07_DoubleCommitIsSafe)`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:320
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:325
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ShardingContract2PC): n/a
   - `<unnamed>` (SCR07_DoubleCommitIsSafe): n/a
 
 #### `TEST(ShardingContract2PC, SCR08_CoordinatorCrashLeavesTxnInDoubt)`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:330
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:335
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ShardingContract2PC): n/a
   - `<unnamed>` (SCR08_CoordinatorCrashLeavesTxnInDoubt): n/a
 
 #### `TEST(ShardingContractError, SCR13_QuorumLossReturnsQuorumLost)`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:393
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:398
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ShardingContractError): n/a
   - `<unnamed>` (SCR13_QuorumLossReturnsQuorumLost): n/a
 
 #### `TEST(ShardingContractError, SCR14_MigrationConflictDetected)`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:405
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:410
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ShardingContractError): n/a
   - `<unnamed>` (SCR14_MigrationConflictDetected): n/a
 
 #### `TEST(ShardingContractError, SCR15_DiagnosticsNonNullOnFailure)`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:415
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:420
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ShardingContractError): n/a
   - `<unnamed>` (SCR15_DiagnosticsNonNullOnFailure): n/a
 
 #### `TEST(ShardingContractError, SCR16_FailClosedClassificationCorrect)`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:430
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:435
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ShardingContractError): n/a
   - `<unnamed>` (SCR16_FailClosedClassificationCorrect): n/a
 
 #### `TEST(ShardingContractRouting, SCR01_ConsistentHashStability)`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:248
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:253
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ShardingContractRouting): n/a
   - `<unnamed>` (SCR01_ConsistentHashStability): n/a
 
 #### `TEST(ShardingContractRouting, SCR02_RebalancePreservesExistingEntries)`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:260
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:265
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ShardingContractRouting): n/a
   - `<unnamed>` (SCR02_RebalancePreservesExistingEntries): n/a
 
 #### `TEST(ShardingContractRouting, SCR03_FallbackUnderDegradedTopology)`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:280
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:285
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ShardingContractRouting): n/a
   - `<unnamed>` (SCR03_FallbackUnderDegradedTopology): n/a
 
 #### `TEST(ShardingContractRouting, SCR04_AllShardsUnhealthyReturnsUnavailable)`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:291
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:296
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ShardingContractRouting): n/a
   - `<unnamed>` (SCR04_AllShardsUnhealthyReturnsUnavailable): n/a
 
 #### `TEST(ShardingContractWal, SCR09_AppendOrderingPreserved)`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:343
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:348
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ShardingContractWal): n/a
   - `<unnamed>` (SCR09_AppendOrderingPreserved): n/a
 
 #### `TEST(ShardingContractWal, SCR10_ReplayIsIdempotent)`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:357
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:362
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ShardingContractWal): n/a
   - `<unnamed>` (SCR10_ReplayIsIdempotent): n/a
 
 #### `TEST(ShardingContractWal, SCR11_CorruptionDetectedOnReplay)`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:367
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:372
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ShardingContractWal): n/a
   - `<unnamed>` (SCR11_CorruptionDetectedOnReplay): n/a
 
 #### `TEST(ShardingContractWal, SCR12_CleanWalReplaySucceeds)`
-- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:378
+- Source: `tests/sharding/test_sharding_contract_hardening_focused.cpp`:383
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ShardingContractWal): n/a
@@ -4202,183 +4383,6 @@ Related_Milestone: DOC-WEEKLY-2026-W44
   - `shard_id` (const std::string &): n/a
   - `endpoint` (const std::string &): n/a
 
-### test_sharding_phase5_lora_distribution.cpp
-
-#### `TEST(P5EndToEndTest, L25_FullArtifactReceiptChain)`
-- Source: `tests/sharding/test_sharding_phase5_lora_distribution.cpp`:397
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (P5EndToEndTest): n/a
-  - `<unnamed>` (L25_FullArtifactReceiptChain): n/a
-
-#### `TEST(P5LoRAPackageRefTest, L01_ValidRefPassesIsValid)`
-- Source: `tests/sharding/test_sharding_phase5_lora_distribution.cpp`:66
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (P5LoRAPackageRefTest): n/a
-  - `<unnamed>` (L01_ValidRefPassesIsValid): n/a
-
-#### `TEST(P5LoRAPackageRefTest, L02_EmptyAdapterIdFailsIsValid)`
-- Source: `tests/sharding/test_sharding_phase5_lora_distribution.cpp`:71
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (P5LoRAPackageRefTest): n/a
-  - `<unnamed>` (L02_EmptyAdapterIdFailsIsValid): n/a
-
-#### `TEST(P5LoRAPackageRefTest, L03_ShortContentHashFailsIsValid)`
-- Source: `tests/sharding/test_sharding_phase5_lora_distribution.cpp`:77
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (P5LoRAPackageRefTest): n/a
-  - `<unnamed>` (L03_ShortContentHashFailsIsValid): n/a
-
-#### `TEST(P5SnapshotRecoveryTest, L23_TakeSnapshotCapturesConfirmedReceipts)`
-- Source: `tests/sharding/test_sharding_phase5_lora_distribution.cpp`:353
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (P5SnapshotRecoveryTest): n/a
-  - `<unnamed>` (L23_TakeSnapshotCapturesConfirmedReceipts): n/a
-
-#### `TEST(P5SnapshotRecoveryTest, L24_GetRecoveryOrderReturnsPostSnapshotReceipts)`
-- Source: `tests/sharding/test_sharding_phase5_lora_distribution.cpp`:371
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (P5SnapshotRecoveryTest): n/a
-  - `<unnamed>` (L24_GetRecoveryOrderReturnsPostSnapshotReceipts): n/a
-
-#### `TEST_F(P5DistributionManagerTest, L17_DistributeArtifactReturnsPendingStatus)`
-- Source: `tests/sharding/test_sharding_phase5_lora_distribution.cpp`:275
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (P5DistributionManagerTest): n/a
-  - `<unnamed>` (L17_DistributeArtifactReturnsPendingStatus): n/a
-
-#### `TEST_F(P5DistributionManagerTest, L18_ConfirmReceiptTransitionsToConfirmed)`
-- Source: `tests/sharding/test_sharding_phase5_lora_distribution.cpp`:287
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (P5DistributionManagerTest): n/a
-  - `<unnamed>` (L18_ConfirmReceiptTransitionsToConfirmed): n/a
-
-#### `TEST_F(P5DistributionManagerTest, L19_MarkFailedTransitionsToFailed)`
-- Source: `tests/sharding/test_sharding_phase5_lora_distribution.cpp`:299
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (P5DistributionManagerTest): n/a
-  - `<unnamed>` (L19_MarkFailedTransitionsToFailed): n/a
-
-#### `TEST_F(P5DistributionManagerTest, L20_RecoverDistributionCreatesNewEvent)`
-- Source: `tests/sharding/test_sharding_phase5_lora_distribution.cpp`:309
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (P5DistributionManagerTest): n/a
-  - `<unnamed>` (L20_RecoverDistributionCreatesNewEvent): n/a
-
-#### `TEST_F(P5DistributionManagerTest, L21_RecoverNonFailedReturnNullopt)`
-- Source: `tests/sharding/test_sharding_phase5_lora_distribution.cpp`:329
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (P5DistributionManagerTest): n/a
-  - `<unnamed>` (L21_RecoverNonFailedReturnNullopt): n/a
-
-#### `TEST_F(P5DistributionManagerTest, L22_DistributeToAllShardsCreatesReceiptPerShard)`
-- Source: `tests/sharding/test_sharding_phase5_lora_distribution.cpp`:336
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (P5DistributionManagerTest): n/a
-  - `<unnamed>` (L22_DistributeToAllShardsCreatesReceiptPerShard): n/a
-
-#### `TEST_F(P5DistributionStoreTest, L04_StoreAndRetrieveReceipt)`
-- Source: `tests/sharding/test_sharding_phase5_lora_distribution.cpp`:111
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (P5DistributionStoreTest): n/a
-  - `<unnamed>` (L04_StoreAndRetrieveReceipt): n/a
-
-#### `TEST_F(P5DistributionStoreTest, L05_StoreReceiptIdempotent)`
-- Source: `tests/sharding/test_sharding_phase5_lora_distribution.cpp`:120
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (P5DistributionStoreTest): n/a
-  - `<unnamed>` (L05_StoreReceiptIdempotent): n/a
-
-#### `TEST_F(P5DistributionStoreTest, L06_GetReceiptMissingReturnsNullopt)`
-- Source: `tests/sharding/test_sharding_phase5_lora_distribution.cpp`:128
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (P5DistributionStoreTest): n/a
-  - `<unnamed>` (L06_GetReceiptMissingReturnsNullopt): n/a
-
-#### `TEST_F(P5DistributionStoreTest, L07_UpdateReceiptStatusToConfirmed)`
-- Source: `tests/sharding/test_sharding_phase5_lora_distribution.cpp`:132
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (P5DistributionStoreTest): n/a
-  - `<unnamed>` (L07_UpdateReceiptStatusToConfirmed): n/a
-
-#### `TEST_F(P5DistributionStoreTest, L08_ListReceiptsForShardFiltered)`
-- Source: `tests/sharding/test_sharding_phase5_lora_distribution.cpp`:144
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (P5DistributionStoreTest): n/a
-  - `<unnamed>` (L08_ListReceiptsForShardFiltered): n/a
-
-#### `TEST_F(P5DistributionStoreTest, L09_StoreAndRetrieveSnapshot)`
-- Source: `tests/sharding/test_sharding_phase5_lora_distribution.cpp`:161
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (P5DistributionStoreTest): n/a
-  - `<unnamed>` (L09_StoreAndRetrieveSnapshot): n/a
-
-#### `TEST_F(P5DistributionStoreTest, L10_CountReceiptsSinceSnapshot)`
-- Source: `tests/sharding/test_sharding_phase5_lora_distribution.cpp`:178
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (P5DistributionStoreTest): n/a
-  - `<unnamed>` (L10_CountReceiptsSinceSnapshot): n/a
-
-#### `TEST_F(P5MerkleProofTest, L11_SingleArtifactRootIsDeterministic)`
-- Source: `tests/sharding/test_sharding_phase5_lora_distribution.cpp`:206
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (P5MerkleProofTest): n/a
-  - `<unnamed>` (L11_SingleArtifactRootIsDeterministic): n/a
-
-#### `TEST_F(P5MerkleProofTest, L12_MultipleArtifactRootDeterministic)`
-- Source: `tests/sharding/test_sharding_phase5_lora_distribution.cpp`:214
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (P5MerkleProofTest): n/a
-  - `<unnamed>` (L12_MultipleArtifactRootDeterministic): n/a
-
-#### `TEST_F(P5MerkleProofTest, L13_DifferentArtifactsProduceDifferentRoots)`
-- Source: `tests/sharding/test_sharding_phase5_lora_distribution.cpp`:225
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (P5MerkleProofTest): n/a
-  - `<unnamed>` (L13_DifferentArtifactsProduceDifferentRoots): n/a
-
-#### `TEST_F(P5MerkleProofTest, L14_GenerateProofForExistingArtifact)`
-- Source: `tests/sharding/test_sharding_phase5_lora_distribution.cpp`:231
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (P5MerkleProofTest): n/a
-  - `<unnamed>` (L14_GenerateProofForExistingArtifact): n/a
-
-#### `TEST_F(P5MerkleProofTest, L15_GenerateProofMissingAdapterReturnsNullopt)`
-- Source: `tests/sharding/test_sharding_phase5_lora_distribution.cpp`:244
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (P5MerkleProofTest): n/a
-  - `<unnamed>` (L15_GenerateProofMissingAdapterReturnsNullopt): n/a
-
-#### `TEST_F(P5MerkleProofTest, L16_VerifyProofRoundTrip)`
-- Source: `tests/sharding/test_sharding_phase5_lora_distribution.cpp`:249
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (P5MerkleProofTest): n/a
-  - `<unnamed>` (L16_VerifyProofRoundTrip): n/a
-
 ### test_sharding_repair.cpp
 
 #### `TEST(AutoRecoveryManagerRepairTest, WithEngineRepairDocumentEnqueuesJob)`
@@ -5423,6 +5427,45 @@ Related_Milestone: DOC-WEEKLY-2026-W44
   - `<unnamed>` (Wave1CriticalClosure): n/a
   - `<unnamed>` (UNI_02_ResetRestoresDeterministicBaseline): n/a
 
+### test_stream_session_transport_focused.cpp
+
+#### `TEST(StreamSessionTransport, ConfiguredPrepareCallbackAllowsInitialization)`
+- Source: `tests/sharding/test_stream_session_transport_focused.cpp`:23
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StreamSessionTransport): n/a
+  - `<unnamed>` (ConfiguredPrepareCallbackAllowsInitialization): n/a
+
+#### `TEST(StreamSessionTransport, MissingCallbackFailsClosed)`
+- Source: `tests/sharding/test_stream_session_transport_focused.cpp`:10
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StreamSessionTransport): n/a
+  - `<unnamed>` (MissingCallbackFailsClosed): n/a
+
+#### `TEST(StreamSessionTransport, PrepareExceptionFailsClosed)`
+- Source: `tests/sharding/test_stream_session_transport_focused.cpp`:54
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StreamSessionTransport): n/a
+  - `<unnamed>` (PrepareExceptionFailsClosed): n/a
+
+#### `TEST(StreamSessionTransport, RejectedPrepareFailsClosed)`
+- Source: `tests/sharding/test_stream_session_transport_focused.cpp`:41
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StreamSessionTransport): n/a
+  - `<unnamed>` (RejectedPrepareFailsClosed): n/a
+
+### test_two_phase_commit_participant_wal.cpp
+
+#### `int main(int argc, char **argv)`
+- Source: `tests/sharding/test_two_phase_commit_participant_wal.cpp`:198
+- Brief: n/a
+- Parameters:
+  - `argc` (int): n/a
+  - `argv` (char **): n/a
+
 ### themis::bench::srg
 
 #### `Arg(1024) -> Repetitions(kShardRepetitions) ->ReportAggregatesOnly(true) ->Unit(benchmark::kMicrosecond)`
@@ -5568,6 +5611,104 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Return: Return value.
 - Details: requested_nodes Input parameter. Return value. Calls: edition::EditionInfo::Get(), std::to_string(), std::string().
 
+#### `TEST_F(MtlsCancellationTest, AuthenticatedPostHonorsInFlightRequestDeadline)`
+- Source: `tests/sharding/test_mtls_client_cancellation.cpp`:372
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MtlsCancellationTest): n/a
+  - `<unnamed>` (AuthenticatedPostHonorsInFlightRequestDeadline): n/a
+
+#### `TEST_F(MtlsCancellationTest, ClientAbortCancelsSearchAndReleasesHttpWorker)`
+- Source: `tests/sharding/test_mtls_client_cancellation.cpp`:559
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MtlsCancellationTest): n/a
+  - `<unnamed>` (ClientAbortCancelsSearchAndReleasesHttpWorker): n/a
+
+#### `TEST_F(MtlsCancellationTest, ClientWriteHalfCloseStillReceivesResponse)`
+- Source: `tests/sharding/test_mtls_client_cancellation.cpp`:645
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MtlsCancellationTest): n/a
+  - `<unnamed>` (ClientWriteHalfCloseStillReceivesResponse): n/a
+
+#### `TEST_F(MtlsCancellationTest, ConnectionRefusedIsPlainFailureNotCancelOrTimeout)`
+- Source: `tests/sharding/test_mtls_client_cancellation.cpp`:315
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MtlsCancellationTest): n/a
+  - `<unnamed>` (ConnectionRefusedIsPlainFailureNotCancelOrTimeout): n/a
+
+#### `TEST_F(MtlsCancellationTest, PreCancelledRequestFailsWithoutNetworkIo)`
+- Source: `tests/sharding/test_mtls_client_cancellation.cpp`:304
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MtlsCancellationTest): n/a
+  - `<unnamed>` (PreCancelledRequestFailsWithoutNetworkIo): n/a
+
+#### `TEST_F(MtlsCancellationTest, PutAndDeleteHonorInFlightRequestDeadline)`
+- Source: `tests/sharding/test_mtls_client_cancellation.cpp`:356
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MtlsCancellationTest): n/a
+  - `<unnamed>` (PutAndDeleteHonorInFlightRequestDeadline): n/a
+
+#### `TEST_F(MtlsCancellationTest, RealHttpsShardSearchDeadlineReturnsAfterWorkerCleanup)`
+- Source: `tests/sharding/test_mtls_client_cancellation.cpp`:452
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MtlsCancellationTest): n/a
+  - `<unnamed>` (RealHttpsShardSearchDeadlineReturnsAfterWorkerCleanup): n/a
+
+#### `TEST_F(MtlsCancellationTest, RemoteExecutorPropagatesContextForPutDeleteAndBinaryPost)`
+- Source: `tests/sharding/test_mtls_client_cancellation.cpp`:382
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MtlsCancellationTest): n/a
+  - `<unnamed>` (RemoteExecutorPropagatesContextForPutDeleteAndBinaryPost): n/a
+
+#### `TEST_F(MtlsCancellationTest, RemoteExecutorPropagatesContextIntoTransport)`
+- Source: `tests/sharding/test_mtls_client_cancellation.cpp`:327
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MtlsCancellationTest): n/a
+  - `<unnamed>` (RemoteExecutorPropagatesContextIntoTransport): n/a
+
+#### `TEST_F(MtlsCancellationTest, RequestDeadlineAbortsInFlightHandshake)`
+- Source: `tests/sharding/test_mtls_client_cancellation.cpp`:275
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MtlsCancellationTest): n/a
+  - `<unnamed>` (RequestDeadlineAbortsInFlightHandshake): n/a
+
+#### `TEST_F(MtlsCancellationTest, RequestDeadlineAbortsMidResponseAndJoinsHandlers)`
+- Source: `tests/sharding/test_mtls_client_cancellation.cpp`:415
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MtlsCancellationTest): n/a
+  - `<unnamed>` (RequestDeadlineAbortsMidResponseAndJoinsHandlers): n/a
+
+#### `TEST_F(MtlsCancellationTest, RequestDeadlineAbortsMidWriteWithoutDetachedClientWork)`
+- Source: `tests/sharding/test_mtls_client_cancellation.cpp`:433
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MtlsCancellationTest): n/a
+  - `<unnamed>` (RequestDeadlineAbortsMidWriteWithoutDetachedClientWork): n/a
+
+#### `TEST_F(MtlsCancellationTest, StageTimeoutIsReportedAsTimeoutWithoutRequestDeadline)`
+- Source: `tests/sharding/test_mtls_client_cancellation.cpp`:288
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MtlsCancellationTest): n/a
+  - `<unnamed>` (StageTimeoutIsReportedAsTimeoutWithoutRequestDeadline): n/a
+
+#### `TEST_F(MtlsCancellationTest, TokenCancelAbortsInFlightHandshakePromptly)`
+- Source: `tests/sharding/test_mtls_client_cancellation.cpp`:253
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MtlsCancellationTest): n/a
+  - `<unnamed>` (TokenCancelAbortsInFlightHandshakePromptly): n/a
+
 #### `TEST_F(RedundancyConsistencyTest, ConfigRoundTripThroughStrategy)`
 - Source: `tests/sharding/test_redundancy_consistency.cpp`:55
 - Brief: n/a
@@ -5687,13 +5828,6 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Return: Recovery action to be taken.
 - Details: This function is the canonical source of truth for error recovery. All sharding components MUST use this to determine how to handle errors. ec The error code. Recovery action to be taken. Recovery strategies are deterministic and stateless (always return the same action for the same input). Mapping rationale: QUORUM_LOST (1) Strategy: FAIL_CLOSED Rationale: Cannot proceed without quorum; no safe fallback. Recovery: Operator must restore node availability. Details: See QUORUM_LOSS_RUNBOOK.md COORDINATOR_FAILURE (2) Strategy: DEGRADE_READONLY Rationale: Coordinator is essential for writes but not reads. Recovery: Automatic failover to replica or manual restart. Details: Existing writes in-flight may remain in IN_DOUBT state. SHARD_UNAVAILABLE (3) Strategy: RETRY_WITH_BACKOFF Rationale: Transient network partition or temporary unavailability. Recovery: Automatic retry; may succeed when shard recovers. Details: Max 5 attempts with exponential backoff (100ms → 10s). MIGRATION_CONFLICT (4) Strategy: FAIL_CLOSED Rationale: Concurrent migrations to same shard must be serialized. Recovery: Caller must wait for in-flight migration and retry. Details: Lock-based serialization prevents this in normal operation. WAL_CORRUPTION (5) Strategy: RECOVERY_REQUIRED Rationale: Data integrity compromised; manual inspection needed. Recovery: Operator must inspect/repair WAL before resuming. Details: Automatic recovery is unsafe (data loss risk). CONSENSUS_TIMEOUT (6) Strategy: TIMEOUT_AND_ABORT Rationale: Operation timed out; abort to unblock client. Recovery: Client may retry; consensus layer may eventually succeed. Details: Bounded timeout prevents indefinite hangs. TRANSACTION_IN_DOUBT (7) Strategy: TIMEOUT_AND_ABORT Rationale: 2PC coordinator crashed; must await recovery. Recovery: Automatic coordinator recovery resolves in-doubt txns. Details: Participant blocks conflicting writes until resolved. ROUTING_RING_INVALID (8) Strategy: FAIL_CLOSED Rationale: Routing configuration is corrupted; cannot proceed safely. Recovery: Operator must repair topology/shard configuration. Details: Automatic fallback would mask consistency issues. MIGRATION_FAULT (9) Strategy: ROLLBACK_AUTOMATIC Rationale: Partial migration; must revert to safe state. Recovery: Automatic rollback restores previous shard assignment. Details: Rollback is idempotent (can be replayed safely). RING_EMPTY (10) Strategy: FAIL_CLOSED Rationale: No shards available; cannot route any request. Recovery: Operator must add shards to cluster. Details: Automatic degradation would route to nowhere. SHARD_INDEX_OUT_OF_RANGE (11) Strategy: FAIL_CLOSED Rationale: Configuration error (shard index > kMaxShards). Recovery: Operator must correct shard index. Details: Automatic fallback would hide configuration bugs. INTERNAL_ERROR (12) Strategy: RECOVERY_REQUIRED Rationale: Unclassified internal error; nature unknown. Recovery: Operator must inspect logs and diagnose. Details: Automatic handling unsafe without understanding error.
 
-#### `bool hammingCovers(uint32_t j, uint32_t p) noexcept`
-- Source: `src/sharding/redundancy_strategy.cpp`:1396
-- Brief: n/a
-- Parameters:
-  - `j` (uint32_t): n/a
-  - `p` (uint32_t): n/a
-
 #### `bool initializeAzureProvider(const std::string &account_name, const std::string &container, const std::string &connection_string)`
 - Source: `src/sharding/cloud_sdk_integration.cpp`:638
 - Brief: Initialize Azure Provider.
@@ -5760,7 +5894,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Check if S3 provider is available (AWS SDK linked) true if AWS SDK for C++ is compiled in True when the operation succeeds. Implements isS3ProviderAvailable without additional internal calls.
 
 #### `bool isShardingFailClosedCode(ShardingErrorCode ec) noexcept`
-- Source: `include/sharding/sharding_api_contract.h`:204
+- Source: `include/sharding/sharding_api_contract.h`:210
 - Brief: Returns true when the given error code mandates fail-closed behaviour.
 - Parameters:
   - `ec` (ShardingErrorCode): n/a
@@ -5773,31 +5907,36 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Return: True when the operation succeeds.
 - Details: endpoint Input parameter. True when the operation succeeds. Calls: empty(), rfind().
 
-#### `std::shared_ptr< IArtifactMerkleProofEngine > makeDefaultMerkleProofEngine()`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:770
-- Brief: Create the default Merkle proof engine.
-- Parameters: none
-- Return: Return value.
-- Details: Make Default Merkle Proof Engine. Return value. Implements makeDefaultMerkleProofEngine without additional internal calls.
-
-#### `std::shared_ptr< IAdapterDistributionStore > makeInMemoryDistributionStore()`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:761
-- Brief: Create an in-memory distribution store suitable for tests and single-node use.
-- Parameters: none
-- Return: Return value.
-- Details: Make In Memory Distribution Store. Return value. Implements makeInMemoryDistributionStore without additional internal calls.
-
-#### `std::shared_ptr< ILoRADistributionManager > makeLoRADistributionManager(std::shared_ptr< IAdapterDistributionStore > store=nullptr, std::shared_ptr< IArtifactMerkleProofEngine > proof_engine=nullptr)`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:781
-- Brief: Create a distribution manager backed by the given store and proof engine.
+#### `AutoRebalancer::MigrationExecutor makeShardTransferExecutor(std::function< ShardRangeExport(const AutoRebalancer::MigrationRequest &)> open_export)`
+- Source: `include/sharding/shard_transfer_executor.h`:32
+- Brief: Bind the rebalance executor to verified gRPC staging, not cutover.
 - Parameters:
-  - `store` (std::shared_ptr< IAdapterDistributionStore >): Input parameter.
-  - `proof_engine` (std::shared_ptr< IArtifactMerkleProofEngine >): Input parameter.
-- Return: Return value.
-- Details: Make Lo RADistribution Manager. store Receipt/snapshot backend (nullptr → fresh in-memory store). proof_engine Merkle engine (nullptr → DefaultMerkleProofEngine). store Input parameter. proof_engine Input parameter. Return value. Calls: makeInMemoryDistributionStore(), std::move().
+  - `open_export` (std::function< ShardRangeExport(const AutoRebalancer::MigrationRequest &)>): Trusted storage/control-plane adapter. It must authorize the approved operator request, resolve a current durable assignment that explicitly binds this operation to its migration ID, source, destination, range and epoch, then open the immutable snapshot at the manifest watermark. The migration ID need not equal the operation ID. The result must remain readable for the call and reproducible across retry, or require a fresh assignment after loss of the source snapshot.
+- Return: An executor reporting at most TRANSFER_VERIFIED. It never writes topology or makes staging visible to normal database reads.
+- Throws:
+  - std::invalid_argument: if the export adapter is empty.
+- Details: open_export Trusted storage/control-plane adapter. It must authorize the approved operator request, resolve a current durable assignment that explicitly binds this operation to its migration ID, source, destination, range and epoch, then open the immutable snapshot at the manifest watermark. The migration ID need not equal the operation ID. The result must remain readable for the call and reproducible across retry, or require a fresh assignment after loss of the source snapshot. An executor reporting at most TRANSFER_VERIFIED. It never writes topology or makes staging visible to normal database reads. std::invalid_argument if the export adapter is empty. The executor may run concurrently and the adapter must bound its I/O.
+
+#### `ShardRangeSnapshot materializeShardRangeSnapshot(ShardTransferManifest assignment, const std::function< void(const std::function< void(uint64_t token, std::string_view key, std::string_view value)> &)> &scan)`
+- Source: `include/sharding/shard_range_snapshot.h`:37
+- Brief: Materialize a bounded canonical export from an already pinned storage snapshot.
+- Parameters:
+  - `assignment` (ShardTransferManifest): ID, shards, ascending half-open token range, epoch and storage watermark. Integrity fields are computed, not taken from the input.
+  - `scan` (const std::function< void(const std::function< void(uint64_t token, std::string_view key, std::string_view value)> &)> &): Synchronously visit only storage-owned live logical records in the range at that watermark, once each, in strictly increasing bytewise key order. Tokens must be computed using the authoritative routing domain. The visitor copies each record; views need only last for that call.
+- Return: Immutable manifest and concurrent-safe indexed reader. Out-of-range reads throw std::out_of_range. Empty scans produce an explicit empty manifest.
+- Throws:
+  - std::invalid_argument: for invalid metadata, an out-of-range token or invalid key order; std::length_error above 64 MiB of encoded records. Storage and digest errors propagate; no partial export is returned.
+- Details: assignment ID, shards, ascending half-open token range, epoch and storage watermark. Integrity fields are computed, not taken from the input. scan Synchronously visit only storage-owned live logical records in the range at that watermark, once each, in strictly increasing bytewise key order. Tokens must be computed using the authoritative routing domain. The visitor copies each record; views need only last for that call. Immutable manifest and concurrent-safe indexed reader. Out-of-range reads throw std::out_of_range. Empty scans produce an explicit empty manifest. std::invalid_argument for invalid metadata, an out-of-range token or invalid key order; std::length_error above 64 MiB of encoded records. Storage and digest errors propagate; no partial export is returned. Internal storage API. Each record is encoded as unsigned big-endian 32-bit key size, 32-bit value size, key bytes, value bytes. Chunk boundaries may split records. This does not quiesce writes or publish data.
+
+#### `ShardRangeSnapshot materializeShardRangeSnapshot(ShardTransferManifest assignment, const std::function< void(const std::function< void(uint64_t, std::string_view, std::string_view)> &)> &scan)`
+- Source: `src/sharding/shard_transfer_store.cpp`:200
+- Brief: n/a
+- Parameters:
+  - `assignment` (ShardTransferManifest): n/a
+  - `scan` (const std::function< void(const std::function< void(uint64_t, std::string_view, std::string_view)> &)> &): n/a
 
 #### `uint64_t mix64(uint64_t x)`
-- Source: `src/sharding/consistent_hash.cpp`:25
+- Source: `src/sharding/consistent_hash.cpp`:150
 - Brief: Mix64.
 - Parameters:
   - `x` (uint64_t): Input parameter.
@@ -5931,13 +6070,13 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: fn Input parameter. Calls: lock(), std::move().
 
 #### `const char * toString(FencingResult r) noexcept`
-- Source: `include/sharding/epoch_fencing.h`:85
+- Source: `include/sharding/epoch_fencing.h`:88
 - Brief: n/a
 - Parameters:
   - `r` (FencingResult): n/a
 
 #### `const char * toString(LeaseState s) noexcept`
-- Source: `include/sharding/epoch_fencing.h`:107
+- Source: `include/sharding/epoch_fencing.h`:111
 - Brief: n/a
 - Parameters:
   - `s` (LeaseState): n/a
@@ -5949,19 +6088,12 @@ Related_Milestone: DOC-WEEKLY-2026-W44
   - `wc` (WriteConcern): n/a
 - Details: Convert WriteConcern to string
 
-### themis::sharding::AdapterDistributionReceipt
-
-#### `bool isConfirmed() const noexcept`
-- Source: `include/sharding/lora_artifact_distribution.h`:165
+#### `void validateDistributedRecoveryEntry(const themis::transaction::TwoPhaseCommitWALRecovery::RecoveredTransactions &history, const WALEntry &entry)`
+- Source: `src/sharding/distributed_transaction.cpp`:100
 - Brief: n/a
-- Parameters: none
-- Return: true if the receipt has been confirmed by the target shard.
-- Details: true if the receipt has been confirmed by the target shard.
-
-#### `nlohmann::json toJson() const`
-- Source: `include/sharding/lora_artifact_distribution.h`:169
-- Brief: n/a
-- Parameters: none
+- Parameters:
+  - `history` (const themis::transaction::TwoPhaseCommitWALRecovery::RecoveredTransactions &): n/a
+  - `entry` (const WALEntry &): n/a
 
 ### themis::sharding::AdaptiveShardRouter
 
@@ -6410,84 +6542,69 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Brief: n/a
 - Parameters: none
 
-### themis::sharding::ArtifactMerkleProof
-
-#### `bool isValid() const noexcept`
-- Source: `include/sharding/lora_artifact_distribution.h`:270
-- Brief: n/a
-- Parameters: none
-- Return: true if all required proof fields are populated.
-- Details: true if all required proof fields are populated.
-
-#### `nlohmann::json toJson() const`
-- Source: `include/sharding/lora_artifact_distribution.h`:277
-- Brief: n/a
-- Parameters: none
-
 ### themis::sharding::AutoRebalancer
 
-#### `AutoRebalancer(std::shared_ptr< ShardTopology > topology, std::shared_ptr< ShardLoadDetector > load_detector, std::shared_ptr< PrometheusMetrics > metrics, std::shared_ptr< DataMigrator > migrator)`
-- Source: `include/sharding/auto_rebalancer.h`:246
+#### `AutoRebalancer(std::shared_ptr< ShardTopology > topology, std::shared_ptr< ShardLoadDetector > load_detector, std::shared_ptr< PrometheusMetrics > metrics, MigrationExecutor migration_executor)`
+- Source: `include/sharding/auto_rebalancer.h`:260
 - Brief: Construct coordinator with default config.
 - Parameters:
   - `topology` (std::shared_ptr< ShardTopology >): n/a
   - `load_detector` (std::shared_ptr< ShardLoadDetector >): n/a
   - `metrics` (std::shared_ptr< PrometheusMetrics >): n/a
-  - `migrator` (std::shared_ptr< DataMigrator >): n/a
+  - `migration_executor` (MigrationExecutor): n/a
+- Throws:
+  - std::invalid_argument: if the migration executor is empty.
+- Details: std::invalid_argument if the migration executor is empty.
 
-#### `AutoRebalancer(std::shared_ptr< ShardTopology > topology, std::shared_ptr< ShardLoadDetector > load_detector, std::shared_ptr< PrometheusMetrics > metrics, std::shared_ptr< DataMigrator > migrator, const Config &config)`
-- Source: `include/sharding/auto_rebalancer.h`:254
+#### `AutoRebalancer(std::shared_ptr< ShardTopology > topology, std::shared_ptr< ShardLoadDetector > load_detector, std::shared_ptr< PrometheusMetrics > metrics, MigrationExecutor migration_executor, const Config &config)`
+- Source: `include/sharding/auto_rebalancer.h`:270
 - Brief: Construct coordinator with explicit config.
 - Parameters:
   - `topology` (std::shared_ptr< ShardTopology >): n/a
   - `load_detector` (std::shared_ptr< ShardLoadDetector >): n/a
   - `metrics` (std::shared_ptr< PrometheusMetrics >): n/a
-  - `migrator` (std::shared_ptr< DataMigrator >): n/a
+  - `migration_executor` (MigrationExecutor): n/a
   - `config` (const Config &): n/a
+- Throws:
+  - std::invalid_argument: if the migration executor is empty.
+- Details: std::invalid_argument if the migration executor is empty.
 
 #### `bool approveOperation(const std::string &operation_id)`
-- Source: `include/sharding/auto_rebalancer.h`:292
+- Source: `include/sharding/auto_rebalancer.h`:310
 - Brief: Approve Operation.
 - Parameters:
   - `operation_id` (const std::string &): Identifier of the operation.
-- Return: true if approved successfully
-- Details: Approve pending rebalance operation (Only needed if require_manual_approval=true) operation_id Operation to approve true if approved successfully operation_id Identifier of the operation. True when the operation succeeds. Calls: lock(), find(), end(), THEMIS_WARN(), erase(), THEMIS_INFO(), executeRebalance().
+- Return: true if an approved migration was dispatched. Inspect status for its outcome. The call runs the migration executor synchronously.
+- Details: Approve pending rebalance operation (Only needed if require_manual_approval=true) operation_id Operation to approve true if an approved migration was dispatched. Inspect status for its outcome. The call runs the migration executor synchronously. operation_id Identifier of the operation. True when the operation succeeds.
 
 #### `bool canTriggerRebalance() const`
-- Source: `include/sharding/auto_rebalancer.h`:402
+- Source: `include/sharding/auto_rebalancer.h`:428
 - Brief: Return whether policy/cooldown/concurrency limits allow new operation.
 - Parameters: none
 
 #### `bool cancelOperation(const std::string &operation_id)`
-- Source: `include/sharding/auto_rebalancer.h`:299
+- Source: `include/sharding/auto_rebalancer.h`:318
 - Brief: Cancel Operation.
 - Parameters:
   - `operation_id` (const std::string &): Identifier of the operation.
-- Return: true if cancelled successfully
-- Details: Cancel active rebalance operation operation_id Operation to cancel true if cancelled successfully operation_id Identifier of the operation. True when the operation succeeds. Calls: lock(), find(), end(), THEMIS_WARN(), rollback(), THEMIS_INFO(), incrementCounter(), THEMIS_ERROR().
+- Return: true if the pending plan was removed. Dispatched moves cannot be cancelled here; the coordinator cannot roll back authoritative ownership.
+- Details: Cancel a plan before it is dispatched. operation_id Pending plan to cancel true if the pending plan was removed. Dispatched moves cannot be cancelled here; the coordinator cannot roll back authoritative ownership. operation_id Identifier of the operation. True when the operation succeeds.
 
-#### `void cleanupCompletedOperations()`
-- Source: `include/sharding/auto_rebalancer.h`:408
-- Brief: Purge finished operations and update counters/history snapshots.
-- Parameters: none
-- Details: Cleanup Completed Operations. Calls: lock(), getState(), push_back(), std::chrono::system_clock::now(), getProgress(), THEMIS_INFO(), erase(), setGauge().
-
-#### `void evaluateAndExecuteSplits()`
-- Source: `include/sharding/auto_rebalancer.h`:388
+#### `bool evaluateAndExecuteSplits()`
+- Source: `include/sharding/auto_rebalancer.h`:414
 - Brief: Evaluate split policy proposals and dispatch eligible split operations.
 - Parameters: none
 - Details: ───────────────────────────────────────────────────────────────────────────── Hot-shard split evaluation and execution ───────────────────────────────────────────────────────────────────────────── Calls: lock(), evaluate(), empty(), THEMIS_DEBUG(), THEMIS_INFO(), size(), setGauge(), load().
 
-#### `bool executeRebalance(const LoadImbalanceResult::RebalanceRecommendation &recommendation)`
-- Source: `include/sharding/auto_rebalancer.h`:394
-- Brief: Execute one rebalance recommendation end-to-end.
+#### `bool executeRebalance(const std::string &operation_id, std::optional< PlannedOperation > automatic_plan)`
+- Source: `include/sharding/auto_rebalancer.h`:420
+- Brief: n/a
 - Parameters:
-  - `recommendation` (const LoadImbalanceResult::RebalanceRecommendation &): Input parameter.
-- Return: True when the operation succeeds.
-- Details: Execute Rebalance. recommendation Input parameter. True when the operation succeeds. Calls: Tracer::startSpan(), setAttribute(), generateOperationId(), THEMIS_INFO(), signOperation(), empty(), THEMIS_ERROR(), recordError().
+  - `operation_id` (const std::string &): n/a
+  - `automatic_plan` (std::optional< PlannedOperation >): n/a
 
 #### `bool executeSplitProposal(const HotShardSplitPolicy::SplitProposal &proposal)`
-- Source: `include/sharding/auto_rebalancer.h`:390
+- Source: `include/sharding/auto_rebalancer.h`:416
 - Brief: Execute one split proposal by translating it into rebalance operation.
 - Parameters:
   - `proposal` (const HotShardSplitPolicy::SplitProposal &): Input parameter.
@@ -6495,103 +6612,107 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Execute Split Proposal. proposal Input parameter. True when the operation succeeds. Calls: Tracer::startSpan(), setAttribute(), THEMIS_INFO(), lock(), logSecurityEvent(), THEMIS_WARN(), what(), detectImbalance().
 
 #### `std::string generateOperationId() const`
-- Source: `include/sharding/auto_rebalancer.h`:396
+- Source: `include/sharding/auto_rebalancer.h`:422
 - Brief: Generate unique rebalance operation identifier.
 - Parameters: none
 
 #### `std::vector< OperationStatus > getOperationStatuses() const`
-- Source: `include/sharding/auto_rebalancer.h`:305
+- Source: `include/sharding/auto_rebalancer.h`:324
 - Brief: n/a
 - Parameters: none
 - Return: Vector of operation statuses
 - Details: Get status of all operations Vector of operation statuses
 
 #### `nlohmann::json getStatistics() const`
-- Source: `include/sharding/auto_rebalancer.h`:311
+- Source: `include/sharding/auto_rebalancer.h`:330
 - Brief: n/a
 - Parameters: none
 - Return: JSON statistics
 - Details: Get statistics JSON statistics
 
 #### `void handleTopologyChange()`
-- Source: `include/sharding/auto_rebalancer.h`:384
+- Source: `include/sharding/auto_rebalancer.h`:410
 - Brief: Detect and handle automatic rebalancing for topology changes (node join/leave).
 - Parameters: none
 - Details: Handle Topology Change. Calls: getAllShards(), push_back(), size(), THEMIS_WARN(), canTriggerRebalance(), THEMIS_DEBUG(), THEMIS_INFO(), incrementCounter().
 
+#### `bool hasExecutionCapacityLocked() const`
+- Source: `include/sharding/auto_rebalancer.h`:429
+- Brief: n/a
+- Parameters: none
+
 #### `bool isRunning() const`
-- Source: `include/sharding/auto_rebalancer.h`:278
+- Source: `include/sharding/auto_rebalancer.h`:295
 - Brief: n/a
 - Parameters: none
 - Details: Check if rebalancer is running
 
 #### `bool isWithinSafetyLimits(const LoadImbalanceResult &imbalance) const`
-- Source: `include/sharding/auto_rebalancer.h`:404
+- Source: `include/sharding/auto_rebalancer.h`:431
 - Brief: Return whether imbalance recommendations satisfy configured safety limits.
 - Parameters:
   - `imbalance` (const LoadImbalanceResult &): n/a
 
 #### `void monitorLoop()`
-- Source: `include/sharding/auto_rebalancer.h`:380
+- Source: `include/sharding/auto_rebalancer.h`:406
 - Brief: Background monitoring loop driving periodic detection/execution.
 - Parameters: none
-- Details: Monitor Loop. Calls: THEMIS_INFO(), load(), Tracer::startSpan(), lock(), std::chrono::system_clock::now(), cleanupCompletedOperations(), handleTopologyChange(), canTriggerRebalance().
+- Details: Monitor Loop.
 
 #### `void setAuditLogger(std::shared_ptr< themis::utils::AuditLogger > audit_logger)`
-- Source: `include/sharding/auto_rebalancer.h`:323
+- Source: `include/sharding/auto_rebalancer.h`:342
 - Brief: Set Audit Logger.
 - Parameters:
   - `audit_logger` (std::shared_ptr< themis::utils::AuditLogger >): Input parameter.
 - Details: Attach an audit logger for emitting SHARD_SPLIT / SHARD_MERGE compliance events. audit_logger Logger instance (may be nullptr to disable audit) audit_logger Input parameter. Calls: lock(), std::move().
 
 #### `void setSignOperationFn(SignOperationFn fn)`
-- Source: `include/sharding/auto_rebalancer.h`:334
+- Source: `include/sharding/auto_rebalancer.h`:353
 - Brief: Inject a custom signing function for rebalance operations.
 - Parameters:
   - `fn` (SignOperationFn): Input parameter.
 - Details: Set Sign Operation Fn. When set, this function is called instead of the built-in RSA-SHA256 path. Allows production deployments to use HSM, remote KMS, or custom key-stores. Thread-safe: can be called before or after start(). fn Signing callback. Passing nullptr removes the override. fn Input parameter. Calls: lock(), std::move().
 
 #### `void setSplitPolicy(std::shared_ptr< HotShardSplitPolicy > policy)`
-- Source: `include/sharding/auto_rebalancer.h`:317
+- Source: `include/sharding/auto_rebalancer.h`:336
 - Brief: Set Split Policy.
 - Parameters:
   - `policy` (std::shared_ptr< HotShardSplitPolicy >): Input parameter.
 - Details: Attach a HotShardSplitPolicy so the monitor loop also evaluates hot-shard splits. policy Policy instance (may be nullptr to disable) policy Input parameter. Calls: lock(), std::move().
 
 #### `std::string signOperation(const std::string &operation_id) const`
-- Source: `include/sharding/auto_rebalancer.h`:398
+- Source: `include/sharding/auto_rebalancer.h`:424
 - Brief: Sign operation intent using override callback or built-in crypto path.
 - Parameters:
   - `operation_id` (const std::string &): n/a
 
 #### `void start()`
-- Source: `include/sharding/auto_rebalancer.h`:268
+- Source: `include/sharding/auto_rebalancer.h`:284
 - Brief: Start.
 - Parameters: none
 - Details: Start automatic rebalancing monitoring Calls: exchange(), THEMIS_WARN(), THEMIS_INFO(), std::thread(), monitorLoop(), setGauge().
 
 #### `void stop()`
-- Source: `include/sharding/auto_rebalancer.h`:273
+- Source: `include/sharding/auto_rebalancer.h`:290
 - Brief: Stop.
 - Parameters: none
-- Details: Stop automatic rebalancing Calls: exchange(), THEMIS_INFO(), notify_all(), joinable(), themis::utils::joinThreadWithin(), THEMIS_WARN(), setGauge().
+- Details: Stop monitoring and wait for any migration running on the monitor thread. Callers must also finish any concurrent approveOperation calls before destruction.
+
+#### `bool submitRebalance(PlannedOperation plan)`
+- Source: `include/sharding/auto_rebalancer.h`:419
+- Brief: n/a
+- Parameters:
+  - `plan` (PlannedOperation): n/a
 
 #### `bool triggerCheck()`
-- Source: `include/sharding/auto_rebalancer.h`:284
+- Source: `include/sharding/auto_rebalancer.h`:301
 - Brief: Trigger Check.
 - Parameters: none
 - Return: true if rebalance was triggered
 - Details: Manually trigger rebalance check true if rebalance was triggered True when the operation succeeds. Calls: load(), THEMIS_WARN(), THEMIS_INFO(), notify_one().
 
-#### `void updateOperationStatus(const std::string &operation_id, RebalanceState state)`
-- Source: `include/sharding/auto_rebalancer.h`:410
-- Brief: Update one operation status entry in persistent history.
-- Parameters:
-  - `operation_id` (const std::string &): n/a
-  - `state` (RebalanceState): n/a
-
 #### `~AutoRebalancer()`
-- Source: `include/sharding/auto_rebalancer.h`:263
+- Source: `include/sharding/auto_rebalancer.h`:279
 - Brief: Stop monitor thread and active coordination on destruction.
 - Parameters: none
 
@@ -6832,19 +6953,14 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themis::sharding::CauchyReedSolomonCoder
 
 #### `std::vector< std::vector< uint8_t > > buildCauchyMatrix(uint32_t rows, uint32_t cols)`
-- Source: `include/sharding/redundancy_strategy.h`:414
-- Brief: Build Cauchy matrix for erasure coding.
+- Source: `include/sharding/redundancy_strategy.h`:419
+- Brief: n/a
 - Parameters:
-  - `rows` (uint32_t): Input parameter.
-  - `cols` (uint32_t): Input parameter.
-- Return: Return value.
-- Throws:
-  - std::invalid_argument: if an error occurs.
-  - std::runtime_error: if an error occurs.
-- Details: rows Input parameter. cols Input parameter. Return value. std::invalid_argument if an error occurs. std::runtime_error if an error occurs. Calls: matrix(), x(), y(), gf_inv().
+  - `rows` (uint32_t): n/a
+  - `cols` (uint32_t): n/a
 
 #### `std::vector< uint8_t > decode(const std::map< uint32_t, std::vector< uint8_t > > &available_chunks, const std::vector< uint32_t > &missing_indices, uint32_t data_shards, uint32_t parity_shards) override`
-- Source: `include/sharding/redundancy_strategy.h`:405
+- Source: `include/sharding/redundancy_strategy.h`:410
 - Brief: n/a
 - Parameters:
   - `available_chunks` (const std::map< uint32_t, std::vector< uint8_t > > &): n/a
@@ -6853,53 +6969,44 @@ Related_Milestone: DOC-WEEKLY-2026-W44
   - `parity_shards` (uint32_t): n/a
 
 #### `std::vector< std::vector< uint8_t > > encode(const std::vector< uint8_t > &data, uint32_t data_shards, uint32_t parity_shards) override`
-- Source: `include/sharding/redundancy_strategy.h`:399
-- Brief: Encode.
+- Source: `include/sharding/redundancy_strategy.h`:404
+- Brief: n/a
 - Parameters:
-  - `data` (const std::vector< uint8_t > &): Input parameter.
-  - `data_shards` (uint32_t): Input parameter.
-  - `parity_shards` (uint32_t): Input parameter.
-- Return: Return value.
-- Details: data Input parameter. data_shards Input parameter. parity_shards Input parameter. Return value. Calls: size(), std::min(), chunk(), std::memcpy(), data(), push_back(), buildCauchyMatrix(), parity().
+  - `data` (const std::vector< uint8_t > &): n/a
+  - `data_shards` (uint32_t): n/a
+  - `parity_shards` (uint32_t): n/a
 
 #### `uint8_t gf_inv(uint8_t a)`
-- Source: `include/sharding/redundancy_strategy.h`:418
-- Brief: Galois Field inverse using Extended Euclidean algorithm.
+- Source: `include/sharding/redundancy_strategy.h`:423
+- Brief: n/a
 - Parameters:
-  - `a` (uint8_t): Input parameter.
-- Return: Return value.
-- Details: a Input parameter. Return value. Calls: gf_mul().
+  - `a` (uint8_t): n/a
 
 #### `void gf_matrix_mul(const std::vector< std::vector< uint8_t > > &matrix, const std::vector< uint8_t > &vec, std::vector< uint8_t > &result)`
-- Source: `include/sharding/redundancy_strategy.h`:419
-- Brief: Matrix-vector multiplication in GF(2^8).
+- Source: `include/sharding/redundancy_strategy.h`:424
+- Brief: n/a
 - Parameters:
-  - `matrix` (const std::vector< std::vector< uint8_t > > &): Input parameter.
-  - `vec` (const std::vector< uint8_t > &): Input parameter.
-  - `result` (std::vector< uint8_t > &): Input/output parameter.
-- Details: matrix Input parameter. vec Input parameter. result Input/output parameter. Calls: size(), resize(), gf_mul().
+  - `matrix` (const std::vector< std::vector< uint8_t > > &): n/a
+  - `vec` (const std::vector< uint8_t > &): n/a
+  - `result` (std::vector< uint8_t > &): n/a
 
 #### `uint8_t gf_mul(uint8_t a, uint8_t b)`
-- Source: `include/sharding/redundancy_strategy.h`:417
-- Brief: Galois Field (GF(2^8)) multiplication using Russian Peasant algorithm.
+- Source: `include/sharding/redundancy_strategy.h`:422
+- Brief: n/a
 - Parameters:
-  - `a` (uint8_t): Input parameter.
-  - `b` (uint8_t): Input parameter.
-- Return: Return value.
-- Details: a Input parameter. b Input parameter. Return value. Implements gf_mul without additional internal calls.
+  - `a` (uint8_t): n/a
+  - `b` (uint8_t): n/a
 
 #### `bool invertMatrix(std::vector< std::vector< uint8_t > > &matrix)`
-- Source: `include/sharding/redundancy_strategy.h`:424
-- Brief: Gauss-Jordan elimination for matrix inversion in GF(2^8).
+- Source: `include/sharding/redundancy_strategy.h`:429
+- Brief: n/a
 - Parameters:
-  - `matrix` (std::vector< std::vector< uint8_t > > &): Input/output parameter.
-- Return: True when the operation succeeds.
-- Details: matrix Input/output parameter. True when the operation succeeds. Calls: size(), augmented(), std::swap(), gf_inv(), gf_mul().
+  - `matrix` (std::vector< std::vector< uint8_t > > &): n/a
 
 ### themis::sharding::ChunkInfo
 
 #### `std::optional< ChunkInfo > deserialize(const std::vector< uint8_t > &data)`
-- Source: `include/sharding/redundancy_strategy.h`:251
+- Source: `include/sharding/redundancy_strategy.h`:256
 - Brief: Deserialize.
 - Parameters:
   - `data` (const std::vector< uint8_t > &): Input parameter.
@@ -6907,7 +7014,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: data Input parameter. Return value. Implements deserialize without additional internal calls.
 
 #### `std::vector< uint8_t > serialize() const`
-- Source: `include/sharding/redundancy_strategy.h`:250
+- Source: `include/sharding/redundancy_strategy.h`:255
 - Brief: n/a
 - Parameters: none
 
@@ -7407,18 +7514,18 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themis::sharding::CollectionRedundancyManager
 
 #### `CollectionRedundancyManager()`
-- Source: `include/sharding/redundancy_strategy.h`:862
+- Source: `include/sharding/redundancy_strategy.h`:871
 - Brief: Construct collection-level redundancy manager.
 - Parameters: none
 
 #### `RedundancyConfig getConfig(const std::string &collection) const`
-- Source: `include/sharding/redundancy_strategy.h`:874
+- Source: `include/sharding/redundancy_strategy.h`:892
 - Brief: Get effective config for collection (default fallback when unset).
 - Parameters:
   - `collection` (const std::string &): n/a
 
 #### `std::shared_ptr< RedundancyStrategy > getStrategy(const std::string &collection)`
-- Source: `include/sharding/redundancy_strategy.h`:877
+- Source: `include/sharding/redundancy_strategy.h`:895
 - Brief: Get lazily-created strategy instance for collection.
 - Parameters:
   - `collection` (const std::string &): Input parameter.
@@ -7426,34 +7533,38 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Get Strategy. collection Input parameter. Return value. Calls: lock(), find(), end().
 
 #### `std::vector< std::string > listCollections() const`
-- Source: `include/sharding/redundancy_strategy.h`:880
+- Source: `include/sharding/redundancy_strategy.h`:898
 - Brief: List collections with explicit configuration overrides.
 - Parameters: none
 
 #### `void removeCollectionConfig(const std::string &collection)`
-- Source: `include/sharding/redundancy_strategy.h`:883
+- Source: `include/sharding/redundancy_strategy.h`:901
 - Brief: Remove collection override and associated cached strategy.
 - Parameters:
   - `collection` (const std::string &): Input parameter.
 - Details: Remove Collection Config. collection Input parameter. Calls: lock(), erase().
 
 #### `void setCollectionConfig(const std::string &collection, const RedundancyConfig &config)`
-- Source: `include/sharding/redundancy_strategy.h`:870
-- Brief: Set or replace per-collection redundancy configuration.
+- Source: `include/sharding/redundancy_strategy.h`:888
+- Brief: Set or replace a collection's redundancy configuration.
 - Parameters:
   - `collection` (const std::string &): Input parameter.
   - `config` (const RedundancyConfig &): Input parameter.
-- Details: Set Collection Config. collection Input parameter. config Input parameter. Calls: lock(), erase().
+- Throws:
+  - std::invalid_argument: if Raft is requested; existing settings remain.
+- Details: Set Collection Config. collection Collection identifier. config Configuration; Raft-backed writes are currently unsupported. std::invalid_argument if Raft is requested; existing settings remain. collection Input parameter. config Input parameter. Calls: lock(), erase().
 
 #### `void setDefaultConfig(const RedundancyConfig &config)`
-- Source: `include/sharding/redundancy_strategy.h`:867
-- Brief: Set default redundancy config used when collection override is absent.
+- Source: `include/sharding/redundancy_strategy.h`:880
+- Brief: Set the default redundancy config used when no collection override exists.
 - Parameters:
   - `config` (const RedundancyConfig &): Input parameter.
-- Details: Set Default Config. config Input parameter. Calls: lock().
+- Throws:
+  - std::invalid_argument: if Raft is requested; the previous default remains.
+- Details: Set Default Config. config Configuration; Raft-backed writes are currently unsupported. std::invalid_argument if Raft is requested; the previous default remains. config Input parameter. Calls: lock().
 
 #### `~CollectionRedundancyManager()`
-- Source: `include/sharding/redundancy_strategy.h`:864
+- Source: `include/sharding/redundancy_strategy.h`:873
 - Brief: Destroy manager and owned strategy instances.
 - Parameters: none
 
@@ -7475,13 +7586,13 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themis::sharding::ConsistentHash
 
 #### `ConsistentHash(int)`
-- Source: `include/sharding/consistent_hash.h`:193
+- Source: `include/sharding/consistent_hash.h`:319
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (int): n/a
 
 #### `void addNode(const std::string &shard_id, const std::string &endpoint, size_t virtual_nodes=150)`
-- Source: `include/sharding/consistent_hash.h`:195
+- Source: `include/sharding/consistent_hash.h`:321
 - Brief: n/a
 - Parameters:
   - `shard_id` (const std::string &): n/a
@@ -7489,23 +7600,23 @@ Related_Milestone: DOC-WEEKLY-2026-W44
   - `virtual_nodes` (size_t): n/a
 
 #### `std::optional< ShardInfo > getNode(const std::string &key) const`
-- Source: `include/sharding/consistent_hash.h`:205
+- Source: `include/sharding/consistent_hash.h`:331
 - Brief: n/a
 - Parameters:
   - `key` (const std::string &): n/a
 
 #### `size_t getShardCount() const`
-- Source: `include/sharding/consistent_hash.h`:221
+- Source: `include/sharding/consistent_hash.h`:347
 - Brief: n/a
 - Parameters: none
 
 #### `size_t getVirtualNodeCount() const`
-- Source: `include/sharding/consistent_hash.h`:222
+- Source: `include/sharding/consistent_hash.h`:348
 - Brief: n/a
 - Parameters: none
 
 #### `void removeNode(const std::string &shard_id)`
-- Source: `include/sharding/consistent_hash.h`:200
+- Source: `include/sharding/consistent_hash.h`:326
 - Brief: n/a
 - Parameters:
   - `shard_id` (const std::string &): n/a
@@ -7513,20 +7624,20 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themis::sharding::ConsistentHashRing
 
 #### `ConsistentHashRing(size_t=150)`
-- Source: `include/sharding/consistent_hash.h`:40
+- Source: `include/sharding/consistent_hash.h`:131
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (size_t): n/a
 
 #### `void addNode(const std::string &shard_id, size_t virtual_nodes=150)`
-- Source: `include/sharding/consistent_hash.h`:50
+- Source: `include/sharding/consistent_hash.h`:141
 - Brief: n/a
 - Parameters:
   - `shard_id` (const std::string &): n/a
   - `virtual_nodes` (size_t): n/a
 
 #### `void addShard(const std::string &shard_id, size_t virtual_nodes=150)`
-- Source: `include/sharding/consistent_hash.h`:47
+- Source: `include/sharding/consistent_hash.h`:138
 - Brief: Add Shard.
 - Parameters:
   - `shard_id` (const std::string &): Identifier of the shard.
@@ -7534,34 +7645,34 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Add a shard to the ring with virtual nodes shard_id Unique shard identifier (e.g., "shard_001") virtual_nodes Number of virtual nodes (higher = better balance, default 150) shard_id Identifier of the shard. virtual_nodes Input parameter. Calls: lock(), find(), end(), erase(), reserve(), size(), std::to_string(), hash().
 
 #### `void clear()`
-- Source: `include/sharding/consistent_hash.h`:163
+- Source: `include/sharding/consistent_hash.h`:289
 - Brief: n/a
 - Parameters: none
 - Details: Clear all shards from the ring
 
 #### `std::vector< std::string > getAllShards() const`
-- Source: `include/sharding/consistent_hash.h`:111
+- Source: `include/sharding/consistent_hash.h`:237
 - Brief: n/a
 - Parameters: none
 - Return: List of unique shard IDs
 - Details: Get all unique shards in the ring List of unique shard IDs
 
 #### `double getBalanceFactor() const`
-- Source: `include/sharding/consistent_hash.h`:140
+- Source: `include/sharding/consistent_hash.h`:266
 - Brief: n/a
 - Parameters: none
 - Return: Balance factor as percentage (0.0 to 100.0)
 - Details: Calculate balance factor (standard deviation of virtual nodes per shard) Lower is better. < 5% is considered well-balanced Balance factor as percentage (0.0 to 100.0)
 
 #### `std::optional< std::string > getNode(const std::string &key) const`
-- Source: `include/sharding/consistent_hash.h`:79
+- Source: `include/sharding/consistent_hash.h`:170
 - Brief: n/a
 - Parameters:
   - `key` (const std::string &): n/a
 - Details: Get shard for an arbitrary key (wrapper returning optional)
 
 #### `std::vector< std::string > getReplicaNodes(const std::string &key, size_t count) const`
-- Source: `include/sharding/consistent_hash.h`:86
+- Source: `include/sharding/consistent_hash.h`:212
 - Brief: n/a
 - Parameters:
   - `key` (const std::string &): partition key
@@ -7569,14 +7680,14 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Get replica shards following the primary for a key key partition key count number of replicas to return
 
 #### `size_t getShardCount() const`
-- Source: `include/sharding/consistent_hash.h`:155
+- Source: `include/sharding/consistent_hash.h`:281
 - Brief: n/a
 - Parameters: none
 - Return: Number of unique shards
 - Details: Get number of unique shards Number of unique shards
 
 #### `std::string getShardForHash(uint64_t hash) const`
-- Source: `include/sharding/consistent_hash.h`:66
+- Source: `include/sharding/consistent_hash.h`:157
 - Brief: n/a
 - Parameters:
   - `hash` (uint64_t): 64-bit hash value
@@ -7584,7 +7695,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Get shard for a given key hash Uses clockwise search on the ring to find the first shard hash 64-bit hash value Shard ID, or empty string if ring is empty
 
 #### `std::string getShardForURN(const URN &urn) const`
-- Source: `include/sharding/consistent_hash.h`:74
+- Source: `include/sharding/consistent_hash.h`:165
 - Brief: n/a
 - Parameters:
   - `urn` (const URN &): URN to route
@@ -7592,7 +7703,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Get shard for a URN Convenience method that hashes the URN and finds the shard urn URN to route Shard ID, or empty string if ring is empty
 
 #### `std::pair< uint64_t, uint64_t > getShardRange(const std::string &shard_id) const`
-- Source: `include/sharding/consistent_hash.h`:105
+- Source: `include/sharding/consistent_hash.h`:231
 - Brief: n/a
 - Parameters:
   - `shard_id` (const std::string &): Shard identifier
@@ -7600,7 +7711,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Get hash range for a shard (min, max) Returns the minimum and maximum hash values this shard is responsible for Note: In consistent hashing, a shard may have multiple ranges (one per virtual node) This returns the overall min/max across all virtual nodes shard_id Shard identifier Pair of (min_hash, max_hash), or (0, 0) if shard not found
 
 #### `std::vector< std::string > getShardsInRange(uint64_t hash_start, uint64_t hash_end) const`
-- Source: `include/sharding/consistent_hash.h`:124
+- Source: `include/sharding/consistent_hash.h`:250
 - Brief: n/a
 - Parameters:
   - `hash_start` (uint64_t): Lower bound of the hash range (inclusive)
@@ -7609,7 +7720,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Get all shards responsible for any key whose hash lies in [hash_start, hash_end]. Performs a clockwise ring walk from hash_start to hash_end, collecting every distinct shard ID encountered. When hash_start > hash_end the range wraps around the ring and all shards are returned. hash_start Lower bound of the hash range (inclusive) hash_end Upper bound of the hash range (inclusive) Ordered, deduplicated list of shard IDs (may be all shards)
 
 #### `std::vector< std::string > getSuccessors(uint64_t hash, size_t count) const`
-- Source: `include/sharding/consistent_hash.h`:95
+- Source: `include/sharding/consistent_hash.h`:221
 - Brief: n/a
 - Parameters:
   - `hash` (uint64_t): Starting hash position
@@ -7618,14 +7729,14 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Get N successor shards (for replication) Returns the next N distinct shards clockwise on the ring hash Starting hash position count Number of successors to find List of shard IDs (may be less than count if fewer shards exist)
 
 #### `size_t getVirtualNodeCount() const`
-- Source: `include/sharding/consistent_hash.h`:146
+- Source: `include/sharding/consistent_hash.h`:272
 - Brief: n/a
 - Parameters: none
 - Return: Total virtual node count
 - Details: Get total number of virtual nodes in the ring Total virtual node count
 
 #### `uint64_t hash(const std::string &key) const`
-- Source: `include/sharding/consistent_hash.h`:187
+- Source: `include/sharding/consistent_hash.h`:313
 - Brief: n/a
 - Parameters:
   - `key` (const std::string &): String to hash
@@ -7633,24 +7744,50 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Hash function for virtual node generation Combines shard_id and virtual_node_index to generate unique positions key String to hash 64-bit hash value
 
 #### `uint64_t hashKey(const std::string &key) const`
-- Source: `include/sharding/consistent_hash.h`:133
+- Source: `include/sharding/consistent_hash.h`:259
 - Brief: n/a
 - Parameters:
   - `key` (const std::string &): String to hash
 - Return: 64-bit hash value
 - Details: Hash an arbitrary string key using the internal FNV-1a + mix function. Exposed so callers can compute consistent hash positions without duplicating the hash logic. key String to hash 64-bit hash value
 
+#### `bool ownsKeyInSnapshot(const RingOwnershipSnapshot &snapshot, const RoutingKeyDescriptor &descriptor, std::string_view shard_id) const`
+- Source: `include/sharding/consistent_hash.h`:190
+- Brief: Validate typed-key ownership against one captured ring snapshot.
+- Parameters:
+  - `snapshot` (const RingOwnershipSnapshot &): Immutable ownership snapshot.
+  - `descriptor` (const RoutingKeyDescriptor &): Typed key with the same nonzero placement epoch.
+  - `shard_id` (std::string_view): Expected owner.
+- Return: True only when the supported token resolves within an exact segment owned by shard_id.
+- Details: snapshot Immutable ownership snapshot. descriptor Typed key with the same nonzero placement epoch. shard_id Expected owner. True only when the supported token resolves within an exact segment owned by shard_id.
+
 #### `void removeShard(const std::string &shard_id)`
-- Source: `include/sharding/consistent_hash.h`:58
+- Source: `include/sharding/consistent_hash.h`:149
 - Brief: Remove Shard.
 - Parameters:
   - `shard_id` (const std::string &): Identifier of the shard.
 - Details: Remove a shard from the ring shard_id Shard identifier to remove shard_id Identifier of the shard. Calls: lock(), find(), end(), erase().
 
+#### `std::optional< uint64_t > resolveRoutingToken(const RoutingKeyDescriptor &descriptor) const`
+- Source: `include/sharding/consistent_hash.h`:179
+- Brief: Resolve a migration token only when its typed, versioned contract is supported.
+- Parameters:
+  - `descriptor` (const RoutingKeyDescriptor &): Exact key bytes, key type, existing algorithm version and nonzero epoch.
+- Return: Stable token, or std::nullopt for empty/unsupported/inconsistent descriptors.
+- Details: descriptor Exact key bytes, key type, existing algorithm version and nonzero epoch. Stable token, or std::nullopt for empty/unsupported/inconsistent descriptors. URN UUID tokens are available only in xxHash-enabled builds; the std::hash placement fallback is intentionally not migration-portable.
+
+#### `std::optional< RingOwnershipSnapshot > snapshotOwnership(uint64_t topology_epoch) const`
+- Source: `include/sharding/consistent_hash.h`:203
+- Brief: Capture actual inserted ring entries and exact owner segments.
+- Parameters:
+  - `topology_epoch` (uint64_t): Nonzero topology epoch supplied by the caller.
+- Return: Snapshot, or std::nullopt when the epoch is zero or its SHA-256 fingerprint fails.
+- Details: topology_epoch Nonzero topology epoch supplied by the caller. Snapshot, or std::nullopt when the epoch is zero or its SHA-256 fingerprint fails. This does not establish authority or fence writers; callers must validate the epoch against their durable assignment.
+
 ### themis::sharding::CoordinatorTxnOutcome
 
 #### `bool committed() const`
-- Source: `include/sharding/two_phase_commit_coordinator.h`:76
+- Source: `include/sharding/two_phase_commit_coordinator.h`:84
 - Brief: Return true when outcome is final COMMITTED.
 - Parameters: none
 
@@ -7807,180 +7944,6 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Source: `include/sharding/data_migrator.h`:156
 - Brief: Standard-Destruktor ohne spezielle Ressourcenlogik.
 - Parameters: none
-
-### themis::sharding::DefaultLoRADistributionManager
-
-#### `DefaultLoRADistributionManager(std::shared_ptr< IAdapterDistributionStore > store, std::shared_ptr< IArtifactMerkleProofEngine > proof_engine=nullptr)`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:417
-- Brief: n/a
-- Parameters:
-  - `store` (std::shared_ptr< IAdapterDistributionStore >): n/a
-  - `proof_engine` (std::shared_ptr< IArtifactMerkleProofEngine >): n/a
-
-#### `std::string computeReceiptHash(const std::string &event_id, const std::string &adapter_id, const std::string &source, const std::string &target, const std::string &batch_root, const std::string &prev_hash)`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:731
-- Brief: n/a
-- Parameters:
-  - `event_id` (const std::string &): n/a
-  - `adapter_id` (const std::string &): n/a
-  - `source` (const std::string &): n/a
-  - `target` (const std::string &): n/a
-  - `batch_root` (const std::string &): n/a
-  - `prev_hash` (const std::string &): n/a
-
-#### `bool confirmReceipt(const DistributionEventId &event_id, const std::string &target_signature) override`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:485
-- Brief: Confirm receipt of a previously distributed artifact.
-- Parameters:
-  - `event_id` (const DistributionEventId &): The distribution event to confirm.
-  - `target_signature` (const std::string &): Optional acknowledgment signature from the target.
-- Return: true if the event was found and successfully confirmed.
-- Details: Transitions the receipt from InTransit → Confirmed and records the confirmation timestamp and optional target signature. event_id The distribution event to confirm. target_signature Optional acknowledgment signature from the target. true if the event was found and successfully confirmed.
-
-#### `DistributionEventId distributeArtifact(const LoRAPackageRef &artifact, const DistributionShardId &source_shard_id, const DistributionShardId &target_shard_id, const std::string &batch_merkle_root) override`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:425
-- Brief: Initiate distribution of an artifact to one target shard.
-- Parameters:
-  - `artifact` (const LoRAPackageRef &): Reference to the artifact to distribute.
-  - `source_shard_id` (const DistributionShardId &): Originating shard (or "external").
-  - `target_shard_id` (const DistributionShardId &): Destination shard.
-  - `batch_merkle_root` (const std::string &): Merkle root of the batch this event belongs to. Pass an empty string to compute a single-artifact root.
-- Return: The DistributionEventId for tracking this event.
-- Throws:
-  - std::invalid_argument: if artifact.isValid() is false.
-- Details: Creates a Pending receipt, schedules the transfer, and returns the event identifier. Callers should poll getDistributionStatus() or register a callback via onDistributionComplete(). artifact Reference to the artifact to distribute. source_shard_id Originating shard (or "external"). target_shard_id Destination shard. batch_merkle_root Merkle root of the batch this event belongs to. Pass an empty string to compute a single-artifact root. The DistributionEventId for tracking this event. std::invalid_argument if artifact.isValid() is false.
-
-#### `std::unordered_map< DistributionShardId, DistributionEventId > distributeToAllShards(const LoRAPackageRef &artifact, const DistributionShardId &source_shard_id, const std::vector< DistributionShardId > &target_shard_ids) override`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:463
-- Brief: Distribute an artifact to all registered shards in a single batch.
-- Parameters:
-  - `artifact` (const LoRAPackageRef &): Reference to the artifact.
-  - `source_shard_id` (const DistributionShardId &): Originating shard.
-  - `target_shard_ids` (const std::vector< DistributionShardId > &): Non-empty list of destination shards.
-- Return: Map of target_shard_id → DistributionEventId.
-- Throws:
-  - std::invalid_argument: if target_shard_ids is empty or artifact invalid.
-- Details: A single Merkle tree is computed for all target shards' receipts in this batch, ensuring they share a common batch_merkle_root. artifact Reference to the artifact. source_shard_id Originating shard. target_shard_ids Non-empty list of destination shards. Map of target_shard_id → DistributionEventId. std::invalid_argument if target_shard_ids is empty or artifact invalid.
-
-#### `std::optional< ArtifactMerkleProof > generateBatchProof(const std::string &batch_merkle_root, const std::string &adapter_id, const std::string &version) const override`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:575
-- Brief: Generate a Merkle proof for an artifact within a named batch.
-- Parameters:
-  - `batch_merkle_root` (const std::string &): Merkle root identifying the batch.
-  - `adapter_id` (const std::string &): Adapter identifier of the artifact to prove.
-  - `version` (const std::string &): Version of the artifact to prove (together with adapter_id forms the unique leaf key).
-- Return: Proof struct, or nullopt if the artifact is not in the batch.
-- Details: The batch is identified by the batch_merkle_root stored on each receipt. Only confirmed receipts sharing that root are treated as the batch leaves. batch_merkle_root Merkle root identifying the batch. adapter_id Adapter identifier of the artifact to prove. version Version of the artifact to prove (together with adapter_id forms the unique leaf key). Proof struct, or nullopt if the artifact is not in the batch.
-
-#### `std::optional< AdapterDistributionReceipt > getDistributionStatus(const DistributionEventId &event_id) const override`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:570
-- Brief: Retrieve the current status of a distribution event.
-- Parameters:
-  - `event_id` (const DistributionEventId &): Target event identifier.
-- Return: The receipt, or nullopt if not found.
-- Details: event_id Target event identifier. The receipt, or nullopt if not found.
-
-#### `std::vector< DistributionEventId > getRecoveryOrder(const DistributionShardId &shard_id) const override`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:670
-- Brief: Determine which receipts must be replayed to recover a shard.
-- Parameters:
-  - `shard_id` (const DistributionShardId &): Shard to recover.
-- Return: Ordered list of DistributionEventIds to replay (oldest first). Empty if no recovery is needed.
-- Details: Compares the latest snapshot with the current confirmed receipts and returns the ordered list of event IDs not yet covered by the snapshot. shard_id Shard to recover. Ordered list of DistributionEventIds to replay (oldest first). Empty if no recovery is needed.
-
-#### `std::unordered_set< DistributionShardId > knownShardIds() const`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:741
-- Brief: n/a
-- Parameters: none
-
-#### `std::string lastReceiptHash(const DistributionShardId &shard_id) const`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:707
-- Brief: n/a
-- Parameters:
-  - `shard_id` (const DistributionShardId &): n/a
-
-#### `bool markFailed(const DistributionEventId &event_id, const std::string &error_message) override`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:510
-- Brief: Mark a distribution event as failed with an error message.
-- Parameters:
-  - `event_id` (const DistributionEventId &): The distribution event that failed.
-  - `error_message` (const std::string &): Human-readable description of the failure.
-- Return: true if the event was found and marked as failed.
-- Details: event_id The distribution event that failed. error_message Human-readable description of the failure. true if the event was found and marked as failed.
-
-#### `std::optional< DistributionEventId > recoverDistribution(const DistributionEventId &failed_event_id) override`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:524
-- Brief: Recover a previously failed distribution by retrying.
-- Parameters:
-  - `failed_event_id` (const DistributionEventId &): The event to recover from.
-- Return: New DistributionEventId for the recovery attempt, or nullopt if the original event is not in Failed state.
-- Details: Creates a new distribution event for the same artifact and target, linked to the original event via the receipt chain. failed_event_id The event to recover from. New DistributionEventId for the recovery attempt, or nullopt if the original event is not in Failed state.
-
-#### `void setLastReceiptHash(const DistributionShardId &shard_id, const std::string &hash)`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:724
-- Brief: Set Last Receipt Hash.
-- Parameters:
-  - `shard_id` (const DistributionShardId &): Identifier of the shard.
-  - `hash` (const std::string &): Input parameter.
-- Details: shard_id Identifier of the shard. hash Input parameter. Calls: lock(), slock(), insert().
-
-#### `ShardDistributionSnapshot takeDistributionSnapshot(const DistributionShardId &shard_id) override`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:603
-- Brief: Capture a point-in-time snapshot of distribution state for a shard.
-- Parameters:
-  - `shard_id` (const DistributionShardId &): Shard to snapshot.
-- Return: The newly created snapshot.
-- Details: The snapshot records all confirmed receipts at the time of the call, computes their combined Merkle root, and persists the result. shard_id Shard to snapshot. The newly created snapshot.
-
-### themis::sharding::DefaultMerkleProofEngine
-
-#### `std::string buildRoot(const std::vector< LoRAPackageRef > &artifacts) const override`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:262
-- Brief: Compute the Merkle root for a batch of artifact references.
-- Parameters:
-  - `artifacts` (const std::vector< LoRAPackageRef > &): Non-empty batch of artifact references.
-- Return: 64-char lowercase hex SHA-256 Merkle root.
-- Throws:
-  - std::invalid_argument: if artifacts is empty.
-- Details: Artifacts are sorted by (adapter_id, version) before hashing to ensure a deterministic root regardless of insertion order. artifacts Non-empty batch of artifact references. 64-char lowercase hex SHA-256 Merkle root. std::invalid_argument if artifacts is empty.
-
-#### `std::string buildTree(std::vector< std::string > layer)`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:394
-- Brief: n/a
-- Parameters:
-  - `layer` (std::vector< std::string >): n/a
-
-#### `std::optional< ArtifactMerkleProof > generateProof(const std::vector< LoRAPackageRef > &artifacts, const std::string &adapter_id, const std::string &version) const override`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:277
-- Brief: Generate a membership proof for a specific artifact within a batch.
-- Parameters:
-  - `artifacts` (const std::vector< LoRAPackageRef > &): The complete batch used to build the tree.
-  - `adapter_id` (const std::string &): Adapter identifier of the artifact to prove.
-  - `version` (const std::string &): Version string of the artifact to prove.
-- Return: Populated proof struct, or nullopt if (adapter_id, version) is not in the batch.
-- Details: Leaves are identified by the composite key (adapter_id, version) to unambiguously locate the correct leaf when multiple versions of the same adapter appear in a batch. artifacts The complete batch used to build the tree. adapter_id Adapter identifier of the artifact to prove. version Version string of the artifact to prove. Populated proof struct, or nullopt if (adapter_id, version) is not in the batch.
-
-#### `std::string leafHash(const LoRAPackageRef &artifact) const override`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:367
-- Brief: Compute the SHA-256 leaf hash for a single artifact reference.
-- Parameters:
-  - `artifact` (const LoRAPackageRef &): The artifact reference to hash.
-- Return: 64-char lowercase hex hash.
-- Details: Uses canonical JSON serialisation (sorted keys) matching the blockchain_integrity module. artifact The artifact reference to hash. 64-char lowercase hex hash.
-
-#### `std::vector< LoRAPackageRef > sortedArtifacts(const std::vector< LoRAPackageRef > &artifacts)`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:381
-- Brief: n/a
-- Parameters:
-  - `artifacts` (const std::vector< LoRAPackageRef > &): n/a
-
-#### `bool verifyProof(const ArtifactMerkleProof &proof) const override`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:345
-- Brief: Verify that a proof correctly links leaf_hash to merkle_root.
-- Parameters:
-  - `proof` (const ArtifactMerkleProof &): The proof to verify (must satisfy proof.isValid()).
-- Return: true if the proof path reconstructs the declared Merkle root.
-- Details: proof The proof to verify (must satisfy proof.isValid()). true if the proof path reconstructs the declared Merkle root.
 
 ### themis::sharding::DistributedCoordinator
 
@@ -8281,14 +8244,14 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themis::sharding::DistributedTransaction
 
 #### `DistributedTransaction()`
-- Source: `include/sharding/distributed_transaction.h`:80
+- Source: `include/sharding/distributed_transaction.h`:86
 - Brief: n/a
 - Parameters: none
 
 ### themis::sharding::DistributedTransactionCoordinator
 
 #### `DistributedTransactionCoordinator(std::shared_ptr< TrueTime > truetime, const Config &config)`
-- Source: `include/sharding/distributed_transaction.h`:141
+- Source: `include/sharding/distributed_transaction.h`:152
 - Brief: Construct coordinator.
 - Parameters:
   - `truetime` (std::shared_ptr< TrueTime >): TrueTime instance for timestamping
@@ -8296,7 +8259,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: truetime TrueTime instance for timestamping config Coordinator configuration
 
 #### `bool abort(const std::string &txn_id)`
-- Source: `include/sharding/distributed_transaction.h`:195
+- Source: `include/sharding/distributed_transaction.h`:215
 - Brief: Abort a distributed transaction.
 - Parameters:
   - `txn_id` (const std::string &): Identifier of the txn.
@@ -8304,17 +8267,25 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Abort. txn_id Transaction ID True if aborted successfully txn_id Identifier of the txn. True when the operation succeeds. Calls: lock(), find(), end(), logDecisionStateForRecovery(), sendAbort(), fetch_add(), logTransactionForRecovery(), coordinatorLabel().
 
 #### `bool addOperation(const std::string &txn_id, const std::string &shard_id, const nlohmann::json &operation)`
-- Source: `include/sharding/distributed_transaction.h`:167
+- Source: `include/sharding/distributed_transaction.h`:182
 - Brief: Add an operation to the transaction.
 - Parameters:
   - `txn_id` (const std::string &): Identifier of the txn.
   - `shard_id` (const std::string &): Identifier of the shard.
   - `operation` (const nlohmann::json &): Input parameter.
-- Return: True if added successfully
-- Details: Add Operation. txn_id Transaction ID shard_id Target shard operation Operation to perform True if added successfully txn_id Identifier of the txn. shard_id Identifier of the shard. operation Input parameter. True when the operation succeeds. Calls: lock(), find(), end(), empty(), THEMIS_ERROR(), is_object(), is_array(), contains().
+- Return: True if added successfully and, when recovery logging is enabled, its WAL record was durably synced. False for invalid input or when persistence fails.
+- Details: Add Operation. txn_id Transaction ID shard_id Target shard; must be a participant declared at BEGIN. operation Operation to perform True if added successfully and, when recovery logging is enabled, its WAL record was durably synced. False for invalid input or when persistence fails. A WAL append or sync failure has an ambiguous outcome: the transaction becomes ABORTING and blocks readiness until recovery resolves it. txn_id Identifier of the txn. shard_id Identifier of the shard. operation Input parameter. True when the operation succeeds. Calls: lock(), find(), end(), empty(), THEMIS_ERROR(), is_object(), is_array(), contains().
+
+#### `std::optional< LSN > appendRecoveryRecord(WALEntryType type, const std::string &txn_id, const nlohmann::json &data)`
+- Source: `include/sharding/distributed_transaction.h`:416
+- Brief: n/a
+- Parameters:
+  - `type` (WALEntryType): n/a
+  - `txn_id` (const std::string &): n/a
+  - `data` (const nlohmann::json &): n/a
 
 #### `std::string beginTransaction(const std::vector< std::string > &shard_ids, DistributedIsolationLevel isolation_level=DistributedIsolationLevel::SNAPSHOT_ISOLATION)`
-- Source: `include/sharding/distributed_transaction.h`:155
+- Source: `include/sharding/distributed_transaction.h`:166
 - Brief: Begin a new distributed transaction.
 - Parameters:
   - `shard_ids` (const std::vector< std::string > &): Input parameter.
@@ -8323,7 +8294,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Begin Transaction. shard_ids List of participating shards isolation_level Desired isolation level (default: SNAPSHOT_ISOLATION) Transaction ID shard_ids Input parameter. isolation_level Input parameter. Return value. Calls: lock(), generateTransactionId(), now(), empty(), THEMIS_ERROR(), find(), end(), isUsableShardEndpoint().
 
 #### `uint64_t calculateBackoffDelay(uint32_t retry_count) const`
-- Source: `include/sharding/distributed_transaction.h`:360
+- Source: `include/sharding/distributed_transaction.h`:402
 - Brief: Calculate backoff delay for retries using exponential backoff.
 - Parameters:
   - `retry_count` (uint32_t): Current retry attempt count
@@ -8331,21 +8302,33 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: retry_count Current retry attempt count Delay in milliseconds
 
 #### `void cleanupOldTransactions()`
-- Source: `include/sharding/distributed_transaction.h`:353
+- Source: `include/sharding/distributed_transaction.h`:395
 - Brief: Clean up old transactions.
 - Parameters: none
 - Details: Cleanup Old Transactions. Calls: lock(), now(), std::chrono::hours(), begin(), end(), erase().
 
+#### `void clearCommitDecisionUncertain(const std::string &txn_id)`
+- Source: `include/sharding/distributed_transaction.h`:421
+- Brief: n/a
+- Parameters:
+  - `txn_id` (const std::string &): n/a
+
+#### `void clearRecoveryTimeoutBlocker(const std::string &txn_id)`
+- Source: `include/sharding/distributed_transaction.h`:419
+- Brief: n/a
+- Parameters:
+  - `txn_id` (const std::string &): n/a
+
 #### `bool commit(const std::string &txn_id)`
-- Source: `include/sharding/distributed_transaction.h`:188
+- Source: `include/sharding/distributed_transaction.h`:208
 - Brief: Commit a distributed transaction (two-phase commit).
 - Parameters:
   - `txn_id` (const std::string &): Identifier of the txn.
-- Return: True if committed successfully
-- Details: Commit. Phase 1: Prepare Send prepare requests to all participants Wait for all to respond with prepared or timeout Phase 2: Commit Assign commit timestamp using TrueTime Wait until commit_timestamp is definitely in the past Send commit requests to all participants txn_id Transaction ID True if committed successfully txn_id Identifier of the txn. True when the operation succeeds. Calls: lock(), find(), end(), coordinatorLabel(), THEMIS_DEBUG(), unlock(), percolatorCommit(), THEMIS_ERROR().
+- Return: True if committed successfully. False if no durable coordinator WAL is configured or a protocol phase fails.
+- Details: Commit. Phase 1: Prepare Send prepare requests to all participants Wait for all to respond with prepared or timeout Phase 2: Commit Assign commit timestamp using TrueTime Wait until commit_timestamp is definitely in the past Send commit requests to all participants txn_id Transaction ID True if committed successfully. False if no durable coordinator WAL is configured or a protocol phase fails. Missing recovery logging rejects both commit protocols before PREPARE. If a COMMIT WAL write has an uncertain outcome, the transaction remains COMMITTING and blocks readiness until restart and WAL replay; no ABORT is sent or recorded in its place. txn_id Identifier of the txn. True when the operation succeeds. Calls: lock(), find(), end(), coordinatorLabel(), THEMIS_DEBUG(), unlock(), percolatorCommit(), THEMIS_ERROR().
 
 #### `bool commitPhase(DistributedTransaction &txn)`
-- Source: `include/sharding/distributed_transaction.h`:313
+- Source: `include/sharding/distributed_transaction.h`:355
 - Brief: Phase 2: Send commit requests to all participants.
 - Parameters:
   - `txn` (DistributedTransaction &): Input/output parameter.
@@ -8353,7 +8336,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Commit Phase. txn Distributed transaction True if all participants committed successfully txn Input/output parameter. True when the operation succeeds. Calls: reserve(), size(), push_back(), std::async(), sendCommit(), store(), lock(), THEMIS_ERROR().
 
 #### `nlohmann::json executeReadOnly(const std::vector< std::string > &shard_ids, const nlohmann::json &operations)`
-- Source: `include/sharding/distributed_transaction.h`:209
+- Source: `include/sharding/distributed_transaction.h`:229
 - Brief: Execute a read-only transaction (wait-free with TrueTime).
 - Parameters:
   - `shard_ids` (const std::vector< std::string > &): Input parameter.
@@ -8362,43 +8345,50 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Execute Read Only. Read-only transactions don't need 2PC: Get timestamp t = TT.now().latest Read from snapshot at timestamp t No locks needed, no waiting shard_ids Shards to read from operations Read operations Results from all shards shard_ids Input parameter. operations Input parameter. Return value. Calls: now(), nlohmann::json::object(), find(), end(), isUsableShardEndpoint(), THEMIS_ERROR(), client(), count().
 
 #### `std::string generateTransactionId()`
-- Source: `include/sharding/distributed_transaction.h`:348
+- Source: `include/sharding/distributed_transaction.h`:390
 - Brief: Generate unique transaction ID.
 - Parameters: none
 - Return: Transaction ID
 - Details: Generate Transaction Id. Transaction ID Return value. Calls: gen(), rd(), std::setfill(), std::setw(), dis(), str().
 
 #### `std::vector< themis::transaction::RecoverableTwoPhaseTransaction > getRecoverableTransactions() const override`
-- Source: `include/sharding/distributed_transaction.h`:255
+- Source: `include/sharding/distributed_transaction.h`:282
 - Brief: Snapshot current in-doubt transactions using the shared state model.
 - Parameters: none
-- Return: Normalized non-final transaction list for global recovery orchestration.
-- Details: Normalized non-final transaction list for global recovery orchestration.
+- Return: Normalized non-final transaction list for global recovery orchestration. Unconfirmed COMMIT writes and recovery decisions are not reported as recorded decisions.
+- Details: Normalized non-final transaction list for global recovery orchestration. Unconfirmed COMMIT writes and recovery decisions are not reported as recorded decisions.
+
+#### `size_t getRecoveryBlockerCount() const`
+- Source: `include/sharding/distributed_transaction.h`:288
+- Brief: Return the count of durable transactions blocking service readiness.
+- Parameters: none
+- Return: Number of unresolved recovery transactions; ordinary in-flight work is excluded.
+- Details: Number of unresolved recovery transactions; ordinary in-flight work is excluded.
 
 #### `nlohmann::json getStatistics() const`
-- Source: `include/sharding/distributed_transaction.h`:225
+- Source: `include/sharding/distributed_transaction.h`:245
 - Brief: Get statistics.
 - Parameters: none
 - Return: JSON with coordinator stats
 - Details: JSON with coordinator stats
 
 #### `std::optional< TransactionState > getTransactionState(const std::string &txn_id) const`
-- Source: `include/sharding/distributed_transaction.h`:219
+- Source: `include/sharding/distributed_transaction.h`:239
 - Brief: Get transaction status.
 - Parameters:
   - `txn_id` (const std::string &): Transaction ID
 - Return: Transaction state or nullopt if not found
 - Details: txn_id Transaction ID Transaction state or nullopt if not found
 
-#### `void logBeginStateForRecovery(const DistributedTransaction &txn)`
-- Source: `include/sharding/distributed_transaction.h`:373
+#### `bool logBeginStateForRecovery(const DistributedTransaction &txn)`
+- Source: `include/sharding/distributed_transaction.h`:415
 - Brief: Log transaction state for recovery.
 - Parameters:
   - `txn` (const DistributedTransaction &): Input parameter.
 - Details: Log Begin State For Recovery. txn Distributed transaction txn Input parameter. Calls: count(), nlohmann::json::array(), push_back(), WALLoggingHelper::appendEntry(), get(), recoveryWalComponentId().
 
 #### `bool logDecisionStateForRecovery(const DistributedTransaction &txn, bool commit, std::string_view phase, std::string_view reason={})`
-- Source: `include/sharding/distributed_transaction.h`:394
+- Source: `include/sharding/distributed_transaction.h`:444
 - Brief: Log a durable 2PC decision or completion marker for recovery.
 - Parameters:
   - `txn` (const DistributedTransaction &): Input parameter.
@@ -8408,17 +8398,18 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Return: True when the operation succeeds.
 - Details: Log Decision State For Recovery. txn Distributed transaction commit True for COMMIT, false for ABORT. phase Either "decision" or "complete". reason Optional diagnostic reason for ABORT/error paths. txn Input parameter. commit Input parameter. phase Input parameter. reason Input parameter. True when the operation succeeds. Calls: std::string(), count(), nlohmann::json::array(), empty(), push_back(), WALLoggingHelper::appendEntryWithResult(), get(), recoveryWalComponentId().
 
-#### `void logOperationAddedForRecovery(const std::string &txn_id, const std::string &shard_id, const nlohmann::json &operation)`
-- Source: `include/sharding/distributed_transaction.h`:381
+#### `bool logOperationAddedForRecovery(const std::string &txn_id, const std::string &shard_id, const nlohmann::json &operation)`
+- Source: `include/sharding/distributed_transaction.h`:431
 - Brief: Log operation append event for transaction recovery replay.
 - Parameters:
   - `txn_id` (const std::string &): Identifier of the txn.
   - `shard_id` (const std::string &): Identifier of the shard.
   - `operation` (const nlohmann::json &): Input parameter.
-- Details: Log Operation Added For Recovery. txn_id Transaction identifier. shard_id Participant shard identifier. operation Operation payload appended to transaction state. txn_id Identifier of the txn. shard_id Identifier of the shard. operation Input parameter. Calls: WALLoggingHelper::appendEntryWithResult(), get(), recoveryWalComponentId().
+- Return: True only if the operation record was durably synced.
+- Details: Log Operation Added For Recovery. txn_id Transaction identifier. shard_id Participant shard identifier. operation Operation payload appended to transaction state. True only if the operation record was durably synced. txn_id Identifier of the txn. shard_id Identifier of the shard. operation Input parameter. Calls: WALLoggingHelper::appendEntryWithResult(), get(), recoveryWalComponentId().
 
 #### `bool logPreparedStateForRecovery(const DistributedTransaction &txn)`
-- Source: `include/sharding/distributed_transaction.h`:411
+- Source: `include/sharding/distributed_transaction.h`:461
 - Brief: Log prepared state for recovery (for in-doubt transaction handling).
 - Parameters:
   - `txn` (const DistributedTransaction &): Input parameter.
@@ -8426,14 +8417,26 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Log Prepared State For Recovery. txn Distributed transaction txn Input parameter. True when the operation succeeds. Calls: count(), nlohmann::json::array(), push_back(), WALLoggingHelper::appendEntryWithResult(), get(), recoveryWalComponentId(), has_value(), THEMIS_DEBUG().
 
 #### `void logTransactionForRecovery(const DistributedTransaction &txn)`
-- Source: `include/sharding/distributed_transaction.h`:405
+- Source: `include/sharding/distributed_transaction.h`:455
 - Brief: Log terminal COMMIT/ABORT completion state for recovery.
 - Parameters:
   - `txn` (const DistributedTransaction &): Input parameter.
 - Details: Log Transaction For Recovery. txn Distributed transaction txn Input parameter. Calls: count(), nlohmann::json::array(), push_back(), WALLoggingHelper::appendEntryWithResult(), get(), recoveryWalComponentId(), has_value(), THEMIS_INFO().
 
+#### `void markCommitDecisionUncertain(const std::string &txn_id)`
+- Source: `include/sharding/distributed_transaction.h`:420
+- Brief: n/a
+- Parameters:
+  - `txn_id` (const std::string &): n/a
+
+#### `void markRecoveryTimeoutBlocker(const std::string &txn_id)`
+- Source: `include/sharding/distributed_transaction.h`:418
+- Brief: n/a
+- Parameters:
+  - `txn_id` (const std::string &): n/a
+
 #### `bool percolatorCommit(DistributedTransaction &txn)`
-- Source: `include/sharding/distributed_transaction.h`:436
+- Source: `include/sharding/distributed_transaction.h`:486
 - Brief: Percolator-style commit for SNAPSHOT_ISOLATION transactions.
 - Parameters:
   - `txn` (DistributedTransaction &): Input/output parameter.
@@ -8441,7 +8444,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: ------------------------------------------------------------------------ Percolator-style commit path (used for SNAPSHOT_ISOLATION transactions) ------------------------------------------------------------------------ Executes cross-shard conflict detection and TrueTime-anchored commit for snapshot-isolated transactions. The full sequence is: Prepare phase — all participants vote COMMIT or ABORT (conflict check). Any ABORT vote triggers abort of all prepared participants and returns false. Derive commit timestamp via TrueTime::now_with_uncertainty().latest. Perform commit-wait: spin until TT.now().earliest > commit_ts. Send COMMIT to all participants with the agreed timestamp. This path is chosen when Config::use_percolator_for_snapshot == true and the transaction's isolation_level == SNAPSHOT_ISOLATION. txn Distributed transaction (state mutated in-place). True if all participants prepared and committed successfully. txn Input/output parameter. True when the operation succeeds. Calls: preparePhase(), THEMIS_WARN(), sendAbort(), now_with_uncertainty(), THEMIS_DEBUG(), count(), waitUntil(), emplace_back().
 
 #### `bool preparePhase(DistributedTransaction &txn)`
-- Source: `include/sharding/distributed_transaction.h`:306
+- Source: `include/sharding/distributed_transaction.h`:348
 - Brief: Phase 1: Send prepare requests to all participants.
 - Parameters:
   - `txn` (DistributedTransaction &): Input/output parameter.
@@ -8449,35 +8452,37 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Prepare Phase. txn Distributed transaction True if all participants prepared successfully txn Input/output parameter. True when the operation succeeds. Calls: reserve(), size(), push_back(), std::async(), sendPrepare(), store(), lock(), THEMIS_ERROR().
 
 #### `size_t recoverInDoubtTransactions() override`
-- Source: `include/sharding/distributed_transaction.h`:236
+- Source: `include/sharding/distributed_transaction.h`:261
 - Brief: Recover and re-drive in-doubt transactions from the WAL.
 - Parameters: none
 - Return: Number of transactions resolved to a final state by this pass.
-- Details: Recover In Doubt Transactions. Transactions with a durable COMMIT decision are re-driven with COMMIT. Transactions that reached PREPARED without a durable final decision are conservatively re-driven with ABORT. Number of transactions resolved to a final state by this pass. Return value. Calls: recoverTransactions().
+- Throws:
+  - std::exception: If reading or reconstructing the configured WAL fails.
+- Details: Recover In Doubt Transactions. Replays a reconstructed COMMIT or chooses ABORT when no decision exists, and durably records that choice again before sending any terminal RPC. A COMMIT write with an uncertain outcome is excluded from in-process recovery and remains a readiness blocker until coordinator restart and WAL reconstruction. Unresolved participant endpoints also block replay. Recovery tracks the full startup WAL scan and confirmed subsequent records, not just the bounded read-range cache. Number of transactions resolved to a final state by this pass. std::exception If reading or reconstructing the configured WAL fails. Return value. Calls: recoverTransactions().
 
 #### `size_t recoverTransactions()`
-- Source: `include/sharding/distributed_transaction.h`:417
+- Source: `include/sharding/distributed_transaction.h`:467
 - Brief: Recover in-doubt transactions from log.
 - Parameters: none
 - Return: Number of transactions resolved to a final state.
 - Details: Recover Transactions. Number of transactions resolved to a final state. Return value. Calls: THEMIS_INFO(), getOldestLSN(), getCurrentLSN(), readRange(), size(), themis::transaction::TwoPhaseCommitWALRecovery::reconstruct(), has_value(), std::chrono::nanoseconds().
 
 #### `std::string recoveryBackendName() const override`
-- Source: `include/sharding/distributed_transaction.h`:248
+- Source: `include/sharding/distributed_transaction.h`:273
 - Brief: Return the durable backend used by this coordinator.
 - Parameters: none
 - Return: "WAL" when recovery logging is enabled, otherwise "disabled".
 - Details: "WAL" when recovery logging is enabled, otherwise "disabled".
 
 #### `std::string recoveryCoordinatorName() const override`
-- Source: `include/sharding/distributed_transaction.h`:242
+- Source: `include/sharding/distributed_transaction.h`:267
 - Brief: Return the canonical coordinator name for global recovery reports.
 - Parameters: none
 - Return: Stable coordinator type name.
 - Details: Stable coordinator type name.
 
 #### `bool retryCommitPhase(DistributedTransaction &txn)`
-- Source: `include/sharding/distributed_transaction.h`:367
+- Source: `include/sharding/distributed_transaction.h`:409
 - Brief: Retry commit operation with exponential backoff.
 - Parameters:
   - `txn` (DistributedTransaction &): Input/output parameter.
@@ -8485,7 +8490,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Retry Commit Phase. txn Distributed transaction True if committed successfully after retries txn Input/output parameter. True when the operation succeeds. Calls: commitPhase(), calculateBackoffDelay(), THEMIS_WARN(), std::this_thread::sleep_for(), std::chrono::milliseconds(), THEMIS_INFO(), THEMIS_ERROR().
 
 #### `bool sendAbort(TransactionParticipant &participant, const std::string &txn_id)`
-- Source: `include/sharding/distributed_transaction.h`:342
+- Source: `include/sharding/distributed_transaction.h`:384
 - Brief: Send abort request to a participant.
 - Parameters:
   - `participant` (TransactionParticipant &): Input/output parameter.
@@ -8494,7 +8499,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Send Abort. participant Participant to abort txn_id Transaction ID True if aborted successfully participant Input/output parameter. txn_id Identifier of the txn. True when the operation succeeds. Calls: isUsableShardEndpoint(), THEMIS_ERROR(), client(), abort(), THEMIS_DEBUG(), what().
 
 #### `bool sendCommit(TransactionParticipant &participant, const std::string &txn_id, std::chrono::nanoseconds commit_timestamp)`
-- Source: `include/sharding/distributed_transaction.h`:330
+- Source: `include/sharding/distributed_transaction.h`:372
 - Brief: Send commit request to a participant.
 - Parameters:
   - `participant` (TransactionParticipant &): Input/output parameter.
@@ -8504,7 +8509,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Send Commit. participant Participant to commit txn_id Transaction ID commit_timestamp Commit timestamp True if committed successfully participant Input/output parameter. txn_id Identifier of the txn. commit_timestamp Input parameter. True when the operation succeeds. Calls: isUsableShardEndpoint(), THEMIS_ERROR(), client(), commit(), count(), THEMIS_DEBUG(), what().
 
 #### `bool sendPrepare(TransactionParticipant &participant, const std::string &txn_id)`
-- Source: `include/sharding/distributed_transaction.h`:321
+- Source: `include/sharding/distributed_transaction.h`:363
 - Brief: Send prepare request to a participant.
 - Parameters:
   - `participant` (TransactionParticipant &): Input/output parameter.
@@ -8512,15 +8517,22 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Return: True if prepared successfully
 - Details: Send Prepare. participant Participant to prepare txn_id Transaction ID True if prepared successfully participant Input/output parameter. txn_id Identifier of the txn. True when the operation succeeds. Calls: isUsableShardEndpoint(), THEMIS_ERROR(), client(), nlohmann::json::array(), find(), end(), contains(), prepare().
 
+#### `void setRecoveryDecisionUnconfirmed(const std::string &txn_id, bool unconfirmed)`
+- Source: `include/sharding/distributed_transaction.h`:422
+- Brief: n/a
+- Parameters:
+  - `txn_id` (const std::string &): n/a
+  - `unconfirmed` (bool): n/a
+
 #### `void setShardEndpointMap(std::unordered_map< std::string, std::string > map)`
-- Source: `include/sharding/distributed_transaction.h`:266
+- Source: `include/sharding/distributed_transaction.h`:299
 - Brief: Register real gRPC endpoints for shard IDs.
 - Parameters:
   - `map` (std::unordered_map< std::string, std::string >): Map of shard_id to gRPC address (e.g. "host:port")
 - Details: Injects a shard_id → network-address mapping so that beginTransaction() can populate participant endpoints with real addresses instead of the placeholder "shard://<id>" URIs. map Map of shard_id to gRPC address (e.g. "host:port")
 
 #### `~DistributedTransactionCoordinator()=default`
-- Source: `include/sharding/distributed_transaction.h`:147
+- Source: `include/sharding/distributed_transaction.h`:158
 - Brief: Default destructor.
 - Parameters: none
 
@@ -8671,22 +8683,32 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themis::sharding::EpochFencingConfig
 
 #### `bool validate() const`
-- Source: `include/sharding/epoch_fencing.h`:252
+- Source: `include/sharding/epoch_fencing.h`:256
 - Brief: n/a
 - Parameters: none
 
 ### themis::sharding::EpochFencingManager
 
 #### `EpochFencingManager(EpochFencingConfig config, std::shared_ptr< IStonithProvider > stonith=std::make_shared< NullStonithProvider >())`
-- Source: `include/sharding/epoch_fencing.h`:285
+- Source: `include/sharding/epoch_fencing.h`:289
 - Brief: Construct a fencing manager for the given shard.
 - Parameters:
   - `config` (EpochFencingConfig): Configuration.
   - `stonith` (std::shared_ptr< IStonithProvider >): STONITH backend (ownership transferred).
 - Details: config Configuration. stonith STONITH backend (ownership transferred).
 
+#### `FencingResult applyWithToken(const EpochToken &token, const NodeId &source_node, const std::function< void()> &write)`
+- Source: `include/sharding/epoch_fencing.h`:358
+- Brief: Run a write while preventing the local epoch from changing.
+- Parameters:
+  - `token` (const EpochToken &): Token attached to the incoming write.
+  - `source_node` (const NodeId &): Authenticated/request source identity.
+  - `write` (const std::function< void()> &): Operation that applies the write.
+- Return: Fencing outcome; the callback is not invoked unless ALLOWED.
+- Details: The write callback runs only when the token is valid for this shard, its issuer matches source_node, and its epoch equals the current epoch. Epoch changes wait until the callback completes. token Token attached to the incoming write. source_node Authenticated/request source identity. write Operation that applies the write. Fencing outcome; the callback is not invoked unless ALLOWED.
+
 #### `EpochToken bumpEpoch(const std::string &reason)`
-- Source: `include/sharding/epoch_fencing.h`:304
+- Source: `include/sharding/epoch_fencing.h`:308
 - Brief: Atomically increment the epoch and return a fresh token.
 - Parameters:
   - `reason` (const std::string &): Input parameter.
@@ -8694,26 +8716,26 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Bump Epoch. Only the elected leader should call this. On epoch bump all in-flight tokens from the previous epoch become stale immediately. reason Log message describing why the epoch was bumped. New EpochToken with epoch == currentEpoch(). Virtual to enable test doubles that return controlled epoch values (e.g. epoch=0 to exercise the invalid-epoch guard in failover paths). reason Input parameter. Return value. Calls: fetch_add(), lk(), spdlog::info(), std::chrono::system_clock::now().
 
 #### `FencingResult checkToken(const EpochToken &token, const NodeId &source_node)`
-- Source: `include/sharding/epoch_fencing.h`:333
+- Source: `include/sharding/epoch_fencing.h`:344
 - Brief: Check whether token authorises a write in the current epoch.
 - Parameters:
   - `token` (const EpochToken &): Input parameter.
   - `source_node` (const NodeId &): Input parameter.
-- Return: Return value.
-- Details: Check Token. ALLOWED → proceed with the write STALE_EPOCH → reject; if auto_stonith the STONITH call may follow INVALID_TOKEN → reject; structurally invalid token STONITH_ISSUED → stale token AND STONITH successfully issued STONITH_FAILED → stale token AND STONITH failed token Token attached to the incoming write RPC. source_node Node that sent the request (for STONITH targeting). token Input parameter. source_node Input parameter. Return value. Calls: spdlog::warn(), load(), lk(), issueStonith().
+- Return: ALLOWED only for a valid current epoch, FUTURE_EPOCH for a newer epoch, a stale-token result for an older epoch, or INVALID_TOKEN for zero epoch, empty issuer, wrong shard, or issuer/source mismatch.
+- Details: Check Token. ALLOWED → proceed with the write STALE_EPOCH → reject; if auto_stonith the STONITH call may follow INVALID_TOKEN → reject; zero epoch, empty issuer, wrong shard, or issuer/source mismatch FUTURE_EPOCH → reject; token epoch is newer than the current committed epoch STONITH_ISSUED → stale token AND STONITH successfully issued STONITH_FAILED → stale token AND STONITH failed token Token attached to the incoming write RPC; its issuer must be non-empty, match source_node, and its shard_id must match this manager's shard. source_node Node that sent the request; must match the token issuer and is used for STONITH targeting. ALLOWED only for a valid current epoch, FUTURE_EPOCH for a newer epoch, a stale-token result for an older epoch, or INVALID_TOKEN for zero epoch, empty issuer, wrong shard, or issuer/source mismatch. token Input parameter. source_node Input parameter. Return value. Calls: spdlog::warn(), load(), lk(), issueStonith().
 
 #### `const EpochFencingConfig & config() const noexcept`
-- Source: `include/sharding/epoch_fencing.h`:350
+- Source: `include/sharding/epoch_fencing.h`:377
 - Brief: n/a
 - Parameters: none
 
 #### `EpochNumber currentEpoch() const noexcept`
-- Source: `include/sharding/epoch_fencing.h`:309
+- Source: `include/sharding/epoch_fencing.h`:313
 - Brief: Return the current epoch without modifying it.
 - Parameters: none
 
 #### `FencingResult issueStonith(const NodeId &node, const std::string &reason)`
-- Source: `include/sharding/epoch_fencing.h`:366
+- Source: `include/sharding/epoch_fencing.h`:394
 - Brief: Issue Stonith.
 - Parameters:
   - `node` (const NodeId &): Input parameter.
@@ -8722,36 +8744,36 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: node Input parameter. reason Input parameter. Return value. Calls: std::chrono::steady_clock::now(), spdlog::warn(), fence(), lk(), spdlog::info(), spdlog::error().
 
 #### `EpochToken makeToken() const`
-- Source: `include/sharding/epoch_fencing.h`:317
+- Source: `include/sharding/epoch_fencing.h`:321
 - Brief: Produce a token for the current epoch (leader use only).
 - Parameters: none
 - Details: Does NOT bump the epoch — call this when the epoch is already correct and a new write just needs a fresh credential.
 
 #### `Metrics metrics() const noexcept`
-- Source: `include/sharding/epoch_fencing.h`:346
+- Source: `include/sharding/epoch_fencing.h`:373
 - Brief: n/a
 - Parameters: none
 
 #### `std::shared_ptr< IStonithProvider > stonithProvider() const noexcept`
-- Source: `include/sharding/epoch_fencing.h`:354
+- Source: `include/sharding/epoch_fencing.h`:381
 - Brief: n/a
 - Parameters: none
 
 #### `~EpochFencingManager()`
-- Source: `include/sharding/epoch_fencing.h`:289
+- Source: `include/sharding/epoch_fencing.h`:293
 - Brief: n/a
 - Parameters: none
 
 ### themis::sharding::EpochToken
 
 #### `bool isValid(EpochNumber current_epoch) const noexcept`
-- Source: `include/sharding/epoch_fencing.h`:64
+- Source: `include/sharding/epoch_fencing.h`:66
 - Brief: Returns true if this token is usable with the given current epoch.
 - Parameters:
   - `current_epoch` (EpochNumber): n/a
 
 #### `bool operator==(const EpochToken &o) const noexcept`
-- Source: `include/sharding/epoch_fencing.h`:68
+- Source: `include/sharding/epoch_fencing.h`:70
 - Brief: n/a
 - Parameters:
   - `o` (const EpochToken &): n/a
@@ -8759,15 +8781,13 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themis::sharding::ErasureCoder
 
 #### `std::unique_ptr< ErasureCoder > create(ErasureCodingAlgorithm algorithm)`
-- Source: `include/sharding/redundancy_strategy.h`:354
-- Brief: ═══════════════════════════════════════════════════════════ ErasureCoder Factory ═══════════════════════════════════════════════════════════
+- Source: `include/sharding/redundancy_strategy.h`:359
+- Brief: n/a
 - Parameters:
-  - `algorithm` (ErasureCodingAlgorithm): Input parameter.
-- Return: Return value.
-- Details: algorithm Input parameter. Return value. Implements create without additional internal calls.
+  - `algorithm` (ErasureCodingAlgorithm): n/a
 
 #### `std::vector< uint8_t > decode(const std::map< uint32_t, std::vector< uint8_t > > &available_chunks, const std::vector< uint32_t > &missing_indices, uint32_t data_shards, uint32_t parity_shards)=0`
-- Source: `include/sharding/redundancy_strategy.h`:346
+- Source: `include/sharding/redundancy_strategy.h`:351
 - Brief: n/a
 - Parameters:
   - `available_chunks` (const std::map< uint32_t, std::vector< uint8_t > > &): n/a
@@ -8776,7 +8796,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
   - `parity_shards` (uint32_t): n/a
 
 #### `std::vector< std::vector< uint8_t > > encode(const std::vector< uint8_t > &data, uint32_t data_shards, uint32_t parity_shards)=0`
-- Source: `include/sharding/redundancy_strategy.h`:337
+- Source: `include/sharding/redundancy_strategy.h`:342
 - Brief: n/a
 - Parameters:
   - `data` (const std::vector< uint8_t > &): n/a
@@ -8784,7 +8804,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
   - `parity_shards` (uint32_t): n/a
 
 #### `~ErasureCoder()=default`
-- Source: `include/sharding/redundancy_strategy.h`:334
+- Source: `include/sharding/redundancy_strategy.h`:339
 - Brief: n/a
 - Parameters: none
 
@@ -9579,7 +9599,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themis::sharding::HammingCoder
 
 #### `std::vector< uint8_t > decode(const std::map< uint32_t, std::vector< uint8_t > > &available_chunks, const std::vector< uint32_t > &missing_indices, uint32_t data_shards, uint32_t parity_shards) override`
-- Source: `include/sharding/redundancy_strategy.h`:529
+- Source: `include/sharding/redundancy_strategy.h`:534
 - Brief: n/a
 - Parameters:
   - `available_chunks` (const std::map< uint32_t, std::vector< uint8_t > > &): Map of chunk index → chunk bytes for every shard that is present.
@@ -9592,16 +9612,15 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Recover original data from an incomplete set of chunks. available_chunks Map of chunk index → chunk bytes for every shard that is present. missing_indices Indices of shards that are unavailable. data_shards k (number of data shards used during encode). parity_shards r (number of parity shards used during encode). Concatenated recovered data shards (may be zero-padded at the end if encode padded). std::runtime_error if too many data shards are missing to recover.
 
 #### `std::vector< std::vector< uint8_t > > encode(const std::vector< uint8_t > &data, uint32_t data_shards, uint32_t parity_shards) override`
-- Source: `include/sharding/redundancy_strategy.h`:511
-- Brief: Encode.
+- Source: `include/sharding/redundancy_strategy.h`:516
+- Brief: n/a
 - Parameters:
-  - `data` (const std::vector< uint8_t > &): Input parameter.
-  - `data_shards` (uint32_t): Input parameter.
-  - `parity_shards` (uint32_t): Input parameter.
-- Return: Return value.
+  - `data` (const std::vector< uint8_t > &): n/a
+  - `data_shards` (uint32_t): n/a
+  - `parity_shards` (uint32_t): n/a
 - Throws:
   - std::invalid_argument: if data is empty or shard counts are 0.
-- Details: Encode data into (data_shards + parity_shards) chunks. The first data_shards chunks are systematic (raw data). Chunks at indices [data_shards, data_shards + parity_shards) are parity. std::invalid_argument if data is empty or shard counts are 0. data Input parameter. data_shards Input parameter. parity_shards Input parameter. Return value.
+- Details: Encode data into (data_shards + parity_shards) chunks. The first data_shards chunks are systematic (raw data). Chunks at indices [data_shards, data_shards + parity_shards) are parity. std::invalid_argument if data is empty or shard counts are 0.
 
 ### themis::sharding::HardwareMigrationManager
 
@@ -10220,78 +10239,6 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Brief: n/a
 - Parameters: none
 
-### themis::sharding::IAdapterDistributionStore
-
-#### `uint64_t countReceiptsSinceSnapshot(const DistributionShardId &shard_id, uint64_t after_count) const =0`
-- Source: `include/sharding/lora_artifact_distribution.h`:381
-- Brief: Count confirmed receipts for a shard since a given snapshot.
-- Parameters:
-  - `shard_id` (const DistributionShardId &): Target shard.
-  - `after_count` (uint64_t): Start counting from receipts with index > after_count.
-- Return: Number of confirmed receipts after the given count.
-- Details: Used during recovery to determine which receipts need replay. shard_id Target shard. after_count Start counting from receipts with index > after_count. Number of confirmed receipts after the given count.
-
-#### `std::optional< ShardDistributionSnapshot > getLatestSnapshot(const DistributionShardId &shard_id) const =0`
-- Source: `include/sharding/lora_artifact_distribution.h`:369
-- Brief: Retrieve the most recent snapshot for a shard.
-- Parameters:
-  - `shard_id` (const DistributionShardId &): Target shard identifier.
-- Return: The latest snapshot, or nullopt if none exists.
-- Details: shard_id Target shard identifier. The latest snapshot, or nullopt if none exists.
-
-#### `std::optional< AdapterDistributionReceipt > getReceipt(const DistributionEventId &event_id) const =0`
-- Source: `include/sharding/lora_artifact_distribution.h`:324
-- Brief: Retrieve a receipt by its event identifier.
-- Parameters:
-  - `event_id` (const DistributionEventId &): The distribution event identifier.
-- Return: The receipt, or nullopt if not found.
-- Details: event_id The distribution event identifier. The receipt, or nullopt if not found.
-
-#### `std::vector< AdapterDistributionReceipt > listReceiptsForShard(const DistributionShardId &shard_id, std::optional< ArtifactDistributionStatus > status=std::nullopt) const =0`
-- Source: `include/sharding/lora_artifact_distribution.h`:350
-- Brief: List all receipts for a given target shard, optionally filtered by status.
-- Parameters:
-  - `shard_id` (const DistributionShardId &): Target shard identifier.
-  - `status` (std::optional< ArtifactDistributionStatus >): If provided, return only receipts with this status.
-- Return: Ordered list of matching receipts (oldest first).
-- Details: shard_id Target shard identifier. status If provided, return only receipts with this status. Ordered list of matching receipts (oldest first).
-
-#### `bool storeReceipt(const AdapterDistributionReceipt &receipt)=0`
-- Source: `include/sharding/lora_artifact_distribution.h`:316
-- Brief: Persist a distribution receipt.
-- Parameters:
-  - `receipt` (const AdapterDistributionReceipt &): Fully populated receipt (receipt_hash must be set).
-- Return: true on success; false if the event_id already exists (idempotent).
-- Throws:
-  - std::invalid_argument: if receipt.event_id is empty.
-- Details: receipt Fully populated receipt (receipt_hash must be set). true on success; false if the event_id already exists (idempotent). std::invalid_argument if receipt.event_id is empty.
-
-#### `bool storeSnapshot(const ShardDistributionSnapshot &snapshot)=0`
-- Source: `include/sharding/lora_artifact_distribution.h`:361
-- Brief: Persist a shard distribution snapshot.
-- Parameters:
-  - `snapshot` (const ShardDistributionSnapshot &): Fully populated snapshot (snapshot_hash must be set).
-- Return: true on success; false if snapshot_id already exists.
-- Throws:
-  - std::invalid_argument: if snapshot.snapshot_id is empty.
-- Details: snapshot Fully populated snapshot (snapshot_hash must be set). true on success; false if snapshot_id already exists. std::invalid_argument if snapshot.snapshot_id is empty.
-
-#### `bool updateReceiptStatus(const DistributionEventId &event_id, ArtifactDistributionStatus new_status, const std::string &target_signature={}, const std::string &error_message={})=0`
-- Source: `include/sharding/lora_artifact_distribution.h`:337
-- Brief: Update the status and confirmation fields of an existing receipt.
-- Parameters:
-  - `event_id` (const DistributionEventId &): Target event.
-  - `new_status` (ArtifactDistributionStatus): The new distribution status.
-  - `target_signature` (const std::string &): Optional signature provided by the target shard.
-  - `error_message` (const std::string &): Human-readable error message (persisted when new_status is Failed; ignored otherwise).
-- Return: true if the receipt was found and updated; false otherwise.
-- Details: event_id Target event. new_status The new distribution status. target_signature Optional signature provided by the target shard. error_message Human-readable error message (persisted when new_status is Failed; ignored otherwise). true if the receipt was found and updated; false otherwise.
-
-#### `~IAdapterDistributionStore()=default`
-- Source: `include/sharding/lora_artifact_distribution.h`:307
-- Brief: n/a
-- Parameters: none
-
 ### themis::sharding::IAdaptiveRebalancer
 
 #### `std::future< RebalanceResult > applyPlan(const RebalancePlan &plan, const AdminContext &context)=0`
@@ -10321,49 +10268,6 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 
 #### `~IAdaptiveRebalancer()=default`
 - Source: `include/sharding/sharding_interfaces.h`:391
-- Brief: n/a
-- Parameters: none
-
-### themis::sharding::IArtifactMerkleProofEngine
-
-#### `std::string buildRoot(const std::vector< LoRAPackageRef > &artifacts) const =0`
-- Source: `include/sharding/lora_artifact_distribution.h`:416
-- Brief: Compute the Merkle root for a batch of artifact references.
-- Parameters:
-  - `artifacts` (const std::vector< LoRAPackageRef > &): Non-empty batch of artifact references.
-- Return: 64-char lowercase hex SHA-256 Merkle root.
-- Throws:
-  - std::invalid_argument: if artifacts is empty.
-- Details: Artifacts are sorted by (adapter_id, version) before hashing to ensure a deterministic root regardless of insertion order. artifacts Non-empty batch of artifact references. 64-char lowercase hex SHA-256 Merkle root. std::invalid_argument if artifacts is empty.
-
-#### `std::optional< ArtifactMerkleProof > generateProof(const std::vector< LoRAPackageRef > &artifacts, const std::string &adapter_id, const std::string &version) const =0`
-- Source: `include/sharding/lora_artifact_distribution.h`:432
-- Brief: Generate a membership proof for a specific artifact within a batch.
-- Parameters:
-  - `artifacts` (const std::vector< LoRAPackageRef > &): The complete batch used to build the tree.
-  - `adapter_id` (const std::string &): Adapter identifier of the artifact to prove.
-  - `version` (const std::string &): Version string of the artifact to prove.
-- Return: Populated proof struct, or nullopt if (adapter_id, version) is not in the batch.
-- Details: Leaves are identified by the composite key (adapter_id, version) to unambiguously locate the correct leaf when multiple versions of the same adapter appear in a batch. artifacts The complete batch used to build the tree. adapter_id Adapter identifier of the artifact to prove. version Version string of the artifact to prove. Populated proof struct, or nullopt if (adapter_id, version) is not in the batch.
-
-#### `std::string leafHash(const LoRAPackageRef &artifact) const =0`
-- Source: `include/sharding/lora_artifact_distribution.h`:454
-- Brief: Compute the SHA-256 leaf hash for a single artifact reference.
-- Parameters:
-  - `artifact` (const LoRAPackageRef &): The artifact reference to hash.
-- Return: 64-char lowercase hex hash.
-- Details: Uses canonical JSON serialisation (sorted keys) matching the blockchain_integrity module. artifact The artifact reference to hash. 64-char lowercase hex hash.
-
-#### `bool verifyProof(const ArtifactMerkleProof &proof) const =0`
-- Source: `include/sharding/lora_artifact_distribution.h`:443
-- Brief: Verify that a proof correctly links leaf_hash to merkle_root.
-- Parameters:
-  - `proof` (const ArtifactMerkleProof &): The proof to verify (must satisfy proof.isValid()).
-- Return: true if the proof path reconstructs the declared Merkle root.
-- Details: proof The proof to verify (must satisfy proof.isValid()). true if the proof path reconstructs the declared Merkle root.
-
-#### `~IArtifactMerkleProofEngine()=default`
-- Source: `include/sharding/lora_artifact_distribution.h`:404
 - Brief: n/a
 - Parameters: none
 
@@ -10588,98 +10492,6 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Brief: n/a
 - Parameters: none
 
-### themis::sharding::ILoRADistributionManager
-
-#### `bool confirmReceipt(const DistributionEventId &event_id, const std::string &target_signature={})=0`
-- Source: `include/sharding/lora_artifact_distribution.h`:531
-- Brief: Confirm receipt of a previously distributed artifact.
-- Parameters:
-  - `event_id` (const DistributionEventId &): The distribution event to confirm.
-  - `target_signature` (const std::string &): Optional acknowledgment signature from the target.
-- Return: true if the event was found and successfully confirmed.
-- Details: Transitions the receipt from InTransit → Confirmed and records the confirmation timestamp and optional target signature. event_id The distribution event to confirm. target_signature Optional acknowledgment signature from the target. true if the event was found and successfully confirmed.
-
-#### `DistributionEventId distributeArtifact(const LoRAPackageRef &artifact, const DistributionShardId &source_shard_id, const DistributionShardId &target_shard_id, const std::string &batch_merkle_root={})=0`
-- Source: `include/sharding/lora_artifact_distribution.h`:497
-- Brief: Initiate distribution of an artifact to one target shard.
-- Parameters:
-  - `artifact` (const LoRAPackageRef &): Reference to the artifact to distribute.
-  - `source_shard_id` (const DistributionShardId &): Originating shard (or "external").
-  - `target_shard_id` (const DistributionShardId &): Destination shard.
-  - `batch_merkle_root` (const std::string &): Merkle root of the batch this event belongs to. Pass an empty string to compute a single-artifact root.
-- Return: The DistributionEventId for tracking this event.
-- Throws:
-  - std::invalid_argument: if artifact.isValid() is false.
-- Details: Creates a Pending receipt, schedules the transfer, and returns the event identifier. Callers should poll getDistributionStatus() or register a callback via onDistributionComplete(). artifact Reference to the artifact to distribute. source_shard_id Originating shard (or "external"). target_shard_id Destination shard. batch_merkle_root Merkle root of the batch this event belongs to. Pass an empty string to compute a single-artifact root. The DistributionEventId for tracking this event. std::invalid_argument if artifact.isValid() is false.
-
-#### `std::unordered_map< DistributionShardId, DistributionEventId > distributeToAllShards(const LoRAPackageRef &artifact, const DistributionShardId &source_shard_id, const std::vector< DistributionShardId > &target_shard_ids)=0`
-- Source: `include/sharding/lora_artifact_distribution.h`:516
-- Brief: Distribute an artifact to all registered shards in a single batch.
-- Parameters:
-  - `artifact` (const LoRAPackageRef &): Reference to the artifact.
-  - `source_shard_id` (const DistributionShardId &): Originating shard.
-  - `target_shard_ids` (const std::vector< DistributionShardId > &): Non-empty list of destination shards.
-- Return: Map of target_shard_id → DistributionEventId.
-- Throws:
-  - std::invalid_argument: if target_shard_ids is empty or artifact invalid.
-- Details: A single Merkle tree is computed for all target shards' receipts in this batch, ensuring they share a common batch_merkle_root. artifact Reference to the artifact. source_shard_id Originating shard. target_shard_ids Non-empty list of destination shards. Map of target_shard_id → DistributionEventId. std::invalid_argument if target_shard_ids is empty or artifact invalid.
-
-#### `std::optional< ArtifactMerkleProof > generateBatchProof(const std::string &batch_merkle_root, const std::string &adapter_id, const std::string &version) const =0`
-- Source: `include/sharding/lora_artifact_distribution.h`:580
-- Brief: Generate a Merkle proof for an artifact within a named batch.
-- Parameters:
-  - `batch_merkle_root` (const std::string &): Merkle root identifying the batch.
-  - `adapter_id` (const std::string &): Adapter identifier of the artifact to prove.
-  - `version` (const std::string &): Version of the artifact to prove (together with adapter_id forms the unique leaf key).
-- Return: Proof struct, or nullopt if the artifact is not in the batch.
-- Details: The batch is identified by the batch_merkle_root stored on each receipt. Only confirmed receipts sharing that root are treated as the batch leaves. batch_merkle_root Merkle root identifying the batch. adapter_id Adapter identifier of the artifact to prove. version Version of the artifact to prove (together with adapter_id forms the unique leaf key). Proof struct, or nullopt if the artifact is not in the batch.
-
-#### `std::optional< AdapterDistributionReceipt > getDistributionStatus(const DistributionEventId &event_id) const =0`
-- Source: `include/sharding/lora_artifact_distribution.h`:565
-- Brief: Retrieve the current status of a distribution event.
-- Parameters:
-  - `event_id` (const DistributionEventId &): Target event identifier.
-- Return: The receipt, or nullopt if not found.
-- Details: event_id Target event identifier. The receipt, or nullopt if not found.
-
-#### `std::vector< DistributionEventId > getRecoveryOrder(const DistributionShardId &shard_id) const =0`
-- Source: `include/sharding/lora_artifact_distribution.h`:607
-- Brief: Determine which receipts must be replayed to recover a shard.
-- Parameters:
-  - `shard_id` (const DistributionShardId &): Shard to recover.
-- Return: Ordered list of DistributionEventIds to replay (oldest first). Empty if no recovery is needed.
-- Details: Compares the latest snapshot with the current confirmed receipts and returns the ordered list of event IDs not yet covered by the snapshot. shard_id Shard to recover. Ordered list of DistributionEventIds to replay (oldest first). Empty if no recovery is needed.
-
-#### `bool markFailed(const DistributionEventId &event_id, const std::string &error_message)=0`
-- Source: `include/sharding/lora_artifact_distribution.h`:542
-- Brief: Mark a distribution event as failed with an error message.
-- Parameters:
-  - `event_id` (const DistributionEventId &): The distribution event that failed.
-  - `error_message` (const std::string &): Human-readable description of the failure.
-- Return: true if the event was found and marked as failed.
-- Details: event_id The distribution event that failed. error_message Human-readable description of the failure. true if the event was found and marked as failed.
-
-#### `std::optional< DistributionEventId > recoverDistribution(const DistributionEventId &failed_event_id)=0`
-- Source: `include/sharding/lora_artifact_distribution.h`:556
-- Brief: Recover a previously failed distribution by retrying.
-- Parameters:
-  - `failed_event_id` (const DistributionEventId &): The event to recover from.
-- Return: New DistributionEventId for the recovery attempt, or nullopt if the original event is not in Failed state.
-- Details: Creates a new distribution event for the same artifact and target, linked to the original event via the receipt chain. failed_event_id The event to recover from. New DistributionEventId for the recovery attempt, or nullopt if the original event is not in Failed state.
-
-#### `ShardDistributionSnapshot takeDistributionSnapshot(const DistributionShardId &shard_id)=0`
-- Source: `include/sharding/lora_artifact_distribution.h`:594
-- Brief: Capture a point-in-time snapshot of distribution state for a shard.
-- Parameters:
-  - `shard_id` (const DistributionShardId &): Shard to snapshot.
-- Return: The newly created snapshot.
-- Details: The snapshot records all confirmed receipts at the time of the call, computes their combined Merkle root, and persists the result. shard_id Shard to snapshot. The newly created snapshot.
-
-#### `~ILoRADistributionManager()=default`
-- Source: `include/sharding/lora_artifact_distribution.h`:480
-- Brief: n/a
-- Parameters: none
-
 ### themis::sharding::IRaftSnapshotManager
 
 #### `std::future< CompactionResult > compactLog(const ShardId &shard_id, const SnapshotHandle &snapshot, const AdminContext &context)=0`
@@ -10738,7 +10550,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themis::sharding::IStonithProvider
 
 #### `bool fence(const NodeId &node_id, const std::string &reason, std::chrono::steady_clock::time_point deadline)=0`
-- Source: `include/sharding/epoch_fencing.h`:187
+- Source: `include/sharding/epoch_fencing.h`:191
 - Brief: Issue a fencing command against node_id.
 - Parameters:
   - `node_id` (const NodeId &): Node to fence.
@@ -10748,7 +10560,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: The implementation should ensure the target node can no longer write to the cluster before returning. If it cannot guarantee this within the given deadline, it should return false. node_id Node to fence. reason Human-readable reason (for audit log). deadline Latest point at which fencing must be confirmed. true if the node was successfully fenced, false otherwise.
 
 #### `bool isFenced(const NodeId &node_id) const =0`
-- Source: `include/sharding/epoch_fencing.h`:195
+- Source: `include/sharding/epoch_fencing.h`:199
 - Brief: Check whether a previously fenced node has been confirmed offline.
 - Parameters:
   - `node_id` (const NodeId &): n/a
@@ -10756,12 +10568,12 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: true if the node is known to be offline / fenced.
 
 #### `std::string providerName() const =0`
-- Source: `include/sharding/epoch_fencing.h`:198
+- Source: `include/sharding/epoch_fencing.h`:202
 - Brief: Symbolic name of this provider (for logging / metrics).
 - Parameters: none
 
 #### `~IStonithProvider()=default`
-- Source: `include/sharding/epoch_fencing.h`:173
+- Source: `include/sharding/epoch_fencing.h`:177
 - Brief: n/a
 - Parameters: none
 
@@ -10785,143 +10597,72 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Brief: n/a
 - Parameters: none
 
-### themis::sharding::InMemoryAdapterDistributionStore
-
-#### `uint64_t countReceiptsSinceSnapshot(const DistributionShardId &shard_id, uint64_t after_count) const override`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:223
-- Brief: Count confirmed receipts for a shard since a given snapshot.
-- Parameters:
-  - `shard_id` (const DistributionShardId &): Target shard.
-  - `after_count` (uint64_t): Start counting from receipts with index > after_count.
-- Return: Number of confirmed receipts after the given count.
-- Details: Used during recovery to determine which receipts need replay. shard_id Target shard. after_count Start counting from receipts with index > after_count. Number of confirmed receipts after the given count.
-
-#### `std::optional< ShardDistributionSnapshot > getLatestSnapshot(const DistributionShardId &shard_id) const override`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:208
-- Brief: Retrieve the most recent snapshot for a shard.
-- Parameters:
-  - `shard_id` (const DistributionShardId &): Target shard identifier.
-- Return: The latest snapshot, or nullopt if none exists.
-- Details: shard_id Target shard identifier. The latest snapshot, or nullopt if none exists.
-
-#### `std::optional< AdapterDistributionReceipt > getReceipt(const DistributionEventId &event_id) const override`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:115
-- Brief: Retrieve a receipt by its event identifier.
-- Parameters:
-  - `event_id` (const DistributionEventId &): The distribution event identifier.
-- Return: The receipt, or nullopt if not found.
-- Details: event_id The distribution event identifier. The receipt, or nullopt if not found.
-
-#### `std::vector< AdapterDistributionReceipt > listReceiptsForShard(const DistributionShardId &shard_id, std::optional< ArtifactDistributionStatus > status) const override`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:158
-- Brief: List all receipts for a given target shard, optionally filtered by status.
-- Parameters:
-  - `shard_id` (const DistributionShardId &): Target shard identifier.
-  - `status` (std::optional< ArtifactDistributionStatus >): If provided, return only receipts with this status.
-- Return: Ordered list of matching receipts (oldest first).
-- Details: shard_id Target shard identifier. status If provided, return only receipts with this status. Ordered list of matching receipts (oldest first).
-
-#### `bool storeReceipt(const AdapterDistributionReceipt &receipt) override`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:97
-- Brief: Persist a distribution receipt.
-- Parameters:
-  - `receipt` (const AdapterDistributionReceipt &): Fully populated receipt (receipt_hash must be set).
-- Return: true on success; false if the event_id already exists (idempotent).
-- Throws:
-  - std::invalid_argument: if receipt.event_id is empty.
-- Details: receipt Fully populated receipt (receipt_hash must be set). true on success; false if the event_id already exists (idempotent). std::invalid_argument if receipt.event_id is empty.
-
-#### `bool storeSnapshot(const ShardDistributionSnapshot &snapshot) override`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:185
-- Brief: Persist a shard distribution snapshot.
-- Parameters:
-  - `snapshot` (const ShardDistributionSnapshot &): Fully populated snapshot (snapshot_hash must be set).
-- Return: true on success; false if snapshot_id already exists.
-- Throws:
-  - std::invalid_argument: if snapshot.snapshot_id is empty.
-- Details: snapshot Fully populated snapshot (snapshot_hash must be set). true on success; false if snapshot_id already exists. std::invalid_argument if snapshot.snapshot_id is empty.
-
-#### `bool updateReceiptStatus(const DistributionEventId &event_id, ArtifactDistributionStatus new_status, const std::string &target_signature={}, const std::string &error_message={}) override`
-- Source: `src/sharding/lora_artifact_distribution.cpp`:130
-- Brief: Update the status and confirmation fields of an existing receipt.
-- Parameters:
-  - `event_id` (const DistributionEventId &): Target event.
-  - `new_status` (ArtifactDistributionStatus): The new distribution status.
-  - `target_signature` (const std::string &): Optional signature provided by the target shard.
-  - `error_message` (const std::string &): Human-readable error message (persisted when new_status is Failed; ignored otherwise).
-- Return: true if the receipt was found and updated; false otherwise.
-- Details: event_id Target event. new_status The new distribution status. target_signature Optional signature provided by the target shard. error_message Human-readable error message (persisted when new_status is Failed; ignored otherwise). true if the receipt was found and updated; false otherwise.
-
 ### themis::sharding::LSN
 
 #### `LSN()`
-- Source: `include/sharding/wal_manager.h`:78
+- Source: `include/sharding/wal_manager.h`:80
 - Brief: n/a
 - Parameters: none
 
 #### `LSN(uint64_t seg, uint64_t off)`
-- Source: `include/sharding/wal_manager.h`:79
+- Source: `include/sharding/wal_manager.h`:81
 - Brief: n/a
 - Parameters:
   - `seg` (uint64_t): n/a
   - `off` (uint64_t): n/a
 
 #### `LSN fromString(const std::string &str)`
-- Source: `include/sharding/wal_manager.h`:115
+- Source: `include/sharding/wal_manager.h`:117
 - Brief: Parse LSN from segment/offset text representation.
 - Parameters:
-  - `str` (const std::string &): Input parameter.
-- Return: Return value.
-- Throws:
-  - std::invalid_argument: if an error occurs.
-- Details: From String. str Input parameter. Return value. std::invalid_argument if an error occurs. Calls: find(), std::stoull(), substr(), LSN().
+  - `str` (const std::string &): n/a
 
 #### `bool operator<(const LSN &other) const`
-- Source: `include/sharding/wal_manager.h`:82
+- Source: `include/sharding/wal_manager.h`:84
 - Brief: Strict ordering by segment first, then offset.
 - Parameters:
   - `other` (const LSN &): n/a
 
 #### `bool operator<=(const LSN &other) const`
-- Source: `include/sharding/wal_manager.h`:95
+- Source: `include/sharding/wal_manager.h`:97
 - Brief: Non-strict ordering helper.
 - Parameters:
   - `other` (const LSN &): n/a
 
 #### `bool operator==(const LSN &other) const`
-- Source: `include/sharding/wal_manager.h`:90
+- Source: `include/sharding/wal_manager.h`:92
 - Brief: Equality across both segment and offset components.
 - Parameters:
   - `other` (const LSN &): n/a
 
 #### `bool operator>(const LSN &other) const`
-- Source: `include/sharding/wal_manager.h`:100
+- Source: `include/sharding/wal_manager.h`:102
 - Brief: Strict greater-than ordering helper.
 - Parameters:
   - `other` (const LSN &): n/a
 
 #### `bool operator>=(const LSN &other) const`
-- Source: `include/sharding/wal_manager.h`:105
+- Source: `include/sharding/wal_manager.h`:107
 - Brief: Non-strict greater-than ordering helper.
 - Parameters:
   - `other` (const LSN &): n/a
 
 #### `std::string toString() const`
-- Source: `include/sharding/wal_manager.h`:110
+- Source: `include/sharding/wal_manager.h`:112
 - Brief: Format LSN as "segment/offset".
 - Parameters: none
 
 ### themis::sharding::LeaseConfig
 
 #### `bool validate() const`
-- Source: `include/sharding/epoch_fencing.h`:386
+- Source: `include/sharding/epoch_fencing.h`:414
 - Brief: n/a
 - Parameters: none
 
 ### themis::sharding::LeaseManager
 
 #### `LeaseManager(LeaseConfig config, std::shared_ptr< EpochFencingManager > fencing)`
-- Source: `include/sharding/epoch_fencing.h`:421
+- Source: `include/sharding/epoch_fencing.h`:449
 - Brief: n/a
 - Parameters:
   - `config` (LeaseConfig): Lease configuration.
@@ -10929,7 +10670,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: config Lease configuration. fencing Epoch fencing manager used for token issuance and STONITH.
 
 #### `LeaseAcquireResult acquire(const LeaseKey &key, const NodeId &node_id)`
-- Source: `include/sharding/epoch_fencing.h`:438
+- Source: `include/sharding/epoch_fencing.h`:466
 - Brief: Try to acquire the lease for key on behalf of node_id.
 - Parameters:
   - `key` (const LeaseKey &): Input parameter.
@@ -10938,18 +10679,18 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Acquire. Blocking call; returns when the lease is acquired, already held by another node and the wait timed out, or an error occurred. key Lease identifier (e.g. "shard-3-leader"). node_id Requesting node. LeaseAcquireResult with success == true on grant. key Input parameter. node_id Identifier of the node. Return value. Calls: std::chrono::steady_clock::now(), lk(), evictExpired(), find(), end(), currentEpoch(), std::chrono::system_clock::now(), persistToWal().
 
 #### `const LeaseConfig & config() const noexcept`
-- Source: `include/sharding/epoch_fencing.h`:513
+- Source: `include/sharding/epoch_fencing.h`:541
 - Brief: n/a
 - Parameters: none
 
 #### `void evictExpired()`
-- Source: `include/sharding/epoch_fencing.h`:497
+- Source: `include/sharding/epoch_fencing.h`:525
 - Brief: Expire and clean up all leases whose TTL has elapsed.
 - Parameters: none
 - Details: Evict Expired. Called automatically on acquire/renew; also callable from a background maintenance thread. Calls: std::chrono::system_clock::now(), spdlog::info().
 
 #### `std::optional< LeaseRecord > get(const LeaseKey &key) const`
-- Source: `include/sharding/epoch_fencing.h`:476
+- Source: `include/sharding/epoch_fencing.h`:504
 - Brief: Look up a lease record.
 - Parameters:
   - `key` (const LeaseKey &): n/a
@@ -10957,43 +10698,43 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Current record, or nullopt if the key has never been acquired.
 
 #### `LeaseRecord & getOrCreate(const LeaseKey &key)`
-- Source: `include/sharding/epoch_fencing.h`:525
+- Source: `include/sharding/epoch_fencing.h`:553
 - Brief: n/a
 - Parameters:
   - `key` (const LeaseKey &): n/a
 
 #### `bool isHolder(const LeaseKey &key, const NodeId &node_id) const`
-- Source: `include/sharding/epoch_fencing.h`:481
+- Source: `include/sharding/epoch_fencing.h`:509
 - Brief: Check whether node_id currently holds the lease for key.
 - Parameters:
   - `key` (const LeaseKey &): n/a
   - `node_id` (const NodeId &): n/a
 
 #### `std::vector< LeaseKey > listLeases() const`
-- Source: `include/sharding/epoch_fencing.h`:487
+- Source: `include/sharding/epoch_fencing.h`:515
 - Brief: List all lease keys currently tracked by this manager.
 - Parameters: none
 
 #### `void loadFromWal()`
-- Source: `include/sharding/epoch_fencing.h`:527
+- Source: `include/sharding/epoch_fencing.h`:555
 - Brief: Load From Wal.
 - Parameters: none
 - Details: Calls: empty(), wal(), is_open(), std::chrono::system_clock::now(), std::getline(), ss(), std::stoull(), std::stoi().
 
 #### `Metrics metrics() const noexcept`
-- Source: `include/sharding/epoch_fencing.h`:511
+- Source: `include/sharding/epoch_fencing.h`:539
 - Brief: n/a
 - Parameters: none
 
 #### `void persistToWal(const LeaseRecord &record)`
-- Source: `include/sharding/epoch_fencing.h`:526
+- Source: `include/sharding/epoch_fencing.h`:554
 - Brief: ───────────────────────────────────────────────────────────────────────────── LeaseManager — WAL persistence (simple append-only text WAL) ─────────────────────────────────────────────────────────────────────────────
 - Parameters:
   - `record` (const LeaseRecord &): n/a
 - Details: rec Input parameter. Calls: empty(), wal(), is_open(), spdlog::error(), time_since_epoch(), count(), since_epoch(), what().
 
 #### `bool release(const LeaseKey &key, const NodeId &node_id)`
-- Source: `include/sharding/epoch_fencing.h`:468
+- Source: `include/sharding/epoch_fencing.h`:496
 - Brief: Voluntarily release a held lease.
 - Parameters:
   - `key` (const LeaseKey &): Input parameter.
@@ -11002,7 +10743,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Release. Idempotent: releasing a lease that is not held by node_id is a no-op and returns false. key Lease key. node_id Must match the current holder. true if the lease was released. key Input parameter. node_id Identifier of the node. True when the operation succeeds. Calls: lk(), find(), end(), persistToWal(), spdlog::info().
 
 #### `std::optional< LeaseRecord > renew(const LeaseKey &key, const NodeId &node_id)`
-- Source: `include/sharding/epoch_fencing.h`:453
+- Source: `include/sharding/epoch_fencing.h`:481
 - Brief: Renew an existing lease.
 - Parameters:
   - `key` (const LeaseKey &): Input parameter.
@@ -11011,7 +10752,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Renew. Only the current holder may renew. Returns false if the lease has already expired or is held by a different node. key Lease key. node_id Must match the current holder. Updated LeaseRecord on success, or nullopt on failure. key Input parameter. node_id Identifier of the node. Return value. Calls: lk(), find(), end(), spdlog::warn(), toString(), std::chrono::system_clock::now(), currentEpoch(), persistToWal().
 
 #### `bool waitForExpiry(const LeaseKey &key, std::chrono::milliseconds timeout)`
-- Source: `include/sharding/epoch_fencing.h`:528
+- Source: `include/sharding/epoch_fencing.h`:556
 - Brief: Wait For Expiry.
 - Parameters:
   - `key` (const LeaseKey &): Input parameter.
@@ -11020,34 +10761,20 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: key Input parameter. timeout Input parameter. True when the operation succeeds. Calls: std::chrono::steady_clock::now(), lk(), find(), end(), std::this_thread::sleep_for(), std::chrono::milliseconds().
 
 #### `~LeaseManager()`
-- Source: `include/sharding/epoch_fencing.h`:424
+- Source: `include/sharding/epoch_fencing.h`:452
 - Brief: n/a
 - Parameters: none
 
 ### themis::sharding::LeaseRecord
 
 #### `bool isActive() const noexcept`
-- Source: `include/sharding/epoch_fencing.h`:135
+- Source: `include/sharding/epoch_fencing.h`:139
 - Brief: True if the lease is currently held and has not expired.
 - Parameters: none
 
 #### `std::chrono::milliseconds remainingTtl() const noexcept`
-- Source: `include/sharding/epoch_fencing.h`:141
+- Source: `include/sharding/epoch_fencing.h`:145
 - Brief: Remaining TTL; negative means already expired.
-- Parameters: none
-
-### themis::sharding::LoRAPackageRef
-
-#### `bool isValid() const noexcept`
-- Source: `include/sharding/lora_artifact_distribution.h`:100
-- Brief: n/a
-- Parameters: none
-- Return: true if all required fields are populated.
-- Details: true if all required fields are populated.
-
-#### `nlohmann::json toJson() const`
-- Source: `include/sharding/lora_artifact_distribution.h`:104
-- Brief: n/a
 - Parameters: none
 
 ### themis::sharding::LocalityAwareRouter
@@ -11250,14 +10977,14 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themis::sharding::LocallyRepairableCoder
 
 #### `std::vector< std::vector< uint8_t > > buildVandermonde(uint32_t rows, uint32_t cols)`
-- Source: `include/sharding/redundancy_strategy.h`:472
+- Source: `include/sharding/redundancy_strategy.h`:477
 - Brief: n/a
 - Parameters:
   - `rows` (uint32_t): n/a
   - `cols` (uint32_t): n/a
 
 #### `std::vector< uint8_t > decode(const std::map< uint32_t, std::vector< uint8_t > > &available_chunks, const std::vector< uint32_t > &missing_indices, uint32_t data_shards, uint32_t parity_shards) override`
-- Source: `include/sharding/redundancy_strategy.h`:453
+- Source: `include/sharding/redundancy_strategy.h`:458
 - Brief: n/a
 - Parameters:
   - `available_chunks` (const std::map< uint32_t, std::vector< uint8_t > > &): n/a
@@ -11266,23 +10993,21 @@ Related_Milestone: DOC-WEEKLY-2026-W44
   - `parity_shards` (uint32_t): n/a
 
 #### `std::vector< std::vector< uint8_t > > encode(const std::vector< uint8_t > &data, uint32_t data_shards, uint32_t parity_shards) override`
-- Source: `include/sharding/redundancy_strategy.h`:447
-- Brief: ── encode ───────────────────────────────────────────────────────────────────
+- Source: `include/sharding/redundancy_strategy.h`:452
+- Brief: n/a
 - Parameters:
-  - `data` (const std::vector< uint8_t > &): Input parameter.
-  - `data_shards` (uint32_t): Input parameter.
-  - `parity_shards` (uint32_t): Input parameter.
-- Return: Return value.
-- Details: data Input parameter. data_shards Input parameter. parity_shards Input parameter. Return value.
+  - `data` (const std::vector< uint8_t > &): n/a
+  - `data_shards` (uint32_t): n/a
+  - `parity_shards` (uint32_t): n/a
 
 #### `uint8_t gf_inv(uint8_t a)`
-- Source: `include/sharding/redundancy_strategy.h`:466
+- Source: `include/sharding/redundancy_strategy.h`:471
 - Brief: n/a
 - Parameters:
   - `a` (uint8_t): n/a
 
 #### `void gf_matrix_mul(const std::vector< std::vector< uint8_t > > &m, const std::vector< uint8_t > &v, std::vector< uint8_t > &result)`
-- Source: `include/sharding/redundancy_strategy.h`:468
+- Source: `include/sharding/redundancy_strategy.h`:473
 - Brief: n/a
 - Parameters:
   - `m` (const std::vector< std::vector< uint8_t > > &): n/a
@@ -11290,54 +11015,62 @@ Related_Milestone: DOC-WEEKLY-2026-W44
   - `result` (std::vector< uint8_t > &): n/a
 
 #### `uint8_t gf_mul(uint8_t a, uint8_t b)`
-- Source: `include/sharding/redundancy_strategy.h`:465
+- Source: `include/sharding/redundancy_strategy.h`:470
 - Brief: n/a
 - Parameters:
   - `a` (uint8_t): n/a
   - `b` (uint8_t): n/a
 
 #### `uint8_t gf_pow(uint8_t a, uint8_t exp)`
-- Source: `include/sharding/redundancy_strategy.h`:467
+- Source: `include/sharding/redundancy_strategy.h`:472
 - Brief: n/a
 - Parameters:
   - `a` (uint8_t): n/a
   - `exp` (uint8_t): n/a
 
 #### `bool invertMatrix(std::vector< std::vector< uint8_t > > &matrix)`
-- Source: `include/sharding/redundancy_strategy.h`:471
+- Source: `include/sharding/redundancy_strategy.h`:476
 - Brief: n/a
 - Parameters:
   - `matrix` (std::vector< std::vector< uint8_t > > &): n/a
 
 #### `uint32_t localGroupCount(uint32_t data_shards, uint32_t parity_shards)`
-- Source: `include/sharding/redundancy_strategy.h`:462
-- Brief: ── LocallyRepairableCoder helpers ──────────────────────────────────────────
+- Source: `include/sharding/redundancy_strategy.h`:467
+- Brief: n/a
 - Parameters:
-  - `data_shards` (uint32_t): Input parameter.
-  - `parity_shards` (uint32_t): Input parameter.
-- Return: Return value.
-- Details: data_shards Input parameter. parity_shards Input parameter. Return value. Calls: std::min().
+  - `data_shards` (uint32_t): n/a
+  - `parity_shards` (uint32_t): n/a
 
 ### themis::sharding::MTLSClient
 
 #### `MTLSClient(const Config &config)`
-- Source: `include/sharding/mtls_client.h`:107
+- Source: `include/sharding/mtls_client.h`:121
 - Brief: n/a
 - Parameters:
   - `config` (const Config &): Client configuration
 - Details: Construct mTLS client with configuration config Client configuration
 
 #### `Response del(const std::string &endpoint, const std::string &path)`
-- Source: `include/sharding/mtls_client.h`:172
-- Brief: Del.
+- Source: `include/sharding/mtls_client.h`:186
+- Brief: Perform an HTTP DELETE request with mTLS.
 - Parameters:
   - `endpoint` (const std::string &): Input parameter.
   - `path` (const std::string &): Input parameter.
 - Return: Response with JSON body, or error
-- Details: Perform HTTP DELETE request with mTLS endpoint Server endpoint path Request path Response with JSON body, or error endpoint Input parameter. path Input parameter. Return value. Calls: request().
+- Details: Del. endpoint Server endpoint path Request path Response with JSON body, or error endpoint Input parameter. path Input parameter. Return value. Calls: request().
+
+#### `Response del(const std::string &endpoint, const std::string &path, const query::RequestContext &ctx)`
+- Source: `include/sharding/mtls_client.h`:265
+- Brief: HTTP DELETE that can be cancelled or deadline-bounded in flight.
+- Parameters:
+  - `endpoint` (const std::string &): Server endpoint.
+  - `path` (const std::string &): Request path.
+  - `ctx` (const query::RequestContext &): Deadline + cancellation token for this request.
+- Return: Response; cancelled / timed_out distinguish an aborted request from a normal transport failure.
+- Details: endpoint Server endpoint. path Request path. ctx Deadline + cancellation token for this request. Response; cancelled / timed_out distinguish an aborted request from a normal transport failure.
 
 #### `Response get(const std::string &endpoint, const std::string &path)`
-- Source: `include/sharding/mtls_client.h`:126
+- Source: `include/sharding/mtls_client.h`:140
 - Brief: Get.
 - Parameters:
   - `endpoint` (const std::string &): Input parameter.
@@ -11345,36 +11078,46 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Return: Response with JSON body, or error
 - Details: Perform HTTP GET request with mTLS endpoint Server endpoint (e.g., "https://shard-001.dc1:8080") path Request path (e.g., "/api/v1/status") Response with JSON body, or error Deprecatedv2.0: Direct connection creation via MTLSClient is being phased out in favor of EndpointConnectionPool with injected MTLSConnectionFactory. Use the connection pool API instead: MTLSConnectionPoolManager::getConnection(). This method remains for backward compatibility but will be removed in v3.0. Transition guide: See include/sharding/mtls_connection_factory.h endpoint Input parameter. path Input parameter. Return value. Calls: request().
 
+#### `Response get(const std::string &endpoint, const std::string &path, const query::RequestContext &ctx)`
+- Source: `include/sharding/mtls_client.h`:210
+- Brief: HTTP GET that can be cancelled or deadline-bounded while in flight.
+- Parameters:
+  - `endpoint` (const std::string &): Server endpoint (e.g. "https://host:8080").
+  - `path` (const std::string &): Request path.
+  - `ctx` (const query::RequestContext &): Deadline + cancellation token for this request.
+- Return: Response; cancelled / timed_out distinguish an aborted request from a normal transport failure (error is set in all failure cases).
+- Details: Unlike the legacy overloads (blocking Beast calls where tcp_stream timeouts do not apply), this runs resolve/connect/TLS-handshake/write/read as asynchronous Boost.Asio operations on a private, per-call io_context driven by the calling thread. A 10 ms poll timer on that same executor evaluates ctx, the per-stage timeout and aborts the pending operation (resolver cancel + socket close), so all handlers are invoked and no thread, socket or timer outlives the call. Limits: token cancellation is observed by polling, so abort latency is up to ~10 ms plus handler dispatch. The retry back-off honours ctx. Stage timeouts (connect_timeout_ms for resolve/connect/handshake, request_timeout_ms for write/read) are not retried. endpoint Server endpoint (e.g. "https://host:8080"). path Request path. ctx Deadline + cancellation token for this request. Response; cancelled / timed_out distinguish an aborted request from a normal transport failure (error is set in all failure cases).
+
 #### `const Config & getConfig() const`
-- Source: `include/sharding/mtls_client.h`:184
+- Source: `include/sharding/mtls_client.h`:279
 - Brief: n/a
 - Parameters: none
 - Return: Client configuration
 - Details: Get current configuration Client configuration
 
 #### `nlohmann::json getPoolStatistics() const`
-- Source: `include/sharding/mtls_client.h`:195
+- Source: `include/sharding/mtls_client.h`:290
 - Brief: n/a
 - Parameters: none
 - Return: JSON object with pool statistics
 - Details: Get connection pool statistics (JSON format for monitoring) JSON object with pool statistics
 
 #### `bool initSSLContext()`
-- Source: `include/sharding/mtls_client.h`:235
+- Source: `include/sharding/mtls_client.h`:347
 - Brief: Init SSLContext.
 - Parameters: none
 - Return: True when the operation succeeds.
 - Details: Initialize SSL context with certificates True when the operation succeeds. Calls: set_options(), use_certificate_chain_file(), empty(), set_password_callback(), use_private_key_file(), load_verify_file(), set_verify_mode(), what().
 
 #### `bool isReady() const`
-- Source: `include/sharding/mtls_client.h`:178
+- Source: `include/sharding/mtls_client.h`:273
 - Brief: n/a
 - Parameters: none
 - Return: true if client is ready to make requests
 - Details: Check if client is configured and ready true if client is ready to make requests
 
 #### `std::pair< std::string, std::string > parseEndpoint(const std::string &endpoint)`
-- Source: `include/sharding/mtls_client.h`:211
+- Source: `include/sharding/mtls_client.h`:306
 - Brief: n/a
 - Parameters:
   - `endpoint` (const std::string &): Endpoint string to parse
@@ -11382,7 +11125,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Parse endpoint into host and port Supports both IPv4 and IPv6 addresses Examples: IPv4: "192.168.1.1:8080" -> ("192.168.1.1", "8080") IPv6 with port: "[2001:db8::1]:8080" -> ("2001:db8::1", "8080") IPv6 without port: "2001:db8::1" -> ("2001:db8::1", "8080") Hostname: "example.com:9090" -> ("example.com", "9090") With protocol: "https://[::1]:8080" -> ("::1", "8080") endpoint Endpoint string to parse Pair of (host, port)
 
 #### `Response post(const std::string &endpoint, const std::string &path, const nlohmann::json &body)`
-- Source: `include/sharding/mtls_client.h`:138
+- Source: `include/sharding/mtls_client.h`:152
 - Brief: Post.
 - Parameters:
   - `endpoint` (const std::string &): Input parameter.
@@ -11391,8 +11134,19 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Return: Response with JSON body, or error
 - Details: Perform HTTP POST request with mTLS endpoint Server endpoint path Request path body Request body (JSON) Response with JSON body, or error Deprecatedv2.0: See get() for migration details. Transition to EndpointConnectionPool with MTLSConnectionFactory. endpoint Input parameter. path Input parameter. body Input parameter. Return value. Calls: request().
 
+#### `Response post(const std::string &endpoint, const std::string &path, const nlohmann::json &body, const query::RequestContext &ctx)`
+- Source: `include/sharding/mtls_client.h`:222
+- Brief: HTTP POST (JSON body) that can be cancelled or deadline-bounded in flight.
+- Parameters:
+  - `endpoint` (const std::string &): Server endpoint.
+  - `path` (const std::string &): Request path.
+  - `body` (const nlohmann::json &): JSON request body.
+  - `ctx` (const query::RequestContext &): Deadline + cancellation token for this request.
+- Return: Response; see get(const std::string&, const std::string&, const query::RequestContext&).
+- Details: endpoint Server endpoint. path Request path. body JSON request body. ctx Deadline + cancellation token for this request. Response; see get(const std::string&, const std::string&, const query::RequestContext&).
+
 #### `Response post(const std::string &endpoint, const std::string &path, const nlohmann::json &body, const std::string &authorization_header)`
-- Source: `include/sharding/mtls_client.h`:150
+- Source: `include/sharding/mtls_client.h`:164
 - Brief: Post.
 - Parameters:
   - `endpoint` (const std::string &): Input parameter.
@@ -11402,8 +11156,20 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Return: Response with JSON body, or error
 - Details: Perform HTTP POST request with mTLS and custom Authorization header endpoint Server endpoint path Request path body Request body (JSON) authorization_header Value for the Authorization header (e.g. "Bearer <token>") Response with JSON body, or error endpoint Input parameter. path Input parameter. body Input parameter. authorization_header Input parameter. Return value. Calls: request().
 
+#### `Response post(const std::string &endpoint, const std::string &path, const nlohmann::json &body, const std::string &authorization_header, const query::RequestContext &ctx)`
+- Source: `include/sharding/mtls_client.h`:237
+- Brief: Authenticated HTTP POST with request cancellation and deadline.
+- Parameters:
+  - `endpoint` (const std::string &): Server endpoint.
+  - `path` (const std::string &): Request path.
+  - `body` (const nlohmann::json &): JSON request body.
+  - `authorization_header` (const std::string &): Value for the Authorization header.
+  - `ctx` (const query::RequestContext &): Deadline + cancellation token for this request.
+- Return: Response; cancelled / timed_out distinguish an aborted request from a normal transport failure.
+- Details: endpoint Server endpoint. path Request path. body JSON request body. authorization_header Value for the Authorization header. ctx Deadline + cancellation token for this request. Response; cancelled / timed_out distinguish an aborted request from a normal transport failure.
+
 #### `Response put(const std::string &endpoint, const std::string &path, const nlohmann::json &body)`
-- Source: `include/sharding/mtls_client.h`:162
+- Source: `include/sharding/mtls_client.h`:176
 - Brief: Put.
 - Parameters:
   - `endpoint` (const std::string &): Input parameter.
@@ -11412,8 +11178,19 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Return: Response with JSON body, or error
 - Details: Perform HTTP PUT request with mTLS endpoint Server endpoint path Request path body Request body (JSON) Response with JSON body, or error endpoint Input parameter. path Input parameter. body Input parameter. Return value. Calls: request().
 
+#### `Response put(const std::string &endpoint, const std::string &path, const nlohmann::json &body, const query::RequestContext &ctx)`
+- Source: `include/sharding/mtls_client.h`:252
+- Brief: HTTP PUT (JSON body) that can be cancelled or deadline-bounded in flight.
+- Parameters:
+  - `endpoint` (const std::string &): Server endpoint.
+  - `path` (const std::string &): Request path.
+  - `body` (const nlohmann::json &): JSON request body.
+  - `ctx` (const query::RequestContext &): Deadline + cancellation token for this request.
+- Return: Response; cancelled / timed_out distinguish an aborted request from a normal transport failure.
+- Details: endpoint Server endpoint. path Request path. body JSON request body. ctx Deadline + cancellation token for this request. Response; cancelled / timed_out distinguish an aborted request from a normal transport failure.
+
 #### `Response request(const std::string &method, const std::string &endpoint, const std::string &path, const std::optional< nlohmann::json > &body=std::nullopt, const std::string &authorization_header={})`
-- Source: `include/sharding/mtls_client.h`:226
+- Source: `include/sharding/mtls_client.h`:338
 - Brief: Request.
 - Parameters:
   - `method` (const std::string &): Input parameter.
@@ -11426,14 +11203,27 @@ Related_Milestone: DOC-WEEKLY-2026-W44
   - beast::system_error: if an error occurs.
 - Details: Perform HTTP request with retry logic method Input parameter. endpoint Input parameter. path Input parameter. body Input parameter. authorization_header Input parameter. Return value. beast::system_error if an error occurs. Calls: parseEndpoint(), resolver(), resolve(), stream(), SSL_set_tlsext_host_name(), native_handle(), c_str(), beast::error_code().
 
+#### `Response requestWithContext(const std::string &method, const std::string &endpoint, const std::string &path, const std::optional< nlohmann::json > &body, const std::string &authorization_header, const query::RequestContext &ctx)`
+- Source: `include/sharding/mtls_client.h`:328
+- Brief: Asynchronous, cancellable variant of request().
+- Parameters:
+  - `method` (const std::string &): HTTP method ("GET" or "POST").
+  - `endpoint` (const std::string &): Server endpoint.
+  - `path` (const std::string &): Request path.
+  - `body` (const std::optional< nlohmann::json > &): Optional JSON body.
+  - `authorization_header` (const std::string &): Optional Authorization header value.
+  - `ctx` (const query::RequestContext &): Deadline + cancellation token.
+- Return: Response with cancelled/timed_out flags populated on abort.
+- Details: method HTTP method ("GET" or "POST"). endpoint Server endpoint. path Request path. body Optional JSON body. authorization_header Optional Authorization header value. ctx Deadline + cancellation token. Response with cancelled/timed_out flags populated on abort.
+
 #### `void reset()`
-- Source: `include/sharding/mtls_client.h`:189
+- Source: `include/sharding/mtls_client.h`:284
 - Brief: Reset the modification detection flag.
 - Parameters: none
 - Details: Close all connections and reset connection pool Calls: initSSLContext(), shutdown(), std::chrono::seconds().
 
 #### `bool verifyPeerCertificate(bool preverified, void *ctx)`
-- Source: `include/sharding/mtls_client.h`:240
+- Source: `include/sharding/mtls_client.h`:352
 - Brief: Verify Peer Certificate.
 - Parameters:
   - `preverified` (bool): Input parameter.
@@ -11442,7 +11232,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Verify peer certificate (called during TLS handshake) preverified Input parameter. ctx Input/output parameter. True when the operation succeeds. Implements verifyPeerCertificate without additional internal calls.
 
 #### `~MTLSClient()`
-- Source: `include/sharding/mtls_client.h`:112
+- Source: `include/sharding/mtls_client.h`:126
 - Brief: n/a
 - Parameters: none
 - Details: Destructor - cleanup SSL context and connections
@@ -11457,29 +11247,38 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themis::sharding::MTLSConnectionFactory
 
 #### `MTLSConnectionFactory(MTLSConnectionFactory &&)=delete`
-- Source: `include/sharding/mtls_connection_factory.h`:131
+- Source: `include/sharding/mtls_connection_factory.h`:143
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MTLSConnectionFactory &&): n/a
 
-#### `MTLSConnectionFactory(SSL_CTX *ssl_context, const Config &config=Config{})`
-- Source: `include/sharding/mtls_connection_factory.h`:124
-- Brief: Construct factory with SSL context and configuration.
+#### `MTLSConnectionFactory(SSL_CTX *ssl_context)`
+- Source: `include/sharding/mtls_connection_factory.h`:125
+- Brief: Construct factory with default configuration.
 - Parameters:
   - `ssl_context` (SSL_CTX *): OpenSSL SSL_CTX pointer (must outlive this factory)
-  - `config` (const Config &): Factory configuration
 - Throws:
   - std::invalid_argument: if ssl_context is null
-- Details: ssl_context OpenSSL SSL_CTX pointer (must outlive this factory) config Factory configuration std::invalid_argument if ssl_context is null
+- Details: Equivalent to MTLSConnectionFactory(ssl_context, Config{}). ssl_context OpenSSL SSL_CTX pointer (must outlive this factory) std::invalid_argument if ssl_context is null
+
+#### `MTLSConnectionFactory(SSL_CTX *ssl_context, const Config &config)`
+- Source: `include/sharding/mtls_connection_factory.h`:136
+- Brief: Construct factory with SSL context and custom configuration.
+- Parameters:
+  - `ssl_context` (SSL_CTX *): OpenSSL SSL_CTX pointer (must outlive this factory)
+  - `config` (const Config &): Factory configuration that controls timeouts, verification, and logging behavior for created connections.
+- Throws:
+  - std::invalid_argument: if ssl_context is null
+- Details: ssl_context OpenSSL SSL_CTX pointer (must outlive this factory) config Factory configuration that controls timeouts, verification, and logging behavior for created connections. std::invalid_argument if ssl_context is null
 
 #### `MTLSConnectionFactory(const MTLSConnectionFactory &)=delete`
-- Source: `include/sharding/mtls_connection_factory.h`:129
+- Source: `include/sharding/mtls_connection_factory.h`:141
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const MTLSConnectionFactory &): n/a
 
 #### `std::optional< std::unique_ptr< SSL, SSLDeleter > > createConnection(const std::string &endpoint) override`
-- Source: `include/sharding/mtls_connection_factory.h`:155
+- Source: `include/sharding/mtls_connection_factory.h`:167
 - Brief: Create a new mTLS connection to the specified endpoint.
 - Parameters:
   - `endpoint` (const std::string &): Target endpoint (e.g., "localhost:50051")
@@ -11487,24 +11286,24 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Implements the full connection lifecycle: Create SSL object from context Establish TCP connection with timeout Perform TLS handshake Verify peer certificate (if enabled) Verify hostname (if enabled) endpoint Target endpoint (e.g., "localhost:50051") Fully established SSL connection, or nullopt on error: TCP connection failed: logs error and returns nullopt TLS handshake failed: logs error and returns nullopt Certificate verification failed: logs error and returns nullopt Success: returns unique_ptr<SSL> ready for use Not const because it may update internal statistics
 
 #### `const Config & getConfig() const`
-- Source: `include/sharding/mtls_connection_factory.h`:160
+- Source: `include/sharding/mtls_connection_factory.h`:172
 - Brief: Get factory configuration.
 - Parameters: none
 
 #### `MTLSConnectionFactory & operator=(MTLSConnectionFactory &&)=delete`
-- Source: `include/sharding/mtls_connection_factory.h`:132
+- Source: `include/sharding/mtls_connection_factory.h`:144
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MTLSConnectionFactory &&): n/a
 
 #### `MTLSConnectionFactory & operator=(const MTLSConnectionFactory &)=delete`
-- Source: `include/sharding/mtls_connection_factory.h`:130
+- Source: `include/sharding/mtls_connection_factory.h`:142
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const MTLSConnectionFactory &): n/a
 
 #### `std::optional< std::pair< std::string, std::string > > parseEndpoint(const std::string &endpoint)`
-- Source: `include/sharding/mtls_connection_factory.h`:171
+- Source: `include/sharding/mtls_connection_factory.h`:183
 - Brief: Parse endpoint into host and port.
 - Parameters:
   - `endpoint` (const std::string &): n/a
@@ -11512,38 +11311,38 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Pair of (host, port) or nullopt on invalid format
 
 #### `~MTLSConnectionFactory() override=default`
-- Source: `include/sharding/mtls_connection_factory.h`:126
+- Source: `include/sharding/mtls_connection_factory.h`:138
 - Brief: n/a
 - Parameters: none
 
 ### themis::sharding::MTLSConnectionPoolManager
 
 #### `MTLSConnectionPoolManager()`
-- Source: `include/sharding/mtls_connection_pool.h`:254
+- Source: `include/sharding/mtls_connection_pool.h`:256
 - Brief: n/a
 - Parameters: none
 
 #### `MTLSConnectionPoolManager(MTLSConnectionPoolManager &&)=delete`
-- Source: `include/sharding/mtls_connection_pool.h`:264
+- Source: `include/sharding/mtls_connection_pool.h`:266
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MTLSConnectionPoolManager &&): n/a
 
 #### `MTLSConnectionPoolManager(const Config &config)`
-- Source: `include/sharding/mtls_connection_pool.h`:253
+- Source: `include/sharding/mtls_connection_pool.h`:255
 - Brief: Construct pool manager with configuration.
 - Parameters:
   - `config` (const Config &): Manager configuration
 - Details: config Manager configuration
 
 #### `MTLSConnectionPoolManager(const MTLSConnectionPoolManager &)=delete`
-- Source: `include/sharding/mtls_connection_pool.h`:262
+- Source: `include/sharding/mtls_connection_pool.h`:264
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const MTLSConnectionPoolManager &): n/a
 
 #### `std::optional< std::unique_ptr< SSL, SSLDeleter > > getConnection(const std::string &endpoint, std::chrono::milliseconds timeout=std::chrono::seconds(5))`
-- Source: `include/sharding/mtls_connection_pool.h`:280
+- Source: `include/sharding/mtls_connection_pool.h`:282
 - Brief: Get connection directly (convenience method).
 - Parameters:
   - `endpoint` (const std::string &): Target endpoint
@@ -11552,7 +11351,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: endpoint Target endpoint timeout Maximum wait time SSL connection or nullopt
 
 #### `std::shared_ptr< EndpointConnectionPool > getPool(const std::string &endpoint)`
-- Source: `include/sharding/mtls_connection_pool.h`:272
+- Source: `include/sharding/mtls_connection_pool.h`:274
 - Brief: Get pool for specific endpoint (creates if needed).
 - Parameters:
   - `endpoint` (const std::string &): Input parameter.
@@ -11560,32 +11359,32 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Get Pool. endpoint Target endpoint Shared pointer to endpoint pool endpoint Input parameter. Return value. Calls: lock(), find(), end(), size().
 
 #### `GlobalStatistics getStatistics() const`
-- Source: `include/sharding/mtls_connection_pool.h`:296
+- Source: `include/sharding/mtls_connection_pool.h`:298
 - Brief: Get global statistics.
 - Parameters: none
 - Return: Global pool statistics
 - Details: Global pool statistics
 
 #### `void onCertificateRotated()`
-- Source: `include/sharding/mtls_connection_pool.h`:318
+- Source: `include/sharding/mtls_connection_pool.h`:320
 - Brief: Graceful connection drain triggered by a certificate rotation event.
 - Parameters: none
 - Details: On Certificate Rotated. Closes all idle connections immediately (they will be re-established with the new certificate on the next request). In-flight connections are allowed to complete; each endpoint pool stops issuing new connections from its current TLS context until the drain completes. This method is non-blocking: it schedules the drain and returns. Callers that need to await completion should poll getStatistics() or wait for the idle-connection count to return to its expected level. Wire-up: call this from the PKI client's certificate-rotation callback so that stale TLS sessions are not reused after a cert rotation. Calls: lock(), size(), closeAll().
 
 #### `MTLSConnectionPoolManager & operator=(MTLSConnectionPoolManager &&)=delete`
-- Source: `include/sharding/mtls_connection_pool.h`:265
+- Source: `include/sharding/mtls_connection_pool.h`:267
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MTLSConnectionPoolManager &&): n/a
 
 #### `MTLSConnectionPoolManager & operator=(const MTLSConnectionPoolManager &)=delete`
-- Source: `include/sharding/mtls_connection_pool.h`:263
+- Source: `include/sharding/mtls_connection_pool.h`:265
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const MTLSConnectionPoolManager &): n/a
 
 #### `void releaseConnection(const std::string &endpoint, std::unique_ptr< SSL, SSLDeleter > conn)`
-- Source: `include/sharding/mtls_connection_pool.h`:290
+- Source: `include/sharding/mtls_connection_pool.h`:292
 - Brief: Return connection to appropriate pool.
 - Parameters:
   - `endpoint` (const std::string &): Target endpoint
@@ -11593,13 +11392,13 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: endpoint Target endpoint conn SSL connection to return
 
 #### `void shutdown()`
-- Source: `include/sharding/mtls_connection_pool.h`:301
+- Source: `include/sharding/mtls_connection_pool.h`:303
 - Brief: Close all connections and clear pools.
 - Parameters: none
 - Details: Shutdown. Calls: lock(), size(), closeAll(), clear().
 
 #### `~MTLSConnectionPoolManager()`
-- Source: `include/sharding/mtls_connection_pool.h`:259
+- Source: `include/sharding/mtls_connection_pool.h`:261
 - Brief: Destructor.
 - Parameters: none
 
@@ -11733,7 +11532,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themis::sharding::NullStonithProvider
 
 #### `bool fence(const NodeId &node_id, const std::string &, std::chrono::steady_clock::time_point) override`
-- Source: `include/sharding/epoch_fencing.h`:211
+- Source: `include/sharding/epoch_fencing.h`:215
 - Brief: Fence.
 - Parameters:
   - `node_id` (const NodeId &): Identifier of the node.
@@ -11743,12 +11542,12 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: node_id Identifier of the node. param Input parameter. time_point Input parameter. True when the operation succeeds. Calls: lk(), push_back(), spdlog::info().
 
 #### `std::vector< NodeId > fencedNodes() const`
-- Source: `include/sharding/epoch_fencing.h`:222
+- Source: `include/sharding/epoch_fencing.h`:226
 - Brief: Returns all nodes that have been fenced (for test assertions).
 - Parameters: none
 
 #### `bool isFenced(const NodeId &node_id) const override`
-- Source: `include/sharding/epoch_fencing.h`:215
+- Source: `include/sharding/epoch_fencing.h`:219
 - Brief: Check whether a previously fenced node has been confirmed offline.
 - Parameters:
   - `node_id` (const NodeId &): n/a
@@ -11756,12 +11555,12 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: true if the node is known to be offline / fenced.
 
 #### `std::string providerName() const override`
-- Source: `include/sharding/epoch_fencing.h`:217
+- Source: `include/sharding/epoch_fencing.h`:221
 - Brief: Symbolic name of this provider (for logging / metrics).
 - Parameters: none
 
 #### `void reset()`
-- Source: `include/sharding/epoch_fencing.h`:225
+- Source: `include/sharding/epoch_fencing.h`:229
 - Brief: Clears the fenced-node set (for test teardown).
 - Parameters: none
 - Details: Reset the modification detection flag. Calls: lk(), clear().
@@ -11959,16 +11758,16 @@ Related_Milestone: DOC-WEEKLY-2026-W44
   - `config` (const PaxosWALConfig &): n/a
 
 #### `bool compact(const LSN &up_to_lsn, const std::string &node_id)`
-- Source: `include/sharding/paxos_wal.h`:218
-- Brief: Compact (truncate) the WAL at the next segment boundary before up_to_lsn.
+- Source: `include/sharding/paxos_wal.h`:212
+- Brief: Request Paxos WAL compaction.
 - Parameters:
   - `up_to_lsn` (const LSN &): Input parameter.
   - `node_id` (const std::string &): Identifier of the node.
-- Return: true on success
-- Details: Compact. Called after a Paxos snapshot has been successfully persisted. WAL entries are discarded on a segment-granularity basis: all segments whose segment number is strictly less than up_to_lsn.segment are deleted by WALManager::truncate(). The oldest retained data is therefore the beginning of the segment that contains up_to_lsn, not necessarily the exact record at up_to_lsn. Callers should pass the LSN of the last committed entry in the snapshot so that recovery can always start from a valid segment boundary. The operation first writes a SNAPSHOT marker WAL entry so that a reader replaying from an older checkpoint can detect the compaction boundary. up_to_lsn LSN whose preceding segments will be discarded node_id Node performing the compaction (used in the marker) true on success up_to_lsn Input parameter. node_id Identifier of the node. True when the operation succeeds. Calls: lock(), spdlog::error(), toString(), std::chrono::system_clock::now(), time_since_epoch(), count(), createEntry(), append().
+- Return: Always false in the current implementation.
+- Details: Compact. Destructive physical cleanup is intentionally disabled: snapshot files are not durably bound to a WAL LSN by an installed manifest and startup does not prove such a boundary before reuse. The method returns false without writing a marker or deleting records until a crash-safe snapshot-install protocol exists. up_to_lsn LSN whose preceding segments will be discarded node_id Node performing the compaction (used in the marker) Always false in the current implementation. up_to_lsn Input parameter. node_id Identifier of the node. True when the operation succeeds. Calls: lock(), spdlog::error(), toString(), std::chrono::system_clock::now(), time_since_epoch(), count(), createEntry(), append().
 
 #### `PaxosWALEntry createEntry(PaxosWALEntryType type, uint64_t slot, uint64_t round, const std::string &node_id, const nlohmann::json &data)`
-- Source: `include/sharding/paxos_wal.h`:241
+- Source: `include/sharding/paxos_wal.h`:235
 - Brief: Create Entry.
 - Parameters:
   - `type` (PaxosWALEntryType): Input parameter.
@@ -11986,7 +11785,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Force flush buffered entries to disk Calls: lock(), spdlog::debug().
 
 #### `const PaxosWALConfig & getConfig() const`
-- Source: `include/sharding/paxos_wal.h`:233
+- Source: `include/sharding/paxos_wal.h`:227
 - Brief: n/a
 - Parameters: none
 - Details: Get configuration
@@ -12004,13 +11803,13 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Get oldest available LSN
 
 #### `std::string getSnapshotDirectory() const`
-- Source: `include/sharding/paxos_wal.h`:223
+- Source: `include/sharding/paxos_wal.h`:217
 - Brief: n/a
 - Parameters: none
 - Details: Get snapshot directory path
 
 #### `std::string getWALDirectory() const`
-- Source: `include/sharding/paxos_wal.h`:228
+- Source: `include/sharding/paxos_wal.h`:222
 - Brief: n/a
 - Parameters: none
 - Details: Get WAL directory path
@@ -13222,36 +13021,41 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themis::sharding::RaftConfiguration
 
 #### `RaftConfiguration()`
-- Source: `include/sharding/raft_configuration.h`:42
+- Source: `include/sharding/raft_configuration.h`:44
 - Brief: Construct empty configuration without members.
 - Parameters: none
 
 #### `RaftConfiguration(const std::set< std::string > &members)`
-- Source: `include/sharding/raft_configuration.h`:48
+- Source: `include/sharding/raft_configuration.h`:51
 - Brief: Construct stable configuration from initial member set.
 - Parameters:
-  - `members` (const std::set< std::string > &): Initial active members.
-- Details: members Initial active members.
+  - `members` (const std::set< std::string > &): Non-empty initial active member set with no empty IDs.
+- Throws:
+  - std::invalid_argument: If the set is empty or contains an empty ID.
+- Details: members Non-empty initial active member set with no empty IDs. std::invalid_argument If the set is empty or contains an empty ID.
 
 #### `void addNode(const std::string &node_id)`
-- Source: `include/sharding/raft_configuration.h`:56
+- Source: `include/sharding/raft_configuration.h`:61
 - Brief: Start joint-consensus transition that adds one node.
 - Parameters:
   - `node_id` (const std::string &): Identifier of the node.
 - Throws:
+  - std::invalid_argument: If the ID is empty, already a member, or the configuration has not been initialized with voters.
   - std::runtime_error: If another membership transition is already active.
   - std::runtime_error: if an error occurs.
-- Details: Add Node. node_id Node identifier to include in the new configuration. std::runtime_error If another membership transition is already active. node_id Identifier of the node. std::runtime_error if an error occurs. Calls: lock(), insert().
+- Details: Add Node. node_id Node identifier to include in the new configuration. std::invalid_argument If the ID is empty, already a member, or the configuration has not been initialized with voters. std::runtime_error If another membership transition is already active. node_id Identifier of the node. std::runtime_error if an error occurs. Calls: lock(), insert().
 
 #### `void applyConfiguration(const ConfigurationEntry &entry)`
-- Source: `include/sharding/raft_configuration.h`:69
+- Source: `include/sharding/raft_configuration.h`:80
 - Brief: Apply externally prepared configuration state.
 - Parameters:
   - `entry` (const ConfigurationEntry &): Input parameter.
-- Details: Apply Configuration. entry Configuration entry to install atomically. entry Input parameter. Calls: lock().
+- Throws:
+  - std::invalid_argument: If required member sets are empty or contain empty IDs, a stable entry has old members, or a joint entry has identical old and new members.
+- Details: Apply Configuration. entry Configuration entry to install atomically. std::invalid_argument If required member sets are empty or contain empty IDs, a stable entry has old members, or a joint entry has identical old and new members. Invalid entries leave the current configuration unchanged. entry Input parameter. Calls: lock().
 
 #### `size_t calculateQuorum(size_t size) const`
-- Source: `include/sharding/raft_configuration.h`:122
+- Source: `include/sharding/raft_configuration.h`:140
 - Brief: Compute majority quorum for membership size.
 - Parameters:
   - `size` (size_t): Number of members in configuration.
@@ -13259,49 +13063,51 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: size Number of members in configuration. Majority threshold (size/2 + 1).
 
 #### `std::set< std::string > getMembers() const`
-- Source: `include/sharding/raft_configuration.h`:89
+- Source: `include/sharding/raft_configuration.h`:100
 - Brief: Return effective members for the current state.
 - Parameters: none
 - Return: Union of old/new members during transition, otherwise stable set.
 - Details: Union of old/new members during transition, otherwise stable set.
 
 #### `std::set< std::string > getNewMembers() const`
-- Source: `include/sharding/raft_configuration.h`:95
+- Source: `include/sharding/raft_configuration.h`:106
 - Brief: Return new/target configuration members.
 - Parameters: none
 
 #### `std::set< std::string > getOldMembers() const`
-- Source: `include/sharding/raft_configuration.h`:92
+- Source: `include/sharding/raft_configuration.h`:103
 - Brief: Return old configuration members used in joint consensus.
 - Parameters: none
 
 #### `size_t getQuorumSize() const`
-- Source: `include/sharding/raft_configuration.h`:109
-- Brief: Return required quorum size for current state.
+- Source: `include/sharding/raft_configuration.h`:127
+- Brief: Return the majority size of a non-empty stable configuration.
 - Parameters: none
-- Return: Majority size in stable mode, max(old,new majority) in transition.
-- Details: Majority size in stable mode, max(old,new majority) in transition.
+- Return: Stable configuration's majority threshold.
+- Throws:
+  - std::logic_error: If the configuration is empty or joint.
+- Details: Stable configuration's majority threshold. std::logic_error If the configuration is empty or joint. A scalar cannot express joint-consensus quorum. Use hasQuorum() with authenticated voter IDs; a count alone does not validate them.
 
 #### `bool hasQuorum(const std::set< std::string > &votes) const`
-- Source: `include/sharding/raft_configuration.h`:103
+- Source: `include/sharding/raft_configuration.h`:118
 - Brief: Validate whether provided votes satisfy quorum requirements.
 - Parameters:
   - `votes` (const std::set< std::string > &): Node IDs that voted/acknowledged.
-- Return: True when quorum is met for stable or joint-consensus state.
-- Details: votes Node IDs that voted/acknowledged. True when quorum is met for stable or joint-consensus state.
+- Return: True when quorum is met for stable or joint-consensus state; false for an empty configuration. IDs outside the configuration do not count.
+- Details: votes Node IDs that voted/acknowledged. True when quorum is met for stable or joint-consensus state; false for an empty configuration. IDs outside the configuration do not count. This checks local state only; it does not establish a committed configuration or authenticate the provided IDs.
 
 #### `bool isInTransition() const`
-- Source: `include/sharding/raft_configuration.h`:73
+- Source: `include/sharding/raft_configuration.h`:84
 - Brief: Return true while a membership transition is active.
 - Parameters: none
 
 #### `bool isJointConsensus() const`
-- Source: `include/sharding/raft_configuration.h`:76
+- Source: `include/sharding/raft_configuration.h`:87
 - Brief: Return true when joint-consensus quorum rules are enabled.
 - Parameters: none
 
 #### `bool isMember(const std::string &node_id) const`
-- Source: `include/sharding/raft_configuration.h`:83
+- Source: `include/sharding/raft_configuration.h`:94
 - Brief: Check whether a node belongs to current effective membership.
 - Parameters:
   - `node_id` (const std::string &): Node identifier to test.
@@ -13309,14 +13115,175 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: node_id Node identifier to test. True when node participates in the active state.
 
 #### `void removeNode(const std::string &node_id)`
-- Source: `include/sharding/raft_configuration.h`:63
+- Source: `include/sharding/raft_configuration.h`:70
 - Brief: Start joint-consensus transition that removes one node.
 - Parameters:
   - `node_id` (const std::string &): Identifier of the node.
 - Throws:
+  - std::invalid_argument: If the ID is empty, not a member, or removing it would leave no voter.
   - std::runtime_error: If another membership transition is already active.
   - std::runtime_error: if an error occurs.
-- Details: Remove Node. node_id Node identifier to remove from new configuration. std::runtime_error If another membership transition is already active. node_id Identifier of the node. std::runtime_error if an error occurs. Calls: lock(), erase().
+- Details: Remove Node. node_id Node identifier to remove from new configuration. std::invalid_argument If the ID is empty, not a member, or removing it would leave no voter. std::runtime_error If another membership transition is already active. node_id Identifier of the node. std::runtime_error if an error occurs. Calls: lock(), erase().
+
+### themis::sharding::RaftTwoPhaseCommitDecisionStore
+
+#### `RaftTwoPhaseCommitDecisionStore(std::shared_ptr< themisdb::sharding::RaftConsensus > raft, std::string raft_group_id)`
+- Source: `include/sharding/raft_two_phase_commit_decision_store.h`:52
+- Brief: Create a decision store for one Raft group.
+- Parameters:
+  - `raft` (std::shared_ptr< themisdb::sharding::RaftConsensus >): Shared Raft instance for the decision group.
+  - `raft_group_id` (std::string): Non-empty logical group identity, at most 1024 bytes, included in decision records.
+- Throws:
+  - std::invalid_argument: if the instance is null or the group identity is empty or exceeds the supported size.
+- Details: raft Shared Raft instance for the decision group. raft_group_id Non-empty logical group identity, at most 1024 bytes, included in decision records. std::invalid_argument if the instance is null or the group identity is empty or exceeds the supported size. The store retains shared ownership of the Raft instance.
+
+#### `RaftTwoPhaseCommitDecisionStore(std::shared_ptr< themisdb::sharding::RaftConsensus > raft, std::string raft_group_id, const themisdb::sharding::RaftSnapshotManager &snapshot_manager)`
+- Source: `include/sharding/raft_two_phase_commit_decision_store.h`:68
+- Brief: Create a decision store and restore its installed Raft snapshot.
+- Parameters:
+  - `raft` (std::shared_ptr< themisdb::sharding::RaftConsensus >): Shared Raft instance for the decision group.
+  - `raft_group_id` (std::string): Non-empty logical group identity, at most 1024 bytes.
+  - `snapshot_manager` (const themisdb::sharding::RaftSnapshotManager &): Manager holding the snapshot at the Raft journal's installed snapshot boundary.
+- Throws:
+  - std::invalid_argument: if the instance or group identity is invalid.
+  - std::runtime_error: if a compacted boundary has no matching readable snapshot or the snapshot lacks a valid decision-state extension.
+- Details: raft Shared Raft instance for the decision group. raft_group_id Non-empty logical group identity, at most 1024 bytes. snapshot_manager Manager holding the snapshot at the Raft journal's installed snapshot boundary. std::invalid_argument if the instance or group identity is invalid. std::runtime_error if a compacted boundary has no matching readable snapshot or the snapshot lacks a valid decision-state extension. With no installed snapshot boundary, this overload behaves like the regular constructor. Construct the coordinator only after this returns.
+
+#### `std::vector< uint8_t > captureSnapshotState(uint64_t snapshot_index, uint64_t snapshot_term) const`
+- Source: `include/sharding/raft_two_phase_commit_decision_store.h`:110
+- Brief: Capture committed decisions through a Raft snapshot boundary.
+- Parameters:
+  - `snapshot_index` (uint64_t): Last committed entry represented by the snapshot.
+  - `snapshot_term` (uint64_t): Term of the entry at snapshot_index.
+- Return: Versioned decision-state bytes for a named Raft snapshot extension.
+- Throws:
+  - std::runtime_error: if authority, history, boundary, or size validation fails, including when a prior compacted decision snapshot was not restored or the encoded state exceeds 256 MiB.
+- Details: snapshot_index Last committed entry represented by the snapshot. snapshot_term Term of the entry at snapshot_index. Versioned decision-state bytes for a named Raft snapshot extension. std::runtime_error if authority, history, boundary, or size validation fails, including when a prior compacted decision snapshot was not restored or the encoded state exceeds 256 MiB. Callers must store these bytes under kSnapshotExtensionName in RaftSnapshotExtensions before compacting the log.
+
+#### `bool createAndInstallSnapshot(themisdb::sharding::RaftSnapshotManager &snapshot_manager, uint64_t snapshot_index, uint64_t snapshot_term, const std::vector< uint8_t > &application_state) const`
+- Source: `include/sharding/raft_two_phase_commit_decision_store.h`:129
+- Brief: Persist application and 2PC decision state before compacting Raft.
+- Parameters:
+  - `snapshot_manager` (themisdb::sharding::RaftSnapshotManager &): Snapshot manager that owns the durable snapshot directory.
+  - `snapshot_index` (uint64_t): Last committed entry represented by the snapshot.
+  - `snapshot_term` (uint64_t): Term of the entry at snapshot_index.
+  - `application_state` (const std::vector< uint8_t > &): Complete application state at the same Raft boundary.
+- Return: True only when the snapshot is installed, Raft is compacted, and the in-memory decision snapshot is advanced; false when snapshot persistence or compaction fails.
+- Throws:
+  - std::runtime_error: if leader/quorum/journal authority, the boundary, decision history, or post-install state validation cannot be established.
+- Details: snapshot_manager Snapshot manager that owns the durable snapshot directory. snapshot_index Last committed entry represented by the snapshot. snapshot_term Term of the entry at snapshot_index. application_state Complete application state at the same Raft boundary. True only when the snapshot is installed, Raft is compacted, and the in-memory decision snapshot is advanced; false when snapshot persistence or compaction fails. std::runtime_error if leader/quorum/journal authority, the boundary, decision history, or post-install state validation cannot be established. This operation writes the decision bytes under kSnapshotExtensionName. It serializes through the store's shared operation lock, but does not transfer or install snapshots on followers.
+
+#### `TwoPhaseCommitDecisionLookup lookup() const`
+- Source: `include/sharding/raft_two_phase_commit_decision_store.h`:97
+- Brief: Return a lookup that reads only committed decisions.
+- Parameters: none
+- Return: Callback returning nullopt only when the current leader's committed history contains no decision for the coordinator/transaction pair.
+- Throws:
+  - std::invalid_argument: from the callback for empty or oversized IDs.
+  - std::runtime_error: from the callback when authority is unavailable, including for multi-voter groups, or durable history or log integrity cannot be established.
+- Details: Callback returning nullopt only when the current leader's committed history contains no decision for the coordinator/transaction pair. std::invalid_argument from the callback for empty or oversized IDs. std::runtime_error from the callback when authority is unavailable, including for multi-voter groups, or durable history or log integrity cannot be established. The callback retains the store state and serializes operations sharing the same Raft instance within this process.
+
+#### `void restoreSnapshotState(uint64_t snapshot_index, uint64_t snapshot_term, const std::vector< uint8_t > &snapshot_data)`
+- Source: `include/sharding/raft_two_phase_commit_decision_store.h`:148
+- Brief: Restore decision state from a verified persisted Raft snapshot extension.
+- Parameters:
+  - `snapshot_index` (uint64_t): Snapshot boundary index.
+  - `snapshot_term` (uint64_t): Snapshot boundary term.
+  - `snapshot_data` (const std::vector< uint8_t > &): Bytes stored under kSnapshotExtensionName.
+- Throws:
+  - std::runtime_error: if the payload is corrupt, belongs to another group, conflicts with retained Raft history, or does not match the installed Raft log anchor.
+- Details: snapshot_index Snapshot boundary index. snapshot_term Snapshot boundary term. snapshot_data Bytes stored under kSnapshotExtensionName. std::runtime_error if the payload is corrupt, belongs to another group, conflicts with retained Raft history, or does not match the installed Raft log anchor. Restore is safe on followers and multi-voter groups; lookup and write still require writable single-voter authority and a healthy journal. Persisted non-null COMMIT timestamps must be integers in [1, INT64_MAX]; null remains valid for timestamp-free decisions.
+
+#### `TwoPhaseCommitDecisionWriter writer() const`
+- Source: `include/sharding/raft_two_phase_commit_decision_store.h`:84
+- Brief: Return a writer that commits immutable decisions through Raft.
+- Parameters: none
+- Return: Callback returning true only after a quorum-committed matching decision.
+- Throws:
+  - std::invalid_argument: from the callback for empty or oversized IDs, or an invalid COMMIT timestamp.
+  - std::runtime_error: from the callback when authority is unavailable, including for multi-voter groups, or history is corrupt or outside the supported snapshot boundary.
+- Details: Callback returning true only after a quorum-committed matching decision. std::invalid_argument from the callback for empty or oversized IDs, or an invalid COMMIT timestamp. std::runtime_error from the callback when authority is unavailable, including for multi-voter groups, or history is corrupt or outside the supported snapshot boundary. The callback retains the store state and serializes operations sharing the same Raft instance within this process.
+
+### themis::sharding::RaftTwoPhaseCommitDecisionStore::State
+
+#### `State(std::shared_ptr< themisdb::sharding::RaftConsensus > consensus, std::string group_id)`
+- Source: `src/sharding/raft_two_phase_commit_decision_store.cpp`:288
+- Brief: n/a
+- Parameters:
+  - `consensus` (std::shared_ptr< themisdb::sharding::RaftConsensus >): n/a
+  - `group_id` (std::string): n/a
+
+#### `std::vector< uint8_t > captureSnapshotState(uint64_t requested_index, uint64_t requested_term) const`
+- Source: `src/sharding/raft_two_phase_commit_decision_store.cpp`:498
+- Brief: n/a
+- Parameters:
+  - `requested_index` (uint64_t): n/a
+  - `requested_term` (uint64_t): n/a
+
+#### `std::vector< uint8_t > captureSnapshotStateLocked(uint64_t requested_index, uint64_t requested_term) const`
+- Source: `src/sharding/raft_two_phase_commit_decision_store.cpp`:442
+- Brief: n/a
+- Parameters:
+  - `requested_index` (uint64_t): n/a
+  - `requested_term` (uint64_t): n/a
+
+#### `bool createAndInstallSnapshot(themisdb::sharding::RaftSnapshotManager &snapshot_manager, uint64_t requested_index, uint64_t requested_term, const std::vector< uint8_t > &application_state)`
+- Source: `src/sharding/raft_two_phase_commit_decision_store.cpp`:584
+- Brief: n/a
+- Parameters:
+  - `snapshot_manager` (themisdb::sharding::RaftSnapshotManager &): n/a
+  - `requested_index` (uint64_t): n/a
+  - `requested_term` (uint64_t): n/a
+  - `application_state` (const std::vector< uint8_t > &): n/a
+
+#### `std::optional< TwoPhaseCommitDecision > lookup(const std::string &coordinator_id, const std::string &transaction_id) const`
+- Source: `src/sharding/raft_two_phase_commit_decision_store.cpp`:377
+- Brief: n/a
+- Parameters:
+  - `coordinator_id` (const std::string &): n/a
+  - `transaction_id` (const std::string &): n/a
+
+#### `void requireAuthority() const`
+- Source: `src/sharding/raft_two_phase_commit_decision_store.cpp`:294
+- Brief: n/a
+- Parameters: none
+
+#### `void restoreInstalledSnapshot(const themisdb::sharding::RaftSnapshotManager &snapshot_manager)`
+- Source: `src/sharding/raft_two_phase_commit_decision_store.cpp`:606
+- Brief: n/a
+- Parameters:
+  - `snapshot_manager` (const themisdb::sharding::RaftSnapshotManager &): n/a
+
+#### `void restoreSnapshotState(uint64_t requested_index, uint64_t requested_term, const std::vector< uint8_t > &data)`
+- Source: `src/sharding/raft_two_phase_commit_decision_store.cpp`:576
+- Brief: n/a
+- Parameters:
+  - `requested_index` (uint64_t): n/a
+  - `requested_term` (uint64_t): n/a
+  - `data` (const std::vector< uint8_t > &): n/a
+
+#### `void restoreSnapshotStateLocked(uint64_t requested_index, uint64_t requested_term, const std::vector< uint8_t > &data)`
+- Source: `src/sharding/raft_two_phase_commit_decision_store.cpp`:505
+- Brief: n/a
+- Parameters:
+  - `requested_index` (uint64_t): n/a
+  - `requested_term` (uint64_t): n/a
+  - `data` (const std::vector< uint8_t > &): n/a
+
+#### `DecisionHistory scan(const std::string &coordinator_id, const std::string &transaction_id) const`
+- Source: `src/sharding/raft_two_phase_commit_decision_store.cpp`:321
+- Brief: n/a
+- Parameters:
+  - `coordinator_id` (const std::string &): n/a
+  - `transaction_id` (const std::string &): n/a
+
+#### `bool write(const std::string &coordinator_id, const std::string &transaction_id, const TwoPhaseCommitDecision &decision)`
+- Source: `src/sharding/raft_two_phase_commit_decision_store.cpp`:399
+- Brief: n/a
+- Parameters:
+  - `coordinator_id` (const std::string &): n/a
+  - `transaction_id` (const std::string &): n/a
+  - `decision` (const TwoPhaseCommitDecision &): n/a
 
 ### themis::sharding::RebalanceLockHandle
 
@@ -13495,24 +13462,26 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themis::sharding::RedundancyConfig
 
 #### `uint32_t getEffectiveReplicationFactor() const`
-- Source: `include/sharding/redundancy_strategy.h`:234
+- Source: `include/sharding/redundancy_strategy.h`:239
 - Brief: n/a
 - Parameters: none
 
 #### `uint32_t getFaultTolerance() const`
-- Source: `include/sharding/redundancy_strategy.h`:231
+- Source: `include/sharding/redundancy_strategy.h`:236
 - Brief: n/a
 - Parameters: none
 
 #### `double getStorageEfficiency() const`
-- Source: `include/sharding/redundancy_strategy.h`:228
+- Source: `include/sharding/redundancy_strategy.h`:233
 - Brief: n/a
 - Parameters: none
 
 #### `bool validate() const`
-- Source: `include/sharding/redundancy_strategy.h`:225
-- Brief: n/a
+- Source: `include/sharding/redundancy_strategy.h`:230
+- Brief: Validate redundancy settings against supported execution paths.
 - Parameters: none
+- Return: False for invalid settings or when Raft-backed writes are requested; that path lacks an integrated durable database state machine.
+- Details: False for invalid settings or when Raft-backed writes are requested; that path lacks an integrated durable database state machine.
 
 ### themis::sharding::RedundancyConsistencyTest
 
@@ -13524,13 +13493,13 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themis::sharding::RedundancyStrategy
 
 #### `RedundancyStrategy(const RedundancyConfig &config)`
-- Source: `include/sharding/redundancy_strategy.h`:570
+- Source: `include/sharding/redundancy_strategy.h`:575
 - Brief: Construct strategy for a given redundancy configuration.
 - Parameters:
   - `config` (const RedundancyConfig &): n/a
 
 #### `DocumentHealth checkDocumentHealth(const std::string &document_id, const std::string &collection, ConsistentHashRing &ring, ShardTopology &topology, ReadHandler handler)`
-- Source: `include/sharding/redundancy_strategy.h`:638
+- Source: `include/sharding/redundancy_strategy.h`:643
 - Brief: Evaluate document health across expected replicas/chunks.
 - Parameters:
   - `document_id` (const std::string &): Identifier of the document.
@@ -13542,28 +13511,28 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Check Document Health. document_id Logical document identifier. collection Collection name (reserved for collection-level policy context). ring Hash-ring resolver for primary/replica placement. topology Topology source used for shard-health filtering. handler Read callback used to probe replica/chunk availability. Health summary with availability and recoverability assessment. document_id Identifier of the document. collection Input parameter. ring Input/output parameter. topology Input/output parameter. handler Input parameter. Return value. Calls: getNode(), getReplicaNodes(), insert(), end(), begin(), size(), std::to_string(), getShard().
 
 #### `void evaluateGeoFailover(ShardTopology &topology) const`
-- Source: `include/sharding/redundancy_strategy.h`:846
+- Source: `include/sharding/redundancy_strategy.h`:855
 - Brief: n/a
 - Parameters:
   - `topology` (ShardTopology &): n/a
 
 #### `std::string exportPrometheusMetrics() const`
-- Source: `include/sharding/redundancy_strategy.h`:656
+- Source: `include/sharding/redundancy_strategy.h`:665
 - Brief: Export strategy metrics in Prometheus text exposition format.
 - Parameters: none
 
 #### `const RedundancyConfig & getConfig() const`
-- Source: `include/sharding/redundancy_strategy.h`:647
+- Source: `include/sharding/redundancy_strategy.h`:652
 - Brief: Return currently active strategy configuration.
 - Parameters: none
 
 #### `RedundancyStats getStats() const`
-- Source: `include/sharding/redundancy_strategy.h`:653
+- Source: `include/sharding/redundancy_strategy.h`:662
 - Brief: Return aggregated redundancy runtime statistics.
 - Parameters: none
 
 #### `std::vector< uint8_t > mergeChunks(const std::vector< std::vector< uint8_t > > &chunks)`
-- Source: `include/sharding/redundancy_strategy.h`:817
+- Source: `include/sharding/redundancy_strategy.h`:826
 - Brief: Merge Chunks.
 - Parameters:
   - `chunks` (const std::vector< std::vector< uint8_t > > &): Input parameter.
@@ -13571,7 +13540,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: chunks Input parameter. Return value. Calls: insert(), end(), begin().
 
 #### `std::vector< uint8_t > mergeChunksWithConsistency(const std::vector< VersionedChunk > &versioned_chunks, ConflictResolution conflict_resolution, uint64_t &result_version)`
-- Source: `include/sharding/redundancy_strategy.h`:826
+- Source: `include/sharding/redundancy_strategy.h`:835
 - Brief: Merge chunks with version consistency checking and conflict resolution.
 - Parameters:
   - `versioned_chunks` (const std::vector< VersionedChunk > &): Input parameter.
@@ -13581,7 +13550,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: ============================================================================ Version-aware chunk merging with conflict resolution Resolves GAP: undefined_conflict_resolution, unspecified_consistency ============================================================================ Resolves GAP: undefined_conflict_resolution, unspecified_consistency, missing_version_tracking versioned_chunks Input parameter. conflict_resolution Input parameter. result_version Input/output parameter. Return value. Calls: empty(), insert(), end(), begin(), spdlog::warn(), spdlog::debug().
 
 #### `bool proposeRaftWrite(const std::string &shard_id, const std::string &document_id, const std::vector< uint8_t > &data)`
-- Source: `include/sharding/redundancy_strategy.h`:728
+- Source: `include/sharding/redundancy_strategy.h`:737
 - Brief: Propose write through Raft consensus (for leader enforcement).
 - Parameters:
   - `shard_id` (const std::string &): Identifier of the shard.
@@ -13591,7 +13560,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Propose Raft Write. shard_id Target shard document_id Document ID data Data to write true if write was successfully proposed and committed shard_id Identifier of the shard. document_id Identifier of the document. data Input parameter. True when the operation succeeds. Calls: empty(), spdlog::error(), lock(), isShardLeader(), getShardLeader(), spdlog::warn(), find(), reserve().
 
 #### `ReadResult read(const std::string &document_id, const std::string &collection, ConsistentHashRing &ring, ShardTopology &topology, ReadHandler handler)`
-- Source: `include/sharding/redundancy_strategy.h`:588
+- Source: `include/sharding/redundancy_strategy.h`:593
 - Brief: Read document using configured read preference and redundancy mode.
 - Parameters:
   - `document_id` (const std::string &): Identifier of the document.
@@ -13603,7 +13572,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Read. ReadResult annotated with a monotonic version_token for callers that need to detect stale cross-shard snapshots. document_id Identifier of the document. collection Input parameter. ring Input/output parameter. topology Input/output parameter. handler Input parameter. Return value. Calls: std::chrono::steady_clock::now(), now(), midpoint(), count(), makeVersionToken(), empty(), spdlog::error(), lock().
 
 #### `ReadResult readGeoMirror(const std::string &document_id, ConsistentHashRing &ring, ShardTopology &topology, ReadHandler handler)`
-- Source: `include/sharding/redundancy_strategy.h`:790
+- Source: `include/sharding/redundancy_strategy.h`:799
 - Brief: ═══════════════════════════════════════════════════════════ Internal Read Methods ═══════════════════════════════════════════════════════════
 - Parameters:
   - `document_id` (const std::string &): Identifier of the document.
@@ -13614,7 +13583,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: document_id Identifier of the document. ring Input/output parameter. topology Input/output parameter. handler Input parameter. Return value. Calls: lock(), evaluateGeoFailover(), getNode(), push_back(), getReplicaNodes(), insert(), end(), begin().
 
 #### `ReadResult readMirror(const std::string &document_id, ConsistentHashRing &ring, ShardTopology &topology, ReadHandler handler)`
-- Source: `include/sharding/redundancy_strategy.h`:774
+- Source: `include/sharding/redundancy_strategy.h`:783
 - Brief: Read Mirror.
 - Parameters:
   - `document_id` (const std::string &): Identifier of the document.
@@ -13625,7 +13594,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: document_id Identifier of the document. ring Input/output parameter. topology Input/output parameter. handler Input parameter. Return value. Calls: lock(), getNode(), push_back(), getReplicaNodes(), insert(), end(), begin(), selectReadShard().
 
 #### `ReadResult readMirrorWithVersion(const std::string &document_id, const std::string &collection, ConsistentHashRing &ring, ShardTopology &topology, ReadHandlerWithVersion handler)`
-- Source: `include/sharding/redundancy_strategy.h`:782
+- Source: `include/sharding/redundancy_strategy.h`:791
 - Brief: Version-aware read with consistency checking.
 - Parameters:
   - `document_id` (const std::string &): Identifier of the document.
@@ -13637,7 +13606,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: ============================================================================ Version-aware read with consistency checking ============================================================================ document_id Identifier of the document. collection Input parameter. ring Input/output parameter. topology Input/output parameter. handler Input parameter. Return value. Calls: lock(), getNode(), push_back(), getReplicaNodes(), insert(), end(), begin(), handler().
 
 #### `ReadResult readParity(const std::string &document_id, ConsistentHashRing &ring, ShardTopology &topology, ReadHandler handler)`
-- Source: `include/sharding/redundancy_strategy.h`:804
+- Source: `include/sharding/redundancy_strategy.h`:813
 - Brief: Read Parity.
 - Parameters:
   - `document_id` (const std::string &): Identifier of the document.
@@ -13648,7 +13617,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: document_id Identifier of the document. ring Input/output parameter. topology Input/output parameter. handler Input parameter. Return value. Calls: ec_lock(), totalShards(), now(), midpoint(), count(), makeVersionToken(), std::to_string(), getNode().
 
 #### `ReadResult readStripe(const std::string &document_id, ConsistentHashRing &ring, ShardTopology &topology, ReadHandler handler)`
-- Source: `include/sharding/redundancy_strategy.h`:797
+- Source: `include/sharding/redundancy_strategy.h`:806
 - Brief: Read Stripe.
 - Parameters:
   - `document_id` (const std::string &): Identifier of the document.
@@ -13659,7 +13628,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: document_id Identifier of the document. ring Input/output parameter. topology Input/output parameter. handler Input parameter. Return value. Calls: now(), midpoint(), count(), makeVersionToken(), std::to_string(), getNode(), handler(), push_back().
 
 #### `void recordShardLatency(const std::string &shard_id, double latency_ms)`
-- Source: `include/sharding/redundancy_strategy.h`:675
+- Source: `include/sharding/redundancy_strategy.h`:684
 - Brief: Record an observed round-trip latency for a shard.
 - Parameters:
   - `shard_id` (const std::string &): Identifier of the shard.
@@ -13667,7 +13636,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Record Shard Latency. Callers (e.g. the RPC layer) should call this after each successful read so that ReadPreference::NEAREST can select the shard with the lowest recent latency. The value is incorporated into a per-shard exponential moving average (α = 0.2). shard_id Identifier of the shard that was contacted latency_ms Observed round-trip latency in milliseconds shard_id Identifier of the shard. latency_ms Input parameter. Calls: lock(), find(), end().
 
 #### `bool recoverDocument(const std::string &document_id, const std::string &collection, ConsistentHashRing &ring, ShardTopology &topology, ReadHandler read_handler, WriteHandler write_handler)`
-- Source: `include/sharding/redundancy_strategy.h`:606
+- Source: `include/sharding/redundancy_strategy.h`:611
 - Brief: Attempt recovery of degraded/unavailable document replicas/chunks.
 - Parameters:
   - `document_id` (const std::string &): Identifier of the document.
@@ -13680,7 +13649,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Recover Document. document_id Identifier of the document. collection Input parameter. ring Input/output parameter. topology Input/output parameter. read_handler Callback that reads the entity. write_handler Callback that writes the entity. True when the operation succeeds. Calls: getNode(), getReplicaNodes(), insert(), end(), begin(), getShard(), read_handler(), spdlog::error().
 
 #### `bool remove(const std::string &document_id, const std::string &collection, ConsistentHashRing &ring, ShardTopology &topology, WriteHandler handler)`
-- Source: `include/sharding/redundancy_strategy.h`:597
+- Source: `include/sharding/redundancy_strategy.h`:602
 - Brief: Remove document from all replicas/chunks according to mode semantics.
 - Parameters:
   - `document_id` (const std::string &): Identifier of the document.
@@ -13692,7 +13661,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Remove. document_id Identifier of the document. collection Input parameter. ring Input/output parameter. topology Input/output parameter. handler Input parameter. True when the operation succeeds. Calls: getNode(), spdlog::warn(), lock(), evaluateGeoFailover(), getReplicaNodes(), insert(), end(), begin().
 
 #### `std::string selectGeoReadShard(const std::vector< std::string > &candidates, ShardTopology &topology, const std::string &local_region)`
-- Source: `include/sharding/redundancy_strategy.h`:839
+- Source: `include/sharding/redundancy_strategy.h`:848
 - Brief: Select Geo Read Shard.
 - Parameters:
   - `candidates` (const std::vector< std::string > &): Input parameter.
@@ -13704,7 +13673,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: candidates Input parameter. topology Input/output parameter. local_region Input parameter. Return value. std::runtime_error if an error occurs. Calls: empty(), getShard().
 
 #### `std::string selectReadShard(const std::vector< std::string > &available_shards, ShardTopology &topology)`
-- Source: `include/sharding/redundancy_strategy.h`:832
+- Source: `include/sharding/redundancy_strategy.h`:841
 - Brief: Select Read Shard.
 - Parameters:
   - `available_shards` (const std::vector< std::string > &): Input parameter.
@@ -13715,14 +13684,14 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: available_shards Input parameter. param Input/output parameter. Return value. std::runtime_error if an error occurs. Calls: empty(), lat_lock(), max(), find(), end(), fetch_add(), size(), std::rand().
 
 #### `void setRaftShardManager(std::shared_ptr< themisdb::sharding::RaftShardManager > raft_manager)`
-- Source: `include/sharding/redundancy_strategy.h`:662
+- Source: `include/sharding/redundancy_strategy.h`:671
 - Brief: Set Raft shard manager for consensus-based writes.
 - Parameters:
   - `raft_manager` (std::shared_ptr< themisdb::sharding::RaftShardManager >): Input parameter.
 - Details: Set Raft Shard Manager. raft_manager Shared pointer to RaftShardManager raft_manager Input parameter. Calls: lock(), spdlog::info().
 
 #### `bool shouldUseRaftConsensus(const std::string &shard_id) const`
-- Source: `include/sharding/redundancy_strategy.h`:719
+- Source: `include/sharding/redundancy_strategy.h`:728
 - Brief: Check if Raft consensus is enabled and write should go through leader.
 - Parameters:
   - `shard_id` (const std::string &): Shard to check
@@ -13730,7 +13699,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: shard_id Shard to check true if Raft is enabled and shard has leader
 
 #### `std::vector< std::vector< uint8_t > > splitIntoChunks(const std::vector< uint8_t > &data, size_t chunk_size)`
-- Source: `include/sharding/redundancy_strategy.h`:812
+- Source: `include/sharding/redundancy_strategy.h`:821
 - Brief: ═══════════════════════════════════════════════════════════ Utility Methods ═══════════════════════════════════════════════════════════
 - Parameters:
   - `data` (const std::vector< uint8_t > &): Input parameter.
@@ -13739,16 +13708,17 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: data Input parameter. chunk_size Input parameter. Return value. Calls: size(), std::min(), chunk(), begin(), push_back().
 
 #### `void updateConfig(const RedundancyConfig &config)`
-- Source: `include/sharding/redundancy_strategy.h`:650
+- Source: `include/sharding/redundancy_strategy.h`:659
 - Brief: Update strategy configuration (dynamic reconfiguration).
 - Parameters:
   - `config` (const RedundancyConfig &): New access control configuration.
 - Throws:
+  - std::invalid_argument: if the configuration is invalid, leaving it unchanged.
   - std::invalid_argument: if an error occurs.
-- Details: Update the access control configuration. config New access control configuration. std::invalid_argument if an error occurs. Calls: lock(), validate(), spdlog::info().
+- Details: Update the access control configuration. config Valid configuration; Raft-backed writes are currently unsupported. std::invalid_argument if the configuration is invalid, leaving it unchanged. config New access control configuration. std::invalid_argument if an error occurs. Calls: lock(), validate(), spdlog::info().
 
 #### `bool waitForWriteConcern(const std::vector< std::future< bool > > &futures, WriteConcern concern, uint32_t total_shards)`
-- Source: `include/sharding/redundancy_strategy.h`:848
+- Source: `include/sharding/redundancy_strategy.h`:857
 - Brief: n/a
 - Parameters:
   - `futures` (const std::vector< std::future< bool > > &): n/a
@@ -13756,7 +13726,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
   - `total_shards` (uint32_t): n/a
 
 #### `WriteResult write(const std::string &document_id, const std::vector< uint8_t > &data, const std::string &collection, ConsistentHashRing &ring, ShardTopology &topology, WriteHandler handler)`
-- Source: `include/sharding/redundancy_strategy.h`:575
+- Source: `include/sharding/redundancy_strategy.h`:580
 - Brief: Write document using the currently configured redundancy mode.
 - Parameters:
   - `document_id` (const std::string &): Identifier of the document.
@@ -13769,7 +13739,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Write. document_id Identifier of the document. data Input parameter. collection Input parameter. ring Input/output parameter. topology Input/output parameter. handler Input parameter. Return value. Calls: std::chrono::steady_clock::now(), empty(), spdlog::error(), WriteResult::failed(), size(), writeMirror(), writeGeoMirror(), writeStripe().
 
 #### `WriteResult writeGeoMirror(const std::string &document_id, const std::vector< uint8_t > &data, ConsistentHashRing &ring, ShardTopology &topology, WriteHandler handler)`
-- Source: `include/sharding/redundancy_strategy.h`:765
+- Source: `include/sharding/redundancy_strategy.h`:774
 - Brief: Write Geo Mirror.
 - Parameters:
   - `document_id` (const std::string &): Identifier of the document.
@@ -13781,7 +13751,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: document_id Identifier of the document. data Input parameter. ring Input/output parameter. topology Input/output parameter. handler Input parameter. Return value. Calls: lock(), evaluateGeoFailover(), getNode(), WriteResult::failed(), push_back(), getReplicaNodes(), insert(), end().
 
 #### `WriteResult writeMirror(const std::string &document_id, const std::vector< uint8_t > &data, ConsistentHashRing &ring, ShardTopology &topology, WriteHandler handler)`
-- Source: `include/sharding/redundancy_strategy.h`:733
+- Source: `include/sharding/redundancy_strategy.h`:742
 - Brief: ═══════════════════════════════════════════════════════════ Internal Write Methods ═══════════════════════════════════════════════════════════
 - Parameters:
   - `document_id` (const std::string &): Identifier of the document.
@@ -13793,7 +13763,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: document_id Identifier of the document. data Input parameter. ring Input/output parameter. topology Input/output parameter. handler Input parameter. Return value. Calls: getNode(), WriteResult::failed(), reserve(), push_back(), getReplicaNodes(), empty(), spdlog::error(), insert().
 
 #### `WriteResult writeParity(const std::string &document_id, const std::vector< uint8_t > &data, ConsistentHashRing &ring, ShardTopology &topology, WriteHandler handler)`
-- Source: `include/sharding/redundancy_strategy.h`:757
+- Source: `include/sharding/redundancy_strategy.h`:766
 - Brief: Write Parity.
 - Parameters:
   - `document_id` (const std::string &): Identifier of the document.
@@ -13805,7 +13775,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: document_id Identifier of the document. data Input parameter. ring Input/output parameter. topology Input/output parameter. handler Input parameter. Return value. Calls: ec_lock(), WriteResult::failed(), encode(), getNode(), push_back(), getReplicaNodes(), size(), insert().
 
 #### `WriteResult writeStripe(const std::string &document_id, const std::vector< uint8_t > &data, ConsistentHashRing &ring, ShardTopology &topology, WriteHandler handler)`
-- Source: `include/sharding/redundancy_strategy.h`:741
+- Source: `include/sharding/redundancy_strategy.h`:750
 - Brief: Write Stripe.
 - Parameters:
   - `document_id` (const std::string &): Identifier of the document.
@@ -13817,7 +13787,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: document_id Identifier of the document. data Input parameter. ring Input/output parameter. topology Input/output parameter. handler Input parameter. Return value. Calls: splitIntoChunks(), getNode(), WriteResult::failed(), push_back(), getReplicaNodes(), size(), insert(), end().
 
 #### `WriteResult writeStripeMirror(const std::string &document_id, const std::vector< uint8_t > &data, ConsistentHashRing &ring, ShardTopology &topology, WriteHandler handler)`
-- Source: `include/sharding/redundancy_strategy.h`:749
+- Source: `include/sharding/redundancy_strategy.h`:758
 - Brief: Write Stripe Mirror.
 - Parameters:
   - `document_id` (const std::string &): Identifier of the document.
@@ -13829,25 +13799,21 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: document_id Identifier of the document. data Input parameter. ring Input/output parameter. topology Input/output parameter. handler Input parameter. Return value. Calls: splitIntoChunks(), size(), std::to_string(), writeMirror(), WriteResult::failed(), insert(), end(), begin().
 
 #### `~RedundancyStrategy()`
-- Source: `include/sharding/redundancy_strategy.h`:572
+- Source: `include/sharding/redundancy_strategy.h`:577
 - Brief: Destroy strategy and associated coder resources.
 - Parameters: none
 
 ### themis::sharding::ReedSolomonCoder
 
 #### `std::vector< std::vector< uint8_t > > buildVandermondeMatrix(uint32_t rows, uint32_t cols)`
-- Source: `include/sharding/redundancy_strategy.h`:388
-- Brief: Build Vandermonde parity matrix (parity_shards x data_shards).
+- Source: `include/sharding/redundancy_strategy.h`:393
+- Brief: n/a
 - Parameters:
-  - `rows` (uint32_t): Input parameter.
-  - `cols` (uint32_t): Input parameter.
-- Return: Return value.
-- Throws:
-  - std::invalid_argument: if an error occurs.
-- Details: rows Input parameter. cols Input parameter. Return value. std::invalid_argument if an error occurs. V[p][j] = gf_pow(p+1, j) so each row uses a distinct evaluation point {1,2,...,m}. Calls: matrix(), gf_pow().
+  - `rows` (uint32_t): n/a
+  - `cols` (uint32_t): n/a
 
 #### `std::vector< uint8_t > decode(const std::map< uint32_t, std::vector< uint8_t > > &available_chunks, const std::vector< uint32_t > &missing_indices, uint32_t data_shards, uint32_t parity_shards) override`
-- Source: `include/sharding/redundancy_strategy.h`:370
+- Source: `include/sharding/redundancy_strategy.h`:375
 - Brief: n/a
 - Parameters:
   - `available_chunks` (const std::map< uint32_t, std::vector< uint8_t > > &): n/a
@@ -13856,78 +13822,65 @@ Related_Milestone: DOC-WEEKLY-2026-W44
   - `parity_shards` (uint32_t): n/a
 
 #### `std::vector< std::vector< uint8_t > > encode(const std::vector< uint8_t > &data, uint32_t data_shards, uint32_t parity_shards) override`
-- Source: `include/sharding/redundancy_strategy.h`:364
-- Brief: Encode.
+- Source: `include/sharding/redundancy_strategy.h`:369
+- Brief: n/a
 - Parameters:
-  - `data` (const std::vector< uint8_t > &): Input parameter.
-  - `data_shards` (uint32_t): Input parameter.
-  - `parity_shards` (uint32_t): Input parameter.
-- Return: Return value.
-- Details: data Input parameter. data_shards Input parameter. parity_shards Input parameter. Return value. Calls: size(), reserve(), chunk(), std::min(), std::memcpy(), data(), push_back(), std::move().
+  - `data` (const std::vector< uint8_t > &): n/a
+  - `data_shards` (uint32_t): n/a
+  - `parity_shards` (uint32_t): n/a
 
 #### `uint8_t gf_div(uint8_t a, uint8_t b)`
-- Source: `include/sharding/redundancy_strategy.h`:381
-- Brief: Gf div.
+- Source: `include/sharding/redundancy_strategy.h`:386
+- Brief: n/a
 - Parameters:
-  - `a` (uint8_t): Input parameter.
-  - `b` (uint8_t): Input parameter.
-- Return: Return value.
-- Details: a Input parameter. b Input parameter. Return value. Calls: gf_mul(), gf_inv().
+  - `a` (uint8_t): n/a
+  - `b` (uint8_t): n/a
 
 #### `uint8_t gf_inv(uint8_t a)`
-- Source: `include/sharding/redundancy_strategy.h`:380
-- Brief: Gf inv.
+- Source: `include/sharding/redundancy_strategy.h`:385
+- Brief: n/a
 - Parameters:
-  - `a` (uint8_t): Input parameter.
-- Return: Return value.
-- Details: a Input parameter. Return value. Calls: gf_mul().
+  - `a` (uint8_t): n/a
 
 #### `void gf_matrix_mul(const std::vector< std::vector< uint8_t > > &matrix, const std::vector< uint8_t > &vec, std::vector< uint8_t > &result)`
-- Source: `include/sharding/redundancy_strategy.h`:383
-- Brief: Gf matrix mul.
+- Source: `include/sharding/redundancy_strategy.h`:388
+- Brief: n/a
 - Parameters:
-  - `matrix` (const std::vector< std::vector< uint8_t > > &): Input parameter.
-  - `vec` (const std::vector< uint8_t > &): Input parameter.
-  - `result` (std::vector< uint8_t > &): Input/output parameter.
-- Details: matrix Input parameter. vec Input parameter. result Input/output parameter. Calls: size(), assign(), gf_mul().
+  - `matrix` (const std::vector< std::vector< uint8_t > > &): n/a
+  - `vec` (const std::vector< uint8_t > &): n/a
+  - `result` (std::vector< uint8_t > &): n/a
 
 #### `uint8_t gf_mul(uint8_t a, uint8_t b)`
-- Source: `include/sharding/redundancy_strategy.h`:379
-- Brief: Gf mul.
+- Source: `include/sharding/redundancy_strategy.h`:384
+- Brief: n/a
 - Parameters:
-  - `a` (uint8_t): Input parameter.
-  - `b` (uint8_t): Input parameter.
-- Return: Return value.
-- Details: a Input parameter. b Input parameter. Return value. Implements gf_mul without additional internal calls.
+  - `a` (uint8_t): n/a
+  - `b` (uint8_t): n/a
 
 #### `uint8_t gf_pow(uint8_t a, uint8_t exp)`
-- Source: `include/sharding/redundancy_strategy.h`:382
-- Brief: Gf pow.
+- Source: `include/sharding/redundancy_strategy.h`:387
+- Brief: n/a
 - Parameters:
-  - `a` (uint8_t): Input parameter.
-  - `exp` (uint8_t): Input parameter.
-- Return: Return value.
-- Details: a Input parameter. exp Input parameter. Return value. Calls: gf_mul().
+  - `a` (uint8_t): n/a
+  - `exp` (uint8_t): n/a
 
 #### `bool invertMatrix(std::vector< std::vector< uint8_t > > &matrix)`
-- Source: `include/sharding/redundancy_strategy.h`:390
-- Brief: Gaussian elimination in GF(2^8) to invert an n×n matrix in-place.
+- Source: `include/sharding/redundancy_strategy.h`:395
+- Brief: n/a
 - Parameters:
-  - `matrix` (std::vector< std::vector< uint8_t > > &): Input/output parameter.
-- Return: True when the operation succeeds.
-- Details: matrix Input/output parameter. True when the operation succeeds. Calls: size(), aug(), std::swap(), gf_inv(), gf_mul().
+  - `matrix` (std::vector< std::vector< uint8_t > > &): n/a
 
 ### themis::sharding::RemoteExecutor
 
 #### `RemoteExecutor(const Config &config)`
-- Source: `include/sharding/remote_executor.h`:76
+- Source: `include/sharding/remote_executor.h`:84
 - Brief: n/a
 - Parameters:
   - `config` (const Config &): n/a
 - Details: Construct Remote Executor with configuration
 
 #### `Result convertResponse(const MTLSClient::Response &response, const std::string &shard_id, uint64_t start_time_ms)`
-- Source: `include/sharding/remote_executor.h`:191
+- Source: `include/sharding/remote_executor.h`:275
 - Brief: Convert Response.
 - Parameters:
   - `response` (const MTLSClient::Response &): Input parameter.
@@ -13937,45 +13890,76 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Convert MTLSClient::Response to RemoteExecutor::Result response Input parameter. shard_id Identifier of the shard. elapsed_ms Input parameter. Return value. Implements convertResponse without additional internal calls.
 
 #### `Result del(const ShardInfo &shard_info, const std::string &path)`
-- Source: `include/sharding/remote_executor.h`:114
-- Brief: Del.
+- Source: `include/sharding/remote_executor.h`:161
+- Brief: Executes a DELETE request on a remote shard without request cancellation.
 - Parameters:
   - `shard_info` (const ShardInfo &): Input parameter.
   - `path` (const std::string &): Input parameter.
-- Return: Result with response data or error
-- Details: Execute DELETE request on remote shard shard_info Target shard information path Request path Result with response data or error shard_info Input parameter. path Input parameter. Return value. Calls: executeRequest().
+- Return: Result with response data, or an error when the request fails.
+- Details: Del. shard_info Target shard information. path Request path. Result with response data, or an error when the request fails. shard_info Input parameter. path Input parameter. Return value. Calls: executeRequest().
+
+#### `Result del(const ShardInfo &shard_info, const std::string &path, const query::RequestContext &ctx)`
+- Source: `include/sharding/remote_executor.h`:170
+- Brief: DELETE with request deadline and cancellation during transport.
+- Parameters:
+  - `shard_info` (const ShardInfo &): Target shard.
+  - `path` (const std::string &): Request path.
+  - `ctx` (const query::RequestContext &): Deadline + cancellation token propagated to mTLS transport.
+- Return: Result with cancelled / timed_out set when aborted.
+- Details: shard_info Target shard. path Request path. ctx Deadline + cancellation token propagated to mTLS transport. Result with cancelled / timed_out set when aborted.
 
 #### `Result executeQuery(const ShardInfo &shard_info, const std::string &query)`
-- Source: `include/sharding/remote_executor.h`:123
-- Brief: Execute Query.
+- Source: `include/sharding/remote_executor.h`:180
+- Brief: Executes an AQL query on a remote shard without request cancellation.
 - Parameters:
   - `shard_info` (const ShardInfo &): Input parameter.
   - `query` (const std::string &): Input parameter.
-- Return: Result with query results
-- Details: Execute query on remote shard Convenience method for query execution shard_info Target shard information query Query string (e.g., AQL query) Result with query results shard_info Input parameter. query Input parameter. Return value. Calls: post().
+- Return: Result with query data, or an error when the request fails.
+- Details: Execute Query. shard_info Target shard information. query Query string to submit to the remote query endpoint. Result with query data, or an error when the request fails. shard_info Input parameter. query Input parameter. Return value. Calls: post().
 
-#### `Result executeRequest(const std::string &method, const ShardInfo &shard_info, const std::string &path, const std::optional< nlohmann::json > &body=std::nullopt)`
-- Source: `include/sharding/remote_executor.h`:183
+#### `Result executeQuery(const ShardInfo &shard_info, const std::string &query, const query::RequestContext &ctx)`
+- Source: `include/sharding/remote_executor.h`:189
+- Brief: Execute a remote query with request cancellation and deadline.
+- Parameters:
+  - `shard_info` (const ShardInfo &): Target shard.
+  - `query` (const std::string &): AQL query string.
+  - `ctx` (const query::RequestContext &): Deadline + cancellation token propagated to transport.
+- Return: Query result or an outcome with timeout/cancellation flags.
+- Details: shard_info Target shard. query AQL query string. ctx Deadline + cancellation token propagated to transport. Query result or an outcome with timeout/cancellation flags.
+
+#### `Result executeRequest(const std::string &method, const ShardInfo &shard_info, const std::string &path, const std::optional< nlohmann::json > &body=std::nullopt, const query::RequestContext *ctx=nullptr)`
+- Source: `include/sharding/remote_executor.h`:266
 - Brief: Execute Request.
 - Parameters:
   - `method` (const std::string &): Input parameter.
   - `shard_info` (const ShardInfo &): Input parameter.
   - `path` (const std::string &): Input parameter.
   - `body` (const std::optional< nlohmann::json > &): Input parameter.
+  - `ctx` (const query::RequestContext *): n/a
 - Return: Result
 - Details: Execute request with optional signing method HTTP method shard_info Target shard path Request path body Optional request body Result method Input parameter. shard_info Input parameter. path Input parameter. body Input parameter. Return value. Calls: Tracer::startSpan(), setAttribute(), std::chrono::steady_clock::now(), getCircuitBreaker(), allowRequest(), count(), getEndpointURL(), createSignedRequest().
 
 #### `Result get(const ShardInfo &shard_info, const std::string &path)`
-- Source: `include/sharding/remote_executor.h`:84
-- Brief: Get.
+- Source: `include/sharding/remote_executor.h`:92
+- Brief: Execute a GET request on a remote shard.
 - Parameters:
   - `shard_info` (const ShardInfo &): Input parameter.
   - `path` (const std::string &): Input parameter.
 - Return: Result with response data or error
-- Details: Execute GET request on remote shard shard_info Target shard information path Request path (e.g., "/api/v1/data/urn:themis:...") Result with response data or error shard_info Input parameter. path Input parameter. Return value. Calls: executeRequest().
+- Details: Get. shard_info Target shard information path Request path (e.g., "/api/v1/data/urn:themis:...") Result with response data or error shard_info Input parameter. path Input parameter. Return value. Calls: executeRequest().
+
+#### `Result get(const ShardInfo &shard_info, const std::string &path, const query::RequestContext &ctx)`
+- Source: `include/sharding/remote_executor.h`:103
+- Brief: GET with request deadline and cancellation, effective during the in-flight transport call.
+- Parameters:
+  - `shard_info` (const ShardInfo &): Target shard.
+  - `path` (const std::string &): Request path.
+  - `ctx` (const query::RequestContext &): Deadline + cancellation token; checked before the circuit breaker and propagated into MTLSClient's asynchronous transport.
+- Return: Result with cancelled / timed_out set when aborted. A client cancellation is not recorded as a circuit-breaker failure; a timeout is.
+- Details: shard_info Target shard. path Request path. ctx Deadline + cancellation token; checked before the circuit breaker and propagated into MTLSClient's asynchronous transport. Result with cancelled / timed_out set when aborted. A client cancellation is not recorded as a circuit-breaker failure; a timeout is.
 
 #### `std::string getEndpointURL(const ShardInfo &shard_info) const`
-- Source: `include/sharding/remote_executor.h`:173
+- Source: `include/sharding/remote_executor.h`:256
 - Brief: n/a
 - Parameters:
   - `shard_info` (const ShardInfo &): Shard information
@@ -13983,49 +13967,83 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Convert ShardInfo to endpoint URL shard_info Shard information Endpoint URL (e.g., "https://shard-001.dc1:8080")
 
 #### `const std::string & getLocalShardId() const`
-- Source: `include/sharding/remote_executor.h`:158
+- Source: `include/sharding/remote_executor.h`:241
 - Brief: n/a
 - Parameters: none
 - Return: This shard's ID
 - Details: Get local shard ID This shard's ID
 
 #### `bool isReady() const`
-- Source: `include/sharding/remote_executor.h`:152
+- Source: `include/sharding/remote_executor.h`:235
 - Brief: n/a
 - Parameters: none
 - Return: true if configured and ready to execute requests
 - Details: Check if remote executor is ready true if configured and ready to execute requests
 
 #### `Result post(const ShardInfo &shard_info, const std::string &path, const nlohmann::json &body)`
-- Source: `include/sharding/remote_executor.h`:93
-- Brief: Post.
+- Source: `include/sharding/remote_executor.h`:114
+- Brief: Executes a POST request on a remote shard without request cancellation.
 - Parameters:
   - `shard_info` (const ShardInfo &): Input parameter.
   - `path` (const std::string &): Input parameter.
   - `body` (const nlohmann::json &): Input parameter.
-- Return: Result with response data or error
-- Details: Execute POST request on remote shard shard_info Target shard information path Request path body Request body (JSON) Result with response data or error shard_info Input parameter. path Input parameter. body Input parameter. Return value. Calls: executeRequest().
+- Return: Result with response data, or an error when the request fails.
+- Details: Post. shard_info Target shard information. path Request path. body JSON request body. Result with response data, or an error when the request fails. shard_info Input parameter. path Input parameter. body Input parameter. Return value. Calls: executeRequest().
+
+#### `Result post(const ShardInfo &shard_info, const std::string &path, const nlohmann::json &body, const query::RequestContext &ctx)`
+- Source: `include/sharding/remote_executor.h`:126
+- Brief: POST with request deadline and cancellation, effective during the in-flight transport call.
+- Parameters:
+  - `shard_info` (const ShardInfo &): Target shard.
+  - `path` (const std::string &): Request path.
+  - `body` (const nlohmann::json &): JSON body (signed when signing is enabled).
+  - `ctx` (const query::RequestContext &): Deadline + cancellation token.
+- Return: Result with cancelled / timed_out set when aborted; see get(const ShardInfo&, const std::string&, const query::RequestContext&).
+- Details: shard_info Target shard. path Request path. body JSON body (signed when signing is enabled). ctx Deadline + cancellation token. Result with cancelled / timed_out set when aborted; see get(const ShardInfo&, const std::string&, const query::RequestContext&).
 
 #### `Result postBinary(const ShardInfo &shard_info, const std::string &path, const uint8_t *data, std::size_t size)`
-- Source: `include/sharding/remote_executor.h`:143
-- Brief: Post Binary.
+- Source: `include/sharding/remote_executor.h`:211
+- Brief: Transfers a raw binary payload to a remote shard via HTTP POST.
 - Parameters:
   - `shard_info` (const ShardInfo &): Input parameter.
   - `path` (const std::string &): Input parameter.
   - `data` (const uint8_t *): Input parameter.
   - `size` (std::size_t): Input parameter.
 - Return: Result with success flag, shard_id, and optional error message.
-- Details: Transfer a raw binary payload to a remote shard via HTTP POST. Intended for KV-state transfer (Phase 5 KV-Prefix Cross-Shard sharing): the serialised KV cache for a shared system-prompt prefix is POSTed to the target shard so that it can warm its local KV cache and reduce time-to-first-token (TTFT) for requests that share the same prefix. Content-Type is set to "application/octet-stream". The response body is returned in Result::response (base64-encoded by the mTLS layer if non-printable characters are present). shard_info Target shard. path Request path (e.g., "/api/v1/kv-prefix/ingest"). data Pointer to binary payload bytes. size Payload size in bytes. Result with success flag, shard_id, and optional error message. shard_info Input parameter. path Input parameter. data Input parameter. size Input parameter. Return value. Calls: reserve(), std::move(), post().
+- Details: Post Binary. Intended for KV-state transfer (Phase 5 KV-Prefix Cross-Shard sharing): the serialised KV cache for a shared system-prompt prefix is POSTed to the target shard so that it can warm its local KV cache and reduce time-to-first-token (TTFT) for requests that share the same prefix. Content-Type is set to "application/octet-stream". The response body is returned in Result::response (base64-encoded by the mTLS layer if non-printable characters are present). shard_info Target shard. path Request path (e.g., "/api/v1/kv-prefix/ingest"). data Pointer to binary payload bytes. size Payload size in bytes. Result with success flag, shard_id, and optional error message. shard_info Input parameter. path Input parameter. data Input parameter. size Input parameter. Return value. Calls: reserve(), std::move(), post().
+
+#### `Result postBinary(const ShardInfo &shard_info, const std::string &path, const uint8_t *data, std::size_t size, const query::RequestContext &ctx)`
+- Source: `include/sharding/remote_executor.h`:225
+- Brief: Transfer binary data with request cancellation and deadline.
+- Parameters:
+  - `shard_info` (const ShardInfo &): Target shard.
+  - `path` (const std::string &): Request path.
+  - `data` (const uint8_t *): Binary payload; may be null only when size is zero.
+  - `size` (std::size_t): Number of payload bytes.
+  - `ctx` (const query::RequestContext &): Deadline + cancellation token propagated to mTLS transport.
+- Return: Transfer result or an outcome with timeout/cancellation flags.
+- Details: shard_info Target shard. path Request path. data Binary payload; may be null only when size is zero. size Number of payload bytes. ctx Deadline + cancellation token propagated to mTLS transport. Transfer result or an outcome with timeout/cancellation flags.
 
 #### `Result put(const ShardInfo &shard_info, const std::string &path, const nlohmann::json &body)`
-- Source: `include/sharding/remote_executor.h`:104
-- Brief: Put.
+- Source: `include/sharding/remote_executor.h`:138
+- Brief: Executes a PUT request on a remote shard without request cancellation.
 - Parameters:
   - `shard_info` (const ShardInfo &): Input parameter.
   - `path` (const std::string &): Input parameter.
   - `body` (const nlohmann::json &): Input parameter.
-- Return: Result with response data or error
-- Details: Execute PUT request on remote shard shard_info Target shard information path Request path body Request body (JSON) Result with response data or error shard_info Input parameter. path Input parameter. body Input parameter. Return value. Calls: executeRequest().
+- Return: Result with response data, or an error when the request fails.
+- Details: Put. shard_info Target shard information. path Request path. body JSON request body. Result with response data, or an error when the request fails. shard_info Input parameter. path Input parameter. body Input parameter. Return value. Calls: executeRequest().
+
+#### `Result put(const ShardInfo &shard_info, const std::string &path, const nlohmann::json &body, const query::RequestContext &ctx)`
+- Source: `include/sharding/remote_executor.h`:150
+- Brief: PUT with request deadline and cancellation during transport.
+- Parameters:
+  - `shard_info` (const ShardInfo &): Target shard.
+  - `path` (const std::string &): Request path.
+  - `body` (const nlohmann::json &): JSON body (signed when signing is enabled).
+  - `ctx` (const query::RequestContext &): Deadline + cancellation token propagated to mTLS transport.
+- Return: Result with cancelled / timed_out set when aborted.
+- Details: shard_info Target shard. path Request path. body JSON body (signed when signing is enabled). ctx Deadline + cancellation token propagated to mTLS transport. Result with cancelled / timed_out set when aborted.
 
 ### themis::sharding::ReplicaTopology
 
@@ -14224,6 +14242,46 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 #### `proto::ResourceSnapshot toProto() const`
 - Source: `include/sharding/gossip_config_manager.h`:151
 - Brief: n/a
+- Parameters: none
+
+### themis::sharding::RingOwnershipSnapshot
+
+#### `const std::vector< Entry > & entries() const`
+- Source: `include/sharding/consistent_hash.h`:79
+- Brief: Return the canonical token-ordered actual ring entries.
+- Parameters: none
+
+#### `const std::string & fingerprint() const`
+- Source: `include/sharding/consistent_hash.h`:87
+- Brief: Return SHA-256 of the epoch and canonical actual ring entries.
+- Parameters: none
+
+#### `std::optional< RingOwnershipSnapshot > fromEntries(uint64_t topology_epoch, std::vector< Entry > entries)`
+- Source: `include/sharding/consistent_hash.h`:97
+- Brief: Build normalized segment geometry from already captured ring entries.
+- Parameters:
+  - `topology_epoch` (uint64_t): Nonzero epoch associated with the caller-supplied entries.
+  - `entries` (std::vector< Entry >): Strictly token-ordered unique entries; empty entries represent an empty ring.
+- Return: Snapshot, or std::nullopt for a zero epoch, empty owner, or invalid token ordering.
+- Details: topology_epoch Nonzero epoch associated with the caller-supplied entries. entries Strictly token-ordered unique entries; empty entries represent an empty ring. Snapshot, or std::nullopt for a zero epoch, empty owner, or invalid token ordering. This pure builder does not establish authority; production captures must come from ConsistentHashRing::snapshotOwnership().
+
+#### `bool ownsToken(uint64_t token, std::string_view owner) const`
+- Source: `include/sharding/consistent_hash.h`:108
+- Brief: Check whether the snapshot assigns a token to the requested owner.
+- Parameters:
+  - `token` (uint64_t): Token to test; all 64-bit values, including 0 and UINT64_MAX, are valid.
+  - `owner` (std::string_view): Expected shard identifier.
+- Return: True only when a captured exact segment assigns the token to owner.
+- Details: token Token to test; all 64-bit values, including 0 and UINT64_MAX, are valid. owner Expected shard identifier. True only when a captured exact segment assigns the token to owner.
+
+#### `const std::vector< RingOwnershipSegment > & segments() const`
+- Source: `include/sharding/consistent_hash.h`:82
+- Brief: Return exact normalized owner segments.
+- Parameters: none
+
+#### `uint64_t topologyEpoch() const`
+- Source: `include/sharding/consistent_hash.h`:76
+- Brief: Return the topology epoch supplied for this immutable capture.
 - Parameters: none
 
 ### themis::sharding::S3StorageProvider
@@ -14646,26 +14704,26 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themis::sharding::SecureTransportClient
 
 #### `SecureTransportClient(const Config &config)`
-- Source: `include/sharding/secure_transport_client.h`:99
+- Source: `include/sharding/secure_transport_client.h`:100
 - Brief: Construct transport client.
 - Parameters:
   - `config` (const Config &): Configuration
 - Details: config Configuration
 
 #### `void clearLz4CompressFn()`
-- Source: `include/sharding/secure_transport_client.h`:154
+- Source: `include/sharding/secure_transport_client.h`:155
 - Brief: Remove the LZ4 compression bridge.
 - Parameters: none
 - Details: Clear Lz4 Compress Fn. Implements clearLz4CompressFn without additional internal calls.
 
 #### `void clearLz4DecompressFn()`
-- Source: `include/sharding/secure_transport_client.h`:165
+- Source: `include/sharding/secure_transport_client.h`:166
 - Brief: Remove the LZ4 decompression bridge.
 - Parameters: none
 - Details: Clear Lz4 Decompress Fn. Implements clearLz4DecompressFn without additional internal calls.
 
 #### `bool compressData(const std::string &data, std::string &compressed, std::string *compression_codec=nullptr)`
-- Source: `include/sharding/secure_transport_client.h`:177
+- Source: `include/sharding/secure_transport_client.h`:178
 - Brief: Compress data if configured.
 - Parameters:
   - `data` (const std::string &): Input parameter.
@@ -14675,45 +14733,45 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Compress Data. data Input data compressed Output compressed data (if compression applied) compression_codec Optional output codec string ("zstd" or "lz4") true if compression was applied data Input parameter. compressed Input/output parameter. compression_codec Input/output parameter. True when the operation succeeds. Calls: size(), utils::zstd_compress(), empty(), std::string(), begin(), end(), spdlog::debug(), lz4CompressFn_().
 
 #### `std::shared_ptr< MTLSClient > getMTLSClient() const`
-- Source: `include/sharding/secure_transport_client.h`:126
+- Source: `include/sharding/secure_transport_client.h`:127
 - Brief: Get underlying mTLS client.
 - Parameters: none
 - Return: Shared pointer to mTLS client
 - Details: Shared pointer to mTLS client
 
 #### `bool isReady() const`
-- Source: `include/sharding/secure_transport_client.h`:120
+- Source: `include/sharding/secure_transport_client.h`:121
 - Brief: Check if client is ready.
 - Parameters: none
 - Return: true if mTLS client is initialized
 - Details: true if mTLS client is initialized
 
 #### `void setLz4CompressFn(Lz4CompressFn fn)`
-- Source: `include/sharding/secure_transport_client.h`:149
+- Source: `include/sharding/secure_transport_client.h`:150
 - Brief: Install an LZ4 compression callback for compressData().
 - Parameters:
   - `fn` (Lz4CompressFn): Input parameter.
 - Details: Set Lz4 Compress Fn. fn Callable receiving (input, output) → success. fn Input parameter. Calls: std::move().
 
 #### `void setLz4DecompressFn(Lz4DecompressFn fn)`
-- Source: `include/sharding/secure_transport_client.h`:160
+- Source: `include/sharding/secure_transport_client.h`:161
 - Brief: Install an LZ4 decompression callback.
 - Parameters:
   - `fn` (Lz4DecompressFn): Input parameter.
 - Details: Set Lz4 Decompress Fn. fn Callable receiving (input, output, original_size) → success. fn Input parameter. Calls: std::move().
 
 #### `TransferResult transfer(const std::string &endpoint, const std::string &path, const Payload &payload)`
-- Source: `include/sharding/secure_transport_client.h`:110
+- Source: `include/sharding/secure_transport_client.h`:111
 - Brief: Transfer payload to endpoint.
 - Parameters:
   - `endpoint` (const std::string &): Input parameter.
   - `path` (const std::string &): Input parameter.
   - `payload` (const Payload &): Input parameter.
 - Return: Transfer result
-- Details: Transfer. endpoint Target endpoint (e.g., "https://shard-001:8080") path API path (e.g., "/api/v1/lora/receive") payload Data to transfer Transfer result endpoint Input parameter. path Input parameter. payload Input parameter. Return value. Calls: transferWithRetry().
+- Details: Transfer. endpoint Target endpoint (e.g., "https://shard-001:8080") path API path selected by the caller payload Data to transfer Transfer result endpoint Input parameter. path Input parameter. payload Input parameter. Return value. Calls: transferWithRetry().
 
 #### `TransferResult transferWithRetry(const std::string &endpoint, const std::string &path, const Payload &payload, int retry_count)`
-- Source: `include/sharding/secure_transport_client.h`:189
+- Source: `include/sharding/secure_transport_client.h`:190
 - Brief: Perform transfer with retry logic.
 - Parameters:
   - `endpoint` (const std::string &): Input parameter.
@@ -14724,9 +14782,62 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Transfer With Retry. endpoint Target endpoint path API path payload Data to transfer retry_count Current retry count Transfer result endpoint Input parameter. path Input parameter. payload Input parameter. retry_count Input parameter. Return value. Calls: isReady(), spdlog::error(), size(), compressData(), is_null(), empty(), utils::Cursor::base64Encode(), spdlog::debug().
 
 #### `~SecureTransportClient()`
-- Source: `include/sharding/secure_transport_client.h`:101
+- Source: `include/sharding/secure_transport_client.h`:102
 - Brief: n/a
 - Parameters: none
+
+### themis::sharding::ShardArtifactFragmentStore
+
+#### `ShardArtifactFragmentStore(std::shared_ptr< RocksDBWrapper > storage, uint64_t max_fragment_bytes=kDefaultMaxFragmentBytes)`
+- Source: `include/sharding/shard_artifact_fragment_store.h`:51
+- Brief: Creates a fragment store over an already-open RocksDB instance.
+- Parameters:
+  - `storage` (std::shared_ptr< RocksDBWrapper >): Shared owner of an already-open database. The store retains ownership; callers must not close the database while the store is in use.
+  - `max_fragment_bytes` (uint64_t): Maximum payload accepted and returned; in [1, 1 GiB].
+- Throws:
+  - std::invalid_argument: if the database is null/closed or the limit is invalid.
+- Details: storage Shared owner of an already-open database. The store retains ownership; callers must not close the database while the store is in use. max_fragment_bytes Maximum payload accepted and returned; in [1, 1 GiB]. std::invalid_argument if the database is null/closed or the limit is invalid. Concurrent calls are supported through independent RocksDB transactions.
+
+#### `std::string keyPrefix(std::string_view principal_id, std::string_view shard_id, std::string_view artifact_id)`
+- Source: `include/sharding/shard_artifact_fragment_store.h`:95
+- Brief: n/a
+- Parameters:
+  - `principal_id` (std::string_view): n/a
+  - `shard_id` (std::string_view): n/a
+  - `artifact_id` (std::string_view): n/a
+
+#### `PutResult put(std::string_view principal_id, std::string_view shard_id, std::string_view artifact_id, const std::vector< uint8_t > &payload)`
+- Source: `include/sharding/shard_artifact_fragment_store.h`:68
+- Brief: Stores a fragment once under its authorization and manifest identity.
+- Parameters:
+  - `principal_id` (std::string_view): Non-empty storage authorization principal; at most 1024 bytes.
+  - `shard_id` (std::string_view): Exact shard placement identity; at most 1024 bytes.
+  - `artifact_id` (std::string_view): Opaque manifest artifact ID; at most 1024 bytes.
+  - `payload` (const std::vector< uint8_t > &): Complete fragment bytes, no larger than the configured maximum. Empty fragments are valid and use the SHA-256 digest of empty input.
+- Return: Stored or Unchanged on success; Conflict, InvalidInput, or StorageError otherwise.
+- Throws:
+  - std::runtime_error: if SHA-256 computation fails.
+- Details: principal_id Non-empty storage authorization principal; at most 1024 bytes. shard_id Exact shard placement identity; at most 1024 bytes. artifact_id Opaque manifest artifact ID; at most 1024 bytes. payload Complete fragment bytes, no larger than the configured maximum. Empty fragments are valid and use the SHA-256 digest of empty input. Stored or Unchanged on success; Conflict, InvalidInput, or StorageError otherwise. std::runtime_error if SHA-256 computation fails. Metadata and payload use one synchronous WAL transaction, independent of database default write options. Identical replays are committed again to establish durability; different bytes never overwrite an existing fragment.
+
+#### `std::optional< TensorFragmentPayload > read(std::string_view principal_id, std::string_view shard_id, std::string_view artifact_id, uint64_t max_bytes) const`
+- Source: `include/sharding/shard_artifact_fragment_store.h`:87
+- Brief: Reads and verifies one complete fragment before returning it to the RPC server.
+- Parameters:
+  - `principal_id` (std::string_view): Authorization principal resolved from the verified client identity.
+  - `shard_id` (std::string_view): Exact shard placement identity.
+  - `artifact_id` (std::string_view): Opaque manifest artifact ID.
+  - `max_bytes` (uint64_t): Per-request ceiling; must be positive and no greater than the store limit.
+- Return: Complete payload with its lowercase SHA-256, or empty if absent, unauthorized, or larger than the request ceiling.
+- Throws:
+  - std::invalid_argument: for invalid identifiers or byte limits.
+  - std::runtime_error: for an unavailable database or corrupt/inconsistent stored data.
+- Details: principal_id Authorization principal resolved from the verified client identity. shard_id Exact shard placement identity. artifact_id Opaque manifest artifact ID. max_bytes Per-request ceiling; must be positive and no greater than the store limit. Complete payload with its lowercase SHA-256, or empty if absent, unauthorized, or larger than the request ceiling. std::invalid_argument for invalid identifiers or byte limits. std::runtime_error for an unavailable database or corrupt/inconsistent stored data. The size metadata is checked before the payload key is read. Returned bytes are hashed again; manifest verification remains the fetcher's responsibility.
+
+#### `bool validIdentifier(std::string_view value) noexcept`
+- Source: `include/sharding/shard_artifact_fragment_store.h`:94
+- Brief: n/a
+- Parameters:
+  - `value` (std::string_view): n/a
 
 ### themis::sharding::ShardCertificateInfo
 
@@ -14742,13 +14853,6 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Brief: n/a
 - Parameters: none
 - Details: Check if certificate is currently valid (time-based)
-
-### themis::sharding::ShardDistributionSnapshot
-
-#### `nlohmann::json toJson() const`
-- Source: `include/sharding/lora_artifact_distribution.h`:220
-- Brief: n/a
-- Parameters: none
 
 ### themis::sharding::ShardInfo
 
@@ -14998,49 +15102,93 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themis::sharding::ShardRPCClient
 
 #### `ShardRPCClient(ShardRPCClient &&) noexcept=default`
-- Source: `include/sharding/shard_rpc_client.h`:123
+- Source: `include/sharding/shard_rpc_client.h`:166
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ShardRPCClient &&): n/a
 
 #### `ShardRPCClient(const Config &config)`
-- Source: `include/sharding/shard_rpc_client.h`:116
-- Brief: Construct RPC client using provided transport/runtime configuration.
+- Source: `include/sharding/shard_rpc_client.h`:159
+- Brief: Constructs an RPC client using the provided transport/runtime configuration.
 - Parameters:
-  - `config` (const Config &): n/a
+  - `config` (const Config &): Endpoint, retry, and TLS settings; production requires mTLS and server verification.
+- Throws:
+  - std::runtime_error: if production transport requirements are not met or secure credential loading fails without a non-production insecure override.
+- Details: config Endpoint, retry, and TLS settings; production requires mTLS and server verification. std::runtime_error if production transport requirements are not met or secure credential loading fails without a non-production insecure override.
 
 #### `ShardRPCClient(const ShardRPCClient &)=delete`
-- Source: `include/sharding/shard_rpc_client.h`:121
+- Source: `include/sharding/shard_rpc_client.h`:164
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ShardRPCClient &): n/a
 
 #### `bool abort(const std::string &txn_id)`
-- Source: `include/sharding/shard_rpc_client.h`:153
-- Brief: Send ABORT request.
+- Source: `include/sharding/shard_rpc_client.h`:222
+- Brief: Send legacy ABORT without coordinator identity.
 - Parameters:
   - `txn_id` (const std::string &): Identifier of the txn.
-- Return: true if aborted successfully
-- Details: Abort. txn_id Transaction ID true if aborted successfully txn_id Identifier of the txn. True when the operation succeeds. Calls: THEMIS_DEBUG(), sendRequest(), contains(), THEMIS_WARN(), THEMIS_ERROR(), what().
+- Return: true only for local/test handlers; authenticated servers reject the empty coordinator identity. Use the identity-bound overload.
+- Details: Abort. txn_id Transaction ID. true only for local/test handlers; authenticated servers reject the empty coordinator identity. Use the identity-bound overload. txn_id Identifier of the txn. True when the operation succeeds. Calls: THEMIS_DEBUG(), sendRequest(), contains(), THEMIS_WARN(), THEMIS_ERROR(), what().
+
+#### `bool abort(const std::string &txn_id, const std::string &coordinator_shard_id)`
+- Source: `include/sharding/shard_rpc_client.h`:231
+- Brief: Send ABORT bound to the coordinator identity authenticated by mTLS.
+- Parameters:
+  - `txn_id` (const std::string &): Non-empty transaction ID.
+  - `coordinator_shard_id` (const std::string &): Coordinator identity; must match the client's authenticated certificate binding and the identity recorded at PREPARE.
+- Return: True only when the participant acknowledges the decision.
+- Details: txn_id Non-empty transaction ID. coordinator_shard_id Coordinator identity; must match the client's authenticated certificate binding and the identity recorded at PREPARE. True only when the participant acknowledges the decision.
+
+#### `bool abortShardTransfer(const std::string &migration_id)`
+- Source: `include/sharding/shard_rpc_client.h`:400
+- Brief: Request terminal cancellation of a staged transfer over verified mTLS.
+- Parameters:
+  - `migration_id` (const std::string &): Identifier from the original durable assignment.
+- Return: True only when the target acknowledges durable abort.
+- Throws:
+  - std::runtime_error: on RPC failure; a lost response is not proof of abort.
+- Details: migration_id Identifier from the original durable assignment. True only when the target acknowledges durable abort. std::runtime_error on RPC failure; a lost response is not proof of abort.
+
+#### `themisdb::sharding::AppendEntriesResponse appendRaftEntries(const std::string &raft_group_id, const std::string &expected_peer_node_id, const themisdb::sharding::AppendEntriesRequest &request)`
+- Source: `include/sharding/shard_rpc_client.h`:318
+- Brief: Send authenticated Raft AppendEntries to one configured member.
+- Parameters:
+  - `raft_group_id` (const std::string &): Logical group routed to the remote state machine.
+  - `expected_peer_node_id` (const std::string &): Expected remote Raft member; must match this client's explicit TLS identity binding.
+  - `request` (const themisdb::sharding::AppendEntriesRequest &): AppendEntries request; leader_id must match local_node_id, with at most 256 entries, 1 MiB per command, and 3 MiB aggregate command payload.
+- Return: Follower response. success is meaningful only after transport, peer identity, response term, and complete matched prefix are validated. A higher term is returned unchanged so Raft can durably step down.
+- Throws:
+  - std::runtime_error: for missing gRPC, unverified TLS, identity mismatch, timeout, or RPC failure.
+- Details: raft_group_id Logical group routed to the remote state machine. expected_peer_node_id Expected remote Raft member; must match this client's explicit TLS identity binding. request AppendEntries request; leader_id must match local_node_id, with at most 256 entries, 1 MiB per command, and 3 MiB aggregate command payload. Follower response. success is meaningful only after transport, peer identity, response term, and complete matched prefix are validated. A higher term is returned unchanged so Raft can durably step down. std::runtime_error for missing gRPC, unverified TLS, identity mismatch, timeout, or RPC failure. The unary call is not retried and uses a positive deadline capped at five seconds; a higher response term is preserved for Raft step-down.
 
 #### `std::vector< WaitForEdge > collectWaitForEdges()`
-- Source: `include/sharding/shard_rpc_client.h`:222
+- Source: `include/sharding/shard_rpc_client.h`:423
 - Brief: Pull all active local wait-for edges from the remote shard.
 - Parameters: none
 - Return: List of wait-for edges currently active on the remote shard. Returns an empty list on RPC failure (fail-open: callers should not abort transactions solely on the basis of a missing response).
 - Details: Collect Wait For Edges. Used by the coordinator's deadlock-detection thread to build a cluster-wide wait-for graph that supplements edges explicitly reported via CrossShardTransactionCoordinator::reportDistributedWait(). List of wait-for edges currently active on the remote shard. Returns an empty list on RPC failure (fail-open: callers should not abort transactions solely on the basis of a missing response). Return value. Calls: sendRequest(), nlohmann::json::object(), contains(), is_array(), is_string(), push_back(), THEMIS_WARN(), what().
 
 #### `bool commit(const std::string &txn_id, int64_t commit_timestamp)`
-- Source: `include/sharding/shard_rpc_client.h`:143
-- Brief: Send COMMIT request (2PC Phase 2).
+- Source: `include/sharding/shard_rpc_client.h`:197
+- Brief: Send legacy COMMIT without coordinator identity.
 - Parameters:
   - `txn_id` (const std::string &): Identifier of the txn.
   - `commit_timestamp` (int64_t): Input parameter.
-- Return: true if committed successfully
-- Details: Commit. txn_id Transaction ID commit_timestamp Commit timestamp for MVCC true if committed successfully txn_id Identifier of the txn. commit_timestamp Input parameter. True when the operation succeeds. Calls: THEMIS_DEBUG(), sendRequest(), contains(), THEMIS_ERROR(), what().
+- Return: true only for local/test handlers; authenticated servers reject the empty coordinator identity. Use the identity-bound overload.
+- Details: Commit. txn_id Transaction ID. commit_timestamp Commit timestamp for MVCC. true only for local/test handlers; authenticated servers reject the empty coordinator identity. Use the identity-bound overload. txn_id Identifier of the txn. commit_timestamp Input parameter. True when the operation succeeds. Calls: THEMIS_DEBUG(), sendRequest(), contains(), THEMIS_ERROR(), what().
+
+#### `bool commit(const std::string &txn_id, int64_t commit_timestamp, const std::string &coordinator_shard_id)`
+- Source: `include/sharding/shard_rpc_client.h`:210
+- Brief: Send COMMIT bound to the coordinator identity authenticated by mTLS.
+- Parameters:
+  - `txn_id` (const std::string &): Non-empty transaction ID.
+  - `commit_timestamp` (int64_t): Commit timestamp in nanoseconds.
+  - `coordinator_shard_id` (const std::string &): Coordinator identity; must match the client's authenticated certificate binding and the identity recorded at PREPARE.
+- Return: True only when the participant acknowledges the decision.
+- Details: txn_id Non-empty transaction ID. commit_timestamp Commit timestamp in nanoseconds. coordinator_shard_id Coordinator identity; must match the client's authenticated certificate binding and the identity recorded at PREPARE. True only when the participant acknowledges the decision.
 
 #### `bool compensate(const std::string &txn_id, const nlohmann::json &operation)`
-- Source: `include/sharding/shard_rpc_client.h`:161
+- Source: `include/sharding/shard_rpc_client.h`:242
 - Brief: Send COMPENSATE request (SAGA compensation).
 - Parameters:
   - `txn_id` (const std::string &): Identifier of the txn.
@@ -15048,36 +15196,89 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Return: true if compensation executed successfully
 - Details: Compensate. txn_id Transaction ID operation Compensation operation JSON payload true if compensation executed successfully txn_id Identifier of the txn. operation Input parameter. True when the operation succeeds. Calls: THEMIS_DEBUG(), sendRequest(), contains(), THEMIS_WARN(), THEMIS_ERROR(), what().
 
+#### `TensorFragmentPayload fetchTensorFragment(const std::string &expected_peer_node_id, const std::string &shard_id, const std::string &artifact_id, uint64_t max_bytes, uint32_t timeout_ms, const std::string &correlation_id={})`
+- Source: `include/sharding/shard_rpc_client.h`:368
+- Brief: Fetch one bounded tensor fragment from an explicitly bound shard.
+- Parameters:
+  - `expected_peer_node_id` (const std::string &): Configured remote node; must match this client's peer binding and verified TLS SAN configuration.
+  - `shard_id` (const std::string &): Shard identifier expected in every response frame.
+  - `artifact_id` (const std::string &): Immutable artifact identifier, not a storage path.
+  - `max_bytes` (uint64_t): Maximum response size; must be positive and no greater than Config::max_tensor_fragment_bytes.
+  - `timeout_ms` (uint32_t): Positive deadline in milliseconds, capped at 30 seconds.
+  - `correlation_id` (const std::string &): Optional request correlation identifier.
+- Return: Complete payload and the shard-asserted lowercase SHA-256 digest.
+- Throws:
+  - std::runtime_error: for unverified transport, identity or framing mismatch, oversized/truncated responses, timeout, or RPC failure.
+- Details: expected_peer_node_id Configured remote node; must match this client's peer binding and verified TLS SAN configuration. shard_id Shard identifier expected in every response frame. artifact_id Immutable artifact identifier, not a storage path. max_bytes Maximum response size; must be positive and no greater than Config::max_tensor_fragment_bytes. timeout_ms Positive deadline in milliseconds, capped at 30 seconds. correlation_id Optional request correlation identifier. Complete payload and the shard-asserted lowercase SHA-256 digest. std::runtime_error for unverified transport, identity or framing mismatch, oversized/truncated responses, timeout, or RPC failure. The call is not retried. The caller must compare the digest with a trusted manifest and verify the bytes before accepting the fragment.
+
+#### `RaftSnapshotInstallResult installRaftSnapshot(const std::string &raft_group_id, const std::string &expected_peer_node_id, const themisdb::sharding::RaftSnapshotManager &snapshot_manager, uint64_t leader_term, uint64_t snapshot_index, uint64_t snapshot_term, uint32_t timeout_ms)`
+- Source: `include/sharding/shard_rpc_client.h`:343
+- Brief: Stream a validated local snapshot to one authenticated Raft peer.
+- Parameters:
+  - `raft_group_id` (const std::string &): Logical Raft group to install into.
+  - `expected_peer_node_id` (const std::string &): Configured follower identity bound to TLS.
+  - `snapshot_manager` (const themisdb::sharding::RaftSnapshotManager &): Source snapshot manager containing the boundary.
+  - `leader_term` (uint64_t): Current sender term authenticated by the Raft handler.
+  - `snapshot_index` (uint64_t): Committed snapshot boundary to transfer.
+  - `snapshot_term` (uint64_t): Term of the sender's installed snapshot boundary; must be positive and no greater than leader_term.
+  - `timeout_ms` (uint32_t): Positive deadline, capped at five minutes.
+- Return: Follower term and installed boundary; installed is false when the receiver rejects the transfer.
+- Throws:
+  - std::runtime_error: for invalid configuration, a source boundary term mismatch, missing/corrupt chunks, identity mismatch, timeout, or RPC failure.
+- Details: raft_group_id Logical Raft group to install into. expected_peer_node_id Configured follower identity bound to TLS. snapshot_manager Source snapshot manager containing the boundary. leader_term Current sender term authenticated by the Raft handler. snapshot_index Committed snapshot boundary to transfer. snapshot_term Term of the sender's installed snapshot boundary; must be positive and no greater than leader_term. timeout_ms Positive deadline, capped at five minutes. Follower term and installed boundary; installed is false when the receiver rejects the transfer. std::runtime_error for invalid configuration, a source boundary term mismatch, missing/corrupt chunks, identity mismatch, timeout, or RPC failure. The source boundary term is checked before opening the stream. The caller must pass the term belonging to snapshot_index. Streaming is not retried. The receiver only acknowledges after its configured application installer and Raft-boundary check succeed.
+
 #### `ShardRPCClient & operator=(ShardRPCClient &&) noexcept=default`
-- Source: `include/sharding/shard_rpc_client.h`:124
+- Source: `include/sharding/shard_rpc_client.h`:167
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ShardRPCClient &&): n/a
 
 #### `ShardRPCClient & operator=(const ShardRPCClient &)=delete`
-- Source: `include/sharding/shard_rpc_client.h`:122
+- Source: `include/sharding/shard_rpc_client.h`:165
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ShardRPCClient &): n/a
 
 #### `bool ping()`
-- Source: `include/sharding/shard_rpc_client.h`:199
+- Source: `include/sharding/shard_rpc_client.h`:280
 - Brief: Check if shard is available.
 - Parameters: none
 - Return: True when the operation succeeds.
 - Details: Ping. True when the operation succeeds. Calls: sendRequest(), nlohmann::json::object(), contains().
 
 #### `bool prepare(const std::string &txn_id, const nlohmann::json &operations)`
-- Source: `include/sharding/shard_rpc_client.h`:132
+- Source: `include/sharding/shard_rpc_client.h`:188
+- Brief: Reject an unfenced PREPARE request.
+- Parameters:
+  - `txn_id` (const std::string &): Transaction ID
+  - `operations` (const nlohmann::json &): Operations that would have been prepared
+- Return: Always false because no fencing credential was supplied
+- Details: txn_id Transaction ID operations Operations that would have been prepared Always false because no fencing credential was supplied
+
+#### `bool prepare(const std::string &txn_id, const nlohmann::json &operations, const EpochToken &fencing_token)`
+- Source: `include/sharding/shard_rpc_client.h`:176
 - Brief: Send PREPARE request (2PC Phase 1).
 - Parameters:
   - `txn_id` (const std::string &): Identifier of the txn.
   - `operations` (const nlohmann::json &): Input parameter.
+  - `fencing_token` (const EpochToken &): Current credential scoped to this target shard
 - Return: true if shard votes to commit
-- Details: Prepare. txn_id Transaction ID operations Operations to prepare true if shard votes to commit txn_id Identifier of the txn. operations Input parameter. True when the operation succeeds. Calls: THEMIS_DEBUG(), size(), sendRequest(), contains(), THEMIS_WARN(), THEMIS_ERROR(), what().
+- Details: Prepare. txn_id Transaction ID operations Operations to prepare fencing_token Current credential scoped to this target shard true if shard votes to commit txn_id Identifier of the txn. operations Input parameter. True when the operation succeeds. Calls: THEMIS_DEBUG(), size(), sendRequest(), contains(), THEMIS_WARN(), THEMIS_ERROR(), what().
+
+#### `themisdb::sharding::VoteResponse requestRaftVote(const std::string &raft_group_id, const std::string &expected_peer_node_id, const themisdb::sharding::VoteRequest &request)`
+- Source: `include/sharding/shard_rpc_client.h`:296
+- Brief: Send an authenticated Raft vote request to one configured member.
+- Parameters:
+  - `raft_group_id` (const std::string &): Logical group routed to the remote state machine.
+  - `expected_peer_node_id` (const std::string &): Expected remote Raft member; must match this client's explicit TLS identity binding.
+  - `request` (const themisdb::sharding::VoteRequest &): Vote request; candidate_id must match local_node_id.
+- Return: Remote vote response after the RPC, peer certificate identity, and non-stale response term are verified. A higher term is returned unchanged so Raft can durably step down.
+- Throws:
+  - std::runtime_error: for missing gRPC, unverified TLS, identity mismatch, timeout, or RPC failure.
+- Details: raft_group_id Logical group routed to the remote state machine. expected_peer_node_id Expected remote Raft member; must match this client's explicit TLS identity binding. request Vote request; candidate_id must match local_node_id. Remote vote response after the RPC, peer certificate identity, and non-stale response term are verified. A higher term is returned unchanged so Raft can durably step down. std::runtime_error for missing gRPC, unverified TLS, identity mismatch, timeout, or RPC failure. The unary call is not retried and uses a positive deadline capped at five seconds; a higher response term is preserved for Raft step-down.
 
 #### `nlohmann::json sendRequest(const std::string &method, const nlohmann::json &params)`
-- Source: `include/sharding/shard_rpc_client.h`:257
+- Source: `include/sharding/shard_rpc_client.h`:461
 - Brief: Send RPC request with retry logic Routes to either gRPC or in-process implementation.
 - Parameters:
   - `method` (const std::string &): Input parameter.
@@ -15088,7 +15289,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Send Request. method Input parameter. params Input parameter. Return value. std::runtime_error if an error occurs. Calls: sendRequestGrpc(), isExplicitInProcessEndpoint(), sendRequestInProcess().
 
 #### `nlohmann::json sendRequestInProcess(const std::string &method, const nlohmann::json &params)`
-- Source: `include/sharding/shard_rpc_client.h`:265
+- Source: `include/sharding/shard_rpc_client.h`:469
 - Brief: Send request using in-process simulation (for single-node).
 - Parameters:
   - `method` (const std::string &): Input parameter.
@@ -15099,14 +15300,14 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Send Request In Process. method Input parameter. params Input parameter. Return value. std::runtime_error if an error occurs. Calls: isExplicitInProcessEndpoint(), lk(), exchange(), THEMIS_WARN(), allowRequest(), THEMIS_DEBUG(), std::chrono::steady_clock::now(), std::this_thread::sleep_for().
 
 #### `void setInProcessResponseHandler(InProcessResponseHandler handler)`
-- Source: `include/sharding/shard_rpc_client.h`:247
+- Source: `include/sharding/shard_rpc_client.h`:451
 - Brief: Set In Process Response Handler.
 - Parameters:
   - `handler` (InProcessResponseHandler): Input parameter.
 - Details: handler Input parameter. Calls: lk(), std::move().
 
 #### `nlohmann::json snapshotRead(int64_t snapshot_ts, const nlohmann::json &query)`
-- Source: `include/sharding/shard_rpc_client.h`:172
+- Source: `include/sharding/shard_rpc_client.h`:253
 - Brief: Execute snapshot read at specific timestamp.
 - Parameters:
   - `snapshot_ts` (int64_t): Input parameter.
@@ -15114,8 +15315,20 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Return: Query results
 - Details: Snapshot Read. snapshot_ts Snapshot timestamp for consistent read query Query to execute Query results snapshot_ts Input parameter. query Input parameter. Return value. Calls: THEMIS_DEBUG(), sendRequest(), contains(), size(), THEMIS_ERROR(), nlohmann::json::array(), what().
 
+#### `bool transferShard(const ShardTransferManifest &manifest, const std::function< std::pair< std::string, std::string >(uint64_t)> &read_chunk, const std::function< void()> &on_admitted={})`
+- Source: `include/sharding/shard_rpc_client.h`:389
+- Brief: Stage and verify an immutable logical range export over mTLS.
+- Parameters:
+  - `manifest` (const ShardTransferManifest &): Exact, externally authorized transfer assignment and export digest.
+  - `read_chunk` (const std::function< std::pair< std::string, std::string >(uint64_t)> &): Supplies payload and lowercase SHA-256 for a requested zero-based chunk index; called synchronously, starting at the receiver's durable checkpoint.
+  - `on_admitted` (const std::function< void()> &): Optional synchronous notification after durable PREPARE.
+- Return: True only after the receiver explicitly confirms verification of persisted contents. This does not change shard ownership.
+- Throws:
+  - std::runtime_error: on transport/status failure; a lost response may follow durable progress. Retry with the identical immutable export to resume.
+- Details: manifest Exact, externally authorized transfer assignment and export digest. read_chunk Supplies payload and lowercase SHA-256 for a requested zero-based chunk index; called synchronously, starting at the receiver's durable checkpoint. on_admitted Optional synchronous notification after durable PREPARE. True only after the receiver explicitly confirms verification of persisted contents. This does not change shard ownership. std::runtime_error on transport/status failure; a lost response may follow durable progress. Retry with the identical immutable export to resume. Each RPC uses the configured positive deadline, capped at five minutes. The callbacks must themselves be bounded and must not block on this client.
+
 #### `bool writeEntity(const std::string &collection, const std::string &uuid, const nlohmann::json &data, uint64_t timestamp_ns=0)`
-- Source: `include/sharding/shard_rpc_client.h`:189
+- Source: `include/sharding/shard_rpc_client.h`:270
 - Brief: Replicate (write) a single entity to this shard.
 - Parameters:
   - `collection` (const std::string &): Input parameter.
@@ -15126,31 +15339,31 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Write Entity. Uses the gRPC ReplicateData RPC in multi-node deployments and a lightweight in-process acknowledgement for loopback/test endpoints. collection Collection / namespace name uuid Entity UUID data Entity payload (JSON object) timestamp_ns Write timestamp (nanoseconds since epoch); 0 = now true if the entity was accepted by the remote shard collection Input parameter. uuid Input parameter. data Input parameter. timestamp_ns Input parameter. True when the operation succeeds. Calls: THEMIS_DEBUG(), sendRequest(), contains(), THEMIS_ERROR(), what().
 
 #### `~ShardRPCClient()`
-- Source: `include/sharding/shard_rpc_client.h`:118
+- Source: `include/sharding/shard_rpc_client.h`:161
 - Brief: Destroy client and release internal connection/circuit-breaker state.
 - Parameters: none
 
 ### themis::sharding::ShardRPCClient::Impl
 
 #### `Impl(const Config &cfg)`
-- Source: `src/sharding/shard_rpc_client.cpp`:97
+- Source: `src/sharding/shard_rpc_client.cpp`:219
 - Brief: n/a
 - Parameters:
   - `cfg` (const Config &): n/a
 
 #### `bool isExplicitInProcessEndpoint(const std::string &endpoint) const`
-- Source: `src/sharding/shard_rpc_client.cpp`:146
+- Source: `src/sharding/shard_rpc_client.cpp`:288
 - Brief: n/a
 - Parameters:
   - `endpoint` (const std::string &): n/a
 
 #### `bool isProductionSafeEndpoint() const`
-- Source: `src/sharding/shard_rpc_client.cpp`:150
+- Source: `src/sharding/shard_rpc_client.cpp`:292
 - Brief: n/a
 - Parameters: none
 
 #### `CircuitBreaker makeCb(const Config &cfg)`
-- Source: `src/sharding/shard_rpc_client.cpp`:81
+- Source: `src/sharding/shard_rpc_client.cpp`:203
 - Brief: Make Cb.
 - Parameters:
   - `cfg` (const Config &): Input parameter.
@@ -15158,7 +15371,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: cfg Input parameter. Return value. Calls: std::chrono::milliseconds(), CircuitBreaker().
 
 #### `void recordMetrics(const std::string &method, const std::string &outcome, uint64_t latency_us) const`
-- Source: `src/sharding/shard_rpc_client.cpp`:61
+- Source: `src/sharding/shard_rpc_client.cpp`:183
 - Brief: n/a
 - Parameters:
   - `method` (const std::string &): n/a
@@ -15168,140 +15381,175 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themis::sharding::ShardRPCClientAdapter
 
 #### `ShardRPCClientAdapter(const ShardRPCClient::Config &config)`
-- Source: `include/sharding/shard_rpc_client_adapter.h`:59
+- Source: `include/sharding/shard_rpc_client_adapter.h`:62
 - Brief: Construct an adapter wrapping a remote shard.
 - Parameters:
   - `config` (const ShardRPCClient::Config &): ShardRPCClient configuration (endpoint, TLS, timeouts)
 - Details: config ShardRPCClient configuration (endpoint, TLS, timeouts)
 
+#### `ShardRPCClientAdapter(const ShardRPCClient::Config &config, ShardRPCClient::InProcessResponseHandler handler)`
+- Source: `include/sharding/shard_rpc_client_adapter.h`:75
+- Brief: Construct an adapter with a response handler for explicit in-process endpoints.
+- Parameters:
+  - `config` (const ShardRPCClient::Config &): ShardRPCClient configuration.
+  - `handler` (ShardRPCClient::InProcessResponseHandler): Custom response handler for inproc:// or loopback:// endpoints.
+- Throws:
+  - std::invalid_argument: if the endpoint uses neither in-process scheme.
+- Details: config ShardRPCClient configuration. handler Custom response handler for inproc:// or loopback:// endpoints. std::invalid_argument if the endpoint uses neither in-process scheme.
+
 #### `ShardRPCClientAdapter(const ShardRPCClientAdapter &)=delete`
-- Source: `include/sharding/shard_rpc_client_adapter.h`:66
+- Source: `include/sharding/shard_rpc_client_adapter.h`:85
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ShardRPCClientAdapter &): n/a
 
 #### `bool onAbort(const std::string &transaction_id) override`
-- Source: `include/sharding/shard_rpc_client_adapter.h`:124
+- Source: `include/sharding/shard_rpc_client_adapter.h`:181
 - Brief: Translate ABORT call to a ShardRPCClient::abort() RPC.
 - Parameters:
   - `transaction_id` (const std::string &): n/a
-- Details: Abort is best-effort: network or participant failures are ignored (returns true regardless) because idempotency guarantees the shard can be re-aborted on recovery.
+- Return: true only when the remote shard acknowledges ABORT; false on a negative response or transport failure.
+- Details: Returns false when the remote participant does not acknowledge the abort; idempotency permits a later recovery retry. true only when the remote shard acknowledges ABORT; false on a negative response or transport failure. A false result keeps the coordinator's selected ABORT decision unresolved; retry/recovery policy remains coordinator-specific.
+
+#### `bool onAbortFromCoordinator(const std::string &transaction_id, const std::string &coordinator_shard_id) override`
+- Source: `include/sharding/shard_rpc_client_adapter.h`:196
+- Brief: Forward a coordinator's ABORT decision to the remote participant.
+- Parameters:
+  - `transaction_id` (const std::string &): Transaction identifier.
+  - `coordinator_shard_id` (const std::string &): Coordinator identity; must not be empty.
+- Return: true on remote acknowledgement; false for an empty identity, rejection, or transport failure.
+- Details: transaction_id Transaction identifier. coordinator_shard_id Coordinator identity; must not be empty. true on remote acknowledgement; false for an empty identity, rejection, or transport failure.
 
 #### `bool onCommit(const std::string &transaction_id) override`
-- Source: `include/sharding/shard_rpc_client_adapter.h`:104
+- Source: `include/sharding/shard_rpc_client_adapter.h`:134
 - Brief: Translate COMMIT call to a ShardRPCClient::commit() RPC.
 - Parameters:
   - `transaction_id` (const std::string &): n/a
 - Details: Generates a commit timestamp from the coordinator side (wall-clock nanoseconds) to achieve external consistency.
 
+#### `bool onCommitFromCoordinator(const std::string &transaction_id, const std::string &coordinator_shard_id) override`
+- Source: `include/sharding/shard_rpc_client_adapter.h`:154
+- Brief: Forward a coordinator's COMMIT decision to the remote participant.
+- Parameters:
+  - `transaction_id` (const std::string &): Transaction identifier.
+  - `coordinator_shard_id` (const std::string &): Coordinator identity; must not be empty.
+- Return: true on remote acknowledgement; false for an empty identity, rejection, or transport failure.
+- Details: transaction_id Transaction identifier. coordinator_shard_id Coordinator identity; must not be empty. true on remote acknowledgement; false for an empty identity, rejection, or transport failure.
+
 #### `ShardRPCServer::HealthInfo onHealthCheck() override`
-- Source: `include/sharding/shard_rpc_client_adapter.h`:136
+- Source: `include/sharding/shard_rpc_client_adapter.h`:211
 - Brief: Perform a liveness check against the remote shard.
 - Parameters: none
 
-#### `bool onPrepare(const std::string &transaction_id, const std::string &, const std::string &transaction_data) override`
-- Source: `include/sharding/shard_rpc_client_adapter.h`:77
+#### `bool onPrepare(const std::string &transaction_id, const std::string &coordinator_shard_id, const std::string &transaction_data) override`
+- Source: `include/sharding/shard_rpc_client_adapter.h`:96
 - Brief: Translate PREPARE call to a ShardRPCClient::prepare() RPC.
 - Parameters:
   - `transaction_id` (const std::string &): n/a
-  - `<unnamed>` (const std::string &): n/a
+  - `coordinator_shard_id` (const std::string &): n/a
   - `transaction_data` (const std::string &): n/a
 - Details: Parses the coordinator-serialised transaction_data to extract the "operations" array, then sends it over the wire.
 
 #### `ShardRPCClientAdapter & operator=(const ShardRPCClientAdapter &)=delete`
-- Source: `include/sharding/shard_rpc_client_adapter.h`:67
+- Source: `include/sharding/shard_rpc_client_adapter.h`:86
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ShardRPCClientAdapter &): n/a
 
+#### `const ShardRPCClient::Config & requireInProcessEndpoint(const ShardRPCClient::Config &config)`
+- Source: `include/sharding/shard_rpc_client_adapter.h`:222
+- Brief: n/a
+- Parameters:
+  - `config` (const ShardRPCClient::Config &): n/a
+
 #### `~ShardRPCClientAdapter() override=default`
-- Source: `include/sharding/shard_rpc_client_adapter.h`:63
+- Source: `include/sharding/shard_rpc_client_adapter.h`:82
 - Brief: n/a
 - Parameters: none
 
 ### themis::sharding::ShardRPCServer
 
 #### `ShardRPCServer(ShardRPCServer &&)=delete`
-- Source: `include/sharding/shard_rpc_server.h`:134
+- Source: `include/sharding/shard_rpc_server.h`:302
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ShardRPCServer &&): n/a
 
 #### `ShardRPCServer(const Config &config)`
-- Source: `include/sharding/shard_rpc_server.h`:127
+- Source: `include/sharding/shard_rpc_server.h`:295
 - Brief: Create a new ShardRPCServer with configuration.
 - Parameters:
   - `config` (const Config &): Server configuration including mTLS settings
 - Details: config Server configuration including mTLS settings Construct server using explicit runtime configuration.
 
 #### `ShardRPCServer(const ShardRPCServer &)=delete`
-- Source: `include/sharding/shard_rpc_server.h`:132
+- Source: `include/sharding/shard_rpc_server.h`:300
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ShardRPCServer &): n/a
 
 #### `ShardRPCServer(const std::string &listen_address)`
-- Source: `include/sharding/shard_rpc_server.h`:120
+- Source: `include/sharding/shard_rpc_server.h`:288
 - Brief: Create a new ShardRPCServer.
 - Parameters:
   - `listen_address` (const std::string &): Address to listen on (e.g., "0.0.0.0:50051")
 - Details: listen_address Address to listen on (e.g., "0.0.0.0:50051") Construct server using listen address only (default TLS config).
 
 #### `ShardRPCServer & operator=(ShardRPCServer &&)=delete`
-- Source: `include/sharding/shard_rpc_server.h`:135
+- Source: `include/sharding/shard_rpc_server.h`:303
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ShardRPCServer &&): n/a
 
 #### `ShardRPCServer & operator=(const ShardRPCServer &)=delete`
-- Source: `include/sharding/shard_rpc_server.h`:133
+- Source: `include/sharding/shard_rpc_server.h`:301
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ShardRPCServer &): n/a
 
 #### `void setRequestHandler(RequestHandler *handler)`
-- Source: `include/sharding/shard_rpc_server.h`:141
+- Source: `include/sharding/shard_rpc_server.h`:309
 - Brief: Set the request handler for processing incoming RPCs.
 - Parameters:
   - `handler` (RequestHandler *): Input/output parameter.
 - Details: Set Request Handler. handler Pointer to handler (must remain valid while server is running) handler Input/output parameter. Implements setRequestHandler without additional internal calls.
 
 #### `bool start()`
-- Source: `include/sharding/shard_rpc_server.h`:147
-- Brief: Start the gRPC server.
+- Source: `include/sharding/shard_rpc_server.h`:318
+- Brief: Starts the gRPC server after validating its transport credentials.
 - Parameters: none
-- Return: true if started successfully
+- Return: True when the listener starts; false when gRPC is unavailable, the configuration is unsafe, credential loading fails, or the listener fails.
 - Throws:
   - std::runtime_error: if an error occurs.
-- Details: Start. true if started successfully True when the operation succeeds. std::runtime_error if an error occurs. Calls: setImplRef(), empty(), themis::utils::readFileContents(), THEMIS_INFO(), push_back(), grpc::SslServerCredentials(), THEMIS_ERROR(), what().
+- Details: Start. True when the listener starts; false when gRPC is unavailable, the configuration is unsafe, credential loading fails, or the listener fails. Production mode requires mTLS and client-certificate verification. Invalid or missing credentials never fall back to an insecure listener. True when the operation succeeds. std::runtime_error if an error occurs. Calls: setImplRef(), empty(), themis::utils::readFileContents(), THEMIS_INFO(), push_back(), grpc::SslServerCredentials(), THEMIS_ERROR(), what().
 
 #### `void stop()`
-- Source: `include/sharding/shard_rpc_server.h`:152
+- Source: `include/sharding/shard_rpc_server.h`:323
 - Brief: Stop the gRPC server.
 - Parameters: none
 - Details: Stop. Calls: THEMIS_INFO(), Shutdown(), reset().
 
 #### `void wait()`
-- Source: `include/sharding/shard_rpc_server.h`:157
+- Source: `include/sharding/shard_rpc_server.h`:328
 - Brief: Wait for the server to shutdown (blocks).
 - Parameters: none
 - Details: Wait. Calls: Wait().
 
 #### `~ShardRPCServer()`
-- Source: `include/sharding/shard_rpc_server.h`:129
+- Source: `include/sharding/shard_rpc_server.h`:297
 - Brief: n/a
 - Parameters: none
 
 ### themis::sharding::ShardRPCServer::Impl
 
 #### `Impl(const ShardRPCServer::Config &cfg)`
-- Source: `src/sharding/shard_rpc_server.cpp`:245
+- Source: `src/sharding/shard_rpc_server.cpp`:1045
 - Brief: n/a
 - Parameters:
   - `cfg` (const ShardRPCServer::Config &): n/a
 
 #### `Impl(const std::string &addr)`
-- Source: `src/sharding/shard_rpc_server.cpp`:241
+- Source: `src/sharding/shard_rpc_server.cpp`:1041
 - Brief: n/a
 - Parameters:
   - `addr` (const std::string &): n/a
@@ -15309,46 +15557,60 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themis::sharding::ShardRPCServer::RequestHandler
 
 #### `bool onAbort(const std::string &transaction_id)=0`
-- Source: `include/sharding/shard_rpc_server.h`:91
-- Brief: Handle abort request.
+- Source: `include/sharding/shard_rpc_server.h`:259
+- Brief: Handle an internal, already-authorized ABORT decision.
 - Parameters:
-  - `transaction_id` (const std::string &): Transaction ID
-- Return: true if aborted successfully
-- Details: transaction_id Transaction ID true if aborted successfully
+  - `transaction_id` (const std::string &): n/a
+
+#### `bool onAbortFromCoordinator(const std::string &transaction_id, const std::string &coordinator_shard_id)`
+- Source: `include/sharding/shard_rpc_server.h`:250
+- Brief: Apply an authenticated coordinator's ABORT decision.
+- Parameters:
+  - `transaction_id` (const std::string &): Transaction ID.
+  - `coordinator_shard_id` (const std::string &): Non-empty identity resolved from the authenticated X.509 peer; must match the coordinator bound at PREPARE.
+- Return: true only when the transaction and recorded coordinator match; the default implementation rejects the request. Missing prepared state or a mismatched identity must also be rejected.
+- Details: transaction_id Transaction ID. coordinator_shard_id Non-empty identity resolved from the authenticated X.509 peer; must match the coordinator bound at PREPARE. true only when the transaction and recorded coordinator match; the default implementation rejects the request. Missing prepared state or a mismatched identity must also be rejected.
 
 #### `std::vector< ShardRPCClient::WaitForEdge > onCollectWaitForEdges()`
-- Source: `include/sharding/shard_rpc_server.h`:110
+- Source: `include/sharding/shard_rpc_server.h`:278
 - Brief: Collect all active local wait-for edges for distributed deadlock detection.
 - Parameters: none
 - Details: The coordinator calls this on every shard during each deadlock-detection cycle to build a cluster-wide wait-for graph. Each entry in the returned vector represents a directed edge: waiting_transaction_id is blocked by blocking_transaction_id on this shard. Default implementation returns an empty list (no local lock waits known). Override in shards that maintain a local lock-wait state.
 
 #### `bool onCommit(const std::string &transaction_id)=0`
-- Source: `include/sharding/shard_rpc_server.h`:84
-- Brief: Handle commit phase of 2PC.
+- Source: `include/sharding/shard_rpc_server.h`:239
+- Brief: Handle an internal, already-authorized COMMIT decision.
 - Parameters:
-  - `transaction_id` (const std::string &): Transaction ID
-- Return: true if committed successfully
-- Details: transaction_id Transaction ID true if committed successfully
+  - `transaction_id` (const std::string &): n/a
+
+#### `bool onCommitFromCoordinator(const std::string &transaction_id, const std::string &coordinator_shard_id)`
+- Source: `include/sharding/shard_rpc_server.h`:230
+- Brief: Apply an authenticated coordinator's COMMIT decision.
+- Parameters:
+  - `transaction_id` (const std::string &): Transaction ID.
+  - `coordinator_shard_id` (const std::string &): Non-empty identity resolved from the authenticated X.509 peer; must match the coordinator bound at PREPARE.
+- Return: true only when the transaction and recorded coordinator match; the default implementation rejects the request. Missing prepared state or a mismatched identity must also be rejected.
+- Details: transaction_id Transaction ID. coordinator_shard_id Non-empty identity resolved from the authenticated X.509 peer; must match the coordinator bound at PREPARE. true only when the transaction and recorded coordinator match; the default implementation rejects the request. Missing prepared state or a mismatched identity must also be rejected.
 
 #### `HealthInfo onHealthCheck()=0`
-- Source: `include/sharding/shard_rpc_server.h`:97
+- Source: `include/sharding/shard_rpc_server.h`:265
 - Brief: Handle health check request.
 - Parameters: none
 - Return: Health information
 - Details: Health information
 
 #### `bool onPrepare(const std::string &transaction_id, const std::string &coordinator_shard_id, const std::string &transaction_data)=0`
-- Source: `include/sharding/shard_rpc_server.h`:73
+- Source: `include/sharding/shard_rpc_server.h`:215
 - Brief: Handle prepare phase of 2PC.
 - Parameters:
   - `transaction_id` (const std::string &): Transaction ID
   - `coordinator_shard_id` (const std::string &): ID of the coordinator shard
   - `transaction_data` (const std::string &): Serialized transaction data
 - Return: true to vote commit, false to vote abort
-- Details: transaction_id Transaction ID coordinator_shard_id ID of the coordinator shard transaction_data Serialized transaction data true to vote commit, false to vote abort
+- Details: transaction_id Transaction ID coordinator_shard_id ID of the coordinator shard transaction_data Serialized transaction data true to vote commit, false to vote abort For gRPC requests, the server invokes this only after the authenticated peer's X.509 identity resolves through an explicit, unambiguous property/value binding to coordinator_shard_id. Missing or mismatched identities are rejected before this handler runs.
 
 #### `~RequestHandler()=default`
-- Source: `include/sharding/shard_rpc_server.h`:64
+- Source: `include/sharding/shard_rpc_server.h`:202
 - Brief: n/a
 - Parameters: none
 
@@ -16063,6 +16325,131 @@ Related_Milestone: DOC-WEEKLY-2026-W44
   - `has_quorum` (bool): Input parameter.
 - Details: Update Raft status for a shard shard_id Shard identifier role Raft role (LEADER, FOLLOWER, CANDIDATE) term Current Raft term commit_index Raft commit index leader_id Current leader shard ID has_quorum Does shard have quorum? shard_id Identifier of the shard. role Input parameter. term Input parameter. commit_index Input parameter. leader_id Identifier of the leader. has_quorum Input parameter. Calls: lock(), find(), end().
 
+### themis::sharding::ShardTransferManifest
+
+#### `bool operator==(const ShardTransferManifest &) const =default`
+- Source: `include/sharding/shard_transfer_store.h`:16
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const ShardTransferManifest &): n/a
+
+### themis::sharding::ShardTransferStore
+
+#### `ShardTransferStore(const std::string &path, std::string local_shard, std::function< bool(const ShardTransferManifest &)> current_assignment)`
+- Source: `include/sharding/shard_transfer_store.h`:32
+- Brief: Open a dedicated staging DB bound to local_shard. An empty predicate is invalid.
+- Parameters:
+  - `path` (const std::string &): n/a
+  - `local_shard` (std::string): n/a
+  - `current_assignment` (std::function< bool(const ShardTransferManifest &)>): n/a
+
+#### `void abort(const std::string &id, const std::string &principal)`
+- Source: `include/sharding/shard_transfer_store.h`:70
+- Brief: Remove staged chunks atomically and retain a tombstone; the ID cannot be reused.
+- Parameters:
+  - `id` (const std::string &): n/a
+  - `principal` (const std::string &): n/a
+
+#### `uint64_t append(const std::string &id, const std::string &principal, uint64_t index, const std::string &bytes, const std::string &sha256)`
+- Source: `include/sharding/shard_transfer_store.h`:48
+- Brief: n/a
+- Parameters:
+  - `id` (const std::string &): n/a
+  - `principal` (const std::string &): n/a
+  - `index` (uint64_t): n/a
+  - `bytes` (const std::string &): n/a
+  - `sha256` (const std::string &): n/a
+- Details: Persist the next nonempty chunk (or acknowledge an identical replay), returning the durable next index. A zero-byte transfer has no chunks.
+
+#### `void assign(const ShardTransferManifest &, const std::string &principal)`
+- Source: `include/sharding/shard_transfer_store.h`:41
+- Brief: n/a
+- Parameters:
+  - `m` (const ShardTransferManifest &): n/a
+  - `principal` (const std::string &): n/a
+- Details: Persist an authorized manifest. Identical assignments are idempotent. IDs, shard names and watermark are nonempty UTF-8 strings of at most 1 KiB without NUL. The range is ascending and digests are lowercase hex SHA-256. A transfer may declare at most 65,536 chunks and 1 GiB of payload.
+
+#### `uint64_t prepare(const ShardTransferManifest &, const std::string &principal)`
+- Source: `include/sharding/shard_transfer_store.h`:44
+- Brief: Start or resume an exact assigned manifest and return the durable next chunk index.
+- Parameters:
+  - `m` (const ShardTransferManifest &): n/a
+  - `principal` (const std::string &): n/a
+
+#### `void readVerified(const ShardTransferManifest &manifest, const std::function< void(std::string_view)> &consume)`
+- Source: `include/sharding/shard_transfer_store.h`:66
+- Brief: Read verified staging in canonical stream order without publishing it.
+- Parameters:
+  - `manifest` (const ShardTransferManifest &): Exact assignment expected by the local storage consumer.
+  - `consume` (const std::function< void(std::string_view)> &): Synchronous per-chunk visitor; views are valid only during the call. Must not re-enter this store or write visible data. If it throws or authorization changes during consumption, discard any partial output.
+- Throws:
+  - std::logic_error: if the assignment is stale, differs or is not verified.
+  - std::runtime_error: if persisted data fails integrity or storage checks.
+  - std::invalid_argument: if the manifest or visitor is invalid.
+- Details: manifest Exact assignment expected by the local storage consumer. consume Synchronous per-chunk visitor; views are valid only during the call. Must not re-enter this store or write visible data. If it throws or authorization changes during consumption, discard any partial output. std::logic_error if the assignment is stale, differs or is not verified. std::runtime_error if persisted data fails integrity or storage checks. std::invalid_argument if the manifest or visitor is invalid. Internal storage API, not an RPC or an ownership authorization. The store serializes validation and visiting against abort and append.
+
+#### `void verify(const std::string &id, const std::string &principal)`
+- Source: `include/sharding/shard_transfer_store.h`:52
+- Brief: Verify the exact count, byte length and digest of the staged stream in index order.
+- Parameters:
+  - `id` (const std::string &): n/a
+  - `principal` (const std::string &): n/a
+
+#### `~ShardTransferStore()`
+- Source: `include/sharding/shard_transfer_store.h`:35
+- Brief: n/a
+- Parameters: none
+
+### themis::sharding::ShardTransferStore::Impl
+
+#### `Impl(const std::string &path, std::string shard, std::function< bool(const ShardTransferManifest &)> predicate)`
+- Source: `src/sharding/shard_transfer_store.cpp`:268
+- Brief: n/a
+- Parameters:
+  - `path` (const std::string &): n/a
+  - `shard` (std::string): n/a
+  - `predicate` (std::function< bool(const ShardTransferManifest &)>): n/a
+
+#### `void authorize(const ShardTransferManifest &m, const std::string &principal) const`
+- Source: `src/sharding/shard_transfer_store.cpp`:321
+- Brief: n/a
+- Parameters:
+  - `m` (const ShardTransferManifest &): n/a
+  - `principal` (const std::string &): n/a
+
+#### `Record loadAuthorized(const std::string &id, const std::string &principal) const`
+- Source: `src/sharding/shard_transfer_store.cpp`:336
+- Brief: n/a
+- Parameters:
+  - `id` (const std::string &): n/a
+  - `principal` (const std::string &): n/a
+
+#### `void persist(const Record &record, rocksdb::WriteBatch &batch)`
+- Source: `src/sharding/shard_transfer_store.cpp`:316
+- Brief: n/a
+- Parameters:
+  - `record` (const Record &): n/a
+  - `batch` (rocksdb::WriteBatch &): n/a
+
+#### `std::optional< std::string > read(const std::string &key) const`
+- Source: `src/sharding/shard_transfer_store.cpp`:300
+- Brief: n/a
+- Parameters:
+  - `key` (const std::string &): n/a
+
+#### `void scanStream(const Record &record, const std::function< void(std::string_view)> &consume={}) const`
+- Source: `src/sharding/shard_transfer_store.cpp`:349
+- Brief: n/a
+- Parameters:
+  - `record` (const Record &): n/a
+  - `consume` (const std::function< void(std::string_view)> &): n/a
+
+#### `void write(rocksdb::WriteBatch &batch)`
+- Source: `src/sharding/shard_transfer_store.cpp`:310
+- Brief: n/a
+- Parameters:
+  - `batch` (rocksdb::WriteBatch &): n/a
+
 ### themis::sharding::ShardingManager
 
 #### `void AddShardNode(const ShardNodeInfo &node)`
@@ -16392,19 +16779,19 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themis::sharding::StripeGroup
 
 #### `bool canRecover(uint32_t data_shards, uint32_t parity_shards) const`
-- Source: `include/sharding/redundancy_strategy.h`:269
+- Source: `include/sharding/redundancy_strategy.h`:274
 - Brief: n/a
 - Parameters:
   - `data_shards` (uint32_t): n/a
   - `parity_shards` (uint32_t): n/a
 
 #### `std::vector< uint32_t > getMissingChunks() const`
-- Source: `include/sharding/redundancy_strategy.h`:266
+- Source: `include/sharding/redundancy_strategy.h`:271
 - Brief: n/a
 - Parameters: none
 
 #### `bool isComplete() const`
-- Source: `include/sharding/redundancy_strategy.h`:263
+- Source: `include/sharding/redundancy_strategy.h`:268
 - Brief: n/a
 - Parameters: none
 
@@ -16584,122 +16971,224 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themis::sharding::TwoPhaseCommitCoordinator
 
 #### `TwoPhaseCommitCoordinator(const TwoPhaseCommitCoordinator &)=delete`
-- Source: `include/sharding/two_phase_commit_coordinator.h`:173
+- Source: `include/sharding/two_phase_commit_coordinator.h`:253
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const TwoPhaseCommitCoordinator &): n/a
 
 #### `TwoPhaseCommitCoordinator(const std::string &coordinator_id)`
-- Source: `include/sharding/two_phase_commit_coordinator.h`:155
+- Source: `include/sharding/two_phase_commit_coordinator.h`:235
 - Brief: Construct a coordinator.
 - Parameters:
   - `coordinator_id` (const std::string &): Unique identifier for this coordinator instance
-- Details: coordinator_id Unique identifier for this coordinator instance
+- Details: coordinator_id Unique identifier for this coordinator instance With no WAL configuration this instance supports introspection only; use the Config overload to enable durable transaction writes.
 
 #### `TwoPhaseCommitCoordinator(const std::string &coordinator_id, const Config &config)`
-- Source: `include/sharding/two_phase_commit_coordinator.h`:165
+- Source: `include/sharding/two_phase_commit_coordinator.h`:245
 - Brief: Construct a coordinator.
 - Parameters:
   - `coordinator_id` (const std::string &): Unique identifier for this coordinator instance
   - `config` (const Config &): Configuration (WAL, timeouts, …)
 - Details: coordinator_id Unique identifier for this coordinator instance config Configuration (WAL, timeouts, …)
 
-#### `std::string buildPayload(const nlohmann::json &ops)`
-- Source: `include/sharding/two_phase_commit_coordinator.h`:326
+#### `CoordinatorTxnOutcome abort(const std::string &transaction_id, const std::vector< std::string > &participant_shards)`
+- Source: `include/sharding/two_phase_commit_coordinator.h`:370
+- Brief: Durably select ABORT and obtain every participant acknowledgement.
+- Parameters:
+  - `transaction_id` (const std::string &): Non-empty globally unique ID.
+  - `participant_shards` (const std::vector< std::string > &): Non-empty unique registered participant IDs; must match any previously prepared transaction.
+- Return: ABORTED only after durable completion; FAILURE on missing WAL, invalid identities, unavailable participants or incomplete delivery. An existing COMMIT decision is never overwritten.
+- Details: transaction_id Non-empty globally unique ID. participant_shards Non-empty unique registered participant IDs; must match any previously prepared transaction. ABORTED only after durable completion; FAILURE on missing WAL, invalid identities, unavailable participants or incomplete delivery. An existing COMMIT decision is never overwritten.
+
+#### `CoordinatorTxnOutcome abortForAdapter(const std::string &transaction_id, const std::vector< std::string > &participant_shards)`
+- Source: `include/sharding/two_phase_commit_coordinator.h`:473
+- Brief: n/a
+- Parameters:
+  - `transaction_id` (const std::string &): n/a
+  - `participant_shards` (const std::vector< std::string > &): n/a
+
+#### `std::string buildPayload(const nlohmann::json &ops, const EpochToken &token)`
+- Source: `include/sharding/two_phase_commit_coordinator.h`:542
 - Brief: Build Payload.
 - Parameters:
   - `ops` (const nlohmann::json &): Input parameter.
+  - `token` (const EpochToken &): Current fencing credential scoped to that participant.
 - Return: Transportpayload fuer onPrepare().
-- Details: Build the serialised payload for a single shard. ops JSON-Operationen fuer einen Teilnehmer. Transportpayload fuer onPrepare(). ops Input parameter. Return value. Calls: dump().
+- Details: Build the serialised payload for a single shard. ops JSON-Operationen fuer einen Teilnehmer. token Current fencing credential scoped to that participant. Transportpayload fuer onPrepare(). ops Input parameter. Return value. Calls: dump().
 
 #### `CoordinatorTxnOutcome commit(const std::string &transaction_id, const std::map< std::string, nlohmann::json > &ops_per_shard)`
-- Source: `include/sharding/two_phase_commit_coordinator.h`:234
+- Source: `include/sharding/two_phase_commit_coordinator.h`:342
 - Brief: Execute a two-phase commit for a cross-shard transaction.
 - Parameters:
   - `transaction_id` (const std::string &): Globally unique transaction identifier
   - `ops_per_shard` (const std::map< std::string, nlohmann::json > &): Map from shard_id → JSON array of operations
-- Return: Outcome with COMMITTED, ABORTED, or ERROR
-- Details: This method drives both phases synchronously: Sends PREPARE to each shard listed in ops_per_shard. If all vote COMMIT → sends COMMIT to all; otherwise ABORT to all. Only shards present in ops_per_shard participate. Shards not listed are not contacted. transaction_id Globally unique transaction identifier ops_per_shard Map from shard_id → JSON array of operations Outcome with COMMITTED, ABORTED, or ERROR
+- Return: COMMITTED only after every participant acknowledges COMMIT; ABORTED when prepare selects ABORT and phase two completes; FAILURE when validation, decision persistence, or a phase-two acknowledgement fails. After a durable decision, FAILURE leaves that decision authoritative for recovery; COMMIT is never changed to ABORT.
+- Details: This method drives both phases synchronously: Sends PREPARE to each shard listed in ops_per_shard. If all vote COMMIT → sends COMMIT to all; otherwise ABORT to all. BEGIN, the final decision, and completion are synchronously persisted before any participant RPC in the corresponding phase. An empty WAL directory rejects writes before participant RPCs. Only shards present in ops_per_shard participate. Shards not listed are not contacted. transaction_id Globally unique transaction identifier ops_per_shard Map from shard_id → JSON array of operations COMMITTED only after every participant acknowledges COMMIT; ABORTED when prepare selects ABORT and phase two completes; FAILURE when validation, decision persistence, or a phase-two acknowledgement fails. After a durable decision, FAILURE leaves that decision authoritative for recovery; COMMIT is never changed to ABORT. With WAL enabled, call recoverInDoubtTransactions() during startup before submitting transactions; calls fail until recovery completes.
+
+#### `CoordinatorTxnOutcome commitPreparedForAdapter(const std::string &transaction_id)`
+- Source: `include/sharding/two_phase_commit_coordinator.h`:471
+- Brief: n/a
+- Parameters:
+  - `transaction_id` (const std::string &): n/a
+
+#### `CoordinatorTxnOutcome execute(const std::string &transaction_id, const std::map< std::string, nlohmann::json > &ops_per_shard, bool prepare_only, bool abort_only)`
+- Source: `include/sharding/two_phase_commit_coordinator.h`:512
+- Brief: n/a
+- Parameters:
+  - `transaction_id` (const std::string &): n/a
+  - `ops_per_shard` (const std::map< std::string, nlohmann::json > &): n/a
+  - `prepare_only` (bool): n/a
+  - `abort_only` (bool): n/a
 
 #### `std::vector< themis::transaction::RecoverableTwoPhaseTransaction > getRecoverableTransactions() const override`
-- Source: `include/sharding/two_phase_commit_coordinator.h`:270
+- Source: `include/sharding/two_phase_commit_coordinator.h`:420
 - Brief: Snapshot current in-doubt transactions using the shared state model.
 - Parameters: none
 - Return: Normalized non-final transaction list for global recovery orchestration.
 - Details: Normalized non-final transaction list for global recovery orchestration.
 
 #### `nlohmann::json getStatistics() const`
-- Source: `include/sharding/two_phase_commit_coordinator.h`:284
+- Source: `include/sharding/two_phase_commit_coordinator.h`:457
 - Brief: Return coordinator statistics as a JSON object.
 - Parameters: none
+- Return: Counters plus recovery_status (not_run, running, complete, blocked, or failed) and recovery_failed; failed replay remains visible even when it could not reconstruct a transaction. wal_recovery_status reports the canonical WAL scan result, including truncated_tail when the valid prefix was recovered.
+- Details: Counters plus recovery_status (not_run, running, complete, blocked, or failed) and recovery_failed; failed replay remains visible even when it could not reconstruct a transaction. wal_recovery_status reports the canonical WAL scan result, including truncated_tail when the valid prefix was recovered.
+
+#### `std::optional< bool > getTransactionDecision(const std::string &transaction_id) const`
+- Source: `include/sharding/two_phase_commit_coordinator.h`:437
+- Brief: Inspect the authoritative decision without driving participant RPCs.
+- Parameters:
+  - `transaction_id` (const std::string &): Transaction ID to inspect.
+- Return: True for COMMIT, false for ABORT, or nullopt for unknown IDs or transactions without a successfully persisted decision.
+- Details: transaction_id Transaction ID to inspect. True for COMMIT, false for ABORT, or nullopt for unknown IDs or transactions without a successfully persisted decision.
+
+#### `std::optional< CoordinatorTxnRecord > getTransactionRecord(const std::string &transaction_id) const`
+- Source: `include/sharding/two_phase_commit_coordinator.h`:446
+- Brief: Snapshot authoritative votes, acknowledgements and lifecycle metadata.
+- Parameters:
+  - `transaction_id` (const std::string &): ID of the transaction to inspect.
+- Return: An owned record copy, or nullopt when unknown. No RPC is performed; callers must not infer completion from an individual acknowledgement.
+- Details: transaction_id ID of the transaction to inspect. An owned record copy, or nullopt when unknown. No RPC is performed; callers must not infer completion from an individual acknowledgement.
 
 #### `std::optional< CoordinatorTxnState > getTransactionState(const std::string &transaction_id) const`
-- Source: `include/sharding/two_phase_commit_coordinator.h`:277
+- Source: `include/sharding/two_phase_commit_coordinator.h`:427
 - Brief: Return the current state of a transaction, if tracked.
 - Parameters:
   - `transaction_id` (const std::string &): n/a
 
-#### `void logToWAL(WALEntryType type, const std::string &txn_id, const nlohmann::json &data)`
-- Source: `include/sharding/two_phase_commit_coordinator.h`:332
-- Brief: Log To WAL.
+#### `bool hasUnresolvedParticipantLocked(const std::string &shard_id) const`
+- Source: `include/sharding/two_phase_commit_coordinator.h`:476
+- Brief: n/a
 - Parameters:
-  - `type` (WALEntryType): Input parameter.
-  - `txn_id` (const std::string &): Identifier of the txn.
-  - `data` (const nlohmann::json &): Input parameter.
-- Details: Persist a coordinator WAL entry. type WAL-Eintragstyp. txn_id Betroffene Transaktions-ID. data Zusaetzliche WAL-Nutzdaten. type Input parameter. txn_id Identifier of the txn. data Input parameter. Calls: WALLoggingHelper::appendEntry(), get().
+  - `shard_id` (const std::string &): n/a
+
+#### `bool isReady() const`
+- Source: `include/sharding/two_phase_commit_coordinator.h`:380
+- Brief: Check whether durable coordination may accept new transactions.
+- Parameters: none
+- Return: False without WAL, during failed/blocked recovery, or after live decision delivery/completion failure. Prepared live transactions alone do not block readiness.
+- Details: False without WAL, during failed/blocked recovery, or after live decision delivery/completion failure. Prepared live transactions alone do not block readiness.
+
+#### `bool logToWAL(WALEntryType type, const std::string &txn_id, const nlohmann::json &data, bool force_sync=false)`
+- Source: `include/sharding/two_phase_commit_coordinator.h`:550
+- Brief: Persist one coordinator WAL entry and report whether it was written.
+- Parameters:
+  - `type` (WALEntryType): WAL entry kind.
+  - `txn_id` (const std::string &): Transaction identifier associated with the entry.
+  - `data` (const nlohmann::json &): Additional WAL payload.
+  - `force_sync` (bool): Whether this protocol record must be synchronously flushed.
+- Return: True only when the requested append and required flush succeed.
+- Details: Persist a coordinator WAL entry. type WAL-Eintragstyp. txn_id Betroffene Transaktions-ID. data Zusaetzliche WAL-Nutzdaten. force_sync Require a successful flush regardless of configuration. True only when the requested append and required flush succeed. type WAL entry kind. txn_id Transaction identifier associated with the entry. data Additional WAL payload. force_sync Whether this protocol record must be synchronously flushed. True only when WAL exists and the append/required flush succeeds.
+
+#### `std::unique_ptr< ShardRPCServer::RequestHandler > makeEndpointParticipant(const ShardRPCClient::Config &rpc_config)`
+- Source: `include/sharding/two_phase_commit_coordinator.h`:518
+- Brief: Build production/test endpoint transport, preserving recorded MVCC timestamps.
+- Parameters:
+  - `rpc_config` (const ShardRPCClient::Config &): n/a
 
 #### `TwoPhaseCommitCoordinator & operator=(const TwoPhaseCommitCoordinator &)=delete`
-- Source: `include/sharding/two_phase_commit_coordinator.h`:174
+- Source: `include/sharding/two_phase_commit_coordinator.h`:254
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const TwoPhaseCommitCoordinator &): n/a
 
 #### `size_t participantCount() const`
-- Source: `include/sharding/two_phase_commit_coordinator.h`:216
+- Source: `include/sharding/two_phase_commit_coordinator.h`:314
 - Brief: Return the number of registered participants.
 - Parameters: none
 
+#### `bool prepare(const std::string &transaction_id, const std::map< std::string, nlohmann::json > &ops_per_shard)`
+- Source: `include/sharding/two_phase_commit_coordinator.h`:357
+- Brief: Durably begin and prepare without selecting a final decision.
+- Parameters:
+  - `transaction_id` (const std::string &): Non-empty globally unique ID.
+  - `ops_per_shard` (const std::map< std::string, nlohmann::json > &): Non-empty map of registered shards to operation arrays.
+- Return: True only when all shards voted COMMIT; false on validation, durability or RPC failure. A failed vote drives durable ABORT.
+- Details: transaction_id Non-empty globally unique ID. ops_per_shard Non-empty map of registered shards to operation arrays. True only when all shards voted COMMIT; false on validation, durability or RPC failure. A failed vote drives durable ABORT. Call commit() or abort() to finish; restart recovery aborts a prepared transaction with no recorded decision. Concurrent drivers for the same ID fail closed.
+
+#### `AdapterPrepareResult prepareForAdapter(const std::string &transaction_id, const std::map< std::string, nlohmann::json > &ops_per_shard)`
+- Source: `include/sharding/two_phase_commit_coordinator.h`:468
+- Brief: n/a
+- Parameters:
+  - `transaction_id` (const std::string &): n/a
+  - `ops_per_shard` (const std::map< std::string, nlohmann::json > &): n/a
+
 #### `size_t recoverInDoubtTransactions() override`
-- Source: `include/sharding/two_phase_commit_coordinator.h`:251
-- Brief: Recover and re-drive in-doubt transactions from the WAL.
+- Source: `include/sharding/two_phase_commit_coordinator.h`:401
+- Brief: Re-drive in-doubt transactions from the WAL.
 - Parameters: none
-- Return: Number of in-doubt transactions resolved
-- Details: Recover In Doubt Transactions. Must be called once after a crash/restart, before accepting new transactions. Reads the coordinator WAL and re-sends the Phase 2 decision (COMMIT or ABORT) to all participants that have not yet acknowledged. Number of in-doubt transactions resolved Return value. Calls: THEMIS_INFO(), readRange(), getOldestLSN(), themis::transaction::TwoPhaseCommitWALRecovery::reconstruct(), std::chrono::steady_clock::now(), emplace(), std::move(), lock().
+- Return: Number of transactions whose phase-two acknowledgements all succeeded and whose completion record was written successfully.
+- Throws:
+  - std::runtime_error: if WAL durability/replay fails, a recovered transaction lacks valid participant identities, or its recorded endpoint cannot be matched to trusted transport configuration. Callers must keep service unavailable; a zero resolved count is not success.
+- Details: Recover In Doubt Transactions. Call after a crash/restart, before accepting new transactions. Reads the coordinator WAL and re-sends a recorded Phase 2 decision to participants. If no decision was recorded, recovery conservatively selects ABORT. Repeated delivery is expected to be idempotent. Number of transactions whose phase-two acknowledgements all succeeded and whose completion record was written successfully. std::runtime_error if WAL durability/replay fails, a recovered transaction lacks valid participant identities, or its recorded endpoint cannot be matched to trusted transport configuration. Callers must keep service unavailable; a zero resolved count is not success. An ambiguous live WAL append/flush fault requires restart and a validated rescan before recovery; it cannot select a new decision. Return value. Calls: THEMIS_INFO(), readRange(), getOldestLSN(), themis::transaction::TwoPhaseCommitWALRecovery::reconstruct(), std::chrono::steady_clock::now(), emplace(), std::move(), lock().
 
 #### `std::string recoveryBackendName() const override`
-- Source: `include/sharding/two_phase_commit_coordinator.h`:263
+- Source: `include/sharding/two_phase_commit_coordinator.h`:413
 - Brief: Return the durable backend used by this coordinator.
 - Parameters: none
 - Return: "WAL" when enabled, otherwise "disabled".
 - Details: "WAL" when enabled, otherwise "disabled".
 
 #### `std::string recoveryCoordinatorName() const override`
-- Source: `include/sharding/two_phase_commit_coordinator.h`:257
+- Source: `include/sharding/two_phase_commit_coordinator.h`:407
 - Brief: Return the canonical coordinator name for global recovery reports.
 - Parameters: none
 - Return: Stable coordinator type name.
 - Details: Stable coordinator type name.
 
 #### `void registerParticipant(const std::string &shard_id, ShardRPCServer::RequestHandler *participant)`
-- Source: `include/sharding/two_phase_commit_coordinator.h`:202
+- Source: `include/sharding/two_phase_commit_coordinator.h`:299
 - Brief: Register a participant shard.
 - Parameters:
   - `shard_id` (const std::string &): Identifier of the shard.
   - `participant` (ShardRPCServer::RequestHandler *): Input/output parameter.
 - Throws:
+  - std::invalid_argument: for an empty ID or null participant.
+  - std::logic_error: if a protocol RPC or recovery is currently active.
   - std::invalid_argument: if an error occurs.
-- Details: Register Participant. Participants must remain valid for the lifetime of the coordinator (or until explicitly unregistered). shard_id Unique identifier of the shard participant Pointer to the participant (in-process or gRPC proxy) shard_id Identifier of the shard. participant Input/output parameter. std::invalid_argument if an error occurs. Calls: lock(), THEMIS_DEBUG().
+- Details: Register Participant. Participants must remain valid for the lifetime of the coordinator (or until explicitly unregistered). shard_id Unique identifier of the shard participant Pointer to the participant (in-process or gRPC proxy) std::invalid_argument for an empty ID or null participant. std::logic_error if a protocol RPC or recovery is currently active. shard_id Identifier of the shard. participant Input/output parameter. std::invalid_argument if an error occurs. Calls: lock(), THEMIS_DEBUG().
 
 #### `void registerParticipantByEndpoint(const std::string &shard_id, const ShardRPCClient::Config &rpc_config)`
-- Source: `include/sharding/two_phase_commit_coordinator.h`:188
+- Source: `include/sharding/two_phase_commit_coordinator.h`:283
 - Brief: Register a remote participant shard by network endpoint.
 - Parameters:
   - `shard_id` (const std::string &): Identifier of the shard.
   - `rpc_config` (const ShardRPCClient::Config &): Input parameter.
-- Details: Register Participant By Endpoint. Creates a ShardRPCClientAdapter internally that translates RequestHandler calls into ShardRPCClient network calls. The adapter's lifetime is tied to this coordinator instance. shard_id Unique identifier of the shard rpc_config ShardRPCClient configuration (endpoint, TLS, timeouts) shard_id Identifier of the shard. rpc_config Input parameter. Calls: lock(), get(), std::move(), THEMIS_DEBUG().
+- Throws:
+  - std::invalid_argument: for empty IDs, malformed endpoints or test endpoints without an explicit handler.
+  - std::logic_error: if a protocol RPC or recovery is currently active.
+- Details: Register Participant By Endpoint. Creates a ShardRPCClientAdapter internally that translates RequestHandler calls into ShardRPCClient calls. The adapter's lifetime is tied to this coordinator instance. The endpoint is recorded in each transaction BEGIN entry so decision recovery can recreate endpoint-backed participants after restart. shard_id Unique identifier of the shard rpc_config ShardRPCClient configuration (endpoint, TLS, timeouts); in-process handlers are limited to explicit test endpoints. std::invalid_argument for empty IDs, malformed endpoints or test endpoints without an explicit handler. std::logic_error if a protocol RPC or recovery is currently active. Re-registering a shard updates its endpoint for new transactions. Recovery rejects an endpoint that conflicts with an already registered participant for an unresolved transaction. A decision with a timestamp cannot be delivered over the current shard gRPC protocol, which has no timestamp field: phase two remains in-doubt and blocks readiness. Timestamp-free decisions retain the existing route. Explicit in-process test endpoints retain timestamp delivery. Directly registered handlers and older clients are not protected by this endpoint guard. shard_id Identifier of the shard. rpc_config Input parameter. Calls: lock(), get(), std::move(), THEMIS_DEBUG().
+
+#### `void registerParticipantByEndpointLocked(const std::string &shard_id, const ShardRPCClient::Config &rpc_config, bool recovery_registration)`
+- Source: `include/sharding/two_phase_commit_coordinator.h`:522
+- Brief: Register an endpoint while mutex_ is held, including during WAL recovery.
+- Parameters:
+  - `shard_id` (const std::string &): n/a
+  - `rpc_config` (const ShardRPCClient::Config &): n/a
+  - `recovery_registration` (bool): n/a
 
 #### `bool runPhase1(CoordinatorTxnRecord &rec, std::unique_lock< std::timed_mutex > &lock)`
-- Source: `include/sharding/two_phase_commit_coordinator.h`:317
+- Source: `include/sharding/two_phase_commit_coordinator.h`:531
 - Brief: ───────────────────────────────────────────────────────────────────────────── Internal helpers (called with mutex_ held) ─────────────────────────────────────────────────────────────────────────────
 - Parameters:
   - `rec` (CoordinatorTxnRecord &): Input/output parameter.
@@ -16707,42 +17196,43 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Return: True when the operation succeeds.
 - Details: Run Phase 1: send PREPARE to all participants; return true if all agreed. lock A held unique_lock on mutex_. It is briefly released around each blocking RPC call and re-acquired before returning (2PC-1 fix: avoid holding mutex_ during network I/O). rec Input/output parameter. lock Input/output parameter. True when the operation succeeds. Calls: find(), end(), THEMIS_ERROR(), unlock(), onPrepare(), what(), try_lock_for(), THEMIS_INFO().
 
-#### `void runPhase2(CoordinatorTxnRecord &rec, bool commit, std::unique_lock< std::timed_mutex > &lock)`
-- Source: `include/sharding/two_phase_commit_coordinator.h`:321
+#### `bool runPhase2(CoordinatorTxnRecord &rec, bool commit, std::unique_lock< std::timed_mutex > &lock)`
+- Source: `include/sharding/two_phase_commit_coordinator.h`:536
 - Brief: Run Phase2.
 - Parameters:
   - `rec` (CoordinatorTxnRecord &): Input/output parameter.
   - `commit` (bool): n/a
   - `lock` (std::unique_lock< std::timed_mutex > &): Input/output parameter.
-- Details: Run Phase 2: broadcast COMMIT or ABORT to all participants. lock Same as runPhase1 — released around each RPC, re-acquired. rec Input/output parameter. do_commit Input parameter. lock Input/output parameter. Calls: empty(), reserve(), size(), push_back(), find(), end(), THEMIS_WARN(), unlock().
+- Return: True only when every registered participant acknowledges the decision.
+- Details: Run Phase 2: broadcast COMMIT or ABORT to all participants. lock Same as runPhase1 — released around each RPC, re-acquired. True only when every registered participant acknowledges the decision. rec Input/output parameter. do_commit Input parameter. lock Input/output parameter. Calls: empty(), reserve(), size(), push_back(), find(), end(), THEMIS_WARN(), unlock().
 
 #### `bool unregisterParticipant(const std::string &shard_id)`
-- Source: `include/sharding/two_phase_commit_coordinator.h`:211
+- Source: `include/sharding/two_phase_commit_coordinator.h`:309
 - Brief: Unregister a previously registered participant.
 - Parameters:
   - `shard_id` (const std::string &): Identifier of the shard.
-- Return: true if the shard was found and removed
-- Details: Unregister Participant. true if the shard was found and removed shard_id Identifier of the shard. True when the operation succeeds. Calls: lock(), erase().
+- Return: true if found and removed; false when absent or protocol RPCs/ recovery still borrow the registered participant.
+- Details: Unregister Participant. true if found and removed; false when absent or protocol RPCs/ recovery still borrow the registered participant. shard_id Identifier of the shard. True when the operation succeeds. Calls: lock(), erase().
 
 #### `~TwoPhaseCommitCoordinator()=default`
-- Source: `include/sharding/two_phase_commit_coordinator.h`:170
+- Source: `include/sharding/two_phase_commit_coordinator.h`:250
 - Brief: n/a
 - Parameters: none
 
 ### themis::sharding::TwoPhaseCommitParticipant
 
 #### `TwoPhaseCommitParticipant(const std::string &shard_id, ValidateAndLockCallback validate=nullptr, ApplyOperationsCallback apply=nullptr, ReleaseLockCallback release=nullptr)`
-- Source: `include/sharding/two_phase_commit_participant.h`:130
+- Source: `include/sharding/two_phase_commit_participant.h`:142
 - Brief: Construct a participant with optional storage callbacks.
 - Parameters:
   - `shard_id` (const std::string &): Identifier of this shard
   - `validate` (ValidateAndLockCallback): Callback to validate & lock ops in PREPARE phase
   - `apply` (ApplyOperationsCallback): Callback to apply ops in COMMIT phase
   - `release` (ReleaseLockCallback): Callback to release locks in ABORT/after COMMIT
-- Details: If validate_and_lock / apply / release are left nullptr the participant will accept all operations (useful in tests). shard_id Identifier of this shard validate Callback to validate & lock ops in PREPARE phase apply Callback to apply ops in COMMIT phase release Callback to release locks in ABORT/after COMMIT
+- Details: This default-config overload has no WAL and accepts introspection only; use the Config overload with all three callbacks for writes. shard_id Identifier of this shard validate Callback to validate & lock ops in PREPARE phase apply Callback to apply ops in COMMIT phase release Callback to release locks in ABORT/after COMMIT
 
 #### `TwoPhaseCommitParticipant(const std::string &shard_id, const Config &config, ValidateAndLockCallback validate=nullptr, ApplyOperationsCallback apply=nullptr, ReleaseLockCallback release=nullptr)`
-- Source: `include/sharding/two_phase_commit_participant.h`:149
+- Source: `include/sharding/two_phase_commit_participant.h`:163
 - Brief: Construct a participant with optional storage callbacks.
 - Parameters:
   - `shard_id` (const std::string &): Identifier of this shard
@@ -16750,81 +17240,138 @@ Related_Milestone: DOC-WEEKLY-2026-W44
   - `validate` (ValidateAndLockCallback): Callback to validate & lock ops in PREPARE phase
   - `apply` (ApplyOperationsCallback): Callback to apply ops in COMMIT phase
   - `release` (ReleaseLockCallback): Callback to release locks in ABORT/after COMMIT
-- Details: If validate_and_lock / apply / release are left nullptr the participant will accept all operations (useful in tests). shard_id Identifier of this shard config Participant configuration validate Callback to validate & lock ops in PREPARE phase apply Callback to apply ops in COMMIT phase release Callback to release locks in ABORT/after COMMIT
+- Throws:
+  - std::runtime_error: if prepared WAL state cannot be restored safely.
+- Details: PREPARE requires all three callbacks, a configured WAL, fencing manager and valid per-shard token. Missing callbacks block readiness. Recovered PREPARE records require validation and release callbacks to restore locks. shard_id Identifier of this shard config Participant configuration validate Callback to validate & lock ops in PREPARE phase apply Callback to apply ops in COMMIT phase release Callback to release locks in ABORT/after COMMIT std::runtime_error if prepared WAL state cannot be restored safely.
 
 #### `size_t abortTimedOutTransactions()`
-- Source: `include/sharding/two_phase_commit_participant.h`:223
-- Brief: Abort prepared transactions that have exceeded prepare_timeout.
+- Source: `include/sharding/two_phase_commit_participant.h`:277
+- Brief: Report prepared transactions that have exceeded prepare_timeout.
 - Parameters: none
-- Return: Number of transactions transitioned from PREPARED to ABORTED.
-- Details: Abort Timed Out Transactions. Should be called periodically (for example by maintenance/housekeeping). Number of transactions transitioned from PREPARED to ABORTED. Return value. Calls: lock(), std::chrono::steady_clock::now(), THEMIS_WARN(), release_locks_(), logToWAL(), fetch_add().
+- Return: Always zero: no transaction is aborted by a timeout. The existing method name is retained for callers; inspect active_in_doubt and total_timeouts in getStatistics() for unresolved work.
+- Details: Mark expired PREPAREs unresolved without overriding the coordinator. Should be called periodically (for example by maintenance/housekeeping). An expired PREPARE blocks readiness and increments total_timeouts once. It never records ABORT, releases locks, or overrides the coordinator: after voting COMMIT only the authoritative coordinator may decide. Always zero: no transaction is aborted by a timeout. The existing method name is retained for callers; inspect active_in_doubt and total_timeouts in getStatistics() for unresolved work. Zero; timeout monitoring never aborts a prepared transaction.
+
+#### `void applyRecoveredEntry(const WALEntry &entry)`
+- Source: `include/sharding/two_phase_commit_participant.h`:366
+- Brief: Apply a durable record during recovery.
+- Parameters:
+  - `entry` (const WALEntry &): Replayed record in WAL sequence order.
+- Throws:
+  - std::runtime_error: if terminal COMMIT/ABORT records contradict each other.
+- Details: entry Replayed record in WAL sequence order. std::runtime_error if terminal COMMIT/ABORT records contradict each other.
 
 #### `nlohmann::json getStatistics() const`
-- Source: `include/sharding/two_phase_commit_participant.h`:241
+- Source: `include/sharding/two_phase_commit_participant.h`:308
 - Brief: Statistics about this participant.
 - Parameters: none
-- Return: JSON mit Zaehlern, Zustandssummen und Uptime.
-- Details: JSON mit Zaehlern, Zustandssummen und Uptime.
+- Return: Counters, state counts, uptime, ready, recovery_status, and active_in_doubt (recovered/expired/failed-apply prepared transactions). recovery_complete means WAL replay and lock restoration completed, not that all coordinator decisions have been resolved.
+- Details: Counters, state counts, uptime, ready, recovery_status, and active_in_doubt (recovered/expired/failed-apply prepared transactions). recovery_complete means WAL replay and lock restoration completed, not that all coordinator decisions have been resolved.
 
 #### `std::optional< ParticipantTxnState > getTransactionState(const std::string &transaction_id) const`
-- Source: `include/sharding/two_phase_commit_participant.h`:213
+- Source: `include/sharding/two_phase_commit_participant.h`:262
 - Brief: Return the current state of a prepared transaction, or nullopt.
 - Parameters:
   - `transaction_id` (const std::string &): Abzufragende Transaktions-ID.
 - Return: Optionaler Teilnehmerzustand; nullopt falls unbekannt.
 - Details: transaction_id Abzufragende Transaktions-ID. Optionaler Teilnehmerzustand; nullopt falls unbekannt.
 
-#### `void logToWAL(WALEntryType type, const std::string &txn_id, const nlohmann::json &data)`
-- Source: `include/sharding/two_phase_commit_participant.h`:271
+#### `bool logToWAL(WALEntryType type, const std::string &txn_id, const nlohmann::json &data, bool force_sync=false)`
+- Source: `include/sharding/two_phase_commit_participant.h`:356
 - Brief: Persist participant phase/state event to WAL if enabled.
 - Parameters:
   - `type` (WALEntryType): Input parameter.
   - `txn_id` (const std::string &): Identifier of the txn.
   - `data` (const nlohmann::json &): Input parameter.
-- Details: Log To WAL. type Input parameter. txn_id Identifier of the txn. data Input parameter. Calls: WALLoggingHelper::appendEntry(), get().
+  - `force_sync` (bool): n/a
+- Return: True when the append and requested flush succeed.
+- Details: Log To WAL. True when the append and requested flush succeed. type Input parameter. txn_id Identifier of the txn. data Input parameter. Calls: WALLoggingHelper::appendEntry(), get().
 
 #### `bool onAbort(const std::string &transaction_id) override`
-- Source: `include/sharding/two_phase_commit_participant.h`:198
+- Source: `include/sharding/two_phase_commit_participant.h`:226
 - Brief: Handle ABORT request.
 - Parameters:
   - `transaction_id` (const std::string &): Identifier of the transaction.
 - Return: true bei erfolgreichem (oder idempotent bereits erfolgtem) ABORT.
-- Details: On Abort. Releases locks and writes ABORT_TX to WAL. Idempotent: duplicate ABORT messages return true immediately. transaction_id Globale Transaktions-ID. true bei erfolgreichem (oder idempotent bereits erfolgtem) ABORT. transaction_id Identifier of the transaction. True when the operation succeeds. Calls: std::chrono::steady_clock::now(), lock(), find(), end(), THEMIS_DEBUG(), THEMIS_ERROR(), release_locks_(), THEMIS_WARN().
+- Details: On Abort. Durably writes ABORT_TX before releasing locks and acknowledging. Idempotent: duplicate ABORT messages return true immediately. Missing WAL, empty IDs and already committed transactions return false. transaction_id Non-empty globally unique transaction ID. true bei erfolgreichem (oder idempotent bereits erfolgtem) ABORT. transaction_id Identifier of the transaction. True when the operation succeeds. Calls: std::chrono::steady_clock::now(), lock(), find(), end(), THEMIS_DEBUG(), THEMIS_ERROR(), release_locks_(), THEMIS_WARN().
+
+#### `bool onAbortFromCoordinator(const std::string &transaction_id, const std::string &coordinator_shard_id) override`
+- Source: `include/sharding/two_phase_commit_participant.h`:240
+- Brief: Apply an ABORT from the coordinator authenticated by the RPC server.
+- Parameters:
+  - `transaction_id` (const std::string &): Non-empty globally unique transaction ID.
+  - `coordinator_shard_id` (const std::string &): Non-empty identity resolved from the authenticated peer.
+- Return: True when the ABORT is durably recorded or was already applied; false for invalid input, missing WAL, a committed transaction, or an identity that differs from an existing PREPARE/terminal record.
+- Details: transaction_id Non-empty globally unique transaction ID. coordinator_shard_id Non-empty identity resolved from the authenticated peer. True when the ABORT is durably recorded or was already applied; false for invalid input, missing WAL, a committed transaction, or an identity that differs from an existing PREPARE/terminal record. If PREPARE has not reached this participant, the authenticated ABORT is still persisted as a tombstone so a later PREPARE cannot resurrect the transaction. Callers must pass only the identity authenticated by the server; an existing PREPARE identity must match exactly.
+
+#### `bool onAbortInternal(const std::string &transaction_id, const std::optional< std::string > &coordinator_shard_id)`
+- Source: `include/sharding/two_phase_commit_participant.h`:315
+- Brief: n/a
+- Parameters:
+  - `transaction_id` (const std::string &): n/a
+  - `coordinator_shard_id` (const std::optional< std::string > &): n/a
 
 #### `bool onCommit(const std::string &transaction_id) override`
-- Source: `include/sharding/two_phase_commit_participant.h`:188
+- Source: `include/sharding/two_phase_commit_participant.h`:211
 - Brief: Handle COMMIT request (2PC Phase 2).
 - Parameters:
   - `transaction_id` (const std::string &): Identifier of the transaction.
 - Return: true bei erfolgreichem (oder idempotent bereits erfolgtem) COMMIT.
-- Details: On Commit. Applies buffered operations using the MVCC commit timestamp, releases locks, and writes COMMIT_TX to WAL. Idempotent: duplicate COMMIT messages return true immediately. transaction_id Globale Transaktions-ID. true bei erfolgreichem (oder idempotent bereits erfolgtem) COMMIT. transaction_id Identifier of the transaction. True when the operation succeeds. Calls: std::chrono::steady_clock::now(), lock(), find(), end(), THEMIS_DEBUG(), THEMIS_ERROR(), std::chrono::system_clock::now(), time_since_epoch().
+- Details: On Commit. Applies buffered operations using the MVCC commit timestamp, durably writes COMMIT_TX before acknowledging the request, and then releases locks. If the WAL write fails, returns false and retains the prepared state. Idempotent: duplicate COMMIT messages return true immediately. Missing WAL, empty IDs and contradictory terminal decisions return false. A missing apply callback leaves a recovered PREPARE unresolved and returns false without writing COMMIT; an already durable COMMIT remains idempotent. transaction_id Non-empty globally unique transaction ID. true bei erfolgreichem (oder idempotent bereits erfolgtem) COMMIT. transaction_id Identifier of the transaction. True when the operation succeeds. Calls: std::chrono::steady_clock::now(), lock(), find(), end(), THEMIS_DEBUG(), THEMIS_ERROR(), std::chrono::system_clock::now(), time_since_epoch().
+
+#### `bool onCommitFromCoordinator(const std::string &transaction_id, const std::string &coordinator_shard_id) override`
+- Source: `include/sharding/two_phase_commit_participant.h`:212
+- Brief: Apply an authenticated coordinator's COMMIT decision.
+- Parameters:
+  - `transaction_id` (const std::string &): Transaction ID.
+  - `coordinator_shard_id` (const std::string &): Non-empty identity resolved from the authenticated X.509 peer; must match the coordinator bound at PREPARE.
+- Return: true only when the transaction and recorded coordinator match; the default implementation rejects the request. Missing prepared state or a mismatched identity must also be rejected.
+- Details: transaction_id Transaction ID. coordinator_shard_id Non-empty identity resolved from the authenticated X.509 peer; must match the coordinator bound at PREPARE. true only when the transaction and recorded coordinator match; the default implementation rejects the request. Missing prepared state or a mismatched identity must also be rejected.
+
+#### `bool onCommitInternal(const std::string &transaction_id, const std::optional< std::string > &coordinator_shard_id)`
+- Source: `include/sharding/two_phase_commit_participant.h`:311
+- Brief: n/a
+- Parameters:
+  - `transaction_id` (const std::string &): n/a
+  - `coordinator_shard_id` (const std::optional< std::string > &): n/a
 
 #### `ShardRPCServer::HealthInfo onHealthCheck() override`
-- Source: `include/sharding/two_phase_commit_participant.h`:204
+- Source: `include/sharding/two_phase_commit_participant.h`:253
 - Brief: Handle health-check request.
 - Parameters: none
-- Return: HealthInfo fuer ShardRPCServer-Liveness/Readiness.
-- Details: HealthInfo fuer ShardRPCServer-Liveness/Readiness.
+- Return: Unhealthy while WAL/lock recovery failed or a recovered, expired, or failed-apply PREPARE awaits a coordinator decision. Ordinary in-flight PREPAREs do not block readiness.
+- Details: Unhealthy while WAL/lock recovery failed or a recovered, expired, or failed-apply PREPARE awaits a coordinator decision. Ordinary in-flight PREPAREs do not block readiness. Decision RPCs remain available while reconciliation blocks readiness. Missing WAL or storage/lock callbacks block readiness and new PREPARE.
 
 #### `bool onPrepare(const std::string &transaction_id, const std::string &coordinator_shard_id, const std::string &transaction_data) override`
-- Source: `include/sharding/two_phase_commit_participant.h`:173
+- Source: `include/sharding/two_phase_commit_participant.h`:192
 - Brief: Handle PREPARE request (2PC Phase 1).
 - Parameters:
   - `transaction_id` (const std::string &): Identifier of the transaction.
   - `coordinator_shard_id` (const std::string &): Identifier of the coordinator shard.
   - `transaction_data` (const std::string &): Input parameter.
 - Return: true fuer VOTE_COMMIT, false fuer VOTE_ABORT.
-- Details: ───────────────────────────────────────────────────────────────────────────── ShardRPCServer::RequestHandler interface ───────────────────────────────────────────────────────────────────────────── Validates operations, acquires locks, writes PREPARE_TX to WAL, and returns VOTE_COMMIT (true) or VOTE_ABORT (false). Idempotent: a duplicate PREPARE for the same txn_id returns the same vote as the original call without re-locking. transaction_id Globale Transaktions-ID. coordinator_shard_id Coordinator-Identifikator fuer Nachvollziehbarkeit. transaction_data Serialisiertes JSON mit Teilnehmeroperationen. true fuer VOTE_COMMIT, false fuer VOTE_ABORT. transaction_id Identifier of the transaction. coordinator_shard_id Identifier of the coordinator shard. transaction_data Input parameter. True when the operation succeeds. Calls: std::chrono::steady_clock::now(), lock(), find(), end(), THEMIS_DEBUG(), nlohmann::json::parse(), value(), nlohmann::json::array().
+- Details: ───────────────────────────────────────────────────────────────────────────── ShardRPCServer::RequestHandler interface ───────────────────────────────────────────────────────────────────────────── Validates operations, acquires locks, writes PREPARE_TX to WAL, and returns VOTE_COMMIT (true) or VOTE_ABORT (false). When WAL is configured, a failed durable PREPARE write releases acquired locks and returns VOTE_ABORT. Missing WAL, any storage/lock callback, or empty identifiers reject the request before validation/locking; no volatile COMMIT vote is permitted. Idempotent: a duplicate PREPARE returns the original vote without re-locking only when operations, coordinator, target shard and fencing epoch match the recorded request; mismatches return false. transaction_id Non-empty globally unique transaction ID. coordinator_shard_id Non-empty coordinator identity matching the token issuer. transaction_data Serialisiertes JSON mit Teilnehmeroperationen. true fuer VOTE_COMMIT, false fuer VOTE_ABORT. transaction_id Identifier of the transaction. coordinator_shard_id Identifier of the coordinator shard. transaction_data Input parameter. True when the operation succeeds. Calls: std::chrono::steady_clock::now(), lock(), find(), end(), THEMIS_DEBUG(), nlohmann::json::parse(), value(), nlohmann::json::array().
 
 #### `size_t recoverFromWAL()`
-- Source: `include/sharding/two_phase_commit_participant.h`:235
+- Source: `include/sharding/two_phase_commit_participant.h`:299
 - Brief: Recover state from WAL after a crash.
 - Parameters: none
-- Return: Number of in-doubt transactions found
-- Details: Recover From WAL. Must be called before the participant starts handling requests. Re-populates the in-memory transaction map from durable WAL entries. In-doubt transactions (PREPARED with no COMMIT/ABORT decision) are left in PREPARED state; the coordinator should re-resolve them. Number of in-doubt transactions found Return value. Calls: THEMIS_INFO(), getOldestLSN(), getCurrentLSN(), readRange(), empty(), find(), end(), value().
+- Return: Number of in-doubt transactions found.
+- Throws:
+  - std::exception: when WAL reading, replay, or prepared lock restoration fails, including absent lock callbacks; callers must keep the participant unavailable until recovery succeeds.
+- Details: Recover From WAL. The constructor runs this recovery synchronously before the participant can handle requests; callers may invoke it again to inspect the unresolved count without restoring locks twice. The WAL manager streams every durable record before trimming its bounded serving cache, retains terminal decisions for idempotent redelivery, and recovery restores locks for replayed PREPARED transactions before reporting completion. In-doubt transactions (PREPARED with no COMMIT/ABORT decision) are left in PREPARED state; the coordinator should re-resolve them. A COMMIT record without commit_timestamp retains the existing unspecified value 0. If present, the timestamp must be an integer in [1, INT64_MAX]; malformed values cause recovery to fail rather than being converted. Number of in-doubt transactions found. std::exception when WAL reading, replay, or prepared lock restoration fails, including absent lock callbacks; callers must keep the participant unavailable until recovery succeeds. Return value. Restores prepared locks after the WAL manager has streamed the full durable log into the transaction state map.
+
+#### `size_t recoveryBlockersLocked() const`
+- Source: `include/sharding/two_phase_commit_participant.h`:336
+- Brief: Requires mutex_; counts unresolved recovery, not live prepares.
+- Parameters: none
+
+#### `bool storageCallbacksConfigured() const noexcept`
+- Source: `include/sharding/two_phase_commit_participant.h`:333
+- Brief: n/a
+- Parameters: none
 
 #### `~TwoPhaseCommitParticipant() override=default`
-- Source: `include/sharding/two_phase_commit_participant.h`:157
+- Source: `include/sharding/two_phase_commit_participant.h`:171
 - Brief: n/a
 - Parameters: none
 
@@ -17180,53 +17727,66 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themis::sharding::WALEntry
 
 #### `WALEntry deserialize(const std::vector< uint8_t > &bytes)`
-- Source: `include/sharding/wal_manager.h`:142
+- Source: `include/sharding/wal_manager.h`:165
 - Brief: Deserialize WAL entry from binary bytes.
 - Parameters:
-  - `bytes` (const std::vector< uint8_t > &): Input parameter.
-- Return: Return value.
+  - `bytes` (const std::vector< uint8_t > &): Binary payload produced by WALEntry::serialize().
+- Return: Decoded WAL entry.
+- Details: bytes Binary payload produced by WALEntry::serialize(). Decoded WAL entry.
+
+#### `WALEntry deserialize(const std::vector< uint8_t > &bytes, WALTypeDomain domain)`
+- Source: `include/sharding/wal_manager.h`:175
+- Brief: Deserialize while enforcing an explicit WAL type domain.
+- Parameters:
+  - `bytes` (const std::vector< uint8_t > &): Binary payload produced by WALEntry::serialize().
+  - `domain` (WALTypeDomain): Exact type namespace accepted for this record.
+- Return: Decoded WAL entry.
 - Throws:
-  - std::runtime_error: if an error occurs.
-- Details: Deserialize. bytes Input parameter. Return value. std::runtime_error if an error occurs. Calls: size(), std::string(), begin(), data_str(), nlohmann::json::parse().
+  - std::runtime_error: for malformed records or a type outside the selected domain.
+- Details: bytes Binary payload produced by WALEntry::serialize(). domain Exact type namespace accepted for this record. Decoded WAL entry. std::runtime_error for malformed records or a type outside the selected domain.
 
 #### `std::vector< uint8_t > serialize() const`
-- Source: `include/sharding/wal_manager.h`:139
+- Source: `include/sharding/wal_manager.h`:158
 - Brief: Serialize WAL entry into binary wire/storage format.
 - Parameters: none
+- Return: Serialized binary representation containing type, LSN, timestamp and payload.
+- Details: Serialized binary representation containing type, LSN, timestamp and payload.
 
 #### `size_t size() const`
-- Source: `include/sharding/wal_manager.h`:145
+- Source: `include/sharding/wal_manager.h`:182
 - Brief: Return serialized entry size in bytes.
 - Parameters: none
+- Return: Number of bytes required by serialize() output.
+- Details: Number of bytes required by serialize() output.
 
 ### themis::sharding::WALLoggingHelper
 
 #### `void appendEntry(WALManager *wal, WALEntryType type, const std::string &txn_id, const nlohmann::json &data, bool sync, std::string_view component_label, std::string_view component_id)`
-- Source: `include/sharding/wal_logging_helper.h`:134
+- Source: `include/sharding/wal_logging_helper.h`:137
 - Brief: Append a WAL entry and optionally flush, swallowing exceptions.
 - Parameters:
   - `wal` (WALManager *): Target WAL manager (may be nullptr).
   - `type` (WALEntryType): Logical operation type.
   - `txn_id` (const std::string &): Transaction identifier.
   - `data` (const nlohmann::json &): Additional JSON payload.
-  - `sync` (bool): When true, call wal->flush() after append.
+  - `sync` (bool): When true, require wal->flushDurable() to succeed after append.
   - `component_label` (std::string_view): Human-readable role label, e.g. "coordinator" or "participant". Used in the error log message.
   - `component_id` (std::string_view): Instance identifier, e.g. coordinator_id_ or shard_id_. Used in the error log message.
-- Details: This convenience wrapper is intended for callers that only care about best-effort durability and not about the assigned LSN. wal Target WAL manager (may be nullptr). type Logical operation type. txn_id Transaction identifier. data Additional JSON payload. sync When true, call wal->flush() after append. component_label Human-readable role label, e.g. "coordinator" or "participant". Used in the error log message. component_id Instance identifier, e.g. coordinator_id_ or shard_id_. Used in the error log message.
+- Details: This convenience wrapper is intended for callers that only care about best-effort durability and not about the assigned LSN. wal Target WAL manager (may be nullptr). type Logical operation type. txn_id Transaction identifier. data Additional JSON payload. sync When true, require wal->flushDurable() to succeed after append. component_label Human-readable role label, e.g. "coordinator" or "participant". Used in the error log message. component_id Instance identifier, e.g. coordinator_id_ or shard_id_. Used in the error log message.
 
 #### `std::optional< LSN > appendEntryWithResult(WALManager *wal, WALEntryType type, const std::string &txn_id, const nlohmann::json &data, bool sync, std::string_view component_label, std::string_view component_id)`
-- Source: `include/sharding/wal_logging_helper.h`:90
+- Source: `include/sharding/wal_logging_helper.h`:91
 - Brief: Append a WAL entry, optionally flush, and return the assigned LSN.
 - Parameters:
   - `wal` (WALManager *): Target WAL manager (may be nullptr).
   - `type` (WALEntryType): Logical operation type.
   - `txn_id` (const std::string &): Transaction identifier.
   - `data` (const nlohmann::json &): Additional JSON payload.
-  - `sync` (bool): When true, call wal->flush() after append.
+  - `sync` (bool): When true, require wal->flushDurable() to succeed after append.
   - `component_label` (std::string_view): Human-readable role label, e.g. "coordinator" or "participant". Used in the error log message.
   - `component_id` (std::string_view): Instance identifier, e.g. coordinator_id_ or shard_id_. Used in the error log message.
 - Return: Assigned LSN on success; std::nullopt on noop/failure.
-- Details: If wal is nullptr the function is a no-op. Any exception thrown by WALManager::append() or WALManager::flush() is caught and logged as an error using component_label and component_id so callers see a consistent diagnostic message without crashing. The returned LSN can be used by callers that need to emit additional success diagnostics; std::nullopt indicates that nothing was persisted because the WAL was disabled or a write failed. wal Target WAL manager (may be nullptr). type Logical operation type. txn_id Transaction identifier. data Additional JSON payload. sync When true, call wal->flush() after append. component_label Human-readable role label, e.g. "coordinator" or "participant". Used in the error log message. component_id Instance identifier, e.g. coordinator_id_ or shard_id_. Used in the error log message. Assigned LSN on success; std::nullopt on noop/failure.
+- Details: If wal is nullptr the function is a no-op. Any exception thrown by WALManager::append(), or a failed WALManager::flushDurable(), is reported as an error using component_label and component_id so callers see a consistent diagnostic message without crashing. The returned LSN can be used by callers that need to emit additional success diagnostics; std::nullopt indicates that no durability confirmation was obtained because the WAL was disabled or a write/flush failed. An append may have occurred before a flush failure and must be treated as ambiguous. wal Target WAL manager (may be nullptr). type Logical operation type. txn_id Transaction identifier. data Additional JSON payload. sync When true, require wal->flushDurable() to succeed after append. component_label Human-readable role label, e.g. "coordinator" or "participant". Used in the error log message. component_id Instance identifier, e.g. coordinator_id_ or shard_id_. Used in the error log message. Assigned LSN on success; std::nullopt on noop/failure.
 
 #### `WALEntry buildEntry(WALEntryType type, const std::string &txn_id, const nlohmann::json &data)`
 - Source: `include/sharding/wal_logging_helper.h`:51
@@ -17241,120 +17801,142 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themis::sharding::WALManager
 
 #### `WALManager(const WALManagerConfig &config)`
-- Source: `include/sharding/wal_manager.h`:166
+- Source: `include/sharding/wal_manager.h`:222
 - Brief: Construct WAL manager with configured directory/segment policy.
 - Parameters:
   - `config` (const WALManagerConfig &): n/a
 
+#### `WALManager(const WALManagerConfig &config, WALTypeDomain domain)`
+- Source: `include/sharding/wal_manager.h`:232
+- Brief: Construct a WAL manager restricted to one explicit type domain.
+- Parameters:
+  - `config` (const WALManagerConfig &): Directory, durability, and recovery policy.
+  - `domain` (WALTypeDomain): Exact type namespace accepted on append and startup replay.
+- Throws:
+  - std::invalid_argument: for an unknown domain.
+  - std::runtime_error: when startup replay contains a foreign type or another unrecoverable WAL failure.
+- Details: config Directory, durability, and recovery policy. domain Exact type namespace accepted on append and startup replay. std::invalid_argument for an unknown domain. std::runtime_error when startup replay contains a foreign type or another unrecoverable WAL failure.
+
 #### `LSN append(const WALEntry &entry)`
-- Source: `include/sharding/wal_manager.h`:176
+- Source: `include/sharding/wal_manager.h`:244
 - Brief: Append one entry to WAL and assign its LSN/timestamp.
 - Parameters:
-  - `entry` (const WALEntry &): Input parameter.
+  - `entry` (const WALEntry &): Entry payload to persist.
 - Return: Assigned LSN for the appended record.
-- Details: Append. entry Entry payload to persist. Assigned LSN for the appended record. entry Input parameter. Return value. Calls: lock(), std::chrono::system_clock::now(), time_since_epoch(), count(), serialize(), size(), flush(), rotateSegment().
+- Throws:
+  - std::runtime_error: if the append fails or configured synchronous flushing cannot confirm durability.
+- Details: entry Entry payload to persist. Assigned LSN for the appended record. std::runtime_error if the append fails or configured synchronous flushing cannot confirm durability.
 
 #### `LSN checkpoint()`
-- Source: `include/sharding/wal_manager.h`:207
+- Source: `include/sharding/wal_manager.h`:316
 - Brief: Append checkpoint marker at current WAL tail.
 - Parameters: none
 - Return: LSN assigned to the checkpoint entry.
-- Details: Checkpoint. LSN assigned to the checkpoint entry. Return value. Calls: lock(), toString(), append().
-
-#### `void cleanupOldSegments()`
-- Source: `include/sharding/wal_manager.h`:262
-- Brief: Delete old segments beyond max_segments retention limit.
-- Parameters: none
-- Details: Cleanup Old Segments. Calls: fs::directory_iterator(), path(), extension(), stem(), string(), substr(), std::stoull(), push_back().
-
-#### `void closeSegment()`
-- Source: `include/sharding/wal_manager.h`:250
-- Brief: Close active WAL segment file when open.
-- Parameters: none
-- Details: Close Segment. Calls: is_open(), close().
+- Details: LSN assigned to the checkpoint entry.
 
 #### `void flush()`
-- Source: `include/sharding/wal_manager.h`:201
-- Brief: Flush buffered WAL bytes to active segment stream.
+- Source: `include/sharding/wal_manager.h`:299
+- Brief: Best-effort flush buffered WAL bytes to the active segment stream.
 - Parameters: none
-- Details: Flush. Calls: empty(), is_open(), write(), data(), size(), clear().
+- Details: Failures are logged but not returned; use flushDurable() when a caller must gate protocol progress on confirmed persistence.
+
+#### `bool flushDurable()`
+- Source: `include/sharding/wal_manager.h`:310
+- Brief: Flush WAL bytes and report whether the flush reached stable storage.
+- Parameters: none
+- Return: True when the underlying WAL flush succeeds; false when storage is unavailable or reports a write/flush failure.
+- Details: True when the underlying WAL flush succeeds; false when storage is unavailable or reports a write/flush failure. This method is thread-safe. Use it when protocol progress depends on a durable record; flush() remains the best-effort compatibility API. If a synchronous append already confirmed the current tail durable, this call returns that confirmation without issuing another flush.
+
+#### `bool flushUnlocked()`
+- Source: `include/sharding/wal_manager.h`:380
+- Brief: Flush while mutex_ is held; returns false on unavailable/failed WAL.
+- Parameters: none
 
 #### `LSN getCurrentLSN() const`
-- Source: `include/sharding/wal_manager.h`:195
+- Source: `include/sharding/wal_manager.h`:265
 - Brief: Return current LSN (position of next append).
 - Parameters: none
 
 #### `LSN getOldestLSN() const`
-- Source: `include/sharding/wal_manager.h`:198
-- Brief: Return oldest retained LSN after segment retention cleanup.
+- Source: `include/sharding/wal_manager.h`:268
+- Brief: Return the oldest cached LSN, not the oldest on-disk LSN.
 - Parameters: none
 
-#### `std::string getSegmentPath(uint64_t segment_number) const`
-- Source: `include/sharding/wal_manager.h`:256
-- Brief: Build filesystem path for a WAL segment number.
-- Parameters:
-  - `segment_number` (uint64_t): n/a
+#### `themis::WALStorage::RecoveryResult getRecoveryResult() const`
+- Source: `include/sharding/wal_manager.h`:340
+- Brief: Return the canonical result of the WALStorage startup scan.
+- Parameters: none
+- Return: The RecoveryResult populated by WALStorage::open; a truncated tail is reported distinctly from a complete scan.
+- Details: The RecoveryResult populated by WALStorage::open; a truncated tail is reported distinctly from a complete scan. Corruption, timeout, I/O, or callback failures prevent construction and are reported by the constructor as std::runtime_error.
 
 #### `Statistics getStatistics() const`
-- Source: `include/sharding/wal_manager.h`:217
+- Source: `include/sharding/wal_manager.h`:331
 - Brief: n/a
 - Parameters: none
 
+#### `bool hasCompleteRecoveryReplay() const`
+- Source: `include/sharding/wal_manager.h`:292
+- Brief: Report whether physical replay state is trustworthy for recovery.
+- Parameters: none
+- Return: True after a complete, contiguous startup scan and while no explicit truncation or ambiguous append has invalidated it.
+- Details: True after a complete, contiguous startup scan and while no explicit truncation or ambiguous append has invalidated it. This intentionally excludes bounded serving-cache eviction: recovery_callback consumers retain their independently rebuilt state even when readCompleteHistory() is no longer available.
+
 #### `bool initialize()`
-- Source: `include/sharding/wal_manager.h`:223
-- Brief: Initialize WAL manager (create directories, discover segments).
+- Source: `include/sharding/wal_manager.h`:346
+- Brief: Initialize WAL manager storage state.
 - Parameters: none
 - Return: true on successful initialization.
 - Details: true on successful initialization.
 
-#### `void loadExistingSegments()`
-- Source: `include/sharding/wal_manager.h`:259
-- Brief: Discover existing segments and recover current/oldest LSN.
-- Parameters: none
-- Details: Load Existing Segments. Calls: fs::exists(), fs::directory_iterator(), path(), extension(), stem(), string(), substr(), std::stoull().
-
-#### `void openSegment(uint64_t segment_number)`
-- Source: `include/sharding/wal_manager.h`:247
-- Brief: Open or create WAL segment file by segment number.
-- Parameters:
-  - `segment_number` (uint64_t): Input parameter.
-- Throws:
-  - std::runtime_error: if an error occurs.
-- Details: Open Segment. segment_number Input parameter. std::runtime_error if an error occurs. Calls: getSegmentPath(), is_open().
-
 #### `std::optional< WALEntry > read(const LSN &lsn)`
-- Source: `include/sharding/wal_manager.h`:183
+- Source: `include/sharding/wal_manager.h`:252
 - Brief: Read one entry at exact LSN.
 - Parameters:
-  - `lsn` (const LSN &): Input parameter.
-- Return: Entry when found, otherwise std::nullopt.
-- Details: Read. lsn Target LSN. Entry when found, otherwise std::nullopt. lsn Input parameter. Return value. Calls: readRange(), LSN(), empty().
+  - `lsn` (const LSN &): Target LSN.
+- Return: Cached entry when found, otherwise std::nullopt (including when it has been evicted from memory).
+- Details: lsn Target LSN. Cached entry when found, otherwise std::nullopt (including when it has been evicted from memory).
+
+#### `std::vector< WALEntry > readCompleteHistory() const`
+- Source: `include/sharding/wal_manager.h`:282
+- Brief: Atomically snapshot the complete cached history from sequence 1.
+- Parameters: none
+- Return: Copy of cached entries, bounded by configured entry and byte counts.
+- Throws:
+  - std::runtime_error: if eviction, truncation, an incomplete or non-contiguous startup scan, or an ambiguous write prevents proof.
+- Details: Copy of cached entries, bounded by configured entry and byte counts. std::runtime_error if eviction, truncation, an incomplete or non-contiguous startup scan, or an ambiguous write prevents proof. Bounded by max_in_memory_entries and max_in_memory_bytes, not a persistent disk scan. Requires exclusive WAL-directory ownership and intact storage. Strict tail rejection must be configured for every open; earlier permissive repair or external deletion cannot be detected here. Callers must serialize recovery with writes and truncation.
 
 #### `std::vector< WALEntry > readRange(const LSN &start_lsn, const std::optional< LSN > &end_lsn=std::nullopt)`
-- Source: `include/sharding/wal_manager.h`:191
+- Source: `include/sharding/wal_manager.h`:261
 - Brief: Read entries in half-open LSN interval [start_lsn, end_lsn).
 - Parameters:
-  - `start_lsn` (const LSN &): Input parameter.
-  - `end_lsn` (const std::optional< LSN > &): Input parameter.
-- Return: Ordered WAL entries in requested range.
-- Details: Read Range. start_lsn Inclusive start LSN. end_lsn Optional exclusive end LSN; nullopt reads to current tail. Ordered WAL entries in requested range. start_lsn Input parameter. end_lsn Input parameter. Return value. Calls: lock(), flush(), has_value(), getSegmentPath(), file(), is_open(), seekg(), tellg().
+  - `start_lsn` (const LSN &): Inclusive start LSN.
+  - `end_lsn` (const std::optional< LSN > &): Optional exclusive end LSN; nullopt reads to current tail.
+- Return: Ordered cached entries in the requested range; older entries may have been evicted even when still present on disk.
+- Details: start_lsn Inclusive start LSN. end_lsn Optional exclusive end LSN; nullopt reads to current tail. Ordered cached entries in the requested range; older entries may have been evicted even when still present on disk.
 
-#### `void rotateSegment()`
-- Source: `include/sharding/wal_manager.h`:253
-- Brief: Rotate active segment and apply retention cleanup.
+#### `LSN sequenceToLsn(uint64_t sequence) const`
+- Source: `include/sharding/wal_manager.h`:374
+- Brief: Convert monotonic WAL sequence to LSN representation.
+- Parameters:
+  - `sequence` (uint64_t): n/a
+
+#### `void trimInMemoryEntries()`
+- Source: `include/sharding/wal_manager.h`:377
+- Brief: Keep the in-memory replay buffer bounded as WAL history grows.
 - Parameters: none
-- Details: Rotate Segment. Calls: closeSegment(), openSegment(), cleanupOldSegments().
 
 #### `void truncate(const LSN &lsn)`
-- Source: `include/sharding/wal_manager.h`:213
-- Brief: Truncate segment retention before target LSN boundary.
+- Source: `include/sharding/wal_manager.h`:327
+- Brief: Destructive WAL truncation boundary.
 - Parameters:
-  - `lsn` (const LSN &): Input parameter.
-- Details: Truncate. lsn Entries strictly before this boundary become eligible for deletion. lsn Input parameter. Calls: lock(), getSegmentPath(), fs::exists(), fs::remove().
+  - `lsn` (const LSN &): Proposed recovery cutoff.
+- Throws:
+  - std::runtime_error: unconditionally because no verified durable snapshot-manifest protocol currently binds this LSN to an installed recovery image. No cache or file state is changed.
+- Details: lsn Proposed recovery cutoff. std::runtime_error unconditionally because no verified durable snapshot-manifest protocol currently binds this LSN to an installed recovery image. No cache or file state is changed. Do not use a tail LSN alone as evidence that physical segment deletion is recoverable.
 
 #### `~WALManager()`
-- Source: `include/sharding/wal_manager.h`:169
-- Brief: Destructor flushes buffered writes and closes segment file.
+- Source: `include/sharding/wal_manager.h`:235
+- Brief: Destructor flushes buffered writes and closes the underlying WAL.
 - Parameters: none
 
 ### themis::sharding::WALShipper
@@ -17527,7 +18109,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themis::sharding::WriteResult
 
 #### `WriteResult failed(const std::string &doc_id, const std::string &error)`
-- Source: `include/sharding/redundancy_strategy.h`:285
+- Source: `include/sharding/redundancy_strategy.h`:290
 - Brief: Failed.
 - Parameters:
   - `doc_id` (const std::string &): Identifier of the doc.
@@ -17536,7 +18118,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: doc_id Identifier of the doc. error Input parameter. Return value. Implements failed without additional internal calls.
 
 #### `WriteResult successful(const std::string &doc_id, const std::vector< std::string > &shards, std::chrono::milliseconds lat)`
-- Source: `include/sharding/redundancy_strategy.h`:282
+- Source: `include/sharding/redundancy_strategy.h`:287
 - Brief: ═══════════════════════════════════════════════════════════ WriteResult Implementation ═══════════════════════════════════════════════════════════
 - Parameters:
   - `doc_id` (const std::string &): Identifier of the doc.
@@ -17544,6 +18126,49 @@ Related_Milestone: DOC-WEEKLY-2026-W44
   - `lat` (std::chrono::milliseconds): Input parameter.
 - Return: Return value.
 - Details: doc_id Identifier of the doc. shards Input parameter. lat Input parameter. Return value. Calls: size().
+
+### themis::sharding::detail
+
+#### `bool containsMatchingPemKeyPair(const std::string &certificate_pem, const std::string &private_key_pem)`
+- Source: `src/sharding/shard_rpc_tls_validation.h`:44
+- Brief: Check that a PEM certificate and private key form a pair.
+- Parameters:
+  - `certificate_pem` (const std::string &): Certificate-chain data.
+  - `private_key_pem` (const std::string &): Private-key data.
+- Return: True when both PEM values parse and the key matches the first certificate.
+- Details: certificate_pem Certificate-chain data. private_key_pem Private-key data. True when both PEM values parse and the key matches the first certificate.
+
+#### `bool containsPemCertificate(const std::string &pem)`
+- Source: `src/sharding/shard_rpc_tls_validation.h`:22
+- Brief: Check that a PEM buffer contains an X.509 certificate.
+- Parameters:
+  - `pem` (const std::string &): Certificate or CA bundle data.
+- Return: True when the first certificate can be parsed.
+- Details: pem Certificate or CA bundle data. True when the first certificate can be parsed.
+
+#### `TwoPhaseCommitExecutionResult executeTwoPhaseCommit(Prepare &&prepare_all, PersistDecision &&persist_decision, ApplyDecision &&apply_decision)`
+- Source: `include/sharding/detail/two_phase_commit_contract.h`:48
+- Brief: Run the canonical coordinator-side 2PC ordering.
+- Parameters:
+  - `prepare_all` (Prepare &&): Invokes phase one and returns true only when every participant voted to commit.
+  - `persist_decision` (PersistDecision &&): Records the selected decision according to the coordinator's configured persistence policy; false prevents phase two from being sent. If persistence is disabled, crash durability is not provided by this callback.
+  - `apply_decision` (ApplyDecision &&): Broadcasts the selected COMMIT or ABORT and returns true only when all required participant acknowledgements succeed.
+- Return: COMMITTED or ABORTED when the selected decision and phase two complete; EXECUTION_FAILED when decision persistence or application fails or throws. A prepare exception selects ABORT and continues through the decision callbacks. An EXECUTION_FAILED result after a recorded decision means that decision remains authoritative; durable replay is available only when the coordinator's persistence backend is configured.
+- Details: A failed prepare selects ABORT; a successful prepare selects COMMIT. The decision-record callback must succeed before phase two is applied. Once COMMIT is selected, a phase-two failure is an error/in-doubt result and must never be converted into an ABORT. A prepare exception selects ABORT; decision persistence or application exceptions return EXECUTION_FAILED. prepare_all Invokes phase one and returns true only when every participant voted to commit. persist_decision Records the selected decision according to the coordinator's configured persistence policy; false prevents phase two from being sent. If persistence is disabled, crash durability is not provided by this callback. apply_decision Broadcasts the selected COMMIT or ABORT and returns true only when all required participant acknowledgements succeed. Prepare Callable that runs phase one. PersistDecision Callable that records the selected decision. ApplyDecision Callable that broadcasts and applies the decision. COMMITTED or ABORTED when the selected decision and phase two complete; EXECUTION_FAILED when decision persistence or application fails or throws. A prepare exception selects ABORT and continues through the decision callbacks. An EXECUTION_FAILED result after a recorded decision means that decision remains authoritative; durable replay is available only when the coordinator's persistence backend is configured.
+
+#### `bool hasRaftTwoPhaseCommitDecisionPrefix(std::string_view command) noexcept`
+- Source: `src/sharding/raft_two_phase_commit_decision_internal.h`:10
+- Brief: n/a
+- Parameters:
+  - `command` (std::string_view): n/a
+
+#### `bool validateRaftTwoPhaseCommitDecisionEntry(const themisdb::sharding::LogEntry &entry, std::string_view expected_group, std::string &error)`
+- Source: `src/sharding/raft_two_phase_commit_decision_internal.h`:13
+- Brief: n/a
+- Parameters:
+  - `entry` (const themisdb::sharding::LogEntry &): n/a
+  - `expected_group` (std::string_view): n/a
+  - `error` (std::string &): n/a
 
 ### themis::sharding::test
 
@@ -19237,7 +19862,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Factory function to create GPU erasure coder with best available backend accel_type Input parameter. config Input parameter. algorithm Input parameter. Return value. Implements createGPUErasureCoder without additional internal calls.
 
 #### `std::unique_ptr< RAIDPaxosConsensus > createRAIDPaxosConsensus(RAIDMode raid_mode, const ConsensusConfig &base_config=ConsensusConfig{})`
-- Source: `src/sharding/raid_paxos_consensus.cpp`:443
+- Source: `src/sharding/raid_paxos_consensus.cpp`:453
 - Brief: Factory function to create RAID-Paxos consensus.
 - Parameters:
   - `raid_mode` (RAIDMode): Input parameter.
@@ -19246,7 +19871,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Create RAIDPaxos Consensus. raid_mode RAID mode to use base_config Base Paxos configuration Unique pointer to RAID-Paxos consensus instance raid_mode Input parameter. base_config Input parameter. Return value. Implements createRAIDPaxosConsensus without additional internal calls.
 
 #### `std::unique_ptr< RAIDPaxosConsensus > createRAIDPaxosConsensus(const RAIDPaxosConfig &config)`
-- Source: `src/sharding/raid_paxos_consensus.cpp`:484
+- Source: `src/sharding/raid_paxos_consensus.cpp`:494
 - Brief: Factory function to create RAID-Paxos consensus with full configuration.
 - Parameters:
   - `config` (const RAIDPaxosConfig &): Input parameter.
@@ -19254,7 +19879,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Create RAIDPaxos Consensus. config RAID-specific configuration Unique pointer to RAID-Paxos consensus instance config Input parameter. Return value. Implements createRAIDPaxosConsensus without additional internal calls.
 
 #### `std::string makeCacheKey(MetadataPartitionKey partition, const std::string &key)`
-- Source: `src/sharding/metadata_shard.cpp`:31
+- Source: `src/sharding/metadata_shard.cpp`:32
 - Brief: Make Cache Key.
 - Parameters:
   - `partition` (MetadataPartitionKey): Input parameter.
@@ -19263,7 +19888,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: partition Input parameter. key Input parameter. Return value. Calls: std::to_string().
 
 #### `std::string raftNodeStateToString(RaftNodeState state)`
-- Source: `include/sharding/raft_shard_manager.h`:198
+- Source: `include/sharding/raft_shard_manager.h`:319
 - Brief: Convert Raft node state enum to readable string.
 - Parameters:
   - `state` (RaftNodeState): Raft node state enum value.
@@ -19285,19 +19910,19 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themisdb::sharding::AppendEntriesRequest
 
 #### `AppendEntriesRequest()`
-- Source: `include/sharding/raft_log.h`:61
+- Source: `include/sharding/raft_log.h`:66
 - Brief: n/a
 - Parameters: none
 
 ### themisdb::sharding::AppendEntriesResponse
 
 #### `AppendEntriesResponse()`
-- Source: `include/sharding/raft_log.h`:73
+- Source: `include/sharding/raft_log.h`:90
 - Brief: n/a
 - Parameters: none
 
 #### `AppendEntriesResponse(uint64_t t, bool s, uint64_t mi)`
-- Source: `include/sharding/raft_log.h`:74
+- Source: `include/sharding/raft_log.h`:91
 - Brief: n/a
 - Parameters:
   - `t` (uint64_t): n/a
@@ -20797,14 +21422,14 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themisdb::sharding::CrossShardTransaction
 
 #### `nlohmann::json toJson() const`
-- Source: `include/sharding/cross_shard_transaction.h`:129
+- Source: `include/sharding/cross_shard_transaction.h`:136
 - Brief: n/a
 - Parameters: none
 
 ### themisdb::sharding::CrossShardTransactionCoordinator
 
 #### `CrossShardTransactionCoordinator(const CrossShardTransactionConfig &config, std::shared_ptr< ConsensusModule > consensus, std::shared_ptr< themis::sharding::TrueTime > truetime=nullptr)`
-- Source: `include/sharding/cross_shard_transaction.h`:268
+- Source: `include/sharding/cross_shard_transaction.h`:295
 - Brief: Construct cross-shard coordinator with optional TrueTime source.
 - Parameters:
   - `config` (const CrossShardTransactionConfig &): Coordinator behavior and timeout settings.
@@ -20813,75 +21438,81 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: config Coordinator behavior and timeout settings. consensus Consensus module for replicated coordinator decisions. truetime Optional TrueTime provider; created lazily when null.
 
 #### `bool abort(const std::string &transaction_id)`
-- Source: `include/sharding/cross_shard_transaction.h`:339
-- Brief: Abort transaction.
+- Source: `include/sharding/cross_shard_transaction.h`:388
+- Brief: Select and broadcast an ABORT decision for an abortable transaction.
 - Parameters:
   - `transaction_id` (const std::string &): Identifier of the transaction.
-- Return: true if aborted successfully
-- Details: Abort. transaction_id Transaction ID true if aborted successfully transaction_id Identifier of the transaction. True when the operation succeeds. Calls: tryStartTerminalDecision(), spdlog::warn(), void(), finishTerminalDecision(), lock(), try_lock_for(), spdlog::error(), find().
+- Return: True when the ABORT decision and all participant acknowledgements complete. False on an invalid state, timeout, persistence failure, or missing acknowledgement.
+- Details: Abort. transaction_id Existing transaction ID in ACTIVE, PREPARING, or PREPARED state; a 2PC transaction in UNKNOWN may be retried only when the canonical coordinator has not selected COMMIT. True when the ABORT decision and all participant acknowledgements complete. False on an invalid state, timeout, persistence failure, or missing acknowledgement. 2PC decisions and phase-two recovery are owned by TwoPhaseCommitCoordinator; canonical BEGIN/ABORT/completion are durable, no-WAL operation fails closed, and a selected COMMIT cannot be overwritten. Other protocol WAL records remain owned here. transaction_id Identifier of the transaction. True when the operation succeeds. Calls: tryStartTerminalDecision(), spdlog::warn(), void(), finishTerminalDecision(), lock(), try_lock_for(), spdlog::error(), find().
+
+#### `bool abortImpl(const std::string &transaction_id)`
+- Source: `include/sharding/cross_shard_transaction.h`:670
+- Brief: n/a
+- Parameters:
+  - `transaction_id` (const std::string &): n/a
 
 #### `bool addParticipant(const std::string &transaction_id, const std::string &shard_id, const std::string &endpoint, const std::vector< std::string > &operations)`
-- Source: `include/sharding/cross_shard_transaction.h`:313
+- Source: `include/sharding/cross_shard_transaction.h`:344
 - Brief: Add a shard participant to the transaction.
 - Parameters:
   - `transaction_id` (const std::string &): Identifier of the transaction.
   - `shard_id` (const std::string &): Identifier of the shard.
   - `endpoint` (const std::string &): Input parameter.
   - `operations` (const std::vector< std::string > &): Input parameter.
-- Return: true if added successfully
-- Details: Add Participant. transaction_id Transaction ID shard_id Shard to add endpoint Shard endpoint operations Operations to perform on this shard true if added successfully transaction_id Identifier of the transaction. shard_id Identifier of the shard. endpoint Input parameter. operations Input parameter. True when the operation succeeds. Calls: empty(), spdlog::error(), lock(), try_lock_for(), find(), end(), spdlog::debug().
+- Return: true if added successfully. For a new 2PC endpoint, a configured resolver must return a matching endpoint; missing results, mismatches, resolver exceptions, or concurrent state changes fail the registration without adding the participant.
+- Details: Add Participant. transaction_id Transaction ID shard_id Shard to add endpoint Shard endpoint operations Operations to perform on this shard true if added successfully. For a new 2PC endpoint, a configured resolver must return a matching endpoint; missing results, mismatches, resolver exceptions, or concurrent state changes fail the registration without adding the participant. transaction_id Identifier of the transaction. shard_id Identifier of the shard. endpoint Input parameter. operations Input parameter. True when the operation succeeds. Calls: empty(), spdlog::error(), lock(), try_lock_for(), find(), end(), spdlog::debug().
 
 #### `bool beginTransaction(const std::string &transaction_id, TransactionProtocol protocol=TransactionProtocol::TWO_PHASE_COMMIT, IsolationLevel isolation_level=IsolationLevel::SNAPSHOT_ISOLATION)`
-- Source: `include/sharding/cross_shard_transaction.h`:299
+- Source: `include/sharding/cross_shard_transaction.h`:327
 - Brief: Begin a new cross-shard transaction.
 - Parameters:
   - `transaction_id` (const std::string &): Identifier of the transaction.
   - `protocol` (TransactionProtocol): Input parameter.
   - `isolation_level` (IsolationLevel): Input parameter.
-- Return: true if transaction started successfully
-- Details: Begin Transaction. transaction_id Unique transaction identifier protocol Transaction protocol to use isolation_level Isolation level true if transaction started successfully transaction_id Identifier of the transaction. protocol Input parameter. isolation_level Input parameter. True when the operation succeeds. Calls: empty(), spdlog::error(), lock(), find(), end(), spdlog::warn(), std::chrono::system_clock::now(), now().
+- Return: true if started; false for invalid/duplicate IDs, unresolved legacy 2PC recovery, or TWO_PHASE_COMMIT without durable persistence.
+- Details: Begin Transaction. transaction_id Unique transaction identifier protocol Transaction protocol to use isolation_level Isolation level true if started; false for invalid/duplicate IDs, unresolved legacy 2PC recovery, or TWO_PHASE_COMMIT without durable persistence. transaction_id Identifier of the transaction. protocol Input parameter. isolation_level Input parameter. True when the operation succeeds. Calls: empty(), spdlog::error(), lock(), find(), end(), spdlog::warn(), std::chrono::system_clock::now(), now().
 
 #### `std::map< std::string, std::vector< std::string > > buildWaitForGraph() const`
-- Source: `include/sharding/cross_shard_transaction.h`:654
+- Source: `include/sharding/cross_shard_transaction.h`:729
 - Brief: Build wait-for graph for deadlock detection.
 - Parameters: none
 
 #### `void clearDistributedWaitEdgesLocked(const std::string &transaction_id)`
-- Source: `include/sharding/cross_shard_transaction.h`:672
+- Source: `include/sharding/cross_shard_transaction.h`:747
 - Brief: Remove all outgoing and incoming distributed wait edges for a finished transaction.
 - Parameters:
   - `transaction_id` (const std::string &): Identifier of the transaction.
 - Details: Clear Distributed Wait Edges Locked. Caller must hold transactions_mutex_. transaction_id Identifier of the transaction. Calls: erase(), begin(), end(), empty().
 
 #### `void clearDistributedWaits(const std::string &transaction_id)`
-- Source: `include/sharding/cross_shard_transaction.h`:426
+- Source: `include/sharding/cross_shard_transaction.h`:494
 - Brief: Clear all distributed wait edges for a transaction.
 - Parameters:
   - `transaction_id` (const std::string &): Identifier of the transaction.
 - Details: Clear Distributed Waits. transaction_id Identifier of the transaction. Calls: lock(), clearDistributedWaitEdgesLocked().
 
 #### `bool commit(const std::string &transaction_id)`
-- Source: `include/sharding/cross_shard_transaction.h`:332
-- Brief: Commit transaction.
+- Source: `include/sharding/cross_shard_transaction.h`:374
+- Brief: Commit using the selected protocol; 2PC delegates to canonical authority.
 - Parameters:
   - `transaction_id` (const std::string &): Identifier of the transaction.
-- Return: true if committed successfully
-- Details: Commit. transaction_id Transaction ID true if committed successfully transaction_id Identifier of the transaction. True when the operation succeeds. Calls: tryStartTerminalDecision(), spdlog::warn(), void(), finishTerminalDecision(), lock(), find(), end(), spdlog::error().
+- Return: For 2PC, true only after all COMMIT acknowledgements and durable completion; false on ABORT or validation/durability/delivery failure.
+- Details: Commit. transaction_id Existing transaction ID in ACTIVE or PREPARED state. For 2PC, true only after all COMMIT acknowledgements and durable completion; false on ABORT or validation/durability/delivery failure. A phase-two failure after COMMIT selection leaves the transaction UNKNOWN and is never converted into ABORT. Canonical recovery re-drives the immutable decision from registered/resolved endpoints. Other protocols retain their CrossShard WAL/snapshot recovery behavior. transaction_id Identifier of the transaction. True when the operation succeeds. Calls: tryStartTerminalDecision(), spdlog::warn(), void(), finishTerminalDecision(), lock(), find(), end(), spdlog::error().
 
 #### `void createPeriodicSnapshot()`
-- Source: `include/sharding/cross_shard_transaction.h`:730
+- Source: `include/sharding/cross_shard_transaction.h`:805
 - Brief: Create periodic snapshot of active transactions (Phase 2.3.3).
 - Parameters: none
 - Details: Phase 2. 3.3: Create periodic snapshot Calls: lock(), to_snapshot_protocol(), to_snapshot_state(), time_since_epoch(), count(), empty(), push_back(), std::chrono::system_clock::now().
 
 #### `void deadlockDetectionThread()`
-- Source: `include/sharding/cross_shard_transaction.h`:644
+- Source: `include/sharding/cross_shard_transaction.h`:719
 - Brief: Deadlock detection thread.
 - Parameters: none
 - Details: Deadlock Detection Thread. Calls: spdlog::debug(), load(), std::this_thread::sleep_for(), buildWaitForGraph(), empty(), polled_wait_for_edge_collector(), count(), max().
 
 #### `bool detectCycle(const std::map< std::string, std::vector< std::string > > &graph, const std::string &start_node, std::set< std::string > &visited, std::set< std::string > &rec_stack) const`
-- Source: `include/sharding/cross_shard_transaction.h`:659
+- Source: `include/sharding/cross_shard_transaction.h`:734
 - Brief: Detect cycles in wait-for graph.
 - Parameters:
   - `graph` (const std::map< std::string, std::vector< std::string > > &): n/a
@@ -20890,15 +21521,15 @@ Related_Milestone: DOC-WEEKLY-2026-W44
   - `rec_stack` (std::set< std::string > &): n/a
 
 #### `bool execute2PC(CrossShardTransaction &txn)`
-- Source: `include/sharding/cross_shard_transaction.h`:601
-- Brief: Execute 2PC protocol.
+- Source: `include/sharding/cross_shard_transaction.h`:676
+- Brief: Configure production transports for the transaction's canonical participants.
 - Parameters:
-  - `txn` (CrossShardTransaction &): Input/output parameter.
-- Return: True when the operation succeeds.
-- Details: Execute2 PC. txn Input/output parameter. True when the operation succeeds. Calls: prepare(), nlohmann::json::array(), push_back(), logCommit(), spdlog::error(), what(), logAbort(), std::string().
+  - `txn` (CrossShardTransaction &): Snapshot of the transaction and its participant payloads.
+- Return: True only when the configured COMMIT decision record and every participant COMMIT acknowledgement complete. Prepare failure completes ABORT and returns false; unresolved decision/phase-two failures set UNKNOWN. Missing durable WAL rejects writes before RPC.
+- Details: Delegate 2PC decisions and recovery to the canonical coordinator. Execute 2PC protocol txn Snapshot of the transaction and its participant payloads. True only when the configured COMMIT decision record and every participant COMMIT acknowledgement complete. Prepare failure completes ABORT and returns false; unresolved decision/phase-two failures set UNKNOWN. Missing durable WAL rejects writes before RPC.
 
 #### `bool execute3PC(CrossShardTransaction &txn)`
-- Source: `include/sharding/cross_shard_transaction.h`:606
+- Source: `include/sharding/cross_shard_transaction.h`:681
 - Brief: Execute 3PC protocol.
 - Parameters:
   - `txn` (CrossShardTransaction &): Input/output parameter.
@@ -20906,7 +21537,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Execute3 PC. txn Input/output parameter. True when the operation succeeds. Calls: sendAbort(), spdlog::error(), logAbort(), std::string(), what(), lk(), prepare(), failClosedAbortAllParticipants().
 
 #### `bool executeCalvin(CrossShardTransaction &txn)`
-- Source: `include/sharding/cross_shard_transaction.h`:624
+- Source: `include/sharding/cross_shard_transaction.h`:699
 - Brief: Execute Calvin deterministic protocol.
 - Parameters:
   - `txn` (CrossShardTransaction &): Input/output parameter.
@@ -20914,7 +21545,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Execute Calvin. Implements the Calvin deterministic database protocol: Phase 1 (Sequencing): Assign a deterministic global sequence number Phase 2 (Lock Acquisition): Pre-acquire all locks in a canonical order Phase 3 (Execution): Execute and commit in the pre-determined order Unlike 2PC, Calvin does not require a voting round; all participants execute the same pre-ordered transaction log, guaranteeing determinism. txn Input/output parameter. True when the operation succeeds. Calls: spdlog::info(), empty(), spdlog::error(), logPrepare(), spdlog::warn(), what(), propose(), reserve().
 
 #### `void executeCompensations(const std::string &transaction_id, const std::vector< nlohmann::json > &executed_steps, const std::vector< nlohmann::json > &compensations)`
-- Source: `include/sharding/cross_shard_transaction.h`:677
+- Source: `include/sharding/cross_shard_transaction.h`:752
 - Brief: Execute compensations for SAGA transaction.
 - Parameters:
   - `transaction_id` (const std::string &): Identifier of the transaction.
@@ -20923,7 +21554,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Execute Compensations. transaction_id Identifier of the transaction. executed_steps Input parameter. compensations Input parameter. Calls: spdlog::info(), size(), empty(), contains(), spdlog::error(), wal_lock(), logCompensate(), spdlog::warn().
 
 #### `bool executePercolator(CrossShardTransaction &txn)`
-- Source: `include/sharding/cross_shard_transaction.h`:611
+- Source: `include/sharding/cross_shard_transaction.h`:686
 - Brief: Execute Percolator protocol.
 - Parameters:
   - `txn` (CrossShardTransaction &): Input/output parameter.
@@ -20931,7 +21562,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Execute Percolator. txn Input/output parameter. True when the operation succeeds. Calls: std::chrono::seconds(), perc_coord(), get(), execute(), sendPrepare(), sendCommit(), sendAbort(), size().
 
 #### `bool executeSaga(const std::string &transaction_id, const std::vector< nlohmann::json > &steps, const std::vector< nlohmann::json > &compensations)`
-- Source: `include/sharding/cross_shard_transaction.h`:379
+- Source: `include/sharding/cross_shard_transaction.h`:447
 - Brief: Execute a SAGA transaction.
 - Parameters:
   - `transaction_id` (const std::string &): Identifier of the transaction.
@@ -20941,14 +21572,14 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Execute Saga. transaction_id Transaction ID steps SAGA steps to execute compensations Compensation actions for each step true if SAGA completed successfully transaction_id Identifier of the transaction. steps Input parameter. compensations Input parameter. True when the operation succeeds. Calls: size(), spdlog::error(), lock(), find(), end(), unlock(), spdlog::info(), contains().
 
 #### `void finishTerminalDecision(const std::string &transaction_id)`
-- Source: `include/sharding/cross_shard_transaction.h`:705
+- Source: `include/sharding/cross_shard_transaction.h`:780
 - Brief: Finish Terminal Decision.
 - Parameters:
   - `transaction_id` (const std::string &): Identifier of the transaction.
 - Details: transaction_id Identifier of the transaction. Calls: lock(), erase().
 
 #### `int64_t generateCommitTimestamp(const CrossShardTransaction &txn)`
-- Source: `include/sharding/cross_shard_transaction.h`:688
+- Source: `include/sharding/cross_shard_transaction.h`:763
 - Brief: Generate MVCC commit timestamp ensuring external consistency.
 - Parameters:
   - `txn` (const CrossShardTransaction &): Input parameter.
@@ -20956,29 +21587,29 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Generate Commit Timestamp. txn Transaction to generate timestamp for Commit timestamp that is definitely after snapshot timestamp txn Input parameter. Return value. Calls: now(), count(), waitUntil(), std::chrono::nanoseconds(), spdlog::debug(), getUncertainty(), std::chrono::system_clock::now(), time_since_epoch().
 
 #### `std::vector< CrossShardTransaction > getActiveTransactions() const`
-- Source: `include/sharding/cross_shard_transaction.h`:509
+- Source: `include/sharding/cross_shard_transaction.h`:579
 - Brief: Get active transactions.
 - Parameters: none
 
 #### `std::vector< themis::transaction::RecoverableTwoPhaseTransaction > getRecoverableTransactions() const override`
-- Source: `include/sharding/cross_shard_transaction.h`:370
-- Brief: Snapshot current in-doubt transactions using the shared state model.
+- Source: `include/sharding/cross_shard_transaction.h`:438
+- Brief: Snapshot in-doubt transactions from all protocols managed here.
 - Parameters: none
-- Return: Normalized non-final transaction list for global recovery orchestration.
-- Details: Normalized non-final transaction list for global recovery orchestration.
+- Return: Normalized non-final transaction list, including canonical 2PC records and non-final facade records, for global recovery orchestration.
+- Details: Normalized non-final transaction list, including canonical 2PC records and non-final facade records, for global recovery orchestration. Canonical non-final records take precedence by ID. A facade-only 2PC state never establishes a durable decision; COMMITTING and ABORTING are reported as UNKNOWN without canonical evidence. A facade-only ACTIVE entry does not imply a durable BEGIN. The canonical and facade snapshots are not atomic. A non-final facade may still be reported after canonical completion. Callers must serialize reporting with lifecycle operations when a stable view is required; this method does not enable online recovery.
 
 #### `CrossShardSSIManager::Config getSSIConfig() const`
-- Source: `include/sharding/cross_shard_transaction.h`:504
+- Source: `include/sharding/cross_shard_transaction.h`:574
 - Brief: Return the currently active SSI configuration. Thread-safe.
 - Parameters: none
 
 #### `nlohmann::json getStatistics() const`
-- Source: `include/sharding/cross_shard_transaction.h`:514
+- Source: `include/sharding/cross_shard_transaction.h`:584
 - Brief: Get transaction statistics.
 - Parameters: none
 
 #### `std::optional< CrossShardTransaction > getTransaction(const std::string &transaction_id) const`
-- Source: `include/sharding/cross_shard_transaction.h`:399
+- Source: `include/sharding/cross_shard_transaction.h`:467
 - Brief: Get transaction details.
 - Parameters:
   - `transaction_id` (const std::string &): Transaction ID
@@ -20986,7 +21617,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: transaction_id Transaction ID Transaction details or nullopt if not found
 
 #### `std::optional< TransactionState > getTransactionState(const std::string &transaction_id) const`
-- Source: `include/sharding/cross_shard_transaction.h`:390
+- Source: `include/sharding/cross_shard_transaction.h`:458
 - Brief: Get transaction state.
 - Parameters:
   - `transaction_id` (const std::string &): Transaction ID
@@ -20994,14 +21625,14 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: transaction_id Transaction ID Transaction state or nullopt if not found
 
 #### `bool initialize()`
-- Source: `include/sharding/cross_shard_transaction.h`:280
+- Source: `include/sharding/cross_shard_transaction.h`:307
 - Brief: Initialize the coordinator.
 - Parameters: none
 - Return: True when the operation succeeds.
 - Details: Initialize. True when the operation succeeds. Calls: spdlog::error(), reset(), runRecoveryBackend(), spdlog::info().
 
 #### `bool isDeadlocked(const std::string &transaction_id) const`
-- Source: `include/sharding/cross_shard_transaction.h`:408
+- Source: `include/sharding/cross_shard_transaction.h`:476
 - Brief: Check if transaction is deadlocked.
 - Parameters:
   - `transaction_id` (const std::string &): Transaction ID
@@ -21009,13 +21640,13 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: transaction_id Transaction ID true if deadlocked
 
 #### `void onTransactionStateChange(std::function< void(const std::string &, TransactionState, TransactionState)> callback)`
-- Source: `include/sharding/cross_shard_transaction.h`:519
+- Source: `include/sharding/cross_shard_transaction.h`:589
 - Brief: Register callback for transaction state changes.
 - Parameters:
   - `callback` (std::function< void(const std::string &, TransactionState, TransactionState)>): n/a
 
 #### `bool persistTransactionState(const std::string &transaction_id, TransactionState state)`
-- Source: `include/sharding/cross_shard_transaction.h`:693
+- Source: `include/sharding/cross_shard_transaction.h`:768
 - Brief: Persist transaction state to durable storage.
 - Parameters:
   - `transaction_id` (const std::string &): Identifier of the transaction.
@@ -21024,21 +21655,27 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Persist Transaction State. transaction_id Identifier of the transaction. state Input parameter. True when the operation succeeds. Calls: lock(), find(), end(), spdlog::error(), log_file(), is_open(), std::chrono::system_clock::now(), time_since_epoch().
 
 #### `void preCommitRetryThread()`
-- Source: `include/sharding/cross_shard_transaction.h`:649
+- Source: `include/sharding/cross_shard_transaction.h`:724
 - Brief: Background worker that retries deferred 3PC pre-commit RPCs.
 - Parameters: none
 - Details: 3PC Non-blocking support methods Calls: spdlog::info(), load(), lk(), empty(), std::this_thread::sleep_for(), std::chrono::milliseconds(), std::move(), spdlog::debug().
 
 #### `bool prepare(const std::string &transaction_id)`
-- Source: `include/sharding/cross_shard_transaction.h`:325
-- Brief: Prepare transaction (2PC/3PC phase 1).
+- Source: `include/sharding/cross_shard_transaction.h`:362
+- Brief: Run phase one for a 2PC or 3PC transaction.
 - Parameters:
   - `transaction_id` (const std::string &): Identifier of the transaction.
-- Return: true if all participants prepared successfully
-- Details: Prepare. transaction_id Transaction ID true if all participants prepared successfully transaction_id Identifier of the transaction. True when the operation succeeds. Calls: empty(), spdlog::error(), tx_lock(), find(), end(), emplace_back(), cb_lock(), validate().
+- Return: True when every participant votes to prepare and SERIALIZABLE validation succeeds; false on invalid state, rejection, timeout, or unresolved canonical 2PC state.
+- Details: Prepare. transaction_id Existing active transaction ID with at least one participant. True when every participant votes to prepare and SERIALIZABLE validation succeeds; false on invalid state, rejection, timeout, or unresolved canonical 2PC state. For 2PC, canonical BEGIN is durable before PREPARE; a successful prepare selects no terminal decision. TwoPhaseCommitCoordinator owns participant calls and recovery, while this facade retains lifecycle and SSI state. WAL-disabled 2PC never contacts participants. transaction_id Identifier of the transaction. True when the operation succeeds. Calls: empty(), spdlog::error(), tx_lock(), find(), end(), emplace_back(), cb_lock(), validate().
+
+#### `bool prepareImpl(const std::string &transaction_id)`
+- Source: `include/sharding/cross_shard_transaction.h`:669
+- Brief: Execute prepare/abort with the per-transaction protocol-driver guard held.
+- Parameters:
+  - `transaction_id` (const std::string &): n/a
 
 #### `bool recoverFromWAL(BackendRecoveryStats *stats=nullptr)`
-- Source: `include/sharding/cross_shard_transaction.h`:710
+- Source: `include/sharding/cross_shard_transaction.h`:785
 - Brief: Recover from WAL and snapshot (Phase 2.3.3).
 - Parameters:
   - `stats` (BackendRecoveryStats *): Input/output parameter.
@@ -21046,28 +21683,30 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Phase 2. stats Input/output parameter. True when the operation succeeds. 3.3: Recover from WAL and snapshot Calls: spdlog::warn(), spdlog::info(), loadLatestSnapshot(), has_value(), value(), verifySnapshot(), spdlog::error(), lock().
 
 #### `size_t recoverInDoubtTransactions() override`
-- Source: `include/sharding/cross_shard_transaction.h`:351
-- Brief: Re-drive in-doubt transactions using the configured recovery backend.
+- Source: `include/sharding/cross_shard_transaction.h`:408
+- Brief: Recover canonical 2PC decisions and restore non-2PC state.
 - Parameters: none
-- Return: Number of in-doubt transactions resolved by this invocation.
-- Details: Recover In Doubt Transactions. Uses WAL+snapshot recovery when the backend is available. This method is intended for startup recovery before new transactions are accepted. If called during live traffic, the returned value is best-effort. Number of in-doubt transactions resolved by this invocation. Return value. Calls: lock(), std::count_if(), begin(), end(), count_in_doubt(), runRecoveryBackend(), spdlog::warn(), spdlog::info().
+- Return: Number of in-doubt transactions resolved by canonical replay or lifecycle recovery; resume-candidate reporting alone is not resolution.
+- Throws:
+  - std::runtime_error: If durable recovery is unavailable, lifecycle history is incomplete, or a decision cannot be redriven. Callers must keep service unavailable on recovery failure.
+- Details: Recover In Doubt Transactions. Runs canonical 2PC WAL recovery before CrossShard WAL/snapshot recovery. Endpoint-backed 2PC decisions are re-driven by TwoPhaseCommitCoordinator; non-2PC CrossShard records retain their existing resume-candidate behavior. Unresolved legacy CrossShard-only 2PC records make recovery fail closed. Invoke during startup, before accepting new transactions. Number of in-doubt transactions resolved by canonical replay or lifecycle recovery; resume-candidate reporting alone is not resolution. std::runtime_error If durable recovery is unavailable, lifecycle history is incomplete, or a decision cannot be redriven. Callers must keep service unavailable on recovery failure. Zero does not establish recovery success; verify startup recovery state separately. Unresolved legacy CrossShard 2PC records require operator resolution and are never migrated or guessed. Return value. Calls: lock(), std::count_if(), begin(), end(), count_in_doubt(), runRecoveryBackend(), spdlog::warn(), spdlog::info().
 
 #### `std::string recoveryBackendName() const override`
-- Source: `include/sharding/cross_shard_transaction.h`:363
-- Brief: Return the durable backend used by this coordinator.
+- Source: `include/sharding/cross_shard_transaction.h`:422
+- Brief: Return this facade's non-2PC durable backend status.
 - Parameters: none
 - Return: "WAL/snapshot" when persistence is enabled, otherwise "disabled".
-- Details: "WAL/snapshot" when persistence is enabled, otherwise "disabled".
+- Details: "WAL/snapshot" when persistence is enabled, otherwise "disabled". 2PC uses the canonical TwoPhaseCommitCoordinator WAL and is not described by this backend name.
 
 #### `std::string recoveryCoordinatorName() const override`
-- Source: `include/sharding/cross_shard_transaction.h`:357
+- Source: `include/sharding/cross_shard_transaction.h`:414
 - Brief: Return the canonical coordinator name for global recovery reports.
 - Parameters: none
 - Return: Stable coordinator type name.
 - Details: Stable coordinator type name.
 
 #### `void registerShardReadSet(const std::string &transaction_id, const std::string &shard_id, const std::vector< CrossShardPredicateLock > &predicates)`
-- Source: `include/sharding/cross_shard_transaction.h`:447
+- Source: `include/sharding/cross_shard_transaction.h`:515
 - Brief: Register predicate (range) locks observed on shard_id for a SERIALIZABLE transaction during its read phase.
 - Parameters:
   - `transaction_id` (const std::string &): Identifier of the transaction.
@@ -21076,7 +21715,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Register Shard Read Set. Must be called by the shard participant (or its proxy) before the transaction enters the prepare phase so that the coordinator has the full cross-shard read-set available for conflict detection. No-op when SSI is disabled or when transaction_id does not denote an active SERIALIZABLE transaction. Thread-safe. transaction_id Global transaction identifier. shard_id Shard that performed the range scan. predicates Key ranges observed on shard_id. transaction_id Identifier of the transaction. shard_id Identifier of the shard. predicates Input parameter.
 
 #### `void registerShardWriteSet(const std::string &transaction_id, const std::string &shard_id, const std::vector< std::string > &keys)`
-- Source: `include/sharding/cross_shard_transaction.h`:467
+- Source: `include/sharding/cross_shard_transaction.h`:535
 - Brief: Register the keys written on shard_id by a SERIALIZABLE transaction.
 - Parameters:
   - `transaction_id` (const std::string &): Identifier of the transaction.
@@ -21085,7 +21724,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Register Shard Write Set. Must be called by the shard participant (or its proxy) before the transaction enters the prepare phase. No-op when SSI is disabled. Thread-safe. transaction_id Global transaction identifier. shard_id Shard that performed the writes. keys Keys written on shard_id. transaction_id Identifier of the transaction. shard_id Identifier of the shard. keys Input parameter.
 
 #### `void reportDistributedWait(const std::string &waiting_transaction_id, const std::string &blocking_transaction_id, const std::string &shard_id)`
-- Source: `include/sharding/cross_shard_transaction.h`:417
+- Source: `include/sharding/cross_shard_transaction.h`:485
 - Brief: Report a distributed wait edge observed on a shard.
 - Parameters:
   - `waiting_transaction_id` (const std::string &): Identifier of the waiting transaction.
@@ -21094,7 +21733,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Report Distributed Wait. Records that waiting_transaction_id is waiting for blocking_transaction_id on shard_id so the coordinator can build a cross-shard wait-for graph for deadlock detection. waiting_transaction_id Identifier of the waiting transaction. blocking_transaction_id Identifier of the blocking transaction. shard_id Identifier of the shard. Calls: empty(), lock(), find(), end(), spdlog::error(), insert(), spdlog::trace().
 
 #### `RecoveryRunResult runRecoveryBackend(const char *context)`
-- Source: `include/sharding/cross_shard_transaction.h`:725
+- Source: `include/sharding/cross_shard_transaction.h`:800
 - Brief: Run WAL/snapshot recovery and emit consistent telemetry.
 - Parameters:
   - `context` (const char *): Caller context used in diagnostics (e.g. "initialize").
@@ -21102,7 +21741,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: context Caller context used in diagnostics (e.g. "initialize"). Structured recovery result for caller-side handling.
 
 #### `bool sendAbort(const std::string &shard_id, const std::string &transaction_id)`
-- Source: `include/sharding/cross_shard_transaction.h`:639
+- Source: `include/sharding/cross_shard_transaction.h`:714
 - Brief: Send abort request to shard.
 - Parameters:
   - `shard_id` (const std::string &): Identifier of the shard.
@@ -21111,7 +21750,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Send Abort. shard_id Identifier of the shard. transaction_id Identifier of the transaction. True when the operation succeeds. Calls: spdlog::debug(), lock(), find(), end(), spdlog::error(), count(), rpc_client(), abort().
 
 #### `bool sendCommit(const std::string &shard_id, const std::string &transaction_id)`
-- Source: `include/sharding/cross_shard_transaction.h`:634
+- Source: `include/sharding/cross_shard_transaction.h`:709
 - Brief: Send commit request to shard.
 - Parameters:
   - `shard_id` (const std::string &): Identifier of the shard.
@@ -21120,7 +21759,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Send Commit. shard_id Identifier of the shard. transaction_id Identifier of the transaction. True when the operation succeeds. Calls: spdlog::debug(), lock(), find(), end(), spdlog::error(), generateCommitTimestamp(), count(), rpc_client().
 
 #### `bool sendPrepare(const std::string &shard_id, const std::string &transaction_id)`
-- Source: `include/sharding/cross_shard_transaction.h`:629
+- Source: `include/sharding/cross_shard_transaction.h`:704
 - Brief: Send prepare request to shard.
 - Parameters:
   - `shard_id` (const std::string &): Identifier of the shard.
@@ -21129,48 +21768,48 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Send Prepare. shard_id Identifier of the shard. transaction_id Identifier of the transaction. True when the operation succeeds. Calls: spdlog::debug(), nlohmann::json::array(), lock(), find(), end(), spdlog::error(), count(), push_back().
 
 #### `void setDeferredPreCommitCallback(DeferredPreCommitFn fn)`
-- Source: `include/sharding/cross_shard_transaction.h`:571
+- Source: `include/sharding/cross_shard_transaction.h`:641
 - Brief: Set callback for deferred PreCommit retry (3PC non-blocking mode).
 - Parameters:
   - `fn` (DeferredPreCommitFn): Input parameter.
 - Details: Set Deferred Pre Commit Callback. When set, failed PreCommit operations do not immediately abort the transaction. Instead, execute3PC() hands the failed shard list to this callback for deferred retry orchestration. Exception safety / contract: The callback must not throw. If it throws, execute3PC() treats this as a fatal orchestration failure and fails closed (abort path) instead of silently downgrading behavior. fn Callable void(txn_id, failed_shards) that schedules retry handling for failed PreCommit participants; must not throw. fn Input parameter. Calls: lock(), std::move().
 
 #### `void setForeignKeyValidator(std::shared_ptr< CrossShardForeignKeyValidator > validator)`
-- Source: `include/sharding/cross_shard_transaction.h`:593
+- Source: `include/sharding/cross_shard_transaction.h`:663
 - Brief: Inject a cross-shard foreign-key validator (issue #5392).
 - Parameters:
   - `validator` (std::shared_ptr< CrossShardForeignKeyValidator >): Input parameter.
 - Details: Set Foreign Key Validator. When a non-null validator is set, prepare() invokes CrossShardForeignKeyValidator::validate() before dispatching the prepare RPCs to participants. Any non-deferrable FK violation causes prepare() to return false (transaction aborted). Passing nullptr removes a previously installed validator. The coordinator takes shared ownership of the validator so it can be shared across coordinator instances in tests. Thread safety The method is protected by the callbacks_mutex_ and is safe to call concurrently with ongoing transactions; the validator pointer is snapshotted at the start of each prepare() call. validator Fully configured CrossShardForeignKeyValidator, or nullptr to disable cross-shard FK checking. validator Input parameter.
 
 #### `void setPreCommitCallback(PreCommitRpcFn fn)`
-- Source: `include/sharding/cross_shard_transaction.h`:554
+- Source: `include/sharding/cross_shard_transaction.h`:624
 - Brief: Set Pre Commit Callback.
 - Parameters:
   - `fn` (PreCommitRpcFn): Input parameter.
 - Details: fn Input parameter. Calls: lock(), std::move().
 
 #### `void setSSIConfig(const CrossShardSSIManager::Config &config)`
-- Source: `include/sharding/cross_shard_transaction.h`:498
+- Source: `include/sharding/cross_shard_transaction.h`:568
 - Brief: Update the SSI configuration applied to all future transactions.
 - Parameters:
   - `config` (const CrossShardSSIManager::Config &): Input parameter.
 - Details: Set SSIConfig. Thread-safe. New values take effect immediately for subsequent registerShardReadSet() / validateCrossShardSSI() calls. config New SSI tuning parameters. config Input parameter.
 
 #### `bool start()`
-- Source: `include/sharding/cross_shard_transaction.h`:285
+- Source: `include/sharding/cross_shard_transaction.h`:312
 - Brief: Start the coordinator.
 - Parameters: none
 - Return: True when the operation succeeds.
 - Details: Start. True when the operation succeeds. Calls: load(), spdlog::warn(), store(), std::thread(), lk(), spdlog::info().
 
 #### `void stop()`
-- Source: `include/sharding/cross_shard_transaction.h`:290
+- Source: `include/sharding/cross_shard_transaction.h`:317
 - Brief: Stop the coordinator.
 - Parameters: none
 - Details: Stop. Calls: load(), store(), joinable(), themis::utils::joinThreadWithin(), spdlog::warn(), spdlog::info().
 
 #### `bool tryStartTerminalDecision(const std::string &transaction_id)`
-- Source: `include/sharding/cross_shard_transaction.h`:704
+- Source: `include/sharding/cross_shard_transaction.h`:779
 - Brief: Acquire/release the exclusive terminal-decision guard for a transaction.
 - Parameters:
   - `transaction_id` (const std::string &): Identifier of the transaction.
@@ -21178,15 +21817,15 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Try Start Terminal Decision. Prevents concurrent commit()/abort() callers from driving conflicting final decisions for the same transaction at the same time. transaction_id Identifier of the transaction. True when the operation succeeds. Calls: lock(), insert().
 
 #### `std::vector< CrossShardSSIConflict > validateCrossShardSSI(const std::string &transaction_id) const`
-- Source: `include/sharding/cross_shard_transaction.h`:488
+- Source: `include/sharding/cross_shard_transaction.h`:558
 - Brief: Perform cross-shard SSI conflict detection for transaction_id.
 - Parameters:
   - `transaction_id` (const std::string &): Transaction to validate.
 - Return: All detected serialization conflicts.
-- Details: Called internally by prepare() for SERIALIZABLE transactions. May also be called explicitly by callers that manage prepare/commit life-cycles outside the coordinator (e.g. testing harnesses). Returns an empty vector when no conflict is found. A non-empty result means the transaction must be aborted. Thread-safe. transaction_id Transaction to validate. All detected serialization conflicts.
+- Details: Called internally by prepare() for SERIALIZABLE transactions. May also be called explicitly by callers that manage prepare/commit life-cycles outside the coordinator (e.g. testing harnesses). Returns an empty vector when no conflict is found. A non-empty result means the transaction must be aborted. SSI bookkeeping is retained if an abort remains unresolved and is cleared once the coordinator confirms a terminal abort. Thread-safe. transaction_id Transaction to validate. All detected serialization conflicts.
 
 #### `~CrossShardTransactionCoordinator()`
-- Source: `include/sharding/cross_shard_transaction.h`:275
+- Source: `include/sharding/cross_shard_transaction.h`:302
 - Brief: Stop background worker threads and release resources.
 - Parameters: none
 
@@ -22369,59 +23008,55 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themisdb::sharding::LSN
 
 #### `LSN()`
-- Source: `include/sharding/wal_manager.h`:78
+- Source: `include/sharding/wal_manager.h`:80
 - Brief: n/a
 - Parameters: none
 
 #### `LSN(uint64_t seg, uint64_t off)`
-- Source: `include/sharding/wal_manager.h`:79
+- Source: `include/sharding/wal_manager.h`:81
 - Brief: n/a
 - Parameters:
   - `seg` (uint64_t): n/a
   - `off` (uint64_t): n/a
 
 #### `LSN fromString(const std::string &str)`
-- Source: `include/sharding/wal_manager.h`:115
+- Source: `include/sharding/wal_manager.h`:117
 - Brief: Parse LSN from segment/offset text representation.
 - Parameters:
-  - `str` (const std::string &): Input parameter.
-- Return: Return value.
-- Throws:
-  - std::invalid_argument: if an error occurs.
-- Details: From String. str Input parameter. Return value. std::invalid_argument if an error occurs. Calls: find(), std::stoull(), substr(), LSN().
+  - `str` (const std::string &): n/a
 
 #### `bool operator<(const LSN &other) const`
-- Source: `include/sharding/wal_manager.h`:82
+- Source: `include/sharding/wal_manager.h`:84
 - Brief: Strict ordering by segment first, then offset.
 - Parameters:
   - `other` (const LSN &): n/a
 
 #### `bool operator<=(const LSN &other) const`
-- Source: `include/sharding/wal_manager.h`:95
+- Source: `include/sharding/wal_manager.h`:97
 - Brief: Non-strict ordering helper.
 - Parameters:
   - `other` (const LSN &): n/a
 
 #### `bool operator==(const LSN &other) const`
-- Source: `include/sharding/wal_manager.h`:90
+- Source: `include/sharding/wal_manager.h`:92
 - Brief: Equality across both segment and offset components.
 - Parameters:
   - `other` (const LSN &): n/a
 
 #### `bool operator>(const LSN &other) const`
-- Source: `include/sharding/wal_manager.h`:100
+- Source: `include/sharding/wal_manager.h`:102
 - Brief: Strict greater-than ordering helper.
 - Parameters:
   - `other` (const LSN &): n/a
 
 #### `bool operator>=(const LSN &other) const`
-- Source: `include/sharding/wal_manager.h`:105
+- Source: `include/sharding/wal_manager.h`:107
 - Brief: Non-strict greater-than ordering helper.
 - Parameters:
   - `other` (const LSN &): n/a
 
 #### `std::string toString() const`
-- Source: `include/sharding/wal_manager.h`:110
+- Source: `include/sharding/wal_manager.h`:112
 - Brief: Format LSN as "segment/offset".
 - Parameters: none
 
@@ -22440,12 +23075,12 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themisdb::sharding::LogEntry
 
 #### `LogEntry()`
-- Source: `include/sharding/raft_log.h`:43
+- Source: `include/sharding/raft_log.h`:47
 - Brief: n/a
 - Parameters: none
 
 #### `LogEntry(uint64_t t, uint64_t i, const std::string &cmd, uint64_t ts=0)`
-- Source: `include/sharding/raft_log.h`:44
+- Source: `include/sharding/raft_log.h`:48
 - Brief: n/a
 - Parameters:
   - `t` (uint64_t): n/a
@@ -22456,27 +23091,27 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themisdb::sharding::MetadataEntry
 
 #### `MetadataEntry fromJson(const nlohmann::json &j)`
-- Source: `include/sharding/metadata_shard.h`:77
+- Source: `include/sharding/metadata_shard.h`:78
 - Brief: Deserialize metadata entry from JSON representation.
 - Parameters:
   - `j` (const nlohmann::json &): n/a
 
 #### `nlohmann::json toJson() const`
-- Source: `include/sharding/metadata_shard.h`:63
+- Source: `include/sharding/metadata_shard.h`:64
 - Brief: Serialize entry to JSON representation for cache/persistence paths.
 - Parameters: none
 
 ### themisdb::sharding::MetadataShard
 
 #### `MetadataShard(const MetadataShardConfig &config, std::shared_ptr< ConsensusModule > consensus)`
-- Source: `include/sharding/metadata_shard.h`:140
+- Source: `include/sharding/metadata_shard.h`:141
 - Brief: Construct metadata shard with routing/config and optional consensus module.
 - Parameters:
   - `config` (const MetadataShardConfig &): n/a
   - `consensus` (std::shared_ptr< ConsensusModule >): n/a
 
 #### `bool applyChange(const std::string &operation, MetadataPartitionKey partition, const std::string &key, const nlohmann::json &value)`
-- Source: `include/sharding/metadata_shard.h`:239
+- Source: `include/sharding/metadata_shard.h`:263
 - Brief: Propose and wait for consensus commit of metadata mutation.
 - Parameters:
   - `operation` (const std::string &): Input parameter.
@@ -22487,62 +23122,64 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Apply Change. operation Input parameter. partition Input parameter. key Input parameter. value Input parameter. True when the operation succeeds. Calls: propose(), has_value(), spdlog::warn(), waitForCommit().
 
 #### `void cacheEntry(const MetadataEntry &entry)`
-- Source: `include/sharding/metadata_shard.h`:229
+- Source: `include/sharding/metadata_shard.h`:253
 - Brief: Insert/update one entry in cache when cache is enabled.
 - Parameters:
   - `entry` (const MetadataEntry &): Input parameter.
 - Details: Cache Entry. entry Input parameter. Calls: makeCacheKey(), put(), toJson().
 
 #### `bool createPeriodicSnapshot()`
-- Source: `include/sharding/metadata_shard.h`:216
-- Brief: Create snapshot from current storage when persistence is enabled.
+- Source: `include/sharding/metadata_shard.h`:233
+- Brief: Request creation of a metadata snapshot.
 - Parameters: none
-- Return: True when the operation succeeds.
-- Details: Create Periodic Snapshot. True when the operation succeeds. Calls: lock(), createSnapshot(), has_value(), store(), spdlog::info(), value(), spdlog::error(), what().
+- Return: False without creating a file: no crash-durable WAL anchor is currently available, so snapshot creation is disabled.
+- Details: False without creating a file: no crash-durable WAL anchor is currently available, so snapshot creation is disabled.
 
 #### `std::string determineShardOwner(MetadataPartitionKey partition, const std::string &key) const`
-- Source: `include/sharding/metadata_shard.h`:223
+- Source: `include/sharding/metadata_shard.h`:247
 - Brief: Determine owning shard id for given partition/key pair.
 - Parameters:
   - `partition` (MetadataPartitionKey): n/a
   - `key` (const std::string &): n/a
 
 #### `std::optional< MetadataEntry > get(MetadataPartitionKey partition, const std::string &key) const`
-- Source: `include/sharding/metadata_shard.h`:163
+- Source: `include/sharding/metadata_shard.h`:173
 - Brief: Get metadata entry.
 - Parameters:
   - `partition` (MetadataPartitionKey): Partition to read from
   - `key` (const std::string &): Metadata key
 - Return: Metadata entry or nullopt if not found
-- Details: partition Partition to read from key Metadata key Metadata entry or nullopt if not found
+- Throws:
+  - std::runtime_error: when shard initialization or durability state is unavailable; this is distinct from a missing key.
+- Details: partition Partition to read from key Metadata key Metadata entry or nullopt if not found std::runtime_error when shard initialization or durability state is unavailable; this is distinct from a missing key.
 
 #### `std::optional< MetadataEntry > getCachedEntry(MetadataPartitionKey partition, const std::string &key) const`
-- Source: `include/sharding/metadata_shard.h`:231
+- Source: `include/sharding/metadata_shard.h`:255
 - Brief: Lookup entry in cache by partition/key.
 - Parameters:
   - `partition` (MetadataPartitionKey): n/a
   - `key` (const std::string &): n/a
 
 #### `nlohmann::json getPartitionStats(MetadataPartitionKey partition) const`
-- Source: `include/sharding/metadata_shard.h`:200
-- Brief: Return statistics for one partition.
+- Source: `include/sharding/metadata_shard.h`:213
+- Brief: Return statistics for one partition; throws if shard is unavailable.
 - Parameters:
   - `partition` (MetadataPartitionKey): n/a
 
 #### `nlohmann::json getStatistics() const`
-- Source: `include/sharding/metadata_shard.h`:203
-- Brief: Return shard-wide statistics including cache and partitions.
+- Source: `include/sharding/metadata_shard.h`:216
+- Brief: Return shard-wide statistics; throws if shard is unavailable.
 - Parameters: none
 
 #### `bool initialize()`
-- Source: `include/sharding/metadata_shard.h`:149
+- Source: `include/sharding/metadata_shard.h`:157
 - Brief: Initialize partitions, persistence backends, and recovery state.
 - Parameters: none
-- Return: True when the operation succeeds.
-- Details: Initialize. True when the operation succeeds. Calls: spdlog::info(), spdlog::warn(), reset(), recoverFromWAL().
+- Return: True when the shard is ready for use. With persistence enabled, any WAL initialization, snapshot or replay failure returns false and leaves the shard unavailable. Persistence with strong consistency is rejected, whether or not a consensus module is supplied, until decisions have a durable replay contract.
+- Details: Initialize. True when the shard is ready for use. With persistence enabled, any WAL initialization, snapshot or replay failure returns false and leaves the shard unavailable. Persistence with strong consistency is rejected, whether or not a consensus module is supplied, until decisions have a durable replay contract. True when the operation succeeds. Calls: spdlog::info(), spdlog::warn(), reset(), recoverFromWAL().
 
 #### `void invalidateCache(MetadataPartitionKey partition, const std::string &key)`
-- Source: `include/sharding/metadata_shard.h`:236
+- Source: `include/sharding/metadata_shard.h`:260
 - Brief: Invalidate one cache key after mutation/removal.
 - Parameters:
   - `partition` (MetadataPartitionKey): Input parameter.
@@ -22550,32 +23187,34 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Invalidate Cache. partition Input parameter. key Input parameter. Calls: makeCacheKey(), remove().
 
 #### `std::vector< std::string > listKeys(MetadataPartitionKey partition) const`
-- Source: `include/sharding/metadata_shard.h`:197
+- Source: `include/sharding/metadata_shard.h`:210
 - Brief: List all keys in a partition.
 - Parameters:
   - `partition` (MetadataPartitionKey): Partition to list
 - Return: Vector of keys
-- Details: partition Partition to list Vector of keys
+- Throws:
+  - std::runtime_error: when the shard is unavailable.
+- Details: partition Partition to list Vector of keys std::runtime_error when the shard is unavailable.
 
 #### `bool put(MetadataPartitionKey partition, const std::string &key, const nlohmann::json &value)`
-- Source: `include/sharding/metadata_shard.h`:175
+- Source: `include/sharding/metadata_shard.h`:187
 - Brief: Put metadata entry.
 - Parameters:
   - `partition` (MetadataPartitionKey): Input parameter.
   - `key` (const std::string &): Input parameter.
   - `value` (const nlohmann::json &): Input parameter.
-- Return: true if successful
-- Details: Put. partition Partition to write to key Metadata key value Metadata value true if successful partition Input parameter. key Input parameter. value Input parameter. True when the operation succeeds. Calls: fetch_add(), std::chrono::system_clock::now(), logPut(), shouldCreateSnapshot(), spdlog::info(), createPeriodicSnapshot(), spdlog::warn(), what().
+- Return: True if successful; false if the shard is unavailable, the WAL or consensus fails, or the existing key's version is exhausted. The version written to the WAL matches the published entry.
+- Details: Put. partition Partition to write to key Metadata key value Metadata value True if successful; false if the shard is unavailable, the WAL or consensus fails, or the existing key's version is exhausted. The version written to the WAL matches the published entry. partition Input parameter. key Input parameter. value Input parameter. True when the operation succeeds. Writes the WAL before consensus and local application.
 
 #### `bool recoverFromWAL()`
-- Source: `include/sharding/metadata_shard.h`:219
-- Brief: Recover shard state from latest snapshot plus WAL replay.
+- Source: `include/sharding/metadata_shard.h`:243
+- Brief: Recover metadata from the complete cached WAL history.
 - Parameters: none
-- Return: True when the operation succeeds.
-- Details: Recover From WAL. True when the operation succeeds. Calls: spdlog::info(), loadLatestSnapshot(), has_value(), lock(), clear(), MetadataEntry::fromJson(), size(), LSN().
+- Return: False if recovery fails, including when a snapshot exists without a proven durable WAL anchor or the WAL prefix was evicted. Startup initialization instead replays the physical WAL before eviction, subject to the WAL manager's recovery limits.
+- Details: Recover From WAL. False if recovery fails, including when a snapshot exists without a proven durable WAL anchor or the WAL prefix was evicted. Startup initialization instead replays the physical WAL before eviction, subject to the WAL manager's recovery limits. Existing snapshot and WAL files are not removed by this check. True when the operation succeeds. Calls: spdlog::info(), loadLatestSnapshot(), has_value(), lock(), clear(), MetadataEntry::fromJson(), size(), LSN().
 
 #### `bool remove(MetadataPartitionKey partition, const std::string &key)`
-- Source: `include/sharding/metadata_shard.h`:187
+- Source: `include/sharding/metadata_shard.h`:199
 - Brief: Delete metadata entry.
 - Parameters:
   - `partition` (MetadataPartitionKey): Input parameter.
@@ -22584,20 +23223,20 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Remove. partition Partition to delete from key Metadata key true if successful partition Input parameter. key Input parameter. True when the operation succeeds. Calls: lock(), find(), end(), logDelete(), spdlog::warn(), what(), applyChange(), erase().
 
 #### `bool start()`
-- Source: `include/sharding/metadata_shard.h`:152
+- Source: `include/sharding/metadata_shard.h`:160
 - Brief: Mark shard as running and ready to serve operations.
 - Parameters: none
 - Return: True when the operation succeeds.
 - Details: Start. True when the operation succeeds. Calls: load(), spdlog::warn(), spdlog::info(), store().
 
 #### `void stop()`
-- Source: `include/sharding/metadata_shard.h`:155
+- Source: `include/sharding/metadata_shard.h`:163
 - Brief: Stop shard and clear volatile cache state.
 - Parameters: none
 - Details: Stop. Calls: load(), spdlog::info(), store(), clear().
 
 #### `void subscribe(MetadataPartitionKey partition, std::function< void(const MetadataEntry &)> callback)`
-- Source: `include/sharding/metadata_shard.h`:210
+- Source: `include/sharding/metadata_shard.h`:223
 - Brief: Subscribe to metadata changes.
 - Parameters:
   - `partition` (MetadataPartitionKey): Partition to watch
@@ -22605,20 +23244,20 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: partition Partition to watch callback Callback for changes
 
 #### `~MetadataShard()`
-- Source: `include/sharding/metadata_shard.h`:146
+- Source: `include/sharding/metadata_shard.h`:147
 - Brief: Destructor stops shard and releases cache/persistence resources.
 - Parameters: none
 
 ### themisdb::sharding::MetadataShardRouter
 
 #### `MetadataShardRouter(size_t num_shards)`
-- Source: `include/sharding/metadata_shard.h`:285
+- Source: `include/sharding/metadata_shard.h`:312
 - Brief: Construct router with configured shard-count hashing domain.
 - Parameters:
   - `num_shards` (size_t): n/a
 
 #### `void addShard(const std::string &shard_id, std::shared_ptr< MetadataShard > shard)`
-- Source: `include/sharding/metadata_shard.h`:288
+- Source: `include/sharding/metadata_shard.h`:315
 - Brief: Register shard instance under shard id.
 - Parameters:
   - `shard_id` (const std::string &): Identifier of the shard.
@@ -22626,31 +23265,31 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Add Shard. shard_id Identifier of the shard. shard Input parameter. Calls: lock().
 
 #### `std::optional< MetadataEntry > get(MetadataPartitionKey partition, const std::string &key) const`
-- Source: `include/sharding/metadata_shard.h`:294
+- Source: `include/sharding/metadata_shard.h`:321
 - Brief: Route and read metadata entry from owning shard.
 - Parameters:
   - `partition` (MetadataPartitionKey): n/a
   - `key` (const std::string &): n/a
 
 #### `nlohmann::json getStatistics() const`
-- Source: `include/sharding/metadata_shard.h`:318
+- Source: `include/sharding/metadata_shard.h`:345
 - Brief: Return router operation/error and shard-level statistics snapshot.
 - Parameters: none
 
 #### `size_t hashKey(const std::string &key) const`
-- Source: `include/sharding/metadata_shard.h`:328
+- Source: `include/sharding/metadata_shard.h`:355
 - Brief: Hash key into shard-space index domain.
 - Parameters:
   - `key` (const std::string &): n/a
 
 #### `std::vector< std::string > listKeys(MetadataPartitionKey partition) const`
-- Source: `include/sharding/metadata_shard.h`:315
+- Source: `include/sharding/metadata_shard.h`:342
 - Brief: List all keys in a partition (scatter-gather).
 - Parameters:
   - `partition` (MetadataPartitionKey): n/a
 
 #### `bool put(MetadataPartitionKey partition, const std::string &key, const nlohmann::json &value)`
-- Source: `include/sharding/metadata_shard.h`:300
+- Source: `include/sharding/metadata_shard.h`:327
 - Brief: Route and write metadata entry to owning shard.
 - Parameters:
   - `partition` (MetadataPartitionKey): Input parameter.
@@ -22660,7 +23299,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Put. partition Input parameter. key Input parameter. value Input parameter. True when the operation succeeds. Calls: fetch_add(), routeToShard(), lock(), find(), end().
 
 #### `bool remove(MetadataPartitionKey partition, const std::string &key)`
-- Source: `include/sharding/metadata_shard.h`:307
+- Source: `include/sharding/metadata_shard.h`:334
 - Brief: Route and delete metadata entry on owning shard.
 - Parameters:
   - `partition` (MetadataPartitionKey): Input parameter.
@@ -22669,14 +23308,14 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Remove. partition Input parameter. key Input parameter. True when the operation succeeds. Calls: fetch_add(), routeToShard(), lock(), find(), end().
 
 #### `void removeShard(const std::string &shard_id)`
-- Source: `include/sharding/metadata_shard.h`:291
+- Source: `include/sharding/metadata_shard.h`:318
 - Brief: Unregister shard instance by shard id.
 - Parameters:
   - `shard_id` (const std::string &): Identifier of the shard.
 - Details: Remove Shard. shard_id Identifier of the shard. Calls: lock(), erase().
 
 #### `std::string routeToShard(MetadataPartitionKey partition, const std::string &key) const`
-- Source: `include/sharding/metadata_shard.h`:322
+- Source: `include/sharding/metadata_shard.h`:349
 - Brief: Resolve target shard id for partition/key request.
 - Parameters:
   - `partition` (MetadataPartitionKey): n/a
@@ -22716,7 +23355,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: snapshot_directory Filesystem directory storing snapshot JSON files. max_snapshots Maximum number of snapshots retained after cleanup.
 
 #### `void cleanupOldSnapshots()`
-- Source: `include/sharding/metadata_snapshot.h`:162
+- Source: `include/sharding/metadata_snapshot.h`:163
 - Brief: Delete oldest snapshots when retention exceeds max_snapshots.
 - Parameters: none
 - Details: Cleanup Old Snapshots. Calls: listSnapshots(), size(), deleteSnapshot(), spdlog::info(), spdlog::error(), what().
@@ -22732,7 +23371,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: shard_id Owning shard identifier. last_lsn Highest applied WAL LSN represented by storage. storage Metadata storage grouped by partition and key. Snapshot ID on success, std::nullopt on failure.
 
 #### `bool deleteSnapshot(uint64_t snapshot_id)`
-- Source: `include/sharding/metadata_snapshot.h`:165
+- Source: `include/sharding/metadata_snapshot.h`:166
 - Brief: Delete one snapshot file by id.
 - Parameters:
   - `snapshot_id` (uint64_t): Identifier of the snapshot.
@@ -22740,17 +23379,19 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Delete Snapshot. snapshot_id Identifier of the snapshot. True when the operation succeeds. Calls: getSnapshotPath(), std::filesystem::exists(), std::filesystem::remove(), spdlog::debug(), spdlog::error(), what().
 
 #### `std::string getSnapshotPath(uint64_t snapshot_id) const`
-- Source: `include/sharding/metadata_snapshot.h`:169
+- Source: `include/sharding/metadata_snapshot.h`:170
 - Brief: Build full filesystem path for snapshot id.
 - Parameters:
   - `snapshot_id` (uint64_t): n/a
 
 #### `std::vector< uint64_t > listSnapshots() const`
-- Source: `include/sharding/metadata_snapshot.h`:159
+- Source: `include/sharding/metadata_snapshot.h`:160
 - Brief: List all available snapshots.
 - Parameters: none
 - Return: Vector of snapshot IDs (sorted, newest first)
-- Details: Vector of snapshot IDs (sorted, newest first)
+- Throws:
+  - std::runtime_error: if the snapshot directory cannot be enumerated.
+- Details: Vector of snapshot IDs (sorted, newest first) std::runtime_error if the snapshot directory cannot be enumerated.
 
 #### `std::optional< MetadataSnapshot > loadLatestSnapshot()`
 - Source: `include/sharding/metadata_snapshot.h`:150
@@ -22770,31 +23411,32 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themisdb::sharding::MetadataWAL
 
 #### `MetadataWAL(const MetadataWALConfig &config)`
-- Source: `include/sharding/metadata_wal.h`:118
+- Source: `include/sharding/metadata_wal.h`:123
 - Brief: Construct metadata WAL wrapper over shared WAL manager primitives.
 - Parameters:
   - `config` (const MetadataWALConfig &): n/a
 
 #### `void flush()`
-- Source: `include/sharding/metadata_wal.h`:176
+- Source: `include/sharding/metadata_wal.h`:191
 - Brief: Flush pending WAL bytes to underlying manager stream.
 - Parameters: none
 - Details: Flush. Calls: lock().
 
 #### `const MetadataWALConfig & getConfig() const`
-- Source: `include/sharding/metadata_wal.h`:188
+- Source: `include/sharding/metadata_wal.h`:203
 - Brief: Return effective metadata WAL configuration.
 - Parameters: none
 
-#### `bool initialize()`
-- Source: `include/sharding/metadata_wal.h`:123
-- Brief: Initialize directories and underlying WAL manager instance.
-- Parameters: none
-- Return: True when the operation succeeds.
-- Details: Initialize. True when the operation succeeds. Calls: std::filesystem::exists(), std::filesystem::create_directories(), spdlog::info(), spdlog::error(), what().
+#### `bool initialize(std::function< void(const MetadataWALEntry &)> on_replay={})`
+- Source: `include/sharding/metadata_wal.h`:135
+- Brief: Initialize the WAL and synchronously replay its physical history.
+- Parameters:
+  - `on_replay` (std::function< void(const MetadataWALEntry &)>): Optional callback for decoded records in WAL order; invoked only during this call, before cache eviction.
+- Return: False on initialization, decoding, or callback failure.
+- Details: Initialize. on_replay Optional callback for decoded records in WAL order; invoked only during this call, before cache eviction. False on initialization, decoding, or callback failure. Callback side effects are not rolled back; callers should stage state until initialization succeeds. True when the operation succeeds. Calls: std::filesystem::exists(), std::filesystem::create_directories(), spdlog::info(), spdlog::error(), what().
 
 #### `LSN logDelete(MetadataPartitionKey partition, const std::string &key, uint64_t version)`
-- Source: `include/sharding/metadata_wal.h`:147
+- Source: `include/sharding/metadata_wal.h`:159
 - Brief: Log a DELETE operation.
 - Parameters:
   - `partition` (MetadataPartitionKey): Input parameter.
@@ -22804,7 +23446,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Log Delete. partition Metadata partition key Metadata key version Version number LSN of the log entry partition Input parameter. key Input parameter. version Input parameter. Return value. Calls: std::chrono::system_clock::now(), time_since_epoch(), count(), writeEntry().
 
 #### `LSN logPut(MetadataPartitionKey partition, const std::string &key, const nlohmann::json &value, uint64_t version)`
-- Source: `include/sharding/metadata_wal.h`:133
+- Source: `include/sharding/metadata_wal.h`:145
 - Brief: Log a PUT operation.
 - Parameters:
   - `partition` (MetadataPartitionKey): Input parameter.
@@ -22815,7 +23457,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Log Put. partition Metadata partition key Metadata key value Metadata value version Version number LSN of the log entry partition Input parameter. key Input parameter. value Input parameter. version Input parameter. Return value. Calls: std::chrono::system_clock::now(), time_since_epoch(), count(), writeEntry().
 
 #### `LSN logUpdate(MetadataPartitionKey partition, const std::string &key, const nlohmann::json &value, uint64_t version)`
-- Source: `include/sharding/metadata_wal.h`:161
+- Source: `include/sharding/metadata_wal.h`:173
 - Brief: Log an UPDATE operation.
 - Parameters:
   - `partition` (MetadataPartitionKey): Input parameter.
@@ -22826,15 +23468,17 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Log Update. partition Metadata partition key Metadata key value New metadata value version Version number LSN of the log entry partition Input parameter. key Input parameter. value Input parameter. version Input parameter. Return value. Calls: std::chrono::system_clock::now(), time_since_epoch(), count(), writeEntry().
 
 #### `std::vector< MetadataWALEntry > readEntries(const LSN &start_lsn)`
-- Source: `include/sharding/metadata_wal.h`:173
+- Source: `include/sharding/metadata_wal.h`:188
 - Brief: Read WAL entries starting from a given LSN.
 - Parameters:
   - `start_lsn` (const LSN &): Input parameter.
 - Return: Vector of metadata WAL entries
-- Details: Read Entries. start_lsn Starting LSN (inclusive) Vector of metadata WAL entries start_lsn Input parameter. Return value. Calls: lock(), spdlog::warn(), readRange(), push_back(), MetadataWALEntry::fromWALEntry(), spdlog::debug(), size(), spdlog::error().
+- Throws:
+  - std::runtime_error: if the WAL is unavailable or cannot be decoded as a complete metadata-domain replay from start_lsn. An evicted prefix is an error, including start_lsn (0, 0).
+- Details: Read Entries. start_lsn Starting LSN (inclusive) Vector of metadata WAL entries std::runtime_error if the WAL is unavailable or cannot be decoded as a complete metadata-domain replay from start_lsn. An evicted prefix is an error, including start_lsn (0, 0). start_lsn Input parameter. Return value. Calls: lock(), spdlog::warn(), readRange(), push_back(), MetadataWALEntry::fromWALEntry(), spdlog::debug(), size(), spdlog::error().
 
 #### `bool shouldCreateSnapshot(uint64_t operations_count) const`
-- Source: `include/sharding/metadata_wal.h`:183
+- Source: `include/sharding/metadata_wal.h`:198
 - Brief: Check if snapshot should be created.
 - Parameters:
   - `operations_count` (uint64_t): Number of operations since last snapshot
@@ -22842,7 +23486,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: operations_count Number of operations since last snapshot true if snapshot should be created
 
 #### `LSN writeEntry(const MetadataWALEntry &entry)`
-- Source: `include/sharding/metadata_wal.h`:192
+- Source: `include/sharding/metadata_wal.h`:207
 - Brief: Internal helper to append one metadata WAL entry.
 - Parameters:
   - `entry` (const MetadataWALEntry &): Input parameter.
@@ -22850,20 +23494,20 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Write Entry. entry Input parameter. Return value. Calls: lock(), spdlog::error(), LSN(), toWALEntry(), append(), spdlog::debug(), what().
 
 #### `~MetadataWAL()`
-- Source: `include/sharding/metadata_wal.h`:120
+- Source: `include/sharding/metadata_wal.h`:125
 - Brief: Destructor for metadata WAL wrapper.
 - Parameters: none
 
 ### themisdb::sharding::MetadataWALEntry
 
 #### `MetadataWALEntry fromWALEntry(const WALEntry &entry)`
-- Source: `include/sharding/metadata_wal.h`:73
+- Source: `include/sharding/metadata_wal.h`:74
 - Brief: Reconstruct metadata entry from generic WAL entry payload.
 - Parameters:
   - `entry` (const WALEntry &): n/a
 
 #### `WALEntry toWALEntry() const`
-- Source: `include/sharding/metadata_wal.h`:59
+- Source: `include/sharding/metadata_wal.h`:60
 - Brief: Convert metadata entry into generic WALEntry for persistence.
 - Parameters: none
 
@@ -24126,7 +24770,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themisdb::sharding::PercolatorCoordinator
 
 #### `PercolatorCoordinator(const Config &config, std::shared_ptr< themis::sharding::TrueTime > truetime=nullptr, TransactionWAL *wal=nullptr)`
-- Source: `include/sharding/cross_shard_transaction.h`:879
+- Source: `include/sharding/cross_shard_transaction.h`:958
 - Brief: Construct a PercolatorCoordinator.
 - Parameters:
   - `config` (const Config &): Runtime parameters.
@@ -24135,13 +24779,13 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: config Runtime parameters. truetime TrueTime clock used for commit-timestamp generation and commit-wait (may be nullptr; falls back to wall clock). wal Optional non-owning pointer to a WAL for coordinator-state durability. The WAL must outlive this object.
 
 #### `PercolatorCoordinator(const PercolatorCoordinator &)=delete`
-- Source: `include/sharding/cross_shard_transaction.h`:888
+- Source: `include/sharding/cross_shard_transaction.h`:967
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const PercolatorCoordinator &): n/a
 
 #### `size_t cleanStaleLocks(const std::vector< std::string > &stale_txn_ids, CrossShardTransactionCoordinator &coordinator)`
-- Source: `include/sharding/cross_shard_transaction.h`:927
+- Source: `include/sharding/cross_shard_transaction.h`:1006
 - Brief: Reclaim stale Percolator locks left by a failed coordinator.
 - Parameters:
   - `stale_txn_ids` (const std::vector< std::string > &): Input parameter.
@@ -24150,18 +24794,18 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Clean Stale Locks. Iterates over stale_txn_ids and issues abort RPCs for every shard whose Percolator lock has exceeded the stale-lock threshold. Intended to be called from OrphanDetector on its cleanup interval. stale_txn_ids Transaction IDs whose locks should be cleaned up. coordinator Host coordinator used for getTransaction() / abort(). Number of locks successfully released. stale_txn_ids Input parameter. coordinator Input/output parameter. Return value. Calls: getTransaction(), has_value(), std::chrono::system_clock::now(), spdlog::info(), count(), logAbort(), spdlog::warn(), what().
 
 #### `void commitWait(int64_t commit_ts_ns) const`
-- Source: `include/sharding/cross_shard_transaction.h`:941
+- Source: `include/sharding/cross_shard_transaction.h`:1020
 - Brief: Perform the TrueTime commit-wait: spin until now().earliest > deadline.
 - Parameters:
   - `commit_ts_ns` (int64_t): n/a
 
 #### `int64_t computeCommitTimestamp() const`
-- Source: `include/sharding/cross_shard_transaction.h`:938
+- Source: `include/sharding/cross_shard_transaction.h`:1017
 - Brief: Compute a commit timestamp using TrueTime if available, else wall clock.
 - Parameters: none
 
 #### `bool execute(CrossShardTransaction &txn, SendPrepareFn prepare_fn, SendCommitFn commit_fn, SendAbortFn abort_fn)`
-- Source: `include/sharding/cross_shard_transaction.h`:909
+- Source: `include/sharding/cross_shard_transaction.h`:988
 - Brief: Execute the Percolator protocol for txn.
 - Parameters:
   - `txn` (CrossShardTransaction &): Input/output parameter.
@@ -24172,13 +24816,13 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Execute. Drives the full Percolator commit sequence: Phase 1 – PreWrite: lock secondaries first, then lock primary. Phase 2 – Assign TrueTime commit timestamp, perform commit-wait. Phase 3 – Commit primary, then commit secondaries (lock release). The shard-level operations are performed via the supplied callbacks so this class is independent of the RPC transport layer and can be used without a live CrossShardTransactionCoordinator. txn Transaction to commit (state is mutated in-place). prepare_fn Callback: lock (prepare) one shard. commit_fn Callback: commit one shard. abort_fn Callback: abort / unlock one shard. true if the transaction committed successfully. txn Input/output parameter. prepare_fn Input parameter. commit_fn Input parameter. abort_fn Input parameter. True when the operation succeeds. Calls: spdlog::info(), empty(), spdlog::error(), std::min(), std::chrono::milliseconds(), spdlog::debug(), count(), std::this_thread::sleep_for().
 
 #### `PercolatorCoordinator & operator=(const PercolatorCoordinator &)=delete`
-- Source: `include/sharding/cross_shard_transaction.h`:889
+- Source: `include/sharding/cross_shard_transaction.h`:968
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const PercolatorCoordinator &): n/a
 
 #### `~PercolatorCoordinator()=default`
-- Source: `include/sharding/cross_shard_transaction.h`:885
+- Source: `include/sharding/cross_shard_transaction.h`:964
 - Brief: n/a
 - Parameters: none
 
@@ -24365,14 +25009,14 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themisdb::sharding::QuorumManager
 
 #### `QuorumManager(const QuorumConfig &config)`
-- Source: `include/sharding/quorum_manager.h`:101
+- Source: `include/sharding/quorum_manager.h`:102
 - Brief: Construct quorum manager with initial configuration.
 - Parameters:
   - `config` (const QuorumConfig &): Quorum policy and timeout settings.
 - Details: config Quorum policy and timeout settings.
 
 #### `size_t calculateQuorumSize(QuorumType type, size_t custom_size, size_t total_nodes) const`
-- Source: `include/sharding/quorum_manager.h`:197
+- Source: `include/sharding/quorum_manager.h`:198
 - Brief: Calculate quorum size based on type.
 - Parameters:
   - `type` (QuorumType): Quorum policy variant.
@@ -24382,7 +25026,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: type Quorum policy variant. custom_size Custom threshold when type is CUSTOM. total_nodes Total number of candidate nodes. Required acknowledgments for success.
 
 #### `QuorumResult executeRead(ReadOperation operation, const std::vector< std::string > &target_nodes)`
-- Source: `include/sharding/quorum_manager.h`:119
+- Source: `include/sharding/quorum_manager.h`:120
 - Brief: Execute a read operation with quorum enforcement.
 - Parameters:
   - `operation` (ReadOperation): Input parameter.
@@ -24391,7 +25035,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Execute Read. operation Read operation to execute target_nodes List of nodes to read from Result with data from quorum operation Input parameter. target_nodes Input parameter. Return value. Calls: operation(), has_value(), QuorumResult::successful(), std::chrono::milliseconds(), QuorumResult::failed(), fetch_add(), std::chrono::steady_clock::now(), getReadQuorumSize().
 
 #### `QuorumResult executeWrite(WriteOperation operation, const std::vector< std::string > &target_nodes)`
-- Source: `include/sharding/quorum_manager.h`:110
+- Source: `include/sharding/quorum_manager.h`:111
 - Brief: Execute a write operation with quorum enforcement.
 - Parameters:
   - `operation` (WriteOperation): Input parameter.
@@ -24400,14 +25044,14 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Execute Write. operation Write operation to execute on each node target_nodes List of nodes to write to Result indicating success/failure and acknowledgments operation Input parameter. target_nodes Input parameter. Return value. Calls: operation(), QuorumResult::successful(), size(), std::chrono::milliseconds(), fetch_add(), std::chrono::steady_clock::now(), getWriteQuorumSize(), isQuorumAchievable().
 
 #### `const QuorumConfig & getConfig() const`
-- Source: `include/sharding/quorum_manager.h`:154
+- Source: `include/sharding/quorum_manager.h`:155
 - Brief: Get current configuration.
 - Parameters: none
 - Return: Immutable reference to current configuration snapshot.
 - Details: Immutable reference to current configuration snapshot.
 
 #### `size_t getReadQuorumSize(size_t total_nodes) const`
-- Source: `include/sharding/quorum_manager.h`:134
+- Source: `include/sharding/quorum_manager.h`:135
 - Brief: Calculate required acknowledgments for read quorum.
 - Parameters:
   - `total_nodes` (size_t): Total number of nodes
@@ -24415,12 +25059,12 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: total_nodes Total number of nodes Number of acks required
 
 #### `const Statistics & getStatistics() const`
-- Source: `include/sharding/quorum_manager.h`:170
+- Source: `include/sharding/quorum_manager.h`:171
 - Brief: Return live statistics counters.
 - Parameters: none
 
 #### `size_t getWriteQuorumSize(size_t total_nodes) const`
-- Source: `include/sharding/quorum_manager.h`:127
+- Source: `include/sharding/quorum_manager.h`:128
 - Brief: Calculate required acknowledgments for write quorum.
 - Parameters:
   - `total_nodes` (size_t): Total number of nodes
@@ -24428,7 +25072,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: total_nodes Total number of nodes Number of acks required
 
 #### `bool isQuorumAchievable(size_t available_nodes, bool is_write) const`
-- Source: `include/sharding/quorum_manager.h`:142
+- Source: `include/sharding/quorum_manager.h`:143
 - Brief: Check if quorum is achievable with current node count.
 - Parameters:
   - `available_nodes` (size_t): Number of available nodes
@@ -24437,20 +25081,20 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: available_nodes Number of available nodes is_write True for write quorum, false for read True if quorum is possible
 
 #### `void resetStatistics()`
-- Source: `include/sharding/quorum_manager.h`:172
+- Source: `include/sharding/quorum_manager.h`:173
 - Brief: Reset all statistics counters to zero.
 - Parameters: none
 - Details: Reset Statistics. Implements resetStatistics without additional internal calls.
 
 #### `void updateConfig(const QuorumConfig &config)`
-- Source: `include/sharding/quorum_manager.h`:148
+- Source: `include/sharding/quorum_manager.h`:149
 - Brief: Update configuration.
 - Parameters:
   - `config` (const QuorumConfig &): New access control configuration.
 - Details: Update the access control configuration. config New runtime configuration to apply atomically. config New access control configuration. Calls: lock().
 
 #### `std::vector< std::pair< std::string, T > > waitForOperations(std::vector< std::pair< std::string, std::future< T > > > &futures, size_t required_acks, std::chrono::milliseconds timeout)`
-- Source: `include/sharding/quorum_manager.h`:209
+- Source: `include/sharding/quorum_manager.h`:210
 - Brief: Wait for operation futures with timeout.
 - Parameters:
   - `futures` (std::vector< std::pair< std::string, std::future< T > > > &): Pending futures associated with node IDs.
@@ -24460,14 +25104,14 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: T Future result type (bool for writes, optional payload for reads). futures Pending futures associated with node IDs. required_acks Required successful acknowledgments for early success. timeout Maximum time window for collecting results. Node/result tuples for operations that completed within timeout.
 
 #### `~QuorumManager()=default`
-- Source: `include/sharding/quorum_manager.h`:102
+- Source: `include/sharding/quorum_manager.h`:103
 - Brief: n/a
 - Parameters: none
 
 ### themisdb::sharding::QuorumResult
 
 #### `QuorumResult failed(const std::string &error)`
-- Source: `include/sharding/quorum_manager.h`:68
+- Source: `include/sharding/quorum_manager.h`:69
 - Brief: Create failed quorum result with error text.
 - Parameters:
   - `error` (const std::string &): Input parameter.
@@ -24475,7 +25119,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Failed. error Human-readable failure reason. Populated failed result with zero acknowledgments. error Input parameter. Return value. Calls: std::chrono::milliseconds().
 
 #### `QuorumResult successful(size_t acks, size_t required, const std::vector< std::string > &nodes, std::chrono::milliseconds lat)`
-- Source: `include/sharding/quorum_manager.h`:59
+- Source: `include/sharding/quorum_manager.h`:60
 - Brief: Create successful quorum result.
 - Parameters:
   - `acks` (size_t): Input parameter.
@@ -24764,204 +25408,284 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themisdb::sharding::RaftConsensus
 
 #### `RaftConsensus(const Config &config)`
-- Source: `include/sharding/raft_consensus.h`:106
+- Source: `include/sharding/raft_consensus.h`:129
 - Brief: Construct enhanced Raft consensus engine.
 - Parameters:
-  - `config` (const Config &): Consensus configuration and timing thresholds.
-- Details: config Consensus configuration and timing thresholds.
+  - `config` (const Config &): Consensus configuration and timing thresholds. The initial Raft membership must contain unique, non-empty IDs including the non-empty local node ID.
+- Throws:
+  - std::invalid_argument: for invalid initial membership, before opening the Raft journal.
+  - std::runtime_error: if the configured journal cannot be opened or replayed.
+- Details: config Consensus configuration and timing thresholds. The initial Raft membership must contain unique, non-empty IDs including the non-empty local node ID. std::invalid_argument for invalid initial membership, before opening the Raft journal. std::runtime_error if the configured journal cannot be opened or replayed. Initial membership is caller-supplied and is not authenticated or verified against durable committed membership.
 
 #### `RaftConsensus(const RaftConsensus &)=delete`
-- Source: `include/sharding/raft_consensus.h`:112
+- Source: `include/sharding/raft_consensus.h`:143
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const RaftConsensus &): n/a
 
 #### `void addReplicaNode(const std::string &node_id)`
-- Source: `include/sharding/raft_consensus.h`:216
+- Source: `include/sharding/raft_consensus.h`:340
 - Brief: Register a new peer node for replication and health tracking.
 - Parameters:
   - `node_id` (const std::string &): Identifier of the node.
 - Details: Add Replica Node. Called after a membership change is committed so that the new node appears in replica_states_ and will receive heartbeats/AppendEntries. node_id The new peer's node identifier node_id Identifier of the node. Calls: lock(), find(), end(), getLog(), getLastLogIndex(), std::chrono::steady_clock::now().
 
+#### `bool beginProposal()`
+- Source: `include/sharding/raft_consensus.h`:422
+- Brief: n/a
+- Parameters: none
+
+#### `AppendEntriesRequest buildReplicationRequest(const std::string &node_id, uint64_t target_index, uint64_t leader_commit, uint64_t term) const`
+- Source: `include/sharding/raft_consensus.h`:483
+- Brief: Build one bounded AppendEntries batch from a peer's tracked next index.
+- Parameters:
+  - `node_id` (const std::string &): Configured follower whose durable prefix is being advanced.
+  - `target_index` (uint64_t): Highest local log index to include in this batch.
+  - `leader_commit` (uint64_t): Commit index advertised by this leader.
+  - `term` (uint64_t): Current leader term for this replication attempt.
+- Return: A contiguous request containing at most 256 entries and 3 MiB of command payload. A peer behind a compacted snapshot boundary cannot be repaired through AppendEntries and is rejected.
+- Throws:
+  - std::runtime_error: If the peer is unknown, the requested anchor is unavailable, snapshot installation is required, or one command exceeds the transport's 1 MiB limit.
+- Details: node_id Configured follower whose durable prefix is being advanced. target_index Highest local log index to include in this batch. leader_commit Commit index advertised by this leader. term Current leader term for this replication attempt. A contiguous request containing at most 256 entries and 3 MiB of command payload. A peer behind a compacted snapshot boundary cannot be repaired through AppendEntries and is rejected. std::runtime_error If the peer is unknown, the requested anchor is unavailable, snapshot installation is required, or one command exceeds the transport's 1 MiB limit.
+
 #### `bool checkQuorum() const`
-- Source: `include/sharding/raft_consensus.h`:330
+- Source: `include/sharding/raft_consensus.h`:516
 - Brief: Check if have quorum of healthy replicas.
 - Parameters: none
 - Return: True when reachable healthy/degraded nodes satisfy quorum.
 - Details: True when reachable healthy/degraded nodes satisfy quorum.
 
 #### `PartitionStatus detectPartition()`
-- Source: `include/sharding/raft_consensus.h`:307
+- Source: `include/sharding/raft_consensus.h`:493
 - Brief: Detect network partition.
 - Parameters: none
 - Return: Newly computed partition status snapshot.
 - Details: Detect Partition. Newly computed partition status snapshot. Return value. Calls: std::chrono::steady_clock::now(), lock(), reserve(), size(), push_back(), getQuorumSize(), std::sort(), begin().
 
 #### `void electionLoop()`
-- Source: `include/sharding/raft_consensus.h`:280
+- Source: `include/sharding/raft_consensus.h`:436
 - Brief: Election timeout loop (for followers).
 - Parameters: none
-- Details: Election Loop. Calls: isFollower(), isElectionTimeout(), isReadOnly(), startElection(), lock(), wait_for(), std::chrono::milliseconds().
+- Details: Election Loop. Calls: isFollower(), isCandidate(), isElectionTimeout(), isReadOnly(), startElection(), lock(), wait_for(), std::chrono::milliseconds().
+
+#### `void finishProposal()`
+- Source: `include/sharding/raft_consensus.h`:423
+- Brief: n/a
+- Parameters: none
 
 #### `uint64_t getCurrentTerm() const`
-- Source: `include/sharding/raft_consensus.h`:166
+- Source: `include/sharding/raft_consensus.h`:232
 - Brief: Get current term.
 - Parameters: none
 - Return: Current Raft term.
 - Details: Current Raft term.
 
 #### `std::string getLeaderId() const`
-- Source: `include/sharding/raft_consensus.h`:160
+- Source: `include/sharding/raft_consensus.h`:226
 - Brief: Get current leader ID.
 - Parameters: none
 - Return: Current known leader identifier, possibly empty.
 - Details: Current known leader identifier, possibly empty.
 
 #### `PartitionStatus getPartitionStatus() const`
-- Source: `include/sharding/raft_consensus.h`:148
+- Source: `include/sharding/raft_consensus.h`:209
 - Brief: Get current partition status.
 - Parameters: none
-- Return: Snapshot of latest partition detection result.
-- Details: Snapshot of latest partition detection result.
+- Return: Snapshot of the latest detection result, listing only configured remote voters; missing voter records are listed as unreachable.
+- Details: Snapshot of the latest detection result, listing only configured remote voters; missing voter records are listed as unreachable.
 
 #### `RaftState & getRaftState()`
-- Source: `include/sharding/raft_consensus.h`:204
+- Source: `include/sharding/raft_consensus.h`:328
 - Brief: Get reference to underlying Raft state.
 - Parameters: none
 - Return: Mutable reference to underlying Raft state machine.
 - Details: Mutable reference to underlying Raft state machine.
 
 #### `const RaftState & getRaftState() const`
-- Source: `include/sharding/raft_consensus.h`:206
+- Source: `include/sharding/raft_consensus.h`:330
 - Brief: Return const reference to underlying Raft state machine.
 - Parameters: none
 
 #### `std::vector< ReplicaState > getReplicaStates() const`
-- Source: `include/sharding/raft_consensus.h`:172
+- Source: `include/sharding/raft_consensus.h`:238
 - Brief: Get replica states.
 - Parameters: none
 - Return: Copy of tracked follower replication/health states.
 - Details: Copy of tracked follower replication/health states.
 
 #### `bool hasQuorum() const`
-- Source: `include/sharding/raft_consensus.h`:142
-- Brief: Check if cluster has quorum.
+- Source: `include/sharding/raft_consensus.h`:202
+- Brief: Check the estimated reachability of the configured voter quorum.
 - Parameters: none
-- Return: True when enough healthy replicas are reachable.
-- Details: True when enough healthy replicas are reachable.
+- Return: True when the local voter and enough distinct configured remote voters are tracked as healthy or degraded.
+- Details: True when the local voter and enough distinct configured remote voters are tracked as healthy or degraded. Missing voter records are unreachable; tracked non-voters and a tracked local replica are ignored. This is a health estimate, not proof of actual votes, durable acknowledgements, or committed membership.
 
 #### `void heartbeatLoop()`
-- Source: `include/sharding/raft_consensus.h`:275
+- Source: `include/sharding/raft_consensus.h`:431
 - Brief: Heartbeat loop (for leader).
 - Parameters: none
 - Details: Heartbeat Loop. Calls: isLeader(), sendHeartbeats(), lock(), wait_for(), std::chrono::milliseconds().
 
 #### `void initializeReplicaStates()`
-- Source: `include/sharding/raft_consensus.h`:335
+- Source: `include/sharding/raft_consensus.h`:521
 - Brief: Initialize replica states.
 - Parameters: none
 - Details: Initialize Replica States. Calls: lock(), std::chrono::steady_clock::now().
 
+#### `bool installSnapshotIfRequired(const std::string &node_id, uint64_t term)`
+- Source: `include/sharding/raft_consensus.h`:468
+- Brief: Install a compacted snapshot when tracked peer progress requires it.
+- Parameters:
+  - `node_id` (const std::string &): n/a
+  - `term` (uint64_t): n/a
+- Return: True when no installation is needed or the exact snapshot boundary was durably installed; false leaves peer progress unchanged.
+- Details: True when no installation is needed or the exact snapshot boundary was durably installed; false leaves peer progress unchanged.
+
 #### `bool isLeader() const`
-- Source: `include/sharding/raft_consensus.h`:136
+- Source: `include/sharding/raft_consensus.h`:192
 - Brief: Check if this node is the leader.
 - Parameters: none
 - Return: True when underlying Raft state is leader.
 - Details: True when underlying Raft state is leader.
 
 #### `bool isReadOnly() const`
-- Source: `include/sharding/raft_consensus.h`:154
-- Brief: Check if node is in read-only mode (minority partition).
+- Source: `include/sharding/raft_consensus.h`:220
+- Brief: Check whether proposals and background elections are blocked.
 - Parameters: none
-- Return: True when write operations should be refused.
-- Details: True when write operations should be refused.
+- Return: True for a minority partition, pending follower apply, or a latched local failure.
+- Details: True for a minority partition, pending follower apply, or a latched local failure. Persistence and committed-apply failures remain latched for this instance, including across stop/start. The latches are not persisted and reconstructing an instance is not proof of recovery. The mutable log exposed by RaftState remains a lower-level bypass.
+
+#### `void latchLocalFailure()`
+- Source: `include/sharding/raft_consensus.h`:426
+- Brief: n/a
+- Parameters: none
+
+#### `void latchLocalFailureLocked()`
+- Source: `include/sharding/raft_consensus.h`:425
+- Brief: n/a
+- Parameters: none
 
 #### `RaftConsensus & operator=(const RaftConsensus &)=delete`
-- Source: `include/sharding/raft_consensus.h`:113
+- Source: `include/sharding/raft_consensus.h`:144
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const RaftConsensus &): n/a
 
 #### `void partitionDetectionLoop()`
-- Source: `include/sharding/raft_consensus.h`:285
+- Source: `include/sharding/raft_consensus.h`:441
 - Brief: Partition detection loop.
 - Parameters: none
 - Details: Partition Detection Loop. Calls: detectPartition(), lock(), store(), wait_for().
 
 #### `std::future< bool > propose(const std::string &command)`
-- Source: `include/sharding/raft_consensus.h`:130
+- Source: `include/sharding/raft_consensus.h`:163
 - Brief: Propose a new log entry (leader only).
 - Parameters:
   - `command` (const std::string &): Input parameter.
 - Return: Future that resolves when entry is committed or fails
-- Details: Propose. command Command to replicate Future that resolves when entry is committed or fails command Input parameter. Return value. Calls: get_future(), lock(), isLeader(), set_value(), isReadOnly(), getLog(), getLastLogIndex(), getCurrentTerm().
+- Details: Propose. command Command to replicate Future that resolves when entry is committed or fails Proposals remain permitted before the first start() call. A proposal after stop() is rejected until start() re-enables them. command Input parameter. Return value. Delegates to proposeWithIndex() and resolves the future synchronously.
+
+#### `std::optional< uint64_t > proposeWithIndex(const std::string &command)`
+- Source: `include/sharding/raft_consensus.h`:186
+- Brief: Propose an entry and return its assigned index when commit is reported.
+- Parameters:
+  - `command` (const std::string &): Command to append and send through the configured replication callback. Multi-node proposals larger than RaftAppendEntriesLimits::max_command_bytes are rejected before log append.
+- Return: The actual appended index when the existing quorum mechanism reports commit; std::nullopt on rejection or failure. Failure does not prove that the entry can never be committed later. Uncommitted entries are retained for Raft recovery. Every invocation appends a distinct entry, even when its command bytes match an uncommitted entry; retries therefore have normal at-least-once semantics because this API has no request ID or idempotency contract.
+- Details: command Command to append and send through the configured replication callback. Multi-node proposals larger than RaftAppendEntriesLimits::max_command_bytes are rejected before log append. The actual appended index when the existing quorum mechanism reports commit; std::nullopt on rejection or failure. Failure does not prove that the entry can never be committed later. Uncommitted entries are retained for Raft recovery. Every invocation appends a distinct entry, even when its command bytes match an uncommitted entry; retries therefore have normal at-least-once semantics because this API has no request ID or idempotency contract. This call runs synchronously and may block in the replication callback. A callback must return success only after the follower durably stores the request's verified prefix. This contract does not itself provide network transport or safe membership changes. Multi-node proposals require a healthy durable journal on the leader and fail closed without one or without a callback. Callbacks must enforce finite per-call deadlines and must not call start() or stop() on this object. Shutdown rejects a proposal if it closes admission before append; an already-appended proposal may finish while stop() drains it. Leadership or term changes still prevent commit reporting.
+
+#### `std::optional< uint64_t > proposeWithIndexAdmitted(const std::string &command)`
+- Source: `include/sharding/raft_consensus.h`:424
+- Brief: n/a
+- Parameters:
+  - `command` (const std::string &): n/a
 
 #### `void receiveAppendEntriesResponse(const std::string &node_id, const AppendEntriesResponse &response)`
-- Source: `include/sharding/raft_consensus.h`:197
-- Brief: Handle append entries response from follower.
+- Source: `include/sharding/raft_consensus.h`:321
+- Brief: Process an AppendEntries response from a configured follower.
 - Parameters:
   - `node_id` (const std::string &): Identifier of the node.
   - `response` (const AppendEntriesResponse &): Input parameter.
-- Details: Receive Append Entries Response. node_id Follower identifier. response AppendEntries RPC response from follower. node_id Identifier of the node. response Input parameter. Calls: lock(), find(), end(), std::chrono::steady_clock::now(), updateReplicaHealthLocked().
+- Details: Receive Append Entries Response. node_id Follower identifier. response AppendEntries RPC response from the follower. A response term strictly higher than the current term is durably persisted before this node steps down. Multi-node groups require a healthy durable journal. Unknown peers and stale-term responses cannot advance replica progress; delayed successes never regress match/next index. The caller must bind node_id to the authenticated peer identity. node_id Identifier of the node. response Input parameter. Rejects unknown peers, persists higher terms before stepping down, and advances replica progress only for current-term successful responses.
 
 #### `void receiveHeartbeat(const Heartbeat &heartbeat)`
-- Source: `include/sharding/raft_consensus.h`:190
-- Brief: Handle incoming heartbeat from leader.
+- Source: `include/sharding/raft_consensus.h`:309
+- Brief: Handle an authenticated configured peer's leader heartbeat.
 - Parameters:
-  - `heartbeat` (const Heartbeat &): Input parameter.
-- Details: Receive Heartbeat. heartbeat Incoming heartbeat payload. heartbeat Input parameter. Calls: getCurrentTerm(), getState(), becomeFollower(), resetElectionTimeout(), store().
+  - `heartbeat` (const Heartbeat &): Leader ID and term; non-members, the local ID, zero or stale terms, and unavailable or unhealthy durable journals are rejected.
+- Details: heartbeat Leader ID and term; non-members, the local ID, zero or stale terms, and unavailable or unhealthy durable journals are rejected. Membership and term are checked atomically with the follower transition and timeout update. The caller must authenticate the sender and bind it to the leader ID. Persistence errors put this consensus instance in read-only mode.
 
 #### `void removeReplicaNode(const std::string &node_id)`
-- Source: `include/sharding/raft_consensus.h`:226
+- Source: `include/sharding/raft_consensus.h`:350
 - Brief: Remove a peer node from replication and health tracking.
 - Parameters:
   - `node_id` (const std::string &): Identifier of the node.
 - Details: Remove Replica Node. Called after a membership change is committed so the removed node is no longer contacted for heartbeats/AppendEntries or counted in quorum. node_id The removed peer's node identifier node_id Identifier of the node. Calls: lock(), erase().
 
-#### `bool replicateToFollower(const std::string &node_id, const LogEntry &entry, const ReplicationCallback &callback)`
-- Source: `include/sharding/raft_consensus.h`:299
-- Brief: Replicate log entry to follower.
+#### `AppendEntriesResponse replicateToFollower(const std::string &node_id, const AppendEntriesRequest &request, const ReplicationCallback &callback)`
+- Source: `include/sharding/raft_consensus.h`:459
+- Brief: Send an AppendEntries request to a follower.
 - Parameters:
   - `node_id` (const std::string &): Identifier of the node.
-  - `entry` (const LogEntry &): Input parameter.
+  - `request` (const AppendEntriesRequest &): Input parameter.
   - `callback` (const ReplicationCallback &): Input parameter.
-- Return: True when replication callback reports success.
-- Details: Replicate To Follower. node_id Follower identifier. entry Log entry to replicate. callback Transport callback to invoke. True when replication callback reports success. node_id Identifier of the node. entry Input parameter. callback Input parameter. True when the operation succeeds. Calls: callback(), updateReplicaHealth().
+- Return: The verified response. A same-term success acknowledges exactly the requested prefix, never an overclaimed index. A short same-term or lower-term success is rejected. Negative responses retain their conflict hint; higher-term responses are preserved to fence the leader regardless of their success flag.
+- Details: Replicate To Follower. node_id Follower identifier. request Leader term, matched prefix and entries to replicate. callback Transport callback to invoke. The verified response. A same-term success acknowledges exactly the requested prefix, never an overclaimed index. A short same-term or lower-term success is rejected. Negative responses retain their conflict hint; higher-term responses are preserved to fence the leader regardless of their success flag. node_id Identifier of the node. request Input parameter. callback Input parameter. The verified response, bounded to the requested prefix on success.
 
 #### `void sendHeartbeats()`
-- Source: `include/sharding/raft_consensus.h`:290
+- Source: `include/sharding/raft_consensus.h`:446
 - Brief: Send heartbeats to all followers.
 - Parameters: none
 - Details: Send Heartbeats. Calls: getNodeId(), getCurrentTerm(), getLog(), getCommitIndex(), std::chrono::steady_clock::now(), lock(), reserve(), size().
 
+#### `void setCommittedEntriesCallback(CommittedEntriesCallback callback)`
+- Source: `include/sharding/raft_consensus.h`:298
+- Brief: Install committed-prefix application for this replica.
+- Parameters:
+  - `callback` (CommittedEntriesCallback): Applies the durable committed prefix in log order and returns false with a diagnostic on failure. An empty callback disables application dispatch.
+- Details: callback Applies the durable committed prefix in log order and returns false with a diagnostic on failure. An empty callback disables application dispatch. Followers invoke it before successful AppendEntries acknowledgements. Leaders invoke it after durable commit; failure makes the leader read-only and the proposal result is empty even though quorum commit may already have occurred. Leader-side failures are latched for the lifetime of this consensus instance. Followers also latch failures and serialize AppendEntries through apply and acknowledgement. The callback runs outside Raft state/replica mutexes; follower callbacks must not re-enter handleAppendEntries. In-flight entries may already have been appended or committed before failure is latched.
+
 #### `void setHeartbeatCallback(HeartbeatCallback callback)`
-- Source: `include/sharding/raft_consensus.h`:184
-- Brief: Set heartbeat callback.
+- Source: `include/sharding/raft_consensus.h`:281
+- Brief: Set the heartbeat transport callback.
 - Parameters:
   - `callback` (HeartbeatCallback): Input parameter.
-- Details: Set Heartbeat Callback. callback Callback used to send leader heartbeats to peers. callback Input parameter. Calls: lock().
+- Details: Set Heartbeat Callback. callback Sends an AppendEntries heartbeat to a peer and returns true only when the response term matches the heartbeat and its match index covers the requested prefix. When a replication callback is installed, heartbeat traffic uses it to send bounded batches from each peer's tracked next index. This callback remains the fallback for configurations without replication transport. callback Input parameter. Calls: lock().
 
 #### `void setReplicationCallback(ReplicationCallback callback)`
-- Source: `include/sharding/raft_consensus.h`:178
-- Brief: Set replication callback.
+- Source: `include/sharding/raft_consensus.h`:247
+- Brief: Set the AppendEntries transport callback used for quorum replication.
 - Parameters:
   - `callback` (ReplicationCallback): Input parameter.
-- Details: Set Replication Callback. callback Callback used to send replicated log entries to peers. callback Input parameter. Calls: lock(), std::move().
+- Details: Set Replication Callback. callback Transport that sends a request to one peer and returns its response. A successful response must report the request term and a match index covering the complete request prefix, and only after durable follower append. An empty callback is permitted but multi-node proposals then fail closed. callback Input parameter. Calls: lock(), std::move().
+
+#### `void setSnapshotInstallCallback(SnapshotInstallCallback callback)`
+- Source: `include/sharding/raft_consensus.h`:257
+- Brief: Configure snapshot catch-up for followers behind the compacted log.
+- Parameters:
+  - `callback` (SnapshotInstallCallback): Transfers the exact local snapshot boundary to one peer. Success must attest that its application, durable Raft journal, and active protocol state were all restored.
+- Details: callback Transfers the exact local snapshot boundary to one peer. Success must attest that its application, durable Raft journal, and active protocol state were all restored. The callback is invoked outside consensus locks. An absent callback leaves compacted-prefix catch-up fail-closed.
+
+#### `void setVoteRequestCallback(VoteRequestCallback callback)`
+- Source: `include/sharding/raft_consensus.h`:269
+- Brief: Set the peer transport used to request votes during elections.
+- Parameters:
+  - `callback` (VoteRequestCallback): Sends one request to the named voter and returns its response. A response is counted only when its voter identity and term match the expected peer and election. Transport calls must have bounded deadlines; an empty callback leaves multi-node candidates unable to win elections.
+- Details: callback Sends one request to the named voter and returns its response. A response is counted only when its voter identity and term match the expected peer and election. Transport calls must have bounded deadlines; an empty callback leaves multi-node candidates unable to win elections. This callback is a transport seam, not a network implementation or peer-authentication mechanism. The configured transport must bind the authenticated remote identity to voter_id.
 
 #### `void start()`
-- Source: `include/sharding/raft_consensus.h`:118
-- Brief: Start consensus protocol.
+- Source: `include/sharding/raft_consensus.h`:149
+- Brief: Start consensus protocol and re-enable proposals after stop().
 - Parameters: none
-- Details: Start. Calls: exchange(), std::thread().
+- Details: Start. Enables proposals and starts background worker threads.
 
 #### `void stop()`
-- Source: `include/sharding/raft_consensus.h`:123
-- Brief: Stop consensus protocol.
+- Source: `include/sharding/raft_consensus.h`:154
+- Brief: Fence proposals, stop workers, and drain all in-flight activity.
 - Parameters: none
-- Details: Stop. Calls: exchange(), notify_all(), themis::utils::joinThreadWithin(), THEMIS_WARN().
+- Details: Stop. Fences new proposals, then blocks until workers and admitted proposals have drained.
 
 #### `void updatePeerAddress(const std::string &node_id, const std::string &new_endpoint)`
-- Source: `include/sharding/raft_consensus.h`:242
+- Source: `include/sharding/raft_consensus.h`:366
 - Brief: Update the network endpoint (address) of a known peer.
 - Parameters:
   - `node_id` (const std::string &): Identifier of the node.
@@ -24969,7 +25693,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Update Peer Address. Called during hardware migration (Phase 5) to reflect a shard's new physical host:port after the operator runs POST /api/v1/shards/{id}/migrate-hardware. Thread-safe. Logs a warning (via spdlog) if node_id is not present in replica_states_; the call is a no-op in that case. node_id The peer whose endpoint is changing (must match an existing replica state entry). new_endpoint New "host:port" or URL string. node_id Identifier of the node. new_endpoint Input parameter. Calls: lock(), find(), end().
 
 #### `void updateReplicaHealth(const std::string &node_id, bool success)`
-- Source: `include/sharding/raft_consensus.h`:314
+- Source: `include/sharding/raft_consensus.h`:500
 - Brief: Update replica health status.
 - Parameters:
   - `node_id` (const std::string &): Identifier of the node.
@@ -24977,7 +25701,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Update Replica Health. node_id Replica identifier. success True when the most recent contact succeeded. node_id Identifier of the node. success Input parameter. Calls: lock(), find(), end(), updateReplicaHealthLocked(), std::chrono::steady_clock::now().
 
 #### `void updateReplicaHealthLocked(ReplicaState &state, bool success, std::chrono::steady_clock::time_point now)`
-- Source: `include/sharding/raft_consensus.h`:322
+- Source: `include/sharding/raft_consensus.h`:508
 - Brief: Update a single replica state's health with replica_mutex_ already held.
 - Parameters:
   - `state` (ReplicaState &): Input/output parameter.
@@ -24986,8 +25710,39 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Update Replica Health Locked. state Mutable replica state to update. success True when the most recent contact succeeded. now Timestamp used for staleness calculations. state Input/output parameter. success Input parameter. now Input parameter. Implements updateReplicaHealthLocked without additional internal calls.
 
 #### `~RaftConsensus()`
-- Source: `include/sharding/raft_consensus.h`:109
+- Source: `include/sharding/raft_consensus.h`:140
 - Brief: Stop background threads and release owned resources.
+- Parameters: none
+- Details: Stop fences new proposals and blocks until all admitted proposals and background callbacks have finished. Admitted proposals may complete while shutdown drains, but none can commit or report success after stop() returns. Transport and apply callbacks must enforce finite per-call deadlines and must not call start() or stop() on this consensus object.
+
+### themisdb::sharding::RaftConsensus::InFlightProposalGuard
+
+#### `InFlightProposalGuard(RaftConsensus &owner)`
+- Source: `include/sharding/raft_consensus.h`:411
+- Brief: n/a
+- Parameters:
+  - `owner` (RaftConsensus &): n/a
+
+#### `InFlightProposalGuard(const InFlightProposalGuard &)=delete`
+- Source: `include/sharding/raft_consensus.h`:414
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const InFlightProposalGuard &): n/a
+
+#### `void activate()`
+- Source: `include/sharding/raft_consensus.h`:413
+- Brief: n/a
+- Parameters: none
+
+#### `InFlightProposalGuard & operator=(const InFlightProposalGuard &)=delete`
+- Source: `include/sharding/raft_consensus.h`:415
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const InFlightProposalGuard &): n/a
+
+#### `~InFlightProposalGuard()`
+- Source: `include/sharding/raft_consensus.h`:412
+- Brief: n/a
 - Parameters: none
 
 ### themisdb::sharding::RaftConsensusAdapter
@@ -25000,16 +25755,16 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: config Consensus configuration values mapped to Raft settings.
 
 #### `bool addNode(const std::string &node_id, const std::string &endpoint) override`
-- Source: `include/sharding/raft_consensus_adapter.h`:76
-- Brief: Add Node.
+- Source: `include/sharding/raft_consensus_adapter.h`:102
+- Brief: Reject adding a voter until durable replicated reconfiguration exists.
 - Parameters:
-  - `node_id` (const std::string &): Identifier of the node.
-  - `endpoint` (const std::string &): Input parameter.
-- Return: True when the operation succeeds.
-- Details: node_id Identifier of the node. endpoint Input parameter. True when the operation succeeds. Calls: isLeader(), spdlog::warn(), isMember(), lock(), std::find(), begin(), end(), spdlog::error().
+  - `node_id` (const std::string &): Requested new node ID.
+  - `endpoint` (const std::string &): Requested node endpoint.
+- Return: Always false; logs the unavailable operation without changing state.
+- Details: node_id Requested new node ID. endpoint Requested node endpoint. Always false; logs the unavailable operation without changing state. This intentional fail-closed restriction applies even to leaders.
 
 #### `ConsensusLogEntry convertLogEntry(const LogEntry &entry)`
-- Source: `include/sharding/raft_consensus_adapter.h`:122
+- Source: `include/sharding/raft_consensus_adapter.h`:154
 - Brief: Convert LogEntry to ConsensusLogEntry.
 - Parameters:
   - `entry` (const LogEntry &): Input parameter.
@@ -25017,7 +25772,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Convert Log Entry. entry Raft log entry with serialized command payload. Generic consensus log entry representation. entry Input parameter. Return value. Calls: nlohmann::json::parse(), value().
 
 #### `ConsensusState convertState(const RaftState &state)`
-- Source: `include/sharding/raft_consensus_adapter.h`:115
+- Source: `include/sharding/raft_consensus_adapter.h`:147
 - Brief: Convert RaftState to ConsensusState.
 - Parameters:
   - `state` (const RaftState &): Input parameter.
@@ -25025,36 +25780,36 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Convert State. state Current Raft state object. Equivalent generic consensus state. state Input parameter. Return value. Calls: getState().
 
 #### `uint64_t getCommitIndex() const override`
-- Source: `include/sharding/raft_consensus_adapter.h`:73
+- Source: `include/sharding/raft_consensus_adapter.h`:92
 - Brief: Get the current commit index.
 - Parameters: none
 
 #### `uint64_t getLastLogIndex() const override`
-- Source: `include/sharding/raft_consensus_adapter.h`:74
+- Source: `include/sharding/raft_consensus_adapter.h`:93
 - Brief: Get the last log index (highest index in the log).
 - Parameters: none
 - Return: The index of the last entry in the log
 - Details: The index of the last entry in the log
 
 #### `std::string getLeaderId() const override`
-- Source: `include/sharding/raft_consensus_adapter.h`:55
+- Source: `include/sharding/raft_consensus_adapter.h`:63
 - Brief: Get the current leader's ID.
 - Parameters: none
 - Return: Leader ID or empty if no leader
 - Details: Leader ID or empty if no leader
 
 #### `ConsensusState getState() const override`
-- Source: `include/sharding/raft_consensus_adapter.h`:56
+- Source: `include/sharding/raft_consensus_adapter.h`:64
 - Brief: Get current consensus state.
 - Parameters: none
 
 #### `ConsensusStats getStats() const override`
-- Source: `include/sharding/raft_consensus_adapter.h`:88
+- Source: `include/sharding/raft_consensus_adapter.h`:120
 - Brief: Get consensus statistics.
 - Parameters: none
 
 #### `nlohmann::json getStatus() const override`
-- Source: `include/sharding/raft_consensus_adapter.h`:89
+- Source: `include/sharding/raft_consensus_adapter.h`:121
 - Brief: Get detailed status as JSON.
 - Parameters: none
 
@@ -25064,51 +25819,51 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Parameters: none
 
 #### `bool initialize(const std::string &node_id, const std::vector< std::string > &cluster_nodes) override`
-- Source: `include/sharding/raft_consensus_adapter.h`:46
-- Brief: Initialize.
+- Source: `include/sharding/raft_consensus_adapter.h`:54
+- Brief: Initialize Raft from the supplied initial voter configuration.
 - Parameters:
   - `node_id` (const std::string &): Identifier of the node.
   - `cluster_nodes` (const std::vector< std::string > &): Input parameter.
-- Return: True when the operation succeeds.
-- Details: node_id Identifier of the node. cluster_nodes Input parameter. True when the operation succeeds. Calls: begin(), end(), count(), spdlog::error(), what().
+- Return: True when the configuration is valid and Raft construction succeeds; false otherwise.
+- Details: Initialize. node_id Non-empty local member ID. cluster_nodes Non-empty, unique member IDs including node_id; none may be blank. True when the configuration is valid and Raft construction succeeds; false otherwise. This validates bootstrap configuration only. It does not authenticate peers, admit members, or replicate later membership changes. node_id Identifier of the node. cluster_nodes Input parameter. True when the operation succeeds. Calls: begin(), end(), count(), spdlog::error(), what().
 
 #### `bool isLeader() const override`
-- Source: `include/sharding/raft_consensus_adapter.h`:54
+- Source: `include/sharding/raft_consensus_adapter.h`:62
 - Brief: Check if this node is the leader.
 - Parameters: none
 
 #### `void onCommit(std::function< void(const ConsensusLogEntry &)> callback) override`
-- Source: `include/sharding/raft_consensus_adapter.h`:91
+- Source: `include/sharding/raft_consensus_adapter.h`:123
 - Brief: Register callback for committed entries.
 - Parameters:
   - `callback` (std::function< void(const ConsensusLogEntry &)>): Function to call when entries are committed
 - Details: callback Function to call when entries are committed
 
 #### `void onLeaderChange(std::function< void(const std::string &, const std::string &)> callback) override`
-- Source: `include/sharding/raft_consensus_adapter.h`:99
+- Source: `include/sharding/raft_consensus_adapter.h`:131
 - Brief: Register callback for leader changes.
 - Parameters:
   - `callback` (std::function< void(const std::string &, const std::string &)>): Function to call when leader changes
 - Details: callback Function to call when leader changes
 
 #### `void onStateChange(std::function< void(ConsensusState, ConsensusState)> callback) override`
-- Source: `include/sharding/raft_consensus_adapter.h`:95
+- Source: `include/sharding/raft_consensus_adapter.h`:127
 - Brief: Register callback for state changes.
 - Parameters:
   - `callback` (std::function< void(ConsensusState, ConsensusState)>): Function to call when consensus state changes
 - Details: callback Function to call when consensus state changes
 
 #### `std::optional< uint64_t > propose(const std::string &operation, const nlohmann::json &data) override`
-- Source: `include/sharding/raft_consensus_adapter.h`:58
-- Brief: Propose.
+- Source: `include/sharding/raft_consensus_adapter.h`:77
+- Brief: Propose an operation and return its assigned index when commit is reported.
 - Parameters:
   - `operation` (const std::string &): Input parameter.
   - `data` (const nlohmann::json &): Input parameter.
-- Return: Return value.
-- Details: operation Input parameter. data Input parameter. Return value. Calls: isLeader(), dump(), getRaftState(), getLog(), getLastLogIndex(), spdlog::error(), what().
+- Return: Actual appended index on reported quorum commit, or std::nullopt on failure. Rejected reserved operations are not appended. Other failures do not prove the operation can never commit after a leadership change.
+- Details: Propose. operation Operation name encoded in the command. CONFIG_JOINT and CONFIG_NEW are reserved for unavailable membership changes and rejected. data Operation payload encoded in the command. Actual appended index on reported quorum commit, or std::nullopt on failure. Rejected reserved operations are not appended. Other failures do not prove the operation can never commit after a leadership change. This call may block in the Raft replication callback. It does not itself establish durable network replication or end-to-end transaction guarantees. operation Input parameter. data Input parameter. Return value. Calls: isLeader(), dump(), getRaftState(), getLog(), getLastLogIndex(), spdlog::error(), what().
 
 #### `std::vector< ConsensusLogEntry > readLog(uint64_t start_index, std::optional< uint64_t > end_index=std::nullopt) override`
-- Source: `include/sharding/raft_consensus_adapter.h`:68
+- Source: `include/sharding/raft_consensus_adapter.h`:87
 - Brief: Read Log.
 - Parameters:
   - `start_index` (uint64_t): Input parameter.
@@ -25117,15 +25872,15 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: start_index Input parameter. end_index Input parameter. Return value. Calls: getRaftState(), getLog(), value_or(), getLastLogIndex(), getCommitIndex(), getEntries(), reserve(), size().
 
 #### `bool removeNode(const std::string &node_id) override`
-- Source: `include/sharding/raft_consensus_adapter.h`:81
-- Brief: Remove Node.
+- Source: `include/sharding/raft_consensus_adapter.h`:113
+- Brief: Reject removing a voter until durable replicated reconfiguration exists.
 - Parameters:
-  - `node_id` (const std::string &): Identifier of the node.
-- Return: True when the operation succeeds.
-- Details: node_id Identifier of the node. True when the operation succeeds. Calls: isLeader(), spdlog::warn(), spdlog::error(), lock(), std::find(), begin(), end(), what().
+  - `node_id` (const std::string &): Requested node ID to remove.
+- Return: Always false; logs the unavailable operation without changing state.
+- Details: node_id Requested node ID to remove. Always false; logs the unavailable operation without changing state. This intentional fail-closed restriction applies even to leaders.
 
 #### `bool restoreSnapshot(const nlohmann::json &snapshot_data) override`
-- Source: `include/sharding/raft_consensus_adapter.h`:86
+- Source: `include/sharding/raft_consensus_adapter.h`:118
 - Brief: Restore Snapshot.
 - Parameters:
   - `snapshot_data` (const nlohmann::json &): Input parameter.
@@ -25133,20 +25888,20 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: snapshot_data Input parameter. True when the operation succeeds. Calls: is_null(), empty(), spdlog::error(), contains(), both_locks(), getRaftState(), becomeFollower(), lock().
 
 #### `bool start() override`
-- Source: `include/sharding/raft_consensus_adapter.h`:51
+- Source: `include/sharding/raft_consensus_adapter.h`:59
 - Brief: Start.
 - Parameters: none
 - Return: True when the operation succeeds.
 - Details: True when the operation succeeds. Calls: spdlog::error(), what().
 
 #### `void stop() override`
-- Source: `include/sharding/raft_consensus_adapter.h`:52
+- Source: `include/sharding/raft_consensus_adapter.h`:60
 - Brief: Stop.
 - Parameters: none
 - Details: Implements stop without additional internal calls.
 
 #### `bool takeSnapshot(const nlohmann::json &snapshot_data) override`
-- Source: `include/sharding/raft_consensus_adapter.h`:85
+- Source: `include/sharding/raft_consensus_adapter.h`:117
 - Brief: Take Snapshot.
 - Parameters:
   - `snapshot_data` (const nlohmann::json &): Input parameter.
@@ -25154,7 +25909,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: snapshot_data Input parameter. True when the operation succeeds. Calls: spdlog::warn(), getRaftState(), getLog(), getCommitIndex(), getCurrentTerm(), lock(), spdlog::info().
 
 #### `bool transferLeadership(const std::string &target_node_id) override`
-- Source: `include/sharding/raft_consensus_adapter.h`:83
+- Source: `include/sharding/raft_consensus_adapter.h`:115
 - Brief: Transfer Leadership.
 - Parameters:
   - `target_node_id` (const std::string &): Identifier of the target node.
@@ -25162,7 +25917,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: target_node_id Identifier of the target node. True when the operation succeeds. Calls: isLeader(), spdlog::warn(), lock(), std::find(), begin(), end(), spdlog::error(), propose().
 
 #### `bool waitForCommit(uint64_t log_index, std::chrono::milliseconds timeout) override`
-- Source: `include/sharding/raft_consensus_adapter.h`:63
+- Source: `include/sharding/raft_consensus_adapter.h`:82
 - Brief: Wait For Commit.
 - Parameters:
   - `log_index` (uint64_t): Input parameter.
@@ -25175,21 +25930,167 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Brief: Stop running Raft instance during destruction.
 - Parameters: none
 
-### themisdb::sharding::RaftLog
+### themisdb::sharding::RaftDbStateMachine
 
-#### `RaftLog()`
-- Source: `include/sharding/raft_log.h`:95
-- Brief: Construct empty Raft log with commit index 0.
+#### `RaftDbStateMachine(std::shared_ptr< themis::RocksDBWrapper > storage, std::shared_ptr< themis::SecondaryIndexManager > secondary_index, Config config)`
+- Source: `include/sharding/raft_db_state_machine.h`:126
+- Brief: Construct an apply component for one shard's local DB.
+- Parameters:
+  - `storage` (std::shared_ptr< themis::RocksDBWrapper >): Openable RocksDB wrapper retained for this object's lifetime.
+  - `secondary_index` (std::shared_ptr< themis::SecondaryIndexManager >): Index manager bound to the same storage instance.
+  - `config` (Config): Shard and shared database-generation identity.
+- Throws:
+  - std::invalid_argument: if dependencies or identities are invalid, or the index manager is bound to a different storage wrapper.
+- Details: storage Openable RocksDB wrapper retained for this object's lifetime. secondary_index Index manager bound to the same storage instance. config Shard and shared database-generation identity. std::invalid_argument if dependencies or identities are invalid, or the index manager is bound to a different storage wrapper. The wrapper identity is checked before any DB operation. Both dependencies are retained for the state machine's lifetime; the wrapper must not be moved while the manager uses it.
+
+#### `Result applyCommittedEntries(const RaftLog &raft_log)`
+- Source: `include/sharding/raft_db_state_machine.h`:185
+- Brief: Apply the committed Raft prefix not yet reflected in the database.
+- Parameters:
+  - `raft_log` (const RaftLog &): Raft log containing the durable commit index and entries.
+- Return: READY when already caught up, APPLIED after advancing the watermark, or the first rejection/storage error. Entries above the commit index are never applied; missing committed entries fail closed. Unsupported or invalid command types stop the drain without advancing the watermark past that entry. A non-genesis watermark must match the retained entry's term and command digest. A missing or inaccessible boundary, including a compacted one, fails closed. A volatile or unhealthy Raft journal is rejected before replay, including when the database is at genesis or already caught up.
+- Details: raft_log Raft log containing the durable commit index and entries. READY when already caught up, APPLIED after advancing the watermark, or the first rejection/storage error. Entries above the commit index are never applied; missing committed entries fail closed. Unsupported or invalid command types stop the drain without advancing the watermark past that entry. A non-genesis watermark must match the retained entry's term and command digest. A missing or inaccessible boundary, including a compacted one, fails closed. A volatile or unhealthy Raft journal is rejected before replay, including when the database is at genesis or already caught up. Each entry is committed atomically with its database mutation and watermark. If a later entry fails, earlier entries remain applied and the next call resumes from the persisted watermark. A commit-index advance after this call samples the index is handled by the next call. The caller must coordinate snapshot installation and log compaction with replay; a snapshot boundary alone does not prove DB consistency. Journal health is sampled, not held locked across database I/O; external journal mutation and loss remain the caller's responsibility.
+
+#### `Result applyCommittedEntry(const LogEntry &entry)`
+- Source: `include/sharding/raft_db_state_machine.h`:162
+- Brief: Apply one recognized, already-committed command with its Raft position.
+- Parameters:
+  - `entry` (const LogEntry &): Committed entity/owner command, DomainKey-bound owner read barrier, or same-group 2PC decision; index and term must be non-zero.
+- Return: APPLIED on durable success, ALREADY_APPLIED for the exact latest replay, or a rejection/storage error. The mutation, index updates, and watermark are committed in one synchronous-WAL transaction. Invalid, foreign-group, and unsupported commands are rejected.
+- Details: entry Committed entity/owner command, DomainKey-bound owner read barrier, or same-group 2PC decision; index and term must be non-zero. APPLIED on durable success, ALREADY_APPLIED for the exact latest replay, or a rejection/storage error. The mutation, index updates, and watermark are committed in one synchronous-WAL transaction. Invalid, foreign-group, and unsupported commands are rejected. Calls are serialized per instance. The caller must ensure no other component mutates this database outside the same committed log.
+
+#### `Result applyCommittedEntryLocked(const LogEntry &entry)`
+- Source: `include/sharding/raft_db_state_machine.h`:269
+- Brief: n/a
+- Parameters:
+  - `entry` (const LogEntry &): n/a
+
+#### `std::string encodeEntityDeleteCommand(std::string_view table, std::string_view primary_key)`
+- Source: `include/sharding/raft_db_state_machine.h`:262
+- Brief: Encode one entity DELETE command for Raft replication.
+- Parameters:
+  - `table` (std::string_view): Non-empty relational table name.
+  - `primary_key` (std::string_view): Non-empty entity primary key.
+- Return: Versioned command bytes.
+- Throws:
+  - std::invalid_argument: for empty identifiers or a command larger than the Raft per-command limit.
+- Details: table Non-empty relational table name. primary_key Non-empty entity primary key. Versioned command bytes. std::invalid_argument for empty identifiers or a command larger than the Raft per-command limit.
+
+#### `std::string encodeEntityPutCommand(std::string_view table, std::string_view primary_key, std::string_view entity_json)`
+- Source: `include/sharding/raft_db_state_machine.h`:249
+- Brief: Encode one entity PUT command for Raft replication.
+- Parameters:
+  - `table` (std::string_view): Non-empty relational table name.
+  - `primary_key` (std::string_view): Non-empty entity primary key.
+  - `entity_json` (std::string_view): JSON object representing the entity fields.
+- Return: Versioned command bytes.
+- Throws:
+  - std::invalid_argument: for empty identifiers, invalid JSON, or a command larger than the Raft per-command limit.
+- Details: table Non-empty relational table name. primary_key Non-empty entity primary key. entity_json JSON object representing the entity fields. Versioned command bytes. std::invalid_argument for empty identifiers, invalid JSON, or a command larger than the Raft per-command limit.
+
+#### `std::string encodeOwnerReadBarrierCommand(std::string_view group_id, const OwnerKey &key)`
+- Source: `include/sharding/raft_db_state_machine.h`:237
+- Brief: Encode a DomainKey-bound no-op committed read barrier.
+- Parameters:
+  - `group_id` (std::string_view): Logical Raft group whose committed owner state is read.
+  - `key` (const OwnerKey &): Mandatory tenant, domain and lowercase base-model SHA-256.
+- Return: Versioned command bytes that advance the DB watermark without changing owner state. The key is included for command-level auditability and is validated by every applying replica.
+- Throws:
+  - std::invalid_argument: if the group ID or key is invalid, or the command exceeds the Raft per-command size limit.
+- Details: group_id Logical Raft group whose committed owner state is read. key Mandatory tenant, domain and lowercase base-model SHA-256. Versioned command bytes that advance the DB watermark without changing owner state. The key is included for command-level auditability and is validated by every applying replica. std::invalid_argument if the group ID or key is invalid, or the command exceeds the Raft per-command size limit. Only RaftShardManager's quorum-read operation turns this command into a quorum-confirmed read; applying it locally proves no quorum.
+
+#### `std::string encodeOwnerTransitionCommand(std::string_view group_id, const OwnerKey &key, uint64_t expected_epoch, std::string_view expected_owner, std::string_view new_owner)`
+- Source: `include/sharding/raft_db_state_machine.h`:221
+- Brief: Encode a compare-and-swap owner transition for the target group.
+- Parameters:
+  - `group_id` (std::string_view): Logical Raft group whose DB applies the command.
+  - `key` (const OwnerKey &): Mandatory tenant/domain/base-model identity.
+  - `expected_epoch` (uint64_t): Current epoch; zero denotes unowned genesis.
+  - `expected_owner` (std::string_view): Empty at genesis, otherwise the current owner.
+  - `new_owner` (std::string_view): Non-empty new owner; may equal the previous owner.
+- Return: Versioned command bytes. A match advances epoch by one; a stale command is recorded without changing the owner or epoch. An exact byte retry of the latest successful transition is a duplicate.
+- Throws:
+  - std::invalid_argument: for invalid identities or exhausted epoch.
+- Details: group_id Logical Raft group whose DB applies the command. key Mandatory tenant/domain/base-model identity. expected_epoch Current epoch; zero denotes unowned genesis. expected_owner Empty at genesis, otherwise the current owner. new_owner Non-empty new owner; may equal the previous owner. Versioned command bytes. A match advances epoch by one; a stale command is recorded without changing the owner or epoch. An exact byte retry of the latest successful transition is a duplicate. std::invalid_argument for invalid identities or exhausted epoch. This codec does not propose a command, authenticate a principal, establish an authority group, or fence training/publication. The last outcome is not a request-ID history. Identities compare as exact UTF-8 bytes and must not contain ASCII control characters.
+
+#### `Result getAppliedWatermark() const`
+- Source: `include/sharding/raft_db_state_machine.h`:193
+- Brief: Read the persisted database applied watermark.
+- Parameters: none
+- Return: READY with the watermark, REJECTED if genesis is absent or the configured generation differs, or STORAGE_ERROR for corrupt or unreadable persisted state.
+- Details: READY with the watermark, REJECTED if genesis is absent or the configured generation differs, or STORAGE_ERROR for corrupt or unreadable persisted state.
+
+#### `Result getAppliedWatermarkLocked(std::string *command_digest=nullptr) const`
+- Source: `include/sharding/raft_db_state_machine.h`:270
+- Brief: n/a
+- Parameters:
+  - `command_digest` (std::string *): n/a
+
+#### `OwnerReadResult getOwnerState(const OwnerKey &key) const`
+- Source: `include/sharding/raft_db_state_machine.h`:203
+- Brief: Read a local owner projection and DB watermark from one snapshot.
+- Parameters:
+  - `key` (const OwnerKey &): Mandatory tenant, domain and lowercase base-model SHA-256.
+- Return: READY with an optional owner and watermark, or an explicit error.
+- Details: key Mandatory tenant, domain and lowercase base-model SHA-256. READY with an optional owner and watermark, or an explicit error. Absence means no command has been applied for the key. This read is not a quorum read, lease, authorization, or proof of global owner uniqueness. Training and publication do not enforce it.
+
+#### `const std::string & getShardId() const noexcept`
+- Source: `include/sharding/raft_db_state_machine.h`:138
+- Brief: Read the logical Raft group configured for this state machine.
+- Parameters: none
+- Return: The configured shard/group ID; the reference remains valid while this state machine remains alive.
+- Details: The configured shard/group ID; the reference remains valid while this state machine remains alive. This identifies the Raft group only; it does not validate database ownership or provide a database-generation mapping.
+
+#### `Result initializeEmptyDatabase()`
+- Source: `include/sharding/raft_db_state_machine.h`:149
+- Brief: Persist genesis metadata only when the database contains no keys.
+- Parameters: none
+- Return: READY if initialized or already at the same genesis with no other keys; otherwise a rejection/storage error without changing data.
+- Details: READY if initialized or already at the same genesis with no other keys; otherwise a rejection/storage error without changing data. Call during exclusive startup before ordinary database writes begin; other writers must remain excluded throughout the scan and commit.
+
+#### `Result initializeEmptyDatabaseLocked()`
+- Source: `include/sharding/raft_db_state_machine.h`:268
+- Brief: n/a
 - Parameters: none
 
+#### `std::string watermarkKey() const`
+- Source: `include/sharding/raft_db_state_machine.h`:267
+- Brief: n/a
+- Parameters: none
+
+### themisdb::sharding::RaftDbStateMachine::Result
+
+#### `bool successful() const noexcept`
+- Source: `include/sharding/raft_db_state_machine.h`:78
+- Brief: Check whether the operation completed or was already complete.
+- Parameters: none
+- Return: True for READY, APPLIED, or ALREADY_APPLIED; false for failures.
+- Details: True for READY, APPLIED, or ALREADY_APPLIED; false for failures.
+
+### themisdb::sharding::RaftLog
+
 #### `RaftLog(const RaftLog &)=delete`
-- Source: `include/sharding/raft_log.h`:99
+- Source: `include/sharding/raft_log.h`:120
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const RaftLog &): n/a
 
+#### `RaftLog(const std::string &persistence_path={})`
+- Source: `include/sharding/raft_log.h`:116
+- Brief: Construct an empty or recovered Raft log.
+- Parameters:
+  - `persistence_path` (const std::string &): Optional journal path; empty selects volatile mode.
+- Throws:
+  - std::runtime_error: If the journal is corrupt, inaccessible, or already owned.
+- Details: persistence_path Optional journal path; empty selects volatile mode. std::runtime_error If the journal is corrupt, inaccessible, or already owned.
+
+#### `void acquirePersistenceLock()`
+- Source: `include/sharding/raft_log.h`:330
+- Brief: n/a
+- Parameters: none
+
 #### `uint64_t append(const LogEntry &entry)`
-- Source: `include/sharding/raft_log.h`:107
+- Source: `include/sharding/raft_log.h`:128
 - Brief: Append a new entry to the log.
 - Parameters:
   - `entry` (const LogEntry &): Input parameter.
@@ -25198,36 +26099,69 @@ Related_Milestone: DOC-WEEKLY-2026-W44
   - std::runtime_error: if an error occurs.
 - Details: Append. entry The log entry to append The index at which the entry was appended entry Input parameter. Return value. std::runtime_error if an error occurs. Calls: lock(), getConsensusTimeout(), try_lock_for(), std::to_string(), count(), spdlog::error().
 
+#### `void appendDurableRecord(const std::string &payload)`
+- Source: `include/sharding/raft_log.h`:308
+- Brief: n/a
+- Parameters:
+  - `payload` (const std::string &): n/a
+
+#### `std::optional< std::pair< LogEntry, uint64_t > > appendProposal(uint64_t term, const std::string &command)`
+- Source: `include/sharding/raft_log.h`:304
+- Brief: Append a distinct proposal after the current log tail.
+- Parameters:
+  - `term` (uint64_t): Current leader term assigned to a new entry.
+  - `command` (const std::string &): Serialized command. Identical command bytes still represent distinct proposals and receive distinct log indices.
+- Return: The appended entry and its preceding log term, or no value when a current-term append would violate term ordering.
+- Throws:
+  - std::runtime_error: If the log lock times out or durable append fails.
+- Details: term Current leader term assigned to a new entry. command Serialized command. Identical command bytes still represent distinct proposals and receive distinct log indices. The appended entry and its preceding log term, or no value when a current-term append would violate term ordering. std::runtime_error If the log lock times out or durable append fails. Earlier uncommitted entries are retained. The caller must replicate the full prefix and may advance commit only after a current-term entry has durable acknowledgements from a quorum.
+
 #### `void clear()`
-- Source: `include/sharding/raft_log.h`:191
-- Brief: Clear the entire log (for testing).
+- Source: `include/sharding/raft_log.h`:249
+- Brief: Clear an in-memory log for tests.
 - Parameters: none
-- Details: Clear. Resets commit index and snapshot anchor metadata to zero. Calls: lock().
+- Throws:
+  - std::runtime_error: When persistence is configured.
+- Details: Clear. Persistent journals reject this operation because clearing only memory would diverge from restart state. std::runtime_error When persistence is configured. Calls: lock().
+
+#### `void compactJournal()`
+- Source: `include/sharding/raft_log.h`:310
+- Brief: n/a
+- Parameters: none
 
 #### `void compactUpTo(uint64_t snapshot_index, uint64_t snapshot_term)`
-- Source: `include/sharding/raft_log.h`:204
+- Source: `include/sharding/raft_log.h`:263
 - Brief: Compact (discard) committed entries up to and including snapshot_index.
 - Parameters:
   - `snapshot_index` (uint64_t): Input parameter.
   - `snapshot_term` (uint64_t): Input parameter.
-- Details: Compact Up To. Entries at or below snapshot_index are subsumed by the snapshot and can be safely removed from the in-memory map to reclaim memory. The snapshot index and term recorded via setSnapshotMeta() serve as the virtual "entry 0" anchor so that hasEntry(snapshot_index, snapshot_term) returns true. snapshot_index Highest index covered by the snapshot snapshot_term Term of the entry at snapshot_index snapshot_index Input parameter. snapshot_term Input parameter. Calls: lock(), spdlog::error(), upper_bound(), erase(), begin().
+- Throws:
+  - std::runtime_error: In persistent mode if the boundary is invalid or cannot be synced.
+- Details: Compact Up To. Entries at or below snapshot_index are subsumed by the snapshot and can be safely removed from the in-memory map to reclaim memory. The snapshot index and term recorded via setSnapshotMeta() serve as the virtual "entry 0" anchor so that hasEntry(snapshot_index, snapshot_term) returns true. snapshot_index Highest index covered by the snapshot snapshot_term Term of the entry at snapshot_index std::runtime_error In persistent mode if the boundary is invalid or cannot be synced. snapshot_index Input parameter. snapshot_term Input parameter. Calls: lock(), spdlog::error(), upper_bound(), erase(), begin().
 
 #### `size_t estimatedSizeBytes() const`
-- Source: `include/sharding/raft_log.h`:184
+- Source: `include/sharding/raft_log.h`:214
 - Brief: Estimate the current in-memory log size in bytes.
 - Parameters: none
 - Return: Estimated size in bytes
 - Details: Approximates each entry's size as the command length plus fixed overhead. Used by RaftSnapshotManager to decide when to compact. Estimated size in bytes
 
 #### `uint64_t getCommitIndex() const`
-- Source: `include/sharding/raft_log.h`:156
+- Source: `include/sharding/raft_log.h`:179
 - Brief: Get the current commit index.
 - Parameters: none
 - Return: The commit index
 - Details: The commit index
 
+#### `std::optional< uint64_t > getCommitIndexChecked() const`
+- Source: `include/sharding/raft_log.h`:186
+- Brief: Read the current commit index without hiding lock timeouts.
+- Parameters: none
+- Return: The commit index, or std::nullopt when the log lock cannot be acquired before the configured consensus timeout.
+- Details: The commit index, or std::nullopt when the log lock cannot be acquired before the configured consensus timeout.
+
 #### `std::vector< LogEntry > getEntries(uint64_t start_index, uint64_t end_index) const`
-- Source: `include/sharding/raft_log.h`:122
+- Source: `include/sharding/raft_log.h`:143
 - Brief: Get a range of log entries.
 - Parameters:
   - `start_index` (uint64_t): Start index (inclusive, 1-indexed)
@@ -25236,43 +26170,57 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: start_index Start index (inclusive, 1-indexed) end_index End index (inclusive) Vector of log entries in the range
 
 #### `std::optional< LogEntry > getEntry(uint64_t index) const`
-- Source: `include/sharding/raft_log.h`:114
+- Source: `include/sharding/raft_log.h`:135
 - Brief: Get a single log entry at the specified index.
 - Parameters:
   - `index` (uint64_t): The log index (1-indexed)
 - Return: The log entry if it exists, std::nullopt otherwise
 - Details: index The log index (1-indexed) The log entry if it exists, std::nullopt otherwise
 
+#### `std::pair< uint64_t, std::string > getHardState() const`
+- Source: `include/sharding/raft_log.h`:234
+- Brief: Read the most recently persisted Raft term and vote.
+- Parameters: none
+- Return: Pair of current term and candidate voted for in that term.
+- Details: Pair of current term and candidate voted for in that term.
+
 #### `uint64_t getLastLogIndex() const`
-- Source: `include/sharding/raft_log.h`:162
+- Source: `include/sharding/raft_log.h`:192
 - Brief: Get the index of the last log entry.
 - Parameters: none
 - Return: The last log index, or 0 if log is empty
 - Details: The last log index, or 0 if log is empty
 
 #### `uint64_t getLastLogTerm() const`
-- Source: `include/sharding/raft_log.h`:168
+- Source: `include/sharding/raft_log.h`:198
 - Brief: Get the term of the last log entry.
 - Parameters: none
 - Return: The last log term, or 0 if log is empty
 - Details: The last log term, or 0 if log is empty
 
 #### `uint64_t getSnapshotIndex() const`
-- Source: `include/sharding/raft_log.h`:221
+- Source: `include/sharding/raft_log.h`:281
 - Brief: Get the last snapshot index.
 - Parameters: none
 - Return: Snapshot index (0 if no snapshot has been taken)
 - Details: Snapshot index (0 if no snapshot has been taken)
 
 #### `uint64_t getSnapshotTerm() const`
-- Source: `include/sharding/raft_log.h`:227
+- Source: `include/sharding/raft_log.h`:287
 - Brief: Get the last snapshot term.
 - Parameters: none
 - Return: Snapshot term (0 if no snapshot has been taken)
 - Details: Snapshot term (0 if no snapshot has been taken)
 
+#### `bool hasDurableJournal() const noexcept`
+- Source: `include/sharding/raft_log.h`:226
+- Brief: Report whether the log is backed by a durable journal.
+- Parameters: none
+- Return: True when a persistence path is configured.
+- Details: True when a persistence path is configured.
+
 #### `bool hasEntry(uint64_t index, uint64_t term) const`
-- Source: `include/sharding/raft_log.h`:130
+- Source: `include/sharding/raft_log.h`:151
 - Brief: Check if the log contains an entry at the given index with the given term.
 - Parameters:
   - `index` (uint64_t): The log index to check
@@ -25280,94 +26228,175 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Return: True if log[index].term == term, false otherwise
 - Details: index The log index to check term The expected term True if log[index].term == term, false otherwise
 
+#### `void installSnapshotLocked(uint64_t snapshot_index, uint64_t snapshot_term, uint64_t hard_state_term, const std::string &hard_state_vote, bool hard_state_present)`
+- Source: `include/sharding/raft_log.h`:311
+- Brief: n/a
+- Parameters:
+  - `snapshot_index` (uint64_t): n/a
+  - `snapshot_term` (uint64_t): n/a
+  - `hard_state_term` (uint64_t): n/a
+  - `hard_state_vote` (const std::string &): n/a
+  - `hard_state_present` (bool): n/a
+
+#### `void installSnapshotWithHardState(uint64_t snapshot_index, uint64_t snapshot_term, uint64_t hard_state_term, const std::string &hard_state_vote)`
+- Source: `include/sharding/raft_log.h`:317
+- Brief: n/a
+- Parameters:
+  - `snapshot_index` (uint64_t): n/a
+  - `snapshot_term` (uint64_t): n/a
+  - `hard_state_term` (uint64_t): n/a
+  - `hard_state_vote` (const std::string &): n/a
+
+#### `bool isPersistenceHealthy() const`
+- Source: `include/sharding/raft_log.h`:220
+- Brief: Report whether Raft log operations may continue.
+- Parameters: none
+- Return: True for volatile mode or a healthy journal; false after a persistence error.
+- Details: True for volatile mode or a healthy journal; false after a persistence error.
+
 #### `RaftLog & operator=(const RaftLog &)=delete`
-- Source: `include/sharding/raft_log.h`:100
+- Source: `include/sharding/raft_log.h`:121
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const RaftLog &): n/a
 
+#### `void persistHardState(uint64_t term, const std::string &voted_for)`
+- Source: `include/sharding/raft_log.h`:242
+- Brief: Persist a Raft term/vote update before exposing it to protocol callers.
+- Parameters:
+  - `term` (uint64_t): New current term.
+  - `voted_for` (const std::string &): Candidate ID, or empty when no vote has been cast.
+- Throws:
+  - std::runtime_error: If the configured journal cannot be durably updated.
+- Details: term New current term. voted_for Candidate ID, or empty when no vote has been cast. std::runtime_error If the configured journal cannot be durably updated.
+
+#### `void persistJournalState(const std::map< uint64_t, LogEntry > &log, uint64_t commit_index, uint64_t snapshot_index, uint64_t snapshot_term, bool hard_state_present, uint64_t hard_state_term, const std::string &hard_state_vote)`
+- Source: `include/sharding/raft_log.h`:322
+- Brief: n/a
+- Parameters:
+  - `log` (const std::map< uint64_t, LogEntry > &): n/a
+  - `commit_index` (uint64_t): n/a
+  - `snapshot_index` (uint64_t): n/a
+  - `snapshot_term` (uint64_t): n/a
+  - `hard_state_present` (bool): n/a
+  - `hard_state_term` (uint64_t): n/a
+  - `hard_state_vote` (const std::string &): n/a
+
+#### `void releasePersistenceLock() noexcept`
+- Source: `include/sharding/raft_log.h`:331
+- Brief: n/a
+- Parameters: none
+
+#### `void replayJournal()`
+- Source: `include/sharding/raft_log.h`:309
+- Brief: n/a
+- Parameters: none
+
 #### `void setCommitIndex(uint64_t index)`
-- Source: `include/sharding/raft_log.h`:150
+- Source: `include/sharding/raft_log.h`:173
 - Brief: Set the commit index.
 - Parameters:
   - `index` (uint64_t): Input parameter.
-- Details: Set Commit Index. The commit index is the highest log entry known to be committed. Committed entries are safe to apply to the state machine. index The new commit index index Input parameter. Calls: lock(), getConsensusTimeout(), try_lock_for(), spdlog::error(), count(), spdlog::warn(), empty(), rbegin().
+- Throws:
+  - std::runtime_error: In persistent mode if the index is invalid, times out, or cannot be synced.
+- Details: Set Commit Index. The commit index is the highest log entry known to be committed. Committed entries are safe to apply to the state machine. index The new commit index std::runtime_error In persistent mode if the index is invalid, times out, or cannot be synced. index Input parameter. Calls: lock(), getConsensusTimeout(), try_lock_for(), spdlog::error(), count(), spdlog::warn(), empty(), rbegin().
 
 #### `void setSnapshotMeta(uint64_t index, uint64_t term)`
-- Source: `include/sharding/raft_log.h`:215
+- Source: `include/sharding/raft_log.h`:275
 - Brief: Record the last snapshot's index and term.
 - Parameters:
   - `index` (uint64_t): Input parameter.
   - `term` (uint64_t): Input parameter.
-- Details: Set Snapshot Meta. Called after a snapshot has been persisted so that the log can answer prevLogIndex/prevLogTerm queries even after entries have been discarded. index Snapshot index term Snapshot term index Input parameter. term Input parameter. Calls: lock().
+- Throws:
+  - std::runtime_error: In persistent mode if the boundary does not match committed log data or cannot be synced.
+- Details: Set Snapshot Meta. Called after a snapshot has been persisted so that the log can answer prevLogIndex/prevLogTerm queries even after entries have been discarded. index Snapshot index term Snapshot term std::runtime_error In persistent mode if the boundary does not match committed log data or cannot be synced. index Input parameter. term Input parameter. Calls: lock().
 
 #### `size_t size() const`
-- Source: `include/sharding/raft_log.h`:174
+- Source: `include/sharding/raft_log.h`:204
 - Brief: Get the total number of entries in the log.
 - Parameters: none
 - Return: Number of log entries
 - Details: Number of log entries
 
 #### `void truncateFrom(uint64_t index)`
-- Source: `include/sharding/raft_log.h`:140
+- Source: `include/sharding/raft_log.h`:162
 - Brief: Truncate the log from the given index onward.
 - Parameters:
   - `index` (uint64_t): Input parameter.
-- Details: Truncate From. Used when a follower detects a conflict with the leader's log. All entries from index onward are deleted. index The index from which to truncate (inclusive) index Input parameter. Calls: lock(), getConsensusTimeout(), try_lock_for(), spdlog::error(), count(), lower_bound(), erase(), end().
+- Throws:
+  - std::runtime_error: In persistent mode for an invalid boundary, committed data, or journal sync failure.
+- Details: Truncate From. Used when a follower detects a conflict with the leader's log. All entries from index onward are deleted. index The index from which to truncate (inclusive) std::runtime_error In persistent mode for an invalid boundary, committed data, or journal sync failure. index Input parameter. Calls: lock(), getConsensusTimeout(), try_lock_for(), spdlog::error(), count(), lower_bound(), erase(), end().
 
-#### `~RaftLog()=default`
-- Source: `include/sharding/raft_log.h`:96
+#### `void validateRecoveredTerms() const`
+- Source: `include/sharding/raft_log.h`:307
+- Brief: n/a
+- Parameters: none
+
+#### `~RaftLog()`
+- Source: `include/sharding/raft_log.h`:117
 - Brief: n/a
 - Parameters: none
 
 ### themisdb::sharding::RaftShardManager
 
 #### `RaftShardManager(const Config &config)`
-- Source: `include/sharding/raft_shard_manager.h`:74
+- Source: `include/sharding/raft_shard_manager.h`:129
 - Brief: Construct manager for per-shard Raft instances.
 - Parameters:
   - `config` (const Config &): Base per-shard configuration.
 - Details: config Base per-shard configuration.
 
 #### `RaftShardManager(const RaftShardManager &)=delete`
-- Source: `include/sharding/raft_shard_manager.h`:80
+- Source: `include/sharding/raft_shard_manager.h`:135
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const RaftShardManager &): n/a
 
 #### `RaftConsensus::Config createRaftConfig(const std::string &shard_id, const std::vector< std::string > &replica_ids)`
-- Source: `include/sharding/raft_shard_manager.h`:182
+- Source: `include/sharding/raft_shard_manager.h`:301
 - Brief: Create Raft configuration for a shard.
 - Parameters:
   - `shard_id` (const std::string &): Identifier of the shard.
   - `replica_ids` (const std::vector< std::string > &): Input parameter.
 - Return: Fully populated RaftConsensus configuration for shard.
-- Details: Create Raft Config. shard_id Shard identifier used as local node ID. replica_ids Replica set for shard consensus group. Fully populated RaftConsensus configuration for shard. shard_id Identifier of the shard. replica_ids Input parameter. Return value. Implements createRaftConfig without additional internal calls.
+- Details: Create Raft Config. shard_id Logical Raft group identifier. replica_ids Unique member node IDs including the configured local node. Fully populated RaftConsensus configuration for shard. shard_id Identifier of the shard. replica_ids Input parameter. Return value. Implements createRaftConfig without additional internal calls.
+
+#### `std::shared_ptr< themis::sharding::RaftTwoPhaseCommitDecisionStore > createTwoPhaseCommitDecisionStore(const std::string &shard_id, const RaftSnapshotManager &snapshot_manager) const`
+- Source: `include/sharding/raft_shard_manager.h`:258
+- Brief: Create the shared 2PC decision adapter for a managed shard.
+- Parameters:
+  - `shard_id` (const std::string &): Logical Raft group ID; also used as the decision-store group ID.
+  - `snapshot_manager` (const RaftSnapshotManager &): Snapshot storage used to restore any installed decision state.
+- Return: A decision store retaining the shard's Raft instance.
+- Throws:
+  - std::invalid_argument: if the shard has no managed Raft instance.
+  - std::runtime_error: if its installed snapshot cannot be restored.
+- Details: shard_id Logical Raft group ID; also used as the decision-store group ID. snapshot_manager Snapshot storage used to restore any installed decision state. A decision store retaining the shard's Raft instance. std::invalid_argument if the shard has no managed Raft instance. std::runtime_error if its installed snapshot cannot be restored. Callers should share the returned store among coordinators using this group so each observes the same restored in-memory decision state. The manager weakly tracks this instance for later snapshot refresh; it does not extend the store's lifetime.
 
 #### `std::map< std::string, ShardRaftInfo > getAllShardRaftInfo() const`
-- Source: `include/sharding/raft_shard_manager.h`:146
+- Source: `include/sharding/raft_shard_manager.h`:204
 - Brief: Get Raft info for all shards.
 - Parameters: none
 - Return: Map of shard_id to Raft info
 - Details: Map of shard_id to Raft info
 
 #### `const Config & getConfig() const`
-- Source: `include/sharding/raft_shard_manager.h`:167
+- Source: `include/sharding/raft_shard_manager.h`:282
 - Brief: Get configuration.
 - Parameters: none
 - Return: Immutable manager configuration snapshot.
 - Details: Immutable manager configuration snapshot.
 
 #### `std::shared_ptr< RaftConsensus > getRaftInstance(const std::string &shard_id) const`
-- Source: `include/sharding/raft_shard_manager.h`:161
-- Brief: Get the Raft consensus instance for a shard For advanced operations (testing, debugging).
+- Source: `include/sharding/raft_shard_manager.h`:223
+- Brief: Obtain shared access to a shard's local Raft consensus instance.
 - Parameters:
-  - `shard_id` (const std::string &): Shard identifier
-- Return: Raft consensus instance or nullptr
-- Details: shard_id Shard identifier Raft consensus instance or nullptr
+  - `shard_id` (const std::string &): Logical Raft group identifier.
+- Return: Shared local consensus instance, or nullptr if the group is absent.
+- Details: shard_id Logical Raft group identifier. Shared local consensus instance, or nullptr if the group is absent. Typed adapters such as RaftTwoPhaseCommitDecisionStore use this handle to attach group-specific state. It does not route requests to a remote leader; each operation must still validate local authority. Shared ownership keeps the object alive, but does not keep a removed group registered or running.
 
 #### `std::string getShardLeader(const std::string &shard_id) const`
-- Source: `include/sharding/raft_shard_manager.h`:124
+- Source: `include/sharding/raft_shard_manager.h`:182
 - Brief: Get the leader shard ID for a given shard.
 - Parameters:
   - `shard_id` (const std::string &): Shard identifier
@@ -25375,7 +26404,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: shard_id Shard identifier Leader shard ID, or empty if unknown
 
 #### `std::optional< ShardRaftInfo > getShardRaftInfo(const std::string &shard_id) const`
-- Source: `include/sharding/raft_shard_manager.h`:140
+- Source: `include/sharding/raft_shard_manager.h`:198
 - Brief: Get Raft info for a shard.
 - Parameters:
   - `shard_id` (const std::string &): Shard identifier
@@ -25383,7 +26412,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: shard_id Shard identifier Raft info if shard exists
 
 #### `bool hasQuorum(const std::string &shard_id) const`
-- Source: `include/sharding/raft_shard_manager.h`:153
+- Source: `include/sharding/raft_shard_manager.h`:211
 - Brief: Check if shard has quorum.
 - Parameters:
   - `shard_id` (const std::string &): Shard identifier
@@ -25391,16 +26420,16 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: shard_id Shard identifier true if shard has quorum
 
 #### `bool initializeShard(const std::string &shard_id, const std::vector< std::string > &replica_ids)`
-- Source: `include/sharding/raft_shard_manager.h`:90
+- Source: `include/sharding/raft_shard_manager.h`:148
 - Brief: Initialize Raft for a shard Creates a new Raft consensus instance for the shard.
 - Parameters:
   - `shard_id` (const std::string &): Identifier of the shard.
   - `replica_ids` (const std::vector< std::string > &): Input parameter.
 - Return: true if successful
-- Details: Initialize Shard. shard_id Shard identifier replica_ids List of replica shard IDs in Raft group true if successful shard_id Identifier of the shard. replica_ids Input parameter. True when the operation succeeds. Calls: lock(), find(), end(), spdlog::warn(), size(), spdlog::error(), createRaftConfig(), spdlog::info().
+- Details: Initialize Shard. shard_id Logical Raft group/shard identifier used as the manager key. replica_ids Unique member node IDs, including the local ID configured in node ID in the manager's nested Raft configuration. true if successful Empty IDs, duplicate members, or a membership that omits the configured local node are rejected; the group ID is not treated as a node ID. shard_id Identifier of the shard. replica_ids Input parameter. True when the operation succeeds. Calls: lock(), find(), end(), spdlog::warn(), size(), spdlog::error(), createRaftConfig(), spdlog::info().
 
 #### `bool isShardLeader(const std::string &shard_id) const`
-- Source: `include/sharding/raft_shard_manager.h`:117
+- Source: `include/sharding/raft_shard_manager.h`:175
 - Brief: Check if a shard is the leader.
 - Parameters:
   - `shard_id` (const std::string &): Shard identifier
@@ -25408,13 +26437,20 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: shard_id Shard identifier true if this node is leader for the shard
 
 #### `RaftShardManager & operator=(const RaftShardManager &)=delete`
-- Source: `include/sharding/raft_shard_manager.h`:81
+- Source: `include/sharding/raft_shard_manager.h`:136
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const RaftShardManager &): n/a
 
+#### `void populateAppliedWatermark(const std::string &shard_id, ShardRaftInfo &info) const`
+- Source: `include/sharding/raft_shard_manager.h`:303
+- Brief: n/a
+- Parameters:
+  - `shard_id` (const std::string &): n/a
+  - `info` (ShardRaftInfo &): n/a
+
 #### `std::future< bool > proposeWrite(const std::string &shard_id, const std::string &command)`
-- Source: `include/sharding/raft_shard_manager.h`:132
+- Source: `include/sharding/raft_shard_manager.h`:190
 - Brief: Propose a write to a shard (must be leader).
 - Parameters:
   - `shard_id` (const std::string &): Identifier of the shard.
@@ -25422,15 +26458,36 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Return: Future that resolves when committed or fails
 - Details: Propose Write. shard_id Shard identifier command Command to replicate via Raft log Future that resolves when committed or fails shard_id Identifier of the shard. command Input parameter. Return value. Calls: lock(), find(), end(), set_value(), get_future(), propose().
 
+#### `RaftDbStateMachine::OwnerReadResult readOwnerStateWithQuorum(const std::string &shard_id, const RaftDbStateMachine::OwnerKey &key)`
+- Source: `include/sharding/raft_shard_manager.h`:240
+- Brief: Read owner state after a quorum-committed barrier in one Raft group.
+- Parameters:
+  - `shard_id` (const std::string &): Registered group whose owner projection is queried.
+  - `key` (const RaftDbStateMachine::OwnerKey &): Mandatory tenant, domain and lowercase base-model SHA-256.
+- Return: READY with the owner projection and QUORUM_COMMITTED consistency only after the group commits a barrier and the DB watermark reaches that index. Missing groups/appliers, unavailable leadership/quorum, rejected keys, stale registrations and storage failures return an explicit failure.
+- Details: shard_id Registered group whose owner projection is queried. key Mandatory tenant, domain and lowercase base-model SHA-256. READY with the owner projection and QUORUM_COMMITTED consistency only after the group commits a barrier and the DB watermark reaches that index. Missing groups/appliers, unavailable leadership/quorum, rejected keys, stale registrations and storage failures return an explicit failure. This proves freshness only within shard_id. It does not establish that the group is the cluster's unique owner authority, authorize a caller, or fence training/publication. Callers must still use one configured authority group and validate the epoch at each use site.
+
 #### `void removeShard(const std::string &shard_id)`
-- Source: `include/sharding/raft_shard_manager.h`:97
+- Source: `include/sharding/raft_shard_manager.h`:155
 - Brief: Remove Raft instance for a shard.
 - Parameters:
   - `shard_id` (const std::string &): Identifier of the shard.
 - Details: Remove Shard. shard_id Shard identifier shard_id Identifier of the shard. Calls: lock(), find(), end(), stop(), erase(), spdlog::info().
 
+#### `std::size_t restoreActiveTwoPhaseCommitDecisionStores(const std::string &shard_id, const RaftSnapshot &snapshot) const`
+- Source: `include/sharding/raft_shard_manager.h`:274
+- Brief: Refresh every live 2PC decision store after snapshot journal installation.
+- Parameters:
+  - `shard_id` (const std::string &): Logical Raft group whose snapshot was installed.
+  - `snapshot` (const RaftSnapshot &): Verified snapshot whose boundary must equal the durable Raft anchor.
+- Return: Number of live decision-store instances refreshed; zero when none exist.
+- Throws:
+  - std::invalid_argument: if the group is not managed.
+  - std::runtime_error: if the installed boundary differs or a live store cannot restore the snapshot's decision extension.
+- Details: shard_id Logical Raft group whose snapshot was installed. snapshot Verified snapshot whose boundary must equal the durable Raft anchor. Number of live decision-store instances refreshed; zero when none exist. std::invalid_argument if the group is not managed. std::runtime_error if the installed boundary differs or a live store cannot restore the snapshot's decision extension. Call only after application restoration and RaftState::installSnapshotFromLeader() succeed. The method serializes with store creation so no active adapter misses the refresh.
+
 #### `bool startShard(const std::string &shard_id)`
-- Source: `include/sharding/raft_shard_manager.h`:104
+- Source: `include/sharding/raft_shard_manager.h`:162
 - Brief: Start Raft consensus for a shard.
 - Parameters:
   - `shard_id` (const std::string &): Identifier of the shard.
@@ -25438,66 +26495,117 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Start Shard. shard_id Shard identifier true if successful shard_id Identifier of the shard. True when the operation succeeds. Calls: lock(), find(), end(), spdlog::error(), start(), spdlog::info(), what().
 
 #### `void stopShard(const std::string &shard_id)`
-- Source: `include/sharding/raft_shard_manager.h`:110
+- Source: `include/sharding/raft_shard_manager.h`:168
 - Brief: Stop Raft consensus for a shard.
 - Parameters:
   - `shard_id` (const std::string &): Identifier of the shard.
 - Details: Stop Shard. shard_id Shard identifier shard_id Identifier of the shard. Calls: lock(), find(), end(), stop(), spdlog::info().
 
 #### `~RaftShardManager()`
-- Source: `include/sharding/raft_shard_manager.h`:77
+- Source: `include/sharding/raft_shard_manager.h`:132
 - Brief: Stop and destroy all managed Raft shard instances.
 - Parameters: none
 
 ### themisdb::sharding::RaftSnapshotManager
 
 #### `RaftSnapshotManager(const Config &config)`
-- Source: `include/sharding/raft_log.h`:303
-- Brief: n/a
+- Source: `include/sharding/raft_log.h`:425
+- Brief: Construct a manager and prepare its snapshot directory.
 - Parameters:
-  - `config` (const Config &): n/a
+  - `config` (const Config &): Snapshot settings; max_snapshots must be positive.
+- Throws:
+  - std::invalid_argument: if max_snapshots is zero.
+  - std::runtime_error: if the directory cannot be created durably.
+- Details: config Snapshot settings; max_snapshots must be positive. std::invalid_argument if max_snapshots is zero. std::runtime_error if the directory cannot be created durably.
 
 #### `RaftSnapshotManager(const RaftSnapshotManager &)=delete`
-- Source: `include/sharding/raft_log.h`:307
+- Source: `include/sharding/raft_log.h`:429
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const RaftSnapshotManager &): n/a
 
-#### `void cleanupOldSnapshots()`
-- Source: `include/sharding/raft_log.h`:386
-- Brief: Remove snapshots beyond configured retention.
-- Parameters: none
+#### `void cleanupOldSnapshots(uint64_t installed_index)`
+- Source: `include/sharding/raft_log.h`:630
+- Brief: Remove old snapshots while preserving the anchor and newer transfers.
+- Parameters:
+  - `installed_index` (uint64_t): n/a
 - Details: Cleanup Old Snapshots. Calls: std::filesystem::exists(), std::filesystem::directory_iterator(), is_regular_file(), path(), filename(), string(), rfind(), ends_with().
 
 #### `std::string computeChecksum(const uint8_t *data, size_t size)`
-- Source: `include/sharding/raft_log.h`:389
+- Source: `include/sharding/raft_log.h`:633
 - Brief: Compute lowercase SHA-256 checksum for input bytes.
 - Parameters:
   - `data` (const uint8_t *): n/a
   - `size` (size_t): n/a
 
 #### `bool createAndInstall(RaftLog &log, uint64_t snapshot_index, uint64_t snapshot_term, const std::vector< uint8_t > &state_data)`
-- Source: `include/sharding/raft_log.h`:319
+- Source: `include/sharding/raft_log.h`:447
 - Brief: Create and persist a snapshot then compact the Raft log.
 - Parameters:
   - `log` (RaftLog &): Input/output parameter.
   - `snapshot_index` (uint64_t): Input parameter.
   - `snapshot_term` (uint64_t): Input parameter.
   - `state_data` (const std::vector< uint8_t > &): Input parameter.
-- Return: true on success
-- Details: Create And Install. log The Raft log to compact snapshot_index The last log index to include in the snapshot snapshot_term The term of the entry at snapshot_index state_data Raw (uncompressed) state-machine data to snapshot true on success log Input/output parameter. snapshot_index Input parameter. snapshot_term Input parameter. state_data Input parameter. True when the operation succeeds. Calls: lock(), spdlog::error(), getCommitIndex(), getEntry(), getSnapshotIndex(), getSnapshotTerm(), empty(), spdlog::warn().
+- Return: True after durable publication and compaction, including a retry with matching existing content. False for conflicts, validation, I/O or compaction failures.
+- Details: Create And Install. log The Raft log to compact snapshot_index The last log index to include in the snapshot snapshot_term The term of the entry at snapshot_index state_data Raw (uncompressed) state-machine data to snapshot True after durable publication and compaction, including a retry with matching existing content. False for conflicts, validation, I/O or compaction failures. A false result can leave a newly published file without advancing the log. Recovery must select the journal's installed boundary, not assume the newest file is active. Callers must coordinate snapshot-directory ownership and retention across managers. log Input/output parameter. snapshot_index Input parameter. snapshot_term Input parameter. state_data Input parameter. True when the operation succeeds. Calls: lock(), spdlog::error(), getCommitIndex(), getEntry(), getSnapshotIndex(), getSnapshotTerm(), empty(), spdlog::warn().
+
+#### `bool createAndInstall(RaftLog &log, uint64_t snapshot_index, uint64_t snapshot_term, const std::vector< uint8_t > &state_data, const RaftSnapshotExtensions &extensions)`
+- Source: `include/sharding/raft_log.h`:471
+- Brief: Persist application state and named extension state before log compaction.
+- Parameters:
+  - `log` (RaftLog &): Raft log whose committed prefix is compacted.
+  - `snapshot_index` (uint64_t): Last committed entry represented by the snapshot.
+  - `snapshot_term` (uint64_t): Term of the entry at snapshot_index.
+  - `state_data` (const std::vector< uint8_t > &): Raw application state; it remains independently compressed and checksummed.
+  - `extensions` (const RaftSnapshotExtensions &): At most 64 named opaque state-machine extensions; names must be non-empty, unique, and at most 128 bytes.
+- Return: True only when the complete snapshot is durably installed and the log is compacted; false on conflicting existing content, validation, I/O, or compaction failure.
+- Details: log Raft log whose committed prefix is compacted. snapshot_index Last committed entry represented by the snapshot. snapshot_term Term of the entry at snapshot_index. state_data Raw application state; it remains independently compressed and checksummed. extensions At most 64 named opaque state-machine extensions; names must be non-empty, unique, and at most 128 bytes. True only when the complete snapshot is durably installed and the log is compacted; false on conflicting existing content, validation, I/O, or compaction failure. Each extension has an independent SHA-256 checksum. Older snapshot files remain readable and contain no extensions. A validated existing file with matching boundary, payload and extensions can be reused. A failed operation may leave a published but unactivated file; recovery must use the journal boundary. Callers must coordinate snapshot-directory ownership and retention across managers.
+
+#### `bool createAndInstall(RaftState &state, uint64_t snapshot_index, uint64_t snapshot_term, const std::vector< uint8_t > &state_data)`
+- Source: `include/sharding/raft_log.h`:494
+- Brief: Persist a snapshot and compact the Raft state and log together.
+- Parameters:
+  - `state` (RaftState &): Raft state whose snapshot metadata must match the compacted log.
+  - `snapshot_index` (uint64_t): Last committed entry represented by the snapshot.
+  - `snapshot_term` (uint64_t): Term of the entry at snapshot_index.
+  - `state_data` (const std::vector< uint8_t > &): Complete opaque state-machine snapshot payload.
+- Return: True only when the snapshot is durably installed and the Raft log and in-memory snapshot metadata are advanced to the same anchor. False on persistence, validation, or compaction failure; the prior log boundary remains unchanged.
+- Details: state Raft state whose snapshot metadata must match the compacted log. snapshot_index Last committed entry represented by the snapshot. snapshot_term Term of the entry at snapshot_index. state_data Complete opaque state-machine snapshot payload. True only when the snapshot is durably installed and the Raft log and in-memory snapshot metadata are advanced to the same anchor. False on persistence, validation, or compaction failure; the prior log boundary remains unchanged. This overload does not apply or restore state_data in an application state machine. Callers must provide a complete payload and arrange its restoration separately. Existing conflicting files are never replaced; identical valid content can be reused. False may leave a published but unactivated file. Recovery must use the journal boundary, and callers must coordinate directory ownership and retention.
+
+#### `bool createAndInstall(RaftState &state, uint64_t snapshot_index, uint64_t snapshot_term, const std::vector< uint8_t > &state_data, const RaftSnapshotExtensions &extensions)`
+- Source: `include/sharding/raft_log.h`:512
+- Brief: Persist application and extension state, then compact Raft state.
+- Parameters:
+  - `state` (RaftState &): Raft state whose snapshot metadata must match the compacted log.
+  - `snapshot_index` (uint64_t): Last committed entry represented by the snapshot.
+  - `snapshot_term` (uint64_t): Term of the entry at snapshot_index.
+  - `state_data` (const std::vector< uint8_t > &): Raw application state.
+  - `extensions` (const RaftSnapshotExtensions &): At most 64 named opaque state-machine extensions.
+- Return: True only after durable installation and synchronized Raft compaction.
+- Details: state Raft state whose snapshot metadata must match the compacted log. snapshot_index Last committed entry represented by the snapshot. snapshot_term Term of the entry at snapshot_index. state_data Raw application state. extensions At most 64 named opaque state-machine extensions. True only after durable installation and synchronized Raft compaction. Extension validation and persistence follow the RaftLog overload. This method does not apply or restore application state; failure can leave a published but unactivated file. Recovery must use the journal boundary. Callers must coordinate directory ownership and retention.
+
+#### `bool createAndInstallImpl(const RaftLog &log, uint64_t snapshot_index, uint64_t snapshot_term, const std::vector< uint8_t > &state_data, const RaftSnapshotExtensions &extensions, const std::function< void()> &compact_log)`
+- Source: `include/sharding/raft_log.h`:617
+- Brief: n/a
+- Parameters:
+  - `log` (const RaftLog &): n/a
+  - `snapshot_index` (uint64_t): n/a
+  - `snapshot_term` (uint64_t): n/a
+  - `state_data` (const std::vector< uint8_t > &): n/a
+  - `extensions` (const RaftSnapshotExtensions &): n/a
+  - `compact_log` (const std::function< void()> &): n/a
 
 #### `std::optional< RaftSnapshotChunk > getChunk(uint64_t snapshot_index, uint64_t chunk_index) const`
-- Source: `include/sharding/raft_log.h`:363
+- Source: `include/sharding/raft_log.h`:557
 - Brief: Retrieve a single transfer chunk of a snapshot.
 - Parameters:
   - `snapshot_index` (uint64_t): Snapshot to read from
   - `chunk_index` (uint64_t): 0-based chunk index
 - Return: The chunk, or std::nullopt if the snapshot or chunk is not found
-- Details: The chunk contains a slice of the on-disk compressed snapshot data plus a SHA-256 checksum of that slice. The receiver must verify the checksum before accumulating data; if any chunk fails verification the transfer should be restarted from that chunk index. snapshot_index Snapshot to read from chunk_index 0-based chunk index The chunk, or std::nullopt if the snapshot or chunk is not found
+- Details: The chunk contains a slice of the serialized snapshot file plus a SHA-256 checksum of that slice. The receiver must verify the checksum before accumulating data; if any chunk fails verification the transfer should be restarted from that chunk index. snapshot_index Snapshot to read from chunk_index 0-based chunk index The chunk, or std::nullopt if the snapshot or chunk is not found
 
 #### `size_t getChunkCount(uint64_t snapshot_index) const`
-- Source: `include/sharding/raft_log.h`:349
+- Source: `include/sharding/raft_log.h`:543
 - Brief: Return the total number of transfer chunks for a snapshot.
 - Parameters:
   - `snapshot_index` (uint64_t): Snapshot to query
@@ -25505,42 +26613,70 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: snapshot_index Snapshot to query Chunk count, or 0 if the snapshot does not exist
 
 #### `const std::string & getSnapshotDirectory() const`
-- Source: `include/sharding/raft_log.h`:376
+- Source: `include/sharding/raft_log.h`:611
 - Brief: Get the snapshot directory path.
 - Parameters: none
 - Return: Filesystem path used for snapshot storage.
 - Details: Filesystem path used for snapshot storage.
 
+#### `bool installTransferredSnapshot(uint64_t expected_index, uint64_t expected_term, const std::vector< RaftSnapshotChunk > &chunks)`
+- Source: `include/sharding/raft_log.h`:596
+- Brief: Verify and install a complete snapshot assembled from transfer chunks.
+- Parameters:
+  - `expected_index` (uint64_t): n/a
+  - `expected_term` (uint64_t): n/a
+  - `chunks` (const std::vector< RaftSnapshotChunk > &): All chunks for one snapshot in increasing zero-based order. Every chunk must agree on snapshot index and total count; the final chunk alone must have last_chunk set.
+- Return: True after the complete file passes per-chunk and snapshot validation and is durably installed, or when the identical file already exists. False on missing, reordered, inconsistent, corrupt, oversized, or incomplete input; no snapshot is installed.
+- Throws:
+  - std::bad_alloc: if memory for the bounded assembled file cannot be allocated. Durable storage failures are reported as false.
+- Details: chunks All chunks for one snapshot in increasing zero-based order. Every chunk must agree on snapshot index and total count; the final chunk alone must have last_chunk set. True after the complete file passes per-chunk and snapshot validation and is durably installed, or when the identical file already exists. False on missing, reordered, inconsistent, corrupt, oversized, or incomplete input; no snapshot is installed. std::bad_alloc if memory for the bounded assembled file cannot be allocated. Durable storage failures are reported as false. The total assembled file is bounded by Config::max_transfer_bytes and decoded payload validation is bounded by Config::max_uncompressed_snapshot_bytes.
+
+#### `bool installTransferredSnapshot(uint64_t expected_index, uint64_t expected_term, const std::vector< uint8_t > &snapshot_file)`
+- Source: `include/sharding/raft_log.h`:576
+- Brief: Validate and durably install a complete snapshot file received in chunks.
+- Parameters:
+  - `expected_index` (uint64_t): Snapshot boundary asserted by the authenticated sender.
+  - `expected_term` (uint64_t): Term at expected_index asserted by the sender.
+  - `snapshot_file` (const std::vector< uint8_t > &): Complete serialized snapshot file, bounded by Config::max_transfer_bytes with decoded payload bounded by Config::max_uncompressed_snapshot_bytes.
+- Return: True after the snapshot is validated and atomically installed, or when an identical snapshot already exists. False on invalid metadata, checksum/format errors, size-limit violations, an installation race, or I/O failures.
+- Details: expected_index Snapshot boundary asserted by the authenticated sender. expected_term Term at expected_index asserted by the sender. snapshot_file Complete serialized snapshot file, bounded by Config::max_transfer_bytes with decoded payload bounded by Config::max_uncompressed_snapshot_bytes. True after the snapshot is validated and atomically installed, or when an identical snapshot already exists. False on invalid metadata, checksum/format errors, size-limit violations, an installation race, or I/O failures. This installs payload bytes only; the caller must assemble and verify transfer chunks, then coordinate Raft journal installation and application-state restoration before acknowledging catch-up. Callers must coordinate snapshot-directory ownership and retention across managers.
+
 #### `std::vector< uint64_t > listSnapshots() const`
-- Source: `include/sharding/raft_log.h`:370
+- Source: `include/sharding/raft_log.h`:605
 - Brief: List all persisted snapshot indices (newest first).
 - Parameters: none
 - Return: Snapshot indices sorted descending by index.
 - Details: Snapshot indices sorted descending by index.
 
 #### `std::optional< RaftSnapshot > loadLatestSnapshot() const`
-- Source: `include/sharding/raft_log.h`:328
+- Source: `include/sharding/raft_log.h`:522
 - Brief: Load the most recently persisted snapshot from disk.
 - Parameters: none
 - Return: The snapshot, or std::nullopt if none exists
 - Details: The snapshot, or std::nullopt if none exists
 
 #### `std::optional< RaftSnapshot > loadSnapshot(uint64_t snapshot_index) const`
-- Source: `include/sharding/raft_log.h`:335
+- Source: `include/sharding/raft_log.h`:529
 - Brief: Load a specific snapshot by its index.
 - Parameters:
   - `snapshot_index` (uint64_t): The snapshot index to load
 - Return: The snapshot, or std::nullopt if not found
 - Details: snapshot_index The snapshot index to load The snapshot, or std::nullopt if not found
 
+#### `std::optional< RaftSnapshot > loadSnapshotLocked(uint64_t snapshot_index) const`
+- Source: `include/sharding/raft_log.h`:624
+- Brief: n/a
+- Parameters:
+  - `snapshot_index` (uint64_t): n/a
+
 #### `RaftSnapshotManager & operator=(const RaftSnapshotManager &)=delete`
-- Source: `include/sharding/raft_log.h`:308
+- Source: `include/sharding/raft_log.h`:430
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const RaftSnapshotManager &): n/a
 
 #### `bool shouldCompact(const RaftLog &log) const`
-- Source: `include/sharding/raft_log.h`:342
+- Source: `include/sharding/raft_log.h`:536
 - Brief: Decide whether the log is large enough to warrant compaction.
 - Parameters:
   - `log` (const RaftLog &): The Raft log to evaluate
@@ -25548,248 +26684,328 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: log The Raft log to evaluate true if compaction should be triggered
 
 #### `std::string snapshotPath(uint64_t snapshot_index) const`
-- Source: `include/sharding/raft_log.h`:383
+- Source: `include/sharding/raft_log.h`:627
 - Brief: Build file path for a snapshot index.
 - Parameters:
   - `snapshot_index` (uint64_t): n/a
 
 #### `~RaftSnapshotManager()=default`
-- Source: `include/sharding/raft_log.h`:304
+- Source: `include/sharding/raft_log.h`:426
 - Brief: n/a
 - Parameters: none
 
 ### themisdb::sharding::RaftState
 
 #### `RaftState(const RaftConfig &config)`
-- Source: `include/sharding/raft_state.h`:83
-- Brief: Constructor.
+- Source: `include/sharding/raft_state.h`:108
+- Brief: Construct a Raft state using a locally supplied initial voter list.
 - Parameters:
-  - `config` (const RaftConfig &): Raft configuration
-- Details: config Raft configuration
+  - `config` (const RaftConfig &): Configuration with a non-empty local node ID and a non-empty list of unique, non-empty voter IDs containing that node.
+- Throws:
+  - std::invalid_argument: if the local ID or initial voter list is invalid, before opening the journal.
+  - std::runtime_error: if the configured journal cannot be opened or replayed, a nonempty log or snapshot has a zero term or term above the recovered hard-state term, retained log terms regress or conflict with the snapshot anchor, or term zero contains a vote.
+- Details: config Configuration with a non-empty local node ID and a non-empty list of unique, non-empty voter IDs containing that node. std::invalid_argument if the local ID or initial voter list is invalid, before opening the journal. std::runtime_error if the configured journal cannot be opened or replayed, a nonempty log or snapshot has a zero term or term above the recovered hard-state term, retained log terms regress or conflict with the snapshot anchor, or term zero contains a vote. This input validation does not authenticate members or verify the supplied list against durable committed membership. Recovery scans the retained log after journal replay; truncated entries are excluded.
 
 #### `RaftState(const RaftState &)=delete`
-- Source: `include/sharding/raft_state.h`:91
+- Source: `include/sharding/raft_state.h`:116
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const RaftState &): n/a
 
+#### `bool acceptPeerHeartbeat(const std::string &peer_id, uint64_t term)`
+- Source: `include/sharding/raft_state.h`:413
+- Brief: n/a
+- Parameters:
+  - `peer_id` (const std::string &): n/a
+  - `term` (uint64_t): n/a
+
+#### `std::optional< AppendEntriesRequest > appendProposalIfLeader(const std::string &command)`
+- Source: `include/sharding/raft_state.h`:416
+- Brief: n/a
+- Parameters:
+  - `command` (const std::string &): n/a
+
 #### `void becomeCandidate()`
-- Source: `include/sharding/raft_state.h`:103
-- Brief: Become candidate and start election.
+- Source: `include/sharding/raft_state.h`:138
+- Brief: Become candidate and promote to leader when the self-vote is quorum.
 - Parameters: none
-- Details: Become Candidate. Calls: lock(), clear(), resetElectionTimeout().
+- Throws:
+  - std::runtime_error: if a local failure is latched, a multi-node group lacks a healthy durable journal, or if its election hard state cannot be persisted.
+  - std::overflow_error: if the term is exhausted.
+- Details: Become Candidate. A valid one-member cluster becomes leader immediately; larger clusters remain candidates until peer votes establish quorum. std::runtime_error if a local failure is latched, a multi-node group lacks a healthy durable journal, or if its election hard state cannot be persisted. std::overflow_error if the term is exhausted. An election is deferred while follower apply is in progress. Persists the self-vote and promotes a one-member cluster immediately.
 
 #### `void becomeFollower(uint64_t term)`
-- Source: `include/sharding/raft_state.h`:98
-- Brief: Become follower with given term.
+- Source: `include/sharding/raft_state.h`:126
+- Brief: Step down for the current or a newer term.
 - Parameters:
   - `term` (uint64_t): Input parameter.
-- Details: Become Follower. term Term number term Input parameter. Calls: lock(), clear(), resetElectionTimeout().
+- Throws:
+  - std::runtime_error: if a newer term cannot be durably persisted.
+- Details: Become Follower. term Requested term; an older term is ignored without changing state. std::runtime_error if a newer term cannot be durably persisted. Equal-term transitions remain available for authenticated leader messages and explicit local step-down. Callers must validate the source. term Input parameter. Calls: lock(), clear(), resetElectionTimeout().
 
 #### `void becomeLeader()`
-- Source: `include/sharding/raft_state.h`:108
-- Brief: Become leader (after winning election).
+- Source: `include/sharding/raft_state.h`:145
+- Brief: Become leader after winning an election.
 - Parameters: none
-- Details: Become Leader. Calls: lock(), hasQuorum(), clear(), std::chrono::steady_clock::now().
+- Details: Become Leader. Does nothing unless this node is a candidate with quorum and no follower apply is pending or local failure is latched. Calls: lock(), hasQuorum(), clear(), std::chrono::steady_clock::now().
+
+#### `void becomeLeaderLocked()`
+- Source: `include/sharding/raft_state.h`:411
+- Brief: n/a
+- Parameters: none
+
+#### `bool commitProposalIfLeader(const LogEntry &entry)`
+- Source: `include/sharding/raft_state.h`:417
+- Brief: n/a
+- Parameters:
+  - `entry` (const LogEntry &): n/a
+
+#### `void compactLogForSnapshot(uint64_t index, uint64_t term)`
+- Source: `include/sharding/raft_state.h`:373
+- Brief: Compact the log at a committed snapshot boundary and synchronize state metadata.
+- Parameters:
+  - `index` (uint64_t): Last committed log index represented by the durable snapshot.
+  - `term` (uint64_t): Term of the entry at index.
+- Throws:
+  - std::runtime_error: if the boundary is uncommitted, regresses, or does not match the retained log or existing snapshot anchor, or if follower apply is pending or a local failure has been latched.
+- Details: index Last committed log index represented by the durable snapshot. term Term of the entry at index. std::runtime_error if the boundary is uncommitted, regresses, or does not match the retained log or existing snapshot anchor, or if follower apply is pending or a local failure has been latched. The caller must persist the complete application state snapshot before invoking this method. The method does not restore application state. Log compaction and the RaftState snapshot metadata update are serialized with Raft state transitions.
 
 #### `std::vector< std::string > getClusterMembers() const`
-- Source: `include/sharding/raft_state.h`:222
+- Source: `include/sharding/raft_state.h`:331
 - Brief: Get cluster members.
 - Parameters: none
-- Return: List of all cluster member IDs
-- Details: List of all cluster member IDs
+- Return: Validated unique, non-empty voter IDs, including the local ID.
+- Details: Validated unique, non-empty voter IDs, including the local ID. The list cannot be replaced during this instance's lifetime; it is caller-supplied and is not proof of durable committed membership.
 
 #### `uint64_t getCurrentTerm() const`
-- Source: `include/sharding/raft_state.h`:167
+- Source: `include/sharding/raft_state.h`:226
 - Brief: Get current term.
 - Parameters: none
 - Return: Current term number
 - Details: Current term number
 
 #### `std::string getLeaderId() const`
-- Source: `include/sharding/raft_state.h`:173
+- Source: `include/sharding/raft_state.h`:232
 - Brief: Get current leader ID.
 - Parameters: none
 - Return: Leader ID (empty if no known leader)
 - Details: Leader ID (empty if no known leader)
 
-#### `RaftLog & getLog()`
-- Source: `include/sharding/raft_state.h`:204
-- Brief: Get reference to the Raft log.
-- Parameters: none
-- Return: Mutable reference to RaftLog storage state.
-- Details: Get Log. Mutable reference to RaftLog storage state. Return value. Implements getLog without additional internal calls.
-
 #### `const RaftLog & getLog() const`
-- Source: `include/sharding/raft_state.h`:210
-- Brief: Get reference to the Raft log (const).
+- Source: `include/sharding/raft_state.h`:317
+- Brief: Inspect this state's Raft log without bypassing state transitions.
 - Parameters: none
-- Return: Const reference to RaftLog storage state.
-- Details: Const reference to RaftLog storage state.
+- Return: A read-only reference, valid for the lifetime of this RaftState.
+- Details: Get Log. A read-only reference, valid for the lifetime of this RaftState. Log operations are individually synchronized; separate reads do not form an atomic snapshot. Mutation requires the Raft state APIs. Return value. Implements getLog without additional internal calls.
 
 #### `std::string getNodeId() const`
-- Source: `include/sharding/raft_state.h`:216
+- Source: `include/sharding/raft_state.h`:323
 - Brief: Get node ID.
 - Parameters: none
 - Return: This node's ID
 - Details: This node's ID
 
 #### `size_t getQuorumSize() const`
-- Source: `include/sharding/raft_state.h`:235
+- Source: `include/sharding/raft_state.h`:347
 - Brief: Get quorum size.
 - Parameters: none
 - Return: Number of nodes needed for quorum (n/2 + 1)
 - Details: Number of nodes needed for quorum (n/2 + 1)
 
 #### `std::chrono::milliseconds getRandomElectionTimeout()`
-- Source: `include/sharding/raft_state.h`:281
+- Source: `include/sharding/raft_state.h`:423
 - Brief: Calculate random election timeout.
 - Parameters: none
 - Return: Random timeout in configured [min,max] range.
 - Details: Get Random Election Timeout. Random timeout in configured [min,max] range. Return value. Calls: dist(), std::chrono::milliseconds().
 
 #### `uint64_t getSnapshotIndex() const`
-- Source: `include/sharding/raft_state.h`:268
+- Source: `include/sharding/raft_state.h`:398
 - Brief: Get the index of the last installed snapshot.
 - Parameters: none
 - Return: Snapshot index (0 if no snapshot has been taken)
 - Details: Snapshot index (0 if no snapshot has been taken)
 
 #### `uint64_t getSnapshotTerm() const`
-- Source: `include/sharding/raft_state.h`:274
+- Source: `include/sharding/raft_state.h`:404
 - Brief: Get the term of the last installed snapshot.
 - Parameters: none
 - Return: Snapshot term (0 if no snapshot has been taken)
 - Details: Snapshot term (0 if no snapshot has been taken)
 
 #### `RaftNodeState getState() const`
-- Source: `include/sharding/raft_state.h`:161
+- Source: `include/sharding/raft_state.h`:220
 - Brief: Get current state.
 - Parameters: none
 - Return: Current Raft state
 - Details: Current Raft state
 
 #### `std::string getVotedFor() const`
-- Source: `include/sharding/raft_state.h`:241
+- Source: `include/sharding/raft_state.h`:353
 - Brief: Get who this node voted for in current term.
 - Parameters: none
 - Return: Candidate ID (empty if haven't voted)
 - Details: Candidate ID (empty if haven't voted)
 
 #### `size_t getVotesReceived() const`
-- Source: `include/sharding/raft_state.h`:247
+- Source: `include/sharding/raft_state.h`:359
 - Brief: Get votes received in current election.
 - Parameters: none
 - Return: Number of votes received
 - Details: Number of votes received
 
 #### `AppendEntriesResponse handleAppendEntries(const AppendEntriesRequest &request)`
-- Source: `include/sharding/raft_state.h`:198
-- Brief: Handle AppendEntries RPC from leader.
+- Source: `include/sharding/raft_state.h`:272
+- Brief: Validate and durably apply an AppendEntries request from the leader.
 - Parameters:
   - `request` (const AppendEntriesRequest &): Input parameter.
-- Return: AppendEntries response
-- Details: Handle Append Entries. request AppendEntries request AppendEntries response request Input parameter. Return value. Calls: lock(), clear(), resetElectionTimeout(), hasEntry(), getLastLogIndex(), getEntry(), has_value(), truncateFrom().
+- Return: Response with success and the highest prefix verified by this request. Returns failure when the journal is unavailable, the term is stale, the leader is empty, local, or outside configured membership, the prefix conflicts, entries are malformed, durable updates fail, or a local failure is latched. A non-member is rejected before the term or journal can be changed.
+- Details: Handle Append Entries. request Remote leader ID and positive term, previous-log anchor (index and term both zero or both positive), contiguous entries with positive nondecreasing terms no greater than the leader term, and commit index. Response with success and the highest prefix verified by this request. Returns failure when the journal is unavailable, the term is stale, the leader is empty, local, or outside configured membership, the prefix conflicts, entries are malformed, durable updates fail, or a local failure is latched. A non-member is rejected before the term or journal can be changed. Success is never reported in volatile mode; it is an acknowledgement only after the configured Raft journal has persisted the requested prefix and the configured application callback has succeeded. A local failure blocks subsequent acknowledgements for this instance. A newer term from a valid remote member is persisted even when the log anchor or entries are subsequently rejected. The caller must authenticate the peer and bind its identity to the leader ID. request Input parameter. Return value. Calls: lock(), clear(), resetElectionTimeout(), hasEntry(), getLastLogIndex(), getEntry(), has_value(), truncateFrom().
 
 #### `VoteResponse handleVoteRequest(const VoteRequest &request)`
-- Source: `include/sharding/raft_state.h`:122
-- Brief: Handle vote request from candidate.
+- Source: `include/sharding/raft_state.h`:174
+- Brief: Validate and handle a peer's Raft vote request.
 - Parameters:
   - `request` (const VoteRequest &): Input parameter.
-- Return: Vote response
-- Details: Handle Vote Request. request Vote request Vote response request Input parameter. Return value. Calls: lock(), clear(), empty(), resetElectionTimeout().
+- Return: Response identifying this voter and its current term. A vote is denied for zero or stale terms, malformed or stale logs, local IDs, non-members, an existing vote for another candidate, a missing/unhealthy durable journal, or failed durable hard-state persistence, pending follower apply, or a latched local failure.
+- Details: Handle Vote Request. request Remote member identity, positive term, and last-log index/term (both zero for an empty log, otherwise both positive). Response identifying this voter and its current term. A vote is denied for zero or stale terms, malformed or stale logs, local IDs, non-members, an existing vote for another candidate, a missing/unhealthy durable journal, or failed durable hard-state persistence, pending follower apply, or a latched local failure. The transport must authenticate the peer and bind its identity to the candidate ID; this state-machine method does not authenticate RPCs. A newer term from a valid remote member is persisted even when the candidate's log anchor is subsequently rejected. request Input parameter. Return value. Calls: lock(), clear(), empty(), resetElectionTimeout().
+
+#### `bool hasLocalBlock() const`
+- Source: `include/sharding/raft_state.h`:409
+- Brief: n/a
+- Parameters: none
 
 #### `bool hasQuorum() const`
-- Source: `include/sharding/raft_state.h`:287
+- Source: `include/sharding/raft_state.h`:429
 - Brief: Check if have enough votes to become leader.
 - Parameters: none
 - Return: True when granted votes satisfy current quorum size.
 - Details: True when granted votes satisfy current quorum size.
 
+#### `bool installSnapshotFromLeader(const std::string &leader_id, uint64_t leader_term, uint64_t snapshot_index, uint64_t snapshot_term)`
+- Source: `include/sharding/raft_state.h`:305
+- Brief: Install a previously validated snapshot received from a Raft member.
+- Parameters:
+  - `leader_id` (const std::string &): Configured member that supplied the snapshot.
+  - `leader_term` (uint64_t): Current term asserted by that member.
+  - `snapshot_index` (uint64_t): Last log index represented by the snapshot.
+  - `snapshot_term` (uint64_t): Term of the entry at snapshot_index.
+- Return: False when the sender is not another configured member, the term is stale, metadata is invalid, follower apply is pending, a local failure is latched, or the journal is not durable/healthy; true only after durable install.
+- Throws:
+  - std::runtime_error: if the snapshot conflicts with committed local history or the durable journal cannot be replaced.
+- Details: leader_id Configured member that supplied the snapshot. leader_term Current term asserted by that member. snapshot_index Last log index represented by the snapshot. snapshot_term Term of the entry at snapshot_index. False when the sender is not another configured member, the term is stale, metadata is invalid, follower apply is pending, a local failure is latched, or the journal is not durable/healthy; true only after durable install. std::runtime_error if the snapshot conflicts with committed local history or the durable journal cannot be replaced. The caller must validate and durably store the snapshot payload before invoking this method, and restore the application state before serving requests. Journal anchor and hard state are replaced in one durable operation. A prior vote in the same term is retained even when it names another member; this method does not persist or apply the payload.
+
 #### `bool isCandidate() const`
-- Source: `include/sharding/raft_state.h`:191
+- Source: `include/sharding/raft_state.h`:250
 - Brief: Check if this node is a candidate.
 - Parameters: none
 - Return: True if this node is a candidate
 - Details: True if this node is a candidate
 
 #### `bool isElectionTimeout() const`
-- Source: `include/sharding/raft_state.h`:142
+- Source: `include/sharding/raft_state.h`:201
 - Brief: Check if election timeout has occurred.
 - Parameters: none
 - Return: True if election timeout has passed
 - Details: True if election timeout has passed
 
 #### `bool isFollower() const`
-- Source: `include/sharding/raft_state.h`:185
+- Source: `include/sharding/raft_state.h`:244
 - Brief: Check if this node is a follower.
 - Parameters: none
 - Return: True if this node is a follower
 - Details: True if this node is a follower
 
 #### `bool isLeader() const`
-- Source: `include/sharding/raft_state.h`:179
+- Source: `include/sharding/raft_state.h`:238
 - Brief: Check if this node is the leader.
 - Parameters: none
 - Return: True if this node is the leader
 - Details: True if this node is the leader
 
+#### `void latchLocalFailure()`
+- Source: `include/sharding/raft_state.h`:410
+- Brief: n/a
+- Parameters: none
+
+#### `bool observeHigherPeerTerm(const std::string &peer_id, uint64_t term)`
+- Source: `include/sharding/raft_state.h`:412
+- Brief: n/a
+- Parameters:
+  - `peer_id` (const std::string &): n/a
+  - `term` (uint64_t): n/a
+
 #### `RaftState & operator=(const RaftState &)=delete`
-- Source: `include/sharding/raft_state.h`:92
+- Source: `include/sharding/raft_state.h`:117
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const RaftState &): n/a
 
-#### `void receiveVote(const std::string &voter_id, bool granted)`
-- Source: `include/sharding/raft_state.h`:129
-- Brief: Receive vote from a peer.
+#### `void receiveVote(const std::string &voter_id, bool granted, uint64_t election_term)`
+- Source: `include/sharding/raft_state.h`:188
+- Brief: Count an authenticated peer's response only for the current election.
 - Parameters:
-  - `voter_id` (const std::string &): Identifier of the voter.
-  - `granted` (bool): Input parameter.
-- Details: Receive Vote. voter_id ID of the voting node granted Whether vote was granted voter_id Identifier of the voter. granted Input parameter. Calls: lock(), hasQuorum(), unlock(), becomeLeader().
+  - `voter_id` (const std::string &): Configured remote voter ID; unknown IDs and the local ID are ignored.
+  - `granted` (bool): Whether the peer granted its vote.
+  - `election_term` (uint64_t): Term of the election request to which the response belongs.
+- Details: voter_id Configured remote voter ID; unknown IDs and the local ID are ignored. granted Whether the peer granted its vote. election_term Term of the election request to which the response belongs. Responses for another term, a node that is not a candidate, a pending follower apply, or a latched local failure are ignored. The caller must authenticate the peer, validate its response term, and pass the originating request term; this method does not authenticate responses. Validation and promotion are serialized with election state transitions.
 
 #### `void resetElectionTimeout()`
-- Source: `include/sharding/raft_state.h`:136
+- Source: `include/sharding/raft_state.h`:195
 - Brief: Reset election timeout.
 - Parameters: none
 - Details: Reset Election Timeout. Called when receiving heartbeat from leader or granting vote. Calls: getRandomElectionTimeout(), std::chrono::steady_clock::now().
 
 #### `void sendHeartbeat()`
-- Source: `include/sharding/raft_state.h`:149
+- Source: `include/sharding/raft_state.h`:208
 - Brief: Send heartbeat (as leader).
 - Parameters: none
 - Details: Send Heartbeat. Resets election timeouts on followers. Calls: lock(), std::chrono::steady_clock::now().
 
 #### `void setClusterMembers(const std::vector< std::string > &members)`
-- Source: `include/sharding/raft_state.h`:229
-- Brief: Update the cluster member list after a committed membership change.
+- Source: `include/sharding/raft_state.h`:341
+- Brief: Reject direct voter-list replacement until replicated reconfiguration exists.
 - Parameters:
-  - `members` (const std::vector< std::string > &): Input parameter.
-- Details: Set Cluster Members. members New authoritative list of cluster member IDs. Caller is responsible for applying this only after consensus commit. members Input parameter. Calls: lock().
+  - `members` (const std::vector< std::string > &): Requested voter list; no value is currently accepted.
+- Throws:
+  - std::logic_error: Always, without changing the state or log.
+- Details: members Requested voter list; no value is currently accepted. std::logic_error Always, without changing the state or log. A caller's assertion that a change committed is not sufficient to establish durable membership or joint quorums. This method is not a membership-change or recovery mechanism.
+
+#### `void setCommittedEntriesCallback(CommittedEntriesCallback callback)`
+- Source: `include/sharding/raft_state.h`:284
+- Brief: Install the local committed-prefix apply callback.
+- Parameters:
+  - `callback` (CommittedEntriesCallback): Callback invoked after durable log/commit processing and before a successful AppendEntries acknowledgement; an empty callback disables application dispatch.
+- Details: callback Callback invoked after durable log/commit processing and before a successful AppendEntries acknowledgement; an empty callback disables application dispatch. The callback is copied under the state mutex and invoked after that mutex is released, so it may read the Raft log and perform DB I/O. Replacing the callback does not clear a prior apply failure.
 
 #### `void setSnapshotMeta(uint64_t index, uint64_t term)`
-- Source: `include/sharding/raft_state.h`:262
+- Source: `include/sharding/raft_state.h`:392
 - Brief: Record the index and term of the most recently installed snapshot.
 - Parameters:
   - `index` (uint64_t): Input parameter.
   - `term` (uint64_t): Input parameter.
-- Details: Set Snapshot Meta. Called by RaftSnapshotManager after a snapshot has been successfully persisted and the log has been compacted up to snapshot_index. index Index of the last log entry covered by the snapshot term Term of the last log entry covered by the snapshot index Input parameter. term Input parameter. Calls: lock().
+- Throws:
+  - std::runtime_error: if follower apply is pending or a local failure has been latched, or if the log cannot persist the metadata.
+- Details: Set Snapshot Meta. The caller is responsible for a valid, persisted application snapshot and a matching compacted log boundary. index Index of the last log entry covered by the snapshot term Term of the last log entry covered by the snapshot std::runtime_error if follower apply is pending or a local failure has been latched, or if the log cannot persist the metadata. The update is serialized with Raft state transitions. It does not restore application state or provide crash-atomic snapshot activation. index Input parameter. term Input parameter. Calls: lock().
 
 #### `bool shouldSendHeartbeat() const`
-- Source: `include/sharding/raft_state.h`:155
+- Source: `include/sharding/raft_state.h`:214
 - Brief: Check if heartbeat interval has passed.
 - Parameters: none
 - Return: True if should send heartbeat
 - Details: True if should send heartbeat
 
 #### `void startElection()`
-- Source: `include/sharding/raft_state.h`:115
+- Source: `include/sharding/raft_state.h`:157
 - Brief: Start a new election.
 - Parameters: none
-- Details: Start Election. Increments term, votes for self, and requests votes from peers. Calls: becomeCandidate().
+- Throws:
+  - std::runtime_error: if a local failure is latched, a multi-node group lacks a healthy durable journal, or if its election hard state cannot be persisted.
+  - std::overflow_error: if the term is exhausted.
+- Details: Start Election. Increments the term and persists the self-vote. The caller must send peer vote requests and deliver validated responses to receiveVote(). std::runtime_error if a local failure is latched, a multi-node group lacks a healthy durable journal, or if its election hard state cannot be persisted. std::overflow_error if the term is exhausted. An election is deferred while follower apply is in progress. Calls: becomeCandidate(). Peer requests are sent by RaftConsensus.
 
 #### `~RaftState()=default`
-- Source: `include/sharding/raft_state.h`:88
+- Source: `include/sharding/raft_state.h`:113
 - Brief: Destructor.
 - Parameters: none
 
@@ -26560,142 +27776,177 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themisdb::sharding::WALEntry
 
 #### `WALEntry deserialize(const std::vector< uint8_t > &bytes)`
-- Source: `include/sharding/wal_manager.h`:142
+- Source: `include/sharding/wal_manager.h`:165
 - Brief: Deserialize WAL entry from binary bytes.
 - Parameters:
-  - `bytes` (const std::vector< uint8_t > &): Input parameter.
-- Return: Return value.
+  - `bytes` (const std::vector< uint8_t > &): Binary payload produced by WALEntry::serialize().
+- Return: Decoded WAL entry.
+- Details: bytes Binary payload produced by WALEntry::serialize(). Decoded WAL entry.
+
+#### `WALEntry deserialize(const std::vector< uint8_t > &bytes, WALTypeDomain domain)`
+- Source: `include/sharding/wal_manager.h`:175
+- Brief: Deserialize while enforcing an explicit WAL type domain.
+- Parameters:
+  - `bytes` (const std::vector< uint8_t > &): Binary payload produced by WALEntry::serialize().
+  - `domain` (WALTypeDomain): Exact type namespace accepted for this record.
+- Return: Decoded WAL entry.
 - Throws:
-  - std::runtime_error: if an error occurs.
-- Details: Deserialize. bytes Input parameter. Return value. std::runtime_error if an error occurs. Calls: size(), std::string(), begin(), data_str(), nlohmann::json::parse().
+  - std::runtime_error: for malformed records or a type outside the selected domain.
+- Details: bytes Binary payload produced by WALEntry::serialize(). domain Exact type namespace accepted for this record. Decoded WAL entry. std::runtime_error for malformed records or a type outside the selected domain.
 
 #### `std::vector< uint8_t > serialize() const`
-- Source: `include/sharding/wal_manager.h`:139
+- Source: `include/sharding/wal_manager.h`:158
 - Brief: Serialize WAL entry into binary wire/storage format.
 - Parameters: none
+- Return: Serialized binary representation containing type, LSN, timestamp and payload.
+- Details: Serialized binary representation containing type, LSN, timestamp and payload.
 
 #### `size_t size() const`
-- Source: `include/sharding/wal_manager.h`:145
+- Source: `include/sharding/wal_manager.h`:182
 - Brief: Return serialized entry size in bytes.
 - Parameters: none
+- Return: Number of bytes required by serialize() output.
+- Details: Number of bytes required by serialize() output.
 
 ### themisdb::sharding::WALManager
 
 #### `WALManager(const WALManagerConfig &config)`
-- Source: `include/sharding/wal_manager.h`:166
+- Source: `include/sharding/wal_manager.h`:222
 - Brief: Construct WAL manager with configured directory/segment policy.
 - Parameters:
   - `config` (const WALManagerConfig &): n/a
 
+#### `WALManager(const WALManagerConfig &config, WALTypeDomain domain)`
+- Source: `include/sharding/wal_manager.h`:232
+- Brief: Construct a WAL manager restricted to one explicit type domain.
+- Parameters:
+  - `config` (const WALManagerConfig &): Directory, durability, and recovery policy.
+  - `domain` (WALTypeDomain): Exact type namespace accepted on append and startup replay.
+- Throws:
+  - std::invalid_argument: for an unknown domain.
+  - std::runtime_error: when startup replay contains a foreign type or another unrecoverable WAL failure.
+- Details: config Directory, durability, and recovery policy. domain Exact type namespace accepted on append and startup replay. std::invalid_argument for an unknown domain. std::runtime_error when startup replay contains a foreign type or another unrecoverable WAL failure.
+
 #### `LSN append(const WALEntry &entry)`
-- Source: `include/sharding/wal_manager.h`:176
+- Source: `include/sharding/wal_manager.h`:244
 - Brief: Append one entry to WAL and assign its LSN/timestamp.
 - Parameters:
-  - `entry` (const WALEntry &): Input parameter.
+  - `entry` (const WALEntry &): Entry payload to persist.
 - Return: Assigned LSN for the appended record.
-- Details: Append. entry Entry payload to persist. Assigned LSN for the appended record. entry Input parameter. Return value. Calls: lock(), std::chrono::system_clock::now(), time_since_epoch(), count(), serialize(), size(), flush(), rotateSegment().
+- Throws:
+  - std::runtime_error: if the append fails or configured synchronous flushing cannot confirm durability.
+- Details: entry Entry payload to persist. Assigned LSN for the appended record. std::runtime_error if the append fails or configured synchronous flushing cannot confirm durability.
 
 #### `LSN checkpoint()`
-- Source: `include/sharding/wal_manager.h`:207
+- Source: `include/sharding/wal_manager.h`:316
 - Brief: Append checkpoint marker at current WAL tail.
 - Parameters: none
 - Return: LSN assigned to the checkpoint entry.
-- Details: Checkpoint. LSN assigned to the checkpoint entry. Return value. Calls: lock(), toString(), append().
-
-#### `void cleanupOldSegments()`
-- Source: `include/sharding/wal_manager.h`:262
-- Brief: Delete old segments beyond max_segments retention limit.
-- Parameters: none
-- Details: Cleanup Old Segments. Calls: fs::directory_iterator(), path(), extension(), stem(), string(), substr(), std::stoull(), push_back().
-
-#### `void closeSegment()`
-- Source: `include/sharding/wal_manager.h`:250
-- Brief: Close active WAL segment file when open.
-- Parameters: none
-- Details: Close Segment. Calls: is_open(), close().
+- Details: LSN assigned to the checkpoint entry.
 
 #### `void flush()`
-- Source: `include/sharding/wal_manager.h`:201
-- Brief: Flush buffered WAL bytes to active segment stream.
+- Source: `include/sharding/wal_manager.h`:299
+- Brief: Best-effort flush buffered WAL bytes to the active segment stream.
 - Parameters: none
-- Details: Flush. Calls: empty(), is_open(), write(), data(), size(), clear().
+- Details: Failures are logged but not returned; use flushDurable() when a caller must gate protocol progress on confirmed persistence.
+
+#### `bool flushDurable()`
+- Source: `include/sharding/wal_manager.h`:310
+- Brief: Flush WAL bytes and report whether the flush reached stable storage.
+- Parameters: none
+- Return: True when the underlying WAL flush succeeds; false when storage is unavailable or reports a write/flush failure.
+- Details: True when the underlying WAL flush succeeds; false when storage is unavailable or reports a write/flush failure. This method is thread-safe. Use it when protocol progress depends on a durable record; flush() remains the best-effort compatibility API. If a synchronous append already confirmed the current tail durable, this call returns that confirmation without issuing another flush.
+
+#### `bool flushUnlocked()`
+- Source: `include/sharding/wal_manager.h`:380
+- Brief: Flush while mutex_ is held; returns false on unavailable/failed WAL.
+- Parameters: none
 
 #### `LSN getCurrentLSN() const`
-- Source: `include/sharding/wal_manager.h`:195
+- Source: `include/sharding/wal_manager.h`:265
 - Brief: Return current LSN (position of next append).
 - Parameters: none
 
 #### `LSN getOldestLSN() const`
-- Source: `include/sharding/wal_manager.h`:198
-- Brief: Return oldest retained LSN after segment retention cleanup.
+- Source: `include/sharding/wal_manager.h`:268
+- Brief: Return the oldest cached LSN, not the oldest on-disk LSN.
 - Parameters: none
 
-#### `std::string getSegmentPath(uint64_t segment_number) const`
-- Source: `include/sharding/wal_manager.h`:256
-- Brief: Build filesystem path for a WAL segment number.
-- Parameters:
-  - `segment_number` (uint64_t): n/a
+#### `themis::WALStorage::RecoveryResult getRecoveryResult() const`
+- Source: `include/sharding/wal_manager.h`:340
+- Brief: Return the canonical result of the WALStorage startup scan.
+- Parameters: none
+- Return: The RecoveryResult populated by WALStorage::open; a truncated tail is reported distinctly from a complete scan.
+- Details: The RecoveryResult populated by WALStorage::open; a truncated tail is reported distinctly from a complete scan. Corruption, timeout, I/O, or callback failures prevent construction and are reported by the constructor as std::runtime_error.
 
 #### `Statistics getStatistics() const`
-- Source: `include/sharding/wal_manager.h`:217
+- Source: `include/sharding/wal_manager.h`:331
 - Brief: n/a
 - Parameters: none
 
+#### `bool hasCompleteRecoveryReplay() const`
+- Source: `include/sharding/wal_manager.h`:292
+- Brief: Report whether physical replay state is trustworthy for recovery.
+- Parameters: none
+- Return: True after a complete, contiguous startup scan and while no explicit truncation or ambiguous append has invalidated it.
+- Details: True after a complete, contiguous startup scan and while no explicit truncation or ambiguous append has invalidated it. This intentionally excludes bounded serving-cache eviction: recovery_callback consumers retain their independently rebuilt state even when readCompleteHistory() is no longer available.
+
 #### `bool initialize()`
-- Source: `include/sharding/wal_manager.h`:223
-- Brief: Initialize WAL manager (create directories, discover segments).
+- Source: `include/sharding/wal_manager.h`:346
+- Brief: Initialize WAL manager storage state.
 - Parameters: none
 - Return: true on successful initialization.
 - Details: true on successful initialization.
 
-#### `void loadExistingSegments()`
-- Source: `include/sharding/wal_manager.h`:259
-- Brief: Discover existing segments and recover current/oldest LSN.
-- Parameters: none
-- Details: Load Existing Segments. Calls: fs::exists(), fs::directory_iterator(), path(), extension(), stem(), string(), substr(), std::stoull().
-
-#### `void openSegment(uint64_t segment_number)`
-- Source: `include/sharding/wal_manager.h`:247
-- Brief: Open or create WAL segment file by segment number.
-- Parameters:
-  - `segment_number` (uint64_t): Input parameter.
-- Throws:
-  - std::runtime_error: if an error occurs.
-- Details: Open Segment. segment_number Input parameter. std::runtime_error if an error occurs. Calls: getSegmentPath(), is_open().
-
 #### `std::optional< WALEntry > read(const LSN &lsn)`
-- Source: `include/sharding/wal_manager.h`:183
+- Source: `include/sharding/wal_manager.h`:252
 - Brief: Read one entry at exact LSN.
 - Parameters:
-  - `lsn` (const LSN &): Input parameter.
-- Return: Entry when found, otherwise std::nullopt.
-- Details: Read. lsn Target LSN. Entry when found, otherwise std::nullopt. lsn Input parameter. Return value. Calls: readRange(), LSN(), empty().
+  - `lsn` (const LSN &): Target LSN.
+- Return: Cached entry when found, otherwise std::nullopt (including when it has been evicted from memory).
+- Details: lsn Target LSN. Cached entry when found, otherwise std::nullopt (including when it has been evicted from memory).
+
+#### `std::vector< WALEntry > readCompleteHistory() const`
+- Source: `include/sharding/wal_manager.h`:282
+- Brief: Atomically snapshot the complete cached history from sequence 1.
+- Parameters: none
+- Return: Copy of cached entries, bounded by configured entry and byte counts.
+- Throws:
+  - std::runtime_error: if eviction, truncation, an incomplete or non-contiguous startup scan, or an ambiguous write prevents proof.
+- Details: Copy of cached entries, bounded by configured entry and byte counts. std::runtime_error if eviction, truncation, an incomplete or non-contiguous startup scan, or an ambiguous write prevents proof. Bounded by max_in_memory_entries and max_in_memory_bytes, not a persistent disk scan. Requires exclusive WAL-directory ownership and intact storage. Strict tail rejection must be configured for every open; earlier permissive repair or external deletion cannot be detected here. Callers must serialize recovery with writes and truncation.
 
 #### `std::vector< WALEntry > readRange(const LSN &start_lsn, const std::optional< LSN > &end_lsn=std::nullopt)`
-- Source: `include/sharding/wal_manager.h`:191
+- Source: `include/sharding/wal_manager.h`:261
 - Brief: Read entries in half-open LSN interval [start_lsn, end_lsn).
 - Parameters:
-  - `start_lsn` (const LSN &): Input parameter.
-  - `end_lsn` (const std::optional< LSN > &): Input parameter.
-- Return: Ordered WAL entries in requested range.
-- Details: Read Range. start_lsn Inclusive start LSN. end_lsn Optional exclusive end LSN; nullopt reads to current tail. Ordered WAL entries in requested range. start_lsn Input parameter. end_lsn Input parameter. Return value. Calls: lock(), flush(), has_value(), getSegmentPath(), file(), is_open(), seekg(), tellg().
+  - `start_lsn` (const LSN &): Inclusive start LSN.
+  - `end_lsn` (const std::optional< LSN > &): Optional exclusive end LSN; nullopt reads to current tail.
+- Return: Ordered cached entries in the requested range; older entries may have been evicted even when still present on disk.
+- Details: start_lsn Inclusive start LSN. end_lsn Optional exclusive end LSN; nullopt reads to current tail. Ordered cached entries in the requested range; older entries may have been evicted even when still present on disk.
 
-#### `void rotateSegment()`
-- Source: `include/sharding/wal_manager.h`:253
-- Brief: Rotate active segment and apply retention cleanup.
+#### `LSN sequenceToLsn(uint64_t sequence) const`
+- Source: `include/sharding/wal_manager.h`:374
+- Brief: Convert monotonic WAL sequence to LSN representation.
+- Parameters:
+  - `sequence` (uint64_t): n/a
+
+#### `void trimInMemoryEntries()`
+- Source: `include/sharding/wal_manager.h`:377
+- Brief: Keep the in-memory replay buffer bounded as WAL history grows.
 - Parameters: none
-- Details: Rotate Segment. Calls: closeSegment(), openSegment(), cleanupOldSegments().
 
 #### `void truncate(const LSN &lsn)`
-- Source: `include/sharding/wal_manager.h`:213
-- Brief: Truncate segment retention before target LSN boundary.
+- Source: `include/sharding/wal_manager.h`:327
+- Brief: Destructive WAL truncation boundary.
 - Parameters:
-  - `lsn` (const LSN &): Input parameter.
-- Details: Truncate. lsn Entries strictly before this boundary become eligible for deletion. lsn Input parameter. Calls: lock(), getSegmentPath(), fs::exists(), fs::remove().
+  - `lsn` (const LSN &): Proposed recovery cutoff.
+- Throws:
+  - std::runtime_error: unconditionally because no verified durable snapshot-manifest protocol currently binds this LSN to an installed recovery image. No cache or file state is changed.
+- Details: lsn Proposed recovery cutoff. std::runtime_error unconditionally because no verified durable snapshot-manifest protocol currently binds this LSN to an installed recovery image. No cache or file state is changed. Do not use a tail LSN alone as evidence that physical segment deletion is recoverable.
 
 #### `~WALManager()`
-- Source: `include/sharding/wal_manager.h`:169
-- Brief: Destructor flushes buffered writes and closes segment file.
+- Source: `include/sharding/wal_manager.h`:235
+- Brief: Destructor flushes buffered writes and closes the underlying WAL.
 - Parameters: none
 
 ### themisdb::sharding::WALShipper
@@ -28495,7 +29746,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themisdb::streaming::IStreamListener
 
 #### `void onFileTransferCompleted(uint32_t session_id, const std::string &file_id, bool success)=0`
-- Source: `include/sharding/stream_protocol.h`:356
+- Source: `include/sharding/stream_protocol.h`:368
 - Brief: Called when one file transfer completes.
 - Parameters:
   - `session_id` (uint32_t): n/a
@@ -28503,41 +29754,41 @@ Related_Milestone: DOC-WEEKLY-2026-W44
   - `success` (bool): n/a
 
 #### `void onFileTransferStarted(uint32_t session_id, const StreamFileInfo &file)=0`
-- Source: `include/sharding/stream_protocol.h`:353
+- Source: `include/sharding/stream_protocol.h`:365
 - Brief: Called before transfer of one file begins.
 - Parameters:
   - `session_id` (uint32_t): n/a
   - `file` (const StreamFileInfo &): n/a
 
 #### `void onSessionCompleted(uint32_t session_id, bool success)=0`
-- Source: `include/sharding/stream_protocol.h`:350
+- Source: `include/sharding/stream_protocol.h`:362
 - Brief: Called when a session completes successfully or with failure.
 - Parameters:
   - `session_id` (uint32_t): n/a
   - `success` (bool): n/a
 
 #### `void onSessionProgress(const StreamSessionProgress &progress)=0`
-- Source: `include/sharding/stream_protocol.h`:347
+- Source: `include/sharding/stream_protocol.h`:359
 - Brief: Called when session progress updates are available.
 - Parameters:
   - `progress` (const StreamSessionProgress &): n/a
 
 #### `void onSessionStarted(uint32_t session_id, const std::string &remote_shard)=0`
-- Source: `include/sharding/stream_protocol.h`:344
+- Source: `include/sharding/stream_protocol.h`:356
 - Brief: Called when a session transitions to started state.
 - Parameters:
   - `session_id` (uint32_t): n/a
   - `remote_shard` (const std::string &): n/a
 
 #### `~IStreamListener()=default`
-- Source: `include/sharding/stream_protocol.h`:341
+- Source: `include/sharding/stream_protocol.h`:353
 - Brief: n/a
 - Parameters: none
 
 ### themisdb::streaming::StreamChunk
 
 #### `std::optional< StreamChunk > deserialize(const std::vector< uint8_t > &data)`
-- Source: `include/sharding/stream_protocol.h`:259
+- Source: `include/sharding/stream_protocol.h`:271
 - Brief: Parse chunk from serialized bytes with basic metadata checks.
 - Parameters:
   - `data` (const std::vector< uint8_t > &): Input parameter.
@@ -28545,19 +29796,19 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Deserialize. data Input parameter. Return value. Calls: size(), assign(), begin(), end().
 
 #### `std::vector< uint8_t > serialize() const`
-- Source: `include/sharding/stream_protocol.h`:256
+- Source: `include/sharding/stream_protocol.h`:268
 - Brief: Serialize chunk header and payload.
 - Parameters: none
 
 #### `bool verify() const`
-- Source: `include/sharding/stream_protocol.h`:253
+- Source: `include/sharding/stream_protocol.h`:265
 - Brief: Verify chunk checksum/integrity.
 - Parameters: none
 
 ### themisdb::streaming::StreamCompressor
 
 #### `std::vector< uint8_t > compress(const std::vector< uint8_t > &data, CompressionAlgorithm algorithm, int level=1)`
-- Source: `include/sharding/stream_protocol.h`:367
+- Source: `include/sharding/stream_protocol.h`:379
 - Brief: Compress input bytes with selected algorithm.
 - Parameters:
   - `data` (const std::vector< uint8_t > &): Input parameter.
@@ -28567,7 +29818,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Compress. data Input parameter. algorithm Input parameter. level Input parameter. Return value. Calls: empty(), LZ4_compressBound(), size(), compressed(), LZ4_compress_default(), data(), resize(), ZSTD_compressBound().
 
 #### `std::vector< uint8_t > decompress(const std::vector< uint8_t > &data, CompressionAlgorithm algorithm, size_t uncompressed_size)`
-- Source: `include/sharding/stream_protocol.h`:374
+- Source: `include/sharding/stream_protocol.h`:386
 - Brief: Decompress bytes to expected uncompressed size.
 - Parameters:
   - `data` (const std::vector< uint8_t > &): Input parameter.
@@ -28577,7 +29828,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Decompress. data Input parameter. algorithm Input parameter. uncompressed_size Input parameter. Return value. Calls: empty(), decompressed(), LZ4_decompress_safe(), data(), size(), resize(), ZSTD_decompress(), ZSTD_isError().
 
 #### `bool isSupported(CompressionAlgorithm algorithm)`
-- Source: `include/sharding/stream_protocol.h`:381
+- Source: `include/sharding/stream_protocol.h`:393
 - Brief: Return whether compression algorithm is supported in current build.
 - Parameters:
   - `algorithm` (CompressionAlgorithm): Input parameter.
@@ -28587,12 +29838,12 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themisdb::streaming::StreamCoordinator
 
 #### `StreamCoordinator()=default`
-- Source: `include/sharding/stream_protocol.h`:770
+- Source: `include/sharding/stream_protocol.h`:819
 - Brief: n/a
 - Parameters: none
 
 #### `std::shared_ptr< StreamPlan > createPlan(const StreamPlanConfig &config)`
-- Source: `include/sharding/stream_protocol.h`:753
+- Source: `include/sharding/stream_protocol.h`:802
 - Brief: Create and register a new stream plan instance.
 - Parameters:
   - `config` (const StreamPlanConfig &): Input parameter.
@@ -28600,82 +29851,82 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Create Plan. config Input parameter. Return value. Calls: lock(), push_back().
 
 #### `std::vector< std::shared_ptr< StreamPlan > > getActivePlans() const`
-- Source: `include/sharding/stream_protocol.h`:756
+- Source: `include/sharding/stream_protocol.h`:805
 - Brief: Return currently active stream plans snapshot.
 - Parameters: none
 
 #### `StreamCoordinator & getInstance()`
-- Source: `include/sharding/stream_protocol.h`:744
+- Source: `include/sharding/stream_protocol.h`:793
 - Brief: Return global stream coordinator singleton.
 - Parameters: none
 - Return: Return value.
 - Details: Get Instance. Return value. Implements getInstance without additional internal calls.
 
 #### `std::shared_ptr< StreamRateLimiter > getRateLimiter() const`
-- Source: `include/sharding/stream_protocol.h`:764
+- Source: `include/sharding/stream_protocol.h`:813
 - Brief: Return global shared rate limiter used by plans/sessions.
 - Parameters: none
 
 #### `const StreamingStats & getStats() const`
-- Source: `include/sharding/stream_protocol.h`:761
+- Source: `include/sharding/stream_protocol.h`:810
 - Brief: n/a
 - Parameters: none
 - Details: Get streaming statistics
 
 #### `void initialize(const StreamThrottleConfig &throttle_config)`
-- Source: `include/sharding/stream_protocol.h`:747
+- Source: `include/sharding/stream_protocol.h`:796
 - Brief: Initialize global coordinator and throttle state.
 - Parameters:
   - `throttle_config` (const StreamThrottleConfig &): Input parameter.
 - Details: Initialize. throttle_config Input parameter. Calls: exchange(), lock().
 
 #### `void shutdown()`
-- Source: `include/sharding/stream_protocol.h`:750
+- Source: `include/sharding/stream_protocol.h`:799
 - Brief: Shutdown coordinator and stop active plans/workers.
 - Parameters: none
 - Details: Shutdown. Calls: exchange(), lock(), clear(), abort().
 
 #### `void updateThrottleConfig(const StreamThrottleConfig &config)`
-- Source: `include/sharding/stream_protocol.h`:767
+- Source: `include/sharding/stream_protocol.h`:816
 - Brief: Update throttle policy and refresh limiter budget.
 - Parameters:
   - `config` (const StreamThrottleConfig &): Input parameter.
 - Details: Update Throttle Config. config Input parameter. Calls: lock(), setRate().
 
 #### `~StreamCoordinator()=default`
-- Source: `include/sharding/stream_protocol.h`:771
+- Source: `include/sharding/stream_protocol.h`:820
 - Brief: n/a
 - Parameters: none
 
 ### themisdb::streaming::StreamFileInfo
 
 #### `std::optional< StreamFileInfo > deserialize(const std::vector< uint8_t > &data)`
-- Source: `include/sharding/stream_protocol.h`:238
+- Source: `include/sharding/stream_protocol.h`:250
 - Brief: Parse file metadata from transport bytes.
 - Parameters:
   - `data` (const std::vector< uint8_t > &): n/a
 
 #### `std::vector< uint8_t > serialize() const`
-- Source: `include/sharding/stream_protocol.h`:235
+- Source: `include/sharding/stream_protocol.h`:247
 - Brief: Serialize file metadata for transport.
 - Parameters: none
 
 ### themisdb::streaming::StreamFileProgress
 
 #### `double getProgressPercent() const`
-- Source: `include/sharding/stream_protocol.h`:280
+- Source: `include/sharding/stream_protocol.h`:292
 - Brief: n/a
 - Parameters: none
 
 #### `double getThroughputBytesPerSecond() const`
-- Source: `include/sharding/stream_protocol.h`:284
+- Source: `include/sharding/stream_protocol.h`:296
 - Brief: n/a
 - Parameters: none
 
 ### themisdb::streaming::StreamMessageHeader
 
 #### `std::optional< StreamMessageHeader > deserialize(const std::vector< uint8_t > &data)`
-- Source: `include/sharding/stream_protocol.h`:214
+- Source: `include/sharding/stream_protocol.h`:226
 - Brief: Parse message header from wire bytes.
 - Parameters:
   - `data` (const std::vector< uint8_t > &): Input parameter.
@@ -28683,83 +29934,83 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Deserialize. data Input parameter. Return value. Calls: size().
 
 #### `std::vector< uint8_t > serialize() const`
-- Source: `include/sharding/stream_protocol.h`:211
+- Source: `include/sharding/stream_protocol.h`:223
 - Brief: Serialize message header into fixed-size big-endian wire format.
 - Parameters: none
 
 ### themisdb::streaming::StreamPlan
 
 #### `StreamPlan(const StreamPlanConfig &config)`
-- Source: `include/sharding/stream_protocol.h`:674
+- Source: `include/sharding/stream_protocol.h`:723
 - Brief: Construct stream plan with execution policy.
 - Parameters:
   - `config` (const StreamPlanConfig &): n/a
 
 #### `void abort()`
-- Source: `include/sharding/stream_protocol.h`:688
+- Source: `include/sharding/stream_protocol.h`:737
 - Brief: Abort all in-flight sessions for this plan.
 - Parameters: none
 - Details: Abort. Calls: exchange(), notify_all(), lock(), joinable(), themis::utils::joinThreadWithin(), spdlog::warn().
 
 #### `void addListener(std::shared_ptr< IStreamListener > listener)`
-- Source: `include/sharding/stream_protocol.h`:716
+- Source: `include/sharding/stream_protocol.h`:765
 - Brief: Add Listener.
 - Parameters:
   - `listener` (std::shared_ptr< IStreamListener >): Input parameter.
 - Details: Add listener listener Input parameter. Calls: lock(), push_back().
 
 #### `void addSession(std::unique_ptr< StreamSession > session)`
-- Source: `include/sharding/stream_protocol.h`:682
+- Source: `include/sharding/stream_protocol.h`:731
 - Brief: Add Session.
 - Parameters:
   - `session` (std::unique_ptr< StreamSession >): Input parameter.
 - Details: Add session to plan session Input parameter. Calls: lock(), spdlog::error(), getSessionId(), push_back(), std::move().
 
 #### `bool execute()`
-- Source: `include/sharding/stream_protocol.h`:685
+- Source: `include/sharding/stream_protocol.h`:734
 - Brief: Execute plan using configured concurrency/retry settings.
 - Parameters: none
 - Return: True when the operation succeeds.
 - Details: Execute. True when the operation succeeds. Calls: exchange(), std::thread().
 
 #### `void executorLoop()`
-- Source: `include/sharding/stream_protocol.h`:732
+- Source: `include/sharding/stream_protocol.h`:781
 - Brief: Executor Loop.
 - Parameters: none
 - Details: Calls: lock(), initialize(), load(), size(), start(), getState(), isActive(), store().
 
 #### `const std::string & getPlanId() const`
-- Source: `include/sharding/stream_protocol.h`:696
+- Source: `include/sharding/stream_protocol.h`:745
 - Brief: n/a
 - Parameters: none
 - Details: Get plan ID
 
 #### `std::vector< StreamSessionProgress > getProgress() const`
-- Source: `include/sharding/stream_protocol.h`:701
+- Source: `include/sharding/stream_protocol.h`:750
 - Brief: n/a
 - Parameters: none
 - Details: Get overall progress
 
 #### `bool isComplete() const`
-- Source: `include/sharding/stream_protocol.h`:706
+- Source: `include/sharding/stream_protocol.h`:755
 - Brief: n/a
 - Parameters: none
 - Details: Check if plan is complete
 
 #### `bool isSuccessful() const`
-- Source: `include/sharding/stream_protocol.h`:711
+- Source: `include/sharding/stream_protocol.h`:760
 - Brief: n/a
 - Parameters: none
 - Details: Check if plan succeeded
 
 #### `void notifyListeners(std::function< void(IStreamListener &)> callback)`
-- Source: `include/sharding/stream_protocol.h`:733
+- Source: `include/sharding/stream_protocol.h`:782
 - Brief: n/a
 - Parameters:
   - `callback` (std::function< void(IStreamListener &)>): n/a
 
 #### `bool waitForCompletion(std::chrono::milliseconds timeout=std::chrono::milliseconds::max())`
-- Source: `include/sharding/stream_protocol.h`:691
+- Source: `include/sharding/stream_protocol.h`:740
 - Brief: Wait for plan completion or timeout.
 - Parameters:
   - `timeout` (std::chrono::milliseconds): Input parameter.
@@ -28767,20 +30018,20 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Wait For Completion. timeout Input parameter. True when the operation succeeds. Calls: lock(), std::chrono::milliseconds::max(), wait(), load(), wait_for().
 
 #### `~StreamPlan()`
-- Source: `include/sharding/stream_protocol.h`:677
+- Source: `include/sharding/stream_protocol.h`:726
 - Brief: Destructor waits/stops plan execution resources.
 - Parameters: none
 
 ### themisdb::streaming::StreamRateLimiter
 
 #### `StreamRateLimiter(uint64_t bytes_per_second)`
-- Source: `include/sharding/stream_protocol.h`:392
+- Source: `include/sharding/stream_protocol.h`:404
 - Brief: Construct token-bucket limiter with byte-per-second budget.
 - Parameters:
   - `bytes_per_second` (uint64_t): n/a
 
 #### `std::chrono::milliseconds acquire(size_t bytes)`
-- Source: `include/sharding/stream_protocol.h`:399
+- Source: `include/sharding/stream_protocol.h`:411
 - Brief: Acquire send budget for a payload.
 - Parameters:
   - `bytes` (size_t): Input parameter.
@@ -28788,12 +30039,12 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Acquire. bytes Number of bytes intended to be sent. Required wait duration before sending (zero means immediate send). bytes Input parameter. Return value. Calls: load(), std::chrono::milliseconds(), lock(), std::chrono::steady_clock::now(), count(), std::min().
 
 #### `uint64_t getRate() const`
-- Source: `include/sharding/stream_protocol.h`:405
+- Source: `include/sharding/stream_protocol.h`:417
 - Brief: Return currently configured byte-per-second limit.
 - Parameters: none
 
 #### `void setRate(uint64_t bytes_per_second)`
-- Source: `include/sharding/stream_protocol.h`:402
+- Source: `include/sharding/stream_protocol.h`:414
 - Brief: Update byte-per-second rate limit.
 - Parameters:
   - `bytes_per_second` (uint64_t): Input parameter.
@@ -28802,7 +30053,7 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 ### themisdb::streaming::StreamReceiveTask
 
 #### `StreamReceiveTask(const StreamFileInfo &file, const std::string &output_path, const StreamSessionConfig &config)`
-- Source: `include/sharding/stream_protocol.h`:495
+- Source: `include/sharding/stream_protocol.h`:531
 - Brief: Construct receive task for one incoming file.
 - Parameters:
   - `file` (const StreamFileInfo &): n/a
@@ -28810,23 +30061,23 @@ Related_Milestone: DOC-WEEKLY-2026-W44
   - `config` (const StreamSessionConfig &): n/a
 
 #### `void abort()`
-- Source: `include/sharding/stream_protocol.h`:518
+- Source: `include/sharding/stream_protocol.h`:554
 - Brief: Abort receive workflow and stop accepting chunks.
 - Parameters: none
 - Details: Abort. Calls: store().
 
 #### `StreamFileProgress getProgress() const`
-- Source: `include/sharding/stream_protocol.h`:521
+- Source: `include/sharding/stream_protocol.h`:557
 - Brief: Return point-in-time receive progress snapshot.
 - Parameters: none
 
 #### `bool isComplete() const`
-- Source: `include/sharding/stream_protocol.h`:524
+- Source: `include/sharding/stream_protocol.h`:560
 - Brief: Return true when all required chunks were persisted.
 - Parameters: none
 
 #### `bool onChunkReceived(const StreamChunk &chunk)`
-- Source: `include/sharding/stream_protocol.h`:515
+- Source: `include/sharding/stream_protocol.h`:551
 - Brief: On Chunk Received.
 - Parameters:
   - `chunk` (const StreamChunk &): Input parameter.
@@ -28834,26 +30085,26 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: Process a received chunk. Fail-closed behavior: Rejects stale/duplicate/out-of-range chunk indices. Rejects inconsistent metadata (offset/size mismatch). Returns false on integrity or write failures instead of applying partial state. chunk Input parameter. True when the operation succeeds. Calls: load(), size(), store(), lock(), count(), writeChunk(), erase(), std::all_of().
 
 #### `void requestRetry(uint32_t chunk_index)`
-- Source: `include/sharding/stream_protocol.h`:551
+- Source: `include/sharding/stream_protocol.h`:587
 - Brief: Request Retry.
 - Parameters:
   - `chunk_index` (uint32_t): Input parameter.
 - Details: chunk_index Input parameter. Calls: size(), lock().
 
 #### `bool start()`
-- Source: `include/sharding/stream_protocol.h`:505
+- Source: `include/sharding/stream_protocol.h`:541
 - Brief: Start receive side state and output bookkeeping.
 - Parameters: none
 - Return: True when the operation succeeds.
 - Details: Start. True when the operation succeeds. Calls: store(), out_path(), parent_path(), empty(), std::filesystem::exists(), std::filesystem::create_directories(), message(), test_file().
 
 #### `bool verifyIntegrity() const`
-- Source: `include/sharding/stream_protocol.h`:527
+- Source: `include/sharding/stream_protocol.h`:563
 - Brief: Verify final output integrity (content hash/checksum).
 - Parameters: none
 
 #### `bool writeChunk(const StreamChunk &chunk)`
-- Source: `include/sharding/stream_protocol.h`:550
+- Source: `include/sharding/stream_protocol.h`:586
 - Brief: Write Chunk.
 - Parameters:
   - `chunk` (const StreamChunk &): Input parameter.
@@ -28861,95 +30112,102 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: chunk Input parameter. True when the operation succeeds. Calls: size(), StreamCompressor::decompress(), calculateCRC32(), data(), empty(), file(), open(), seekp().
 
 #### `~StreamReceiveTask()`
-- Source: `include/sharding/stream_protocol.h`:502
+- Source: `include/sharding/stream_protocol.h`:538
 - Brief: Destructor stops receive task if running.
 - Parameters: none
 
 ### themisdb::streaming::StreamSession
 
 #### `StreamSession(const StreamSessionConfig &config)`
-- Source: `include/sharding/stream_protocol.h`:562
+- Source: `include/sharding/stream_protocol.h`:598
 - Brief: Construct one stream session endpoint.
 - Parameters:
   - `config` (const StreamSessionConfig &): n/a
 
 #### `void abort(const std::string &reason)`
-- Source: `include/sharding/stream_protocol.h`:583
+- Source: `include/sharding/stream_protocol.h`:624
 - Brief: Abort session and transition into terminal aborted state.
 - Parameters:
   - `reason` (const std::string &): Input parameter.
 - Details: Abort. reason Input parameter. Calls: exchange(), transitionState(), lock(), reserve(), size(), push_back(), get(), notify_all().
 
 #### `void addFile(const StreamFileInfo &file)`
-- Source: `include/sharding/stream_protocol.h`:571
+- Source: `include/sharding/stream_protocol.h`:612
 - Brief: Add one file descriptor to this session transfer queue.
 - Parameters:
   - `file` (const StreamFileInfo &): Input parameter.
 - Details: Add File. file Input parameter. Calls: lock(), empty(), spdlog::error(), push_back().
 
+#### `StreamSessionErrorCode getLastError() const`
+- Source: `include/sharding/stream_protocol.h`:641
+- Brief: Return the most recent initialization error.
+- Parameters: none
+- Return: NONE when no session operation has failed, otherwise the most recent failure reason. Safe to read concurrently.
+- Details: NONE when no session operation has failed, otherwise the most recent failure reason. Safe to read concurrently.
+
 #### `StreamSessionProgress getProgress() const`
-- Source: `include/sharding/stream_protocol.h`:598
+- Source: `include/sharding/stream_protocol.h`:646
 - Brief: n/a
 - Parameters: none
 - Details: Get progress
 
 #### `uint32_t getSessionId() const`
-- Source: `include/sharding/stream_protocol.h`:588
+- Source: `include/sharding/stream_protocol.h`:629
 - Brief: n/a
 - Parameters: none
 - Details: Get session ID
 
 #### `StreamSessionState getState() const`
-- Source: `include/sharding/stream_protocol.h`:593
+- Source: `include/sharding/stream_protocol.h`:634
 - Brief: n/a
 - Parameters: none
 - Details: Get current state
 
 #### `void heartbeatLoop()`
-- Source: `include/sharding/stream_protocol.h`:659
+- Source: `include/sharding/stream_protocol.h`:708
 - Brief: Heartbeat Loop.
 - Parameters: none
 - Details: Calls: load(), sendMessage(), lock(), wait_for(), std::chrono::milliseconds().
 
 #### `bool initialize()`
-- Source: `include/sharding/stream_protocol.h`:568
-- Brief: Initialize protocol handshake and session metadata exchange.
+- Source: `include/sharding/stream_protocol.h`:609
+- Brief: Initialize the protocol handshake and exchange session metadata.
 - Parameters: none
-- Return: True when the operation succeeds.
-- Details: Initialize. True when the operation succeeds. Calls: load(), transitionState(), empty(), bool(), lock(), prepare_callback(), spdlog::warn().
+- Return: True when the configured transport accepts PREPARE; false on invalid state, endpoint, or transport failure. Inspect getLastError() to distinguish a missing transport.
+- Details: Initialize. True when the configured transport accepts PREPARE; false on invalid state, endpoint, or transport failure. Inspect getLastError() to distinguish a missing transport. True when the operation succeeds. Calls: load(), transitionState(), empty(), lock(), prepare_callback(), spdlog::error().
 
 #### `bool isActive() const`
-- Source: `include/sharding/stream_protocol.h`:627
+- Source: `include/sharding/stream_protocol.h`:675
 - Brief: Return true while session is running in non-terminal state.
 - Parameters: none
 
 #### `void notifyProgress()`
-- Source: `include/sharding/stream_protocol.h`:662
+- Source: `include/sharding/stream_protocol.h`:711
 - Brief: Notify Progress.
 - Parameters: none
 - Details: Calls: lock(), progress_callback(), getProgress().
 
 #### `void pause()`
-- Source: `include/sharding/stream_protocol.h`:577
+- Source: `include/sharding/stream_protocol.h`:618
 - Brief: Pause active stream tasks in this session.
 - Parameters: none
 - Details: Pause. Calls: lock(), reserve(), size(), push_back(), get().
 
 #### `void processMessage(const StreamMessageHeader &header, const std::vector< uint8_t > &payload)`
-- Source: `include/sharding/stream_protocol.h`:660
+- Source: `include/sharding/stream_protocol.h`:709
 - Brief: n/a
 - Parameters:
   - `header` (const StreamMessageHeader &): n/a
   - `payload` (const std::vector< uint8_t > &): n/a
 
 #### `void resume()`
-- Source: `include/sharding/stream_protocol.h`:580
+- Source: `include/sharding/stream_protocol.h`:621
 - Brief: Resume stream tasks after pause.
 - Parameters: none
 - Details: Resume. Calls: lock(), reserve(), size(), push_back(), get().
 
 #### `bool sendMessage(StreamMessageType type, const std::vector< uint8_t > &payload)`
-- Source: `include/sharding/stream_protocol.h`:661
+- Source: `include/sharding/stream_protocol.h`:710
 - Brief: Send Message.
 - Parameters:
   - `type` (StreamMessageType): Input parameter.
@@ -28958,76 +30216,77 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: type Input parameter. payload Input parameter. True when the operation succeeds. Implements sendMessage without additional internal calls.
 
 #### `void sessionLoop()`
-- Source: `include/sharding/stream_protocol.h`:658
+- Source: `include/sharding/stream_protocol.h`:707
 - Brief: Session Loop.
 - Parameters: none
 - Details: Calls: load(), lock(), empty(), isComplete(), isFailed(), transitionState(), store(), completion_callback().
 
 #### `void setCompletionCallback(StreamCompletionCallback callback)`
-- Source: `include/sharding/stream_protocol.h`:608
+- Source: `include/sharding/stream_protocol.h`:656
 - Brief: Set Completion Callback.
 - Parameters:
   - `callback` (StreamCompletionCallback): Input parameter.
 - Details: Set completion callback callback Input parameter. Calls: lock(), std::move().
 
 #### `void setPrepareTransferCallback(std::function< bool()> cb)`
-- Source: `include/sharding/stream_protocol.h`:624
+- Source: `include/sharding/stream_protocol.h`:672
 - Brief: Inject a preparation callback for the mTLS PREPARE_REQUEST/ACK handshake.
 - Parameters:
   - `cb` (std::function< bool()>): Callable returning bool — true means prepared successfully
-- Details: When set, initialize() calls this function instead of unconditionally returning true. The callback should establish a real mTLS connection to config_.remote_endpoint, exchange PREPARE_REQUEST/PREPARE_ACK messages, and return true on success. Production code should inject a real transport handler here. Tests may leave the callback unset (fallback: validate that remote_endpoint is non-empty and return true so the state machine can proceed). cb Callable returning bool — true means prepared successfully
+- Details: When set, initialize() calls this function instead of unconditionally returning true. The callback should establish a real mTLS connection to config_.remote_endpoint, exchange PREPARE_REQUEST/PREPARE_ACK messages, and return true on success. Production code must inject a real transport handler. An unset callback fails initialization with TRANSPORT_NOT_CONFIGURED; tests can inject an explicit callback to model either acceptance or rejection. cb Callable returning bool — true means prepared successfully
 
 #### `void setProgressCallback(StreamProgressCallback callback)`
-- Source: `include/sharding/stream_protocol.h`:603
+- Source: `include/sharding/stream_protocol.h`:651
 - Brief: Set Progress Callback.
 - Parameters:
   - `callback` (StreamProgressCallback): Input parameter.
 - Details: Set progress callback callback Input parameter. Calls: lock(), std::move().
 
 #### `bool start()`
-- Source: `include/sharding/stream_protocol.h`:574
+- Source: `include/sharding/stream_protocol.h`:615
 - Brief: Start session execution and worker threads.
 - Parameters: none
 - Return: True when the operation succeeds.
 - Details: Start. True when the operation succeeds. Calls: load(), transitionState(), store(), std::thread().
 
 #### `void transitionState(StreamSessionState new_state)`
-- Source: `include/sharding/stream_protocol.h`:663
+- Source: `include/sharding/stream_protocol.h`:712
 - Brief: Transition State.
 - Parameters:
   - `new_state` (StreamSessionState): Input parameter.
 - Details: new_state Input parameter. Calls: store().
 
 #### `~StreamSession()`
-- Source: `include/sharding/stream_protocol.h`:565
+- Source: `include/sharding/stream_protocol.h`:601
 - Brief: Destructor ensures session background threads are stopped.
 - Parameters: none
 
 ### themisdb::streaming::StreamSessionProgress
 
 #### `double getProgressPercent() const`
-- Source: `include/sharding/stream_protocol.h`:303
+- Source: `include/sharding/stream_protocol.h`:315
 - Brief: n/a
 - Parameters: none
 
 ### themisdb::streaming::StreamTransferTask
 
 #### `StreamTransferTask(const StreamFileInfo &file, std::shared_ptr< StreamRateLimiter > rate_limiter, const StreamSessionConfig &config)`
-- Source: `include/sharding/stream_protocol.h`:422
+- Source: `include/sharding/stream_protocol.h`:445
 - Brief: Construct transfer task for one file.
 - Parameters:
-  - `file` (const StreamFileInfo &): n/a
-  - `rate_limiter` (std::shared_ptr< StreamRateLimiter >): n/a
-  - `config` (const StreamSessionConfig &): n/a
+  - `file` (const StreamFileInfo &): File metadata and source path; the source must remain readable until completion.
+  - `rate_limiter` (std::shared_ptr< StreamRateLimiter >): Optional shared limiter; null means unlimited throughput.
+  - `config` (const StreamSessionConfig &): Chunk, retry, and overall deadline settings.
+- Details: file File metadata and source path; the source must remain readable until completion. rate_limiter Optional shared limiter; null means unlimited throughput. config Chunk, retry, and overall deadline settings.
 
 #### `void abort()`
-- Source: `include/sharding/stream_protocol.h`:441
-- Brief: Abort transfer and mark task as failed/incomplete.
+- Source: `include/sharding/stream_protocol.h`:471
+- Brief: Abort transfer, cancel pending retries, and mark the task failed/incomplete.
 - Parameters: none
-- Details: Abort. Calls: store(), notify_all().
+- Details: Abort. Waits for any currently executing file operation to return. Calls: store(), notify_all().
 
 #### `std::optional< StreamChunk > createChunk(uint32_t chunk_index)`
-- Source: `include/sharding/stream_protocol.h`:483
+- Source: `include/sharding/stream_protocol.h`:519
 - Brief: Create Chunk.
 - Parameters:
   - `chunk_index` (uint32_t): Input parameter.
@@ -29035,48 +30294,56 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: chunk_index Input parameter. Return value. Calls: resize(), file(), seekg(), read(), data(), calculateCRC32(), StreamCompressor::compress(), size().
 
 #### `StreamFileProgress getProgress() const`
-- Source: `include/sharding/stream_protocol.h`:450
+- Source: `include/sharding/stream_protocol.h`:480
 - Brief: Return point-in-time file transfer progress snapshot.
 - Parameters: none
 
 #### `bool isComplete() const`
-- Source: `include/sharding/stream_protocol.h`:453
+- Source: `include/sharding/stream_protocol.h`:483
 - Brief: Return true once all required chunks are transferred/acked.
 - Parameters: none
 
 #### `bool isFailed() const`
-- Source: `include/sharding/stream_protocol.h`:456
+- Source: `include/sharding/stream_protocol.h`:486
 - Brief: Return true when task reached a failed terminal state.
 - Parameters: none
 
 #### `void onChunkAck(uint32_t chunk_index)`
-- Source: `include/sharding/stream_protocol.h`:444
+- Source: `include/sharding/stream_protocol.h`:474
 - Brief: Mark chunk as acknowledged by receiver.
 - Parameters:
   - `chunk_index` (uint32_t): Input parameter.
 - Details: On Chunk Ack. chunk_index Input parameter. Calls: lock(), size(), notify_all().
 
 #### `void onRetryRequest(uint32_t chunk_index)`
-- Source: `include/sharding/stream_protocol.h`:447
+- Source: `include/sharding/stream_protocol.h`:477
 - Brief: Queue chunk for retransmission after retry request.
 - Parameters:
   - `chunk_index` (uint32_t): Input parameter.
 - Details: On Retry Request. chunk_index Input parameter. Calls: lock(), push(), notify_all().
 
 #### `void pause()`
-- Source: `include/sharding/stream_protocol.h`:435
+- Source: `include/sharding/stream_protocol.h`:462
 - Brief: Pause transfer progress until resume is called.
 - Parameters: none
 - Details: Pause. Calls: store().
 
 #### `void resume()`
-- Source: `include/sharding/stream_protocol.h`:438
+- Source: `include/sharding/stream_protocol.h`:465
 - Brief: Resume a previously paused transfer.
 - Parameters: none
 - Details: Resume. Calls: store(), notify_all().
 
+#### `bool scheduleTransferStep(std::chrono::steady_clock::time_point when)`
+- Source: `include/sharding/stream_protocol.h`:517
+- Brief: Queue one transfer step at its timer deadline.
+- Parameters:
+  - `when` (std::chrono::steady_clock::time_point): Earliest time the next bounded worker may process this task.
+- Return: True if a current or new step is scheduled.
+- Details: when Earliest time the next bounded worker may process this task. True if a current or new step is scheduled.
+
 #### `bool sendChunk(const StreamChunk &chunk)`
-- Source: `include/sharding/stream_protocol.h`:484
+- Source: `include/sharding/stream_protocol.h`:520
 - Brief: Send Chunk.
 - Parameters:
   - `chunk` (const StreamChunk &): Input parameter.
@@ -29084,27 +30351,28 @@ Related_Milestone: DOC-WEEKLY-2026-W44
 - Details: chunk Input parameter. True when the operation succeeds. Calls: std::filesystem::temp_directory_path(), std::filesystem::exists(), std::filesystem::create_directories(), std::filesystem::permissions(), what(), max(), spdlog::error(), size().
 
 #### `bool start()`
-- Source: `include/sharding/stream_protocol.h`:432
-- Brief: Start asynchronous file transfer worker.
+- Source: `include/sharding/stream_protocol.h`:459
+- Brief: Schedule asynchronous file transfer work.
 - Parameters: none
-- Return: True when the operation succeeds.
-- Details: Start. True when the operation succeeds. Calls: store(), std::thread().
+- Return: True when the task was accepted for scheduling; false if already started, terminal, or scheduling failed.
+- Details: Schedule transfer work on the bounded shared worker pool. True when the task was accepted for scheduling; false if already started, terminal, or scheduling failed. Worker count is globally bounded. The operation deadline starts when this method succeeds. True if the task was accepted for scheduling.
 
-#### `void transferLoop()`
-- Source: `include/sharding/stream_protocol.h`:482
-- Brief: Transfer Loop.
-- Parameters: none
-- Details: Calls: load(), lock(), std::chrono::milliseconds(), wait_for(), empty(), front(), pop(), createChunk().
+#### `void transferLoop(uint64_t generation)`
+- Source: `include/sharding/stream_protocol.h`:518
+- Brief: Execute one nonblocking transfer step and schedule retries by deadline.
+- Parameters:
+  - `generation` (uint64_t): Scheduler generation; stale timer callbacks are ignored.
+- Details: generation Scheduler generation; stale timer callbacks are ignored.
 
 #### `~StreamTransferTask()`
-- Source: `include/sharding/stream_protocol.h`:429
-- Brief: Destructor stops worker thread if running.
+- Source: `include/sharding/stream_protocol.h`:452
+- Brief: Destructor cancels queued work and waits for active work to stop.
 - Parameters: none
 
 ### themisdb::streaming::StreamingStats
 
 #### `std::string toPrometheusFormat() const`
-- Source: `include/sharding/stream_protocol.h`:323
+- Source: `include/sharding/stream_protocol.h`:335
 - Brief: Export streaming counters in Prometheus exposition format.
 - Parameters: none
 

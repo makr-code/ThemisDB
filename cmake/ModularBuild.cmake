@@ -1233,8 +1233,6 @@ set(THEMIS_SHARDING_SOURCES
     # Phase 4.1 — Epoch-based fencing + lease management
     ../src/sharding/epoch_fencing.cpp
 
-    # Phase 5 — LoRA Artifact Distribution
-    ../src/sharding/lora_artifact_distribution.cpp
 )
 
 # Do not gate this on TARGET existence. The proto library is created later in the

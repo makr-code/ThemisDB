@@ -25,7 +25,22 @@ target_compile_features(themis_agent_skills PUBLIC cxx_std_20)
 target_link_libraries(themis_agent_skills PUBLIC
     yaml-cpp::yaml-cpp spdlog::spdlog nlohmann_json::nlohmann_json OpenSSL::Crypto
 )
-install(TARGETS themis_agent_skills ARCHIVE DESTINATION lib COMPONENT development)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    include(CMakePackageConfigHelpers)
+    configure_package_config_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/ThemisAgentSkillsConfig.cmake.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/ThemisAgentSkillsConfig.cmake"
+        INSTALL_DESTINATION lib/cmake/ThemisAgentSkills
+    )
+    install(TARGETS themis_agent_skills EXPORT ThemisAgentSkillsTargets
+        ARCHIVE DESTINATION lib COMPONENT development)
+    install(EXPORT ThemisAgentSkillsTargets NAMESPACE ThemisAgentSkills::
+        DESTINATION lib/cmake/ThemisAgentSkills COMPONENT development)
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/ThemisAgentSkillsConfig.cmake"
+        DESTINATION lib/cmake/ThemisAgentSkills COMPONENT development)
+else()
+    install(TARGETS themis_agent_skills ARCHIVE DESTINATION lib COMPONENT development)
+endif()
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND BUILD_TESTING)
     add_subdirectory("${THEMIS_ROOT_DIR}/tests/agent_skills" tests)

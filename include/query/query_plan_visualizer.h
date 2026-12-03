@@ -56,6 +56,7 @@ struct QueryPlanNode {
     double estimated_cost = 0.0;
     size_t estimated_rows = 0;
     std::string estimate_provenance = "unknown";
+    double estimate_confidence = 0.0; ///< Confidence in [0,1]; 0 means no evidence.
 
     // Runtime statistics (populated during EXPLAIN ANALYZE; -1 / 0 = not measured)
     double actual_time_ms = -1.0;

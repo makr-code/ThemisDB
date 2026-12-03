@@ -34,6 +34,17 @@ on:
       - cmake/**/*.txt
       - cmake/**/*.in
       - src/aql/**
+      - src/server/**
+      - include/server/**
+      - src/auth/**
+      - include/auth/**
+      - src/api/**
+      - include/api/**
+      - src/network/**
+      - include/network/**
+      - proto/**
+      - '**/*.proto'
+      - tests/test_server_authorization_evidence.py
       - include/aql/**
       - src/query/aql_parser*
       - include/query/aql_parser*
@@ -83,6 +94,17 @@ on:
       - cmake/**/*.txt
       - cmake/**/*.in
       - src/aql/**
+      - src/server/**
+      - include/server/**
+      - src/auth/**
+      - include/auth/**
+      - src/api/**
+      - include/api/**
+      - src/network/**
+      - include/network/**
+      - proto/**
+      - '**/*.proto'
+      - tests/test_server_authorization_evidence.py
       - include/aql/**
       - src/query/aql_parser*
       - include/query/aql_parser*
@@ -670,6 +692,7 @@ jobs:
         run: |
           python3 tools/ci/check_workflow_boundaries.py \
             --diff-file workflow_changes.txt
+          python3 tools/ci/check_workflow_boundaries.py --all
 
   # ────────────────────────────────────────────────────────────────────────────
   # WAVE C BATCH 3 — GATE 9: Scoped Checkout Validation

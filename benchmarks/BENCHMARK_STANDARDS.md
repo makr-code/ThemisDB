@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-08-21
-Last Updated: 2026-11-18
+Last Updated: 2026-12-02
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -178,8 +178,8 @@ hygiene provides deeper execution detail.
 - [ ] Setup and measurement loops are cleanly separated
 - [ ] benchmark_min_time uses explicit units
 - [ ] I/O paths use real-time measurements where required
-- [x] `tools/ci/audit_benchmark_coverage.py` reports 389 discovered sources:
-  386 eligible benchmark targets have benchmark CTest smokes (100% of that
+- [x] `tools/ci/audit_benchmark_coverage.py` reports 391 discovered sources:
+  388 eligible benchmark targets have benchmark CTest smokes (100% of that
   denominator); 3 sources are excluded from benchmark-tier coverage (one
   existing exclusion and two stub-only diagnostics). The two diagnostics each
   have ordinary CTest registrations; 0 benchmark targets are broken and 0

@@ -147,6 +147,7 @@ AdapterGgufMetadata readAdapterGgufMetadata(const std::string& path) {
         meta.error = "not a valid GGUF file: " + path;
         return meta;
     }
+    meta.tensor_count = static_cast<std::size_t>(gguf_get_n_tensors(ctx));
     const int64_t n_kv = gguf_get_n_kv(ctx);
     for (int64_t id = 0; id < n_kv; ++id) {
         const char* key = gguf_get_key(ctx, id);

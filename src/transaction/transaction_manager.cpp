@@ -27,11 +27,64 @@
 
 namespace themis {
 
+static std::vector<uint8_t> encodeVersion(uint64_t version);
+static std::optional<uint64_t> decodeVersion(const std::vector<uint8_t>& bytes);
+static std::string versionKey(std::string_view table, std::string_view pk);
+
+static TransactionManager::Status rollbackOperationError(
+    std::string message, TransactionManager::RollbackOutcome cleanup) {
+    auto status = TransactionManager::Status::Error(std::move(message));
+    status.finalization_outcome =
+        cleanup == TransactionManager::RollbackOutcome::RolledBack
+            ? TransactionManager::FinalizationOutcome::RolledBack
+            : TransactionManager::FinalizationOutcome::CleanupFailedOrUnknown;
+    return status;
+}
+
+TransactionManager::OwnerLifetime::Call::Call(
+    std::shared_ptr<OwnerLifetime> state)
+    : state_(std::move(state)) {
+    if (!state_) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    if (state_->accepting_calls && state_->manager) {
+        manager_ = state_->manager;
+        ++state_->active_calls;
+    }
+}
+
+TransactionManager::OwnerLifetime::Call::~Call() {
+    if (!manager_) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    if (state_->active_calls > 0) {
+        --state_->active_calls;
+    }
+    if (state_->active_calls == 0) {
+        state_->idle.notify_all();
+    }
+}
+
+TransactionManager::OwnerLifetime::Call
+TransactionManager::OwnerLifetime::acquireCall() {
+    return Call(shared_from_this());
+}
+
+void TransactionManager::OwnerLifetime::shutdown() {
+    std::unique_lock<std::mutex> lock(mutex);
+    accepting_calls = false;
+    manager = nullptr;
+    idle.wait(lock, [this] { return active_calls == 0; });
+}
+
 TransactionManager::TransactionManager(RocksDBWrapper& db,
                                        SecondaryIndexManager& secIdx,
                                        GraphIndexManager& graphIdx,
                                        VectorIndexManager& vecIdx)
-    : db_(db), secIdx_(secIdx), graphIdx_(graphIdx), vecIdx_(vecIdx) {
+    : owner_lifetime_(std::make_shared<OwnerLifetime>(this)),
+      db_(db), secIdx_(secIdx), graphIdx_(graphIdx), vecIdx_(vecIdx) {
     try {
         deadlock_detector_running_ = true;
         // Create and start deadlock detector thread after run flag is set
@@ -45,6 +98,8 @@ TransactionManager::TransactionManager(RocksDBWrapper& db,
 }
 
 TransactionManager::~TransactionManager() {
+    owner_lifetime_->shutdown();
+
     // Stop deadlock detector thread with proper synchronization
     deadlock_detector_running_ = false;
     
@@ -61,6 +116,50 @@ TransactionManager::~TransactionManager() {
     
     if (deadlock_detector_thread_ && deadlock_detector_thread_->joinable()) {
         deadlock_detector_thread_->join();
+    }
+
+    std::vector<std::pair<TransactionId, std::shared_ptr<Transaction>>> outstanding;
+    {
+        std::lock_guard<std::mutex> lock(sessions_mutex_);
+        outstanding.reserve(active_transactions_.size());
+        for (const auto& [id, txn] : active_transactions_) {
+            outstanding.emplace_back(id, txn);
+        }
+    }
+
+    for (const auto& [id, txn] : outstanding) {
+        try {
+            (void)rollbackTransactionOutcome(id);
+        } catch (const std::exception& e) {
+            THEMIS_ERROR("Transaction {} shutdown finalization failed: {}", id, e.what());
+        } catch (...) {
+            THEMIS_ERROR("Transaction {} shutdown finalization failed", id);
+        }
+
+        if (txn->isFinished()) {
+            continue;
+        }
+
+        std::lock_guard<std::recursive_mutex> operation_lock(txn->operation_mutex_);
+        bool expected = false;
+        if (!txn->finished_.compare_exchange_strong(
+                expected, true, std::memory_order_acq_rel)) {
+            continue;
+        }
+        txn->captureDuration();
+        if (txn->mvcc_txn_ && txn->mvcc_txn_->isActive()) {
+            (void)txn->mvcc_txn_->rollbackWithStatus();
+        }
+        try {
+            if (txn->saga_) {
+                txn->saga_->compensate();
+            }
+        } catch (...) {
+            THEMIS_ERROR("Transaction {} shutdown compensation failed", id);
+        }
+        if (txn->lock_manager_) {
+            txn->lock_manager_->releasePredicateLocks(id);
+        }
     }
 }
 
@@ -468,8 +567,9 @@ TransactionManager::TransactionId TransactionManager::generateTransactionId() {
  */
 TransactionManager::TransactionId TransactionManager::beginTransaction(IsolationLevel isolation) {
     auto txn_id = generateTransactionId();
-    auto txn = std::make_shared<Transaction>(txn_id, db_, secIdx_, graphIdx_, vecIdx_, isolation,
-                                              &lock_manager_);
+    std::shared_ptr<Transaction> txn(new Transaction(
+        txn_id, db_, secIdx_, graphIdx_, vecIdx_, isolation,
+        &lock_manager_, std::string_view{}, owner_lifetime_));
     // Inject history/conflict managers so the transaction can record history entries
     // and build conflict artifacts.
     txn->history_mgr_  = history_mgr_;
@@ -515,9 +615,10 @@ TransactionManager::TransactionId TransactionManager::beginTransaction(
     }
 
     auto txn_id = generateTransactionId();
-    auto txn = std::make_shared<Transaction>(txn_id, db_, secIdx_, graphIdx_, vecIdx_,
+    std::shared_ptr<Transaction> txn(new Transaction(
+                                              txn_id, db_, secIdx_, graphIdx_, vecIdx_,
                                               isolation, &lock_manager_,
-                                              std::string(tenant_id));
+                                              std::string(tenant_id), owner_lifetime_));
     txn->history_mgr_  = history_mgr_;
     txn->conflict_mgr_ = conflict_mgr_;
     applyDefaultTimeout(*txn);
@@ -574,64 +675,110 @@ std::shared_ptr<TransactionManager::Transaction> TransactionManager::getTransact
 TransactionManager::Status TransactionManager::commitTransaction(TransactionId id) {
     std::shared_ptr<Transaction> txn;
     {
-        std::lock_guard<std::mutex> lock(sessions_mutex_);
+        std::lock_guard<std::mutex> session_lock(sessions_mutex_);
         auto it = active_transactions_.find(id);
         if (it == active_transactions_.end()) {
             return Status::Error("Transaction not found or already completed");
         }
         txn = it->second;
     }
-    
-    auto status = txn->commit();
-    if (status.ok) {
-        // SOLUTION 2B: Update statistics with sequence lock
-        updateStatsWithSeqLock([this]() {
-            total_committed_.fetch_add(1, std::memory_order_relaxed);
-        });
-        // Update per-tenant stats when the transaction belongs to a tenant.
-        if (!txn->tenant_id_.empty()) {
-            std::lock_guard<std::mutex> lock(sessions_mutex_);
-            tenant_stats_[txn->tenant_id_].total_committed++;
-        }
-        THEMIS_DEBUG("Transaction {} committed (duration: {} ms)", id, txn->getDurationMs());
-        // Phase 8: WAL – log commit
-        if (crash_recovery_mgr_) {
-          crash_recovery_mgr_->logCommit(id);
-        }
-    } else {
-        // SOLUTION 2B: Update statistics with sequence lock
-        updateStatsWithSeqLock([this]() {
-            total_aborted_.fetch_add(1, std::memory_order_relaxed);
-        });
-        // Update per-tenant stats when the transaction belongs to a tenant.
-        if (!txn->tenant_id_.empty()) {
-            std::lock_guard<std::mutex> lock(sessions_mutex_);
-            tenant_stats_[txn->tenant_id_].total_aborted++;
-        }
-        THEMIS_WARN("Transaction {} commit failed: {}", id, status.message);
-        // Phase 8: WAL – log abort (commit failed → transaction is rolled back)
-        if (crash_recovery_mgr_) {
-          crash_recovery_mgr_->logAbort(id);
-        }
+    Status status;
+    try {
+        status = txn->commitOwned();
+    } catch (const std::exception& e) {
+        status = Status::Error(
+            "commit: finalization threw; cleanup outcome is unknown: " +
+            std::string(e.what()));
+        status.finalization_outcome = FinalizationOutcome::CleanupFailedOrUnknown;
+    } catch (...) {
+        status = Status::Error(
+            "commit: finalization threw; cleanup outcome is unknown");
+        status.finalization_outcome = FinalizationOutcome::CleanupFailedOrUnknown;
     }
-    
-    moveToCompleted(id);
+    if (status.finalization_outcome == FinalizationOutcome::LostDecision) {
+        return status;
+    }
+
+    {
+        std::lock_guard<std::mutex> session_lock(sessions_mutex_);
+        auto it = active_transactions_.find(id);
+        if (it == active_transactions_.end() || it->second != txn) {
+            return status;
+        }
+
+        if (status.finalization_outcome == FinalizationOutcome::Committed) {
+        // SOLUTION 2B: Update statistics with sequence lock
+            updateStatsWithSeqLock([this]() {
+                total_committed_.fetch_add(1, std::memory_order_relaxed);
+            });
+            if (!txn->tenant_id_.empty()) {
+                tenant_stats_[txn->tenant_id_].total_committed++;
+            }
+            THEMIS_DEBUG("Transaction {} committed (duration: {} ms)", id, txn->getDurationMs());
+            if (crash_recovery_mgr_) {
+                try {
+                    crash_recovery_mgr_->logCommit(id);
+                } catch (const std::exception& e) {
+                    THEMIS_ERROR(
+                        "Transaction {} commit record publication failed: {}",
+                        id, e.what());
+                } catch (...) {
+                    THEMIS_ERROR(
+                        "Transaction {} commit record publication failed", id);
+                }
+            }
+        } else if (status.finalization_outcome ==
+                   FinalizationOutcome::CommitFailedRolledBack ||
+                   status.finalization_outcome == FinalizationOutcome::RolledBack) {
+            updateStatsWithSeqLock([this]() {
+                total_aborted_.fetch_add(1, std::memory_order_relaxed);
+            });
+            if (!txn->tenant_id_.empty()) {
+                tenant_stats_[txn->tenant_id_].total_aborted++;
+            }
+            THEMIS_WARN("Transaction {} commit failed: {}", id, status.message);
+            if (crash_recovery_mgr_) {
+                try {
+                    crash_recovery_mgr_->logAbort(id);
+                } catch (const std::exception& e) {
+                    THEMIS_ERROR(
+                        "Transaction {} abort record publication failed: {}",
+                        id, e.what());
+                } catch (...) {
+                    THEMIS_ERROR(
+                        "Transaction {} abort record publication failed", id);
+                }
+            }
+        } else {
+            THEMIS_ERROR("Transaction {} commit failed with unconfirmed cleanup: {}",
+                         id, status.message);
+        }
+        moveToCompletedLocked(id);
+    }
 
     // Adaptive Deadlock Prevention: feed the predictor with this transaction's
     // lock history so future probability estimates improve over time.
-    if (DeadlockPredictor* dp = deadlock_predictor_.load(std::memory_order_acquire)) {
-        std::vector<std::string> keys;
-        {
-            std::lock_guard<std::mutex> lk(lock_tracking_mutex_);
-            for (const auto& [key, info] : held_locks_) {
-                if (info.holder == id) {
-                  keys.push_back(key);
+    try {
+        if (DeadlockPredictor* dp =
+                deadlock_predictor_.load(std::memory_order_acquire)) {
+            std::vector<std::string> keys;
+            {
+                std::lock_guard<std::mutex> lk(lock_tracking_mutex_);
+                for (const auto& [key, info] : held_locks_) {
+                    if (info.holder == id) {
+                      keys.push_back(key);
+                    }
                 }
             }
+            auto duration_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::milliseconds(txn->getDurationMs()));
+            dp->recordTransaction(id, keys, duration_us);
         }
-        auto duration_us = std::chrono::duration_cast<std::chrono::microseconds>(
-            std::chrono::milliseconds(txn->getDurationMs()));
-        dp->recordTransaction(id, keys, duration_us);
+    } catch (const std::exception& e) {
+        THEMIS_ERROR("Transaction {} commit observation failed: {}",
+                     id, e.what());
+    } catch (...) {
+        THEMIS_ERROR("Transaction {} commit observation failed", id);
     }
 
     return status;
@@ -643,52 +790,95 @@ TransactionManager::Status TransactionManager::commitTransaction(TransactionId i
  * @return True when the operation succeeds.
  * @details Calls: lock(), find(), end(), rollback(), updateStatsWithSeqLock(), fetch_add(), empty(), THEMIS_INFO().
  */
-bool TransactionManager::rollbackTransaction(TransactionId id) {
+TransactionManager::RollbackOutcome
+TransactionManager::rollbackTransactionOutcome(TransactionId id) {
     std::shared_ptr<Transaction> txn;
     {
-        std::lock_guard<std::mutex> lock(sessions_mutex_);
+        std::lock_guard<std::mutex> session_lock(sessions_mutex_);
         auto it = active_transactions_.find(id);
         if (it == active_transactions_.end()) {
-            return false;  // Already completed or doesn't exist
+            return completed_transactions_.count(id) != 0
+                ? RollbackOutcome::AlreadyCompleted
+                : RollbackOutcome::NotFound;
         }
         txn = it->second;
     }
-    
-    txn->rollback();
-    // SOLUTION 2B: Update statistics with sequence lock
-    updateStatsWithSeqLock([this]() {
-        total_aborted_.fetch_add(1, std::memory_order_relaxed);
-    });
-    // Update per-tenant stats when the transaction belongs to a tenant.
-    if (!txn->tenant_id_.empty()) {
-        std::lock_guard<std::mutex> lock(sessions_mutex_);
-        tenant_stats_[txn->tenant_id_].total_aborted++;
+    RollbackOutcome outcome = RollbackOutcome::CleanupFailedOrUnknown;
+    try {
+        outcome = txn->rollbackOwned();
+    } catch (const std::exception& e) {
+        THEMIS_ERROR("Transaction {} rollback threw; cleanup is unknown: {}",
+                     id, e.what());
+    } catch (...) {
+        THEMIS_ERROR("Transaction {} rollback threw; cleanup is unknown", id);
     }
-    THEMIS_DEBUG("Transaction {} rolled back (duration: {} ms)", id, txn->getDurationMs());
-    // Phase 8: WAL – log abort
-    if (crash_recovery_mgr_) {
-      crash_recovery_mgr_->logAbort(id);
+    if (outcome == RollbackOutcome::CompetingDecision) {
+        return outcome;
     }
-    
-    moveToCompleted(id);
 
-    // Adaptive Deadlock Prevention: record rolled-back transaction's pattern.
-    if (DeadlockPredictor* dp = deadlock_predictor_.load(std::memory_order_acquire)) {
-        std::vector<std::string> keys;
-        {
-            std::lock_guard<std::mutex> lk(lock_tracking_mutex_);
-            for (const auto& [key, info] : held_locks_) {
-                if (info.holder == id) {
-                  keys.push_back(key);
+    {
+        std::lock_guard<std::mutex> session_lock(sessions_mutex_);
+        auto it = active_transactions_.find(id);
+        if (it == active_transactions_.end() || it->second != txn) {
+            return outcome;
+        }
+
+        if (outcome == RollbackOutcome::RolledBack) {
+            updateStatsWithSeqLock([this]() {
+                total_aborted_.fetch_add(1, std::memory_order_relaxed);
+            });
+            if (!txn->tenant_id_.empty()) {
+                tenant_stats_[txn->tenant_id_].total_aborted++;
+            }
+            THEMIS_DEBUG("Transaction {} rolled back (duration: {} ms)",
+                         id, txn->getDurationMs());
+            if (crash_recovery_mgr_) {
+                try {
+                    crash_recovery_mgr_->logAbort(id);
+                } catch (const std::exception& e) {
+                    THEMIS_ERROR(
+                        "Transaction {} abort record publication failed: {}",
+                        id, e.what());
+                } catch (...) {
+                    THEMIS_ERROR(
+                        "Transaction {} abort record publication failed", id);
                 }
             }
+        } else {
+            THEMIS_ERROR("Transaction {} rollback cleanup was not confirmed", id);
         }
-        auto duration_us = std::chrono::duration_cast<std::chrono::microseconds>(
-            std::chrono::milliseconds(txn->getDurationMs()));
-        dp->recordTransaction(id, keys, duration_us);
+        moveToCompletedLocked(id);
     }
 
-    return true;
+    // Adaptive Deadlock Prevention: record rolled-back transaction's pattern.
+    try {
+        if (DeadlockPredictor* dp =
+                deadlock_predictor_.load(std::memory_order_acquire)) {
+            std::vector<std::string> keys;
+            {
+                std::lock_guard<std::mutex> lk(lock_tracking_mutex_);
+                for (const auto& [key, info] : held_locks_) {
+                    if (info.holder == id) {
+                      keys.push_back(key);
+                    }
+                }
+            }
+            auto duration_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::milliseconds(txn->getDurationMs()));
+            dp->recordTransaction(id, keys, duration_us);
+        }
+    } catch (const std::exception& e) {
+        THEMIS_ERROR("Transaction {} rollback observation failed: {}",
+                     id, e.what());
+    } catch (...) {
+        THEMIS_ERROR("Transaction {} rollback observation failed", id);
+    }
+
+    return outcome;
+}
+
+bool TransactionManager::rollbackTransaction(TransactionId id) {
+    return rollbackTransactionOutcome(id) == RollbackOutcome::RolledBack;
 }
 
 /**
@@ -698,6 +888,10 @@ bool TransactionManager::rollbackTransaction(TransactionId id) {
  */
 void TransactionManager::moveToCompleted(TransactionId id) {
     std::lock_guard<std::mutex> lock(sessions_mutex_);
+    moveToCompletedLocked(id);
+}
+
+void TransactionManager::moveToCompletedLocked(TransactionId id) {
     auto it = active_transactions_.find(id);
     if (it != active_transactions_.end()) {
         // RACE CONDITION FIX: Check if transaction already exists in completed map
@@ -949,12 +1143,15 @@ size_t TransactionManager::abortTenantTransactions(std::string_view tenant_id) {
         }
     }
 
+    size_t aborted = 0;
     for (auto txn_id : to_abort) {
-        rollbackTransaction(txn_id);
+        if (rollbackTransactionOutcome(txn_id) == RollbackOutcome::RolledBack) {
+            ++aborted;
+        }
     }
 
-    THEMIS_INFO("Aborted {} transaction(s) for tenant '{}'",to_abort.size(), tenant_id);
-    return to_abort.size();
+    THEMIS_INFO("Aborted {} transaction(s) for tenant '{}'", aborted, tenant_id);
+    return aborted;
 }
 
 /**
@@ -1017,14 +1214,17 @@ size_t TransactionManager::abortTimedOutTransactions() {
         }
     }
 
+    size_t rolled_back = 0;
     for (TransactionId id : expired) {
         THEMIS_WARN("TransactionManager: aborting timed-out transaction {} ({}ms limit)",
                     id, timeout_ms);
-        rollbackTransaction(id);
-        total_timed_out_.fetch_add(1, std::memory_order_relaxed);
+        if (rollbackTransactionOutcome(id) == RollbackOutcome::RolledBack) {
+            total_timed_out_.fetch_add(1, std::memory_order_relaxed);
+            ++rolled_back;
+        }
     }
 
-    return expired.size();
+    return rolled_back;
 }
 
 /**
@@ -1056,7 +1256,22 @@ TransactionManager::Transaction::Transaction(TransactionId id,
                                              IsolationLevel isolation,
                                              LockManager* lock_manager,
                                              std::string_view tenant_id)
-    : id_(id), db_(db), secIdx_(secIdx), graphIdx_(graphIdx), vecIdx_(vecIdx), isolation_(isolation),
+    : Transaction(id, db, secIdx, graphIdx, vecIdx, isolation,
+                  lock_manager, tenant_id, nullptr) {}
+
+TransactionManager::Transaction::Transaction(
+    TransactionId id,
+    RocksDBWrapper& db,
+    SecondaryIndexManager& secIdx,
+    GraphIndexManager& graphIdx,
+    VectorIndexManager& vecIdx,
+    IsolationLevel isolation,
+    LockManager* lock_manager,
+    std::string_view tenant_id,
+    std::shared_ptr<OwnerLifetime> owner_lifetime)
+    : id_(id), owner_lifetime_(std::move(owner_lifetime)),
+      db_(db), secIdx_(secIdx), graphIdx_(graphIdx),
+      vecIdx_(vecIdx), isolation_(isolation),
       start_time_(std::chrono::system_clock::now()),
       lock_manager_(lock_manager),
       tenant_id_(tenant_id) {
@@ -1116,13 +1331,33 @@ uint64_t TransactionManager::Transaction::getDurationMs() const {
     if (finished_.load(std::memory_order_acquire)) {
         return finished_duration_ms_.load(std::memory_order_relaxed);
     }
+
     auto now = std::chrono::system_clock::now();
     return static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(now - start_time_).count());
 }
 
-TransactionManager::Transaction::Transaction(Transaction&& other) noexcept
-    : id_(other.id_),
+bool TransactionManager::Transaction::isReadOnly() const {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
+    return read_only_;
+}
+
+bool TransactionManager::Transaction::hasWrites() const {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
+    return !write_set_.empty();
+}
+
+void TransactionManager::Transaction::assertMovable() const {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
+    if (owner_lifetime_) {
+        throw std::runtime_error(
+            "Managed Transaction cannot be moved; use TransactionManager finalization");
+    }
+}
+
+TransactionManager::Transaction::Transaction(Transaction&& other)
+    : id_((other.assertMovable(), other.id_)),
+      owner_lifetime_(nullptr),
       db_(other.db_),
       secIdx_(other.secIdx_),
       graphIdx_(other.graphIdx_),
@@ -1149,8 +1384,16 @@ TransactionManager::Transaction::Transaction(Transaction&& other) noexcept
     other.conflict_mgr_ = nullptr;
 }
 
-TransactionManager::Transaction& TransactionManager::Transaction::operator=(Transaction&& other) noexcept {
+TransactionManager::Transaction& TransactionManager::Transaction::operator=(Transaction&& other) {
     if (this != &other) {
+        if (owner_lifetime_ || other.owner_lifetime_) {
+            throw std::runtime_error(
+                "Managed Transaction cannot be moved; use TransactionManager finalization");
+        }
+        std::unique_lock<std::recursive_mutex> left(operation_mutex_, std::defer_lock);
+        std::unique_lock<std::recursive_mutex> right(other.operation_mutex_, std::defer_lock);
+        std::lock(left, right);
+
         if (!finished_.load(std::memory_order_acquire) && mvcc_txn_ && mvcc_txn_->isActive()) {
             mvcc_txn_->rollback();
             saga_->compensate();
@@ -1160,6 +1403,14 @@ TransactionManager::Transaction& TransactionManager::Transaction::operator=(Tran
         }
         // Anmerkung: db_, secIdx_, graphIdx_ sind Referenzen und können nicht erneut gebunden werden.
         // Diese werden in Konstruktor initialisiert und bleiben über Lebensdauer konstant.
+        if (&db_ != &other.db_ || &secIdx_ != &other.secIdx_ ||
+            &graphIdx_ != &other.graphIdx_ || &vecIdx_ != &other.vecIdx_) {
+            throw std::runtime_error(
+                "Transaction move assignment requires identical storage and index owners");
+        }
+        id_ = other.id_;
+        isolation_ = other.isolation_;
+        start_time_ = other.start_time_;
         mvcc_txn_ = std::move(other.mvcc_txn_);
         saga_ = std::move(other.saga_);
         savepoints_ = std::move(other.savepoints_);
@@ -1188,6 +1439,7 @@ TransactionManager::Transaction& TransactionManager::Transaction::operator=(Tran
 
 TransactionManager::Status TransactionManager::Transaction::setReadOnly([[maybe_unused]] bool read_only)
 {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (!mvcc_txn_ || !mvcc_txn_->isActive())
         return Status::Error("setReadOnly: keine aktive Transaktion");
     if (read_only && !write_set_.empty())
@@ -1204,19 +1456,23 @@ TransactionManager::Status TransactionManager::Transaction::setReadOnly([[maybe_
  * @details Calls: isActive(), Status::Error(), isTimedOut(), serialize(), makeNamespacedKey(), std::string(), getPrimaryKey(), checkSerializableWriteConflict().
  */
 TransactionManager::Status TransactionManager::Transaction::putEntity(std::string_view table, const BaseEntity& entity) {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
-      return Status::Error("putEntity: keine aktive Transaktion");
+        return Status::Error("putEntity: keine aktive Transaktion");
     }
     if (isTimedOut()) {
-      return Status::Error("putEntity: transaction timed out");
+        return Status::Error("putEntity: transaction timed out");
     }
     if (read_only_) {
-      return Status::Error("putEntity: transaction is read-only");
+        return Status::Error("putEntity: transaction is read-only");
     }
-    
-    // Serialize entity
-    auto serialized = entity.serialize();
-    std::string key = makeNamespacedKey(std::string("entity:") + std::string(table) + ":" + entity.getPrimaryKey());
+
+    const std::string pk = entity.getPrimaryKey();
+    if (pk.empty()) {
+        return Status::Error("putEntity: entity primary key is empty");
+    }
+    const std::string key = makeNamespacedKey(
+        std::string("entity:") + std::string(table) + ":" + pk);
 
     // SSI: check for predicate conflict before writing
     auto conflict_msg = checkSerializableWriteConflict(key);
@@ -1224,36 +1480,40 @@ TransactionManager::Status TransactionManager::Transaction::putEntity(std::strin
       return Status::Error(conflict_msg);
     }
 
-    // Capture pre-write (base) value for potential conflict record.
-    // Capture only on first write to this key so base reflects the snapshot value.
-    if (history_mgr_ || conflict_mgr_) {
-        if (base_values_.count(key) == 0) {
-            auto base = mvcc_txn_->get(key);
-            base_values_[key] = base ? std::move(*base) : std::vector<uint8_t>{};
-        }
-        our_values_[key]  = serialized;
+    const std::string ver_key = makeNamespacedKey(versionKey(table, pk));
+    if (!mvcc_txn_->getForUpdate(ver_key)) {
+        return Status::Error("putEntity: failed to lock version marker");
     }
 
-    // Write to MVCC transaction
-    if (!mvcc_txn_->put(key, serialized)) {
-        return Status::Error("putEntity: MVCC conflict detected");
+    auto version_result = mvcc_txn_->getChecked(ver_key);
+    if (!version_result) {
+        return Status::Error(
+            "putEntity: failed to read version marker: " +
+            version_result.error().message());
+    }
+    const auto& raw_version = version_result.value();
+    uint64_t current_version = 0;
+    if (raw_version) {
+        const auto decoded = decodeVersion(*raw_version);
+        if (!decoded) {
+            return Status::Error("putEntity: malformed version marker");
+        }
+        current_version = *decoded;
     }
 
-    // Write atomic history entry in the same transaction.
-    if (history_mgr_) {
-        if (!history_mgr_->recordPut(*mvcc_txn_, key, serialized, id_)) {
-            return Status::Error("putEntity: history write failed");
-        }
+    const auto entity_result = mvcc_txn_->getChecked(key);
+    if (!entity_result) {
+        return Status::Error(
+            "putEntity: failed to read entity: " +
+            entity_result.error().message());
     }
-    
-    // Update secondary indexes using MVCC transaction for atomicity
-    auto st = secIdx_.put(makeNamespacedTable(table), entity, *mvcc_txn_);
-    if (!st.ok) {
-        return Status::Error(st.message);
+    if (current_version == std::numeric_limits<uint64_t>::max()) {
+        return Status::Error("putEntity: version counter exhausted");
     }
-    
-    trackWrite(key, "put");
-    return Status::OK();
+
+    // A normal put is also the explicit migration point for an existing legacy
+    // entity: the write and its first marker commit atomically.
+    return stageEntityPut(table, entity, current_version + 1);
 }
 
 /**
@@ -1264,17 +1524,22 @@ TransactionManager::Status TransactionManager::Transaction::putEntity(std::strin
  * @details Calls: isActive(), Status::Error(), isTimedOut(), makeNamespacedKey(), std::string(), checkSerializableWriteConflict(), empty(), count().
  */
 TransactionManager::Status TransactionManager::Transaction::eraseEntity(std::string_view table, std::string_view pk) {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
-      return Status::Error("eraseEntity: keine aktive Transaktion");
+        return Status::Error("eraseEntity: keine aktive Transaktion");
     }
     if (isTimedOut()) {
-      return Status::Error("eraseEntity: transaction timed out");
+        return Status::Error("eraseEntity: transaction timed out");
     }
     if (read_only_) {
-      return Status::Error("eraseEntity: transaction is read-only");
+        return Status::Error("eraseEntity: transaction is read-only");
     }
-    
-    std::string key = makeNamespacedKey(std::string("entity:") + std::string(table) + ":" + std::string(pk));
+    if (pk.empty()) {
+        return Status::Error("eraseEntity: entity primary key is empty");
+    }
+
+    const std::string key = makeNamespacedKey(
+        std::string("entity:") + std::string(table) + ":" + std::string(pk));
 
     // SSI: check for predicate conflict before writing
     auto conflict_msg = checkSerializableWriteConflict(key);
@@ -1282,36 +1547,40 @@ TransactionManager::Status TransactionManager::Transaction::eraseEntity(std::str
       return Status::Error(conflict_msg);
     }
 
-    // Capture pre-delete (base) value for potential conflict record.
-    // Capture only on first write to this key so base reflects the snapshot value.
-    if (history_mgr_ || conflict_mgr_) {
-        if (base_values_.count(key) == 0) {
-            auto base = mvcc_txn_->get(key);
-            base_values_[key] = base ? std::move(*base) : std::vector<uint8_t>{};
-        }
-        our_values_[key]  = {};  // deletion → empty "ours"
+    const std::string ver_key = makeNamespacedKey(versionKey(table, pk));
+    if (!mvcc_txn_->getForUpdate(ver_key)) {
+        return Status::Error("eraseEntity: failed to lock version marker");
     }
 
-    // Delete from MVCC transaction
-    if (!mvcc_txn_->del(key)) {
-        return Status::Error("eraseEntity: MVCC conflict detected");
+    auto version_result = mvcc_txn_->getChecked(ver_key);
+    if (!version_result) {
+        return Status::Error(
+            "eraseEntity: failed to read version marker: " +
+            version_result.error().message());
+    }
+    const auto& raw_version = version_result.value();
+    uint64_t current_version = 0;
+    if (raw_version) {
+        const auto decoded = decodeVersion(*raw_version);
+        if (!decoded) {
+            return Status::Error("eraseEntity: malformed version marker");
+        }
+        current_version = *decoded;
+    }
+    const auto entity_result = mvcc_txn_->getChecked(key);
+    if (!entity_result) {
+        return Status::Error(
+            "eraseEntity: failed to read entity: " +
+            entity_result.error().message());
     }
 
-    // Write atomic tombstone history entry in the same transaction.
-    if (history_mgr_) {
-        if (!history_mgr_->recordDel(*mvcc_txn_, key, id_)) {
-            return Status::Error("eraseEntity: history write failed");
-        }
+    const bool entity_exists = entity_result.value().has_value();
+    if (entity_exists && current_version == std::numeric_limits<uint64_t>::max()) {
+        return Status::Error("eraseEntity: version counter exhausted");
     }
-    
-    // Update secondary indexes using MVCC transaction
-    auto st = secIdx_.erase(makeNamespacedTable(table), pk, *mvcc_txn_);
-    if (!st.ok) {
-        return Status::Error(st.message);
-    }
-    
-    trackWrite(key, "delete");
-    return Status::OK();
+    const uint64_t next_version = entity_exists ? current_version + 1 : current_version;
+
+    return stageEntityErase(table, pk, next_version);
 }
 
 /**
@@ -1325,6 +1594,7 @@ std::optional<std::string> TransactionManager::Transaction::readEntityJson(
     std::string_view table,
     std::string_view pk
 ) {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
         return std::nullopt;
     }
@@ -1348,6 +1618,7 @@ std::optional<std::string> TransactionManager::Transaction::readEntityJson(
  * @details Calls: isActive(), Status::Error(), isTimedOut(), makeNamespacedKey(), getPrimaryKey(), checkSerializableWriteConflict(), empty(), serialize().
  */
 TransactionManager::Status TransactionManager::Transaction::addEdge(const BaseEntity& edgeEntity) {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
       return Status::Error("addEdge: keine aktive Transaktion");
     }
@@ -1390,6 +1661,7 @@ TransactionManager::Status TransactionManager::Transaction::addEdge(const BaseEn
  * @details Calls: isActive(), Status::Error(), isTimedOut(), makeNamespacedKey(), std::string(), checkSerializableWriteConflict(), empty(), del().
  */
 TransactionManager::Status TransactionManager::Transaction::deleteEdge(std::string_view edgeId) {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
       return Status::Error("deleteEdge: keine aktive Transaktion");
     }
@@ -1430,6 +1702,7 @@ TransactionManager::Status TransactionManager::Transaction::deleteEdge(std::stri
  * @details Rejected before staging until commit-aware vector publication exists.
  */
 TransactionManager::Status TransactionManager::Transaction::addVector(const BaseEntity& entity, std::string_view vectorField) {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
       return Status::Error("addVector: keine aktive Transaktion");
     }
@@ -1453,6 +1726,7 @@ TransactionManager::Status TransactionManager::Transaction::addVector(const Base
  * @details Rejected before staging until commit-aware vector publication exists.
  */
 TransactionManager::Status TransactionManager::Transaction::updateVector(const BaseEntity& entity, std::string_view vectorField) {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
       return Status::Error("updateVector: keine aktive Transaktion");
     }
@@ -1475,6 +1749,7 @@ TransactionManager::Status TransactionManager::Transaction::updateVector(const B
  * @details Rejected before staging until commit-aware vector publication exists.
  */
 TransactionManager::Status TransactionManager::Transaction::removeVector(std::string_view pk) {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
       return Status::Error("removeVector: keine aktive Transaktion");
     }
@@ -1493,7 +1768,7 @@ TransactionManager::Status TransactionManager::Transaction::removeVector(std::st
 // OCC helpers
 // ---------------------------------------------------------------------------
 
-static std::vector<uint8_t> encodeVersion([[maybe_unused]] uint64_t v) {
+static std::vector<uint8_t> encodeVersion(uint64_t v) {
     std::vector<uint8_t> buf(8);
     for (int i = 0; i < 8; ++i) {
         buf[i] = static_cast<uint8_t>(v >> (8 * i));
@@ -1538,6 +1813,113 @@ static std::string versionKey(std::string_view table, std::string_view pk) {
     return k;
 }
 
+TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
+    std::string_view table, const BaseEntity& entity, uint64_t new_version)
+{
+    const std::string pk = entity.getPrimaryKey();
+    const std::string key = makeNamespacedKey(
+        std::string("entity:") + std::string(table) + ":" + pk);
+    const std::string ver_key = makeNamespacedKey(versionKey(table, pk));
+    const auto serialized = entity.serialize();
+
+    if (history_mgr_ || conflict_mgr_) {
+        if (base_values_.count(key) == 0) {
+            auto base = mvcc_txn_->get(key);
+            base_values_[key] = base ? std::move(*base) : std::vector<uint8_t>{};
+        }
+        our_values_[key] = serialized;
+    }
+
+    if (!mvcc_txn_->put(ver_key, encodeVersion(new_version))) {
+        const auto cleanup = rollbackOutcome();
+        return rollbackOperationError(cleanup == RollbackOutcome::RolledBack
+            ? "putEntity: MVCC conflict on version marker; rollback confirmed"
+            : "putEntity: MVCC conflict on version marker; rollback failed, unknown, or superseded",
+            cleanup);
+    }
+    if (!mvcc_txn_->put(key, serialized)) {
+        const auto cleanup = rollbackOutcome();
+        return rollbackOperationError(cleanup == RollbackOutcome::RolledBack
+            ? "putEntity: MVCC conflict detected; rollback confirmed"
+            : "putEntity: MVCC conflict detected; rollback failed, unknown, or superseded",
+            cleanup);
+    }
+    if (history_mgr_ && !history_mgr_->recordPut(*mvcc_txn_, key, serialized, id_)) {
+        const auto cleanup = rollbackOutcome();
+        return rollbackOperationError(cleanup == RollbackOutcome::RolledBack
+            ? "putEntity: history write failed; rollback confirmed"
+            : "putEntity: history write failed; rollback failed, unknown, or superseded",
+            cleanup);
+    }
+
+    auto status = secIdx_.put(makeNamespacedTable(table), entity, *mvcc_txn_);
+    if (!status.ok) {
+        const auto cleanup = rollbackOutcome();
+        return rollbackOperationError(
+            "putEntity: secondary-index update failed: " + status.message +
+            (cleanup == RollbackOutcome::RolledBack
+                ? "; rollback confirmed"
+                : "; rollback failed, unknown, or superseded"),
+            cleanup);
+    }
+
+    trackWrite(key, "put");
+    return Status::OK();
+}
+
+TransactionManager::Status TransactionManager::Transaction::stageEntityErase(
+    std::string_view table, std::string_view pk, uint64_t new_version)
+{
+    const std::string key = makeNamespacedKey(
+        std::string("entity:") + std::string(table) + ":" + std::string(pk));
+    const std::string ver_key = makeNamespacedKey(versionKey(table, pk));
+
+    if (history_mgr_ || conflict_mgr_) {
+        if (base_values_.count(key) == 0) {
+            auto base = mvcc_txn_->get(key);
+            base_values_[key] = base ? std::move(*base) : std::vector<uint8_t>{};
+        }
+        our_values_[key] = {};
+    }
+
+    if (new_version != 0 &&
+        !mvcc_txn_->put(ver_key, encodeVersion(new_version))) {
+        const auto cleanup = rollbackOutcome();
+        return rollbackOperationError(cleanup == RollbackOutcome::RolledBack
+            ? "eraseEntity: MVCC conflict on version marker; rollback confirmed"
+            : "eraseEntity: MVCC conflict on version marker; rollback failed, unknown, or superseded",
+            cleanup);
+    }
+    if (!mvcc_txn_->del(key)) {
+        const auto cleanup = rollbackOutcome();
+        return rollbackOperationError(cleanup == RollbackOutcome::RolledBack
+            ? "eraseEntity: MVCC conflict detected; rollback confirmed"
+            : "eraseEntity: MVCC conflict detected; rollback failed, unknown, or superseded",
+            cleanup);
+    }
+    if (history_mgr_ && !history_mgr_->recordDel(*mvcc_txn_, key, id_)) {
+        const auto cleanup = rollbackOutcome();
+        return rollbackOperationError(cleanup == RollbackOutcome::RolledBack
+            ? "eraseEntity: history write failed; rollback confirmed"
+            : "eraseEntity: history write failed; rollback failed, unknown, or superseded",
+            cleanup);
+    }
+
+    auto status = secIdx_.erase(makeNamespacedTable(table), pk, *mvcc_txn_);
+    if (!status.ok) {
+        const auto cleanup = rollbackOutcome();
+        return rollbackOperationError(
+            "eraseEntity: secondary-index update failed: " + status.message +
+            (cleanup == RollbackOutcome::RolledBack
+                ? "; rollback confirmed"
+                : "; rollback failed, unknown, or superseded"),
+            cleanup);
+    }
+
+    trackWrite(key, "delete");
+    return Status::OK();
+}
+
 // ---------------------------------------------------------------------------
 // OCC public API
 // ---------------------------------------------------------------------------
@@ -1546,25 +1928,34 @@ static std::string versionKey(std::string_view table, std::string_view pk) {
  * @brief Reads the OCC version marker for an entity.
  * @param[in] table Entity table name.
  * @param[in] pk Entity primary key.
- * @return Version zero when the marker is absent; nullopt when the transaction
- *         is inactive or the marker cannot be read or decoded.
+ * @return A live or tombstone version; zero only when neither entity nor marker
+ *         exists. Returns nullopt on read/decode failure or for an existing
+ *         legacy entity without a marker.
  */
 std::optional<uint64_t> TransactionManager::Transaction::getEntityVersion(
     std::string_view table, std::string_view pk)
 {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
-      return std::nullopt;
-    }
-    auto raw_result = mvcc_txn_->getChecked(
-        makeNamespacedKey(versionKey(table, pk)));
-    if (!raw_result) {
         return std::nullopt;
     }
-    const auto& raw = raw_result.value();
-    if (!raw) {
-        return 0;
+
+    const std::string ver_key = makeNamespacedKey(versionKey(table, pk));
+    auto version_result = mvcc_txn_->getChecked(ver_key);
+    if (!version_result) {
+        return std::nullopt;
     }
-    return decodeVersion(*raw);
+    if (version_result.value()) {
+        return decodeVersion(*version_result.value());
+    }
+
+    const std::string entity_key = makeNamespacedKey(
+        std::string("entity:") + std::string(table) + ":" + std::string(pk));
+    auto entity_result = mvcc_txn_->getChecked(entity_key);
+    if (!entity_result || entity_result.value()) {
+        return std::nullopt;
+    }
+    return 0;
 }
 
 /**
@@ -1577,6 +1968,7 @@ std::optional<uint64_t> TransactionManager::Transaction::getEntityVersion(
 TransactionManager::Status TransactionManager::Transaction::optimisticPut(
     std::string_view table, const BaseEntity& entity, uint64_t expected_version)
 {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (!mvcc_txn_ || !mvcc_txn_->isActive())
         return Status::Error("optimisticPut: keine aktive Transaktion");
     if (isTimedOut())
@@ -1584,8 +1976,13 @@ TransactionManager::Status TransactionManager::Transaction::optimisticPut(
     if (read_only_)
         return Status::Error("optimisticPut: transaction is read-only");
 
-    const std::string pk    = entity.getPrimaryKey();
+    const std::string pk = entity.getPrimaryKey();
+    if (pk.empty()) {
+        return Status::Error("optimisticPut: entity primary key is empty");
+    }
     const std::string verKey = makeNamespacedKey(versionKey(table, pk));
+    const std::string entKey = makeNamespacedKey(
+        std::string("entity:") + std::string(table) + ":" + pk);
 
     // Lock the version marker so concurrent OCC writers cannot both validate
     // the same version before either stages its update.
@@ -1608,6 +2005,18 @@ TransactionManager::Status TransactionManager::Transaction::optimisticPut(
         current_version = *decoded;
     }
 
+    auto entity_result = mvcc_txn_->getChecked(entKey);
+    if (!entity_result) {
+        return Status::Error(
+            "optimisticPut: failed to read entity: " +
+            entity_result.error().message());
+    }
+    const bool entity_exists = entity_result.value().has_value();
+    if (!raw && entity_exists) {
+        return Status::Error(
+            "optimisticPut: existing legacy entity has no OCC version marker");
+    }
+
     // Version check
     if (expected_version == 0 && current_version != 0) {
         return Status::Error(
@@ -1626,33 +2035,17 @@ TransactionManager::Status TransactionManager::Transaction::optimisticPut(
     }
 
     // SSI: check for predicate conflict
-    const std::string entKey = makeNamespacedKey(std::string("entity:") + std::string(table) + ":" + pk);
     auto conflict = checkSerializableWriteConflict(entKey);
     if (!conflict.empty()) {
       return Status::Error(conflict);
     }
 
-    // Write new version
-    uint64_t new_version = expected_version + 1;
-    if (!mvcc_txn_->put(verKey, encodeVersion(new_version))) {
-        return Status::Error("optimisticPut: MVCC conflict on version key");
+    auto status = stageEntityPut(table, entity, expected_version + 1);
+    if (status.ok) {
+        THEMIS_DEBUG("OCC optimisticPut: table={} pk={} version {} -> {}",
+                     table, pk, expected_version, expected_version + 1);
     }
-
-    // Write entity
-    auto serialized = entity.serialize();
-    if (!mvcc_txn_->put(entKey, serialized)) {
-        return Status::Error("optimisticPut: MVCC conflict on entity key");
-    }
-
-    // Update secondary indexes
-    auto st = secIdx_.put(makeNamespacedTable(table), entity, *mvcc_txn_);
-    if (!st.ok) {
-      return Status::Error(st.message);
-    }
-
-    THEMIS_DEBUG("OCC optimisticPut: table={} pk={} version {} → {}",
-                 table, pk, expected_version, new_version);
-    return Status::OK();
+    return status;
 }
 
 /**
@@ -1665,6 +2058,7 @@ TransactionManager::Status TransactionManager::Transaction::optimisticPut(
 TransactionManager::Status TransactionManager::Transaction::optimisticErase(
     std::string_view table, std::string_view pk, uint64_t expected_version)
 {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (!mvcc_txn_ || !mvcc_txn_->isActive())
         return Status::Error("optimisticErase: keine aktive Transaktion");
     if (isTimedOut())
@@ -1672,7 +2066,12 @@ TransactionManager::Status TransactionManager::Transaction::optimisticErase(
     if (read_only_)
         return Status::Error("optimisticErase: transaction is read-only");
 
+    if (pk.empty()) {
+        return Status::Error("optimisticErase: entity primary key is empty");
+    }
     const std::string verKey = makeNamespacedKey(versionKey(table, pk));
+    const std::string entKey = makeNamespacedKey(
+        std::string("entity:") + std::string(table) + ":" + std::string(pk));
 
     // Read current version
     if (!mvcc_txn_->getForUpdate(verKey)) {
@@ -1694,7 +2093,18 @@ TransactionManager::Status TransactionManager::Transaction::optimisticErase(
         current_version = *decoded;
     }
 
-    if (current_version == 0) {
+    auto entity_result = mvcc_txn_->getChecked(entKey);
+    if (!entity_result) {
+        return Status::Error(
+            "optimisticErase: failed to read entity: " +
+            entity_result.error().message());
+    }
+    const bool entity_exists = entity_result.value().has_value();
+    if (!raw && entity_exists) {
+        return Status::Error(
+            "optimisticErase: existing legacy entity has no OCC version marker");
+    }
+    if (current_version == 0 || !entity_exists) {
         return Status::Error(
             "OCC entity not found: table=" + std::string(table) +
             " pk=" + std::string(pk));
@@ -1707,32 +2117,22 @@ TransactionManager::Status TransactionManager::Transaction::optimisticErase(
             " actual=" + std::to_string(current_version));
     }
 
+    if (current_version == std::numeric_limits<uint64_t>::max()) {
+        return Status::Error("optimisticErase: version counter exhausted");
+    }
+
     // SSI: check for predicate conflict
-    const std::string entKey = makeNamespacedKey(
-        std::string("entity:") + std::string(table) + ":" + std::string(pk));
     auto conflict = checkSerializableWriteConflict(entKey);
     if (!conflict.empty()) {
       return Status::Error(conflict);
     }
 
-    // Delete version key
-    if (!mvcc_txn_->del(verKey)) {
-        return Status::Error("optimisticErase: MVCC conflict on version key");
+    auto status = stageEntityErase(table, pk, current_version + 1);
+    if (status.ok) {
+        THEMIS_DEBUG("OCC optimisticErase: table={} pk={} version={} tombstone={}",
+                     table, pk, expected_version, current_version + 1);
     }
-
-    // Delete entity
-    if (!mvcc_txn_->del(entKey)) {
-        return Status::Error("optimisticErase: MVCC conflict on entity key");
-    }
-
-    // Update secondary indexes
-    auto st = secIdx_.erase(makeNamespacedTable(table), pk, *mvcc_txn_);
-    if (!st.ok) {
-      return Status::Error(st.message);
-    }
-
-    THEMIS_DEBUG("OCC optimisticErase: table={} pk={} version={}", table, pk, expected_version);
-    return Status::OK();
+    return status;
 }
 
 // ---------------------------------------------------------------------------
@@ -1748,6 +2148,7 @@ TransactionManager::Status TransactionManager::Transaction::optimisticErase(
 TransactionManager::Status TransactionManager::Transaction::bulkPutEntities(
     std::string_view table, const std::vector<BaseEntity>& entities)
 {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (!mvcc_txn_ || !mvcc_txn_->isActive())
         return Status::Error("bulkPutEntities: keine aktive Transaktion");
     if (isTimedOut())
@@ -1757,31 +2158,37 @@ TransactionManager::Status TransactionManager::Transaction::bulkPutEntities(
     if (entities.empty())
         return Status::OK();
 
+    std::vector<std::string> version_keys;
+    version_keys.reserve(entities.size());
     for (size_t i = 0; i < entities.size(); ++i) {
-        const auto& entity = entities[i];
-        const std::string pk = entity.getPrimaryKey();
+        const std::string pk = entities[i].getPrimaryKey();
         if (pk.empty()) {
             return Status::Error("bulkPutEntities: entity[" + std::to_string(i) +
                                  "] has empty primary key");
         }
-        const std::string key = makeNamespacedKey(std::string("entity:") + std::string(table) + ":" + pk);
+        version_keys.push_back(makeNamespacedKey(versionKey(table, pk)));
+    }
 
-        // SSI: check for predicate conflict before writing
-        auto conflict = checkSerializableWriteConflict(key);
-        if (!conflict.empty()) {
-            return Status::Error("bulkPutEntities[" + std::to_string(i) + "]: " + conflict);
+    std::sort(version_keys.begin(), version_keys.end());
+    version_keys.erase(std::unique(version_keys.begin(), version_keys.end()),
+                       version_keys.end());
+    for (const auto& key : version_keys) {
+        if (!mvcc_txn_->getForUpdate(key)) {
+            return Status::Error("bulkPutEntities: failed to lock version marker");
         }
+    }
 
-        // Write entity data
-        if (!mvcc_txn_->put(key, entity.serialize())) {
-            return Status::Error("bulkPutEntities[" + std::to_string(i) +
-                                 "]: MVCC conflict detected for pk=" + pk);
-        }
-
-        // Update secondary indexes within the same MVCC transaction
-        auto st = secIdx_.put(makeNamespacedTable(table), entity, *mvcc_txn_);
-        if (!st.ok) {
-            return Status::Error("bulkPutEntities[" + std::to_string(i) + "]: " + st.message);
+    const size_t initial_write_count = write_set_.size();
+    for (size_t i = 0; i < entities.size(); ++i) {
+        const auto status = putEntity(table, entities[i]);
+        if (!status.ok) {
+            if (!isFinished() && write_set_.size() > initial_write_count) {
+                rollback();
+            }
+            auto error = Status::Error(
+                "bulkPutEntities[" + std::to_string(i) + "]: " + status.message);
+            error.finalization_outcome = status.finalization_outcome;
+            return error;
         }
     }
 
@@ -1798,6 +2205,7 @@ TransactionManager::Status TransactionManager::Transaction::bulkPutEntities(
 TransactionManager::Status TransactionManager::Transaction::bulkEraseEntities(
     std::string_view table, const std::vector<std::string>& pks)
 {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (!mvcc_txn_ || !mvcc_txn_->isActive())
         return Status::Error("bulkEraseEntities: keine aktive Transaktion");
     if (isTimedOut())
@@ -1807,29 +2215,36 @@ TransactionManager::Status TransactionManager::Transaction::bulkEraseEntities(
     if (pks.empty())
         return Status::OK();
 
+    std::vector<std::string> version_keys;
+    version_keys.reserve(pks.size());
     for (size_t i = 0; i < pks.size(); ++i) {
         const auto& pk = pks[i];
         if (pk.empty()) {
             return Status::Error("bulkEraseEntities: pk[" + std::to_string(i) + "] is empty");
         }
-        const std::string key = makeNamespacedKey(std::string("entity:") + std::string(table) + ":" + pk);
+        version_keys.push_back(makeNamespacedKey(versionKey(table, pk)));
+    }
 
-        // SSI: check for predicate conflict before writing
-        auto conflict = checkSerializableWriteConflict(key);
-        if (!conflict.empty()) {
-            return Status::Error("bulkEraseEntities[" + std::to_string(i) + "]: " + conflict);
+    std::sort(version_keys.begin(), version_keys.end());
+    version_keys.erase(std::unique(version_keys.begin(), version_keys.end()),
+                       version_keys.end());
+    for (const auto& key : version_keys) {
+        if (!mvcc_txn_->getForUpdate(key)) {
+            return Status::Error("bulkEraseEntities: failed to lock version marker");
         }
+    }
 
-        // Delete entity
-        if (!mvcc_txn_->del(key)) {
-            return Status::Error("bulkEraseEntities[" + std::to_string(i) +
-                                 "]: MVCC conflict detected for pk=" + pk);
-        }
-
-        // Update secondary indexes within the same MVCC transaction
-        auto st = secIdx_.erase(makeNamespacedTable(table), pk, *mvcc_txn_);
-        if (!st.ok) {
-            return Status::Error("bulkEraseEntities[" + std::to_string(i) + "]: " + st.message);
+    const size_t initial_write_count = write_set_.size();
+    for (size_t i = 0; i < pks.size(); ++i) {
+        const auto status = eraseEntity(table, pks[i]);
+        if (!status.ok) {
+            if (!isFinished() && write_set_.size() > initial_write_count) {
+                rollback();
+            }
+            auto error = Status::Error(
+                "bulkEraseEntities[" + std::to_string(i) + "]: " + status.message);
+            error.finalization_outcome = status.finalization_outcome;
+            return error;
         }
     }
 
@@ -1846,6 +2261,7 @@ TransactionManager::Status TransactionManager::Transaction::bulkEraseEntities(
 TransactionManager::Status TransactionManager::Transaction::trackPredicateRead(
     const std::string& start_key, const std::string& end_key)
 {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (finished_.load(std::memory_order_acquire)) {
         return Status::Error("trackPredicateRead: transaction already finished");
     }
@@ -1868,6 +2284,7 @@ TransactionManager::Status TransactionManager::Transaction::trackPredicateRead(
 std::string TransactionManager::Transaction::checkSerializableWriteConflict(
     const std::string& key) const
 {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (isolation_ != IsolationLevel::SERIALIZABLE) return {};
     if (!lock_manager_) return {};
     auto conflicting_txn = lock_manager_->checkPredicateConflict(id_, key);
@@ -1886,10 +2303,27 @@ std::string TransactionManager::Transaction::checkSerializableWriteConflict(
  * @details Calls: compare_exchange_strong(), Status::Error(), captureDuration(), isActive(), isTimedOut(), THEMIS_WARN(), getDurationMs(), rollback().
  */
 TransactionManager::Status TransactionManager::Transaction::commit() {
+    if (owner_lifetime_) {
+        auto owner_call = owner_lifetime_->acquireCall();
+        if (auto* owner = owner_call.get()) {
+            return owner->commitTransaction(id_);
+        }
+        auto status = Status::Error(
+            "commit: owning TransactionManager is no longer active");
+        status.finalization_outcome = FinalizationOutcome::LostDecision;
+        return status;
+    }
+    return commitOwned();
+}
+
+TransactionManager::Status TransactionManager::Transaction::commitOwned() {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     // RACE CONDITION FIX: Use atomic compare-exchange to prevent double commit
     bool expected = false;
     if (!finished_.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
-        return Status::Error("commit: Transaktion bereits abgeschlossen");
+        auto status = Status::Error("commit: transaction already finalized");
+        status.finalization_outcome = FinalizationOutcome::LostDecision;
+        return status;
     }
 
     // Capture the actual run duration now that we are the exclusive owner.
@@ -1899,29 +2333,46 @@ TransactionManager::Status TransactionManager::Transaction::commit() {
     captureDuration();
 
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
-        return Status::Error("commit: keine aktive Transaktion");
+        auto status = Status::Error("commit: no active RocksDB transaction");
+        status.finalization_outcome = FinalizationOutcome::CleanupFailedOrUnknown;
+        return status;
     }
 
     // Timeout check: refuse commit on an expired transaction
     if (isTimedOut()) {
         THEMIS_WARN("Transaction {} timed out ({} ms), aborting commit", id_, getDurationMs());
-        mvcc_txn_->rollback();
+        const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
         saga_->compensate();
         if (lock_manager_) {
           lock_manager_->releasePredicateLocks(id_);
         }
-        return Status::Error("commit: transaction timed out");
+        auto status = Status::Error(cleanup_ok
+            ? "commit: transaction timed out; rollback confirmed"
+            : "commit: transaction timed out; rollback cleanup failed or is unknown");
+        status.finalization_outcome = cleanup_ok
+            ? FinalizationOutcome::RolledBack
+            : FinalizationOutcome::CleanupFailedOrUnknown;
+        return status;
     }
 
     // Read-only fast path: release the snapshot without writing to the WAL.
     if (read_only_) {
         THEMIS_DEBUG("Transaction {} is read-only — skipping WAL write on commit (duration: {} ms)",
                      id_, getDurationMs());
-        mvcc_txn_->rollback(); // releases the RocksDB snapshot; no data is written
+        const bool cleanup_ok =
+            mvcc_txn_->rollbackWithStatus(); // releases the RocksDB snapshot; no data is written
         if (lock_manager_) {
           lock_manager_->releasePredicateLocks(id_);
         }
-        return Status::OK();
+        if (!cleanup_ok) {
+            auto status = Status::Error(
+                "commit: read-only snapshot cleanup failed or is unknown");
+            status.finalization_outcome = FinalizationOutcome::CleanupFailedOrUnknown;
+            return status;
+        }
+        auto status = Status::OK();
+        status.finalization_outcome = FinalizationOutcome::Committed;
+        return status;
     }
     
     THEMIS_DEBUG("Committing MVCC transaction {} with {} SAGA steps (duration: {} ms)", 
@@ -1975,19 +2426,31 @@ TransactionManager::Status TransactionManager::Transaction::commit() {
             conflict_set_id = conflict_mgr_->storeConflictSet(cset);
         }
 
+        const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
         saga_->compensate();
         if (lock_manager_) {
           lock_manager_->releasePredicateLocks(id_);
         }
 
         if (!conflict_set_id.empty()) {
-            return Status::Conflict(
+            auto status = Status::Conflict(
                 "commit: MVCC conflict detected, transaction must be retried",
                 conflict_set_id,
                 std::move(conflict_keys)
             );
+            status.message += cleanup_ok
+                ? "; rollback cleanup confirmed, commit outcome is not established"
+                : "; rollback cleanup failed or is unknown";
+            status.finalization_outcome =
+                FinalizationOutcome::CleanupFailedOrUnknown;
+            return status;
         }
-        return Status::Error("commit: MVCC conflict detected, transaction must be retried");
+        auto status = Status::Error(cleanup_ok
+            ? "commit: commit outcome unknown; rollback cleanup confirmed"
+            : "commit: commit outcome and rollback cleanup are unknown");
+        status.finalization_outcome =
+            FinalizationOutcome::CleanupFailedOrUnknown;
+        return status;
     }
     
     // Success - clear SAGA (no compensation needed)
@@ -1996,7 +2459,9 @@ TransactionManager::Status TransactionManager::Transaction::commit() {
       lock_manager_->releasePredicateLocks(id_);
     }
     THEMIS_DEBUG("Transaction {} committed successfully (MVCC)", id_);
-    return Status::OK();
+    auto status = Status::OK();
+    status.finalization_outcome = FinalizationOutcome::Committed;
+    return status;
 }
 
 /**
@@ -2004,11 +2469,29 @@ TransactionManager::Status TransactionManager::Transaction::commit() {
  * @details Calls: compare_exchange_strong(), THEMIS_WARN(), captureDuration(), THEMIS_DEBUG(), stepCount(), isActive(), compensate(), releasePredicateLocks().
  */
 void TransactionManager::Transaction::rollback() {
+    (void)rollbackOutcome();
+}
+
+TransactionManager::RollbackOutcome
+TransactionManager::Transaction::rollbackOutcome() {
+    if (owner_lifetime_) {
+        auto owner_call = owner_lifetime_->acquireCall();
+        if (auto* owner = owner_call.get()) {
+            return owner->rollbackTransactionOutcome(id_);
+        }
+        return RollbackOutcome::CompetingDecision;
+    }
+    return rollbackOwned();
+}
+
+TransactionManager::RollbackOutcome
+TransactionManager::Transaction::rollbackOwned() {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     // RACE CONDITION FIX: Use atomic compare-exchange to prevent double rollback
     bool expected = false;
     if (!finished_.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
         THEMIS_WARN("Transaction {} already finished, rollback skipped", id_);
-        return;
+        return RollbackOutcome::CompetingDecision;
     }
 
     // Capture the actual run duration now that we are the exclusive owner.
@@ -2016,8 +2499,9 @@ void TransactionManager::Transaction::rollback() {
     
     THEMIS_DEBUG("Rolling back MVCC transaction {} with {} SAGA steps", id_, saga_->stepCount());
     
+    bool cleanup_ok = false;
     if (mvcc_txn_ && mvcc_txn_->isActive()) {
-        mvcc_txn_->rollback();
+        cleanup_ok = mvcc_txn_->rollbackWithStatus();
     }
     
     // Execute SAGA compensation
@@ -2026,7 +2510,13 @@ void TransactionManager::Transaction::rollback() {
       lock_manager_->releasePredicateLocks(id_);
     }
     
-    THEMIS_INFO("Transaction {} rolled back, {} steps compensated", id_, saga_->compensatedCount());
+    if (cleanup_ok) {
+        THEMIS_INFO("Transaction {} rolled back, {} steps compensated",
+                    id_, saga_->compensatedCount());
+        return RollbackOutcome::RolledBack;
+    }
+    THEMIS_ERROR("Transaction {} rollback cleanup failed or is unknown", id_);
+    return RollbackOutcome::CleanupFailedOrUnknown;
 }
 
 /**
@@ -2035,6 +2525,7 @@ void TransactionManager::Transaction::rollback() {
  * @details Calls: load(), Status::Error(), isActive(), Status::OK().
  */
 TransactionManager::Status TransactionManager::Transaction::setSavePoint() {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (finished_.load(std::memory_order_acquire)) {
         return Status::Error("setSavePoint: transaction already finished");
     }
@@ -2051,6 +2542,7 @@ TransactionManager::Status TransactionManager::Transaction::setSavePoint() {
  * @details Calls: load(), Status::Error(), isActive(), Status::OK().
  */
 TransactionManager::Status TransactionManager::Transaction::rollbackToSavePoint() {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (finished_.load(std::memory_order_acquire)) {
         return Status::Error("rollbackToSavePoint: transaction already finished");
     }
@@ -2069,6 +2561,7 @@ TransactionManager::Status TransactionManager::Transaction::rollbackToSavePoint(
  * @details Calls: load(), Status::Error(), isActive(), Status::OK().
  */
 TransactionManager::Status TransactionManager::Transaction::popSavePoint() {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (finished_.load(std::memory_order_acquire)) {
         return Status::Error("popSavePoint: transaction already finished");
     }
@@ -2088,6 +2581,7 @@ TransactionManager::Status TransactionManager::Transaction::popSavePoint() {
  * @details Calls: load(), Status::Error(), isActive(), empty(), sname(), reserve(), size(), setSavePoint().
  */
 TransactionManager::Status TransactionManager::Transaction::createSavepoint(std::string_view name) {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (finished_.load(std::memory_order_acquire)) {
         return Status::Error("createSavepoint: transaction already finished");
     }
@@ -2120,6 +2614,7 @@ TransactionManager::Status TransactionManager::Transaction::createSavepoint(std:
  * @details Calls: load(), Status::Error(), isActive(), sname(), std::find_if(), begin(), end(), popSavePoint().
  */
 TransactionManager::Status TransactionManager::Transaction::rollbackToSavepoint(std::string_view name) {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (finished_.load(std::memory_order_acquire)) {
         return Status::Error("rollbackToSavepoint: transaction already finished");
     }
@@ -2161,6 +2656,7 @@ TransactionManager::Status TransactionManager::Transaction::rollbackToSavepoint(
  * @details Calls: load(), Status::Error(), isActive(), sname(), std::find_if(), begin(), end(), popSavePoint().
  */
 TransactionManager::Status TransactionManager::Transaction::releaseSavepoint(std::string_view name) {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (finished_.load(std::memory_order_acquire)) {
         return Status::Error("releaseSavepoint: transaction already finished");
     }
@@ -2183,6 +2679,7 @@ TransactionManager::Status TransactionManager::Transaction::releaseSavepoint(std
 }
 
 std::vector<std::string> TransactionManager::Transaction::getSavepoints() const {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     std::vector<std::string> names = {};
 
     names.reserve(savepoints_.size());
@@ -2193,6 +2690,7 @@ std::vector<std::string> TransactionManager::Transaction::getSavepoints() const 
 }
 
 bool TransactionManager::Transaction::hasSavepoint(std::string_view name) const {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     /**
      * @brief Sname.
      * @param[in] name Input parameter.
@@ -2248,7 +2746,7 @@ void TransactionManager::timeoutExpiredTransactions() {
     }
     for (TransactionId id : expired) {
         THEMIS_WARN("Transaction {} exceeded its timeout — auto-rolling back", id);
-        if (rollbackTransaction(id)) {
+        if (rollbackTransactionOutcome(id) == RollbackOutcome::RolledBack) {
             // Only count transactions that were actually rolled back by the monitor.
             // If the transaction was already completed by user code between the scan
             // and this call, rollbackTransaction returns false and we must not inflate
@@ -2300,6 +2798,7 @@ TransactionManager::crashRecover() {
  */
 
 void TransactionManager::Transaction::trackWrite(std::string key, std::string operation) {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     write_set_.push_back({std::move(key), std::move(operation)});
 }
 
@@ -2337,6 +2836,7 @@ static std::string lockTypeName(LockType t) {
 
 TransactionManager::Transaction::ExplainResult
 TransactionManager::Transaction::explain() const {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     ExplainResult result;
     result.txn_id         = id_;
     result.isolation_level = isolationLevelName(isolation_);

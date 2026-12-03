@@ -2154,17 +2154,32 @@ bool RocksDBWrapper::TransactionWrapper::commit() {
  * @details Calls: Rollback(), THEMIS_DEBUG(), THEMIS_ERROR(), what().
  */
 void RocksDBWrapper::TransactionWrapper::rollback() {
+    (void)rollbackWithStatus();
+}
+
+bool RocksDBWrapper::TransactionWrapper::rollbackWithStatus() {
     if (!txn_ || state_ != State::Active) {
-      return;
+      return false;
     }
     
     try {
-        txn_->Rollback();
+        const rocksdb::Status status = txn_->Rollback();
+        if (!status.ok()) {
+            THEMIS_ERROR("Transaction rollback failed: {}", status.ToString());
+            state_ = State::CreationFailed;
+            return false;
+        }
         state_ = State::Rolledback;
         THEMIS_DEBUG("MVCC Transaction rolled back");
+        return true;
     } catch (const std::exception& e) {
         THEMIS_ERROR("Exception during transaction rollback: {}", e.what());
         state_ = State::CreationFailed;
+        return false;
+    } catch (...) {
+        THEMIS_ERROR("Unknown exception during transaction rollback");
+        state_ = State::CreationFailed;
+        return false;
     }
 }
 
@@ -2642,16 +2657,28 @@ std::string RocksDBWrapper::getCompressionType() const {
  * @param[in] end_key Input parameter.
  * @details Calls: start(), data(), size(), end(), CompactRange().
  */
-void RocksDBWrapper::compactRange(std::string_view start_key, std::string_view end_key) {
+Result<void> RocksDBWrapper::compactRange(std::string_view start_key,
+                                          std::string_view end_key) {
     if (!db_) {
-      return;
+        return ErrVoid(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                       "Cannot compact range: database is not open");
     }
     
     rocksdb::Slice start(start_key.data(),start_key.size());
     rocksdb::Slice end(end_key.data(),end_key.size());
     
     rocksdb::CompactRangeOptions options;
-    db_->CompactRange(options, &start, &end);
+    rocksdb::Status status;
+    if (start_key.empty() && end_key.empty()) {
+        status = db_->CompactRange(options, nullptr, nullptr);
+    } else {
+        status = db_->CompactRange(options, &start, &end);
+    }
+    if (!status.ok()) {
+        return ErrVoid(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                       "RocksDB compaction failed: " + status.ToString());
+    }
+    return OkVoid();
 }
 
 /**

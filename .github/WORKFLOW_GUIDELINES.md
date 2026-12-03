@@ -2,7 +2,7 @@
 
 > Author: ThemisDB Contributors
 > Created: 2026-09-09
-> Last Updated: 2026-11-30
+> Last Updated: 2026-12-02
 > Status: active
 > AI_Used: true
 > AI_Models: unknown
@@ -459,6 +459,10 @@ Kurzbeispiele:
 - Gate-Workflows duerfen Fehler nicht mit `continue-on-error` oder `|| true` verbergen. Jede verbleibende Ausnahme muss in `tools/ci/workflow_fail_open_allowlist.json` exakt nach Workflow/Job/Step und Muster mit Begruendung, Owner und Ablaufdatum klassifiziert sein.
 - `tools/ci/check_workflow_fail_open.py` prueft Gate-Workflows und lokal aufgerufene reusable Workflows transitiv; neue, abgelaufene, geaenderte oder veraltete Ausnahmen blockieren den Workflow. Gate-Aufrufe, die reusable `*_continue_on_error`-Inputs aktivieren, werden ebenfalls erfasst.
 - `pull_request_target` darf weder PR-Head-Code auschecken noch PR-Head-Daten an ausfuehrbare Schritte oder Actions weitergeben. Der Workflow Boundary Guard erlaubt explizite Base-Ref-Checkouts.
+- `python3 tools/ci/check_workflow_boundaries.py --all` prüft diesen Vertrag repositoryweit,
+  unabhängig davon, welche Workflow-Dateien sich im aktuellen PR geändert haben. Der PR-Gate
+  führt diesen Scan nach dem geänderten-Dateien-Grenzcheck aus; positive und negative
+  Regressionen liegen in `tools/tests/test_check_workflow_boundaries.py`.
 - `Build: Mainline` baut Runtime und Plattformpakete auf jedem `develop`-Push sowie nach Zeitplan/manuell; es übergibt `run_ctest: false` an `release-build-matrix.yml`, damit die Plattform-Builds keine Tests ausführen. Linux CTest, Benchmark-Ausführung und macOS-kqueue-Tests laufen über `reusable-mainline-validation-gates.yml`. Der CTest-Gate baut registrierte Testziele vor dem Lauf. `THEMIS_CTEST_DISABLE_ON_DEMAND_BUILD=1` macht fehlende Executables zu einem eindeutigen Fehler statt zu einem parallelen Build. Andere Aufrufer behalten den Standard `run_ctest: true`.
 - Linux- und Windows-Mainline-CTest bauen alle Testziele vor CTest, deaktivieren On-Demand-Builds, schliessen keine Test-Labels aus und validieren JUnit gegen das jeweilige aktivierte Inventar. Fehlende, fehlgeschlagene oder uebersprungene Tests sind kein Pass; beide commit-keyed Artefakte haben 90 Tage Retention.
 - `maintenance-ctest-evidence-monitor.yml` prueft taeglich beide Plattformartefakte des aktuellen `develop`-Commits und schlaegt fehl, wenn dafuer kein erfolgreicher Mainline-Lauf oder ein fehlendes/abgelaufenes Artefakt vorliegt. Er setzt keine neue Frischefrist. Kryptografische Signierung bleibt bis zur Freigabe eines Trust-/Key-Management-Modells offen (EVD-01).

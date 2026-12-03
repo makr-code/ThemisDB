@@ -6,6 +6,7 @@
 #include "storage/base_entity.h"
 #include "storage/key_schema.h"
 #include "storage/rocksdb_wrapper.h"
+#include "themis/base/interfaces/query_interface.h"
 
 #include <chrono>
 #include <filesystem>
@@ -20,6 +21,12 @@ themis::BaseEntity entity(const char* pk, const std::vector<float>& vector) {
     result.setField("embedding", vector);
     return result;
 }
+
+class UnsupportedEvaluator final : public themis::IExpressionEvaluator {
+public:
+    [[nodiscard]] bool evaluate(const std::string&, const void*) const override { return true; }
+    [[nodiscard]] std::string get_expression_type() const override { return "unsupported_expression_v1"; }
+};
 
 class VectorWriteValidation : public ::testing::Test {
 protected:
@@ -83,6 +90,16 @@ TEST_F(VectorWriteValidation, DirectAndExternalWritersRejectInvalidBeforeMutatio
     }
 }
 
+TEST_F(VectorWriteValidation, InitializationRejectsInvalidHnswTuning) {
+    themis::VectorIndexManager invalid(*db);
+    EXPECT_FALSE(invalid.init("invalid-m", 3, themis::VectorIndexManager::Metric::L2,
+                              0, 200, 64).ok);
+    EXPECT_FALSE(invalid.init("invalid-ef-construction", 3, themis::VectorIndexManager::Metric::L2,
+                              16, 0, 64).ok);
+    EXPECT_FALSE(invalid.init("invalid-ef-search", 3, themis::VectorIndexManager::Metric::L2,
+                              16, 200, 0).ok);
+}
+
 TEST_F(VectorWriteValidation, BatchPreflightDoesNotPartiallyWriteOrDelete) {
     const auto original = *stored("old");
     const auto valid = entity("new", {0, 1, 0});
@@ -143,6 +160,64 @@ TEST_F(VectorWriteValidation, ValidBatchWritesAllItems) {
     ASSERT_TRUE(status.ok) << status.message;
     ASSERT_EQ(results.size(), 3);
     EXPECT_EQ(results[0].pk, "first");
+}
+
+TEST_F(VectorWriteValidation, SearchRejectsNonFiniteQueryValues) {
+    const std::vector<std::string> whitelist{"old"};
+    auto [knn_nan, knn_nan_results] =
+        index->searchKnn({1.0f, std::numeric_limits<float>::quiet_NaN(), 0.0f}, 1, &whitelist);
+    EXPECT_FALSE(knn_nan.ok);
+    EXPECT_TRUE(knn_nan_results.empty());
+    EXPECT_NE(knn_nan.message.find("NaN"), std::string::npos);
+
+    auto [knn_inf, knn_inf_results] =
+        index->searchKnn({1.0f, std::numeric_limits<float>::infinity(), 0.0f}, 1);
+    EXPECT_FALSE(knn_inf.ok);
+    EXPECT_TRUE(knn_inf_results.empty());
+
+    auto [radius_nan, radius_nan_results] =
+        index->searchKnnRadius({1.0f, std::numeric_limits<float>::quiet_NaN(), 0.0f}, 1.0f);
+    EXPECT_FALSE(radius_nan.ok);
+    EXPECT_TRUE(radius_nan_results.empty());
+
+    const auto invalid_epsilon =
+        index->searchKnnRadius({1.0f, 0.0f, 0.0f}, std::numeric_limits<float>::quiet_NaN());
+    EXPECT_FALSE(invalid_epsilon.first.ok);
+    EXPECT_TRUE(invalid_epsilon.second.empty());
+
+    std::vector<themis::VectorIndexManager::AttributeFilter> post_filters{
+        {"field", "value", themis::VectorIndexManager::AttributeFilter::Op::EQUALS}};
+    auto [filtered_nan, filtered_nan_results] =
+        index->searchKnnFiltered({1.0f, std::numeric_limits<float>::infinity(), 0.0f}, 1, post_filters);
+    EXPECT_FALSE(filtered_nan.ok);
+    EXPECT_TRUE(filtered_nan_results.empty());
+}
+
+TEST_F(VectorWriteValidation, EvaluatedSearchRejectsUnsupportedEvaluatorType) {
+    UnsupportedEvaluator evaluator;
+    auto [status, results] = index->searchKnnEvaluated({1.0f, 0.0f, 0.0f}, 1, &evaluator);
+    EXPECT_FALSE(status.ok);
+    EXPECT_TRUE(results.empty());
+    EXPECT_NE(status.message.find("unsupported evaluator type"), std::string::npos);
+
+    auto [radius_status, radius_results] =
+        index->searchKnnRadiusEvaluated({1.0f, 0.0f, 0.0f}, 1.0f, 5, &evaluator);
+    EXPECT_FALSE(radius_status.ok);
+    EXPECT_TRUE(radius_results.empty());
+}
+
+TEST_F(VectorWriteValidation, PreFilteredSearchRequiresSecondaryManagerWhenFiltersProvided) {
+    std::vector<themis::VectorIndexManager::AttributeFilterV2> filters{
+        themis::VectorIndexManager::AttributeFilterV2::Equals("tag", "news")};
+    auto [status, results] = index->searchKnnPreFiltered({1.0f, 0.0f, 0.0f}, 1, filters, nullptr);
+    EXPECT_FALSE(status.ok);
+    EXPECT_TRUE(results.empty());
+    EXPECT_NE(status.message.find("SecondaryIndexManager is required"), std::string::npos);
+
+    auto [radius_status, radius_results] =
+        index->searchKnnRadiusPreFiltered({1.0f, 0.0f, 0.0f}, 1.0f, 5, filters, nullptr);
+    EXPECT_FALSE(radius_status.ok);
+    EXPECT_TRUE(radius_results.empty());
 }
 
 TEST_F(VectorWriteValidation, CustomFieldWritesRejectBeforeMutationEvenWithEmbeddingPresent) {
@@ -345,6 +420,19 @@ TEST_F(VectorWriteValidation, ScannOwnedBatchesAndBufferedFlushRemainCallable) {
     ASSERT_EQ(buffer.flush(), 1);
     EXPECT_FALSE(stored("buffered"));
     // This compatibility test does not assert ANN/cache consistency.
+}
+
+TEST_F(VectorWriteValidation, DiskannInitializationFailsClosedWhenConfigurationIsInvalid) {
+    index.reset();
+    index = std::make_unique<themis::VectorIndexManager>(*db);
+    themis::VectorIndexManager::AdvancedIndexConfig config;
+    config.enabled = true;
+    config.index_type = themis::VectorIndexManager::AdvancedIndexConfig::Type::DISKANN;
+    config.diskann_index_path.clear();
+    ASSERT_TRUE(index->setAdvancedIndexConfig(config).ok);
+    const auto status = index->init("docs", 3, themis::VectorIndexManager::Metric::L2);
+    EXPECT_FALSE(status.ok);
+    EXPECT_NE(status.message.find("DiskANN"), std::string::npos);
 }
 
 TEST_F(VectorWriteValidation, HnswOwnedBatchesRemainCallable) {

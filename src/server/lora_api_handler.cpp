@@ -482,8 +482,7 @@ http::response<http::string_body> LoRAApiHandler::handleCreateAdapter(
 
         std::string job_id;
         if (!dataset_id.empty()) {
-            // Snapshot-provenanced path: MVCC snapshot of lora_ds:<dataset_id>:*,
-            // pinned and Merkle-fingerprinted (see training_snapshot.h).
+            // This handler has no verified tenant context.
             if (!llm::lora::LoRADatasetLoader::isValidCollectionName(dataset_id)) {
                 return createErrorResponse(http::status::bad_request, "Invalid 'dataset_id'",
                                            "dataset_id must match ^[A-Za-z_][A-Za-z0-9_]{0,127}$");
@@ -501,9 +500,8 @@ http::response<http::string_body> LoRAApiHandler::handleCreateAdapter(
                     "limit must be an integer in [1, " +
                         std::to_string(llm::lora::LoRADatasetLoader::kMaxSamples) + "]");
             }
-            job_id = orchestrator_->createAdapterFromSnapshot(
-                adapter_id, dataset_id, static_cast<std::size_t>(limit_j.get<std::uint64_t>()),
-                hyperparams, /*async=*/true);
+            return createErrorResponse(http::status::service_unavailable,
+                                       "Tenant-bound snapshot training is unavailable");
         } else if (samples != nullptr) {
             // Inline samples: trained and signed, but carry no snapshot reference.
             if (!samples->is_array()) {

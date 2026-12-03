@@ -122,6 +122,19 @@ public:
      */
     bool release(std::string_view lease_id);
 
+    /**
+     * @brief Release only if the stored owner starts with a nonempty prefix.
+     * @param lease_id Lease to remove.
+     * @param owner_prefix Exact byte prefix to match against the stored owner.
+     * @return false if the prefix is empty, the lease is absent, its owner
+     *         does not match, or durable deletion fails; otherwise true.
+     * @note Comparison and durable deletion are serialized under the registry
+     *       lock. Owner tags are not authenticated; direct registry access,
+     *       including acquire() and release(), must remain privileged.
+     */
+    [[nodiscard]] bool releaseIfOwnerStartsWith(std::string_view lease_id,
+                                                std::string_view owner_prefix);
+
     /** @brief Look up a pin by lease id. */
     std::optional<Pin> find(std::string_view lease_id) const;
 
@@ -144,6 +157,7 @@ private:
     static std::string generateLeaseId();
     bool persist(const Pin& pin);
     std::optional<Pin> acquireGuarded(HLCTimestamp ts, std::string_view owner);
+    bool releaseImpl(std::string_view lease_id, std::optional<std::string_view> owner_prefix);
 
     std::shared_ptr<RocksDBWrapper> db_;
     mutable std::shared_mutex gc_mu_;   ///< GC interlock (see class docs).

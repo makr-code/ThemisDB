@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-07"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -53,3 +53,24 @@ For module behavior, use the relevant implementation and tests. Do not equate
 the in-memory/stub benchmark cases with persisted TSStore throughput, remote
 write transport, or end-to-end production latency. No benchmark was built or
 run for this documentation task.
+
+## Reproducible production-path baseline
+
+Use the Release benchmark build and run only the two targets backed by
+`TimeSeriesStore`/TSStore behavior:
+
+```bash
+cmake --preset community-release -B <build-dir> \
+  -DTHEMIS_BUILD_BENCHMARKS=ON
+cmake --build <build-dir> --target \
+  bench_timeseries_ingestion bench_timeseries_adaptive_flush
+ctest --test-dir <build-dir> --output-on-failure \
+  -R '^bench_timeseries_(ingestion|adaptive_flush)$'
+```
+
+`BenchmarkPolicy.cmake` owns Google Benchmark JSON output. The run artifacts
+are `<build-dir>/bench_results/current/bench_timeseries_ingestion.json` and
+`<build-dir>/bench_results/current/bench_timeseries_adaptive_flush.json`, with
+the corresponding manifest below `<build-dir>/bench_results/current/.manifest/`.
+Capture the compiler, CPU model, CMake cache, and these JSON files together
+before making a regression claim.

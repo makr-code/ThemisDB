@@ -32,10 +32,28 @@ namespace temporal {
 // ============================================================================
 
 TemporalSnapshotManager::TemporalSnapshotManager(ClockFn clock)
-    : clock_(std::move(clock)) {}
+    : clock_(std::move(clock)) {
+    if (!clock_) {
+        throw std::invalid_argument(
+            "TemporalSnapshotManager: clock must be callable");
+    }
+}
 
 SnapshotHandle TemporalSnapshotManager::createSnapshot(
     const std::map<std::string, const SystemVersionedTable*>& tables) {
+
+    for (const auto& [name, table_ptr] : tables) {
+        if (!table_ptr) {
+            throw std::invalid_argument(
+                "TemporalSnapshotManager::createSnapshot: null table '" +
+                name + "'");
+        }
+        if (name != table_ptr->tableName()) {
+            throw std::invalid_argument(
+                "TemporalSnapshotManager::createSnapshot: table alias mismatch '" +
+                name + "' != '" + table_ptr->tableName() + "'");
+        }
+    }
 
     Timestamp creation_ts = clock_();
 
@@ -44,11 +62,9 @@ SnapshotHandle TemporalSnapshotManager::createSnapshot(
     data.handle.creation_time  = creation_ts;
 
     for (const auto& [name, table_ptr] : tables) {
-        if (!table_ptr) {
-            continue;
-        }
         data.handle.included_tables.push_back(name);
-        // Capture the state as-of the creation timestamp
+        // Capture the state as-of the creation timestamp. Tables are scanned
+        // separately; this is not a cross-table transactional snapshot.
         data.tables[name] = table_ptr->scan(creation_ts);
     }
 
@@ -68,10 +84,10 @@ std::vector<VersionedDocument> TemporalSnapshotManager::querySnapshot(
 
     std::lock_guard<std::mutex> lock(mutex_);
 
-    auto snap_it = snapshots_.find(handle.snapshot_id);
-    if (snap_it == snapshots_.end()) {
+    if (!handleMatchesLocked(handle)) {
         return {};
     }
+    const auto snap_it = snapshots_.find(handle.snapshot_id);
 
     auto tbl_it = snap_it->second.tables.find(table_name);
     if (tbl_it == snap_it->second.tables.end()) {
@@ -109,10 +125,10 @@ std::vector<VersionedDocument> TemporalSnapshotManager::querySnapshot(
 bool TemporalSnapshotManager::releaseSnapshot(const SnapshotHandle& handle) {
     std::lock_guard<std::mutex> lock(mutex_);
 
-    auto it = snapshots_.find(handle.snapshot_id);
-    if (it == snapshots_.end()) {
+    if (!handleMatchesLocked(handle)) {
         return false;
     }
+    const auto it = snapshots_.find(handle.snapshot_id);
     snapshots_.erase(it);
     ++total_released_;
     return true;
@@ -120,7 +136,7 @@ bool TemporalSnapshotManager::releaseSnapshot(const SnapshotHandle& handle) {
 
 bool TemporalSnapshotManager::isAlive(const SnapshotHandle& handle) const {
     std::lock_guard<std::mutex> lock(mutex_);
-    return snapshots_.count(handle.snapshot_id) > 0;
+    return handleMatchesLocked(handle);
 }
 
 size_t TemporalSnapshotManager::snapshotCount() const {
@@ -133,10 +149,10 @@ SnapshotMetadata TemporalSnapshotManager::getSnapshotMetadata(
 
     std::lock_guard<std::mutex> lock(mutex_);
 
-    auto it = snapshots_.find(handle.snapshot_id);
-    if (it == snapshots_.end()) {
+    if (!handleMatchesLocked(handle)) {
         return SnapshotMetadata{};
     }
+    const auto it = snapshots_.find(handle.snapshot_id);
 
     const SnapshotData& data = it->second;
     SnapshotMetadata meta;
@@ -247,6 +263,18 @@ std::string TemporalSnapshotManager::generateSnapshotId() {
     return oss.str();
 }
 
+bool TemporalSnapshotManager::handleMatchesLocked(
+    const SnapshotHandle& handle) const {
+    const auto it = snapshots_.find(handle.snapshot_id);
+    if (it == snapshots_.end()) {
+        return false;
+    }
+    const auto& stored = it->second.handle;
+    return handle.version_number == stored.version_number &&
+           handle.creation_time == stored.creation_time &&
+           handle.included_tables == stored.included_tables;
+}
+
 // ============================================================================
 // SnapshotDiff helpers
 // ============================================================================
@@ -276,17 +304,16 @@ TemporalSnapshotManager::diff(const SnapshotHandle& base,
                                const SnapshotHandle& other) const {
     std::lock_guard<std::mutex> lock(mutex_);
 
-    auto it_base  = snapshots_.find(base.snapshot_id);
-    auto it_other = snapshots_.find(other.snapshot_id);
-
-    if (it_base == snapshots_.end()) {
+    if (!handleMatchesLocked(base)) {
         throw std::invalid_argument(
             "diff: base snapshot '" + base.snapshot_id + "' is not valid / was released");
     }
-    if (it_other == snapshots_.end()) {
+    if (!handleMatchesLocked(other)) {
         throw std::invalid_argument(
             "diff: other snapshot '" + other.snapshot_id + "' is not valid / was released");
     }
+    const auto it_base = snapshots_.find(base.snapshot_id);
+    const auto it_other = snapshots_.find(other.snapshot_id);
 
     const auto& base_tables  = it_base->second.tables;
     const auto& other_tables = it_other->second.tables;
