@@ -23,10 +23,10 @@ const TS_RE = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s?/;
 
 // Order matters: first match wins. `actionable` categories can be fixed from a repo change.
 const RULES = [
-  { category: 'link', re: /undefined reference to|multiple definition of|ld returned \d+ exit status|cannot find -l\S+|\bLNK\d{4}\b|ld: symbol\(s\) not found|lld: error:|collect2: error/ },
+  { category: 'link', re: /undefined reference to|multiple definition of|ld returned \d+ exit status|linker command failed with exit code|cannot find -l\S+|\bLNK\d{4}\b|ld: symbol\(s\) not found|lld: error:|collect2: error/ },
   { category: 'compile', re: /:\d+(:\d+)?: (fatal )?error:|\(\d+(,\d+)?\): (fatal )?error C\d+|\bfatal error: .+: No such file/ },
   { category: 'cmake', re: /CMake Error|Could NOT find|CMake Generate step failed|Configuring incomplete/ },
-  { category: 'test', re: /\[\s+FAILED\s+\]|\*\*\*(Failed|Exception|Timeout)|The following tests FAILED|\d+ tests? failed/i },
+  { category: 'test', re: /\[\s+FAILED\s+\]|\*\*\*(Failed|Exception|Timeout)|The following tests FAILED|\b[1-9]\d* tests? failed\b|^\s*(?:FAILED|ERROR)\s+\S+\.py(?:::\S+)*(?:\s|$)|^\s*(?:FAIL|ERROR):\s+test\S*(?:\s|$)|^\s*=+.*\b[1-9]\d* (?:failed|errors?)\b.*=+\s*$/i },
   { category: 'package', re: /CPack Error|dpkg-deb: error|rpmbuild: error|\b(candle|light)\.exe\s*:\s*error|WiX.*error|helm.*\bError:|Error: INSTALLATION FAILED|wingetcreate.*(error|failed)/i },
   { category: 'container', re: /ERROR: failed to (solve|build)|docker: Error|manifest unknown|denied: |unauthorized: |buildx failed/ },
   { category: 'deploy', re: /Error from server|rollout .*(failed|timed out)|deployment .*(failed|exceeded)|Unable to deploy/i },
@@ -68,7 +68,7 @@ function fingerprint(category, message) {
 }
 
 function extractLocation(message) {
-  const gcc = message.match(/([^\s:()]+\.(?:c|cc|cpp|cxx|h|hh|hpp|cu|cuh|cmake|txt|yml|yaml)):(\d+)(?::\d+)?:/);
+  const gcc = message.match(/([^\s:()]+\.(?:c|cc|cpp|cxx|h|hh|hpp|cu|cuh|cmake|txt|yml|yaml|py)):(\d+)(?::\d+)?:/);
   if (gcc) return { file: gcc[1], line: Number(gcc[2]) };
   const msvc = message.match(/([^\s()]+\.(?:c|cc|cpp|cxx|h|hh|hpp|cu|cuh))\((\d+)(?:,\d+)?\)/);
   if (msvc) return { file: msvc[1], line: Number(msvc[2]) };
@@ -94,7 +94,7 @@ function extractFindings(text, source, opts = {}) {
     const rule = RULES.find((r) => r.re.test(line));
     if (!rule) continue;
     const excerpt = lines.slice(i, i + 1 + contextLines).filter((l) => l.trim()).join('\n');
-    const loc = extractLocation(excerpt);
+    const loc = extractLocation(line);
     found.push({
       category: rule.category,
       message: line.trim().slice(0, 400),
@@ -141,7 +141,8 @@ function dedupe(findings) {
   return Array.from(map.values()).sort((a, b) => {
     const pa = PRIORITY.indexOf(a.category);
     const pb = PRIORITY.indexOf(b.category);
-    return pa - pb || b.count - a.count;
+    const linkSummary = (f) => f.category === 'link' && /ld returned \d+ exit status|linker command failed with exit code|\bLNK1120\b.*\bunresolved externals?\b/i.test(f.message);
+    return pa - pb || Number(linkSummary(a)) - Number(linkSummary(b)) || b.count - a.count;
   });
 }
 
