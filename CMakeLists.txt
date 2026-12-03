@@ -610,12 +610,12 @@ set(THEMIS_ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}" CACHE PATH "ThemisDB root dire
 
 
 # CHIMERA Suite (optional, vendor-neutral)
-option(THEMIS_BUILD_CHIMERA "Build CHIMERA adapters, focused tests, and benchmark integration" OFF)
+option(THEMIS_BUILD_CHIMERA "Enable CHIMERA sources for focused tests only (never product targets)" OFF)
 option(BUILD_CHIMERA_ADAPTERS "Deprecated alias for THEMIS_BUILD_CHIMERA" OFF)
 if(BUILD_CHIMERA_ADAPTERS)
     message(DEPRECATION "BUILD_CHIMERA_ADAPTERS is deprecated; use THEMIS_BUILD_CHIMERA instead.")
     if(NOT THEMIS_BUILD_CHIMERA)
-        set(THEMIS_BUILD_CHIMERA ON CACHE BOOL "Build CHIMERA adapters, focused tests, and benchmark integration" FORCE)
+        set(THEMIS_BUILD_CHIMERA ON CACHE BOOL "Enable CHIMERA sources for focused tests only (never product targets)" FORCE)
     endif()
 endif()
 

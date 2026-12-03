@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-07-28"
-Last Updated: "2026-11-19"
+Last Updated: "2026-12-03"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -280,10 +280,11 @@ establishes runtime behavior for a deployed shard topology.
    - State and merge assertions cover selected component inputs
    - Concurrent production behavior is not established by these cases; the high-cardinality stress file uses local stubs
 
-4. **Cross-Shard Federation** (LFC, FRM, FDC)
-   - Multi-shard coordination (LFC-11, FRM-11, FDC-11)
-   - Partial shard failure handling (FRM-05, LFC-10)
-   - Independent workflow isolation
+4. **Local multi-instance component scenarios** (LFC, FRM, FDC)
+   - Local callback/component interactions (LFC-11, FRM-11, FDC-11); these do
+     not establish a real shard topology or network transport
+   - Simulated partial-shard failure cases (FRM-05, LFC-10)
+   - Independent workflow isolation within the test process
 
 ---
 
@@ -304,7 +305,9 @@ establishes runtime behavior for a deployed shard topology.
 
 - GTest (for test framework)
 - nlohmann_json (for JSON assertions)
-- themis_distributed_knowledge (module under test)
+- `themis_distributed_knowledge` when that dedicated target is present;
+  otherwise focused tests compile module implementation sources directly,
+  which is not evidence that the production library was linked
 - themis_core (for foundational types)
 - spdlog (for logging)
 - Threads (standard threading library)

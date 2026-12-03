@@ -9,19 +9,100 @@
 #include "transaction/crash_recovery_manager.h"
 #include "transaction/transaction_manager.h"
 
+#include <rocksdb/env.h>
+
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <memory>
 #include <random>
 #include <string>
+#include <string_view>
 #include <thread>
 
 namespace themis {
 namespace {
 
+class WalAppendFailure {
+public:
+    void arm() noexcept {
+        triggered_.store(false, std::memory_order_relaxed);
+        armed_.store(true, std::memory_order_relaxed);
+    }
+
+    void disarm() noexcept {
+        armed_.store(false, std::memory_order_relaxed);
+    }
+
+    bool shouldFail() noexcept {
+        if (!armed_.load(std::memory_order_relaxed)) {
+            return false;
+        }
+        triggered_.store(true, std::memory_order_relaxed);
+        return true;
+    }
+
+    bool triggered() const noexcept {
+        return triggered_.load(std::memory_order_relaxed);
+    }
+
+private:
+    std::atomic<bool> armed_{false};
+    std::atomic<bool> triggered_{false};
+};
+
+class FaultInjectingWalFile final : public rocksdb::WritableFileWrapper {
+public:
+    FaultInjectingWalFile(std::unique_ptr<rocksdb::WritableFile> target,
+                          WalAppendFailure& failure)
+        : rocksdb::WritableFileWrapper(target.get())
+        , target_(std::move(target))
+        , failure_(failure) {}
+
+    rocksdb::Status Append(const rocksdb::Slice& data) override {
+        if (failure_.shouldFail()) {
+            return rocksdb::Status::IOError("injected transaction WAL append failure");
+        }
+        return rocksdb::WritableFileWrapper::Append(data);
+    }
+
+private:
+    std::unique_ptr<rocksdb::WritableFile> target_;
+    WalAppendFailure& failure_;
+};
+
+class FaultInjectingWalEnv final : public rocksdb::EnvWrapper {
+public:
+    explicit FaultInjectingWalEnv(WalAppendFailure& failure)
+        : rocksdb::EnvWrapper(rocksdb::Env::Default())
+        , failure_(failure) {}
+
+    rocksdb::Status NewWritableFile(
+        const std::string& filename,
+        std::unique_ptr<rocksdb::WritableFile>* result,
+        const rocksdb::EnvOptions& options) override {
+        auto status = rocksdb::EnvWrapper::NewWritableFile(filename, result, options);
+        constexpr std::string_view wal_suffix = ".log";
+        if (!status.ok() || filename.size() < wal_suffix.size() ||
+            filename.compare(filename.size() - wal_suffix.size(),
+                             wal_suffix.size(), wal_suffix) != 0) {
+            return status;
+        }
+
+        *result = std::make_unique<FaultInjectingWalFile>(
+            std::move(*result), failure_);
+        return status;
+    }
+
+private:
+    WalAppendFailure& failure_;
+};
+
 class TransactionFinalizationTest : public ::testing::Test {
 protected:
+    virtual rocksdb::Env* testEnv() { return nullptr; }
+
     void SetUp() override {
         static std::atomic<uint64_t> sequence{0};
         std::random_device random;
@@ -47,6 +128,7 @@ protected:
 
         RocksDBWrapper::Config config;
         config.db_path = test_dir_.string();
+        config.env = testEnv();
         db_ = std::make_shared<RocksDBWrapper>(config);
         ASSERT_TRUE(db_->open());
         secondary_ = std::make_unique<SecondaryIndexManager>(*db_);
@@ -79,6 +161,19 @@ protected:
     std::unique_ptr<GraphIndexManager> graph_;
     std::unique_ptr<VectorIndexManager> vector_;
     std::shared_ptr<TransactionManager> manager_;
+};
+
+class TransactionCommitWalFailureTest : public TransactionFinalizationTest {
+protected:
+    rocksdb::Env* testEnv() override { return &env_; }
+
+    void armWalFailure() noexcept { failure_.arm(); }
+    void disarmWalFailure() noexcept { failure_.disarm(); }
+    bool walFailureTriggered() const noexcept { return failure_.triggered(); }
+
+private:
+    WalAppendFailure failure_;
+    FaultInjectingWalEnv env_{failure_};
 };
 
 TEST_F(TransactionFinalizationTest, ConcurrentCommitAndRollbackHaveOnePublisher) {
@@ -132,6 +227,29 @@ TEST_F(TransactionFinalizationTest, RocksDbRollbackStatusRejectsInactiveTransact
     EXPECT_FALSE(manager_->rollbackTransaction(999999));
     EXPECT_EQ(manager_->rollbackTransactionOutcome(999999),
               TransactionManager::RollbackOutcome::NotFound);
+}
+
+TEST_F(TransactionCommitWalFailureTest, CommitWalFailureIsNotReportedAsSuccess) {
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    BaseEntity entity("commit-wal-failure");
+    entity.setField("value", std::string("must-not-commit"));
+    ASSERT_TRUE(txn->putEntity("users", entity).ok);
+
+    armWalFailure();
+    const auto status = manager_->commitTransaction(id);
+    disarmWalFailure();
+
+    EXPECT_TRUE(walFailureTriggered());
+    EXPECT_FALSE(status.ok);
+    EXPECT_EQ(status.finalization_outcome,
+              TransactionManager::FinalizationOutcome::CleanupFailedOrUnknown);
+    EXPECT_FALSE(db_->get("entity:users:commit-wal-failure").has_value());
+    const auto stats = manager_->getStats();
+    EXPECT_EQ(stats.total_committed, 0u);
+    EXPECT_EQ(stats.total_aborted, 0u);
+    EXPECT_EQ(stats.active_count, 0u);
 }
 
 TEST_F(TransactionFinalizationTest, DirectHandleFinalizationUsesManagerPublication) {
@@ -273,6 +391,7 @@ TEST_F(TransactionFinalizationTest, TimeoutWinnerSerializesAgainstMutation) {
 TEST_F(TransactionFinalizationTest, HttpRollbackReportsUnknownAndConfirmedOutcomes) {
     auto handler = std::make_shared<server::TransactionApiHandler>(
         db_, manager_, nullptr);
+    manager_->enableCrashRecovery((test_dir_ / "http-recovery.log").string(), false);
 
     boost::beast::http::request<boost::beast::http::string_body> request;
     request.version(11);
@@ -285,12 +404,77 @@ TEST_F(TransactionFinalizationTest, HttpRollbackReportsUnknownAndConfirmedOutcom
     EXPECT_NE(unknown.body().find("not_found"), std::string::npos);
 
     const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    BaseEntity entity("http-rollback");
+    entity.setField("value", std::string("must-not-persist"));
+    ASSERT_TRUE(txn->putEntity("users", entity).ok);
+    EXPECT_FALSE(db_->get("entity:users:http-rollback").has_value());
+
     request.body() =
         R"({"transaction_id":)" + std::to_string(id) + R"(})";
     request.prepare_payload();
     auto rolled_back = handler->handleRollback(request);
     EXPECT_EQ(rolled_back.result(), boost::beast::http::status::ok);
     EXPECT_NE(rolled_back.body().find("rolled_back"), std::string::npos);
+    EXPECT_FALSE(db_->get("entity:users:http-rollback").has_value());
+
+    const auto stats_after_rollback = manager_->getStats();
+    ASSERT_EQ(stats_after_rollback.total_aborted, 1u);
+    EXPECT_EQ(stats_after_rollback.active_count, 0u);
+    const auto recovery_metrics_after_rollback =
+        manager_->getCrashRecoveryManager()->getMetrics();
+    ASSERT_EQ(recovery_metrics_after_rollback.total_aborts_logged, 1u);
+    const auto count_abort_records = [&] {
+        const auto entries =
+            manager_->getCrashRecoveryManager()->readAllEntries();
+        return std::count_if(entries.begin(), entries.end(),
+            [id](const auto& entry) {
+                return entry.txn_id == id &&
+                       entry.type ==
+                           transaction::CrashRecoveryManager::EntryType::ABORT;
+            });
+    };
+    ASSERT_EQ(count_abort_records(), 1);
+
+    const auto duplicate_rollback = handler->handleRollback(request);
+    EXPECT_EQ(duplicate_rollback.result(), boost::beast::http::status::conflict);
+    EXPECT_NE(duplicate_rollback.body().find("already_completed"),
+              std::string::npos);
+    EXPECT_FALSE(db_->get("entity:users:http-rollback").has_value());
+
+    const auto stats_after_duplicate = manager_->getStats();
+    EXPECT_EQ(stats_after_duplicate.total_aborted, 1u);
+    EXPECT_EQ(stats_after_duplicate.active_count, 0u);
+    const auto recovery_metrics_after_duplicate =
+        manager_->getCrashRecoveryManager()->getMetrics();
+    EXPECT_EQ(recovery_metrics_after_duplicate.total_aborts_logged, 1u);
+    EXPECT_EQ(count_abort_records(), 1);
+
+    const auto followup_id = manager_->beginTransaction();
+    auto followup = manager_->getTransaction(followup_id);
+    ASSERT_NE(followup, nullptr);
+    BaseEntity followup_entity("http-rollback-followup");
+    followup_entity.setField("value", std::string("committed"));
+    ASSERT_TRUE(followup->putEntity("users", followup_entity).ok);
+    ASSERT_TRUE(manager_->commitTransaction(followup_id).ok);
+
+    handler.reset();
+    txn.reset();
+    followup.reset();
+    manager_.reset();
+    vector_.reset();
+    graph_.reset();
+    secondary_.reset();
+    db_->close();
+    db_.reset();
+
+    RocksDBWrapper::Config config;
+    config.db_path = test_dir_.string();
+    db_ = std::make_shared<RocksDBWrapper>(config);
+    ASSERT_TRUE(db_->open());
+    EXPECT_FALSE(db_->get("entity:users:http-rollback").has_value());
+    EXPECT_TRUE(db_->get("entity:users:http-rollback-followup").has_value());
 }
 
 TEST_F(TransactionFinalizationTest, HttpAggregateErrorFinalizesThroughManager) {

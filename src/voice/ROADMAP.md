@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-02-21"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-03"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -63,7 +63,7 @@ performance, accuracy, legal compliance, protocol conformance, or product SLOs.
 - **Evaluation data:** corpus rights, consent, demographic coverage, speaker/session split, and retention are not yet established. Do not select or publish a production-quality claim until those conditions and data owners are recorded.
 - **Hardware and workload:** representative devices, microphone/network conditions, concurrency distribution, and service SLO owners are unspecified. The numerical latency thresholds below are provisional proposals, not evidence-based universal limits.
 - **Compliance and accessibility:** GDPR/EDPB and WCAG applicability depends on the product, processing purpose, jurisdiction, and user interface; this roadmap is not legal advice or a conformance assessment.
-- **Wiki freshness:** [WIKI_STATUS.json](../../ai_context/developer_llm_wiki/WIKI_STATUS.json) records 2026-11-30T19:03:26+00:00, 8,126 sources, and one changed source (`STORAGE.md`), not current dirty-worktree evidence. [MODULES_AND_APIS.md](../../ai_context/developer_llm_wiki/MODULES_AND_APIS.md) supplies navigation; no dedicated VOICE wiki was found. Current implementation/header evidence takes precedence.
+- **Wiki freshness:** generated [WIKI_STATUS.json](../../ai_context/developer_llm_wiki/WIKI_STATUS.json) records the 2026-12-02 full sync (9,617 sources; 47 changed inputs), not subsequent manual curation. The curated [VOICE.md](../../ai_context/developer_llm_wiki/VOICE.md) is now linked from the [Developer Wiki index](../../ai_context/developer_llm_wiki/INDEX.md). Treat it as secondary context; current implementation/header evidence takes precedence.
 - **Effort estimates:** person-week ranges are planning approximations only; provider choice, corpus preparation, privacy review, and hardware access may change them.
 
 ## In Progress and Planned Features

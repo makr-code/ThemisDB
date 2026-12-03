@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Team
 Created: 2026-10-31
-Last Updated: 2026-11-30
+Last Updated: 2026-12-03
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -59,10 +59,14 @@ an attached coordinator remain local.
 - **Contract:** dependencies must remain valid while used; result storage must
   outlive the scheduler. Destruction calls `stop()`: its 30-second polling
   window is followed by thread joins, so it is not a bounded shutdown
-  ([implementation](task_scheduler.cpp)). The shared gate closes on coordination
-  loss, not as proof of end-to-end exactly-once effects. Route authorization and
-  scheduler request-context permissions are separate checks. If sandbox launch
-  fails, `executeFunction` logs a warning and executes without it; isolation
+  ([implementation](task_scheduler.cpp)). `stop()` joins tracked scheduled/CDC
+  workers, but synchronous caller-thread `executeTaskNow()` calls are not
+  tracked or cancelled. Callers must keep the scheduler and dependencies alive
+  and quiesce manual executions before destruction. The shared gate closes on
+  coordination loss, not as proof of end-to-end exactly-once effects. Route
+  authorization and scheduler request-context permissions are separate checks.
+  If sandbox launch fails, `executeFunction` logs a warning and executes
+  without it; isolation
   is therefore not guaranteed. Production-path coordination tests and
   representative performance evidence remain open.
 - **Target:** use direct typed composition and prove lifecycle, failure,
@@ -149,8 +153,11 @@ therefore be counted as scheduler success without retry. A retry after a
 side effect may repeat that effect: neither the per-ID process mutex nor the
 optional coordinator gate fences a domain commit. The interval/cron path checks
 the gate before taking the execution mutex, not at every retry or commit.
-`timeout` is a task field; the shown retry/dispatch paths do not interrupt a
-running callback, and SLA breach reporting is advisory.
+`timeout` uses a start time captured before the retry loop, so failed-attempt
+time and backoff consume the same cumulative budget. Expiry is checked only
+after a callback returns: this is not a per-attempt deadline, does not cancel
+an active callback, and a later retry can begin after the budget expires.
+SLA-breach reporting is advisory.
 
 An optional fourth **trigger mechanism**, not a separately asserted host job,
 uses the host-provided changefeed: an `EventTrigger` advances its in-memory
@@ -176,7 +183,7 @@ timestamp, rejects writes at its configured positive limit, and its status is
 ignored by execution. Same-ID same-millisecond writes can collide. No atomic
 transaction connects domain side effects, schedule progress and result write
 ([persistence](task_scheduler.cpp), [result store](task_result_store.cpp)).
-These observations motivate the bounded [lifecycle tasks](ROADMAP.md#phase-2--core-reliability-and-failure-behavior-wave-2-v250)
+These observations motivate the bounded [lifecycle tasks](ROADMAP.md)
 and do not assert exactly-once delivery or validated throughput.
 
 ## Concurrency and ownership

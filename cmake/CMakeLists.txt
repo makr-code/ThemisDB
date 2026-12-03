@@ -478,7 +478,7 @@ endif()
 option(THEMIS_BUILD_TESTS "Build unit tests" ON)
 option(THEMIS_TESTS_EXCLUDE_FROM_ALL "Keep unit tests available but exclude them from the default build" OFF)
 option(THEMIS_BUILD_BENCHMARKS "Build performance benchmarks" OFF)
-option(THEMIS_BUILD_CHIMERA "Build CHIMERA adapters, focused tests, and benchmark integration" OFF)
+option(THEMIS_BUILD_CHIMERA "Enable CHIMERA sources for focused tests only (never product targets)" OFF)
 
 # Test-mode guards are enforced in library code (e.g. runtime license gate,
 # field encryption, mock-key fallback paths). If a test-enabled build defines
@@ -3541,9 +3541,6 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/LLMIntegration.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/LegalTraining.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/DistributedTraining.cmake)
 if(THEMIS_BUILD_CHIMERA)
-    list(APPEND THEMIS_CORE_SOURCES
-        ../src/performance/chimera_exporter.cpp
-    )
     include(${CMAKE_CURRENT_SOURCE_DIR}/ChimeraAdapters.cmake)
 endif()
 include(${CMAKE_CURRENT_SOURCE_DIR}/VoiceAssistant.cmake)

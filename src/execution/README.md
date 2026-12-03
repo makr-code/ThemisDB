@@ -1,6 +1,6 @@
 **Author:** ThemisDB Contributors
 **Created:** 2026-09-21
-**Last Updated:** 2026-12-01
+**Last Updated:** 2026-12-03
 **Status:** active
 **AI_Used:** true
 **AI_Models:** unknown
@@ -167,6 +167,7 @@ production runtime code (see [PERFORMANCE_EXPECTATIONS.md](PERFORMANCE_EXPECTATI
 2. The thread pool uses a shared dispatch queue only; the reserved per-thread queue objects are not populated by `submit()` yet.
 3. `idle_timeout_ms` acts as the worker wait interval before re-checking the queue, not as an idle-thread retirement mechanism.
 4. Runtime metrics are in-memory snapshots only; there is no built-in exporter, tracing hook, or persistence layer in this module.
+5. The integration case named `ThreadPoolWorkStealingQueue` exercises central-queue completion; it does not exercise active work stealing.
 
 ## Wissenschaftliche Grundlagen & Einflüsse
 

@@ -17,8 +17,14 @@ foreach(_src IN LISTS GOVERNANCE_MODULE_TEST_SOURCES)
     add_executable(${_target} "${_src}")
 
     if(_stem STREQUAL "test_operational_audit_evidence")
-        target_sources(${_target} PRIVATE
+        set(_operational_audit_source
             ${THEMIS_ROOT_DIR}/src/governance/operational_audit.cpp
+        )
+        target_sources(${_target} PRIVATE
+            ${_operational_audit_source}
+        )
+        set_source_files_properties(${_operational_audit_source} PROPERTIES
+            COMPILE_DEFINITIONS THEMIS_SECURITY_EXPORTS
         )
         target_link_libraries(${_target} PRIVATE OpenSSL::Crypto)
     endif()

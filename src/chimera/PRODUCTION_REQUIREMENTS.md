@@ -1,7 +1,7 @@
 ---
 Author: unknown (original author not verified)
 Created: 2026-10-31
-Last Updated: 2026-10-31
+Last Updated: 2026-12-03
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -12,25 +12,22 @@ Human_Author: unknown
 
 Exact model backend not verifiable from final document text alone.
 
-# Chimera production-use assessment boundary
+# CHIMERA production-use boundary
 
-**Purpose / audience:** prevent module documentation from being mistaken for an operational sign-off. This document states evidence required before a deployment decision; it does not assert production readiness.
+**Purpose / audience:** make clear that CHIMERA is a database benchmark and focused-test harness, not a deployable ThemisDB product module. There is no CHIMERA production-readiness claim or release gate.
 
-## Evidence required before production use
+## Product boundary
 
-- Identify the exact adapter and compile-time feature definitions in the deployed binary.
-- Confirm dependency versions and connection/authentication/TLS configuration against the chosen backend's requirements.
-- Validate connection, timeout, retry, resource-limit, and error behavior for that adapter; do not assume configuration options are honored just because an interface accepts them.
-- Establish whether operations are simulated or engine-backed. `THEMIS_BUILD_CHIMERA` defaults to `OFF`, and its enabled CMake source list includes external CHIMERA sources plus the local ThemisDB adapter.
-- Verify that the required focused tests and deployment-specific integration tests actually ran for the same configuration.
-- Obtain a security and operational review of the real deployment and record its evidence separately.
+`THEMIS_BUILD_CHIMERA` supplies sources to opt-in focused tests only. Benchmark executables are separately controlled by `THEMIS_BUILD_BENCHMARKS`. Neither option may add CHIMERA code to product targets or be enabled in the product release presets.
 
-## Known source boundaries
+If a future request proposes using a CHIMERA adapter at runtime, treat that as a new product/API decision. It requires explicit scope approval, a supported backend contract, ownership/lifecycle design, security review, and its own module roadmap before implementation; this document does not approve such use.
 
-The local MongoDB, Neo4j, and Qdrant code has compile-time conditional driver paths. `THEMISDB_ENGINE_AVAILABLE` gates engine-specific ThemisDB code. Neither condition alone proves a particular production feature is configured or supported. The checked-in benchmark stubs are not production measurements.
+## Benchmark evidence limits
+
+In-process adapter operations and local router/merge stubs are not external database measurements, deployment evidence, or product release gates. Any live backend run must document its driver, credentials handling, workload, and environment without implying runtime support by ThemisDB.
 
 ## References
 
-`CMakeLists.txt`, `cmake/ChimeraAdapters.cmake`, `include/chimera/*.hpp`, `src/chimera/*.cpp`, [`SECURITY.md`](SECURITY.md), [`ARCHITECTURE.md`](ARCHITECTURE.md).
+`CMakeLists.txt`, `cmake/ChimeraAdapters.cmake`, `benchmarks/CMakeLists.txt`, `include/chimera/*.hpp`, `src/chimera/*.cpp`, [`SECURITY.md`](SECURITY.md), [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 Issue/milestone: #7336 / DOC-WEEKLY-2026-44.

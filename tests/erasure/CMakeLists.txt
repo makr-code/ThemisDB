@@ -29,7 +29,7 @@ foreach(_src IN LISTS ERASURE_MODULE_TEST_SOURCES)
 
     if(_stem STREQUAL "test_erasure_coding_backend")
         gtest_discover_tests(${_target}
-            DISCOVERY_MODE POST_BUILD
+            DISCOVERY_MODE PRE_TEST
             WORKING_DIRECTORY $<TARGET_FILE_DIR:${_target}>
             EXTRA_ARGS --gtest_color=yes
             CONFIGURATIONS Release Debug

@@ -219,11 +219,10 @@ and storage closes exactly once.
   restart; verify persisted data, indexes, branch state and CDC, not only
   HTTP status or `success`.
 - [~] **P0: Report actual HTTP transaction terminal outcomes**
-  (Target: v2.5.0). `TransactionApiHandler::handleRollback` ignores the
-  boolean from `TransactionManager::rollbackTransaction` and returns
-  `rolled_back` even for an unknown or already-completed ID. A true return
-  also does not currently prove that this call won a concurrent terminal
-  decision or that RocksDB rollback succeeded. Coordinate the transport
+  (Target: v2.5.0). The initial audit found that
+  `TransactionApiHandler::handleRollback` ignored the manager result. The
+  current handler maps typed rollback outcomes to 200/404/409/500 and requires
+  confirmed RocksDB cleanup for `rolled_back`. Coordinate the transport
   mapping with the [transaction finalization task](../transaction/ROADMAP.md).
   `handleCommit` currently reduces typed `FinalizationOutcome` failures to
   HTTP 500, losing distinctions preserved by rollback mapping. Define and
@@ -235,10 +234,15 @@ and storage closes exactly once.
   source maps unknown IDs to 404, already-completed/competing decisions to
   409, and unconfirmed RocksDB cleanup to 500; aggregate operation and
   caught-exception failures use manager finalization. Focused tests cover
-  direct rollback mapping and aggregate operation failure, but live ingress,
-  commit outcome distinctions, and deterministic storage cleanup-failure
-  evidence remain open. See the transaction task for the unregistered
-  `begin()` path and recovery uncertainty.
+  direct rollback mapping and aggregate operation failure. The isolated live
+  `IsolatedTransactionApiIntegrationTest.TransactionBeginRollback_RoundTrip`
+  sends begin and rollback requests through the actual TCP/HTTP server, stages
+  a mutation in the matching manager session, and verifies unknown-ID 404,
+  confirmed rollback 200 with absent persisted data and one abort count, and
+  repeated rollback 409 without a duplicate count. This does not yet test
+  every outcome at live ingress: commit outcome distinctions and deterministic
+  storage cleanup-failure evidence remain open. See the transaction task for
+  the unregistered `begin()` path and recovery uncertainty.
 - [ ] **P0: Correct cache-admin authentication before exposing routes**
   (Target: v2.5.0). The constructor passes `auth_` to `CacheAdminApiHandler`
   before creating the middleware; the handler retains the null pointer and

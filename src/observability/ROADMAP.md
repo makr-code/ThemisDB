@@ -1,12 +1,12 @@
 # Observability Module Roadmap
 
 <!-- Checkbox markers: [ ] open  [~] in progress  [x] done  [I] issue  [P] PR  [?] blocked  [!] unclear -->
-<!-- Evidence freshness: source-contract review 2026-11-30; earlier benchmark/status snapshots remain historical | Last Updated: 2026-11-30 -->
+<!-- Evidence freshness: source-contract review 2026-12-03; earlier benchmark/status snapshots remain historical | Last Updated: 2026-12-03 -->
 <!-- Links: README.md · ARCHITECTURE.md · FUTURE_ENHANCEMENTS.md -->
 <!--
 Author: ThemisDB Contributors
 Created: 2026-11-30
-Last Updated: 2026-11-30
+Last Updated: 2026-12-03
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -23,19 +23,58 @@ claim that the roadmap file itself originated on 2026-11-30.
 ## Current Status
 
 Observability runtime components exist across metrics, tracing, profiling,
-alerting, anomaly detection, and diagnostics. Source inspection on 2026-11-30
-establishes a WAL-recovery metric path to the HTTP Prometheus scrape and an
-HTTP request span call through the separately gated utility `Tracer`; it does
-not establish that the independent `OpenTelemetryTracer` is wired into that
-host, that all `DistributedTraceSpan`s export, or that executed queries feed
-the observability `QueryProfiler`. See
+alerting, anomaly detection, and diagnostics. Source inspection through
+2026-12-03 establishes a WAL-recovery metric path and the API gRPC
+`grpc_requests_total` family in the HTTP Prometheus scrape, an HTTP request
+span call through the separately gated utility `Tracer`, and a duplicate
+exposition owner for four config-cache metric families in that same scrape.
+It does not establish that the independent `OpenTelemetryTracer` is wired into
+that host, that all `DistributedTraceSpan`s export, or that executed queries
+feed the observability `QueryProfiler`. See
 [source-traced runtime chains](ARCHITECTURE.md#source-traced-runtime-chains).
+For alerting, production hosts construct `DefaultAlertmanager` for monitoring,
+cache-SLO, and scheduler consumers; they do not construct or periodically
+evaluate `AlertingEngine`. Rule-engine state, missing-metric handling, disabled
+backend success, and delivery-failure retry behavior differ by consumer and
+are not equivalent to reliable notification delivery.
+For alerting, production hosts construct `DefaultAlertmanager` for monitoring,
+cache-SLO, and scheduler consumers; they do not construct or periodically
+evaluate `AlertingEngine`. Rule-engine state, missing-metric handling, disabled
+backend success, and delivery-failure retry behavior differ by consumer and
+are not equivalent to reliable notification delivery.
 
 ## In Progress
 
 - [~] hardening observability edge-case behavior across metrics, tracing, and alerting workflows (Target: Q3 2026)
 - [~] benchmark stabilization for observability goals and metrics collector hot paths (Target: Q3 2026)
 - [~] diagnostics consistency for export/notification/profiling incident classes (Target: Q3 2026)
+- [~] OBS-ALERT-01 — resolve alert-rule runtime composition and notification failure semantics (Target: rebaseline)
+  - **Owner:** observability, server, cache, scheduler.
+  - **Files:** `src/observability/alerting_engine.cpp`,
+    `src/observability/alertmanager.cpp`, `src/server/http_server.cpp`,
+    `src/server/monitoring_api_handler.cpp`,
+    `src/cache/cache_hit_rate_slo_monitor.cpp`,
+    `src/scheduler/task_scheduler.cpp`, `tests/test_alerting_engine.cpp`,
+    and `CTEST.md`.
+  - **Current boundary:** production consumers use `DefaultAlertmanager`
+    directly; `AlertingEngine`, its rule evaluation, and generic webhook/Slack
+    channels have no production constructor/configuration/periodic metric-feed
+    path. `CTEST.md` now marks the former focused target as unregistered because
+    its source is only present in the monolithic test source list; configured
+    profile inclusion and actual execution remain unverified.
+  - **Required behavior:** either wire the rule engine through an explicit
+    host-owned lifecycle/configuration path or document it as library/test
+    functionality. Make disabled-backend success distinguishable from actual
+    delivery; define consistent active/resolved state and retry behavior for
+    send/resolve failures; make missing metrics visible or explicitly define
+    skip semantics.
+  - **Acceptance:** host-level tests cover rule evaluation and production
+    composition (or assert the feature is intentionally unwired), notification
+    success/failure, resolve failure, missing metrics for active rules,
+    disabled backend outcomes, and repeated delivery attempts. Verify the
+    CTest inventory against configured target registration and preserve
+    execution evidence. Do not claim a live alerting path from class presence
+    or local recording-channel tests.
 
 ## Planned Features
 
@@ -50,7 +89,7 @@ the observability `QueryProfiler`. See
 - [ ] harden long-running reliability under sustained telemetry pressure (Target: Q1 2027)
 - [ ] inventory and specify versioned GenAI semantic-convention instrumentation across LLM and RAG paths, including privacy and cardinality controls (Target: Q2 2027 proposal)
 
-## Source-verified contract gaps (reviewed 2026-11-30)
+## Source-verified contract gaps (reviewed 2026-12-03)
 
 The tasks below reconcile source behavior with the declared contracts; the
 inspection is not a runtime measurement, configured-build result, or release
@@ -60,12 +99,12 @@ new shared telemetry abstraction.
 ### OBS-CONTRACT-01 — Metric type, unit, reset, and scrape-snapshot contract
 
 - [ ] Reconcile each in-scope metric's producer semantics with its declared type, unit, label scope, and published representation (Target: v2.5.0).
-  - **Owner:** observability; storage owner confirms WAL recovery event meanings.
-  - **Files:** `include/observability/observability_api_contract.h`, `include/observability/metrics_collector.h`, `src/observability/metrics_collector.cpp`, `src/storage/wal_storage.cpp`, `src/server/monitoring_api_handler.cpp`, `cmake/ModularBuild.cmake`.
-  - **Violated invariant/evidence:** the frozen contract requires monotonic counters and an explicit `counter_reset` signal, while `addCounter()` accepts signed deltas and `reset()` clears the maps without that annotation. The collector defaults cardinality control to disabled; declared `kMaxMetricCardinality` / `kMaxScrapeMetrics` are not enforced by this output path. Histograms are rolling last-1,000-value samples exported as summary quantiles, so `_count` / `_sum` are not lifetime totals. The collector also emits a fixed `themis_build_info` version placeholder.
-  - **Minimal change:** document or implement the already-declared type, reset, and limit semantics at the existing collector boundary; classify affected domain wrappers by actual update behavior. Do not add a new interface or invent a second cap. Keep WAL replay-frame counts/bytes distinct from recovery-attempt status and from downstream application/RocksDB outcome.
+  - **Owner:** observability and server; configuration owner confirms config metric ownership; storage owner confirms WAL recovery event meanings.
+  - **Files:** `include/observability/observability_api_contract.h`, `include/observability/metrics_collector.h`, `src/observability/metrics_collector.cpp`, `src/config/config_metrics_exporter.cpp`, `src/storage/wal_storage.cpp`, `src/api/themisdb_grpc_service.cpp`, `src/main_server.cpp`, `src/server/monitoring_api_handler.cpp`, `src/server/http_server.cpp`, `cmake/ModularBuild.cmake`.
+  - **Violated invariant/evidence:** the frozen contract requires monotonic counters and an explicit `counter_reset` signal, while `addCounter()` accepts signed deltas and `reset()` clears the maps without that annotation. The collector defaults cardinality control to disabled; declared `kMaxMetricCardinality` / `kMaxScrapeMetrics` are not enforced by this output path. Histograms are rolling last-1,000-value samples exported as summary quantiles, so `_count` / `_sum` are not lifetime totals. The collector also emits a fixed `themis_build_info` version placeholder. Separately, `MonitoringApiHandler::handleMetrics()` appends `ConfigMetricsExporter::collect()` and then the collector snapshot after `updateMetricsCollector()`; `themis_config_cache_hit_ratio`, `themis_config_cache_size`, `themis_config_cache_capacity`, and `themis_config_cache_ttl_seconds` are emitted by both paths. Production does not inject `ShardingMetricsHandler` into this scrape. `main_server` supplies the same Prometheus registry to `ThemisDBGrpcService`, which registers and increments `grpc_requests_total{method,status}`; the HTTP config export serializes that family, but no focused service-to-scrape regression was found.
+  - **Minimal change:** document or implement the already-declared type, reset, and limit semantics at the existing collector boundary; classify affected domain wrappers by actual update behavior and establish one exposition owner for each overlapping config cache metric family while preserving intended config totals/gauges. Do not add a new interface, universal registry, or second cap. Keep WAL replay-frame counts/bytes distinct from recovery-attempt status and from downstream application/RocksDB outcome.
   - **Input/output shape:** `name + kind + unit + labels + numeric observation` enters synchronously; `/metrics` returns the collector's text snapshot alongside other providers. Preserve explicit units (`storage_wal_recovery_duration_ms` in milliseconds; `storage_wal_recovery_bytes_total` in bytes) and state that histogram summaries cover only retained observations.
-  - **Acceptance:** test increment/decrement and reset transitions against the published counter contract; verify label validation and configured-cardinality boundary behavior; verify histogram eviction, quantiles, `_count` / `_sum`, and the actual Prometheus type text; race updates, reset, and scrape to check the snapshot contract. Force/reproduce a rejected or failed telemetry update and prove it is not counted as successful application work. `MetricsCollector` has no asynchronous flush queue or shutdown lifecycle; acceptance must not claim either.
+  - **Acceptance:** test increment/decrement and reset transitions against the published counter contract; verify label validation and configured-cardinality boundary behavior; verify histogram eviction, quantiles, `_count` / `_sum`, and the actual Prometheus type text; race updates, reset, and scrape to check the snapshot contract. Exercise the production `/metrics` composition and parse its complete exposition: each config cache family has one HELP/TYPE definition and no duplicate sample with the same label set, while the intended config totals/gauges remain available; invoke representative gRPC methods and prove their method/status counter is present exactly once. Confirm that non-injected sharding metrics are not represented as part of this HTTP scrape. Force/reproduce a rejected or failed telemetry update and prove it is not counted as successful application work. `MetricsCollector` has no asynchronous flush queue or shutdown lifecycle; acceptance must not claim either.
 
 ### OBS-CONTRACT-02 — Query-profile producer, identity, and diagnostic consumer
 
@@ -120,13 +159,17 @@ new shared telemetry abstraction.
   - kObservabilityContractSeed = 42; all tests self-contained, no external I/O
 
 ### Phase 5: Performance and Hardening
-- [x] lock benchmark-backed release gates for observability hot paths (Delivered: Q3 2026)
-- [x] validate p95/p99 and throughput behavior against release baselines (Delivered: Q3 2026)
-  - Benchmark file: `benchmarks/observability/bench_observability_release_gates.cpp`
-  - Gates: ORG-01..ORG-06 (counter ≥10M/s, histogram ≤100ns, span ≤10µs, log ≤5µs,
-    SLO ≤100µs, scrape ≤5ms)
-  - kObservabilityCanonicalSeed = 42; Repetitions(5)
-  - Additional bounded-edge path benchmark: `BM_ORG03B_InvalidTelemetryReject`
+- [~] establish production-path benchmark release gates for observability hot paths (Target: rebaseline)
+- [~] measure p95/p99 and throughput against a pinned release baseline on representative hardware (Target: rebaseline)
+  - Source: `benchmarks/observability/bench_observability_release_gates.cpp`
+  - ORG-01..ORG-06 name target operations and thresholds, but the inspected
+    benchmark cases use local/mock operations and do not enforce those values
+    as release assertions.
+  - `kObservabilityCanonicalSeed = 42` and `Repetitions(5)` describe source
+    configuration, not a successful run or baseline comparison.
+  - `BM_ORG03B_InvalidTelemetryReject` is a benchmark case, not evidence that
+    the production collector meets a release threshold.
+  - No current ORG result artifact or matched release baseline is recorded.
 
 ### Phase 6: Documentation and Acceptance
 - [x] core observability module docs aligned to source-verifiable behavior
@@ -145,8 +188,8 @@ new shared telemetry abstraction.
 ## Hardening Blocks (Phase 6+ Continuation)
 
 ### Block A — Alerting/Profiling/RCA Hardening
-- [x] Components hardened: AlertingEngine, Alertmanager, DistributedFlameGraph, RootCauseAnalyzer, ContinuousProfiler
-- [x] Delivered: test_observability_block_a_focused.cpp with 6+ focused tests (OBA-01..OBA-06)
+- [x] Component-level hardening delivered: AlertingEngine, Alertmanager, DistributedFlameGraph, RootCauseAnalyzer, ContinuousProfiler. This records local component behavior, not production host composition.
+- [x] Delivered: `test_observability_block_a_focused.cpp` with 6+ focused tests (OBA-01..OBA-06); recording channels/backends do not establish external transport delivery.
 - [x] Completed: 2026-08-05
 
 ### Block B — Metrics/Tracing/Analysis Hardening ✅ COMPLETE
@@ -189,24 +232,28 @@ new shared telemetry abstraction.
   - Test coverage: ORE-17..18
   - Status: COMPLETE
 
-### Phase 5: Performance Validation & Benchmark Gates (2026-08-12 to 2026-08-13)
-- [x] **Exporter Stress Benchmark** (`bench_observability_phase2_exporter_stress.cpp`)
+### Phase 5: Historical Performance Validation & Benchmark Sources (2026-08-12 to 2026-08-15)
+- [~] **Exporter stress benchmark source** (`bench_observability_phase2_exporter_stress.cpp`)
   - Implemented 6 performance gates:
-    - **ORE-GATE-01**: Listener notification throughput ≥ 100k hints/sec
-    - **ORE-GATE-02**: Hint generation latency P95 ≤ 50µs
-    - **ORE-GATE-03**: Pattern matching throughput ≥ 500k matches/sec
-    - **ORE-GATE-04**: Deduplication lookup latency P99 ≤ 10µs
-    - **ORE-GATE-05**: Active hint set query latency ≤ 5ms
-    - **ORE-GATE-06**: Hint resolution under load P95 ≤ 100µs
+    - **GATE-01**: Listener notification throughput ≥ 100k hints/sec
+    - **GATE-02**: Hint generation latency P95 ≤ 50µs
+    - **GATE-03**: Pattern matching throughput ≥ 500k matches/sec
+    - **GATE-04**: Deduplication lookup latency P99 ≤ 10µs
+    - **GATE-05**: Active hint set query latency ≤ 5ms
+    - **GATE-06**: Hint resolution under load P95 ≤ 100µs
   - Deterministic seeding: kObservabilityPhase5Seed = 42
   - Repetitions: 5 for p95/p99 stability
-  - Status: 5/6 GATES PASS; ORE-GATE-06 (hint resolution under load) MARGINAL at 64K/sec vs 100K/sec target — optimization tracked for v2.5.0
+  - The historical `benchmarks/observability/phase5_baselines.txt` is a
+    Linux/GCC Debug run dated 2026-08-15 and records 5/6 passing, with one
+    marginal result. The benchmark uses local mock implementations; this is
+    not a Release run, production-path result, or matched release baseline.
+    Release revalidation was recommended by the report and remains open.
 
-- [x] **Performance Baselines Locked**
-  - Lock latency P95/P99 envelopes on develop branch
-  - Baseline hardware: standard CI runner (documented in PERFORMANCE_EXPECTATIONS.md)
-  - Throughput targets met across all 6 subsystems
-  - Status: BASELINE LOCKED (2026-08-13)
+- [~] **Performance baselines pending release revalidation**
+  - The checked-in report does not establish locked Release p95/p99 envelopes
+    or that all six targets passed.
+  - Rebaseline production paths on identified representative hardware and
+    preserve raw run output before changing this item to complete (Target: rebaseline).
 
 ### Phase 6: Documentation & Acceptance (2026-08-13 to 2026-08-15)
 - [x] **ROADMAP.md Continuation Update** (this document)

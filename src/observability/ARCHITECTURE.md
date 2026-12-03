@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-03"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -34,11 +34,11 @@ Exact model backend not verifiable from final document text alone.
 
 # Observability Module Architecture
 
-## Scope, boundaries, and ownership
+## Kontext
 
 `src/observability/` owns in-process telemetry collection and observability processing: metrics, spans/trace propagation, query/storage profiling, aggregation, alert rules, log analysis, and diagnostics. External telemetry backends and notification services remain integrations; this module does not own application request semantics.
 
-## Provider / consumer boundary
+## Schnittstellen
 
 **Current:** `MetricsCollector` is a process-wide singleton consumed by
 directly instrumented code; the verified storage example below is WAL replay,
@@ -51,13 +51,40 @@ class. `DistributedTraceSpan::flushInternal()` is a third, currently no-op
 path. See the [source-traced chains](#source-traced-runtime-chains) and
 [ROADMAP.md](ROADMAP.md).
 
+The HTTP scrape currently has a provider-ownership collision: the monitoring
+handler appends `ConfigMetricsExporter::collect()` output, calls
+`updateMetricsCollector()`, then appends the central collector snapshot. The
+config cache families `themis_config_cache_hit_ratio`,
+`themis_config_cache_size`, `themis_config_cache_capacity`, and
+`themis_config_cache_ttl_seconds` are emitted by both paths. The production
+`MonitoringApiHandler` is not given a `ShardingMetricsHandler`, so sharding
+metrics registered through that separate provider are not part of this scrape.
+The same Prometheus registry also receives `grpc_requests_total{method,status}`
+from the API gRPC service; the HTTP config exporter serializes this family into
+the scrape. No separate gRPC scrape endpoint is established by this wiring.
+See the [monitoring handler](../server/monitoring_api_handler.cpp),
+[config exporter](../config/config_metrics_exporter.cpp), and
+[HTTP-server wiring](../server/http_server.cpp). Reconcile the duplicate
+family ownership in [the observability roadmap](ROADMAP.md); this is a
+source-consistency finding, not a measured scrape-performance issue.
+
+Alerting also has two distinct runtime surfaces. Production constructs a
+`DefaultAlertmanager` and injects it into monitoring, cache-SLO, and scheduler
+consumers; source review found no production construction or periodic
+evaluation path for `AlertingEngine`. Its rule manager and generic webhook/
+Slack channels remain library-level components exercised by tests/examples,
+not the active production notification path. See
+[HTTP-server construction](../server/http_server.cpp),
+[cache SLO delivery](../cache/cache_hit_rate_slo_monitor.cpp), and
+[scheduler delivery](../scheduler/task_scheduler.cpp).
+
 **Target:** Make each producer, build/runtime gate, output contract, and
 loss/lifecycle boundary explicit before claiming end-to-end coverage. Metrics
 and traces remain operational telemetry, not a durable audit record.
 [`tests/observability`](../../tests/observability/) contains test sources;
 source presence alone does not establish configured test execution.
 
-## Components and public interfaces
+## Komponenten
 
 | Component | Public interface | Source-backed responsibility |
 |---|---|---|
@@ -66,6 +93,43 @@ source presence alone does not establish configured test execution.
 | Profiling and diagnostics | [`QueryProfiler`](../../include/observability/query_profiler.h), [`StorageProfiler`](../../include/observability/storage_profiler.h), [`PerformanceAnalyzer`](../../include/observability/performance_analyzer.h) | Store in-process profiles and derive diagnostics; the query profiler's production producer is not established by the inspected sources. |
 | Alerts and analysis | [`AlertingEngine`](../../include/observability/alerting_engine.h), [`Alertmanager`](../../include/observability/alertmanager.h), [`RootCauseAnalyzer`](../../include/observability/root_cause_analyzer.h) | Evaluate configured rules, route notifications, and analyze incidents. |
 | Provenance | [`ProvenanceStore`](../../include/observability/provenance_store.h) | Persist and query retrieval-step provenance records through the implementation's RocksDB-backed store. |
+
+## Datenfluss
+
+```mermaid
+flowchart LR
+  WAL["WALStorage recovery"] --> Collector["MetricsCollector"]
+  Collector --> Metrics["GET /metrics"]
+  Config["ConfigMetricsExporter"] --> Metrics
+  GRPC["API gRPC registry"] --> Metrics
+  HTTP["HTTP server"] --> UtilityTracer["utils::Tracer"]
+  OTel["OpenTelemetryTracer"] --> OTLP["OtlpExporter"]
+  Query["Query execution"] -.->|no production producer found| Profiler["QueryProfiler"]
+```
+
+Kurzinterpretation: The scrape composes multiple local providers; HTTP request
+spans and the standalone OTLP exporter are separate paths, and no query
+producer was established for `QueryProfiler`.
+
+## Sequenz (kritischer Ablauf)
+
+```mermaid
+sequenceDiagram
+  actor Producer as Cache SLO or scheduler
+  participant Alert as DefaultAlertmanager
+  participant Backend as Alertmanager HTTP API
+  Producer->>Alert: send alert
+  alt backend enabled
+    Alert->>Backend: POST alert
+    Backend-->>Alert: response
+    Alert-->>Producer: delivery outcome
+  else backend disabled
+    Alert-->>Producer: log event and return success
+  end
+```
+
+Kurzinterpretation: A successful return from the disabled path means logged,
+not delivered; production notification differs from the unwired rule engine.
 
 ## Source-traced runtime chains
 
@@ -216,7 +280,18 @@ Community and Minimal force it off, while Hyperscaler forces it on
 Military leave it optional. No build/configuration was run, so the active
 edition, feature values, and linked runtime path remain unverified.
 
-## Failure domains and edge cases
+## Fehlerpfade und Resilienz
+
+- Alert-rule delivery has split state semantics: `AlertingEngine` records an
+  alert before channel delivery and can return partial failure; the rule
+  manager may then retry while the engine already lists it as active.
+  Resolution can remove engine-local state despite delivery failure, while
+  rule state remains active for another attempt. The cache SLO monitor instead
+  advances/clears its local state despite delivery failure and does not retry.
+  Missing metrics are silently skipped by rule evaluation, including for
+  active rules, so they do not resolve or explicitly report degraded input.
+- A disabled `DefaultAlertmanager` logs the event and returns success; that
+  means accepted/logged, not delivered to an external alert backend.
 
 - Invalid metric labels are rejected and diagnosed; cardinality overflow can
   drop a series only when the runtime limit is configured. Neither a missing
@@ -229,13 +304,13 @@ edition, feature values, and linked runtime path remain unverified.
 - Provenance persistence has its own RocksDB/open/write failure domain,
   separate from in-memory metric or tracing work.
 
-## Explicit non-goals
+## Nicht-Ziele
 
 - Owning the external Prometheus, OTLP, Jaeger, Zipkin, or notification backend.
 - Owning query/storage/LLM behavior merely because it is instrumented.
 - Guaranteeing every telemetry event is exported or that telemetry is a transactionally complete audit record.
 
-## Verified cross-module references
+## Verweise
 
 | Boundary | Evidence and link |
 |---|---|
@@ -244,7 +319,7 @@ edition, feature values, and linked runtime path remain unverified.
 | Security/redaction | `metrics_collector.cpp` includes the PII redaction policy; see [security architecture](../security/ARCHITECTURE.md). |
 | Retrieval provenance | The provenance record names retrieval steps; this is a telemetry contract, not evidence that every retrieval path writes a record. |
 
-## References
+### Canonical references
 
 - [Module README](README.md) · [API contract](API.md) · [module roadmap](ROADMAP.md)
 - [`observability_api_contract.h`](../../include/observability/observability_api_contract.h) · [`metrics_collector.h`](../../include/observability/metrics_collector.h) · [`opentelemetry_tracer.h`](../../include/observability/opentelemetry_tracer.h)

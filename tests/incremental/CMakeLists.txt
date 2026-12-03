@@ -65,6 +65,7 @@ foreach(_src IN LISTS INCREMENTAL_MODULE_TEST_SOURCES)
     if(_stem STREQUAL "test_incremental_lora_trainer")
         gtest_discover_tests(${_target}
             DISCOVERY_MODE POST_BUILD
+            DISCOVERY_TIMEOUT 60
             WORKING_DIRECTORY $<TARGET_FILE_DIR:${_target}>
             EXTRA_ARGS --gtest_color=yes
         )

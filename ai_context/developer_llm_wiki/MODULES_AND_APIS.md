@@ -59,6 +59,138 @@ enabled-transport qualification. Scope provisioning, public exceptions and
 remaining boundaries: [server authorization matrix](../../src/server/AUTHORIZATION_MATRIX.md).
 Measured 70/60 coverage and runtime CI acceptance remain unverified until run.
 
+### Observability HTTP metrics scrape (2026-12-03)
+
+The production `/metrics` handler composes provider snapshots rather than
+serving one registry. Source review found the four config cache metric families
+(`themis_config_cache_hit_ratio`, `themis_config_cache_size`,
+`themis_config_cache_capacity`, `themis_config_cache_ttl_seconds`) emitted
+both by `ConfigMetricsExporter::collect()` and by the central
+`MetricsCollector` snapshot appended to the same response. The production
+handler does not receive `ShardingMetricsHandler`; its separately registered
+sharding metrics are outside this scrape. The same registry receives the API
+gRPC service's `grpc_requests_total{method,status}` counters, which the HTTP
+config exporter serializes; the traced wiring does not establish a separate
+gRPC scrape endpoint. The ownership/test gap is tracked in
+[OBS-CONTRACT-01](../../src/observability/ROADMAP.md), with the
+source-backed provider map in
+[observability architecture](../../src/observability/ARCHITECTURE.md).
+The same source review found no production query-execution producer for the
+observability `QueryProfiler` ([OBS-CONTRACT-02](../../src/observability/ROADMAP.md)),
+and the standalone OpenTelemetry/OTLP exporter is not connected to the HTTP
+server tracer ([OBS-CONTRACT-03](../../src/observability/ROADMAP.md)); tracing
+is also build/edition gated. The root roadmap
+therefore tracks production observability closure as in progress rather than
+claiming module-wide production readiness. These are source-wiring findings,
+not executed release evidence or measured performance bottlenecks. The
+Developer Wiki has no dedicated Observability page; module source docs remain
+the detailed contract.
+
+Alerting has a separate production boundary: `HttpServer` constructs
+`DefaultAlertmanager` for monitoring, cache-SLO, and scheduler consumers, but
+does not construct or run `AlertingEngine`'s periodic rule evaluation. Generic
+webhook/Slack channels are not the production delivery path. Failure behavior
+also differs: rule-engine state can advance before channel delivery succeeds,
+missing rule metrics are skipped, cache-SLO transitions are not retried after
+delivery failure, and disabled `DefaultAlertmanager` logs then returns success.
+The host-composition, state, retry, and CTest-inventory gap is tracked in
+`OBS-ALERT-01` in the [observability roadmap](../../src/observability/ROADMAP.md).
+
+Alerting has a separate production boundary: `HttpServer` constructs
+`DefaultAlertmanager` for monitoring, cache-SLO, and scheduler consumers, but
+does not construct or run `AlertingEngine`'s periodic rule evaluation. Generic
+webhook/Slack channels are not the production delivery path. Failure behavior
+also differs: rule-engine state can advance before channel delivery succeeds,
+missing rule metrics are skipped, cache-SLO transitions are not retried after
+delivery failure, and disabled `DefaultAlertmanager` logs then returns success.
+The host-composition, state, retry, and CTest-inventory gap is tracked in
+`OBS-ALERT-01` in the [observability roadmap](../../src/observability/ROADMAP.md).
+
+The module roadmap's benchmark checkmarks were also reconciled against their
+evidence. The current ORG benchmark source uses local/mock operations and labels
+thresholds but does not enforce them as release assertions; no current result
+artifact or matched release baseline was found. The checked-in
+`phase5_baselines.txt` is a Linux/GCC Debug run dated 2026-08-15 with 5/6
+reported passes and a recommendation for Release revalidation. Those historical
+results are not production-path or release-baseline evidence, so Phase 5 stays
+open pending a representative-hardware run with retained output. No latency or
+throughput conclusion is inferred from benchmark names or source presence.
+
+### Scheduler benchmark attribution (2026-12-03)
+
+The root benchmark table's `SchedulerBenchmark` and its historical 19 ns
+`getStats()` value refer to the LLM `ContinuousBatchScheduler` in
+`tests/llm/bench_continuous_batch_scheduler.cpp`, not
+`src/scheduler::TaskScheduler`. That LLM test averages 10,000 calls and checks
+a `<10 µs/call` limit; it does not calculate p95/p99 for `getStats()` or
+establish a release threshold for the scheduler module. The module's production
+`TaskScheduler` benchmark is registered as a smoke test with informational
+timing only. See its [benchmark map](../../src/scheduler/PERFORMANCE_EXPECTATIONS.md)
+and [lifecycle roadmap](../../src/scheduler/ROADMAP.md). No performance
+bottleneck is inferred from this attribution correction.
+
+The scheduler lifecycle review also found that synchronous manual
+`executeTaskNow()` calls are outside `stop()`'s scheduled/CDC worker ownership.
+Its timeout budget is cumulative across retries and backoff but checked only
+after a callback returns, so it is advisory rather than cancellation. These
+caller-lifetime and retry-boundary contracts are tracked in the scheduler
+roadmap; no new dispatch abstraction is implied.
+
+### Execution host-composition boundary (2026-12-03)
+
+`HttpServer` constructs and tears down `QueryScheduler` and
+`WorkStealingThreadPool`, but production request paths do not submit work or
+connect scheduler admission to pool dispatch; AQL invokes `QueryApiHandler`
+directly. Some server member comments still imply executor/backpressure use,
+and an integration-test name implies work stealing although the implementation
+uses the central queue. These documentation mismatches and any future
+host-owned wiring are tracked in the [execution roadmap](../../src/execution/ROADMAP.md)
+and [architecture](../../src/execution/ARCHITECTURE.md). Benchmark and
+stress-model results do not establish production runtime performance.
+
+### Distributed knowledge host-composition boundary (2026-12-03)
+
+`QueryFederation`, `FeedbackCollector`, and `LLMPluginManager` have guarded
+calls through injected merger, feedback-sync, and gossip-publisher interfaces,
+but no production injection sites were found. The coordinator/trainer setters
+on `ContinuousLearningOrchestrator` are likewise not production-wired;
+`FederationAdminHandler` has no production route registration found, and the
+distillation coordinator has no production consumer found. The dedicated
+`themis_distributed_knowledge` target is registered inside
+`THEMIS_BUILD_ENTERPRISE_PLUGINS`; the four other module sources also enter
+the LLM source list when `THEMIS_ENABLE_LLM` is enabled, so component
+availability is not uniform across editions. The tests directory is
+auto-discovered and its module CMake file registers focused targets, but a
+direct-source fallback is not evidence that tests link the production
+library. Root and module roadmaps track host composition, edition boundaries,
+and production-linked integration evidence as open; no production readiness
+or performance result is inferred.
+
+### CHIMERA benchmark boundary (2026-12-03)
+
+CHIMERA is a database benchmark and focused-test harness, not a ThemisDB
+runtime/product module. `THEMIS_BUILD_CHIMERA` now supplies selected sources
+only to focused tests; the source list is not appended to `THEMIS_CORE_SOURCES`
+or modular product targets. Benchmark executables are separately registered
+under `THEMIS_BUILD_BENCHMARKS`, which standard release presets disable.
+The focused-test source list uses the canonical inventory only; five missing
+local paths and duplicate local Qdrant/Neo4j sources were removed.
+`ChimeraSourcePaths` validates the canonical list. Alternative local vendor
+implementations are not exercised by these targets.
+In-process adapter and stub benchmarks are not live database measurements or
+product release evidence.
+
+The separate `adapters/chimera/themisdb_adapter.hpp` declares a different
+legacy type. The Windows (MSVC) C++ Tools configuration points to an absent
+`build-msvc-windows-release/compile_commands.json` and has a recursive
+`${workspaceFolder}/**` fallback, making that legacy file indexable. C++ Tools
+resolves `ThemisDBAdapter` there, but this does not establish that any product
+binary consumes it. Generate a focused-test compile database, verify IDE
+resolution, and inventory downstream consumers before any retirement
+decision. See the [CHIMERA architecture](../../src/chimera/ARCHITECTURE.md),
+[gaps](../../src/chimera/MODULE_GAPS.md), and
+[roadmap](../../src/chimera/ROADMAP.md).
+
 ### Plugins extension contract (2026-12-01)
 
 Manifest-backed discovery rejects malformed type, visibility, dependency,
@@ -92,6 +224,7 @@ Explicit-path and OCI activation remain separate from manifest policy. Sources:
 - [ai_working module context](AI_WORKING.md) — no runtime API; artifact lifecycle, structural checks, compactor failure behavior, test limits, and workflow evidence.
 - [Vector write validation](VECTOR_WRITE_VALIDATION.md) — manager-owned publication guarantees, rejected external writes, and remaining cache-coordination limits.
 - [Metadata module context](METADATA.md) — schema override lifecycle, failure outcomes, and evidence limits.
+- [Voice module context](VOICE.md) — runtime/provider boundaries, host integration, and evidence limits.
 
 ### Server composition and startup unwind
 

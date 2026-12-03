@@ -3,18 +3,16 @@
 
 /**
  * @file bench_chimera_adapter.cpp
- * @brief Phase 5 chimera adapter compatibility release-gate benchmarks.
+ * @brief In-process CHIMERA adapter microbenchmarks.
  *
- * Provides reproducible latency and throughput measurements for the Chimera
- * adapter hot paths identified in the chimera module roadmap (Phase 5 — Performance
- * and Hardening). Results are used as release gates; a regression beyond 10% vs. the
- * baseline blocks promotion.
+ * Measures local adapter operations only. The default adapter uses in-process
+ * state; these cases do not measure a live database or qualify a product release.
  *
  * ## Benchmark families
  *
  * ### CHM-01..03 — Adapter lifecycle operations
- *   CHM-01  ThemisDBAdapter::connect() with connection pooling
- *   CHM-02  ThemisDBAdapter::executeQuery() with prepared statement
+ *   CHM-01  ThemisDBAdapter::connect() local state transition
+ *   CHM-02  ThemisDBAdapter::executeQuery() in-process query path
  *   CHM-03  ThemisDBAdapter::disconnect() cleanup
  *
  * ### CHM-04..05 — Batch operations
@@ -24,24 +22,13 @@
  * ### CHM-06 — Error recovery
  *   CHM-06  ThemisDBAdapter error handling and retry logic
  *
- * ## Hard release gates
+ * ## Measurement limits
  *
- * | Gate ID          | Benchmark | Threshold                |
- * |------------------|-----------|--------------------------|
- * | GATE-CHM-01      | CHM-01    | p99 ≤ 5 ms (connect)    |
- * | GATE-CHM-02      | CHM-02    | p99 ≤ 500 µs (execute)   |
- * | GATE-CHM-03      | CHM-03    | p99 ≤ 1 ms (disconnect)  |
- * | GATE-CHM-04      | CHM-04    | p99 ≤ 50 ms (batch 100)  |
- * | GATE-CHM-05      | CHM-05    | p99 ≤ 10 ms (txn)        |
- * | GATE-CHM-06      | CHM-06    | p99 ≤ 100 µs (error)     |
+ * Numeric thresholds are not enforced here. Results must not be compared with
+ * live-backend measurements or treated as release acceptance evidence.
  *
- * All benchmarks:
- *   - Use kChimeraCanonicalSeed = 42 for deterministic test data.
- *   - Run with Repetitions(kRepetitions) to capture variance.
- *   - Connection pooling enabled for realistic scenarios.
- *
- * @see src/chimera/ROADMAP.md — Phase 5 items
- * @see include/chimera/themisdb_adapter.h — adapter interface
+ * @see src/chimera/ROADMAP.md — benchmark-harness scope
+ * @see include/chimera/themisdb_adapter.hpp — adapter interface
  */
 
 #include <benchmark/benchmark.h>
@@ -89,8 +76,7 @@ protected:
 };
 
 // ============================================================================
-// CHM-01: ThemisDBAdapter::connect() with connection pooling
-//         Threshold: p99 ≤ 5 ms
+// CHM-01: ThemisDBAdapter::connect() local state transition
 // ============================================================================
 
 BENCHMARK_DEFINE_F(ChimeraAdapterFixture, CHM01_ConnectWithPooling)
@@ -108,8 +94,7 @@ BENCHMARK_REGISTER_F(ChimeraAdapterFixture, CHM01_ConnectWithPooling)
     ->UseRealTime();
 
 // ============================================================================
-// CHM-02: ThemisDBAdapter::executeQuery() with prepared statement
-//         Threshold: p99 ≤ 500 µs
+// CHM-02: ThemisDBAdapter::execute_query() in-process query path
 // ============================================================================
 
 BENCHMARK_DEFINE_F(ChimeraAdapterFixture, CHM02_ExecuteQuery)
@@ -129,8 +114,7 @@ BENCHMARK_REGISTER_F(ChimeraAdapterFixture, CHM02_ExecuteQuery)
     ->UseRealTime();
 
 // ============================================================================
-// CHM-03: ThemisDBAdapter::disconnect() cleanup
-//         Threshold: p99 ≤ 1 ms
+// CHM-03: ThemisDBAdapter::disconnect() local cleanup
 // ============================================================================
 
 BENCHMARK_DEFINE_F(ChimeraAdapterFixture, CHM03_Disconnect)
@@ -150,8 +134,7 @@ BENCHMARK_REGISTER_F(ChimeraAdapterFixture, CHM03_Disconnect)
     ->UseRealTime();
 
 // ============================================================================
-// CHM-04: ThemisDBAdapter::executeBatch() with 100 operations
-//         Threshold: p99 ≤ 50 ms
+// CHM-04: 100 sequential in-process query calls
 // ============================================================================
 
 BENCHMARK_DEFINE_F(ChimeraAdapterFixture, CHM04_ExecuteBatch)
@@ -177,8 +160,7 @@ BENCHMARK_REGISTER_F(ChimeraAdapterFixture, CHM04_ExecuteBatch)
     ->UseRealTime();
 
 // ============================================================================
-// CHM-05: ThemisDBAdapter::transaction lifecycle (commit)
-//         Threshold: p99 ≤ 10 ms
+// CHM-05: Local transaction-context lifecycle
 // ============================================================================
 
 BENCHMARK_DEFINE_F(ChimeraAdapterFixture, CHM05_TransactionCommit)
@@ -203,8 +185,7 @@ BENCHMARK_REGISTER_F(ChimeraAdapterFixture, CHM05_TransactionCommit)
     ->UseRealTime();
 
 // ============================================================================
-// CHM-06: ThemisDBAdapter error handling and retry logic
-//         Threshold: p99 ≤ 100 µs
+// CHM-06: In-process adapter error handling
 // ============================================================================
 
 BENCHMARK_DEFINE_F(ChimeraAdapterFixture, CHM06_ErrorHandling)

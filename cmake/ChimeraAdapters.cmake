@@ -1,6 +1,5 @@
-# Chimera Adapter Framework Sources
-# Vendor-neutral database adapter architecture for the CHIMERA benchmark suite.
-# All adapters run in simulation mode (no external library dependencies).
+# CHIMERA benchmark/test adapter sources.
+# This list is consumed only by opt-in focused tests; never append it to product targets.
 
 set(THEMIS_CHIMERA_SOURCES
     # Chimera Adapter Factory and Reference Implementation
@@ -17,5 +16,3 @@ set(THEMIS_CHIMERA_SOURCES
     # Graph database adapter
     ../external/chimera/src/chimera/neo4j_adapter.cpp
 )
-
-list(APPEND THEMIS_CORE_SOURCES ${THEMIS_CHIMERA_SOURCES})

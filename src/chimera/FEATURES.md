@@ -1,7 +1,7 @@
 ---
 Author: unknown (original author not verified)
 Created: 2026-10-31
-Last Updated: 2026-10-31
+Last Updated: 2026-12-03
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -12,24 +12,24 @@ Human_Author: unknown
 
 Exact model backend not verifiable from final document text alone.
 
-# Chimera capabilities (source profile)
+# CHIMERA benchmark-harness capabilities (source profile)
 
-**Purpose / audience:** concise engineering overview for developers assessing the checked-in Chimera surfaces. This is not a marketing or availability statement.
+**Purpose / audience:** concise engineering overview for developers assessing the checked-in database benchmark and focused-test surfaces. This is not a product feature or availability statement.
 
 ## Capabilities evidenced in source
 
-- A ThemisDB adapter exposes relational, vector, graph, document, transaction, async, streaming, and prepared-statement operations through the CHIMERA adapter interfaces.
+- A ThemisDB adapter exposes relational, vector, graph, document, transaction, async, streaming, and prepared-statement operations through the CHIMERA benchmark interfaces.
 - The ThemisDB adapter has a default in-process path and optional injected query, vector-index, and graph-index dependencies; engine-backed work is conditional.
 - Separate helpers define retry-policy/backoff, batch-operation, and transaction-context surfaces. Their actual behavior and limitations are documented in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 - Local MongoDB, Neo4j, and Qdrant adapter classes exist. Their backend paths are conditional on compile definitions and associated libraries; source presence is not proof of enabled or production-supported integration.
 
 ## Role and example scenario
 
-These surfaces can be used by a developer evaluating a common adapter contract or exercising ThemisDB operations in an in-process test setup. A comparison harness or simulation is not an external-database interoperability result.
+These surfaces are used by benchmark/test callers evaluating an adapter contract or exercising ThemisDB operations in an in-process setup. A comparison harness or simulation is not an external-database interoperability result.
 
 ## Limitations
 
-The root option `THEMIS_BUILD_CHIMERA` defaults to `OFF`. The enabled CMake adapter list references the external `external/chimera` checkout and includes the local ThemisDB adapter; it does not automatically make every local adapter a production-enabled feature. No runtime or performance validation is claimed.
+`THEMIS_BUILD_CHIMERA` defaults to `OFF` and enables source wiring for focused tests only; it does not add CHIMERA to product targets. Benchmark executables use the separate `THEMIS_BUILD_BENCHMARKS` option. The standard release presets disable both. No live-database performance result is claimed.
 
 ## References
 

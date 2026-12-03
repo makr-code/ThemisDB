@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-03"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -344,6 +344,7 @@ These are engineering standards and systems research, not a claim that the modul
 - **Goal:** Make overload, protocol degradation, and telemetry loss observable without coupling telemetry delivery to database-operation success.
 - **Tasks:**
   - [ ] Define ownership and emit/test request-duration and active-request signals for API-owned adapters, using OpenTelemetry HTTP semantic conventions where applicable (Target: v2.5.0).
+  - [ ] Add focused regression coverage for the existing gRPC `grpc_requests_total{method,status}` path: verify method/status increments in a `THEMIS_HAS_PROMETHEUS` build, confirm the shared registry reaches HTTP `/metrics` exactly once through `ConfigMetricsExporter::collect()`, and verify no metric is emitted when the registry is absent or the feature is disabled (Target: v2.5.0).
   - [ ] Ensure exporter queue depth, retries, and dropped-span counts are observable and documented with operator actions; define `exportedSpanCount()` as transport-level HTTP 2xx unless OTLP response-body/partial-success accounting is implemented, validate the trace/span identifier contract at the `TracingMiddleware`→exporter boundary, and keep metric attributes low-cardinality without payloads, query strings, or client identifiers. Coordinate cross-tracer wiring with the observability owner rather than introducing a duplicate facade (Target: v2.5.0).
   - [ ] Validate protocol capability and configuration reporting for enabled/disabled gRPC, WebSocket, and OTLP builds (Target: v2.5.0).
   - [ ] Bound stop-time exporter draining by the configured batch size and verify producer shutdown, enqueue races, and retry exhaustion with lifecycle tests (Target: v2.5.0).

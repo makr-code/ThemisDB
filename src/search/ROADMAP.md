@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-03"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,10 +14,20 @@ Canonical_References:
   - "DOCUMENTATION_GOVERNANCE.md"
   - "cmake/ModularBuild.cmake"
   - "tests/search/CMakeLists.txt"
+  - "tests/search/test_layered_retrieval_integration_phase4.cpp"
   - "tests/CMakeLists.txt"
   - "benchmarks/search/CMakeLists.txt"
+  - "src/search/search_result_stream.cpp"
+  - "src/search/hybrid_search.cpp"
+  - "src/server/http_server.cpp"
+  - "src/server/content_api_handler.cpp"
+  - "src/content/content_manager.cpp"
+  - "src/api/themisdb_grpc_service.cpp"
+  - "src/server/mcp_server.cpp"
+  - "benchmarks/search/bench_layered_retrieval_phase5.cpp"
+  - "benchmarks/search/bench_search_release_gates.cpp"
 Related_Issue: "#7489"
-Related_Milestone: "DOC-WEEKLY-2026-W44"
+Related_Milestone: "DOC-WEEKLY-2026-W49"
 ---
 
 Exact model backend not verifiable from final document text alone.
@@ -34,7 +44,7 @@ Those entries are not current build, test-run, performance, maturity, or release
 evidence. The search contracts are defined by the current public headers and
 implementation; release status must be taken from root [`ROADMAP.md`](../../ROADMAP.md).
 
-### Current source/build/test evidence (2026-10-31)
+### Current source/build/test evidence (2026-12-03)
 
 - `cmake/ModularBuild.cmake` includes a query-source list containing a subset
   of `src/search/*.cpp`; do not infer all 20 listed historically are in every
@@ -51,6 +61,13 @@ implementation; release status must be taken from root [`ROADMAP.md`](../../ROAD
   and two conditional CTest smoke registrations; root CMake separately declares
   the two `benchmark_*hybrid_search` targets. No benchmark run or threshold
   pass is asserted here.
+- Focused test targets are statically registered and compile their declared
+  source files directly. The layered integration fixture is controlled
+  in-process and uses a test LLM client; no test execution evidence is present
+  in the review trace. Evidence: `tests/search/CMakeLists.txt`,
+  `tests/search/test_layered_retrieval_integration_phase4.cpp`.
+- Developer LLM Wiki freshness was not checked or synchronized in this review;
+  generated wiki artifacts are not claimed as updated.
 
 ### QRY-07 timeout and cancellation status (2026-12-01)
 
@@ -65,6 +82,30 @@ implementation; release status must be taken from root [`ROADMAP.md`](../../ROAD
   publishing additional transports.
 - [ ] **QRY-07 remains OPEN.** Multiple bounded slices are implemented; several
   backends and legacy transport paths are still not interruptible (see "Remaining gaps").
+
+### Current host composition and result semantics (2026-12-03)
+
+- The reviewed production paths do not construct `search::HybridSearch`,
+  `DistributedHybridSearch`, `LayeredRetrievalOrchestrator`, or
+  `SearchResultStream`. HTTP `POST /search/hybrid` routes through
+  `ContentManager::searchWithExpansion` (vector plus graph expansion);
+  gRPC has a separate dense-vector plus AQL implementation; MCP combines
+  semantic/AQL retrieval with local RRF. These are distinct implementations,
+  not one shared hybrid-search protocol. Tenant isolation and authorization
+  are host responsibilities, not intrinsic guarantees of the search contract.
+  Evidence: `src/server/http_server.cpp:9218-9232`,
+  `src/server/content_api_handler.cpp:312-365`,
+  `src/content/content_manager.cpp:1784-1852,1968-2055`,
+  `src/api/themisdb_grpc_service.cpp:1841-1983`,
+  `src/server/mcp_server.cpp:5138-5205`.
+- `SearchResultStream` runs and materializes the full search before paging
+  results. Its timeout check observes elapsed time after search completion; it
+  is not backend cancellation. Evidence:
+  `src/search/search_result_stream.cpp:50-85,103-114`.
+- In `HybridSearch`, the ANN-frontdoor fallback can mark the vector leg
+  successful after fallback failure; provider errors can collapse into empty
+  or partial results, and candidate IDs have provider-identity normalization
+  risk. Evidence: `src/search/hybrid_search.cpp:247-325,262-301,340-363`.
 
 **HTTP `POST /query` deadline slice (2026-12-01)**
 - `HttpServer` passes a request context derived from its live
@@ -670,6 +711,12 @@ external endpoint already preserves their semantics.
 
 ### Completed Phases
 
+> Historical status note (2026-12-03): the dated Phase 4–6 and Wave B completion
+> markers below preserve their historical delivery record. They do not establish
+> production-host composition, execution of currently registered focused tests,
+> or production-hardware benchmark results. See the current host/test evidence
+> above and [`PERFORMANCE_EXPECTATIONS.md`](PERFORMANCE_EXPECTATIONS.md).
+
 - [x] **Phase 1: Design / API Contract Freeze** — COMPLETE (2026-08-06)
 - [x] **Phase 2: Core Implementation Hardening** — COMPLETE (2026-08-06)
 - [x] **Phase 3: Error Handling and Edge Cases** — COMPLETE (2026-08-06)
@@ -739,15 +786,20 @@ external endpoint already preserves their semantics.
 - [x] benchmark mapping documented in performance expectations
 - [x] hardening tasks closed for distributed merge/utility edge paths
 - [x] release benchmark stabilization complete
-- [x] all 128+ phase 4 tests pass with CTest
-- [x] all 6 SRCP gates pass on baseline hardware
+- [~] Historical claim: all 128+ phase 4 tests pass with CTest; current trace
+  contains static registration evidence only, not test execution evidence.
+- [~] Historical claim: all 6 SRCP gates pass on baseline hardware; current
+  trace establishes no production-hardware benchmark run or gate pass.
 - [x] Doxygen coverage 99%+ (14 components)
 - [x] code review sign-off obtained
 - [x] documentation review sign-off complete
-- [x] FINAL_ACCEPTANCE_CHECKLIST.md 100% green
+- [~] FINAL_ACCEPTANCE_CHECKLIST.md 100% green — historical status not
+  re-established by the current test/benchmark evidence.
 - [x] **Wave B CRITICAL gaps verification complete** (2026-08-17)
 - [x] **Wave B HIGH severity gaps assessment complete** (2026-08-17)
-- [x] **Wave B retrieval chain integration validated** (2026-08-17)
+- [~] **Wave B retrieval chain integration validated** (2026-08-17) — historical
+  in-process/test-fixture validation does not establish production host
+  composition or production-hardware performance evidence.
 
 ## Known Issues and Limitations
 

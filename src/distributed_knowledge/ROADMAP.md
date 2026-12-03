@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-03"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -15,7 +15,7 @@ Human_Author: "ThemisDB Contributors"
 # Distributed Knowledge Module Roadmap
 
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] issue  [P] PR  [?] blocked  [!] unclear -->
-<!-- Status: evidence reconciliation | reviewed: 2026-11-19; no local build or tests run -->
+<!-- Status: evidence reconciliation | reviewed: 2026-12-03; no local build or tests run -->
 <!-- Links: README.md · ARCHITECTURE.md · FUTURE_ENHANCEMENTS.md -->
 
 ## Current Status
@@ -26,8 +26,13 @@ and distillation callbacks. It does not implement a graph store or graph-sync
 protocol, peer transport/authentication, durable state, retry loops, or
 restart recovery. `GossipAdapterPublisher` rejects unknown domain strings and
 requires an explicitly configured inbound trust policy before dispatch.
-`federated_distillation_coordinator.cpp` is included in the production library;
-production linkage still requires a successful build/test run.
+The four capability, LoRA federation, RAG merge, and feedback sources also
+compile through the LLM source list when `THEMIS_ENABLE_LLM` is enabled.
+`federated_distillation_coordinator.cpp` is included only by the dedicated
+module target, which root CMake registers inside
+`THEMIS_BUILD_ENTERPRISE_PLUGINS`; that option defaults from the edition's
+enterprise-plugin setting. Source inclusion does not establish host wiring
+or successful build/test evidence.
 
 Evidence reconciliation (2026-11-19):
 - The module has five implementation surfaces in the library target; no live graph synchronization implementation is present.
@@ -36,6 +41,18 @@ Evidence reconciliation (2026-11-19):
   (filename `test_<base>_focused.cpp` → stem stripped of `_focused` → target appends `_focused`)
 - Component-focused suites exercise local APIs; contract-hardening and high-cardinality stress sources include mocks/stubs. None establish real shard-topology behavior.
 - No benchmark run artifact or representative-hardware p95/p99 baseline is available in this audit.
+- `QueryFederation`, `FeedbackCollector`, and `LLMPluginManager` call through
+  injected dependencies, but no production injection site was found for the
+  merger, feedback-sync, or gossip-publisher setters. The corresponding
+  `ContinuousLearningOrchestrator` coordinator/trainer setters also have no
+  production wiring site. `FederationAdminHandler` has no production route
+  registration found, and the distillation coordinator has no production
+  consumer found.
+- The focused test folder is auto-discovered by `tests/CMakeLists.txt`; its
+  own CMake glob registers the module test sources. If the library target is
+  absent, the test CMake file compiles module implementation sources directly.
+  This is configured test registration, not proof of test execution or
+  production-library linkage.
 
 ## In Progress
 
@@ -46,6 +63,26 @@ Evidence reconciliation (2026-11-19):
   - Focused test infrastructure in place for regression tracking
 - [~] diagnostics consistency improvements for federation incidents and degraded shard responses (Target: Q3 2026)
   - Test coverage includes failure scenarios, partial failures, timeouts
+- [~] compose distributed-knowledge dependencies into production hosts and
+  verify the linked runtime paths (Target: rebaseline)
+  - Wire the intended merger, feedback-sync, gossip-publisher, and
+    LoRA-federation dependencies through their actual host composition roots;
+    define ownership, lifetime, shutdown, and callback-failure behavior.
+  - Remove or qualify component-source `PRODUCTION-READY` banners in
+    `src/distributed_knowledge/adapter_capability_announcement.cpp`,
+    `src/distributed_knowledge/cross_shard_feedback_sync.cpp`, and
+    `src/api/federation_admin_handler.cpp`; they must not imply production
+    host composition before the linked-runtime evidence is established.
+  - Register the admin façade only through an explicitly authorized production
+    route if that surface is intended to be exposed; otherwise document it as
+    test/internal-only.
+  - Make edition/build availability explicit for distillation and prove the
+    selected target links the intended implementation without compiling
+    duplicate fallback copies.
+  - Add production-linked integration tests for configured and absent
+    dependencies, then run them in each supported edition/build lane; retain
+    test artifacts. Do not treat source registration or direct-source tests as
+    production wiring evidence.
 
 ## Planned Features
 
@@ -169,7 +206,10 @@ CTest tier: unit
 Timeout: 120s
 Labels: distributed_knowledge
 
-Target registration is configured through the `test_*.cpp` glob in `tests/distributed_knowledge/CMakeLists.txt`; this audit did not build or execute the targets.
+The root `tests/CMakeLists.txt` auto-discovers the module test directory; its
+`test_*.cpp` glob registers the local targets. This audit did not build or
+execute them, and direct-source fallback targets do not establish linkage
+against the production library.
 
 ## Known Issues and Limitations
 

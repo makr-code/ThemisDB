@@ -21,7 +21,7 @@ endif()
 
 # CHIMERA Suite
 if(NOT DEFINED THEMIS_BUILD_CHIMERA)
-    option(THEMIS_BUILD_CHIMERA "Build CHIMERA adapters, focused tests, and benchmark integration" OFF)
+    option(THEMIS_BUILD_CHIMERA "Enable CHIMERA sources for focused tests only (never product targets)" OFF)
 endif()
 
 # Docker RAID benchmark (special build)
@@ -73,7 +73,7 @@ if(THEMIS_BUILD_BENCHMARKS)
     message(STATUS "    Benchmarks: Enabled")
 endif()
 if(THEMIS_BUILD_CHIMERA)
-    message(STATUS "    CHIMERA suite: Enabled")
+    message(STATUS "    CHIMERA focused-test sources: Enabled (not linked into product targets)")
 endif()
 if(THEMIS_STRICT_BUILD)
     message(STATUS "    Strict build (warnings as errors): Enabled")

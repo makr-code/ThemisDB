@@ -14574,22 +14574,9 @@ endif()
 
 if(THEMIS_BUILD_CHIMERA)
 
-# Common list of all CHIMERA adapter source files shared by every focused target.
-# Preserve the canonical adapter list from cmake/ChimeraAdapters.cmake and append
-# any project-local adapter implementations used by focused tests without
-# clobbering the external adapter definitions needed for the link step.
-set(CHIMERA_ADAPTER_SOURCES ${THEMIS_CHIMERA_SOURCES})
-list(APPEND CHIMERA_ADAPTER_SOURCES
-    ${THEMIS_ROOT_DIR}/src/chimera/adapter_factory.cpp
-    ${THEMIS_ROOT_DIR}/src/chimera/themisdb_adapter.cpp
-    # MongoDB is provided by the canonical external chimera implementation below;
-    # keeping the project-local copy here creates a duplicate adapter definition.
-    ${THEMIS_ROOT_DIR}/src/chimera/postgresql_adapter.cpp
-    ${THEMIS_ROOT_DIR}/src/chimera/elasticsearch_adapter.cpp
-    ${THEMIS_ROOT_DIR}/src/chimera/pinecone_adapter.cpp
-    ${THEMIS_ROOT_DIR}/src/chimera/qdrant_adapter.cpp
-    ${THEMIS_ROOT_DIR}/src/chimera/weaviate_adapter.cpp
-    ${THEMIS_ROOT_DIR}/src/chimera/neo4j_adapter.cpp
+# CHIMERA sources are private to focused tests; product targets do not consume them.
+set(CHIMERA_ADAPTER_SOURCES
+    ${THEMIS_CHIMERA_SOURCES}
 )
 
 # Helper function to create a focused chimera test executable.

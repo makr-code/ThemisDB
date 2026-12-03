@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-03"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,8 +14,25 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Build/Test/CI/Operations
 
-Datum: 2026-12-02
+Datum: 2026-12-03
 Status: Active
+
+## CHIMERA benchmark target boundary (2026-12-03)
+
+- `THEMIS_BUILD_CHIMERA` is for focused-test source wiring only; it must not
+  append sources to `themis_core` or modular product targets.
+- `THEMIS_BUILD_BENCHMARKS` independently registers CHIMERA benchmark
+  executables. Standard release presets disable tests and benchmarks.
+- The focused-test source list uses the canonical CHIMERA inventory only;
+  missing and duplicate local adapter paths were removed.
+  With `THEMIS_BUILD_CHIMERA=ON` and `THEMIS_BUILD_MODULAR=ON`, configure and
+  `ChimeraSourcePaths` pass and GTest is found. Modular mode skips the legacy
+  standalone target block; module-owned tests compile selected local adapters
+  but not the full external-adapter inventory. CTest enumeration also encounters
+  a missing generated erasure-test include; no external-adapter executable has
+  been built.
+- In-process adapter and stub benchmarks are not live database measurements or
+  product release evidence. See the [CHIMERA roadmap](../../src/chimera/ROADMAP.md).
 
 ## AI-10 LLM sanitizer evidence
 

@@ -214,9 +214,26 @@ The source tree contains the storage, MVCC, WAL, backup/PITR, blob/tiering, and 
   paths. These are candidate responsibility/boundary duplications, not
   evidence that every layer is removable. Document migration and ABI impact
   before implementation. Do not introduce a forwarding-only layer or an
-  unapproved compatibility path. Acceptance: each supported write path
+  unapproved compatibility path. Acceptance additionally requires one
+  effective production backend identity per
+  composed storage graph and prevents builders from retaining independently
+  supplied storage providers that resolve to different backends; interface
+  and concrete-wrapper construction must derive from the same owner, or
+  incompatible combinations must fail validation. Add focused query/index
+  tests proving operations use that backend identity and reject mismatched
+  builder providers. Each supported write path
   specifies owner, error, commit, concurrency and durability semantics and
   has focused tests; raw writes are either fenced or explicitly excluded.
+  For each `StorageEngine` collaborator, document the exact methods using it;
+  make `key_provider_` and `index_manager_` either part of an evidenced
+  storage operation or move them to their owning security/index composition.
+  Add focused tests proving `createDefault()` and
+  `StorageEngineBuilder::standard().build()` enforce equivalent dependency
+  and production-mode semantics. Before moving or removing the public
+  `apply_filter`, `encrypt_field`, `decrypt_field`, `rawDB()`, constructor, or
+  builder DI APIs, inventory repository and downstream consumers and document
+  the source/ABI migration; no in-tree production call is not proof of no
+  external consumer.
   Compare matching backend configurations before making performance claims.
 - [ ] **P1: Measure real core-path overhead** (Target: v3.0.0). Compare
   wrapper and `StorageEngine` reads/writes against the same RocksDB dataset,

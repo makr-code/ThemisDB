@@ -96,6 +96,8 @@ class ApiIntegrationTest : public ::testing::Test {
 protected:
     virtual bool enableWebSocket() const { return false; }
     virtual bool trustedSingleTenantCrud() const { return true; }
+    virtual std::string databasePath() const { return kDbPath; }
+    virtual uint16_t serverPort() const { return kPort; }
 
     static bool isRedirectStatus(http::status status) {
         return status == http::status::moved_permanently ||
@@ -105,12 +107,13 @@ protected:
     }
 
     void SetUp() override {
-        if (std::filesystem::exists(kDbPath)) {
-            std::filesystem::remove_all(kDbPath);
+        const auto db_path = databasePath();
+        if (std::filesystem::exists(db_path)) {
+            std::filesystem::remove_all(db_path);
         }
 
         themis::RocksDBWrapper::Config cfg;
-        cfg.db_path            = kDbPath;
+        cfg.db_path            = db_path;
         cfg.memtable_size_mb   = 64;
         cfg.block_cache_size_mb = 128;
         storage_ = std::make_shared<themis::RocksDBWrapper>(cfg);
@@ -124,7 +127,7 @@ protected:
 
         themis::server::HttpServer::Config scfg;
         scfg.host        = kHost;
-        scfg.port        = kPort;
+        scfg.port        = serverPort();
         scfg.num_threads = 2;
         scfg.trusted_single_tenant_entity_crud = trustedSingleTenantCrud();
         scfg.enable_websocket = enableWebSocket();
@@ -151,7 +154,7 @@ protected:
             net::io_context ioc;
             tcp::resolver resolver(ioc);
             beast::tcp_stream stream(ioc);
-            stream.connect(resolver.resolve(kHost, std::to_string(kPort)));
+            stream.connect(resolver.resolve(kHost, std::to_string(serverPort())));
 
             http::request<http::string_body> req{http::verb::post, target, 11};
             req.set(http::field::host, kHost);
@@ -185,7 +188,7 @@ protected:
                 net::io_context ioc;
                 tcp::resolver resolver(ioc);
                 beast::tcp_stream stream(ioc);
-                stream.connect(resolver.resolve(kHost, std::to_string(kPort)));
+                stream.connect(resolver.resolve(kHost, std::to_string(serverPort())));
 
                 http::request<http::string_body> req{http::verb::get, path, 11};
                 req.set(http::field::host, kHost);
@@ -223,7 +226,7 @@ protected:
                 net::io_context ioc;
                 tcp::resolver resolver(ioc);
                 beast::tcp_stream stream(ioc);
-                stream.connect(resolver.resolve(kHost, std::to_string(kPort)));
+                stream.connect(resolver.resolve(kHost, std::to_string(serverPort())));
 
                 http::request<http::string_body> req{http::verb::post, path, 11};
                 req.set(http::field::host, kHost);
@@ -262,7 +265,7 @@ protected:
             net::io_context ioc;
             tcp::resolver resolver(ioc);
             beast::tcp_stream stream(ioc);
-            stream.connect(resolver.resolve(kHost, std::to_string(kPort)));
+            stream.connect(resolver.resolve(kHost, std::to_string(serverPort())));
 
             http::request<http::string_body> req{http::verb::put, target, 11};
             req.set(http::field::host, kHost);
@@ -293,7 +296,7 @@ protected:
                 net::io_context ioc;
                 tcp::resolver resolver(ioc);
                 beast::tcp_stream stream(ioc);
-                stream.connect(resolver.resolve(kHost, std::to_string(kPort)));
+                stream.connect(resolver.resolve(kHost, std::to_string(serverPort())));
 
                 http::request<http::string_body> req{http::verb::delete_, path, 11};
                 req.set(http::field::host, kHost);
@@ -329,6 +332,49 @@ protected:
     std::shared_ptr<themis::GraphIndexManager>       graph_index_;
     std::shared_ptr<themis::VectorIndexManager>      vector_index_;
     std::shared_ptr<themis::TransactionManager>      tx_manager_;
+};
+
+class IsolatedTransactionApiIntegrationTest : public ApiIntegrationTest {
+public:
+    IsolatedTransactionApiIntegrationTest()
+        : db_path_((std::filesystem::temp_directory_path() /
+                    ("themisdb_rollback_ingress_" +
+                     std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())))
+                       .string()),
+          port_(reserveEphemeralPort()) {}
+
+protected:
+    std::string databasePath() const override { return db_path_; }
+    uint16_t serverPort() const override { return port_; }
+
+    void TearDown() override {
+        ApiIntegrationTest::TearDown();
+        server_.reset();
+        tx_manager_.reset();
+        vector_index_.reset();
+        graph_index_.reset();
+        secondary_index_.reset();
+        storage_.reset();
+        std::error_code ec;
+        std::filesystem::remove_all(db_path_, ec);
+        if (ec) {
+            ADD_FAILURE() << "Failed to remove isolated test database: " << ec.message();
+        }
+    }
+
+private:
+    static uint16_t reserveEphemeralPort() {
+        net::io_context ioc;
+        tcp::acceptor acceptor(ioc);
+        acceptor.open(tcp::v4());
+        acceptor.bind(tcp::endpoint(net::ip::make_address(kHost), 0));
+        const auto port = acceptor.local_endpoint().port();
+        acceptor.close();
+        return port;
+    }
+
+    std::string db_path_;
+    uint16_t port_;
 };
 
 class ApiUnauthenticatedCrudDeniedTest : public ApiIntegrationTest {
@@ -398,11 +444,11 @@ TEST_F(ApiWebSocketIntegrationTest, McpWebSocketRejectsDisabledTransport) {
     net::io_context ioc;
     tcp::resolver resolver(ioc);
     beast::websocket::stream<beast::tcp_stream> stream(ioc);
-    stream.next_layer().connect(resolver.resolve(kHost, std::to_string(kPort)));
+    stream.next_layer().connect(resolver.resolve(kHost, std::to_string(serverPort())));
 
     beast::websocket::response_type response;
     beast::error_code error;
-    stream.handshake(response, kHost + ":" + std::to_string(kPort),
+    stream.handshake(response, kHost + ":" + std::to_string(serverPort()),
                      "/mcp/ws?test=1", error);
     EXPECT_TRUE(error);
     EXPECT_EQ(response.result(), http::status::not_found);
@@ -929,18 +975,52 @@ TEST_F(ApiIntegrationTest, TransactionBeginCommit_RoundTrip) {
     EXPECT_TRUE(commit_body.contains("status"));
 }
 
-TEST_F(ApiIntegrationTest, TransactionBeginRollback_RoundTrip) {
+TEST_F(IsolatedTransactionApiIntegrationTest, TransactionBeginRollback_RoundTrip) {
     // Begin
     auto begin_res = post("/transaction/begin", json::object());
     ASSERT_EQ(begin_res.result(), http::status::ok);
     json begin_body = json::parse(begin_res.body());
     ASSERT_TRUE(begin_body.contains("transaction_id"));
     json txn_id = begin_body["transaction_id"];
+    const auto numeric_txn_id = txn_id.is_string()
+        ? static_cast<themis::TransactionManager::TransactionId>(
+              std::stoull(txn_id.get<std::string>()))
+        : txn_id.get<themis::TransactionManager::TransactionId>();
+
+    auto txn = tx_manager_->getTransaction(numeric_txn_id);
+    ASSERT_NE(txn, nullptr);
+    themis::BaseEntity staged_entity("network-rollback");
+    staged_entity.setField("value", std::string("must-not-persist"));
+    ASSERT_TRUE(txn->putEntity("users", staged_entity).ok);
+    EXPECT_FALSE(storage_->get("entity:users:network-rollback").has_value());
+
+    const auto unknown_rollback = post(
+        "/transaction/rollback", json{{"transaction_id", numeric_txn_id + 1}});
+    ASSERT_EQ(unknown_rollback.result(), http::status::not_found)
+        << unknown_rollback.body();
+    EXPECT_EQ(json::parse(unknown_rollback.body()).value("status", std::string{}),
+              "not_found");
+    EXPECT_EQ(tx_manager_->getStats().active_count, 1u);
+    EXPECT_EQ(tx_manager_->getStats().total_aborted, 0u);
 
     // Rollback
     json rollback_req = {{"transaction_id", txn_id}};
     auto rollback_res = post("/transaction/rollback", rollback_req);
     ASSERT_EQ(rollback_res.result(), http::status::ok) << rollback_res.body();
+    const auto rollback_body = json::parse(rollback_res.body());
+    EXPECT_EQ(rollback_body.value("status", std::string{}), "rolled_back");
+    EXPECT_FALSE(storage_->get("entity:users:network-rollback").has_value());
+    const auto stats_after_rollback = tx_manager_->getStats();
+    EXPECT_EQ(stats_after_rollback.total_aborted, 1u);
+    EXPECT_EQ(stats_after_rollback.active_count, 0u);
+
+    const auto repeated_rollback = post("/transaction/rollback", rollback_req);
+    EXPECT_EQ(repeated_rollback.result(), http::status::conflict)
+        << repeated_rollback.body();
+    const auto repeated_body = json::parse(repeated_rollback.body());
+    EXPECT_EQ(repeated_body.value("status", std::string{}), "already_completed");
+    EXPECT_EQ(tx_manager_->getStats().total_aborted, 1u);
+    EXPECT_FALSE(storage_->get("entity:users:network-rollback").has_value());
 }
 
 TEST_F(ApiIntegrationTest, TransactionCommit_MissingId_Returns400) {
@@ -1037,7 +1117,7 @@ TEST_F(ApiIntegrationTest, MalformedJson_Returns400) {
         net::io_context ioc;
         tcp::resolver resolver(ioc);
         beast::tcp_stream stream(ioc);
-        stream.connect(resolver.resolve(kHost, std::to_string(kPort)));
+        stream.connect(resolver.resolve(kHost, std::to_string(serverPort())));
 
         http::request<http::string_body> req{http::verb::post, "/query/aql", 11};
         req.set(http::field::host, kHost);

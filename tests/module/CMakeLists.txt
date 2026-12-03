@@ -43,7 +43,7 @@ foreach(_src IN LISTS MODULE_MODULE_TEST_SOURCES)
             TIMEOUT 60
         )
         gtest_discover_tests(${_target}
-            DISCOVERY_MODE POST_BUILD
+            DISCOVERY_MODE PRE_TEST
             WORKING_DIRECTORY $<TARGET_FILE_DIR:${_target}>
             EXTRA_ARGS --gtest_color=yes
             CONFIGURATIONS Release Debug

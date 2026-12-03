@@ -15,7 +15,7 @@ Human_Author: "ThemisDB Contributors"
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] Issue  [P] PR  [?] blocked  [!] unclear -->
 
 **Version:** 2.4.0-alpha  
-**Last Updated:** 2026-12-03 (provider/consumer trace extended with schema/DDL authority, transaction outcomes, server startup unwind, MCP composition, and themisctl contracts)
+**Last Updated:** 2026-12-03 (provider/consumer and lifecycle trace covers schema/DDL authority, transaction outcomes, startup unwind, MCP/themisctl, observability, scheduler, execution boundaries, and search host/performance evidence)
 **Distributed knowledge evidence update (2026-11-19):** 110 test declarations exist in 9 module test sources, but execution remains unverified; graph synchronization, durable recovery, and representative-hardware p95/p99 evidence are not implemented or established. See `src/distributed_knowledge/ROADMAP.md`.
 **Scope:** Aggregated roadmap across tracked modules in `src/` (improved scanner pipeline Phase 1–6 complete; Phase 1–6 execution contract evidence closure COMPLETE). Wave C (Security Production Validation) remains open: the 2026-10-01 manifest records C1/C2 as successful, C3 sustained-load evidence as pending, C4 compliance sign-off as in progress, and `overall_status` as open. The latest `gate-wave-closure.yml` develop run [41036260560](https://github.com/makr-code/ThemisDB/actions/runs/41036260560) succeeded structural manifest validation only; artifact `12967483854` (digest `sha256:159a15db1d236c2b6992b5ca8ede4c6f01289752bc0f76bb3d93746822f8b33e`, expires 2026-11-29) is not C3/C4 evidence. See `audit/evidence/waves/manifests/security_wave_c_integrated_evidence_chain_2026-10-01.md`. GA promotion also remains gated by unresolved Wave-A/B evidence and final human sign-off at `docs/governance/GA_PROMOTION_SIGN_OFF.md` §9. **The Q3 quarterly pentest workflow run 36261285860 produced simulated results only, not an executed pentest/vendor assessment; PENTEST-Q3-001 remains HIGH OPEN and PENTEST-Q3-002/003/004 remain OPEN without verified dispositions. See `security/pentest/GA_PENTEST_EVIDENCE_BUNDLE.md`.**
 **Documentation reconciliation:** 2026-12-02; prior inventory counts are historical and require refresh against the merged build.
@@ -322,13 +322,55 @@ repository-wide class-hierarchy census or a measured performance report.
   boundaries are already captured by the unified transfer/cutover task in
   [sharding](src/sharding/ROADMAP.md); retain that single contract rather than
   adding another transfer facade.
-- **Storage abstraction and hierarchy:** `StorageEngine` and direct
-  `RocksDBWrapper` consumers are parallel access paths; `StorageEngine` also
-  composes query evaluation, encryption/key and index management, with both
-  builder and factory construction. The correct outcome may be boundary
-  clarification rather than deleting an abstraction. First inventory call
-  sites, ownership and ABI constraints; then benchmark equivalent workloads.
-  See the minimal-boundary task in [storage](src/storage/ROADMAP.md).
+- **Voice consumer composition — not host-composed:** `main_server` does not
+  construct `VoiceAssistant` or `VoiceApiHandler` or register voice routes;
+  compiling the handler behind `THEMIS_ENABLE_VOICE_ASSISTANT` is not runtime
+  exposure. The assistant initializes a private `LlamaWrapper`, while command
+  generation calls the global `EmbeddedLLM` owner; STT/TTS remain concrete
+  processor calls without host-wired providers. Browser streaming is a
+  separate callback-configured path with no production transport/session
+  composition. Detailed integration and failure acceptance is already in
+  [voice](src/voice/ROADMAP.md); registered tests are not execution evidence.
+  No wrapper-count performance claim is implied.
+- **Scheduler lifecycle — manual execution and timeout budget:** synchronous
+  `executeTaskNow()` is not tracked by the scheduler's scheduled/CDC worker
+  map, so `stop()` does not wait for or cancel an in-flight HTTP/manual call.
+  The timeout clock starts before the retry loop; attempt time and backoff
+  share a cumulative budget, but expiry is checked only after callback return.
+  Extend the existing stop and lifecycle acceptance in
+  [scheduler](src/scheduler/ROADMAP.md), including manual-call quiescence and
+  retry-boundary behavior. This is a lifecycle-contract gap, not a measured
+  performance finding.
+- **Execution primitives — constructed but not request-composed:** the server
+  creates and tears down `QueryScheduler` and `WorkStealingThreadPool`, but no
+  production request path submits work or joins them through an admission/
+  dispatch handoff; AQL calls its handler directly. Server member comments
+  imply executor/backpressure use, and one integration-test name implies
+  work stealing despite central-queue behavior. Align these descriptions and
+  prove any future host-owned composition before enabling dispatch; see
+  [execution](src/execution/ROADMAP.md). No performance conclusion follows
+  from the unused members or thread-pool name.
+- **Storage abstraction and hierarchy:** `main_server` owns one
+  `RocksDBWrapper` shared by its concrete index/transaction paths, while
+  `StorageEngine::open()` owns a separate wrapper. `QueryEngine` and
+  `IndexManager` accept injected storage members that do not back execution,
+  so those interfaces currently do not provide runtime substitution.
+  `StorageEngine` exposes filtering and field-encryption APIs: its evaluator
+  and encryption collaborators are used only by those methods, while stored
+  key-provider and index-manager members have no operation call sites.
+  The concrete filter/encryption/rawDB APIs have no in-tree production
+  consumers; `IStorageEngine` does not expose `rawDB()`. `QueryEngine` uses
+  `StorageEngine::createDefaultIndexManager()` during default construction, not
+  the stored index-manager member. Treat any API move/removal as ABI-sensitive
+  and inventory downstream consumers first.
+  `createDefault()` and `StorageEngineBuilder::standard().build()` converge on
+  the same constructor/default providers; builder overrides and validation are
+  the remaining construction differences. Treat this as a class-level
+  SoC/ownership gap, not a performance finding. Complete collaborator-use,
+  call-site and ABI inventory before defining one effective provider identity
+  or migrating consumers; then benchmark equivalent workloads. Do not remove
+  abstractions solely to reduce wrapper count. See the minimal-boundary task
+  in [storage](src/storage/ROADMAP.md).
 - **Query DDL/schema catalog — disconnected authorities:** AQL
   `DDLExecutor` mutates a separate in-memory `SchemaRegistry`; it does not
   persist through `SchemaManager` or install indexes. The metadata-to-AQL
@@ -597,7 +639,7 @@ This execution contract is the active implementation sequence to close hardening
 - [~] Each Wave A module keeps one local closure evidence block covering focused regressions, chaos/fault-injection evidence, fail-closed verification, representative-hardware p95/p99 baselines, and `release_critical` coverage (Target: Q3 2026) — ✅ All bundles delivered; Sharding ✅ 2026-08-17; Replication ✅ 2026-08-18; Voice ✅ 2026-08-26; GPU ✅ 2026-08-24; Transaction ✅ 2026-08-25
 
 ### Wave B — Performance Consolidation (Q3–Q4 2026)
-- [x] Search: complete real 4-layer `LayeredRetrievalOrchestrator` integration (ANN/Tensor/Graph/LLM) and lock p95/p99 + memory gates for the full chain (Target: Q3–Q4 2026, COMPLETE 2026-08-17/18 per `src/search/ROADMAP.md` + `src/search/WAVE_B_DOCUMENTATION_CLOSURE.md`)
+- [~] Search: historical Wave-B closure records layered component/in-process work, not production-host composition or a unified transport protocol; current test execution and production benchmark evidence are not established. Host/protocol reconciliation and representative production-path p95/p99 + memory evidence remain open. See `src/search/ROADMAP.md` and `src/search/PERFORMANCE_EXPECTATIONS.md`.
 - [~] Access Model: Phase 5–6 implementation and test sources are present; GATE-ACM-01..06 benchmark closure requires corrected coverage and reproducible evidence (Target: Q3–Q4 2026; revalidation pending). See [`src/access_model/ROADMAP.md`](src/access_model/ROADMAP.md) and [`src/access_model/WAVE_B_BENCHMARK_EVIDENCE_BUNDLE.md`](src/access_model/WAVE_B_BENCHMARK_EVIDENCE_BUNDLE.md)
 - [x] LLM Wiki Phase A+B: ✅ COMPLETE 2026-08-26 — Phase A (BM25+HNSW+RRF) and Phase B (RocksDB backend) both delivered; in-memory fallback retained for test environments; persistence round-trip verified; representative-hardware p95/p99 evidence pending Q4 2026. See `src/llm_wiki/WAVE_B_CLOSURE_EVIDENCE_BUNDLE.md`
 - [x] Analytics: federated query coordinator per-shard retry (AN1, exponential backoff + jitter) + forecasting model CRC-32 integrity check (AN2) — ✅ COMPLETE 2026-08-26 (8 tests; see `src/analytics/ROADMAP.md`)
@@ -611,7 +653,7 @@ This execution contract is the active implementation sequence to close hardening
 - [x] **B3 — Multi-Task LoRA** (`MultiTaskLoRA`): shared LoRA base with task-specific projections, domain-gating mechanism, configurable joint loss, 3-task benchmark — ✅ COMPLETE; MTL acceptance tests pass (`tests/training/test_multitask_lora_acceptance_gates.cpp`). Acceptance: avg task perf ≥ +8%, training overhead ≤ 15%.
 
 ### Wave B Exit Criteria (Gate to Wave C)
-- [x] Full 4-layer retrieval chain has stable p95/p99 and bounded memory on representative hardware (Target: Q4 2026) — Search Wave-B closure evidence recorded
+- [~] Full 4-layer retrieval chain has stable p95/p99 and bounded memory on representative hardware (Target: Q4 2026) — historical Search Wave-B closure record; current review finds no production-hardware run, production-host execution, or verified release-threshold evidence. See `src/search/PERFORMANCE_EXPECTATIONS.md`.
 - [~] Access Model benchmark and observability gates require reproducible evidence (Target: Q4 2026) — GATE-ACM-01..06 pending revalidation; current benchmark source does not exercise or enforce all declared gate assertions. See [`benchmarks/access_model/bench_access_coordinator_gates.cpp`](benchmarks/access_model/bench_access_coordinator_gates.cpp) and [`src/access_model/PERFORMANCE_EXPECTATIONS.md`](src/access_model/PERFORMANCE_EXPECTATIONS.md)
 - [x] Wave B ML Enhancements (B1 Self-RAG, B2 RotatE KGC, B3 Multi-Task LoRA) exit-gate signed off — ALCE-01..05 + KGC-01..15 + MTL acceptance tests implemented and passing; CI evidence archival complete (2026-09-09, Issue #6286). For B2, this sign-off does not establish the higher MRR/Hits@10 targets stated as unverified in the item above. See `src/ai/ROADMAP.md`, `src/ai/FUTURE_ENHANCEMENTS.md`.
 - [~] Release decisions are based on representative hardware baselines, not module-local-only scaffolding benchmarks (Target: Q4 2026) — partial closure; remaining modules (LLM Wiki Phase B, GPU, Transaction, Voice) require representative-hardware CI validation
@@ -1055,7 +1097,7 @@ production baselines.
 - [x] Require a penetration-test report plus documented residual risks before GA approval (Target: 2026-10)
 
 ### Phase 5 — Operational Production Readiness
-- [x] Complete observability, auditability, error-classification, and SLO-signal coverage for the release-critical operating path — `src/observability/` module production-ready; Wave 9 SLA measurement and compliance suites (`w9b_sla_measurement_compliance`) active in `release_critical`; `include/observability/` covers distributed tracing, eBPF, alerting, and SLO metrics (Target: 2026-10)
+- [~] Complete observability, auditability, error-classification, and SLO-signal coverage for the release-critical operating path — Wave 9 SLA measurement and compliance suites (`w9b_sla_measurement_compliance`) are active in `release_critical`, but do not establish complete metric semantics/exposition, production QueryProfiler wiring, end-to-end span export, or AlertingEngine rule/notification composition. Production currently uses `DefaultAlertmanager` directly from cache-SLO and scheduler paths; the rule engine's host lifecycle and delivery-failure semantics remain open. The source-reviewed gaps OBS-CONTRACT-01..03 and OBS-ALERT-01 remain open in `src/observability/ROADMAP.md`; keep this item in progress until composition and release evidence close them (Target: rebaseline)
 - [~] Close backup/recovery proof across storage-, sharding-, and replication-adjacent flows — existing test sources and historical sharding recovery evidence do not establish failure-safe checkpoint restore or current end-to-end recovery. See `src/storage/ROADMAP.md` and the core-to-client queue (Target: rebaseline).
 - [x] Validate the 99.99% uptime SLA with combined load and fault-injection evidence — GATE-W9-04 (RTO ≤ 5000 µs) PASS; GATE-W9-03 (node rejoin ≤ 2000 µs) PASS; Wave 9 chaos/SLA wired into `release_critical` (`benchmarks/wave9/release_gate_manifest_w9.json`) (Target: 2026-10)
 - [x] Finish runbooks, release artefacts, and manual release checklists for human sign-off — `RUNBOOK_W7.md`, `RUNBOOK_W8.md`, `RUNBOOK_W9.md` delivered; `FINAL_GA_READINESS_CHECKLIST.md` with 72 go/no-go gates complete; `docs/governance/GA_PROMOTION_SIGN_OFF.md` Sections 1-8 complete (Target: 2026-10)
@@ -2545,7 +2587,7 @@ Key features planned and partially shipped for v1.9.0:
 | Typed DSL for structured prompt authoring | prompt_engineering | ✅ Shipped | `IPromptTemplate`, `IRAGContextBudgetManager`, `IPromptQualityEvaluator`, `IPromptABFramework` (2026-04-19) |
 | `MqttClientService` + `MqttCDCTransport` | server | 🚧 In progress | Boost.Asio async I/O, RPCServiceRegistry |
 | ISO 27001 + HIPAA compliance evaluators | governance | ✅ Shipped (#4484) | |
-| Chimera streaming result sets | chimera | ✅ Shipped (#4478) | Prepared statements, connection pool adapter interfaces |
+| CHIMERA benchmark streaming interfaces | benchmarks/chimera | ✅ Shipped (#4478) | Harness API only; not product release support |
 | MQTT client TLS support | server | 🚧 In progress (#4512, targets v1.10.0) | |
 
 **Breaking changes planned for v1.9.0:** None anticipated; minor API additions only.
@@ -2582,7 +2624,8 @@ cross-backend consistency, error handling, and resource management.
 - [x] Kafka integration for event streaming/importers (Target: Q3 2026)
 - [I] Kinesis integration for event streaming (Target: Q3 2026)
 
-#### 1.4 Chimera — Vendor Adapter Implementations
+#### 1.4 CHIMERA — Benchmark adapter sources (not product integrations)
+These historical source entries describe benchmark-harness code only; they do not represent supported runtime adapters or release-binary content.
 - [x] PostgreSQL adapter (Issue: alpha) (Target: Q3 2026)
 - [x] MongoDB adapter (Target: Q3 2026)
 - [x] Weaviate adapter (Target: Q4 2026)
@@ -2682,17 +2725,22 @@ Focus: Deepen AI capabilities across prompt engineering, training, RAG, and anal
 - [x] IMPL-B10: `StorageLayoutAdvisor` — Row/Columnar/Hybrid, ≥ +50 % compression for time-series (Implemented: 2026-04-17)
   (`include/storage/storage_layout_advisor.h` + 10 tests SLA-01..10.)
 
-#### 2.8 Distributed Knowledge — Layer 11 (Implemented: 2026-04-17)
+#### 2.8 Distributed Knowledge — Layer 11 (Implemented: 2026-04-17; production composition open)
 *Defined in: `docs/en/research/DISTRIBUTED_KNOWLEDGE_FEDERATION.md` · `src/distributed_knowledge/ROADMAP.md`*
 - [x] DK-1: Build system + 25 unit tests for `distributed_knowledge` module (Implemented: 2026-04-17)
 - [x] DK-2: Layer 11A — GossipProtocol `registerCustomHandler()` + `routeByDomain()` (Implemented: 2026-04-17)
-- [x] DK-3: Layer 11B — FedAvg + DP aggregation wired to `IncrementalLoRATrainer` (Implemented: 2026-04-17)
-- [x] DK-4: Layer 11C — `QueryFederation` RAG-aware merge, Recall@10 ≥ +15 % vs. shard-local (Implemented: 2026-04-17)
-- [x] DK-5: Layer 11D — `CrossShardFeedbackSync` wired to `FeedbackCollector` + RLAIF (Implemented: 2026-04-17)
-- [x] DK-6: End-to-end integration (7 scenarios) + privacy invariant test (Implemented: 2026-04-17)
-- [x] DK-7: Admin API + SphincsPlus audit + `CrossBorderTransferPolicy` (Implemented: 2026-04-17)
-- [x] DK-8: Performance benchmarks — `triggerAggregation()` ≤ 500 ms, `merge()` ≤ 20 ms (Implemented: 2026-04-17)
+- [x] DK-3: Layer 11B — FedAvg + DP coordinator and trainer bridge APIs implemented; production host injection is not established (Implemented: 2026-04-17)
+- [x] DK-4: Layer 11C — `QueryFederation` calls an injectable RAG merger; the historical Recall@10 ≥ +15 % target has no production/run evidence in this audit (Implemented: 2026-04-17)
+- [x] DK-5: Layer 11D — `CrossShardFeedbackSync` and `FeedbackCollector` callback APIs implemented; production host injection is not established (Implemented: 2026-04-17)
+- [x] DK-6: Seven integration scenarios + privacy invariant implemented as test composition; not evidence of production-host end-to-end wiring (Implemented: 2026-04-17)
+- [x] DK-7: Admin façade + SphincsPlus audit + `CrossBorderTransferPolicy` components implemented; production route registration is not established (Implemented: 2026-04-17)
+- [x] DK-8: Benchmark sources and thresholds added for `triggerAggregation()` ≤ 500 ms and `merge()` ≤ 20 ms; execution/result evidence is not established (Implemented: 2026-04-17)
 - [x] DK-OR: Operational Resilience hardening — backpressure, timeouts, GDPR erase, ZeroTrust (Implemented: 2026-04-17)
+
+These historical completion markers refer to component, API, or test-source
+delivery; they do not establish production host composition, test execution,
+or release performance evidence. The open production-composition acceptance
+task is tracked in `src/distributed_knowledge/ROADMAP.md`.
 
 ---
 
@@ -2890,7 +2938,7 @@ Centralized `BenchmarkPolicy` class providing:
 
 | Suite | Tests | Status | Coverage |
 |-------|-------|--------|----------|
-| `SchedulerBenchmark` | 5 | ✅ PASSED | Throughput, batch scheduling, quota rejection, stats latency |
+| `LLM ContinuousBatchScheduler` | 5 | ✅ Historical report | `tests/llm/bench_continuous_batch_scheduler.cpp`; inference request throughput, batch scheduling, quota rejection, and stats calls. Not `src/scheduler::TaskScheduler` evidence. |
 | `WirePerfBenchmark` | 9 | ✅ PASSED | Protocol metrics, pool efficiency, compression, cycle validation |
 | `EthicsAIBenchmarkTests` | 6 | ✅ PASSED | SLA validation (all < documented targets) |
 | `PerformanceAllocatorTest` | 1 | ✅ PASSED | Memory allocation p95 latency |
@@ -2909,9 +2957,14 @@ PB05: VectorSemanticSearch              <    5 ms ✅
 PB06: BuildContext (standalone)         <    1 s  ✅
 ```
 
-**Scheduler Performance (samples):**
-- `getStats()` call cost: 19 ns (10,000 measurements, p95/p99 gates active)
-- Throughput benchmarks use 5-run repeated sampling with warmup normalization
+**LLM ContinuousBatchScheduler sample (historical):**
+- The reported `getStats()` average is 19 ns/call over 10,000 calls in
+  `tests/llm/bench_continuous_batch_scheduler.cpp`, which asserts a
+  `<10 µs/call` limit. This test does not compute p95/p99 for `getStats()` and
+  does not measure `src/scheduler::TaskScheduler` or establish its release
+  baseline. The scheduler module's production benchmark remains a CTest smoke;
+  timing is informational until its owner, hardware, baseline, and threshold
+  are agreed. See `src/scheduler/PERFORMANCE_EXPECTATIONS.md`.
 
 #### 5.5.4 Build Artifacts ✅
 

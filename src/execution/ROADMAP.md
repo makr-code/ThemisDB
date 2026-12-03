@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-21"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-03"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -17,8 +17,12 @@ Exact model backend not verifiable from final document text alone.
 ## Current Status
 
 The execution module has a bounded deadline scheduler and a bounded fixed-worker
-pool. No implementation drift was reported by the issue. The seven governance
-documents are present and their stale status claims have been corrected. No
+central-queue pool. Source review confirms the primitives are constructed and
+torn down by `HttpServer` but not used by request execution. Server member
+comments still imply query execution/backpressure, and one integration-test
+name implies active work stealing; both overstate the current wiring. The
+seven governance documents are present and their stale status claims have been
+corrected. No
 execution Doxygen XML is tracked in this checkout, and the 2026-12-01 local
 `windows-release` CTest attempt had no configured test build to discover.
 Validation and maintainer acceptance evidence therefore remain pending. The
@@ -39,7 +43,9 @@ other explicitly planned features.
   ownership; preserve existing request semantics until approved. Exercise
   real server ingress, concurrent overload and teardown, including a running
   non-interruptible callable, and measure scheduler/pool overhead separately
-  against the current request path.
+  against the current request path. Before enabling it, correct server member
+  comments that imply current executor/backpressure use and rename or clarify
+  test descriptions that imply active stealing.
 - [ ] **P0: Distinguish timeout/abort/partial completion from success**
   (Target: v2.5.0). `ParallelExecutor` explicitly warns and proceeds with
   partial morsel buckets after task-group timeout; several `QueryEngine`

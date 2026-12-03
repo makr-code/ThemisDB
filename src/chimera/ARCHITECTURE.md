@@ -1,7 +1,7 @@
 ---
 Author: unknown (original author not verified)
 Created: 2026-10-31
-Last Updated: 2026-11-30
+Last Updated: 2026-12-03
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -12,9 +12,9 @@ Human_Author: unknown
 
 Exact model backend not verifiable from final document text alone.
 
-# Chimera implementation architecture
+# CHIMERA benchmark-harness architecture
 
-**Purpose / audience:** source-grounded implementation map for Chimera maintainers. This is not a deployment or production-readiness guarantee.
+**Purpose / audience:** source-grounded implementation map for the CHIMERA database benchmark and focused-test harness. CHIMERA is not a runtime/product module and its sources must not enter product release targets.
 
 ## Components and boundaries
 
@@ -36,14 +36,18 @@ Connection and runtime state is held in adapter instances; persistence, complete
 
 ## Provider / consumer boundary
 
-- **Provides:** [`ThemisDBAdapter`](../../include/chimera/themisdb_adapter.hpp) offers typed query, vector, async, snapshot-stream and prepared-statement operations to in-process callers; its translation unit registers a factory only when linked. [`tests/chimera/test_themisdb_adapter.cpp`](../../tests/chimera/test_themisdb_adapter.cpp) and the stream/prepared tests are concrete consumers, not proof of a server publication.
+- **Provides:** [`ThemisDBAdapter`](../../include/chimera/themisdb_adapter.hpp) offers typed query, vector, async, snapshot-stream and prepared-statement operations to benchmark/test callers; its translation unit registers a factory only when linked. [`tests/chimera/test_themisdb_adapter.cpp`](../../tests/chimera/test_themisdb_adapter.cpp) and the stream/prepared tests are harness consumers, not product/server integrations.
 - **Consumes:** optional, non-owning query/vector/graph engine pointers; engine dispatch requires `THEMISDB_ENGINE_AVAILABLE`. The default adapter uses instance-local stores. `THEMIS_BUILD_CHIMERA` is off by default; the enabled [source list](../../cmake/ChimeraAdapters.cmake) uses external adapters and does not establish that local vendor drivers are loaded or connected.
 - **Contract:** caller keeps injected engines and adapter alive; prepared statements retain a non-owning adapter pointer, and async lambdas capture `this`, so outstanding operations and asynchronous statement execution must finish before their objects are destroyed. No destructor drain is established. Cancellation checks occur before synchronous work and between progress-callback batch chunks, not inside a running backend call; earlier chunks can remain after an error. Streams materialize a full result before iteration, not bounded backend streaming. Retry requires caller-asserted idempotency. Local connection state does not authenticate a principal or isolate tenants; the embedding caller and enabled backend own authorization, credentials and TLS. Do not infer persistence or backend transaction guarantees from local stores.
 - **Target (proposed):** preserve direct typed adapter dependencies while addressing lifetime and cancellation evidence in the [roadmap](ROADMAP.md#planned-features). [Focused CMake](../../tests/chimera/CMakeLists.txt) normally selects the real local adapter when present; its fallback is a fixture, and test registration is not an executed live-backend test.
 
 ## Build boundary
 
-`THEMIS_BUILD_CHIMERA` defaults to `OFF` in root CMake. When enabled, `cmake/ChimeraAdapters.cmake` adds the external `external/chimera` adapter sources plus local `themisdb_adapter.cpp`; this is not equivalent to compiling every implementation in `src/chimera/`. In particular, that source list does not list the local retry, batch, transaction, MongoDB, Neo4j, or Qdrant `.cpp` files. The enabled path also depends on the external checkout. Tests and benchmarks have their own conditional wiring.
+`THEMIS_BUILD_CHIMERA` defaults to `OFF`. `cmake/ChimeraAdapters.cmake` defines the canonical source list for standalone focused tests; it is not appended to `THEMIS_CORE_SOURCES` or modular product targets. The list includes selected external `external/chimera` sources and local `themisdb_adapter.cpp`, not every implementation in `src/chimera/`. The alternative local MongoDB, Neo4j, and Qdrant implementations are not part of this list. In modular test configurations, `tests/CMakeLists.txt` skips the legacy standalone-test registration block that consumes this list; module-owned CHIMERA tests are generated separately and do not compile the full canonical adapter inventory. Benchmark executables are registered independently under `THEMIS_BUILD_BENCHMARKS`; they are not part of product targets. The standard release presets keep both options disabled.
+
+The non-modular standalone targets in `tests/CMakeLists.txt` consume the canonical adapter list. Five nonexistent local source paths and duplicate local Qdrant/Neo4j implementations were removed. `ChimeraSourcePaths` validates the canonical list from the `cmake` and `tests` directories, preventing missing source paths from reaching `add_executable()`. The modular test path still needs module-owned targets if it is intended to compile and exercise all external adapters.
+
+The separately tracked `adapters/chimera/themisdb_adapter.hpp` declares a different type in `chimera::adapters`; it is not in the enabled source list, and the core target's include roots are `include/` and `src/`. The Windows (MSVC) C++ Tools configuration points to `build-msvc-windows-release/compile_commands.json`, which is absent in this checkout, while its fallback `includePath` recursively indexes `${workspaceFolder}/**`. C++ Tools therefore resolves `ThemisDBAdapter` to the legacy header, but this is not evidence that the enabled binary uses it. Generate a CHIMERA-enabled compile database, verify IDE resolution to the public header, and inventory downstream consumers before retiring or renaming the legacy header.
 
 ## Canonical evidence
 

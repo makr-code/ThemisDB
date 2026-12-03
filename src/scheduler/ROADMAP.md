@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Team
 Created: 2026-10-31
-Last Updated: 2026-12-01
+Last Updated: 2026-12-03
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -40,9 +40,10 @@ The evidence base is uneven:
 
 - The integration suite now verifies priority-before-capacity dispatch, bounded
   tick concurrency, retry cancellation, and observable timeout failure through
-  production `TaskScheduler` paths. The coordination suite verifies fail-closed
-  leadership loss and recovery. Some burst/retention cases remain simulated or
-  placeholders.
+  production `TaskScheduler` paths. Timeout coverage is a single attempt;
+  cumulative retry/backoff budget and manual-call shutdown are not covered.
+  The coordination suite verifies fail-closed leadership loss and recovery.
+  Some burst/retention cases remain simulated or placeholders.
 - `bench_task_scheduler.cpp` calls production `TaskScheduler` APIs. Its registered
   CTest is a smoke check; no agreed hardware baseline, statistic, owner, or
   scheduler performance threshold is established. Other “gate” benchmark labels
@@ -90,8 +91,9 @@ scheduler-specific target or demonstrates ThemisDB performance.
   operations and use operation-limited scopes in trusted callers.
 - [~] Replace skipped coordination-failure and simulated burst/retention
   scenarios with production-behavior tests; coordinator leadership loss and
-  recovery plus scheduler fairness, capacity, timeout, and cancellation are
-  covered, while burst/retention production evidence remains open.
+  recovery plus scheduler fairness, capacity, single-attempt timeout, and
+  retry cancellation are covered. Cumulative timeout and manual-execution
+  stop boundaries, along with burst/retention production evidence, remain open.
 - [ ] Obtain security/deployment-owner review of production requirements and
   configuration defaults.
 - [ ] Establish a production-path benchmark baseline and an owner-approved
@@ -194,9 +196,25 @@ components rather than skipped/simulated scenarios.
   than inventing an arbitrary capacity (Target: v2.5.0).
 - [ ] Define scheduler stop/destruction and dependency lifetime semantics for
   blocked tasks: the current 30-second polling window is followed by joins.
-  Test a controlled blocked function and release, concurrent stop, and
-  destruction without assuming a bounded return (Target: v2.5.0;
-  [implementation](task_scheduler.cpp)).
+  Stop owns scheduled/CDC workers but not synchronous `executeTaskNow()` calls
+  on caller/HTTP threads; define whether stop waits for, rejects, or reports
+  those in-flight calls. Keep scheduler/dependencies alive until manual
+  executions quiesce. Test controlled blocked scheduled and manual functions,
+  retry sleep, concurrent stop, and destruction without assuming a bounded
+  return (Target: v2.5.0; [implementation](task_scheduler.cpp)).
+- [ ] **SCHED-LIFE-5 — timeout budget across retries.** Scheduler/API owners,
+  `task_scheduler.cpp`, `task_scheduler.h`, and focused tests: approve whether
+  the current cumulative budget across attempts/backoff is the intended
+  contract or timeout should apply per attempt, and whether expiry prevents a
+  new retry or cancels an active callback. Today the
+  start time is captured before the retry loop and expiry is checked only
+  after a callback returns; attempts and backoff consume one cumulative
+  budget, but a callback is not interrupted and a retry may start after the
+  budget has elapsed. Test slow first attempts, backoff crossing the budget,
+  a second attempt after expiry, blocked callbacks, and both manual/scheduled
+  execution; assert retry count, final status, and caller-visible outcome.
+  Keep the timeout advisory until the cancellation/deadline contract is
+  approved (Target: v2.5.0).
 
 **Dependencies:** Phase 1's approved scenarios and test seams.
 **Risk / trade-off:** Timing-based fault tests can be flaky; prefer controlled

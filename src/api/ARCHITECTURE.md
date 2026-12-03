@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-03"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -69,6 +69,16 @@ consume changefeed/auth dependencies. Each host owns registration and
 dependency lifetime; a component or test fixture is not proof of a live
 route. Errors, authorization and callback shutdown remain transport-specific
 as described below and in [ROADMAP.md](ROADMAP.md).
+
+With `THEMIS_HAS_PROMETHEUS`, `main_server` passes its process registry to
+`ThemisDBGrpcService`. The service registers `grpc_requests_total` and its
+`withRpcMetrics()` wrappers increment method/status series. The same registry
+is serialized by `ConfigMetricsExporter::collect()` for the HTTP `/metrics`
+response; this is not a separate gRPC scrape endpoint. The API roadmap tracks
+focused coverage of the service-to-scrape path. Sources:
+[host composition](../main_server.cpp),
+[gRPC service](themisdb_grpc_service.cpp), and
+[config exporter](../config/config_metrics_exporter.cpp).
 
 **Target:** Keep transport serialization and policy at the edge while
 consuming explicitly published domain operations and trusted context. The

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-03"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,14 +14,14 @@ Human_Author: "ThemisDB Contributors"
 
 # Architecture - Distributed Knowledge Module
 
-<!-- Status: evidence reconciliation | source review: 2026-11-19; no real shard-topology validation -->
+<!-- Status: evidence reconciliation | source review: 2026-12-03; no real shard-topology validation -->
 <!-- Links: README.md · ROADMAP.md · FUTURE_ENHANCEMENTS.md -->
 
-## Overview
+## Kontext
 
 The distributed_knowledge module provides in-process coordination components for capability announcements, federated aggregation, retrieval merge, feedback callbacks, and distillation callbacks. It does not implement a graph store, graph synchronization protocol, peer transport, durable replication, consensus, or restart recovery.
 
-## Provider / consumer boundary
+## Schnittstellen
 
 - **Provides:** Typed aggregation, merge and feedback interfaces; for example,
   [`QueryFederation`](../query/query_federation.cpp) calls an injected
@@ -37,9 +37,23 @@ The distributed_knowledge module provides in-process coordination components for
   policy objects are injected into coordination paths. The
   [module target](CMakeLists.txt) includes governance and decision-record
   sources; its root-CMake registration is inside the enterprise-plugin block
-  ([build](../../cmake/CMakeLists.txt)), while focused tests can compile
-  module sources directly if the target is absent
-  ([tests](../../tests/distributed_knowledge/CMakeLists.txt)).
+  ([build](../../cmake/CMakeLists.txt)). The focused test directory is
+  auto-discovered by the root test build and can compile module sources
+  directly if the library target is absent
+  ([tests](../../tests/CMakeLists.txt),
+  [module tests](../../tests/distributed_knowledge/CMakeLists.txt)); target
+  registration does not establish that tests ran or linked the production
+  library.
+- **Production composition:** `QueryFederation`, `FeedbackCollector`, and
+  `LLMPluginManager` contain guarded calls to injected merger, sync, and
+  publisher dependencies, respectively, but source review found no
+  production setter/constructor wiring for those dependencies.
+  `ContinuousLearningOrchestrator` likewise exposes coordinator/trainer
+  setters without production wiring. `FederationAdminHandler` is a
+  preconstructed façade with no production route registration found, and
+  `FederatedDistillationCoordinator` has no production consumer found.
+  These call sites and module-local test compositions do not prove an
+  end-to-end production path.
 - **Contract:** Query and feedback consumers retain shared pointers; the LLM
   manager stores a non-owning publisher pointer and copies it under a mutex
   before calling it outside the lock. The owner must coordinate lifetime and
@@ -55,7 +69,7 @@ The distributed_knowledge module provides in-process coordination components for
   performance evidence remain open there; mock/stress tests are not topology
   or production-performance evidence.
 
-## Main Execution Planes
+## Komponenten
 
 1. Capability announcement plane
 - local announcements are serialized and passed to a supplied gossip callback
@@ -84,7 +98,41 @@ The distributed_knowledge module provides in-process coordination components for
 | merge contract | deterministic local merge over supplied responses; freshness is eventual and partial results are exposed through response counts |
 | feedback/distillation contract | policy/privacy checks and callback dispatch are local; no durable delivery or cross-process state is provided |
 
-## Failure Semantics
+## Datenfluss
+
+```mermaid
+flowchart LR
+  QF["QueryFederation"] -->|optional injected dependency| FRM["FederatedRAGMerger"]
+  FC["FeedbackCollector"] -->|when configured| CSS["CrossShardFeedbackSync"]
+  LPM["LLMPluginManager"] -->|after LoRA load or unload| GAP["GossipAdapterPublisher"]
+  Tests["Focused tests"] -->|setter wiring| QF
+  Hosts["Production hosts"] -.->|no injection site found| QF
+```
+
+Kurzinterpretation: The consumer call paths and test wiring exist, but the
+review found no production host injection site for these dependencies.
+
+## Sequenz (kritischer Ablauf)
+
+```mermaid
+sequenceDiagram
+  actor Caller
+  participant Federation as QueryFederation
+  participant Merger as FederatedRAGMerger
+  Caller->>Federation: merge supplied shard responses
+  alt merger injected
+    Federation->>Merger: merge responses
+    Merger-->>Federation: merged or partial result
+    Federation-->>Caller: result
+  else merger missing
+    Federation-->>Caller: configuration error
+  end
+```
+
+Kurzinterpretation: Query federation merges already-fetched responses only;
+it does not fan out requests or enforce remote deadlines.
+
+## Fehlerpfade und Resilienz
 
 - a missing/rejecting capability trust policy and an unsupported capability domain do not dispatch inbound announcements.
 - policy/privacy violations in aggregation and distillation reject the local operation.
@@ -104,21 +152,23 @@ establish graph consistency or cross-shard convergence:
 | Feedback sync | eventual, deduplicated within bounded local cache | policy rejection increments a counter and drops; callback exception increments skipped-publish count |
 | Distillation | in-memory causal round counter | invalid config or exhausted limits/policy gate reject; callback failures can leave delivery partial |
 
-## Sourcecode Verification (Module: distributed_knowledge/architecture)
+## Nicht-Ziele
 
-- Verified files:
-  - src/distributed_knowledge/adapter_capability_announcement.cpp
-  - src/distributed_knowledge/lora_federation_coordinator.cpp
-  - src/distributed_knowledge/federated_rag_merger.cpp
-  - src/distributed_knowledge/cross_shard_feedback_sync.cpp
-  - src/distributed_knowledge/federated_distillation_coordinator.cpp
-- Verified architecture claims:
-  - explicit capability/federation/merge/sync planes
-  - bounded failure semantics for policy and timeout paths
-  - module-local coordination ownership for distributed knowledge workflows
+- graph storage or graph synchronization
+- peer transport, transport authentication, or remote request fan-out
+- durable replication, consensus, retry/cancellation protocols, or restart recovery
+- proof of production host composition, test execution, real shard topology, or production performance from source presence alone
 
-## Integration Points
+## Verweise
 
-The source-backed call sites and their injection limits are listed above.
-Feedback deduplication is bounded and process-local; it does not guarantee
-serialized or durable delivery.
+- [Module README](README.md) and [module roadmap](ROADMAP.md)
+- [Public API and contract](API.md)
+- [Focused test build](../../tests/distributed_knowledge/CMakeLists.txt) and
+  [root test auto-discovery](../../tests/CMakeLists.txt)
+- [Root CMake edition gate](../../cmake/CMakeLists.txt)
+- Source files reviewed: `adapter_capability_announcement.cpp`,
+  `lora_federation_coordinator.cpp`, `federated_rag_merger.cpp`,
+  `cross_shard_feedback_sync.cpp`, and
+  `federated_distillation_coordinator.cpp`.
+- Feedback deduplication is bounded and process-local; it does not guarantee
+  serialized or durable delivery.

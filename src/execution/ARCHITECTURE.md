@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-21"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-03"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -20,7 +20,9 @@ The execution module provides in-process primitives for bounded admission and
 bounded task dispatch. They can be composed by a host consumer, but are not
 currently wired into the server request path: `HttpServer` constructs and tears
 down the primitives without submitting request work or implementing a
-scheduler-to-pool handoff.
+scheduler-to-pool handoff. Some `HttpServer` member comments still describe
+EDF backpressure and asynchronous query execution despite the lack of request
+submissions; the AQL route calls `QueryApiHandler` directly.
 
 It is currently composed of:
 

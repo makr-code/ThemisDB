@@ -185,41 +185,18 @@ The source tree contains local transaction lifecycle, MVCC-backed operations, sa
   tests, add the missing cases and verify them through CTest; do not treat
   the existing test source or its success-only failure-path case as a pass.
 - [~] **P0: Make transaction finalization single-owner and outcome-aware**
-  (Target: v2.5.0). `commitTransaction` and `rollbackTransaction` obtain a
-  shared handle under `sessions_mutex_` but finalize and publish statistics,
-  recovery records and completed state outside that lookup. If two terminal
-  calls obtain the same handle, `Transaction::finished_` prevents a second
-  underlying commit/rollback, but the losing manager call can still count
-  an abort and write an abort record. `rollbackTransaction` returns true even
-  when its `Transaction::rollback()` skipped an already-finished handle.
-  The timeout sweep snapshots IDs and increments its timeout count even when
-  rollback loses a race or the ID is no longer active. The background sweep
-  also makes a single-owner consumer insufficient by itself to establish
-  safe mutation-versus-timeout behavior.
-  The HTTP aggregate `POST /transaction` endpoint also calls
-  `Transaction::rollback()` directly after an operation error. It therefore
-  marks the handle finished while leaving it in the manager's active map;
-  manager abort statistics, helper abort logging and completed-map movement
-  do not occur. The standalone rollback endpoint does use the manager method.
-  It discards the returned false for an absent/already-completed ID and still
-  emits an HTTP success response, unlike wire protocol and core gRPC error
-  identities.
-  Separately, a storage prepare/commit error can leave the wrapper active:
-  `Transaction::commit()` marks the handle finished and returns an error
-  without explicitly rolling back that wrapper; the manager stores the
-  handle as completed. Its eventual destructor may roll it back, but retained
-  shared handles and completed entries can defer that cleanup. The wrapper's
-  rollback currently ignores the RocksDB rollback status. Do not equate an
-  abort log or an error response with confirmed resource release or a known
-  durable outcome.
-  Define one terminal decision and an explicit success/failure/unknown cleanup
-  contract across manager, storage and consumers; serialize or otherwise
-  safely coordinate operations against timeout/commit/rollback. Only the
-  winning outcome may publish final counters and recovery records. Check
-  rollback status and preserve an actionable error if cleanup fails. Test
-  deterministic commit/rollback and double-commit interleavings, timeout
-  versus mutation/commit, and prepare/commit/rollback failures with isolated
-  real RocksDB, retained handles, lock reacquisition, recovery logs, counters
+  (Target: v2.5.0). The initial audit found that terminal calls and timeout
+  sweeps could race while publishing statistics and recovery records, and
+  that aggregate HTTP rollback and the storage wrapper discarded cleanup
+  outcomes. These findings are historical: the current registered-session
+  path serializes operations and terminal decisions through the manager,
+  moves aggregate failures through manager finalization, and reports the
+  RocksDB rollback status. Preserve one terminal decision and an explicit
+  success/failure/unknown cleanup contract across manager, storage and
+  consumers; only the winner may publish final counters and recovery records.
+  Validate deterministic commit/rollback and double-commit interleavings,
+  timeout versus mutation/commit, and prepare/commit/rollback failures with
+  isolated real RocksDB, retained handles, lock reacquisition, recovery logs, counters
   and reopen. Exercise HTTP outcomes through the
   [server roadmap](../server/ROADMAP.md); use race detection where available.
   The current source adds an operation lock and a manager lifetime token for
@@ -227,10 +204,20 @@ The source tree contains local transaction lifecycle, MVCC-backed operations, sa
   manager, and reports RocksDB rollback status. A focused real-RocksDB test
   target covers terminal competition, timeout versus mutation, retained
   handles, manager shutdown, counters/recovery records, and HTTP handler
-  mapping. This is partial source/test evidence only: direct `begin()` remains
-  unregistered; deterministic RocksDB prepare/commit/rollback failure
-  injection, live HTTP ingress, lock reacquisition/reopen, and race-detection
-  evidence have not been established. The mutable `getSaga()` reference also
+  mapping. `HttpRollbackReportsUnknownAndConfirmedOutcomes` also counts the
+  actual ABORT record and verifies RocksDB state after close/reopen. The
+  separate `IsolatedTransactionApiIntegrationTest.TransactionBeginRollback_RoundTrip`
+  in `tests/server/test_api_integration.cpp` exercises `/transaction/begin`
+  and `/transaction/rollback` over live TCP/HTTP with isolated RocksDB and an
+  ephemeral loopback port. It verifies unknown-ID 404 without a state change,
+  confirmed rollback 200 with no persisted staged entity, and repeated
+  rollback 409 without a second abort count. The entity is staged through the
+  same manager-owned handle; it is not staged through a separate HTTP entity
+  mutation operation. This remains partial evidence only: direct `begin()`
+  remains unregistered; deterministic RocksDB prepare/commit/rollback failure
+  injection, lock reacquisition, and race-detection evidence have not been
+  established. Close/reopen verifies persisted data, not process-crash
+  recovery or recovery-log durability. The mutable `getSaga()` reference also
   remains outside the operation mutex; callers must not access it concurrently
   with transaction operations or finalization. Do not mark this P0 complete.
 - [~] **P0: Verify transaction move identity and owner restrictions**

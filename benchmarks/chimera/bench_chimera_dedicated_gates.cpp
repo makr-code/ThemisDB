@@ -3,40 +3,26 @@
 
 /**
  * @file bench_chimera_dedicated_gates.cpp
- * @brief Wave D Chimera dedicated benchmark gates (CH-BM-01..CH-BM-04).
+ * @brief In-process CHIMERA helper microbenchmarks (CH-BM-01..CH-BM-04).
  *
- * Provides reproducible latency and throughput measurements for the
- * Chimera hybrid-adapter Wave D operability paths.
+ * Measures local router/merge stubs only. These cases are not database
+ * measurements, product performance results, or release gates.
  *
  * ## Benchmark families
  *
- * ### CH-BM-01 — Hybrid query routing throughput (8-thread)
- *   ≥ 10 000 queries/sec
+ * ### CH-BM-01 — Stub query-routing throughput (8-thread)
  *
- * ### CH-BM-02 — Fallback path invocation latency
- *   p99 ≤ 500 µs
+ * ### CH-BM-02 — Stub fallback invocation latency
  *
- * ### CH-BM-03 — Router dispatch decision latency
- *   p99 ≤ 100 µs
+ * ### CH-BM-03 — Stub dispatch decision latency
  *
- * ### CH-BM-04 — Result merge overhead (100-row result)
- *   p99 ≤ 1 ms
+ * ### CH-BM-04 — Stub merge calculation (100 values)
  *
- * ## Hard release gates
- *
- * | Gate ID  | Benchmark    | Threshold            |
- * |----------|--------------|----------------------|
- * | CH-BM-01 | Throughput   | ≥ 10 000 queries/sec |
- * | CH-BM-02 | Fallback lat | p99 ≤ 500 µs         |
- * | CH-BM-03 | Dispatch lat | p99 ≤ 100 µs         |
- * | CH-BM-04 | Merge OH     | p99 ≤ 1 ms           |
- *
- * @see src/chimera/ROADMAP.md — Wave D contribution closure
- * @see docs/operability/RUNBOOK_CHIMERA.md
+ * @see src/chimera/ROADMAP.md — benchmark-harness scope
  */
 
-// SIMULATION NOTE: All stubs in this file are in-process simulations used
-// purely for benchmark gate measurement. MUST NOT be used in production.
+// SIMULATION NOTE: In-process stubs isolate helper overhead; they do not
+// represent database behavior and must not be used in product code.
 
 #include <benchmark/benchmark.h>
 

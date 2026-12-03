@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-03"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -15,8 +15,10 @@ Canonical_References:
   - "benchmarks/search/benchmark_hybrid_search.cpp"
   - "benchmarks/search/benchmark_distributed_hybrid_search.cpp"
   - "benchmarks/search/bench_search_release_gates.cpp"
+  - "benchmarks/search/bench_layered_retrieval_phase5.cpp"
+  - "src/search/ROADMAP.md"
 Related_Issue: "#7378"
-Related_Milestone: "DOC-WEEKLY-2026-W44"
+Related_Milestone: "DOC-WEEKLY-2026-W49"
 ---
 
 Exact model backend not verifiable from final document text alone.
@@ -57,6 +59,13 @@ Exact model backend not verifiable from final document text alone.
 - `benchmarks/search/CMakeLists.txt` currently declares seven standard benchmark targets, including `bench_search_release_gates`, `bench_layered_retrieval_phase5`, and `bench_search_dedicated_gates`. It registers two benchmark smoke tests conditionally when the corresponding targets exist.
 - The two `benchmark_hybrid_search` and `benchmark_distributed_hybrid_search` targets are separately declared in `benchmarks/CMakeLists.txt`; the source cases are not evidence that a benchmark was executed.
 - The SRCP tables above are expectations only. No baseline run, measured p95/p99, or passing release gate is established by this document or by inspecting benchmark definitions.
+- The layered-retrieval and SRCP benchmark sources are synthetic/component
+  harnesses: they do not execute the production search host path or enforce
+  release thresholds. Evidence: `benchmarks/search/bench_layered_retrieval_phase5.cpp:1-6,34-60,84-85`,
+  `benchmarks/search/bench_search_release_gates.cpp:50-82,87-139,144-200`.
+- Production benchmarks exercising actual index, content-manager, and server
+  search paths, with recorded execution results and release-threshold
+  enforcement, remain an open evidence gap.
 - **TODO:** document the current release-run manifest and measured baseline source before claiming any threshold passed; keep expectations distinct from results.
 
 ## Issue Scope Traceability
