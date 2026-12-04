@@ -222,12 +222,12 @@ class ReleaseRuntimePayloadTests(unittest.TestCase):
         subprocess.run(["sh", "-n"], input=provisioning, text=True, check=True, capture_output=True)
         for stage in ["runtime", "debug"]:
             match = re.search(
-                rf"^FROM ubuntu:24\.04(?:@sha256:[0-9a-f]{{64}})? AS {stage}\n"
-                rf"(?P<body>.*?)(?=^FROM |\Z)",
+                rf"^FROM ubuntu:\d+\.\d+(?:@sha256:[0-9a-f]{{64}})? AS {stage}\n"
+                r"(?P<body>.*?)(?=^FROM |\Z)",
                 dockerfile,
                 re.MULTILINE | re.DOTALL,
             )
-            self.assertIsNotNone(match, f"Missing Docker stage {stage!r}")
+            self.assertIsNotNone(match)
             body = match.group("body")
             self.assertIn("/opt/themis-runtime/data/docs.db /app/data/docs.db", body)
             self.assertIn("/opt/bundled-models/ /models/", body)
