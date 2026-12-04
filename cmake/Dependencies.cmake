@@ -457,6 +457,13 @@ if(NOT ZLIB_FOUND)
     find_package(ZLIB REQUIRED)
 endif()
 
+# Some package layouts expose only configuration-specific zlib variables. Keep
+# the legacy aggregate variable usable by callers that do not inspect them.
+if(NOT ZLIB_LIBRARY AND ZLIB_LIBRARY_RELEASE)
+    set(ZLIB_LIBRARY "${ZLIB_LIBRARY_RELEASE}" CACHE FILEPATH
+        "zlib library (normalized from release configuration)" FORCE)
+endif()
+
 # Normalize Windows vcpkg zlib paths: prefer the installed-tree export when available,
 # but fall back to the package layout used by the current vcpkg package contents.
 if(WIN32)
