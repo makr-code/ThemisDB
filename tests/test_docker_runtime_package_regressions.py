@@ -105,6 +105,16 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
     def _dockerfile_text() -> str:
         return DOCKERFILE.read_text(encoding="utf-8")
 
+    def test_extract_stage_accepts_pinned_ubuntu_releases(self) -> None:
+        digest = "a" * 64
+        dockerfile = (
+            f"FROM ubuntu:24.04@sha256:{digest} AS runtime\nRUN true\n"
+            f"FROM ubuntu:26.04@sha256:{digest} AS debug\nRUN false\n"
+        )
+
+        self.assertEqual(extract_stage(dockerfile, "runtime"), "RUN true\n")
+        self.assertEqual(extract_stage(dockerfile, "debug"), "RUN false\n")
+
     def test_root_build_does_not_require_untracked_internal_directory(self) -> None:
         root = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
         build = extract_stage(root, "build", base_image="deps")
