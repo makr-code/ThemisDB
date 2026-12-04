@@ -463,7 +463,6 @@ if(NOT ZLIB_LIBRARY AND ZLIB_LIBRARY_RELEASE)
     set(ZLIB_LIBRARY "${ZLIB_LIBRARY_RELEASE}" CACHE FILEPATH
         "zlib library (normalized from release configuration)" FORCE)
 endif()
-
 # Normalize Windows vcpkg zlib paths: prefer the installed-tree export when available,
 # but fall back to the package layout used by the current vcpkg package contents.
 if(WIN32)
@@ -501,6 +500,9 @@ if(WIN32)
             set(ZLIB_LIBRARY_DEBUG "${_themis_zlib_debug_lib}" CACHE FILEPATH "zlib debug library (normalized from vcpkg packages)" FORCE)
         endif()
     endif()
+endif()
+if(NOT ZLIB_LIBRARIES AND ZLIB_LIBRARY)
+    set(ZLIB_LIBRARIES "${ZLIB_LIBRARY}")
 endif()
 message(STATUS "ZLIB found: ${ZLIB_VERSION} | ZLIB_LIBRARY=${ZLIB_LIBRARY} | ZLIB_LIBRARY_RELEASE=${ZLIB_LIBRARY_RELEASE}")
 
