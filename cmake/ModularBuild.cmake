@@ -2345,6 +2345,14 @@ function(themis_build_modular)
         DEPENDENCIES ${_themis_base_deps}
     )
 
+    if(UNIX AND NOT APPLE)
+        # Keep zlib on the module link line: static RocksDB and gRPC references
+        # otherwise remain unresolved when --as-needed drops an earlier libz.
+        target_link_libraries(themis_base PRIVATE
+            "-Wl,--no-as-needed" z "-Wl,--as-needed"
+        )
+    endif()
+
     if(_themis_base_compile_defs)
         target_compile_definitions(themis_base PRIVATE ${_themis_base_compile_defs})
     endif()
@@ -2417,6 +2425,14 @@ function(themis_build_modular)
         target_link_libraries(themis_storage PUBLIC ${ZLIB_LIBRARY})
     elseif(UNIX AND NOT APPLE)
         target_link_libraries(themis_storage PUBLIC z)
+    endif()
+
+    if(UNIX AND NOT APPLE)
+        # Keep zlib at the end of the storage link line so RocksDB's
+        # compression symbols are resolved under --as-needed.
+        target_link_libraries(themis_storage PRIVATE
+            "-Wl,--no-as-needed" z "-Wl,--as-needed"
+        )
     endif()
 
     if(THEMIS_HAS_IO_URING AND THEMIS_IO_URING_LIB)
