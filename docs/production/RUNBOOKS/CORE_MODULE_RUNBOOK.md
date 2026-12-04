@@ -1,7 +1,28 @@
+---
+Author: "ThemisDB Operations Team"
+Created: "2026-02-20"
+Last Updated: "2026-12-03"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "themisdb-doc-orchestrator; GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+Source_Level: "level4"
+SOT_Domain: "security"
+Canonical_References:
+  - "../../../src/server/http_server.cpp"
+  - "../../../src/security/pki_key_provider.cpp"
+  - "../../../src/utils/pki_client.cpp"
+Related_Milestone: "DOC-WEEKLY-2026-W49"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # ThemisDB Core Module — Production Runbook
 
 **Version:** 1.4.0  
-**Last Updated:** April 2026  
+**Last Updated:** 2026-12-03
 **Target Audience:** SREs, DevOps Engineers, Platform Engineers
 
 ---
@@ -28,11 +49,20 @@ Missing values cause startup failure or insecure defaults (marked ⚠️).
 | `THEMIS_PRODUCTION_MODE` | ✅ | `0` ⚠️ | Set to `1` to enable production-mode safety checks. When unset, stub providers are permitted. |
 | `THEMIS_ENVIRONMENT` | ✅ | `development` ⚠️ | Set to `production`. Controls HSM stub gating, strict PII mode, and key provider selection. |
 | `THEMIS_TOKEN_ADMIN` | ✅ | *none* ⚠️ | Admin API bearer token. If unset, admin endpoints may be unauthenticated. |
-| `THEMIS_PKI_PRIVATE_KEY` | ✅ | *none* | Path to the server private key file. |
-| `THEMIS_PKI_CERTIFICATE` | ✅ | *none* | Path to the server TLS certificate file. |
 
 > [!CAUTION]
 > If `THEMIS_PRODUCTION_MODE=1` is **not** set and `THEMIS_ENVIRONMENT` is not `production`, ThemisDB will start with **insecure defaults**: stub HSM, no token enforcement, and mock key providers. **Never deploy to production without these variables.**
+
+> **PKI variable scope:** The names `THEMIS_PKI_PRIVATE_KEY` and
+> `THEMIS_PKI_CERTIFICATE` previously listed here are not the names read by
+> the traced HTTP server's audit-signing setup. Do not treat either pair of
+> variables as configuring `PKIKeyProvider`: the HTTP host constructs that
+> provider with an empty `PKIConfig`, and its key operations use local
+> RocksDB/OpenSSL key handling
+> ([provider composition](../../../src/server/http_server.cpp#L1049),
+> [provider implementation](../../../src/security/pki_key_provider.cpp#L174)).
+> Any requirement for the older variable names must be verified against its
+> actual deployment consumer.
 
 ---
 
@@ -55,10 +85,21 @@ These variables tune behaviour. Defaults are shown; override as needed.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `THEMIS_PKI_KEY_PASSPHRASE` | *unset* | Passphrase for encrypted private key. Inject via secrets manager. |
-| `THEMIS_PKI_ENDPOINT` | *unset* | URL of an external PKI/ACME endpoint for certificate issuance. |
-| `THEMIS_PKI_SIG_ALG` | `RS256` | Signature algorithm used by the PKI subsystem. |
+| `THEMIS_PKI_ENDPOINT` | *unset* | Remote `/sign` endpoint for the separate audit-signing client; not a `PKIKeyProvider` key source. |
+| `THEMIS_PKI_CERT` | *unset* | Certificate path configured on the audit-signing client. |
+| `THEMIS_PKI_KEY` | *unset* | Local private-key path configured on the audit-signing client; inject securely. |
+| `THEMIS_PKI_KEY_PASSPHRASE` | *unset* | Passphrase for that audit-signing client's encrypted private key; inject via secrets manager. |
+| `THEMIS_PKI_SIG_ALG` | `RSA-SHA256` | Signature algorithm for the audit-signing client. |
 | `THEMIS_DEBUG_PKI` | *unset* | Set to `1` to enable verbose PKI debug logging. **Do not set in production.** |
+
+The HTTP server passes this separately configured `themis::utils::VCCPKIClient`
+to `AuditLogger` and `AuditApiHandler`, not to `PKIKeyProvider`
+([source setup](../../../src/server/http_server.cpp#L1151)). Its `/sign` request
+uses a fixed five-second timeout; source accepts signature JSON without
+checking HTTP status first, and CURL failure can fall back to local RSA
+signing when a local key is available
+([signing source](../../../src/utils/pki_client.cpp#L669)). These are source
+observations only; no runtime TLS/transport test was performed.
 
 ### Vault Integration
 
@@ -69,6 +110,10 @@ These variables tune behaviour. Defaults are shown; override as needed.
 | `THEMIS_VAULT_TRANSIT_MOUNT` | `transit` | Vault transit secrets engine mount path. |
 | `VAULT_ADDR` | *unset* | Fallback Vault address (standard Vault SDK env var). |
 | `VAULT_TOKEN` | *unset* | Fallback Vault token (standard Vault SDK env var). |
+
+These Vault variables are not evidence of Vault-backed `PKIKeyProvider` keys
+in the traced HTTP host. No source path examined here wires them into that
+provider.
 
 ### WAL / gRPC Replication
 
@@ -139,7 +184,7 @@ On startup ThemisDB performs the following checks in order:
 1. **Mode detection** — reads `THEMIS_PRODUCTION_MODE` and `THEMIS_ENVIRONMENT`.
 2. **HSM provider selection** — fails if `THEMIS_PRODUCTION_MODE=1` and `THEMIS_ALLOW_HSM_STUB` is set.
 3. **Admin token check** — logs a warning if `THEMIS_TOKEN_ADMIN` is unset.
-4. **Key provider initialization** — Vault, HSM, or file-based key provider is initialised.
+4. **Key provider initialization** — the HTTP host constructs its `PKIKeyProvider` with local RocksDB-backed key handling; the separately configured audit-signing client is not its key authority.
 5. **WAL gRPC setup** — configures replication channel (mTLS if `THEMIS_WAL_GRPC_ENABLE_MTLS=1`).
 6. **Health endpoint binding** — opens health port on `THEMIS_HEALTH_BIND_ADDRESS:THEMIS_HEALTH_PORT`.
 7. **HTTP server start** — begins accepting API requests.
@@ -240,10 +285,10 @@ readinessProbe:
 ---
 
 **Document Version:** 1.0  
-**Last Updated:** April 2026  
-**Next Review:** May 2026  
+**Last Updated:** 2026-12-03
+**Next Review:** To be scheduled
 **Related Documents:**
 - [SECURITY_POSTURE.md](../SECURITY_POSTURE.md) — security defaults and hardening guide
-- [systemd unit](../../../deploy/systemd/themisdb.service) and [production drop-in](../../../deploy/systemd/themisdb.service.d/production.conf)
+- [systemd unit](../../../deployment/systemd/themisdb.service) and [production drop-in](../../../deployment/systemd/themisdb.service.d/production.conf)
 - [Kubernetes production Helm values](../examples/k8s_production_values.yaml)
 - [TROUBLESHOOTING.md](../TROUBLESHOOTING.md)

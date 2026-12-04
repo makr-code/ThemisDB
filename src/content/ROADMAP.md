@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-11-30
-Last Updated: 2026-11-30
+Last Updated: 2026-12-03
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -43,6 +43,7 @@ These pointers preserve historical tracking context only; they do not assert cur
 ## Planned Features
 
 - [ ] Reconcile manager/server/plugin format routes with the public processor inventory and define which paths are required versus optional (v2.5.0, Wave 1).
+- [ ] **Make configured content encryption fail closed and cover every persisted copy** (Target: v2.5.0, Wave 1). When blob encryption is configured, provider/key/configuration failure must not write or report plaintext success. Define and implement encryption/decryption coverage for blobs, chunk JSON/text, secondary and vector-index text copies, chunk lists, and metadata with a verified metadata round trip. Define version-aware re-encryption/rotation behavior that retains readability across old/new DEKs; coordinate provider version, revocation and cache-invalidation semantics with the [security roadmap](../security/ROADMAP.md). Add focused tests for provider/key failure, metadata round trip, plaintext absence across every store/index copy, old/new DEK readability and rotation, and cache invalidation/revocation. Until these contracts and tests are implemented and executed, optional deployment configuration or registered test sources do not establish complete content protection.
 - [ ] Reject invalid processor-chain configuration instead of silently using defaults; enforce approved retry-attempt and total-delay ceilings and test both transient and permanent failures (v2.5.0, Wave 1).
 - [ ] Make validation capability results truthful: requested but unavailable malware, PII, abuse, schema, and timeout checks must fail configuration or be explicitly reported as not run (v2.5.0, Wave 1).
 - [ ] Add source-backed versioning contract tests for empty snapshots, metadata-only hashes/sizes, deleted latest versions, and loss of process-local history; decide durable/thread-safe semantics before any audit or rollback claim (v3.0.0, provisional).

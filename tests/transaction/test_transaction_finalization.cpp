@@ -20,6 +20,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 namespace themis {
 namespace {
@@ -163,7 +164,7 @@ protected:
     std::shared_ptr<TransactionManager> manager_;
 };
 
-class TransactionCommitWalFailureTest : public TransactionFinalizationTest {
+class TransactionWalFailureTest : public TransactionFinalizationTest {
 protected:
     rocksdb::Env* testEnv() override { return &env_; }
 
@@ -229,7 +230,7 @@ TEST_F(TransactionFinalizationTest, RocksDbRollbackStatusRejectsInactiveTransact
               TransactionManager::RollbackOutcome::NotFound);
 }
 
-TEST_F(TransactionCommitWalFailureTest, CommitWalFailureIsNotReportedAsSuccess) {
+TEST_F(TransactionWalFailureTest, CommitWalFailureIsNotReportedAsSuccess) {
     const auto id = manager_->beginTransaction();
     auto txn = manager_->getTransaction(id);
     ASSERT_NE(txn, nullptr);
@@ -250,6 +251,25 @@ TEST_F(TransactionCommitWalFailureTest, CommitWalFailureIsNotReportedAsSuccess) 
     EXPECT_EQ(stats.total_committed, 0u);
     EXPECT_EQ(stats.total_aborted, 0u);
     EXPECT_EQ(stats.active_count, 0u);
+}
+
+TEST_F(TransactionWalFailureTest, PreparedRollbackWalFailureCanBeRetried) {
+    auto txn = db_->beginTransaction();
+    ASSERT_NE(txn, nullptr);
+    ASSERT_TRUE(txn->put("prepared-rollback-wal-failure", std::vector<uint8_t>{0x76}));
+    ASSERT_TRUE(txn->prepare());
+
+    armWalFailure();
+    EXPECT_FALSE(txn->rollbackWithStatus());
+    const bool wal_failure_triggered = walFailureTriggered();
+    disarmWalFailure();
+
+    EXPECT_TRUE(wal_failure_triggered);
+    EXPECT_FALSE(txn->isActive());
+    EXPECT_FALSE(txn->commit());
+    EXPECT_TRUE(txn->rollbackWithStatus());
+    EXPECT_FALSE(txn->isActive());
+    EXPECT_FALSE(db_->get("prepared-rollback-wal-failure").has_value());
 }
 
 TEST_F(TransactionFinalizationTest, DirectHandleFinalizationUsesManagerPublication) {
@@ -409,7 +429,11 @@ TEST_F(TransactionFinalizationTest, HttpRollbackReportsUnknownAndConfirmedOutcom
     BaseEntity entity("http-rollback");
     entity.setField("value", std::string("must-not-persist"));
     ASSERT_TRUE(txn->putEntity("users", entity).ok);
+    BaseEntity rollback_only_entity("http-rollback-lock-check");
+    rollback_only_entity.setField("value", std::string("must-remain-absent"));
+    ASSERT_TRUE(txn->putEntity("users", rollback_only_entity).ok);
     EXPECT_FALSE(db_->get("entity:users:http-rollback").has_value());
+    EXPECT_FALSE(db_->get("entity:users:http-rollback-lock-check").has_value());
 
     request.body() =
         R"({"transaction_id":)" + std::to_string(id) + R"(})";
@@ -418,6 +442,7 @@ TEST_F(TransactionFinalizationTest, HttpRollbackReportsUnknownAndConfirmedOutcom
     EXPECT_EQ(rolled_back.result(), boost::beast::http::status::ok);
     EXPECT_NE(rolled_back.body().find("rolled_back"), std::string::npos);
     EXPECT_FALSE(db_->get("entity:users:http-rollback").has_value());
+    EXPECT_FALSE(db_->get("entity:users:http-rollback-lock-check").has_value());
 
     const auto stats_after_rollback = manager_->getStats();
     ASSERT_EQ(stats_after_rollback.total_aborted, 1u);
@@ -442,6 +467,7 @@ TEST_F(TransactionFinalizationTest, HttpRollbackReportsUnknownAndConfirmedOutcom
     EXPECT_NE(duplicate_rollback.body().find("already_completed"),
               std::string::npos);
     EXPECT_FALSE(db_->get("entity:users:http-rollback").has_value());
+    EXPECT_FALSE(db_->get("entity:users:http-rollback-lock-check").has_value());
 
     const auto stats_after_duplicate = manager_->getStats();
     EXPECT_EQ(stats_after_duplicate.total_aborted, 1u);
@@ -454,8 +480,8 @@ TEST_F(TransactionFinalizationTest, HttpRollbackReportsUnknownAndConfirmedOutcom
     const auto followup_id = manager_->beginTransaction();
     auto followup = manager_->getTransaction(followup_id);
     ASSERT_NE(followup, nullptr);
-    BaseEntity followup_entity("http-rollback-followup");
-    followup_entity.setField("value", std::string("committed"));
+    BaseEntity followup_entity("http-rollback");
+    followup_entity.setField("value", std::string("committed-after-rollback"));
     ASSERT_TRUE(followup->putEntity("users", followup_entity).ok);
     ASSERT_TRUE(manager_->commitTransaction(followup_id).ok);
 
@@ -473,8 +499,8 @@ TEST_F(TransactionFinalizationTest, HttpRollbackReportsUnknownAndConfirmedOutcom
     config.db_path = test_dir_.string();
     db_ = std::make_shared<RocksDBWrapper>(config);
     ASSERT_TRUE(db_->open());
-    EXPECT_FALSE(db_->get("entity:users:http-rollback").has_value());
-    EXPECT_TRUE(db_->get("entity:users:http-rollback-followup").has_value());
+    EXPECT_FALSE(db_->get("entity:users:http-rollback-lock-check").has_value());
+    EXPECT_TRUE(db_->get("entity:users:http-rollback").has_value());
 }
 
 TEST_F(TransactionFinalizationTest, HttpAggregateErrorFinalizesThroughManager) {

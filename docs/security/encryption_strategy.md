@@ -3,9 +3,16 @@
 **Document Version**: 1.1  
 **Author**: Security Team  
 **Created**: 2026-01-11  
-**Last Updated**: 2026-04-06  
+**Last Updated**: 2026-12-03
 **Status**: Active  
 **Owner**: Security Team
+**AI_Used**: true
+**AI_Models**: unknown
+**AI_Contributor**: themisdb-doc-orchestrator
+**Human_Review**: false
+**Human_Author**: ThemisDB Contributors
+
+Exact model backend not verifiable from final document text alone.
 
 > **NEW:** See [At-Rest Encryption Research](../en/security/at_rest_encryption_research.md) for comprehensive analysis of hyperscaler encryption mechanisms (AWS, Google Cloud, Azure) and recommendations for filesystem/hardware-level encryption.
 
@@ -14,6 +21,21 @@
 ## 📋 Overview
 
 This document defines ThemisDB's encryption strategy for protecting data at rest and in transit, ensuring compliance with security standards (GDPR, eIDAS, ISO 27001).
+
+> **Source qualification (2026-12-03):** The capability descriptions below are
+> strategy/design statements, not evidence that every production consumer encrypts
+> every persisted copy or fails closed. In the traced HTTP content path, blob
+> encryption is optional; configured encryption failure falls through to writing
+> original bytes, while chunk JSON/text, secondary/vector-index text, and chunk-ID
+> lists are not encrypted by that option. The content metadata write/read shapes do
+> not establish a round trip. The content key-version path does not establish
+> version-aware rotation or revocation for the default derived key. Relevant test
+> sources were inspected but not run here: the lazy-rotation test does no real
+> rotation, and the metadata edge-case test is a disabled stub. Test registration is
+> not execution evidence. See the canonical [content architecture](../../src/content/ARCHITECTURE.md#field-encryption-boundary-source-review-2026-12-03)
+> and [security architecture](../../src/security/ARCHITECTURE.md#field-encryption-provider-and-consumer-contract).
+> This review concerns call contracts and persistence semantics, not a cryptographic
+> algorithm flaw.
 
 ## 🎯 Objectives
 
@@ -172,7 +194,8 @@ Master Key (HSM or KMS)
 **Implementation**: `src/security/field_encryption.cpp`
 
 - **Method**: Lazy re-encryption via `decryptAndReEncrypt()`
-- **Benefits**: Zero-downtime key rotation
+- **Scope**: The helper's existence does not establish that each caller has a functioning, version-aware rotation path.
+- **Benefits**: Intended to support online migration when the caller provides valid old/new key versions; this is not a verified content-path guarantee.
 - **Process**: 
   1. New key version deployed
   2. Reads decrypt with old key, re-encrypt with new key on write
@@ -188,7 +211,10 @@ Master Key (HSM or KMS)
 
 ## 📊 Encryption Metrics
 
-**Prometheus Integration**: `include/security/field_encryption.h`
+**Prometheus Integration**: `include/security/field_encryption.h`. These metrics describe
+the instrumented `FieldEncryption` entry points; the content path's direct
+`encryptWithKey()`/`decryptWithKey()` helpers bypass the in-class operation metrics
+and runtime-license gate. No performance impact is measured or implied here.
 
 ### Available Metrics
 
@@ -308,6 +334,12 @@ std::string decrypted = encryptor.decrypt(encrypted, schema);
 - `tests/test_schema_encryption.cpp` - Schema-based encryption E2E
 - `tests/test_vector_metadata_encryption_edge_cases.cpp` - Vector metadata
 - `tests/test_lazy_reencryption.cpp` - Key rotation
+
+These are coverage references, not claims that the tests ran or passed. In the
+traced content tests, `BlobLazyReencryption_UpgradesKeyVersionOnRead` performs no
+actual key rotation and expects the version to remain unchanged; the metadata
+edge-case file is a disabled stub. No runtime tests were run for this source
+review.
 
 ### Integration Tests
 

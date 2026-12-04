@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-03"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -15,6 +15,8 @@ Canonical_References:
   - "API.md"
   - "../../include/security/key_provider.h"
   - "../../include/security/pki_key_provider.h"
+  - "../../include/utils/pki_client.h"
+  - "../../include/security/vcc_pki_client.h"
   - "../../include/security/encryption.h"
   - "../../include/security/rbac.h"
   - "../../include/security/aql_injection_detector.h"
@@ -23,22 +25,29 @@ Canonical_References:
   - "../../include/security/query_masking_policy.h"
   - "../../include/security/security_evidence_collector.h"
   - "pki_key_provider.cpp"
+  - "../utils/pki_client.cpp"
   - "field_encryption.cpp"
+  - "../content/content_manager.cpp"
+  - "../server/http_server.cpp"
+  - "../../include/utils/hkdf_cache.h"
+  - "../../src/utils/hkdf_cache.cpp"
   - "rbac.cpp"
   - "aql_injection_detector.cpp"
+  - "../../tests/security/test_pki_key_provider.cpp"
+  - "../../tests/security/CMakeLists.txt"
 Related_Issue: "#7167 (closes #7091), #7379"
-Related_Milestone: "DOC-WEEKLY-2026-W44"
+Related_Milestone: "DOC-WEEKLY-2026-W49"
 ---
 
 Exact model backend not verifiable from final document text alone.
 
 # Security Module Architecture
 
-## Scope, boundaries, and ownership
+## Kontext
 
 `src/security/` owns security-specific primitives and policy surfaces: key-provider integration, encryption, authorization and row-level controls, query/payload checks, masking/redaction, and security evidence. It supplies these controls to callers; the server owns transport admission, while storage and query own their respective data and execution paths.
 
-## Provider / consumer boundary
+## Schnittstellen
 
 **Current:** Security APIs provide key, encryption, policy and AI-operation
 decisions to callers; `AQLInjectionDetector` consumes query parser types and
@@ -54,7 +63,7 @@ context and capabilities. Native in-process plugins are not isolated by these
 interfaces. See [ROADMAP.md](ROADMAP.md) and the
 [server design](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md#extension-and-trust-boundaries--proposed).
 
-## Components and public interfaces
+## Komponenten
 
 | Component | Public interface | Source-backed responsibility |
 |---|---|---|
@@ -65,7 +74,7 @@ interfaces. See [ROADMAP.md](ROADMAP.md) and the
 
 This table names representative contracts; TLS, PKI, HSM, timestamping, and other security helpers have their own narrower headers.
 
-## Data and decision flow
+## Datenfluss
 
 Security components are invoked at their owning boundaries rather than forming one mandatory global pipeline:
 
@@ -87,14 +96,125 @@ not mutate key state or mask storage errors need a distinct existing-key lookup;
 see the [security roadmap](ROADMAP.md) and the
 [server read-decryption task](../server/ROADMAP.md).
 
-## Failure domains and edge cases
+## Sequenz (kritischer Ablauf)
 
-- Missing, revoked, or unavailable keys can block key-dependent operations; encryption errors must not be interpreted as plaintext success.
+```mermaid
+flowchart LR
+  subgraph server["src/server — HTTP host"]
+    host["HttpServer"]
+  end
+  subgraph security["src/security"]
+    provider["PKIKeyProvider"]
+    encryption["FieldEncryption"]
+  end
+  subgraph content["src/content"]
+    manager["ContentManager"]
+  end
+  host -->|"constructs with RocksDB and empty PKIConfig utils client"| provider
+  provider -->|"local key operations"| store["RocksDB: IKM and wrapped DEKs"]
+  host -->|"constructs using provider"| encryption
+  provider -->|"provides key access to"| encryption
+  host -->|"passes shared instance"| manager
+  host -->|"separately configures utils client"| audit["AuditLogger"]
+```
+
+Kurzinterpretation: This is the source-traced HTTP-host composition and dependency
+injection path; it does not assert that a content operation invokes encryption or succeeds.
+
+### Field-encryption provider and consumer contract
+
+In the production HTTP host, `PKIKeyProvider` is constructed with
+`themis::utils::VCCPKIClient(the...PKIConfig{})`, RocksDB, and namespace
+`"themisdb"`; this is an empty PKI config, not a configured remote key service
+([composition](../server/http_server.cpp#L1049-L1054)). The provider stores this
+client in `pki_`, but its key operations do not call or dereference it
+([constructor and local key operations](pki_key_provider.cpp#L58-L79)).
+For this traced host path, key authority is local: random IKM is persisted in
+RocksDB, the KEK is HKDF-derived from that IKM, locally generated DEKs are
+AES-256-GCM-wrapped and stored in RocksDB, and field keys are HKDF-derived from
+the current DEK ([IKM/KEK](pki_key_provider.cpp#L174),
+[DEK load/create](pki_key_provider.cpp#L231),
+[field derivation](pki_key_provider.cpp#L363)). External PKI, Vault, or HSM is
+not the source of these `PKIKeyProvider` keys.
+
+There are two distinct `VCCPKIClient` types: the provider header includes
+`themis::utils::VCCPKIClient` ([provider constructor](../../include/security/pki_key_provider.h#L10)),
+whereas the certificate-service type is `themis::VCCPKIClient`
+([certificate-service client](../../include/security/vcc_pki_client.h#L103)).
+The HTTP host separately configures the `themis::utils` client from
+`THEMIS_PKI_ENDPOINT`, `THEMIS_PKI_CERT`, `THEMIS_PKI_KEY`,
+`THEMIS_PKI_KEY_PASSPHRASE`, and `THEMIS_PKI_SIG_ALG`, then passes that client
+to `AuditLogger` and `AuditApiHandler`, not to `PKIKeyProvider`
+([audit setup](../server/http_server.cpp#L1151)). Its `/sign` request uses a
+fixed five-second timeout; source accepts signature JSON without checking the
+HTTP status, and a CURL failure falls through to local RSA signing when a local
+key is available ([signing path](../utils/pki_client.cpp#L669)). These are
+source observations only; no runtime TLS/transport test was performed.
+The separate `themis::VCCPKIClient` declares HTTPS/mTLS/CA-verification
+controls, but it is not the client passed to `PKIKeyProvider`.
+
+`current_dek_version_` starts at 1 in memory and is not restored from persistent
+state on construction. Rotation stores the newly wrapped DEK in RocksDB, but
+does not persist/restore the active-version pointer
+([initial version](../../include/security/pki_key_provider.h#L171),
+[constructor/load](pki_key_provider.cpp#L231),
+[rotation](pki_key_provider.cpp#L541)). Therefore durable availability of a
+rotated active version across restart is not established; see the focused
+[roadmap task](ROADMAP.md#in-progress).
+
+The focused test source exists and the security CMake glob routes
+`test_*.cpp` sources through focused CTest registration
+([test source](../../tests/security/test_pki_key_provider.cpp),
+[CMake registration](../../tests/security/CMakeLists.txt#L3)). The inspected
+test covers lookup and in-process rotation, not reopen/restore. No runtime
+execution or pass evidence was established in this trace. This source review
+does not claim the test is unregistered.
+
+The host also constructs `FieldEncryption` and passes the shared instance to
+`ContentManager` ([composition](../server/http_server.cpp#L1052)); this
+documents injection only, not successful use by a content operation.
+`SecurityLayerBuilder` is a separate initialization path. The content
+consumer's exact write/read and persistence behavior is documented in the
+[content architecture](../content/ARCHITECTURE.md#field-encryption-boundary-source-review-2026-12-03).
+
+For the traced `PKIKeyProvider`, `getKey(key_id, version)` uses the requested
+version for DEK IDs, but non-DEK IDs are derived from the current DEK and ignore
+the requested version. Non-DEK metadata is reported as version 1 and
+`KeyStatus::ACTIVE`; deleting a non-DEK key only clears the in-memory derived
+key cache, so the key can be derived again. These methods do not provide
+version-specific retention or durable revocation for derived field keys.
+Rotating a DEK changes the derived key, but callers that store a non-DEK key's
+reported version cannot use that version to retrieve the previous derived key.
+([provider methods](pki_key_provider.cpp#L397),
+[metadata/deletion](pki_key_provider.cpp#L467))
+
+The HKDF cache used by the content path is thread-local/process-local with a
+configured TTL; a DEK rotation is not a durable cache purge or revocation
+protocol ([cache declaration](../../include/utils/hkdf_cache.h#L104),
+[derivation/cache behavior](../../src/utils/hkdf_cache.cpp#L238)). Also,
+`FieldEncryption::encryptWithKey()` and `decryptWithKey()` call the internal
+crypto routines directly; unlike the higher-level `encrypt()`/`decrypt()`
+entry points, these helpers do not pass through the in-class runtime-license
+gate or update its operation metrics. Successful internal encryption emits an
+INFO log per operation. This source trace makes no measured performance claim
+([direct helpers](field_encryption.cpp#L623),
+[higher-level gate](field_encryption.cpp#L513),
+[operation log](field_encryption.cpp#L719)).
+
+Provider behavior above is source-derived, not runtime-verified here.
+Registration/presence of tests does not establish execution. The security-owned
+version, revocation, and direct-helper contract work is tracked in the
+[security roadmap](ROADMAP.md); content persistence copies and fail-closed
+behavior remain tracked by the [content roadmap](../content/ROADMAP.md).
+
+## Fehlerpfade und Resilienz
+
+- Missing, revoked, or unavailable keys can block key-dependent operations; encryption errors must not be interpreted as plaintext success by a consumer. This is the security-helper contract, not evidence that every caller (notably `ContentManager`) obeys it; see the content integration above.
 - Invalid policy or identity context can yield denial/rejection; callers remain responsible for honoring the returned decision.
 - Invalid query parameters or detector failures are separate from parser/executor failures in the query module.
 - Security evidence export depends on its configured audit/evidence inputs and output path; it is not itself proof that every caller emitted an event.
 
-## Explicit non-goals
+## Nicht-Ziele
 
 - Owning the HTTP/gRPC listener, transport routing, or the complete authentication session lifecycle.
 - Owning database persistence, query execution, or application business rules.
@@ -109,7 +229,7 @@ see the [security roadmap](ROADMAP.md) and the
 | API/server | `AccessControlManager` includes server authentication/policy interfaces; `api/ws_handler.cpp` uses server `AuthMiddleware`. See [API architecture](../api/ARCHITECTURE.md). |
 | Audit utilities | Security evidence code uses the utility audit logger; this page does not claim an observability-module dependency. |
 
-## References
+## Verweise
 
 - [Module README](README.md) · [API reference](API.md) · [module roadmap](ROADMAP.md) · [module gaps](MODULE_GAPS.md)
 - [`security_api_contract.h`](../../include/security/security_api_contract.h) · [`key_provider.h`](../../include/security/key_provider.h) · [`security_evidence_collector.h`](../../include/security/security_evidence_collector.h)

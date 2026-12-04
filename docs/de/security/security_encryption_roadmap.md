@@ -1,5 +1,16 @@
 # Encryption Infrastructure - Nächste Schritte
 
+**Author:** Security Team
+**Created:** 2025-12-22
+**Last Updated:** 2026-12-03
+**Status:** review
+**AI_Used:** true
+**AI_Models:** unknown
+**AI_Contributor:** themisdb-doc-orchestrator
+**Human_Review:** false
+**Human_Author:** ThemisDB Contributors
+**Provenance note:** The original creation date is not separately recorded; Created reflects the earliest tracked revision. Exact model backend not verifiable from final document text alone.
+
 **Stand:** 6. April 2026  
 **Version:** 1.0.0  
 **Kategorie:** Security
@@ -17,6 +28,20 @@
 
 **Status**: ✅ **Implementierung abgeschlossen** (8. November 2025 - Aktualisiert)
 
+> **Quellenabgleich 2026-12-03:** Die folgenden Häkchen und Testverweise dokumentieren
+> den historischen Implementierungsstand; sie belegen weder vollständigen
+> Verschlüsselungsschutz noch aktuelle Testausführung. Im geprüften Produktionspfad
+> ist die Content-Blob-Verschlüsselung optional. Bei konfiguriertem Fehler wird der
+> ursprüngliche Blob weitergeschrieben; Chunk-JSON/Text, Kopien in Sekundär- und
+> Vektorindizes sowie Chunk-ID-Listen werden nicht entsprechend verschlüsselt.
+> Der Metadaten-Schreib-/Lesepfad stellt keinen belegten Roundtrip dar. Der
+> Rotationstest führt keine echte DEK-Rotation aus und erwartet dieselbe Version;
+> der Metadaten-Edge-Case-Test ist ein deaktivierter Stub. Für diesen Abgleich
+> wurden keine Tests ausgeführt; Testregistrierung ist kein Ausführungsnachweis.
+> Siehe die kanonischen [Content-Architektur](../../../src/content/ARCHITECTURE.md#field-encryption-boundary-source-review-2026-12-03)
+> und [Security-Architektur](../../../src/security/ARCHITECTURE.md#field-encryption-provider-and-consumer-contract).
+> Es wird kein Fehler des kryptografischen Algorithmus behauptet.
+
 ---
 
 ## Zusammenfassung der Implementierung
@@ -33,20 +58,20 @@
 8. ✅ **Key Rotation Strategy** - Lazy Re-Encryption (Write-Back on Read)
 9. ✅ **Performance Benchmarks** - 6 Benchmarks in `bench_encryption.cpp`
 10. ✅ **E2E Integration Tests** - 10 Test-Szenarien in `test_encryption_e2e.cpp`
-11. ✅ **Content Blob Encryption** - Per-user HKDF-based blob encryption with "anonymous" fallback
+11. ⚠️ **Content Blob Encryption** - Optionaler Blob-Pfad mit HKDF; kein Nachweis vollständiger Content-Abdeckung oder fail-closed Verhalten
 12. ✅ **Vector Metadata Encryption** - Schema-driven metadata encryption in batch_insert (excl. embeddings)
-13. ✅ **Lazy Re-Encryption (Content)** - Automatic key version upgrade on blob read
+13. ⚠️ **Lazy Re-Encryption (Content)** - Ein Versionsvergleich ist implementiert, aber für den abgeleiteten Standard-Key `content_blob` wird Version 1 gemeldet; der zitierte Test rotiert den DEK nicht und belegt kein Upgrade
 
 ### Neue Features Details
 
 #### Content Blob Encryption (`content_manager.cpp`)
-- **Konfiguration**: `config:content_encryption_schema` → `{enabled: true, key_id: "content_blob"}`
+- **Konfiguration**: Optional über `config:content_encryption_schema` → `{enabled: true, key_id: "content_blob"}`; dies ist keine fail-closed Garantie.
 - **Ablauf**:
-  1. Import via `/content/import` → Blob verschlüsselt mit HKDF(DEK, user_id, "content_blob")
-  2. Falls `user_id` leer → Fallback auf "anonymous" Salt
-  3. Storage: JSON `{key_id, key_version, iv, ciphertext, tag}` unter `content_blob:{id}`
-  4. Retrieval via `/content/{id}/blob` → Entschlüsselung mit identischem HKDF
-- **Test**: `test_http_content.cpp::BlobEncryption_StoresEncrypted_DecryptsOnRetrieval`
+  1. Bei aktivierter Konfiguration und vorhandenem Provider versucht der Import, den Blob zu verschlüsseln.
+  2. Ist `user_context` leer, wird `"anonymous"` als HKDF-Salt verwendet.
+  3. Bei erfolgreicher Verschlüsselung wird JSON `{key_id, key_version, iv, ciphertext, tag}` unter `content_blob:{id}` gespeichert; bei einem Verschlüsselungsfehler protokolliert der Quellpfad eine Warnung und schreibt die ursprünglichen Bytes weiter.
+  4. Die Option deckt Chunk-JSON/Text, Sekundär-/Vektorindexkopien und Chunk-Listen nicht ab.
+- **Testquelle**: `tests/network/test_http_content.cpp::BlobEncryption_StoresEncrypted_DecryptsOnRetrieval`; keine Ausführung in diesem Quellenabgleich nachgewiesen.
 
 #### Vector Metadata Encryption (`http_server.cpp::handleVectorBatchInsert`)
 - **Konfiguration**: `config:encryption_schema` → `{collections: {name: {encryption: {enabled: true, fields: [...]}}}}`
@@ -61,14 +86,18 @@
   - Prüft monostate plaintext, `_enc` flag, `_encrypted` JSON mit iv/tag/ciphertext
 
 #### Lazy Re-Encryption (`content_manager.cpp::getContentBlob`)
-- **Trigger**: Beim Lesen eines Content Blobs wird `blob.key_version` mit `latest_version` verglichen
+- **Trigger**: Beim Lesen eines Content Blobs wird `blob.key_version` mit `latest_version` verglichen. Für den Standard-`content_blob`-Key liefert `PKIKeyProvider` für den abgeleiteten Nicht-DEK-Key Version 1; angeforderte Nicht-DEK-Versionen werden ignoriert. Der Vergleich ist daher kein Nachweis einer Rotationserkennung.
 - **Ablauf**:
   1. Entschlüssle mit alter Version
   2. Falls `blob.key_version < latest_version`: Re-encrypt mit neuem Key
   3. Speichere aktualisierte Version transparent
   4. Log: "Content blob {id} successfully re-encrypted to version {v}"
-- **Test**: `test_http_content.cpp::BlobLazyReencryption_UpgradesKeyVersionOnRead`
-  - Hinweis: Vollständige Validierung benötigt KeyProvider-Mock für echte Rotation
+- **Testquelle**: `tests/network/test_http_content.cpp::BlobLazyReencryption_UpgradesKeyVersionOnRead` simuliert keine tatsächliche DEK-Rotation und erwartet dieselbe Version; ein erfolgreicher Upgrade-Test ist nicht belegt.
+
+Die Metadaten schreiben verschlüsselte Werte unter `extracted_metadata.__enc_meta`,
+während der Leser ein top-level `_encrypted_meta` erwartet. Eine erfolgreiche
+Metadaten-Rundreise ist dadurch nicht nachgewiesen. Die Datei
+`tests/test_vector_metadata_encryption_edge_cases.cpp` ist ein deaktivierter Stub.
 
 ---
 

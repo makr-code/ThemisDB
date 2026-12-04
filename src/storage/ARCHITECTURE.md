@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-03"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -157,10 +157,13 @@ The transaction wrapper now exposes `rollbackWithStatus()` so callers can
 distinguish a confirmed RocksDB rollback from inactive state or cleanup error;
 the compatibility `rollback()` method intentionally discards that outcome.
 Local manager sessions publish rollback as successful only after that status is
-confirmed. Direct-value transactions from `TransactionManager::begin()` remain
-outside manager counter/recovery publication, and no deterministic RocksDB
-rollback-failure test is currently available; see the
-[transaction roadmap](../transaction/ROADMAP.md).
+confirmed. A non-OK RocksDB rollback status leaves the wrapper in
+`RollbackPending`: ordinary operations are disabled and callers may retry
+rollback. A real prepared-transaction WAL append failure test verifies this
+low-level retry and confirms the entity remains absent. Manager-owned sessions
+still do not expose a retry after uncertain cleanup, and direct-value
+transactions from `TransactionManager::begin()` remain outside manager
+counter/recovery publication; see the [transaction roadmap](../transaction/ROADMAP.md).
 
 `WriteBatchWrapper::commit` and `WriteBatchWithIndexWrapper::commit` acquire
 `graph_write_mutex_` before the RocksDB write, including for non-graph keys;

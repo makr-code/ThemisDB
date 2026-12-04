@@ -1,11 +1,11 @@
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-11-19
+**Last Updated:** 2026-12-03
 **Status:** active
 **Source level:** Level 1 — `src/content/`
 **SOT domain:** `module-behavior`
-**Canonical source references:** [manager API](../../include/content/content_manager.h), [manager implementation](content_manager.cpp), [server manager setup](../server/http_server.cpp), [module architecture](ARCHITECTURE.md), [processor API](../../include/content/content_processor.h)
-**Related milestone:** DOC-WEEKLY-2026-44
+**Canonical source references:** [manager API](../../include/content/content_manager.h), [manager implementation](content_manager.cpp), [server manager setup](../server/http_server.cpp), [route authorization policy](../../include/server/route_auth_policy.inc), [module architecture](ARCHITECTURE.md), [processor API](../../include/content/content_processor.h)
+**Related milestone:** DOC-WEEKLY-2026-49
 **AI_Used:** true
 **AI_Models:** unknown
 **AI_Contributor:** GitHub Copilot
@@ -86,6 +86,12 @@ Out of scope:
 - large/complex payload behavior depends on configured limits and pipeline settings.
 - degraded processor dependencies produce structured runtime failure behavior.
 
+> **Authorization boundary:** HTTP `data:read`/`data:write` scopes authorize content
+> routes, not per-document or tenant visibility. The traced manager lookup uses a
+> global `content:<id>` key and receives no tenant/document policy; trusted retrieval
+> at this boundary remains unresolved. See the [API contract](API.md#server-route-authorization-is-not-document-authorization)
+> and [`route_auth_policy.inc`](../../include/server/route_auth_policy.inc).
+
 ## Installation
 
 The content module is built as part of ThemisDB; this directory does not define a
@@ -100,7 +106,7 @@ The public-header overview contains caller examples; the [API contract](API.md) 
 result and failure semantics. In particular, inspect ingestion stage outcomes and do not
 assume every public format processor is dispatched by `ContentManager`.
 
-## Current ContentManager integration boundary (source-checked 2026-10-31)
+## Current ContentManager integration boundary (source-checked 2026-12-03)
 
 The public processor inventory is not a map of direct `ContentManager` dispatch. In the
 current `content_manager.cpp`, `ingestRawBlob()` directly uses `HtmlProcessor` for
@@ -111,10 +117,14 @@ selected line-oriented text formats separately and sends other formats through b
 buffering to the raw-blob path.
 
 The manager implementation has no direct calls to the PDF, Office, image, audio, video,
-CAD, or geospatial processor classes. `src/server/http_server.cpp` registers a
-`TextProcessor`, but the raw-blob path's category registry does not establish that this
-processor handles every text MIME type. Public headers and standalone implementations do
-not by themselves establish complete manager/server integration.
+CAD, or geospatial processor classes. The production server constructs `ContentManager`
+with storage, index, and encryption dependencies and registers only `TextProcessor`
+(`src/server/http_server.cpp`, lines 1055–1085); its `ContentApiHandler` receives
+`nullptr` for the separate processor argument (lines 1498–1503). The trace shows no
+optional embedding, malware, or dedup processors injected into that server path.
+Moreover, the raw-blob path's category registry does not establish that the registered
+text processor handles every text MIME type. Processor inventory and available API
+surfaces are not proof of production wiring or end-to-end support.
 **TODO:** trace the caller/server/plugin paths for those processors before making
 end-to-end extraction claims. Until then, treat that integration as unverified.
 

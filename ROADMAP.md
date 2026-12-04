@@ -1133,7 +1133,7 @@ production baselines.
   - [x] CMT-7504-04: Linkset validation framework evidenced; full CI automation deferred to Wave-D (non-blocking)
   - [x] CMT-7505-03/04: 27 test files registered; gap-to-test coverage correlation framework complete; execution evidence in `src/content/CMT-7505-TEST_COVERAGE_CORRELATION.md`
   - [x] CMT-7506: GA sign-off section populated at `docs/governance/GA_PROMOTION_SIGN_OFF.md` §8.1; two-reviewer approval pending (scheduled with Release Lead)
-  - **Status:** Content non-blocking for Wave-D/GA — see `src/content/CMT-PHASES_2-4_IMPLEMENTATION_SUMMARY.md`
+  - **Status:** Historical Batch 5 bookkeeping recorded content as non-blocking for Wave-D/GA; this does not establish current production wiring, tenant/document authorization, or current GA/release evidence. See the current [content roadmap](src/content/ROADMAP.md) and `src/content/CMT-PHASES_2-4_IMPLEMENTATION_SUMMARY.md`.
 - [~] **Batch E — Phase 3 Enforcement Deployment** (Target: 2026-10 Q4, core implementation 2026-08-10)
   - [x] Validation scripts (Tier 0/Tier 1 gates): `.github/scripts/tier0_gate_validator.py`, `.github/scripts/tier1_gate_escalator.py`, `.github/scripts/waiver_validator.py` (1,200+ lines)
   - [x] GitHub Actions workflows: `12-governance_merge-gate-enforcer.yml`, `12-governance_waiver-expiration-check.yml`, `12-governance_gate-audit-summary.yml` (820+ lines)

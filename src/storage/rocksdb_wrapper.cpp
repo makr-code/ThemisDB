@@ -1870,7 +1870,8 @@ RocksDBWrapper::TransactionWrapper::~TransactionWrapper() {
     // Always attempt cleanup regardless of state
     if (txn_) {
         try {
-            if (state_ == State::Active && db_ && db_->getRawDB()) {
+            if ((state_ == State::Active || state_ == State::RollbackPending) &&
+                db_ && db_->getRawDB()) {
                 THEMIS_WARN("Transaction not committed or rolled back - auto-rolling back");
                 txn_->Rollback();
             }
@@ -2158,7 +2159,7 @@ void RocksDBWrapper::TransactionWrapper::rollback() {
 }
 
 bool RocksDBWrapper::TransactionWrapper::rollbackWithStatus() {
-    if (!txn_ || state_ != State::Active) {
+    if (!txn_ || (state_ != State::Active && state_ != State::RollbackPending)) {
       return false;
     }
     
@@ -2166,7 +2167,7 @@ bool RocksDBWrapper::TransactionWrapper::rollbackWithStatus() {
         const rocksdb::Status status = txn_->Rollback();
         if (!status.ok()) {
             THEMIS_ERROR("Transaction rollback failed: {}", status.ToString());
-            state_ = State::CreationFailed;
+            state_ = State::RollbackPending;
             return false;
         }
         state_ = State::Rolledback;
@@ -2174,11 +2175,11 @@ bool RocksDBWrapper::TransactionWrapper::rollbackWithStatus() {
         return true;
     } catch (const std::exception& e) {
         THEMIS_ERROR("Exception during transaction rollback: {}", e.what());
-        state_ = State::CreationFailed;
+        state_ = State::RollbackPending;
         return false;
     } catch (...) {
         THEMIS_ERROR("Unknown exception during transaction rollback");
-        state_ = State::CreationFailed;
+        state_ = State::RollbackPending;
         return false;
     }
 }

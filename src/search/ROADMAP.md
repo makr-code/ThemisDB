@@ -66,7 +66,7 @@ implementation; release status must be taken from root [`ROADMAP.md`](../../ROAD
   in-process and uses a test LLM client; no test execution evidence is present
   in the review trace. Evidence: `tests/search/CMakeLists.txt`,
   `tests/search/test_layered_retrieval_integration_phase4.cpp`.
-- Developer LLM Wiki freshness was not checked or synchronized in this review;
+- The Developer LLM Wiki status was inspected: `WIKI_STATUS.json` reports `generated_at: 2026-12-02T16:59:33Z`, `full_sync`, and 9,617 sources; this does not assert current freshness, and wiki artifacts were not regenerated. in this review;
   generated wiki artifacts are not claimed as updated.
 
 ### QRY-07 timeout and cancellation status (2026-12-01)

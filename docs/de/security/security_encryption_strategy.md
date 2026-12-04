@@ -1,4 +1,26 @@
-# Verschlüsselungsstrategie für ThemisDB (E2E On-Premise)
+---
+Author: "ThemisDB Security Team"
+Created: "2025-12-22"
+Last Updated: "2026-12-03"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "themisdb-doc-orchestrator; GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+Source_Level: "level4"
+SOT_Domain: "security"
+Canonical_References:
+  - "../../../src/security/ARCHITECTURE.md"
+  - "../../../src/security/pki_key_provider.cpp"
+  - "../../../src/server/http_server.cpp"
+  - "../../../src/utils/pki_client.cpp"
+Related_Milestone: "DOC-WEEKLY-2026-W49"
+---
+
+Exact model backend not verifiable from final document text alone.
+
+# Verschlüsselungsstrategie für ThemisDB
 
 **Stand:** 6. April 2026  
 **Version:** 1.0.0  
@@ -9,25 +31,38 @@
 
 - [📋 Executive Summary](#executive-summary)
 - [🏗️ Architektur-Übersicht](#1-architektur-übersicht)
-- [🔑 PKI-Integration](#2-pki-integration-vcc-pki)
+- [🔑 Lokaler Key-Pfad und Audit-Signing](#2-lokaler-key-pfad-und-separates-audit-signing)
 - [👤 User-Context](#3-user-context-integration-vcc-user)
 - [💾 Datenmodell-Verschlüsselung](#4-datenmodell-spezifische-verschlüsselung)
-- [💡 Best Practices](#best-practices)
-- [🔧 Troubleshooting](#troubleshooting)
-- [📚 Siehe auch](#siehe-auch)
-- [📝 Changelog](#änderungsverlauf)
+- [Implementierungsplan](#5-implementierungsplan)
+- [Konfiguration](#6-konfiguration)
+- [Security Best-Practices](#7-security-best-practices)
+- [Zusammenfassung](#8-zusammenfassung)
 
 
 ## Executive Summary
 
-**Ziel:** End-to-End-Verschlüsselung für sensible Daten in ThemisDB mit on-premise PKI-basiertem Key-Management unter Nutzung des VCC-PKI-Systems (`c:\vcc\pki`) und VCC-User-Systems (`c:\vcc\user`).
+**Ziel:** Strategie und Quellverhalten zur Verschlüsselung sensibler Daten in
+ThemisDB. Der hier geprüfte HTTP-Key-Pfad ist lokal (RocksDB/OpenSSL/HKDF);
+eine VCC-PKI-Key-Authority ist dafür nicht belegt.
 
 **Kernprinzipien:**
 - 🔓 **Metadaten sichtbar**: Indexstrukturen, PKs, Timestamps, Kategorien bleiben unverschlüsselt für Query-Performance
-- 🔐 **Daten verschlüsselt**: Graph-Properties, Relational-Fields, Content-Blobs, Vector-Embeddings verschlüsselt at-rest
-- 🔑 **PKI-basiert**: Integration mit VCC-PKI für Zertifikat-basierte Schlüsselableitung
+- 🔐 **Verschlüsselungsziele**: Graph-Properties, Relational-Fields, Content-Blobs und Vector-Metadaten sind mögliche Schutzbereiche; tatsächliche persistierte Kopien und Abdeckung sind pfadabhängig und nicht pauschal vollständig.
+- 🔑 **Lokaler Key-Pfad im HTTP-Host**: `PKIKeyProvider` persistiert IKM und gewrappte DEKs in RocksDB; ein externer PKI/Vault/HSM-Key-Authority-Pfad ist dort nicht verdrahtet
 - 👤 **User-Context**: Per-User-Verschlüsselung via VCC-User-System (JWT-Propagation)
 - 🚫 **Zero-Knowledge**: Ohne korrekten Schlüssel keine Datenrekonstruktion möglich
+
+> **Quellenabgleich (2026-12-03):** Die obigen Aussagen zu Datenabdeckung,
+> User-Kontext und Zero-Knowledge sind Strategie-/Scope-Aussagen, keine
+> pauschale Produktionsgarantie. Benchmark- und Testangaben weiter unten sind
+> historische Inventare, keine in diesem Quellenabgleich ausgeführten Tests.
+> Im HTTP-Host wird `PKIKeyProvider` mit
+> leerem `PKIConfig` und einem `themis::utils::VCCPKIClient` konstruiert; der
+> Provider speichert den Client, ruft ihn aber für Schlüsseloperationen nicht
+> auf. Der separate HTTP-signing-Client dient `AuditLogger`, nicht als
+> Key-Authority. Siehe die source-first
+> [Security-Architektur](../../../src/security/ARCHITECTURE.md#field-encryption-provider-and-consumer-contract).
 
 ---
 
@@ -57,79 +92,48 @@
 
 ---
 
-## 2. PKI-Integration (VCC-PKI)
+## 2. Lokaler Key-Pfad und separates Audit-Signing
 
-### 2.1 VCC-PKI System (`c:\vcc\pki`)
+### 2.1 Tatsächlicher Key-Pfad des HTTP-Hosts
 
-**Vorhandene Infrastruktur:**
-- **Root CA**: 10 Jahre Gültigkeit, 4096-bit RSA
-- **Intermediate CA**: 5 Jahre, signiert Service-Zertifikate
-- **Service Certificates**: Pro Service (veritas, covina, clara, themis)
-- **REST API**: `https://localhost:8443/api/v1` (FastAPI)
-- **mTLS**: Client-Zertifikat-basierte Authentifizierung (geplant)
+`HttpServer` konstruiert `PKIKeyProvider` mit RocksDB, Service-ID
+`"themisdb"` und `std::make_shared<themis::utils::VCCPKIClient>(
+themis::utils::PKIConfig{})`. Diese Konfiguration ist leer. Der Provider
+speichert den Client nur in `pki_`; seine Schlüsseloperationen rufen ihn nicht
+auf. Für diesen Host-Pfad ist die Key-Authority lokal:
 
-**Nutzung für ThemisDB:**
-```
-Root CA (VCC Root CA)
- └── Intermediate CA (VCC Intermediate CA)
-      ├── Service Cert: themis-db.vcc.local
-      └── Data Encryption Key (DEK) Wrapping Cert
-```
+1. Zufälliges IKM wird unter `kek:ikm:{service_id}` in RocksDB gespeichert.
+2. Der KEK wird mit HKDF aus diesem IKM und der Service-ID abgeleitet.
+3. Zufällige DEKs werden mit AES-256-GCM gewrappt und als
+   `dek:encrypted:v{version}` in RocksDB gespeichert.
+4. Feldschlüssel werden per HKDF aus dem aktuellen DEK abgeleitet.
 
-### 2.2 Key-Hierarchie
+Diese Ableitung bezieht den Schlüssel nicht aus einem Zertifikat, Vault oder
+HSM. Quellen: [`HttpServer`](../../../src/server/http_server.cpp#L1049),
+[`PKIKeyProvider`](../../../src/security/pki_key_provider.cpp#L58),
+[IKM/KEK](../../../src/security/pki_key_provider.cpp#L174),
+[DEK](../../../src/security/pki_key_provider.cpp#L231) und
+[Feldschlüssel](../../../src/security/pki_key_provider.cpp#L363).
 
-**3-Tier Key-Architektur:**
+### 2.2 Separater Remote-Signing-Pfad für Audit
 
-```
-┌─────────────────────────────────────────┐
-└──────────────┬──────────────────────────┘
-               │ verschlüsselt
-               ▼
-│  DEK (Data Encryption Key)              │
-│  - AES-256-GCM Master-Key               │
-│  - Pro Datenbank/Tenant                 │
-│  - Gespeichert verschlüsselt in DB      │
-│  - Rotierbar ohne Daten-Re-Encryption   │
-└──────────────┬──────────────────────────┘
-│  - Aus JWT-Token + DEK abgeleitet       │
-│  - HKDF mit User-ID als Context         │
-│  - Ephemeral (nur In-Memory)            │
-└─────────────────────────────────────────┘
-               │ verschlüsselt
-               ▼
-        [Sensitive Data]
-```
+Der HTTP-Host konfiguriert separat `themis::utils::VCCPKIClient` aus
+`THEMIS_PKI_ENDPOINT`, `THEMIS_PKI_CERT`, `THEMIS_PKI_KEY`,
+`THEMIS_PKI_KEY_PASSPHRASE` und `THEMIS_PKI_SIG_ALG` und übergibt ihn an
+`AuditLogger` und `AuditApiHandler`; er wird nicht an `PKIKeyProvider`
+übergeben ([Setup](../../../src/server/http_server.cpp#L1151)). Der
+`/sign`-Aufruf hängt `/sign` an den Endpoint, verwendet ein festes Timeout von
+fünf Sekunden und wertet die Signatur-JSON aus, ohne zuvor den HTTP-Status zu
+prüfen. Bei CURL-Fehlern fällt der Quellpfad auf lokale RSA-Signierung zurück,
+wenn ein lokaler Schlüssel verfügbar ist
+([Signierpfad](../../../src/utils/pki_client.cpp#L669)).
 
-**Key-Derivation (aktuelle Implementierung inkl. persistenter KEK-Ableitung & Group-DEKs):**
-```cpp
-// 1. Persistentes IKM für KEK (einmalig erzeugt, hex in RocksDB gespeichert)
-auto ikm = get_or_create_hex("kek:ikm:{service_id}", 32);
-KEK = HKDF_SHA256(
-  salt = "",                       // leer
-  ikm  = ikm,                       // 32 Byte zufällig
-  info = "KEK derivation:" + service_id
-); // 32 Byte
-
-// 2. DEK laden/erstellen (AES-256, GCM-verschlüsselt mit KEK)
-auto enc_dek = storage->get("dek:encrypted:v1");
-if (!enc_dek) {
-  DEK = random_bytes(32);
-  Blob b = AES_GCM_Encrypt(DEK, KEK); // {iv(12), ct, tag(16)} → JSON oder Binär
-  storage->put("dek:encrypted:v1", b.to_json());
-} else {
-  Blob b = Blob::from_json(enc_dek);
-  DEK = AES_GCM_Decrypt(b, KEK);
-}
-
-// 3. Group-DEK (Mehrparteienzugriff)
-// key:group:{group}:v{n} => nonce||ciphertext||tag (KEK-wrap)
-auto group_DEK = get_or_create_group_dek("hr_team"); // AES-256
-
-// 4. Feldschlüssel je nach Kontext (user oder group)
-user_id = claims.sub;
-auto field_key_user = HKDF_SHA256(DEK, user_id, "field:" + field_name);
-auto field_key_group = HKDF_SHA256(group_DEK, "", "field:" + field_name);
-```
+`themis::utils::VCCPKIClient` (`include/utils/pki_client.h`) und
+`themis::VCCPKIClient` (`include/security/vcc_pki_client.h`) sind getrennte
+Typen. Der zweite ist ein Zertifikatsdienst-Client mit HTTPS/mTLS/CA-
+Verifikations-Konstruktionsoptionen; er ist nicht an `PKIKeyProvider`
+angeschlossen. Diese Aussagen stammen aus Quelltextsichtung; ein Laufzeit-
+TLS-/Transporttest wurde nicht durchgeführt.
 
 #### 2.3 Group-DEKs (Mehrparteienzugriff)
 - Pro Gruppe (`hr_team`, `finance_dept`, …) existiert ein eigener 256-bit DEK.
@@ -391,37 +395,22 @@ vector_entity.setField("metadata_encrypted", enc_meta);     // 🔐 ENCRYPTED
 
 ## 5. Implementierungsplan
 
-### 5.1 Phase 1: PKI-Integration (Week 1)
+### 5.1 Phase 1: lokaler PKIKeyProvider und separater Audit-Signing-Client
 
-**Tasks:**
-1. ✅ Bereits vorhanden: `FieldEncryption`, `KeyProvider`, `EncryptedBlob`
-2. ✅ `PKIKeyProvider` IMPLEMENTIERT:
-   ```cpp
-   class PKIKeyProvider : public KeyProvider {
-   public:
-     PKIKeyProvider(std::shared_ptr<utils::VCCPKIClient> pki,
-            std::shared_ptr<themis::RocksDBWrapper> db,
-            const std::string& service_id);
-     std::vector<uint8_t> getKey(const std::string& key_id, uint32_t version = 0) override;
-     uint32_t rotateKey(const std::string& key_id) override; // inkl. DEK-Rotation
-   private:
-     // KEK via HKDF aus Service-Zertifikat/ID, DEK AES-256-GCM-verschlüsselt in RocksDB
-     std::vector<uint8_t> kek_;
-     std::unordered_map<uint32_t, std::vector<uint8_t>> dek_cache_;
-   };
-   ```
+`PKIKeyProvider` wird im HTTP-Host mit RocksDB und einem
+`themis::utils::VCCPKIClient` aus leerem `PKIConfig` konstruiert. Er speichert
+den Client, verwendet ihn aber nicht für Key-Operationen: IKM und DEKs werden
+lokal verwaltet. Der HTTP-Host konfiguriert separat einen
+`themis::utils::VCCPKIClient` mit `THEMIS_PKI_ENDPOINT`, `THEMIS_PKI_CERT`,
+`THEMIS_PKI_KEY`, `THEMIS_PKI_KEY_PASSPHRASE` und `THEMIS_PKI_SIG_ALG` und
+übergibt ihn an `AuditLogger`, nicht an den Key-Provider.
 
-3. 🟡 `VCCPKIClient` PARTIAL (lokal sign/verify, REST pending):
-   ```cpp
-   struct PKIConfig { std::string service_id, endpoint, cert_path, key_path; };
-   class VCCPKIClient {
-   public:
-     explicit VCCPKIClient(PKIConfig cfg);
-     SignatureResult signHash(const std::vector<uint8_t>& sha256) const;   // OpenSSL RSA, Stub-Fallback
-     bool verifyHash(const std::vector<uint8_t>& sha256, const SignatureResult& sig) const;
-     // TODO: REST-Calls gegen https://localhost:8443/api/v1 (mTLS, Fehlercodes)
-   };
-   ```
+Die separaten Typen `themis::utils::VCCPKIClient` und
+`themis::VCCPKIClient` (Zertifikatsdienst-Client) sind nicht austauschbar.
+Die dokumentierten HTTPS/mTLS/CA-Konstruktionsoptionen des zweiten Typs
+belegen keine Integration mit `PKIKeyProvider`. Details und Quellen stehen in
+der [PKI-Architekturseite](security_pki_architecture.md) und der kanonischen
+[Security-Modularchitektur](../../../src/security/ARCHITECTURE.md#field-encryption-provider-and-consumer-contract).
 
 ### 5.2 Phase 2: User-Context (Week 2)
 
@@ -543,11 +532,12 @@ Klartextfeld wird entfernt oder als `null` gesetzt. Query-Pfade prüfen das `_en
 
 ### 7.1 Key-Management
 
-✅ **DO:**
-- KEK aus PKI-Zertifikat ableiten (Hardware-backed wenn möglich)
-- DEK verschlüsselt in DB speichern
-- User-Keys nur in-memory halten (ephemeral)
-- Key-Rotation alle 90 Tage (DEK), Zertifikat-Erneuerung jährlich
+Die folgende Implementierungsaussage gilt für den geprüften HTTP-Host: KEK
+aus lokal persistentem IKM, lokal erzeugte DEKs AES-256-GCM-gewrappt in
+RocksDB, Feldschlüssel per HKDF. Zertifikatserneuerung ist in diesem Pfad
+keine KEK-Rotation. Eine aktive DEK-Version nach Neustart wird nicht
+wiederhergestellt; Rotationstermine und Retention müssen als Betriebsrichtlinie
+separat festgelegt werden.
 
 ❌ **DON'T:**
 - Keys im Klartext in Config-Dateien
@@ -556,51 +546,19 @@ Klartextfeld wird entfernt oder als `null` gesetzt. Query-Pfade prüfen das `_en
 
 ### 7.2 Audit-Logging
 
-**Encrypt-then-Sign für sensible Logs (SAGA, AUDIT):**
-
-- Canonical JSON erzeugen (stabile Key-Order, UTF-8)
-- Mit täglichem LEK (Log Encryption Key) via AES-256-GCM verschlüsseln
-- Hash über den Ciphertext bilden (SHA-256)
-- PKI-Signatur über den Ciphertext-Hash (VCC-PKI)
-- Persistieren: Ciphertext + iv + tag + lek_id + Signatur + Zert-Metadaten
-- Optional redaktierte Kurzform in stdout/file loggen (kein Klartext)
-
-Konfiguration siehe Governance (`config/governance.yaml`):
-- `saga_signing.encrypt_then_sign: true`
-- `saga_signing.categories.encrypt_before_sign: [SAGA, AUDIT]`
-- `log_encryption.encrypt_categories: [SAGA, AUDIT]`
-- `log_encryption.aad_fields: [log_id, category, timestamp]`
-
-LEK-Handling (täglich rotierend):
-1) KEK aus PKI-Zertifikat per HKDF → KEK(date)
-2) Zufälliger 256-bit LEK generiert → LEK(date)
-3) LEK verschlüsselt mit KEK(date) in RocksDB abgelegt
-
-**Log jede Verschlüsselungs-/Entschlüsselungs-Operation:**
-```json
-{
-  "timestamp": "2025-10-31T10:00:00Z",
-  "operation": "decrypt",
-  "user_id": "user123",
-  "field": "content.blob:abc123",
-  "success": true,
-  "ip": "192.168.1.50"
-}
-```
+Der hier geprüfte HTTP-Quellpfad konfiguriert einen separaten
+`themis::utils::VCCPKIClient` für `AuditLogger` und `AuditApiHandler`.
+Diese Beobachtung bestätigt keine tägliche LEK-Rotation, die unten früher
+beschriebene Zertifikat-KEK-Ableitung oder ein vollständiges
+Encrypt-then-Sign-Protokoll. Siehe die
+[PKI-Architekturseite](security_pki_architecture.md#audit-signierung-separat-konfigurierter-http-client).
 
 ### 7.3 Zero-Knowledge-Compliance
 
-**Verification:**
-```bash
-# Backup ohne Keys erstellen
-rocksdb_dump --db=/data/themis > backup.sst
-
-# Ohne DEK: Daten unlesbar
-strings backup.sst | grep "alice@example.com"  # → Gibberish
-
-# Mit DEK: Daten lesbar
-themis-decrypt --dek-file=dek.bin --input=backup.sst | grep "alice@"  # → alice@example.com
-```
+„Zero Knowledge“ ist hier kein durch diesen Quellenabgleich verifiziertes
+Deployment- oder Backup-Versprechen. Eine überprüfbare Aussage benötigt
+vollständige Persistenzabdeckung, Schlüssel-/Restore-Vertrag und ausgeführte
+Backup-/Restore-Tests; diese wurden hier nicht durchgeführt.
 
 ---
 
@@ -608,8 +566,9 @@ themis-decrypt --dek-file=dek.bin --input=backup.sst | grep "alice@"  # → alic
 
 | Feature | Status | Technologie | Nutzen |
 |---------|--------|-------------|--------|
-| **PKI-Integration** | ✅ Implementiert | VCC-PKI (c:\vcc\pki) | Persistentes IKM + KEK/DEK-Handling via PKIKeyProvider |
-| **User-/Group-Context** | ✅ Implementiert | VCC-User JWT (c:\vcc\user) | RS256+JWKS + JWT Claims (sub/groups) + Group-DEKs |
+| **PKIKeyProvider-Key-Authority im HTTP-Host** | ✅ Quellpfad lokal | RocksDB + OpenSSL/HKDF | Persistiertes IKM, lokal gewrappte DEKs; kein Remote-PKI/Vault/HSM-Key-Source |
+| **Audit-Signing-Client** | ⚠️ Separater Pfad | utils `VCCPKIClient` | Remote-Signing-Konfiguration wird an `AuditLogger`, nicht an `PKIKeyProvider`, übergeben |
+| **User-/Group-Context** | Nicht durch diesen Trace belegt | VCC-User/JWT | Keine Aussage über Remote-Key-Authority oder vollständige Verschlüsselungsabdeckung |
 | **JWT Claims Extraction** | ✅ Implementiert | AuthResult.groups, extractAuthContext() | User-ID + Groups aus Token für HKDF-Kontext |
 | **Schema-Management-API** | ✅ Implementiert | GET/PUT /config/encryption-schema | REST API für Schema-CRUD mit Validierung |
 | **Schema-based Auto-Enc (Write)** | ✅ Implementiert | Config-driven (handlePutEntity) | Alle BaseEntity::Value-Typen unterstützt |
@@ -617,13 +576,12 @@ themis-decrypt --dek-file=dek.bin --input=backup.sst | grep "alice@"  # → alic
 | **Complex Type Support** | ✅ Implementiert | vector<float>, vector<uint8_t>, nested JSON | JSON-Serialisierung + Heuristik-Deserialisierung |
 | **Graph-Encryption** | ✅ Implementiert | Schema-driven via handlePutEntity | Edge-Properties über normale Entity-Encryption (collections.edges config) |
 | **QueryEngine Integration** | ✅ Implementiert | HTTP-Layer Decryption | Entschlüsselung nach Index-Scan im HTTP-Handler (handleGetEntity/handleQuery) |
-| **Content-Encryption** | ✅ Implementiert | AES-256-GCM + HKDF per-user | Blob-Verschlüsselung mit user_context, "anonymous" Fallback |
+| **Content-Encryption** | Pfadabhängig/optional | AES-256-GCM + HKDF | Blob-Pfad ist optional; keine vollständige Abdeckung aller Content-Kopien belegt |
 | **Vector-Metadata-Enc** | ✅ Implementiert | Schema-driven batch_insert | Metadata-Felder (excl. Embedding) verschlüsselt, native BaseEntity |
-| **Lazy Re-Encryption** | ✅ Implementiert | Read-time key upgrade | Content Blobs auto-upgrade zu neuester key_version bei GET |
+| **Lazy Re-Encryption** | Nicht als erfolgreicher Ablauf belegt | Versionsvergleich im Content-Pfad | Standard-abgeleiteter `content_blob`-Key meldet Version 1; Rotationserkennung/Upgrade nicht belegt |
 | **Key Rotation** | 🟡 DESIGN | Lazy Re-Encryption (Write-Back on Read) | Dokumentiert in key_rotation_strategy.md, full impl pending |
-| **Performance Benchmarks** | ✅ Implementiert | 6 Benchmarks in bench_encryption.cpp | HKDF, Single/Multi-Field, Embeddings - Alle Tests PASS |
-| **E2E Integration Tests** | ✅ Implementiert | 10 Test-Szenarien in test_encryption_e2e.cpp | Multi-User, Groups, Rotation, Complex Types - Alle 10/10 PASS |
-| **Audit-Logging** | ✅ Implementiert | Encrypt-then-Sign (AES-256-GCM + PKI) | Compliance & Forensics |
+| **Performance Benchmarks** | Ausführung nicht belegt | `bench_encryption.cpp` (historische Referenz) | Resultate wurden in diesem Quellenabgleich nicht verifiziert |
+| **E2E Integration Tests** | Ausführung nicht belegt | `test_encryption_e2e.cpp` (historische Referenz) | Keine Laufzeitausführung oder Pass-Rate durch diesen Trace behauptet |
 
 **Implementierungsdetails Schema-based Encryption:**
 - **Schreibpfad (`handlePutEntity`)**: 
@@ -704,8 +662,8 @@ Umfassende Testsuite mit 10 Szenarien:
 - Performance-Assertions: >1000 ops/sec für Bulk-Operationen
 
 **Nächste Schritte (Produktion):**
-1. ✅ **Benchmarks ausführen**: `./build/bench_encryption --benchmark_filter="Schema"` → Validierung <1ms Target
-2. ✅ **E2E Tests ausführen**: `./build/themis_tests --gtest_filter="EncryptionE2E.*"` → Alle 10 Tests grün
+1. [ ] **Benchmarks ausführen**: `./build/bench_encryption --benchmark_filter="Schema"` → Zielwerte messen und Ergebnisse dokumentieren
+2. [ ] **E2E Tests ausführen**: `./build/themis_tests --gtest_filter="EncryptionE2E.*"` → Ausführung und Resultate dokumentieren; hier nicht ausgeführt
 3. **Performance-Tuning**: Falls Overhead >10%, SIMD-Optimierung für AES-GCM prüfen
 4. **Production Deployment**: Encryption-Schema aktivieren für Pilot-Collections
 5. **Monitoring**: Latenz-Metriken für Encrypt/Decrypt Operations (Prometheus/Grafana)

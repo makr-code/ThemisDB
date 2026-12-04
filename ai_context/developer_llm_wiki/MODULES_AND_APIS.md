@@ -59,6 +59,53 @@ enabled-transport qualification. Scope provisioning, public exceptions and
 remaining boundaries: [server authorization matrix](../../src/server/AUTHORIZATION_MATRIX.md).
 Measured 70/60 coverage and runtime CI acceptance remain unverified until run.
 
+### Content server ingress and processor wiring (2026-12-03)
+
+Content HTTP `data:read`/`data:write` route scopes authorize the operation, not
+per-document or tenant visibility. The traced `ContentManager` retrieval uses
+global `content:<id>` keys and receives no tenant/document policy, leaving trusted
+retrieval at this boundary unresolved. Server composition registers only
+`TextProcessor`; the separate `ContentApiHandler` processor argument is `nullptr`.
+Processor inventory/API availability is not evidence of production wiring for
+optional embedding, malware, or dedup processing. See the
+[content API contract](../../src/content/API.md#server-route-authorization-is-not-document-authorization),
+[server route policy](../../include/server/route_auth_policy.inc),
+[server setup](../../src/server/http_server.cpp), and
+[content roadmap](../../src/content/ROADMAP.md). This curated note does not claim
+generated wiki synchronization or release/GA acceptance.
+
+### Content field-encryption trace (2026-12-03)
+
+The production HTTP host injects a shared `FieldEncryption` into `ContentManager`,
+but content blob encryption remains configuration-dependent and source-level
+encryption failure falls through to writing original bytes. The option does not
+cover chunk JSON/text, full-text/vector-index copies, or chunk-ID lists. Metadata
+writer/reader key shapes differ; default `content_blob` key versioning does not
+establish DEK-rotation readability, and non-DEK delete is cache-only rather than
+durable revocation. These are source findings, not executed reproductions or an
+algorithm flaw. No runtime tests were run in this trace: the lazy-rotation test
+does not rotate keys and the metadata edge-case file is a disabled stub.
+See the canonical [content architecture](../../src/content/ARCHITECTURE.md#field-encryption-boundary-source-review-2026-12-03),
+[content API contract](../../src/content/API.md#content-encryption-is-optional-and-does-not-cover-all-persisted-copies),
+[security architecture](../../src/security/ARCHITECTURE.md#field-encryption-provider-and-consumer-contract),
+and [security roadmap](../../src/security/ROADMAP.md). This is curated
+`ai_context` content only; generated wiki artifacts were not synchronized.
+
+### Security PKI key authority and rotation trace (2026-12-03)
+
+The production HTTP host passes `PKIKeyProvider` an empty-config
+`themis::utils::VCCPKIClient`; the provider stores but does not call it. Its
+traced key authority is local RocksDB/OpenSSL handling: persisted random IKM,
+wrapped local DEKs, and field keys derived from the current DEK. The separately
+configured audit-signing client reads `THEMIS_PKI_ENDPOINT/CERT/KEY/
+KEY_PASSPHRASE/SIG_ALG` and feeds `AuditLogger`, not the key provider. Active
+DEK version restoration after restart is not implemented by the traced
+constructor. Source review is not runtime TLS/test-pass evidence. See the
+[security architecture](../../src/security/ARCHITECTURE.md#field-encryption-provider-and-consumer-contract),
+[security roadmap](../../src/security/ROADMAP.md#in-progress), and
+[PKI signing implementation](../../src/utils/pki_client.cpp). This is curated
+`ai_context` content only; generated wiki artifacts were not synchronized.
+
 ### Observability HTTP metrics scrape (2026-12-03)
 
 The production `/metrics` handler composes provider snapshots rather than

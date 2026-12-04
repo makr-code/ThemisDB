@@ -5,7 +5,7 @@
 # Security Module Roadmap
 
 ## Current Status
-Production-grade security stack with transport/auth/access-control, encryption/key-management, auditing, and threat-detection components in active use.
+Security provides transport/auth/access-control, encryption/key-management, auditing, and threat-detection components. Component availability and selected host wiring do not establish complete data protection, runtime validation, or release sign-off for every consumer; see the source-backed [field-encryption contract](ARCHITECTURE.md#field-encryption-provider-and-consumer-contract).
 
 ## In Progress
 - [~] Security hardening wave Phase 2+3: cryptographic assurance, policy enforcement consistency, and operational resilience (Target: Q4 2026)
@@ -78,6 +78,10 @@ Production-grade security stack with transport/auth/access-control, encryption/k
   tests cover existing, absent, backend-read-error and malformed key records;
   absent or failed lookups make no key/metadata writes, and valid existing keys
   remain usable after reopen.
+
+- [ ] **Define version-aware derived-key rotation, revocation, and direct-helper contracts** (Target: v2.5.0). `PKIKeyProvider` reports non-DEK derived keys as version 1/ACTIVE, ignores requested non-DEK versions, and implements non-DEK deletion as cache removal; the derived key can be recreated. The content caller also uses `FieldEncryption::encryptWithKey()`/`decryptWithKey()`, which bypass the in-class runtime-license gate and operation metrics. Define explicit version retention/readability and revocation semantics for derived keys, durable/process-local cache invalidation expectations, and the intended license/metrics behavior of direct helpers. Acceptance: focused tests exercise old/new DEK readability across rotation, revoked/deleted-key behavior (including re-derivation), cache invalidation, and direct-helper license/metrics contracts; test results must be recorded from execution, not inferred from registration. Coordinate content-specific persisted copies and fail-closed write requirements with the [content roadmap](../content/ROADMAP.md).
+
+- [ ] **Define the PKIKeyProvider authority and active-DEK restart contract** (Target: v2.5.0). Decide explicitly whether field-encryption keys remain locally rooted in RocksDB or require a remote PKI authority; the current HTTP host passes an empty-config `themis::utils::VCCPKIClient`, which `PKIKeyProvider` stores but does not call. Also define and implement active-version persistence/restoration: `current_dek_version_` initializes to 1 after construction even when rotation has persisted newer DEKs. Acceptance: focused provider tests prove the configured key source, rotate to vN, reopen the provider, and read with the correct old/current version, including explicit failure behavior for missing/corrupt state. If remote PKI is required, the production path must make a real configured client call and tests must cover failure, timeout, and HTTP-status handling; if not required, record the local-authority decision and remove any implication that external PKI/Vault/HSM supplies these keys. Record test execution results separately; registration/build is not pass evidence.
 
 ## Planned Features
 

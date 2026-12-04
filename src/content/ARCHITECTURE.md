@@ -1,11 +1,11 @@
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-11-30
+**Last Updated:** 2026-12-03
 **Status:** active
 **Source level:** Level 1 — `src/content/`
 **SOT domain:** `module-behavior`
-**Canonical source references:** [manager API](../../include/content/content_manager.h), [manager implementation](content_manager.cpp), [server manager setup](../server/http_server.cpp), [processor-chain config](../../include/content/processor_chain_config.h), [streaming tests](../../tests/content/test_content_streaming_ingestion.cpp), [content test registration](../../tests/content/CMakeLists.txt)
-**Related milestone:** DOC-WEEKLY-2026-44
+**Canonical source references:** [manager API](../../include/content/content_manager.h), [manager implementation](content_manager.cpp), [server manager setup](../server/http_server.cpp), [PKI key provider](../security/pki_key_provider.cpp), [field encryption](../security/field_encryption.cpp), [HKDF cache](../../include/utils/hkdf_cache.h), [processor-chain config](../../include/content/processor_chain_config.h), [streaming tests](../../tests/content/test_content_streaming_ingestion.cpp), [content test registration](../../tests/content/CMakeLists.txt)
+**Related milestone:** DOC-WEEKLY-2026-49
 **AI_Used:** true
 **AI_Models:** unknown
 **AI_Contributor:** GitHub Copilot
@@ -15,7 +15,7 @@
 
 # Architecture - Content Module
 
-## Overview
+## Kontext
 
 The content module exposes raw-blob and stream ingestion, format processors, optional
 enrichment, and storage/index integration through `ContentManager`. Exact behavior depends
@@ -23,7 +23,13 @@ on the registered processor, configured stages, and optional build/runtime depen
 The flow below describes the current manager implementation; it is not a guarantee that
 every optional stage runs for every input.
 
-## Main Execution Planes
+## Komponenten
+
+`ContentManager` coordinates ingestion, persistence, and retrieval through supplied
+storage and index dependencies. `AsyncIngestionWorker` is a separate optional wrapper
+that owns its worker threads and queue; registered processors are owned by the manager.
+
+## Datenfluss
 
 1. Intake and routing
 - `ingestRawBlob()` validates a supplied filename; when MIME is omitted, it attempts
@@ -63,7 +69,7 @@ every optional stage runs for every input.
   wrapper around manager calls, not an ingestion thread pool owned by `ContentManager`.
 - A submitted stream is non-owning and must remain alive while the job processes it.
 
-## Core Contracts
+## Schnittstellen
 
 ### Provider / consumer boundary
 
@@ -163,6 +169,89 @@ coordinate with the existing index roadmap rather than invent a content-only
 guarantee. Actual ownership across concurrent writers, authorization/tenant
 scope of shared IDs and hashes, and runtime crash/fault behavior remain open.
 
+## Sequenz (kritischer Ablauf)
+
+```mermaid
+flowchart LR
+  subgraph server["src/server — HTTP host"]
+    host["HttpServer"]
+  end
+  subgraph security["src/security"]
+    provider["PKIKeyProvider"]
+    encryption["FieldEncryption"]
+  end
+  subgraph content["src/content"]
+    manager["ContentManager"]
+  end
+  host -->|"constructs with storage and VCCPKIClient"| provider
+  host -->|"constructs using provider"| encryption
+  provider -->|"provides key access to"| encryption
+  host -->|"passes shared instance"| manager
+```
+
+Kurzinterpretation: The traced HTTP-host construction/injection edges are shown;
+the diagram does not establish that encryption succeeds at runtime.
+
+### Field-encryption boundary (source review 2026-12-03)
+
+The production host constructs `PKIKeyProvider` with the shared storage, a
+`VCCPKIClient`, and namespace `"themisdb"`, constructs `FieldEncryption`, and
+passes that shared encryption instance to `ContentManager`
+([host setup](../server/http_server.cpp#L1048)). This is the traced content
+composition path; `SecurityLayerBuilder` in
+[`security_initialization.cpp`](../core/security_initialization.cpp#L138) is
+not the `ContentManager` host setup. This source review establishes wiring,
+not successful runtime encryption or decryption.
+
+Content encryption is optional and blob-only in the traced import path. With
+`config:content_encryption_schema` enabled and a provider present, the manager
+encrypts the blob and marks metadata encrypted only after that operation
+succeeds. If encryption throws, it logs a warning and continues to persist the
+original bytes; if no provider is present, it also stores the blob unchanged.
+Thus configured encryption is not fail-closed at this caller boundary,
+notwithstanding the security module's general error-handling contract.
+([blob write](content_manager.cpp#L1066), [security failure contract](../security/ARCHITECTURE.md#failure-domains-and-edge-cases))
+
+The encryption does not cover the related content copies: chunk JSON stores
+chunk text, the optional secondary full-text index stores text, vector entities
+include chunk text, and `content_chunks:<id>` stores the chunk-ID list. Their
+corresponding reads parse/return these records without field decryption.
+([chunk/index writes](content_manager.cpp#L1162),
+[chunk-list write](content_manager.cpp#L1352),
+[chunk reads](content_manager.cpp#L1580))
+
+Metadata encryption is also not a demonstrated round trip. The writer places
+encrypted fields under `extracted_metadata.__enc_meta`, while the reader looks
+for a top-level `_encrypted_meta`; its per-field exception handling can leave
+the original field and allow import to continue. Source therefore does not
+establish that those fields are consistently encrypted or restored.
+([metadata write](content_manager.cpp#L1310),
+[metadata read](content_manager.cpp#L1424))
+
+The default blob key ID `content_blob` is a derived field key: the PKI provider
+ignores requested versions for non-DEK key IDs and reports version 1 for that
+key, while the content writer records that metadata version. DEK rotation
+changes the derived field key, but version 1 does not identify a retrievable
+old derived key; the lazy-rotation comparison consequently does not detect an
+older blob version. Metadata decryption separately requests the latest DEK
+rather than the version recorded with the ciphertext. Source-level failure
+paths can return the stored encrypted JSON text instead of plaintext; this
+review did not execute those paths. The process/thread-local HKDF cache has a
+TTL and is not durably purged by DEK rotation. See the [security lifecycle
+contract](../security/ARCHITECTURE.md#field-encryption-provider-and-consumer-contract)
+and [security roadmap](../security/ROADMAP.md).
+
+**Evidence boundary:** Source inspection only; no runtime tests were run for
+this trace. The blob encryption test source is not a test result.
+Its lazy-rotation case performs no actual key rotation and asserts the version
+stays unchanged; the metadata edge-case file is a disabled stub. Registration
+does not establish execution or successful coverage
+([HTTP content tests](../../tests/network/test_http_content.cpp#L255),
+[metadata stub](../../tests/test_vector_metadata_encryption_edge_cases.cpp#L1)).
+The concrete data-copy and fail-closed work is tracked in the
+[content roadmap](ROADMAP.md#v250-plan); provider/version/revocation work is
+owned by the [security roadmap](../security/ROADMAP.md).
+
 | Contract | Behavior |
 |---|---|
 | ingestion interfaces | manager methods and registered processor routing |
@@ -170,7 +259,7 @@ scope of shared IDs and hashes, and runtime crash/fault behavior remain open.
 | result reporting | `IngestResult` reports required-stage success and any populated stage outcomes |
 | retrieval interfaces | vector, hybrid full-text/vector, and graph-expanded search paths |
 
-## Failure Semantics
+## Fehlerpfade und Resilienz
 
 - `IngestResult` reports success/failure and an error string; callers should inspect
   per-stage outcomes where populated. A returned content ID alone does not prove that
@@ -184,6 +273,13 @@ scope of shared IDs and hashes, and runtime crash/fault behavior remain open.
   ceiling. Manager stage retries are configured by caller integers; the async worker's
   `retry_attempts` setting is unused, and the worker has no degraded status or recovery
   loop. Do not describe those paths as universally bounded or fail-closed.
+
+## Nicht-Ziele
+
+This architecture does not claim that every registered processor is dispatched,
+optional controls are enabled, or the traced host wiring proves successful runtime
+encryption. These limits and source-backed gaps are described above and tracked in the
+module roadmaps.
 
 ## Sourcecode Verification (Module: content/architecture)
 
@@ -237,7 +333,7 @@ JSON forms are defined by the public configuration header.
 `ContentManager` declaration does not promise that all manager methods are thread-safe;
 callers must not infer a module-wide locking guarantee from the asynchronous wrapper.
 
-## Validation references
+## Verweise
 
 - [Manager contract and caveats](API.md)
 - [Processor-chain contract](../../include/content/processor_chain_config.h)

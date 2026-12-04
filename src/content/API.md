@@ -1,11 +1,12 @@
 **Author:** ThemisDB Team
 **Created:** 2026-10-30
-**Last Updated:** 2026-11-19
+**Last Updated:** 2026-12-03
 **Status:** active
 **Source level:** Level 1 — `src/content/`
 **SOT domain:** `api-contract`
-**Canonical source references:** [ContentManager API](../../include/content/content_manager.h), [manager implementation](content_manager.cpp), [server manager setup](../server/http_server.cpp), [processor API](../../include/content/content_processor.h), [scoped AbuseDetector/ArchiveProcessor contract](../../include/content/content_api_contract.h), [contract tests](../../tests/content/test_content_contract_hardening_focused.cpp)
+**Canonical source references:** [ContentManager API](../../include/content/content_manager.h), [manager implementation](content_manager.cpp), [server manager setup](../server/http_server.cpp), [route authorization policy](../../include/server/route_auth_policy.inc), [PKI key provider](../security/pki_key_provider.cpp), [field encryption](../security/field_encryption.cpp), [processor API](../../include/content/content_processor.h), [scoped AbuseDetector/ArchiveProcessor contract](../../include/content/content_api_contract.h), [contract tests](../../tests/content/test_content_contract_hardening_focused.cpp)
 **Related issue:** #7109, #7508
+**Related milestone:** DOC-WEEKLY-2026-49
 **AI_Used:** true
 **AI_Models:** unknown
 **AI_Contributor:** GitHub Copilot
@@ -49,6 +50,36 @@ A stopped request discards partial results and reports the stop reason through
 Read each declaration for defaults and exact types. `Status` contains `ok` and `message`;
 ingestion returns `IngestResult`, not `Status`.
 
+### Server route authorization is not document authorization
+
+The HTTP content ingress assigns `data:write` to import and `data:read` to content,
+blob, and chunk retrieval (`route_auth_policy.inc`, lines 142–152). These scopes
+authorize the route operation; they do not establish per-document or tenant visibility.
+The traced `ContentManager` reads content metadata by the global `content:<id>` key
+(`content_manager.cpp`, lines 1413–1417) and receives no tenant/document policy for
+that lookup. Treat per-document/tenant trusted retrieval at this boundary as unresolved;
+a successful route authorization is not row/document authorization. This finding is
+limited to the traced content path and does not establish behavior of every other
+retrieval path or prove a particular exploit.
+
+### Content encryption is optional and does not cover all persisted copies
+
+The production host passes a shared `FieldEncryption` instance to `ContentManager`,
+but blob encryption is activated only by `config:content_encryption_schema`. In the
+current import implementation, a configured encryption exception is logged and the
+original blob bytes are still written; without a provider, the blob is likewise
+stored unchanged. The encrypted metadata flag is set only after successful blob
+encryption. This is source-level behavior, not a runtime test result.
+
+The blob option does not encrypt chunk JSON/text, optional full-text or vector-index
+text, or the chunk-ID list. Content metadata has a separate writer/reader key-shape
+mismatch (`extracted_metadata.__enc_meta` versus top-level `_encrypted_meta`), so
+round-trip restoration is not established. See the
+[source-backed encryption boundary](ARCHITECTURE.md#field-encryption-boundary-source-review-2026-12-03)
+and the [security provider contract](../security/ARCHITECTURE.md#field-encryption-provider-and-consumer-contract).
+The encryption test sources were not executed as part of this source review; test
+registration is not runtime evidence.
+
 ### Ingestion result
 
 `IngestResult` exposes `success`, `error_message`, `primary_content_id`,
@@ -70,6 +101,12 @@ but that caller path is not established by this API page.
 
 The current server setup registers a `TextProcessor`; this registration alone does not
 establish that `ingestRawBlob()` dispatches every text MIME type through it.
+More generally, a processor inventory or available API surface is not proof of
+production server wiring: `HttpServer` constructs `ContentManager` with storage,
+index, and encryption dependencies and registers only `TextProcessor`
+(`http_server.cpp`, lines 1055–1085). It passes `nullptr` for the separate
+`ContentApiHandler` processor argument (lines 1498–1503); this trace does not show
+optional embedding, malware, or dedup processors injected into the server path.
 
 **TODO:** Verify server/plugin integration for the remaining format processors before
 documenting end-to-end manager extraction support. Do not treat header inventory as

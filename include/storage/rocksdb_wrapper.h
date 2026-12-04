@@ -516,7 +516,8 @@ public:
             CreationFailed,  // BeginTransaction() failed or operation failed
             Active,          // Transaction is alive and can be used
             Rolledback,      // Transaction rolled back
-            Committed        // Transaction committed
+            Committed,       // Transaction committed
+            RollbackPending  // Rollback was not confirmed; only rollback retry is allowed
         };
 
         explicit TransactionWrapper(RocksDBWrapper* db, TransactionIsolationLevel isolation = TransactionIsolationLevel::ReadCommitted);
@@ -572,6 +573,8 @@ public:
         /// @brief Roll back and expose the confirmed storage outcome.
         /// @return true only when RocksDB confirmed Rollback() successfully;
         ///         false when inactive or when RocksDB reports a failure.
+        /// @note After a non-OK RocksDB status, only rollback retries are
+        ///       permitted; resolve the transaction before closing the database.
         bool rollbackWithStatus();
 
         /// @brief Prepare the transaction.

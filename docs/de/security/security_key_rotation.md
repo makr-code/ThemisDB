@@ -1,3 +1,25 @@
+---
+Author: "ThemisDB Security Team"
+Created: "2025-12-22"
+Last Updated: "2026-12-03"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "themisdb-doc-orchestrator; GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+Source_Level: "level4"
+SOT_Domain: "security"
+Canonical_References:
+  - "../../../src/security/ARCHITECTURE.md"
+  - "../../../src/security/ROADMAP.md"
+  - "../../../src/security/pki_key_provider.cpp"
+  - "../../../include/security/pki_key_provider.h"
+Related_Milestone: "DOC-WEEKLY-2026-W49"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Key-Rotation-Strategie für ThemisDB
 
 **Stand:** 6. April 2026  
@@ -18,83 +40,71 @@
 
 ## 1. Übersicht
 
-Die Key-Rotation-Infrastruktur ist bereits in ThemisDB implementiert und ermöglicht sichere Schlüsselrotation ohne Downtime. Dieses Dokument beschreibt die Strategie und Implementierung.
+`PKIKeyProvider` kann DEKs innerhalb eines Prozesses rotieren und neu erzeugte
+DEKs verschlüsselt in RocksDB speichern. Das belegt weder unterbrechungsfreie
+Systemrotation noch die Wiederherstellung der aktiven DEK-Version nach einem
+Neustart. Dieses Dokument trennt daher den beobachteten Provider-Mechanismus
+von noch offenen Rotations-/Persistenzverträgen.
 
 ## 2. Vorhandene Infrastruktur
 
 ### 2.1 Komponenten
 
 - **EncryptedBlob.key_version**: Jeder verschlüsselte Blob speichert seine Schlüssel-Version
-- **PKIKeyProvider::rotateDEK()**: Erstellt neue DEK-Version, alte bleibt lesbar
+- **PKIKeyProvider::rotateDEK()**: Erhöht die aktive Version im Provider-Prozess und legt die neue DEK-Wrap-Version in RocksDB ab; aktive Version wird nicht für Neustarts restauriert
 - **PKIKeyProvider::rotateGroupDEK(group)**: Rotation für Gruppen-Schlüssel
-- **REST-Endpoint**: `POST /keys/rotate?key_id=dek`
+
+`current_dek_version_` startet bei 1 im Speicher. Eine Rotation schreibt
+neuerstellte DEKs unter Versionsschlüsseln in RocksDB, persistiert aber keinen
+aktiven Versionszeiger. Nach erneutem Erzeugen des Providers wird deshalb
+Version 1 als aktuell angenommen; vorhandene vN-Datensätze allein stellen die
+vorherige aktuelle Version nicht wieder her. Alte Versionen können im laufenden
+Provider über Cache oder expliziten Versionszugriff verwendet werden, solange
+der gespeicherte Wrap vorhanden und lesbar ist. Für den Neustart-/Altversions-
+pfad ist hier kein Ausführungsnachweis vorhanden. Siehe
+[Quellvertrag](../../../src/security/ARCHITECTURE.md#field-encryption-provider-and-consumer-contract)
+und [offene Aufgabe](../../../src/security/ROADMAP.md#in-progress).
 
 ### 2.2 Rotation-Ablauf
 
 ```cpp
 // 1. Neue DEK-Version erstellen
 uint32_t new_version = key_provider_->rotateKey("dek");
-// → current_dek_version_ = 2
-// → dek_cache_[2] = new random 256-bit key
-// → alte Version dek_cache_[1] bleibt für Decrypt verfügbar
+// → current_dek_version_ steigt im laufenden Provider-Prozess
+// → neue zufällige DEK wird gewrappt unter dek:encrypted:vN in RocksDB abgelegt
+// → der aktive Versionszeiger wird nicht für einen Neustart persistiert
 
-// 2. Neue Verschlüsselungen nutzen automatisch v2
+// 2. Neue Verschlüsselungen nutzen im selben Provider-Prozess die aktuelle Version
 auto blob = field_encryption_->encryptWithKey(data, "dek", new_version, key_v2);
 // blob.key_version = 2
 
-// 3. Alte Daten bleiben mit v1 lesbar
+// 3. Expliziter Zugriff auf eine gespeicherte alte Version ist kein Nachweis,
+//    dass nach Neustart die richtige aktive Version wiederhergestellt wurde.
 auto plaintext = field_encryption_->decryptWithKey(old_blob, key_v1);
 // old_blob.key_version = 1 → nutzt dek_cache_[1]
 ```
 
 ## 3. Lazy Re-Encryption (Write-Back on Read)
 
-### 3.1 Strategie
+### 3.1 Designziel, kein belegter Produktionsablauf
 
-Anstatt alle verschlüsselten Daten sofort nach Rotation zu re-verschlüsseln, erfolgt die Migration **lazy**:
+Lazy Re-Encryption/Write-Back ist in dieser Strategie ein Designziel und darf
+nicht als allgemein implementierter Produktionsablauf gelesen werden. Der
+Quellenabgleich zeigt für den Standard-`content_blob`-Key einen abgeleiteten
+Nicht-DEK-Key, dessen Metadaten Version 1 melden; angeforderte
+Nicht-DEK-Versionen werden ignoriert. Ein Vergleich mit der aktuellen
+DEK-Version belegt deshalb für diesen Pfad keine Rotationserkennung oder
+erfolgreiche Migration. Siehe den
+[Security-Architekturvertrag](../../../src/security/ARCHITECTURE.md#field-encryption-provider-and-consumer-contract).
 
-1. Client liest Daten mit `?decrypt=true`
-2. Server erkennt `blob.key_version < current_dek_version_`
-3. Server entschlüsselt mit alter Version
-4. Server re-verschlüsselt mit neuer Version
-5. Server schreibt aktualisierte Entity zurück (**Write-Back**)
-6. Response enthält entschlüsselte Daten (transparent für Client)
+### 3.2 Noch zu spezifizierende Arbeit
 
-### 3.2 Implementierung (Geplant)
-
-```cpp
-// In handleGetEntity / handleQuery - nach Entschlüsselung
-if (blob.key_version < pki->getCurrentDEKVersion()) {
-    THEMIS_INFO("Lazy re-encryption: field {} from v{} to v{}", 
-                field, blob.key_version, current_version);
-    
-    // plain_bytes bereits entschlüsselt mit alter Version
-    
-    // Re-encrypt mit aktueller Version
-    uint32_t new_version = pki->getCurrentDEKVersion();
-    std::vector<uint8_t> new_raw_key;
-    
-    if (context_type == "group" && !group_name.empty()) {
-        auto new_gdek = pki->getGroupDEK(group_name, new_version);
-        new_raw_key = HKDFHelper::derive(new_gdek, {}, "field:" + field, 32);
-    } else {
-        auto new_dek = key_provider_->getKey("dek", new_version);
-        std::vector<uint8_t> salt(user_ctx.begin(), user_ctx.end());
-        new_raw_key = HKDFHelper::derive(new_dek, salt, "field:" + field, 32);
-    }
-    
-    auto new_blob = field_encryption_->encryptWithKey(
-        plain_bytes, "field:" + field, new_version, new_raw_key
-    );
-    
-    // Write-back (async, non-blocking)
-    entity_json[field + "_encrypted"] = new_blob.toJson().dump();
-    auto updated_entity = BaseEntity::fromJson(key, entity_json.dump());
-    storage_->put(key, updated_entity.serialize());
-    
-    THEMIS_DEBUG("Field {} re-encrypted: v{} → v{}", field, blob.key_version, new_version);
-}
-```
+Vor einer Umsetzung müssen aktive Versionsrestaurierung, alte Schlüssel-
+Auswahl, Autorisierung, atomarer Write-Back und Fehlerverhalten spezifiziert
+werden. Die messbaren Akzeptanzkriterien stehen in der
+[Security-Roadmap](../../../src/security/ROADMAP.md#in-progress); die obige
+Pseudocode-Implementierung ist entfernt, da sie nicht als Source-Truth belegt
+ist.
 
 ### 3.3 Vorteile
 
@@ -126,30 +136,15 @@ themis_encryption_key_version_distribution{version="2"} 5678
 
 ### 4.1 Anwendungsfall
 
-**Szenario**: User verlässt HR-Gruppe → Group-DEK rotieren → User kann neue Daten nicht lesen
-
-```bash
-# 1. User "alice" verlässt Gruppe "hr_team"
-# 2. Admin rotiert Group-DEK
-POST /keys/rotate
-Content-Type: application/json
-{
-  "key_id": "group:hr_team"
-}
-
-# Response:
-{
-  "key_id": "group:hr_team",
-  "new_version": 2,
-  "rotated_at": "2025-11-08T12:00:00Z"
-}
-```
-
-**Effekt:**
-- Neue Verschlüsselungen mit Group-DEK v2
-- Alice kann alte Daten (v1) noch lesen (falls noch im JWT)
-- Alice kann neue Daten (v2) NICHT lesen (kein Zugriff mehr auf Gruppe)
-- Lazy Re-Encryption migriert alte Daten bei Zugriff durch autorisierte User
+**Szenario:** Ein Betreiber rotiert den Group-DEK nach einer
+Gruppenmitgliedschaftsänderung. `PKIKeyProvider::rotateGroupDEK()` verwaltet
+Gruppen-DEK-Versionen und Metadaten; diese Methode allein belegt weder eine
+HTTP-Route noch Mitgliedschaftsautorisierung oder den Entzug des Zugriffs auf
+alte Datensätze. Alte Gruppen-DEK-Versionen und Lazy-Re-Encryption dürfen
+deshalb nicht als automatisch restart-sicher oder zugriffssicher vorausgesetzt
+werden. Die Zugriffspolitik und Tests sind vor operativem Einsatz gegen den
+kanonischen [Security-Quellvertrag](../../../src/security/ARCHITECTURE.md) zu
+prüfen.
 
 ### 4.2 Implementierung
 
@@ -195,7 +190,7 @@ uint32_t PKIKeyProvider::rotateGroupDEK(const std::string& group_name) {
 **Empfehlung:**
 - **DEK**: Alle 90 Tage (compliance-driven)
 - **Group-DEK**: Bei User-Austritt aus Gruppe (event-driven)
-- **KEK**: Jährlich bei Zertifikat-Erneuerung (PKI-lifecycle)
+- **KEK/IKM**: Keine Zertifikat-Rotationskopplung für den beschriebenen lokalen HTTP-Key-Pfad belegt; Erneuerungs-/Migrationsregeln müssen separat festgelegt werden.
 
 ### 5.2 Migration-Monitoring
 
@@ -221,18 +216,19 @@ watch -n 60 'curl -s http://localhost:8080/metrics | grep key_version'
 # Verify: Keine v1 Blobs mehr
 SELECT COUNT(*) FROM ... WHERE key_version = 1;  # → 0
 
-# Delete old DEK
-DELETE FROM rocksdb WHERE key = 'dek:encrypted:v1';
 ```
 
-⚠️ **Warnung**: Erst löschen nach 100% Migration!
+⚠️ **Warnung**: Keine gespeicherten DEKs manuell löschen, solange
+Aktivversionswiederherstellung, Altversionslesbarkeit und vollständige
+Re-Encryption nicht durch den kanonischen Provider-Vertrag und Tests belegt
+sind.
 
 ## 6. Roadmap
 
 | Feature | Status | Priorität |
 |---------|--------|-----------|
-| DEK Rotation API | ✅ Implementiert | - |
-| Group-DEK Rotation API | ✅ Implementiert | - |
+| `PKIKeyProvider::rotateDEK()` | Im Quellcode vorhanden; aktive Version pro Prozess | - |
+| `PKIKeyProvider::rotateGroupDEK()` | Im Quellcode vorhanden | - |
 | Lazy Re-Encryption | 🟡 Design | Medium |
 | Prometheus Metrics | ❌ TODO | Low |
 | Automated Migration Job | ❌ TODO | Low |
@@ -284,4 +280,8 @@ TEST(KeyRotation, LazyReEncryptionOnRead) {
 
 ---
 
-**Status**: Infrastruktur ✅ | Lazy Re-Encryption 🟡 Design | Testing ❌ TODO
+**Status:** Prozessinterne DEK-Rotation ist im Quellcode vorhanden; aktive
+DEK-Version nach Neustart und Lazy Re-Encryption/Write-Back sind nicht als
+erfolgreich belegter End-to-End-Ablauf etabliert. Testquellcode ist kein
+Ausführungs- oder Passnachweis; dieser Trace hat keine Runtime-Tests
+ausgeführt.
