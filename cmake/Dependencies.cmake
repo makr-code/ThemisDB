@@ -515,14 +515,30 @@ if(NOT ZLIB_LIBRARIES AND ZLIB_LIBRARY)
 endif()
 message(STATUS "ZLIB found: ${ZLIB_VERSION} | ZLIB_LIBRARY=${ZLIB_LIBRARY} | ZLIB_LIBRARY_RELEASE=${ZLIB_LIBRARY_RELEASE}")
 
-# Create ZLIB::ZLIB target if it doesn't exist (needed for RocksDB and CURL compatibility)
-if(ZLIB_FOUND AND NOT TARGET ZLIB::ZLIB)
-    add_library(ZLIB::ZLIB INTERFACE IMPORTED)
-    set_target_properties(ZLIB::ZLIB PROPERTIES
-        INTERFACE_INCLUDE_DIRECTORIES "${ZLIB_INCLUDE_DIR}"
-        INTERFACE_LINK_LIBRARIES "${ZLIB_LIBRARIES}"
-    )
-    message(STATUS "Created ZLIB::ZLIB imported target")
+# Create ZLIB::ZLIB target if it doesn't exist (needed for RocksDB and CURL compatibility).
+# Some config-package targets exist without a link payload; repair those so
+# shared-module link interfaces do not silently omit zlib.
+if(ZLIB_FOUND)
+    if(NOT TARGET ZLIB::ZLIB)
+        add_library(ZLIB::ZLIB INTERFACE IMPORTED)
+        set_target_properties(ZLIB::ZLIB PROPERTIES
+            INTERFACE_INCLUDE_DIRECTORIES "${ZLIB_INCLUDE_DIR}"
+            INTERFACE_LINK_LIBRARIES "${ZLIB_LIBRARIES}"
+        )
+        message(STATUS "Created ZLIB::ZLIB imported target")
+    else()
+        get_target_property(_themis_zlib_link_libraries ZLIB::ZLIB INTERFACE_LINK_LIBRARIES)
+        get_target_property(_themis_zlib_imported_location ZLIB::ZLIB IMPORTED_LOCATION)
+        if((NOT _themis_zlib_link_libraries OR
+            _themis_zlib_link_libraries MATCHES ".*-NOTFOUND.*") AND
+           (NOT _themis_zlib_imported_location OR
+            _themis_zlib_imported_location MATCHES ".*-NOTFOUND.*") AND
+           ZLIB_LIBRARIES)
+            set_target_properties(ZLIB::ZLIB PROPERTIES
+                INTERFACE_LINK_LIBRARIES "${ZLIB_LIBRARIES}"
+            )
+        endif()
+    endif()
 endif()
 
 # zstd (compression codec) - must be found before RocksDB
