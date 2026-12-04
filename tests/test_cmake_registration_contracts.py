@@ -18,6 +18,21 @@ ROOT = Path(__file__).resolve().parents[1]
     "CMake, CTest and Ninja are required",
 )
 class CMakeRegistrationContracts(unittest.TestCase):
+    def test_optional_openmp_dependency_is_quiet_when_unavailable(self):
+        dependencies = (ROOT / "cmake" / "Dependencies.cmake").read_text(encoding="utf-8")
+
+        self.assertEqual(dependencies.count("find_package(OpenMP QUIET)"), 2)
+        self.assertNotIn(
+            'message(WARNING "OpenMP not found',
+            dependencies,
+        )
+        self.assertRegex(
+            dependencies,
+            r'if\(OpenMP_FOUND\)[\s\S]*?else\(\)[\s\S]*?'
+            r'set\(GGML_OPENMP OFF CACHE BOOL '
+            r'"Disable unavailable OpenMP backend in llama\.cpp" FORCE\)',
+        )
+
     def test_analytics_gap_closure_registers_expert_system_sources(self):
         with tempfile.TemporaryDirectory(prefix="themis-analytics-registration-") as directory:
             source = Path(directory) / "src"

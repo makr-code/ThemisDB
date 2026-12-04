@@ -2287,13 +2287,6 @@ function(themis_build_modular)
         # of whether protobuf is also available as a CMake target.
         if(TARGET gRPC::grpc++)
             list(APPEND _themis_base_deps gRPC::grpc++)
-            # gRPC requires zlib for message compression (deflate/inflate)
-            # ZLIB is already found by Dependencies.cmake, link it directly
-            if(ZLIB_LIBRARY)
-                list(APPEND _themis_base_deps ${ZLIB_LIBRARY})
-            elseif(TARGET ZLIB::ZLIB)
-                list(APPEND _themis_base_deps ZLIB::ZLIB)
-            endif()
         endif()
         if(NOT TARGET protobuf::libprotobuf)
             find_package(Protobuf QUIET CONFIG)
@@ -2333,6 +2326,13 @@ function(themis_build_modular)
         list(APPEND _themis_base_deps libzip::libzip)
         list(APPEND _themis_base_compile_defs THEMIS_HAVE_LIBZIP)
     endif()
+    if(TARGET ZLIB::ZLIB)
+        list(APPEND _themis_base_deps ZLIB::ZLIB)
+    elseif(ZLIB_LIBRARY)
+        list(APPEND _themis_base_deps ${ZLIB_LIBRARY})
+    elseif(UNIX AND NOT APPLE)
+        list(APPEND _themis_base_deps z)
+    endif()
     if(APPLE)
         list(APPEND _themis_base_deps
             "-framework CoreFoundation"
@@ -2344,6 +2344,14 @@ function(themis_build_modular)
         SOURCES ${THEMIS_BASE_SOURCES}
         DEPENDENCIES ${_themis_base_deps}
     )
+
+    if(UNIX AND NOT APPLE)
+        # Keep zlib on the module link line: static RocksDB and gRPC references
+        # otherwise remain unresolved when --as-needed drops an earlier libz.
+        target_link_libraries(themis_base PRIVATE
+            "-Wl,--no-as-needed" z "-Wl,--as-needed"
+        )
+    endif()
 
     if(_themis_base_compile_defs)
         target_compile_definitions(themis_base PRIVATE ${_themis_base_compile_defs})
@@ -2417,6 +2425,14 @@ function(themis_build_modular)
         target_link_libraries(themis_storage PUBLIC ${ZLIB_LIBRARY})
     elseif(UNIX AND NOT APPLE)
         target_link_libraries(themis_storage PUBLIC z)
+    endif()
+
+    if(UNIX AND NOT APPLE)
+        # Keep zlib at the end of the storage link line so RocksDB's
+        # compression symbols are resolved under --as-needed.
+        target_link_libraries(themis_storage PRIVATE
+            "-Wl,--no-as-needed" z "-Wl,--as-needed"
+        )
     endif()
 
     if(THEMIS_HAS_IO_URING AND THEMIS_IO_URING_LIB)

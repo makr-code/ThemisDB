@@ -515,7 +515,7 @@ if(NOT ZLIB_LIBRARIES AND ZLIB_LIBRARY)
 endif()
 message(STATUS "ZLIB found: ${ZLIB_VERSION} | ZLIB_LIBRARY=${ZLIB_LIBRARY} | ZLIB_LIBRARY_RELEASE=${ZLIB_LIBRARY_RELEASE}")
 
-# Create ZLIB::ZLIB target if it doesn't exist (needed for RocksDB and CURL compatibility)
+# Create ZLIB::ZLIB target if it doesn't exist (needed for RocksDB and CURL compatibility).
 if(ZLIB_FOUND AND NOT TARGET ZLIB::ZLIB)
     add_library(ZLIB::ZLIB INTERFACE IMPORTED)
     set_target_properties(ZLIB::ZLIB PROPERTIES
@@ -523,6 +523,22 @@ if(ZLIB_FOUND AND NOT TARGET ZLIB::ZLIB)
         INTERFACE_LINK_LIBRARIES "${ZLIB_LIBRARIES}"
     )
     message(STATUS "Created ZLIB::ZLIB imported target")
+endif()
+
+# Some config-package targets exist without a link payload; repair those so
+# shared-module link interfaces do not silently omit zlib.
+if(ZLIB_FOUND AND TARGET ZLIB::ZLIB)
+    get_target_property(_themis_zlib_link_libraries ZLIB::ZLIB INTERFACE_LINK_LIBRARIES)
+    get_target_property(_themis_zlib_imported_location ZLIB::ZLIB IMPORTED_LOCATION)
+    if((NOT _themis_zlib_link_libraries OR
+        _themis_zlib_link_libraries MATCHES ".*-NOTFOUND.*") AND
+       (NOT _themis_zlib_imported_location OR
+        _themis_zlib_imported_location MATCHES ".*-NOTFOUND.*") AND
+       ZLIB_LIBRARIES)
+        set_target_properties(ZLIB::ZLIB PROPERTIES
+            INTERFACE_LINK_LIBRARIES "${ZLIB_LIBRARIES}"
+        )
+    endif()
 endif()
 
 # zstd (compression codec) - must be found before RocksDB
@@ -929,11 +945,11 @@ endif()
 find_package(Threads REQUIRED)
 message(STATUS "Threads found")
 
-find_package(OpenMP)
+find_package(OpenMP QUIET)
 if(OpenMP_CXX_FOUND)
     message(STATUS "OpenMP found")
 else()
-    message(WARNING "OpenMP not found - parallel features will be disabled")
+    message(STATUS "OpenMP not found - parallel features will be disabled")
 endif()
 
 # Protobuf (required for gRPC and general serialization)
@@ -1664,11 +1680,12 @@ if(THEMIS_ENABLE_LLM)
     # Ensure C language is enabled so OpenMP::OpenMP_C target exists
     enable_language(C)
     # Try to find OpenMP - optional for LLM support (llama.cpp can work without it with reduced parallelism)
-    find_package(OpenMP)
+    find_package(OpenMP QUIET)
     if(OpenMP_FOUND)
         message(STATUS "OpenMP found for LLM support")
     else()
-        message(WARNING "OpenMP not found - llama.cpp will use single-threaded inference")
+        message(STATUS "OpenMP not found - llama.cpp will use single-threaded inference")
+        set(GGML_OPENMP OFF CACHE BOOL "Disable unavailable OpenMP backend in llama.cpp" FORCE)
     endif()
     
     # =========================================================================
