@@ -82,31 +82,44 @@ class DeploymentWorkflowTests(unittest.TestCase):
             directory = Path(temp)
             (directory / "include").mkdir()
             (directory / "lib").mkdir()
-            zlib_library = directory / "lib/libz.a"
-            zlib_library.write_bytes(b"")
+            (directory / "zlib.c").write_text(
+                "int themis_test_zlib_symbol(void) { return 1; }\n",
+                encoding="utf-8",
+            )
+            (directory / "main.c").write_text(
+                "extern int themis_test_zlib_symbol(void);\n"
+                "int main(void) { return themis_test_zlib_symbol() != 1; }\n",
+                encoding="utf-8",
+            )
             (directory / "FindZLIB.cmake").write_text(
                 "set(ZLIB_FOUND TRUE)\n"
                 "set(ZLIB_VERSION 1.3.2)\n"
                 'set(ZLIB_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include")\n'
-                'set(ZLIB_LIBRARY_RELEASE "${CMAKE_CURRENT_SOURCE_DIR}/lib/libz.a")\n'
+                "set(ZLIB_LIBRARY_RELEASE zlib_static)\n"
                 'set(ZLIB_LIBRARY "" CACHE FILEPATH "zlib aggregate library")\n'
             )
             (directory / "CMakeLists.txt").write_text(
                 "cmake_minimum_required(VERSION 3.20)\n"
-                "project(ZlibReleaseLink NONE)\n"
+                "project(ZlibReleaseLink C)\n"
+                "add_library(zlib_static STATIC zlib.c)\n"
                 'list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}")\n'
+                "add_library(ZLIB::ZLIB INTERFACE IMPORTED)\n"
                 'message(STATUS "Preseed ZLIB_LIBRARY=${ZLIB_LIBRARY} ZLIB_INCLUDE_DIR=${ZLIB_INCLUDE_DIR}")\n'
                 + zlib_block
                 + '\nget_target_property(_zlib_link_libraries ZLIB::ZLIB INTERFACE_LINK_LIBRARIES)\n'
-                  'if(NOT _zlib_link_libraries STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/lib/libz.a")\n'
+                  'if(NOT _zlib_link_libraries STREQUAL "zlib_static")\n'
                   '  message(FATAL_ERROR "Unexpected ZLIB::ZLIB link interface: ${_zlib_link_libraries}")\n'
                   "endif()\n"
+                  "add_executable(zlib_consumer main.c)\n"
+                  "target_link_libraries(zlib_consumer PRIVATE ZLIB::ZLIB)\n"
             )
-            result = subprocess.run(
+            for command in (
                 ["cmake", "-S", str(directory), "-B", str(directory / "build")],
-                capture_output=True, text=True,
-            )
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                ["cmake", "--build", str(directory / "build"), "--target", "zlib_consumer"],
+                [str(directory / "build/zlib_consumer")],
+            ):
+                result = subprocess.run(command, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_mainline_llm_vulkan_lanes_install_spirv_headers(self):
         for filename, job in (

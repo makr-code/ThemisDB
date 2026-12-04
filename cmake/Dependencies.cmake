@@ -515,14 +515,44 @@ if(NOT ZLIB_LIBRARIES AND ZLIB_LIBRARY)
 endif()
 message(STATUS "ZLIB found: ${ZLIB_VERSION} | ZLIB_LIBRARY=${ZLIB_LIBRARY} | ZLIB_LIBRARY_RELEASE=${ZLIB_LIBRARY_RELEASE}")
 
-# Create ZLIB::ZLIB target if it doesn't exist (needed for RocksDB and CURL compatibility)
-if(ZLIB_FOUND AND NOT TARGET ZLIB::ZLIB)
-    add_library(ZLIB::ZLIB INTERFACE IMPORTED)
-    set_target_properties(ZLIB::ZLIB PROPERTIES
-        INTERFACE_INCLUDE_DIRECTORIES "${ZLIB_INCLUDE_DIR}"
-        INTERFACE_LINK_LIBRARIES "${ZLIB_LIBRARIES}"
-    )
-    message(STATUS "Created ZLIB::ZLIB imported target")
+# Create or repair ZLIB::ZLIB (needed for RocksDB and CURL compatibility).
+if(ZLIB_FOUND)
+    if(NOT TARGET ZLIB::ZLIB)
+        add_library(ZLIB::ZLIB INTERFACE IMPORTED)
+        set_target_properties(ZLIB::ZLIB PROPERTIES
+            INTERFACE_INCLUDE_DIRECTORIES "${ZLIB_INCLUDE_DIR}"
+        )
+        message(STATUS "Created ZLIB::ZLIB imported target")
+    endif()
+
+    set(_themis_zlib_target_has_link_library FALSE)
+    foreach(_themis_zlib_imported_property
+            IMPORTED_LOCATION
+            IMPORTED_LOCATION_RELEASE
+            IMPORTED_LOCATION_RELWITHDEBINFO
+            IMPORTED_LOCATION_MINSIZEREL
+            IMPORTED_LOCATION_DEBUG)
+        get_target_property(_themis_zlib_imported_location ZLIB::ZLIB ${_themis_zlib_imported_property})
+        if(_themis_zlib_imported_location
+           AND NOT _themis_zlib_imported_location MATCHES ".*-NOTFOUND.*")
+            set(_themis_zlib_target_has_link_library TRUE)
+            break()
+        endif()
+    endforeach()
+
+    get_target_property(_themis_zlib_imported_link_libraries ZLIB::ZLIB INTERFACE_LINK_LIBRARIES)
+    if(_themis_zlib_imported_link_libraries
+       AND NOT _themis_zlib_imported_link_libraries MATCHES ".*-NOTFOUND.*")
+        set(_themis_zlib_target_has_link_library TRUE)
+    endif()
+
+    if(NOT _themis_zlib_target_has_link_library
+       AND ZLIB_LIBRARIES
+       AND NOT ZLIB_LIBRARIES MATCHES ".*-NOTFOUND.*")
+        set_target_properties(ZLIB::ZLIB PROPERTIES
+            INTERFACE_LINK_LIBRARIES "${ZLIB_LIBRARIES}"
+        )
+    endif()
 endif()
 
 # zstd (compression codec) - must be found before RocksDB
