@@ -110,6 +110,13 @@ Canonical_References:
   - "../../tests/network/test_ws_handler.cpp"
   - "../../tests/network/test_wire_protocol_websocket.cpp"
   - "../../tests/CMakeLists.txt"
+  - "../../include/server/index_api_handler.h"
+  - "../../src/server/index_api_handler.cpp"
+  - "../../src/server/request_validation_middleware.cpp"
+  - "../../src/utils/input_validator.cpp"
+  - "../../include/index/secondary_index.h"
+  - "../../src/index/secondary_index.cpp"
+  - "../../tests/network/test_http_range_index.cpp"
 Related_Milestone: "DOC-WEEKLY-2026-W49"
 ---
 
@@ -134,9 +141,13 @@ server but is not wired as production ingress.
 to clients, while consuming storage, index, transaction and CDC collaborators.
 `McpServer` provides registered tools/resources/prompts to its transports;
 [`attachDatabase`](mcp_server.cpp) also constructs its own query and index
-collaborators. Its `ToolHandler` accepts JSON arguments, not a trusted request
-context; [`start` and `stop`](../../include/server/mcp_server.h) have explicit
-lifetime limits and `stop` does not join in-flight handlers. The HTTP route
+collaborators. The `ToolHandler` signature accepts JSON arguments only.
+HTTP-hosted MCP passes the authenticated user ID into
+`handleProtocolRequest()`, which scopes it to tool dispatch and guard/approval
+handling; this does not bind it to a per-collection query policy.
+`attachDatabase()` creates its `QueryEngine` without installing the optional
+collection access checker, so MCP AQL, including SQL/Cypher translated to AQL,
+has no source-established collection-level authorization. The HTTP route
 enum and default MCP tools are centrally maintained. OpenAPI registry metadata
 or `APIGateway::registerHandler` alone does not establish production dispatch.
 The current default MCP registrations contain no `plugin_list`, `plugin_load`,
@@ -147,6 +158,27 @@ composition. `HttpServer` creates `McpServer` and attaches the database when
 MCP is enabled, but does not attach an orchestrator. The claimed Group 3
 management surface is therefore not source-backed; see
 [SVR-MCP-EXT-01](ROADMAP.md#mid-term-6-12-months).
+
+The HTTP `QueryApiHandler` is another direct `QueryEngine` consumer.
+`POST /query`, `POST /query/aql`, and the SSE query route receive the
+route-level `data:read` scope, while the handler creates local engines without
+installing the optional collection checker. Its local `requireAccess()` does
+not apply its permission/resource arguments; it validates the token after the
+central route-scope check. This is not a collection policy. The HTTP RAG
+retrieval paths instead call `HttpServer::requireAccess()` with the requested
+collection and install an equality checker on the engine, demonstrating a
+separate resource-bound path.
+
+The HTTP index and query handlers receive `HttpServer`'s shared secondary
+index manager. MCP AQL instead uses the separate manager created by
+`attachDatabase()` over the attached storage. RPC collection queries, search
+and pagination are direct scans only in the `ThemisRPCService` JSON-RPC
+helper; no production host registration/call site was found. The actual gRPC
+service is registered by `main_server` when enabled, but the default host
+constructs `ThemisDBGrpcService` without an `IQueryEngine`; its AQL methods
+return `UNIMPLEMENTED` when the engine is absent. See the
+[API contract](API.md#index-ddl-provider-boundary-across-transports) for
+transport and authorization limits.
 
 The default MCP tool set also contains none of the Group 4 operations:
 `health_check`, `metrics_snapshot`, `shard_status`, `compaction_trigger` or
@@ -915,6 +947,20 @@ field. Keep the schema/runtime mismatch explicit and require write plus
 resource authorization before any GraphQL write side effects; track the
 composed API fix in [`src/api/ROADMAP.md`](../api/ROADMAP.md).
 
+### Critical Integration: Graph HTTP Dispatch
+
+**Files:** `src/server/http_server.cpp`,
+`src/server/graph_api_handler.cpp`, and
+`include/server/route_auth_policy.inc`.
+**Contract:** The route gate requires `data:read` for traversal and
+`data:write` for edge mutations, but does not bind a verified tenant to the
+unscoped graph keys. The dispatcher holds `api_handlers_mutex_` while the
+complete graph handler call runs; a synchronous BFS therefore serializes
+other graph requests and any other guarded handler call until it returns.
+This is a source-derived contention risk, not measured latency evidence; the
+graph roadmap tracks tenant isolation, lock lifetime and concurrency
+acceptance.
+
 ### Critical Integration: Vector and RAG HTTP APIs
 **Files:** `src/server/vector_api_handler.cpp`, `src/server/http_server.cpp`,
 `include/index/vector_index.h`, `src/index/vector_index.cpp`, and
@@ -972,6 +1018,80 @@ the no-fallback-on-backend-error contracts remain owned by
 [`src/index/ROADMAP.md`](../index/ROADMAP.md).
 **RAG Boundary:** The inspected `/api/v1/llm/rag` route checks read access for the collection and returns generated text and counts, not a complete evidence bundle with source revisions and retrieval status. A route-level collection check does not establish a general row-level or tenant-policy contract for every retrieval path.
 **Failure Mode:** Do not treat a client-supplied metadata filter as authorization or interpret an empty merged SDK result as proof that no matching data exists.
+
+### Critical Integration: HTTP secondary-index DDL
+
+`POST /index/create` is dispatched to `IndexApiHandler::handleCreate()` and
+requires the route-level `index:write` scope. The request schema registered by
+`HttpServer` instead requires `field` and declares `field`, `type` and
+`options`; the handler consumes `table` and `column` or `columns`, not `field`.
+Full-text configuration is read from `config`, which the registered schema
+does not declare. Because request validation precedes dispatch, these
+contracts disagree.
+`tests/network/test_http_range_index.cpp` uses table/column bodies without
+`field`; this is source-level test intent, not executed integration evidence.
+
+The handler calls `SecondaryIndexManager` directly, bypassing the separate
+`IndexManager` facade/adapter creation path. It maps all failed create statuses
+to HTTP 400, including storage, scan and commit failures. The table comes from
+the request, but this handler path has no verified collection/tenant resource
+context; `index:write` alone is not table authorization.
+
+`POST /index/drop` reaches `IndexApiHandler::handleDrop()`: only
+`type: "range"` dispatches to `dropRangeIndex()`, while all other requests call the
+regular `dropIndex()`. Specialized drop methods for composite, sparse, geo,
+partial and full-text indexes are not selected by this route, so the handler
+can report success without removing the requested specialized index.
+`POST /index/rebuild` calls the void `rebuildIndex()`/`rebuildIndexOnline()`
+methods, then returns `success: true` and statusless statistics. Early return,
+no matching index, scan/write failure or failed promotion are not represented
+as a typed HTTP failure. The handler supplies no request context or
+progress/cancellation callback. The separate private
+`HttpServer::handleDropIndex()` and `handleIndexRebuild()` definitions duplicate
+parts of these handlers, but the inspected route switch dispatches to
+`IndexApiHandler`; no call sites for those private methods were found.
+
+Resolve the payload, typed outcomes and resource-policy gaps in the
+[server roadmap](ROADMAP.md) before treating these endpoints as a reliable DDL
+contract.
+
+The underlying create operation synchronously scans and backfills existing
+entities for regular, composite, sparse and range indexes, then stages entries
+and active metadata in a RocksDB `WriteBatch`. This is O(N) work and retained
+batch memory; unique builds add an O(N) value set. There is no explicit route
+budget or cancellation parameter, and no writer fence spans the build scan
+through publication. The batch commit is atomic but not an isolated generation.
+See the [index lifecycle boundary](../index/ARCHITECTURE.md#secondary-index-lifecycle-boundary)
+and [query availability boundary](../query/ARCHITECTURE.md#secondary-index-availability).
+
+### Cross-transport index DDL ownership
+
+The local MCP index-tool handlers also call `SecondaryIndexManager`, but the
+production `HttpServer` composition unregisters `create_index` and `drop_index`
+from network MCP before exposure. RPC index handlers do not use that manager:
+they persist/delete `_idx_meta:` descriptors, and their list operation reads
+those descriptors. This is catalog metadata, not evidence that the underlying
+index was installed or removed. The generic `IndexManager` facade is separate
+again and is not the provider used by the inspected HTTP/MCP handlers. Keep
+transport publication, manager ownership and query-visible index state
+distinct; acceptance is tracked in the [server roadmap](ROADMAP.md) and
+[index roadmap](../index/ROADMAP.md).
+
+### Critical Integration: Full-text HTTP search
+
+`HttpServer` dispatches `POST /search/fulltext` to
+`ContentApiHandler::handleFulltextSearch()` with a server-derived cooperative
+deadline, and the handler calls the injected `SecondaryIndexManager` directly.
+The result contains primary keys and scores; this route does not use
+`src/search/HybridSearch` or hydrate documents. Route policy requires
+`data:read`, but the handler receives no verified principal/tenant context and
+does not apply a collection-level resource filter in this call. The JSON
+`limit` caps returned rows only: BM25 currently materializes and scores all
+candidates before sorting and slicing. Synchronous RocksDB gets and sorting
+remain checkpoint-only. Keep route/resource authorization separate from index
+availability and request-budget work; see the [server roadmap](ROADMAP.md),
+[search budget task](../search/ROADMAP.md#in-progress) and
+[index architecture](../index/ARCHITECTURE.md#full-text-lifecycle-and-consumer-boundary).
 
 ### LLM and MCP integration
 **Files:** `src/server/lora_api_handler.cpp` → `include/llm/lora_framework/lora_orchestrator.h`; `src/llm/mcp_tool_bridge.cpp` → `include/server/mcp_server.h`

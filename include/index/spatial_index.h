@@ -140,13 +140,20 @@ public:
     /// Check if table has spatial index
     bool hasSpatialIndex(std::string_view table) const;
     
-    /// Get index statistics
+    /// @brief Statistics for a spatial index.
+    /// @note entry_count and morton_buckets are calculated from bucket-list
+    ///       keys; per-PK sidecar mirrors are not counted a second time.
     struct IndexStats {
+        /// Number of entries stored in Morton-bucket lists.
         size_t entry_count = 0;
         geo::MBR total_bounds;
         double avg_area = 0.0;
+        /// Number of Morton-bucket lists containing spatial entries.
         size_t morton_buckets = 0;
     };
+    /// @brief Returns spatial-index statistics, or zeroed statistics if absent.
+    /// @param table Table whose spatial index is measured.
+    /// @return Bucket-based statistics; per-PK sidecar mirrors are excluded.
     IndexStats getStats(std::string_view table) const;
     
     // ===== Bulk Operations =====

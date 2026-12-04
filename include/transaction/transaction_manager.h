@@ -84,7 +84,7 @@ public:
         Committed,                ///< The storage commit was confirmed.
         RolledBack,               ///< The storage rollback was confirmed.
         CommitFailedRolledBack,   ///< Commit failed and rollback was confirmed.
-        CleanupFailedOrUnknown,   ///< Storage state could not be confirmed.
+        CleanupFailedOrUnknown,   ///< Commit decision or storage cleanup is unresolved.
         LostDecision              ///< Another terminal decision already won.
     };
 
@@ -94,7 +94,7 @@ public:
         NotFound,                 ///< No active or completed session has this ID.
         AlreadyCompleted,         ///< The session has already been finalized.
         CompetingDecision,        ///< A concurrent terminal decision won.
-        CleanupFailedOrUnknown    ///< RocksDB did not confirm cleanup.
+        CleanupFailedOrUnknown    ///< Decision remains unresolved or cleanup is unconfirmed.
     };
     
     struct Status {
@@ -167,8 +167,25 @@ public:
         // Keine Kopie, aber Move
         Transaction(const Transaction&) = delete;
         Transaction& operator=(const Transaction&) = delete;
-        Transaction(Transaction&&);
-        Transaction& operator=(Transaction&&);
+
+        /**
+         * @brief Move a non-manager-owned transaction and all terminal state.
+         * @param other Direct transaction to move from.
+         * @throws std::runtime_error if the source is manager-owned.
+         */
+        Transaction(Transaction&& other);
+
+        /**
+         * @brief Replace this transaction with another compatible direct handle.
+         * @param other Direct transaction to move from.
+         * @return This transaction.
+         * @throws std::runtime_error if either handle is manager-owned, storage or
+         *         index owners differ, or this handle has unresolved commit/cleanup state.
+         * @details Manager ownership and unresolved destination state are checked
+         *          before mutation. An active destination may be rolled back before
+         *          a storage or index owner mismatch is reported.
+         */
+        Transaction& operator=(Transaction&& other);
         
         // Transaction metadata
         TransactionId getId() const { return id_; }
@@ -534,7 +551,8 @@ public:
         std::atomic<uint64_t> timeout_ms_{0}; ///< 0 = no timeout
         std::atomic<uint64_t> finished_duration_ms_{0}; ///< wall-clock duration captured at commit/rollback time
         mutable std::recursive_mutex operation_mutex_; ///< serializes operations with terminal finalization
-        bool rollback_cleanup_pending_{false}; ///< terminal rollback won, but storage cleanup is unresolved
+        bool rollback_cleanup_pending_{false}; ///< rollback/cleanup remains retryable after a terminal decision or failed commit
+        bool commit_outcome_unknown_{false}; ///< commit result is indeterminate; cleanup cannot decide it
         bool rollback_compensation_attempted_{false}; ///< SAGA compensation is one-shot across cleanup retries
 
         LockManager* lock_manager_{nullptr};

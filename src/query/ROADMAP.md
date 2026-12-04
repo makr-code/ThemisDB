@@ -184,19 +184,25 @@ Read-query parser, optimizer, execution, federation, caching, and compatibility 
   reproducible baseline evidence.
 - [ ] **P0: Respect secondary-index generation availability**
   (Target: v2.5.0). Equality query paths in `query_engine.cpp` consult
-  `hasIndex` and `scanKeysEqual`. `SecondaryIndexManager::hasIndex()` checks
-  only for a metadata key, while regular `createIndex()` writes that marker
-  without backfilling existing relational entities. A present but incomplete
-  index therefore bypasses QueryEngine's missing-index full-scan fallback and
-  can return incomplete results as success. Consume the explicit lifecycle
-  contract from [index](../index/ROADMAP.md): use a consistent complete
-  generation, perform an exact safe fallback, or report a meaningful error;
-  never return an incomplete candidate set as complete. Acceptance: compare
-  query results with a primary-data oracle during create-after-data, interrupted
-  rebuild, drop/recreate and concurrent mutation/cutover, including injected
-  iterator-creation and mid-scan failures; no partial candidate set may be
-  returned as success. Verify failure propagation and restart on real RocksDB,
-  coordinating checked scan outcomes with the index module.
+  `hasIndex` and `scanKeysEqual`. `hasIndex()` now checks metadata and active
+  state; regular, composite, sparse and range creators backfill existing rows
+  and publish entries plus state in one RocksDB `WriteBatch`. Geo, partial and
+  full-text creation reject populated tables. However, metadata reads are
+  statusless, the scan-to-commit interval has no shared writer fence, and an
+  active marker does not itself prove a concurrent build is complete.
+  Equality, composite/partial equality, range and geo result scans now return
+  checked iterator failures with no partial keys; QueryEngine propagates the
+  equality-scan error and does not run its missing-index full-scan fallback
+  after a scan failure. Consume the lifecycle contract from
+  [index](../index/ROADMAP.md): require a consistent complete generation,
+  perform an exact safe fallback, or report a meaningful error; never return
+  an incomplete candidate set as complete. Acceptance: compare query results
+  with a primary-data oracle during create-after-data, interrupted rebuild,
+  drop/recreate and concurrent mutation/cutover, including injected
+  availability-read, iterator-creation and mid-scan failures; no partial
+  candidate set may be returned as success. Verify failure propagation and
+  restart on real RocksDB, coordinating checked scan outcomes with the index
+  module.
 - [ ] **P0: Preserve hybrid extra-filter semantics and propagate index-scan errors**
   (Target: v2.5.0). `aql_translator.cpp` places non-spatial predicates in
   `VectorGeoQuery::extra_filters`, whose public contract says they are
@@ -541,7 +547,7 @@ Performance and scalability optimization with measurable, gated performance impr
 
 ### Phase 1: Safety and Access Hardening
 - [ ] Keep parser/translation safety checks complete for edge-case query inputs (Target: Q3 2026)
-- [ ] Ensure collection/access validation paths are enforced consistently across all execute entry points (Target: Q3 2026)
+- [ ] **QRY-AUTH-01: Define consistent QueryEngine collection-check semantics** (Target: Q1 2027). `setCollectionAccessChecker()` is optional, and the engine contains checks at several execution boundaries; callers that omit it receive no collection decision from QueryEngine. Inventory every public execution entry point, including structured, AQL, fallback, full-text, join, and request-aware paths, and prove that an installed checker runs before storage/index reads. Preserve trusted caller identity through nested LET/function evaluation and avoid shared mutable identity between requests. Test allow/deny behavior per execution family, zero backend reads on denial, and concurrent request isolation. Existing RAG provider cases cover configured relational/vector/graph denials but do not establish HTTP or MCP caller wiring; coordinate those consumers with [SVR-QUERY-AUTH-01](../server/ROADMAP.md#in-progress).
 
 ### Phase 2: Optimizer and Planning Hardening
 - [ ] Improve plan-selection robustness under stale or partial statistics (Target: Q4 2026)

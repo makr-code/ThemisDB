@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-04"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -23,7 +23,10 @@ Canonical_Sources:
   - "include/index/index_manifest_v1.h"
   - "include/index/index_error_codes.h"
   - "include/index/secondary_index.h"
+  - "include/index/inverted_index.h"
   - "src/index/secondary_index.cpp"
+  - "src/index/inverted_index.cpp"
+  - "tests/index/test_secondary_index_generation.cpp"
   - "tests/index/test_ann_frontdoor.cpp"
   - "include/index/property_graph.h"
   - "src/index/property_graph.cpp"
@@ -157,6 +160,37 @@ graph indexes. Index creation can fail when backing storage has not been
 initialized. Tenant-prefixed logical names are isolation namespaces, not
 authentication or authorization.
 
+This facade is not the common transport DDL provider in the current host
+composition. HTTP index handlers and the MCP tool handlers call
+`SecondaryIndexManager` directly; `HttpServer` removes MCP `create_index` and
+`drop_index` from the network registry. RPC `create_index`/`drop_index` only
+write/delete `_idx_meta:` descriptors, which its index-operations listing reads
+back. These RPC descriptors are not installed secondary indexes. The adapter
+semantics and remaining facade gaps are documented in
+[`ARCHITECTURE.md`](ARCHITECTURE.md#generic-indexmanager-adapter-boundary).
+
+## Full-text index lifecycle and search
+
+`SecondaryIndexManager::createFulltextIndex()` in
+[`secondary_index.h`](../../include/index/secondary_index.h) currently rejects
+a table with existing relational entities; it does not backfill them.
+`dropFulltextIndex()` removes its metadata and active-state markers, not its
+posting, term-frequency or document-length keys. The regular transactional
+entity-write path stages those full-text entries with the relational record,
+but the separately injected [`InvertedIndex`](../../include/index/inverted_index.h)
+uses direct per-key writes and a reverse-token key. These implementations share
+key families but do not share lifecycle or atomicity guarantees.
+
+`scanFulltextWithScores()` requires every query token and returns BM25-ranked
+primary keys. The request-aware overload polls cancellation/deadline state
+between work units; synchronous RocksDB reads and sorting remain
+non-interruptible. Its posting scans are checked, but metadata and
+term-frequency/document-length reads use the statusless `get()` API. The result
+limit is applied after candidate materialization, scoring and full sorting, so
+it does not bound candidate work or peak memory. Current scoring derives corpus
+size and average document length from the query-token candidate union rather
+than global index statistics; do not treat it as corpus-wide BM25 calibration.
+
 ## `SecondaryIndexManager` transaction writes
 
 The caller-owned MVCC transaction overloads of `put()` and `erase()` return a
@@ -190,6 +224,35 @@ For transactional writes, a valid cached snapshot with no index definitions
 skips index-entry maintenance after the relational entity is staged. Cache
 misses and snapshots containing any supported index type retain the ordinary
 maintenance path; the existing schema serialization requirement is unchanged.
+
+## Secondary-index create and drop lifecycle
+
+Regular, composite, range and sparse `create*Index()` paths scan existing
+relational entities with checked iterators and stage old-key cleanup, backfill
+entries, metadata and active state in one RocksDB `WriteBatch`. Unique builds
+also check for duplicate values before publication. This makes the batch commit
+atomic at RocksDB's write boundary, not an isolated build: the scan-to-commit
+interval has no shared writer fence, so concurrent entity mutations can race
+with the backfill.
+
+Geo, partial and full-text creation currently reject a table that already has
+relational entities instead of backfilling it. Drop cleanup is also
+type-dependent: regular, composite, sparse, geo, partial and full-text drops
+remove metadata/state without deleting all index entries. Range drop scans
+legacy and v1 prefixes into a write batch, but uses void scans whose iterator
+errors are not fully surfaced. Rebuild APIs return `void`: offline rebuild
+deletes live entries and writes replacements individually, so callback abort
+can leave a partial index advertised as active; online rebuild stages shadow
+entries and promotes them in a batch but does not reconcile concurrent writes
+or report scan/write/commit failures. Full-text rebuilds do not recreate the
+TF/document-length data used for scoring.
+
+Create/drop are synchronous; creation and online cutover can retain O(N)
+entries in a write batch, unique builds additionally keep an O(N) value set,
+and offline rebuild collects live keys before issuing individual deletes.
+These APIs expose no common cancellation or memory-budget contract. These are
+implementation constraints, not lifecycle guarantees for callers; see the
+[index roadmap](ROADMAP.md).
 
 ## Manifest and error interfaces
 
@@ -229,6 +292,13 @@ paths while direct range-index compatibility and migration hardening are
 validated; this prevents unsafe legacy key ordering from changing query
 results. The remaining migration and storage-backed validation work is tracked
 in the [index roadmap](ROADMAP.md).
+
+## Spatial-index statistics
+
+`SpatialIndexManager::getStats()` counts entries and Morton buckets from the
+bucket-list keys. Per-primary-key sidecar records are storage mirrors and are
+excluded from both counts, so each bucket-list entry contributes once to
+`entry_count`. This does not deduplicate duplicate records within a bucket.
 
 ## Contract validation and canonical references
 

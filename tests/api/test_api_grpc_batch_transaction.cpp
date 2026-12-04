@@ -5,6 +5,7 @@
 #include "index/secondary_index.h"
 #include "index/vector_index.h"
 #include "storage/base_entity.h"
+#include "storage/key_schema.h"
 #include "storage/rocksdb_wrapper.h"
 #include "transaction/transaction_manager.h"
 
@@ -162,6 +163,8 @@ TEST_F(GrpcBatchTransactionTest,
         EXPECT_EQ(response.upserted_count(), 1);
         EXPECT_EQ(response.deleted_count(), 0);
         EXPECT_FALSE(db_->get("entity:items:committed").has_value());
+        EXPECT_FALSE(db_->get(
+            themis::KeySchema::makeRelationalKey("items", "committed")).has_value());
     }
 
     const auto commit = transactions_->commitTransaction(transaction_id);
@@ -169,6 +172,8 @@ TEST_F(GrpcBatchTransactionTest,
     ASSERT_TRUE(reopenStorage());
 
     EXPECT_TRUE(db_->get("entity:items:committed").has_value());
+    EXPECT_TRUE(db_->get(
+        themis::KeySchema::makeRelationalKey("items", "committed")).has_value());
     const auto [index_status, keys] = secondary_index_->scanKeysEqual(
         "items", "email", "committed@example.test");
     ASSERT_TRUE(index_status.ok) << index_status.message;
@@ -200,8 +205,46 @@ TEST_F(GrpcBatchTransactionTest,
     ASSERT_TRUE(reopenStorage());
 
     EXPECT_FALSE(db_->get("entity:items:rolled-back").has_value());
+    EXPECT_FALSE(db_->get(
+        themis::KeySchema::makeRelationalKey("items", "rolled-back")).has_value());
     const auto [index_status, keys] = secondary_index_->scanKeysEqual(
         "items", "email", "rollback@example.test");
+    ASSERT_TRUE(index_status.ok) << index_status.message;
+    EXPECT_TRUE(keys.empty());
+}
+
+TEST_F(GrpcBatchTransactionTest,
+       InvalidDeleteRollsBackEarlierStagedUpserts) {
+    const auto transaction_id = transactions_->beginTransaction("");
+    themis::api::BatchWriteRequest request;
+    request.set_transaction_id(std::to_string(transaction_id));
+    addUpsert(request, "first", R"({"email":"first@example.test"})");
+    request.add_deletes("invalid-delete-key");
+
+    {
+        RunningBatchWriteServer server(db_, transactions_);
+        ASSERT_TRUE(server.ready());
+
+        grpc::ClientContext context;
+        themis::api::BatchWriteResponse response;
+        const auto status = server.stub().BatchWrite(&context, request, &response);
+
+        ASSERT_TRUE(status.ok()) << status.error_message();
+        EXPECT_FALSE(response.success());
+        EXPECT_EQ(response.upserted_count(), 0);
+        EXPECT_EQ(response.deleted_count(), 0);
+        EXPECT_NE(response.error().message().find("transaction aborted"),
+                  std::string::npos);
+    }
+
+    EXPECT_FALSE(transactions_->commitTransaction(transaction_id).ok);
+    ASSERT_TRUE(reopenStorage());
+
+    EXPECT_FALSE(db_->get("entity:items:first").has_value());
+    EXPECT_FALSE(db_->get(
+        themis::KeySchema::makeRelationalKey("items", "first")).has_value());
+    const auto [index_status, keys] = secondary_index_->scanKeysEqual(
+        "items", "email", "first@example.test");
     ASSERT_TRUE(index_status.ok) << index_status.message;
     EXPECT_TRUE(keys.empty());
 }
@@ -243,6 +286,12 @@ TEST_F(GrpcBatchTransactionTest,
     EXPECT_FALSE(db_->get("entity:items:first").has_value());
     EXPECT_FALSE(db_->get("entity:items:conflict").has_value());
     EXPECT_FALSE(db_->get("entity:items:must-not-run").has_value());
+    EXPECT_FALSE(db_->get(
+        themis::KeySchema::makeRelationalKey("items", "first")).has_value());
+    EXPECT_FALSE(db_->get(
+        themis::KeySchema::makeRelationalKey("items", "conflict")).has_value());
+    EXPECT_FALSE(db_->get(
+        themis::KeySchema::makeRelationalKey("items", "must-not-run")).has_value());
     EXPECT_TRUE(db_->get("entity:items:reserved").has_value());
 
     const auto [first_status, first_keys] = secondary_index_->scanKeysEqual(

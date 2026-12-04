@@ -1737,15 +1737,23 @@ SpatialIndexManager::IndexStats SpatialIndexManager::getStats(std::string_view t
     std::string prefix = getSpatialKeyPrefix(table);
     size_t buckets = 0;
     double total_area = 0.0;
-    db_.scanRange(prefix, prefix + "~", [this, &buckets, &total_area, &stats](std::string_view /*k*/, std::string_view v){
-        ++buckets;
-        auto entries = parseSidecarList(std::string(v));
-        stats.entry_count += entries.size();
-        for (const auto& entry : entries) {
-            total_area += entry.sidecar.mbr.area();
-        }
-        return true;
-    });
+    const std::string per_pk_prefix = prefix + "pk:";
+    db_.scanRange(
+        prefix,
+        prefix + "~",
+        [this, &buckets, &total_area, &stats, &per_pk_prefix](
+            std::string_view key, std::string_view value) {
+            if (key.starts_with(per_pk_prefix)) {
+                return true;
+            }
+            ++buckets;
+            auto entries = parseSidecarList(std::string(value));
+            stats.entry_count += entries.size();
+            for (const auto& entry : entries) {
+                total_area += entry.sidecar.mbr.area();
+            }
+            return true;
+        });
     stats.morton_buckets = buckets;
     
     if (stats.entry_count > 0) {

@@ -10,7 +10,7 @@ Human_Review: false
 Human_Author: "ThemisDB Contributors"
 Source level: "level1"
 SOT domain: "module-behavior"
-Canonical source references: "include/cdc/changefeed.h; include/cdc/consumer_group.h; include/cdc/cdc_ws_handler.h; include/cdc/outbox.h; include/cdc/cdc_delivery_contract.h; src/cdc/changefeed.cpp; src/cdc/consumer_group.cpp; src/cdc/cdc_ws_handler.cpp; src/cdc/outbox.cpp; src/server/http_server.cpp; src/server/websocket_session.cpp; src/api/ws_handler.cpp; tests/cdc/test_cdc_ws_handler.cpp; tests/network/test_ws_handler.cpp"
+Canonical source references: "include/cdc/changefeed.h; include/cdc/consumer_group.h; include/cdc/cdc_ws_handler.h; include/cdc/kafka_cdc_producer.h; include/cdc/icdc_transport.h; include/cdc/outbox.h; include/cdc/cdc_delivery_contract.h; src/cdc/changefeed.cpp; src/cdc/consumer_group.cpp; src/cdc/cdc_ws_handler.cpp; src/cdc/kafka_cdc_producer.cpp; src/cdc/outbox.cpp; src/server/http_server.cpp; src/server/websocket_session.cpp; src/api/ws_handler.cpp; cmake/CMakeLists.txt; cmake/ModularBuild.cmake; tests/cdc/test_cdc_ws_handler.cpp; tests/cdc/test_cdc_kafka_producer.cpp; tests/network/test_ws_handler.cpp"
 Related milestone: "DOC-WEEKLY-2026-44"
 ---
 
@@ -76,9 +76,12 @@ before exposing stronger transaction or delivery guarantees.
    [`consumer_group.h`](../../include/cdc/consumer_group.h) and
    [`consumer_group.cpp`](./consumer_group.cpp).
 3. Transport adapters publish or poll feed events independently of capture.
-   Kafka support is guarded by `THEMIS_ENABLE_KAFKA`; `WsTransport` is guarded
-   by `THEMIS_ENABLE_WEBSOCKET`. Their presence in the public headers does not
-   prove that a particular build enables the backend.
+   `KafkaCDCProducer` polls its injected feed with `listEvents(limit=1)` and
+   advances an in-memory sequence only after a successful delivery callback;
+   manual `publish` reports local queue acceptance, not broker delivery. Kafka
+   support is guarded by `THEMIS_ENABLE_KAFKA`; `WsTransport` is guarded by
+   `THEMIS_ENABLE_WEBSOCKET`. Neither a public header nor a compiled adapter
+   proves that a production host constructs and starts it.
 4. `OutboxWriter` writes an outbox record through the caller-provided RocksDB
    transaction. `OutboxRelay` later forwards pending records to the changefeed
    and updates their state in separate operations. The relay therefore does not
@@ -235,6 +238,17 @@ Optional Kafka/WebSocket, GraphQL and HTTP/2 surfaces may exist in source or
 builds but are not evidence of an activated, end-to-end route to a
 production changefeed. Build matrices and deployment wiring must distinguish
 transport availability from live capture and delivery.
+
+No production construction/start/stop caller for `KafkaCDCProducer` was found
+under `src/`; the adapter is not wired into the inspected server lifecycle.
+Its poll cursor starts at zero and is not persisted, so restart can replay the
+retained feed from its beginning and cannot recover events already removed by
+retention. The Kafka option defaults off, and a missing librdkafka dependency
+leaves the no-op header implementation active. The focused producer tests
+exercise configuration, stub behavior and formatting, not a live broker.
+Until a host owns the adapter lifecycle and broker-backed recovery is tested,
+Kafka delivery is an available embedding capability, not a verified product
+E2E path. See the [Kafka roadmap item](ROADMAP.md#in-progress).
 
 `notifySubscribers` copies callbacks before invoking them; `unsubscribe`
 removes the registered callback but does not wait for copies already in flight.

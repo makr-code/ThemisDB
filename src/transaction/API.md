@@ -26,6 +26,10 @@ Related issues: #7093, #7167
   Their terminal calls serialize with transaction operations; only a winning
   confirmed commit or RocksDB rollback increments its terminal counter and
   invokes the best-effort recovery-record helper.
+  Recovery-record metrics count attempts, not confirmed persisted records:
+  the helper warns and returns if its file cannot be opened, does not check
+  subsequent stream errors, and terminal success does not report that failure.
+  Exactly-once durable recovery publication is not established.
   `rollbackTransactionOutcome()` distinguishes `NotFound`, `AlreadyCompleted`,
   `CompetingDecision`, and
   `CleanupFailedOrUnknown`; the bool `rollbackTransaction()` is true only for
@@ -35,14 +39,26 @@ Related issues: #7093, #7167
   not proof of rollback. If RocksDB cleanup is unconfirmed, the manager retains
   the session with its rollback decision fixed; a later rollback request retries
   storage cleanup without repeating SAGA compensation or publishing counters /
-  recovery records. Only confirmed cleanup publishes one abort and completes
-  the session. Repeated retries can remain unresolved while the storage error
-  persists.
+  recovery records. Only a confirmed rollback decision publishes one abort and
+  completes the session. An indeterminate RocksDB commit outcome is tracked
+  separately from cleanup: confirmed `Rollback()` establishes storage cleanup
+  only, not that the attempted commit failed to persist. Direct rollback and
+  timeout retries may finish cleanup, but the decision remains
+  `CleanupFailedOrUnknown`; they must not publish an abort counter or ABORT
+  recovery record, retire the session as rolled back, or repeatedly invoke
+  `Rollback()` after cleanup succeeds. Durable reconciliation and
+  process-restart recovery for an unknown decision remain open. Repeated
+  retries can therefore remain unresolved.
 - The direct value-returning `TransactionManager::begin()` path is not stored
   in the manager session map and still finalizes directly. It therefore does
   not share session counters or recovery-record publication; this path remains
-  outside the verified single-owner contract. The added outcome fields change
-  public structure layout and require dependent binaries to rebuild.
+  outside the verified single-owner contract. Manager-owned transactions cannot
+  be moved. Direct transaction moves are supported only between identical
+  database/index owners; move assignment first rejects a destination with an
+  unknown commit outcome or pending cleanup, before rolling back or mutating
+  either transaction. All finalization and compensation-attempt state follows
+  the moved transaction. The added outcome fields change public structure layout
+  and require dependent binaries to rebuild.
 - `Transaction::getSaga()` still exposes a mutable reference. Callers must not
   access it concurrently with transaction operations or finalization; that
   reference is not covered by the transaction operation mutex.

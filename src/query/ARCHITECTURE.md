@@ -30,6 +30,8 @@ Canonical_References:
   - "../index/secondary_index.cpp"
   - "../storage/rocksdb_wrapper.cpp"
   - "../server/query_api_handler.cpp"
+  - "../server/mcp_server.cpp"
+  - "../server/rpc/rpc_service_impl.cpp"
   - "aql_runner.cpp"
   - "aql_parser.cpp"
   - "aql_translator.cpp"
@@ -72,10 +74,48 @@ backend-error limitations below are not equivalent to successful empty
 results. [`tests/query`](../../tests/query/) contains focused registrations,
 not proof they passed in this worktree.
 
+The local MCP AQL tool is another direct consumer: `McpServer::attachDatabase()`
+creates a `QueryEngine` with its own `SecondaryIndexManager` over the attached
+`RocksDBWrapper`, and the tool calls `executeAql()` on that engine. The HTTP
+and MCP manager objects are separate; their wrapper-owned index metadata cache
+and persisted index state are shared. HTTP equality predicates can reach
+`SecondaryIndexManager::scanKeysEqual()`. RPC `query`, `search` and
+`paginated_query` in `ThemisRPCService` are not `QueryEngine` consumers: they
+iterate collection keys and apply filters directly. An AQL-only helper request
+currently returns a success-shaped empty result with a note. No production
+host registration/call site was found for this helper. The separate gRPC
+`ThemisDBGrpcService` is registered by `main_server`, but the default host
+construction supplies no `IQueryEngine`, so AQL methods return `UNIMPLEMENTED`.
+See the [server API contract](../server/API.md#index-ddl-provider-boundary-across-transports).
+
+HTTP `QueryApiHandler` also creates local `QueryEngine` instances for
+structured and AQL queries without installing
+`setCollectionAccessChecker()`. Its ingress routes require `data:read`, but
+that route scope does not bind the query's selected collection to an access
+policy; SSE delegates to the same AQL handler. HTTP RAG retrieval is the
+contrasting consumer: it authorizes the requested collection and installs a
+matching checker. The server roadmap tracks the missing cross-route
+authorization contract and E2E evidence.
+
+The HTTP-hosted MCP dispatcher carries the authenticated principal for
+operation-guard and approval handling, but `McpServer::attachDatabase()` does
+not install `QueryEngine::setCollectionAccessChecker()`. The checker is
+optional in the engine's execution paths; therefore MCP's global ingress
+authorization does not establish per-collection authorization for AQL or
+transpiled SQL/Cypher. See the [server API contract](../server/API.md#public-surfaces).
+
 **Target:** A transport may consume an explicitly approved query capability
 without calling another transport or bypassing resource/access controls.
 See [ROADMAP.md](ROADMAP.md) and the
 [server migration plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md).
+
+For AQL `FULLTEXT()`, `AQLTranslator` produces a `PredicateFulltext` and
+`QueryEngine` calls the concrete `SecondaryIndexManager` scoring API. The
+request-aware AQL execution path passes its request context to the bounded
+overload; this is a direct index dependency, not a call through
+`src/search/HybridSearch`. Index lifecycle, ranking and scalar-read limits are
+owned by the [index module](../index/ARCHITECTURE.md#full-text-lifecycle-and-consumer-boundary);
+the HTTP AQL ingress and its table-resource authorization remain server-owned.
 
 ## Components and public interfaces
 
@@ -128,27 +168,28 @@ fallback; the work is tracked in [ROADMAP.md](ROADMAP.md).
 
 ### Secondary-index availability
 
-The equality path treats metadata presence as index availability.
-`SecondaryIndexManager::hasIndex()` checks only whether its metadata key
-exists; `createIndex()` writes that marker without backfilling existing
-relational entities. `scanKeysEqual()` then scans the persisted index prefix
-without verifying a complete generation. In QueryEngine's fallback path, a
-full scan is selected only when the index metadata is absent, so a present but
-incomplete or stale index can yield a successful incomplete candidate set.
+The equality path uses the manager's metadata-and-active-state availability
+check; that check does not distinguish missing metadata from backend read
+failure.
+`SecondaryIndexManager::hasIndex()` requires both metadata and active-state
+markers, but its underlying optional `get()` calls do not distinguish a
+backend read error from a missing key. Regular, composite, sparse and range
+creation backfill existing relational entities and stage entries plus
+metadata/active state in one RocksDB `WriteBatch`; geo, partial and full-text
+creation reject populated tables. A batch commit is atomic but does not fence
+concurrent mutations across the preceding scan, so an active marker alone is
+not proof that a concurrent build observed every write.
 
-There is a separate scan-error gap: `scanKeysEqual()` calls the void
-`RocksDBWrapper::scanPrefix()`, which logs and discards errors from
-`scanPrefixChecked()`. Iterator-creation or iteration failures can therefore
-leave accumulated keys (or none) while `scanKeysEqual()` returns `Status::OK()`;
-QueryEngine's status checks cannot recognize that partial result. The index
-provider must expose checked scan outcomes, and query consumers must propagate
-the error or use an exact safe fallback rather than report partial candidates
-as complete.
-
-Index creation, rebuild, and generation publication belong to the
-[index module](../index/ROADMAP.md); query consumers must require a complete
-generation or use an exact fallback/error, never infer readiness from
-`hasIndex()`. The cross-module acceptance gate is tracked in
+Equality, composite/partial equality, range and geo result scans now use
+`scanPrefixChecked()` and return errors without partial keys. QueryEngine
+propagates equality-scan errors; it chooses a full-scan fallback when index
+availability is false, not after a checked scan fails. Do not describe these
+result paths as statusless or as silently falling back after an iterator
+error. Remaining gaps include statusless availability and entity-hydration
+reads, and unchecked scans in some uniqueness, statistics, rebuild and cleanup
+paths. Index lifecycle/recovery work belongs to the
+[index module](../index/ROADMAP.md); this module still must require a complete
+generation or return an explicit error/exact fallback, as tracked in
 [ROADMAP.md](ROADMAP.md).
 
 The `executeAndKeys` primary-key fast path requires the concrete `db_` and uses

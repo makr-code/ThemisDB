@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-29"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -90,6 +90,14 @@ behavior against source and tests.
 - Planning, constraint validation, traversal, reasoning, and tensor utility
   paths are separate surfaces; a declaration or source file is not proof of
   production readiness or test success.
+- HTTP graph routes receive central `data:read`/`data:write` scope checks, but
+  the inspected `GraphApiHandler` path has no verified tenant context and uses
+  unscoped graph keys; route scopes alone do not prove tenant/resource
+  isolation. The server holds `api_handlers_mutex_` throughout graph handler
+  calls, so synchronous BFS serializes guarded handler work. This is a
+  source-derived contention risk, not a measured latency result; see the
+  [graph architecture](../../src/graph/ARCHITECTURE.md) and
+  [roadmap](../../src/graph/ROADMAP.md).
 - GPU/distributed execution and fallback behavior must be checked in the
   specific implementation and tests. Do not infer universal parity or
   performance from the presence of these interfaces.

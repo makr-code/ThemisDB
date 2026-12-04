@@ -255,7 +255,7 @@ TEST_F(TransactionWalFailureTest, CommitWalFailureIsNotReportedAsSuccess) {
     EXPECT_FALSE(status.ok);
     EXPECT_EQ(status.finalization_outcome,
               TransactionManager::FinalizationOutcome::CleanupFailedOrUnknown);
-    EXPECT_FALSE(db_->get("entity:users:commit-wal-failure").has_value());
+    EXPECT_EQ(manager_->getTransaction(id), txn);
     const auto failed_stats = manager_->getStats();
     EXPECT_EQ(failed_stats.total_committed, 0u);
     EXPECT_EQ(failed_stats.total_aborted, 0u);
@@ -273,20 +273,35 @@ TEST_F(TransactionWalFailureTest, CommitWalFailureIsNotReportedAsSuccess) {
 
     disarmWalFailure();
     EXPECT_EQ(manager_->rollbackTransactionOutcome(id),
-              TransactionManager::RollbackOutcome::RolledBack);
+              TransactionManager::RollbackOutcome::CleanupFailedOrUnknown);
     EXPECT_EQ(compensation_count, 1u);
-    const auto completed_stats = manager_->getStats();
-    EXPECT_EQ(completed_stats.total_committed, 0u);
-    EXPECT_EQ(completed_stats.total_aborted, 1u);
-    EXPECT_EQ(completed_stats.active_count, 0u);
+    EXPECT_EQ(manager_->getTransaction(id), txn)
+        << "confirmed cleanup does not resolve an indeterminate commit";
+    const auto unresolved_stats = manager_->getStats();
+    EXPECT_EQ(unresolved_stats.total_committed, 0u);
+    EXPECT_EQ(unresolved_stats.total_aborted, 0u);
+    EXPECT_EQ(unresolved_stats.active_count, 1u);
     EXPECT_EQ(
         manager_->getCrashRecoveryManager()->getMetrics().total_aborts_logged,
-        1u);
+        0u);
+
+    // Once storage cleanup has succeeded, a repeated rollback request remains
+    // unknown without another Rollback() attempt or any terminal publication.
     EXPECT_EQ(manager_->rollbackTransactionOutcome(id),
-              TransactionManager::RollbackOutcome::AlreadyCompleted);
+              TransactionManager::RollbackOutcome::CleanupFailedOrUnknown);
+    const auto competing_commit = manager_->commitTransaction(id);
+    EXPECT_FALSE(competing_commit.ok);
+    EXPECT_EQ(competing_commit.finalization_outcome,
+              TransactionManager::FinalizationOutcome::LostDecision);
+    EXPECT_EQ(manager_->getTransaction(id), txn);
+    manager_->setTransactionTimeout(std::chrono::milliseconds(1));
+    EXPECT_EQ(manager_->abortTimedOutTransactions(), 0u);
+    EXPECT_EQ(manager_->getTimeoutCount(), 0u);
+    EXPECT_EQ(manager_->getTransaction(id), txn);
+    EXPECT_EQ(manager_->getStats().total_aborted, 0u);
     EXPECT_EQ(
         manager_->getCrashRecoveryManager()->getMetrics().total_aborts_logged,
-        1u);
+        0u);
 }
 
 TEST_F(TransactionFinalizationTest, DirectHandleFinalizationUsesManagerPublication) {
@@ -399,6 +414,89 @@ TEST_F(TransactionFinalizationTest, DirectTransactionsMoveIdAndStateTogether) {
     EXPECT_EQ(target.getId(), source_id);
     EXPECT_TRUE(target.commit().ok);
     EXPECT_TRUE(db_->get("entity:users:moved-direct"));
+}
+
+TEST_F(TransactionWalFailureTest,
+       DirectMovePreservesIndeterminateCommitState) {
+    auto source = manager_->begin();
+    const auto source_id = source.getId();
+    std::size_t compensation_count = 0;
+    source.getSaga().addStep("moved-unknown-commit", [&] {
+        ++compensation_count;
+    });
+    BaseEntity entity("moved-unknown-commit");
+    entity.setField("value", std::string("unknown"));
+    ASSERT_TRUE(source.putEntity("users", entity).ok);
+
+    armWalFailure();
+    const auto initial = source.commit();
+    ASSERT_FALSE(initial.ok);
+    ASSERT_EQ(initial.finalization_outcome,
+              TransactionManager::FinalizationOutcome::
+                  CleanupFailedOrUnknown);
+    ASSERT_TRUE(walFailureTriggered());
+
+    auto moved = std::move(source);
+    EXPECT_EQ(moved.getId(), source_id);
+    EXPECT_EQ(compensation_count, 1u);
+    EXPECT_EQ(moved.rollbackOutcome(),
+              TransactionManager::RollbackOutcome::CleanupFailedOrUnknown);
+    EXPECT_EQ(compensation_count, 1u);
+
+    disarmWalFailure();
+    EXPECT_EQ(moved.rollbackOutcome(),
+              TransactionManager::RollbackOutcome::CleanupFailedOrUnknown);
+    EXPECT_EQ(compensation_count, 1u);
+
+    auto target = manager_->begin();
+    target = std::move(moved);
+    EXPECT_EQ(target.getId(), source_id);
+    EXPECT_EQ(target.rollbackOutcome(),
+              TransactionManager::RollbackOutcome::CleanupFailedOrUnknown);
+    EXPECT_EQ(compensation_count, 1u);
+}
+
+TEST_F(TransactionWalFailureTest,
+       MoveAssignmentRejectsUnresolvedDestinationWithoutMutation) {
+    auto destination = manager_->begin();
+    const auto destination_id = destination.getId();
+    std::size_t destination_compensation_count = 0;
+    destination.getSaga().addStep("destination-unknown-commit", [&] {
+        ++destination_compensation_count;
+    });
+    BaseEntity unresolved_entity("unresolved-move-destination");
+    unresolved_entity.setField("value", std::string("unknown"));
+    ASSERT_TRUE(destination.putEntity("users", unresolved_entity).ok);
+
+    armWalFailure();
+    const auto failed_commit = destination.commit();
+    ASSERT_FALSE(failed_commit.ok);
+    ASSERT_EQ(failed_commit.finalization_outcome,
+              TransactionManager::FinalizationOutcome::
+                  CleanupFailedOrUnknown);
+    ASSERT_TRUE(walFailureTriggered());
+
+    auto source = manager_->begin();
+    const auto source_id = source.getId();
+    BaseEntity source_entity("move-source-preserved");
+    source_entity.setField("value", std::string("preserved"));
+    ASSERT_TRUE(source.putEntity("users", source_entity).ok);
+
+    EXPECT_THROW(destination = std::move(source), std::runtime_error);
+    EXPECT_EQ(destination.getId(), destination_id);
+    EXPECT_EQ(source.getId(), source_id);
+    EXPECT_EQ(destination_compensation_count, 1u);
+    EXPECT_EQ(destination.rollbackOutcome(),
+              TransactionManager::RollbackOutcome::CleanupFailedOrUnknown);
+    EXPECT_EQ(destination_compensation_count, 1u);
+
+    disarmWalFailure();
+    EXPECT_EQ(destination.rollbackOutcome(),
+              TransactionManager::RollbackOutcome::CleanupFailedOrUnknown);
+    EXPECT_EQ(destination_compensation_count, 1u);
+    EXPECT_EQ(source.rollbackOutcome(),
+              TransactionManager::RollbackOutcome::RolledBack);
+    EXPECT_FALSE(db_->get("entity:users:move-source-preserved"));
 }
 
 TEST_F(TransactionFinalizationTest, TimeoutWinnerSerializesAgainstMutation) {

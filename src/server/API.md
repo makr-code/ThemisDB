@@ -23,6 +23,8 @@ Additional canonical references for HTTP request-body intake and limits: `includ
 Additional canonical references for standalone-gateway removal trace: `src/server/http_server.cpp`, `include/server/http_server.h`, `cmake/CMakeLists.txt`, `cmake/ModularBuild.cmake`, `examples/api_gateway_example.cpp`, `tests/server/test_api_gateway.cpp`, `tests/server/test_api_integration.cpp`, `tests/test_distributed_gateway.cpp`
 Additional canonical references for outgoing HTTP responses and SSE buffering: `include/server/http2_session.h`, `include/server/http3_session.h`, `src/server/http_server.cpp`, `src/server/http2_session.cpp`, `src/server/http3_session.cpp`, `src/server/chunked_response_writer.cpp`, `src/server/llm_api_handler.cpp`, `src/server/query_api_handler.cpp`, `src/server/continuous_query_api_handler.cpp`, `src/server/changefeed_api_handler.cpp`, `tests/CMakeLists.txt`, `tests/legacy/chunked/test_chunked_response_writer.cpp`
 Additional canonical references for HTTP and wire-protocol WebSocket boundaries: `include/server/route_auth_policy.h`, `include/server/http_server.h`, `include/server/websocket_session.h`, `src/server/http_server.cpp`, `src/api/ws_handler.cpp`, `src/server/websocket_session.cpp`, `src/network/wire_protocol_server_ws.cpp`, `include/network/wire_protocol_websocket.h`, `cmake/CMakeLists.txt`, `cmake/EditionMatrix.cmake`, `src/network/ROADMAP.md`, `tests/CMakeLists.txt`, `tests/network/test_ws_handler.cpp`, `tests/network/test_wire_protocol_websocket.cpp`
+Additional canonical references for HTTP index DDL: `include/server/route_auth_policy.inc`, `include/server/index_api_handler.h`, `src/server/index_api_handler.cpp`, `src/server/http_server.cpp`, `src/server/request_validation_middleware.cpp`, `src/utils/input_validator.cpp`, `include/index/secondary_index.h`, `src/index/secondary_index.cpp`, `tests/network/test_http_range_index.cpp`
+Additional canonical references for index query consumers: `src/server/query_api_handler.cpp`, `src/server/mcp_server.cpp`, `src/server/rpc/rpc_service_impl.cpp`, `src/query/query_engine.cpp`, `include/storage/rocksdb_wrapper.h`, `src/storage/rocksdb_wrapper.cpp`
 Related issues: #7093, #7167
 Related milestone: DOC-WEEKLY-2026-W49
 
@@ -315,13 +317,21 @@ CMake registration search did not find this file registered as a test target.
 This trace did not execute it. Existing unrelated rate-limit tests do not
 establish its registration or execution.
 
-- `POST /transaction/rollback` returns 200 `rolled_back` only after the
-  manager confirms RocksDB rollback. An unknown ID returns 404 `not_found`;
-  an already-completed or competing decision returns 409; unconfirmed cleanup
-  returns 500 `rollback_unknown`. `POST /transaction` routes operation and
-  caught-exception cleanup through manager finalization. Focused handler tests
-  cover the source mapping and aggregate-operation error, but live HTTP ingress,
-  authorization, and injected RocksDB cleanup failures remain unverified.
+- `POST /transaction/rollback` now includes `rollback_outcome` alongside
+  `status`: confirmed cleanup returns 200 with `rolled_back`; an unknown ID
+  returns 404 with `not_found`; an already-completed or competing decision
+  returns 409 with the corresponding outcome; and unconfirmed cleanup returns
+  500 with `rollback_unknown` and `cleanup_failed_or_unknown`. Confirmed
+  aggregate `POST /transaction` rollback responses also include
+  `rollback_outcome: rolled_back`; aggregate non-confirmed manager outcomes
+  distinguish `not_found`, `already_completed`, `competing_decision`, and
+  `cleanup_failed_or_unknown`. Operation and caught-exception cleanup continue
+  to use manager finalization. An unknown commit outcome must not be relabeled
+  as a confirmed rollback merely because storage cleanup was subsequently
+  attempted. The registered integration target timed out without test output
+  in independent runs on 2026-12-04; those runs do not establish which cases
+  executed or validate the current modified sources. Injected storage-cleanup
+  failure evidence remains open.
 
 - All dispatcher routes and early module routers now have explicit ingress
   scope registrations; unknown authorization policies fail closed. HTTP/1.1,
@@ -495,6 +505,25 @@ establish its registration or execution.
   peer from the original connection.
   Tenant-scoped identities are rejected because MCP tool execution does not
   yet propagate tenant policy.
+  The authenticated user ID is passed to `McpServer::handleProtocolRequest()`
+  and scoped to tool dispatch, but is not bound to the `QueryEngine` collection
+  access checker. `attachDatabase()` constructs the MCP query engine without
+  calling `setCollectionAccessChecker()`; its optional check therefore does
+  not establish collection-level authorization for AQL or SQL/Cypher
+  transpiled to AQL. An ingress allow for `mcp.request` is not evidence that
+  the caller may read every collection. Keep this distinction explicit until
+  configured-ingress tests prove the intended resource policy.
+  The ordinary HTTP query routes have a separate, route-level boundary:
+  `POST /query`, `POST /query/aql`, and `GET /v2/query/stream` are registered
+  for `data:read`. The dispatcher checks that scope, but does not derive a
+  collection resource from the query body. `QueryApiHandler` constructs its
+  query engines without `setCollectionAccessChecker()`; its local
+  `requireAccess()` ignores the permission/resource arguments and only
+  validates the token. The SSE route delegates to the AQL handler. These
+  controls do not establish per-collection authorization. The HTTP RAG
+  retrieval paths are different: they authorize the requested collection
+  explicitly and install a matching query-engine checker. See
+  [`SVR-QUERY-AUTH-01`](ROADMAP.md#in-progress).
   MCP network authorization uses the normal `AuthMiddleware::authorize()`
   decision and security-event audit. It skips the separate diagnostic
   `token_validation` audit record to avoid duplicate validation and an extra
@@ -1025,6 +1054,101 @@ establish its registration or execution.
 - Inspect `AuthResult.authorized` before using its identity context, and preserve the denial reason where the caller reports or audits the result.
 - Route/version normalization, admission rejection, and handler execution are separate branches; preserve the intended request path when changing one.
 - Avoid assigning a universal HTTP status mapping unless it is defined by the changed handler or response code.
+
+### HTTP `POST /index/create` contract
+
+The route is guarded by the `index:write` scope. The registered request schema
+currently requires `field` and lists `field`, `type` and `options`, but
+`IndexApiHandler::handleCreate()` reads `table` and `column` or `columns`;
+`field` is not consumed there. Full-text configuration is read from `config`,
+which the registered schema does not list. Request validation runs before
+handler dispatch, so the handler's payload shape and route schema are
+inconsistent. `tests/network/test_http_range_index.cpp` sends table/column
+payloads without `field`, but that source-level expectation is not evidence
+that the HTTP integration test currently passes.
+`tests/server/test_api_integration.cpp` instead supplies both `field` and
+`column` (plus `table`) and uses `type: "hash"`; the test sources therefore do
+not share one canonical request shape, and their presence does not establish a
+passing route.
+
+The handler calls `SecondaryIndexManager` directly rather than the separate
+`IndexManager` facade/adapter path. It maps every failed create status to HTTP
+400, including storage, scan or commit failures that are not necessarily
+client errors. The route scope also does not authorize the caller-selected
+table/tenant resource. Align schema and handler input, preserve typed failure
+semantics, and perform resource authorization before any table scan or index
+mutation; see the [server roadmap](ROADMAP.md) and
+[index lifecycle contract](../index/ARCHITECTURE.md#secondary-index-lifecycle-boundary).
+
+### HTTP index drop and rebuild outcomes
+
+`POST /index/drop` dispatches to `IndexApiHandler::handleDrop()`. Only
+`type: "range"` selects `dropRangeIndex()`; other values use `dropIndex()`.
+Consequently this route does not dispatch composite, sparse, geo, partial or
+full-text drops and can return success while the requested specialized index
+remains active. The manager's type-specific drop methods are separate APIs.
+The inspected HTTP test covers range drop only; no `/index/rebuild` route
+test was found in `tests/network` or `tests/server`.
+
+`POST /index/rebuild` dispatches to `IndexApiHandler::handleRebuild()`, which
+calls `rebuildIndex()` or `rebuildIndexOnline()` and then returns a JSON
+response with `success: true` and `getIndexStats()`. Both rebuild methods return
+`void`; no-index, scan/write failure and commit failure are not represented as
+a typed outcome.
+The handler does not pass a progress/cancellation callback or request context.
+Manager-level callbacks can abort direct rebuild calls, but their outcome is
+also not returned as a status. Statistics reads use statusless storage access.
+Do not treat the HTTP success response or reported counts as proof of a
+complete rebuild. The route-level `index:write` scope is not a resource
+authorization decision for create, drop or rebuild.
+
+### Index DDL provider boundary across transports
+
+The HTTP and RPC routes do not implement the same index operation. HTTP
+`IndexApiHandler` calls `SecondaryIndexManager` directly. `McpServer`'s local
+`create_index`/`drop_index` handlers also call a `SecondaryIndexManager` and
+dispatch specialized types, but `HttpServer` unregisters those two tools
+before exposing the network MCP registry; handler registration alone is not
+network capability evidence. RPC `create_index` stores JSON under
+`_idx_meta:<collection>:<index_name>`, `drop_index` deletes that metadata, and
+`get_index_operations` scans the same prefix. Those handlers do not call
+`SecondaryIndexManager`, so an RPC success means the descriptor was stored,
+not that a queryable index was created or dropped. The generic `IndexManager`
+facade is another separate path; see the
+[index adapter boundary](../index/ARCHITECTURE.md#generic-indexmanager-adapter-boundary).
+
+The HTTP `IndexApiHandler` and `QueryApiHandler` receive the same
+`HttpServer::secondary_index_`; AQL equality predicates can use that manager's
+`scanKeysEqual()` path. When network MCP is enabled, `HttpServer` attaches its
+same `RocksDBWrapper` to `McpServer`, which constructs a separate
+`SecondaryIndexManager` and `QueryEngine`. The managers therefore share
+persisted index state and the wrapper-owned metadata cache, but are not the
+same manager instance. DDL invalidates that cache. The MCP AQL tool uses its
+own engine; the network registry removes the MCP DDL tools, so their local
+registration is not evidence that network clients can create or drop indexes.
+
+The `ThemisRPCService` JSON-RPC helper does not use that index path:
+`handleQueryInternal()` scans the collection prefix with `newSafeIterator()`
+and applies JSON equality filters; `search` and `paginated_query` also iterate
+storage directly. These are collection scans, not indexed `QueryEngine`
+execution. Its AQL-only request currently returns success with an empty result
+and an explanatory note instead of executing AQL. These statements describe
+the helper implementation only: no production host registration/call site was
+found. They must not be treated as evidence of a live network query consumer
+or index visibility.
+
+The host gRPC path is separate. `main_server` registers
+`ThemisDBGrpcService` when gRPC is enabled, but constructs it with only the
+database and transaction manager. It does not supply an `IQueryEngine`;
+`ExecuteAQL` and `StreamAQL` return `UNIMPLEMENTED` when that engine is absent.
+The listener's TLS/mTLS credentials are transport controls, not collection
+authorization. Direct service tests do not establish host-level resource policy
+or real-RocksDB cross-route query behavior.
+
+The server roadmap tracks the required transport contract and real-RocksDB
+parity evidence. Until that work is complete, do not treat successful
+create/list/drop responses from different transports as equivalent lifecycle
+state.
 
 ## Validation references
 

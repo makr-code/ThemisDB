@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-03"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -638,12 +638,18 @@ current status.
   default of 10 without an evident range check. The hybrid path can map an
   unavailable vector/index or base-KNN failure to an empty result that the
   handler returns as HTTP 200, with no partial/degraded status in its response.
-  Define validated request limits against server-configured resource budgets,
-  and preserve backend failure/degradation separately from a successful
-  no-match. Acceptance: real HTTP ingress tests cover missing/wrong-type,
-  zero, negative and oversized limits; valid empty results; vector, index and
-  base-KNN failures; and request timeout. Responses must not present failed or
-  incomplete execution as ordinary empty success.
+  The full-text result `limit` is applied after
+  `SecondaryIndexManager::computeBM25Scores_` materializes posting sets and
+  the candidate union, reads per-candidate stats, scores every match and sorts
+  the complete result vector. Thus the response cap does not bound query work
+  or peak memory. Define validated request limits and candidate/work budgets
+  against server-configured resource limits, and preserve backend
+  failure/degradation separately from a successful no-match. Acceptance: real
+  HTTP ingress tests cover missing/wrong-type, zero, negative and oversized
+  limits; valid empty results; vector, index and base-KNN failures; deadline
+  expiry; and high-fanout full-text queries whose work/memory remains within
+  explicit budgets independent of the requested top-k. Responses must not
+  present failed or incomplete execution as ordinary empty success.
 - [ ] **P0: Preserve facet completeness and index failures**
   (Target: v2.5.0). `FacetedSearch::computeFacet` returns success with an empty
   result when its range scan fails, caps unfiltered enumeration at 10,000

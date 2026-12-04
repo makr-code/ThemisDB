@@ -315,7 +315,9 @@ The source tree contains the storage, MVCC, WAL, backup/PITR, blob/tiering, and 
   TransactionWrapper users. No passing real-RocksDB fixture currently injects
   a WAL append failure during prepared rollback. Manager-owned sessions now
   retain unresolved rollback cleanup and allow another request to retry it, but
-  the focused WAL-error retry remains unconfirmed; isolated lifecycle and
+  cleanup following an indeterminate commit does not resolve its decision or
+  authorize an ABORT record. The focused WAL-error retry remains unconfirmed;
+  isolated lifecycle and
   sanitizer evidence remain open.
 - [ ] **P0: Make local commit durability explicit** (Target: v2.5.0).
   Map `beginTransaction`, `beginDurableTransaction`, batch and direct-write

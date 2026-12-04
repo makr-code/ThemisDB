@@ -1,6 +1,6 @@
 # Developer LLM Wiki — Governance and Roadmap
 
-Datum: 2026-12-02
+Datum: 2026-12-04
 Status: Active
 
 ## AI_WIKI_INTEGRATION_PLAYBOOK.md
@@ -23,7 +23,7 @@ Status: Active
 
 ## CHANGELOG.md
 - Kategorie: governance_and_docs
-- Hash: `38ac09d7806d8234`
+- Hash: `974bfcb07ac1f950`
 - Titel: Changelog
 - Auszug:
   - All notable changes to ThemisDB will be documented in this file.
@@ -41,7 +41,7 @@ Status: Active
 
 ## FUTURE_ENHANCEMENTS.md
 - Kategorie: governance_and_docs
-- Hash: `a7ea3f7f0e72090a`
+- Hash: `04604948731bec24`
 - Titel: ThemisDB Future Enhancements (Root Index)
 - Auszug:
   - ---
@@ -68,7 +68,7 @@ Status: Active
 
 ## ROADMAP.md
 - Kategorie: governance_and_docs
-- Hash: `0c61c244b180b0b1`
+- Hash: `d32e2975837ac1d0`
 - Titel: ThemisDB Project Roadmap
 - Auszug:
   - ---
@@ -356,7 +356,7 @@ Status: Active
 
 ## ai_context/api_contracts/storage.md
 - Kategorie: governance_and_docs
-- Hash: `11e7872a3cfd93ee`
+- Hash: `f51fbb3a56a65bc6`
 - Titel: Storage API contract and conformance evidence
 - Auszug:
   - ---
@@ -365,7 +365,7 @@ Status: Active
 
 ## ai_context/api_contracts/transaction.md
 - Kategorie: governance_and_docs
-- Hash: `fda32c30ebeb0c44`
+- Hash: `521e72393753e3b0`
 - Titel: Transaction Module Contract
 - Auszug:
   - ---
@@ -392,7 +392,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/AQL.md
 - Kategorie: governance_and_docs
-- Hash: `306545e6369d9697`
+- Hash: `b5f2d73b8499713e`
 - Titel: AQL — Developer LLM Wiki
 - Auszug:
   - ---
@@ -437,7 +437,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/GEO.md
 - Kategorie: governance_and_docs
-- Hash: `25f892b1109f1d96`
+- Hash: `eb09607f9fca8a89`
 - Titel: Geo module context
 - Auszug:
   - ---
@@ -446,7 +446,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/GRAPH.md
 - Kategorie: governance_and_docs
-- Hash: `9365dba805905d81`
+- Hash: `c816baeb28dd1ce9`
 - Titel: Graph — Developer LLM Wiki
 - Auszug:
   - ---
@@ -509,7 +509,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/METADATA.md
 - Kategorie: governance_and_docs
-- Hash: `0484e5a10ce7f5a9`
+- Hash: `ba3ec3446bcc78f5`
 - Titel: Metadata module context
 - Auszug:
   - ---
@@ -644,7 +644,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/STORAGE.md
 - Kategorie: governance_and_docs
-- Hash: `a9b08c1eb67942a3`
+- Hash: `9b785fd1c56c7b5b`
 - Titel: Storage — Developer LLM Wiki
 - Auszug:
   - ---
@@ -677,6 +677,15 @@ Status: Active
   - ---
   - Author: "ThemisDB Team"
   - Created: "2026-11-23"
+
+## ai_context/developer_llm_wiki/THEMIS.md
+- Kategorie: governance_and_docs
+- Hash: `66ae435175cd0f16`
+- Titel: Themis Core Module Context
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-01"
 
 ## ai_context/developer_llm_wiki/TOOLBOX.md
 - Kategorie: governance_and_docs
@@ -713,12 +722,3 @@ Status: Active
   - ---
   - Author: "ThemisDB Team"
   - Created: "2026-11-24"
-
-## ai_context/developer_llm_wiki/VOICE.md
-- Kategorie: governance_and_docs
-- Hash: `37a12638b7c05beb`
-- Titel: Voice Module Context
-- Auszug:
-  - ---
-  - Author: "ThemisDB Team"
-  - Created: "2026-12-01"

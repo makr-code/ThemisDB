@@ -25,6 +25,16 @@ foreach(_src IN LISTS API_MODULE_TEST_SOURCES)
     endif()
 
     add_executable(${_target} "${_src}")
+    set(_api_test_libs ${TEST_LIBS})
+    if(_stem STREQUAL "test_api_grpc_batch_transaction")
+        target_sources(${_target} PRIVATE
+            ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp
+        )
+        list(REMOVE_ITEM _api_test_libs GTest::gtest_main)
+        if(TEST_GMOCK_LIB)
+            list(REMOVE_ITEM _api_test_libs ${TEST_GMOCK_LIB})
+        endif()
+    endif()
     if(_stem STREQUAL "test_api_grpc_search_cancellation" OR
        _stem STREQUAL "test_api_grpc_batch_transaction")
         target_sources(${_target} PRIVATE
@@ -85,7 +95,7 @@ foreach(_src IN LISTS API_MODULE_TEST_SOURCES)
         )
     else()
         target_link_libraries(${_target} PRIVATE
-            ${TEST_LIBS}
+            ${_api_test_libs}
             themis_core
             spdlog::spdlog
             Threads::Threads
@@ -116,6 +126,9 @@ foreach(_src IN LISTS API_MODULE_TEST_SOURCES)
 
     set(_test_args)
     if(_aql_windows_focus)
+        list(APPEND _test_args --gtest_fail_if_no_test_linked)
+    endif()
+    if(_stem STREQUAL "test_api_grpc_batch_transaction")
         list(APPEND _test_args --gtest_fail_if_no_test_linked)
     endif()
     themis_register_module_focused_test(

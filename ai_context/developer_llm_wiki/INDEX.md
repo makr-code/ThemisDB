@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-03"
+Last Updated: "2026-12-04"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Index
 
-Datum: 2026-12-02
+Datum: 2026-12-04
 Status: Active
 Bezug: CI-verwaltete Entwickler-Wissensbasis fuer Coder-LLMs
 Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_ENHANCEMENTS.md, ai_context/COPILOT_INSTRUCTIONS.md
@@ -23,8 +23,8 @@ Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_E
 
 - Ziel: Onboarding- und Coding-relevantes Wissen fuer Entwickler-LLMs
 - Laufmodus: FULL_SYNC
-- Quellen gesamt: 9617
-- Quellen-Hash: `11e7499a7ff4e29ba67fafb2ae92eaee6939cb858dfaed2ecc8315dbcea0e280`
+- Quellen gesamt: 9618
+- Quellen-Hash: `ea77c0bf242c9e78fd18d740cefc55b491be021f54242f85783240a05f317c44`
 
 ## Status And Source-of-Truth Governance
 
@@ -34,7 +34,6 @@ Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_E
 
 ## Artefakte
 
-- [VOICE.md](VOICE.md) — voice runtime/provider boundaries, host integration, and evidence limits
 - [MODULES_AND_APIS.md](MODULES_AND_APIS.md)
 - [BUILD_TEST_CI_AND_OPERATIONS.md](BUILD_TEST_CI_AND_OPERATIONS.md)
 - [GOVERNANCE_AND_ROADMAP.md](GOVERNANCE_AND_ROADMAP.md)
@@ -56,9 +55,6 @@ Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_E
 - [STORAGE.md](STORAGE.md) — curated storage API boundaries, test evidence, and contract gaps
 - [USER_STORAGE_ENCRYPTED.md](USER_STORAGE_ENCRYPTED.md) — encrypted user-storage architecture, configuration, and evidence boundaries
 - [MAINTENANCE.md](MAINTENANCE.md) — maintenance runtime API, CRUD churn enforcement, persistence, and unverified benchmark gates
-- [SCRAPER.md](SCRAPER.md) — evidence-first scraper validation, degradation, bounded failure, and remaining release gates
-- [PROJECTS.md](PROJECTS.md) — lifecycle atomicity, explicit degraded audit state, configuration/trust boundaries, and release evidence gates
-- [THEMIS.md](THEMIS.md) — core trust-policy, wire degradation, bounded failure semantics, and release evidence boundaries
 - [AI_WORKING.md](AI_WORKING.md) — working-artifact authority boundaries, compaction/archive semantics, tests, and current workflow evidence
 - [Vector write validation](VECTOR_WRITE_VALIDATION.md) — manager-owned publication guarantees, rejected external writes, and remaining cache-coordination limits.
 - [SOURCE_MANIFEST.json](SOURCE_MANIFEST.json)
@@ -69,7 +65,7 @@ Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_E
 
 - modules_and_api: 3872
 - build_test_ci: 214
-- governance_and_docs: 5531
+- governance_and_docs: 5532
 - misc: 0
 
 ## Source-Priority / Konfliktregel

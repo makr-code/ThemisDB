@@ -10,7 +10,7 @@ Human_Review: false
 Human_Author: "ThemisDB Contributors"
 Source level: "level1"
 SOT domain: "module-behavior"
-Canonical source references: "benchmarks/cdc/bench_changefeed_throughput.cpp; benchmarks/cdc/bench_cdc_pipeline.cpp; benchmarks/cdc/bench_cdc_delivery_gates.cpp; benchmarks/replication/bench_replication_throughput.cpp; benchmarks/CMakeLists.txt"
+Canonical source references: "benchmarks/cdc/bench_changefeed_throughput.cpp; benchmarks/cdc/bench_cdc_pipeline.cpp; benchmarks/cdc/bench_cdc_delivery_gates.cpp; benchmarks/replication/bench_replication_throughput.cpp; benchmarks/CMakeLists.txt; src/cdc/kafka_cdc_producer.cpp; tests/cdc/test_cdc_kafka_producer.cpp"
 Related milestone: "DOC-WEEKLY-2026-44"
 ---
 
@@ -42,6 +42,14 @@ callback latency can therefore affect the HTTP mutation response after the
 primary commit. Add callback-count and controlled slow-subscriber cases before
 using this benchmark to estimate HTTP write tail latency. No such latency
 measurement is established here.
+
+No listed benchmark exercises a live Kafka broker. The current Kafka poller
+fetches one event and waits for its delivery report before advancing the cursor,
+so neither the feed-only benchmark nor the configuration/stub unit tests
+establish Kafka throughput, delivery latency or backlog recovery. Add a
+broker-backed benchmark covering throughput, p50/p95/p99 delivery latency,
+backlog growth and recovery under callback failure before setting a Kafka
+performance budget.
 
 ## Expectations
 

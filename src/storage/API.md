@@ -84,7 +84,9 @@ Related milestone: DOC-WEEKLY-2026-W49
   callers must resolve the transaction before closing the database. Exceptions
   leave the outcome unknown. Manager-owned sessions retain an unconfirmed
   rollback for a later retry; manager counters and recovery ABORT records are
-  published only after RocksDB confirms cleanup. A prior focused run left
+  published only after RocksDB confirms cleanup and a rollback decision is
+  established. Cleanup after an indeterminate commit does not establish that
+  decision. A prior focused run left
   cleanup unconfirmed after an injected WAL append error. The retry path now
   asks RocksDB to resume writes before retrying rollback; verification of that
   recovery step remains pending.

@@ -1010,6 +1010,7 @@ TEST_F(ApiIntegrationTest, EntityBatch_FieldEncryptionFailsClosedAndEncrypts) {
     EXPECT_FALSE(storage_->get("entity:batch_encrypted:fail_closed").has_value());
 
     auto key_provider = std::make_shared<themis::MockKeyProvider>();
+    key_provider->createKey("dek", 1);
     auto field_encryption =
         std::make_shared<themis::FieldEncryption>(key_provider);
     themis::server::EntityApiHandler encrypted_handler(
@@ -1067,6 +1068,7 @@ TEST_F(ApiIntegrationTest, EntityPutAndBatchUseEncryptedGeoRepresentation) {
     ASSERT_EQ(initial_single_response.result(), http::status::created)
         << initial_single_response.body();
     EXPECT_EQ(spatial_index.getStats("protected_geo").entry_count, 1u);
+    EXPECT_EQ(spatial_index.getStats("protected_geo").morton_buckets, 1u);
 
     http::request<http::string_body> initial_batch_request{
         http::verb::post, "/entities/batch", 11};
@@ -1100,6 +1102,7 @@ TEST_F(ApiIntegrationTest, EntityPutAndBatchUseEncryptedGeoRepresentation) {
     ASSERT_TRUE(storage_->put("config:encryption_schema", schema.dump()));
 
     auto key_provider = std::make_shared<themis::MockKeyProvider>();
+    key_provider->createKey("dek", 1);
     auto field_encryption =
         std::make_shared<themis::FieldEncryption>(key_provider);
     themis::server::EntityApiHandler handler(
@@ -1204,6 +1207,7 @@ TEST_F(ApiIntegrationTest, EntityPutLogicalWalUsesEncryptedRepresentation) {
     ASSERT_TRUE(storage_->put("config:encryption_schema", schema.dump()));
 
     auto key_provider = std::make_shared<themis::MockKeyProvider>();
+    key_provider->createKey("dek", 1);
     auto field_encryption =
         std::make_shared<themis::FieldEncryption>(key_provider);
     auto wal_config = themis::sharding::WALManagerConfig{};

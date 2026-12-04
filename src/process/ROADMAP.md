@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-12-01
+Last Updated: 2026-12-04
 Status: review
 Source_Level: level 1
 SOT_Domain: module-behavior
@@ -60,11 +60,16 @@ threshold is proposed without a representative baseline.
   status. Current unchecked revision snapshot, read-then-write revision,
   reindex-on-archive, revision-inclusive list, incremental deployment and
   success-shaped undeploy violate coherent current model/graph/index outcomes.
-  Preserve or explicitly reject active-instance behavior and serialize or
-  detect concurrent conflicting writes across manager instances; report
-  partial failures rather than success. Acceptance: real-store import,
+  Include the optional `InvertedIndex` path: metadata creation does not backfill,
+  `save()` may succeed after logging index failure, `search()` ignores its
+  status, and archive currently deindexes before `save()` indexes the archived
+  record again. Preserve or explicitly reject active-instance behavior and
+  serialize or detect concurrent conflicting writes across manager instances;
+  report partial failures rather than success. Acceptance: real-store import,
   replace (removed/changed node and edge), archive, undeploy, list/search and
-  reopen; failure at snapshot/current/index/each deployment write, duplicate
+  reopen; with the optional FTS provider, test create after existing data,
+  update, archive, failed indexing/search and reopen against primary process
+  records. Failure at snapshot/current/index/each deployment write, duplicate
   edge IDs, two concurrent writers, and reads during publication must produce
   the agreed old/new/explicit-incomplete result. Test budget/cancellation
   before publication and non-cancellable work truthfully, without inventing a

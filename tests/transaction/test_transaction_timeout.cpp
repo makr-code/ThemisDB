@@ -12,11 +12,12 @@
 //   - Auto-abort via background detector loop
 //   - getTimedOutCount() tracks count correctly
 //   - Stats.total_timed_out reflects count
-//   - Unconfirmed timeout rollback cleanup remains retryable and unpublished
+//   - Timeout sweeping does not publish an indeterminate commit as an abort
 
 #include <gtest/gtest.h>
 #include "transaction/saga.h"
 #include "transaction/transaction_manager.h"
+#include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
 #include "index/secondary_index.h"
 #include "index/graph_index.h"
@@ -397,7 +398,7 @@ TEST_F(TransactionTimeoutTest, GetStats_TimedOutAppearsAfterAutoRollback) {
 }
 
 TEST_F(TransactionTimeoutWalFailureTest,
-       SweepRetainsUnconfirmedRollbackUntilCleanupIsConfirmed) {
+       SweepDoesNotPublishAbortForUnresolvedCommitDecision) {
     mgr_->enableCrashRecovery(
         (fs::path(db_path_) / "recovery.log").string(), false);
     mgr_->setTransactionTimeout(std::chrono::milliseconds(1));
@@ -408,17 +409,25 @@ TEST_F(TransactionTimeoutWalFailureTest,
     std::size_t compensation_count = 0;
     txn->getSaga().addStep("timeout-cleanup-count",
                            [&] { ++compensation_count; });
+    BaseEntity entity("timeout-commit-wal-failure");
+    entity.setField("value", std::string("commit-outcome-unknown"));
+    ASSERT_TRUE(txn->putEntity("users", entity).ok);
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
 
-    const std::vector<uint8_t> trigger_value{'x'};
     armWalFailure();
-    EXPECT_FALSE(db_->put("timeout-rollback-failure-trigger", trigger_value));
+    const auto commit_status = mgr_->commitTransaction(txn_id);
     ASSERT_TRUE(walFailureTriggered());
+    EXPECT_FALSE(commit_status.ok);
+    EXPECT_EQ(
+        commit_status.finalization_outcome,
+        TransactionManager::FinalizationOutcome::CleanupFailedOrUnknown);
+    EXPECT_EQ(mgr_->getTransaction(txn_id), txn);
+    EXPECT_TRUE(txn->isFinished());
+    EXPECT_EQ(compensation_count, 1u);
 
     EXPECT_EQ(mgr_->abortTimedOutTransactions(), 0u);
     EXPECT_EQ(mgr_->getTransaction(txn_id), txn)
-        << "the winning rollback decision and session must be retained";
-    EXPECT_TRUE(txn->isFinished());
+        << "an unresolved commit must remain retained by its session";
     EXPECT_EQ(compensation_count, 1u);
 
     const auto competing_commit = mgr_->commitTransaction(txn_id);
@@ -426,54 +435,46 @@ TEST_F(TransactionTimeoutWalFailureTest,
     EXPECT_EQ(competing_commit.finalization_outcome,
               TransactionManager::FinalizationOutcome::LostDecision);
     EXPECT_EQ(mgr_->getTransaction(txn_id), txn)
-        << "a losing commit must not alter the pending winning rollback";
+        << "a losing commit must not alter the unresolved decision";
     EXPECT_EQ(compensation_count, 1u);
 
-    auto unresolved_stats = mgr_->getStats();
-    EXPECT_EQ(unresolved_stats.total_timed_out, 0u);
-    EXPECT_EQ(unresolved_stats.total_aborted, 0u);
-    EXPECT_EQ(unresolved_stats.active_count, 1u);
-    auto recovery_metrics =
-        mgr_->getCrashRecoveryManager()->getMetrics();
-    EXPECT_EQ(recovery_metrics.total_aborts_logged, 0u);
-    const auto unresolved_recovery_entries =
-        mgr_->getCrashRecoveryManager()->readAllEntries();
-    EXPECT_FALSE(std::any_of(
-        unresolved_recovery_entries.begin(),
-        unresolved_recovery_entries.end(),
-        [txn_id](const auto& entry) {
-            return entry.txn_id == txn_id &&
-                   entry.type ==
-                       transaction::CrashRecoveryManager::EntryType::ABORT;
-        }));
+    const auto expect_unpublished = [&] {
+        const auto stats = mgr_->getStats();
+        EXPECT_EQ(stats.total_committed, 0u);
+        EXPECT_EQ(stats.total_timed_out, 0u);
+        EXPECT_EQ(stats.total_aborted, 0u);
+        EXPECT_EQ(stats.active_count, 1u);
 
-    // The pending decision is retryable; recovery of the database does not
-    // create a second rollback decision or repeat one-shot compensation.
+        const auto recovery_metrics =
+            mgr_->getCrashRecoveryManager()->getMetrics();
+        EXPECT_EQ(recovery_metrics.total_aborts_logged, 0u);
+        const auto entries =
+            mgr_->getCrashRecoveryManager()->readAllEntries();
+        EXPECT_FALSE(std::any_of(
+            entries.begin(), entries.end(),
+            [txn_id](const auto& entry) {
+                return entry.txn_id == txn_id &&
+                       entry.type ==
+                           transaction::CrashRecoveryManager::EntryType::ABORT;
+            }));
+        EXPECT_EQ(mgr_->getTransaction(txn_id), txn);
+        EXPECT_EQ(compensation_count, 1u);
+    };
+    expect_unpublished();
+
     disarmWalFailure();
-    EXPECT_EQ(mgr_->abortTimedOutTransactions(), 1u);
-    EXPECT_EQ(mgr_->getTransaction(txn_id), nullptr);
-    EXPECT_EQ(compensation_count, 1u);
 
-    const auto completed_stats = mgr_->getStats();
-    EXPECT_EQ(completed_stats.total_timed_out, 1u);
-    EXPECT_EQ(completed_stats.total_aborted, 1u);
-    EXPECT_EQ(completed_stats.active_count, 0u);
-    recovery_metrics = mgr_->getCrashRecoveryManager()->getMetrics();
-    EXPECT_EQ(recovery_metrics.total_aborts_logged, 1u);
-    const auto completed_recovery_entries =
-        mgr_->getCrashRecoveryManager()->readAllEntries();
-    EXPECT_EQ(std::count_if(
-        completed_recovery_entries.begin(),
-        completed_recovery_entries.end(),
-        [txn_id](const auto& entry) {
-            return entry.txn_id == txn_id &&
-                   entry.type ==
-                       transaction::CrashRecoveryManager::EntryType::ABORT;
-        }), 1);
-
+    // WAL recovery does not turn an indeterminate commit into a known abort.
+    // Neither a timeout sweep nor a losing commit may retry cleanup and publish
+    // an ABORT record for that transaction.
     EXPECT_EQ(mgr_->abortTimedOutTransactions(), 0u);
-    recovery_metrics = mgr_->getCrashRecoveryManager()->getMetrics();
-    EXPECT_EQ(recovery_metrics.total_aborts_logged, 1u);
+    const auto competing_commit_after_recovery =
+        mgr_->commitTransaction(txn_id);
+    EXPECT_FALSE(competing_commit_after_recovery.ok);
+    EXPECT_EQ(
+        competing_commit_after_recovery.finalization_outcome,
+        TransactionManager::FinalizationOutcome::LostDecision);
+    expect_unpublished();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

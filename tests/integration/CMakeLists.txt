@@ -585,6 +585,9 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test_load_balancing.cpp")
         test_load_balancing
         test_load_balancing.cpp
     )
+    target_sources(test_load_balancing PRIVATE
+        ${THEMIS_ROOT_DIR}/src/sharding/shard_load_balancer.cpp
+    )
     target_link_libraries(test_load_balancing PRIVATE
         themis_core
         Threads::Threads

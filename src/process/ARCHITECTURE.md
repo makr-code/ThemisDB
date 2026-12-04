@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-11-30
+Last Updated: 2026-12-04
 Status: review
 Source_Level: level 1
 SOT_Domain: architecture-governance
@@ -105,7 +105,19 @@ is a general workflow orchestration service.
    JSON; the previous write is unchecked. Model validation checks nonempty
    unique node IDs and edge endpoints when nodes exist, but does not establish
    unique edge IDs. The identifier delimiters are concatenated without an
-   escaping contract. Search integrations are separate, best-effort writes.
+   escaping contract.    Search integrations are separate, best-effort writes. When an
+   `InvertedIndex` is supplied, `setInvertedIndex()` creates metadata if it is
+   absent but does not backfill existing process models. `save()` persists the
+   process record before indexing derived text; an index error is logged while
+   model save still returns success. `search()` ignores the index `Status` and
+   can present a failed or incomplete search as an ordinary result, including
+   an empty result. `remove()` deindexes and then calls `save()` on the ARCHIVED
+   record, whose save path indexes its text again. No production host call to
+   the optional setter was established
+   in this source trace. `InvertedIndex` shares key families with
+   `SecondaryIndexManager` but uses separate metadata, reverse-key and
+   non-transactional mutation behavior; do not assume the implementations can
+   safely share one logical namespace.
    `remove()` deindexes then calls `save()` on an ARCHIVED record, which may
    reindex it; `list()` scans revision documents as well as current records.
    Save is read-then-write, not a transaction or cross-manager revision CAS.

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-03"
+Last Updated: "2026-12-04"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Build/Test/CI/Operations
 
-Datum: 2026-12-03
+Datum: 2026-12-04
 Status: Active
 
 ## CHIMERA benchmark target boundary (2026-12-03)
@@ -793,7 +793,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/maintenance-build-issues.yml
 - Kategorie: build_test_ci
-- Hash: `85c3af80afb63a72`
+- Hash: `9bae15777d1f8af3`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-ci-health.yml
@@ -838,7 +838,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/maintenance-pr-failure-diagnosis.yml
 - Kategorie: build_test_ci
-- Hash: `c370e662f1a2a7aa`
+- Hash: `3886d56af20579ef`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-soll-ist-gap-issues.yml

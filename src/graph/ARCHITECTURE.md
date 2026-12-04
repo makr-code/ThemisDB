@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-11-30
+Last Updated: 2026-12-04
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -47,19 +47,19 @@ AI_Model_Note: Exact model backend not verifiable from final document text alone
 - `rotate_completion::entityEmbedding()` (line 95): Untrained model → empty vector (defensive guard)
 
 **Analysis recorded by the snapshot**: Findings were described as defensive patterns. This
-analysis was not rechecked against current code. An archived copy of the historical scan is
-available at
-[`gap_scanner_verified_graph.json`](../../docs/ARCHIVED/ai-working-history/gap_scanner_verified_graph.json);
-it is not current audit evidence.
+analysis was not rechecked against current code. The archived summary is retained in
+[`GAP_CLOSURE.md`](../../docs/ARCHIVED/ai-working-history/compact/GAP_CLOSURE.md);
+the standalone JSON is not present at the previously referenced path, and neither artifact is
+current audit evidence.
 
 ---
 
-## Overview
+## Kontext
 
 The graph module contains planning, traversal, constraints, and advanced
 graph-processing components. Their resource bounds are operation-specific.
 
-## Main Execution Planes
+## Komponenten
 
 1. Planning and optimization plane
 - cost-based query planning and algorithm selection
@@ -77,7 +77,7 @@ graph-processing components. Their resource bounds are operation-specific.
 - tensor-fingerprint graph similarity operations
 - deduplication/persistence support for tensor graph data
 
-## Core Contracts
+## Schnittstellen
 
 ### Provider / consumer boundary
 
@@ -98,6 +98,16 @@ are source evidence only.
 authorization explicit in the [roadmap](ROADMAP.md), retaining direct typed
 composition rather than a wrapper per graph method.
 
+The [HTTP route registry](../../include/server/route_auth_policy.inc) requires
+`data:read` for traversal and `data:write` for edge mutations; the
+[`HttpServer` gate](../server/http_server.cpp) enforces these scopes before
+dispatch. These operation scopes do not provide tenant/resource isolation:
+`GraphApiHandler` receives no verified principal or tenant context, and the
+graph key encoding is unscoped. The dispatcher also holds the shared
+`api_handlers_mutex_` while each graph handler runs. A long traversal therefore
+serializes graph HTTP operations and other guarded handler calls; this is a
+source-derived contention risk, not measured latency evidence.
+
 ### Edge mutation to traversal boundary
 
 The following describes the inspected worktree, not a proposed common graph
@@ -106,7 +116,9 @@ their `RocksDBWrapper`; it must remain open and outlive their calls. The HTTP
 host constructs `GraphApiHandler` with shared storage and index dependencies
 and dispatches edge and traversal routes under its handler mutex
 ([`http_server.cpp`](../server/http_server.cpp)). That mutex does not fence
-other manager instances or external writers. The optimizer borrows the index.
+other manager instances or external writers. It is held for the complete
+handler call, so concurrent graph requests do not execute in parallel through
+this dispatch path. The optimizer borrows the index.
 
 | Provider and contract | Consumer and actual outcome |
 |---|---|
@@ -142,7 +154,61 @@ grant tenant authorization.
 | semantic contract | Ontology/reasoning and explainability APIs must be invoked explicitly by a caller. |
 | tensor utility contract | Fingerprint and deduplication APIs; verify persistence and concurrency per path. |
 
-## Failure Semantics
+## Datenfluss
+
+1. `main_server.cpp` creates `GraphIndexManager` over the shared
+   `RocksDBWrapper`; `HttpServer` injects the storage and manager into
+   `GraphApiHandler`. `GraphQueryOptimizer` borrows the same index.
+2. HTTP edge creation/deletion calls the manager-owned graph batch, then the
+   handler attempts a second generic graph-key write/delete. The wrapper
+   rejects that generic operation; create can therefore report failure after
+   the manager batch committed, while delete logs the rejected second delete
+   and returns success. Incremental-query notification follows the second
+   create operation.
+3. HTTP traversal is centrally gated by `data:read`, then calls the unscoped
+   `GraphIndexManager::bfs` with a handler depth cap of 50. It does not call
+   `boundedBfs`: when cached topology is unavailable, the fallback scans the
+   full `graph:out:` prefix for each expanded vertex, without explicit vertex,
+   edge, byte or time budgets.
+4. `boundedBfs` is a separate API with snapshot, integrity and work-meter
+   checks. Those guarantees do not transfer to the HTTP traversal route.
+
+## Sequenz (kritischer Ablauf)
+
+The HTTP traversal sequence shows the actual handler path; the API-level
+`boundedBfs` contract is not part of this dispatch.
+
+```mermaid
+sequenceDiagram
+    actor Client
+    participant HTTP as HttpServer
+    participant Policy as Route policy
+    participant Handler as GraphApiHandler
+    participant Index as GraphIndexManager
+    participant DB as RocksDBWrapper
+    Client->>HTTP: POST /graph/traverse
+    HTTP->>Policy: requireRegisteredAccess(data:read)
+    Policy-->>HTTP: allow
+    HTTP->>Handler: handleTraverse (api_handlers_mutex_ held)
+    Handler->>Index: bfs(start_vertex, max_depth)
+    alt cached topology available
+        Index->>Index: traverse cached adjacency
+    else fallback scan
+        loop each expanded vertex
+            Index->>DB: scanPrefix("graph:out:")
+        end
+    end
+    Index-->>Handler: status and visited vertices
+    Handler-->>HTTP: JSON response
+    HTTP-->>Client: traversal result
+```
+
+**Kurzinterpretation:** Route-Scope-Prüfung precedes dispatch, but the
+handler mutex spans the synchronous BFS. If cached topology is unavailable,
+the HTTP path performs a full outgoing-key scan per expanded vertex; the
+separate `boundedBfs` limits do not apply.
+
+## Fehlerpfade und Resilienz
 
 - Failure reporting and fallback depend on the concrete graph operation and
   selected backend; a historical taxonomy or a header does not prove that
@@ -212,3 +278,24 @@ wrapper-local fencing behavior; raw and external writers require separate analys
 **Files:** `src/graph/knowledge_graph_reasoner.cpp` ↔ `llm/`
 **Contract:** LLM requests ontology path expansions; graph module returns ranked entity / relation lists; callers must not mutate returned lists.
 **Thread Safety:** Reasoner caches under an internal read-write lock; concurrent reads proceed in parallel.
+
+## Nicht-Ziele
+
+- This source review does not establish tenant isolation, cross-process graph
+  write fencing, runtime correctness, benchmark performance, or release
+  readiness.
+- The HTTP traversal route is not evidence that the separate bounded,
+  distributed, or GPU traversal contracts are active or equivalent.
+- The graph module does not own HTTP transport or the underlying RocksDB
+  recovery/WAL contract.
+
+## Verweise
+
+- [Graph API](API.md)
+- [Graph roadmap](ROADMAP.md)
+- [Graph index implementation](../index/graph_index.cpp)
+- [Property graph implementation](../index/property_graph.cpp)
+- [HTTP graph handler](../server/graph_api_handler.cpp)
+- [HTTP route authorization registry](../../include/server/route_auth_policy.inc)
+- [RocksDB wrapper](../storage/rocksdb_wrapper.cpp)
+- [Focused graph tests](../../tests/graph/)

@@ -1394,6 +1394,9 @@ TransactionManager::Transaction::Transaction(Transaction&& other)
       finished_(other.finished_.load(std::memory_order_acquire)),
       timeout_ms_(other.timeout_ms_.load(std::memory_order_acquire)),
       finished_duration_ms_(other.finished_duration_ms_.load(std::memory_order_acquire)),
+      rollback_cleanup_pending_(other.rollback_cleanup_pending_),
+      commit_outcome_unknown_(other.commit_outcome_unknown_),
+      rollback_compensation_attempted_(other.rollback_compensation_attempted_),
       lock_manager_(other.lock_manager_),
       history_mgr_(other.history_mgr_),
       conflict_mgr_(other.conflict_mgr_),
@@ -1404,6 +1407,9 @@ TransactionManager::Transaction::Transaction(Transaction&& other)
       read_only_(other.read_only_),
       tenant_id_(std::move(other.tenant_id_)) {
     other.finished_.store(true, std::memory_order_release);
+    other.rollback_cleanup_pending_ = false;
+    other.commit_outcome_unknown_ = false;
+    other.rollback_compensation_attempted_ = false;
     other.lock_manager_ = nullptr;
     other.history_mgr_  = nullptr;
     other.conflict_mgr_ = nullptr;
@@ -1418,6 +1424,11 @@ TransactionManager::Transaction& TransactionManager::Transaction::operator=(Tran
         std::unique_lock<std::recursive_mutex> left(operation_mutex_, std::defer_lock);
         std::unique_lock<std::recursive_mutex> right(other.operation_mutex_, std::defer_lock);
         std::lock(left, right);
+
+        if (commit_outcome_unknown_ || rollback_cleanup_pending_) {
+            throw std::runtime_error(
+                "Transaction move assignment cannot replace unresolved finalization state");
+        }
 
         if (!finished_.load(std::memory_order_acquire) && mvcc_txn_ && mvcc_txn_->isActive()) {
             mvcc_txn_->rollback();
@@ -1452,6 +1463,13 @@ TransactionManager::Transaction& TransactionManager::Transaction::operator=(Tran
         tenant_id_   = std::move(other.tenant_id_);
         timeout_ms_.store(other.timeout_ms_.load(std::memory_order_acquire), std::memory_order_release);
         finished_duration_ms_.store(other.finished_duration_ms_.load(std::memory_order_acquire), std::memory_order_release);
+        rollback_cleanup_pending_ = other.rollback_cleanup_pending_;
+        commit_outcome_unknown_ = other.commit_outcome_unknown_;
+        rollback_compensation_attempted_ =
+            other.rollback_compensation_attempted_;
+        other.rollback_cleanup_pending_ = false;
+        other.commit_outcome_unknown_ = false;
+        other.rollback_compensation_attempted_ = false;
         finished_.store(other.finished_.load(std::memory_order_acquire), std::memory_order_release);
         other.finished_.store(true, std::memory_order_release);
     }
@@ -2415,8 +2433,15 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
                 id_, saga_->stepCount(), getDurationMs());
     
     if (!mvcc_txn_->commit()) {
-        // Commit failed - MVCC conflict detected
-        THEMIS_ERROR("Transaction {} commit failed - MVCC conflict, executing SAGA compensation", id_);
+        // A false commit result is not, by itself, evidence of a conflict or
+        // proof that the commit did not persist.
+        THEMIS_ERROR(
+            "Transaction {} commit did not return confirmed success; "
+            "outcome unresolved, attempting cleanup", id_);
+        // A failed Commit() is not sufficient evidence that the commit did not
+        // persist. Preserve the indeterminate decision independently from the
+        // retryable storage-cleanup state.
+        commit_outcome_unknown_ = true;
         rollback_cleanup_pending_ = true;
 
         // Determine the conflict type from the underlying RocksDB failure reason.
@@ -2464,37 +2489,35 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
         }
 
         const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
-        if (!rollback_compensation_attempted_) {
-            rollback_compensation_attempted_ = true;
-            saga_->compensate();
-        }
         if (cleanup_ok) {
             rollback_cleanup_pending_ = false;
             if (lock_manager_) {
               lock_manager_->releasePredicateLocks(id_);
             }
         }
+        if (!rollback_compensation_attempted_) {
+            rollback_compensation_attempted_ = true;
+            saga_->compensate();
+        }
 
         if (!conflict_set_id.empty()) {
             auto status = Status::Conflict(
-                "commit: MVCC conflict detected, transaction must be retried",
+                "commit: outcome unresolved; cleanup and conflict diagnostics recorded",
                 conflict_set_id,
                 std::move(conflict_keys)
             );
             status.message += cleanup_ok
                 ? "; rollback cleanup confirmed, commit outcome is not established"
                 : "; rollback cleanup failed or is unknown";
-            status.finalization_outcome = cleanup_ok
-                ? FinalizationOutcome::CommitFailedRolledBack
-                : FinalizationOutcome::CleanupFailedOrUnknown;
+            status.finalization_outcome =
+                FinalizationOutcome::CleanupFailedOrUnknown;
             return status;
         }
         auto status = Status::Error(cleanup_ok
             ? "commit: commit outcome unknown; rollback cleanup confirmed"
             : "commit: commit outcome and rollback cleanup are unknown");
-        status.finalization_outcome = cleanup_ok
-            ? FinalizationOutcome::CommitFailedRolledBack
-            : FinalizationOutcome::CleanupFailedOrUnknown;
+        status.finalization_outcome =
+            FinalizationOutcome::CleanupFailedOrUnknown;
         return status;
     }
     
@@ -2532,6 +2555,26 @@ TransactionManager::Transaction::rollbackOutcome() {
 TransactionManager::RollbackOutcome
 TransactionManager::Transaction::rollbackOwned() {
     std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
+    if (commit_outcome_unknown_) {
+        // Cleanup is retryable, but the successful return from RocksDB
+        // Rollback() cannot resolve whether the preceding Commit() persisted.
+        // Never convert this state into a terminal rollback or publish it.
+        if (rollback_cleanup_pending_ && mvcc_txn_) {
+            const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
+            if (cleanup_ok) {
+                rollback_cleanup_pending_ = false;
+                if (lock_manager_) {
+                    lock_manager_->releasePredicateLocks(id_);
+                }
+            }
+        }
+        if (!rollback_compensation_attempted_) {
+            rollback_compensation_attempted_ = true;
+            saga_->compensate();
+        }
+        return RollbackOutcome::CleanupFailedOrUnknown;
+    }
+
     // A rollback decision remains retryable until RocksDB confirms cleanup.
     // The finished flag still prevents a later commit from superseding it.
     bool expected = false;

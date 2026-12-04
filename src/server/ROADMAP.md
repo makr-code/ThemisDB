@@ -123,13 +123,57 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   Measured coverage and full enabled-transport CI evidence remain acceptance
   requirements; do not infer them from registration or workflow changes.
 
+- [ ] **P0: Make index DDL providers consistent across transports**
+  (Target: v2.5.0). `POST /index/create` has a route-schema/handler mismatch:
+  request validation requires `field`, while `IndexApiHandler::handleCreate()`
+  consumes `table` and `column` or `columns`; full-text config is read from
+  undeclared `config`. The handler calls `SecondaryIndexManager` directly and
+  maps failed create statuses to HTTP 400, including storage/scan/commit
+  failures. `POST /index/drop` dispatches only regular or range drop; other
+  type values fall through to regular drop and can return success without
+  removing a specialized index. `POST /index/rebuild` calls void manager APIs
+  and returns `success: true` plus statusless stats even when the manager
+  returns early or does no work; the handler passes no progress/cancellation
+  callback or request context. Align payloads and type dispatch with the
+  supported index operations, expose typed completion/failure outcomes, and
+  preserve backend failures through HTTP. MCP's local index handlers also use
+  `SecondaryIndexManager`, but `HttpServer` unregisters `create_index` and
+  `drop_index` before network exposure. RPC create/drop only write/delete
+  `_idx_meta:` descriptors, and `get_index_operations` lists those descriptors;
+  they do not create or remove a queryable secondary index. Define whether RPC
+  is a metadata-only catalog API or must call the canonical index provider, and
+  make that distinction explicit in its response and docs. Treat differing
+  test request shapes and handler registration as source evidence, not proof
+  that any transport contract passes.
+  Acceptance: exercise HTTP validation and create/drop/rebuild outcomes,
+  standalone MCP handler behavior and network MCP publication, and RPC
+  create/list/drop against real RocksDB. Verify query-visible index contents,
+  metadata across HTTP AQL and local MCP AQL, typed errors, unsupported types,
+  closed storage, scan/write/commit failures, rebuild interruption and reopen
+  for each supported index type. RPC `query` with a collection, `search` and
+  `paginated_query` in `ThemisRPCService` scan storage directly rather than
+  consume `SecondaryIndexManager`; AQL-only `query` returns success-shaped
+  empty results with a note. No production host registration/call site was
+  found for this helper, so this behavior is not evidence of a live network
+  query consumer. The separate gRPC service is registered, but its default
+  host construction supplies no `IQueryEngine`, so AQL returns `UNIMPLEMENTED`.
+  Decide whether JSON-RPC/gRPC AQL is supported and wire or truthfully reject
+  it. Verify that no transport response implies execution when no query ran;
+  direct helper/service tests are not cross-route E2E proof.
+  Assert that network MCP does not advertise removed tools and that metadata-
+  only RPC behavior cannot be mistaken for an installed index. Coordinate the
+  facade-specific `ISecondaryIndex` semantics with
+  [`src/index/ROADMAP.md`](../index/ROADMAP.md). No failed or unsupported
+  operation may be reported as a successful complete index.
+
 - [ ] **P0: Propagate one verified principal and tenant through every HTTP handler**
   (Target: v2.5.0). Route dispatch currently authenticates or applies scope
   policy at separate locations, while handlers reparse auth headers or use
   caller-selected tenant/user identity. Build one immutable request context
   from the successful trusted ingress decision and pass it to entity/query/AQL/
-  GraphQL, transaction, vector, temporal, timeseries, CDC, graph, RAG and admin
-  paths. In particular, GraphQL `POST` currently gates on `data:read` while
+  and full-text search, GraphQL, transaction, vector, temporal, timeseries,
+  CDC, graph, RAG and admin paths. In particular, GraphQL `POST` currently
+  gates on `data:read` while
   the schema declares `Mutation.aqlMutation` as DML; its resolver currently
   aliases the query-only AQL runner and does not dispatch transaction-block
   writes. Correct this schema/runtime mismatch, and do not let route scope alone
@@ -145,6 +189,14 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   context must include the tenant derived from the successful
   `AuthMiddleware` decision and be consumed directly by QueryEngine, index
   APIs and RLS without re-authentication or caller-supplied identity.
+  `POST /search/fulltext` is statically scoped to `data:read`; its handler
+  currently accepts a caller-selected table and column and invokes the global
+  secondary index without a verified resource/tenant context. Authorize the
+  resolved collection before any posting or entity read.
+  `IndexCreatePost` is statically scoped to `index:write`, but the body selects
+  the target table and `IndexApiHandler` receives no verified resource/tenant
+  context. Authorize that table before any build scan or metadata/data write;
+  route-scope authorization alone is not sufficient.
   The HTTP TLS listener's mTLS mode currently verifies the transport peer and
   logs its certificate subject only; there is no production call to
   `AuthMiddleware::enableMTLS()` and no peer-certificate forwarding into
@@ -154,7 +206,8 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   certificate-role mapping. Certificate-based application identity remains
   the existing root [Issue #2370 item](../../ROADMAP.md), not a completed
   consequence of listener mTLS.
-  Acceptance: cross-principal/tenant resource reads and writes, revoked
+  Acceptance: cross-principal/tenant resource reads and writes, including
+  full-text table selection and returned matching keys, revoked
   credentials, tenant mismatch, missing context, auth-disabled behavior and
   admin bypass are tested through real HTTP dispatch. Denied or invalid
   requests perform no RocksDB read/scan/write and do not alter CDC, rate-limit,
@@ -327,16 +380,27 @@ and storage closes exactly once.
   final manager state rather than only status codes. The current rollback
   source maps unknown IDs to 404, already-completed/competing decisions to
   409, and unconfirmed RocksDB cleanup to 500; aggregate operation and
-  caught-exception failures use manager finalization. Focused tests cover
-  direct rollback mapping and aggregate operation failure. The isolated live
+  caught-exception failures use manager finalization. Explicit rollback and
+  confirmed aggregate rollback responses now expose `rollback_outcome`;
+  aggregate non-confirmed outcomes preserve `not_found`, `already_completed`,
+  `competing_decision`, and `cleanup_failed_or_unknown` instead of collapsing
+  to a generic conflict. Preserve the distinction between an unknown commit
+  outcome and a confirmed rollback: later storage cleanup alone must not turn
+  the former into `rolled_back`. Focused tests cover direct rollback mapping
+  and aggregate operation failure. The isolated live
   `IsolatedTransactionApiIntegrationTest.TransactionBeginRollback_RoundTrip`
   sends begin and rollback requests through the actual TCP/HTTP server, stages
   a mutation in the matching manager session, and verifies unknown-ID 404,
   confirmed rollback 200 with absent persisted data and one abort count, and
-  repeated rollback 409 without a duplicate count. This does not yet test
-  every outcome at live ingress: commit outcome distinctions and deterministic
-  storage cleanup-failure evidence remain open. See the transaction task for
-  the unregistered `begin()` path and recovery uncertainty.
+  repeated rollback 409 without a duplicate count; the source is also extended
+  to assert `rollback_outcome` and recovery-record exactly-once behavior.
+  Independent executions of the registered integration target on 2026-12-04
+  timed out after 120 seconds without test output; they do not establish which
+  cases ran or validate the current modified sources. This does not complete P0
+  or test every outcome at live ingress:
+  commit outcome distinctions and deterministic storage cleanup-failure
+  evidence remain open. See the transaction task for the unregistered
+  `begin()` path and recovery uncertainty.
 - [ ] **P0: Correct cache-admin authentication before exposing routes**
   (Target: v2.5.0). The constructor passes `auth_` to `CacheAdminApiHandler`
   before creating the middleware; the handler retains the null pointer and
@@ -1071,27 +1135,58 @@ and storage closes exactly once.
   exhaustion, deadline/cancellation and backend errors through actual MCP
   dispatch; measure p95 latency and peak memory at the configured bounds.
 
-  - [ ] **SVR-MCP-DML-01: Define transactional mutation behavior for MCP**
-    (Target: v2.5.0). The production query tool supplies no mutation
-    `StorageContext` or transaction provider, while raw direct-RocksDB mutation
-    is not part of the production network tool registry. Keep MCP query-only
-    until the canonical mutation boundary is available: remove mutation claims
-    from the tool contract and reject AQL DML/transaction statements with an
-    explicit unsupported outcome before any write. Any later DML enablement
-    must use the canonical transaction/mutation context, not a parallel raw
-    storage path. Test configured MCP ingress for unsupported DML, no writes,
-    and truthful result/`affected_count`; if DML is enabled, additionally test
-    commit, rollback, atomic partial failure, missing targets, backend errors,
-    and cancellation.
+- [ ] **SVR-QUERY-AUTH-01: Bind query transports to collection authorization**
+  (Target: Q1 2027). `QueryPost`, `QueryAqlPost`, and the query SSE route
+  require route-level `data:read`; the dispatcher does not derive a collection
+  resource from the query body. `QueryApiHandler` creates local `QueryEngine`
+  instances without `setCollectionAccessChecker()`, and its local
+  `requireAccess()` ignores permission/resource arguments. HTTP-hosted MCP
+  authorizes ingress action `mcp.request` and passes the verified user ID,
+  but `attachDatabase()` likewise creates its engine without the checker.
+  A route-scope or MCP ingress allow is not evidence of access to the selected
+  collection. HTTP RAG is the distinct, collection-bound comparison path:
+  it authorizes the requested collection and installs a matching checker.
+  Acceptance: through configured ingress, test allowed and denied collections
+  for structured HTTP, AQL, SSE, MCP AQL and translated SQL/Cypher; verify
+  denied requests perform zero storage/index reads, missing policy fails
+  closed, admin/global behavior is explicit, and identity does not leak across
+  concurrent dispatches. Coordinate core coverage with
+  [`QRY-AUTH-01`](../query/ROADMAP.md#implementation-phases).
 
-  - [ ] **SVR-MCP-AUDIT-COMP-01: Attach the host audit provider to MCP**
-    (Target: v2.5.0). Production MCP construction currently does not attach its
-    supported audit logger, and absent-provider logging silently discards
-    selected result events. Compose the host-owned logger or return an explicit
-    audit-unavailable outcome for operations that require it; do not silently
-    continue as though the event was recorded. Test configured ingress for
-    query, approval, denial, expiry, and provider-failure paths, asserting the
-    expected audit event or the documented degraded outcome.
+- [ ] **SVR-GRPC-AQL-01: Reconcile declared gRPC AQL with host wiring**
+  (Target: Q1 2027). `proto/themisdb.proto` declares `ExecuteAQL` and
+  `StreamAQL`, and `main_server` registers `ThemisDBGrpcService` when gRPC is
+  enabled, but the default host constructs it with only the database and
+  transaction manager. It does not inject `IQueryEngine`, so both AQL methods
+  return `UNIMPLEMENTED` when invoked. If gRPC AQL is supported, inject the
+  canonical engine and enforce principal/collection authorization. If it is
+  unsupported, align the published contract and availability reporting.
+  Acceptance: test through the configured host/listener against real RocksDB,
+  verifying rows, backend errors, deadlines, cancellation and denied requests
+  with zero storage/index reads. Proto declarations and direct service tests
+  alone do not prove host wiring.
+
+- [ ] **SVR-MCP-DML-01: Define transactional mutation behavior for MCP**
+  (Target: v2.5.0). The production query tool supplies no mutation
+  `StorageContext` or transaction provider, while raw direct-RocksDB mutation
+  is not part of the production network tool registry. Keep MCP query-only
+  until the canonical mutation boundary is available: remove mutation claims
+  from the tool contract and reject AQL DML/transaction statements with an
+  explicit unsupported outcome before any write. Any later DML enablement
+  must use the canonical transaction/mutation context, not a parallel raw
+  storage path. Test configured MCP ingress for unsupported DML, no writes,
+  and truthful result/`affected_count`; if DML is enabled, additionally test
+  commit, rollback, atomic partial failure, missing targets, backend errors,
+  and cancellation.
+
+- [ ] **SVR-MCP-AUDIT-COMP-01: Attach the host audit provider to MCP**
+  (Target: v2.5.0). Production MCP construction currently does not attach its
+  supported audit logger, and absent-provider logging silently discards
+  selected result events. Compose the host-owned logger or return an explicit
+  audit-unavailable outcome for operations that require it; do not silently
+  continue as though the event was recorded. Test configured ingress for
+  query, approval, denial, expiry, and provider-failure paths, asserting the
+  expected audit event or the documented degraded outcome.
 
 - [~] **SVR-MCP-PROMPT-01: Make prompt schemas and handlers transport-consistent**
   (Target: Q1 2027). `registerDefaultPrompts` stores JSON-Schema objects.
@@ -1432,3 +1527,4 @@ See [`../../ROADMAP.md`](../../ROADMAP.md) for the full wave model and exit crit
   - Delivered: `benchmarks/server/bench_server_dedicated_gates.cpp` SRV-BM-01..04
 - [x] Operator-critical paths have diagnostics, alerts, and runbooks (Target: Q1 2027)
   - Delivered: `docs/operability/RUNBOOK_SERVER_CORE.md`
+                                    

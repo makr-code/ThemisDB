@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-11-30
+Last Updated: 2026-12-04
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -56,10 +56,10 @@ presence does not establish feature parity, production readiness, or passing tes
 
 **L0.5 Analysis**: All findings follow standard defensive programming patterns with semantic correctness. No implementation blockers.
 
-**Historical reference recorded by the snapshot**: the archived copy of
-[`gap_scanner_verified_graph.json`](../../docs/ARCHIVED/ai-working-history/gap_scanner_verified_graph.json)
-(timestamp: 2026-06-25T14:45:00). The original `ai_working/` path is no longer active; this
-archived scan is historical only and does not establish current readiness.
+**Historical reference recorded by the snapshot**: the scan summary is preserved in
+[`GAP_CLOSURE.md`](../../docs/ARCHIVED/ai-working-history/compact/GAP_CLOSURE.md)
+(timestamp: 2026-06-25T14:45:00). The standalone JSON and original `ai_working/` path are
+not present in the current tree; the archived scan does not establish current readiness.
 
 ---
 
@@ -104,9 +104,22 @@ historical summary is not a current readiness assessment.
   (Target: v2.5.0, proposed). The handler conditionally constructs an
   optimizer borrowing its `GraphIndexManager`; define destruction and
   concurrent-request ordering, failure and cancellation outcomes, and
-  trusted caller/resource authorization at the actual ingress. Test absent
-  index, denial, concurrent use and shutdown against real host wiring before
-  exposing the same operations through additional transports.
+  trusted caller/resource authorization at the actual ingress. The current
+  route scopes (`data:read` for traversal and `data:write` for edge mutation)
+  do not bind a verified tenant to the unscoped graph keys. The dispatcher
+  holds `api_handlers_mutex_` through each handler call, serializing concurrent
+  graph requests and other guarded handlers while traversal runs. Define and
+  test tenant/resource isolation, then narrow lock duration without weakening
+  handler lifetime or shutdown safety. Test absent index, denial, cross-tenant
+  access, concurrent traversal/mutation and shutdown against real host wiring
+  before exposing the same operations through additional transports.
+  Source: [`route_auth_policy.inc`](../../include/server/route_auth_policy.inc),
+  [`http_server.cpp`](../server/http_server.cpp),
+  [`graph_api_handler.cpp`](../server/graph_api_handler.cpp), and
+  [`graph_index.cpp`](../index/graph_index.cpp).
+  Benchmark 1, 8 and 32 concurrent graph requests and record p50/p95/p99
+  traversal and write latency; set an owner-approved regression budget before
+  treating those measurements as a release gate.
 
 ### Edge mutation and traversal contract
 

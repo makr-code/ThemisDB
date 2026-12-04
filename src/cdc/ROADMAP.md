@@ -248,15 +248,19 @@ The maturity gap is primarily consistency across process failure, source integra
   failure, non-owned partition, out-of-range ACK, backpressure, reconnect and
   restart using `tests/cdc/test_cdc_ws_handler.cpp` plus actual enabled
   HTTP/TLS transport dispatch.
-- [ ] **P1: Define Kafka delivery and restart checkpoint**
-  (Target: v2.5.0). Manual `publish` returns on queue acceptance; polling
-  advances its in-memory sequence on a delivery callback, with broker
-  durability determined by Kafka configuration. Specify durable checkpoint,
-  retention-expiry, retry and duplicate semantics; never advance on queue
-  acceptance or a failed callback. Test a real Kafka broker with callback
-  failure, queue saturation, broker restart and process crash before/after
-  checkpoint persistence. A successful broker acknowledgement is not proof of
-  an exactly-once downstream effect.
+- [ ] **P1: Wire Kafka transport and define delivery/restart checkpoint**
+  (Target: v2.5.0). No production construction/start/stop caller for
+  `KafkaCDCProducer` was found under `src/`; build-flag and class presence do
+  not activate server delivery. The poller reads one event at a time from an
+  in-memory cursor that starts at zero; manual `publish` returns on local queue
+  acceptance, while the polling path advances only on a delivery callback.
+  Bind the adapter to an explicit host/configuration lifecycle or document it
+  as embedding-only. Define durable checkpoint, retention-expiry, retry and
+  duplicate semantics; never advance on queue acceptance or a failed callback.
+  Test a real Kafka broker with callback failure, queue saturation, broker
+  restart, process crash before/after checkpoint persistence, and owned
+  start/stop/flush behavior. A successful broker acknowledgement is not proof
+  of an exactly-once downstream effect.
 - [ ] **P1: Measure real CDC costs and bounded fan-out**
   (Target: v3.0.0). Benchmark `recordEvent`, replay, outbox relay and
   group/stream consumers on isolated real RocksDB with 1/8/32 writers,

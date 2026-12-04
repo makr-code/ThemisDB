@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -65,6 +65,15 @@ cooperative and some backend calls are not interruptible.
 **Target:** Verify actual host ownership and QRY-07 cancellation across real
 dependencies in the [roadmap](ROADMAP.md); [search tests](../../tests/search/)
 are definitions, not evidence of a current pass.
+
+The HTTP `POST /search/fulltext` route and AQL `FULLTEXT()` are not consumers
+of this module's `HybridSearch`: `ContentApiHandler` and `QueryEngine`
+respectively call `SecondaryIndexManager::scanFulltextWithScores()` directly.
+The `search` module's hybrid interfaces can compose full-text candidates, but
+their presence does not establish that these HTTP/AQL paths use that
+composition. See the [index boundary](../index/ARCHITECTURE.md#full-text-lifecycle-and-consumer-boundary),
+[query boundary](../query/ARCHITECTURE.md#provider--consumer-boundary) and
+[server route](../server/ARCHITECTURE.md#critical-integration-full-text-http-search).
 
 Public search contracts are declared in the component headers above. The
 request-aware bounded retrieval contracts are summarized in the

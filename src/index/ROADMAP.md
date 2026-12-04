@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-02"
-Last Updated: "2026-12-03"
+Last Updated: "2026-12-04"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -60,6 +60,35 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   with deliberate caller migration. Cover initialization order, replacement,
   lifetime and error propagation; no API should report successful DI setup
   while silently ignoring the injected provider.
+
+- [ ] **P1: Make ISecondaryIndex adapter operations and drops truthful**
+  (Target: v2.5.0). `SecondaryIndexAdapter::insert()` sends a newly constructed
+  entity containing only the indexed field through `SecondaryIndexManager::put`,
+  which replaces the serialized relational entity and can remove unrelated
+  field values and their old index entries; `remove()` erases the whole entity.
+  Lookup and range-scan errors are logged and collapsed to empty results. In
+  addition, `IndexManager::createSecondaryIndex()` creates typed
+  range/full-text/geo/sparse indexes, but facade `dropIndex()` dispatches only
+  partial indexes specially and sends the other secondary types through the
+  regular drop path. Additional field adapters are stored under `name##field`,
+  while `dropIndex(name)` erases only the unqualified adapter. The
+  `StorageEngine` default index manager can also return successful null
+  adapters and treat drop as a successful no-op; its constructor rejects
+  production mode, but success-shaped defaults still need explicit coverage.
+  No production call to this facade's secondary-index creator was found; do
+  not infer these latent defects are exercised by the current HTTP or MCP DDL
+  routes.
+  Acceptance: with real RocksDB, verify insert preserves unrelated fields and
+  other index entries, remove preserves the entity while removing only the
+  intended entry, scan failures remain distinguishable from no-match, and each
+  supported create type is removed by its matching lifecycle operation. Include
+  multiple fields on one table and assert facade drop removes all associated
+  adapters and persisted index state; verify default-provider null/no-op
+  outcomes are never reported as installed indexes. Reopen and query
+  before/after drop. Refresh
+  `ai_context/api_contracts/index.md` from the current public interfaces and
+  registered tests; its existing generic `IIndex` performance gates do not
+  define the `ISecondaryIndex` adapter contract or verified acceptance.
 
 - [ ] **P0: Make secondary-index batches observe staged writes and conflicts**
   (Target: v2.5.0). `SecondaryIndexManager::put/erase` with `WriteBatchWrapper`
@@ -130,18 +159,23 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   real RocksDB, rollback and concurrent uniqueness cases, including fault
   injection.
 - [ ] **P0: Preserve storage failures in index read results** (Target: v2.5.0).
-  Public equality, composite, partial, range, anchored-range, geo and fulltext
-  scans use `scanPrefix`/`scanRange`, whose void APIs log iterator failures
-  without returning them. For example, `scanKeysEqual` and
+  Public equality, composite, partial, range, anchored-range and geo scans use
+  `scanPrefix`/`scanRange`, whose void APIs log iterator failures without
+  returning them. The primary `SecondaryIndexManager` BM25, phrase and fuzzy
+  posting scans use checked iteration, but full-text metadata and per-key
+  scoring reads still use statusless `get()`. The standalone `InvertedIndex`
+  uses unchecked prefix scans and ignores individual posting-write outcomes.
+  For example, `scanKeysEqual` and
   `scanKeysEqualComposite` can return accumulated keys with success after an
   incomplete scan; v1 range scans can likewise return a partial primary-data
   scan as complete. Use checked storage results (and add a checked range
   operation if required), distinguish normal callback stop from backend
   failure, discard partial results on error, and propagate cancellation and
   deadline outcomes separately. Acceptance: inject unavailable-database,
-  iterator-creation and mid-scan failures for each scan family; callers never
-  receive partial keys marked successful, while result limits and intentional
-  callback stops retain defined behavior. Exercise direct APIs and registered
+  iterator-creation and mid-scan failures for each scan family, plus missing
+  versus failed metadata/TF/document-length reads; callers never receive
+  incomplete keys marked successful or ranking data silently defaulted after a
+  backend error. Exercise both full-text implementations and registered
   consumers with real RocksDB.
 - [ ] **P0: Validate index metadata before mutation** (Target: v2.5.0).
   `secondary_index.cpp` interprets unknown regular/sparse uniqueness markers
@@ -170,21 +204,38 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   progress and preserve entity/index agreement. Include unique-index tables
   and real RocksDB.
 - [ ] **P0: Publish secondary indexes only after a complete build**
-  (Target: v2.5.0). Regular, composite, sparse and partial `create*Index`
-  currently write metadata without backfilling existing relational entities;
-  repeated creation can also replace the stored definition. `drop*Index` for
-  these types removes metadata but not the index entries. A newly advertised
-  index can therefore omit old records, miss existing unique conflicts, or
-  reuse stale entries after drop/recreate. Define creation, replacement and
-  drop semantics with explicit build/active/failed state, duplicate detection,
-  safe cleanup and a shared writer-coordination protocol. Do not expose a
-  generation to scans or uniqueness checks until it is complete. Coordinate
-  index availability and fallback with [query](../query/ROADMAP.md).
+  (Target: v2.5.0). Regular, composite, sparse and range `create*Index`
+  currently backfill existing relational entities and publish entries,
+  metadata and active state in one RocksDB `WriteBatch`; unique builds check
+  for duplicate values. This is not an isolated generation because no shared
+  writer fence covers the scan-to-commit interval. Geo, partial and full-text
+  creation reject populated tables instead of backfilling. Drop remains
+  inconsistent: regular, composite, sparse and partial drops can remove
+  metadata while leaving entries; range cleanup does not fully surface scan
+  errors, and full-text drops leave posting and scoring keys. Repeated
+  creation can replace definitions or encounter stale entries. The standalone
+  `InvertedIndex` shares full-text key families but has separate direct-write,
+  reverse-key and metadata-state behavior.
+
+  Define create, replace and drop semantics with explicit build/active/failed
+  state, duplicate detection, safe type-specific cleanup, and a writer fence
+  or equivalent change reconciliation through publication. Distinguish a
+  RocksDB-atomic batch from transaction isolation. Decide whether the two
+  full-text implementations may share a namespace or require separate
+  ownership. No generation may be served as complete until its build and
+  coordination protocol guarantee completeness. Coordinate availability and
+  exact fallback/error behavior with [query](../query/ROADMAP.md).
   Acceptance: create after existing data, duplicate unique values, changed
-  definitions, drop/recreate, concurrent puts/deletes, interruption and
-  injected storage failures preserve or explicitly reject the operation.
-  Compare direct scans and query results against primary data before and after
-  reopen for all four index categories.
+  definitions, drop/recreate, concurrent puts/deletes during build,
+  interruption and injected storage failures preserve or explicitly reject
+  the operation. Compare direct scans and query results against primary data
+  before and after reopen for every index category, including full-text
+  posting, TF/document length, ranking and stale-key cleanup. Exercise both
+  SecondaryIndexManager and standalone InvertedIndex lifecycles without
+  assuming their metadata or mutation operations are interchangeable. Verify
+  cancellation and peak memory for large builds; the current synchronous
+  implementation is O(N), and unique builds retain an additional O(N) value
+  set.
 - [ ] **P0: Make secondary-index rebuilds complete and recoverable**
   (Target: v2.5.0). `rebuildIndex` removes live entries and writes replacements
   individually; callback cancellation can leave a partial index. Its range
@@ -192,8 +243,12 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   `rebuildIndexOnline` uses a shadow prefix and batch promotion, but does not
   reconcile concurrent mutations with the scanned shadow, and ignores
   individual storage-write and scan outcomes. Its range rebuilding-state
-  write is also unchecked. Both APIs return `void`; offline and online
-  fulltext rebuilds create token entries but do not rebuild the term-frequency
+  write is also unchecked. Both APIs return `void`; the HTTP rebuild handler
+  treats early return/no-op as success and then reports statusless statistics.
+  Offline cancellation can leave the live index partial while its active
+  marker remains; online range rebuild remains unavailable if it exits before
+  successful promotion. Offline and online fulltext rebuilds create token
+  entries but do not rebuild the term-frequency
   and document-length records used by BM25. Define explicit outcomes,
   cancellation and recovery, type-specific completeness and a writer fence or
   equivalent change reconciliation through publication. Validate duplicates

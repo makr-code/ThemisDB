@@ -190,7 +190,9 @@ confirmed. A non-OK RocksDB rollback status leaves the wrapper in
 rollback. A prepared-transaction WAL fault fixture is not currently established
 in this build, so the low-level retry remains source-confirmed but not runtime
 verified. Manager-owned sessions retain the rollback decision and permit a
-later retry. Rollback retries now ask RocksDB to resume writes first; this
+later retry. For an indeterminate commit, confirmed storage cleanup alone does
+not establish a rollback decision or authorize an ABORT record. Rollback
+retries now ask RocksDB to resume writes first; this
 change has not yet been rerun against the injected WAL error. Direct-value
 transactions from `TransactionManager::begin()` remain outside manager
 counter/recovery publication; see the [transaction roadmap](../transaction/ROADMAP.md).

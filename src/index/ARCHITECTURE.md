@@ -27,9 +27,60 @@ below and [ROADMAP.md](ROADMAP.md) govern those paths. The
 [`tests/index`](../../tests/index/) sources are evidence of test coverage
 intent, not a current execution result.
 
+For secondary-index DDL, `HttpServer` passes the same `SecondaryIndexManager`
+to `IndexApiHandler` and `QueryApiHandler`; AQL equality execution can consume
+it through `scanKeysEqual()`. When enabled, HTTP MCP attaches the same
+`RocksDBWrapper`, but `McpServer::attachDatabase()` constructs a separate
+manager and `QueryEngine` over it. The metadata cache is owned by that wrapper
+and DDL invalidates it, so these are distinct manager objects over shared
+storage/cache, not a process-wide manager. The HTTP MCP registry removes its
+`create_index`/`drop_index` tools. RPC query methods are different: they do not
+use `QueryEngine` or `SecondaryIndexManager`; see the
+[server API contract](../server/API.md#index-ddl-provider-boundary-across-transports).
+The source wiring is not a substitute for real-RocksDB cross-route E2E evidence.
+
 **Target:** Expose only explicit domain operations to transport consumers and
 retain storage/index ownership without per-operation passthrough wrappers. See
 the [cross-module migration plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md).
+
+## Generic IndexManager adapter boundary
+
+The generic `IndexManager` facade is separate from the current transport
+providers. HTTP `IndexApiHandler` and the local MCP index-tool handlers call
+`SecondaryIndexManager` directly; `HttpServer` unregisters MCP
+`create_index`/`drop_index` before network exposure. RPC create/drop instead
+persist and remove `_idx_meta:<collection>:<name>` descriptors, and
+`get_index_operations` lists those descriptors. The RPC path does not install
+or remove a queryable `SecondaryIndexManager` index. `QueryEngine`'s
+`IIndexManager` constructor stores the pointer but the inspected query-engine
+implementation has no index-operation consumer.
+
+`StorageEngine::createDefaultIndexManager()` returns a no-op implementation:
+its create methods can return a successful `Result` containing `nullptr`, and
+its drop is a successful no-op. The default query-engine factory stores this
+implementation; its constructor rejects production mode. Treat this as a
+non-functional default, not evidence that an index was installed.
+
+`IndexManager::createSecondaryIndex()` adapts `ISecondaryIndex` to
+`SecondaryIndexManager`. The adapter's `insert()` builds a new entity containing
+only the indexed field and sends it through `put()`, which serializes that
+entity at the relational key; it can therefore replace other fields on an
+existing entity and remove their old index entries. `remove()` calls `erase()`
+and removes the entire relational entity, not only one index entry. Lookup and
+range-scan failures are logged and returned as empty key lists, so callers
+cannot distinguish a failed scan from no matches. The generic interface has no
+status-bearing result for those search methods.
+
+The facade accepts range, full-text, geo and sparse create configurations, but
+`dropIndex()` selects `dropPartialIndex()` only for partial indexes and uses
+regular `dropIndex()` for every other secondary adapter. These findings are
+latent facade risks: no production call to `IndexManager::createSecondaryIndex`
+was found in the inspected source; the current HTTP and MCP handlers bypass it.
+Additional field adapters are keyed as `name##field`, while `dropIndex(name)`
+looks up and erases only the unqualified name; a drop through the facade can
+therefore leave additional field adapters and their underlying indexes behind.
+See the [index roadmap](ROADMAP.md) for type-correct lifecycle and adapter
+contract tests.
 
 ## Overview
 
@@ -112,25 +163,107 @@ partial-progress contracts without claiming they are implemented.
 
 ### Secondary-index lifecycle boundary
 
-Regular, composite, sparse and partial creation publishes metadata without
-backfilling existing entities; their drop operations remove metadata but leave
-entries. Index consumers can therefore see an incomplete or stale generation.
-Offline rebuild deletes live entries and writes replacements individually,
-while online rebuild promotes a shadow batch without reconciling concurrent
-writes. Cancellation and storage failures do not provide a complete outcome
-contract. Range creation and online promotion use batches, but unchecked scans
-or state writes and concurrent mutations limit what atomic publication proves.
-The [index roadmap](ROADMAP.md) defines the missing lifecycle and recovery
-contracts; the [query roadmap](../query/ROADMAP.md) covers consumer fallback.
+Regular, composite, sparse and range creation now scan existing relational
+entities with checked iterators and stage stale-key cleanup, backfill entries,
+metadata and active state in one RocksDB `WriteBatch`; unique builds reject
+duplicates found during that scan. The batch is atomic at commit, but creation
+does not hold a shared writer fence across scan and publication, so it is not
+an isolated generation when entity writes run concurrently. Geo, partial and
+full-text creation reject populated tables instead of backfilling.
+
+Drop remains type-dependent. Regular, composite, sparse, geo, partial and
+full-text drops remove metadata/state without deleting all index entries;
+range cleanup scans legacy and v1 prefixes through void scan APIs, so iterator
+errors can be lost before the batch commit. Rebuild APIs return `void`.
+Offline rebuild first removes live entries, then performs unchecked scans and
+individual unchecked writes; callback abort or storage failure can leave a
+partial generation while its active marker remains. Online rebuild writes a
+shadow prefix and promotes it in a batch, but the scans and writes are also
+unchecked and concurrent mutations are not reconciled before cutover. Its
+range path marks the state `rebuilding` before scanning and only restores
+`active` at successful promotion. Full-text rebuilds do not rebuild term
+frequencies or document lengths.
+
+The HTTP `/index/drop` handler exposes only regular drop by default and range
+drop for `type: "range"`; other type values fall through to regular drop rather
+than dispatching the manager's composite/sparse/geo/partial/full-text methods.
+The HTTP `/index/rebuild` handler calls the void manager API and returns
+`success: true` after reading stats, even when the rebuild returned early or
+did no work. These are not verified lifecycle outcomes. The gaps and required
+recovery evidence are tracked in the [index roadmap](ROADMAP.md); query
+consumers must require a complete generation or return an exact fallback/error
+as tracked in the [query roadmap](../query/ROADMAP.md).
+
+### Secondary-index result-scan error boundary
+
+Equality, composite/partial equality, range and geo result scans use
+`scanPrefixChecked()` and return a failed status with no partial key set when
+iteration fails. QueryEngine propagates the equality-scan status; its
+missing-index full-scan fallback is selected when the index is unavailable,
+not after a checked scan fails. This corrects older documentation that
+described these result scans as statusless.
+
+The boundary is not universal. Index-availability metadata and several
+statistics reads still use optional/statusless `get()` calls, while unique
+prechecks, some rebuild operations and cleanup paths still use void
+`scanPrefix()`. Those calls can conflate backend failure with absence or
+successful completion and remain in the
+[index roadmap](ROADMAP.md). Checked candidate scans also do not make
+subsequent statusless entity hydration reads distinguish not-found from a
+backend read failure.
+
+### Full-text lifecycle and consumer boundary
+
+`SecondaryIndexManager::createFulltextIndex()` refuses a table that already
+contains relational entities instead of backfilling them. On an empty table it
+publishes metadata and active state, while `dropFulltextIndex()` removes only
+those markers and leaves posting (`ftidx:`), term-frequency (`fttf:`) and
+document-length (`ftdlen:`) keys behind. Re-creation clears the posting prefix
+but not the scoring keys. This is a source-derived lifecycle limitation, not a
+reproduced data-loss result.
+
+The normal entity transaction path stages the relational record and its
+full-text postings, term frequencies and document length in the same
+RocksDB transaction; updates stage old-posting removal before new postings.
+HTTP `POST /search/fulltext` and AQL `FULLTEXT()` consume
+`SecondaryIndexManager::scanFulltextWithScores()` directly. They do not route
+through `src/search/HybridSearch`. The optional `ProcessModelManager`
+integration instead accepts a standalone `InvertedIndex`, whose overlapping
+key schema and separate lifecycle/write behavior are not an adapter contract;
+the inspected source does not establish that the process index setter is
+called by a production host.
+
+For `SecondaryIndexManager`, posting-prefix scans in BM25 search use checked
+iteration, but index/configuration checks and per-document TF/document-length
+reads use statusless `RocksDBWrapper::get()`. An unavailable read can therefore
+be confused with absence or a default score input. Candidate postings and
+their union are materialized in memory, every candidate is scored, and the
+complete score vector is sorted before `limit` is applied. The current BM25
+corpus size and average document length are derived from the union of the
+query's posting sets, not all indexed documents. These are source-observed
+work/ranking properties, not measured latency or relevance results; the
+[search roadmap](../search/ROADMAP.md) owns request-budget acceptance.
+
+The separate `InvertedIndex` uses the same `ftidx:`/`fttf:`/`ftdlen:` key
+families, adds `ftrev:` reverse keys, performs per-key writes/deletes without a
+transaction, and its search uses the void `scanPrefix()` API. Its status and
+thread-safety guarantees therefore differ from the
+`SecondaryIndexManager` path. Do not mix both writers for one logical index
+until ownership, cleanup and failure contracts are explicitly reconciled.
+See the [process architecture](../process/ARCHITECTURE.md) for its optional
+consumer.
 
 ### Index read error boundary
 
-The public equality, composite, partial, range, geo and fulltext read paths
-currently call storage scans that log iterator errors instead of returning
-them. Some APIs can therefore return collected keys with success after an
-incomplete scan. Query and adapter consumers must not treat that result as a
-complete candidate set. The checked-scan and error-propagation contract remains
-open in the [index](ROADMAP.md) and [query](../query/ROADMAP.md) roadmaps.
+The public equality, composite, partial, range and geo read paths currently
+call storage scans that log iterator errors instead of returning them. Some
+APIs can therefore return collected keys with success after an incomplete scan.
+The `SecondaryIndexManager` BM25, phrase and fuzzy posting scans use checked
+iteration, but its statusless metadata and per-key reads remain ambiguous; the
+standalone `InvertedIndex` search still uses unchecked prefix scans. Query and
+adapter consumers must not treat any incomplete candidate set as complete. The
+checked-scan and error-propagation contract remains open in the
+[index](ROADMAP.md) and [query](../query/ROADMAP.md) roadmaps.
 
 ### RocksDB and vector-search boundary
 

@@ -228,9 +228,10 @@ The source tree contains local transaction lifecycle, MVCC-backed operations, sa
   rollback 409 without a second abort count. The entity is staged through the
   same manager-owned handle; it is not staged through a separate HTTP entity
   mutation operation. `TransactionWalFailureTest.CommitWalFailureIsNotReportedAsSuccess`
-  also injects a real RocksDB WAL-append error during commit and verifies
-  failure is surfaced, no entity is persisted, and no success/abort counter is
-  published; that commit-specific case does not inject a rollback failure.
+  is intended to inject a real RocksDB WAL-append error during commit and
+  assert a retained unknown decision with no success/abort publication; the
+  current revision has not been run and does not establish whether the entity
+  persisted. That case does not inject a prepared rollback failure.
   The rollback test then commits a new transaction against the same entity
   key, proving lock reacquisition, and verifies after close/reopen that the
   follow-up commit persists while a second rolled-back entity remains absent.
@@ -238,20 +239,35 @@ The source tree contains local transaction lifecycle, MVCC-backed operations, sa
   in this build: explicit Prepare returned false under the available fixture
   policies. The low-level wrapper state now remains retryable after Rollback
   status or exception failure, but this source change is not runtime-verified.
-  Manager-owned finalization now retains the session after unconfirmed cleanup;
-  another rollback request retries RocksDB cleanup, while SAGA compensation
-  remains one-shot and no abort counter/record is published until cleanup is
-  confirmed. Before storage recovery was added to rollback retries, focused
-  CTest returned `CleanupFailedOrUnknown` rather than `RolledBack` after the
-  injected WAL append failure was disarmed (10 passed, 1 failed). The retry now
-  calls RocksDB `Resume()` before `Rollback()`; this change has not yet been
-  tested. Evidence remains partial:
+  Manager-owned finalization retains unresolved sessions. A normal rollback
+  decision remains retryable while storage cleanup is unconfirmed, and a
+  successful retry may publish exactly one abort and retire the session.
+  This must not be generalized to an indeterminate commit outcome: a confirmed
+  RocksDB `Rollback()` establishes cleanup only, not that the attempted commit
+  did not persist. Direct rollback and timeout retries must leave that
+  separately tracked decision as `CleanupFailedOrUnknown`, with no abort
+  counter or ABORT recovery record, and must not repeat `Rollback()` after
+  cleanup succeeds. The WAL-failure focused test is aligned to this
+  conservative contract; it establishes no successful runtime rollback result.
+  Retry cleanup currently uses RocksDB `Resume()` before `Rollback()`, but
+  durable unknown-decision reconciliation and process-restart recovery remain
+  open and require independent evidence. The earlier claim that disarming the
+  WAL fault lets the retry end as `RolledBack` is no longer applicable.
+  Evidence remains partial:
   direct `begin()` remains unregistered; deterministic prepare-failure injection
   and race-detection evidence have not been established. Close/reopen verifies
   persisted data, not process-crash recovery or recovery-log durability.
+  Existing SAGA compensation still runs after an indeterminate commit, even
+  though the commit may have persisted; its side-effect semantics need review.
+  Recovery-record publication is best effort: the helper warns and returns
+  when the file cannot be opened, does not check later stream failures, and
+  increments its metric regardless. Terminal success and that metric therefore
+  do not prove a record was persisted; exactly-once durable publication and
+  its failure reporting remain open.
   The mutable `getSaga()` reference also
   remains outside the operation mutex; callers must not access it concurrently
-  with transaction operations or finalization. Do not mark this P0 complete.
+  with transaction operations or finalization. No full P0 closure is
+  established; do not mark this item complete.
 - [~] **P0: Verify transaction move identity and owner restrictions**
   (Target: v2.5.0). The earlier trace described move assignment as retaining
   destination identity and reference-bound collaborators while transferring
