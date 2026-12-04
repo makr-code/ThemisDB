@@ -2,6 +2,42 @@
 
 # The nonmodular registration remains in tests/CMakeLists.txt. In modular
 # builds, GlobalTransactionManager, TrueTime and WALManager belong to sharding.
+if(THEMIS_BUILD_MODULAR AND TARGET themis_transaction AND TARGET themis_storage)
+    add_executable(test_savepoints_focused
+        ${THEMIS_ROOT_DIR}/tests/test_savepoints.cpp
+    )
+
+    target_include_directories(test_savepoints_focused PRIVATE
+        ${THEMIS_ROOT_DIR}/include
+        ${THEMIS_ROOT_DIR}/src
+    )
+
+    target_link_libraries(test_savepoints_focused PRIVATE
+        GTest::gtest
+        GTest::gtest_main
+        themis_transaction
+        themis_storage
+        themis_base
+        RocksDB::rocksdb
+        spdlog::spdlog
+        Threads::Threads
+    )
+
+    target_compile_definitions(test_savepoints_focused PRIVATE
+        THEMIS_TEST_BUILD=1
+    )
+
+    themis_register_module_test(
+        MODULE transaction
+        NAME TransactionSavepointTests
+        TARGET test_savepoints_focused
+        TIER unit
+        KIND focused
+        TIMEOUT 120
+        LABELS transaction savepoint acid
+    )
+endif()
+
 if(THEMIS_BUILD_MODULAR AND TARGET themis_sharding AND NOT TARGET test_global_transaction_manager)
     add_executable(test_global_transaction_manager
         ${THEMIS_ROOT_DIR}/tests/test_global_transaction_manager.cpp
@@ -582,10 +618,6 @@ function(themis_register_transaction_autofocused_tests)
            _src MATCHES ".*\\\\test_transaction_(chaos|stress|timeout_determinism)\\.cpp$")
             continue()
         endif()
-        if(_src MATCHES ".*/test_transaction_occ\\.cpp$" OR
-           _src MATCHES ".*\\\\test_transaction_occ\\.cpp$")
-            continue()
-        endif()
         if(_src MATCHES "test_transaction_isolation\\.cpp$")
             message(STATUS "Skipping disabled transaction isolation tests from auto-focused registration")
             continue()
@@ -676,14 +708,28 @@ function(themis_register_transaction_autofocused_tests)
             ${THEMIS_ROOT_DIR}/include
             ${THEMIS_ROOT_DIR}/src
         )
-        target_link_libraries(${_target} PRIVATE
-            ${TEST_LIBS}
-            themis_core
-            spdlog::spdlog
-            Threads::Threads
-        )
+        if(_stem STREQUAL "test_transaction_occ" AND
+           TARGET themis_transaction AND TARGET themis_storage)
+            target_link_libraries(${_target} PRIVATE
+                GTest::gtest
+                GTest::gtest_main
+                themis_transaction
+                themis_storage
+                themis_base
+                RocksDB::rocksdb
+                spdlog::spdlog
+                Threads::Threads
+            )
+        else()
+            target_link_libraries(${_target} PRIVATE
+                ${TEST_LIBS}
+                themis_core
+                spdlog::spdlog
+                Threads::Threads
+            )
+        endif()
         target_compile_definitions(${_target} PRIVATE THEMIS_TEST_BUILD=1)
-        if(_stem MATCHES "test_transaction_(manager_comprehensive|occ|bulk|timeout|ssi)")
+        if(_stem MATCHES "test_transaction_(manager_comprehensive|bulk|timeout|ssi)")
             target_link_libraries(${_target} PRIVATE RocksDB::rocksdb)
         endif()
         if(_stem STREQUAL "test_transaction_semantic_advisor")
@@ -978,8 +1024,13 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_wave4c_t1t4_hardening.cpp")
     add_executable(test_wave4c_t1t4_hardening
         test_wave4c_t1t4_hardening.cpp
         ${THEMIS_ROOT_DIR}/src/transaction/lock_manager.cpp
-        ${THEMIS_ROOT_DIR}/src/utils/logger.cpp
     )
+
+    if(TARGET themis_base)
+        target_link_libraries(test_wave4c_t1t4_hardening PRIVATE themis_base)
+    else()
+        target_sources(test_wave4c_t1t4_hardening PRIVATE ${THEMIS_ROOT_DIR}/src/utils/logger.cpp)
+    endif()
 
     target_include_directories(test_wave4c_t1t4_hardening PRIVATE
         ${THEMIS_ROOT_DIR}/include
@@ -1024,8 +1075,13 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_grpc_rpc_adapter.cpp")
         ${THEMIS_ROOT_DIR}/src/transaction/distributed_transaction_manager.cpp
         ${THEMIS_ROOT_DIR}/src/transaction/grpc_rpc_adapter.cpp
         ${THEMIS_ROOT_DIR}/src/sharding/wal_manager.cpp
-        ${THEMIS_ROOT_DIR}/src/utils/logger.cpp
     )
+
+    if(TARGET themis_base)
+        target_link_libraries(test_grpc_rpc_adapter PRIVATE themis_base)
+    else()
+        target_sources(test_grpc_rpc_adapter PRIVATE ${THEMIS_ROOT_DIR}/src/utils/logger.cpp)
+    endif()
 
     target_include_directories(test_grpc_rpc_adapter PRIVATE
         ${THEMIS_ROOT_DIR}/include

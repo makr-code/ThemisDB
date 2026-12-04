@@ -250,7 +250,6 @@ TEST_F(TransactionWalFailureTest, CommitWalFailureIsNotReportedAsSuccess) {
 
     armWalFailure();
     const auto status = manager_->commitTransaction(id);
-    disarmWalFailure();
 
     EXPECT_TRUE(walFailureTriggered());
     EXPECT_FALSE(status.ok);
@@ -266,6 +265,13 @@ TEST_F(TransactionWalFailureTest, CommitWalFailureIsNotReportedAsSuccess) {
         manager_->getCrashRecoveryManager()->getMetrics().total_aborts_logged,
         0u);
 
+    EXPECT_EQ(manager_->rollbackTransactionOutcome(id),
+              TransactionManager::RollbackOutcome::CleanupFailedOrUnknown);
+    const auto retry_failed_stats = manager_->getStats();
+    EXPECT_EQ(retry_failed_stats.total_aborted, 0u);
+    EXPECT_EQ(retry_failed_stats.active_count, 1u);
+
+    disarmWalFailure();
     EXPECT_EQ(manager_->rollbackTransactionOutcome(id),
               TransactionManager::RollbackOutcome::RolledBack);
     EXPECT_EQ(compensation_count, 1u);

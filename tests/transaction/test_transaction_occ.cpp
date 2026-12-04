@@ -6,6 +6,7 @@
 #include "index/secondary_index.h"
 #include "index/graph_index.h"
 #include "index/vector_index.h"
+#include <chrono>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -16,12 +17,17 @@ using namespace themis;
 
 class OccTest : public ::testing::Test {
 protected:
-    static constexpr const char* DB_PATH = "/tmp/themis_occ_test_db";
+    static const std::filesystem::path& dbPath() {
+        static const auto path = std::filesystem::temp_directory_path() /
+            ("themis_occ_test_db_" + std::to_string(
+                std::chrono::steady_clock::now().time_since_epoch().count()));
+        return path;
+    }
 
     void SetUp() override {
-        std::filesystem::remove_all(DB_PATH);
+        std::filesystem::remove_all(dbPath());
         RocksDBWrapper::Config cfg;
-        cfg.db_path = DB_PATH;
+        cfg.db_path = dbPath().string();
         cfg.enable_statistics = false;
         db_ = std::make_unique<RocksDBWrapper>(cfg);
         ASSERT_TRUE(db_->open());
@@ -38,7 +44,7 @@ protected:
         graph_idx_.reset();
         sec_idx_.reset();
         db_.reset();
-        std::filesystem::remove_all(DB_PATH);
+        std::filesystem::remove_all(dbPath());
     }
 
     // Create a minimal BaseEntity with a given primary key

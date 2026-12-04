@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -15,7 +15,10 @@ Human_Author: "ThemisDB Contributors"
 > Created records establishment of this metadata baseline; the pre-existing
 > roadmap's original creation date is unknown, not inferred.
 > Source level: level1; SOT: module-behavior / build-test.
-> Canonical references: [source-traced architecture](ARCHITECTURE.md#source-traced-functional-contracts--2026-11-30).
+> Canonical references: [wire host composition](ARCHITECTURE.md#wire-listener-host-composition-2026-12-04),
+> [source-traced contracts](ARCHITECTURE.md#source-traced-functional-contracts--2026-11-30),
+> [network API](API.md), `src/main_server.cpp`, `cmake/CMakeLists.txt`,
+> `src/network/wire_protocol_server.cpp`, and `src/themis/wire_protocol_server.cpp`.
 > Documentation milestone: `DOC-WEEKLY-2026-49`.
 >
 > Statuses below describe tracked work; benchmark gates and contract tests do
@@ -28,39 +31,61 @@ Human_Author: "ThemisDB Contributors"
 # Network Module Roadmap
 
 ## Current Status
-Transport and protocol implementation surfaces include TCP wire protocol, WebSocket, UDP, optional QUIC/HTTP3, and gRPC. The public contract and focused tests cover frame/session guards, bounded lifecycle behavior, retries, and routing. However, optional build flags and runtime wiring vary by transport, most resilience tests use deterministic stand-ins, and the protocol-path benchmarks are stubs; these do not establish live-network capacity or production tail latency. Current maturity is therefore **feature-rich, contract-tested, but not yet performance- or deployment-validated across transports**.
+Transport and protocol implementations are present in source and build lists,
+but the inspected production startup constructs `HttpServer` and has no
+constructor for either `themis::network::WireProtocolServer` or
+`themis::wire::WireProtocolServer`. Build inclusion and focused tests are
+component evidence, not a production listener or supported product contract.
+The legacy JSON/TCP class has a source-level TLS configuration/plain-socket
+mismatch, shared-token rather than provider-based identity/resource
+authorization, connection-level rate limiting, unbounded worker/response
+queues, and no explicit tracked-session close/drain before owner teardown.
+The newer Protobuf-oriented implementation has request-context/authz/TLS
+mechanisms in source, but lacks storage ownership; its GET path returns an
+error directing callers to the legacy JSON port or HTTP, rather than forwarding
+storage internally. It has no production host caller. Neither is described as
+production-safe. Other transport build gates and test/benchmark limitations
+remain as documented below.
 
 The 2026-11-30 source traces additionally leave actual worker-input isolation,
 response representation and in-flight lifetime safety open (NET-FLOW-01–04);
 “contract-tested” does not mean these listener contracts have been demonstrated.
+The wire product requirement is not established by this trace; the existing
+composition and identity tasks below own the conditional keep-or-remove path.
 
 ## In Progress
-- [ ] **P1: Integrate wire ingress into provider/consumer composition**
-  (Target: v3.0.0, proposed). Inventory enabled opcodes and their real domain
-  dependencies, identity/tenant and authorization flow, error and version
-  contracts. Migrate selected operations only after the
-  [shared server plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md)
-  proves the domain contract; preserve native wire framing and existing
-  permissions. Validate real authenticated sessions, cross-tenant denials,
-  backend errors, cancellation, disabled dependencies and shutdown on the
-  supported build/profile, not helper-only tests. The bounded delivery and
-  lifecycle acceptance below refines this task; no new generic provider layer
-  is required.
-- [ ] **P0: Bind JSON wire operations to trusted identity and resources**
-  (Target: v2.5.0). When required, the JSON server validates a shared token,
-  while the username is client-supplied; the inspected GET path checks session
-  authentication then reads the requested collection without a separate
-  collection-policy check. Define verified principal, tenant and action
-  binding for all enabled opcodes, plus disabled-auth and revocation behavior;
-  enforce it before storage or query work. Test real wire sessions with
-  missing/invalid credentials, spoofed names, allowed/denied collections and
-  cross-tenant access, including reconnect and revocation. Coordinate the
-  separate Protobuf server's P0 task in [themis](../themis/ROADMAP.md); do not
-  infer actual listener exposure or policy from build inclusion. Include the
-  WS socket handoff: current text/binary dispatch does not receive authenticated
-  or tenant state and has no corresponding guard. Test pre-auth upgrade and
-  denied operations before backend invocation; do not equate handshake success
-  with application authentication.
+- [ ] **P1: Resolve wire product requirement and canonical host composition**
+  (Target: v3.0.0, proposed). First obtain maintainer-approved evidence that
+  wire protocol is a supported product requirement and inventory actual
+  consumers, opcodes, domain dependencies, identity/tenant authorization,
+  protocol/version contracts and deployment expectations. Keep exactly one
+  acceptance path: **if required**, move required storage dispatch into
+  canonical `themis::wire`, wire it through the production host, and only then
+  remove the legacy `themis::network` JSON server and its dependent tests,
+  examples and documentation; **if no supported requirement exists**, remove
+  both wire integrations and their documentation. Do not retain a compatibility
+  façade, duplicate old fallback, or claim production support based on build or
+  test presence. Validate the selected path with real host composition and
+  authenticated operations; the bounded lifecycle acceptance below still
+  applies. The shared [server plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md)
+  supplies domain-boundary context, not proof of a wire product requirement.
+- [ ] **P0: Bind the selected wire ingress to trusted identity, resources and effective TLS**
+  (Target: v2.5.0, contingent on the P1 product decision). The legacy JSON
+  implementation's shared-token check and client-supplied username do not
+  provide a trusted principal/tenant/resource decision; its storage handlers
+  access the RocksDB wrapper directly. The newer `themis::wire` source has
+  authn/authz/request-context hooks but no production caller and does not
+  internally forward storage GET; it returns an error directing callers to the
+  legacy JSON port or HTTP. After selecting the canonical path,
+  enforce verified principal, tenant and action/resource authorization before
+  storage or query work; define disabled-auth and revocation behavior. Prove
+  TLS on the actual accepted socket/transport and host configuration (including
+  any required client-certificate policy); configuration validation alone is
+  not TLS evidence. Test real host-composed sessions for missing/invalid
+  credentials, spoofed identities, allowed/denied resources, cross-tenant
+  denial, reconnect, revocation and backend non-invocation on denial. Include
+  text/binary WebSocket handoff only if it remains supported: transfer trusted
+  context and test pre-auth/denied operations before backend invocation.
 - [~] Network hardening wave for protocol safety, transport resilience, and predictable latency behavior (Target: Q3 2026)
   - [x] Complete remaining failure-injection coverage for multi-transport edge cases (Target: Q3 2026) — NMT-01..NMT-08 in tests/network/test_network_hardening_phase2_focused.cpp
   - [x] Tighten auth/rate-limit/session guard behavior under sustained adversarial traffic (Target: Q3 2026) — NAG-01..NAG-08 in tests/network/test_network_hardening_phase2_focused.cpp
@@ -127,10 +152,12 @@ packet owns representation, ordering and complete/partial send semantics.
 (IP registry L1025/L1084, timer L1068/L1656, queues L1681),
 [`wire_protocol_server_ws.cpp`](wire_protocol_server_ws.cpp#L636);
 extend `tests/network/test_wire_protocol_backpressure.cpp` and the dataflow/WS suites.
-**Observed → TARGET:** one accept-relative request timer, no per-job cancellation,
-unbounded worker/send admission, one binary registry entry per IP, I/O stop
-before worker wait, and an unbounded worker wait. WS write failure merely marks
-inactive. A timed join watcher does not extend raw-server-pointer lifetime.
+**Observed → TARGET:** the legacy JSON path has one accept-relative request
+timer, no per-job cancellation, unbounded worker/send admission, one binary
+registry entry per IP, I/O stop before worker wait, and an unbounded worker
+wait; it does not explicitly close/drain all tracked sessions before owner
+teardown. WS write failure merely marks inactive. A timed join watcher does not
+extend raw-server-pointer lifetime.
 
 - [ ] Track each session by stable session ID, preserve separate per-IP counts, and test two same-IP sockets closing in either order with exact registry/counter recovery (Target: v2.5.0).
 - [ ] Define/enforce separate authentication, idle and operation deadlines; reject new work after draining, cancel or complete admitted work once, and close/remove TCP/WS sessions before owner destruction (Target: v2.5.0).

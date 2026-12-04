@@ -353,42 +353,52 @@ public:
 
 
         /**
-         * @brief Set Save Point.
-         * @return Return value.
+         * @brief Push an anonymous savepoint onto the transaction's ordered stack.
+         * @return OK when the active storage savepoint and its bookkeeping entry are
+         *         created; an error if the transaction is inactive or finished.
          */
         Status setSavePoint();
 
         /**
-         * @brief Rollback To Save Point.
-         * @return Return value.
+         * @brief Roll back to and remove the newest named or anonymous savepoint.
+         * @return OK after storage and transaction bookkeeping are restored; an
+         *         error if no savepoint exists or storage rollback fails.
+         * @note SAGA compensations are transaction-scoped and are not executed or
+         *       discarded by a local savepoint rollback.
          */
         Status rollbackToSavePoint();
 
         /**
-         * @brief Pop Save Point.
-         * @return Return value.
+         * @brief Remove the newest named or anonymous savepoint without rollback.
+         * @return OK when storage and bookkeeping stacks are updated; an error if
+         *         no savepoint exists or storage release fails.
          */
         Status popSavePoint();
 
 
         /**
-         * @brief Create Savepoint.
-         * @param[in] name Input parameter.
-         * @return Return value.
+         * @brief Push a named savepoint onto the transaction's ordered stack.
+         * @param name Non-empty, unique name among currently active named savepoints.
+         * @return OK when created; an error for an empty/duplicate name or inactive
+         *         transaction.
          */
         Status createSavepoint(std::string_view name);
 
         /**
-         * @brief Rollback To Savepoint.
-         * @param[in] name Input parameter.
-         * @return Return value.
+         * @brief Roll back to and remove a named savepoint and every newer savepoint.
+         * @param name Name of an active named savepoint.
+         * @return OK after storage and bookkeeping are restored; an error if the
+         *         name is unknown or storage rollback fails.
+         * @note SAGA compensations remain registered for transaction-level rollback;
+         *       a RocksDB savepoint does not reverse external effects.
          */
         Status rollbackToSavepoint(std::string_view name);
 
         /**
-         * @brief Release Savepoint.
-         * @param[in] name Input parameter.
-         * @return Return value.
+         * @brief Release a named savepoint and all newer savepoints, preserving writes.
+         * @param name Name of an active named savepoint.
+         * @return OK only after each corresponding storage savepoint is released;
+         *         an error if the name is unknown or any storage release fails.
          */
         Status releaseSavepoint(std::string_view name);
 
@@ -473,6 +483,16 @@ public:
         ExplainResult explain() const;
 
     private:
+        struct SavepointEntityState {
+            std::optional<std::vector<uint8_t>> base_value;
+            std::optional<std::vector<uint8_t>> our_value;
+        };
+        struct SavepointEntry {
+            std::string name = {}; ///< Empty for an anonymous savepoint.
+            size_t write_set_size{0};
+            std::unordered_map<std::string, SavepointEntityState> entity_values;
+        };
+
         Transaction(TransactionId id,
                     RocksDBWrapper& db,
                     SecondaryIndexManager& secIdx,
@@ -488,6 +508,8 @@ public:
          * @param[in] operation Input parameter.
          */
         void trackWrite(std::string key, std::string operation);
+        void captureSavepointEntityState(const std::string& key);
+        bool restoreSavepointBookkeeping(SavepointEntry& savepoint);
         /**
          * @brief Stages a versioned entity put and its transaction-owned side effects.
          */
@@ -533,11 +555,7 @@ public:
         Status commitOwned();
         RollbackOutcome rollbackOwned();
 
-        struct SavepointEntry {
-            std::string name = {};
-            size_t saga_step_count{0}; ///< SAGA step count at the time the savepoint was created
-        };
-        std::vector<SavepointEntry> savepoints_; ///< named savepoints in creation order
+        std::vector<SavepointEntry> savepoints_; ///< named and anonymous savepoints in stack order
 
         std::vector<ExplainWriteEntry> write_set_; ///< write-set accumulated for explain()
 

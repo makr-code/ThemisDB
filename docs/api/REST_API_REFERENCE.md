@@ -1,7 +1,32 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-04-06"
+Last Updated: "2026-12-04"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+Source_Level: "level4"
+SOT_Domain: "api-contract"
+Canonical_References:
+  - "../../src/server/ARCHITECTURE.md"
+  - "../../src/server/ROADMAP.md"
+  - "../../src/server/http_server.cpp"
+  - "../../src/server/http2_session.cpp"
+  - "../../src/server/http3_session.cpp"
+  - "../../cmake/features/NetworkFeatures.cmake"
+  - "../../cmake/EditionMatrix.cmake"
+Related_Milestone: "DOC-MONTHLY-2026-12"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # REST/HTTP API Reference
 
 **Version:** 1.5.0-dev  
-**Last Updated:** 2026-04-06
+**Last Updated:** 2026-12-04
 
 ## Overview
 
@@ -20,11 +45,20 @@ https://localhost:8080
 
 ### Protocol Support
 
-ThemisDB supports multiple HTTP versions with automatic negotiation:
+The server can be built with multiple HTTP protocol implementations; availability
+depends on build options and edition constraints, not automatic availability:
 
-- **HTTP/1.1**: Fully supported (default for curl and most clients)
-- **HTTP/2**: Fully supported with Server Push (enabled by default)
-- **HTTP/3 (QUIC)**: Planned for v1.6+ (experimental support via `enable_http3` flag)
+- **HTTP/1.1**: The ordinary listener protocol.
+- **HTTP/2**: Build-gated and disabled by default; do not assume negotiation or
+  Server Push is enabled.
+- **HTTP/3 (QUIC)**: Build-gated, disabled by default and unavailable in
+  Minimal and Military editions. Its presence does not establish full runtime
+  qualification.
+
+These protocol labels describe transport implementations, not incremental
+response streaming. Current routes return complete response bodies; see the
+[server response-delivery contract](../../src/server/API.md#http-response-delivery-and-stream-shaped-endpoints)
+for source-backed buffering and runtime-test limitations.
 
 > **📖 Port Reference:** See [docs/de/deployment/PORT_REFERENCE.md](../de/deployment/PORT_REFERENCE.md) for complete port mapping across deployment platforms.
 

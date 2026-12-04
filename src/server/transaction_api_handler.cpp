@@ -278,7 +278,8 @@ http::response<http::string_body> TransactionApiHandler::handleTransaction(
                     {"transaction_id", txn_id},
                     {"status", "rolled_back"},
                     {"applied", 0},
-                    {"errors", errors_array}
+                    {"errors", errors_array},
+                    {"rollback_outcome", "rolled_back"}
                 };
                 return makeResponse(http::status::conflict, resp.dump(2), req);
             }
@@ -302,16 +303,31 @@ http::response<http::string_body> TransactionApiHandler::handleTransaction(
                 const bool cleanup_error =
                     rollback_outcome ==
                     TransactionManager::RollbackOutcome::CleanupFailedOrUnknown;
+                const bool not_found =
+                    rollback_outcome == TransactionManager::RollbackOutcome::NotFound;
+                const bool already_completed =
+                    rollback_outcome ==
+                    TransactionManager::RollbackOutcome::AlreadyCompleted;
+                std::string status_text = "competing_decision";
+                std::string outcome_text = "competing_decision";
+                if (cleanup_error) {
+                    status_text = "rollback_unknown";
+                    outcome_text = "cleanup_failed_or_unknown";
+                } else if (not_found) {
+                    status_text = "rollback_not_found";
+                    outcome_text = "not_found";
+                } else if (already_completed) {
+                    status_text = "finalization_conflict";
+                    outcome_text = "already_completed";
+                }
                 json resp = {
                     {"transaction_id", txn_id},
-                    {"status", cleanup_error ? "rollback_unknown" : "finalization_conflict"},
+                    {"status", status_text},
                     {"applied", 0},
                     {"errors", errors_array},
-                    {"rollback_outcome", cleanup_error
-                        ? "cleanup_failed_or_unknown"
-                        : "decision_already_made"}
+                    {"rollback_outcome", outcome_text}
                 };
-                return makeResponse(cleanup_error
+                return makeResponse(cleanup_error || not_found
                     ? http::status::internal_server_error
                     : http::status::conflict, resp.dump(2), req);
             }
@@ -319,7 +335,8 @@ http::response<http::string_body> TransactionApiHandler::handleTransaction(
                 {"transaction_id", txn_id},
                 {"status", "rolled_back"},
                 {"applied", 0},
-                {"errors", errors_array}
+                {"errors", errors_array},
+                {"rollback_outcome", "rolled_back"}
             };
             return makeResponse(http::status::conflict, resp.dump(2), req);
         }
@@ -550,7 +567,17 @@ http::response<http::string_body> TransactionApiHandler::handleRollback(
         json response = {
             {"transaction_id", txn_id},
             {"status", status_text},
-            {"message", message}
+            {"message", message},
+            {"rollback_outcome",
+                outcome == TransactionManager::RollbackOutcome::RolledBack
+                    ? "rolled_back"
+                    : outcome == TransactionManager::RollbackOutcome::NotFound
+                        ? "not_found"
+                        : outcome == TransactionManager::RollbackOutcome::AlreadyCompleted
+                            ? "already_completed"
+                            : outcome == TransactionManager::RollbackOutcome::CompetingDecision
+                                ? "competing_decision"
+                                : "cleanup_failed_or_unknown"}
         };
         return makeResponse(http_status, response.dump(2), req);
     } catch (const json::exception& e) {

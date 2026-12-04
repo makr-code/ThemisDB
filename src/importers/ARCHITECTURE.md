@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-02"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -10,7 +10,7 @@ Human_Review: false
 Human_Author: "ThemisDB Team"
 Source_Level: "level1"
 SOT_Domain: "module-behavior"
-Canonical_References: "include/importers/importer_interface.h; include/importers/importers_api_contract.h; src/importers/*.cpp"
+Canonical_References: "include/importers/importer_interface.h; include/importers/importers_api_contract.h; src/importers/*.cpp; src/server/import_api_handler.cpp; tools/import_cli.cpp"
 Related_Reference: "makr-code/ThemisDB#7353"
 ---
 
@@ -23,20 +23,33 @@ Related_Reference: "makr-code/ThemisDB#7353"
 <!-- Historical validation marker (2026-08-02); not a current audit result. -->
 <!-- Links: README.md · ROADMAP.md · FUTURE_ENHANCEMENTS.md · BUILD_STATUS.md -->
 
-## Overview
+## Kontext
 
 The importers module contains connector implementations and shared schema,
 conflict, quality, audit, MDM, and specialized ingestion components. Availability
 and exact behavior are connector- and build-dependent; the shared interface does
 not imply that every connector implements every option.
 
-## Provider / consumer boundary
+## Komponenten
+
+- Connectors own source-specific parsing and I/O; destination publication is
+  owned by the caller-provided callback or host.
+- `ImportApiHandler` and the CLI are separate consumers with different wiring;
+  neither establishes production storage publication for every connector.
+- Wizard and Debezium paths currently report callback/count activity without
+  proving durable storage writes.
+
+## Schnittstellen
 
 **Provides.** [`IImporter`](../../include/importers/importer_interface.h)
 exposes synchronous and asynchronous import, stats/errors and cancellation.
 [`ImportApiHandler`](../server/import_api_handler.cpp) holds injected
 `shared_ptr` importers and calls `importDataAsync`; its MySQL route instead
 resolves a registry plugin, and its S3 route uses the injected S3 importer.
+These are implemented route paths, not proof of host integration: a search of
+`src/` found no construction of `ImportApiHandler`, so route registration and
+production availability remain unverified. The PostgreSQL route dereferences
+its injected importer without a null guard.
 The [`WikipediaIngestionPlugin`](wikipedia_plugin.cpp) owns the Wikipedia pipeline.
 The [Wikipedia LLM plugin](../llm_wiki/wikipedia/llm_wiki_plugin_impl.cpp)
 does not currently call it: `ingestWikipediaDump()` ignores its inputs and
@@ -68,7 +81,7 @@ and job-specific cancellation alongside existing capability, security, replay
 and representative performance work; no throughput or durability is inferred
 from a fixture.
 
-## Source-to-consumer contracts (selected source analysis, 2026-11-30)
+## Datenfluss
 
 The following are implementation observations, not the stronger replay and
 visibility rules declared in `importers_api_contract.h`. They cover three
@@ -176,8 +189,21 @@ The scoped production-source search found no storage-writing
 does not call storage, discards import stats and marks completion; its preview
 uses dry-run, so flat-file and SQLite callbacks do not populate it. Its
 connection JSON is passed as the source argument; whether a particular factory
-accepts that is connector-specific. The existing `llm_wiki` entry point is not
-wired to the Wikipedia pipeline, as noted above.
+accepts that is connector-specific. The observed HTTP wizard route serves
+static HTML; no call into `ImportWizardManager` or `runImport()` was found in
+the scoped `src/` search. Its cancel method changes wizard state without
+signaling the importer. This does not establish whether another host outside
+that search wires it.
+
+[`DebeziumCDCImporter::importData`](debezium_cdc_importer.cpp#L263) increments
+`imported_records` for allowed events after a comment that storage dispatch is
+missing. That counter is not evidence of a storage write. The
+[`llm_wiki`](../llm_wiki/wikipedia/llm_wiki_plugin_impl.cpp) entry point is not
+wired to the Wikipedia pipeline, as noted above. Separately,
+[`tools/import_cli.cpp`](../../tools/import_cli.cpp) duplicates a subset of the
+PostgreSQL parser and does not instantiate `PostgreSQLImporter`; this is a
+distinct CLI path, not evidence that the library importer is unused or safe to
+remove.
 
 An eventual relational persistence consumer must explicitly create a storage
 `BaseEntity` with a stable primary key and call an appropriate indexed write
@@ -190,7 +216,26 @@ the selected index and transaction contract. No universal sink or result
 envelope is implied; the [existing roadmap waves](ROADMAP.md) contain bounded
 connector-specific acceptance refinements.
 
-## Main Execution Planes
+## Sequenz (kritischer Ablauf)
+
+```mermaid
+flowchart TD
+    prod["Production process"] --> http["HttpServer"]
+    api["ImportApiHandler"] -. "no production construction found" .-> http
+    api --> injected["Injected importer"]
+    injected --> connector["Connector parsing and source I/O"]
+    connector --> callback["Caller-owned row callback"]
+    callback --> sink["Destination commit is not established"]
+    wizard["ImportWizard"] --> count["Callback/count only"]
+    debezium["DebeziumCDCImporter"] --> records["Record counter only"]
+    cli["Standalone import CLI"] --> local["Separate PostgreSQL parser"]
+```
+
+**Kurzinterpretation:** The diagram separates source parsing and callback
+ownership from any durable destination write; compiled importer code and a
+callback/count do not prove a production sink.
+
+### Component execution planes
 
 1. Connector and source plane
 - relational/document/stream/file/object-source ingestion implementations
@@ -208,7 +253,7 @@ connector-specific acceptance refinements.
 - canonicalization/entity-linking and post-import enrichment helpers
 - temporal, CDC, integrity, and federation-related support flows
 
-## Core Contracts
+### Core Contracts
 
 | Contract | Behavior |
 |---|---|
@@ -217,7 +262,7 @@ connector-specific acceptance refinements.
 | integrity contract | bounded conflict, quality, and auditability behavior |
 | enrichment contract | explicit MDM/advanced helper post-processing semantics |
 
-## Failure Semantics
+## Fehlerpfade und Resilienz
 
 - `importer_interface.h` defines connector-facing error types; `importers_api_contract.h`
   declares a separate contract error enum and semantics.
@@ -229,7 +274,16 @@ connector-specific acceptance refinements.
 - Check a concrete connector and its focused tests before asserting fallback,
   transaction, checkpoint, or option behavior.
 
-## Source References (selected, not a full implementation audit)
+## Nicht-Ziele
+
+- Connector completion counters are not a storage commit acknowledgement.
+- The module does not own destination authorization, tenant mapping, or
+  cross-connector transaction/replay guarantees unless a concrete host contract
+  supplies them.
+- Build inclusion, a registered test, or a component fixture alone does not
+  establish production wiring or release readiness.
+
+## Verweise
 
 - Verified files:
   - src/importers/postgres_importer.cpp

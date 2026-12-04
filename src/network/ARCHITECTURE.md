@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -16,49 +16,95 @@ Human_Author: "ThemisDB Contributors"
 
 # Network Module - Architecture Guide
 
-<!-- Status: review | validated: 2026-10-31 -->
+<!-- Status: review | source trace: 2026-12-04 -->
 <!-- Links: README.md · ROADMAP.md · FUTURE_ENHANCEMENTS.md -->
 
-**Version:** 1.3
-**Last Updated:** 2026-11-30
+**Version:** 1.4
+**Last Updated:** 2026-12-04
 **Module Path:** `src/network/`
 
 **Review provenance:** level1; SOT: module-behavior (build-test for registration);
-milestone `DOC-WEEKLY-2026-49`. Bounded source inspection on 2026-11-30, not
-runtime validation. Canonical references are the linked headers, implementations
-and test registrations below; no production code was changed.
+milestone `DOC-WEEKLY-2026-49`. Source trace updated 2026-12-04; not runtime
+validation. Canonical references are the linked headers, implementations,
+startup composition and test registrations below; no production code was changed.
 
-## 1. Overview
+## Kontext
 
-The network module provides the wire-protocol server runtime, transport adapters, connection lifecycle helpers, and network-side reliability/security guards.
+### 1. Overview
 
-## Provider / consumer boundary
+The network module contains wire-protocol server implementations, transport
+adapters, connection-lifecycle helpers, and network-side reliability/security
+guards. Source inclusion and component tests do not establish a product listener:
+the inspected [production startup](../../src/main_server.cpp#L1977) constructs
+and starts `HttpServer`, and no production constructor for either wire-server
+implementation was found.
 
-**Current:** [`WireProtocolServer`](../../include/network/wire_protocol_server.h)
-provides wire sessions and framed operations to native clients while consuming
-storage, index, transaction and optional query dependencies. Its constructor
-retains shared ownership of these collaborators; individual opcode, auth and
-shutdown behavior is not established by that ownership alone. Tests under
-[`tests/network`](../../tests/network/) and helper benchmarks do not prove
-live-network or all-opcode policy parity.
+## Schnittstellen
 
-This JSON wire server is distinct from the Protobuf-aware
-[`themis::wire` server](../themis/wire_protocol_server.cpp), even though both
-are listed in the [build](../../cmake/ModularBuild.cmake). The JSON path checks
-a configured shared token when authentication is required, but takes the
-displayed username from client input. Its inspected GET path reads RocksDB
-after the session check without a per-collection authorization call. The other
-server accepts a nonempty username as its session authentication; see
-[themis security](../themis/SECURITY.md). Build inclusion does not prove that
-either listener is active or externally reachable.
+### Provider / consumer boundary
 
-**Target:** Wire is a peer provider/consumer module to HTTP, MCP and RPC, not
-a subclass of a generic server. It consumes explicitly selected domain
-operations and carries authenticated session context, while retaining wire
-framing, errors and compatibility at its edge. See [ROADMAP.md](ROADMAP.md)
-and the [server design](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md).
+**Current:** Two distinct implementations exist in source: the JSON/TCP
+[`themis::network::WireProtocolServer`](../../include/network/wire_protocol_server.h)
+and the Protobuf-oriented
+[`themis::wire::WireProtocolServer`](../themis/wire_protocol_server.cpp). Neither
+has a production host caller in the inspected startup sources. Their component
+APIs, compiled objects, and focused tests must not be described as a product
+listener or production-safe transport.
 
-## 2. Architecture Surfaces
+The [legacy JSON constructor](wire_protocol_server.cpp#L382) retains injected
+storage/query/index dependencies, but source inspection finds no provider-based
+principal, tenant, or resource authorization. Its [shared-token check and
+client-supplied username](wire_protocol_server.cpp#L1777) do not establish
+identity; [storage handlers](wire_protocol_server.cpp#L1886) call the RocksDB
+wrapper directly. Its [TLS configuration validation](wire_protocol_server.cpp#L423)
+can pass while the [accepted session path](wire_protocol_server.cpp#L945) uses
+plain `tcp::socket`; this is a source-level configuration/transport mismatch,
+not evidence of a deployed or externally exposed listener. The
+[rate limiter](wire_protocol_server.cpp#L968) is applied at accepted-connection
+handling rather than per operation, [worker and response queues](wire_protocol_server.cpp#L1445)
+have no observed bounds, and [shutdown](wire_protocol_server.cpp#L707) waits
+for workers without an explicit tracked-session close/drain before owner teardown.
+
+The newer [`themis::wire` source](../themis/wire_protocol_server.cpp#L2285)
+has request-context, authentication/authorization, and listener-owned TLS
+mechanisms, but no production constructor was found and it does not own a
+storage reference. Its storage GET path does not internally forward: it returns
+an error directing the caller to the legacy JSON port or HTTP
+([source](../themis/wire_protocol_server.cpp#L1689)). Those component
+mechanisms therefore do not establish storage authorization or deployed TLS.
+See the exact source findings and acceptance tasks in [ROADMAP.md](ROADMAP.md).
+
+**Target:** Establish whether wire protocol is a supported product requirement.
+If required, move the required storage-dispatch boundary into one canonical
+`themis::wire` implementation, verify identity/resource authorization and
+effective TLS at the host, bound worker/response handling and shutdown, then
+remove the legacy JSON server and its dependent tests/examples/docs. If no
+supported requirement exists, remove both wire integrations and their
+documentation. Do not retain a compatibility façade or duplicate fallback.
+The decision and acceptance criteria are tracked in [ROADMAP.md](ROADMAP.md).
+
+### Wire listener host composition (2026-12-04)
+
+[`src/main_server.cpp`](../../src/main_server.cpp#L1977) constructs and starts
+the HTTP server; searches of
+`src/main_server.cpp`, `src/main.cpp`, and production `src/server/*.cpp` found
+no construction of either wire-server class. Both implementation files appear
+in [`cmake/CMakeLists.txt`](../../cmake/CMakeLists.txt#L3082), which proves build
+inclusion only. Focused wire TLS/authz and handler tests exercise component
+behavior; registration or test-source existence does not prove production
+startup. The newer component's focused test source includes TLS startup and
+handshake cases ([test source](../../tests/themis/test_themis_wire_protocol_server.cpp#L860))
+and authorization cases ([test source](../../tests/themis/test_themis_wire_protocol_server.cpp#L1386));
+registration is in [`tests/themis/CMakeLists.txt`](../../tests/themis/CMakeLists.txt#L29).
+No test was run for this trace.
+
+This distinction also limits all later references in this document to
+“wire sessions,” “native clients,” and supported operations: they describe
+source-level component behavior or a target, not a deployed product contract.
+
+## Komponenten
+
+### 2. Architecture Surfaces
 
 | Surface | Source files |
 |---|---|
@@ -70,7 +116,29 @@ and the [server design](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md).
 | Routing/topology/load balancing | `geo_topology_router.cpp`, `raft_load_balancer.cpp` |
 | Mesh/audit/runtime-adaptive helpers | `service_mesh.cpp`, `envoy_xds.cpp`, `network_audit_log.cpp`, `adaptive_io_scaler.h` |
 
-## 3. Runtime Control Flow
+## Datenfluss
+
+## Sequenz (kritischer Ablauf)
+
+```mermaid
+flowchart LR
+  subgraph host["Inspected production host path"]
+    main["src/main_server.cpp"] --> http["HttpServer<br/>constructed and started"]
+  end
+  subgraph wire["Wire source components<br/>no production host caller found"]
+    json["themis::network::WireProtocolServer<br/>legacy JSON/TCP"]
+    proto["themis::wire::WireProtocolServer<br/>Protobuf-oriented"]
+  end
+  cmake["cmake/CMakeLists.txt<br/>source inclusion only"]
+  cmake -. "build inclusion only" .-> json
+  cmake -. "build inclusion only" .-> proto
+```
+
+**Interpretation:** The diagram shows the inspected `HttpServer` host path and
+separately compiled wire components. It intentionally shows no runtime
+connection from the host to either wire implementation.
+
+### 3. Runtime Control Flow
 
 1. Accept connection and parse frames in wire session context.
 2. Apply handler-specific session checks; the WS handoff does not establish equivalent authenticated context.
@@ -92,7 +160,9 @@ does not reopen entity keyspace or conditional-write work owned elsewhere.
 | TCP → WebSocket GET (text and binary) | With compile/runtime upgrade gates, [`asyncUpgradeToWebSocket`](wire_protocol_server.cpp#L1285) moves the accepted socket into a new WS Session. [`text dispatch`](wire_protocol_server_ws.cpp#L286) consumes JSON `id/type/payload`; GET returns correlated `get_response` with a string value. [`binary dispatch`](wire_protocol_server_ws.cpp#L596) consumes a parsed `TMDB` frame with JSON GET input; [`binary GET`](wire_protocol_server_ws.cpp#L489) returns Protobuf status/bytes in a `0x90` frame. Errors instead contain JSON in a `0x80` frame. | Binary payload pointers borrow the copied input vector only for synchronous dispatch. [`response builder`](wire_protocol_server_ws.cpp#L435) adds a header, unlike TCP; the public header's “same encoding” claim is not demonstrated. Upgrade transfers IP/audit/socket state, not TCP authenticated/tenant state; the inspected WS dispatch has no auth handshake/guard. [`send/onWrite`](wire_protocol_server_ws.cpp#L636) retain queued strings until completion, without a queue cap; write error marks inactive but does not itself close/remove tracking. **NET-FLOW-02/03**, plus the existing identity task. |
 | UDP ingestion → injected callback → ACK | [`doReceive`](udp_server.cpp#L213) copies bytes and sender before re-arming. [`handleDatagram`](udp_server.cpp#L260) consumes `TM`, version/opcode, BE u32 sequence, flags and BE u16 length (11-byte header), builds owning [`UdpPacket`](../../include/network/udp_server.h#L130), then optionally sends an 8-byte `TA/status/sequence` ACK. [`dispatchPacket`](udp_server.cpp#L452) invokes `PacketHandler = function<void(const UdpPacket&)>` directly or copies into the timed batch; no storage consumer is wired here. | `OK` means receipt/acceptance, not durable effect: ACK precedes queue insertion/callback; absent handlers discard and exceptions only log. Counters called `*_ingested` advance before handler success. Callback references are borrowed for the invocation; retaining bytes requires a copy. Dedup keys use IP+sequence, not source port, despite recording the port; unrelated same-IP senders can collide. Batch storage has no count/byte cap. **NET-FLOW-04**. |
 
-#### Framing, deadline, pressure and shutdown edges
+## Fehlerpfade und Resilienz
+
+### Framing, deadline, pressure and shutdown edges
 
 - Both TCP header paths resume at the next header after an oversized declared
   payload without consuming that body
@@ -124,14 +194,14 @@ does not reopen entity keyspace or conditional-write work owned elsewhere.
   joins likewise do not prove callback termination or owner lifetime.
   These are source-derived risks; no timing, throughput or race was measured.
 
-#### Composition, build and test evidence
+### Composition, build and test evidence
 
 [`WireProtocolServer`'s constructor](wire_protocol_server.cpp#L382) retains typed
 shared storage/index/transaction/query dependencies; Session retains a raw server
-pointer. The inspected `src/main_server.cpp`, `src/main.cpp` and
-`src/server/*.cpp` contain no `WireProtocolServer`/`UDPServer` construction
-reference. Production composition remains **unresolved**, not proven absent
-repository-wide. The production lists in
+pointer. The inspected `src/main_server.cpp`, `src/main.cpp` and production
+`src/server/*.cpp` contain no wire-server construction reference; the running
+host path is HTTP. This is bounded source evidence, not proof about external
+consumers or deployed binaries. The production lists in
 [`cmake/ModularBuild.cmake`](../../cmake/ModularBuild.cmake#L2061) and
 [`cmake/CMakeLists.txt`](../../cmake/CMakeLists.txt#L3082) include JSON TCP
 and separately the Protobuf wire server; WS source/parser require
@@ -171,12 +241,22 @@ were not used as current behavior truth. No semantic C++ tool/search interface
 was exposed in this session; symbol relationships above use bounded source,
 header and build searches. No code/build/runtime tests were run.
 
+## Nicht-Ziele
+
+- This architecture does not claim that either wire implementation is
+  constructed, configured, or exposed by the production host.
+- Build inclusion, declarations, and component tests are not a production
+  protocol contract or evidence that either implementation is production-safe.
+- The legacy JSON server is a removal/consolidation target, not a compatibility
+  façade. The product requirement and conditional keep-or-remove path remain
+  tracked in [`ROADMAP.md`](ROADMAP.md).
+
 ## 4. Integration Boundaries
 
 | Direction | Integration |
 |---|---|
-| Delegates to | storage/query/index/process/time-series integration pointers configured in `WireProtocolServer` |
-| Intended callers | native clients; actual listener construction and node-to-node consumers are not established by this bounded review |
+| Component dependencies | The legacy JSON server retains injected storage/query/index/process/time-series collaborators; the newer Protobuf server exposes callback/context hooks but does not own storage. These are source APIs, not evidence of a product caller. |
+| Production callers | None found for either wire-server constructor in inspected startup sources; HTTP server startup is separate. External consumers and deployment configuration were not established by this trace. |
 | Complements | HTTP/REST and higher-level gRPC service layers outside this module |
 
 ## 5. Concurrency Model
@@ -278,3 +358,12 @@ stream-level ACK/NACK.
 **Files:** `src/network/envoy_xds.cpp`, `src/network/service_mesh.cpp`
 **Contract:** `EnvoyXdsClient` exposes parsed xDS responses through callbacks. The service-mesh probe server is a separate component; applying xDS updates to routing remains the callback consumer's responsibility.
 **Thread Safety:** xDS callbacks execute on the polling thread with `callbacks_mutex_` held. Keep them short and avoid reentering callback-registration or lifecycle methods (see §8).
+
+## Verweise
+
+- [Network API guide](API.md)
+- [Network roadmap and wire acceptance](ROADMAP.md)
+- [Server composition plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md)
+- [Production startup](../../src/main_server.cpp#L1977)
+- [Build source inclusion](../../cmake/CMakeLists.txt#L3082)
+- [Focused `themis::wire` test source](../../tests/themis/test_themis_wire_protocol_server.cpp)

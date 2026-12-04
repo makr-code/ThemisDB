@@ -866,6 +866,9 @@ private:
             int upserted = 0;
             int deleted  = 0;
             bool all_ok  = true;
+            std::string failure_message;
+            auto failure_finalization =
+                TransactionManager::FinalizationOutcome::NotAttempted;
 
             for (const auto& doc : req->upserts()) {
                 const std::string key  = doc.collection() + "/" + doc.key();
@@ -878,9 +881,14 @@ private:
                             ++upserted;
                         } else {
                             all_ok = false;
+                            failure_message = st.message;
+                            failure_finalization = st.finalization_outcome;
+                            break;
                         }
-                    } catch (const std::exception&) {
+                    } catch (const std::exception& e) {
                         all_ok = false;
+                        failure_message = std::string("invalid document JSON: ") + e.what();
+                        break;
                     }
                 } else {
                     if (db_ && db_->put(key, body)) {
@@ -892,12 +900,16 @@ private:
             }
 
             for (const auto& del_key : req->deletes()) {
+                if (active_txn && !all_ok) {
+                    break;
+                }
                 if (active_txn) {
                     // Batch delete keys use the canonical "collection/key" form.
                     const auto sep = del_key.find('/');
                     if (sep == std::string::npos || sep == 0 || sep + 1 >= del_key.size()) {
                         all_ok = false;
-                        continue;
+                        failure_message = "delete key must use collection/key form";
+                        break;
                     }
                     const std::string collection = del_key.substr(0, sep);
                     const std::string key = del_key.substr(sep + 1);
@@ -906,6 +918,9 @@ private:
                         ++deleted;
                     } else {
                         all_ok = false;
+                        failure_message = st.message;
+                        failure_finalization = st.finalization_outcome;
+                        break;
                     }
                 } else {
                     if (db_ && db_->del(del_key)) {
@@ -914,6 +929,34 @@ private:
                         all_ok = false;
                     }
                 }
+            }
+
+            if (active_txn && !all_ok) {
+                bool rollback_confirmed =
+                    failure_finalization ==
+                        TransactionManager::FinalizationOutcome::RolledBack ||
+                    failure_finalization ==
+                        TransactionManager::FinalizationOutcome::CommitFailedRolledBack;
+                if (!rollback_confirmed) {
+                    rollback_confirmed =
+                        active_txn->rollbackOutcome() ==
+                        TransactionManager::RollbackOutcome::RolledBack;
+                }
+
+                upserted = 0;
+                deleted = 0;
+                resp->set_success(false);
+                resp->set_upserted_count(0);
+                resp->set_deleted_count(0);
+                auto* err = resp->mutable_error();
+                err->set_code(207);
+                err->set_message(
+                    rollback_confirmed
+                        ? "transaction aborted; all staged transaction operations "
+                          "were rolled back: " + failure_message
+                        : "transaction failed and rollback was not confirmed; storage "
+                          "outcome is unknown: " + failure_message);
+                return grpc::Status::OK;
             }
 
             resp->set_success(all_ok);

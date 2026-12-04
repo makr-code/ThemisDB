@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-04"
 Status: "review"
 Source_Level: "L1"
 SOT_Domain: "api-contract"
@@ -40,7 +40,7 @@ handling described by that header.
 | [`temporal_spatial_query.h`](../../include/geo/temporal_spatial_query.h) | `TemporalSpatialQuery` | Geometry lookup/filter at a system-versioned time |
 | [`tile_server.h`](../../include/geo/tile_server.h) | XYZ/Web Mercator helpers and vector-tile encoding | Geographic tile-address conversion and feature encoding |
 | [`geo_faiss_knn.h`](../../include/geo/geo_faiss_knn.h) | `GeoFaissKnn` | Point-only nearest-neighbor and radius search bridge |
-| [`geo_operator_diagnostics.h`](../../include/geo/geo_operator_diagnostics.h) | `GeoOperatorDiagnostics` | In-process incident recording and bounded recent-history access |
+| [`geo_operator_diagnostics.h`](../../include/geo/geo_operator_diagnostics.h) | `GeoOperatorDiagnostics` | Test-only helper source, not part of the production source list; supported public/external contract is unverified |
 
 ## Caller-facing details
 
@@ -91,6 +91,13 @@ handling described by that header.
   deadline expiry from normal exhaustion. R-tree construction/candidate lookup
   and each geometry-distance calculation are synchronous checkpoints, not
   interruptible operations.
+- These declarations do not establish that all production entry points share
+  one parser, validator, predicate, or distance contract. Entity hooks,
+  AQL/index and join paths, and RPC `geo_query` have distinct call paths;
+  encoding support and fallback behavior must be checked at the caller.
+  [`ARCHITECTURE.md`](./ARCHITECTURE.md#distinct-caller-and-validation-paths-2026-12-04)
+  records the source-traced differences. MBR candidates, exact rechecks, and
+  fallback-to-MBR outcomes must not be presented as equivalent results.
 
 ## API change validation
 

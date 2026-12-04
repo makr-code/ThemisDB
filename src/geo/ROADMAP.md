@@ -1,13 +1,15 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Contributors"
+Source_Level: "L1"
+SOT_Domain: "module-behavior"
 ---
 
 Exact model backend not verifiable from final document text alone.
@@ -92,7 +94,11 @@ execution or release evidence is implied.
   predicate. Acceptance: MBR false positive, boundary and hole, each accepted
   encoding, unsupported geometry/backend, missing primary, concurrent change,
   restart and deadline/resource exhaustion; compare to a trusted exact
-  reference within the explicitly supported planar/geographic mode.
+  reference within the explicitly supported planar/geographic mode. As a
+  bounded API-surface check, verify whether test-only
+  `GeoEdgeCaseHandler`/`GeoOperatorDiagnostics` have supported public or
+  external consumers; if no supported contract exists, remove the test-only
+  facade/source registration rather than preserving a compatibility path.
 - [ ] **GEO-PC-04 — conservative distance candidates** (Owners: geo, index
   and query/RPC; files: `src/utils/geo/ewkb.cpp`,
   `src/geo/spatial_join.cpp`, `src/index/spatial_index.cpp`,

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-03"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -51,12 +51,16 @@ Read-query parser, optimizer, execution, federation, caching, and compatibility 
   pointers null; `setStorage()` only replaces the stored interface pointer,
   and `index_manager_` has no execution call sites in `query_engine.cpp`.
   Consequently the builder tests that only construct the engine or call
-  `setStorage()` do not prove an executable DI query path; `listCollections()`
+  `setStorage()` do not prove an executable DI query path;
+  `tests/query/test_query_engine_di.cpp` checks construction and setter
+  non-throw behavior but never executes a query. `listCollections()`
   returns empty when `db_` is null, while DB-backed query methods still depend
   on the legacy pointers. `QueryEngine::createDefault()` selects this same
   interface constructor. Choose one supported construction contract and
-  migrate callers deliberately; do not add another forwarding wrapper or
-  silently claim the DI surface is functional.
+  migrate callers deliberately; after migration, retire the unused parallel
+  constructor/binding path instead of retaining it as a compatibility
+  fallback. Account for any public API break; do not add another forwarding
+  wrapper or silently claim the DI surface is functional.
   Acceptance: with isolated RocksDB-backed implementations of the declared
   interfaces, exercise list/read/index-backed query paths through the DI
   constructor and `setStorage()`, and verify values, missing keys and backend
@@ -71,7 +75,16 @@ Read-query parser, optimizer, execution, federation, caching, and compatibility 
   Key hydration can skip read/deserialize failures and return `OK`;
   1,000,000-key/entity caps and post-fetch limits can return successful output
   without a complete-candidate flag; timeout task groups can merge completed
-  buckets and report success. `QueryApiHandler::handleQuery` receives a
+  buckets and report success. `QueryEngine::fullScanAndFilter_()` also has
+  unbounded requestless materialization: it stores every serialized row in
+  `RawEntry` and reserves result capacity for the full scan count before
+  filtering. The request-aware branch streams through `scanPrefixChecked()` and
+  can enforce `fullScanEntryLimit()`, but that entry count is not a peak-memory
+  bound and the result-key vector still grows with matches.
+  `QueryResourceGuard` counts caller-reported row bytes rather than actual heap
+  use. Define and enforce a per-query working-set budget across both paths;
+  do not claim the existing memory counter bounds the scan's peak heap.
+  `QueryApiHandler::handleQuery` receives a
   request `RequestContext`, but its ordinary optimized and non-optimized
   branches call requestless execution methods and check the deadline only
   before and after the synchronous operation; only the full-scan fallback
@@ -90,6 +103,11 @@ Read-query parser, optimizer, execution, federation, caching, and compatibility 
   may contain delivered rows only as an explicitly partial result or after
   exhaustive completion accounting. Test count, `truncated`, cursor
   continuation, status code and reopen behavior, not only JSON `count`.
+  For full scans, compare requestless and request-aware calls on real RocksDB;
+  under a fixed scan-batch and result budget, measure allocator/RSS high-water
+  as table size grows and verify the working set stays within that budget plus
+  documented fixed overhead. Exceeding the budget must return an explicit
+  resource error, not truncated success.
   Coordinate checked reads with [storage](../storage/ROADMAP.md), index
   lifecycle/iterator status with [index](../index/ROADMAP.md), and ingress
   resource limits with [server](../server/ROADMAP.md).
@@ -166,26 +184,45 @@ Read-query parser, optimizer, execution, federation, caching, and compatibility 
   reproducible baseline evidence.
 - [ ] **P0: Respect secondary-index generation availability**
   (Target: v2.5.0). Equality query paths in `query_engine.cpp` consult
-  `hasIndex` and `scanKeysEqual`; for regular indexes metadata presence does
-  not establish a complete backfill or rebuild. Consume the explicit lifecycle
+  `hasIndex` and `scanKeysEqual`. `SecondaryIndexManager::hasIndex()` checks
+  only for a metadata key, while regular `createIndex()` writes that marker
+  without backfilling existing relational entities. A present but incomplete
+  index therefore bypasses QueryEngine's missing-index full-scan fallback and
+  can return incomplete results as success. Consume the explicit lifecycle
   contract from [index](../index/ROADMAP.md): use a consistent complete
   generation, perform an exact safe fallback, or report a meaningful error;
   never return an incomplete candidate set as complete. Acceptance: compare
   query results with a primary-data oracle during create-after-data, interrupted
-  rebuild, drop/recreate and concurrent mutation/cutover, including failure
-  propagation and restart, on real RocksDB.
-- [ ] **P0: Propagate index-scan errors through hybrid query paths**
-  (Target: v2.5.0). `executeVectorGeoQuery` in `query_engine.cpp` continues
-  after failed equality, composite and range prefilters; the filter can then
-  be omitted while the request still produces a successful vector result.
-  Its legacy equality optimization also continues after a failed scan.
-  Propagate checked scan errors or apply an explicitly exact fallback before
-  execution; never treat an omitted filter or partial index result as a
-  complete candidate set. Align with the checked read contract in
-  [index](../index/ROADMAP.md). Acceptance: injected failures at each
-  prefilter family return an error or match a full-scan oracle exactly, with
-  cancellation, no-match and index-not-found outcomes kept distinct. Test
-  vector-plus-filter and spatial-plus-filter ingress against real RocksDB.
+  rebuild, drop/recreate and concurrent mutation/cutover, including injected
+  iterator-creation and mid-scan failures; no partial candidate set may be
+  returned as success. Verify failure propagation and restart on real RocksDB,
+  coordinating checked scan outcomes with the index module.
+- [ ] **P0: Preserve hybrid extra-filter semantics and propagate index-scan errors**
+  (Target: v2.5.0). `aql_translator.cpp` places non-spatial predicates in
+  `VectorGeoQuery::extra_filters`, whose public contract says they are
+  conjunctive. `executeVectorGeoQuery` only indexes recognized field/literal
+  equality and range forms; failed equality, composite and range scans are
+  skipped, while composite exceptions are logged and skipped. More broadly,
+  the spatial-index candidate path does not evaluate `extra_filters`, and the
+  vector-first path applies its optional index whitelist but evaluates only
+  `spatial_filter` afterward. The full-scan and spatial-first brute-force
+  paths do evaluate the extra predicates. Successful results can therefore
+  violate the filter contract depending on plan selection and index
+  availability, not only after an injected scan failure.
+  Treat index prefilters as optional candidate pruning, never as the sole
+  enforcement of query predicates. Evaluate every original predicate on
+  candidate entities, or use an exact fallback/return a checked error; do not
+  report omitted or partial filtering as complete. Align checked scan
+  outcomes with [index](../index/ROADMAP.md).
+  Acceptance: with real RocksDB and deterministic vector/geometry fixtures,
+  exercise vector-first, spatial-index, and full-scan/brute-force plans with
+  indexed, non-indexed, equality and range filters. Assert every returned
+  entity satisfies every `extra_filter` and compare eligible top-k results
+  with an exact oracle. Inject failures at each equality, composite and range
+  scan; each must produce an explicit error or an exact fallback, distinct
+  from cancellation, no-match and index-not-found. Cover vector-plus-filter
+  and spatial-plus-filter AQL ingress; the existing root `VectorGeo` fixture
+  does not set `extra_filters` and is not sufficient coverage.
 - [ ] **P0: Preserve storage errors in primary-key execution**
   (Target: v2.5.0). `executeAndKeys` in `src/query/query_engine.cpp` requires
   `db_` and maps the optional wrapper read to an empty successful result on
@@ -194,6 +231,43 @@ Read-query parser, optimizer, execution, federation, caching, and compatibility 
   propagate backend failures through both request-aware and ordinary callers.
   Acceptance: focused query tests cover found, absent, closed database and
   injected RocksDB read error; failure is never an empty success.
+- [ ] **QRY-KEY-01: Remove unprefixed storage-key reads from query paths**
+  (Target: v2.5.0 beta). Query-specific cleanup is coordinated with the
+  canonical parser and one-time migration decision in
+  [`STO-KEY-01`](../storage/ROADMAP.md); do not retain a query-time dual-read
+  path.
+  - **Scope / evidence:** `readHybridEntityBlobs()` in
+    `src/query/query_engine.cpp` first `multiGet`s canonical
+    `rel:<table>:<pk>` keys, then performs a serial `<table>:<pk>` read for
+    every missing result; it may subsequently read the explicit `vec:` key
+    when the vector index object matches the table. `scanHybridEntities()`
+    scans `rel:<table>:` and then `<table>:` and deduplicates primary keys,
+    so a continuing scan traverses the second prefix even when there are no
+    legacy rows. Graph-spatial hydration builds only `<table>:<vertex>` keys;
+    graph traversal tries `node:` and relational keys before its bare-key
+    fallback. The root `tests/test_hybrid_queries.cpp` fixture writes entities
+    through `SecondaryIndexManager::put()` but its debug read uses
+    `images:img1`; the canonical writer stores `rel:images:img1`. The root test
+    source is in the aggregate test glob, while its `tests/legacy` duplicate
+    is excluded from that glob.
+  - **Required change:** after storage defines and completes any required
+    one-time migration, remove bare `<table>:<pk>` reads and scans from
+    QueryEngine. Make graph-spatial hydration use the supported canonical
+    graph-node or relational key contract; preserve the `vec:` lookup only
+    where the query explicitly addresses vector-backed entity storage. Replace
+    bare-key test fixtures and direct assertions with keys from `KeySchema`
+    or the production writer. Do not add a new compatibility wrapper or
+    duplicate key parser.
+  - **Validation / acceptance:** with real RocksDB data written by
+    `SecondaryIndexManager`, vector and graph providers, verify hybrid vector,
+    spatial and graph traversal results against a canonical-key oracle before
+    and after reopen. Cover legacy-only keys through the explicit migration
+    test, not the query reader; confirm a query does not return unmigrated
+    legacy-only rows. Assert that a continuing hybrid full scan performs one
+    canonical prefix scan, not the current second bare-prefix scan, and that
+    canonical point reads issue no per-key legacy fallback. Record visited-key
+    counts and p50/p95 before and after on the same workload; do not claim a
+    speedup without measurements.
 - [ ] **P1: Resolve concrete versus injected execution boundaries**
   (Target: v3.0.0). Inventory which `QueryEngine` operations require
   `RocksDBWrapper`/concrete index managers despite the interface constructor;

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -54,6 +54,38 @@ not a replacement for signatures or complete error details.
 6. Use explicit export status and `supportsFormat()` checks. Optional Arrow
    capability absence is a not-supported condition, not a reason to reinterpret
    the output as another format.
+
+## Streaming join bounds and event-time contract
+
+`HashJoin` and `IntervalJoin` are direct in-memory component APIs declared in
+[`streaming_join.h`](../../include/analytics/streaming_join.h) and implemented
+in [`streaming_join.cpp`](streaming_join.cpp). No production caller of these
+exact classes was found under `src/` or `include/`. Their focused tests
+establish component behavior only, not host or query integration.
+
+- `HashJoin::Config::max_build_rows == 0` leaves the build side unbounded.
+  When a positive limit is reached, `addBuildBatch()` returns `false`; rows
+  already accepted earlier in that same batch remain in the join. Retrying
+  the whole batch is therefore not an atomic retry contract. `probe()` returns
+  a fully materialized `ColumnBatch`; duplicate build keys can multiply output
+  rows without an output limit.
+- `IntervalJoin` has no build-row or byte limit. `addBuildBatch()` accumulates
+  rows until `probe()` prunes rows older than the current probe batch's
+  minimum timestamp minus `before_ms` and `slack_ms`. A later out-of-order
+  probe may need rows that an earlier future-time probe already pruned.
+  Timestamp candidates are scanned before join-key filtering, and the complete
+  result is materialized before return.
+- The implementation reads configured timestamps through `int64Data()` and
+  computes interval bounds using signed `int64_t` arithmetic. The constructor
+  checks that `time_column` is named, but does not validate its column type,
+  non-negative interval/slack values, or overflow. These inputs and late-probe
+  semantics need an explicit contract before the API can claim bounded,
+  deterministic streaming behavior.
+
+The [roadmap](./ROADMAP.md#in-progress) tracks consumer discovery/removal,
+atomic build-batch outcomes, resource bounds, event-time semantics, and direct
+join workload evidence. There is currently no mapped `HashJoin` or
+`IntervalJoin` benchmark case in the analytics performance suite.
 
 ## ML and data-mining provider/consumer contracts
 

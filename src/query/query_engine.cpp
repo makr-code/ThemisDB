@@ -3620,6 +3620,7 @@ Result<std::vector<std::string>> QueryEngine::fullScanAndFilter_(
 		size_t scanned_entries = 0;
 		const size_t scan_limit = request->fullScanEntryLimit();
 		bool scan_limit_exceeded = false;
+		bool deserialization_failed = false;
 		span.setAttribute("fullscan.mode", "request_aware_streaming");
 		auto scan_result = db_->scanPrefixChecked(prefix, [&](std::string_view key, std::string_view value) {
 			if ((scanned_entries & 63U) == 0U && shouldStop()) {
@@ -3640,7 +3641,8 @@ Result<std::vector<std::string>> QueryEngine::fullScanAndFilter_(
 					results.emplace_back(std::move(pk));
 				}
 			} catch (...) {
-				THEMIS_DEBUG("query_engine: unhandled exception caught");
+				deserialization_failed = true;
+				return false;
 			}
 			return true;
 		});
@@ -3656,6 +3658,11 @@ Result<std::vector<std::string>> QueryEngine::fullScanAndFilter_(
 			return Err<std::vector<std::string>>(
 				errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED,
 				"Full scan exceeded max scan entries of " + std::to_string(scan_limit));
+		}
+		if (deserialization_failed) {
+			return Err<std::vector<std::string>>(
+				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+				"Full scan incomplete: entity deserialization failed");
 		}
 		if (shouldStop()) {
 			return Err<std::vector<std::string>>(
@@ -3695,8 +3702,10 @@ Result<std::vector<std::string>> QueryEngine::fullScanAndFilter_(
 				  out.emplace_back(std::move(entry.pk));
 				}
 			} catch (...) {
-       THEMIS_DEBUG("query_engine: unhandled exception caught");
-				// skip malformed entries
+				return Err<std::vector<std::string>>(
+					errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+					"Full scan incomplete: entity deserialization failed for " +
+					entry.pk);
 			}
 		}
 	} else {
@@ -3717,6 +3726,7 @@ Result<std::vector<std::string>> QueryEngine::fullScanAndFilter_(
 		// morsels. An empty bucket alone cannot distinguish no matches from a
 		// task skipped by task-group cancellation.
 		std::vector<uint8_t> morsel_completed(num_morsels, 0);
+		std::atomic<bool> deserialization_failed{false};
 
 		tbb::task_group tg;
 		for (size_t m = 0; m < num_morsels; ++m) {
@@ -3733,8 +3743,7 @@ Result<std::vector<std::string>> QueryEngine::fullScanAndFilter_(
 						  local.emplace_back(std::move(entry.pk));
 						}
 					} catch (...) {
-         THEMIS_DEBUG("query_engine: unhandled exception caught");
-						// skip malformed entries
+						deserialization_failed.store(true, std::memory_order_relaxed);
 					}
 				}
 				morsel_results[m] = std::move(local);
@@ -3751,6 +3760,11 @@ Result<std::vector<std::string>> QueryEngine::fullScanAndFilter_(
 			return Err<std::vector<std::string>>(
 				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
 				"Full scan incomplete: parallel task cancelled");
+		}
+		if (deserialization_failed.load(std::memory_order_relaxed)) {
+			return Err<std::vector<std::string>>(
+				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+				"Full scan incomplete: entity deserialization failed");
 		}
 
 		// Merge per-morsel results into the output vector.
@@ -4004,10 +4018,18 @@ QueryEngine::executeAndEntitiesWithFallback(const ConjunctiveQuery& q, bool opti
 	for (const auto& pk : keys) {
 		auto blob = db_->get(KeySchema::makeRelationalKey(q.table, pk));
 		if (!blob) {
-		  continue;
+			return Err<std::vector<BaseEntity>>(
+				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+				"executeAndEntitiesWithFallback: entity missing for primary key " + pk);
 		}
-		try { out.emplace_back(BaseEntity::deserialize(pk, *blob)); }
-		catch (...) { THEMIS_WARN("executeAndEntitiesWithFallback: Deserialisierung fehlgeschlagen für PK={}", pk); }
+		try {
+			out.emplace_back(BaseEntity::deserialize(pk, *blob));
+		}
+		catch (...) {
+			return Err<std::vector<BaseEntity>>(
+				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+				"executeAndEntitiesWithFallback: failed to deserialize primary key " + pk);
+		}
 	}
 	span.setAttribute("query.entities_count", static_cast<int64_t>(out.size()));
 	span.setStatus(true);
@@ -4071,12 +4093,16 @@ QueryEngine::executeAndEntitiesWithFallback(
 			return stopped(observed_stop_reason);
 		}
 		if (!blob) {
-			continue;
+			return Err<std::vector<BaseEntity>>(
+				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+				"executeAndEntitiesWithFallback: entity missing for primary key " + keys[i]);
 		}
 		try {
 			entities.emplace_back(BaseEntity::deserialize(keys[i], *blob));
 		} catch (...) {
-			THEMIS_WARN("executeAndEntitiesWithFallback: Deserialisierung fehlgeschlagen für PK={}", keys[i]);
+			return Err<std::vector<BaseEntity>>(
+				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+				"executeAndEntitiesWithFallback: failed to deserialize primary key " + keys[i]);
 		}
 	}
 	if (shouldStop()) {

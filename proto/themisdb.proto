@@ -56,6 +56,10 @@ service ThemisDBService {
     // ── Batch operations ────────────────────────────────────────────────────
 
     // Create or update multiple documents (mirrors POST /entities/batch).
+    // With transaction_id, every item is staged in that transaction; any item
+    // failure aborts the whole transaction. Counts then remain zero, and a
+    // successful response reports staged—not committed—operations. Without a
+    // transaction_id, item writes remain independent and may partially succeed.
     rpc BatchWrite(BatchWriteRequest) returns (BatchWriteResponse);
 
     // Read multiple documents by key list.
@@ -197,6 +201,8 @@ message BatchWriteRequest {
 
 message BatchWriteResponse {
     bool        success       = 1;
+    // For transactional requests these count staged operations only; the
+    // caller-owned transaction must still commit before they are durable.
     int32       upserted_count = 2;
     int32       deleted_count  = 3;
     ErrorDetail error         = 4;

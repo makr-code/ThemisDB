@@ -682,7 +682,7 @@ This execution contract is the active implementation sequence to close hardening
   — All 5 runbooks in `docs/operability/`; ✅ D1 trace span cross-link sections added to all 5 runbooks 2026-09-16 (span tables, `otel-query` examples, Phase 2A instrumentation targets per module)
 - [~] Add long-duration soak tests for sustained telemetry, replication traffic, distributed writes, and mixed acceleration workloads (Target: Q1 2027)
   — `tests/integration/test_replication_soak_60min.cpp`, `test_sharding_distributed_write_soak.cpp`, `test_telemetry_soak.cpp` created (labels: `wave_d;soak;not_release_critical`); full soak runs pending sign-off
-- [ ] Security audit: HTTP auth SSL/TLS configuration review (misconfigurability assessment, TLS verification whitelist documentation) — **Non-critical, follow-up from Phase 6 gap verification (2026-08-15)** (Target: Q1 2027)
+- [ ] Security audit: HTTP auth SSL/TLS configuration review (misconfigurability assessment, TLS verification whitelist documentation, and confirmation that the selected `server.*` config controls the HTTP listener) — **Non-critical, follow-up from Phase 6 gap verification (2026-08-15)** (Target: Q1 2027). See the source-backed listener mapping and unverified evidence in [server roadmap](src/server/ROADMAP.md#in-progress); do not infer HTTP TLS from `config/core/security.yaml` or edition `security.*` fields without an explicit translation.
 - [ ] Wave D sign-off: human approval at `docs/operability/WAVE_D_SIGN_OFF.md` after D1–D4 evidence is complete (Target: Q1 2027) — sign-off document exists; D1-D4 completion prerequisites in progress
 
 ## CI Execution Evidence Validation (2026-09-02 source validation)
@@ -1546,7 +1546,7 @@ Decision: `audit/ADR_DIS-05_CANONICAL_2PC_COORDINATOR.md` selects `TwoPhaseCommi
 **Track 4 — Security Hardening & Compliance** (🔵 P4, Q1 2027 — Phase 5, prerequisite: GA tag)
 - [ ] Zero-trust continuous verification framework (Issue #1541, Target: Q1 2027)
 - [ ] Fine-grained ABAC with OPA policy expressions (Issue #1538, Target: Q1 2027)
-- [ ] Certificate-based mTLS authentication (Issue #2370, Target: Q1 2027)
+- [ ] Certificate-based mTLS authentication (Issue #2370, Target: Q1 2027). HTTP listener mTLS currently verifies/logs a transport peer only; application-principal and tenant propagation remain unimplemented in the current path. Track that distinction in the [server identity task](src/server/ROADMAP.md#in-progress); listener mTLS alone does not close this item.
 - [ ] SAML 2.0 SP/IdP-initiated SSO completion (Target: Q1 2027)
 - [ ] OPA integration + CCPA/CPRA automated data-subject rights fulfilment (Target: Q1 2027)
 - [ ] Automated SOC 2 Type II evidence collection (Target: Q1 2027)

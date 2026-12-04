@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-17"
-Last Updated: "2026-12-03"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -13,7 +13,7 @@ Human_Author: "ThemisDB Contributors"
 Exact model backend not verifiable from final document text alone.
 
 ---
-Last Updated: "2026-12-03"
+Last Updated: "2026-12-04"
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
@@ -37,6 +37,83 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
 - **Tier 1 Criticality:** Runtime-critical path; thread-safety and fail-closed guarantees are mandatory
 
 ## In Progress
+- [ ] **SVR-HTTP-BODY-LIMITS-01: Align HTTP parser and application body limits**
+  (Target: DOC-WEEKLY-2026-W49). The HTTP/1 session buffers the complete Beast
+  request before route-level body/header checks; the parser's lower default
+  limit can reject first without a mapped HTTP status. HTTP/2 and HTTP/3 append
+  DATA to per-stream strings and copy the complete body at dispatch, with no
+  early application cap or aggregate body budget established. The 10 MiB
+  application body cap, `THEMIS_MAX_BODY_BYTES` override/zero behavior, 8192
+  route header cap, HTTP/1 parser defaults, timeout differences and ineffective
+  sample YAML claims are documented in [API](API.md), [architecture](ARCHITECTURE.md)
+  and [operational limits](../../docs/api/OPERATIONAL_LIMITS_AND_TIMEOUTS.md).
+  Own alignment in `src/server/http_server.cpp`,
+  `src/server/http2_session.cpp`, `src/server/http3_session.cpp`,
+  `include/server/http_server.h`, `include/server/http2_session.h` and
+  `include/server/http3_session.h`; do not duplicate `SVR-RATE-LIMIT-01`.
+  Implement limits during intake, a per-request and aggregate byte budget with
+  backpressure, explicit per-protocol error/timeout/cancellation semantics, and
+  remove unsupported effective-default claims. Add registered live tests for
+  requests at and above cap on HTTP/1 (including chunked), HTTP/2 and HTTP/3
+  DATA, updating `tests/network/test_http_server_network.cpp`,
+  `tests/network/test_http2_protocol.cpp`, `tests/network/test_http3_protocol.cpp`
+  and their test registration in `tests/CMakeLists.txt`. Run protocol tests
+  only in builds where the feature is enabled and permitted by the edition;
+  HTTP/2 and HTTP/3 default OFF, and HTTP/3 is forbidden in Minimal and
+  Military editions (`cmake/features/NetworkFeatures.cmake`,
+  `cmake/EditionMatrix.cmake`).
+  Cover slow clients, multiplexed concurrent streams and malformed framing.
+  Acceptance requires explicit expected 413/application-cap and
+  parser/protocol-error outcomes (including connection versus stream behavior),
+  HTTP/1 timeout handling, bounded allocation before dispatch under configured
+  per-request plus aggregate caps, and executed end-to-end evidence. Existing
+  arithmetic/stub tests do not satisfy these criteria.
+
+- [ ] **SVR-RATE-LIMIT-01: Align HTTP rate-limit configuration, admission coverage and tests**
+  (Target: v2.5.0). `HttpServer` constructs the legacy `RateLimiter` and
+  `RateLimitingMiddleware`, but middleware-first selection makes the legacy
+  fallback effectively dead. The active middleware reads only
+  `THEMIS_RATE_LIMIT_PER_MINUTE` and `THEMIS_RATE_LIMIT_WHITELIST`; the sample
+  `rate_limiting.*` YAML block is not loaded by `main_server.cpp`. Its
+  fractional refill rates are truncated to integer tokens/second with a
+  one-token/second minimum. Admission currently follows HTTP body reading and
+  basic request checks, while WebSocket upgrades, HTTP/2 CDC's direct path and
+  native MCP dispatch do not share the generic route hook; HTTP `/mcp` does.
+  Source: [`http_server.cpp`](http_server.cpp),
+  [`rate_limiting_middleware.cpp`](rate_limiting_middleware.cpp),
+  [`rate_limiter_v2.h`](../../include/server/rate_limiter_v2.h), and
+  [`main_server.cpp`](../main_server.cpp).
+  Remove the dead legacy limiter/fallback without introducing a compatibility
+  alias, make the supported operator configuration accurate, and preserve
+  fractional refill semantics or explicitly define a correct integral-rate
+  contract. Define intended admission coverage separately for HTTP/1, HTTP/2,
+  HTTP/3, WebSocket and native MCP; do not describe it as ingress byte-rate
+  protection. Register and execute `tests/test_rate_limiting_middleware.cpp`
+  after auditing the bounded CMake test graph, with focused coverage for keys,
+  whitelist semantics, refill precision, rejection headers, and each selected
+  protocol boundary. No benchmark or test execution is implied by this source
+  trace. Keep the existing cluster-wide state concern below as a separate task.
+
+- [ ] **SVR-APIGATEWAY-REMOVE-01: Remove standalone APIGateway and DistributedGateway**.
+  The source trace found no production construction under
+  `src/`; active HTTP ingress is `HttpServer`, while gateway construction is
+  confined to an example/tests and `DistributedGateway` delegates to a
+  supplied gateway. Before deleting the public `include/server/api_gateway.h`
+  surface, complete a bounded external embedder/API-impact check and record
+  the evidence. If no contract or consumer is found, remove the standalone
+  gateway and consolidate only necessary behavior into the existing
+  `HttpServer` path; its backing is a single-process global string registry,
+  not a distributed service. Do not retain a compatibility path or build a
+  second implementation. Own the dependent example, test/CTest, stale resource
+  limits guide, federation guide, compendium and curated wiki cleanup here.
+  The prior Phase 2 standalone gateway quorum/split-brain test-expansion item
+  is superseded by this removal; do not extend it as a parallel
+  gateway-hardening implementation.
+  If the bounded API-impact check finds a real contract/consumer, block
+  deletion and open a docs issue with the evidence rather than guessing.
+  This task does not change `HttpServer` route/auth/admission, listener,
+  TLS/proxy responsibilities or the separate HTTP rate-limit/security tasks.
+
 - [~] **SEC-13 / #7543: Complete authorization boundary evidence**
   (Target: v2.5.0). Explicit dispatcher/upgrade policy inventories, unregistered
   rejection, maintenance ownership, typed validator-outage decisions and
@@ -68,13 +145,30 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   context must include the tenant derived from the successful
   `AuthMiddleware` decision and be consumed directly by QueryEngine, index
   APIs and RLS without re-authentication or caller-supplied identity.
+  The HTTP TLS listener's mTLS mode currently verifies the transport peer and
+  logs its certificate subject only; there is no production call to
+  `AuthMiddleware::enableMTLS()` and no peer-certificate forwarding into
+  request authorization. The separately callable middleware API is dormant:
+  if enabled manually, it currently returns a certificate principal with an
+  empty tenant, does not enforce the requested scope, and has no populated
+  certificate-role mapping. Certificate-based application identity remains
+  the existing root [Issue #2370 item](../../ROADMAP.md), not a completed
+  consequence of listener mTLS.
   Acceptance: cross-principal/tenant resource reads and writes, revoked
   credentials, tenant mismatch, missing context, auth-disabled behavior and
   admin bypass are tested through real HTTP dispatch. Denied or invalid
   requests perform no RocksDB read/scan/write and do not alter CDC, rate-limit,
   quota or in-flight counters. Collection/table/series/vector/CDC partition
   authorization is part of the selected handler contract; route scope alone is
-  not sufficient for a resource denial.
+  not sufficient for a resource denial. The #2370 certificate-auth path must
+  bind the application identity to the verified listener peer certificate
+  (not accept an unbound bearer fallback), map certificate principal to tenant
+  and roles/scopes, and deny unmapped or unauthorized scopes by default.
+  Validate it with end-to-end listener → `AuthMiddleware` → `PolicyEngine`
+  tests, including identity/tenant/role/scope mapping and denial cases. The
+  existing middleware test named `mTLSCertificateValidation` uses a
+  certificate-looking static token; direct authenticator tests do not provide
+  this end-to-end evidence.
 
 - [ ] **SVR-TS-01: Propagate HTTP deadline/cancellation and strict status through TimeSeriesApiHandler → TSStore**
   (Target: v2.5.0). Carry request deadline and cooperative cancellation into
@@ -392,16 +486,18 @@ and storage closes exactly once.
   credentials, denied collections and unavailable dependencies. Direct
   handler calls and source presence do not prove a live RPC endpoint.
 - [ ] **P0: Close CDC WebSocket authorization and rejection gaps**
-  (Target: v2.5.0). Dedicated TCP/TLS CDC-upgrade denial branches prepare a
-  response without invoking `doWrite`; generic WebSocket upgrades validate a
-  token but accept CDC subscribe frames without a `cdc:subscribe` check.
-  Schedule the denial response and enforce the action at subscription time
-  on every ingress. Preserve authenticated principal/tenant context from
-  the decision, authorize each requested collection and define revocation,
-  disabled-auth and reconnect behavior. Verify both TCP and TLS on dedicated
-  and generic routes with no token, a valid token without scope, scoped and
-  revoked tokens, and cross-tenant requests; require an actual denial response
-  and zero unauthorized event frames.
+  (Target: v2.5.0). Dedicated `/v2/changes` and `/v2/cdc/stream` upgrades
+  validate `cdc:subscribe` after the outer registered policy checks only
+  `cdc:read`; current TCP/TLS denial branches do schedule their HTTP response.
+  Generic `/v1/ws` and `/v2/ws` upgrades validate a token when auth is enabled,
+  but generic CDC subscriptions have no subscription-time `cdc:subscribe`
+  check. Preserve the authenticated principal/tenant from the dedicated
+  decision through frame dispatch, authorize each requested collection, and
+  define revocation, disabled-auth and reconnect behavior. Add per-message
+  authorization tests across generic and dedicated paths, both TCP and TLS,
+  including no token, valid token without scope, scoped/revoked tokens and
+  cross-tenant requests; assert an actual denial response and zero unauthorized
+  event delivery. Existing fixtures are not live-ingress proof.
 - [ ] **P0: Bind changefeed reads and ACKs to trusted identity**
   (Target: v2.5.0). `handleGet`, `handleStreamSse` and `handleStreamAck`
   perform `cdc:read` scope checks but do not call
@@ -426,35 +522,39 @@ and storage closes exactly once.
   inspected `src/` has no caller of `removeSession` on close/error, and
   `getCDCSubscribedSessions` scans retained sessions. `isSubscribedToCDC`
   reads `cdc_subscribed_` without the writer's mutex in a multi-worker server.
-  Remove sessions safely on handshake failure, disconnect, I/O error and
-  backpressure; synchronize state and define shutdown/iterator ownership.
-  Test repeated real TCP/TLS connects/disconnects, concurrent subscription
-  churn and shutdown under a thread sanitizer; assert retained sessions and
-  memory return to a bounded baseline and active sessions keep receiving.
-- [ ] **P0: Bind CDC events to actual entity mutation outcomes**
+  The HTTP outbound queue is bounded by entry count, not bytes, and slow
+  readers can retain queued entries; the separate wire-WebSocket queue has no
+  observed bound. HTTP CDC progress after enqueue is not a network ACK or
+  confirmed peer delivery. The HTTP connection counter is released by the
+  original session after socket transfer, with no independent upgraded-session
+  admission cap. Remove/reap sessions safely on handshake failure, disconnect,
+  I/O error and backpressure; synchronize state; define queue-byte bounds,
+  connection admission, shutdown/iterator ownership and delivery semantics.
+  Verify asynchronous graceful close without blocking executor callbacks.
+  Test repeated real TCP/TLS connects/disconnects, slow readers, byte/count
+  saturation, concurrent subscription churn and shutdown under a thread
+  sanitizer; assert retained sessions and memory return to a bounded baseline,
+  no delivery claim exceeds the observed network-ACK contract, and active
+  sessions keep receiving.
+- [~] **P0: Bind CDC events to actual entity mutation outcomes**
   (Target: v2.5.0). PUT/DELETE record CDC after the primary write and continue
-  after recording failure. Batch records events for all validated operations
-  after commit, even if an operation's index staging returned an error. The
-  same paths capture before images through `RocksDBWrapper::get()`, which
-  collapses a missing key and a read failure to `nullopt`; batch captures
-  before images outside the `WriteBatch`. Distinguish confirmed absence from
+  after recording failure. Batch now publishes only executable operations
+  after the shared transaction commits; event recording remains a
+  best-effort post-commit action. Single-write paths capture before images
+  through `RocksDBWrapper::get()`, which collapses a missing key and a read
+  failure to `nullopt`. Batch uses `Transaction::readEntityJson` inside the
+  transaction, but that statusless API also returns `nullopt` for absence and
+  read failure. Distinguish confirmed absence from
   unavailable snapshots and define how each image relates to the mutation's
   committed state. For CDC-enabled single PUT, `EntityApiHandler` reads the
   relational record for `before_snapshot`, then `SecondaryIndexManager::put`
   reads the same record again to clean old index entries. This duplicates a
   full RocksDB value read and can observe a different state under concurrent
   writers; consolidate preimage/index cleanup only through a status-bearing,
-  same-mutation contract, not a pass-through adapter. Correct batch outcome
-  selection and make capture failure visible with a documented
-  locally-committed/indeterminate response and retry contract. The
-  CDC-enabled `handleBatch` PUT path also reads each old relational value via
-  `storage_->get()` before calling the batch overload of `SecondaryIndexManager::put`,
-  whose implementation independently calls `db_.get(relKey)` before staging
-  the write. This duplicates the value read per valid PUT; when a batch
-  contains repeated keys, both preimage capture and old-index cleanup may
-  ignore preceding staged operations. Define ordered same-key semantics and
-  one authoritative preimage/read per operation as part of the batch outcome
-  contract.
+  same-mutation contract, not a pass-through adapter. Define the post-commit
+  capture-failure response and retry contract, plus ordered same-key semantics
+  and one authoritative preimage/read per operation as part of the batch
+  outcome contract.
   Coordinate the v3.0.0 atomic committed-intent design with
   [CDC](../cdc/ROADMAP.md) and [transaction](../transaction/ROADMAP.md);
   define actual per-operation success and CDC-disabled behavior. Test direct and HTTP-dispatched PUT, DELETE
@@ -468,30 +568,33 @@ and storage closes exactly once.
   NotFound from read failure, preserves old index cleanup and event-image
   correctness, and measures CDC-on single/batch PUT latency and bytes read
   against equivalent CDC-off baselines.
-- [ ] **P0: Make batch failure outcomes match committed mutations**
-  (Target: v2.5.0). `handleBatch` continues after a
-  `SecondaryIndexManager::put` or `erase` error and commits the common batch.
-  The index overload can stage the primary change and some index changes
-  before returning an error; a reported failed operation can therefore still
-  be committed. Define either fail-closed whole-batch semantics or genuinely
-  isolated per-operation partial success, preserving a documented response
-  contract. Coordinate staged-write visibility and unique constraints with
-  [index](../index/ROADMAP.md), and event selection with the CDC task above.
-  Acceptance: a unique-index conflict or injected index failure followed by
+- [~] **P0: Make batch failure outcomes match committed mutations**
+  (Target: v2.5.0). `handleBatch` now routes executable operations through one
+  `TransactionManager` transaction, keeping `entity:`, `rel:`, secondary
+  indexes and OCC markers under a shared commit/rollback outcome. Malformed or
+  unencryptable operations remain per-item preparation failures; any
+  transactional staging or commit failure aborts the executable set. The
+  focused integration cases cover OCC advancement, validation partial success,
+  and a pre-existing unique-index conflict, but the target has not yet passed
+  build/test validation. Complete coverage for duplicate keys, same-batch
+  unique collisions and injected commit/index failures, then coordinate event
+  selection with the CDC task above and staged-write visibility with
+  [index](../index/ROADMAP.md). Acceptance: a unique-index conflict or injected index failure followed by
   other valid operations cannot commit any part of the failed operation;
   response counts, stored entities, indexes and emitted events agree after
   reopen. Cover duplicate keys, same-batch unique collisions, commit failure
   and prior/later valid operations through real HTTP dispatch and RocksDB.
-- [ ] **P0: Enforce protected-field policy across entity writes and copies**
-  (Target: v2.5.0). In `EntityApiHandler::handlePut`, an enabled collection
-  encryption schema can encounter missing crypto dependencies, schema/key
-  errors or a field-encryption exception; these paths log and continue to the
-  index write, potentially retaining the original field. `handleBatch` passes
-  its input directly to `SecondaryIndexManager::put` without that schema-
-  encryption branch, so the single-write policy is not inherited by batch.
-  Even after successful field encryption, enabled CDC receives the original request `blob_str` as
-  event value and after-snapshot; the non-ONE replication branch also puts it
-  in the logical WAL payload. Specify authoritative encryption requirements,
+- [~] **P0: Enforce protected-field policy across entity writes and copies**
+  (Target: v2.5.0). Single PUT and batch PUT now share a fail-closed field
+  encryption helper; their CDC after-images and geo-hook input now use the
+  post-encryption entity representation, as does the single PUT non-ONE
+  logical WAL value. Focused regressions now cover encrypted geo input, the
+  unencrypted-to-protected sidecar transition, and the persisted WAL payload;
+  the CMake Tools runtime test has not passed, so these cases are not verified.
+  Validate all copy/capture boundaries and their
+  failure behavior; do not treat these source changes as evidence of remote
+  replica delivery or retroactive cleanup of existing sidecars/WAL records.
+  Specify authoritative encryption requirements,
   failure behavior and permitted representations at each capture/replica
   boundary with [security](../security/ROADMAP.md) and
   [CDC](../cdc/ROADMAP.md). Reject required-encryption failures before mutation
@@ -538,23 +641,45 @@ and storage closes exactly once.
   (Target: v2.5.0). The `stream` branch first materializes query entities and
   JSON, then copies items for `ChunkedResponseWriter::fromJsonVector`, which
   builds fragment strings and the complete encoded `string_body` before the
-  server writes it. Chunked transfer encoding alone does not bound peak memory
-  or deliver the first result before full materialization. Use an incremental
-  HTTP response-body path with bounded batching and backpressure, preserving
-  ordering, error and cancellation outcomes. Acceptance: a real HTTP client
-  receives the first batch before query exhaustion, disconnect stops further
-  work at the next cooperative checkpoint, and a 10x result-count test keeps
-  peak response buffering within the configured batch/write window rather than
-  growing with total serialized result size.
-- [ ] **P0: Bind HTTP spatial side effects to the committed entity**
-  (Target: v2.5.0). With geo enabled, single PUT performs a best-effort
-  spatial hook after primary commit, whereas batch PUT invokes it before
-  the batch commits. Both single and batch DELETE look for the old geometry
-  at `entity:table:pk` while the HTTP entity index path deletes
-  `rel:table:pk`. Define the authoritative old/new representation,
-  transactional or recoverable spatial update and failure outcome with
-  [index](../index/ROADMAP.md) and [geo](../geo/ROADMAP.md); existing batch
-  hook helpers do not by themselves prove runtime atomicity.
+  server writes it. HTTP/1 plain/TLS sends one complete response; HTTP/2
+  copies the complete body before callback slicing; HTTP/3 submits a complete
+  body whose DATA-reader ownership is not established by the visible path.
+  LLM, query and continuous-query SSE are also buffered; changefeed's fallback
+  queue writes into a complete `ostringstream` response and can drop oldest
+  events. Chunked transfer encoding or SSE alone does not bound memory, deliver
+  a first byte before production completes, or provide producer backpressure.
+  Implement a producer-owned cancellable incremental body with bounded
+  batching and transport-coupled backpressure across HTTP/1/2/3, including
+  explicit HTTP/3 payload ownership and framing. Disconnect must cancel
+  producer work, not merely be observed at a later checkpoint. Preserve
+  ordering, error and cancellation outcomes; define changefeed overflow,
+  acknowledgement and delivery/drop semantics explicitly. Acceptance requires
+  executed first-byte-before-production-completes and slow-reader/backpressure
+  tests for every enabled protocol configuration, disconnect-cancellation
+  tests, and bounded-buffer checks. Cover query, LLM and changefeed stream
+  routes; verify HTTP/2 ordering under overlapping writes and HTTP/3 body
+  lifetime/framing with protocol runtime tests. A 10x result-count test must
+  keep peak response buffering within the configured batch/write window rather
+  than growing with total serialized result size. Unit encoding/queue tests
+  and registered-but-unexecuted test targets do not satisfy these criteria.
+- [~] **P0: Bind HTTP spatial side effects to the committed entity**
+  (Target: v2.5.0). With geo enabled, single PUT uses the entity transaction
+  and runs best-effort spatial hooks after commit. Single DELETE now captures
+  its JSON preimage through the transaction and removes the sidecar only after
+  commit. Batch PUT/DELETE also use the entity transaction and invoke their
+  best-effort spatial hooks after commit. Single and batch PUT now supply the
+  post-encryption entity representation; a protected geometry/location field
+  is therefore not indexed. PUT now attempts to remove the prior sidecar from
+  the transaction preimage before inserting the new representation; batch PUT
+  does the same per operation. Cleanup remains best-effort and
+  non-transactional, and `readEntityJson` cannot distinguish absence from a
+  failed read, so removal is not guaranteed. Sidecars for untouched entities
+  are not retroactively removed if a collection's encryption policy changes.
+  Batch DELETE supplies the captured transaction preimage, whose statusless
+  read has the same ambiguity. Define the authoritative old/new
+  representation, transactional or recoverable spatial update and failure
+  outcome with [index](../index/ROADMAP.md) and [geo](../geo/ROADMAP.md);
+  existing batch hook helpers do not by themselves prove runtime atomicity.
   Test create, geometry update/removal, delete, absent or conflicting keys,
   hook failure, batch commit failure, restart and spatial query parity using
   enabled geo and real HTTP dispatch. No successful contract may silently
@@ -573,7 +698,7 @@ and storage closes exactly once.
   impact and p95/p99 latency against an approved isolated-server baseline.
 - [ ] **P0: Reject unsatisfied entity write concerns before success**
   (Target: v2.5.0). In `handlePut`, parsing/enforcement follows the primary
-  index write, and the wait is skipped when replication is unavailable;
+  `TransactionManager` commit, and the wait is skipped when replication is unavailable;
   unrecognized concern text defaults to ONE. Validate concern and dependency
   availability before mutation, then apply the authenticated durable ACK
   contract from [sharding](../sharding/ROADMAP.md). If an error occurs after
@@ -605,17 +730,18 @@ and storage closes exactly once.
   Reconcile `tests/test_mcp_integration.cpp`'s post-delete error expectation
   with the helper's current success/null result as part of the approved
   missing-entity contract; the source mismatch is not an executed test result.
-- [ ] **P0: Do not acknowledge failed NDJSON writes** (Target: v2.5.0).
-  `handleBulkNdjson` ignores `RocksDBWrapper::put`'s boolean result and
-  increments `inserted`; a null storage pointer also yields no write error.
-  Define per-document failure and partial-success semantics, count only
-  successful writes, and ensure the aggregate status and counts reflect
-  parse and storage failures. Exercise `POST /v2/documents` through actual
-  dispatch and `tests/test_versioned_api_routing.cpp` with successful writes,
-  failed writes, null/closed storage and mixed valid/invalid input. Also
-  determine whether its raw keys must use the canonical entity/index path;
-  do not assert index visibility or atomic batching without implementing and
-  testing those guarantees.
+- [~] **P0: Do not acknowledge failed NDJSON writes** (Target: v2.5.0).
+  `handleBulkNdjson` now counts only successful `RocksDBWrapper::put` calls,
+  reports a false return and unavailable storage per document, returns HTTP
+  207 for parse/storage errors, and keeps `total` independent of the number of
+  error records. Generated keys use parsed-document positions to avoid reuse
+  after a failed write. On 2026-12-04, the modular server integration target
+  built and the direct GTest filter `*NdjsonImportReports*` passed (3/3),
+  covering mixed successful/rejected writes, closed storage, and null storage
+  with distinct generated keys. Still determine whether raw import keys must
+  use the canonical entity/index path; do not assert index visibility, OCC
+  marker advancement, or atomic batching without implementing and testing those
+  guarantees.
 - [ ] **P1: Separate transport from entity-operation orchestration**
   (Target: v3.0.0). Map lifecycle, routing, authorization, serialization,
   storage and index ownership across `http_server.cpp` and
@@ -666,6 +792,7 @@ and storage closes exactly once.
     fixture evidence, not a production-profile or sustained-load result.
   - The pinned SDK interop fixture also runs over TLS with certificate and hostname verification, including rejection of untrusted certificates and hostname mismatches.
   - The diagnostic minimal-profile server process also exercises verified HTTPS startup, TLS 1.2/1.3 negotiation and rejection of missing TLS credentials. A focused WSS fixture covers certificate verification and token revocation; this is not production-profile evidence.
+  - TLS-related test sources exist in `tests/network/test_http_server_network.cpp`, `tests/server/test_mcp_network.cpp` and `tests/server/test_mcp_server_startup.py`; `tests/server/CMakeLists.txt` registers `mcp_sdk_server_startup_tls`. The startup fixture writes `server.enable_tls` and listener TLS credential/version settings into its JSON `server` object and checks resulting process TLS behavior. This is positive evidence for that config-file-to-listener path only; it does not establish a mapping from `config/core/security.yaml` or edition `security.*` fields. The source-to-listener details and remaining HTTP TLS review are tracked by the root [HTTP TLS configuration audit](../../ROADMAP.md). The current read-only trace ran none of these tests. Production-profile/release execution, deployed TLS settings, deployment-specific TLS 1.3 cipher negotiation and certificate revocation behavior remain unverified; certificate identity propagation remains the separate [Issue #2370 item](../../ROADMAP.md).
   - Windows byte-stream stdin pipes use bounded timer-driven polls with
     generation cancellation. On 2026-11-28, the Windows Debug modular CTest
     passed all four stdio frame cases and the backpressure case. Console/file
@@ -1152,8 +1279,10 @@ and storage closes exactly once.
 ### Phase 2: Protocol and Gateway Hardening
 - [~] Improve HTTP/3 production behavior under migration/retransmit stress (Target: Q4 2026)
   — SH3-01..SH3-12 in `tests/server/test_server_http3_stress_focused.cpp`; benchmarks SVR-H3-01..SVR-H3-02 in `benchmarks/server/bench_server_http3_gates.cpp`
-- [~] Extend gateway resilience tests for quorum loss and split-brain protection paths (Target: Q4 2026)
-  — SGR-01..SGR-12 in `tests/server/test_server_gateway_resilience_focused.cpp`
+- The prior standalone-gateway resilience test expansion (SGR-01..SGR-12 in
+  `tests/server/test_server_gateway_resilience_focused.cpp`) is superseded by
+  [SVR-APIGATEWAY-REMOVE-01](#in-progress); its existing tests are cleanup
+  scope there, not a separate compatibility/hardening deliverable.
 
 ### Phase 3: Validation and Contract Governance
 - [~] Strengthen OpenAPI/JSON-Schema drift detection for handler registration changes (Target: Q4 2026)

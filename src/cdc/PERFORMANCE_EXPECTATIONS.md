@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-11-06"
+Last Updated: "2026-12-04"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -34,6 +34,14 @@ standard benchmark helper and conditionally registers `bench_cdc_pipeline` and
 are available only when `THEMIS_BUILD_BENCHMARKS=ON` and Google Benchmark is
 found. Registration does not prove that the targets built or that their
 benchmarks ran successfully.
+
+`BM_RecordEventLatency` creates a `Changefeed` without registering subscribers,
+so it does not measure callback fan-out. Production `recordEvent` invokes
+matching callbacks serially on its calling thread; subscriber count and
+callback latency can therefore affect the HTTP mutation response after the
+primary commit. Add callback-count and controlled slow-subscriber cases before
+using this benchmark to estimate HTTP write tail latency. No such latency
+measurement is established here.
 
 ## Expectations
 

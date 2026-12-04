@@ -1,10 +1,10 @@
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-11-19
+**Last Updated:** 2026-12-04
 **Status:** active
 **Source level:** Level 1 — `include/content/`
 **SOT domain:** `api-contract`
-**Canonical source references:** [manager API](content_manager.h), [manager implementation](../../src/content/content_manager.cpp), [processor-chain config](processor_chain_config.h), [module architecture](../../src/content/ARCHITECTURE.md)
+**Canonical source references:** [manager API](content_manager.h), [manager implementation](../../src/content/content_manager.cpp), [processor-chain config](processor_chain_config.h), [module architecture](../../src/content/ARCHITECTURE.md), [module source list](../../cmake/ModularBuild.cmake)
 **Related milestone:** DOC-WEEKLY-2026-44
 **AI_Used:** true
 **AI_Models:** unknown
@@ -180,6 +180,7 @@ Headers that require optional compile-time dependencies are guarded as follows:
 |---|---|---|
 | `THEMIS_ENABLE_OCR` | `ocr_processor.h` — `OCRProcessor` | Tesseract ≥ 4.1, Leptonica |
 | `THEMIS_ENABLE_PDF` | `pdf_processor.h` — `PDFProcessor` | poppler-cpp |
+| `THEMIS_ENABLE_OFFICE` | `office_processor.cpp` — `OfficeProcessor` ZIP/XML extraction | libzip and pugixml; the source remains in the content target when disabled so fallback method definitions are linked |
 | `THEMIS_HAS_FFMPEG` | `video_processor.h` — FFmpeg-backed paths | CMake defines this when FFmpeg is detected |
 | `THEMIS_ENABLE_LLM` | `content_manager.h` — LLM analysis methods | LLM plugin (`src/llm/`) |
 | `THEMIS_HAS_ZSTD` | `pipeline/zstd_compression.h` | libzstd |

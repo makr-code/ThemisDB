@@ -6,6 +6,7 @@
 #include "index/secondary_index.h"
 #include "index/graph_index.h"
 #include "index/vector_index.h"
+#include <atomic>
 #include <filesystem>
 #include <thread>
 #include <chrono>
@@ -450,6 +451,8 @@ TEST_F(TransactionManagerTest, CommitNonExistentTransaction) {
     auto status = tx_manager_->commitTransaction(99999);
     EXPECT_FALSE(status.ok);
     EXPECT_NE(status.message.find("not found"), std::string::npos);
+    EXPECT_EQ(status.finalization_outcome,
+              TransactionManager::FinalizationOutcome::NotAttempted);
 }
 
 TEST_F(TransactionManagerTest, DoubleCommit) {
@@ -462,6 +465,9 @@ TEST_F(TransactionManagerTest, DoubleCommit) {
     // Second commit should fail
     auto status2 = tx_manager_->commitTransaction(txn_id);
     EXPECT_FALSE(status2.ok);
+    EXPECT_EQ(status2.finalization_outcome,
+              TransactionManager::FinalizationOutcome::LostDecision);
+    EXPECT_NE(status2.message.find("already completed"), std::string::npos);
 }
 
 TEST_F(TransactionManagerTest, RollbackAfterCommit) {
@@ -478,6 +484,102 @@ TEST_F(TransactionManagerTest, RollbackAfterCommit) {
     auto stats = tx_manager_->getStats();
     EXPECT_EQ(stats.total_committed, 1);
     EXPECT_EQ(stats.total_aborted, 0);
+}
+
+TEST_F(TransactionManagerTest, ConcurrentCommitAndRollbackHaveOneWinner) {
+    for (int iteration = 0; iteration < 20; ++iteration) {
+        SCOPED_TRACE(iteration);
+        const auto id = tx_manager_->beginTransaction();
+        auto txn = tx_manager_->getTransaction(id);
+        ASSERT_NE(txn, nullptr);
+        BaseEntity entity("terminal-" + std::to_string(iteration));
+        entity.setField("value", std::string("single-decision"));
+        ASSERT_TRUE(txn->putEntity("users", entity).ok);
+
+        std::atomic<bool> start{false};
+        TransactionManager::Status commit;
+        TransactionManager::RollbackOutcome rollback =
+            TransactionManager::RollbackOutcome::NotFound;
+        std::thread commit_thread([&] {
+            while (!start.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+            commit = tx_manager_->commitTransaction(id);
+        });
+        std::thread rollback_thread([&] {
+            while (!start.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+            rollback = tx_manager_->rollbackTransactionOutcome(id);
+        });
+        start.store(true, std::memory_order_release);
+        commit_thread.join();
+        rollback_thread.join();
+
+        EXPECT_EQ(
+            static_cast<int>(commit.ok) +
+                static_cast<int>(
+                    rollback == TransactionManager::RollbackOutcome::RolledBack),
+            1);
+        if (rollback ==
+            TransactionManager::RollbackOutcome::RolledBack) {
+            EXPECT_FALSE(commit.ok);
+            EXPECT_EQ(commit.finalization_outcome,
+                      TransactionManager::FinalizationOutcome::LostDecision);
+        } else {
+            EXPECT_TRUE(commit.ok);
+            EXPECT_NE(rollback,
+                      TransactionManager::RollbackOutcome::RolledBack);
+        }
+        EXPECT_EQ(
+            db_->get("entity:users:terminal-" + std::to_string(iteration))
+                .has_value(),
+            commit.ok);
+        EXPECT_EQ(
+            tx_manager_->rollbackTransactionOutcome(id),
+            TransactionManager::RollbackOutcome::AlreadyCompleted);
+    }
+
+    const auto stats = tx_manager_->getStats();
+    EXPECT_EQ(stats.total_committed + stats.total_aborted, 20u);
+    EXPECT_EQ(stats.active_count, 0u);
+}
+
+TEST_F(TransactionManagerTest, TimeoutCommitPublishesConfirmedAbortOnlyOnce) {
+    tx_manager_->enableCrashRecovery(
+        (std::filesystem::path(test_db_path_) / "recovery.log").string(),
+        false);
+    tx_manager_->setDefaultTransactionTimeout(std::chrono::milliseconds(1));
+    const auto id = tx_manager_->beginTransaction();
+    auto txn = tx_manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    BaseEntity entity("timed-out-commit");
+    entity.setField("value", std::string("must-not-persist"));
+    ASSERT_TRUE(txn->putEntity("users", entity).ok);
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+
+    const auto status = tx_manager_->commitTransaction(id);
+    EXPECT_FALSE(status.ok);
+    EXPECT_EQ(status.finalization_outcome,
+              TransactionManager::FinalizationOutcome::RolledBack);
+    EXPECT_FALSE(db_->get("entity:users:timed-out-commit").has_value());
+
+    const auto stats = tx_manager_->getStats();
+    EXPECT_EQ(stats.total_committed, 0u);
+    EXPECT_EQ(stats.total_aborted, 1u);
+    EXPECT_EQ(stats.active_count, 0u);
+    const auto metrics =
+        tx_manager_->getCrashRecoveryManager()->getMetrics();
+    EXPECT_EQ(metrics.total_aborts_logged, 1u);
+
+    EXPECT_EQ(tx_manager_->rollbackTransactionOutcome(id),
+              TransactionManager::RollbackOutcome::AlreadyCompleted);
+    EXPECT_FALSE(tx_manager_->rollbackTransaction(id));
+    const auto repeated_stats = tx_manager_->getStats();
+    EXPECT_EQ(repeated_stats.total_aborted, 1u);
+    EXPECT_EQ(tx_manager_->getCrashRecoveryManager()->getMetrics()
+                  .total_aborts_logged,
+              1u);
 }
 
 // ===== Cleanup Tests =====

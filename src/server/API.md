@@ -1,11 +1,11 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
-AI_Contributor: "GitHub Copilot"
+AI_Contributor: "GitHub Copilot; OpenAI API assistant"
 Human_Review: false
 Human_Author: "ThemisDB Contributors"
 ---
@@ -15,11 +15,305 @@ Exact model backend not verifiable from final document text alone.
 Source level: 1
 SOT domain: api-contract
 Canonical references: `include/server/api_gateway.h`, `include/server/distributed_gateway.h`, `include/server/auth_middleware.h`, `include/server/mcp_server.h`, `include/server/vector_api_handler.h`, `include/utils/logger.h`, `src/server/api_gateway.cpp`, `src/server/distributed_gateway.cpp`, `src/server/auth_middleware.cpp`, `src/server/http_server.cpp`, `src/server/mcp_server.cpp`, `src/server/entity_api_handler.cpp`, `src/server/vector_api_handler.cpp`, `src/server/buffer_api_handler.cpp`, `src/utils/logger.cpp`, `src/gpu/gpu_error.cpp`, `tests/server/test_api_gateway.cpp`, `tests/server/test_api_integration.cpp`, `tests/server/test_mcp_graph_query.cpp`, `tests/test_distributed_gateway.cpp`
+Additional canonical references for HTTP listener TLS and certificate identity: `include/server/http_server.h`, `include/auth/mtls_authenticator.h`, `src/main_server.cpp`, `src/auth/mtls_authenticator.cpp`, `config/config.yaml`, `config/core/security.yaml`, `config/editions/military.yaml`, `cmake/features/NetworkFeatures.cmake`, `tests/network/test_http_server_network.cpp`, `tests/server/test_mcp_network.cpp`, `tests/server/test_mcp_server_startup.py`, `tests/auth/test_auth_middleware.cpp`, `tests/auth/CMakeLists.txt`, `tests/security/test_mtls_authenticator.cpp`, `tests/CMakeLists.txt`, `tests/server/CMakeLists.txt`
+Additional canonical references for PolicyEngine composition: `include/server/policy_engine.h`, `include/server/opa_adapter.h`, `src/server/policy_engine.cpp`, `src/server/opa_adapter.cpp`, `src/server/policy_api_handler.cpp`, `src/governance/policy_file_watcher.cpp`, `include/server/route_auth_policy.inc`, `tests/server/test_rag_collection_policy.cpp`, `tests/server/CMakeLists.txt`, `tests/CMakeLists.txt`
+Additional canonical references for client-address provenance and proxy trust: `src/server/http2_session.cpp`, `src/server/http3_session.cpp`, `config/gateway/nginx-gateway.conf`, `docker/nginx/nginx.conf`, `docs/api/AUTHENTICATION_AND_RATE_LIMITING.md`
+Additional canonical references for HTTP rate limiting: `include/server/rate_limiting_middleware.h`, `include/server/rate_limiter.h`, `include/server/rate_limiter_v2.h`, `src/server/rate_limiting_middleware.cpp`, `src/server/rate_limiter_v2.cpp`, `tests/test_rate_limiting_middleware.cpp`, `tests/CMakeLists.txt`, `config/config.yaml`
+Additional canonical references for HTTP request-body intake and limits: `include/server/http_server.h`, `include/server/http2_session.h`, `include/server/http3_session.h`, `src/server/http_server.cpp`, `src/server/http2_session.cpp`, `src/server/http3_session.cpp`, `src/main_server.cpp`, `config/config.yaml`, `tests/chaos/test_chaos_network.cpp`, `tests/network/test_http2_protocol.cpp`, `tests/network/test_http3_protocol.cpp`, `cmake/features/NetworkFeatures.cmake`, `cmake/EditionMatrix.cmake`, `vcpkg_installed/x64-windows/include/boost/beast/http/basic_parser.hpp`
+Additional canonical references for standalone-gateway removal trace: `src/server/http_server.cpp`, `include/server/http_server.h`, `cmake/CMakeLists.txt`, `cmake/ModularBuild.cmake`, `examples/api_gateway_example.cpp`, `tests/server/test_api_gateway.cpp`, `tests/server/test_api_integration.cpp`, `tests/test_distributed_gateway.cpp`
+Additional canonical references for outgoing HTTP responses and SSE buffering: `include/server/http2_session.h`, `include/server/http3_session.h`, `src/server/http_server.cpp`, `src/server/http2_session.cpp`, `src/server/http3_session.cpp`, `src/server/chunked_response_writer.cpp`, `src/server/llm_api_handler.cpp`, `src/server/query_api_handler.cpp`, `src/server/continuous_query_api_handler.cpp`, `src/server/changefeed_api_handler.cpp`, `tests/CMakeLists.txt`, `tests/legacy/chunked/test_chunked_response_writer.cpp`
+Additional canonical references for HTTP and wire-protocol WebSocket boundaries: `include/server/route_auth_policy.h`, `include/server/http_server.h`, `include/server/websocket_session.h`, `src/server/http_server.cpp`, `src/api/ws_handler.cpp`, `src/server/websocket_session.cpp`, `src/network/wire_protocol_server_ws.cpp`, `include/network/wire_protocol_websocket.h`, `cmake/CMakeLists.txt`, `cmake/EditionMatrix.cmake`, `src/network/ROADMAP.md`, `tests/CMakeLists.txt`, `tests/network/test_ws_handler.cpp`, `tests/network/test_wire_protocol_websocket.cpp`
 Related issues: #7093, #7167
+Related milestone: DOC-WEEKLY-2026-W49
 
 # Server API contract
 
 ## Public surfaces
+
+### Standalone `APIGateway` / `DistributedGateway`: removal target
+
+The standalone gateway is not the production HTTP ingress. The bounded source
+trace found no construction of `APIGateway` or `DistributedGateway` under
+`src/`; the active ingress is `HttpServer`, which owns its own route dispatch,
+authentication and admission path (`http_server.cpp:5922-5928,6033,2199-2300`).
+Concrete `APIGateway` construction is in the example and tests
+(`examples/api_gateway_example.cpp:65,299`); `DistributedGateway` delegates to
+the gateway supplied by its caller (`distributed_gateway.cpp:215-224,334-359`).
+The gateway sources are compiled when the HTTP server is enabled
+(`cmake/CMakeLists.txt:2425`, `cmake/ModularBuild.cmake:1987-1988`); that build
+gate does not establish host wiring. The architecture warning that route
+registration alone does not establish production dispatch remains applicable.
+
+The standalone implementation is not a supported compatibility path to
+preserve. Before deleting the public `include/server/api_gateway.h` surface,
+perform one bounded API-impact check for external embedder contracts and
+consumers. If no such contract or consumer is found, remove the implementation
+and consolidate only where required into the existing `HttpServer` path; do
+not add a second compatibility implementation. This accepted removal, including
+example/test/documentation cleanup, is owned by
+[`SVR-APIGATEWAY-REMOVE-01`](ROADMAP.md#in-progress).
+
+Current source behavior is not a contract for production controls:
+
+- Authentication runs only when middleware is injected and validates a token;
+  the gateway does not enforce route-scope authorization. The subsequent
+  optional admission, substring route matching, local/shard/scatter/federation
+  branches are standalone implementation paths
+  (`api_gateway.cpp:140-239,502-537`). The shard path does not use
+  `executeRemote`, and no caller of that circuit-breaker path was found
+  (`api_gateway.cpp:193-211,675-707`).
+- `trusted_proxies` is not applied. When proxy extraction is enabled, the
+  gateway selects `X-Real-IP`/`X-Forwarded-For` without validating the peer
+  (`api_gateway.cpp:1091-1126`). With the default disabled and no socket peer,
+  requests share the `anonymous` limiter key; endpoint-specific rate fields
+  are unused and `rate_limit_per_minute` is process-global
+  (`api_gateway.cpp:1075-1128,1412-1433`).
+- `max_body_size` is not enforced, and the gateway's response cache is
+  separate from the active `HttpCache` middleware
+  (`api_gateway.cpp:541-557,933-954`; `http_server.cpp:5922-5928,6041-6048`).
+- Configuration loading does not read the documented YAML path; a load failure
+  silently installs permissive defaults. Although authentication defaults to
+  enabled, an empty middleware allows requests to proceed, and the limiter
+  defaults to disabled (`api_gateway.cpp:1188-1242,1309-1332`).
+
+The gateway's backing is a single-process global string registry, not a
+distributed service. Do not document gateway tiers, distributed-service
+behavior, policy authorization, tenant isolation/quotas, enforceable body-size
+or cache contracts, JWT role/permission enforcement, API-key tiers or granular
+controls, per-endpoint or per-client fail-closed limiting, cache
+TTL/LRU/invalidation, or gateway-independent cross-node scaling as
+implemented. Any surviving capability claim must be re-established against
+the active `HttpServer` contract and its owning source.
+
+### HTTP request-body buffering and size checks
+
+The HTTP/1 Beast session reads into a complete `request<string_body>` before
+`routeRequest()` checks the configured header and body caps. The application
+defaults are 10 MiB per request (`HttpServer::Config::max_request_size_mb`) and
+8192 header bytes; `THEMIS_MAX_BODY_BYTES` overrides the body cap, and zero
+disables only the application body check. The HTTP/1 Beast parser has its own
+lower default body limit (about 1 MiB) and an 8192-byte header limit, and this
+read path does not set parser limits explicitly. Consequently, an HTTP/1 body
+that exceeds the parser default may fail before the application can return its
+JSON 413; parser read failures are logged and the connection is closed without
+a mapped HTTP status. Chunked HTTP/1 bodies are de-chunked into the complete
+request body before the application check.
+
+HTTP/2 appends DATA to a per-stream string and HTTP/3 does the same for received
+stream data. Each dispatch then copies the complete body into a Beast request.
+The application size check is therefore post-buffering, with no intake-time
+per-request or aggregate body budget established by this trace. HTTP/2's
+16-KiB socket read buffer and 100-stream setting are not aggregate body-memory
+limits; QUIC transport flow credit is likewise not application admission.
+HTTP/2 CDC has a direct dispatch path, so generic route checks should not be
+assumed for that path.
+nghttp2 automatic window updates are disabled and no corresponding consume or
+window-update call was found; whether this stalls request streams is unverified.
+
+For generic requests, header/body checks follow complete request intake and
+precede path/version handling and subsequent admission/authorization/dispatch.
+The HTTP/1 request timer defaults to 30 seconds and its timeout path sends 408
+and closes the connection; the inspected HTTP/2 read timeout closes the
+connection, while HTTP/3 expiry behavior remains library-dependent and
+unverified. No Content-Encoding decompression path was found; this is a source
+trace, not proof about external intermediaries.
+
+Existing evidence is not end-to-end transport validation: the chaos body/header
+cases are arithmetic/default checks, and HTTP/2/3 protocol tests exercise
+constants or stubs. No live parser, slow-client, oversized transport, or
+concurrent-stream memory test was run. See
+[`SVR-HTTP-BODY-LIMITS-01`](ROADMAP.md#in-progress) for the acceptance work.
+Source trace: `http_server.cpp:2564-2602,5745-5849,15643-15681,16121-16159`,
+`http2_session.cpp:189-219,318-340,447-484,589-657`,
+`http3_session.cpp:804-884,1323-1339,1431-1443`, and
+`basic_parser.hpp:73-82,115-121`. Test evidence: `test_chaos_network.cpp:82-162`,
+`test_http2_protocol.cpp:46-146`, and `test_http3_protocol.cpp:350-389`.
+HTTP/2/3 options default OFF; HTTP/3 is forbidden in Minimal and Military
+editions, so protocol tests require an enabled, permitted build.
+
+### HTTP response delivery and stream-shaped endpoints
+
+The HTTP/1 plain and TLS route paths return complete
+`http::response<string_body>` values. The session performs one Beast
+`async_write`; it starts reading the next request only after that write
+completes successfully. A connection timeout closes the connection; it is not
+a response-size or generation-time bound. The route's disconnect observation
+is a checkpoint, not a producer-cancellation contract. Therefore a
+stream-shaped response does not imply incremental production, socket
+backpressure to the producer, or cancellation of generation on disconnect
+(`http_server.cpp:15921-15989,16402-16458,15936-15978,16405-16412`).
+
+`ChunkedResponseWriter` frames fragments and assembles them into one encoded
+string before returning a `string_body`; the collection-query `stream` option
+also materializes query/results before encoding
+(`chunked_response_writer.cpp:40-66,79-101,109-180`). HTTP/2 receives the
+complete route response; chunked bodies are decoded into another complete
+string, copied into a per-stream `ResponseBuffer`, and only then sliced by the
+nghttp2 data callback (`http2_session.cpp:677-759,497-535`). The callback's
+slicing is transport framing, not producer streaming. The observed
+`write_buffer_`/write scheduling path warrants protocol-ordering tests; this
+trace did not reproduce lost or overlapping output and does not establish a
+bug (`http2_session.cpp:239-287`).
+
+HTTP/3 likewise receives a complete `string_body`. Its response submission
+forwards response headers, including `Transfer-Encoding`, unlike the HTTP/2
+hop-by-hop-header filtering. The DATA reader expects a `std::string*` through
+`stream_user_data`, while the visible submission call does not establish that
+payload's owner or lifetime. This is a blocking ownership uncertainty, not a
+reproduced null/dangling-pointer failure; review the full owner chain and run
+protocol tests. Framing correctness when used with `ChunkedResponseWriter`,
+and UDP send/congestion behavior, were not verified or measured
+(`http3_session.cpp:881-966,931-956,1320-1450`,
+`http3_session.h:260-280`).
+
+LLM token/SSE routes collect output before returning a complete response; the
+LLM streaming handlers enforce a 1 MiB response-buffer limit. Query and
+continuous-query SSE also build complete response bodies before return.
+Collection-query and changefeed buffering/queue details are described below;
+in particular, changefeed queue delivery/tracking does not provide network
+acknowledgement or establish at-least-once delivery.
+No token-level transport backpressure, first-byte, disconnect-cancellation,
+or ordering telemetry was established by this trace
+(`llm_api_handler.cpp:963-1022,1051-1134,2530-2610`,
+`query_api_handler.cpp:4580-4645`,
+`continuous_query_api_handler.cpp:320-374`,
+`changefeed_api_handler.cpp:136-205,763-885`).
+
+The registered SSE/LLM and HTTP/3 readiness tests, and chunk-encoding unit
+tests, do not establish first-byte delivery, slow-reader behavior, producer
+cancellation, body bounds, HTTP/2/3 response ownership or wire framing.
+Registration is not execution evidence; no tests were run for this trace.
+Required cross-protocol acceptance is tracked in the existing P1
+[incremental collection-response task](ROADMAP.md#in-progress).
+
+### HTTP WebSocket ingress, authorization, and delivery boundaries
+
+The HTTP/1 plain and TLS sessions intercept WebSocket upgrades before the
+ordinary route pipeline. They invoke `requireRegisteredAccess(request, true)`
+for exact registered paths, but do not run the normal HTTP rate-limit or
+request-body checks. The current handshake policy table is `/v1/ws` and
+`/v2/ws` (`data:read`), `/v2/changes` and `/v2/cdc/stream` (`cdc:read`), and
+`/mcp/ws` (`admin`). Generic upgrades additionally validate a bearer token when
+auth is enabled. These are source-level path boundaries, not claims about
+deployed exposure (`http_server.cpp:15704-15855,16176-16326`;
+`route_auth_policy.h:24-34,71-79`).
+
+The CDC paths have separate checks beyond that outer route scope:
+`WsChangeHandler::validate` requires `cdc:subscribe` for its dedicated
+`/v2/changes` and `/v2/cdc/stream` upgrade decisions, even though their outer
+registered scope is `cdc:read`. The current TCP and TLS rejection branches
+schedule their HTTP response through `doWrite()`. On the generic `/v1/ws` and
+`/v2/ws` paths, upgrade-token validation is not a subscription-time
+`cdc:subscribe` check. The generic message dispatcher accepts CDC subscriptions
+without that action check, and does not enforce collection visibility or
+tenant isolation for the supplied filtering context. The dedicated decision
+contains user and tenant identifiers, but the inspected handoff does not carry
+that identity into `/v2/cdc/stream` frame dispatch or CDC filtering. Do not
+infer authorization or isolation from an accepted upgrade or a prefix
+(`ws_handler.cpp:82-151`; `websocket_session.cpp:304-356`).
+
+Generic WebSocket query dispatch constructs a synthetic request and calls
+`QueryApiHandler` directly rather than re-entering the HTTP route pipeline.
+The validated upgrade token is not automatically forwarded to that handler;
+the dispatcher only copies an authorization value supplied with the message.
+By contrast, `/mcp/ws` validates Origin separately and reauthorizes each
+message against the original request identity. These are distinct dispatch
+contracts (`websocket_session.cpp:355-436`; `http_server.cpp:15722-15750,
+16194-16222`; `websocket_session.cpp:252-281`).
+
+`websocket_max_message_size` is applied to `/mcp/ws` only. Generic HTTP
+WebSocket sessions do not set an explicit assembled-message limit and rely on
+Beast defaults; no message-count or message-rate limit was found. The HTTP
+`max_connections` counter is released when the original HTTP session is
+destroyed after socket transfer, so it does not provide an independent cap for
+upgraded WebSocket sessions; no separate HTTP WebSocket admission cap was
+found (`websocket_session.cpp:78-91`; `http_server.h:326-333`;
+`http_server.cpp:3346-3372,15555-15567,15994-16005`).
+
+The HTTP session's outbound queue is bounded by 1000 entries, not bytes, and
+closes on overflow; a slow reader can retain queued entries until writes
+progress or fail. The separate wire-protocol WebSocket queue has no observed
+bound. For the HTTP CDC poll path, progress is advanced after enqueueing to the
+session send path, not after a network acknowledgement or confirmed peer
+delivery. These observations establish neither reliable nor at-least-once
+delivery. On disconnect or I/O error a session becomes inactive but remains
+owned by the manager map until `closeAll()`; no production caller of
+`removeSession()` was found. Shutdown dispatches a Beast close on the session
+executor, but close latency is unmeasured
+(`websocket_session.cpp:507-686,714-755,874-967,984-1080`;
+`websocket_session.h:66-70,153-166`; `wire_protocol_server_ws.cpp:633-707`).
+
+The wire-protocol WebSocket listener is a separate network ingress. Its
+dispatch does not use HTTP route scopes or the HTTP upgrade authorization
+contract; it requires an explicit network-side identity and authorization
+contract tracked by the [network P0 task](../network/ROADMAP.md#in-progress).
+Do not treat it as equivalent to `/v1/ws`, `/v2/ws`, or `/mcp/ws`
+(`wire_protocol_server_ws.cpp:286-408,489-625`).
+
+The focused WebSocket tests are registered when `THEMIS_ENABLE_WEBSOCKET` is
+enabled, but their fixtures do not establish live upgrade authorization,
+slow-reader behavior, generic message-size enforcement, or upgraded-session
+admission bounds. No runtime tests were run for this trace. The feature option
+defaults OFF and WebSocket is disabled in Minimal, while its source files are
+integrated behind the option. A stale placeholder comment remains in
+`cmake/CMakeLists.txt:5232-5237`; this documentation change does not edit CMake
+or assign that unrelated cleanup to an authorization task
+(`tests/CMakeLists.txt:16073-16139`;
+`tests/network/test_ws_handler.cpp:12-255`;
+`tests/network/test_wire_protocol_websocket.cpp:38-111,154-226`;
+`cmake/CMakeLists.txt:811-814,930-934,2475-2478,5232-5237`).
+
+### HTTP request rate-limit contract
+
+The HTTP host constructs both `RateLimiter` and `RateLimitingMiddleware`, but
+`checkRateLimit()` selects the middleware first whenever it exists; the legacy
+limiter is only a fallback and is effectively unreachable in normal
+construction. The active key is the extracted JWT user ID when available,
+otherwise the extracted client IP. These are alternative keys, not a combined
+user-and-IP quota. The middleware whitelist compares the final key by exact
+string equality; an IP whitelist therefore does not exempt an authenticated
+request keyed by user ID. Client-IP provenance inherits the proxy caveat below.
+
+The active middleware defaults to capacity 100 and a configured refill rate of
+100/60 tokens per second. Its limiter converts refill rates to whole tokens per
+second with truncation and a minimum of one: the effective default is 1 token
+per second (about 60/minute), not 100/minute. The `/v2/documents` and
+`/api/bulk` overrides also become 1 token/second (capacity 50); `/index`
+becomes 166 tokens/second (capacity 10,000, about 9,960/minute). These are
+source-derived bucket settings, not measured throughput. A server-level mutex
+serializes the middleware check path; no performance benchmark was run.
+
+`HttpServer::Config` exposes `audit_rate_limit_per_minute` for the separate
+audit-route limiter, not the general HTTP middleware controls. Startup reads
+`THEMIS_RATE_LIMIT_PER_MINUTE` and `THEMIS_RATE_LIMIT_WHITELIST` for the
+general limiter, and `THEMIS_AUDIT_RATE_LIMIT` for the audit limiter.
+Although `config/config.yaml` contains a `rate_limiting:` block, the
+`main_server.cpp` parser does not load that block into the HTTP server. Do not
+treat its YAML v1/v2 entries, CIDR notation, custom keys, or the commonly
+documented `HttpServer::Config` rate-limit fields as active host controls.
+
+For generic HTTP requests, the rate check runs after request reading, body-size
+and path checks, and version redirect, but before authentication, route-scope
+checks and handler JSON parsing. It is not an ingress byte-rate or body-read
+protection. HTTP/1 generic routes pass through the check; generic HTTP/2 and
+HTTP/3 requests use `routeRequest()` as well. WebSocket upgrades are handled
+before that route path, HTTP/2 CDC subscription dispatch has a direct path
+around `routeRequest()`, and native MCP dispatch does not pass through this
+HTTP limiter. HTTP `POST /mcp` does use the regular HTTP route path. These are
+source coverage boundaries, not claims about deployed exposure.
+
+An active middleware rejection returns 429 with `Retry-After`,
+`X-RateLimit-Limit`, `X-RateLimit-Remaining`, and a JSON retry-seconds field.
+Success responses do not receive the middleware's generated quota headers.
+The retry value is an estimate based on configured refill rate, not an exact
+token-refill schedule. Audit routes use a separate fixed-window limiter with
+their own counter/key, fixed `Retry-After: 60`, and fail-open exception
+handling; they are not evidence of the general middleware behavior.
+
+`tests/test_rate_limiting_middleware.cpp` contains unit cases, but the bounded
+CMake registration search did not find this file registered as a test target.
+This trace did not execute it. Existing unrelated rate-limit tests do not
+establish its registration or execution.
 
 - `POST /transaction/rollback` returns 200 `rolled_back` only after the
   manager confirms RocksDB rollback. An unknown ID returns 404 `not_found`;
@@ -37,8 +331,80 @@ Related issues: #7093, #7167
   credentials remain 401. See the [authorization matrix](AUTHORIZATION_MATRIX.md)
   for public exceptions, provisioning changes and the native-proto inventory's
   static-only evidence boundary.
-- Dedicated CDC WebSocket upgrades now require `cdc:read` at ingress; generic
-  WebSocket frame subscriptions still require separate CDC-specific review.
+- **PolicyEngine is a separate, caller-dependent authorization layer.**
+  `HttpServer` constructs it at startup and loads `THEMIS_POLICIES_PATH` when
+  set, otherwise trying `config/policies.yaml`, `.yml`, then `.json` relative
+  to the process working directory. Startup load errors warn and retain the
+  newly constructed empty engine; malformed entries can be skipped, and JSON
+  scalar/object input without a `policies` member can successfully publish an
+  empty set. A failed `loadFromFile()` reload does not replace an already
+  populated set. The legacy `authorize()` allows when the set is empty, while
+  `authorizeWithEmptyPolicyDefault(..., false)` denies; a nonempty no-match
+  denies and the first matching policy decides. Consequently, empty-policy
+  behavior is not a global fail-closed guarantee.
+  `requireRegisteredAccess()` enforces the compile-time route-to-scope
+  inventory only; it does not call `PolicyEngine`. Route-specific
+  `requireAccess()` adds policy evaluation where the handler invokes it, so
+  coverage remains handler-specific. With authentication disabled, policy
+  decisions are advisory; authenticated user ID `admin` bypasses ordinary
+  policy checks, while maintenance requires an explicit policy. OPA is
+  installed only when `THEMIS_OPA_ENDPOINT_URL` is set. Timeout, transport,
+  non-2xx, malformed, or undefined OPA results are unavailable and fall back
+  to native evaluation using that caller's empty-policy default, not an
+  unconditional deny. The OPA input and ordinary `requireAccess()` native
+  evaluation do not receive tenant identity. For HTTP/1, the session removes
+  any request-supplied `X-Themis-Peer-Addr` and stamps the socket peer before
+  handling. MCP validates that internal value and supplies the accepted
+  transport peer directly to policy evaluation. HTTP/2 and HTTP/3 reconstruct
+  requests by copying headers but do not stamp or clear
+  `X-Themis-Peer-Addr`; HTTP/3 retains its QUIC endpoint separately but does
+  not inject it into policy context. No runtime HTTP/2 or HTTP/3 verification
+  was performed for this trace.
+  The ordinary HTTP client-address extractor selects the first
+  `X-Forwarded-For` value, then `X-Real-IP`, then the stamped socket peer, with
+  no central trusted-proxy gate or IP parsing/normalization. Policy extraction
+  separately selects forwarded values. These inputs affect IP-based policy,
+  rate-limit, logging, loopback and task-context decisions; untrusted
+  provenance can corrupt those outcomes, and lexical IP-prefix comparisons
+  are not address validation.
+  `APIGateway::Config` declares `enable_trusted_proxy_headers` (default
+  `false`) and `trusted_proxies`, but its extractor does not consult the
+  allowlist. When enabled, it selects `X-Real-IP` first, then
+  `X-Forwarded-For`, without validating the connecting peer; the empty-list
+  comment does not represent enforced behavior. No production gateway
+  construction or configuration-loading path was established, and existing
+  gateway test fixtures do not assert allowlist enforcement. The Nginx
+  examples set `X-Real-IP` and append
+  `X-Forwarded-For`; these headers are reliable provenance only when deployment
+  topology isolates the backend from untrusted clients and trusted ingress
+  sanitizes/rebuilds forwarded metadata. The server application does not
+  enforce that isolation or proxy allowlist.
+  `PolicyEngine::reloadIfChanged()`
+  has no caller in the traced `HttpServer` source; the governance file watcher
+  uses a separate `themis::governance::PolicyEngine`, and Ranger import is an
+  explicit handler action rather than a watch lifecycle. Treat live server
+  policy reload as unestablished. Focused policy tests are registered and
+  fixtures cover empty-policy defaults and OPA fallback, but no tests were run
+  for this trace; registration is not execution evidence. See
+  [server architecture](ARCHITECTURE.md) and the existing
+  [security composition task](../security/ROADMAP.md#in-progress).
+  **Removal target (open, not current behavior):** remove the legacy
+  `authorize()` default-allow contract with no compatibility alias/fallback,
+  and audit/migrate every production caller and protected route to strict
+  fail-closed authorization. Missing, invalid, malformed or empty required
+  policy configuration must fail startup or deny protected production access;
+  it must not create authorization success. OPA outage fallback must retain
+  strict native behavior: only an explicit matching policy may allow, and
+  empty/no-match policy must deny. Update and run regressions for empty and
+  malformed policy, unavailable OPA, and all production call sites/routes.
+  Any non-security/test-only exception requires source evidence and explicit
+  separation. The implementation and test evidence remain open in the
+  [security roadmap](../security/ROADMAP.md).
+- Dedicated CDC WebSocket upgrades apply the outer `cdc:read` scope and a
+  separate `cdc:subscribe` validation; generic `/v1/ws` and `/v2/ws` CDC
+  subscriptions still lack a subscription-time `cdc:subscribe` check and
+  tenant/collection authorization. See the source-backed WebSocket contract
+  above and the existing [CDC authorization task](ROADMAP.md#in-progress).
   Changefeed GET/SSE/ACK
   also do not establish tenant-scoped delivery or consumer ownership.
   The fallback keep-alive SSE handler buffers its response and does not replay
@@ -172,6 +538,46 @@ Related issues: #7093, #7167
   `TLSv1.2` sets a minimum and also permits TLS 1.3. The custom cipher list
   applies to TLS 1.2; TLS 1.3 uses OpenSSL defaults. Requiring client
   certificates also requires TLS and a configured CA.
+  Bootstrap reads these HTTP-listener values only from the selected `server`
+  object: `enable_tls` defaults to `false`; certificate, key, CA and cipher
+  paths default empty; `tls_require_client_cert` defaults to `false`; and
+  `tls_min_version` defaults to `TLSv1.3`. The sample `config/config.yaml`
+  matches this shape. The distinct `tls.*` fields in
+  `config/core/security.yaml` and `security.*` fields in
+  `config/editions/military.yaml` are not translated into `HttpServer::Config`
+  by this parser. No HTTP-listener TLS environment override was found;
+  `THEMIS_WAL_GRPC_*` variables configure separate shard/WAL RPC TLS.
+  The built-in HTTP server build option defaults to ON; HTTP/2 is separately
+  gated and defaults to OFF. Listener TLS is controlled by runtime
+  `server.enable_tls`, not a separate edition-specific TLS compile option.
+  Accepted minimum-version strings are exactly `TLSv1.2` and `TLSv1.3`.
+  Requiring client certificates while TLS is disabled, or invalid TLS setup
+  (including missing credentials/CA), fails initialization. TLS-disabled
+  ordinary HTTP remains plaintext.
+  When mTLS is enabled, OpenSSL verifies the peer and requires a certificate
+  signed by the configured CA; otherwise client-certificate verification is
+  disabled. Successful mTLS handshake code logs the certificate subject but
+  does not pass certificate identity into `AuthMiddleware`, `PolicyEngine` or
+  tenant context. HTTP application identity and tenant remain bearer-derived:
+  transport mTLS is not application-principal or tenant authentication in the
+  current path. Source and fixture presence do not establish deployed TLS
+  settings, deployment-specific TLS 1.3 cipher negotiation, certificate
+  revocation behavior or current-release runtime verification.
+  No production composition calls `AuthMiddleware::enableMTLS()`, and the
+  listener does not forward the verified peer certificate to request
+  authorization. Protected HTTP route authorization extracts a Bearer
+  credential; enabling the middleware API manually is a separate, dormant
+  path, not listener certificate authentication. In that path the certificate
+  PEM/DER is accepted as a token fallback only after earlier configured
+  authenticators fail; the result currently supplies the certificate principal
+  with an empty tenant, does not enforce the requested scope in
+  `authorizeViaMTLS()`, and has no populated certificate-role mapping. Bearer
+  credentials are not bound to the TLS peer certificate.
+  The middleware test named `mTLSCertificateValidation` uses a certificate-
+  looking static token, while authenticator tests exercise parsing and
+  certificate validation directly. These tests do not establish a
+  listener-to-request-to-`AuthMiddleware`-to-`PolicyEngine` mTLS integration;
+  no tests were run for this trace.
   `POST /mcp` implements the stateless 2026-07-28 request contract; ordinary
   successes return finite request-scoped SSE events. The `Accept` headers must
   permit both `application/json` and `text/event-stream` with nonzero quality.
@@ -357,15 +763,49 @@ Related issues: #7093, #7167
 
 - `DistributedGateway::proposeConfig()` applies a configuration locally only after its Raft proposal commits. Multi-node proposals fail closed until a real peer transport and healthy local Raft journal are configured; an in-process callback is not counted as replication.
 
-- `APIGateway::handleRequest()` receives an HTTP request and a local-handler callback and returns an HTTP response.
-- `APIGateway::Config` controls optional routing/admission features, request limits/timeouts, metrics, and API version checks. Runtime behavior depends on these settings and the dependencies supplied at construction.
+- `APIGateway::handleRequest()` is a standalone API receiving an HTTP request
+  and local-handler callback; it is not the production `HttpServer` ingress.
+- `APIGateway::Config` declares optional routing/admission features, but
+  declaration or compile availability does not establish effective controls
+  or production wiring. See the [standalone-gateway removal target](#standalone-apigateway-distributedgateway-removal-target).
 - `AuthMiddleware` exposes configuration for JWT, Kerberos, mTLS, API-key, and token paths. Authorization returns `AuthResult`, including `authorized`, user/tenant context, and a reason.
 - `PUT /entities/{key}` takes its canonical entity key from the URL. An
   optional JSON body `key` must be a string exactly matching that URL key;
   mismatch or a non-string value returns HTTP 400 before mutation. `POST
   /entities` requires a string body key and routes through the same canonical
-  entity write path.
-- `POST /entities/batch` accepts an `operations` array of 1–10,000 entity `put` or `delete` operations. Processed entity/index writes are submitted in one storage batch; invalid or failed operations can be excluded, and geo-index and CDC hooks are best effort. HTTP 200 and `success: true` may still include failed operations. Callers must inspect `total`, `succeeded`, `failed`, and any `errors`. This endpoint does not by itself establish RAID replication or a particular durability mode.
+  entity write path. These single-entity POST/PUT/DELETE handlers commit via
+  `TransactionManager::Transaction::putEntity()` / `eraseEntity()`, so
+  successful writes advance the shared `occ:ver:<table>:<pk>` marker and
+  deletes retain a monotone tombstone. HTTP writes do not accept an expected
+  version or `If-Match` precondition; this is not a conditional-write API.
+  Commit-time MVCC conflicts return 409; a failed write whose rollback cannot
+  be confirmed returns 503. The focused HTTP integration test verifies POST
+  and PUT versions 1->2, a stale optimistic transaction write being rejected,
+  DELETE tombstone version 3, and recreation version 4.
+- `POST /entities/batch` accepts 1–10,000 entity `put` or `delete`
+  operations. Malformed or unencryptable operations are reported per item and
+  excluded before execution; the remaining valid operations may still commit.
+  Executable writes use one `TransactionManager` transaction to update entity
+  records, relational records, secondary indexes and OCC markers together.
+  Any transactional write or commit failure aborts the whole executable set:
+  confirmed conflicts return 409, other confirmed failures return 500, and an
+  unconfirmed transaction outcome returns 503. HTTP 200 with `success: true`
+  can still contain preparation failures; callers must inspect `total`,
+  `succeeded`, `failed` and `errors`. Geo and CDC hooks run best-effort only
+  after commit and receive the post-encryption entity representation; an
+  encrypted geometry/location field is not available to the spatial hook.
+  PUT captures the previous entity through the transaction and attempts to
+  remove its sidecar before inserting the new representation; missing or
+  unreadable preimages and hook failures can leave the index stale.
+  DELETE likewise uses the transaction JSON preimage and removes the sidecar
+  only after commit; this best-effort cleanup does not participate in the
+  entity transaction.
+  This endpoint does not by itself establish RAID replication or a particular
+  durability mode.
+  Single PUT's non-ONE logical WAL value and its CDC/geo after-images also use
+  the post-encryption entity representation. This does not prove remote replica
+  delivery, and existing WAL records or sidecars for untouched entities are
+  not retroactively sanitized when an encryption policy changes.
 - **Entity CRUD authorization contract:** Authenticated entity GET/POST/PUT/
   DELETE and batch operations require the appropriate `data:read` or
   `data:write` scope, a verified principal tenant matching the database's
@@ -394,7 +834,13 @@ Related issues: #7093, #7167
 - Authenticated `POST /v2/documents` is denied until import keys can be mapped
   to canonical collections and receive the same tenant and policy checks. The
   unauthenticated trusted-local path remains a raw-key import and must not be
-  exposed as a multi-tenant boundary.
+  exposed as a multi-tenant boundary. It writes raw keys directly and does not
+  advance canonical entity OCC version markers. `inserted` counts only writes
+  whose storage call succeeds; rejected writes, unavailable storage, and
+  per-line parse errors are listed in `errors` and produce HTTP 207. `total`
+  counts parsed documents plus parse errors, not the additional storage-error
+  entries. Generated keys use the parsed-document position, so a failed write
+  does not cause a later generated key to be reused.
 - `GET /vector/index/config` reports `fallbackPersistenceSupported` alongside
   `hnswEnabled`. The fallback flag describes build/backend availability, not
   guaranteed success: encryption settings, vector fields, storage consistency

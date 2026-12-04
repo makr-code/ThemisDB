@@ -1,174 +1,145 @@
-# Runbook: LLM Streaming — Wave D Operability
-
-<!-- Runbook: llm_streaming | Wave D | validated: 2026-09-16 -->
-<!-- Links: src/llm_streaming/ROADMAP.md · docs/operability/README.md -->
-
-## Overview
-
-This runbook covers operator-critical incident scenarios for the `llm_streaming`
-module. Use it to diagnose and remediate stream buffer overflow, token generation
-stall, backpressure cascade, mid-stream disconnection, and token ordering failure.
-
+---
+Author: "ThemisDB Contributors"
+Created: "2026-09-16"
+Last Updated: "2026-12-04"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+Source_Level: "level4"
+SOT_Domain: "module-behavior"
+Canonical_References:
+  - "../../src/server/API.md"
+  - "../../src/server/ARCHITECTURE.md"
+  - "../../src/server/ROADMAP.md"
+  - "../../src/server/http_server.cpp"
+  - "../../src/server/llm_api_handler.cpp"
+  - "../../src/server/query_api_handler.cpp"
+  - "../../src/server/continuous_query_api_handler.cpp"
+  - "../../src/server/changefeed_api_handler.cpp"
+  - "../../src/server/http2_session.cpp"
+  - "../../src/server/http3_session.cpp"
+  - "../../src/llm_streaming/README.md"
+  - "../../tests/CMakeLists.txt"
+  - "../../tests/legacy/chunked/test_chunked_response_writer.cpp"
+Related_Milestone: "DOC-MONTHLY-2026-12"
 ---
 
-## Scenario 1 — Stream Buffer Overflow
+Exact model backend not verifiable from final document text alone.
 
-**Log pattern:** `[LLM_STREAM:BufferOverflow]`
+# Runbook: HTTP LLM/SSE Response Buffering
 
-### Symptoms
-- Token buffer fills up faster than the consumer can drain it.
-- `[LLM_STREAM:BufferOverflow]` emitted with `stream_id`, `buffer_size`, and `dropped_tokens` fields.
-- Callers may receive incomplete responses or backpressure signals.
+## Purpose and current boundary
 
-### Diagnosis
-1. Confirm buffer overflow:
-   ```
-   grep '\[LLM_STREAM:BufferOverflow\]' /var/log/themisdb/llm_streaming.log
-   ```
-2. Review `dropped_tokens`, `buffer_size`, and `stream_id`.
-3. Check token generation throughput vs. client consumption rate.
-4. Inspect active stream count — high concurrency may saturate buffer pool.
+This runbook covers diagnosis of delayed or incomplete HTTP responses from
+LLM, query-SSE, continuous-query and changefeed-SSE endpoints. “SSE” and
+“stream” describe response formats or handler-side event production; they do
+not currently imply incremental socket delivery.
 
-### Remediation
-1. Increase token buffer capacity in configuration (`llm_streaming.token_buffer_capacity`).
-2. Apply client-side flow control: ensure clients signal readiness before the server sends.
-3. Throttle the LLM inference engine to limit token production rate if clients are slow.
-4. Scale out stream processing workers to increase buffer drain throughput.
+The HTTP/1 plain and TLS sessions receive a complete `response<string_body>`,
+perform one `async_write`, and read the next request only after that write
+completes. The HTTP/2 path also buffers a complete route response before
+transport callback slicing. HTTP/3 receives a complete response; its response
+payload owner/lifetime is not established by the visible submission path.
+These are source findings, not proof of transport behavior in a running
+deployment. See the [server response contract](../../src/server/API.md#http-response-delivery-and-stream-shaped-endpoints).
 
-### Escalation
-Escalate to the platform team if buffer overflow is sustained across multiple
-streams simultaneously or if token drop rate exceeds 0.1 % of total tokens.
+LLM SSE handlers buffer generated output, with a 1 MiB response limit, and
+return only after generation completes. Query and continuous-query SSE also
+build the full body before return. The changefeed fallback may have a bounded
+event queue with drop-oldest overflow, but it writes to an `ostringstream`
+and returns a complete body. Queue tracking is not a network acknowledgement
+and does not establish at-least-once delivery. The `src/llm_streaming/`
+directory is documentation-only, not an HTTP endpoint streaming runtime.
 
----
+## Symptoms and source-backed diagnosis
 
-## Scenario 2 — Token Generation Stall
+### Delayed first byte or slow completion
 
-**Log pattern:** `[LLM_STREAM:GenerationStall]`
+- Current handler paths produce a complete body before the HTTP session starts
+  writing it. A client therefore cannot use first-byte delay as evidence of
+  token-generation rate or server-side socket backpressure.
+- HTTP handler logs may contain request-level start/completion or failure
+  details (for example request ID and buffered byte count on selected LLM
+  routes). They do not establish bytes received by the client, token drain
+  rate, first-byte time, or a transport ACK.
+- No HTTP endpoint token-buffer drain, slow-reader/backpressure, disconnect
+  cancellation, or token-ordering telemetry/configuration was established by
+  this source trace. Do not query or change the old `llm_streaming.*` settings
+  or expect the former `[LLM_STREAM:*]` log patterns as active endpoint
+  controls/signals.
 
-### Symptoms
-- Token stream pauses for longer than the configured stall timeout.
-- `[LLM_STREAM:GenerationStall]` emitted with `stream_id`, `stall_duration_ms`, and `last_token_seq`.
-- Callers experience increased latency or partial response delivery.
+### LLM response limit or generation failure
 
-### Diagnosis
-1. Confirm stall events:
-   ```
-   grep '\[LLM_STREAM:GenerationStall\]' /var/log/themisdb/llm_streaming.log
-   ```
-2. Review `stall_duration_ms` and `stream_id`.
-3. Check LLM inference engine health and GPU utilisation:
-   ```
-   nvidia-smi  # or relevant GPU monitoring command
-   ```
-4. Check for inference queue saturation or OOM on the inference host.
+The LLM streaming handlers cap the assembled response at 1 MiB. An exceeded
+limit or generation exception is mapped to an error response before the
+successful SSE body is returned; the current trace did not execute this
+behavior against a live client. Compare handler-level error/completion logs
+where available with the HTTP request/write outcome. A successful handler
+completion log is not proof that the client received the response.
 
-### Remediation
-1. If inference engine is stalled due to GPU OOM, reduce concurrent inference requests.
-2. Cancel stalled streams and return an appropriate error to callers to free resources.
-3. If stall is due to inference engine hang, restart the inference process.
-4. Verify stall timeout is configured appropriately (`llm_streaming.generation_stall_timeout_ms`).
+### Disconnect, timeout, or partial delivery
 
-### Escalation
-Escalate to the ML-Ops team if generation stalls recur on healthy hardware
-or if they are correlated with a specific model or prompt pattern.
+The HTTP route has a disconnect checkpoint, but no producer-cancellation
+contract; generation may have completed before transport writing begins.
+Session timeout closes the connection and is not a generation-size or
+generation-duration bound. A transport write error is not evidence that
+upstream token work was cancelled. For changefeed, queue overflow may discard
+oldest events before body assembly; it is not equivalent to a client delivery
+or acknowledgement result.
 
----
+## Operator actions
 
-## Scenario 3 — Backpressure Cascade
+1. Record endpoint, protocol/build configuration, request ID when available,
+   server-side handler outcome, HTTP status, and client-observed completion or
+   disconnect. Keep handler completion separate from transport delivery.
+2. For LLM error responses, inspect the endpoint's existing handler error log
+   and confirm whether its response-size limit or generation failure was
+   reported. Do not increase undocumented `llm_streaming.*` settings.
+3. For changefeed gaps, record the configured endpoint mode and available
+   queue/drop counters or logs. Do not promise replay or at-least-once delivery
+   from queue tracking alone; preserve any sequence/consumer evidence for
+   follow-up.
+4. If diagnosis requires proof of first-byte timing, slow-reader behavior,
+   disconnect cancellation, HTTP/2 ordering or HTTP/3 payload lifetime, treat
+   it as an engineering validation gap. Do not infer it from unit-test
+   registration or a completed-response log.
+5. Escalate reproducible delivery gaps with protocol, endpoint, request ID,
+   client disconnect timing, available handler/server logs and whether the
+   protocol was enabled and permitted by the edition. Avoid throughput or
+   latency-regression claims without a measurement.
 
-**Log pattern:** `[LLM_STREAM:BackpressureCascade]`
+## Validation and open work
 
-### Symptoms
-- A backpressure event on one stream causes degradation across multiple streams.
-- `[LLM_STREAM:BackpressureCascade]` emitted with `triggered_stream_id`, `affected_streams`, and `duration_ms`.
-- Throughput drops system-wide; queue depths increase across all active streams.
+SSE/LLM handler and HTTP/3 readiness test targets are registered, and chunked
+writer unit tests exercise encoding. Those tests do not establish first-byte
+delivery, slow-reader backpressure, producer cancellation, response bounds
+under transport load, HTTP/2 overlapping-write ordering, or HTTP/3 body
+ownership/framing. None was executed as part of this read-only trace.
 
-### Diagnosis
-1. Confirm cascade:
-   ```
-   grep '\[LLM_STREAM:BackpressureCascade\]' /var/log/themisdb/llm_streaming.log
-   ```
-2. Identify `triggered_stream_id` — this is the source of the cascade.
-3. Inspect the triggering stream for slow consumers or disconnected clients.
-4. Review backpressure controller configuration (`llm_streaming.backpressure_buffer_capacity`).
+The existing [P1 incremental response task](../../src/server/ROADMAP.md#in-progress)
+owns the implementation and acceptance work: a producer-owned cancellable
+incremental body; transport-coupled backpressure; HTTP/3 payload ownership and
+framing; disconnect cancellation; and executed first-byte/slow-reader tests
+for enabled protocol configurations. It also requires query, LLM and
+changefeed tests that define overflow/drop and delivery semantics. Do not
+create a parallel streaming task.
 
-### Remediation
-1. Isolate and cancel the triggering stream if the consumer is unresponsive.
-2. Ensure stream-level backpressure does not share a global lock with other streams.
-3. Increase buffer pool size and per-stream isolation to prevent cascade propagation.
-4. Monitor recovery: confirm `affected_streams` count returns to 0.
+## Canonical evidence
 
-### Escalation
-Escalate to the platform team if backpressure cascades affect more than 10 %
-of active streams in any 5-minute window.
-
----
-
-## Scenario 4 — Mid-Stream Disconnection
-
-**Log pattern:** `[LLM_STREAM:Disconnected]`
-
-### Symptoms
-- Streaming sessions terminate unexpectedly before the response is complete.
-- `[LLM_STREAM:Disconnected]` emitted with `stream_id`, `tokens_delivered`, and `disconnect_reason`.
-- Callers receive partial LLM output without a finish reason.
-
-### Diagnosis
-1. Confirm disconnection:
-   ```
-   grep '\[LLM_STREAM:Disconnected\]' /var/log/themisdb/llm_streaming.log
-   ```
-2. Check `disconnect_reason`: client-side close, server timeout, or network error.
-3. Review client reconnection behavior — do clients retry?
-4. Check server-side stream lifetime limits (`llm_streaming.max_stream_duration_ms`).
-
-### Remediation
-1. For client-side disconnects: ensure clients implement resumable streaming or retry logic.
-2. For server timeouts: increase `llm_streaming.max_stream_duration_ms` if long generations are expected.
-3. For network errors: work with infrastructure to stabilise the path.
-4. Ensure the server cleans up all resources on disconnect to prevent stream leaks.
-
-### Escalation
-Escalate to the networking and platform teams if disconnect rate exceeds 0.5 %
-of total streams over any 10-minute window.
-
----
-
-## Scenario 5 — Token Ordering Failure
-
-**Log pattern:** `[LLM_STREAM:TokenOrderViolation]`
-
-### Symptoms
-- Tokens are received out of order, producing garbled or semantically incorrect output.
-- `[LLM_STREAM:TokenOrderViolation]` emitted with `stream_id`, `expected_seq`, and `received_seq`.
-- Callers experience incoherent LLM responses.
-
-### Diagnosis
-1. Confirm ordering failure:
-   ```
-   grep '\[LLM_STREAM:TokenOrderViolation\]' /var/log/themisdb/llm_streaming.log
-   ```
-2. Record `expected_seq` and `received_seq` — identify the gap.
-3. Confirm the streaming protocol assumes single-producer, single-consumer ordering (by design).
-4. Check for any load-balancing or multiplexing layer that may be re-ordering packets.
-
-### Remediation
-1. Token ordering must be enforced at the stream dispatcher layer.
-   Verify `stream_dispatcher.cpp` is correctly serialising token emissions per stream.
-2. If a multiplexing proxy is in the path, ensure it preserves per-stream ordering.
-3. Reset affected streams and replay from the last confirmed sequence number if the protocol supports it.
-4. After fix, confirm `[LLM_STREAM:TokenOrderViolation]` no longer appears for the affected stream.
-
-### Escalation
-Escalate to the streaming infrastructure team if ordering violations are
-reproducible or affect more than one stream concurrently.
-
----
-
-## References
-
-- `src/llm_streaming/ROADMAP.md` — Wave D operability contribution
-- `include/llm_streaming/` — streaming API contracts (streaming_server.h, token_buffer.h, backpressure_controller.h)
-- `tests/integration/test_llm_streaming_soak.cpp` — Wave D soak tests
-- `tests/llm_streaming/test_llm_streaming_highcardinality_stress.cpp` — stress tests
-- `benchmarks/llm_streaming/bench_llm_streaming_dedicated_gates.cpp` — benchmark gates
+- Server HTTP response behavior: `src/server/http_server.cpp:15921-15989,16402-16458`.
+- HTTP/2 full-body copy and callback slicing:
+  `src/server/http2_session.cpp:677-759,497-535`; write scheduling
+  `src/server/http2_session.cpp:239-287` is an unverified runtime ordering risk.
+- HTTP/3 response submission and reader:
+  `src/server/http3_session.cpp:881-966,931-956,1320-1450`; owner-chain
+  lifetime and transfer-encoding framing remain unverified.
+- Handler buffering: `src/server/llm_api_handler.cpp:963-1022,1051-1134,2530-2610`,
+  `src/server/query_api_handler.cpp:4580-4645`,
+  `src/server/continuous_query_api_handler.cpp:320-374`, and
+  `src/server/changefeed_api_handler.cpp:136-205,763-885`.
+- Registered tests and encoder-only evidence:
+  `tests/CMakeLists.txt:15068-15088,16221-16253` and
+  `tests/legacy/chunked/test_chunked_response_writer.cpp:63-361`.

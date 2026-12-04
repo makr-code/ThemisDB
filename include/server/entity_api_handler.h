@@ -144,8 +144,10 @@ public:
      *         succeed. MIRROR with write concern ALL returns HTTP 503 when any
      *         target does not acknowledge; because the primary may already be
      *         committed, that response describes an indeterminate partial write.
-     * @note Replica writes use the post-encryption BaseEntity representation and
-     *       persist through the replica's SecondaryIndexManager.
+     * @note CDC after-images, geo-hook input, logical WAL values and replica
+     *       writes use the post-encryption BaseEntity representation. A field
+     *       protected by the collection schema is unavailable to derived
+     *       indexes such as spatial indexing.
      */
     http::response<http::string_body> handlePut(const http::request<http::string_body>& req);
 
@@ -157,9 +159,20 @@ public:
     http::response<http::string_body> handleDelete(const http::request<http::string_body>& req);
 
     /**
-     * @brief Handle Batch.
-     * @param[in] req Input parameter.
-     * @return Return value.
+     * @brief Applies a bounded entity batch through one canonical transaction.
+     * @param req POST request with `operations` entries containing `put` or
+     *        `delete`, a `table:primary-key` key, and a JSON blob for PUT.
+     * @return HTTP 200 when preparation succeeds, with per-operation validation
+     *         failures reported in the response. A transaction failure aborts
+     *         all executable operations and returns 409 or 500; HTTP 503 means
+     *         transaction cleanup or outcome could not be confirmed.
+     * @note Malformed or unencryptable operations are excluded before the
+     *       transaction; valid operations may still commit. Executable writes
+     *       update entity records, secondary indexes and OCC markers together.
+     *       CDC and geo hooks are best-effort post-commit effects; geo hooks
+     *       receive the post-encryption entity representation. Protected
+     *       geometry fields are therefore not spatially indexed. This endpoint
+     *       does not establish RAID replication or a particular durability mode.
      */
     http::response<http::string_body> handleBatch(const http::request<http::string_body>& req);
 

@@ -22,6 +22,7 @@
 #include "utils/logger.h"
 #include <algorithm>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <thread>
 
@@ -678,7 +679,13 @@ TransactionManager::Status TransactionManager::commitTransaction(TransactionId i
         std::lock_guard<std::mutex> session_lock(sessions_mutex_);
         auto it = active_transactions_.find(id);
         if (it == active_transactions_.end()) {
-            return Status::Error("Transaction not found or already completed");
+            if (completed_transactions_.count(id) != 0) {
+                auto status =
+                    Status::Error("Transaction already completed");
+                status.finalization_outcome = FinalizationOutcome::LostDecision;
+                return status;
+            }
+            return Status::Error("Transaction not found");
         }
         txn = it->second;
     }
@@ -1204,20 +1211,31 @@ size_t TransactionManager::abortTimedOutTransactions() {
     const auto now = std::chrono::system_clock::now();
     const auto limit = std::chrono::milliseconds(timeout_ms);
 
-    // Collect IDs of transactions that have exceeded the timeout.
-    // We hold sessions_mutex_ briefly to snapshot candidate IDs, then
-    // release it before calling rollbackTransaction (which re-acquires it
-    // via moveToCompleted) to avoid a nested-lock deadlock.
-    std::vector<TransactionId> expired;
+    // Snapshot the registry without holding sessions_mutex_ while taking a
+    // transaction operation lock. This both avoids lock-order inversion and
+    // includes an already-won rollback decision whose storage cleanup remains
+    // pending.
+    std::vector<std::pair<TransactionId, std::shared_ptr<Transaction>>> candidates;
     {
         std::lock_guard<std::mutex> lock(sessions_mutex_);
+        candidates.reserve(active_transactions_.size());
         for (const auto& [id, txn] : active_transactions_) {
-            if (txn->isFinished()) continue;  // already decided
-            auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            candidates.emplace_back(id, txn);
+        }
+    }
+
+    std::vector<TransactionId> expired;
+    for (const auto& [id, txn] : candidates) {
+        std::lock_guard<std::recursive_mutex> operation_lock(
+            txn->operation_mutex_);
+        if (txn->isFinished() && !txn->rollback_cleanup_pending_) {
+            continue;
+        }
+        const auto elapsed =
+            std::chrono::duration_cast<std::chrono::milliseconds>(
                 now - txn->getStartTime());
-            if (elapsed >= limit) {
-                expired.push_back(id);
-            }
+        if (elapsed >= limit) {
+            expired.push_back(id);
         }
     }
 
@@ -1830,6 +1848,7 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
     const auto serialized = entity.serialize();
 
     if (history_mgr_ || conflict_mgr_) {
+        captureSavepointEntityState(key);
         if (base_values_.count(key) == 0) {
             auto base = mvcc_txn_->get(key);
             base_values_[key] = base ? std::move(*base) : std::vector<uint8_t>{};
@@ -1882,6 +1901,7 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityErase(
     const std::string ver_key = makeNamespacedKey(versionKey(table, pk));
 
     if (history_mgr_ || conflict_mgr_) {
+        captureSavepointEntityState(key);
         if (base_values_.count(key) == 0) {
             auto base = mvcc_txn_->get(key);
             base_values_[key] = base ? std::move(*base) : std::vector<uint8_t>{};
@@ -2397,6 +2417,7 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
     if (!mvcc_txn_->commit()) {
         // Commit failed - MVCC conflict detected
         THEMIS_ERROR("Transaction {} commit failed - MVCC conflict, executing SAGA compensation", id_);
+        rollback_cleanup_pending_ = true;
 
         // Determine the conflict type from the underlying RocksDB failure reason.
         auto failure_type = mvcc_txn_->getLastCommitFailureType();
@@ -2442,7 +2463,6 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
             conflict_set_id = conflict_mgr_->storeConflictSet(cset);
         }
 
-        rollback_cleanup_pending_ = true;
         const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
         if (!rollback_compensation_attempted_) {
             rollback_compensation_attempted_ = true;
@@ -2464,15 +2484,17 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
             status.message += cleanup_ok
                 ? "; rollback cleanup confirmed, commit outcome is not established"
                 : "; rollback cleanup failed or is unknown";
-            status.finalization_outcome =
-                FinalizationOutcome::CleanupFailedOrUnknown;
+            status.finalization_outcome = cleanup_ok
+                ? FinalizationOutcome::CommitFailedRolledBack
+                : FinalizationOutcome::CleanupFailedOrUnknown;
             return status;
         }
         auto status = Status::Error(cleanup_ok
             ? "commit: commit outcome unknown; rollback cleanup confirmed"
             : "commit: commit outcome and rollback cleanup are unknown");
-        status.finalization_outcome =
-            FinalizationOutcome::CleanupFailedOrUnknown;
+        status.finalization_outcome = cleanup_ok
+            ? FinalizationOutcome::CommitFailedRolledBack
+            : FinalizationOutcome::CleanupFailedOrUnknown;
         return status;
     }
     
@@ -2561,8 +2583,58 @@ TransactionManager::Status TransactionManager::Transaction::setSavePoint() {
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
         return Status::Error("setSavePoint: no active transaction");
     }
+    SavepointEntry savepoint;
+    savepoint.write_set_size = write_set_.size();
+    savepoints_.reserve(savepoints_.size() + 1);
     mvcc_txn_->setSavePoint();
+    savepoints_.push_back(std::move(savepoint));
     return Status::OK();
+}
+
+void TransactionManager::Transaction::captureSavepointEntityState(
+    const std::string& key) {
+    for (auto& savepoint : savepoints_) {
+        if (savepoint.entity_values.contains(key)) {
+            continue;
+        }
+
+        SavepointEntityState state;
+        if (const auto it = base_values_.find(key); it != base_values_.end()) {
+            state.base_value = it->second;
+        }
+        if (const auto it = our_values_.find(key); it != our_values_.end()) {
+            state.our_value = it->second;
+        }
+        savepoint.entity_values.emplace(key, std::move(state));
+    }
+}
+
+bool TransactionManager::Transaction::restoreSavepointBookkeeping(
+    SavepointEntry& savepoint) {
+    if (write_set_.size() < savepoint.write_set_size) {
+        return false;
+    }
+    for (const auto& [key, state] : savepoint.entity_values) {
+        if ((state.base_value && base_values_.find(key) == base_values_.end()) ||
+            (state.our_value && our_values_.find(key) == our_values_.end())) {
+            return false;
+        }
+    }
+
+    for (auto& [key, state] : savepoint.entity_values) {
+        if (state.base_value) {
+            base_values_.find(key)->second = std::move(*state.base_value);
+        } else {
+            base_values_.erase(key);
+        }
+        if (state.our_value) {
+            our_values_.find(key)->second = std::move(*state.our_value);
+        } else {
+            our_values_.erase(key);
+        }
+    }
+    write_set_.resize(savepoint.write_set_size);
+    return true;
 }
 
 /**
@@ -2578,8 +2650,18 @@ TransactionManager::Status TransactionManager::Transaction::rollbackToSavePoint(
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
         return Status::Error("rollbackToSavePoint: no active transaction");
     }
+    if (savepoints_.empty()) {
+        return Status::Error("rollbackToSavePoint: no savepoint to roll back to");
+    }
     if (!mvcc_txn_->rollbackToSavePoint()) {
         return Status::Error("rollbackToSavePoint: no savepoint to roll back to");
+    }
+    const bool bookkeeping_restored =
+        restoreSavepointBookkeeping(savepoints_.back());
+    savepoints_.pop_back();
+    if (!bookkeeping_restored) {
+        return Status::Error(
+            "rollbackToSavePoint: storage rolled back but transaction bookkeeping was inconsistent");
     }
     return Status::OK();
 }
@@ -2597,9 +2679,13 @@ TransactionManager::Status TransactionManager::Transaction::popSavePoint() {
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
         return Status::Error("popSavePoint: no active transaction");
     }
+    if (savepoints_.empty()) {
+        return Status::Error("popSavePoint: no tracked savepoint to pop");
+    }
     if (!mvcc_txn_->popSavePoint()) {
         return Status::Error("popSavePoint: no savepoint to pop");
     }
+    savepoints_.pop_back();
     return Status::OK();
 }
 
@@ -2622,17 +2708,16 @@ TransactionManager::Status TransactionManager::Transaction::createSavepoint(std:
     }
     std::string sname(name);
     for (const auto& e : savepoints_) {
-        if (e.name == sname) {
+        if (!e.name.empty() && e.name == sname) {
             return Status::Error("createSavepoint: savepoint '" + sname + "' already exists");
         }
     }
-    // Reserve capacity BEFORE calling setSavePoint() so that push_back below cannot
-    // throw std::bad_alloc.  If setSavePoint were called first and push_back threw,
-    // the RocksDB savepoint stack would have an extra entry not tracked by savepoints_,
-    // corrupting all subsequent savepoint operations.
+    SavepointEntry savepoint;
+    savepoint.name = std::move(sname);
+    savepoint.write_set_size = write_set_.size();
     savepoints_.reserve(savepoints_.size() + 1);
     mvcc_txn_->setSavePoint();
-    savepoints_.push_back({std::move(sname), saga_->stepCount()});
+    savepoints_.push_back(std::move(savepoint));
     return Status::OK();
 }
 
@@ -2650,31 +2735,38 @@ TransactionManager::Status TransactionManager::Transaction::rollbackToSavepoint(
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
         return Status::Error("rollbackToSavepoint: no active transaction");
     }
+    if (name.empty()) {
+        return Status::Error("rollbackToSavepoint: savepoint name must not be empty");
+    }
     std::string sname(name);
     auto it = std::find_if(savepoints_.begin(), savepoints_.end(),
-                           [&sname](const SavepointEntry& e) { return e.name == sname; });
+                           [&sname](const SavepointEntry& e) {
+                               return !e.name.empty() && e.name == sname;
+                           });
     if (it == savepoints_.end()) {
         return Status::Error("rollbackToSavepoint: no savepoint named '" + sname + "'");
     }
-    // Pop all anonymous savepoints above the target (collapse their write deltas
-    // into the target's delta so that the subsequent rollback undoes them all).
-    size_t num_above = static_cast<size_t>(savepoints_.end() - it) - 1;
-    for (size_t i = 0; i < num_above; ++i) {
-        mvcc_txn_->popSavePoint();
+    const size_t target_index =
+        static_cast<size_t>(std::distance(savepoints_.begin(), it));
+    while (savepoints_.size() > target_index + 1) {
+        if (!mvcc_txn_->popSavePoint()) {
+            return Status::Error(
+                "rollbackToSavepoint: failed to remove a newer savepoint before '" +
+                sname + "'");
+        }
+        savepoints_.pop_back();
     }
-    // Rollback to (and pop) the target savepoint itself.
     if (!mvcc_txn_->rollbackToSavePoint()) {
-        // The num_above pops above have already been executed — the corresponding
-        // entries in savepoints_ no longer have a backing RocksDB savepoint.
-        // Remove them so that savepoints_ stays in sync with the RocksDB stack,
-        // preventing future rollbackToSavepoint/releaseSavepoint from popping
-        // the wrong number of savepoints.
-        savepoints_.erase(it + 1, savepoints_.end());
         return Status::Error("rollbackToSavepoint: rollback failed for '" + sname + "'");
     }
-    // Discard SAGA steps added after the savepoint was created.
-    saga_->trimToSize(it->saga_step_count);
-    savepoints_.erase(it, savepoints_.end());
+    const bool bookkeeping_restored =
+        restoreSavepointBookkeeping(savepoints_.back());
+    savepoints_.pop_back();
+    if (!bookkeeping_restored) {
+        return Status::Error(
+            "rollbackToSavepoint: storage rolled back but transaction bookkeeping was inconsistent for '" +
+            sname + "'");
+    }
     return Status::OK();
 }
 
@@ -2692,18 +2784,26 @@ TransactionManager::Status TransactionManager::Transaction::releaseSavepoint(std
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
         return Status::Error("releaseSavepoint: no active transaction");
     }
+    if (name.empty()) {
+        return Status::Error("releaseSavepoint: savepoint name must not be empty");
+    }
     std::string sname(name);
     auto it = std::find_if(savepoints_.begin(), savepoints_.end(),
-                           [&sname](const SavepointEntry& e) { return e.name == sname; });
+                           [&sname](const SavepointEntry& e) {
+                               return !e.name.empty() && e.name == sname;
+                           });
     if (it == savepoints_.end()) {
         return Status::Error("releaseSavepoint: no savepoint named '" + sname + "'");
     }
-    // Pop the target savepoint and every savepoint above it (writes are preserved).
-    size_t num_to_pop = static_cast<size_t>(savepoints_.end() - it);
-    for (size_t i = 0; i < num_to_pop; ++i) {
-        mvcc_txn_->popSavePoint();
+    const size_t target_index =
+        static_cast<size_t>(std::distance(savepoints_.begin(), it));
+    while (savepoints_.size() > target_index) {
+        if (!mvcc_txn_->popSavePoint()) {
+            return Status::Error(
+                "releaseSavepoint: storage failed while releasing '" + sname + "'");
+        }
+        savepoints_.pop_back();
     }
-    savepoints_.erase(it, savepoints_.end());
     return Status::OK();
 }
 
@@ -2713,7 +2813,9 @@ std::vector<std::string> TransactionManager::Transaction::getSavepoints() const 
 
     names.reserve(savepoints_.size());
     for (const auto& e : savepoints_) {
-        names.push_back(e.name);
+        if (!e.name.empty()) {
+            names.push_back(e.name);
+        }
     }
     return names;
 }
@@ -2726,6 +2828,9 @@ bool TransactionManager::Transaction::hasSavepoint(std::string_view name) const 
      * @return Return value.
      */
     std::string sname(name);
+    if (sname.empty()) {
+        return false;
+    }
     return std::any_of(savepoints_.begin(), savepoints_.end(),
                        [&sname](const SavepointEntry& e) { return e.name == sname; });
 }

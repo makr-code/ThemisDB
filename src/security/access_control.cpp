@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <exception>
 #include <random>
 #include <sstream>
 #include <iomanip>
@@ -545,9 +546,36 @@ bool AccessControl::authorize(const AuthorizationContext& context) {
             ? std::nullopt
             : std::make_optional(context.ip_address);
         
-        auto abac_decision = policy_engine_.authorize(
-            context.user_id, context.action, context.resource,
-            client_ip, context.user_agent);
+        PolicyEngine::Decision abac_decision;
+        try {
+            abac_decision = policy_engine_.authorizeWithEmptyPolicyDefault(
+                context.user_id, context.action, context.resource,
+                client_ip, context.user_agent, /*allow_when_empty=*/false);
+        } catch (const std::exception& e) {
+            logSecurityEvent(
+                utils::SecurityEventType::PERMISSION_DENIED,
+                context.user_id,
+                context.resource,
+                {{"action", context.action},
+                 {"reason", "ABAC policy provider failure"}}
+            );
+            THEMIS_ERROR("ABAC policy provider failed for user '{}': {}",
+                         context.user_id, e.what());
+            stats_.denied_authorizations++;
+            return false;
+        } catch (...) {
+            logSecurityEvent(
+                utils::SecurityEventType::PERMISSION_DENIED,
+                context.user_id,
+                context.resource,
+                {{"action", context.action},
+                 {"reason", "ABAC policy provider failure"}}
+            );
+            THEMIS_ERROR("ABAC policy provider failed for user '{}'",
+                         context.user_id);
+            stats_.denied_authorizations++;
+            return false;
+        }
         
         if (!abac_decision.allowed) {
             authorized = false;

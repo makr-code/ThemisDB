@@ -13,6 +13,7 @@
 #include <nlohmann/json.hpp>
 #include <boost/asio.hpp>
 #include <boost/beast.hpp>
+#include <algorithm>
 #include <thread>
 #include <chrono>
 #include <filesystem>
@@ -33,9 +34,15 @@
 #include "storage/key_schema.h"
 #include "index/secondary_index.h"
 #include "index/graph_index.h"
+#include "index/spatial_index.h"
 #include "index/vector_index.h"
 #include "transaction/transaction_manager.h"
+#include "transaction/crash_recovery_manager.h"
+#include "sharding/replication_coordinator.h"
+#include "sharding/wal_manager.h"
 #include "storage/base_entity.h"
+#include "security/encryption.h"
+#include "security/mock_key_provider.h"
 
 using json = nlohmann::json;
 namespace beast = boost::beast;
@@ -556,6 +563,118 @@ TEST_F(ApiIntegrationTest, EntityPut_RejectsBodyKeyMismatchBeforeMutation) {
     EXPECT_EQ(get("/entities/users:path_only").result(), http::status::ok);
 }
 
+TEST_F(ApiIntegrationTest, EntityHttpWritersAdvanceSharedOccVersion) {
+    const std::string key = "users:http_occ";
+    const auto read_version = [this](const std::string& pk)
+        -> std::optional<uint64_t> {
+        const auto transaction_id = tx_manager_->beginTransaction();
+        const auto transaction = tx_manager_->getTransaction(transaction_id);
+        if (!transaction) {
+            ADD_FAILURE() << "Failed to create OCC read transaction";
+            return std::nullopt;
+        }
+
+        const auto version = transaction->getEntityVersion("users", pk);
+        EXPECT_EQ(
+            tx_manager_->rollbackTransactionOutcome(transaction_id),
+            themis::TransactionManager::RollbackOutcome::RolledBack);
+        return version;
+    };
+
+    const auto created = post(
+        "/entities", json{{"key", key}, {"blob", R"({"value":"created"})"}});
+    ASSERT_EQ(created.result(), http::status::created) << created.body();
+    ASSERT_EQ(read_version("http_occ"), std::optional<uint64_t>{1});
+
+    const auto updated = put(
+        "/entities/" + key,
+        json{{"key", key}, {"blob", R"({"value":"updated"})"}});
+    ASSERT_EQ(updated.result(), http::status::created) << updated.body();
+    ASSERT_EQ(read_version("http_occ"), std::optional<uint64_t>{2});
+
+    const auto stale_id = tx_manager_->beginTransaction();
+    const auto stale_transaction = tx_manager_->getTransaction(stale_id);
+    ASSERT_NE(stale_transaction, nullptr);
+    const auto stale_write = stale_transaction->optimisticPut(
+        "users",
+        themis::BaseEntity::fromJson("http_occ", R"({"value":"stale"})"),
+        1);
+    EXPECT_FALSE(stale_write.ok);
+    EXPECT_NE(stale_write.message.find("OCC version conflict"), std::string::npos);
+    EXPECT_EQ(
+        tx_manager_->rollbackTransactionOutcome(stale_id),
+        themis::TransactionManager::RollbackOutcome::RolledBack);
+    EXPECT_EQ(json::parse(get("/entities/" + key).body()).at("blob"),
+              R"({"value":"updated"})");
+
+    const auto deleted = del("/entities/" + key);
+    ASSERT_EQ(deleted.result(), http::status::ok) << deleted.body();
+    EXPECT_EQ(get("/entities/" + key).result(), http::status::not_found);
+    ASSERT_EQ(read_version("http_occ"), std::optional<uint64_t>{3});
+
+    const auto recreated = post(
+        "/entities", json{{"key", key}, {"blob", R"({"value":"recreated"})"}});
+    ASSERT_EQ(recreated.result(), http::status::created) << recreated.body();
+    EXPECT_EQ(read_version("http_occ"), std::optional<uint64_t>{4});
+}
+
+TEST_F(ApiIntegrationTest, NdjsonImportReportsRejectedStorageWrite) {
+    const auto response = postNdjson(
+        "/v2/documents",
+        R"({"_key":"raw-import-good","value":"stored"})" "\n"
+        R"({"_key":"graph:rejected","value":"not-stored"})" "\n");
+    ASSERT_EQ(response.result(), http::status::multi_status) << response.body();
+
+    const auto body = json::parse(response.body());
+    EXPECT_EQ(body.at("inserted"), 1);
+    EXPECT_EQ(body.at("total"), 2);
+    EXPECT_EQ(body.at("error_count"), 1);
+    ASSERT_EQ(body.at("errors").size(), 1);
+    EXPECT_EQ(body.at("errors").at(0).at("key"), "graph:rejected");
+    EXPECT_EQ(body.at("errors").at(0).at("error"), "Storage write failed");
+    EXPECT_TRUE(storage_->get("raw-import-good").has_value());
+    EXPECT_FALSE(storage_->get("graph:rejected").has_value());
+}
+
+TEST_F(ApiIntegrationTest, NdjsonImportReportsClosedStorage) {
+    storage_->close();
+    const auto response = postNdjson(
+        "/v2/documents", R"({"_key":"closed-import","value":"not-stored"})" "\n");
+    ASSERT_EQ(response.result(), http::status::multi_status) << response.body();
+
+    const auto body = json::parse(response.body());
+    EXPECT_EQ(body.at("inserted"), 0);
+    EXPECT_EQ(body.at("total"), 1);
+    EXPECT_EQ(body.at("error_count"), 1);
+    EXPECT_EQ(body.at("errors").at(0).at("key"), "closed-import");
+    EXPECT_EQ(body.at("errors").at(0).at("error"), "Storage write failed");
+}
+
+TEST_F(ApiIntegrationTest, NdjsonImportReportsMissingStorage) {
+    themis::server::EntityApiConfig config;
+    config.trusted_single_tenant_mode = true;
+    themis::server::EntityApiHandler handler(
+        nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, config);
+
+    http::request<http::string_body> request{
+        http::verb::post, "/v2/documents", 11};
+    request.set(http::field::content_type, "application/x-ndjson");
+    request.body() = R"({"value":"first"})" "\n"
+                     R"({"value":"second"})" "\n";
+    request.prepare_payload();
+
+    const auto response = handler.handleBulkNdjson(request);
+    ASSERT_EQ(response.result(), http::status::multi_status) << response.body();
+    const auto body = json::parse(response.body());
+    EXPECT_EQ(body.at("inserted"), 0);
+    EXPECT_EQ(body.at("total"), 2);
+    EXPECT_EQ(body.at("error_count"), 2);
+    EXPECT_EQ(body.at("errors").at(0).at("key"), "doc_0");
+    EXPECT_EQ(body.at("errors").at(0).at("error"), "Storage is unavailable");
+    EXPECT_EQ(body.at("errors").at(1).at("key"), "doc_1");
+    EXPECT_EQ(body.at("errors").at(1).at("error"), "Storage is unavailable");
+}
+
 TEST_F(ApiIntegrationTest, EntityHandlerDirectEntryRejectsUntrustedUnauthenticatedWrite) {
     themis::server::EntityApiConfig config;
     config.tenant_id = "tenant-alpha";
@@ -711,6 +830,29 @@ TEST_F(ApiIntegrationTest, EntityDelete_ExistingEntity_Returns200) {
 // ===========================================================================
 
 TEST_F(ApiIntegrationTest, EntityBatch_ValidOperations_Returns200) {
+    const auto read_version = [this](const std::string& table,
+                                     const std::string& pk)
+        -> std::optional<uint64_t> {
+        const auto transaction_id = tx_manager_->beginTransaction();
+        const auto transaction = tx_manager_->getTransaction(transaction_id);
+        if (!transaction) {
+            ADD_FAILURE() << "Failed to create batch OCC read transaction";
+            return std::nullopt;
+        }
+        const auto version = transaction->getEntityVersion(table, pk);
+        EXPECT_EQ(
+            tx_manager_->rollbackTransactionOutcome(transaction_id),
+            themis::TransactionManager::RollbackOutcome::RolledBack);
+        return version;
+    };
+
+    const auto single_write = put(
+        "/entities/batch_col:item1",
+        json{{"blob", R"({"val":0})"}});
+    ASSERT_EQ(single_write.result(), http::status::created)
+        << single_write.body();
+    EXPECT_EQ(read_version("batch_col", "item1"), std::optional<uint64_t>{1});
+
     json ops = json::array();
     ops.push_back({{"op", "put"}, {"key", "batch_col:item1"}, {"blob", R"({"val":1})"}});
     ops.push_back({{"op", "put"}, {"key", "batch_col:item2"}, {"blob", R"({"val":2})"}});
@@ -721,12 +863,42 @@ TEST_F(ApiIntegrationTest, EntityBatch_ValidOperations_Returns200) {
     EXPECT_EQ(body.at("total"), 2);
     EXPECT_EQ(body.at("succeeded"), 2);
     EXPECT_EQ(body.at("failed"), 0);
+    EXPECT_EQ(read_version("batch_col", "item1"), std::optional<uint64_t>{2});
+    EXPECT_EQ(read_version("batch_col", "item2"), std::optional<uint64_t>{1});
+    EXPECT_TRUE(storage_->get("entity:batch_col:item1").has_value());
 
-    for (const auto& operation : ops) {
-        const auto read = get("/entities/" + operation.at("key").get<std::string>());
-        ASSERT_EQ(read.result(), http::status::ok) << read.body();
-        EXPECT_EQ(json::parse(read.body()).at("blob"), operation.at("blob"));
-    }
+    const auto transaction_id = tx_manager_->beginTransaction();
+    const auto transaction = tx_manager_->getTransaction(transaction_id);
+    ASSERT_NE(transaction, nullptr);
+    ASSERT_TRUE(transaction->putEntity(
+        "batch_col",
+        themis::BaseEntity::fromJson("item1", R"({"val":3})")).ok);
+    ASSERT_TRUE(tx_manager_->commitTransaction(transaction_id).ok);
+    EXPECT_EQ(read_version("batch_col", "item1"), std::optional<uint64_t>{3});
+
+    const auto stale_id = tx_manager_->beginTransaction();
+    const auto stale_transaction = tx_manager_->getTransaction(stale_id);
+    ASSERT_NE(stale_transaction, nullptr);
+    const auto stale_write = stale_transaction->optimisticPut(
+        "batch_col",
+        themis::BaseEntity::fromJson("item1", R"({"val":4})"),
+        2);
+    EXPECT_FALSE(stale_write.ok);
+    EXPECT_NE(stale_write.message.find("OCC version conflict"), std::string::npos);
+    EXPECT_EQ(
+        tx_manager_->rollbackTransactionOutcome(stale_id),
+        themis::TransactionManager::RollbackOutcome::RolledBack);
+    EXPECT_EQ(json::parse(get("/entities/batch_col:item1").body()).at("blob"),
+              R"({"val":3})");
+
+    const auto transaction_updated = get("/entities/batch_col:item1");
+    ASSERT_EQ(transaction_updated.result(), http::status::ok)
+        << transaction_updated.body();
+    EXPECT_EQ(json::parse(transaction_updated.body()).at("blob"), R"({"val":3})");
+
+    const auto batch_inserted = get("/entities/batch_col:item2");
+    ASSERT_EQ(batch_inserted.result(), http::status::ok) << batch_inserted.body();
+    EXPECT_EQ(json::parse(batch_inserted.body()).at("blob"), R"({"val":2})");
 
     const json deletes = {
         {"operations", json::array({
@@ -737,10 +909,340 @@ TEST_F(ApiIntegrationTest, EntityBatch_ValidOperations_Returns200) {
     const auto deleted = post("/entities/batch", deletes);
     ASSERT_EQ(deleted.result(), http::status::ok) << deleted.body();
     EXPECT_EQ(json::parse(deleted.body()).at("succeeded"), 2);
+    EXPECT_EQ(read_version("batch_col", "item1"), std::optional<uint64_t>{4});
+    EXPECT_EQ(read_version("batch_col", "item2"), std::optional<uint64_t>{2});
     EXPECT_EQ(get("/entities/batch_col:item1").result(), http::status::not_found);
     EXPECT_EQ(get("/entities/batch_col:item2").result(), http::status::not_found);
     EXPECT_EQ(post("/entities/batch", json{{"operations", "invalid"}}).result(),
               http::status::bad_request);
+}
+
+TEST_F(ApiIntegrationTest, EntityBatch_ValidationErrorsRemainPerOperation) {
+    const json request = {
+        {"operations", json::array({
+            {{"op", "put"}, {"key", "invalid-key"}, {"blob", R"({"value":0})"}},
+            {{"op", "put"}, {"key", "batch_partial:valid"}, {"blob", R"({"value":1})"}}
+        })}
+    };
+
+    const auto response = post("/entities/batch", request);
+    ASSERT_EQ(response.result(), http::status::ok) << response.body();
+
+    const auto body = json::parse(response.body());
+    EXPECT_TRUE(body.at("success").get<bool>());
+    EXPECT_EQ(body.at("total"), 2);
+    EXPECT_EQ(body.at("succeeded"), 1);
+    EXPECT_EQ(body.at("failed"), 1);
+    EXPECT_TRUE(storage_->get("entity:batch_partial:valid").has_value());
+    EXPECT_FALSE(storage_->get("entity:invalid-key").has_value());
+}
+
+TEST_F(ApiIntegrationTest, EntityBatch_UniqueIndexFailureAbortsValidWrites) {
+    ASSERT_TRUE(secondary_index_->createIndex(
+        "batch_atomic", "email", true).ok);
+    const auto existing = post(
+        "/entities",
+        json{{"key", "batch_atomic:existing"},
+             {"blob", R"({"email":"same@example.test"})"}});
+    ASSERT_EQ(existing.result(), http::status::created) << existing.body();
+
+    const json request = {
+        {"operations", json::array({
+            {{"op", "put"},
+             {"key", "batch_atomic:duplicate"},
+             {"blob", R"({"email":"same@example.test"})"}},
+            {{"op", "put"},
+             {"key", "batch_atomic:must_rollback"},
+             {"blob", R"({"email":"other@example.test"})"}}
+        })}
+    };
+    const auto response = post("/entities/batch", request);
+    ASSERT_EQ(response.result(), http::status::conflict) << response.body();
+
+    const auto body = json::parse(response.body());
+    EXPECT_FALSE(body.at("success").get<bool>());
+    EXPECT_EQ(body.at("total"), 2);
+    EXPECT_EQ(body.at("succeeded"), 0);
+    EXPECT_EQ(body.at("failed"), 2);
+    EXPECT_TRUE(storage_->get("entity:batch_atomic:existing").has_value());
+    EXPECT_FALSE(storage_->get("entity:batch_atomic:duplicate").has_value());
+    EXPECT_FALSE(storage_->get("entity:batch_atomic:must_rollback").has_value());
+    EXPECT_FALSE(storage_->get("occ:ver:batch_atomic:must_rollback").has_value());
+}
+
+TEST_F(ApiIntegrationTest, EntityBatch_FieldEncryptionFailsClosedAndEncrypts) {
+    const auto schema = json{
+        {"collections", {
+            {"batch_encrypted", {
+                {"encryption", {
+                    {"enabled", true},
+                    {"context_type", "user"},
+                    {"fields", json::array({"secret"})}
+                }}
+            }}
+        }}
+    };
+    ASSERT_TRUE(storage_->put(
+        "config:encryption_schema", schema.dump()));
+
+    themis::server::EntityApiConfig config;
+    config.trusted_single_tenant_mode = true;
+    themis::server::EntityApiHandler unavailable_handler(
+        storage_, secondary_index_, graph_index_, tx_manager_,
+        nullptr, nullptr, nullptr, config);
+    const auto unavailable = unavailable_handler.handleBatch(
+        [] {
+            http::request<http::string_body> request{
+                http::verb::post, "/entities/batch", 11};
+            request.set(http::field::content_type, "application/json");
+            request.body() = json{
+                {"operations", json::array({
+                    {{"op", "put"},
+                     {"key", "batch_encrypted:fail_closed"},
+                     {"blob", R"({"secret":"must-not-persist"})"}}
+                })}
+            }.dump();
+            request.prepare_payload();
+            return request;
+        }());
+    ASSERT_EQ(unavailable.result(), http::status::ok) << unavailable.body();
+    EXPECT_EQ(json::parse(unavailable.body()).at("succeeded"), 0);
+    EXPECT_FALSE(storage_->get("entity:batch_encrypted:fail_closed").has_value());
+
+    auto key_provider = std::make_shared<themis::MockKeyProvider>();
+    auto field_encryption =
+        std::make_shared<themis::FieldEncryption>(key_provider);
+    themis::server::EntityApiHandler encrypted_handler(
+        storage_, secondary_index_, graph_index_, tx_manager_,
+        field_encryption, key_provider, nullptr, config);
+    http::request<http::string_body> request{
+        http::verb::post, "/entities/batch", 11};
+    request.set(http::field::content_type, "application/json");
+    request.body() = json{
+        {"operations", json::array({
+            {{"op", "put"},
+             {"key", "batch_encrypted:stored"},
+             {"blob", R"({"secret":"must-not-persist"})"}}
+        })}
+    }.dump();
+    request.prepare_payload();
+
+    const auto encrypted = encrypted_handler.handleBatch(request);
+    ASSERT_EQ(encrypted.result(), http::status::ok) << encrypted.body();
+    EXPECT_EQ(json::parse(encrypted.body()).at("succeeded"), 1);
+    const auto stored = storage_->get("entity:batch_encrypted:stored");
+    ASSERT_TRUE(stored.has_value());
+    const auto entity = themis::BaseEntity::deserialize("stored", *stored);
+    const auto stored_json = entity.toJson();
+    EXPECT_EQ(stored_json.find("must-not-persist"), std::string::npos);
+    EXPECT_NE(stored_json.find("secret_encrypted"), std::string::npos);
+}
+
+TEST_F(ApiIntegrationTest, EntityPutAndBatchUseEncryptedGeoRepresentation) {
+    ASSERT_TRUE(storage_->put(
+        "config:encryption_schema",
+        json{{"collections", json::object()}}.dump()));
+
+    themis::index::SpatialIndexManager spatial_index(*storage_);
+    ASSERT_TRUE(spatial_index.createSpatialIndex("protected_geo").ok);
+    ASSERT_TRUE(spatial_index.createSpatialIndex("plain_geo").ok);
+
+    themis::server::EntityApiConfig config;
+    config.trusted_single_tenant_mode = true;
+    config.feature_geo = true;
+
+    themis::server::EntityApiHandler unencrypted_handler(
+        storage_, secondary_index_, graph_index_, tx_manager_,
+        nullptr, nullptr, nullptr, config, &spatial_index);
+    const std::string location =
+        R"({"type":"Point","coordinates":[10.0,50.0]})";
+    http::request<http::string_body> initial_single_request{
+        http::verb::put, "/entities/protected_geo:single", 11};
+    initial_single_request.body() = json{
+        {"blob", json{{"location", location}}.dump()}
+    }.dump();
+    initial_single_request.prepare_payload();
+    const auto initial_single_response =
+        unencrypted_handler.handlePut(initial_single_request);
+    ASSERT_EQ(initial_single_response.result(), http::status::created)
+        << initial_single_response.body();
+    EXPECT_EQ(spatial_index.getStats("protected_geo").entry_count, 1u);
+
+    http::request<http::string_body> initial_batch_request{
+        http::verb::post, "/entities/batch", 11};
+    initial_batch_request.body() = json{
+        {"operations", json::array({
+            {
+                {"op", "put"},
+                {"key", "protected_geo:batch"},
+                {"blob", json{{"location", location}}.dump()}
+            }
+        })}
+    }.dump();
+    initial_batch_request.prepare_payload();
+    const auto initial_batch_response =
+        unencrypted_handler.handleBatch(initial_batch_request);
+    ASSERT_EQ(initial_batch_response.result(), http::status::ok)
+        << initial_batch_response.body();
+    EXPECT_EQ(spatial_index.getStats("protected_geo").entry_count, 2u);
+
+    const auto schema = json{
+        {"collections", {
+            {"protected_geo", {
+                {"encryption", {
+                    {"enabled", true},
+                    {"context_type", "user"},
+                    {"fields", json::array({"location", "secret"})}
+                }}
+            }}
+        }}
+    };
+    ASSERT_TRUE(storage_->put("config:encryption_schema", schema.dump()));
+
+    auto key_provider = std::make_shared<themis::MockKeyProvider>();
+    auto field_encryption =
+        std::make_shared<themis::FieldEncryption>(key_provider);
+    themis::server::EntityApiHandler handler(
+        storage_, secondary_index_, graph_index_, tx_manager_,
+        field_encryption, key_provider, nullptr, config, &spatial_index);
+
+    http::request<http::string_body> single_request{
+        http::verb::put, "/entities/protected_geo:single", 11};
+    single_request.body() = json{
+        {"blob", json{{"location", location}, {"secret", "single-secret"}}.dump()}
+    }.dump();
+    single_request.prepare_payload();
+
+    const auto single_response = handler.handlePut(single_request);
+    ASSERT_EQ(single_response.result(), http::status::created)
+        << single_response.body();
+    EXPECT_EQ(spatial_index.getStats("protected_geo").entry_count, 1u);
+    const auto single_stored = storage_->get("entity:protected_geo:single");
+    ASSERT_TRUE(single_stored.has_value());
+    const auto single_entity =
+        themis::BaseEntity::deserialize("single", *single_stored);
+    EXPECT_EQ(single_entity.toJson().find("single-secret"), std::string::npos);
+    EXPECT_NE(single_entity.toJson().find("location_encrypted"), std::string::npos);
+
+    http::request<http::string_body> batch_request{
+        http::verb::post, "/entities/batch", 11};
+    batch_request.body() = json{
+        {"operations", json::array({
+            {
+                {"op", "put"},
+                {"key", "protected_geo:batch"},
+                {"blob", json{
+                    {"location", location}, {"secret", "batch-secret"}
+                }.dump()}
+            }
+        })}
+    }.dump();
+    batch_request.prepare_payload();
+
+    const auto batch_response = handler.handleBatch(batch_request);
+    ASSERT_EQ(batch_response.result(), http::status::ok) << batch_response.body();
+    EXPECT_EQ(json::parse(batch_response.body()).at("succeeded"), 1);
+    EXPECT_EQ(spatial_index.getStats("protected_geo").entry_count, 0u);
+    const auto batch_stored = storage_->get("entity:protected_geo:batch");
+    ASSERT_TRUE(batch_stored.has_value());
+    const auto batch_entity =
+        themis::BaseEntity::deserialize("batch", *batch_stored);
+    EXPECT_EQ(batch_entity.toJson().find("batch-secret"), std::string::npos);
+    EXPECT_NE(batch_entity.toJson().find("location_encrypted"), std::string::npos);
+
+    http::request<http::string_body> plain_request{
+        http::verb::put, "/entities/plain_geo:plain", 11};
+    plain_request.body() = json{
+        {"blob", json{{"location", location}}.dump()}
+    }.dump();
+    plain_request.prepare_payload();
+    const auto plain_response = handler.handlePut(plain_request);
+    ASSERT_EQ(plain_response.result(), http::status::created)
+        << plain_response.body();
+    EXPECT_EQ(spatial_index.getStats("plain_geo").entry_count, 1u);
+
+    const std::string moved_location =
+        R"({"type":"Point","coordinates":[30.0,50.0]})";
+    http::request<http::string_body> plain_update_request{
+        http::verb::put, "/entities/plain_geo:plain", 11};
+    plain_update_request.body() = json{
+        {"blob", json{{"location", moved_location}}.dump()}
+    }.dump();
+    plain_update_request.prepare_payload();
+    const auto plain_update_response = handler.handlePut(plain_update_request);
+    ASSERT_EQ(plain_update_response.result(), http::status::created)
+        << plain_update_response.body();
+    EXPECT_EQ(spatial_index.getStats("plain_geo").entry_count, 1u);
+    EXPECT_TRUE(spatial_index.searchIntersects(
+        "plain_geo", themis::geo::MBR(9.0, 49.0, 11.0, 51.0)).empty());
+    EXPECT_EQ(spatial_index.searchIntersects(
+        "plain_geo", themis::geo::MBR(29.0, 49.0, 31.0, 51.0)).size(), 1u);
+
+    http::request<http::string_body> delete_request{
+        http::verb::delete_, "/entities/plain_geo:plain", 11};
+    delete_request.prepare_payload();
+    const auto delete_response = handler.handleDelete(delete_request);
+    ASSERT_EQ(delete_response.result(), http::status::ok)
+        << delete_response.body();
+    EXPECT_EQ(spatial_index.getStats("plain_geo").entry_count, 0u);
+    EXPECT_TRUE(spatial_index.searchIntersects(
+        "plain_geo", themis::geo::MBR(29.0, 49.0, 31.0, 51.0)).empty());
+}
+
+TEST_F(ApiIntegrationTest, EntityPutLogicalWalUsesEncryptedRepresentation) {
+    const auto schema = json{
+        {"collections", {
+            {"wal_encrypted", {
+                {"encryption", {
+                    {"enabled", true},
+                    {"context_type", "user"},
+                    {"fields", json::array({"secret"})}
+                }}
+            }}
+        }}
+    };
+    ASSERT_TRUE(storage_->put("config:encryption_schema", schema.dump()));
+
+    auto key_provider = std::make_shared<themis::MockKeyProvider>();
+    auto field_encryption =
+        std::make_shared<themis::FieldEncryption>(key_provider);
+    auto wal_config = themis::sharding::WALManagerConfig{};
+    wal_config.wal_directory =
+        (std::filesystem::path(databasePath()) / "protected-field-wal").string();
+    auto wal_manager =
+        std::make_shared<themis::sharding::WALManager>(wal_config);
+    auto replication_coordinator =
+        std::make_shared<themis::sharding::ReplicationCoordinator>(
+            std::shared_ptr<themis::sharding::WALShipper>{});
+
+    themis::server::EntityApiConfig config;
+    config.trusted_single_tenant_mode = true;
+    config.feature_replication = true;
+    themis::server::EntityApiHandler handler(
+        storage_, secondary_index_, graph_index_, tx_manager_,
+        field_encryption, key_provider, nullptr, config, nullptr, nullptr,
+        wal_manager, replication_coordinator);
+
+    http::request<http::string_body> request{
+        http::verb::put,
+        "/entities/wal_encrypted:item?write_concern=MAJORITY",
+        11};
+    request.body() = json{
+        {"blob", R"({"secret":"must-not-reach-wal","value":7})"}
+    }.dump();
+    request.prepare_payload();
+
+    const auto response = handler.handlePut(request);
+    ASSERT_EQ(response.result(), http::status::created) << response.body();
+
+    const auto entries = wal_manager->readRange(wal_manager->getOldestLSN());
+    ASSERT_EQ(entries.size(), 1u);
+    ASSERT_TRUE(entries.front().data.contains("value"));
+    ASSERT_TRUE(entries.front().data.at("value").is_string());
+    const auto wal_entity =
+        json::parse(entries.front().data.at("value").get<std::string>());
+    EXPECT_EQ(wal_entity.dump().find("must-not-reach-wal"), std::string::npos);
+    EXPECT_TRUE(wal_entity.contains("secret_encrypted"));
 }
 
 // ===========================================================================
@@ -976,6 +1478,9 @@ TEST_F(ApiIntegrationTest, TransactionBeginCommit_RoundTrip) {
 }
 
 TEST_F(IsolatedTransactionApiIntegrationTest, TransactionBeginRollback_RoundTrip) {
+    tx_manager_->enableCrashRecovery(
+        (std::filesystem::path(databasePath()) / "transaction-recovery.log").string(), false);
+
     // Begin
     auto begin_res = post("/transaction/begin", json::object());
     ASSERT_EQ(begin_res.result(), http::status::ok);
@@ -998,10 +1503,14 @@ TEST_F(IsolatedTransactionApiIntegrationTest, TransactionBeginRollback_RoundTrip
         "/transaction/rollback", json{{"transaction_id", numeric_txn_id + 1}});
     ASSERT_EQ(unknown_rollback.result(), http::status::not_found)
         << unknown_rollback.body();
-    EXPECT_EQ(json::parse(unknown_rollback.body()).value("status", std::string{}),
-              "not_found");
+    const auto unknown_body = json::parse(unknown_rollback.body());
+    EXPECT_EQ(unknown_body.value("status", std::string{}), "not_found");
+    EXPECT_EQ(unknown_body.value("rollback_outcome", std::string{}), "not_found");
     EXPECT_EQ(tx_manager_->getStats().active_count, 1u);
     EXPECT_EQ(tx_manager_->getStats().total_aborted, 0u);
+    EXPECT_EQ(tx_manager_->getCrashRecoveryManager()
+                  ->getMetrics().total_aborts_logged,
+              0u);
 
     // Rollback
     json rollback_req = {{"transaction_id", txn_id}};
@@ -1009,18 +1518,88 @@ TEST_F(IsolatedTransactionApiIntegrationTest, TransactionBeginRollback_RoundTrip
     ASSERT_EQ(rollback_res.result(), http::status::ok) << rollback_res.body();
     const auto rollback_body = json::parse(rollback_res.body());
     EXPECT_EQ(rollback_body.value("status", std::string{}), "rolled_back");
+    EXPECT_EQ(rollback_body.value("rollback_outcome", std::string{}), "rolled_back");
     EXPECT_FALSE(storage_->get("entity:users:network-rollback").has_value());
     const auto stats_after_rollback = tx_manager_->getStats();
     EXPECT_EQ(stats_after_rollback.total_aborted, 1u);
     EXPECT_EQ(stats_after_rollback.active_count, 0u);
+    const auto count_abort_records = [&] {
+        const auto entries =
+            tx_manager_->getCrashRecoveryManager()->readAllEntries();
+        return std::count_if(entries.begin(), entries.end(),
+            [numeric_txn_id](const auto& entry) {
+                return entry.txn_id == numeric_txn_id &&
+                       entry.type ==
+                           themis::transaction::CrashRecoveryManager::EntryType::ABORT;
+            });
+    };
+    EXPECT_EQ(tx_manager_->getCrashRecoveryManager()
+                  ->getMetrics().total_aborts_logged,
+              1u);
+    EXPECT_EQ(count_abort_records(), 1);
 
     const auto repeated_rollback = post("/transaction/rollback", rollback_req);
     EXPECT_EQ(repeated_rollback.result(), http::status::conflict)
         << repeated_rollback.body();
     const auto repeated_body = json::parse(repeated_rollback.body());
     EXPECT_EQ(repeated_body.value("status", std::string{}), "already_completed");
+    EXPECT_EQ(repeated_body.value("rollback_outcome", std::string{}),
+              "already_completed");
     EXPECT_EQ(tx_manager_->getStats().total_aborted, 1u);
+    EXPECT_EQ(tx_manager_->getStats().active_count, 0u);
+    EXPECT_EQ(tx_manager_->getCrashRecoveryManager()
+                  ->getMetrics().total_aborts_logged,
+              1u);
+    EXPECT_EQ(count_abort_records(), 1);
     EXPECT_FALSE(storage_->get("entity:users:network-rollback").has_value());
+}
+
+TEST_F(IsolatedTransactionApiIntegrationTest,
+       TransactionExecute_RollbackOutcomeIsConfirmedExactlyOnce) {
+    tx_manager_->enableCrashRecovery(
+        (std::filesystem::path(databasePath()) / "aggregate-recovery.log").string(), false);
+
+    const auto response = post("/transaction", json{
+        {"operations", json::array({
+            json{{"type", "put"},
+                 {"table", "users"},
+                 {"key", "aggregate-before-error"},
+                 {"data", json{{"value", "must-not-persist"}}}},
+            json{{"type", "unsupported"},
+                 {"table", "users"},
+                 {"key", "aggregate-error"},
+                 {"data", json::object()}}
+        })}
+    });
+
+    ASSERT_EQ(response.result(), http::status::conflict) << response.body();
+    const auto body = json::parse(response.body());
+    EXPECT_EQ(body.value("status", std::string{}), "rolled_back");
+    EXPECT_EQ(body.value("rollback_outcome", std::string{}), "rolled_back");
+    EXPECT_EQ(body.value("applied", -1), 0);
+    ASSERT_TRUE(body.contains("transaction_id"));
+    const auto txn_id =
+        body["transaction_id"].get<themis::TransactionManager::TransactionId>();
+    EXPECT_FALSE(
+        storage_->get("entity:users:aggregate-before-error").has_value());
+    const auto stats = tx_manager_->getStats();
+    EXPECT_EQ(stats.total_begun, 1u);
+    EXPECT_EQ(stats.total_aborted, 1u);
+    EXPECT_EQ(stats.active_count, 0u);
+    EXPECT_EQ(tx_manager_->getTransaction(txn_id), nullptr);
+
+    const auto recovery =
+        tx_manager_->getCrashRecoveryManager();
+    ASSERT_NE(recovery, nullptr);
+    EXPECT_EQ(recovery->getMetrics().total_aborts_logged, 1u);
+    const auto entries = recovery->readAllEntries();
+    EXPECT_EQ(std::count_if(entries.begin(), entries.end(),
+                  [txn_id](const auto& entry) {
+                      return entry.txn_id == txn_id &&
+                             entry.type ==
+                                 themis::transaction::CrashRecoveryManager::EntryType::ABORT;
+                  }),
+              1);
 }
 
 TEST_F(ApiIntegrationTest, TransactionCommit_MissingId_Returns400) {

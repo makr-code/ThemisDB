@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-01"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-04"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -40,6 +40,12 @@ This operational synthesis is subordinate to `ROADMAP.md`, `src/geo/ROADMAP.md`,
 
 The in-memory validation boundary does not establish atomic publication
 between primary entity state, persisted sidecars, and query-visible caches.
+HTTP PUT and batch PUT attempt to remove the transaction preimage's sidecar
+after commit before processing the post-encryption representation. This is
+best-effort; unavailable preimages and hook failures can leave stale entries,
+and protected geometry is not inserted into a new sidecar.
+HTTP DELETE likewise passes its transaction JSON preimage to the hook after
+commit; cleanup remains best-effort and outside the entity transaction.
 Exact geometry predicate fidelity, cross-module recovery, and fresh
 production p95/p99 evidence remain release gates in `src/geo/ROADMAP.md`.
 CPU fallback must be labeled by the owning API and monitored separately from

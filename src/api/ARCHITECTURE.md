@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-03"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -216,8 +216,15 @@ semantics with the [observability roadmap](../observability/ROADMAP.md)
 maps an empty `readEntityJson` result to 404, although that optional also
 represents inactive/read-failure cases. Transactional `CreateDocument` returns
 the mutation error to the client but does not itself resolve previously staged
-work. The transaction and protocol error contracts are tracked in
-[transaction ROADMAP](../transaction/ROADMAP.md) and [API ROADMAP](ROADMAP.md).
+work. Transactional `BatchWrite` now stops at the first failed item and requests
+whole-transaction rollback; confirmed rollback returns zero operation counts,
+while an unknown rollback outcome is surfaced explicitly. Successful
+transactional counts mean staged operations, not committed writes. The
+non-transactional path retains independent per-item writes and partial counts.
+The gRPC proto has no transaction lifecycle RPCs, so begin/commit/rollback
+remain embedding-host responsibilities. The transaction and protocol error
+contracts are tracked in [transaction ROADMAP](../transaction/ROADMAP.md) and
+[API ROADMAP](ROADMAP.md).
 
 The built-in host registers `ThemisDBGrpcService` with only the database and
 transaction manager. CRUD methods ignore their `grpc::ServerContext`; the

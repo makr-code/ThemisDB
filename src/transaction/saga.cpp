@@ -63,14 +63,20 @@ void Saga::compensate() {
             it->compensate();
             it->compensated = true;
         } catch (const std::exception& e) {
+            ++metrics_failed_;
             THEMIS_ERROR("SAGA: Compensation failed for '{}': {}", it->operation_name, e.what());
             // Continue with other compensations
         } catch (const std::string& e) {
+            ++metrics_failed_;
             THEMIS_ERROR("SAGA: Compensation failed for '{}': {}", it->operation_name, e);
         } catch (const char* e) {
+            ++metrics_failed_;
             THEMIS_ERROR("SAGA: Compensation failed for '{}': {}",
                          it->operation_name,
                          (e ? e : "<null>"));
+        } catch (...) {
+            ++metrics_failed_;
+            throw;
         }
     }
     

@@ -25,7 +25,7 @@ Related_Reference: "makr-code/ThemisDB#7426"
 The following refine the existing v2.5.0 Waves 1–3 capability, sink/replay,
 failure and bounds work below; they are proposed acceptance, not implemented
 behavior or a new universal importer abstraction. Evidence is in the
-[selected source-to-consumer analysis](ARCHITECTURE.md#source-to-consumer-contracts-selected-source-analysis-2026-11-30).
+[selected source-to-consumer analysis](ARCHITECTURE.md#source-to-consumer-contracts-selected-source-analysis-2026-12-04).
 
 - [ ] **IMP-PC-01 — Outcome and persistence ownership.** Importers and server
   owners: `src/importers/flatfile_importer.cpp`,
@@ -38,6 +38,9 @@ behavior or a new universal importer abstraction. Evidence is in the
   stop and preceding partial effects rather than reporting full completion.
   **Acceptance:** no-callback, dry-run, sink failure at row N, callback stop,
   and server/wizard completion tests assert counts and durable sink state;
+  verify the production host-to-handler-to-importer-to-sink path, or explicitly
+  record the route as unintegrated if no host owner exists; do not infer host
+  wiring from route implementation or adapter registration.
   concurrent tenants with overlapping source IDs remain isolated; restart
   after a partial commit demonstrates the selected retry/idempotency policy.
   Cover CSV missing/excess columns and mapped-name collisions plus JSONL null,
@@ -75,14 +78,19 @@ behavior or a new universal importer abstraction. Evidence is in the
   `src/importers/wikipedia_dump_reader.cpp`,
   `src/importers/wikipedia_pipeline.cpp` and server option validation must
   reject or define zero batch size before modulo, set configurable observable
-  row/page/statement and in-flight budgets, and document synchronous
-  backpressure and cancellation while callbacks block. Avoid holding a
-  pipeline lock across an unbounded external callback; preserve ordering and
-  snapshot consistency. **Acceptance:** zero and boundary batch sizes, huge
+  row/page/statement and in-flight budgets, and define connector-specific
+  timeout behavior. The shared timeout and size-limit defaults are disabled or
+  unlimited; the HTTP options parser caps `batch_size` only, and flat-file
+  parsing has no deadline ([option parser](../server/import_api_handler.cpp);
+  [`ImportOptions`](../../include/importers/importer_interface.h)). Document
+  synchronous backpressure and cancellation while callbacks block. Avoid
+  holding a pipeline lock across an unbounded external callback; preserve
+  ordering and snapshot consistency. **Acceptance:** zero and boundary batch sizes, huge
   page/row/statement, slow and re-entrant callbacks, concurrent cancellation
-  and budget exhaustion produce bounded, observable outcomes without
-  deadlock; benchmark representative workloads separately, without treating
-  source reasoning as throughput evidence. (Target: v2.5.0, Wave 3).
+  and budget exhaustion, and configured/disabled timeout cases produce defined,
+  observable outcomes without deadlock; benchmark representative workloads
+  separately, without treating source reasoning as throughput evidence.
+  (Target: v2.5.0, Wave 3).
 
 - [ ] **IMP-PC-05 — Authoritative importer provider-to-consumer registration.**
   Choose one authoritative importer catalog and remove duplicate

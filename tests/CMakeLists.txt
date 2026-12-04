@@ -5805,11 +5805,11 @@ else()
 endif()
 
 # Transaction Savepoint Tests
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/savepoints/test_savepoints.cpp")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test_savepoints.cpp")
     message(STATUS "Adding Transaction Savepoint tests")
 
     add_executable(test_savepoints
-        savepoints/test_savepoints.cpp
+        test_savepoints.cpp
     )
 
     target_link_libraries(test_savepoints PRIVATE
@@ -5831,9 +5831,9 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/savepoints/test_savepoints.cpp")
         TIMEOUT 120
     )
 
-    message(STATUS "  Transaction Savepoints: named partial rollback, SAGA trimming, error handling")
+    message(STATUS "  Transaction Savepoints: unified stack, bookkeeping rollback, SAGA scope")
 else()
-    message(STATUS "Transaction Savepoint tests not found at ${CMAKE_CURRENT_SOURCE_DIR}/savepoints/test_savepoints.cpp")
+    message(STATUS "Transaction Savepoint tests not found at ${CMAKE_CURRENT_SOURCE_DIR}/test_savepoints.cpp")
 endif()
 
 # Transaction Manager Comprehensive Tests

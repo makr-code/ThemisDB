@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-12-01
+**Last Updated:** 2026-12-04
 **Status:** review
 **AI_Used:** true
 **AI_Models:** unknown
@@ -33,7 +33,17 @@ definition of signatures.
 | `SchemaAuditLog` | Record and retrieve schema change history. | Writes are durable via RocksDB; `record()` returns false on storage failure. |
 | `ColumnLineageTracker` | Record derivations, traverse lineage, export JSON. | In-memory, append-only entries; all public methods are thread-safe. |
 | `CatalogExporter` | Publish one table or a table set to Atlas or DataHub. | `PublishResult` exposes success/error; HTTP transport is replaceable in tests. Its constructor/API does not accept `IMetadataExportPolicy`. |
-| `DistributedMetadataCatalog` | Publish, sync, fetch, list, and remove distributed schema records. | Router is a non-owning reference; failures are explicit boolean/optional results. |
+| `DistributedMetadataCatalog` | Publish, sync, fetch, list, and remove schema records through an injected router. | Non-owning router. `fetchSchema()` returns `std::nullopt` for absent records, missing shard mappings, and parse failures; shard errors may throw. Sync is per-table and non-atomic. No production caller was identified. |
+
+`DistributedMetadataCatalog` must not be treated as a live multi-node or
+durable integration: its registered focused tests construct process-local,
+in-memory `MetadataShard` instances with persistence disabled. The router's
+global registry lock remains held while shard operations execute, and
+`listTableNames()` has no completeness signal for unregistered expected shards.
+`removeSchema()` checks existence before a separate delete, so it is not an
+atomic remove-if-present operation. See the
+[metadata contract task](ROADMAP.md#meta-contract-04-distributed-catalog-consumer-and-failure-contract)
+and [sharding router task](../sharding/ROADMAP.md#metadata-shard-router-registry-safety).
 
 ## Schema mutation and degraded-state contract
 

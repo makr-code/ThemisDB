@@ -1,3 +1,35 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-02-10"
+Last Updated: "2026-12-04"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+Source_Level: "level4"
+SOT_Domain: "api-contract"
+Canonical_References:
+  - "../../src/server/API.md"
+  - "../../src/server/ARCHITECTURE.md"
+  - "../../src/server/ROADMAP.md"
+  - "../../include/server/http_server.h"
+  - "../../include/server/rate_limiting_middleware.h"
+  - "../../include/server/rate_limiter.h"
+  - "../../include/server/rate_limiter_v2.h"
+  - "../../src/server/http_server.cpp"
+  - "../../src/server/rate_limiting_middleware.cpp"
+  - "../../src/server/rate_limiter_v2.cpp"
+  - "../../src/main_server.cpp"
+  - "../../config/config.yaml"
+  - "../../tests/test_rate_limiting_middleware.cpp"
+  - "../../tests/CMakeLists.txt"
+Related_Milestone: "DOC-MONTHLY-2026-12"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Authentication and Rate-Limiting Guide
 
 ## Overview
@@ -219,156 +251,76 @@ Returned when the token is valid but lacks required scopes:
 
 ### Overview
 
-Rate limiting prevents abuse by restricting the number of requests a client can make within a time window. ThemisDB uses a token bucket algorithm for rate limiting.
+The HTTP server's active `RateLimitingMiddleware` uses per-key token buckets.
+This describes source behavior, not deployed configuration or measured
+throughput. See the [server API contract](../../src/server/API.md#http-request-rate-limit-contract)
+for the source-level contract and the
+[server roadmap](../../src/server/ROADMAP.md#in-progress) for open work.
 
-### Enabling Rate Limiting
+### Current settings
 
-```cpp
-HttpServer::Config config;
-config.rate_limiting_enabled = true;
-config.global_rate_limit_per_minute = 100;
-config.global_rate_limit_burst = 100;
-```
+The HTTP server constructs the middleware during initialization; the shown
+`HttpServer::Config` does not provide `rate_limiting_enabled`,
+`global_rate_limit_per_minute`, or `global_rate_limit_burst` fields. The
+general limiter reads `THEMIS_RATE_LIMIT_PER_MINUTE` and
+`THEMIS_RATE_LIMIT_WHITELIST` (comma-separated exact key strings). No CIDR
+matching or per-user custom-limit YAML control is exposed by this path.
+`THEMIS_AUDIT_RATE_LIMIT` controls a separate audit-route limiter;
+`HttpServer::Config::audit_rate_limit_per_minute` is its configuration field.
+Although the sample `config/config.yaml` contains `rate_limiting.*` settings,
+`main_server.cpp` does not load that block into `HttpServer`.
 
-### Rate Limit Tiers
+The active default bucket capacity is 100 and its configured refill rate is
+100/60 tokens per second. The middleware converts fractional rates to integer
+tokens per second with truncation and a minimum of one, so the effective
+default is 1 token/second (about 60/minute), not 100/minute. The `/v2/documents`
+and `/api/bulk` overrides use capacity 50 and likewise become 1 token/second;
+`/index` uses capacity 10,000 and 166 tokens/second (about 9,960/minute).
+These are configured bucket parameters, not measured throughput or deployment
+evidence. The middleware check is serialized by a server-level mutex; no
+performance benchmark was run.
 
-#### Global Rate Limit
+The bucket key is the extracted JWT user ID when available, otherwise the
+extracted client IP. This is one selected key, not combined per-user and
+per-IP enforcement. The whitelist matches the final key by exact string, so
+an IP entry does not exempt a request whose selected key is a user ID. Client
+IP selection inherits the trusted-proxy caveat in
+[server API documentation](../../src/server/API.md).
 
-Applies to all endpoints by default:
+### Admission scope and response
 
-- **Rate**: 100 requests per minute per IP/user
-- **Burst**: 100 requests (initial capacity)
+For generic HTTP requests the rate check runs after the complete request body
+has been read and body-size/path checks and version redirect have completed,
+but before authentication, route-scope checks and handler JSON parsing. It
+does not protect ingress bandwidth or body-read cost. Generic HTTP/1 requests
+and generic HTTP/2/3 requests use the common route hook. WebSocket upgrades
+are handled before that hook; HTTP/2 CDC subscription dispatch has a direct
+path around it. Native MCP dispatch is direct, whereas HTTP `POST /mcp` uses
+the regular HTTP route path. These are source coverage boundaries, not claims
+about deployed exposure.
 
-#### Per-Endpoint Rate Limits
+An active middleware rejection returns 429 with `Retry-After`,
+`X-RateLimit-Limit`, `X-RateLimit-Remaining`, and a JSON retry-seconds field.
+Successful responses do not include the middleware's generated quota headers.
+The retry value is estimated from configured refill rate; it is not an exact
+token-refill schedule.
 
-| Endpoint Pattern | Requests/Min | Burst | Reason |
-|------------------|--------------|-------|--------|
-| `/entities/*` | 1000 | 100 | High-traffic data access |
-| `/query` | 500 | 50 | Standard queries |
-| `/query/aql` | 300 | 30 | Complex queries |
-| `/vector/*` | 500 | 50 | Vector operations |
-| `/graph/*` | 500 | 50 | Graph traversals |
-| `/content/*` | 500 | 50 | Content operations |
-| `/timeseries/*` | 500 | 50 | Time-series data |
-| `/cache/*` | 1000 | 100 | Cache queries (fast) |
-| `/index/*` | 100 | 20 | Index management (expensive) |
-| `/admin/*` | 50 | 10 | Administrative operations |
-| `/api/audit/*` | 50 | 10 | Audit queries (expensive) |
-| `/config` | 10 | 5 | Configuration changes |
-| `/pii/*` | 50 | 10 | Sensitive PII operations |
-| `/health` | 1000 | 100 | Health checks |
-| `/metrics` | 100 | 20 | Metrics export |
-
-### Rate Limit Headers
-
-Every response includes rate limit headers:
-
-```http
-HTTP/1.1 200 OK
-X-RateLimit-Limit: 100
-X-RateLimit-Remaining: 95
-X-RateLimit-Reset: 1612345678
-```
-
-- `X-RateLimit-Limit`: Maximum requests allowed in the window
-- `X-RateLimit-Remaining`: Requests remaining in current window
-- `X-RateLimit-Reset`: Unix timestamp when the limit resets
-
-### Rate Limit Exceeded
-
-When rate limit is exceeded, a 429 response is returned:
-
-```http
-HTTP/1.1 429 Too Many Requests
-X-RateLimit-Limit: 100
-X-RateLimit-Remaining: 0
-X-RateLimit-Reset: 1612345678
-Retry-After: 60
-Content-Type: application/json
-
-{
-  "error": "Rate limit exceeded",
-  "code": "RATE_LIMIT_EXCEEDED",
-  "status": 429,
-  "retry_after_seconds": 60
-}
-```
+Audit endpoints use a separate fixed-window limiter with its own limit,
+bucket-key logic, and `Retry-After: 60`. Exceptions in that check fail open.
+Do not treat its behavior as the general middleware contract.
 
 ### Handling Rate Limits
 
-#### Exponential Backoff
-
-Implement exponential backoff when rate limited:
-
-```python
-import time
-import requests
-
-def make_request_with_backoff(url, max_retries=5):
-    backoff_seconds = 1
-    
-    for retry in range(max_retries):
-        response = requests.get(url)
-        
-        if response.status_code != 429:
-            return response
-        
-        # Rate limited, wait and retry
-        retry_after = int(response.headers.get('Retry-After', backoff_seconds))
-        time.sleep(retry_after)
-        backoff_seconds *= 2  # Exponential backoff
-    
-    raise Exception('Max retries exceeded')
-```
-
-#### Check Remaining Quota
-
-Monitor rate limit headers to avoid hitting limits:
-
-```python
-def check_rate_limit(response):
-    remaining = int(response.headers.get('X-RateLimit-Remaining', 0))
-    reset_time = int(response.headers.get('X-RateLimit-Reset', 0))
-    
-    if remaining < 10:
-        # Close to limit, slow down
-        print(f'Warning: Only {remaining} requests remaining')
-        print(f'Limit resets at {reset_time}')
-        time.sleep(1)
-```
-
-### Whitelisting
-
-Whitelist trusted IPs to bypass rate limiting:
-
-```yaml
-server:
-  rate_limiting:
-    whitelist_ips:
-      - 10.0.0.0/8      # Internal network
-      - 192.168.1.100   # Specific trusted host
-```
-
-### Custom Rate Limits
-
-Configure custom rate limits for specific users or IPs:
-
-```yaml
-server:
-  rate_limiting:
-    custom_limits:
-      "user:admin": 10000  # 10k requests/min for admin
-      "192.168.1.100": 5000  # 5k requests/min for monitoring server
-```
+Clients should treat 429 as a retryable admission response and respect its
+`Retry-After` value. The value is an estimate rather than a guarantee of
+precise token availability.
 
 ### Best Practices
 
-1. **Monitor Headers**: Always check rate limit headers in responses
-2. **Implement Backoff**: Use exponential backoff when rate limited
-3. **Batch Operations**: Use batch endpoints to reduce request count
-4. **Cache Results**: Cache frequently accessed data client-side
-5. **Distribute Load**: Distribute requests evenly over time
-6. **Plan for Limits**: Design applications to stay within limits
+1. Respect 429 responses and use bounded backoff.
+2. Do not rely on success-response quota headers.
+3. Treat IP-based limits and whitelist behavior as dependent on trusted client-IP provenance; see the linked server API contract.
+4. Do not infer cross-node shared state from the per-process middleware; the separate cluster-wide state task remains open in the server roadmap.
 
 ## Advanced Configuration
 
@@ -388,11 +340,12 @@ custom_endpoint.endpoint_pattern = "/api/custom/*";
 custom_endpoint.required_scope = "custom:access";
 custom_endpoint.action = "custom";
 custom_endpoint.auth_required = true;
-custom_endpoint.rate_limit_per_minute = 200;
-custom_endpoint.rate_limit_burst = 40;
 
 auth_config.endpoint_configs.push_back(custom_endpoint);
 ```
+
+`ApiAuthConfig` endpoint authorization settings do not configure the active
+`HttpServer` rate limiter.
 
 ### Development vs Production
 
@@ -402,12 +355,9 @@ Use different configurations for development and production:
 #ifdef PRODUCTION
     auto auth_config = ApiAuthConfig::createSecureDefaults();
     auth_config.auth_enabled = true;
-    auth_config.rate_limiting_enabled = true;
 #else
     auto auth_config = ApiAuthConfig::createDevDefaults();
     auth_config.auth_enabled = false;  // Disabled for dev
-    auth_config.rate_limiting_enabled = true;
-    auth_config.global_rate_limit_per_minute = 10000;  // Lenient for dev
 #endif
 ```
 
@@ -425,17 +375,9 @@ if (auto resp = requireAccess(req, "data:read", "read", "/entities/user:123")) {
 
 ### Metrics and Monitoring
 
-Monitor authentication and rate limiting:
-
-```bash
-# Prometheus metrics
-curl http://localhost:8080/metrics | grep -E "auth|rate_limit"
-
-# Example metrics
-themisdb_auth_requests_total{status="success"} 1000
-themisdb_auth_requests_total{status="failed"} 5
-themisdb_rate_limit_exceeded_total{endpoint="/query"} 10
-```
+This source trace does not establish the example `themisdb_rate_limit_*`
+metrics as an HTTP-server exporter contract. Do not rely on those metric names
+or per-endpoint labels without verifying the deployed metrics implementation.
 
 ## Troubleshooting
 
@@ -474,7 +416,6 @@ themis::utils::Logger::setLevel(themis::utils::LogLevel::DEBUG);
 Debug logs will show:
 - Token validation results
 - Scope checks
-- Rate limit calculations
 - Policy engine decisions
 
 ### Testing Authentication
@@ -516,11 +457,13 @@ curl http://localhost:8080/entities/test:123
 3. **Token Revocation**: Implement token revocation/blacklisting
 4. **Secure Storage**: Store tokens securely (httpOnly cookies, secure storage)
 
-### Rate Limiting Bypass
+### Cluster state and client-address boundary
 
-1. **Distributed Systems**: Use Redis or similar for shared rate limit state
-2. **IP Spoofing**: Validate client IPs and use X-Forwarded-For carefully
-3. **Bot Detection**: Implement additional bot detection if needed
+The current host middleware uses local in-process buckets; this does not
+establish shared state across server nodes. Client-IP-based keys inherit the
+trusted-proxy provenance caveat described in the server API contract. Cluster
+state and the middleware consolidation/coverage work remain separate roadmap
+items; no deployment exposure is inferred here.
 
 ## Migration Guide
 
@@ -559,16 +502,12 @@ curl http://localhost:8080/entities/test:123
 
 ### Adding Rate Limiting
 
-1. **Start Lenient**: Begin with high limits
-   ```cpp
-   config.global_rate_limit_per_minute = 10000;
-   ```
-
-2. **Monitor Usage**: Track actual request patterns
-
-3. **Adjust Gradually**: Lower limits based on usage data
-
-4. **Set Production Limits**: Apply appropriate limits for production
+Use the current startup environment settings documented above and validate
+their effect in the target deployment. The sample YAML block and legacy
+`HttpServer::Config` examples in older material do not configure this active
+HTTP limiter. Test registration and execution for
+`tests/test_rate_limiting_middleware.cpp` remain open; see
+[`SVR-RATE-LIMIT-01`](../../src/server/ROADMAP.md#in-progress).
 
 ## References
 

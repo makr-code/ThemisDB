@@ -16,6 +16,8 @@
 // TransactionManager::begin() direct-transaction API.
 
 #include <gtest/gtest.h>
+#include "storage/base_entity.h"
+#include "storage/history_manager.h"
 #include "storage/rocksdb_wrapper.h"
 #include "transaction/transaction_manager.h"
 #include "transaction/saga.h"
@@ -27,6 +29,7 @@
 #include <string>
 #include <string_view>
 #include <chrono>
+#include <stdexcept>
 
 namespace fs = std::filesystem;
 using namespace themis;
@@ -215,6 +218,13 @@ TEST_F(SavepointTest, DeleteBetweenSavepoints_RolledBack) {
 
 class NamedSavepointTest : public ::testing::Test {
 protected:
+    static BaseEntity makeEntity(const std::string& pk, const std::string& name) {
+        BaseEntity entity;
+        entity.setPrimaryKey(pk);
+        entity.setField("name", name);
+        return entity;
+    }
+
     void SetUp() override {
         db_path_ = (fs::temp_directory_path() /
                     ("themis_named_sp_test_" +
@@ -226,7 +236,7 @@ protected:
         RocksDBWrapper::Config cfg;
         cfg.db_path    = db_path_;
         cfg.enable_wal = true;
-        db_            = std::make_unique<RocksDBWrapper>(cfg);
+        db_            = std::make_shared<RocksDBWrapper>(cfg);
         ASSERT_TRUE(db_->open());
 
         sec_idx_   = std::make_unique<SecondaryIndexManager>(*db_);
@@ -246,7 +256,7 @@ protected:
     }
 
     std::string                             db_path_;
-    std::unique_ptr<RocksDBWrapper>         db_;
+    std::shared_ptr<RocksDBWrapper>         db_;
     std::unique_ptr<SecondaryIndexManager>  sec_idx_;
     std::unique_ptr<GraphIndexManager>      graph_idx_;
     std::unique_ptr<VectorIndexManager>     vec_idx_;
@@ -305,6 +315,7 @@ TEST_F(NamedSavepointTest, RollbackToSavepoint_UnknownName_ReturnsError) {
     auto txn = mgr_->begin();
     auto st = txn.rollbackToSavepoint("nonexistent");
     EXPECT_FALSE(st.ok);
+    EXPECT_FALSE(txn.rollbackToSavepoint("").ok);
     txn.rollback();
 }
 
@@ -342,6 +353,107 @@ TEST_F(NamedSavepointTest, RollbackToSavepoint_AllSavepointsRemoved) {
     txn.rollback();
 }
 
+TEST_F(NamedSavepointTest, AnonymousRollbackKeepsNamedStackAligned) {
+    auto txn = mgr_->begin();
+    ASSERT_TRUE(txn.createSavepoint("named").ok);
+    ASSERT_TRUE(txn.setSavePoint().ok);
+    ASSERT_TRUE(txn.putEntity("users", makeEntity("mixed-a", "staged")).ok);
+
+    EXPECT_TRUE(txn.rollbackToSavePoint().ok);
+    EXPECT_TRUE(txn.hasSavepoint("named"));
+    EXPECT_EQ(txn.getSavepoints(), std::vector<std::string>{"named"});
+    EXPECT_TRUE(txn.rollbackToSavepoint("named").ok);
+    EXPECT_TRUE(txn.getSavepoints().empty());
+    ASSERT_TRUE(txn.commit().ok);
+    EXPECT_FALSE(db_->get("entity:users:mixed-a").has_value());
+}
+
+TEST_F(NamedSavepointTest, NamedPopKeepsOlderAnonymousStackAligned) {
+    auto txn = mgr_->begin();
+    ASSERT_TRUE(txn.setSavePoint().ok);
+    ASSERT_TRUE(txn.createSavepoint("named").ok);
+    ASSERT_TRUE(txn.putEntity("users", makeEntity("mixed-b", "staged")).ok);
+
+    EXPECT_TRUE(txn.popSavePoint().ok);
+    EXPECT_FALSE(txn.hasSavepoint("named"));
+    EXPECT_TRUE(txn.getSavepoints().empty());
+    EXPECT_TRUE(txn.rollbackToSavePoint().ok);
+    ASSERT_TRUE(txn.commit().ok);
+    EXPECT_FALSE(db_->get("entity:users:mixed-b").has_value());
+}
+
+TEST_F(NamedSavepointTest, RollbackRestoresRepeatedEntityWritesAndWriteSet) {
+    auto txn = mgr_->begin();
+    const auto original = makeEntity("repeated", "before");
+    ASSERT_TRUE(txn.putEntity("users", original).ok);
+    ASSERT_TRUE(txn.createSavepoint("sp").ok);
+    ASSERT_TRUE(txn.putEntity("users", makeEntity("repeated", "after-1")).ok);
+    ASSERT_TRUE(txn.putEntity("users", makeEntity("repeated", "after-2")).ok);
+    ASSERT_EQ(txn.explain().write_set.size(), 3u);
+
+    EXPECT_TRUE(txn.rollbackToSavepoint("sp").ok);
+    EXPECT_EQ(txn.explain().write_set.size(), 1u);
+    ASSERT_TRUE(txn.commit().ok);
+    const auto stored = db_->get("entity:users:repeated");
+    ASSERT_TRUE(stored.has_value());
+    EXPECT_EQ(*stored, original.serialize());
+}
+
+TEST_F(NamedSavepointTest, RollbackRestoresHistoryAndPersistsAcrossReopen) {
+    auto history = std::make_shared<HistoryManager>(db_);
+    mgr_->setHistoryManager(history.get());
+
+    const auto original = makeEntity("history-savepoint", "before");
+    {
+        auto txn = mgr_->begin();
+        ASSERT_TRUE(txn.putEntity("users", original).ok);
+        ASSERT_TRUE(txn.createSavepoint("sp").ok);
+        ASSERT_TRUE(txn.putEntity("users", makeEntity("history-savepoint", "after")).ok);
+        ASSERT_TRUE(txn.rollbackToSavepoint("sp").ok);
+        ASSERT_TRUE(txn.commit().ok);
+    }
+
+    const std::string live_key = "entity:users:history-savepoint";
+    auto versions = history->listVersions(live_key);
+    ASSERT_EQ(versions.size(), 1u);
+    EXPECT_EQ(versions.front().value, original.serialize());
+
+    db_->close();
+    ASSERT_TRUE(db_->open());
+    const auto stored = db_->get(live_key);
+    ASSERT_TRUE(stored.has_value());
+    EXPECT_EQ(*stored, original.serialize());
+
+    versions = history->listVersions(live_key);
+    ASSERT_EQ(versions.size(), 1u);
+    EXPECT_EQ(versions.front().value, original.serialize());
+    mgr_->setHistoryManager(nullptr);
+}
+
+TEST_F(NamedSavepointTest, RollbackRestoresReadOnlyEligibility) {
+    auto txn = mgr_->begin();
+    ASSERT_TRUE(txn.createSavepoint("sp").ok);
+    ASSERT_TRUE(txn.putEntity("users", makeEntity("readonly", "temporary")).ok);
+    ASSERT_TRUE(txn.rollbackToSavepoint("sp").ok);
+
+    EXPECT_TRUE(txn.setReadOnly().ok);
+    ASSERT_TRUE(txn.commit().ok);
+    EXPECT_FALSE(db_->get("entity:users:readonly").has_value());
+}
+
+TEST_F(NamedSavepointTest, ReleasingNamedSavepointRemovesNewerAnonymousEntries) {
+    auto txn = mgr_->begin();
+    ASSERT_TRUE(txn.createSavepoint("outer").ok);
+    ASSERT_TRUE(txn.setSavePoint().ok);
+    ASSERT_TRUE(txn.createSavepoint("inner").ok);
+    ASSERT_TRUE(txn.putEntity("users", makeEntity("released", "kept")).ok);
+
+    EXPECT_TRUE(txn.releaseSavepoint("outer").ok);
+    EXPECT_TRUE(txn.getSavepoints().empty());
+    ASSERT_TRUE(txn.commit().ok);
+    EXPECT_TRUE(db_->get("entity:users:released").has_value());
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // releaseSavepoint
 // ─────────────────────────────────────────────────────────────────────────────
@@ -350,6 +462,7 @@ TEST_F(NamedSavepointTest, ReleaseSavepoint_UnknownName_ReturnsError) {
     auto txn = mgr_->begin();
     auto st = txn.releaseSavepoint("ghost");
     EXPECT_FALSE(st.ok);
+    EXPECT_FALSE(txn.releaseSavepoint("").ok);
     txn.rollback();
 }
 
@@ -383,10 +496,10 @@ TEST_F(NamedSavepointTest, OperationsOnFinishedTransaction_ReturnError) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SAGA integration: steps added after savepoint are trimmed on rollback
+// SAGA compensations remain transaction-scoped across local savepoint rollback.
 // ─────────────────────────────────────────────────────────────────────────────
 
-TEST_F(NamedSavepointTest, RollbackToSavepoint_TrimsSagaSteps) {
+TEST_F(NamedSavepointTest, RollbackToSavepointPreservesSagaCompensations) {
     auto txn = mgr_->begin();
 
     // Add a SAGA step before the savepoint
@@ -401,14 +514,14 @@ TEST_F(NamedSavepointTest, RollbackToSavepoint_TrimsSagaSteps) {
 
     EXPECT_EQ(txn.getSaga().stepCount(), 2u);
 
-    // Rollback to savepoint: step added after savepoint must be trimmed
+    // Rolling back local RocksDB state does not discard external compensations.
     EXPECT_TRUE(txn.rollbackToSavepoint("sp").ok);
-    EXPECT_EQ(txn.getSaga().stepCount(), 1u);
+    EXPECT_EQ(txn.getSaga().stepCount(), 2u);
 
-    // Full rollback executes only the remaining (before) step
+    // Full rollback executes every still-registered transaction compensation.
     txn.rollback();
     EXPECT_EQ(compensated_before, 1);
-    EXPECT_EQ(compensated_after,  0); // was trimmed, must NOT execute
+    EXPECT_EQ(compensated_after,  1);
 }
 
 TEST_F(NamedSavepointTest, ReleaseSavepoint_PreservesSagaSteps) {
@@ -431,7 +544,7 @@ TEST_F(NamedSavepointTest, ReleaseSavepoint_PreservesSagaSteps) {
     EXPECT_EQ(compensated, 2); // both steps compensated
 }
 
-TEST_F(NamedSavepointTest, RollbackToSavepoint_MultipleSagaStepsTrimmed) {
+TEST_F(NamedSavepointTest, RollbackToSavepointPreservesMultipleSagaSteps) {
     auto txn = mgr_->begin();
 
     int before_count = 0;
@@ -449,11 +562,29 @@ TEST_F(NamedSavepointTest, RollbackToSavepoint_MultipleSagaStepsTrimmed) {
     EXPECT_EQ(txn.getSaga().stepCount(), 5u);
 
     EXPECT_TRUE(txn.rollbackToSavepoint("sp").ok);
-    EXPECT_EQ(txn.getSaga().stepCount(), 2u);
+    EXPECT_EQ(txn.getSaga().stepCount(), 5u);
 
     txn.rollback();
     EXPECT_EQ(before_count, 2);
-    EXPECT_EQ(after_count,  0);
+    EXPECT_EQ(after_count,  3);
+}
+
+TEST_F(NamedSavepointTest, RollbackToSavepointRetainsFailingSagaCompensation) {
+    auto txn = mgr_->begin();
+    bool compensation_attempted = false;
+    ASSERT_TRUE(txn.createSavepoint("sp").ok);
+    txn.getSaga().addStep("external-effect", [&compensation_attempted]() {
+        compensation_attempted = true;
+        throw std::runtime_error("compensation failed");
+    });
+
+    ASSERT_TRUE(txn.rollbackToSavepoint("sp").ok);
+    EXPECT_EQ(txn.getSaga().stepCount(), 1u);
+
+    txn.rollback();
+    EXPECT_TRUE(compensation_attempted);
+    EXPECT_EQ(txn.getSaga().getMetrics().failed_compensations, 1u);
+    EXPECT_FALSE(txn.getSaga().isFullyCompensated());
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

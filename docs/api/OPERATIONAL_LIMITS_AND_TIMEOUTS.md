@@ -1,8 +1,39 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-08-03"
+Last Updated: "2026-12-04"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot; OpenAI API assistant"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+Source_Level: "level4"
+SOT_Domain: "module-behavior"
+Canonical_References:
+  - "../../src/server/API.md"
+  - "../../src/server/ARCHITECTURE.md"
+  - "../../src/server/ROADMAP.md"
+  - "../../include/server/http_server.h"
+  - "../../src/server/http_server.cpp"
+  - "../../src/server/http2_session.cpp"
+  - "../../src/server/http3_session.cpp"
+  - "../../tests/chaos/test_chaos_network.cpp"
+  - "../../tests/network/test_http2_protocol.cpp"
+  - "../../tests/network/test_http3_protocol.cpp"
+  - "../../cmake/features/NetworkFeatures.cmake"
+  - "../../cmake/EditionMatrix.cmake"
+  - "../../src/main_server.cpp"
+  - "../../config/config.yaml"
+  - "../../vcpkg_installed/x64-windows/include/boost/beast/http/basic_parser.hpp"
+Related_Milestone: "DOC-WEEKLY-2026-W49"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # ThemisDB API Operational Limits and Timeouts
 
-**Version:** v2.4.0-rc1  
-**Last Updated:** 2026-08-03  
-**Status:** 🟢 PRODUCTION-READY (GA Phase 6)  
+**Version:** source-trace update
 **Document Owner:** Platform Engineering  
 **Review Frequency:** Quarterly  
 
@@ -10,9 +41,7 @@
 
 ## Overview
 
-This document specifies operational limits, timeout thresholds, resource constraints, and failure behavior for ThemisDB's public APIs across critical modules: **server**, **llm**, and **sharding**. These limits are enforced at GA release and govern production behavior.
-
-All values are measured under standard operational conditions (Linux/x86_64, 64 GB RAM, 16 vCPU, local SSD).
+This document summarizes operational limits and timeout behavior across ThemisDB APIs. Values in the HTTP listener section below are source-derived and are not measurements or claims about a deployed environment. Other module limits require verification against their owning sources before operational use.
 
 ---
 
@@ -20,17 +49,27 @@ All values are measured under standard operational conditions (Linux/x86_64, 64 
 
 ### 1.1 HTTP/REST API Limits
 
-| Limit | Value | Enforced By | Failure Mode |
-|-------|-------|------------|--------------|
-| **Max concurrent connections** | 10,000 | TCP listen backlog + SO_REUSEADDR | HTTP 503 Service Unavailable; new clients rejected at accept() |
-| **Max request body size** | 256 MB | `HttpServer::Config::max_body_bytes` | HTTP 413 Payload Too Large; connection closed after response |
-| **Max URL path length** | 8 KB | HTTP spec RFC 3986 | HTTP 414 URI Too Long; connection kept alive |
-| **Max header size per request** | 32 KB | `HttpServer::Config::max_header_bytes` | HTTP 431 Request Header Fields Too Large; connection closed |
-| **Total headers per request** | 100 headers | Header parsing loop limit | HTTP 400 Bad Request; connection kept alive |
-| **Request timeout (idle)** | 60 seconds | `HttpServer::Config::request_timeout_sec` | HTTP 408 Request Timeout; connection closed after sending response |
-| **Response timeout (write)** | 30 seconds | Socket write with select/epoll | HTTP 500 Internal Server Error + async error log + connection closed |
-| **Keep-Alive max requests per connection** | 1,000 | `HttpServer::Config::keepalive_max_requests` | Connection closed gracefully after 1000 requests |
-| **Keep-Alive timeout (idle between requests)** | 10 seconds | Epoll timeout on idle read | Connection closed silently (no error sent) |
+| Limit / boundary | Source-derived value or behavior | Enforcement point | Failure / evidence |
+|---|---|---|---|
+| Application request-body cap | Default 10 MiB (`max_request_size_mb`); `THEMIS_MAX_BODY_BYTES` overrides; zero disables this route check | `routeRequest()`, after the complete body has been read | 413 only if the request reaches the route check and exceeds the cap |
+| HTTP/1 parser body limit | Beast parser default is about 1 MiB; the session does not set `body_limit()` | During `async_read`, before route checks | Parser read failure is logged and the connection closes without a mapped HTTP status; the 10 MiB application 413 may not run |
+| Application header check | Default 8192 bytes, checked after parsing | `routeRequest()`, after request read | 431 only if parsing reaches the route check |
+| HTTP/1 parser header limit | Beast parser default is 8192 bytes; the session does not set `header_limit()` | During `async_read`, before route checks | Parser failures are logged and the connection closes without a mapped HTTP status |
+| HTTP/2 and HTTP/3 request bodies | DATA is accumulated per stream and copied into a complete request at dispatch; no early application cap or aggregate body budget is established | Generic route checks follow full stream-body accumulation; HTTP/2 CDC also has a direct path | No intake-time memory bound is established by the current application checks; nghttp2 auto window updates are disabled and the effect of no located consume/update call is unverified |
+| Request read timeout | HTTP/1 default 30 seconds; HTTP/2 uses the live request timeout and closes the connection on read timeout; HTTP/3 expiry outcome is not established | Protocol session read/expiry paths | HTTP/1 sends 408 and closes; HTTP/2 closes the connection; HTTP/3 requires runtime verification |
+
+`src/main_server.cpp` does not load the sample YAML body/header, request-timeout,
+or maximum-connection fields into this HTTP server configuration. The sample
+values that coincide with defaults are not evidence that YAML changes are
+effective. No effective maximum concurrent-connection value or 414/431 parser
+response contract was established by this trace. The HTTP/1 route-level 431 is
+distinct from parser rejection before routing.
+
+No live parser, slow-client, oversize-transport, or multiplexed-stream test was
+run. Existing chaos cases check arithmetic/defaults; HTTP/2/3 tests cover
+constants or stubs. HTTP/2/3 options default OFF, and HTTP/3 is forbidden in
+Minimal and Military editions. See the [server body-limit task](../../src/server/ROADMAP.md#in-progress)
+for required runtime acceptance evidence.
 
 ### 1.2 Graceful Shutdown Limits
 
@@ -248,32 +287,15 @@ for attempt in 1..max_attempts:
 
 ## 6. Configuration & Tuning
 
-### 6.1 Server Configuration Example
+### 6.1 HTTP Listener Configuration Scope
 
-```yaml
-server:
-  port: 9200
-  # HTTP limits
-  max_concurrent_connections: 10000
-  max_body_bytes: 268435456  # 256 MB
-  max_header_bytes: 32768    # 32 KB
-  request_timeout_sec: 60
-  response_timeout_sec: 30
-  keepalive_max_requests: 1000
-  keepalive_timeout_sec: 10
-  
-  # Graceful shutdown
-  shutdown_timeout_sec: 30
-  
-  # Query limits
-  max_query_time_sec: 300
-  max_result_size_bytes: 104857600  # 100 MB
-  
-  # Rate limiting
-  global_rate_limit_rps: 100000
-  per_principal_rate_limit_rps: 10000
-  per_ip_rate_limit_rps: 5000
-```
+Do not use the former `server.*` example as an effective HTTP listener
+configuration. The main-server parser does not load the sample YAML fields for
+body/header limits, request timeouts, or maximum connections into
+`HttpServer::Config`. The application body cap is controlled by its 10 MiB
+default and `THEMIS_MAX_BODY_BYTES`; the HTTP/1 parser retains its own defaults
+even when the application check is disabled. See the source-backed limits in
+[§1.1](#11-httprest-api-limits).
 
 ### 6.2 LLM Configuration Example
 

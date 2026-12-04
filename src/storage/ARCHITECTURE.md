@@ -15,6 +15,7 @@ Canonical_References:
   - "API.md"
   - "../../include/storage/storage_engine.h"
   - "../../include/storage/rocksdb_wrapper.h"
+  - "../../include/storage/key_schema.h"
   - "../../include/storage/mvcc_store.h"
   - "../main_server.cpp"
   - "../../include/storage/wal_storage.h"
@@ -32,7 +33,7 @@ Exact model backend not verifiable from final document text alone.
 
 ## Scope, boundaries, and ownership
 
-`src/storage/` owns durable data access and storage lifecycle, the RocksDB wrapper, versioned record storage, storage WAL facilities, blob backends, and storage maintenance/recovery components. Callers supply domain operations and may inject dependencies; query planning, client transport, and key lifecycle are not storage responsibilities.
+`src/storage/` owns durable data access and storage lifecycle, the RocksDB wrapper, versioned record storage, storage WAL facilities, blob backends, storage maintenance/recovery components, and the canonical storage-key grammar. Callers supply domain operations and may inject dependencies; query planning, client transport, and domain-level identity are not storage responsibilities.
 
 ## Provider / consumer boundary
 
@@ -53,6 +54,7 @@ pass-through layers; see [ROADMAP.md](ROADMAP.md) and the
 | Component | Public interface | Source-backed responsibility |
 |---|---|---|
 | Engine and backend | [`StorageEngine`](../../include/storage/storage_engine.h), [`RocksDBWrapper`](../../include/storage/rocksdb_wrapper.h) | Storage orchestration and the RocksDB-facing operations used by consumers. |
+| Key encoding | [`KeySchema`](../../include/storage/key_schema.h), [`key_schema.cpp`](key_schema.cpp) | Constructs storage keys and extracts key components; this is a direct format helper, not a RocksDB or index-manager wrapper. |
 | Versions and history | [`MVCCStore`](../../include/storage/mvcc_store.h), [`HistoryManager`](../../include/storage/history_manager.h) | Versioned keys, timestamp-based reads, version history, and cleanup surfaces. |
 | Log and recovery | [`WALStorage`](../../include/storage/wal_storage.h), [`BackupManager`](../../include/storage/backup_manager.h), [`PITRManager`](../../include/storage/pitr_manager.h) | Append/replay, backup, and point-in-time recovery operations. |
 | Blob and maintenance | [`BlobStorageManager`](../../include/storage/blob_storage_manager.h), [`TieredStorage`](../../include/storage/tiered_storage.h), [`CompactionManager`](../../include/storage/compaction_manager.h) | Optional blob backends, tier placement, and compaction/maintenance controls. |
@@ -92,6 +94,26 @@ is another frontend to the wrapper, not a mandatory intermediary for these
 consumers. The entity HTTP route is dispatched by `HttpServer` to
 `EntityApiHandler`; see the [server architecture](../server/ARCHITECTURE.md).
 The separate `WALStorage` API is not implied by this path.
+
+`KeySchema` owns the shared key-format helper without adding another storage
+wrapper. Current relational writes use `rel:<table>:<pk>`, and vector-index
+paths use `vec:<object>:<pk>`. The public helper also formats `doc:` keys, but
+no production document writer was found in `src/`; `QueryEngine::listCollections()`
+reading a `doc:` prefix is not proof of a writer. `parseKeyType()` currently
+classifies every unrecognized key as `DOCUMENT`, and `extractPrimaryKey()`
+returns a separatorless key unchanged; the header, implementation and test
+preserve these legacy behaviors. They are tracked for removal, without a
+runtime dual-read fallback, in
+[`STO-KEY-01`](ROADMAP.md).
+The single-entity HTTP transaction path additionally stages an OCC record at
+`entity:<table>:<pk>` and writes the query-facing `rel:<table>:<pk>` value plus
+secondary indexes in the same RocksDB transaction. TransactionManager reads
+the former; entity GET and QueryEngine hydration read the latter. This
+dual-record behavior is specific to the transaction path and is not implied
+for direct, batch or raw-key import writers.
+Metadata discovery currently treats the first segment of `rel:<table>:<pk>`
+as a table name and its fixtures use bare `<table>:<pk>` keys; the correction
+is owned by [`META-CONTRACT-01`](../metadata/ROADMAP.md#meta-contract-01-keyspace-bound-discovery).
 
 The wrapper owns lifecycle, transactions and backend configuration, so its
 existence alone is not redundant. Its ordinary `get` overloads collapse a
@@ -137,14 +159,20 @@ Configuration wiring and the durability contract are tracked in the
 
 `WriteBatchWrapper::commit` delegates to `commitBatch`, and
 `WriteBatchWithIndexWrapper::commit` calls `DB::Write` directly; both use the
-wrapper's shared `write_options_`. This includes the normal
-`SecondaryIndexManager::put()` and `erase()` paths used by HTTP entity PUT and
-DELETE, which are batch writes rather than `TransactionWrapper` transactions.
-Per-write sync is
-controlled by `force_sync_on_write`; `wal_bytes_per_sync` configures periodic
-WAL syncing and is not equivalent to syncing every acknowledged write. A
-successful batch return therefore establishes RocksDB write success under the
-selected options, not by itself power-loss durability.
+wrapper's shared `write_options_`. They remain in use for direct
+`SecondaryIndexManager::put/erase` callers and the HTTP multi-operation batch.
+Single HTTP entity PUT/DELETE now use `TransactionManager` and
+`TransactionWrapper`; their OCC/entity record, relational record and index
+updates are staged in one transaction. `POST /v2/documents` bypasses both
+paths and calls `RocksDBWrapper::put` with its raw import key. The HTTP
+multi-operation batch updates the relational record and indexes through
+`WriteBatchWrapper`, but does not advance the transaction-owned entity record
+or OCC marker; interleaving those writers can leave version reads stale.
+Per-write sync is controlled by `force_sync_on_write`; `wal_bytes_per_sync`
+configures periodic WAL syncing and is not equivalent to syncing every
+acknowledged write. A successful batch or transaction return therefore
+establishes RocksDB write success under the selected options, not by itself
+power-loss durability.
 
 `TransactionWrapper::get` similarly collapses NotFound and read errors;
 `getChecked` distinguishes them. The transaction wrapper also borrows its
@@ -161,8 +189,9 @@ confirmed. A non-OK RocksDB rollback status leaves the wrapper in
 `RollbackPending`: ordinary operations are disabled and callers may retry
 rollback. A prepared-transaction WAL fault fixture is not currently established
 in this build, so the low-level retry remains source-confirmed but not runtime
-verified. Manager-owned sessions
-still do not expose a retry after uncertain cleanup, and direct-value
+verified. Manager-owned sessions retain the rollback decision and permit a
+later retry. Rollback retries now ask RocksDB to resume writes first; this
+change has not yet been rerun against the injected WAL error. Direct-value
 transactions from `TransactionManager::begin()` remain outside manager
 counter/recovery publication; see the [transaction roadmap](../transaction/ROADMAP.md).
 

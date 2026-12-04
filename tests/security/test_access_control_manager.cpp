@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "security/access_control.h"
 #include "security/access_control_manager.h"
 #include "server/auth_middleware.h"
 #include <fstream>
@@ -401,22 +402,92 @@ TEST_F(AccessControlManagerTest, ABACDisabledByDefault) {
     EXPECT_TRUE(decision.granted);
 }
 
-TEST_F(AccessControlManagerTest, ABACAllowsWhenNoPoliciesDefined) {
+TEST_F(AccessControlManagerTest, ABACMissingAndEmptyPolicyDeny) {
     AccessControlConfig config;
     config.rbac_config_path = rbac_config_path_.string();
     config.user_role_store_path = user_roles_path_.string();
     config.enable_abac = true; // ABAC enabled but no policies loaded
+    config.abac_policy_path = (temp_dir_ / "missing-abac-policy.json").string();
 
     AccessControlManager acm(config);
     acm.initialize();
 
-    // When ABAC is enabled but no policies are defined, PolicyEngine defaults to allow
+    // Missing policy input leaves an empty set, which must fail closed.
+    SecurityContext ctx;
+    ctx.user_id = "admin@test.com";
+    ctx.roles = {"admin"};
+
+    auto decision = acm.authorize(ctx, "data", "write");
+    EXPECT_FALSE(decision.granted);
+    EXPECT_NE(decision.reason.find("no_policies_fail_closed"), std::string::npos);
+
+    const auto empty_policy_path = temp_dir_ / "empty-abac-policy.json";
+    std::ofstream empty_policy_file(empty_policy_path);
+    ASSERT_TRUE(empty_policy_file.is_open());
+    empty_policy_file << "[]";
+    empty_policy_file.close();
+
+    config.abac_policy_path = empty_policy_path.string();
+    AccessControlManager empty_acm(config);
+    ASSERT_TRUE(empty_acm.initialize());
+
+    const auto empty_policy_decision = empty_acm.authorize(ctx, "data", "write");
+    EXPECT_FALSE(empty_policy_decision.granted);
+    EXPECT_NE(empty_policy_decision.reason.find("no_policies_fail_closed"),
+              std::string::npos);
+}
+
+TEST_F(AccessControlManagerTest, ABACExplicitAllowPolicyGrantsAuthorizedRequest) {
+    AccessControlConfig config;
+    config.rbac_config_path = rbac_config_path_.string();
+    config.user_role_store_path = user_roles_path_.string();
+    config.enable_abac = true;
+
+    AccessControlManager acm(config);
+    ASSERT_TRUE(acm.initialize());
+
+    PolicyEngine::Policy policy;
+    policy.id = "explicit-allow";
+    policy.subjects = {"admin@test.com"};
+    policy.actions = {"write"};
+    policy.resources = {"data"};
+    policy.effect_allow = true;
+    acm.addABACPolicy(policy);
+
     SecurityContext ctx;
     ctx.user_id = "admin@test.com";
     ctx.roles = {"admin"};
 
     auto decision = acm.authorize(ctx, "data", "write");
     EXPECT_TRUE(decision.granted);
+    EXPECT_EQ(decision.reason, "Permission granted via RBAC");
+}
+
+TEST_F(AccessControlManagerTest, AccessControlABACRequiresExplicitPolicy) {
+    AccessControl::Config config;
+    config.abac_config.enable_abac = true;
+    config.audit_config.enable_audit_logging = false;
+
+    AccessControl access_control(config);
+    AccessControl::AuthorizationContext context;
+    context.user_id = "admin@test.com";
+    context.roles = {"admin"};
+    context.resource = "data";
+    context.action = "write";
+
+    ASSERT_TRUE(access_control.getRBAC().checkPermission(
+        context.roles, context.resource, context.action));
+    EXPECT_FALSE(access_control.authorize(context));
+
+    PolicyEngine::Policy policy;
+    policy.id = "explicit-allow";
+    policy.subjects = {"admin@test.com"};
+    policy.actions = {"write"};
+    policy.resources = {"data"};
+    policy.effect_allow = true;
+    access_control.addABACPolicy(policy);
+
+    EXPECT_TRUE(access_control.authorize(context));
 }
 
 TEST_F(AccessControlManagerTest, ABACDeniesWhenIPNotInAllowedRange) {
@@ -476,6 +547,75 @@ TEST_F(AccessControlManagerTest, ABACAllowsWhenConditionsMatch) {
     // RBAC allows (admin role), ABAC also allows (matching IP)
     auto decision = acm.authorize(ctx, "data", "write");
     EXPECT_TRUE(decision.granted);
+}
+
+class UnavailablePolicyEvaluator final : public PolicyEngine::IPolicyEvaluator {
+public:
+    std::optional<PolicyEngine::Decision> evaluate(
+        const std::string&,
+        const std::string&,
+        const std::string&,
+        const std::optional<std::string>&,
+        const std::optional<std::string>&) const override {
+        return std::nullopt;
+    }
+};
+
+TEST_F(AccessControlManagerTest, ABACProviderFailureDeniesFailClosed) {
+    AccessControlConfig config;
+    config.rbac_config_path = rbac_config_path_.string();
+    config.user_role_store_path = user_roles_path_.string();
+    config.enable_abac = true;
+
+    AccessControlManager acm(config);
+    ASSERT_TRUE(acm.initialize());
+
+    UnavailablePolicyEvaluator provider;
+    acm.getABACEngine().setOpaEvaluator(&provider);
+
+    SecurityContext ctx;
+    ctx.user_id = "admin@test.com";
+    ctx.roles = {"admin"};
+
+    auto decision = acm.authorize(ctx, "data", "write");
+    EXPECT_FALSE(decision.granted);
+    EXPECT_NE(decision.reason.find("no_policies_fail_closed"), std::string::npos);
+    EXPECT_EQ(acm.getABACEngine().getMetrics().opa_fallback_total.load(), 1u);
+}
+
+class ThrowingPolicyEvaluator final : public PolicyEngine::IPolicyEvaluator {
+public:
+    std::optional<PolicyEngine::Decision> evaluate(
+        const std::string&,
+        const std::string&,
+        const std::string&,
+        const std::optional<std::string>&,
+        const std::optional<std::string>&) const override {
+        throw std::runtime_error("policy provider unavailable");
+    }
+};
+
+TEST_F(AccessControlManagerTest, ABACProviderExceptionDeniesFailClosed) {
+    AccessControlConfig config;
+    config.rbac_config_path = rbac_config_path_.string();
+    config.user_role_store_path = user_roles_path_.string();
+    config.enable_abac = true;
+    config.failure_mode = AuthorizationFailureMode::AllowOnErrorExplicit;
+    config.fail_open_reason = "provider errors must not be allowed";
+
+    AccessControlManager acm(config);
+    ASSERT_TRUE(acm.initialize());
+
+    ThrowingPolicyEvaluator provider;
+    acm.getABACEngine().setOpaEvaluator(&provider);
+
+    SecurityContext ctx;
+    ctx.user_id = "admin@test.com";
+    ctx.roles = {"admin"};
+
+    auto decision = acm.authorize(ctx, "data", "write");
+    EXPECT_FALSE(decision.granted);
+    EXPECT_NE(decision.reason.find("provider failure"), std::string::npos);
 }
 
 TEST_F(AccessControlManagerTest, ABACUserAgentCondition) {
@@ -547,9 +687,10 @@ TEST_F(AccessControlManagerTest, ABACRemovePolicy) {
     // Remove the ABAC policy
     EXPECT_TRUE(acm.removeABACPolicy("restrict-ip"));
 
-    // Now ABAC has no policies -> default allow, so RBAC decision stands
+    // Removing the final policy restores strict empty-policy denial.
     auto d2 = acm.authorize(ctx, "data", "write");
-    EXPECT_TRUE(d2.granted);
+    EXPECT_FALSE(d2.granted);
+    EXPECT_NE(d2.reason.find("no_policies_fail_closed"), std::string::npos);
 }
 
 TEST_F(AccessControlManagerTest, ABACDoesNotAffectRBACDeny) {

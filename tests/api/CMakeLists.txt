@@ -10,11 +10,12 @@ foreach(_src IN LISTS API_MODULE_TEST_SOURCES)
     set(_ctest "${_stem}_api_FocusedTests")
     set(_labels api)
 
-    if(_stem STREQUAL "test_api_grpc_search_cancellation")
+    if(_stem STREQUAL "test_api_grpc_search_cancellation" OR
+       _stem STREQUAL "test_api_grpc_batch_transaction")
         if(NOT THEMIS_ENABLE_GRPC OR
-           NOT TARGET themis_api_proto OR
-           NOT TARGET gRPC::grpc++)
-            message(STATUS "Skipping gRPC search cancellation tests: gRPC/protobuf targets unavailable")
+           NOT TARGET gRPC::grpc++ OR
+           (NOT TARGET themis_api_proto AND NOT TARGET themis_network))
+            message(STATUS "Skipping ${_stem}: gRPC/protobuf targets unavailable")
             continue()
         endif()
     endif()
@@ -24,20 +25,24 @@ foreach(_src IN LISTS API_MODULE_TEST_SOURCES)
     endif()
 
     add_executable(${_target} "${_src}")
-    if(_stem STREQUAL "test_api_grpc_search_cancellation")
+    if(_stem STREQUAL "test_api_grpc_search_cancellation" OR
+       _stem STREQUAL "test_api_grpc_batch_transaction")
         target_sources(${_target} PRIVATE
             ${THEMIS_ROOT_DIR}/src/api/themisdb_grpc_service.cpp
             ${THEMIS_ROOT_DIR}/src/utils/logger.cpp
         )
-        target_link_libraries(${_target} PRIVATE
-            themis_api_proto
-            gRPC::grpc++
-        )
+        target_link_libraries(${_target} PRIVATE gRPC::grpc++)
+        if(TARGET themis_api_proto)
+            target_link_libraries(${_target} PRIVATE themis_api_proto)
+            add_dependencies(${_target} themis_api_proto)
+        else()
+            target_link_libraries(${_target} PRIVATE themis_network)
+            add_dependencies(${_target} themis_network)
+        endif()
         target_include_directories(${_target} PRIVATE
             ${CMAKE_BINARY_DIR}/proto_generated
         )
         target_compile_definitions(${_target} PRIVATE THEMIS_ENABLE_GRPC)
-        add_dependencies(${_target} themis_api_proto)
     endif()
     if(_stem STREQUAL "test_api_grpc_server")
         target_sources(${_target} PRIVATE

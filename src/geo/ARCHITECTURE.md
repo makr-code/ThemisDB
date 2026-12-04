@@ -1,13 +1,15 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-02-24"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Team"
+Source_Level: "L1"
+SOT_Domain: "module-behavior"
 ---
 
 # Architecture — Geo Module
@@ -15,7 +17,7 @@ Human_Author: "ThemisDB Team"
 <!-- Status: current | validated: 2026-10-31 -->
 <!-- Links: README.md · API.md · IMPLEMENTATION.md · ROADMAP.md -->
 
-## Scope and ownership
+## Kontext
 
 The public declarations live under `include/geo/`
 (with shared geometry representations under
@@ -29,7 +31,7 @@ This is a map of component ownership, not a claim that every operation passes
 through one common query pipeline or has identical limits and fallback behavior.
 Use the individual header and implementation for operation-specific guarantees.
 
-## Runtime components
+## Komponenten
 
 | Component | Representative public surface | Role |
 |---|---|---|
@@ -42,7 +44,7 @@ These are API groupings; the headers do not imply shared storage ownership.
 `GeoRTree` owns its in-memory index, while persistent document access and
 request authorization belong to the owning integration.
 
-## Build and dispatch flow
+## Datenfluss
 
 The default integrated build uses the geo implementation under
 `src/geo/`. The parent CMake also supports
@@ -71,7 +73,48 @@ on the CPU; its implementation documents the missing GPU dispatch integration.
 Do not describe the separate CUDA kernel or `GpuKernelDispatcher` formula
 parameter as evidence that this method executes Vincenty on a GPU.
 
-## Integration and failure boundaries
+CPU and GPU backend instances are process-global statics in
+[`cpu_backend.cpp`](./cpu_backend.cpp#L1288-L1325) and
+[`gpu_backend_stub.cpp`](./gpu_backend_stub.cpp#L1368-L1384). CMake source
+selection and `THEMIS_GEO`/CUDA flags establish build inclusion, not that a
+particular request uses a GPU backend; routing is caller- and operation-
+specific.
+
+## Schnittstellen
+
+The integrated module provides typed geometry, backend, index, and join
+surfaces listed above. Production consumers are separate and do not share one
+universal geo pipeline: entity writes/deletes invoke `GeoIndexHooks`, AQL
+bounding-box operations reach `SpatialIndexManager::searchIntersects`, AQL
+join branches use `SpatialJoinIterator`, and RPC `geo_query` has its own
+near/intersects/within path. Their differing semantics are detailed under
+[failure boundaries](#fehlerpfade-und-resilienz).
+
+## Sequenz (kritischer Ablauf)
+
+```mermaid
+sequenceDiagram
+    participant Client
+    participant EntityAPI as Entity API
+    participant Hook as GeoIndexHooks
+    participant Sidecar as Spatial index sidecar
+    Client->>EntityAPI: PUT or DELETE entity
+    alt PUT
+        EntityAPI->>EntityAPI: Primary entity write
+        EntityAPI->>Hook: Best-effort sidecar hook
+    else DELETE
+        EntityAPI->>Hook: Best-effort sidecar hook
+    end
+    Hook->>Sidecar: Update or remove spatial sidecar
+    Hook-->>EntityAPI: Success or caught hook error
+    EntityAPI->>EntityAPI: Complete DELETE when applicable
+    EntityAPI-->>Client: Hook error does not fail request
+```
+
+Interpretation: a successful entity request does not prove that the spatial
+sidecar was updated; publication remains an open cross-module contract.
+
+## Fehlerpfade und Resilienz
 
 ### Observed geometry-to-query chains (2026-11-30 source inspection)
 
@@ -82,31 +125,28 @@ manager and chooses a borrowed backend; the entity and query integrations
 own their respective request and result handling.
 
 1. **Entity write/delete to sidecars.** The HTTP server constructs the
-   [manager and selects a backend](../server/http_server.cpp#L523-L555).
-   After `SecondaryIndexManager::put`, the feature-gated
-   [entity PUT](../server/entity_api_handler.cpp#L633-L654) passes the original
-   `blob` string to [`GeoIndexHooks`](../api/geo_index_hooks.cpp#L111-L285) only
-   when a spatial index exists. `geometry` object is GeoJSON, `geometry`
-   string is interpreted as EWKB hex, `geom_blob` is a byte array, and
-   `location`/`geom` may be GeoJSON object or string. The hook computes an
-   MBR and centroid sidecar; it does not persist the generated EWKB. A
-   successful primary write can coexist with a failed or skipped hook.
-   The [HTTP batch path](../server/entity_api_handler.cpp#L1133-L1185)
-   also invokes the non-atomic hook before committing its primary batch.
-   The [delete](../server/entity_api_handler.cpp#L912-L927) attempts the hook
-   before primary erase, reading `entity:<table>:<pk>`; the
-   [hook](../api/geo_index_hooks.cpp#L538-L605) accepts only `geometry` and
-   `geom_blob` and parses JSON. Primary entities in this path instead use
-   [`rel:<table>:<pk>` and serialized `BaseEntity`](../index/secondary_index.cpp#L1879-L1890),
-   via [`KeySchema`](../storage/key_schema.cpp#L23-L31). Thus this delete
-   lookup is not the primary key just written; no tenant field is separately
-   encoded in these keys, so tenant isolation depends on the table/PK supplied
-   by the integration, not on this index key format.
-   The put hook calls `insert`, not `update`, so replacing a geometry does not
-   remove the old sidecar first. The separate atomic hook variants are found
-   in [hook source](../api/geo_index_hooks.cpp#L301-L408) and test callers,
-   not in the traced HTTP path; even `insertBatch` and `removeBatch` mutate
-   the tree before the caller commits ([source](../index/spatial_index.cpp#L786-L931)).
+   [manager and selects a backend](../server/http_server.cpp). Feature-gated
+   entity PUT captures the prior entity JSON through its transaction, commits
+   the entity change, then best-effort removes the old sidecar and inserts from
+   the post-encryption representation. The batch path captures a preimage per
+   operation in its shared transaction and runs the same cleanup/insert
+   sequence only after commit. `geometry` objects are GeoJSON, `geometry`
+   strings are EWKB hex, `geom_blob` is a byte array, and `location`/`geom`
+   accept GeoJSON objects or strings. The hook persists an MBR/centroid
+   sidecar, not the generated EWKB. A missing or unreadable preimage is
+   indistinguishable from an absent entity through `readEntityJson()`, and
+   sidecar writes/removals remain best-effort rather than atomic with the
+   primary entity. A successful entity write can coexist with a stale or
+   missing spatial entry. Protected geometry fields are unavailable to new
+   inserts; updating an existing entity attempts to remove its old sidecar
+   when the preimage can be parsed.
+   HTTP DELETE captures its JSON preimage through the transaction and invokes
+   the delete hook only after commit. The delete hook accepts `geometry`,
+   `geom_blob`, `location`, and `geom`; because the optional preimage does not
+   distinguish absence from read failure, cleanup is not guaranteed. The
+   separate atomic hook variants are not used by the traced HTTP path; even
+   `insertBatch` and `removeBatch` mutate the tree before the caller commits
+   ([source](../index/spatial_index.cpp)).
 
 2. **Persistent MBR to indexed predicate and proximity.** Index config is
    persisted as `spatial_config:<table>`; `geometry_column` is accepted but
@@ -120,13 +160,16 @@ own their respective request and result handling.
    per-PK sidecars, not full geometries. `searchIntersects` optionally reads
    `entity:<table>:<pk>` and only rechecks a JSON `geometry` object; missing
    data, parse errors and unavailable backend leave the candidate accepted
-   ([source](../index/spatial_index.cpp#L1067-L1239)). The Boost backend
+   ([source](../index/spatial_index.cpp#L1200-L1242),
+   [#L1280-L1324](../index/spatial_index.cpp#L1280-L1324)). The Boost backend
    also falls back to MBR for unsupported types or exceptions
-   ([source](../geo/boost_cpu_exact_backend.cpp#L119-L194)).
+   ([source](../geo/boost_cpu_exact_backend.cpp#L108-L239)).
    `searchWithin` filters MBRs, `searchContains` is MBR containment, and
-   [`searchNearby`/`searchKNN`](../index/spatial_index.cpp#L1284-L1511)
+   [`searchNearby`/`searchKNN`](../index/spatial_index.cpp#L1480-L1515)
    rank Haversine distance to the MBR center, not distance to the full
-   geometry. Optional Z is not used by nearby/KNN. The RPC `geo_query`
+   geometry. Their radius/KNN candidate windows use equal degree expansion
+   and do not wrap at the antimeridian. Optional Z is not used by nearby/KNN.
+   The RPC `geo_query`
    [dispatch](../server/rpc/rpc_service_impl.cpp#L3653-L3655) requires an
    index: both `within` and `intersects` call `searchIntersects`; `near`
    builds a latitude-adjusted bbox then filters by MBR-center distance
@@ -151,7 +194,8 @@ own their respective request and result handling.
    PK/geometry vectors ([source](../query/aql_runner.cpp#L65-L128)).
    [`SpatialJoinIterator`](../geo/spatial_join.cpp#L135-L275) borrows both
    vectors for its lifetime, builds an inner in-memory R-tree, expands each
-   outer MBR, then checks Haversine centroid distance in meters. The main
+   outer MBR using metres-as-degrees, then checks Haversine centroid distance
+   in meters. The main
    [runner path](../query/aql_runner.cpp#L408-L452) supplies request stop
    checks and materializes returned pairs; `max_pairs` stops iteration with a
    warning, not a completeness flag in that JSON result. Other statement
@@ -171,6 +215,45 @@ min/max rectangles; the fixed-degree distance expansion does not wrap at the
 antimeridian or adjust longitude for latitude
 ([source](../utils/geo/ewkb.cpp#L126-L134)). Do not infer globally conservative
 distance candidates or an exact geodesic geometry predicate from these paths.
+
+### Distinct caller and validation paths (2026-12-04)
+
+- Entity PUT/DELETE invoke the
+  [PUT hook](../server/entity_api_handler.cpp#L736-L744) and
+  [DELETE hook](../server/entity_api_handler.cpp#L1000-L1011); a hook error does not
+  fail the entity request. `GeoIndexHooks`
+  ([write paths](../api/geo_index_hooks.cpp#L111-L285);
+  [delete paths](../api/geo_index_hooks.cpp#L538-L605)) accept differing
+  geometry fields/encodings and do not enforce one configured
+  `geometry_column`. Branches in the hook do not guarantee consistent support
+  for every encoding at every production caller.
+- AQL bounding-box operations call
+  [`searchIntersects`](../query/query_engine.cpp#L705-L791); AQL join paths use
+  [`SpatialJoinIterator`](../query/aql_runner.cpp#L425-L433),
+  [#L896-L905](../query/aql_runner.cpp#L896-L905), and
+  [#L1150-L1159](../query/aql_runner.cpp#L1150-L1159). RPC
+  [`geo_query`](../server/rpc/rpc_service_impl.cpp#L1600-L1758) has a separate
+  near/intersects/within implementation.
+- The typed GeoJSON validator checks finite WGS84 coordinates and polygon
+  ring closure/winding
+  ([source](./geo_json_geometry.cpp#L45-L51),
+  [#L75-L92](./geo_json_geometry.cpp#L75-L92),
+  [#L188-L217](./geo_json_geometry.cpp#L188-L217)), but is not universal.
+  AQL `ST_GeomFromGeoJSON` checks type/coordinates
+  ([source](../query/let_evaluator.cpp#L793-L824)); EWKB has a separate parser
+  ([source](../utils/geo/ewkb.cpp#L641-L811)). QueryEngine `ST_Within` and
+  `ST_Contains` use MBR semantics
+  ([source](../query/query_engine.cpp#L2615-L2719)); the let evaluator uses a
+  separate ray-cast path whose invalid-geometry errors fail open
+  ([source](../query/let_evaluator.cpp#L659-L790)). Its distance heuristic
+  uses a fixed 59 km/degree approximation for deltas above five degrees
+  ([source](../query/let_evaluator.cpp#L560-L615)); this is not a universal
+  geodesic or metres contract.
+- `SpatialJoinIterator` warns and truncates when `max_pairs` is reached; its
+  centroid/Haversine result is not a complete full-geometry predicate. The
+  Boost exact backend falls back to MBR behavior for unsupported operations
+  or errors, and buffer units are approximate
+  ([source](./boost_cpu_exact_backend.cpp#L108-L239)).
 
 The [geo test registration](../../tests/geo/CMakeLists.txt) and
 [integration test source](../../tests/geo/test_geo_index_integration.cpp)
@@ -215,7 +298,15 @@ the [roadmap](ROADMAP.md).
   path enforces every limit. Trace the concrete call path before treating a
   declared limit as a deployment-wide resource boundary.
 
-## Source references
+## Nicht-Ziele
+
+This architecture does not claim uniform geometry-validation enforcement,
+exact predicates on every caller, complete join results after a pair cap,
+geodesic/metres distance semantics across APIs, GPU execution for every
+operation, or measured runtime performance. The open gaps remain tracked in
+the [module roadmap](ROADMAP.md).
+
+## Verweise
 
 - Build selection: `src/geo/CMakeLists.txt`,
   `cmake/features/GeoFeatures.cmake`, and `cmake/CMakeLists.txt`.

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-11-18"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -25,6 +25,7 @@ The format is based on Keep a Changelog.
 ## [Unreleased]
 
 ### Changed
+- Transactional gRPC `BatchWrite` now aborts the whole caller-owned transaction on the first failed item; successful counts report staged operations, and failed batches return zero counts after confirmed rollback.
 - `OtlpExporter` now rejects zero queue/batch sizes, non-positive flush intervals, timeouts outside 1–60000 ms, retry counts outside 0–10, and initial back-off outside 1–30000 ms. Invalid configurations fail during construction instead of reaching unsafe queueing or unbounded retry timing.
 - OTLP retry back-off now saturates at 30000 ms to avoid signed overflow and keep each wait bounded.
 

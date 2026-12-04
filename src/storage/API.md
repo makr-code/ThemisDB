@@ -14,7 +14,7 @@ Exact model backend not verifiable from final document text alone.
 
 Source level: 1
 SOT domain: api-contract
-Canonical references: `include/storage/base_entity.h`, `src/storage/base_entity.cpp`, `include/storage/storage_engine.h`, `include/storage/mvcc_store.h`, `include/storage/wal_storage.h`, `include/storage/streaming_ingest_manager.h`, `include/storage/rocksdb_wrapper.h`, `src/storage/storage_engine.cpp`, `src/storage/wal_storage.cpp`, `src/storage/streaming_ingest_manager.cpp`, `src/storage/mvcc_store.cpp`, `src/replication/replication_manager.cpp`, `tests/storage/test_mvcc_range_export.cpp`
+Canonical references: `include/storage/base_entity.h`, `src/storage/base_entity.cpp`, `include/storage/key_schema.h`, `src/storage/key_schema.cpp`, `include/storage/storage_engine.h`, `include/storage/mvcc_store.h`, `include/storage/wal_storage.h`, `include/storage/streaming_ingest_manager.h`, `include/storage/rocksdb_wrapper.h`, `src/storage/storage_engine.cpp`, `src/storage/wal_storage.cpp`, `src/storage/streaming_ingest_manager.cpp`, `src/storage/mvcc_store.cpp`, `src/replication/replication_manager.cpp`, `tests/test_key_schema.cpp`, `tests/metadata/test_schema_manager.cpp`, `tests/storage/test_mvcc_range_export.cpp`
 Related issues: #7093, #7167
 Related milestone: DOC-WEEKLY-2026-W49
 
@@ -22,6 +22,17 @@ Related milestone: DOC-WEEKLY-2026-W49
 
 ## Public surfaces
 
+- `KeySchema` formats prefixed storage keys (`rel:`, `doc:`, `node:`, `edge:`,
+  `vec:`, and index/graph namespaces) and extracts primary-key components.
+  Its current public behavior still classifies every unrecognized key as
+  `DOCUMENT` and returns a separatorless key unchanged; the header and focused
+  unit test preserve these legacy fallbacks. Treat this as a breaking-contract
+  gap, not a supported migration strategy: the planned change removes silent
+  fallback behavior and requires an explicit inventory/migration decision.
+  `makeDocumentKey()` is implemented, but no production caller was found in
+  `src/`; query-side `doc:` prefix reads do not establish a document writer.
+  See [`STO-KEY-01`](ROADMAP.md)
+  and the [metadata discovery contract](../metadata/ROADMAP.md#meta-contract-01-keyspace-bound-discovery).
 - `RocksDBWrapper::open()` rejects `Config::read_only=true` with an error and
   returns false before closing an existing DB or accessing DB/WAL paths. The
   TransactionDB-based wrapper does not offer read-only access. This replaces
@@ -71,9 +82,12 @@ Related milestone: DOC-WEEKLY-2026-W49
   status-bearing method. A non-OK RocksDB status enters `RollbackPending`,
   disables other transaction operations, and permits another rollback attempt;
   callers must resolve the transaction before closing the database. Exceptions
-  leave the outcome unknown. Manager-owned retry after uncertain cleanup is not
-  provided; no deterministic prepared-rollback fixture currently passes in this
-  build.
+  leave the outcome unknown. Manager-owned sessions retain an unconfirmed
+  rollback for a later retry; manager counters and recovery ABORT records are
+  published only after RocksDB confirms cleanup. A prior focused run left
+  cleanup unconfirmed after an injected WAL append error. The retry path now
+  asks RocksDB to resume writes before retrying rollback; verification of that
+  recovery step remains pending.
 - `RocksDBWrapper::scanPrefixChecked()` reports iterator creation, unavailable database,
   and RocksDB iteration errors as `ERR_STORAGE_TRANSACTION_FAILED`, including the
   RocksDB status in the error context when available. Callback `false` is a normal

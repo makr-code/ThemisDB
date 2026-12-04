@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-06"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -251,6 +251,13 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   memory; its `ChangeRecord` has no event identity or checkpoint. Reapplying
   an INSERT applies its delta again. `applyChanges` releases its view lock
   between batches of 256, so readers can observe partial batch application.
+  The CDC bridge is a manual adapter: it exposes `applyEvent(s)` without a
+  `Changefeed` subscription or production caller, and its in-memory
+  `IncrementalViewManager` does not persist view definitions or aggregates.
+  The bridge's processed-event counter counts nonempty input records, not
+  successful updates to matching views; the manager's apply APIs expose no
+  result to the bridge. Do not treat this counter as delivery acknowledgement
+  or a restart checkpoint.
   `AggState::add` updates FIRST/LAST on insert but not on removal: after
   inserting values 1, 2, 3 and deleting 1 or 3, a nonempty group can still
   report the deleted value as FIRST or LAST. Tests currently exercise those
@@ -258,9 +265,12 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   local application time, not completeness relative to the source.
   Specify view identity, initialization, ordering/tie-breaking, snapshot and
   concurrent batch visibility, idempotency/rebuild, and freshness semantics
-  with the [CDC input task](../cdc/ROADMAP.md). Implement exact removal and
-  updates for the approved FIRST/LAST ordering, or explicitly reject an
-  unsupported contract rather than return stale values. Test duplicate and
+  with the [CDC input task](../cdc/ROADMAP.md). If this path is productionized,
+  require explicit host subscription/lifecycle, durable rebuild/checkpoint
+  semantics, and separate metrics for received versus applied records.
+  Implement exact removal and updates for the approved FIRST/LAST ordering, or
+  explicitly reject an unsupported contract rather than return stale values.
+  Test duplicate and
   reordered input, first/last/middle and duplicate-value deletion, update and
   group migration, batches over 256, concurrent queries, interruption/restart
   and reconciliation against a full recomputation. Existing tests are source
@@ -585,6 +595,7 @@ performance or durable recovery:
 |---|---|---|
 | Analytical execution | [`columnar_execution.h`](../../include/analytics/columnar_execution.h) defines vector batches, selection vectors, and late materialization; [`test_columnar_execution.cpp`](../../tests/analytics/test_columnar_execution.cpp) covers the implementation. | Current release-gate cases in [`bench_analytics_release_gates.cpp`](../../benchmarks/analytics/bench_analytics_release_gates.cpp) mostly measure local helper stand-ins (including a mock plan cache and forecast-validation stub), not the production operators. |
 | Streaming | [`streaming_window.h`](../../include/analytics/streaming_window.h) exposes watermarks and per-window/session/partition limits; focused tests cover limits and high-cardinality behavior. | The public window API exposes in-memory ingest/flush/stats, not coordinated durable state and source-offset recovery. Long-duration representative-environment execution is still pending. |
+| Streaming joins | [`streaming_join.h`](../../include/analytics/streaming_join.h) exposes `HashJoin` and `IntervalJoin`; focused tests exercise these classes directly. | No production caller of these exact classes was found under `src/` or `include/`. The hash build cap is opt-in and row-only; interval build state has no configured cap, and both probe paths materialize the full output. Join event-time, overflow, and retry semantics lack direct release evidence. |
 | Distributed analytics | [`distributed_analytics.h`](../../include/analytics/distributed_analytics.h) declares bounded queues, retries, circuit breakers, shard diagnostics, and partial-result configuration. | The header documents approximate merge behavior for several aggregates, and some first/last behavior depends on responding-shard order. Failure correctness and approximation error need explicit, tested contracts. |
 | Interoperability and security | Arrow export/Flight interfaces exist; [`OPERATIONS.md`](./OPERATIONS.md) assigns Flight authentication to the owning server boundary. Model loading supports integrity checks and serving defaults to HTTPS. | Registered targets and headers do not by themselves prove network TLS/authentication/authorization, end-to-end schema compatibility, or signed model provenance. Boundary ownership and deployment evidence need verification. |
 | Public API governance | The separate [`public-header roadmap`](../../include/analytics/ROADMAP.md) tracks header coverage and proposed query-policy/JIT/AutoML stability work. | The planned `analytics_policy.h` and experimental-header stability tasks carry past target dates and are not revalidated; resolve or explicitly defer them before widening the public API. |
@@ -615,7 +626,7 @@ new execution features.
 - **Tasks:**
   - [ ] Audit every case in `bench_analytics_release_gates.cpp`; either benchmark the named production API or label the case as a microbenchmark and exclude it from production release gates (Target: v2.5.0).
   - [ ] Reconcile the production-vs-stub classification of all cases advertised by `PERFORMANCE_EXPECTATIONS.md`, including dedicated gates, with the representative-hardware manifest (Target: v2.5.0).
-  - [ ] Add deterministic OLAP/columnar, keyed-streaming, and multi-shard workloads with recorded row count, cardinality, concurrency, and fixture revision (Target: v2.5.0).
+  - [ ] Add deterministic OLAP/columnar, keyed-streaming, and multi-shard workloads with recorded row count, cardinality, concurrency, and fixture revision; cover both streaming-join APIs with low/high fan-out and skewed keys if a supported production consumer is retained (Target: v2.5.0).
   - [ ] Execute every benchmark suite required by each profile in `representative_hardware_manifest.json`; publish raw JSON, p95/p99 summary, baseline comparison, and deviation decision per profile (Target: v2.5.0).
   - [ ] Report query latency and concurrent throughput separately; record compiler/build, hardware, cache state, and exact command (Target: v2.5.0).
 - **Dependencies:** benchmark target registration and stable fixtures; access to the three manifest hardware profiles.
@@ -626,16 +637,19 @@ new execution features.
 #### Wave 2.5-B: bounded streaming and operational usability
 
 - **Priority / effort:** P0; 3–5 PW.
-- **Goal:** make the bounded streaming behavior usable and reproducible under realistic event-time, skew, and pressure conditions.
+- **Goal:** make window and retained-join behavior usable and reproducible under realistic event-time, skew, and pressure conditions.
 - **Tasks:**
   - [ ] Define representative event schemas and executable examples for tumbling, sliding, session, and hopping windows, including watermark, late-event, zero-limit, eviction, and backpressure outcomes (Target: v2.5.0).
   - [ ] Extend deterministic stress/soak fixtures for skewed partition keys, out-of-order events, sustained ingestion, and resource-limit transitions; assert output and counters, not only completion (Target: v2.5.0).
   - [ ] Publish observed throughput, memory high-water mark, dropped/late counts, and p95/p99 flush latency per workload in the representative-hardware evidence bundle (Target: v2.5.0).
   - [ ] Document that current window state is process-local and define requirements for persistence/recovery without claiming checkpoint support (Target: v2.5.0).
-- **Dependencies:** Wave 2.5-A benchmark fixtures and profile access; existing window limits and statistics in `streaming_window.h`.
-- **Risks / trade-offs:** stricter bounds may reject workloads previously allowed by unconstrained zero defaults; skewed datasets may expose capacity costs not visible in average-cardinality tests.
-- **Success metrics:** every window type has deterministic late/limit/backpressure tests; no configured workload exceeds its declared memory/queue bound; all observed loss/eviction outcomes are accounted for by documented counters; the same fixture produces identical result sets across repeated runs.
-- **Validation:** focused `test_streaming_window.cpp`, `test_analytics_streaming_limits_focused.cpp`, `test_analytics_highcardinality_stress.cpp`, `test_analytics_wave_d_operability.cpp`, and sustained-load benchmark runs on the CPU-memory profile.
+  - [ ] Resolve the in-tree consumer status of `IStreamingJoin`, `HashJoin`, and `IntervalJoin`; perform a bounded public/external consumer check, then either add direct typed production composition or remove the unused public surface, implementations, tests, and stale references without a compatibility wrapper (Target: v2.5.0).
+  - [ ] If retained, define byte/row/output bounds and explicit failure semantics for both joins; make `HashJoin::addBuildBatch()` atomic or expose accepted-row progress; validate interval types/ranges with checked timestamp arithmetic; specify late/out-of-order probes, pruning, and key-skew behavior (Target: v2.5.0).
+  - [ ] Add deterministic `HashJoin`/`IntervalJoin` correctness and stress fixtures for partial-capacity batches, duplicate-key fan-out, empty/late/out-of-order probes, timestamp extrema, key collisions, and high-cardinality build state; add direct benchmark cases before claiming join performance (Target: v2.5.0).
+- **Dependencies:** Wave 2.5-A benchmark fixtures and profile access; existing window limits/statistics in `streaming_window.h`; public consumer and query-owner decision for the join APIs.
+- **Risks / trade-offs:** stricter bounds may reject workloads previously allowed by unconstrained zero defaults; skewed keys and duplicate matches may expand output memory independently of build size; pruning assumes an event-time policy that is not currently expressed by the interface.
+- **Success metrics:** every retained window/join type has deterministic late/limit/backpressure tests; no configured workload exceeds its declared memory/output bound; all loss, partial acceptance, eviction, and limit outcomes are observable; repeated fixtures produce identical results under the documented event-time policy.
+- **Validation:** focused `test_streaming_window.cpp`, `test_analytics_streaming_limits_focused.cpp`, `test_analytics_highcardinality_stress.cpp`, `test_streaming_join.cpp`, `test_analytics_wave_d_operability.cpp`, and sustained-load window/join benchmark runs on the CPU-memory profile. Source-direct tests must be distinguished from tests linked to the production analytics target.
 
 #### Wave 2.5-C: distributed semantics, boundary security, and discoverability
 

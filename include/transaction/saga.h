@@ -62,7 +62,12 @@ public:
     void addStep(std::string operation_name, CompensatingAction compensate);
     
     /**
-     * @brief Compensate.
+     * @brief Runs registered compensations once in reverse order.
+     * @details A callback that throws std::exception, std::string, or const char*
+     * is logged, counted as failed, and does not prevent later callbacks from
+     * running. A non-standard exception is counted and rethrown, stopping the
+     * compensation pass. Failed callbacks remain uncompensated.
+     * @throws Any non-standard exception thrown by a compensation callback.
      */
     void compensate();
 

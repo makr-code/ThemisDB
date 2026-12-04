@@ -5,7 +5,7 @@
 - **Datum:** 2026-11-07
 - **Author:** ThemisDB Team
 - **Created:** 2026-11-07
-- **Last Updated:** 2026-11-07
+- **Last Updated:** 2026-12-04
 - **Status:** review
 - **Primary (Quelle der Wahrheit):** [ROADMAP.md](../../../ROADMAP.md), [FUTURE_ENHANCEMENTS.md](../../../FUTURE_ENHANCEMENTS.md)
 - **Bezug / Reference:** Issue #7189 — v2.4.0-alpha compendium sync
@@ -14,6 +14,10 @@
 - **AI_Contributor:** GitHub Copilot
 - **Human_Review:** false
 - **Human_Author:** ThemisDB Team
+- **Source level:** level4
+- **SOT domain:** api-contract
+- **Canonical references:** `src/server/API.md`, `src/server/ARCHITECTURE.md`, `src/server/ROADMAP.md`
+- **Related milestone:** `DOC-MONTHLY-2026-12`
 
 > Exact model backend not verifiable from final document text alone.
 
@@ -1538,10 +1542,10 @@ Die folgenden Komponenten wurden mit dem v1.9.x-Release (Commit 2026-04-12) in d
 
 | Feature | Header | Status | Beschreibung |
 |---------|--------|--------|-------------|
-| `APIGateway::registerHandler()` | `server/api_gateway.h` | ✅ GA | Einheitlicher HTTP-Einstiegspunkt; Route-Registrierung, Load-Shedding, Deprecation-Header |
+| `APIGateway::registerHandler()` | `server/api_gateway.h` | Deprecated / removal target | Standalone API, not production ingress; see `src/server/API.md` and `SVR-APIGATEWAY-REMOVE-01` |
 | `AdaptiveRateLimiter::allowRequest()` | `server/adaptive_rate_limiter.h` | ✅ GA | Feedback-basiertes Rate-Limiting, Burst-Toleranz, Overload-Threshold |
 | `AuthMiddleware::authenticate()` | `server/auth_middleware.h` | ✅ GA | JWT/GSSAPI/API-Key/USB-Token; Scope-Prüfung |
-| `DistributedGateway` / `ConsistentHashRing` | `server/distributed_gateway.h` | ✅ GA | Cluster-Routing, Circuit-Breaker, Failover, 200 vNodes |
+| `DistributedGateway` / `ConsistentHashRing` | `server/distributed_gateway.h` | Deprecated / removal target | No gateway-independent distributed service contract established; see `src/server/API.md` and `SVR-APIGATEWAY-REMOVE-01` |
 | `AsyncJobApiHandler` / `AsyncJobRegistry` | `server/async_job_api_handler.h` | ✅ GA | Async-Job-Queue (PENDING/RUNNING/COMPLETED/FAILED), prune() |
 | `GrpcApiServer::start()` | `api/grpc_server.h` | ✅ GA | gRPC Port 8771, TLS, max-message-size, registerService |
 | `GraphQLSchemaBuilder::build()` | `api/graphql_schema_builder.h` | ✅ GA | Type/Query/Mutation-Registrierung, Schema-Validierung |

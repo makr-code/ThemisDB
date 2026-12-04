@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-03-12"
+Last Updated: "2026-12-04"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 > WARNING: Historical changelog entries describe implementation state at the time they were recorded.
 
 <!-- Status: current | validated: 2026-08-17 -->
@@ -11,6 +25,17 @@ The format is based on Keep a Changelog.
 ## [Unreleased]
 
 ### Changed
+- Entity batch PUT/DELETE now use one transaction-managed entity/index write
+  path, including canonical OCC markers. Preparation errors remain
+  per-operation; a transactional write failure aborts the executable batch.
+  Best-effort CDC and geo hooks run only after commit, and batch PUT CDC uses
+  the post-encryption entity representation.
+- Single PUT's non-ONE logical WAL value and single/batch PUT geo-hook inputs
+  now use the post-encryption entity representation. Protected geometry fields
+  are not copied into new spatial-index entries. PUT also attempts to remove
+  the previous sidecar from its transaction preimage before indexing the new
+  representation; this remains best-effort and non-transactional. Single
+  DELETE now passes its transaction JSON preimage to the post-commit geo hook.
 - **Breaking: LoRA push receiver removed.** `LoRAApiHandler` no longer handles
   `POST /api/v1/lora/receive`; authorized requests to it return 404. The
   standalone `AdapterSyncManager` sender and in-memory sharding distribution
