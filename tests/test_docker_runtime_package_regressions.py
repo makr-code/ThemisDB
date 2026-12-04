@@ -43,7 +43,7 @@ LEGACY_UBUNTU_2204_RUNTIME_PACKAGE_TOKENS = frozenset(
 def extract_stage(text: str, stage_name: str, base_image: str = "ubuntu:26.04") -> str:
     digest_suffix = r"(?:@sha256:[0-9a-f]{64})?"
     match = re.search(
-        rf"^FROM {re.escape(base_image)}{digest_suffix} AS {re.escape(stage_name)}\n"
+        rf"^FROM {base_pattern}(?:@sha256:[0-9a-f]{{64}})? AS {re.escape(stage_name)}\n"
         rf"(?P<body>.*?)(?=^FROM |\Z)",
         text,
         re.MULTILINE | re.DOTALL,
@@ -96,6 +96,16 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
     @staticmethod
     def _dockerfile_text() -> str:
         return DOCKERFILE.read_text(encoding="utf-8")
+
+    def test_extract_stage_accepts_pinned_ubuntu_releases(self) -> None:
+        digest = "a" * 64
+        dockerfile = (
+            f"FROM ubuntu:24.04@sha256:{digest} AS runtime\nRUN true\n"
+            f"FROM ubuntu:26.04@sha256:{digest} AS debug\nRUN false\n"
+        )
+
+        self.assertEqual(extract_stage(dockerfile, "runtime"), "RUN true\n")
+        self.assertEqual(extract_stage(dockerfile, "debug"), "RUN false\n")
 
     def test_root_build_does_not_require_untracked_internal_directory(self) -> None:
         root = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
