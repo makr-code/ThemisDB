@@ -102,6 +102,9 @@ elseif(EXISTS "${_the_vcpkg_root}")
     elseif(EXISTS "${_themis_vcpkg_installed_zlib_root}/lib/z.lib")
         set(ZLIB_LIBRARY "${_themis_vcpkg_installed_zlib_root}/lib/z.lib" CACHE FILEPATH "zlib library (preseeded from installed vcpkg tree)" FORCE)
         set(ZLIB_LIBRARY_RELEASE "${_themis_vcpkg_installed_zlib_root}/lib/z.lib" CACHE FILEPATH "zlib release library (preseeded from installed vcpkg tree)" FORCE)
+    elseif(EXISTS "${_themis_vcpkg_installed_zlib_root}/lib/libz.a")
+        set(ZLIB_LIBRARY "${_themis_vcpkg_installed_zlib_root}/lib/libz.a" CACHE FILEPATH "zlib library (preseeded from installed vcpkg tree)" FORCE)
+        set(ZLIB_LIBRARY_RELEASE "${_themis_vcpkg_installed_zlib_root}/lib/libz.a" CACHE FILEPATH "zlib release library (preseeded from installed vcpkg tree)" FORCE)
     elseif(EXISTS "${_themis_vcpkg_installed_zlib_root}/lib/libz.so")
         set(ZLIB_LIBRARY "${_themis_vcpkg_installed_zlib_root}/lib/libz.so" CACHE FILEPATH "zlib library (preseeded from installed vcpkg tree)" FORCE)
         set(ZLIB_LIBRARY_RELEASE "${_themis_vcpkg_installed_zlib_root}/lib/libz.so" CACHE FILEPATH "zlib release library (preseeded from installed vcpkg tree)" FORCE)
@@ -123,6 +126,8 @@ elseif(EXISTS "${_the_vcpkg_root}")
             set(_zlib_lib_path "${_themis_vcpkg_package_zlib_root}/lib/zlib.lib")
         elseif(EXISTS "${_themis_vcpkg_package_zlib_root}/lib/z.lib")
             set(_zlib_lib_path "${_themis_vcpkg_package_zlib_root}/lib/z.lib")
+        elseif(EXISTS "${_themis_vcpkg_package_zlib_root}/lib/libz.a")
+            set(_zlib_lib_path "${_themis_vcpkg_package_zlib_root}/lib/libz.a")
         elseif(EXISTS "${_themis_vcpkg_package_zlib_root}/lib/libz.so")
             set(_zlib_lib_path "${_themis_vcpkg_package_zlib_root}/lib/libz.so")
         elseif(EXISTS "${_themis_vcpkg_package_zlib_root}/lib/z.so")
@@ -457,6 +462,16 @@ if(NOT ZLIB_FOUND)
     find_package(ZLIB REQUIRED)
 endif()
 
+# Some package layouts expose only configuration-specific zlib variables. Keep
+# the legacy aggregate variable usable by callers that do not inspect them.
+if(NOT ZLIB_LIBRARY AND ZLIB_LIBRARY_RELEASE)
+    set(ZLIB_LIBRARY "${ZLIB_LIBRARY_RELEASE}" CACHE FILEPATH
+        "zlib library (normalized from release configuration)" FORCE)
+endif()
+if(ZLIB_LIBRARY AND (NOT ZLIB_LIBRARIES OR ZLIB_LIBRARIES MATCHES ".*-NOTFOUND.*"))
+    set(ZLIB_LIBRARIES "${ZLIB_LIBRARY}")
+endif()
+
 # Normalize Windows vcpkg zlib paths: prefer the installed-tree export when available,
 # but fall back to the package layout used by the current vcpkg package contents.
 if(WIN32)
@@ -495,6 +510,9 @@ if(WIN32)
         endif()
     endif()
 endif()
+if(NOT ZLIB_LIBRARIES AND ZLIB_LIBRARY)
+    set(ZLIB_LIBRARIES "${ZLIB_LIBRARY}")
+endif()
 message(STATUS "ZLIB found: ${ZLIB_VERSION} | ZLIB_LIBRARY=${ZLIB_LIBRARY} | ZLIB_LIBRARY_RELEASE=${ZLIB_LIBRARY_RELEASE}")
 
 # Create ZLIB::ZLIB target if it doesn't exist (needed for RocksDB and CURL compatibility)
@@ -502,7 +520,7 @@ if(ZLIB_FOUND AND NOT TARGET ZLIB::ZLIB)
     add_library(ZLIB::ZLIB INTERFACE IMPORTED)
     set_target_properties(ZLIB::ZLIB PROPERTIES
         INTERFACE_INCLUDE_DIRECTORIES "${ZLIB_INCLUDE_DIR}"
-        INTERFACE_LINK_LIBRARIES "${ZLIB_LIBRARY}"
+        INTERFACE_LINK_LIBRARIES "${ZLIB_LIBRARIES}"
     )
     message(STATUS "Created ZLIB::ZLIB imported target")
 endif()

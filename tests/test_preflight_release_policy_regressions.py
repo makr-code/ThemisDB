@@ -26,6 +26,7 @@ WORDPRESS_PRESS_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release-wordpr
 TESTS_CMAKELISTS = REPO_ROOT / "tests" / "CMakeLists.txt"
 SHARDING_CMAKELISTS = REPO_ROOT / "tests" / "sharding" / "CMakeLists.txt"
 DOCS_ROCKSDB_GENERATOR = REPO_ROOT / "scripts" / "generate_docs_rocksdb.py"
+DEPENDENCIES_CMAKE = REPO_ROOT / "cmake" / "Dependencies.cmake"
 
 
 def extract_yaml_job_block(text: str, job_id: str) -> str:
@@ -588,6 +589,53 @@ class PreflightReleasePolicyRegressionTests(unittest.TestCase):
                 ):
                     result = subprocess.run(command, capture_output=True, text=True)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(
+        sys.platform.startswith("linux") and all(shutil.which(tool) for tool in ("cmake", "ninja", "cc")),
+        "requires Linux, CMake, Ninja and a C compiler",
+    )
+    def test_imported_zlib_target_uses_configuration_aware_library_list(self) -> None:
+        dependencies = DEPENDENCIES_CMAKE.read_text(encoding="utf-8")
+        target_block = extract_cmake_if_block(
+            dependencies, "if(ZLIB_FOUND AND NOT TARGET ZLIB::ZLIB)"
+        )
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "zlib.c").write_text(
+                "int test_zlib_symbol(void) { return 1; }\n",
+                encoding="utf-8",
+            )
+            (root / "main.c").write_text(
+                "extern int test_zlib_symbol(void);\n"
+                "int main(void) { return test_zlib_symbol() != 1; }\n",
+                encoding="utf-8",
+            )
+            (root / "CMakeLists.txt").write_text(
+                textwrap.dedent(
+                    f"""\
+                    cmake_minimum_required(VERSION 3.20)
+                    project(ZlibImportedTarget C)
+                    add_library(zlib_static STATIC zlib.c)
+                    set(ZLIB_FOUND TRUE)
+                    set(ZLIB_INCLUDE_DIR "${{CMAKE_CURRENT_SOURCE_DIR}}")
+                    unset(ZLIB_LIBRARY)
+                    set(ZLIB_LIBRARY_RELEASE zlib_static)
+                    set(ZLIB_LIBRARIES "${{ZLIB_LIBRARY_RELEASE}}")
+                    {target_block}
+                    add_executable(zlib_consumer main.c)
+                    target_link_libraries(zlib_consumer PRIVATE ZLIB::ZLIB)
+                    """
+                ),
+                encoding="utf-8",
+            )
+            for command in (
+                ["cmake", "-S", str(root), "-B", str(root / "build"), "-G", "Ninja"],
+                ["cmake", "--build", str(root / "build"), "--target", "zlib_consumer"],
+                [str(root / "build" / "zlib_consumer")],
+            ):
+                result = subprocess.run(command, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_wordpress_press_dispatch_falls_back_to_synthetic_context(self) -> None:
         workflow_text = WORDPRESS_PRESS_WORKFLOW.read_text(encoding="utf-8")
