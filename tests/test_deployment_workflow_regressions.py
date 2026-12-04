@@ -97,6 +97,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 'set(ZLIB_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include")\n'
                 "set(ZLIB_LIBRARY_RELEASE zlib_static)\n"
                 'set(ZLIB_LIBRARY "" CACHE FILEPATH "zlib aggregate library")\n'
+                "add_library(ZLIB::ZLIB INTERFACE IMPORTED)\n"
             )
             (directory / "CMakeLists.txt").write_text(
                 "cmake_minimum_required(VERSION 3.20)\n"
