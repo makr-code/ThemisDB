@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -220,7 +221,14 @@ class ReleaseRuntimePayloadTests(unittest.TestCase):
         )[1].split("\n\n", 1)[0].replace("\\\n", "\n")
         subprocess.run(["sh", "-n"], input=provisioning, text=True, check=True, capture_output=True)
         for stage in ["runtime", "debug"]:
-            body = dockerfile.split(f"FROM ubuntu:24.04 AS {stage}", 1)[1].split("\nFROM ", 1)[0]
+            match = re.search(
+                rf"^FROM ubuntu:24\.04(?:@sha256:[0-9a-f]{{64}})? AS {stage}\n"
+                rf"(?P<body>.*?)(?=^FROM |\Z)",
+                dockerfile,
+                re.MULTILINE | re.DOTALL,
+            )
+            self.assertIsNotNone(match)
+            body = match.group("body")
             self.assertIn("/opt/themis-runtime/data/docs.db /app/data/docs.db", body)
             self.assertIn("/opt/bundled-models/ /models/", body)
 
