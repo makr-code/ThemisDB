@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-03"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -159,8 +159,9 @@ the compatibility `rollback()` method intentionally discards that outcome.
 Local manager sessions publish rollback as successful only after that status is
 confirmed. A non-OK RocksDB rollback status leaves the wrapper in
 `RollbackPending`: ordinary operations are disabled and callers may retry
-rollback. A real prepared-transaction WAL append failure test verifies this
-low-level retry and confirms the entity remains absent. Manager-owned sessions
+rollback. A prepared-transaction WAL fault fixture is not currently established
+in this build, so the low-level retry remains source-confirmed but not runtime
+verified. Manager-owned sessions
 still do not expose a retry after uncertain cleanup, and direct-value
 transactions from `TransactionManager::begin()` remain outside manager
 counter/recovery publication; see the [transaction roadmap](../transaction/ROADMAP.md).

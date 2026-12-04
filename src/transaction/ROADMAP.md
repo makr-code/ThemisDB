@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-12-03"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -220,12 +220,12 @@ The source tree contains local transaction lifecycle, MVCC-backed operations, sa
   The rollback test then commits a new transaction against the same entity
   key, proving lock reacquisition, and verifies after close/reopen that the
   follow-up commit persists while a second rolled-back entity remains absent.
-  `TransactionWalFailureTest.PreparedRollbackWalFailureCanBeRetried` injects
-  an actual WAL append error while rolling back a prepared storage transaction,
-  verifies that the wrapper prohibits commit and permits rollback retry, and
-  confirms no entity becomes visible. This proves only low-level wrapper
-  retryability: manager-owned finalization still retires a session after
-  unconfirmed cleanup and exposes no retry operation. Evidence remains
+  A prepared-transaction rollback WAL fault fixture could not be established
+  in this build: explicit Prepare returned false under the available fixture
+  policies. The low-level wrapper state now remains retryable after Rollback
+  status or exception failure, but this source change is not runtime-verified.
+  Manager-owned finalization still retires a session after unconfirmed cleanup
+  and exposes no retry operation. Evidence remains
   partial: direct `begin()` remains unregistered; deterministic prepare-failure
   injection and race-detection evidence have not been established. Close/reopen
   verifies persisted data, not process-crash recovery or recovery-log durability.

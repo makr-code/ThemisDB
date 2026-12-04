@@ -1,15 +1,15 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-03"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
-AI_Contributor: "themisdb-doc-orchestrator; GitHub Copilot"
+AI_Contributor: "themisdb-doc-orchestrator; GitHub Copilot; OpenAI API assistant"
 Human_Review: false
 Human_Author: "ThemisDB Contributors"
 Source_Level: "level1"
-SOT_Domain: "architecture-governance"
+SOT_Domain: "security"
 Canonical_References:
   - "README.md"
   - "API.md"
@@ -35,6 +35,18 @@ Canonical_References:
   - "aql_injection_detector.cpp"
   - "../../tests/security/test_pki_key_provider.cpp"
   - "../../tests/security/CMakeLists.txt"
+  - "../utils/audit_logger.cpp"
+  - "../server/audit_api_handler.cpp"
+  - "../../include/server/keys_api_handler.h"
+  - "../server/keys_api_handler.cpp"
+  - "../../include/server/route_auth_policy.inc"
+  - "../../include/server/route_version_router.h"
+  - "../../tests/server/test_server_integration_complete.cpp"
+  - "../main_server.cpp"
+  - "../core/security_initialization.cpp"
+  - "../../include/core/security_initialization.h"
+  - "../../include/server/http_server.h"
+  - "PRODUCTION_REQUIREMENTS.md"
 Related_Issue: "#7167 (closes #7091), #7379"
 Related_Milestone: "DOC-WEEKLY-2026-W49"
 ---
@@ -153,6 +165,48 @@ source observations only; no runtime TLS/transport test was performed.
 The separate `themis::VCCPKIClient` declares HTTPS/mTLS/CA-verification
 controls, but it is not the client passed to `PKIKeyProvider`.
 
+### Keys API exposure and routing
+
+The HTTP host creates a shared `PKIKeyProvider` with local RocksDB and an
+empty-config `themis::utils::VCCPKIClient`, then injects that provider into
+`KeysApiHandler` ([host construction](../server/http_server.cpp)). The handler
+has no tenant identity and exposes only list and rotate operations; the route
+classifier registers `GET /keys` and `POST /keys/rotate`, both requiring
+`admin:all` ([handler](../server/keys_api_handler.cpp),
+[route policy](../../include/server/route_auth_policy.inc)). Other methods in
+the `KeyProvider` interface are not thereby remotely exposed. The shared
+provider has no per-tenant ownership/filtering on these handler operations.
+This is a contract gap and a deployment constraint where tenant separation is
+required, not by itself proof of a vulnerability. `/api/keys` is a separate
+API-token/account CRUD surface.
+
+There is a source-level routing inconsistency: the classifier recognizes the
+unversioned paths, while the version router redirects `/keys` to `/v1/keys`
+and the classifier has no `/v1/keys` route. The runtime redirect/final
+response was not executed, so route availability remains unresolved. Handler
+error JSON may carry 404/503/500 status codes, but the host emits HTTP 200 for
+list/rotate handler responses; missing `key_id` is an HTTP 400, while malformed
+JSON silently falls through. Rotation exceptions are included in response
+messages. The handler emits generic logs/spans but no dedicated lifecycle
+audit event; the configured global rate limit is not key-specific. No dedicated
+`KeysApiHandler` test was found; a broad live-server integration contains a
+`/keys` check only. Provider tests cover in-process behavior, not the HTTP
+handler or restart contract. These are source/test-inventory findings, not
+executed runtime results ([route/version sources](../server/http_server.cpp),
+[version router](../../include/server/route_version_router.h),
+[provider test registration](../../tests/security/CMakeLists.txt)).
+
+For audit records, encryption is selected by the HTTP build feature. In
+encrypted mode the signature input is SHA-256 of `iv || ciphertext || tag`;
+it does not cover timestamp, category, chain or signature metadata. In
+plaintext mode the signature covers serialized JSON. A PKI signing failure
+still persists the record with `signature.ok=false` and is not retried. A
+chain-integrity failure is logged but does not stop host startup
+([audit write/signing](../utils/audit_logger.cpp),
+[integrity check](../utils/audit_logger.cpp),
+[build-gated host setup](../server/http_server.cpp)). This is source
+behavior, not evidence that these failure paths were exercised at runtime.
+
 `current_dek_version_` starts at 1 in memory and is not restored from persistent
 state on construction. Rotation stores the newly wrapped DEK in RocksDB, but
 does not persist/restore the active-version pointer
@@ -176,6 +230,41 @@ documents injection only, not successful use by a content operation.
 `SecurityLayerBuilder` is a separate initialization path. The content
 consumer's exact write/read and persistence behavior is documented in the
 [content architecture](../content/ARCHITECTURE.md#field-encryption-boundary-source-review-2026-12-03).
+
+### Production HTTP startup composition (source trace 2026-12-04)
+
+The executable's startup path constructs `HttpServer` directly and calls
+`start()`; its constructors accept no `SecurityLayer`
+([composition root](../main_server.cpp#L2463),
+[start](../main_server.cpp#L3303),
+[constructors](../server/http_server.cpp#L458)). In this path, `HttpServer`
+separately initializes environment-backed `AuthMiddleware`/JWT, its own
+`PKIKeyProvider` and `FieldEncryption`, `PolicyEngine`, audit components, and
+TLS from server configuration
+([host setup](../server/http_server.cpp),
+[owned members](../../include/server/http_server.h#L1732)). The builder's
+returned layer contains field encryption, RBAC, and JWT and retains its key
+provider internally; it does not compose the host middleware, `PolicyEngine`,
+audit logger, or TLS. No production caller of the builder was found under
+`src/`; its compilation into `themis_core` is not evidence of startup use
+([builder contract](../../include/core/security_initialization.h#L34),
+[implementation](../core/security_initialization.cpp),
+[CMake source list](../../cmake/CMakeLists.txt#L2206)).
+
+These are not yet demonstrated equivalent production configurations.
+`SecurityLayerBuilder` applies production-mode provider/JWT and HSM gates and
+throws on validation failure, allowing constructed objects to unwind through
+RAII. The traced host path does not apply those builder gates: audit and
+content initialization have warning-only continuation paths, and missing or
+unloaded policy can leave the `PolicyEngine` empty/default-allow; TLS setup
+and key-provider construction failures are fatal. The security
+[production requirements](PRODUCTION_REQUIREMENTS.md) prescribe controls, but
+the trace does not establish that the host satisfies them through an
+equivalent wrapper. The one authoritative startup composition, configuration
+ownership, control activation and shutdown contract remain a decision and
+verification task in the [security roadmap](ROADMAP.md#in-progress), aligned
+with root [Wave-C security evidence](../../ROADMAP.md#wave-c-security-production-validation-q4-2026).
+These statements are source inspection only; no runtime test was executed.
 
 For the traced `PKIKeyProvider`, `getKey(key_id, version)` uses the requested
 version for DEK IDs, but non-DEK IDs are derived from the current DEK and ignore

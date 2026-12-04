@@ -1,11 +1,11 @@
 ---
 Author: "ThemisDB Operations Team"
 Created: "2026-02-20"
-Last Updated: "2026-12-03"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
-AI_Contributor: "themisdb-doc-orchestrator; GitHub Copilot"
+AI_Contributor: "themisdb-doc-orchestrator; GitHub Copilot; OpenAI API assistant"
 Human_Review: false
 Human_Author: "ThemisDB Contributors"
 Source_Level: "level4"
@@ -14,6 +14,9 @@ Canonical_References:
   - "../../../src/server/http_server.cpp"
   - "../../../src/security/pki_key_provider.cpp"
   - "../../../src/utils/pki_client.cpp"
+  - "../../../src/utils/audit_logger.cpp"
+  - "../../../src/server/audit_api_handler.cpp"
+  - "../../../config/compliance/audit/audit.yaml"
 Related_Milestone: "DOC-WEEKLY-2026-W49"
 ---
 
@@ -79,7 +82,7 @@ These variables tune behaviour. Defaults are shown; override as needed.
 | `THEMIS_HSM_PIN` | *unset* | HSM PKCS#11 user PIN. Prefer injecting via secrets manager. |
 | `THEMIS_HSM_SESSION_POOL` | `4` | Number of concurrent HSM sessions. |
 | `THEMIS_PII_STRICT` | `0` | Set to `1` to enforce strict PII redaction (fails-closed on violation). |
-| `THEMIS_AUDIT_RATE_LIMIT` | *unset* | Max audit events per second (protects against flooding). |
+| `THEMIS_AUDIT_RATE_LIMIT` | *unset* | Not consumed by the traced production `HttpServer` audit path; do not rely on it as a runtime limiter. |
 
 ### PKI / TLS
 
@@ -248,11 +251,26 @@ readinessProbe:
 | Symptom | Likely Cause | Mitigation |
 |---------|-------------|------------|
 | `503 Service Unavailable` on all requests | Readiness probe failing | Check Vault connectivity and WAL replication lag |
-| High audit log dropped events | `THEMIS_AUDIT_RATE_LIMIT` too low or log sink overwhelmed | Increase rate limit; scale log sink; switch to async SIEM |
+| Audit record or SIEM copy missing; chain state inconsistent | Audit logger construction/write failure, primary append and chain-state update divergence, or SIEM delivery failure | Preserve the primary JSONL and chain-state files together; inspect startup and path-free audit diagnostics, compare chain integrity, and investigate SIEM separately. Do not assume retry or async delivery. |
 | OOM / container evicted | Memory limits too low for loaded models | Increase pod memory limits; reduce `THEMIS_GPU_LAYERS` |
 | `permission denied` on `/dev/nvidia*` | GPU device not mounted into container | Add device plugin toleration; verify `nvidia.com/gpu` resource |
 | Shard coordinator unreachable | `SHARD_ID` / `CLUSTER_SIZE` misconfigured | Verify all shards use the same `THEMIS_SHARDS` and sequential shard IDs |
 | Stale data / replication lag | WAL gRPC peer down | Alert on `themisdb_wal_replication_lag_seconds > 5`; trigger failover runbook |
+
+**Audit operations note (source review, not runtime verification):** The traced
+production `HttpServer` uses hardcoded audit settings and does not load
+[`config/compliance/audit/audit.yaml`](../../../config/compliance/audit/audit.yaml).
+That file's buffer, async-forwarding, retry, and rate-limit settings are an
+example/configuration description, not effective policy for this host. Audit
+writes are synchronous; `ofstream::flush()` does not guarantee stable storage,
+and production fsync is disabled. Optional SIEM forwarding is synchronous
+best effort with no durable retry queue. The audit HTTP reader reads the
+primary JSONL directly and does not verify its chain or signatures; `audit:read`
+authorization is conditional on authentication/policy configuration and is
+not a filesystem boundary. Protect the audit data directory independently
+([host setup](../../../src/server/http_server.cpp),
+[logger](../../../src/utils/audit_logger.cpp),
+[reader](../../../src/server/audit_api_handler.cpp)).
 
 ### Data Integrity Failures
 

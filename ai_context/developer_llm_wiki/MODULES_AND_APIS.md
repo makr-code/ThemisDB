@@ -1,20 +1,44 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-03"
+Last Updated: "2026-12-04"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
-AI_Contributor: "GitHub Copilot"
+AI_Contributor: "GitHub Copilot; OpenAI API assistant"
 Human_Review: false
 Human_Author: "ThemisDB Team"
+Source_Level: "level2"
+SOT_Domain: "module-behavior"
+Canonical_References:
+  - "../../src/utils/audit_logger.cpp"
+  - "../../src/server/http_server.cpp"
+  - "../../src/server/audit_api_handler.cpp"
+  - "../../config/compliance/audit/audit.yaml"
+  - "../../tests/audit/CMakeLists.txt"
+  - "../../include/server/keys_api_handler.h"
+  - "../../src/server/keys_api_handler.cpp"
+  - "../../include/server/route_auth_policy.inc"
+  - "../../include/server/route_version_router.h"
+  - "../../tests/security/CMakeLists.txt"
+  - "../../tests/security/test_pki_key_provider.cpp"
+  - "../../include/security/key_provider.h"
+  - "../../src/security/API.md"
+  - "../../src/security/ARCHITECTURE.md"
+  - "../../src/security/ROADMAP.md"
+  - "../../src/main_server.cpp"
+  - "../../src/core/security_initialization.cpp"
+  - "../../include/core/security_initialization.h"
+  - "../../include/server/http_server.h"
+  - "../../src/security/PRODUCTION_REQUIREMENTS.md"
+Related_Milestone: "DOC-WEEKLY-2026-W49"
 ---
 
 > Exact model backend not verifiable from final document text alone.
 
 # Developer LLM Wiki — Modules and APIs
 
-Datum: 2026-12-03
+Datum: 2026-12-04
 Status: Active
 
 ## Curated module contexts
@@ -105,6 +129,47 @@ constructor. Source review is not runtime TLS/test-pass evidence. See the
 [security roadmap](../../src/security/ROADMAP.md#in-progress), and
 [PKI signing implementation](../../src/utils/pki_client.cpp). This is curated
 `ai_context` content only; generated wiki artifacts were not synchronized.
+
+### SecurityLayerBuilder vs production HTTP startup (2026-12-04)
+
+`main_server.cpp` constructs and starts `HttpServer` directly; its constructor
+does not accept the `SecurityLayer` returned by `SecurityLayerBuilder`. The
+host independently sets up Auth/JWT, key provider/field encryption,
+`PolicyEngine`, audit, and TLS. Builder production-mode validation and
+throw/unwind semantics therefore are not evidence of equivalent host gates:
+host audit/content initialization can continue after warnings, an absent or
+unloaded policy can leave an empty/default-allow engine, while TLS and key
+provider construction failures are fatal. `PRODUCTION_REQUIREMENTS.md`
+describes controls but this source trace does not establish that host startup
+meets them through an equivalent wrapper. No runtime tests were run. The
+decision and acceptance criteria are tracked in the
+[security roadmap](../../src/security/ROADMAP.md#in-progress); broader evidence
+remains under the existing [root Wave-C task](../../ROADMAP.md#wave-c-security-production-validation-q4-2026).
+This is curated `ai_context` only; generated wiki artifacts and
+`WIKI_STATUS.json` were not synchronized. See the canonical
+[security architecture trace](../../src/security/ARCHITECTURE.md#production-http-startup-composition-source-trace-2026-12-04).
+
+### Keys HTTP surface trace (2026-12-04)
+
+The host injects its shared local `PKIKeyProvider` into `KeysApiHandler`, which
+publishes only list and rotate: `GET /keys` and `POST /keys/rotate`, each under
+`admin:all`. The handler has no tenant identity or owner filter; this is a
+deployment/contract gap where tenant isolation is required, not by itself proof
+of a vulnerability. Other `KeyProvider` methods are not HTTP endpoints, and
+`/api/keys` is API-token/account CRUD.
+
+Source inspection found a route/dispatch mismatch: the version router redirects
+unversioned `/keys` toward `/v1/keys`, while the classifier registers the
+unversioned path only. The runtime response/availability was not tested.
+Handler JSON status fields for errors are sent as HTTP 200; missing `key_id`
+is HTTP 400. There is no dedicated handler test or lifecycle audit event in the
+inspected path; the broad live-server check found covers `/keys` only. Provider
+registration/coverage is not runtime test evidence.
+See the [security API boundary](../../src/security/API.md),
+[security architecture](../../src/security/ARCHITECTURE.md#keys-api-exposure-and-routing),
+and [security roadmap](../../src/security/ROADMAP.md#in-progress). This is
+curated `ai_context` only; generated wiki artifacts and `WIKI_STATUS.json`
+were not synchronized.
 
 ### Observability HTTP metrics scrape (2026-12-03)
 
@@ -387,16 +452,37 @@ the last generated source snapshot.
   On 2026-11-28 the Windows Debug modular AuthMiddleware (70 cases), auth
   audit logger (43 cases), and MCP HTTP approval (2 cases) CTests passed with
   strict evidence enabled. Direct handler logging coverage remains open.
-- `HttpServer` selects encrypted audit payloads only when the build enables
-  field encryption. Builds without that feature explicitly use plaintext
-  payload mode with hash chaining and optional PKI signing; encryption failures in editions
-  with that feature still reject events without plaintext fallback. Encryption
-  failure diagnostics go to stderr rather than the unencrypted, unchained audit
-  log path. Audit chain state advances after a serialized primary append, but
-  the log and chain-state files are not an atomic crash transaction. The server
-  currently hardcodes these settings instead of loading `config/audit.yaml`.
-- Modular builds register the audit integrity suite as separate focused and
-  `soak` CTests. The latter runs concurrent and high-volume cases.
+- `HttpServer` constructs the shared `AuditLogger` and `AuditApiHandler` with
+  hardcoded settings; `config/compliance/audit/audit.yaml` is not loaded by
+  this production path. The file's buffer, async-forwarding, retry, and
+  rate-limit settings are not effective host policy. Logger construction
+  failure is warning-only, so the server can continue without an audit logger.
+- Audit producers synchronously serialize, optionally encrypt, sign, extend
+  the hash chain and append the primary JSONL record before optional SIEM
+  forwarding. There is no queue or async batching; `max_queued_events` caps
+  lifetime `entry_count`, not queue depth. `logEvent` does not return
+  persistence status. PKI signing failure is not retried and the record is
+  still persisted with `signature.ok=false`. Encrypted-mode signatures cover
+  SHA-256 of `iv || ciphertext || tag`, not timestamp/category/chain/signature
+  metadata; plaintext mode signs serialized JSON.
+- `ofstream::flush()` is not stable-storage durability; production fsync is
+  disabled, and the enabled sync result is ignored. Chain-state and secondary
+  stream errors are not reliably propagated. Optional SIEM delivery is
+  synchronous best effort without a durable retry queue. The primary append
+  and chain-state update are not one atomic crash transaction.
+- The HTTP audit reader reads primary JSONL directly and does not verify chain
+  state or signatures; a missing file is empty success and decryption failure
+  produces a placeholder. Plaintext writes use `payload.data_b64`, while the
+  reader handles encrypted `ciphertext_b64` or a legacy string, so plaintext
+  mode is incompatible with that reader. `audit:read` authorization is
+  conditional on auth/policy configuration and is not a filesystem boundary.
+- Modular builds register focused and `soak` audit CTests, including
+  concurrent/high-volume cases; registration is not execution evidence. No
+  runtime tests were run in this source trace. See the [utils API contract](../../src/utils/API.md),
+  [utils architecture](../../src/utils/ARCHITECTURE.md),
+  [security architecture](../../src/security/ARCHITECTURE.md), and
+  [audit test registration](../../tests/audit/CMakeLists.txt). This remains
+  curated `ai_context` content; generated wiki artifacts were not synchronized.
 
 #### MCP tool-group implementation status (2026-12-01)
 

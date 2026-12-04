@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-07-19"
-Last Updated: "2026-12-03"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -255,11 +255,10 @@ The source tree contains the storage, MVCC, WAL, backup/PITR, blob/tiering, and 
   shutdown, waits for in-flight delegated terminal calls, and attempts to
   finalize remaining registered sessions before its lock manager is destroyed.
   This does not establish RocksDBWrapper close ordering for arbitrary
-  TransactionWrapper users. A focused real-RocksDB test now injects a WAL
-  append failure during prepared rollback, verifies that the wrapper blocks
-  other operations, and confirms a rollback retry after fault removal; this
-  does not establish manager-owned retry after uncertain cleanup. Isolated
-  lifecycle and sanitizer evidence remain open.
+  TransactionWrapper users. No passing real-RocksDB fixture currently injects
+  a WAL append failure during prepared rollback, and manager-owned retry after
+  uncertain cleanup remains unavailable. Isolated lifecycle and sanitizer
+  evidence remain open.
 - [ ] **P0: Make local commit durability explicit** (Target: v2.5.0).
   Map `beginTransaction`, `beginDurableTransaction`, batch and direct-write
   options to configured WAL/sync behavior and to their actual callers. Document

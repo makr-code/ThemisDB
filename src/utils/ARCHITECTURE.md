@@ -1,13 +1,25 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
-AI_Contributor: "GitHub Copilot"
+AI_Contributor: "GitHub Copilot; OpenAI API assistant"
 Human_Review: false
 Human_Author: "ThemisDB Team"
+Source_Level: "level1"
+SOT_Domain: "module-behavior"
+Canonical_References:
+  - "../../include/utils/audit_logger.h"
+  - "audit_logger.cpp"
+  - "../server/http_server.cpp"
+  - "../server/audit_api_handler.cpp"
+  - "../../config/compliance/audit/audit.yaml"
+  - "../../cmake/ModularBuild.cmake"
+  - "../../tests/audit/CMakeLists.txt"
+  - "../../benchmarks/CMakeLists.txt"
+Related_Milestone: "DOC-WEEKLY-2026-W49"
 ---
 
 > Exact model backend not verifiable from final document text alone.
@@ -17,11 +29,11 @@ Human_Author: "ThemisDB Team"
 <!-- Status: current | validated: 2026-11-30 -->
 <!-- Links: README.md · ROADMAP.md · FUTURE_ENHANCEMENTS.md -->
 
-## Overview
+## Kontext
 
 The utils module groups foundational helper subsystems that other ThemisDB modules consume for logging, privacy, key handling, compression, tracing, concurrency, and generic support behavior.
 
-## Main Execution Planes
+## Komponenten
 
 1. Observability plane
 - structured logging, audit logging, saga logging, and tracing behavior
@@ -32,7 +44,7 @@ The utils module groups foundational helper subsystems that other ThemisDB modul
 3. Runtime services plane
 - compression, serialization, thread-pool, rate-limiter, timestamp, cron, and numeric helper behavior
 
-## Core Contracts
+## Schnittstellen
 
 | Contract | Behavior |
 |---|---|
@@ -40,13 +52,49 @@ The utils module groups foundational helper subsystems that other ThemisDB modul
 | privacy/key contract | bounded privacy scan and key helper semantics |
 | runtime service contract | reusable support behavior without business-domain ownership |
 
-## Failure Semantics
+## Fehlerpfade und Resilienz
 
 - utility failures must remain explicit and must not silently change consuming module behavior.
 - failure handling is component-specific: callers must inspect each helper's documented result, exception, timeout, or diagnostic rather than assume one shared fallback.
 - hot-path helpers remain bounded and measurable through benchmark-backed verification.
 
-## Data Flow and Ownership
+## Audit logger source behavior
+
+The traced HTTP host constructs a shared `AuditLogger` and `AuditApiHandler`
+with hardcoded settings and a separately configured PKI signing client; it
+does not load `config/compliance/audit/audit.yaml`. Construction failure is
+warning-only, so the server can continue without an audit logger
+([host wiring](../server/http_server.cpp),
+[logger construction](audit_logger.cpp)).
+
+Audit producers synchronously serialize, optionally encrypt, sign, extend the
+hash chain and append to the primary JSONL file before optional synchronous
+SIEM forwarding. There is no queue or async batching; `max_queued_events`
+limits lifetime `entry_count`, not queue depth. `logEvent` does not return
+write status. PKI signing failure does not retry and still persists a record
+marked `signature.ok=false`. For encrypted records the signature covers
+SHA-256 of `iv || ciphertext || tag`, not timestamp/category/chain/signature
+metadata; plaintext mode signs serialized JSON. `ofstream::flush()` does not
+establish stable-storage durability; production fsync is disabled, and even
+when enabled its result is ignored. Chain-state persistence and secondary
+stream errors are not reliably surfaced, and SIEM delivery has no durable
+retry queue. These are implementation observations, not execution evidence
+([audit write path](audit_logger.cpp),
+[chain verification and persistence](audit_logger.cpp),
+[SIEM path](audit_logger.cpp)).
+
+The audit reader endpoint reads the primary JSONL file directly; it does not
+read chain state or verify signatures. Missing files return an empty success,
+and decryption failures produce placeholders. Plaintext writes use
+`payload.data_b64`, while the endpoint reader recognizes encrypted
+`ciphertext_b64` or a legacy string, so plaintext-mode reads are incompatible.
+Endpoint authorization uses `audit:read` only when authentication/policy
+configuration enables that check; it is not a filesystem access boundary
+([reader](../server/audit_api_handler.cpp),
+[authorization wiring](../server/http_server.cpp),
+[writer payload format](audit_logger.cpp)).
+
+## Datenfluss
 
 1. A consumer includes a public declaration from `include/utils/`.
 2. The corresponding implementation in `src/utils/` validates input and
@@ -58,6 +106,27 @@ The utils module groups foundational helper subsystems that other ThemisDB modul
 The public headers define the API and thread-safety contract. Do not infer
 thread safety, fallback behavior, or ownership guarantees between different
 utility components.
+
+## Sequenz (kritischer Ablauf)
+
+```mermaid
+sequenceDiagram
+    participant Producer as Audit producer
+    participant Logger as AuditLogger
+    participant Primary as Primary JSONL
+    participant Chain as Chain state
+    participant SIEM as Optional SIEM
+    Producer->>Logger: logEvent (synchronous)
+    Logger->>Primary: append and flush
+    Logger->>Chain: update and save
+    opt SIEM enabled
+        Logger->>SIEM: synchronous best-effort send
+    end
+```
+
+Kurzinterpretation: The source path appends the primary record before updating
+chain state and optionally sending to SIEM; these operations are not one
+durable atomic transaction.
 
 ## Provider / consumer boundary
 
@@ -112,6 +181,16 @@ included by the root test build. The registered release-gate benchmark is
 `bench_utils_release_gates`; see
 [`PERFORMANCE_EXPECTATIONS.md`](PERFORMANCE_EXPECTATIONS.md) for its scope.
 
+The audit logger implementation is assigned to `themis_security` in modular
+builds, while `AuditApiHandler` is in the server sources. Focused and `soak`
+audit CTests are registered in
+[`tests/audit/CMakeLists.txt`](../../tests/audit/CMakeLists.txt); registration
+does not establish execution. No runtime tests were run in this source trace.
+Similarly, high-volume/governance benchmark names do not prove that the
+production `AuditLogger` is the measured writer
+([target definitions](../../cmake/ModularBuild.cmake),
+[benchmark registrations](../../benchmarks/CMakeLists.txt)).
+
 ## Sourcecode Verification (Module: utils/architecture)
 
 - Verified files:
@@ -126,6 +205,14 @@ included by the root test build. The registered release-gate benchmark is
   - observability, privacy/key, and runtime service plane split
   - explicit failure boundaries for shared utility behavior
   - module-local ownership of cross-cutting helper infrastructure
+
+## Nicht-Ziele
+
+This architecture does not promise stable-storage durability from stream
+flush, successful SIEM delivery, runtime loading of the example audit YAML, or
+that endpoint authorization substitutes for filesystem controls over audit
+files. Those are separate failure and trust boundaries, not inferred from the
+presence of helper APIs.
 
 ## Module Dependencies
 
@@ -152,3 +239,11 @@ included by the root test build. The registered release-gate benchmark is
 
 These are integration reminders, not substitutes for the API contracts in
 [`API.md`](API.md) and the corresponding public headers.
+
+## Verweise
+
+- [Utils API contracts](API.md)
+- [Utils roadmap](ROADMAP.md)
+- [Audit logger implementation](audit_logger.cpp)
+- [HTTP host wiring](../server/http_server.cpp)
+- [Audit reader implementation](../server/audit_api_handler.cpp)

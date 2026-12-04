@@ -512,6 +512,8 @@ public:
         std::atomic<uint64_t> timeout_ms_{0}; ///< 0 = no timeout
         std::atomic<uint64_t> finished_duration_ms_{0}; ///< wall-clock duration captured at commit/rollback time
         mutable std::recursive_mutex operation_mutex_; ///< serializes operations with terminal finalization
+        bool rollback_cleanup_pending_{false}; ///< terminal rollback won, but storage cleanup is unresolved
+        bool rollback_compensation_attempted_{false}; ///< SAGA compensation is one-shot across cleanup retries
 
         LockManager* lock_manager_{nullptr};
 

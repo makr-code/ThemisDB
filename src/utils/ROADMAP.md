@@ -1,13 +1,20 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-07"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot; OpenAI API assistant"
 Human_Review: false
 Human_Author: "ThemisDB Team"
+Source_Level: "level1"
+SOT_Domain: "module-behavior"
+Canonical_References:
+  - "audit_logger.cpp"
+  - "../../include/utils/audit_logger.h"
+  - "../../tests/audit/CMakeLists.txt"
+Related_Milestone: "DOC-WEEKLY-2026-W49"
 ---
 
 > Exact model backend not verifiable from final document text alone.
@@ -304,6 +311,7 @@ measured.
 **Tasks:**
 - [ ] Add accepted/rejected boundary tests for regex, stream chunking, serialization, and compression limits (Target: TBD)
 - [ ] Add deterministic queue saturation/shutdown, rate-limiter timeout, audit-write failure, and PKI pinning/configuration tests (Target: TBD)
+  - [ ] Add production `AuditLogger` sink fault-injection coverage for primary-append versus chain-state-save failure and SIEM send failure; assert record/chain divergence, diagnostic-only caller outcome, and no durable SIEM retry, while recording that fsync is disabled by default and enabled sync results are ignored. Distinguish registration from executed evidence (Target: v2.5.0; proposed).
 - [ ] Define worker and captured-owner lifetime when bounded shutdown times out, and audit the pool-backed `HealthMonitor` rejection/stop path ([pool](thread_pool_manager.cpp), [join helper](../../include/utils/thread_join_utils.h), [caller](../sharding/health_monitor.cpp)). Validate blocked callbacks, rejected submission, shutdown/destruction and eventual completion with deterministic synchronization and ASan/TSan where supported (Target: v2.5.0; proposed, pending owner review).
 - [ ] Add fault-injection and sustained-concurrency cases using existing test harnesses (Target: TBD)
 - **Dependencies:** Wave 1 selects tested workload sizes; security and utility

@@ -749,6 +749,11 @@ TransactionManager::Status TransactionManager::commitTransaction(TransactionId i
                         "Transaction {} abort record publication failed", id);
                 }
             }
+        } else if (status.finalization_outcome ==
+                   FinalizationOutcome::CleanupFailedOrUnknown) {
+            THEMIS_ERROR("Transaction {} commit failed with unconfirmed cleanup: {}",
+                         id, status.message);
+            return status;
         } else {
             THEMIS_ERROR("Transaction {} commit failed with unconfirmed cleanup: {}",
                          id, status.message);
@@ -815,6 +820,10 @@ TransactionManager::rollbackTransactionOutcome(TransactionId id) {
     if (outcome == RollbackOutcome::CompetingDecision) {
         return outcome;
     }
+    if (outcome == RollbackOutcome::CleanupFailedOrUnknown) {
+        THEMIS_ERROR("Transaction {} rollback cleanup was not confirmed", id);
+        return outcome;
+    }
 
     {
         std::lock_guard<std::mutex> session_lock(sessions_mutex_);
@@ -844,8 +853,6 @@ TransactionManager::rollbackTransactionOutcome(TransactionId id) {
                         "Transaction {} abort record publication failed", id);
                 }
             }
-        } else {
-            THEMIS_ERROR("Transaction {} rollback cleanup was not confirmed", id);
         }
         moveToCompletedLocked(id);
     }
@@ -2341,10 +2348,17 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
     // Timeout check: refuse commit on an expired transaction
     if (isTimedOut()) {
         THEMIS_WARN("Transaction {} timed out ({} ms), aborting commit", id_, getDurationMs());
+        rollback_cleanup_pending_ = true;
         const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
-        saga_->compensate();
-        if (lock_manager_) {
-          lock_manager_->releasePredicateLocks(id_);
+        if (!rollback_compensation_attempted_) {
+            rollback_compensation_attempted_ = true;
+            saga_->compensate();
+        }
+        if (cleanup_ok) {
+            rollback_cleanup_pending_ = false;
+            if (lock_manager_) {
+              lock_manager_->releasePredicateLocks(id_);
+            }
         }
         auto status = Status::Error(cleanup_ok
             ? "commit: transaction timed out; rollback confirmed"
@@ -2359,16 +2373,18 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
     if (read_only_) {
         THEMIS_DEBUG("Transaction {} is read-only — skipping WAL write on commit (duration: {} ms)",
                      id_, getDurationMs());
+        rollback_cleanup_pending_ = true;
         const bool cleanup_ok =
             mvcc_txn_->rollbackWithStatus(); // releases the RocksDB snapshot; no data is written
-        if (lock_manager_) {
-          lock_manager_->releasePredicateLocks(id_);
-        }
         if (!cleanup_ok) {
             auto status = Status::Error(
                 "commit: read-only snapshot cleanup failed or is unknown");
             status.finalization_outcome = FinalizationOutcome::CleanupFailedOrUnknown;
             return status;
+        }
+        rollback_cleanup_pending_ = false;
+        if (lock_manager_) {
+          lock_manager_->releasePredicateLocks(id_);
         }
         auto status = Status::OK();
         status.finalization_outcome = FinalizationOutcome::Committed;
@@ -2426,10 +2442,17 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
             conflict_set_id = conflict_mgr_->storeConflictSet(cset);
         }
 
+        rollback_cleanup_pending_ = true;
         const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
-        saga_->compensate();
-        if (lock_manager_) {
-          lock_manager_->releasePredicateLocks(id_);
+        if (!rollback_compensation_attempted_) {
+            rollback_compensation_attempted_ = true;
+            saga_->compensate();
+        }
+        if (cleanup_ok) {
+            rollback_cleanup_pending_ = false;
+            if (lock_manager_) {
+              lock_manager_->releasePredicateLocks(id_);
+            }
         }
 
         if (!conflict_set_id.empty()) {
@@ -2487,30 +2510,36 @@ TransactionManager::Transaction::rollbackOutcome() {
 TransactionManager::RollbackOutcome
 TransactionManager::Transaction::rollbackOwned() {
     std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
-    // RACE CONDITION FIX: Use atomic compare-exchange to prevent double rollback
+    // A rollback decision remains retryable until RocksDB confirms cleanup.
+    // The finished flag still prevents a later commit from superseding it.
     bool expected = false;
     if (!finished_.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
-        THEMIS_WARN("Transaction {} already finished, rollback skipped", id_);
-        return RollbackOutcome::CompetingDecision;
+        if (!rollback_cleanup_pending_) {
+            THEMIS_WARN("Transaction {} already finished, rollback skipped", id_);
+            return RollbackOutcome::CompetingDecision;
+        }
+    } else {
+        rollback_cleanup_pending_ = true;
+        captureDuration();
     }
 
-    // Capture the actual run duration now that we are the exclusive owner.
-    captureDuration();
-    
     THEMIS_DEBUG("Rolling back MVCC transaction {} with {} SAGA steps", id_, saga_->stepCount());
     
     bool cleanup_ok = false;
-    if (mvcc_txn_ && mvcc_txn_->isActive()) {
+    if (mvcc_txn_) {
         cleanup_ok = mvcc_txn_->rollbackWithStatus();
     }
     
-    // Execute SAGA compensation
-    saga_->compensate();
-    if (lock_manager_) {
-      lock_manager_->releasePredicateLocks(id_);
+    if (!rollback_compensation_attempted_) {
+        rollback_compensation_attempted_ = true;
+        saga_->compensate();
     }
     
     if (cleanup_ok) {
+        rollback_cleanup_pending_ = false;
+        if (lock_manager_) {
+          lock_manager_->releasePredicateLocks(id_);
+        }
         THEMIS_INFO("Transaction {} rolled back, {} steps compensated",
                     id_, saga_->compensatedCount());
         return RollbackOutcome::RolledBack;

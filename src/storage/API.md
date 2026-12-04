@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-03"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -71,9 +71,9 @@ Related milestone: DOC-WEEKLY-2026-W49
   status-bearing method. A non-OK RocksDB status enters `RollbackPending`,
   disables other transaction operations, and permits another rollback attempt;
   callers must resolve the transaction before closing the database. Exceptions
-  leave the outcome unknown. A real prepared-transaction WAL failure test
-  verifies retry at the wrapper level; manager-owned retry after uncertain
-  cleanup is not provided.
+  leave the outcome unknown. Manager-owned retry after uncertain cleanup is not
+  provided; no deterministic prepared-rollback fixture currently passes in this
+  build.
 - `RocksDBWrapper::scanPrefixChecked()` reports iterator creation, unavailable database,
   and RocksDB iteration errors as `ERR_STORAGE_TRANSACTION_FAILED`, including the
   RocksDB status in the error context when available. Callback `false` is a normal

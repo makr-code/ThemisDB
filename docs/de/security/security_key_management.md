@@ -1,131 +1,114 @@
+---
+Author: "ThemisDB Security Team"
+Created: "2025-12-22"
+Last Updated: "2026-12-04"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "OpenAI API assistant"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+Source_Level: "level4"
+SOT_Domain: "security"
+Canonical_References:
+  - "../../../src/security/API.md"
+  - "../../../src/security/ARCHITECTURE.md"
+  - "../../../src/security/ROADMAP.md"
+  - "../../../src/server/http_server.cpp"
+  - "../../../src/server/keys_api_handler.cpp"
+  - "../../../include/server/route_auth_policy.inc"
+  - "../../../include/server/route_version_router.h"
+  - "../../../include/security/key_provider.h"
+  - "../../../tests/security/test_pki_key_provider.cpp"
+  - "../../../tests/security/CMakeLists.txt"
+Related_Milestone: "DOC-WEEKLY-2026-W49"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Schlüsselverwaltung (Key Management)
 
-**Stand:** 6. April 2026  
-**Version:** 1.0.0  
-**Kategorie:** Security
+Diese Seite beschreibt den im HTTP-Host belegten Schlüsselverwaltungspfad und
+grenzt ihn von Provider-Interfaces und separat vorhandenen Providerklassen ab.
+Sie ist eine nachgelagerte Betriebserklärung; maßgeblich sind die
+[Security-API](../../../src/security/API.md), die
+[Security-Architektur](../../../src/security/ARCHITECTURE.md) und die
+[Security-Roadmap](../../../src/security/ROADMAP.md).
 
+## Produktionspfad und Providergrenze
 
-## 📑 Inhaltsverzeichnis
+Der HTTP-Host erzeugt einen gemeinsam genutzten `PKIKeyProvider` mit lokalem
+RocksDB und einer mit leerer Konfiguration erzeugten
+`themis::utils::VCCPKIClient`-Instanz und injiziert denselben Provider in den
+`KeysApiHandler`. Für diesen Pfad ist die Schlüsselautorität lokal; die
+separat konfigurierte PKI-Clientverbindung für Audit-Signaturen ist nicht der
+Schlüsselprovider. Siehe die
+[Quellverfolgung](../../../src/security/ARCHITECTURE.md#field-encryption-provider-and-consumer-contract).
 
-- [📋 Überblick](#schlüsselverwaltung-key-management)
-- [✅ Implementierungsstatus](#-implementierungsstatus-november-2025)
-- [🔑 Schlüsselarten](#schlüsselarten-beispiele)
-- [🖥️ Server-APIs](#server-apis)
-- [🔌 Provider](#provider)
-- [🏭 Betrieb](#betrieb)
-- [⚙️ Konfiguration](#konfiguration)
-- [📚 Siehe auch](#siehe-auch)
-- [📝 Changelog](#änderungsverlauf)
+`KeyProvider` deklariert mehr Operationen als der HTTP-Handler veröffentlicht.
+Die Existenz separater Vault- oder HSM-Providerklassen belegt nicht, dass sie
+für diesen HTTP-Host auswählbar oder dort produktiv verdrahtet sind. Diese
+Seite trifft daher keine Aussage über Produktionsreife oder Deployment-
+Konfiguration dieser Provider.
 
+## Aktuelle HTTP-Oberfläche
 
-ThemisDB unterstützt eine externe Schlüsselverwaltung via KeyProvider-Interface. Für die Entwicklung ist standardmäßig ein MockKeyProvider aktiv; für den Produktionseinsatz stehen **vollständig implementierte** Provider für HashiCorp Vault und HSM (PKCS#11) zur Verfügung.
+Der Host-Classifier registriert:
 
-## ✅ Implementierungsstatus (November 2025)
+| Methode und Pfad | Handlerfunktion | Policy |
+|---|---|---|
+| `GET /keys` | Schlüsselmetadaten auflisten | `admin:all` |
+| `POST /keys/rotate` | Einen angegebenen Schlüssel rotieren | `admin:all` |
 
-| Provider | Status | Implementierung | Use Case |
-|----------|--------|-----------------|----------|
-| **MockKeyProvider** | ✅ Produktionsreif | `src/security/mock_key_provider.cpp` | Development/Testing |
-| **VaultKeyProvider** | ✅ Produktionsreif | `src/security/vault_key_provider.cpp` (713 Zeilen) | Enterprise KMS |
-| **HSMProvider (PKCS#11)** | ✅ Produktionsreif | `src/security/hsm_provider_pkcs11.cpp` (511 Zeilen) | Hardware-Schlüsselschutz |
-| **PKI Client (OpenSSL)** | ✅ Produktionsreif | `src/utils/pki_client.cpp` | RSA-Signaturen |
+Der Handler stellt keine HTTP-Operation zum Anlegen, Löschen, Abrufen von
+Schlüsselmaterial oder für andere Providermethoden bereit. Die Listenantwort
+enthält Metadaten wie ID, Version, Status, Erstellungszeit, Algorithmus und
+gegebenenfalls Ablaufzeit, aber keinen Eigentümer/Tenant und kein Schlüssel-
+material. `/api/keys` ist davon getrennt und dient API-Token-/Account-CRUD,
+nicht der Verwaltung von Verschlüsselungsschlüsseln.
 
-**Wichtig:** Die VaultKeyProvider- und HSMProvider-Implementierungen sind **keine Stubs oder Mocks**, sondern vollständige, produktionsreife Integrationen mit:
-- Echten HTTP/CURL-Aufrufen (Vault KV v1/v2, Transit Engine)
-- PKCS#11-Bibliotheksanbindung (dlopen/dlsym)
-- Caching, Retry-Logic, Thread-Sicherheit
-- Fehlerbehandlung und Audit-Integration
+Der Handler erhält keine Tenant-Identität und filtert weder Liste noch Rotation
+nach Eigentümer. `admin:all` ist die belegte zentrale Policy. Das ist eine
+Vertragslücke bzw. Betriebsbedingung für Deployments mit Mandantentrennung,
+nicht allein der Nachweis einer ausnutzbaren Schwachstelle. Vor einer
+mandantenfähigen Nutzung muss die erforderliche Eigentümer-/Tenant-Policy
+explizit festgelegt werden.
 
-**PKI-Integration (Nov 2025):** Die PKI-Client-Implementierung (`src/utils/pki_client.cpp`) unterstützt echte RSA-Signaturen via OpenSSL (RSA-SHA256). ENV-Variablen (`THEMIS_PKI_PRIVATE_KEY`, `THEMIS_PKI_CERTIFICATE`, `THEMIS_PKI_PRIVATE_KEY_PASSPHRASE`) aktivieren produktive Signaturen; ohne ENV läuft der Server im Fallback-Modus (Development). Details siehe `docs/security/pki_rsa_integration.md`.
+### Routing und Statuscodes: ungeklärte Implementierungsgrenzen
 
-## Schlüsselarten (Beispiele)
-- LEK: Local Encryption Key
-- KEK: Key Encryption Key
-- DEK: Data Encryption Key
+Die Quellen zeigen eine Routing-Inkonsistenz: Der Classifier erkennt die
+unversionierten `/keys`-Pfade; der Version-Router leitet `/keys` auf
+`/v1/keys` um, während der Classifier keine `/v1/keys`-Route registriert.
+Das ist ein ungeklärter Route-/Dispatch-Konflikt aus Quellinspektion. Ein
+Laufzeittest der Weiterleitung oder finalen Antwort wurde nicht ausgeführt;
+die tatsächliche Erreichbarkeit ist damit nicht belegt.
 
-Hinweis: Die konkrete Nomenklatur hängt von der Deployment‑Strategie ab (siehe encryption_strategy.md).
+Fehlerantworten des Handlers können JSON-Felder für 404, 503 oder 500 enthalten,
+der Host sendet für Handlerantworten jedoch HTTP 200. Ein fehlendes `key_id`
+wird vom Host als HTTP 400 behandelt; fehlerhaftes JSON fällt laut Quellpfad
+ohne entsprechende Fehlerantwort weiter. Exception-Text kann in der
+Handlernachricht erscheinen. Für Schlüsseloperationen ist kein dediziertes
+Lifecycle-Auditereignis belegt; vorhanden sind generische Logs/Spans und ein
+globaler, nicht schlüsselspezifischer Rate-Limiter.
 
-## Server‑APIs
-- GET /keys – Liste verwalteter Schlüssel
-- POST /keys/rotate – Schlüsselrotation auslösen
-  - Parameter: key_id (im JSON‑Body `{ "key_id": "DEK" }` oder Query `?key_id=DEK`)
-  - Antworten: { success, key_id, new_version }
+**Betriebshinweis:** Diese Endpunkte nicht als verifizierte, eigenständige
+Schlüsselverwaltungsoberfläche voraussetzen. Vor operativem Einsatz sind
+Route/Dispatch und HTTP-Statusverhalten zur Laufzeit zu prüfen; der Zugang
+unterliegt derzeit `admin:all`. In mandantenfähigen Deployments ist die
+Eigentümer-/Tenant-Policy zusätzlich zu klären. Reverse-Proxy- oder
+Netzwerkbegrenzungen ersetzen keine anwendungsseitige Autorisierung.
 
-Fehlerfälle:
-- 400 Missing key_id – Schlüssel auswählen
-- 503 Keys API not available – KeyProvider nicht initialisiert
+## Testnachweis und offene Arbeit
 
-## Provider
+Die Provider-Tests sind in der Security-CMake-Registrierung enthalten und
+prüfen ausgewählte Lookup- und prozessinterne Rotationspfade. Ein breiter
+Live-Server-Integrationstest enthält lediglich eine `/keys`-Prüfung; eine
+dedizierte `KeysApiHandler`-HTTP-Suite oder ein Neustartvertrag ist damit nicht
+belegt. Ein registrierter Test ist kein Ausführungs- oder Passnachweis. Dieser
+Dokumentationstrace hat keine Tests oder Server-Laufzeitprüfung ausgeführt.
 
-### MockKeyProvider (Development)
-- Zweck: Entwicklung und Tests
-- Speicherung: In-Memory
-- Keine externen Abhängigkeiten
-- **Nicht für Produktion geeignet**
-
-### VaultKeyProvider (Enterprise) ✅ Vollständig implementiert
-- Vollständige HashiCorp Vault-Integration
-- Features:
-  - KV v1/v2 Secrets Engine Support
-  - Transit Engine für Signaturen (sign/verify)
-  - Token-Authentifizierung (AppRole/AWS erweiterbar)
-  - Automatisches Key-Caching mit TTL (1h default, konfigurierbar)
-  - Thread-sichere Operationen mit Mutex
-  - Retry-Logic mit exponential backoff
-  - Fehlerbehandlung (403/404/5xx)
-- Konfiguration: `VaultKeyProvider::Config` (vault_addr, vault_token, kv_mount_path, kv_version, cache_ttl_seconds, etc.)
-- Siehe: `src/security/vault_key_provider.cpp` (713 Zeilen Produktionscode)
-
-### HSMProvider (PKCS#11) ✅ Vollständig implementiert
-- Echte PKCS#11-Hardware-Integration
-- Unterstützte HSMs:
-  - SoftHSM2 (Development/CI)
-  - Thales Luna HSM
-  - Utimaco CryptoServer
-  - AWS CloudHSM
-  - YubiHSM 2
-- Features:
-  - Session-Pooling (konfigurierbar)
-  - RSA-SHA256 Signaturen
-  - Certificate-Extraktion
-  - Graceful Fallback zu Stub bei fehlender Hardware
-- Build: `cmake -DTHEMIS_ENABLE_HSM_REAL=ON`
-- Siehe: `src/security/hsm_provider_pkcs11.cpp` (511 Zeilen Produktionscode), `docs/security/hsm_integration.md`
-
-## Betrieb
-
-### Produktions-Deployment
-- **Empfehlung**: VaultKeyProvider oder HSMProvider für Produktion verwenden
-- MockKeyProvider nur für Entwicklung/Tests
-
-### Sicherheit
-- Absicherung der Endpunkte (Reverse‑Proxy/Firewall/RBAC): Nur autorisierte Admins dürfen /keys/rotate aufrufen.
-- Rotation regelmäßig in der Betriebsroutine einplanen (z. B. DEK monatlich, KEK vierteljährlich).
-- Überwachung: Anzahl/Versionen der Schlüssel im Admin‑Tool; Alarme für ablaufende Schlüssel.
-
-## Konfiguration
-
-### VaultKeyProvider
-```cpp
-VaultKeyProvider::Config config;
-config.vault_addr = "https://vault.example.com:8200";
-config.vault_token = getenv("VAULT_TOKEN");  // Aus Secrets Manager
-config.kv_mount_path = "themis";
-config.kv_version = "v2";
-config.cache_ttl_seconds = 3600;
-config.verify_ssl = true;
-```
-
-### HSMProvider (PKCS#11)
-```bash
-# Environment-Variablen
-export THEMIS_HSM_LIBRARY=/usr/lib/softhsm/libsofthsm2.so
-export THEMIS_HSM_SLOT=0
-export THEMIS_HSM_PIN=1234
-export THEMIS_HSM_KEY_LABEL=themis-signing-key
-```
-
-Siehe auch:
-- `docs/security/hsm_integration.md` - HSM-Setup-Guide
-- `docs/security/pki_rsa_integration.md` - PKI-Integration
-- Admin‑Guide (Routing‑Hinweise)
-- encryption_strategy.md / encryption_deployment.md
+Die konkrete Arbeit zu Lifecycle, Revocation, Routing, Tenant-/Owner-Policy,
+Statusabbildung, Auditierung und Handler-Tests ist in der
+[Security-Roadmap](../../../src/security/ROADMAP.md#in-progress) gebündelt.
+Auch die [Key-Rotationsseite](security_key_rotation.md) unterscheidet den
+Providermechanismus von nicht belegten HTTP- und Neustartverträgen.

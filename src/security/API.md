@@ -1,17 +1,22 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-19
-Last Updated: 2026-11-30
+Last Updated: 2026-12-04
 Status: review
 AI_Used: true
 AI_Models: unknown
-AI_Contributor: themisdb-doc-orchestrator
+AI_Contributor: themisdb-doc-orchestrator; OpenAI API assistant
 Human_Review: false
 Human_Author: unknown
 Source_Level: level1
 SOT_Domain: api-contract
 Canonical_References:
   - include/security/key_provider.h
+  - include/server/keys_api_handler.h
+  - src/server/keys_api_handler.cpp
+  - src/server/http_server.cpp
+  - include/server/route_auth_policy.inc
+  - include/server/route_version_router.h
   - include/security/encryption.h
   - include/security/rbac.h
   - include/security/access_control.h
@@ -22,7 +27,7 @@ Canonical_References:
   - include/security/security_evidence_collector.h
   - include/security/security_api_contract.h
 Related_Issue: "#7379"
-Related_Milestone: DOC-WEEKLY-2026-W44
+Related_Milestone: DOC-WEEKLY-2026-W49
 ---
 
 Exact model backend not verifiable from final document text alone.
@@ -52,6 +57,14 @@ be verified in the corresponding implementation and tests.
   and its nested `Config`; configuration fields include the Vault address/token,
   KV and Transit mount names, cache settings, request timeout, TLS verification,
   and retry settings.
+- The `KeyProvider` declarations are not equivalent to HTTP operations. The
+  host's `KeysApiHandler` declares only list and rotate operations; the HTTP
+  classifier registers `GET /keys` and `POST /keys/rotate`, each protected by
+  `admin:all`. The handler receives the host's shared provider but has no
+  tenant identity or ownership filter. The separate `/api/keys` routes manage
+  API credentials/accounts, not encryption keys. See the source-backed
+  [HTTP key-management boundary](ARCHITECTURE.md#keys-api-exposure-and-routing)
+  for routing and response caveats.
 
 ## Access and request policy
 

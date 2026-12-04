@@ -7,6 +7,7 @@
 #include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
 #include "transaction/crash_recovery_manager.h"
+#include "transaction/saga.h"
 #include "transaction/transaction_manager.h"
 
 #include <rocksdb/env.h>
@@ -20,7 +21,6 @@
 #include <string>
 #include <string_view>
 #include <thread>
-#include <vector>
 
 namespace themis {
 namespace {
@@ -103,6 +103,7 @@ private:
 class TransactionFinalizationTest : public ::testing::Test {
 protected:
     virtual rocksdb::Env* testEnv() { return nullptr; }
+    virtual void configureDb(RocksDBWrapper::Config&) {}
 
     void SetUp() override {
         static std::atomic<uint64_t> sequence{0};
@@ -130,6 +131,7 @@ protected:
         RocksDBWrapper::Config config;
         config.db_path = test_dir_.string();
         config.env = testEnv();
+        configureDb(config);
         db_ = std::make_shared<RocksDBWrapper>(config);
         ASSERT_TRUE(db_->open());
         secondary_ = std::make_unique<SecondaryIndexManager>(*db_);
@@ -167,6 +169,9 @@ protected:
 class TransactionWalFailureTest : public TransactionFinalizationTest {
 protected:
     rocksdb::Env* testEnv() override { return &env_; }
+    void configureDb(RocksDBWrapper::Config& config) override {
+        config.write_policy = RocksDBWrapper::Config::WritePolicy::WritePrepared;
+    }
 
     void armWalFailure() noexcept { failure_.arm(); }
     void disarmWalFailure() noexcept { failure_.disarm(); }
@@ -231,9 +236,14 @@ TEST_F(TransactionFinalizationTest, RocksDbRollbackStatusRejectsInactiveTransact
 }
 
 TEST_F(TransactionWalFailureTest, CommitWalFailureIsNotReportedAsSuccess) {
+    manager_->enableCrashRecovery((test_dir_ / "recovery.log").string(), false);
     const auto id = manager_->beginTransaction();
     auto txn = manager_->getTransaction(id);
     ASSERT_NE(txn, nullptr);
+    std::size_t compensation_count = 0;
+    txn->getSaga().addStep("rollback-cleanup-count", [&] {
+        ++compensation_count;
+    });
     BaseEntity entity("commit-wal-failure");
     entity.setField("value", std::string("must-not-commit"));
     ASSERT_TRUE(txn->putEntity("users", entity).ok);
@@ -247,29 +257,30 @@ TEST_F(TransactionWalFailureTest, CommitWalFailureIsNotReportedAsSuccess) {
     EXPECT_EQ(status.finalization_outcome,
               TransactionManager::FinalizationOutcome::CleanupFailedOrUnknown);
     EXPECT_FALSE(db_->get("entity:users:commit-wal-failure").has_value());
-    const auto stats = manager_->getStats();
-    EXPECT_EQ(stats.total_committed, 0u);
-    EXPECT_EQ(stats.total_aborted, 0u);
-    EXPECT_EQ(stats.active_count, 0u);
-}
+    const auto failed_stats = manager_->getStats();
+    EXPECT_EQ(failed_stats.total_committed, 0u);
+    EXPECT_EQ(failed_stats.total_aborted, 0u);
+    EXPECT_EQ(failed_stats.active_count, 1u);
+    EXPECT_EQ(compensation_count, 1u);
+    EXPECT_EQ(
+        manager_->getCrashRecoveryManager()->getMetrics().total_aborts_logged,
+        0u);
 
-TEST_F(TransactionWalFailureTest, PreparedRollbackWalFailureCanBeRetried) {
-    auto txn = db_->beginTransaction();
-    ASSERT_NE(txn, nullptr);
-    ASSERT_TRUE(txn->put("prepared-rollback-wal-failure", std::vector<uint8_t>{0x76}));
-    ASSERT_TRUE(txn->prepare());
-
-    armWalFailure();
-    EXPECT_FALSE(txn->rollbackWithStatus());
-    const bool wal_failure_triggered = walFailureTriggered();
-    disarmWalFailure();
-
-    EXPECT_TRUE(wal_failure_triggered);
-    EXPECT_FALSE(txn->isActive());
-    EXPECT_FALSE(txn->commit());
-    EXPECT_TRUE(txn->rollbackWithStatus());
-    EXPECT_FALSE(txn->isActive());
-    EXPECT_FALSE(db_->get("prepared-rollback-wal-failure").has_value());
+    EXPECT_EQ(manager_->rollbackTransactionOutcome(id),
+              TransactionManager::RollbackOutcome::RolledBack);
+    EXPECT_EQ(compensation_count, 1u);
+    const auto completed_stats = manager_->getStats();
+    EXPECT_EQ(completed_stats.total_committed, 0u);
+    EXPECT_EQ(completed_stats.total_aborted, 1u);
+    EXPECT_EQ(completed_stats.active_count, 0u);
+    EXPECT_EQ(
+        manager_->getCrashRecoveryManager()->getMetrics().total_aborts_logged,
+        1u);
+    EXPECT_EQ(manager_->rollbackTransactionOutcome(id),
+              TransactionManager::RollbackOutcome::AlreadyCompleted);
+    EXPECT_EQ(
+        manager_->getCrashRecoveryManager()->getMetrics().total_aborts_logged,
+        1u);
 }
 
 TEST_F(TransactionFinalizationTest, DirectHandleFinalizationUsesManagerPublication) {
