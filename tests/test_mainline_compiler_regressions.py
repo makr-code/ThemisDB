@@ -498,6 +498,16 @@ class MonolithicRuntimeSourceTests(unittest.TestCase):
                     self.assertRegex(block, rf"(?m)^\s+\.\./src/{re.escape(source)}(?:\s*(?:#.*)?)?$")
                     self.assertEqual(len(re.findall(rf"(?m)^\s+\.\./src/{re.escape(source)}(?:\s|$)", block)), 1)
 
+    def test_modular_base_and_storage_publish_zlib_dependencies(self) -> None:
+        cmake = MODULAR_BUILD.read_text(encoding="utf-8")
+        for module in ("base", "storage"):
+            with self.subTest(module=module):
+                start = cmake.index(f"    set(_themis_{module}_deps")
+                end = cmake.index(f"    themis_add_module({module}", start)
+                dependencies = cmake[start:end]
+                self.assertIn(f"list(APPEND _themis_{module}_deps ZLIB::ZLIB)", dependencies)
+                self.assertIn(f"list(APPEND _themis_{module}_deps ${{ZLIB_LIBRARY}})", dependencies)
+
 
 @unittest.skipUnless(shutil.which("cmake"), "requires CMake")
 class FocusedTestBaseLinkTests(unittest.TestCase):
