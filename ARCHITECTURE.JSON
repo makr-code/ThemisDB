@@ -878,12 +878,12 @@
     {
       "category": "governance",
       "path": "ARCHITECTURE.md",
-      "sha256_prefix": "59a33fc061659e48"
+      "sha256_prefix": "091d400132c7c7c4"
     },
     {
       "category": "governance",
       "path": "ROADMAP.md",
-      "sha256_prefix": "3585e453e95a8fe2"
+      "sha256_prefix": "e06aae1228bed079"
     },
     {
       "category": "governance",
@@ -2658,7 +2658,7 @@
     {
       "category": "docs",
       "path": "docs/code_maturity_report.md",
-      "sha256_prefix": "002956a69eb2fba3"
+      "sha256_prefix": "e708a821330bffd7"
     },
     {
       "category": "docs",
@@ -5438,7 +5438,7 @@
     {
       "category": "docs",
       "path": "docs/operations/THEMISCTL_ADMIN_GUIDE.md",
-      "sha256_prefix": "35998922c430353c"
+      "sha256_prefix": "f364e9344091a940"
     },
     {
       "category": "docs",
@@ -6543,7 +6543,7 @@
     {
       "category": "docs",
       "path": "docs/security/encryption_strategy.md",
-      "sha256_prefix": "dcef294be5d5ae36"
+      "sha256_prefix": "66f58e07c8243fcb"
     },
     {
       "category": "docs",
@@ -7176,7 +7176,7 @@
       "sha256_prefix": "25c1add109b01f99"
     }
   ],
-  "generated_at": "2026-12-03T07:06:55.492522+00:00",
+  "generated_at": "2026-12-04T05:38:03.511024+00:00",
   "generator": "tools/architecture-generator/generate_architecture.py",
   "modules": [
     {
@@ -9104,15 +9104,15 @@
   ],
   "schema_version": "2.0.0",
   "source_hashes": {
-    "ARCHITECTURE.md": "59a33fc061659e48",
+    "ARCHITECTURE.md": "091d400132c7c7c4",
     "FUTURE_ENHANCEMENTS.md": "04604948731bec24",
-    "ROADMAP.md": "3585e453e95a8fe2",
+    "ROADMAP.md": "e06aae1228bed079",
     "ai_context/ARCHITECTURE_CLASSIFICATION.md": "57a7f2182a1193c8",
     "ai_context/MODULES_AND_NAMESPACES.md": "b76a31687665bacf",
     "ai_context/api_contracts/": "cb8b9b086a1f0cdd",
-    "ai_context/developer_llm_wiki/": "41216ad6004ff596",
+    "ai_context/developer_llm_wiki/": "2d8d2ab298f96858",
     "ai_working/": "f36d715f38a52acb",
-    "docs/": "ec05c58ed960c96c"
+    "docs/": "9f0cffe92c0f35f9"
   },
   "statistics": {
     "ai_working_artifact_count": 49,
