@@ -27,6 +27,7 @@ TESTS_CMAKELISTS = REPO_ROOT / "tests" / "CMakeLists.txt"
 SHARDING_CMAKELISTS = REPO_ROOT / "tests" / "sharding" / "CMakeLists.txt"
 DOCS_ROCKSDB_GENERATOR = REPO_ROOT / "scripts" / "generate_docs_rocksdb.py"
 DEPENDENCIES_CMAKE = REPO_ROOT / "cmake" / "Dependencies.cmake"
+MODULAR_BUILD_CMAKE = REPO_ROOT / "cmake" / "ModularBuild.cmake"
 
 
 def extract_yaml_job_block(text: str, job_id: str) -> str:
@@ -541,6 +542,65 @@ class PreflightReleasePolicyRegressionTests(unittest.TestCase):
         self.assertIn("ENVIRONMENT \"${DIS10_SERIALIZABILITY_TEST_ENVIRONMENT}\"", target_block)
         self.assertIn("export THEMIS_DIS10_SERIALIZABILITY_EVIDENCE_FILE=", reusable_workflow)
         self.assertIn("THEMIS_CTEST_STRICT_EVIDENCE=1 THEMIS_CTEST_EMIT_TEST_OUTPUT=1", reusable_workflow)
+
+    @unittest.skipUnless(
+        sys.platform.startswith("linux") and all(shutil.which(tool) for tool in ("cmake", "ninja", "cc")),
+        "requires Linux, CMake, Ninja and a C compiler",
+    )
+    def test_modular_storage_link_resolves_zlib(self) -> None:
+        modular_cmake = MODULAR_BUILD_CMAKE.read_text(encoding="utf-8")
+        storage_section = modular_cmake.split("set(_themis_storage_deps", 1)[1]
+        dependency_section = storage_section.split("themis_add_module(storage", 1)[0]
+        dependency_zlib = extract_cmake_if_block(
+            dependency_section, "if(TARGET ZLIB::ZLIB)"
+        )
+        public_zlib = extract_cmake_if_block(
+            storage_section.split("themis_add_module(storage", 1)[1],
+            "if(TARGET ZLIB::ZLIB)",
+        )
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "zlib_provider.c").write_text(
+                "int deflate(void) { return 0; }\n",
+                encoding="utf-8",
+            )
+            (root / "storage.c").write_text(
+                "extern int deflate(void);\nint storage_link_check(void) { return deflate(); }\n",
+                encoding="utf-8",
+            )
+            (root / "main.c").write_text(
+                "extern int storage_link_check(void);\n"
+                "int main(void) { return storage_link_check(); }\n",
+                encoding="utf-8",
+            )
+            (root / "CMakeLists.txt").write_text(
+                textwrap.dedent(
+                    f"""\
+                    cmake_minimum_required(VERSION 3.20)
+                    project(StorageZlibLink C)
+                    add_library(zlib_provider STATIC zlib_provider.c)
+                    add_library(ZLIB::ZLIB INTERFACE IMPORTED)
+                    set_property(TARGET ZLIB::ZLIB PROPERTY INTERFACE_LINK_LIBRARIES zlib_provider)
+                    add_library(themis_base INTERFACE)
+                    set(_themis_storage_deps themis_base)
+                    {dependency_zlib}
+                    add_library(themis_storage SHARED storage.c)
+                    target_link_libraries(themis_storage PUBLIC ${{_themis_storage_deps}})
+                    {public_zlib}
+                    add_executable(storage_consumer main.c)
+                    target_link_libraries(storage_consumer PRIVATE themis_storage)
+                    """
+                ),
+                encoding="utf-8",
+            )
+            for command in (
+                ["cmake", "-S", str(root), "-B", str(root / "build"), "-G", "Ninja"],
+                ["cmake", "--build", str(root / "build"), "--target", "storage_consumer"],
+                [str(root / "build" / "storage_consumer")],
+            ):
+                result = subprocess.run(command, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     @unittest.skipUnless(
         sys.platform.startswith("linux") and all(shutil.which(tool) for tool in ("cmake", "ninja", "cc")),
