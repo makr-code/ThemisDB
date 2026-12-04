@@ -596,9 +596,7 @@ class PreflightReleasePolicyRegressionTests(unittest.TestCase):
     )
     def test_imported_zlib_target_uses_configuration_aware_library_list(self) -> None:
         dependencies = DEPENDENCIES_CMAKE.read_text(encoding="utf-8")
-        target_block = extract_cmake_if_block(
-            dependencies, "if(ZLIB_FOUND AND NOT TARGET ZLIB::ZLIB)"
-        )
+        target_block = extract_cmake_if_block(dependencies, "if(ZLIB_FOUND)")
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
