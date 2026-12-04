@@ -236,8 +236,28 @@ AccessDecision AccessControlManager::authorize(
                     : std::make_optional(context.source_ip);
                 std::optional<std::string> user_agent = context.user_agent;
                 
-                auto abac_decision = policy_engine_.authorize(
-                    context.user_id, action, resource, client_ip, user_agent);
+                PolicyEngine::Decision abac_decision;
+                try {
+                    abac_decision = policy_engine_.authorizeWithEmptyPolicyDefault(
+                        context.user_id, action, resource, client_ip, user_agent,
+                        /*allow_when_empty=*/false);
+                } catch (const std::exception& e) {
+                    THEMIS_ERROR("ABAC policy provider failed for user '{}': {}",
+                                 context.user_id, e.what());
+                    decision = AccessDecision::Deny(
+                        "ABAC policy provider failure (fail-closed)");
+                    metrics_.access_denied++;
+                    auditAccessDecision(context, resource, action, decision);
+                    return decision;
+                } catch (...) {
+                    THEMIS_ERROR("ABAC policy provider failed for user '{}'",
+                                 context.user_id);
+                    decision = AccessDecision::Deny(
+                        "ABAC policy provider failure (fail-closed)");
+                    metrics_.access_denied++;
+                    auditAccessDecision(context, resource, action, decision);
+                    return decision;
+                }
                 
                 if (!abac_decision.allowed) {
                     decision = AccessDecision::Deny(

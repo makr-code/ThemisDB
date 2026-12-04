@@ -1,5 +1,32 @@
 # ThemisDB Resource Limits and Rate Limiting Guide
 
+**Author:** ThemisDB Contributors
+**Created:** 2026-05-18
+**Last Updated:** 2026-12-04
+**Status:** deprecated
+**AI_Used:** true
+**AI_Models:** unknown
+**AI_Contributor:** GitHub Copilot
+**Human_Review:** false
+**Human_Author:** ThemisDB Contributors
+**Source level:** level4
+**SOT domain:** api-contract
+**Canonical references:** `src/server/API.md`, `src/server/ARCHITECTURE.md`,
+`src/server/ROADMAP.md`, `docs/api/AUTHENTICATION_AND_RATE_LIMITING.md`
+**Related milestone:** `DOC-MONTHLY-2026-12`
+
+Exact model backend not verifiable from final document text alone.
+
+> **Deprecated / not a current configuration contract (2026-12-04).** This
+> guide contains unverified and conflicting claims about API Gateway rate
+> limits, tenant quotas, request-size enforcement and cache behavior. Do not
+> use its gateway examples or values to configure a deployment. The standalone
+> `APIGateway` is not production ingress and is a removal target; see the
+> [canonical server API contract](../../src/server/API.md#standalone-apigateway-distributedgateway-removal-target)
+> and the [active HTTP rate-limit evidence](AUTHENTICATION_AND_RATE_LIMITING.md).
+> This page is retained as historical material pending a scoped reconciliation
+> of its other resource-limit sections.
+
 ## Overview
 
 ThemisDB implements comprehensive resource limits and rate limiting to ensure system stability, fair resource allocation, and protection against abuse. This guide covers all resource limit mechanisms and their configuration.

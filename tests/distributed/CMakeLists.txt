@@ -62,6 +62,7 @@ foreach(_src IN LISTS DISTRIBUTED_MODULE_TEST_SOURCES)
     elseif(_stem STREQUAL "test_distributed_hybrid_search")
         gtest_discover_tests(${_target}
             DISCOVERY_MODE POST_BUILD
+            DISCOVERY_TIMEOUT 60
             WORKING_DIRECTORY $<TARGET_FILE_DIR:${_target}>
             EXTRA_ARGS --gtest_color=yes
             CONFIGURATIONS Release Debug

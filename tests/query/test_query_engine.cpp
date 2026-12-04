@@ -116,6 +116,33 @@ TEST(QueryEngineTest, NoIndexReturnsError) {
     db.close();
 }
 
+TEST(QueryEngineTest, StaleIndexMetadataUsesExactFullScanFallback) {
+    RocksDBWrapper::Config cfg;
+    cfg.db_path = tmpPath("vccdb_qe_stale_index_");
+    RocksDBWrapper db(cfg);
+    ASSERT_TRUE(db.open());
+    SecondaryIndexManager idx(db);
+
+    ASSERT_TRUE(idx.put(
+        "items", BaseEntity::fromFields("match", {{"category", "wanted"}})).ok);
+    ASSERT_TRUE(idx.put(
+        "items", BaseEntity::fromFields("miss", {{"category", "other"}})).ok);
+
+    ASSERT_TRUE(db.put(
+        "idxmeta:items:category",
+        std::vector<uint8_t>{'r', 'e', 'g', 'u', 'l', 'a', 'r'}));
+    EXPECT_FALSE(idx.hasIndex("items", "category"));
+
+    QueryEngine engine(db, idx);
+    ConjunctiveQuery query{"items", {{"category", "wanted"}}};
+    auto result = engine.executeAndKeysWithFallback(query, true);
+
+    ASSERT_TRUE(result) << result.error().message();
+    EXPECT_EQ(*result, (std::vector<std::string>{"match"}));
+
+    db.close();
+}
+
 TEST(QueryEngineTest, NoMatchReturnsEmpty) {
     RocksDBWrapper::Config cfg; cfg.db_path = tmpPath("vccdb_qe_nomatch_");
     RocksDBWrapper db(cfg); ASSERT_TRUE(db.open());

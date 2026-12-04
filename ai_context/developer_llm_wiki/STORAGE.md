@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-01"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -17,11 +17,13 @@ Canonical_References:
   - "tests/test_base_entity.cpp"
   - "include/storage/storage_api_contract.h"
   - "include/storage/storage_engine.h"
+  - "include/storage/key_schema.h"
   - "include/themis/base/interfaces/storage_interface.h"
   - "include/storage/wal_storage.h"
   - "include/storage/rocksdb_wrapper.h"
   - "include/storage/mvcc_store.h"
   - "src/storage/storage_engine.cpp"
+  - "src/storage/key_schema.cpp"
   - "src/storage/wal_storage.cpp"
   - "src/storage/streaming_ingest_manager.cpp"
   - "src/storage/detail/streaming_ingest_retry.h"
@@ -31,6 +33,8 @@ Canonical_References:
   - "src/storage/IMPLEMENTATION.md"
   - "ai_context/api_contracts/storage.md"
   - "tests/storage/test_storage_contract_hardening_focused.cpp"
+  - "tests/test_key_schema.cpp"
+  - "tests/metadata/test_schema_manager.cpp"
   - "tests/storage/test_storage_engine_prod.cpp"
   - "tests/storage/test_wal_process_crash.cpp"
   - "tests/storage/wal_crash_worker.cpp"
@@ -41,7 +45,17 @@ Canonical_References:
   - "benchmarks/storage/bench_storage_release_gates.cpp"
   - "benchmarks/storage/CMakeLists.txt"
   - "src/storage/DOXYGEN.md"
-source: "include/storage/storage_api_contract.h; include/storage/storage_engine.h; include/storage/wal_storage.h; include/storage/rocksdb_wrapper.h; include/storage/mvcc_store.h; src/storage/storage_engine.cpp; src/storage/streaming_ingest_manager.cpp; src/storage/detail/streaming_ingest_retry.h; src/storage/wal_storage.cpp; src/storage/mvcc_store.cpp; tests/storage/test_storage_contract_hardening_focused.cpp; tests/storage/test_storage_engine_prod.cpp; tests/storage/test_streaming_ingest_retry_queue.cpp; tests/storage/test_streaming_ingest_rocksdb_failure.cpp; tests/storage/test_wal_process_crash.cpp; tests/storage/wal_crash_worker.cpp; tests/test_mvcc_wal_integration.cpp; tests/storage/CMakeLists.txt; benchmarks/storage/bench_storage_release_gates.cpp; benchmarks/storage/CMakeLists.txt; src/storage/DOXYGEN.md"
+  - "src/query/ARCHITECTURE.md"
+  - "src/query/ROADMAP.md"
+  - "src/query/query_engine.cpp"
+  - "src/index/secondary_index.cpp"
+  - "src/transaction/transaction_manager.cpp"
+  - "src/server/entity_api_handler.cpp"
+  - "src/server/query_api_handler.cpp"
+  - "src/server/http_server.cpp"
+  - "src/main_server.cpp"
+  - "tests/test_hybrid_queries.cpp"
+source: "include/storage/storage_api_contract.h; include/storage/storage_engine.h; include/storage/wal_storage.h; include/storage/rocksdb_wrapper.h; include/storage/mvcc_store.h; src/storage/storage_engine.cpp; src/storage/streaming_ingest_manager.cpp; src/storage/detail/streaming_ingest_retry.h; src/storage/wal_storage.cpp; src/storage/mvcc_store.cpp; tests/storage/test_storage_contract_hardening_focused.cpp; tests/storage/test_storage_engine_prod.cpp; tests/storage/test_streaming_ingest_retry_queue.cpp; tests/storage/test_streaming_ingest_rocksdb_failure.cpp; tests/storage/test_wal_process_crash.cpp; tests/storage/wal_crash_worker.cpp; tests/test_mvcc_wal_integration.cpp; tests/storage/CMakeLists.txt; benchmarks/storage/bench_storage_release_gates.cpp; benchmarks/storage/CMakeLists.txt; src/storage/DOXYGEN.md; src/query/ARCHITECTURE.md; src/query/ROADMAP.md; src/query/query_engine.cpp; src/index/secondary_index.cpp; src/transaction/transaction_manager.cpp; src/server/entity_api_handler.cpp; src/server/query_api_handler.cpp; src/server/http_server.cpp; src/main_server.cpp; tests/test_hybrid_queries.cpp"
 source_class: "secondary"
 source_weight: 60
 Related_Milestone: "DOC-WEEKLY-2026-W49"
@@ -80,6 +94,25 @@ transaction or durability path:
   `IStorageEngine` and exposes `open`/`close`, `put`, `get`, `del`, and callback
   scans. The methods use `Result`; a missing key is an error result, not an
   `optional` value.
+- [`KeySchema`](../../include/storage/key_schema.h) is the shared storage-key
+  formatter/parser, not another storage wrapper. Relational writes use
+  `rel:<table>:<pk>` and vector-index paths use `vec:<object>:<pk>`.
+  `makeDocumentKey()` exists but has no production caller found under `src/`;
+  query-side `doc:` reads alone do not prove a document writer. Current
+  `parseKeyType()` and `extractPrimaryKey()` still preserve legacy fallbacks
+  (unknown keys become `DOCUMENT`; separatorless keys are returned unchanged).
+  [`STO-KEY-01`](../../src/storage/ROADMAP.md) tracks their removal and the
+  required persisted-data inventory; no runtime dual-read fallback should be
+  added. Query consumers have separate removal work in
+  [`QRY-KEY-01`](../../src/query/ROADMAP.md): hybrid point reads retry bare
+  keys serially for misses, hybrid scans traverse a second bare prefix, and
+  graph-spatial hydration/traversal still construct or retry unprefixed keys.
+  These are direct query-consumer paths, not a shared wrapper; see the
+  [query architecture](../../src/query/ARCHITECTURE.md#query-side-storage-key-paths).
+  The root hybrid-query fixture writes through the canonical relational writer
+  but has a bare-key debug assertion
+  ([source](../../tests/test_hybrid_queries.cpp)); that mismatch is not test-pass
+  evidence.
 - [`WALStorage`](../../include/storage/wal_storage.h) is a separate
   append/replay/checkpoint/flush facility. Its `fsync_on_write` option defaults
   to true but is configurable. Do not infer that every `StorageEngine` write
@@ -119,6 +152,23 @@ read-only access, and the flag does not protect mutating maintenance methods
 such as restore. Optional NVMe capability detection during construction can
 also create a temporary probe file. Callers must use a separate appropriate
 read-only interface.
+
+The `themis_server` composition root shares one `RocksDBWrapper` with
+`SecondaryIndexManager` and `TransactionManager`; `HttpServer` injects them
+into the entity and query handlers. Single HTTP entity PUT/DELETE use a
+manager-owned RocksDB transaction: `TransactionManager` stages the OCC
+`entity:<table>:<pk>` record and delegates the `rel:<table>:<pk>` record plus
+index mutations to the transaction overload of `SecondaryIndexManager`.
+Both record sets commit together, but TransactionManager reads `entity:` while
+GET/query hydration reads `rel:`. The HTTP multi-operation batch instead uses
+`WriteBatchWrapper` and updates only `rel:` plus index state, so it can leave
+the transaction-owned record and OCC marker stale when interleaved with
+transaction writes. NDJSON import writes raw keys directly through
+`RocksDBWrapper::put`; it does not provide canonical relational, index, or OCC
+visibility. See the source-backed
+[server](../../src/server/ARCHITECTURE.md),
+[transaction](../../src/transaction/ARCHITECTURE.md), and
+[index](../../src/index/ARCHITECTURE.md) traces.
 
 `RocksDBWrapper::restoreFromCheckpoint` currently closes the database and
 removes its configured directory before checkpoint copy/reopen succeeds.

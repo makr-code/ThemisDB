@@ -6,7 +6,7 @@
 
 **Author:** ThemisDB Contributors  
 **Created:** 2026-10-31  
-**Last Updated:** 2026-12-03
+**Last Updated:** 2026-12-04
 **Status:** review  
 **AI_Used:** true  
 **AI_Models:** unknown  
@@ -26,28 +26,33 @@ Production metadata runtime exists across schema discovery, consistency tooling,
 
 ## In Progress
 
-- [ ] **P0: Hold the cache lock through stale-cache reads**
-  (Target: v2.5.0). In `SchemaManager::getAllTables` and
-  `getDatabaseMetadata`, the stale-cache branch releases its shared lock and
-  destroys the unique lock before copying or iterating cache contents;
-  `getDatabaseMetadata` also reads `last_refresh_` outside the lock. A
-  concurrent `refreshCache()` can rebuild those contents concurrently. Keep
-  the read snapshot protected through completion,
-  including the double-check case where another thread has refreshed first;
-  preserve the existing return contract and lock ordering. Add deterministic
-  stale/cold-cache versus refresh and mutation tests with real RocksDB and
-  repeated ThreadSanitizer runs; verify warm-cache reads and no deadlock.
-  The race is source-based and has not been reproduced.
-- [ ] **P1: Define schema snapshot and TTL concurrency**
+- [x] **P0: Hold the cache lock through stale-cache reads**
+  (Closed 2026-12-01; Target: v2.5.0). The stale-cache branches in
+  `getAllTables`, `getTable`, `getAllRelationships`, and
+  `getDatabaseMetadata` revalidate and rebuild under the unique cache lock,
+  then copy/read cache state before releasing it. Warm paths retain the shared
+  lock; `getDatabaseMetadata` reads `last_refresh_` while either lock is held.
+  `ConcurrentMetadataReadsWithSetPatchRefresh` and
+  `HighCardinalityOverrideRefreshAndConcurrency` use the real RocksDB fixture.
+  Recorded evidence includes 10 shuffled concurrency-test repetitions and a
+  GCC ThreadSanitizer run without a race report. This closes the per-instance
+  cache-lock issue only; TTL reconfiguration, multi-call snapshots and
+  simultaneous cross-manager coordination remain separate concerns.
+- [ ] **P1: Define schema snapshot, TTL and empty-cache semantics**
   (Target: v2.5.0). `toJSON()` reads tables, relationships and metadata
   separately; concurrent refresh or mutation can change the generation between
-  reads. The fixed TTL setter writes without the cache or mutation mutex and
-  adaptive-enabled reads occur outside the mutex used by writers. Define
-  whether reconfiguration is startup-only or concurrently supported, enforce
-  the chosen contract and establish a consistent snapshot or explicitly
-  documented weaker semantics. Test controlled refresh/mutation interleavings
-  and permitted TTL changes with real `SchemaManager` and ThreadSanitizer;
-  cover lock ordering and avoid claiming database-wide transactional snapshots.
+  reads. `setCacheTTL()` writes `cache_ttl_` without synchronization, while
+  `isCacheValid()` and `getEffectiveTTL()` read adaptive-TTL state before taking
+  the mutex used by adaptive-TTL writers. Also, `isCacheValid()` treats an
+  empty `table_cache_` as invalid, so a successful discovery of an empty or
+  user-table-free keyspace is rebuilt on every read instead of being cached
+  until TTL expiry or explicit refresh. Define whether reconfiguration is
+  startup-only or concurrently supported, enforce that contract, and establish
+  a consistent `toJSON()` snapshot or explicitly document weaker semantics.
+  Verify that a cached empty result follows the same TTL/refresh rules as a
+  non-empty result. Test controlled refresh/mutation interleavings and
+  permitted TTL changes with real `SchemaManager` and ThreadSanitizer; cover
+  lock ordering and avoid claiming database-wide transactional snapshots.
 - [~] re-baseline p95/p99 envelopes for metadata access and cache operations (Target: Q1 2027) — independent-process p50/p95/p99 plus peak-RSS runner delivered; representative hardware and approved thresholds pending
 - [~] broaden benchmark depth beyond cache-centric metadata hot paths (Target: Q1 2027)
 - [~] harden long-running reliability under sustained schema mutation pressure (Target: Q1 2027)
@@ -58,10 +63,11 @@ These refine Wave 2.5-A's contract inventory and Wave 2.5-B's existing
 real-schema malformed-input/concurrency/restart task, rather than adding a
 parallel release program. Evidence and three actual caller chains:
 [source-traced schema contracts](ARCHITECTURE.md#source-traced-schema-contracts).
-They do not duplicate the cache-lock race, separate HTTP/MCP caches or
-multi-call `toJSON()` snapshot tasks above. Ownership below identifies
-responsible modules, not a maintainer assignment. All acceptance cases are
-pending; no runtime reproduction or performance result is claimed.
+They do not duplicate the remaining TTL/empty-cache/snapshot work, separate
+HTTP/MCP caches or multi-call `toJSON()` snapshot tasks above. Ownership below
+identifies responsible modules, not a maintainer assignment. Each packet's
+status and recorded evidence are authoritative; no unrecorded runtime or
+performance result is implied.
 
 #### META-CONTRACT-01: keyspace-bound discovery
 
@@ -70,11 +76,20 @@ pending; no runtime reproduction or performance result is claimed.
   - **Owner / files:** metadata with storage key-contract review;
     `src/metadata/schema_manager.cpp`, `include/metadata/schema_manager.h`,
     `src/storage/key_schema.cpp`, existing schema-manager focused tests.
+    Storage owns the parser contract under
+    [`STO-KEY-01`](../storage/ROADMAP.md);
+    metadata must consume that contract rather than add a second parser.
   - **Violated invariant / evidence:** a discovered table must identify the
     logical writer table, not a storage-kind prefix.
-    [`discoverTableNames`](schema_manager.cpp#L545) collapses
+    [`discoverTableNames`](schema_manager.cpp#L620) collapses
     `rel:users:42` / `rel:orders:7` to `rel`; property/count/index discovery
-    consequently addresses the wrong collection.
+    consequently addresses the wrong collection. The real HTTP entity writer
+    persists `rel:<table>:<pk>`, but existing
+    `tests/metadata/test_schema_manager.cpp` discovery fixtures use bare
+    `<table>:<pk>` keys and therefore do not reproduce the production format.
+    `KeySchema::parseKeyType()` also defaults unknown keys to `DOCUMENT`, and
+    `extractPrimaryKey()` accepts a key with no separator unchanged; these
+    legacy fallbacks and their preserving tests are owned by `STO-KEY-01`.
   - **Minimal change / shapes:** use the canonical supported entity-key
     grammar for enumeration and matching samples/counts/index lookup; exclude
     non-entity records by recognized key kind, not an ever-growing negative
@@ -82,15 +97,21 @@ pending; no runtime reproduction or performance result is claimed.
     remains `TableSchema` for the actual table/collection. Decide explicitly
     how equal names across relational/document kinds and pre-existing bare
     keys are represented/rejected before changing the public identity shape;
-    add no silent compatibility fallback. Record that no tenant identity is
-    available here rather than inventing one.
-  - **Validation / acceptance:** real HTTP entity-write fixtures for two
-    tables with disjoint fields/indexes must remain distinct after cold read,
-    refresh and reopen; also cover supported document/vector keys, graph
-    endpoints, empty stores, internal records, malformed values and iterator
-    faults. Define missing/null and heterogeneous-type inference as observation,
-    not enforced required/type guarantees. Exercise a concurrent writer and
-    check the documented scan consistency, not a fabricated database snapshot.
+    add no silent compatibility fallback or metadata-only legacy read path.
+    Record that no tenant identity is available here rather than inventing one.
+    A `doc:` reader is not evidence of a production document writer:
+    `KeySchema::makeDocumentKey()` currently has no production caller in
+    `src/`. Exercise document discovery only after its writer is identified;
+    exercise vector keys through their actual `VectorIndexManager` path.
+  - **Validation / acceptance:** use real HTTP entity writes for two tables
+    with disjoint fields/indexes and verify they remain distinct after cold
+    read, refresh and reopen. Replace bare-key fixtures with keys produced by
+    `KeySchema` or the production writer. Cover graph endpoints, empty stores,
+    internal records, malformed values and iterator faults without classifying
+    unsupported key kinds as documents. Define missing/null and
+    heterogeneous-type inference as observation, not enforced required/type
+    guarantees. Exercise a concurrent writer and check the documented scan
+    consistency, not a fabricated database snapshot.
     Report visited-key/sample counts for malformed-heavy and many-table stores:
     the current successful-parse budget must not be described as a scan bound.
     There is currently no cancellation/deadline parameter; explicitly specify
@@ -104,12 +125,12 @@ pending; no runtime reproduction or performance result is claimed.
   - **Owner / files:** metadata; server owns response mapping;
     `src/metadata/schema_manager.cpp`, `include/metadata/schema_manager.h`,
     `src/server/schema_api_handler.cpp`, schema-manager/server focused tests.
-  - **Violated invariant / evidence:** failure must preserve the previous
-    descriptor, and success must reflect checked persistence.
-    [`patchTableSchema`](schema_manager.cpp#L1097) mutates the live custom
-    record before validation; [`saveCustomSchema`](schema_manager.cpp#L1498)
-    hides failed writes, and [`deleteTableSchema`](schema_manager.cpp#L1221)
-    reports true after failed storage deletion.
+  - **Historical defects corrected / current invariant:** earlier mutation
+    paths could modify the live custom record before validation, hide failed
+    persistence, or report successful deletion after a storage failure. The
+    current contract remains that failure preserves the published descriptor
+    and success follows checked persistence; current implementation evidence
+    is recorded below.
   - **Minimal change / shapes:** prepare a local `TableSchema` candidate;
     validate table-key/name equality and all updates before changing the live
     maps; return checked persistence outcomes through the existing mutation
@@ -142,10 +163,9 @@ pending; no runtime reproduction or performance result is claimed.
     override is not published and normal discovery remains available. Focused
     tests cover HTTP response categories, invalid-patch and unavailable-storage
     mutations, and invalid persisted-override fallback.
-  - **Delivered 2026-12-01 (follow-up):** set/patch now keep `rel_cache_`
+  - **Delivered 2026-12-01 (follow-up):** set/patch keep `rel_cache_`
     coherent with the published override (graph_edge adds/replaces, non-edge
-    erases); `getAllTables` and `getDatabaseMetadata` read under the write lock
-    after a stale-cache rebuild. Real SchemaManager/RocksDB tests in
+    erases). Real SchemaManager/RocksDB tests in
     `tests/metadata/test_schema_manager.cpp`
     (`SetSchemaRetypesRelationshipCache`, `PatchSchemaRetypesRelationshipCache`,
     `ConcurrentMetadataReadsWithSetPatchRefresh`) cover relationship
@@ -176,6 +196,12 @@ pending; no runtime reproduction or performance result is claimed.
     / 224 ms and median warm copy 91.7 us / 3.244 ms respectively. These are
     measurements from one 4-vCPU environment with CPU scaling enabled, not an
     approved p95/p99 release gate or representative-hardware baseline.
+  - **Remaining acceptance:** keep this packet `[~]` until the registered
+    focused CTest target completes successfully and concurrent DELETE/refresh
+    is covered; the current concurrent read test exercises set/patch/refresh,
+    while storage-delete failure coverage is single-threaded. The process-stop
+    regression is POSIX-only. The per-instance publication fix does not claim
+    simultaneous cross-manager coordination.
 
 #### META-CONTRACT-03: descriptor authority and write enforcement
 
@@ -189,11 +215,12 @@ pending; no runtime reproduction or performance result is claimed.
     `src/server/entity_api_handler.cpp`, and owning integration tests.
   - **Violated invariant / evidence:** descriptive metadata must not be
     presented as an installed index, migration or enforced row contract.
-    [`custom override merge`](schema_manager.cpp#L1033) replaces live index
+    [`custom override merge`](schema_manager.cpp#L1135) replaces live index
     observations with declarations; [`schema_validate`](../server/mcp_server.cpp#L5420)
     checks required fields only; the
-    [`HTTP entity writer`](../server/entity_api_handler.cpp#L633) consults
-    live index metadata, not these declarations or `SchemaConstraints`.
+    [`HTTP entity writer`](../server/entity_api_handler.cpp#L528) delegates
+    writes to `SecondaryIndexManager::put` and does not read these
+    `SchemaManager` declarations or invoke `SchemaConstraints`.
   - **Minimal change / shapes:** retain descriptor-only PUT/PATCH semantics
     explicitly at the existing API/view boundaries and distinguish inferred,
     declared and installed-index authority before consumers rely on it.
@@ -225,6 +252,46 @@ pending; no runtime reproduction or performance result is claimed.
     a separate entity/index commit. Any future enforced mode requires tests of
     validation-to-commit schema revision changes, backfill failure and restart
     before claiming enforcement; no such mode is delivered by this docs task.
+
+#### META-CONTRACT-04: distributed catalog consumer and failure contract
+
+- [?] **P1: Decide whether to wire or retire the distributed catalog API**
+  (Target: v2.5.0 beta).
+  - **Owner / files:** metadata with sharding;
+    `include/metadata/distributed_catalog.h`,
+    `src/metadata/distributed_catalog.cpp`,
+    `include/sharding/metadata_shard.h`, `src/sharding/metadata_shard.cpp`,
+    and the focused metadata tests/docs.
+  - **Violated invariant / evidence:** a public API described as a distributed
+    catalog must have an identified production owner and truthful durability,
+    routing, and failure semantics. C++ symbol references resolve to the
+    declaration/implementation and test fixtures, not a production caller.
+    The focused fixture creates three process-local `MetadataShard` objects
+    with persistence disabled. `MetadataShardRouter` uses `std::hash` over
+    the key, keeps its registry mutex while invoking shard operations, and
+    accepts a zero shard count that later reaches modulo-by-zero. The shard
+    config defaults persistence off; persistent strong-consistency startup
+    and snapshot creation remain disabled in the current implementation.
+  - **Minimal change / shapes:** first establish whether a supported
+    production consumer is required. If retained, wire an explicit owner and
+    lifecycle to a real distributed/durable provider, document key placement,
+    restart and topology-change behavior, and distinguish missing records,
+    malformed schema, unavailable shards, and partial synchronization.
+    `syncFromSchemaManager()` must not imply an atomic snapshot;
+    `removeSchema()` currently performs a separate read before delete. If no
+    supported consumer exists, remove the unused public API and its
+    registrations/docs after a complete caller audit rather than adding a
+    forwarding wrapper or silent fallback. Router safety work is tracked by
+    the [sharding owner task](../sharding/ROADMAP.md#metadata-shard-router-registry-safety).
+  - **Validation / acceptance:** for a retained API, exercise the actual
+    production composition across process restart and shard/topology failure;
+    verify partial sync and concurrent remove semantics; prove that unavailable
+    and malformed data are distinguishable from not-found; and test routing
+    under concurrent operations without global serialization. A source-only
+    in-memory unit fixture is insufficient for a distributed or durability
+    claim. For retirement, verify there are no production consumers, remove
+    the public surface and test/docs references together, and build all
+    affected modules.
 
 ## Planned Features
 

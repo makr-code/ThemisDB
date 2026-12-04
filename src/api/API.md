@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -68,6 +68,23 @@ Related issues: #7093, #7167
   forwarded (`"{}"`), as before.
 - HTTP search routes and other gRPC search methods do not yet bind a request
   context; see the QRY-07 status in `src/search/ROADMAP.md`.
+
+## Transactional gRPC `BatchWrite`
+
+- With a non-empty `transaction_id`, the batch is all-or-nothing: the service
+  stops on the first invalid or failed item and rolls back the transaction.
+  A confirmed rollback returns `success=false` and zero upsert/delete counts;
+  an unconfirmed rollback is reported as an unknown storage outcome and must
+  not be treated as safe to commit.
+- On a successful transactional request, the counts report operations staged
+  in the caller-owned transaction, not committed writes. They become durable
+  only after the transaction manager confirms commit.
+- Without a `transaction_id`, writes remain independent direct storage
+  operations and may partially succeed; the response counts those successful
+  operations and reports partial failure.
+- The current gRPC service has no transaction begin/commit/rollback RPCs.
+  Transaction lifecycle remains owned by the embedding host/client integration;
+  do not infer a committed result from a successful `BatchWrite` response.
 
 ## Integration obligations and edge cases
 

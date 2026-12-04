@@ -75,10 +75,14 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   Thus sentinel locking does not by itself establish same-transaction or
   sparse/partial uniqueness. A single batch commit is atomic but does not
   itself provide isolation or per-operation rollback.
-  The ordinary `put(table, entity)` and `erase(table, pk)` overloads also
-  create a `WriteBatchWrapper` and delegate to these methods; this therefore
-  affects single entity writes such as HTTP `EntityApiHandler::handlePut`,
-  not only caller-created multi-item batches.
+  The ordinary `put(table, entity)` and `erase(table, pk)` overloads still
+  create a `WriteBatchWrapper` and delegate to these methods. In the current
+  HTTP source, single `EntityApiHandler` PUT/DELETE instead call
+  `TransactionManager` and the transaction overload; the batch-only
+  statusless preimage and staged-write findings below do not describe that
+  single-write route. The transaction overload still scans committed index
+  state for uniqueness and has the sentinel gaps above, so HTTP single PUT
+  remains in scope for transaction-specific uniqueness and atomicity tests.
   Both overloads read the previous entity through statusless `db_.get`, which
   maps backend read failures to the same `nullopt` as confirmed absence. Put
   then skips old-index cleanup when the read fails or the prior entity cannot
@@ -99,7 +103,9 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   null/empty sparse values,
   injected read/staging/commit errors and reopen preserve entity/index
   agreement and uniqueness. Use real RocksDB, inspect index entries and query
-  results, and exercise both HTTP single-entity and batch callers.
+  results, and exercise HTTP single-entity transaction and multi-operation
+  WriteBatch callers separately. Assert each ingress reaches the documented
+  overload and does not inherit the other path's unverified guarantees.
   Inject prior-entity read failures distinct from NotFound, undecodable prior
   entities and fallback iterator errors; a primary PUT/DELETE must not commit
   with stale index families or a reported-success cleanup that did not complete.

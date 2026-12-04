@@ -7,7 +7,7 @@
 
 **Author:** ThemisDB Contributors  
 **Created:** 2026-10-31  
-**Last Updated:** 2026-10-31  
+**Last Updated:** 2026-12-04
 **Status:** review  
 **AI_Used:** true  
 **AI_Models:** unknown  
@@ -50,7 +50,7 @@ Planned enhancements to the **public header contract** in `include/metadata/`. R
 | `SchemaManager` | `schema_manager.h` | DDL and API layers | ✅ Stable |
 | `SchemaConsistencyChecker` | `schema_consistency_checker.h` | Validation and admin tooling | ✅ Stable |
 | `CatalogExporter` / `ERDiagramExporter` | `catalog_exporter.h`, `er_diagram_exporter.h` | External integrations | ✅ Stable |
-| `DistributedMetadataCatalog` | `distributed_catalog.h` | Multi-node metadata consumers | ✅ Implemented interface; review compatibility before contract changes |
+| `DistributedMetadataCatalog` | `distributed_catalog.h` | No production consumer identified; focused tests only | [?] API exists, but multi-node wiring, durability, and failure contract require a support-or-retire decision; see [`META-CONTRACT-04`](../../src/metadata/ROADMAP.md#meta-contract-04-distributed-catalog-consumer-and-failure-contract) |
 
 ---
 

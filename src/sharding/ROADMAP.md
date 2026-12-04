@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-12-02
+Last Updated: 2026-12-04
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -1069,6 +1069,28 @@ No build, network or deployment evidence was obtained for this analysis.
   compare with a single authoritative dataset. Set limits from the existing
   request/configuration contract, not arbitrary new caps. Measure representative
   latency and peak memory separately; no performance result is asserted here.
+
+### Metadata shard router registry safety
+
+- [ ] **SH-META-ROUTER-01 — Validate router configuration and narrow registry locking**
+  (Owner: sharding with metadata; Target: v2.5.0 beta). In
+  `include/sharding/metadata_shard.h` and `src/sharding/metadata_shard.cpp`,
+  reject or explicitly define zero `num_shards` before `routeToShard()` can
+  evaluate modulo zero. Snapshot the selected `shared_ptr<MetadataShard>` (or
+  the shard set for `listKeys()`/statistics) while holding `shards_mutex_`,
+  then invoke shard operations after releasing the registry lock; define what
+  `removeShard()` means for in-flight calls and retain the shard lifetime
+  accordingly. The current lock spans shard calls, including a consensus
+  commit wait on writes, so independent keys/shards are globally serialized.
+  Before any cross-process use, define a stable key/partition placement
+  contract rather than relying on unspecified cross-implementation
+  `std::hash` placement. Acceptance: zero-shard construction fails explicitly;
+  concurrent operations to distinct shards make progress independently;
+  add/remove races preserve documented in-flight behavior; missing shard
+  mappings and uninitialized shards are distinguishable from a missing key;
+  scatter-gather reports incomplete expected-shard coverage; and a multi-
+  process test verifies placement only if the router is promoted beyond its
+  current process-local role. No performance gain is claimed until measured.
 
 ## Planned Features
 

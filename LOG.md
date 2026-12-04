@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Team
 Created: 2026-07-28
-Last Updated: 2026-11-01
+Last Updated: 2026-12-04
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -14,6 +14,12 @@ Canonical_References:
   - DOCUMENTATION_GOVERNANCE.md
   - AI_WIKI_INTEGRATION_PLAYBOOK.md
   - ai_context/developer_llm_wiki/STORAGE.md
+  - src/server/API.md
+  - src/server/ARCHITECTURE.md
+  - src/server/ROADMAP.md
+  - ai_context/developer_llm_wiki/MODULES_AND_APIS.md
+  - src/server/api_gateway.cpp
+  - src/server/http_server.cpp
 Related_Milestone: DOC-WEEKLY-2026-W44
 ---
 
@@ -165,3 +171,10 @@ Zuletzt geprueft (Root-Sync): 2026-07-28
 - Aktion: Storage contract matrix and curated wiki now distinguish RocksDB-backed MVCC read/version/GC/close-reopen test source from standalone `WALStorage` ACK-ordering, PITR, and transaction-contract evidence.
 - Abgrenzung: The MVCC test source or registration is not execution evidence; no pass result is claimed. Doxygen 1.9.8 generation is reported as PASS for 164 files/547 compounds with 656 untriaged warnings; this is generation evidence, not runtime conformance.
 - Nicht geändert: `src/storage/DOXYGEN.md`; no C++ source or test was changed or run.
+
+## [2026-12-04] standalone-api-gateway-removal-alignment | Server docs and curated wiki aligned
+
+- Quellen: `src/server/API.md`, `src/server/ARCHITECTURE.md`, `src/server/ROADMAP.md`, `src/server/api_gateway.cpp`, `src/server/distributed_gateway.cpp`, `src/server/http_server.cpp`, gateway example/tests, and `cmake/`.
+- Aktion: Source-backed production-ingress boundary, gateway behavior gaps, and one bounded removal/API-impact task documented; stale resource-limit, federation, and compendium gateway guidance marked deprecated/obsolete; curated module wiki updated.
+- Abgrenzung: External embedder/API impact remains a required check before deleting the public header. `WIKI_STATUS.json` was not edited or regenerated. Root `ROADMAP.md` and `CTEST.md` inventories were inspected and left unchanged; active `HttpServer` and trusted-proxy work remains separate.
+- Validierung: Documentation diff/link and whitespace checks only; no source, tests, CMake, configuration, or generated artifacts changed.

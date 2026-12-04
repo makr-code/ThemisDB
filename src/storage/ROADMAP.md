@@ -89,6 +89,63 @@ The source tree contains the storage, MVCC, WAL, backup/PITR, blob/tiering, and 
 
 ### Core-to-client contract hardening (source review 2026-11-30)
 
+- [ ] **STO-KEY-01: Remove silent legacy key parsing and enforce the canonical grammar** (Target: v2.5.0 beta).
+  - **Scope / owners:** storage owns `include/storage/key_schema.h` and
+    `src/storage/key_schema.cpp`; update direct readers in
+    `src/index/vector_index.cpp`, `src/index/secondary_index.cpp`,
+    `src/query/query_engine.cpp`, and `src/server/query_api_handler.cpp`.
+    Query owns removal of its unprefixed reads under `QRY-KEY-01`
+    ([query roadmap](../query/ROADMAP.md)); coordinate entity-schema discovery
+    with [`META-CONTRACT-01`](../metadata/ROADMAP.md#meta-contract-01-keyspace-bound-discovery).
+  - **Source evidence:** `KeySchema::parseKeyType()` currently classifies every
+    unrecognized key as `DOCUMENT`; `extractPrimaryKey()` returns an
+    unseparated key unchanged. The public header documents pre-1.5 bare keys,
+    the implementation comments say the fallback must remain, and
+    `tests/test_key_schema.cpp` asserts that behavior. The HTTP entity writer
+    instead persists `rel:<table>:<pk>` through `SecondaryIndexManager::put`.
+    `tests/metadata/test_schema_manager.cpp` still seeds bare `<table>:<pk>`
+    keys, so its discovery tests do not exercise that production format.
+    `makeDocumentKey()` has no production caller in `src/`; query code reads
+    `doc:` prefixes, while `VectorIndexManager` uses `vec:` keys. Query also
+    retains direct legacy reads in `src/query/query_engine.cpp`: the hybrid
+    blob helper falls back from `rel:<table>:<pk>` to `<table>:<pk>`; the hybrid
+    scan helper scans both `rel:<table>:` and `<table>:`; graph-spatial
+    hydration constructs only `<table>:<vertex>` keys; traversal hydration
+    tries a bare `<table>:<vertex>` key after graph-node and relational keys.
+    These consumers are separately tracked as `QRY-KEY-01`.
+  - **Required change:** define an explicit invalid-key outcome and use the
+    canonical prefixed grammar at readers; remove the default-to-DOCUMENT and
+    separatorless extraction fallbacks, their source comments, and tests that
+    preserve them. Inventory persisted bare keys and establish their ownership
+    before any one-time migration; ambiguous records must fail closed for
+    operator resolution. Current HTTP single-entity PUT/DELETE use
+    `TransactionManager`, which stages an `entity:` OCC record and calls the
+    transaction overload of `SecondaryIndexManager` to write the canonical
+    `rel:` entity and indexes. HTTP multi-operation batch still uses the
+    index `WriteBatch` path; NDJSON import writes raw caller/generated keys
+    through `RocksDBWrapper::put` and does not maintain relational indexes or
+    OCC markers. Do not treat these as one keyspace contract. Do not add
+    dual-read, auto-migration-on-open, or another compatibility wrapper.
+    Decide whether the unused document-key
+    formatter is supported or should be removed; a formatter alone is not
+    evidence of a production document writer. Version and document the public
+    API break and update all affected callers and module docs.
+  - **Validation / acceptance:** cover each supported canonical key kind,
+    malformed/unknown/incomplete keys, reserved separators, and primary-key
+    round trips. Use actual relational writes for two logical tables with
+    disjoint properties/indexes and verify reads after cold discovery, refresh,
+    and reopen; update metadata fixtures to use `KeySchema` rather than raw
+    legacy keys. Exercise vector keys through their production writer. Claim
+    document-key support only if a production writer is identified. Coordinate
+    QueryEngine and hybrid-query changes with
+    [`QRY-KEY-01`](../query/ROADMAP.md); verify end-to-end migration tests show
+    that query readers never dual-read unmigrated legacy keys.
+    If migration is required, test deterministic conversion, collision
+    reporting, restart, and backup/rollback behavior without retaining a
+    runtime fallback. Measure key parsing and representative query/vector
+    scans against a recorded pre-change p50/p95 baseline; report any regression
+    rather than claiming an unmeasured speedup.
+
 - [ ] **P1: Re-evaluate graph-lock serialization for non-graph batch commits**
   (Target: v2.5.0). `WriteBatchWrapper::commit` and
   `WriteBatchWithIndexWrapper::commit` acquire `graph_write_mutex_` for their
@@ -256,9 +313,10 @@ The source tree contains the storage, MVCC, WAL, backup/PITR, blob/tiering, and 
   finalize remaining registered sessions before its lock manager is destroyed.
   This does not establish RocksDBWrapper close ordering for arbitrary
   TransactionWrapper users. No passing real-RocksDB fixture currently injects
-  a WAL append failure during prepared rollback, and manager-owned retry after
-  uncertain cleanup remains unavailable. Isolated lifecycle and sanitizer
-  evidence remain open.
+  a WAL append failure during prepared rollback. Manager-owned sessions now
+  retain unresolved rollback cleanup and allow another request to retry it, but
+  the focused WAL-error retry remains unconfirmed; isolated lifecycle and
+  sanitizer evidence remain open.
 - [ ] **P0: Make local commit durability explicit** (Target: v2.5.0).
   Map `beginTransaction`, `beginDurableTransaction`, batch and direct-write
   options to configured WAL/sync behavior and to their actual callers. Document
@@ -272,9 +330,12 @@ The source tree contains the storage, MVCC, WAL, backup/PITR, blob/tiering, and 
   and `sync` from `force_sync_on_write`, rather than reading `enable_wal` at
   that assignment. Verify effective configuration and reconcile the
   `enable_wal` contract, diagnostics and migration before changing behavior.
-  Include ordinary HTTP entity PUT and DELETE, which call
-  `SecondaryIndexManager::put` and `erase` and reach `DB::Write` through
-  `WriteBatchWrapper`, not a transaction wrapper. The
+  Include HTTP single-entity PUT and DELETE, which use
+  `TransactionManager::beginTransaction()` and `TransactionWrapper`, and the
+  separate multi-operation entity batch, which uses
+  `SecondaryIndexManager` with `WriteBatchWrapper`. NDJSON import is a third,
+  raw-key `RocksDBWrapper::put` path and is not evidence for relational,
+  indexed or OCC-backed writes. The
   `THEMIS_ROCKSDB_SYNC=1` setting is suggested by a source comment
   and warning, but no in-repository reader was found; verify it or remove the
   claim. `StorageEngine::open()` sets only `db_path` and `enable_wal` on a

@@ -78,12 +78,17 @@ public:
     );
 
     /**
-     * @brief On Entity Delete.
-     * @param[in,out] db Input/output parameter.
-     * @param[in,out] spatial_mgr Input/output parameter.
-     * @param[in] table Input parameter.
-     * @param[in] pk Input parameter.
-     * @param[in] old_blob Input parameter.
+     * @brief Removes an entity's persisted and in-memory spatial sidecar.
+     * @param[in] db Storage context; the hook does not modify it directly.
+     * @param[in] spatial_mgr Borrowed spatial-index manager; null or an
+     *            unconfigured table makes this a no-op.
+     * @param[in] table Table name used to resolve the spatial index.
+     * @param[in] pk Entity primary key whose sidecar is removed.
+     * @param[in] old_blob JSON entity preimage containing a supported geometry
+     *            field (`geometry`, `geom_blob`, `location`, or `geom`).
+     * @note Absent geometry is a no-op. Malformed geometry and sidecar
+     *       removal failures are logged; the HTTP caller treats this hook as
+     *       best-effort.
      */
     static void onEntityDelete(
         RocksDBWrapper& db,

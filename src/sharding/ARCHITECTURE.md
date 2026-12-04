@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -36,6 +36,11 @@ Canonical_References:
   - "../../include/sharding/ROADMAP.md"
   - "../llm/ARCHITECTURE.md"
   - "../../include/sharding/raft_db_state_machine.h"
+  - "../../include/sharding/metadata_shard.h"
+  - "../../src/sharding/metadata_shard.cpp"
+  - "../../include/metadata/distributed_catalog.h"
+  - "../../src/metadata/distributed_catalog.cpp"
+  - "../../tests/metadata/test_distributed_catalog.cpp"
   - "../../include/sharding/raft_two_phase_commit_decision_store.h"
   - "../../include/storage/mvcc_store.h"
   - "../../include/storage/rocksdb_wrapper.h"
@@ -95,6 +100,28 @@ sources, not a current pass.
 **Target:** Domain operations exposed through the
 [server plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md) must retain
 the explicit shard/ACK and recovery contracts in [ROADMAP.md](ROADMAP.md).
+
+### Metadata shard router boundary (source inspection 2026-12-04)
+
+[`MetadataShardRouter`](../../include/sharding/metadata_shard.h) is an
+in-process registry, not a network transport. It maps
+`std::hash(key) % num_shards` to a local `shard_N` object; the partition does
+not participate in the hash. No production constructor/caller was found for
+this router or [`DistributedMetadataCatalog`](../../include/metadata/distributed_catalog.h);
+the [metadata test fixture](../../tests/metadata/test_distributed_catalog.cpp)
+creates three in-memory shards with persistence disabled. `MetadataShard`
+persistence is opt-in, persistent strong-consistency initialization currently
+fails closed, and snapshot creation is disabled. These sources therefore do
+not establish a durable cross-process catalog.
+
+The router also holds its global `shards_mutex_` while calling shard methods
+for reads, writes, deletes, scatter-gather listing, and statistics. A write
+can include the shard's consensus wait while that registry lock is held, so
+unrelated shard operations and registry changes are serialized. Its
+constructor accepts zero shards, while routing later divides by the configured
+count. Track the registry-scope and configuration defects in
+[SH-META-ROUTER-01](ROADMAP.md#metadata-shard-router-registry-safety);
+do not infer production throughput or availability from the focused tests.
 
 No runtime provider/consumer contract for LoRA artifact distribution is
 established: the former in-memory distribution/receipt API has been removed,

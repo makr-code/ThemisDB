@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-09"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-04"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -70,17 +70,25 @@ The `WriteBatchWrapper` overloads read old entities and scan unique indexes
 from the database rather than from earlier operations staged in that batch.
 An atomic batch commit therefore does not establish read-your-writes,
 per-operation rollback or uniqueness across concurrent writers. In
-particular, the HTTP batch caller can continue after an index error even when
-that operation already staged mutations. The transaction overload reads its
-old entity through the transaction, but checks uniqueness by scanning the
-database; regular/composite sentinel locks do not make that scan include
-staged entries. Sparse and partial unique paths do not acquire those sentinels.
-The ordinary `put(table, entity)` and `erase(table, pk)` overloads also create
-a `WriteBatchWrapper` and delegate to these batch overloads. Consequently the
-same isolation boundary applies to single entity writes, including the HTTP
-`EntityApiHandler` path; the existence of transaction overloads does not mean
-those host calls use them.
-Both batch overloads obtain the prior entity through statusless
+particular, the HTTP multi-operation batch caller can continue after an index
+error even when that operation already staged mutations. The transaction
+overload reads its old entity through the transaction, but checks uniqueness by
+scanning the database; regular/composite sentinel locks do not make that scan
+include staged entries. Sparse and partial unique paths do not acquire those
+sentinels.
+
+The ordinary `put(table, entity)` and `erase(table, pk)` overloads still create
+a `WriteBatchWrapper` and delegate to these batch overloads. In the current
+HTTP source, however, single `EntityApiHandler` PUT/DELETE use
+`TransactionManager` and the transaction overloads; they do not use the
+ordinary WriteBatch overloads. The transaction path avoids the batch
+overload's statusless old-entity read, but remains subject to its own
+committed-index scan and unique-sentinel limits described above.
+The HTTP multi-operation batch still writes the `rel:` primary record and
+index entries without advancing TransactionManager's separate `entity:`
+record or OCC version marker; callers must not infer that batch changes are
+visible to the transaction version API.
+WriteBatch overloads obtain the prior entity through statusless
 `RocksDBWrapper::get()`, which maps any non-OK read (including a backend error)
 to `nullopt`. A put then skips removal of old index keys when the read fails or
 the prior entity cannot be decoded, and may commit new primary/index values

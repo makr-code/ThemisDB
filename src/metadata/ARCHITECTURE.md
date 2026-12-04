@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors  
 **Created:** 2026-10-31  
-**Last Updated:** 2026-11-30
+**Last Updated:** 2026-12-04
 **Status:** review  
 **AI_Used:** true  
 **AI_Models:** unknown  
@@ -11,7 +11,7 @@
 **Human_Author:** ThemisDB Contributors  
 **Source level:** level1 — module-local  
 **SOT domain:** architecture-governance  
-**Canonical source references:** [metadata public headers](../../include/metadata/), [metadata implementations](./), [build source registration](../../cmake/CMakeLists.txt), [module tests](../../tests/metadata/CMakeLists.txt)  
+**Canonical source references:** [metadata public headers](../../include/metadata/), [metadata implementations](./), [key schema contract](../../include/storage/key_schema.h), [key schema implementation](../storage/key_schema.cpp), [build source registration](../../cmake/CMakeLists.txt), [module tests](../../tests/metadata/CMakeLists.txt)
 **Related issue / milestone:** [#7362](https://github.com/makr-code/ThemisDB/issues/7362) · DOC-WEEKLY-2026-W44
 
 > Exact model backend not verifiable from final document text alone.
@@ -56,7 +56,9 @@ must not be assumed equivalent. See [ROADMAP.md](ROADMAP.md) and the
 - `ColumnLineageTracker` is an in-memory, thread-safe tracker; JSON export does
   not itself persist lineage.
 - `CatalogExporter` publishes Atlas/DataHub payloads over HTTP.
-  `DistributedMetadataCatalog` delegates through a non-owning router reference.
+  `DistributedMetadataCatalog` delegates through a non-owning
+  `MetadataShardRouter` reference. It has no production call site in the
+  inspected source tree; focused tests construct it over in-memory shards.
 
 ## Schnittstellen
 
@@ -71,6 +73,13 @@ ownership, and thread-safety guarantees are per interface.
 `IMetadataExportPolicy` is a separate interface and is not accepted by the
 current `CatalogExporter` API. Likewise,
 `InMemoryMetadataSnapshotStore` is explicitly in-memory, not durable.
+`DistributedMetadataCatalog` is an available API, not an established
+distributed production service. Its router selects process-local shard objects;
+the test fixture disables persistence and does not exercise cross-process
+routing or recovery. Router failures can propagate as exceptions, and the
+catalog's bulk sync is a sequence of per-table writes rather than an atomic
+snapshot. See [`META-CONTRACT-04`](ROADMAP.md#meta-contract-04-distributed-catalog-consumer-and-failure-contract)
+and the [sharding router task](../sharding/ROADMAP.md#metadata-shard-router-registry-safety).
 
 ## Datenfluss
 
@@ -86,7 +95,7 @@ flowchart TD
     CN[SchemaConstraints] --> SC
     CN <-->|explicit persist/load| DB
     SM --> CE[CatalogExporter]
-    SM --> DC[DistributedMetadataCatalog]
+    SM -.->|available API; no production caller| DC[DistributedMetadataCatalog]
     DB --> ST[StatisticsCollector]
     ST --> SC
     DB --> AL[SchemaAuditLog]
@@ -119,18 +128,16 @@ guarantee that unsampled records contain no additional fields.
 
 ## Source-traced schema contracts
 
-Inspection date: 2026-11-30. These are three implemented caller chains, not a
+Inspection date: 2026-12-04. These are three implemented caller chains, not a
 claim that every declared metadata API participates in entity/query execution.
-C++ symbol lookup and reference lookup both returned “Parsing is still
-underway”; the evidence below therefore uses scoped source reads and call-site
-searches. The mandatory developer-wiki snapshot reports incremental generation
-at `2026-11-30T03:02:52+00:00`, `source_count=8122`, with
-4 additions / 1462 removals / 1057 changes; it is context, not proof of this
-dirty worktree. No build, runtime test, benchmark or release result is asserted.
+The source trace was checked against current implementations and callers. The
+mandatory developer-wiki snapshot is dated `2026-12-02` and reports changed
+sources; it is secondary context, not proof of this worktree. No build, runtime
+test, benchmark or release result is asserted by this source trace.
 
 ### Chain 1: entity keys to discovered schema and transport reads
 
-The HTTP [`EntityApiHandler::handlePut`](../server/entity_api_handler.cpp#L440)
+The HTTP [`EntityApiHandler::handlePut`](../server/entity_api_handler.cpp#L528)
 takes `{key:"users:42", blob:"<JSON object>"}`, splits the first colon into
 table and primary key, constructs `BaseEntity::fromJson("42", blob)`, and calls
 `SecondaryIndexManager::put("users", entity)`. Its
@@ -140,34 +147,44 @@ stages it at [`KeySchema::makeRelationalKey`](../storage/key_schema.cpp#L23):
 commits the batch in [`put`](../index/secondary_index.cpp#L1800). This is
 different from the transport key `users:42`.
 
-[`SchemaManager::discoverTableNames`](schema_manager.cpp#L545), however,
+[`SchemaManager::discoverTableNames`](schema_manager.cpp#L620), however,
 iterates all keys and takes the segment **before the first colon**, excluding
 only its enumerated index/graph/config prefixes. Consequently `rel:users:42`
 and `rel:orders:7` both discover table **`rel`**, not `users` and `orders`.
 `doc:<collection>:<pk>` similarly discovers `doc`, and
-`vec:<object>:<pk>` discovers `vec`; those are implemented
-[`KeySchema`](../storage/key_schema.cpp#L41) formats, not proof that the HTTP
-writer uses document/vector storage. Bare `users:42` keys instead discover
-`users`. The scanner does not distinguish an entity prefix from every other
-non-excluded internal namespace. Table-kind classification uses
-[`name heuristics`](schema_manager.cpp#L885), not `KeySchema::KeyType`;
+`vec:<object>:<pk>` discovers `vec`. `KeySchema::makeDocumentKey()` is
+implemented but has no production caller in `src/`; `QueryEngine::listCollections()`
+does read `doc:` and `rel:` prefixes, while `VectorIndexManager` uses
+`makeVectorKey()`. These facts do not establish an end-to-end document writer.
+Bare `users:42` keys instead discover `users`; many current
+`test_schema_manager.cpp` fixtures use this legacy format and therefore do not
+reproduce the production HTTP writer. `KeySchema::parseKeyType()` also defaults
+unknown keys to `DOCUMENT`, and `extractPrimaryKey()` returns an unseparated
+key unchanged. The header, implementation comments and unit tests explicitly
+preserve these legacy fallbacks; their removal and any required one-time data
+migration are tracked as `STO-KEY-01` in the
+[storage roadmap](../storage/ROADMAP.md).
+The scanner does not distinguish an entity prefix from every other
+non-excluded namespace. Table-kind classification uses
+[`name heuristics`](schema_manager.cpp#L960), not `KeySchema::KeyType`;
 `doc` and `vec` therefore fall through to `relational`.
 
-[`discoverProperties`](schema_manager.cpp#L614) then scans
+[`discoverProperties`](schema_manager.cpp#L689) then scans
 `<discovered-name>:` and passes the entire remaining suffix as the
 deserialization primary key. For `rel`, this samples rows from multiple logical
 tables. Its default sample is 100 **successfully parsed** values; parse failures
 do not consume that budget, so malformed values can make it traverse the whole
-prefix. [`estimateRowCount`](schema_manager.cpp#L847) counts every key under
-that prefix, including unparseable values. `discoverIndexes` looks up the
+prefix. [`estimateRowCount`](schema_manager.cpp#L922) counts every key under
+that prefix, including unparseable values. [`discoverIndexes`](schema_manager.cpp#L806)
+looks up the
 same discovered name in the wrapper's index-metadata cache, so `rel` does not
 bind the actual `users` index definitions.
 
-[`buildCache`](schema_manager.cpp#L932) publishes these value-owned
-`TableSchema` records to HTTP [`/schema`](../server/schema_api_handler.cpp#L224)
-and to MCP [`get_schema`](../server/mcp_server.cpp#L2501), both through
+[`buildCache`](schema_manager.cpp#L1026) publishes these value-owned
+`TableSchema` records to HTTP [`/schema`](../server/schema_api_handler.cpp#L202)
+and to MCP [`get_schema`](../server/mcp_server.cpp#L2473), both through
 `toJSON()`. HTTP also constructs a temporary
-[`InformationSchema`](../server/schema_api_handler.cpp#L862) over its manager.
+[`InformationSchema`](../server/schema_api_handler.cpp#L870) over its manager.
 There, `table_catalog="def"` and `table_schema="main"` are fixed labels, not
 tenant/database resolution; columns and statistics are projections of the same
 schema records. All these schema APIs use an unqualified table-name string
@@ -176,18 +193,18 @@ tenant-key decoding in this chain.
 
 ### Chain 2: explicit HTTP schema mutation to durable override and restart
 
-[`HttpServer` initialization](../server/http_server.cpp#L1777) owns the
+[`HttpServer` initialization](../server/http_server.cpp#L1820) owns the
 `SchemaManager` and metadata collaborators; the manager borrows the open
 `RocksDBWrapper&` and optional `SecondaryIndexManager*`.
 `SchemaApiHandler` borrows the manager. HTTP
 [`PUT /schema/tables/:name`](../server/schema_api_handler.cpp#L507) checks or
 supplies JSON `name` against the URL, parses it and calls `setTableSchema`;
-[`PATCH`](../server/schema_api_handler.cpp#L646) calls `patchTableSchema`.
+[`PATCH`](../server/schema_api_handler.cpp#L663) calls `patchTableSchema`.
 Both mutation paths reject invalid input with HTTP 400 and report persistence
 failures as HTTP 500. `setTableSchema()` also validates that `schema.name`
 matches its separate table-key argument, including for direct C++ callers.
 
-[`setTableSchema`](schema_manager.cpp#L1129) stores a complete override in
+[`setTableSchema`](schema_manager.cpp#L1167) stores a complete override in
 first writing JSON to **`config:schema:<table_name>`**, then publishing the
 override to `custom_schemas_[table_name]` and `table_cache_`. Its boolean API
 remains available to existing C++ callers; `setTableSchemaWithResult()` and
@@ -197,11 +214,11 @@ properties/indexes by name; it can promote a currently cached inferred table
 to a permanent override. It does not first discover an uncached table, and
 omitting a property/index from PATCH does not delete it. Invalid or failed
 patches leave the previous cached and custom schema visible.
-[`buildCache`](schema_manager.cpp#L995) replaces the entire discovered table
+[`buildCache`](schema_manager.cpp#L1026) replaces the entire discovered table
 with that override, including its declared indexes and estimated row count;
 it does not reconcile them with existing entities or live index definitions.
 Deleting an override returns to discovery, not deletion of entities/indexes.
-On construction, [`loadCustomSchemas`](schema_manager.cpp#L1585) reloads JSON
+On construction, [`loadCustomSchemas`](schema_manager.cpp#L1722) reloads JSON
 under that key prefix. It rejects invalid JSON shape, schemas that fail
 `validateSchema()`, empty key suffixes, and records whose key suffix does not
 match `schema.name`; each rejected record is logged and omitted from
@@ -239,10 +256,11 @@ publication, then opens a new manager and verifies table and relationship
 recovery. This tests the storage/publication boundary directly; it does not
 inject a production-only crash hook into the manager.
 
-The HTTP [`PUT/PATCH shims`](../server/http_server.cpp#L17501) additionally
-trigger the optional continuous-learning loop after a successful response.
-That call supplies no table/schema/index specification and discards its
-`LoopResult`; [`triggerLoop3IndexLifecycle`](../rag/continuous_learning_orchestrator.cpp#L1434)
+The HTTP [`PUT shim`](../server/http_server.cpp#L17738) and
+[`PATCH shim`](../server/http_server.cpp#L17761) additionally trigger the
+optional continuous-learning loop after a successful response. That call
+supplies no table/schema/index specification and discards its `LoopResult`;
+[`triggerLoop3IndexLifecycle`](../rag/continuous_learning_orchestrator.cpp#L1434)
 can return a cooldown result. It is not acknowledgement that the declared
 indexes were installed/backfilled, nor an atomic schema/data/reindex commit.
 
@@ -252,12 +270,12 @@ The owned schema model and the real consumers have different contracts:
 
 | Record / consumer | Actual semantics |
 |---|---|
-| [`PropertyInfo` / `TableSchema`](../../include/metadata/schema_manager.h#L93) | Property `{name,type,indexed,nullable,index_type}`; index `{name,type,columns,unique}`; table `{name,type,properties,indexes,estimated_row_count}`. No required-list, default-value, schema-version, tenant, relationship-endpoint or validation-authority field. `nullable` defaults true; `indexed` and `unique` default false. |
-| [`parseTableSchema` / `validateSchema`](schema_manager.cpp#L1249) | Absent/wrong-kind table type defaults `relational`; absent/wrong-kind property type defaults `string`; absent index type defaults `regular`, absent columns default to index name. Validation checks descriptor names/type vocabulary/referenced columns, not stored values, existing duplicates, backfill or FK targets. Discovery can emit `partial` indexes, but mutation validation's index-type sets exclude `partial`. |
-| [`discoverProperties`](schema_manager.cpp#L614) | Observed variants map to `boolean`, `integer`, `double`, `string`, `vector`, `binary`, otherwise `null`; conflicting non-null observations collapse to `string`, not a union or data coercion. Inference never sets `nullable=false`, even when every sample has a value. |
+| [`PropertyInfo` / `TableSchema`](../../include/metadata/schema_manager.h#L92) | Property `{name,type,indexed,nullable,index_type}`; index `{name,type,columns,unique}`; table `{name,type,properties,indexes,estimated_row_count}`. No required-list, default-value, schema-version, tenant, relationship-endpoint or validation-authority field. `nullable` defaults true; `indexed` and `unique` default false. |
+| [`parseTableSchema`](schema_manager.cpp#L1628) / [`validateSchema`](schema_manager.cpp#L1530) | Absent/wrong-kind table type defaults `relational`; absent/wrong-kind property type defaults `string`; absent index type defaults `regular`, absent columns default to index name. Validation checks descriptor names/type vocabulary/referenced columns, not stored values, existing duplicates, backfill or FK targets. Discovery can emit `partial` indexes, but mutation validation's index-type sets exclude `partial`. |
+| [`discoverProperties`](schema_manager.cpp#L689) | Observed variants map to `boolean`, `integer`, `double`, `string`, `vector`, `binary`, otherwise `null`; conflicting non-null observations collapse to `string`, not a union or data coercion. Inference never sets `nullable=false`, even when every sample has a value. |
 | MCP [`schema_validate`](../server/mcp_server.cpp#L5420) | Registered tool takes `{collection,document:object}`, calls `getTable(collection)` and checks only missing/null fields where `nullable=false`. Returns `{valid,errors,validation_scope:"required_fields"}` or explicit unavailable/not-found/error objects. It neither checks the declared type nor writes the document. |
-| HTTP [`constraint validation`](../server/schema_api_handler.cpp#L1492) | Separate `{rows:[...]}` request converts scalars to `ColumnValue`, arrays/objects to dumped strings, and calls `SchemaConstraints::enforce`. It returns counts/violations with HTTP 200 or 422; it does not persist rows. Missing fields are NULL; NOT_NULL and recognized CHECK expressions run, UNIQUE/FK are only noted, and DEFAULT is not applied. |
-| [`SchemaConstraints`](schema_constraints.cpp#L588) | Explicitly persisted separate map at `config:constraints:<table>`, JSON `{column:[constraint,...]}`. HTTP startup loads it independently of `config:schema:*`. Its `applyDefaults` fills absent **or null** values, but no production caller was found in the inspected `src` tree. It is not synthesized from `PropertyInfo.nullable` or explicit index declarations. |
+| HTTP [`constraint validation`](../server/schema_api_handler.cpp#L1511) | Separate `{rows:[...]}` request converts scalars to `ColumnValue`, arrays/objects to dumped strings, and calls `SchemaConstraints::enforce`. It returns counts/violations with HTTP 200 or 422; it does not persist rows. Missing fields are NULL; NOT_NULL and recognized CHECK expressions run, UNIQUE/FK are only noted, and DEFAULT is not applied. |
+| [`SchemaConstraints`](schema_constraints.cpp#L578) | Explicitly persisted separate map at `config:constraints:<table>`, JSON `{column:[constraint,...]}`. HTTP startup loads it independently of `config:schema:*`. Its `applyDefaults` fills absent **or null** values, but no production caller was found in the inspected `src` tree. It is not synthesized from `PropertyInfo.nullable` or explicit index declarations. |
 | [`InformationSchema`](information_schema.cpp#L212) | Copies nullable/type/index declarations; `column_default` remains null. Unique declarations become key-usage rows. `fk_*` index names synthesize referential rows with `NO ACTION`; they are not resolved FK definitions. |
 
 The HTTP entity writer above does **not** call either schema manager or
@@ -271,14 +289,14 @@ make that HTTP writer reject missing/wrong-type/duplicate data. Actual index
 constraints remain owned by index operations; schema mutation does not alter
 existing entities or prove a reindex.
 
-MCP [`attachDatabase`](../server/mcp_server.cpp#L748) composes its own manager
+MCP [`attachDatabase`](../server/mcp_server.cpp#L747) composes its own manager
 and `QueryEngine` with the database/index/graph managers; it does not inject
 `SchemaManager` into that query engine. The
 [`aql::fromTableSchema`](../../include/metadata/aql_schema_bridge.h#L47)
 adapter copies descriptors, but no production call site was found in `src`;
 its declared/example existence is not query-execution enforcement.
 Likewise, HTTP's explicit
-[`createSchemaVersion`](../server/schema_api_handler.cpp#L1161) operation
+[`createSchemaVersion`](../server/schema_api_handler.cpp#L1180) operation
 records a snapshot through `SchemaVersionManager`; ordinary schema PUT/PATCH
 does not call it. History lives separately at
 [`config:schema_version:<table>:<10-digit-version>` and `:current`](schema_version_manager.cpp#L362).

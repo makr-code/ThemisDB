@@ -108,8 +108,13 @@ The source tree contains local transaction lifecycle, MVCC-backed operations, sa
   [CDC](../cdc/ROADMAP.md), choose the supported mutation paths and define
   whether outbox intent joins the same RocksDB transaction, including
   savepoint/rollback, commit failure, recovery, event identity and ownership.
-  Validate committed versus aborted operations, retry and process crash with
-  real RocksDB; no external exactly-once guarantee is implied.
+  `OutboxWriter`/`OutboxRelay` currently have no production call site in `src/`;
+  standalone tests do not establish that an application transaction writes
+  the outbox or that a host owns relay startup/shutdown. If outbox capture is
+  selected, acceptance must identify the production writer call site and
+  relay lifecycle; otherwise mark those mutation paths unsupported. Validate
+  committed versus aborted operations, retry and process crash with real
+  RocksDB; no external exactly-once guarantee is implied.
 - [~] **P0: Verify failed entity mutation fail-closed behavior**
   (Target: v2.5.0). `stageEntityPut` and `stageEntityErase` now call
   transaction rollback when OCC-marker/entity/history/secondary-index staging
@@ -122,11 +127,14 @@ The source tree contains local transaction lifecycle, MVCC-backed operations, sa
 - [~] **P0: Verify read-only state across every mutation path**
   (Target: v2.5.0). Normal, bulk and optimistic entity mutations now converge
   on staging helpers that call `trackWrite`, so `setReadOnly(true)` observes a
-  successful staged entity write. Savepoint rollback still does not rebuild
-  `write_set_`, which can conservatively block a later read-only transition.
+  successful staged entity write. Savepoint rollback now restores the
+  transaction write-set snapshot, so rolled-back writes no longer block a
+  subsequent read-only transition; `RollbackRestoresReadOnlyEligibility`
+  passed in the focused real-RocksDB savepoint suite on 2026-12-04.
   Verify all entity/edge/bulk/OCC APIs, staged failure, rollback-to-savepoint
-  and both read-only transitions with real RocksDB reopen; the source
-  correction is not a passing-test claim.
+  and both read-only transitions with real RocksDB reopen. The passing
+  savepoint case covers only this transaction-level eligibility transition;
+  broader mutation-path and reopen coverage remains open.
 - [~] **P0: Bind OCC versions to every supported entity mutation**
   (Target: v2.5.0). `optimisticPut/Erase` use `occ:ver:table:pk`, but ordinary
   and bulk entity mutations did not maintain it. Transaction-managed normal,
@@ -136,15 +144,32 @@ The source tree contains local transaction lifecycle, MVCC-backed operations, sa
   An ordinary rewrite is the explicit migration point for such legacy records.
   The normal and bulk transaction methods now share history/index staging and
   write-set tracking; an index/history staging failure aborts the transaction.
-  These edits have not yet passed a current-source build or CTest run.
-  Remaining bypasses include direct HTTP entity and batch writes through
-  `SecondaryIndexManager`/`WriteBatch`, plus non-transactional gRPC document
-  writes using their separate `__ver/` key space; reconcile those contracts
-  before enabling Copilot mutation tools. A deterministic active read-failure
-  test seam remains unavailable. Test normal/bulk/OCC interleavings,
-  concurrent writers, corruption and read failure, delete/recreate ABA,
-  rollback, restart and HTTP transaction/version endpoints. Assert stale
-  conditions never overwrite a later supported mutation.
+  On 2026-12-04, the focused transaction OCC CTest passed (1/1), and the
+  Windows modular server integration target built; its direct
+  `EntityHttpWritersAdvanceSharedOccVersion` GTest passed (1/1). This verifies
+  normal/bulk transaction marker advancement and HTTP single-entity POST/PUT/
+  DELETE version progression, stale optimistic-write rejection, tombstone, and
+  recreation. It does not verify every entity writer or a full server suite.
+  Remaining bypasses include `POST /entities/batch` through direct
+  `SecondaryIndexManager`/`WriteBatch` writes, raw-key NDJSON imports, and
+  non-transactional gRPC document writes using their separate `__ver/` key
+  space; reconcile those contracts before enabling Copilot mutation tools.
+  The batch route updates `rel:` and index state without updating the
+  transaction-owned `entity:` record or `occ:ver:` marker, so interleaving a
+  batch update/delete with transaction-version reads can report stale state.
+  Verify this cross-path behavior on real RocksDB and either route supported
+  mutations through one versioned contract or explicitly reject/document the
+  unsupported interleaving; do not add a silent compatibility path. A
+  direct conversion of `/entities/batch` to per-operation manager calls would
+  change its partial-success/atomic-batch contract: the current transaction
+  bulk methods roll back the transaction when staging fails after earlier
+  writes. Resolve the savepoint-stack/bookkeeping item below or explicitly
+  revise that API contract before migration. The deterministic active
+  read-failure test seam remains unavailable. Test
+  normal/bulk/OCC interleavings, concurrent writers, corruption and read
+  failure, delete/recreate ABA, rollback, restart and HTTP transaction/version
+  endpoints. Assert stale conditions never overwrite a later supported
+  mutation.
 - [~] **P0: Verify shared bulk and OCC mutation bookkeeping**
   (Target: v2.5.0). Bulk and optimistic entity paths now delegate each put or
   delete to the same staging helpers as ordinary entity mutations, including
@@ -154,36 +179,25 @@ The source tree contains local transaction lifecycle, MVCC-backed operations, sa
   put/delete, injected history/commit failure, conflicts, rollback, savepoints
   and reopen for single, bulk and OCC operations; source presence remains
   distinct from a passing CTest result.
-- [ ] **P0: Unify savepoint stack and rollback bookkeeping**
-  (Target: v2.5.0). The named and unnamed APIs share the RocksDB savepoint
-  stack, but only named entries appear in `savepoints_`. For example, after
-  `createSavepoint("a")`, a write and `setSavePoint()`,
-  `rollbackToSavepoint("a")` rolls back the top unnamed savepoint while
-  removing `a` from the named list; the earlier write is not rolled back to
-  `a`. Conversely, an unnamed rollback/pop can consume a named savepoint
-  without updating the named list. Named rollback and release also ignore
-  `popSavePoint()` failures. Neither rollback API restores `write_set_`,
-  `base_values_` or `our_values_`: rolled-back writes can remain in
-  `hasWrites()`/`explain()`, block `setReadOnly(true)` and appear in a later
-  commit-conflict record. Named rollback discards post-savepoint SAGA steps
-  without executing them; unnamed rollback does not trim them. If a step
-  represents an already-performed external effect, neither behavior alone
-  establishes compensation.
-  Define one ordered stack and a consistent failure/state contract for both
-  APIs, including explicit treatment of external SAGA effects; do not infer
-  that a RocksDB rollback reverses external actions. Restore per-key conflict
-  values as well as write-set state, including repeated writes to the same
-  key. Acceptance: interleave named/unnamed savepoints in both orders, nested
-  rollback and release, duplicate/unknown names, pop/rollback failure
-  injection, prior and subsequent writes, conflict reporting, read-only
-  transition, and SAGA compensation failure. Verify returned status, stack,
-  visible/persisted values, history and bookkeeping with real RocksDB and
-  reopen; an injected storage failure must not report successful release.
-  `tests/test_savepoints.cpp` contains basic and named cases, but the
-  dedicated `TransactionSavepointTests` CMake block points to the absent
-  `tests/savepoints/test_savepoints.cpp`. Register the intended canonical
-  tests, add the missing cases and verify them through CTest; do not treat
-  the existing test source or its success-only failure-path case as a pass.
+- [~] **P0: Unify savepoint stack and rollback bookkeeping**
+  (Target: v2.5.0). The previous implementation tracked only named entries
+  even though named and unnamed APIs share the RocksDB stack. It could
+  desynchronize local and storage stacks, leave rolled-back writes in
+  `write_set_`/`explain()` and stale `base_values_`/`our_values_`, and discard
+  SAGA callbacks without executing them. The current implementation tracks
+  named and anonymous entries in one
+  stack, restores write-set and per-key base/our values on successful rollback,
+  checks each storage pop before removing local entries, and retains SAGA
+  compensations for transaction-level rollback. `tests/test_savepoints.cpp`
+  now covers both mixed-stack orders, repeated entity writes, read-only
+  eligibility, retained/failed compensations, and history/live-value
+  consistency across close/reopen; the CMake block points to that canonical
+  source. On 2026-12-04, `test_savepoints_focused` built successfully and
+  `TransactionSavepointTests` passed (27 GTests) in the isolated Windows
+  modular build. Still required: deterministic storage pop/rollback failure
+  injection and conflict-manager value assertions. No production test hook was
+  added to manufacture a storage failure. Keep this item open until the
+  remaining checks pass.
 - [~] **P0: Make transaction finalization single-owner and outcome-aware**
   (Target: v2.5.0). The initial audit found that terminal calls and timeout
   sweeps could race while publishing statistics and recovery records, and
@@ -224,11 +238,17 @@ The source tree contains local transaction lifecycle, MVCC-backed operations, sa
   in this build: explicit Prepare returned false under the available fixture
   policies. The low-level wrapper state now remains retryable after Rollback
   status or exception failure, but this source change is not runtime-verified.
-  Manager-owned finalization still retires a session after unconfirmed cleanup
-  and exposes no retry operation. Evidence remains
-  partial: direct `begin()` remains unregistered; deterministic prepare-failure
-  injection and race-detection evidence have not been established. Close/reopen
-  verifies persisted data, not process-crash recovery or recovery-log durability.
+  Manager-owned finalization now retains the session after unconfirmed cleanup;
+  another rollback request retries RocksDB cleanup, while SAGA compensation
+  remains one-shot and no abort counter/record is published until cleanup is
+  confirmed. Before storage recovery was added to rollback retries, focused
+  CTest returned `CleanupFailedOrUnknown` rather than `RolledBack` after the
+  injected WAL append failure was disarmed (10 passed, 1 failed). The retry now
+  calls RocksDB `Resume()` before `Rollback()`; this change has not yet been
+  tested. Evidence remains partial:
+  direct `begin()` remains unregistered; deterministic prepare-failure injection
+  and race-detection evidence have not been established. Close/reopen verifies
+  persisted data, not process-crash recovery or recovery-log durability.
   The mutable `getSaga()` reference also
   remains outside the operation mutex; callers must not access it concurrently
   with transaction operations or finalization. Do not mark this P0 complete.

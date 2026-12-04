@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-23"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -10,8 +10,8 @@ Human_Review: false
 Human_Author: "ThemisDB Team"
 Source_Level: "level1"
 SOT_Domain: "module-behavior"
-Canonical_References: "include/aql/llm_aql_handler.h; include/aql/aql_query_validator.h; src/aql/ARCHITECTURE.md; src/aql/API.md; src/aql/AQL_ASSISTANCE_CONTRACT.md; src/server/API.md; tests/server/test_rag_collection_policy.cpp; tests/aql/CMakeLists.txt; benchmarks/aql/CMakeLists.txt"
-source: "include/aql/llm_aql_handler.h; src/aql/llm_aql_handler.cpp; src/aql/aql_query_validator.cpp; src/server/http_server.cpp; tests/server/test_rag_collection_policy.cpp; tests/aql/CMakeLists.txt; benchmarks/aql/CMakeLists.txt"
+Canonical_References: "include/aql/llm_aql_handler.h; include/aql/aql_query_validator.h; src/aql/ARCHITECTURE.md; src/aql/API.md; src/aql/AQL_ASSISTANCE_CONTRACT.md; src/server/API.md; tests/server/test_rag_collection_policy.cpp; tests/aql/CMakeLists.txt; benchmarks/aql/CMakeLists.txt; include/query/query_engine.h; include/query/request_context.h; include/query/query_resource_limits.h; include/core/query_engine_builder.h; include/index/secondary_index.h; include/storage/rocksdb_wrapper.h; src/query/aql_translator.cpp; src/query/query_engine.cpp; src/query/ARCHITECTURE.md; src/query/ROADMAP.md; src/index/secondary_index.cpp; src/index/ROADMAP.md; src/storage/rocksdb_wrapper.cpp; tests/test_hybrid_queries.cpp; tests/query/test_query_engine_di.cpp"
+source: "include/aql/llm_aql_handler.h; src/aql/llm_aql_handler.cpp; src/aql/aql_query_validator.cpp; src/server/http_server.cpp; tests/server/test_rag_collection_policy.cpp; tests/aql/CMakeLists.txt; benchmarks/aql/CMakeLists.txt; include/query/query_engine.h; include/query/request_context.h; include/query/query_resource_limits.h; include/core/query_engine_builder.h; include/index/secondary_index.h; include/storage/rocksdb_wrapper.h; src/query/aql_translator.cpp; src/query/query_engine.cpp; src/index/secondary_index.cpp; src/storage/rocksdb_wrapper.cpp; tests/test_hybrid_queries.cpp; tests/query/test_query_engine_di.cpp"
 source_class: "secondary"
 source_weight: 60
 ---
@@ -34,6 +34,12 @@ Public declarations are under [`include/aql/`](../../include/aql/);
 implementation is under [`src/aql/`](../../src/aql/). The core AQL parser and
 query execution are owned by `query`, not by this assistance module. A generated
 query is not executed or authorized by `LLMAQLHandler`.
+The `QueryEngineBuilder` and interface constructor currently store injected
+providers without routing DB/index-backed execution through them; its DI tests
+prove construction, not executable query behavior. See the
+[query architecture](../../src/query/ARCHITECTURE.md) and
+[query roadmap](../../src/query/ROADMAP.md); builder success is not execution
+evidence.
 
 Start with the module
 [`README.md`](../../src/aql/README.md), implementation
@@ -72,6 +78,34 @@ do not override root release status.
   range-index scans still use legacy keys; see the
   [query API boundary](../../src/query/API.md#range-predicate-execution-boundary)
   and [index migration roadmap](../../src/index/ROADMAP.md).
+- Query-side equality planning treats secondary-index metadata as availability:
+  `hasIndex()` checks for a metadata key, while regular index creation does not
+  backfill existing rows. A present but incomplete generation can therefore
+  bypass the query full-scan fallback. `scanKeysEqual()` also calls the void
+  `RocksDBWrapper::scanPrefix()` path, which logs but discards the checked
+  scan's storage error; query callers can receive partial keys with success.
+  Require both an index lifecycle/readiness contract and checked scan outcomes,
+  rather than treating metadata presence or a partial scan as proof of
+  completeness; see the [query architecture](../../src/query/ARCHITECTURE.md)
+  and [index roadmap](../../src/index/ROADMAP.md).
+- Full-scan fallback also has a resource-path split: with `RequestContext`,
+  `fullScanAndFilter_()` filters rows while scanning and can enforce an
+  optional scanned-entry limit; without it, the engine buffers every key and
+  serialized row before filtering and reserves output capacity for the scan
+  count. `QueryResourceGuard::max_memory_bytes` tracks caller-reported row
+  estimates, not peak heap. Do not treat either the entry limit or that byte
+  counter as a bound on full-scan working memory; see the
+  [query architecture](../../src/query/ARCHITECTURE.md) and
+  [query roadmap](../../src/query/ROADMAP.md).
+- Vector+Geo translation moves non-spatial predicates into
+  `VectorGeoQuery::extra_filters`, whose public contract requires conjunctive
+  evaluation. The query engine's spatial-index/vector-first paths do not
+  consistently enforce all those predicates; optional index prefilters are
+  not a substitute for exact predicate checks. See the
+  [query architecture](../../src/query/ARCHITECTURE.md)
+  and [query roadmap](../../src/query/ROADMAP.md). The root hybrid fixture
+  covers a spatial filter but does not set `extra_filters`; it is not evidence
+  of filter-plan parity.
 - `POST /api/v1/llm/aql/rag` is the current authenticated HTTP composition of
   `LLMAQLHandler::executeRAG()`: it uses the live server storage/index managers,
   exact collection policy, and tenant context from the successful access check.

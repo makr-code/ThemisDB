@@ -1,5 +1,29 @@
 # API Gateway and Query Federation
 
+**Author:** ThemisDB Contributors
+**Created:** 2026-01-22
+**Last Updated:** 2026-12-04
+**Status:** deprecated
+**AI_Used:** true
+**AI_Models:** unknown
+**AI_Contributor:** GitHub Copilot
+**Human_Review:** false
+**Human_Author:** ThemisDB Contributors
+**Source level:** level4 · **SOT domain:** api-contract
+**Canonical references:** `src/server/API.md`, `src/server/ARCHITECTURE.md`,
+`src/server/ROADMAP.md`
+**Related milestone:** `DOC-MONTHLY-2026-12`
+
+Exact model backend not verifiable from final document text alone.
+
+> **Deprecated integration guidance.** The standalone `APIGateway` described
+> here is not production ingress and is an accepted removal target. Do not
+> rely on this page's gateway configuration, auth, rate-limit, circuit-breaker,
+> routing or distributed-service examples. Query federation is a separate
+> concern and is not qualified by this gateway trace. See the canonical
+> [server API contract](../../../src/server/API.md#standalone-apigateway-distributedgateway-removal-target)
+> and [removal task](../../../src/server/ROADMAP.md#in-progress).
+
 ## Overview
 
 ThemisDB provides an **API Gateway** and **Query Federation** system for unified request handling and distributed query execution across multiple shards in a cluster.

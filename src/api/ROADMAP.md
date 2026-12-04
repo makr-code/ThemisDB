@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-03"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -129,17 +129,20 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
   and injected storage failure, and verify a failed entity/index mutation
   followed by commit cannot persist partial changes. Preserve defined response
   compatibility and do not claim readiness from mock-only tests.
-- [ ] **P0: Reconcile gRPC transactional batch outcomes**
-  (Target: v2.5.0). `BatchWrite` continues after a failed transactional item
-  and returns partial counts without resolving the transaction; the caller
-  can later attempt commit, while `putEntity/eraseEntity` may have staged part
-  of a failed item. Coordinate the [transaction failed-operation
+- [~] **P0: Reconcile gRPC transactional batch outcomes**
+  (Target: v2.5.0). Transactional `BatchWrite` now stops on the first failed
+  item and requests whole-transaction rollback; confirmed rollback reports
+  zero counts, and successful counts mean staged rather than committed
+  operations. Non-transactional writes retain independent per-item semantics.
+  `tests/api/test_api_grpc_batch_transaction.cpp` adds enabled-gRPC coverage
+  for explicit commit, explicit rollback, and a unique-index conflict between
+  valid items, including entity/index checks after reopen. The proto exposes no
+  transaction lifecycle RPC, so those decisions are currently exercised
+  through the transaction manager. Keep this item open until that test is
+  built and run in an enabled-gRPC profile and any rollback-unknown response
+  path is verified. Coordinate the [transaction failed-operation
   contract](../transaction/ROADMAP.md) and [index uniqueness
-  contract](../index/ROADMAP.md). Test real gRPC batch, explicit commit and
-  rollback with an index conflict or injected staging failure between valid
-  items; verify counts and actual persisted entity/index state after reopen.
-  Distinguish staged success from committed success and document the chosen
-  whole-transaction or per-item semantics.
+  contract](../index/ROADMAP.md).
 - [ ] **P0: Reconcile gRPC document keyspaces and read failures**
   (Target: v2.5.0). Non-transactional `GetDocument` probes `collection/key`
   before `entity:collection:key`, while transactional reads use the

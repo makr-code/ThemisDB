@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors  
 **Created:** 2026-10-31  
-**Last Updated:** 2026-11-01  
+**Last Updated:** 2026-12-04
 **Status:** review  
 **AI_Used:** true  
 **AI_Models:** unknown  
@@ -63,7 +63,7 @@ ctest --test-dir <build-dir> --output-on-failure -R '^SchemaManagerFocusedTests$
 | Consistency diagnostics and constraints | [`SchemaConsistencyChecker`](../../include/metadata/schema_consistency_checker.h), [`SchemaConstraints`](../../include/metadata/schema_constraints.h) | `schema_consistency_checker.cpp`, `schema_constraints.cpp` |
 | Lineage and ER export | [`ColumnLineageTracker`](../../include/metadata/column_lineage.h), [`ERDiagramExporter`](../../include/metadata/er_diagram_exporter.h) | `column_lineage.cpp`, `er_diagram_exporter.cpp` |
 | External catalog publication | [`CatalogExporter`](../../include/metadata/catalog_exporter.h) | `catalog_exporter.cpp` |
-| Distributed catalog | [`DistributedMetadataCatalog`](../../include/metadata/distributed_catalog.h) | `distributed_catalog.cpp` |
+| Distributed catalog API (not production-wired) | [`DistributedMetadataCatalog`](../../include/metadata/distributed_catalog.h) | `distributed_catalog.cpp` |
 | Index recommendations | [`IndexRecommender`](../../include/metadata/index_recommender.h) | `index_recommender.cpp` |
 
 There is no metadata-specific command-line interface. Server-facing schema
@@ -80,7 +80,7 @@ flowchart LR
     SM --> IS[InformationSchema]
     SM --> SC[SchemaConsistencyChecker]
     SM --> CE[CatalogExporter]
-    SM --> DC[DistributedMetadataCatalog]
+    SM -.->|available sync API; no production caller| DC[DistributedMetadataCatalog]
     DB --> ST[StatisticsCollector]
     ST --> SC
     SM --> ER[ERDiagramExporter]
@@ -100,6 +100,12 @@ Index-Manager ergänzt Indexinformationen, er ersetzt nicht die Schemaquelle.
   5,000 scanned keys and it does not repair the store.
 - `ColumnLineageTracker` is in-memory. JSON export does not imply durable
   persistence.
+- `DistributedMetadataCatalog` delegates to process-local shard objects; its
+  focused tests use in-memory shards and do not establish production
+  multi-node routing, durable persistence, or restart behavior. Bulk sync is
+  per-table and can be partial. Fetch can conflate a missing record, missing
+  shard mapping, and schema parse failure; underlying shard exceptions may
+  propagate, and listing does not report missing expected shards.
 - Export-policy and security-provider interfaces are available as separate
   components; their existence does not prove that every caller or
   `CatalogExporter` is wired to use them. See [`TRUST.md`](./TRUST.md).

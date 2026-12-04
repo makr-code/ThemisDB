@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-06"
-Last Updated: "2026-12-03"
+Last Updated: "2026-12-04"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -59,9 +59,10 @@ The maturity gap is primarily consistency across process failure, source integra
   `consumer_id` must not grant access to another tenant's events or ACK state;
   tenant identity must survive HTTP/WebSocket upgrade and partition lookup.
   Acceptance: cross-tenant read and ACK denial, reconnect with stale
-  `consumer_id`, arbitrary ACK range, invalid tenant context and redacted
-  event fields fail closed or return an explicitly incomplete scope.
-  Add tenant/identity permutations to route authorization and CDC delivery tests.
+  `consumer_id`, an ACK sequence beyond the highest sequence delivered to that
+  subscription, invalid tenant context and redacted event fields fail closed
+  or return an explicitly incomplete scope. Add tenant/identity permutations
+  to route authorization and CDC delivery tests.
 
 - [ ] **P1: Bound CDC HTTP replay and event polling**
   (Target: v2.5.0). Apply shared, documented bounds to `limit`,
@@ -81,7 +82,14 @@ The maturity gap is primarily consistency across process failure, source integra
   Acceptance: a mutation matrix identifies primary commit, index outcome,
   before/after images, CDC append, retry and response semantics; storage-wide
   integration is source/transaction coordinated, not an unverified per-handler
-  convention.
+  convention. Record production call sites and lifecycle ownership for
+  `OutboxWriter`/`OutboxRelay`; API declarations and isolated tests do not count
+  as integrated capture. Define whether push-subscriber callbacks execute
+  inline or via a bounded dispatcher; currently `recordEvent` invokes them
+  serially on its caller, so slow callbacks can delay a post-commit HTTP
+  response. Acceptance must test slow and throwing subscribers and state the
+  response, backpressure and latency contract without implying asynchronous
+  delivery.
 
 ### RocksDB-to-stream correctness (source review 2026-11-30)
 
@@ -184,24 +192,27 @@ The maturity gap is primarily consistency across process failure, source integra
   `/tmp`-style path. Verify safe isolated fixture paths before execution.
 - [ ] **P0: Define CDC-to-incremental-view input and replay contract**
   (Target: v2.5.0). `CDCMaterializedViewMaintainer` accepts events explicitly;
-  no production `src` caller or feed subscription was found. It derives the
-  collection from the prefix before `:`, ignores event sequence and skips
-  transaction markers. Missing `before_snapshot` makes every PUT an INSERT;
+  no production `src` caller or feed subscription was found. It owns an
+  in-memory `IncrementalViewManager`; its `applyEvent(s)` APIs have no result
+  status, and `totalEventsProcessed` counts nonempty input records rather than
+  successful per-view updates. It derives the collection from the prefix
+  before `:`, ignores event sequence and skips transaction markers. Missing
+  `before_snapshot` makes every PUT an INSERT;
   a DELETE without a before snapshot or value has an empty before row.
   Malformed or non-object JSON becomes an empty row, and `applyEvent` returns
   no status while incrementing its processed count for a nonempty collection.
-  Outbox relay emits its value without before/after snapshots; HTTP captures
-  the before image from stored bytes, which can be binary when a `BaseEntity`
-  has been rebuilt, while its after image is request JSON. The HTTP entity
-  producer reads those before images with `RocksDBWrapper::get()`, which
-  collapses NotFound and backend read errors to `nullopt`; it still emits an
-  event without a snapshot in either case. Batch before-image reads occur
-  outside the `WriteBatch`, and post-commit event capture is best-effort. For
-  each validated HTTP batch PUT, `EntityApiHandler` reads the preimage through
-  `StorageEngine`, then the batch `SecondaryIndexManager::put` path reads the
-  same relational key again through `RocksDBWrapper` for index cleanup. Both
-  reads precede the staged write, so repeated keys in one batch also need an
-  explicit ordered before-image contract.
+  `OutboxRelay` emits its value without before/after snapshots and currently
+  has no production host caller in `src/`. Single HTTP PUT reads its before
+  image with `RocksDBWrapper::get()` before the transaction; the handler does
+  not distinguish a missing value from an unavailable read and still records
+  the event without a snapshot. Single and batch PUT values/after-snapshots
+  use the post-encryption entity. Batch validation failures remain per-item;
+  executable operations share one transaction, preimages are read with
+  `Transaction::readEntityJson` before each mutation, and events are emitted
+  only after that transaction commits. The statusless optional preimage still
+  cannot explain why a snapshot is absent, and post-commit capture remains
+  best-effort. Repeated same-key operations still require an explicit ordered
+  before-image contract.
   These are source format/contract risks if a host connects these components,
   not proof of active wiring or a deployed incorrect view.
   With [analytics](../analytics/ROADMAP.md), specify collection/tenant identity,
@@ -225,12 +236,18 @@ The maturity gap is primarily consistency across process failure, source integra
   (Target: v2.5.0). `CdcWebSocketHandler::pollEvents` delivers a group event
   after a partition-check exception; subscription setup also resumes at zero
   after an offset-read error. ACK handling removes pending frames before
-  `commitOffset` and only logs a failed commit. Stop or explicitly fail the
-  affected subscription without advancing its cursor; persist successful
-  ACKs before releasing pending state, retain authorization checks and bound
-  feed I/O under the subscription mutex. Test deleted/missing group, offset
-  read/write failure, non-owned partition, ACK/backpressure and reconnect using
-  `tests/cdc/test_cdc_ws_handler.cpp` and actual enabled transport dispatch.
+  `commitOffset`, accepts any increasing client sequence without checking it
+  against the last sequence sent, and only logs a failed commit.
+  `ConsumerGroupManager::commitOffset` only enforces monotonicity; its RocksDB
+  `Put` uses default `WriteOptions` with no explicit sync request. Define the
+  required crash-durability boundary instead of implying fsync durability.
+  Stop or explicitly fail the affected subscription without advancing its
+  cursor; reject ACKs beyond delivered state and persist successful ACKs before
+  releasing pending state, retain authorization checks and bound feed I/O
+  under the subscription mutex. Test deleted/missing group, offset read/write
+  failure, non-owned partition, out-of-range ACK, backpressure, reconnect and
+  restart using `tests/cdc/test_cdc_ws_handler.cpp` plus actual enabled
+  HTTP/TLS transport dispatch.
 - [ ] **P1: Define Kafka delivery and restart checkpoint**
   (Target: v2.5.0). Manual `publish` returns on queue acceptance; polling
   advances its in-memory sequence on a delivery callback, with broker

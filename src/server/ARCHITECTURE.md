@@ -1,11 +1,11 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
-AI_Contributor: "GitHub Copilot"
+AI_Contributor: "GitHub Copilot; OpenAI API assistant"
 Human_Review: false
 Human_Author: "ThemisDB Contributors"
 Source_Level: "level1"
@@ -17,6 +17,8 @@ Canonical_References:
   - "../../include/server/api_gateway.h"
   - "../../include/server/auth_middleware.h"
   - "../../include/server/http_server.h"
+  - "../../include/server/http2_session.h"
+  - "../../include/server/http3_session.h"
   - "../../include/server/route_auth_policy.inc"
   - "../../include/server/chunked_response_writer.h"
   - "../../include/query/aql_parser.h"
@@ -30,6 +32,65 @@ Canonical_References:
   - "../../src/server/chunked_response_writer.cpp"
   - "../../src/server/mcp_server.cpp"
   - "../../src/server/postgres_session.cpp"
+  - "../../src/server/auth_middleware.cpp"
+  - "../../include/server/policy_engine.h"
+  - "../../src/server/policy_engine.cpp"
+  - "../../src/server/api_gateway.cpp"
+  - "../../src/server/distributed_gateway.cpp"
+  - "../../include/server/distributed_gateway.h"
+  - "../../cmake/CMakeLists.txt"
+  - "../../cmake/ModularBuild.cmake"
+  - "../../examples/api_gateway_example.cpp"
+  - "../../tests/server/test_api_gateway.cpp"
+  - "../../tests/server/test_api_integration.cpp"
+  - "../../tests/test_distributed_gateway.cpp"
+  - "../../src/server/http2_session.cpp"
+  - "../../src/server/http3_session.cpp"
+  - "../../src/server/rate_limiting_middleware.cpp"
+  - "../../src/server/http_server.cpp"
+  - "../../src/server/chunked_response_writer.cpp"
+  - "../../src/server/llm_api_handler.cpp"
+  - "../../src/server/query_api_handler.cpp"
+  - "../../src/server/continuous_query_api_handler.cpp"
+  - "../../src/server/changefeed_api_handler.cpp"
+  - "../../tests/chaos/test_chaos_network.cpp"
+  - "../../tests/network/test_http2_protocol.cpp"
+  - "../../tests/network/test_http3_protocol.cpp"
+  - "../../tests/legacy/chunked/test_chunked_response_writer.cpp"
+  - "../../tests/CMakeLists.txt"
+  - "../../cmake/features/NetworkFeatures.cmake"
+  - "../../cmake/EditionMatrix.cmake"
+  - "../../vcpkg_installed/x64-windows/include/boost/beast/http/basic_parser.hpp"
+  - "../../include/server/rate_limiting_middleware.h"
+  - "../../include/server/rate_limiter.h"
+  - "../../include/server/rate_limiter_v2.h"
+  - "../../include/server/http_server.h"
+  - "../../src/server/rate_limiter_v2.cpp"
+  - "../../src/main_server.cpp"
+  - "../../config/config.yaml"
+  - "../../tests/test_rate_limiting_middleware.cpp"
+  - "../../tests/CMakeLists.txt"
+  - "../../src/server/opa_adapter.cpp"
+  - "../../src/server/policy_api_handler.cpp"
+  - "../../src/governance/policy_file_watcher.cpp"
+  - "../../include/auth/mtls_authenticator.h"
+  - "../../src/auth/mtls_authenticator.cpp"
+  - "../../config/config.yaml"
+  - "../../config/core/security.yaml"
+  - "../../config/editions/military.yaml"
+  - "../../config/gateway/nginx-gateway.conf"
+  - "../../docker/nginx/nginx.conf"
+  - "../../docs/api/AUTHENTICATION_AND_RATE_LIMITING.md"
+  - "../../tests/server/test_mcp_server_startup.py"
+  - "../../tests/server/CMakeLists.txt"
+  - "../../tests/network/test_http_server_network.cpp"
+  - "../../tests/server/test_mcp_network.cpp"
+  - "../../tests/server/test_api_gateway.cpp"
+  - "../../tests/auth/test_auth_middleware.cpp"
+  - "../../tests/auth/CMakeLists.txt"
+  - "../../tests/security/test_mtls_authenticator.cpp"
+  - "../../tests/CMakeLists.txt"
+  - "../../cmake/features/NetworkFeatures.cmake"
   - "../../src/server/query_api_handler.cpp"
   - "../../src/query/aql_parser.cpp"
   - "../../src/query/aql_runner.cpp"
@@ -39,7 +100,17 @@ Canonical_References:
   - "../../src/index/vector_index.cpp"
   - "../base/hot_reload_manager.cpp"
   - "../../src/sharding/shard_repair_engine.cpp"
-Related_Milestone: "DOC-WEEKLY-2026-W46"
+  - "../../include/server/route_auth_policy.h"
+  - "../../include/server/websocket_session.h"
+  - "../../src/api/ws_handler.cpp"
+  - "../../src/server/websocket_session.cpp"
+  - "../../src/network/wire_protocol_server_ws.cpp"
+  - "../../include/network/wire_protocol_websocket.h"
+  - "../../src/network/ROADMAP.md"
+  - "../../tests/network/test_ws_handler.cpp"
+  - "../../tests/network/test_wire_protocol_websocket.cpp"
+  - "../../tests/CMakeLists.txt"
+Related_Milestone: "DOC-WEEKLY-2026-W49"
 ---
 
 Exact model backend not verifiable from final document text alone.
@@ -51,7 +122,11 @@ Exact model backend not verifiable from final document text alone.
 
 ## Kontext
 
-The server module composes gateway routing, middleware enforcement, endpoint dispatch, stream/session handling, and operational server surfaces into the client-facing runtime boundary of ThemisDB.
+The server module's active client-facing runtime boundary is `HttpServer`:
+it composes its own route dispatch, middleware enforcement, endpoint dispatch,
+stream/session handling, and operational surfaces. The standalone
+`APIGateway`/`DistributedGateway` implementation is compiled with the HTTP
+server but is not wired as production ingress.
 
 ## Provider / consumer boundary
 
@@ -279,15 +354,38 @@ The [RPC/wire inventory](MODULAR_SERVER_IMPLEMENTATION_PLAN.md#schema-across-rpc
 distinguishes per-collection RPC metadata from full-schema reads and the two
 different wire implementations; it does not assert optional listeners are live.
 
-For the entity HTTP path, `HttpServer` dispatches to `EntityApiHandler`, which
-holds a `RocksDBWrapper` and index/transaction collaborators directly; it does
-not universally pass through `StorageEngine`. `handleGet` maps the wrapper's
-empty optional to HTTP 404, including backend read failures. The
-`POST /v2/documents` NDJSON handler currently ignores the boolean return from
-`put` and increments its inserted count when the call returns normally. These
-are current implementation limits, not desired API guarantees. See
-[`entity_api_handler.cpp`](entity_api_handler.cpp) and the
-[storage architecture](../storage/ARCHITECTURE.md).
+For the entity HTTP path, `HttpServer` dispatches to `EntityApiHandler`; the
+main-server composition root supplies the same RocksDB-backed storage,
+secondary-index and transaction managers. This is not a universal
+`StorageEngine` intermediary. `handleGet` reads the canonical
+`rel:<table>:<pk>` key through the statusless storage API and maps an empty
+optional to HTTP 404, including backend read failures.
+
+Single PUT/DELETE currently begin a `TransactionManager` session and call
+`Transaction::putEntity`/`eraseEntity`. The transaction stages its OCC marker
+and `entity:<table>:<pk>` record, then invokes the transaction overload of
+`SecondaryIndexManager`, which writes the separate `rel:<table>:<pk>` record
+and index entries in the same RocksDB transaction. Transaction reads use the
+`entity:` record; GET and query hydration use `rel:`. These are two
+source-backed primary representations, not one shared read contract. The
+handler calls the no-tenant `beginTransaction()` overload after checking the
+verified tenant against the configured entity tenant; this does not establish
+per-tenant key-prefix isolation.
+
+`handleBatch` prepares each operation before opening a transaction, then stages
+all executable PUT/DELETE operations through `Transaction::putEntity` /
+`eraseEntity` in one transaction. Entity records, relational records, indexes
+and OCC markers therefore share the transaction outcome. Malformed or
+unencryptable operations remain per-item preparation failures; a later
+transactional failure aborts every executable operation. By contrast,
+`handleBulkNdjson` writes caller-supplied or generated raw keys through
+`RocksDBWrapper::put`, without transaction/OCC or secondary-index maintenance.
+Authenticated NDJSON import is currently rejected until canonical collection
+mapping is defined. The handler checks the boolean storage-write result and
+reports per-document failures; this does not make imported records queryable
+or transactional. See the [storage architecture](../storage/ARCHITECTURE.md),
+[index write boundary](../index/ARCHITECTURE.md#secondary-index-write-boundary)
+and [transaction architecture](../transaction/ARCHITECTURE.md).
 
 HTTP, MCP, JSON wire, JSON RPC and gRPC entity reads do not currently use one
 key mapping. The [entity-read inventory](MODULAR_SERVER_IMPLEMENTATION_PLAN.md#entity-read-inventory)
@@ -301,23 +399,26 @@ the edge. This does not require adding a pass-through wrapper or imply that
 all entity, batch and query endpoints already share one write path. Tasks and
 integration requirements are in [ROADMAP.md](ROADMAP.md).
 
-`handlePut` commits the primary entity through `SecondaryIndexManager` before
-parsing and enforcing the requested write concern. The wait is skipped when
-the replication coordinator is absent or the feature is disabled; an
-unrecognized concern is parsed as ONE. When waiting fails, the response is an
-error after the primary write may already have committed. The separate RAID
-strategy has its own rules. See [`entity_api_handler.cpp`](entity_api_handler.cpp)
-and [sharding architecture](../sharding/ARCHITECTURE.md); do not infer a
-replica-durability guarantee from a successful primary write.
-The ordinary `SecondaryIndexManager::put()` call uses its `WriteBatchWrapper`
-path, not `TransactionWrapper`; local sync/durability therefore depends on the
-storage write options and is not guaranteed by the handler's success response.
-See the [storage architecture](../storage/ARCHITECTURE.md) and its local
-commit-durability task. The separate isolation and uniqueness contract for
-these direct entity PUT/DELETE callers is owned by the
-[index write-boundary documentation](../index/ARCHITECTURE.md#secondary-index-write-boundary)
-and [index roadmap](../index/ROADMAP.md); atomic batch commit is not transaction
-isolation.
+Single `handlePut` enforces write concern after the primary transaction commits.
+The wait is skipped when the replication coordinator is absent or the feature
+is disabled; unrecognized concern text is parsed as ONE. A failed wait can
+therefore return an error after the primary entity, relational record and
+secondary indexes have committed. PUT's geo hook and CDC publication are also
+post-commit best-effort steps; DELETE's geo cleanup instead runs before its
+transaction commits. The RAID strategy has separate outcome rules. Do not
+infer replica acknowledgement, sidecar consistency or power-loss durability
+from local transaction success. See [`entity_api_handler.cpp`](entity_api_handler.cpp),
+[sharding architecture](../sharding/ARCHITECTURE.md) and the local
+[storage durability contract](../storage/ARCHITECTURE.md).
+
+The batch transaction aborts the complete executable set after a staging or
+commit failure; it does not provide independent per-operation rollback.
+Preparation failures are excluded before the transaction, so valid operations
+can commit alongside malformed or unencryptable entries. Its index uniqueness
+boundary remains that of the transaction overload documented by the
+[index module](../index/ARCHITECTURE.md#secondary-index-write-boundary).
+The batch's transactional outcome and remaining same-key/index edge cases are
+tracked in the [server roadmap](ROADMAP.md).
 
 The `themis_server` bootstrap constructs `RocksDBWrapper` directly in
 [`main_server.cpp`](../main_server.cpp). Its selected `storage` configuration
@@ -329,26 +430,37 @@ The startup mapping and its validation are tracked in the [server roadmap](ROADM
 with durability semantics owned by the [storage roadmap](../storage/ROADMAP.md).
 
 Entity PUT/DELETE records CDC after the primary change and logs recording
-failures without failing the request. Batch CDC iterates validated operations
-after commit, not only the operations whose index staging succeeded.
-CDC-enabled PUT/DELETE/batch also capture before images through
-`RocksDBWrapper::get()`, which collapses a missing key and a backend read
-failure to `nullopt`; the batch read is outside the `WriteBatch`. An absent
-snapshot therefore does not prove that the entity was absent at mutation time.
-The batch handler can also commit partial writes from an operation it marked
-failed, and its index overloads read committed database state rather than
-earlier staged operations. The batch PUT path does not run the single PUT
-schema-encryption branch. Geo hooks are best-effort and ordered differently
-for single versus batch writes; DELETE probes `entity:` for geo cleanup while
-its primary deletion targets `rel:`. These are source-level failure paths,
-not claims of reproduced corruption.
-PUT's enabled schema-encryption path logs some dependency and encryption
-failures yet continues the write. When CDC is enabled, its event value and
-after-snapshot use the original request body even when primary-field encryption
-succeeds; the non-ONE replication branch also supplies that body to its logical
-WAL entry. These are configuration-dependent source paths, not evidence about
-any deployment's exposure or storage encryption. See the
-[protected-field task](ROADMAP.md).
+failures without failing the request. Batch CDC now iterates only executable
+operations after their shared transaction commits; failed transaction staging
+does not publish events. Batch before-image capture uses
+`Transaction::readEntityJson` before each mutation, but that API returns
+`nullopt` for both an absent entity and a failed read, so an absent snapshot
+does not prove absence at mutation time. CDC events are still best-effort
+post-commit effects, not atomic with the entity write. Batch PUT CDC values and
+after-snapshots use the post-encryption entity representation. Single and batch
+PUT geo hooks now receive the same post-encryption representation, and the
+single PUT non-ONE logical WAL value uses it as well. A protected geometry or
+location field is consequently unavailable for new spatial-index updates.
+Before PUT, the transaction captures the prior entity JSON; after commit the
+handler best-effort removes the prior sidecar before inserting from the new
+representation. Batch PUT uses each operation's transaction preimage in the
+same post-commit sequence. An update from unprotected to protected geometry
+therefore attempts to remove the old sidecar when its preimage is available
+and parseable. `readEntityJson()` returns `nullopt` for both absence and read
+failure, so cleanup is not guaranteed. These sidecar effects remain
+non-transactional; untouched entities and previously written WAL records are
+not retroactively sanitized when a collection's encryption policy changes.
+Single DELETE also captures its JSON preimage through the transaction and
+removes the sidecar only after commit; its optional snapshot has the same
+absence/read-failure ambiguity.
+
+Single PUT and batch PUT share the fail-closed schema-encryption helper.
+Single and batch PUT CDC after-images, geo-hook input, and single PUT's
+non-ONE logical WAL value use the post-encryption entity representation. This
+does not establish remote replica delivery or sanitize records written before
+the change. These are configuration-dependent source paths, not evidence about
+any deployment's exposure or storage encryption. Remaining capture and copy
+boundaries are tracked in the [protected-field task](ROADMAP.md).
 
 On reads, both `EntityApiHandler::handleGet` and the query-result path can use a
 stored `<field>_group` value to request a group DEK without checking it against
@@ -370,11 +482,35 @@ but its default optimized path passes only ordered equality predicates to
 execution. Both behaviors are tracked in the [server](ROADMAP.md) and
 [query](../query/ROADMAP.md) roadmaps.
 
-The collection-query `stream` option is also buffered: results are materialized
-as entities and JSON values, then the chunked writer builds fragments and a
-complete encoded `string_body` before returning. `Transfer-Encoding: chunked`
-does not establish incremental network writes or result-size-independent
-buffering; see the [bounded query-response task](ROADMAP.md).
+The HTTP/1 plain/TLS session sends each returned `response<string_body>` with
+one `async_write` and reads the next request only after successful completion.
+Timeout closes the connection; disconnect observation is a checkpoint, not
+producer cancellation. The HTTP/2 route also receives a complete response;
+chunked HTTP/1 body framing is decoded into a complete copy, then copied into
+the per-stream response buffer before the nghttp2 callback slices it for
+transport. This is not producer-coupled streaming. The HTTP/2 write-buffer
+scheduling path is a protocol-ordering test risk only: no lost/overlapping
+output was reproduced.
+
+HTTP/3 submits the complete route body and forwards headers without HTTP/2's
+hop-by-hop filtering, including `Transfer-Encoding`. Its DATA reader expects a
+body pointer in `stream_user_data`, but the visible submission path does not
+establish that payload's owner/lifetime. Treat that as a blocking source
+uncertainty, not a confirmed dangling-pointer defect; owner-chain review,
+HTTP/3 chunked-framing compliance tests and protocol runtime tests are required.
+UDP send and congestion behavior were not measured.
+
+The collection-query `stream` option materializes query results and JSON
+before the chunked writer constructs fragments and a complete encoded
+`string_body`. LLM SSE handlers buffer generated events (up to the 1 MiB
+response limit); query and continuous-query SSE handlers also build complete
+bodies before returning. SSE or `Transfer-Encoding: chunked` therefore does not
+mean incremental network delivery, transport-coupled backpressure, or
+disconnect cancellation. The following changefeed paragraph records its
+queue/drop and delivery evidence. The source paths and evidence limits are
+summarized in the [server API contract](API.md#http-response-delivery-and-stream-shaped-endpoints);
+the existing [incremental response task](ROADMAP.md#in-progress) owns the
+cross-protocol acceptance work.
 
 `ChangefeedApiHandler`'s fallback event-driven SSE queue can drop oldest
 events at capacity and tracks delivered events only after the stream run;
@@ -386,25 +522,47 @@ does not establish incremental network streaming or cursor-based catch-up.
 See the [CDC architecture](../cdc/ARCHITECTURE.md) and
 [`changefeed_api_handler.cpp`](changefeed_api_handler.cpp).
 
-With WebSocket enabled, the server validates dedicated `/v2/changes` and
-`/v2/cdc/stream` upgrades using `cdc:subscribe`. In both TCP and TLS rejection
-branches it prepares an HTTP error but returns without scheduling `doWrite`.
-The generic WebSocket route checks token validity at upgrade, but
-`WebSocketSession::processMessage` accepts CDC subscribe frames without a
-separate `cdc:subscribe` check. Dedicated upgrade identity is not passed into
-that session's CDC filtering. The HTTP changefeed GET/SSE/ACK handlers use
-scope checks and caller-supplied prefixes or consumer IDs; they do not call
-the tenant-resolving helper. These paths do not establish tenant/collection
-isolation or revocation handling. See [`http_server.cpp`](http_server.cpp),
-[`websocket_session.cpp`](websocket_session.cpp), and
-[`changefeed_api_handler.cpp`](changefeed_api_handler.cpp).
+HTTP/1 plain and TLS WebSocket upgrades are intercepted before the ordinary
+route pipeline and invoke the exact-path registered access check. The upgrade
+path does not inherit normal HTTP rate limiting or body checks. Dedicated
+`/v2/changes` and `/v2/cdc/stream` validation requires `cdc:subscribe` after
+the outer registered policy checks only `cdc:read`; current TCP and TLS denial
+branches do schedule the HTTP error with `doWrite()`. Generic `/v1/ws` and
+`/v2/ws` upgrades validate a token when auth is enabled, but the message-level
+CDC subscription dispatch does not enforce `cdc:subscribe`, collection
+visibility, or tenant isolation. The dedicated decision carries user/tenant
+values, but the inspected handoff does not propagate those values into
+`/v2/cdc/stream` frame dispatch. Generic query messages call `QueryApiHandler`
+directly rather than re-entering the HTTP route pipeline; the validated upgrade
+token is not automatically forwarded. `/mcp/ws` has separate Origin checks and
+per-message authorization against the original request identity. See the
+[API contract](API.md#http-websocket-ingress-authorization-and-delivery-boundaries)
+for source detail and test limits. The existing
+[CDC WebSocket authorization task](ROADMAP.md#in-progress) owns remediation
+and per-message identity/scope tests.
+The HTTP changefeed GET/SSE/ACK handlers also use caller-supplied prefixes or
+consumer IDs without the tenant-resolving helper; these paths do not establish
+tenant/collection isolation or revocation handling.
 
-`WebSocketManager` owns sessions in a `shared_ptr` map. The inspected server
-source has no caller of its `removeSession`; disconnect marks a session
-inactive, while `closeAll` clears the map. The CDC poll scans this map, and
-`isSubscribedToCDC` reads `cdc_subscribed_` without the mutex used by its
-writers. This makes connection-churn bounds and multi-worker synchronization
-open concerns rather than measured resource guarantees.
+The HTTP session queue is count-bounded, not byte-bounded; the separate wire
+WebSocket queue has no observed bound. HTTP CDC progress after enqueue is not a
+network acknowledgement or proof of peer delivery. A disconnected HTTP
+WebSocket becomes inactive but remains owned in the manager map until
+`closeAll()`; no production `removeSession()` caller was found. The HTTP
+connection counter is released with the original session after socket
+transfer, not by an independent upgraded-WebSocket admission cap. Shutdown
+dispatches Beast close on the session executor, but latency has not been
+measured. The existing [session lifecycle task](ROADMAP.md#in-progress) owns
+byte bounds, admission, removal/reaping, delivery semantics and asynchronous
+close tests. These are source observations, not measured resource or delivery
+guarantees. The CDC poll scans the retained map, and
+`isSubscribedToCDC()` reads `cdc_subscribed_` without the mutex used by its
+writers; multi-worker subscription-state synchronization remains open.
+
+The wire-protocol WebSocket server is a separate network ingress and does not
+inherit HTTP auth or route scopes. Its explicit identity/resource
+authorization work is tracked by the [network P0 task](../network/ROADMAP.md#in-progress);
+do not infer equivalence from the shared WebSocket transport library.
 
 ### Process bootstrap and dependent-worker shutdown
 
@@ -475,6 +633,27 @@ track the host ordering and repair-worker contracts separately.
   `tls_min_version` sets a protocol floor; the optional `tls_cipher_list`
   configures TLS 1.2 ciphers, not TLS 1.3 ciphersuites. TLS credential reload
   retains the active context when the replacement cannot be initialized.
+  Bootstrap defaults are `enable_tls=false`, empty credential/CA/cipher paths
+  and `tls_min_version=TLSv1.3`. The `tls.*` schema in
+  `config/core/security.yaml` and the `security.*` fields in
+  `config/editions/military.yaml` are not translated by this listener parser;
+  `THEMIS_WAL_GRPC_*` controls a separate RPC TLS path. With listener TLS
+  disabled, ordinary HTTP is plaintext. TLS initialization errors are fatal;
+  the HTTP server build option defaults ON, while HTTP/2 is separately gated
+  (default OFF); listener TLS is a runtime `server` setting, not a separate
+  edition-specific compile option.
+  Accepted sockets use either an SSL or plain session according to listener
+  configuration, with no fallback when the SSL context is unavailable and
+  handshake failures closing the session. In mTLS mode OpenSSL verifies a
+  client certificate against the configured CA and requires its presentation.
+  Successful handshake code logs the subject but does not propagate peer
+  identity to `AuthMiddleware`, `PolicyEngine` or tenant context; no production
+  composition calls `AuthMiddleware::enableMTLS()`. HTTP application identity
+  remains bearer-derived, so transport mTLS is not application-principal or
+  tenant authentication in the current path. The separately callable
+  middleware mTLS API is dormant and does not currently enforce scope or map
+  certificate roles/tenant; details and test limits are in [`API.md`](API.md).
+  See the existing [HTTP identity propagation task](ROADMAP.md#in-progress).
 - Windows MCP stdio pipe input uses one bounded poll per Asio handler, an idle
   timer, and a per-transport strand. A generation owns its timer and line
   buffer; pending callbacks hold weak references and stop invalidates the
@@ -502,6 +681,68 @@ track the host ordering and repair-worker contracts separately.
 | middleware contract | bounded auth, rate-limit, and overload-control behavior |
 | endpoint contract | handler-local API behavior behind shared server lifecycle control |
 | session contract | explicit protocol/session behavior for server-owned transports |
+
+### HTTP admission: rate limiting
+
+The `HttpServer` admission boundary owns both the legacy limiter and the
+per-client `RateLimitingMiddleware`; the middleware is selected first, leaving
+the legacy limiter as a dormant fallback in normal host construction. The
+middleware chooses one bucket key (JWT user ID when extracted, otherwise
+client IP) and applies configured path-prefix overrides. Its refill rate is
+converted to an integer token rate, so fractional rates are truncated with a
+one-token/second floor. A server-level mutex serializes middleware checks;
+this is a source-derived concurrency property, not a measured performance
+result. The active 429/header contract, runtime configuration boundary and
+protocol admission exceptions are documented in the [server API contract](API.md#http-request-rate-limit-contract).
+
+Rate admission occurs only after the HTTP request has been read and basic
+body/path/version checks have completed; it does not protect ingress bandwidth
+or body-read cost. Generic HTTP routing receives the check, but upgrades,
+HTTP/2 CDC's direct subscription path and native MCP dispatch do not uniformly
+share it. Explicitly define intended coverage and test each supported protocol
+before describing this as a universal server control. The open consolidation,
+configuration and test-registration work is tracked in the
+[server roadmap](ROADMAP.md#in-progress).
+
+### HTTP request-body intake and resource boundary
+
+HTTP/1 sessions use Beast `async_read` into a complete `request<string_body>`.
+`routeRequest()` applies the application body cap (default 10 MiB, overridable
+by `THEMIS_MAX_BODY_BYTES`) and header cap (default 8192 bytes) only after that
+read. The route-level body check returns 413 when reached; zero disables that
+application check. The Beast parser's own default body limit is lower (about
+1 MiB), with an 8192-byte parser header limit, and the session does not set
+either parser limit explicitly. Parser errors are logged and close the
+connection without a mapped HTTP response, so neither the application 413 nor
+the route-level 431 is guaranteed for input rejected earlier by the parser.
+HTTP/1 chunked transfer is fully parsed into the body before route dispatch.
+
+HTTP/2 and HTTP/3 callbacks append received DATA to per-stream strings; stream
+completion then copies the full body into a Beast request before generic route
+checks. No early application body cap or aggregate body-memory budget is
+established in those paths. HTTP/2's socket read buffer and concurrent-stream
+setting, and QUIC transport flow credit, do not constitute an aggregate
+application memory limit. The HTTP/2 CDC direct subscription branch does not
+use generic `routeRequest()` checks. No request-body decompression path was
+found in the inspected server code.
+nghttp2 automatic window updates are disabled and no consume/window-update call
+was found; whether a request stream stalls is not established by source
+inspection alone.
+
+The HTTP/1 read timeout defaults to 30 seconds and sends 408 before closing
+the connection. HTTP/2 read timeout closes its connection rather than
+returning a stream-local 408; HTTP/3 transport-expiry outcome was not verified.
+Current tests do not establish live parser rejection, slow-client behavior, or
+bounded memory under multiplexed uploads. The open parser/route alignment,
+aggregate-budget, and end-to-end test work is tracked in
+[`SVR-HTTP-BODY-LIMITS-01`](ROADMAP.md#in-progress).
+Source evidence is in `http_server.cpp:2564-2602,5745-5849,15643-15681`,
+`http2_session.cpp:447-484,589-657`, and
+`http3_session.cpp:804-884,1323-1339,1431-1443`; current test scope is
+`tests/chaos/test_chaos_network.cpp:82-162` and the HTTP/2/3 protocol tests.
+HTTP/2 and HTTP/3 options default OFF; HTTP/3 is forbidden for Minimal and
+Military editions, so existing protocol test presence does not establish
+runtime qualification.
 
 ## Fehlerpfade und Resilienz
 
@@ -555,14 +796,73 @@ These patterns are covered by 8 benchmark release gates SVR-01..SVR-08 in `bench
 ## Integration Points
 
 ### Critical Integration: Query Dispatch
-**Files:** `include/server/api_gateway.h`, `src/server/api_gateway.cpp`, and the configured local handler.
-**Contract:** `APIGateway::handleRequest()` performs optional authentication, configured rate limiting and load shedding, version-path normalization, route selection, then calls the local handler or configured shard path. Query parsing and execution belong to the selected handler and query modules; the gateway does not directly invoke `AqlRunner`.
-**Failure Mode:** The gateway returns explicit responses for its own auth, admission, and routing failures. Handler-specific query errors and transport responses are determined by those downstream components.
+**Files:** `src/server/http_server.cpp`, `include/server/http_server.h`, and the registered route handlers. The separate API implementation is in `include/server/api_gateway.h` and `src/server/api_gateway.cpp`.
+**Contract:** Production HTTP dispatch and its route/auth/admission decisions belong to `HttpServer`. No production construction of standalone `APIGateway` or `DistributedGateway` was found under `src/`; concrete gateway construction is limited to the example/tests in the bounded trace. Build inclusion when HTTP is enabled is not host wiring. The standalone `APIGateway::handleRequest()` implements optional injected token authentication, admission, route selection and local/shard paths, but does not establish route-scope authorization or production dispatch.
+**Failure Mode:** Standalone gateway configuration/loading has permissive fallback and incomplete controls; details and exact evidence are in the [server API contract](API.md#standalone-apigateway-distributedgateway-removal-target). Treat the public gateway header as a removal target, not a compatibility implementation. A bounded external embedder/API-impact check is required before deletion; if it establishes no contract or consumer, remove it and clean up its examples, tests and docs under [SVR-APIGATEWAY-REMOVE-01](ROADMAP.md#in-progress).
 
 ### Critical Integration: Auth Middleware → Security / Auth
 **Files:** `include/server/auth_middleware.h` ↔ `include/auth/` + `include/security/`
-**Contract:** `AuthMiddleware::authorize(token, required_scope)` returns an `AuthResult`; callers must check `authorized` before using its identity context. The gateway and individual HTTP routes invoke auth according to their configuration and route logic; there is no module-wide `AuthMiddleware::process()` stage.
+**Contract:** `AuthMiddleware::authorize(token, required_scope)` returns an `AuthResult`; callers must check `authorized` before using its identity context. The standalone gateway and individual HTTP routes invoke auth according to their configuration and route logic; there is no module-wide `AuthMiddleware::process()` stage. The standalone gateway does not establish route-scope authorization.
 **Failure Mode:** The caller determines the response mapping for a denied result. Do not assume one status code for every route or that auth is enabled globally.
+
+`HttpServer::requireRegisteredAccess()` consults the compile-time route/scope
+inventory and performs scope authorization only. It does not invoke
+`PolicyEngine`; policy evaluation is an additive, handler-specific
+`requireAccess()` call, so inventory completeness is not evidence that every
+handler enforces a resource policy. The API contract documents the separate
+empty-policy defaults, OPA fallback, forwarded-IP provenance, and policy-load
+lifecycle. In particular, `reloadIfChanged()` is not called by the traced
+HTTP host, and the governance watcher owns a different engine; do not infer
+live HTTP policy reload from either API's existence. **Current behavior is not
+the target:** the legacy `PolicyEngine::authorize()` allows when its policy set
+is empty. The accepted target is to remove that default-allow API contract
+without a compatibility alias/fallback, and migrate/audit every production
+caller and protected route to strict fail-closed authorization. Required
+missing, malformed, invalid or empty policy input must fail startup or deny
+protected production access; OPA unavailability must fall back to strict native
+evaluation, where only an explicit matching policy may allow. This migration
+and its empty/malformed/unavailable-policy regression evidence remain open in
+the [security roadmap](../security/ROADMAP.md). Any
+non-security/test-only exception needs traced evidence and explicit separation.
+
+### Client-address provenance and trusted ingress
+
+The HTTP/1 session path removes any request-supplied `X-Themis-Peer-Addr` and
+stamps the socket peer before request handling. MCP validates this internal
+peer value and supplies the accepted transport peer directly to policy
+evaluation. This provenance is not shared by the reconstructed HTTP/2 and
+HTTP/3 requests: those paths copy request headers without stamping or clearing
+`X-Themis-Peer-Addr`; HTTP/3 retains its QUIC endpoint separately but does not
+pass it into the policy context. No runtime HTTP/2 or HTTP/3 verification was
+performed for this trace.
+
+The HTTP server's client-address extractor prefers the first
+`X-Forwarded-For` value, then `X-Real-IP`, and only then the stamped socket
+peer. It does not centrally gate forwarded headers on a trusted-proxy policy
+or parse/normalize the selected value as an IP address. This address feeds
+multiple IP-based decisions and records, including rate limiting, logging,
+loopback classification, task context and policy evaluation; untrusted
+provenance can therefore affect those outcomes. Native IP-prefix comparisons
+are lexical, not a substitute for address validation.
+
+`APIGateway::Config` declares a trusted-proxy switch (default off) and
+allowlist, but the standalone extractor does not consult the allowlist;
+enabling the switch selects `X-Real-IP` first, then `X-Forwarded-For`, without
+peer validation. Its empty-list comment therefore does not establish enforced
+trust semantics. No production gateway construction or configuration-loading
+path was established in this trace, and gateway test fixtures do not establish
+allowlist enforcement. Existing
+Nginx examples set `X-Real-IP` and append `X-Forwarded-For`; those values are
+trustworthy only when deployment topology isolates the backend from untrusted
+clients and the trusted ingress sanitizes/rebuilds forwarded metadata. The
+application path does not provide that isolation or enforce an allowlist.
+
+The remediation target is one verified trusted-proxy policy shared across
+HTTP/1, HTTP/2 and HTTP/3, with actual allowlist enforcement, normalized
+address extraction and execution tests per protocol. This remains open in the
+existing [security composition task](../security/ROADMAP.md#in-progress);
+do not infer a deployed exposure or completed runtime remediation from this
+source trace.
 
 **E2E identity boundary:** Route policy can authenticate a bearer or connection,
 but it does not by itself create one immutable request context consumed by
@@ -714,18 +1014,21 @@ transactional, bounded, or end-to-end PostgreSQL support until
 
 ## Datenfluss
 
-For the gateway path, a request enters `APIGateway::handleRequest()`, passes
-only the configured middleware and routing steps, and is dispatched to the
-local handler or configured shard path. Query parsing and execution belong to
-the selected downstream handler/module, not the gateway itself. Protocol
-sessions follow their own implementation-specific paths.
+The production HTTP request path enters `HttpServer` and follows its own
+listener, route, auth/admission and handler dispatch. Separately, the
+standalone (non-production-wired) gateway implementation enters
+`APIGateway::handleRequest()`, applies only its configured middleware and
+routing steps, and dispatches to a local handler or configured shard path.
+Query parsing/execution belong downstream. Protocol sessions follow their
+own implementation-specific paths; see the API contract for the gateway
+behavior gaps and removal target.
 
 ## Sequenz (kritischer Ablauf)
 
 ```mermaid
 sequenceDiagram
     participant Client
-    participant Gateway as APIGateway
+    participant Gateway as standalone APIGateway (not production ingress)
     participant Middleware as Configured middleware
     participant Handler as Local handler or shard path
     Client->>Gateway: handleRequest(request)
@@ -743,11 +1046,10 @@ sequenceDiagram
     Gateway-->>Client: response
 ```
 
-**Kurzinterpretation:** The sequence captures the documented gateway dispatch
-path. Middleware is configuration-dependent; handler-specific query behavior
-and response mapping are owned downstream. Authentication or admission
-rejections return explicit gateway responses and are not shown on this
-successful-dispatch path.
+**Kurzinterpretation:** This sequence describes only the standalone gateway
+implementation, not production HTTP ingress. Middleware is
+configuration-dependent; handler-specific query behavior and response mapping
+are owned downstream. Active HTTP ingress is dispatched by `HttpServer`.
 
 ## Nicht-Ziele
 

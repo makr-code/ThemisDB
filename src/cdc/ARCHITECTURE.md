@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-04"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -10,13 +10,15 @@ Human_Review: false
 Human_Author: "ThemisDB Contributors"
 Source level: "level1"
 SOT domain: "module-behavior"
-Canonical source references: "include/cdc/changefeed.h; include/cdc/consumer_group.h; include/cdc/outbox.h; include/cdc/cdc_delivery_contract.h; src/cdc/changefeed.cpp; src/cdc/consumer_group.cpp; src/cdc/outbox.cpp"
+Canonical source references: "include/cdc/changefeed.h; include/cdc/consumer_group.h; include/cdc/cdc_ws_handler.h; include/cdc/outbox.h; include/cdc/cdc_delivery_contract.h; src/cdc/changefeed.cpp; src/cdc/consumer_group.cpp; src/cdc/cdc_ws_handler.cpp; src/cdc/outbox.cpp; src/server/http_server.cpp; src/server/websocket_session.cpp; src/api/ws_handler.cpp; tests/cdc/test_cdc_ws_handler.cpp; tests/network/test_ws_handler.cpp"
 Related milestone: "DOC-WEEKLY-2026-44"
 ---
 
 Exact model backend not verifiable from final document text alone.
 
 # CDC module architecture
+
+## Kontext
 
 The CDC module records change events in a RocksDB-backed feed and provides
 separate interfaces for subscriptions, replay, consumer-group delivery,
@@ -25,7 +27,22 @@ a universal storage commit hook or a deployment-specific server topology; host
 applications decide when to record events and how to expose administrative or
 transport operations.
 
-## Provider / consumer boundary
+## Komponenten
+
+### Main implementation areas
+
+| Area | Source |
+|---|---|
+| Feed persistence, sequence assignment, subscriptions, retention | [`changefeed.cpp`](./changefeed.cpp) |
+| Buffering and tenant-scoped buffers | [`changefeed_buffer.cpp`](./changefeed_buffer.cpp), [`tenant_buffer_manager.cpp`](./tenant_buffer_manager.cpp) |
+| Replay, delivery tracking, and consumer groups | [`delivery_tracker.cpp`](./delivery_tracker.cpp), [`consumer_group.cpp`](./consumer_group.cpp) |
+| WebSocket and optional Kafka adapters | [`ws_transport.cpp`](./ws_transport.cpp), [`kafka_cdc_producer.cpp`](./kafka_cdc_producer.cpp) |
+| Outbox and dead-letter handling | [`outbox.cpp`](./outbox.cpp), [`dead_letter_queue.cpp`](./dead_letter_queue.cpp) |
+| Admin, cross-collection streams, and materialized views | [`cdc_admin.cpp`](./cdc_admin.cpp), [`cross_collection_stream.cpp`](./cross_collection_stream.cpp), [`cdc_materialized_view.cpp`](./cdc_materialized_view.cpp) |
+
+## Schnittstellen
+
+### Provider / consumer boundary
 
 **Current:** [`Changefeed`](../../include/cdc/changefeed.h) provides event
 recording, reading and subscriptions to consumers including server handlers
@@ -41,12 +58,15 @@ the [CDC roadmap](ROADMAP.md) and
 [server migration plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md)
 before exposing stronger transaction or delivery guarantees.
 
-## Data flow and state
+## Datenfluss
+
+### Data flow and state
 
 1. A host calls `themis::Changefeed::recordEvent`. The feed assigns a sequence,
-   supplies a timestamp when needed, serializes the event, persists it in
-   RocksDB, and notifies registered push subscribers. `listEvents` reads events
-   using sequence bounds and optional filters. See
+   supplies a timestamp when needed, serializes the event, and persists it in
+   RocksDB. It then invokes matching push-subscriber callbacks synchronously,
+   serially on the calling thread, after releasing the subscription-map mutex.
+   `listEvents` reads events using sequence bounds and optional filters. See
    [`changefeed.h`](../../include/cdc/changefeed.h) and
    [`changefeed.cpp`](./changefeed.cpp).
 2. Replay controllers and consumer groups read from the feed. A
@@ -65,28 +85,69 @@ before exposing stronger transaction or delivery guarantees.
    make the feed append and outbox state update one atomic operation. See
    [`outbox.h`](../../include/cdc/outbox.h) and [`outbox.cpp`](./outbox.cpp).
 
-## Source-to-consumer boundary and target
+## Sequenz (kritischer Ablauf)
+
+The sequence below describes the inspected HTTP entity PUT/DELETE path, not a
+storage-wide capture guarantee.
+
+```mermaid
+sequenceDiagram
+    participant Client
+    participant Handler as EntityApiHandler
+    participant DB as RocksDB TransactionDB
+    participant Feed as Changefeed
+    participant Subscriber
+    Client->>Handler: PUT or DELETE
+    Handler->>DB: Commit primary and index mutation
+    DB-->>Handler: Commit result
+    Handler->>Feed: recordEvent (best effort)
+    Feed->>DB: Persist CDC event
+    DB-->>Feed: Event write result
+    Feed->>Subscriber: Invoke callback inline and serially
+    Subscriber-->>Feed: Return or throw
+    Feed-->>Handler: Return after callback fan-out
+    Handler-->>Client: HTTP response
+```
+
+**Kurzinterpretation:** The primary mutation commits before CDC capture.
+`recordEvent` then persists the event and runs matching callbacks synchronously
+before returning, so slow subscribers can delay the HTTP response after commit.
+
+## Fehlerpfade und Resilienz
+
+### Source-to-consumer boundary and target
 
 The HTTP entity PUT/DELETE path commits the primary/index change first and
 then calls `recordEvent` best-effort; an event-record error is logged and the
-request can still succeed. The batch path emits events after commit for every
-validated operation, including operations whose index staging returned an
-error. These handlers read before images through `RocksDBWrapper::get()`,
-which collapses a confirmed missing key and a backend read failure to
-`nullopt`; the batch reads occur outside the `WriteBatch`. Consumers therefore
-cannot treat an absent snapshot as proof of absence at mutation time. This is
-not an atomic commit-to-CDC contract. The target is to define one supported
-capture boundary per ingress, with status-aware and mutation-consistent
-before-image semantics, a durable event intent tied to the actual committed
-operation set, and an explicit failure/retry contract; the existing outbox API
-is a candidate, not proof of runtime wiring.
+request can still succeed. Matching subscriber callbacks run inline before
+`recordEvent` returns, so a slow callback can delay the HTTP response after the
+primary commit; callback exceptions are logged and swallowed by the feed.
+This is neither asynchronous delivery nor a bounded callback queue. Batch
+validation/encryption failures are isolated before the transaction; all
+executable operations share one `TransactionManager` transaction, and a
+staging or commit failure aborts that executable set. Only after a successful
+commit does the handler emit events for those operations. Batch preimages are
+read through `Transaction::readEntityJson` before each mutation, but the
+optional result carries no reason when a snapshot is unavailable. Event-write
+failures remain best-effort and do not roll back the committed entity change.
+This still is not an atomic commit-to-CDC contract.
 
-On the inspected HTTP PUT path, event value and after-snapshot are the original
-request blob even if configured field encryption succeeds on the primary
-entity. `recordEvent` serializes and persists those event fields, then notifies
-subscribers; separate feed storage encryption or access controls depend on
-deployment. The [server roadmap](../server/ROADMAP.md) tracks a protected-field
-contract across capture, logical WAL, consumers and existing retained copies.
+Single PUT reads its before image through `RocksDBWrapper::get()` before the
+transaction; a missing value and a read failure are not distinguished by the
+handler. Its event value and after-snapshot come from the post-encryption
+entity. Batch PUT likewise uses the post-encryption entity representation for
+its value and after-snapshot. The [server roadmap](../server/ROADMAP.md) tracks
+status-bearing, mutation-consistent snapshots and a protected-field contract
+across capture, logical WAL, consumers and retained copies.
+
+`OutboxWriter` and `OutboxRelay` are implemented, but no production host call
+site that writes an outbox record or constructs/starts the relay was found in
+`src/`; current tests instantiate the APIs directly. The outbox is therefore
+not an active HTTP/transaction capture path. The target is to define supported
+capture boundaries per ingress, a durable event intent tied to the actual
+committed operation set, host ownership/lifecycle if the outbox is selected,
+and an explicit failure/retry contract. The transaction integration decision
+is tracked in the [transaction roadmap](../transaction/ROADMAP.md).
 
 `recordEvent` assigns/persists a counter separately from the event write.
 Concurrent calls can therefore publish a higher sequence while a lower one
@@ -106,6 +167,20 @@ publishing; the feed append and outbox status update remain separate, and
 status-update failures are logged. This mechanism does not establish
 concurrent-relay uniqueness or deduplication after feed retention.
 
+The HTTP/TLS upgrade path for `/v2/cdc/stream` checks the registered
+`cdc:read` scope and the dedicated handler checks `cdc:subscribe`, but the
+validated user/tenant values are not passed to `CdcWebSocketHandler`. The
+handler accepts an ACK whenever its client-supplied sequence is greater than
+the current in-memory ACK; it does not bound the value by the last sequence
+sent. It advances the in-memory cursor and removes pending frames before
+`ConsumerGroupManager::commitOffset`, which only enforces monotonicity before
+writing the supplied sequence to RocksDB. A failed write is logged, and the
+write uses default `rocksdb::WriteOptions` without an explicit sync request;
+neither an ACK nor a successful `Put` establishes tenant isolation or an
+fsync-level power-loss guarantee. The path validator and handler/manager tests
+do not exercise authenticated HTTP/TLS dispatch with tenant-bound ACKs.
+See the [CDC WebSocket roadmap items](ROADMAP.md#http-sse-and-tenant-bound-delivery-contract).
+
 `ChangefeedBuffer` is an optional in-memory producer for the feed; the tenant
 manager also constructs it. Its type-separated queues can reorder accepted
 events, and a zero sequence denotes buffered rather than persisted work.
@@ -119,12 +194,17 @@ the [buffer roadmap tasks](ROADMAP.md).
 
 `CDCMaterializedViewMaintainer` converts explicitly supplied events to
 analytics deltas, but no production caller or subscription was found in the
-inspected `src` tree. It has no sequence checkpoint or duplicate suppression;
-it treats a PUT without a before snapshot as an insert and malformed JSON as
-an empty row. Event producers do not all populate equivalent snapshots, so
-the [CDC](ROADMAP.md) and [analytics](../analytics/ROADMAP.md) roadmaps require
-an explicit input, recovery and handoff contract before automatic maintenance
-is claimed.
+inspected `src` tree. Its API accepts `applyEvent(s)` calls but has no
+`Changefeed` reference or subscription lifecycle; it owns an
+`IncrementalViewManager` whose view registry and aggregate state are
+in-memory. `totalEventsProcessed` counts nonempty records passed to the manager,
+not successful per-view applications. There is no sequence checkpoint or
+duplicate suppression; a PUT without a before snapshot becomes an insert and
+malformed JSON becomes an empty row. Event producers do not all populate
+equivalent snapshots, so the [CDC](ROADMAP.md) and
+[analytics](../analytics/ROADMAP.md) roadmaps require explicit input,
+application-result, persistence, recovery and handoff contracts before
+automatic or restart-safe maintenance is claimed.
 
 For group subscriptions, `CdcWebSocketHandler::pollEvents` logs partition
 lookup exceptions and proceeds to deliver the event; its mutex also covers
@@ -169,16 +249,17 @@ Keep source capture, cursor ownership and transport delivery separate where
 they have distinct failure domains; do not introduce pass-through wrappers.
 Concrete prerequisites and tests are in [ROADMAP.md](ROADMAP.md).
 
-## Main implementation areas
+## Nicht-Ziele
 
-| Area | Source |
-|---|---|
-| Feed persistence, sequence assignment, subscriptions, retention | [`changefeed.cpp`](./changefeed.cpp) |
-| Buffering and tenant-scoped buffers | [`changefeed_buffer.cpp`](./changefeed_buffer.cpp), [`tenant_buffer_manager.cpp`](./tenant_buffer_manager.cpp) |
-| Replay, delivery tracking, and consumer groups | [`delivery_tracker.cpp`](./delivery_tracker.cpp), [`consumer_group.cpp`](./consumer_group.cpp) |
-| WebSocket and optional Kafka adapters | [`ws_transport.cpp`](./ws_transport.cpp), [`kafka_cdc_producer.cpp`](./kafka_cdc_producer.cpp) |
-| Outbox and dead-letter handling | [`outbox.cpp`](./outbox.cpp), [`dead_letter_queue.cpp`](./dead_letter_queue.cpp) |
-| Admin, cross-collection streams, and materialized views | [`cdc_admin.cpp`](./cdc_admin.cpp), [`cross_collection_stream.cpp`](./cross_collection_stream.cpp), [`cdc_materialized_view.cpp`](./cdc_materialized_view.cpp) |
+- The feed is not a universal hook for every RocksDB-backed mutation.
+- The inspected HTTP path does not provide an atomic primary-commit/CDC-append
+  contract or prove gap-free delivery.
+- Push callbacks are not an asynchronous queue and have no source-level
+  timeout or bounded backpressure contract.
+- Registered test sources and benchmark targets do not establish that the
+  runtime behavior passed tests or production performance thresholds.
+
+## Verweise
 
 `Changefeed` is declared in namespace `themis`; most other public CDC types
 are in `themis::cdc`. The public headers and
@@ -186,7 +267,14 @@ are in `themis::cdc`. The public headers and
 the interface and delivery invariants. Consult those sources before inferring
 behavior from a transport or host integration.
 
-## Focused tests
+Detailed capture and delivery gaps are tracked in the [CDC roadmap](ROADMAP.md).
+The [performance expectations](PERFORMANCE_EXPECTATIONS.md) distinguish the
+no-subscriber record-event benchmark from callback fan-out measurements.
+The HTTP source path is implemented in
+[`entity_api_handler.cpp`](../server/entity_api_handler.cpp) and constructed in
+[`http_server.cpp`](../server/http_server.cpp).
+
+### Focused tests
 
 CDC tests are under [`tests/cdc/`](../../tests/cdc/). Its CMake file discovers
 each `test_*.cpp` and registers a `module_cdc_<test-name>_focused` target with

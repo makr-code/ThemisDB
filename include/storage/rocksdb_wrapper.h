@@ -574,7 +574,9 @@ public:
         /// @return true only when RocksDB confirmed Rollback() successfully;
         ///         false when inactive or when RocksDB reports a failure.
         /// @note After a non-OK RocksDB status, only rollback retries are
-        ///       permitted; resolve the transaction before closing the database.
+        ///       permitted. A retry resumes database writes before retrying
+        ///       rollback; recovery or rollback failure remains unresolved.
+        ///       Resolve the transaction before closing the database.
         bool rollbackWithStatus();
 
         /// @brief Prepare the transaction.

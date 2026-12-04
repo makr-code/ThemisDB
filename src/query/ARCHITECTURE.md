@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -17,11 +17,16 @@ Canonical_References:
   - "../../include/query/aql_runner.h"
   - "../../include/query/query_engine.h"
   - "../../include/query/query_optimizer.h"
+  - "../../include/query/request_context.h"
+  - "../../include/query/query_resource_limits.h"
   - "../../include/query/mutation_execution_plan.h"
   - "../../include/query/mutation_executor.h"
   - "../../include/query/mutation_transaction.h"
+  - "../../include/core/query_engine_builder.h"
   - "../index/ROADMAP.md"
   - "../storage/ROADMAP.md"
+  - "../../include/storage/rocksdb_wrapper.h"
+  - "../../include/index/secondary_index.h"
   - "../index/secondary_index.cpp"
   - "../storage/rocksdb_wrapper.cpp"
   - "../server/query_api_handler.cpp"
@@ -35,6 +40,8 @@ Canonical_References:
   - "continuous_query_engine.cpp"
   - "parallel_executor.cpp"
   - "query_canceller.cpp"
+  - "../../tests/test_hybrid_queries.cpp"
+  - "../../tests/query/test_query_engine_di.cpp"
   - "../server/query_api_handler.cpp"
   - "../index/graph_index.cpp"
   - "../../tests/query/CMakeLists.txt"
@@ -54,12 +61,16 @@ Exact model backend not verifiable from final document text alone.
 
 **Current:** [`executeAql`](../../include/query/aql_runner.h) and
 [`QueryEngine`](../../include/query/query_engine.h) provide query operations;
-the GraphQL AQL resolver is one consumer. The engine consumes storage and
-indexes via concrete references or injected interfaces, depending on its
-constructor and execution path. Callers must respect collaborator lifetimes;
-the cancellation, partial-result and backend-error limitations below are not
-equivalent to successful empty results. [`tests/query`](../../tests/query/)
-contains focused registrations, not proof they passed in this worktree.
+the GraphQL AQL resolver and HTTP `QueryApiHandler` are consumers. The HTTP
+handler builds a concrete `QueryEngine` from its `RocksDBWrapper` and
+`SecondaryIndexManager`; the engine's relational execution then uses its
+concrete RocksDB/index dependencies rather than a universal injected storage
+interface. The engine consumes storage and indexes via concrete references or
+injected interfaces, depending on its constructor and execution path. Callers
+must respect collaborator lifetimes; the cancellation, partial-result and
+backend-error limitations below are not equivalent to successful empty
+results. [`tests/query`](../../tests/query/) contains focused registrations,
+not proof they passed in this worktree.
 
 **Target:** A transport may consume an explicitly approved query capability
 without calling another transport or bypassing resource/access controls.
@@ -94,12 +105,118 @@ supplies a version.
 
 The flow is visible in [`aql_runner.cpp`](aql_runner.cpp), [`query_engine.cpp`](query_engine.cpp), and [`query_federation.cpp`](query_federation.cpp).
 
+### Construction and provider wiring
+
+The concrete constructors initialize non-owning `db_`/`secIdx_` pointers
+(plus optional graph/vector/spatial pointers). The interface constructor
+instead stores `IStorageEnginePtr` and `IIndexManagerPtr`; those interface
+members are not consumed by DB/index-backed execution in `query_engine.cpp`.
+`setStorage()` only replaces `storage_`, while `index_manager_` is only stored
+and checked for non-null. The concrete pointers therefore remain null on the
+interface path. For example, `listCollections()` returns an empty vector when
+`db_` is null, and `createDefault()` constructs this interface-only form.
+
+[`QueryEngineBuilder`](../../include/core/query_engine_builder.h) only
+assembles the two interface dependencies. Its focused
+[`test_query_engine_di.cpp`](../../tests/query/test_query_engine_di.cpp)
+checks construction, missing-manager exceptions, and that late `setStorage()`
+does not throw; it does not execute a query through either provider. The
+current DI surface is therefore not evidence of an executable provider
+boundary. Select one supported construction contract, migrate callers, and
+retire the unused parallel path rather than keeping it as a compatibility
+fallback; the work is tracked in [ROADMAP.md](ROADMAP.md).
+
+### Secondary-index availability
+
+The equality path treats metadata presence as index availability.
+`SecondaryIndexManager::hasIndex()` checks only whether its metadata key
+exists; `createIndex()` writes that marker without backfilling existing
+relational entities. `scanKeysEqual()` then scans the persisted index prefix
+without verifying a complete generation. In QueryEngine's fallback path, a
+full scan is selected only when the index metadata is absent, so a present but
+incomplete or stale index can yield a successful incomplete candidate set.
+
+There is a separate scan-error gap: `scanKeysEqual()` calls the void
+`RocksDBWrapper::scanPrefix()`, which logs and discards errors from
+`scanPrefixChecked()`. Iterator-creation or iteration failures can therefore
+leave accumulated keys (or none) while `scanKeysEqual()` returns `Status::OK()`;
+QueryEngine's status checks cannot recognize that partial result. The index
+provider must expose checked scan outcomes, and query consumers must propagate
+the error or use an exact safe fallback rather than report partial candidates
+as complete.
+
+Index creation, rebuild, and generation publication belong to the
+[index module](../index/ROADMAP.md); query consumers must require a complete
+generation or use an exact fallback/error, never infer readiness from
+`hasIndex()`. The cross-module acceptance gate is tracked in
+[ROADMAP.md](ROADMAP.md).
+
 The `executeAndKeys` primary-key fast path requires the concrete `db_` and uses
 the wrapper's optional-returning `get`; it currently treats backend read
 failure like a missing key. The interface-injected constructor alone does not
 establish that this path can execute. The target and required outcome parity
 are tracked in [ROADMAP.md](ROADMAP.md); see also the
 [storage architecture](../storage/ARCHITECTURE.md).
+
+### Query-side storage-key paths
+
+The hybrid and graph-spatial readers do not yet follow one canonical key
+contract. The anonymous-namespace `readHybridEntityBlobs()` helper
+([source, around line 6485](query_engine.cpp)) batch-reads
+`rel:<table>:<pk>`, then issues a point read of the legacy `<table>:<pk>` key
+for each miss. It tries `vec:<object>:<pk>` only afterward and only when the
+supplied vector index object name matches the table. `scanHybridEntities()`
+([source, around line 6505](query_engine.cpp)) scans both `rel:<table>:` and
+`<table>:`, deduplicating primary keys; a continuing scan therefore performs
+a second prefix traversal even if the canonical scan found every row.
+
+The Graph+Geo spatial-filter paths construct only `<table>:<vertex>` keys
+before `multiGet()` (the [path result](query_engine.cpp), around line 5746,
+and [reachable-node result](query_engine.cpp), around line 5840); they do not
+try the canonical `rel:` or graph-node format. Graph traversal hydration
+instead tries a `node:` key, two canonical relational forms, and finally the
+bare `<table>:<vertex>` fallback (the [authorized path](query_engine.cpp),
+around line 6145, and [result hydration](query_engine.cpp), around line 6191).
+This is embedded compatibility policy in direct query consumers, not a
+pass-through wrapper; its extra point reads and second full prefix scan are a
+source-level performance cost, not a measured latency claim. Removal and any
+required offline migration are coordinated by
+[`QRY-KEY-01`](ROADMAP.md) and storage's
+[`STO-KEY-01`](../storage/ROADMAP.md).
+
+The root
+[`HybridQueriesTest`](../../tests/test_hybrid_queries.cpp) setup writes through
+`SecondaryIndexManager::put()`, which stages `KeySchema::makeRelationalKey()`
+([writer](../index/secondary_index.cpp), around line 1879), but its debug
+assertion reads `images:img1` directly (root test source, around line 223).
+Update that assertion to use the canonical key; the duplicate source under
+`tests/legacy/` is excluded from the root test-source glob. Test source and
+registration do not establish that this case has passed.
+
+### Hybrid vector/geo filter semantics
+
+`VectorGeoQuery::extra_filters` is documented as conjunctive in the public
+query structure, and both AQL translation branches place non-spatial
+predicates into that field. `executeVectorGeoQuery()` builds an optional
+`indexPrefilter` only for recognized field/literal equality and range forms;
+failed equality, composite, and range scans are skipped, and composite
+exceptions are caught and downgraded to a warning. A failed or unsupported
+filter can therefore be absent from the prefilter.
+
+The spatial-index candidate path hydrates `searchWithin()` results without
+evaluating `extra_filters`; the vector-first path narrows KNN with the optional
+prefilter and then checks only `spatial_filter`. In contrast, the full-scan
+spatial path and spatial-first brute-force vector path evaluate the extra
+predicates. Consequently successful results can violate the query's
+conjunctive filter contract depending on plan selection and index availability.
+Treat index prefilters as candidate pruning only: execution must still enforce
+the original predicates or return an explicit error/exact fallback. This is a
+correctness gap, not a measured performance claim; the
+[query roadmap](ROADMAP.md) tracks plan parity and checked scan outcomes.
+The root `VectorGeo` fixture in
+[`test_hybrid_queries.cpp`](../../tests/test_hybrid_queries.cpp) exercises
+spatial filtering but does not set `extra_filters`, so it does not cover this
+contract.
 
 ## Concurrency and lock ownership
 
@@ -145,6 +262,26 @@ Source-level regression evidence and focused registrations are listed in the
 their existence is not a test-pass claim.
 
 ## Failure domains and edge cases
+
+### Full-scan materialization and memory limits
+
+`QueryEngine::fullScanAndFilter_()` has different working-set behavior
+depending on whether it receives a `RequestContext`. The request-aware branch
+uses `scanPrefixChecked()` and deserializes/filters each row in the scan
+callback; its optional `fullScanEntryLimit()` counts scanned entries before
+predicate filtering. The requestless branch first stores every primary key and
+serialized blob in a `RawEntry` vector, then reserves output capacity for the
+entire scanned row count before filtering. Its peak input memory therefore
+scales with the total serialized collection plus per-row vector/output
+capacity, even for a selective predicate, and it has no request-scoped scan
+entry budget. The request-aware result-key vector can also grow with the number
+of matches, so an entry limit alone is not a peak-memory bound.
+
+`QueryResourceGuard::max_memory_bytes` accounts caller-reported row-byte
+estimates; it does not measure or cap actual peak heap use. Treat this as a
+resource-boundary gap, not a measured latency or RSS result. The
+[query roadmap](ROADMAP.md) requires bounded scan/materialization work and an
+explicit resource-exhausted outcome rather than silent truncation.
 
 - Parse, translation, or scope-validation errors prevent a valid executable request from being produced.
 - A missing/invalid backend, denied access callback, resource limit, timeout, or cancellation can fail execution; these outcomes are not equivalent to an empty successful result.

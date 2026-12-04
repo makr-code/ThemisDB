@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors  
 **Created:** 2026-10-31  
-**Last Updated:** 2026-10-31  
+**Last Updated:** 2026-12-04
 **Status:** review  
 **AI_Used:** true  
 **AI_Models:** unknown  
@@ -553,8 +553,10 @@ accept a policy in its constructor or publish methods.
 
 ### distributed_catalog.h
 
-**Purpose:** Distribute schema metadata across a cluster using the
-`MetadataShardRouter` so that any shard can answer schema queries.
+**Purpose:** Publish and query schema records through an injected
+`MetadataShardRouter`. This API is not wired to a production consumer in the
+inspected source tree; the focused tests use in-memory shard instances and do
+not establish cross-process routing or durable storage.
 
 **Key Classes:**
 
@@ -570,13 +572,13 @@ using namespace themis;
 
 DistributedMetadataCatalog catalog(router);
 
-// Publish a single schema to the cluster
+// Publish a single schema to the supplied process-local router
 catalog.publishSchema(schema_mgr.getTable("users").value());
 
-// Bulk-sync all local schemas to the cluster
+// Attempt one router write per local schema; this is not an atomic snapshot
 catalog.syncFromSchemaManager(schema_mgr);
 
-// Fetch from the cluster (bypasses local cache)
+// Fetch from the supplied router (bypasses the local SchemaManager cache)
 auto remote = catalog.fetchSchema("users");
 
 // Remove
@@ -588,6 +590,11 @@ nlohmann::json stats = catalog.getStatistics();
 
 **Thread Safety:** The header documents thread-safe public methods and delegates
 router concurrency to the injected router. The router reference is non-owning.
+Shard-unavailable exceptions may propagate, and `std::nullopt` does not
+distinguish a missing record, an absent shard mapping, or a schema parse
+failure. See the runtime
+[API contract](../../src/metadata/API.md) and
+[roadmap action](../../src/metadata/ROADMAP.md#meta-contract-04-distributed-catalog-consumer-and-failure-contract).
 
 ---
 

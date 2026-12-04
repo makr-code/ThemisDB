@@ -1,13 +1,15 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-01"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "ThemisDB Team"
+Source_Level: "L1"
+SOT_Domain: "module-behavior"
 ---
 
 Exact model backend not verifiable from final document text alone.
@@ -38,6 +40,21 @@ optional external Geo plugin build was not benchmark-audited here.
 spatial-index and spatial-join sources are excluded there because they retain
 their existing top-level benchmark target registration. Registration is not
 evidence that a benchmark was built or run.
+
+## Runtime cost caveats (source-backed, not measured)
+
+The spatial index may use a linear scan when Boost is unavailable; that
+degraded path is not evidence of R-tree latency. Indexed candidates can still
+incur serial entity reads and geometry rechecks in `searchIntersects`
+([`spatial_index.cpp`](../index/spatial_index.cpp#L1200-L1242),
+[#L1280-L1324](../index/spatial_index.cpp#L1280-L1324)). Spatial joins have
+typical `O(n log m + candidates)` work after building the inner index, but
+overlapping bounding boxes can produce a worst case of `O(nm)`
+([`spatial_join.cpp`](./spatial_join.cpp#L31-L119),
+[#L201-L275](./spatial_join.cpp#L201-L275)). These are source-derived
+complexity/cost caveats, not measured latency or p99 claims. The CPU-mock
+GRG benchmarks and benchmark registration do not establish production
+candidate I/O cost or runtime performance.
 
 ## Release correctness and latency gates
 

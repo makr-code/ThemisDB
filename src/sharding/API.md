@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -890,6 +890,16 @@ An existing unbound snapshot or incomplete replay blocks startup. Explicit
 `recoverFromWAL()` still requires the complete cached prefix. Persistent
 strong-consistency mode and shard snapshot creation remain disabled until
 their respective durable consensus and snapshot-anchor contracts exist.
+[`MetadataShardRouter`](../../include/sharding/metadata_shard.h) is currently
+process-local: it selects a registered `shard_N` by
+`std::hash(key) % num_shards`, holds its registry mutex through shard calls,
+and does not provide a network hop. A zero shard count is accepted by the
+constructor and makes routing divide by zero. Missing shard mappings return
+not-found-shaped results, and scatter-gather does not report an incomplete
+registry. See the tracked
+[router safety task](ROADMAP.md#metadata-shard-router-registry-safety);
+distributed-metadata consumers must not infer durable or cross-process
+routing from this API.
 `MetadataWAL::initialize` now accepts an optional synchronous replay callback;
 this is a C++ ABI change, so consumers must rebuild with matching libraries.
 `hasCompleteRecoveryReplay()` remains fail-closed for a missing

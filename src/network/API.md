@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -22,11 +22,16 @@ does not add a protocol compatibility promise beyond those declarations.
 Application API endpoints and query language semantics are outside
 `src/network/`.
 
+**Review provenance:** level1; SOT: module-behavior / api-contract; milestone
+`DOC-WEEKLY-2026-49`. Source trace updated 2026-12-04. This page describes
+component APIs, not production startup or deployment support.
+
 ## Principal interfaces
 
 | Interface | Contract and caller responsibility |
 |---|---|
-| `WireProtocolServer` — [`wire_protocol_server.h`](../../include/network/wire_protocol_server.h) | Configure, preflight, start, stop, and inspect the native TCP wire server. Defaults include port 8766, 64 MiB maximum frame size, per-IP connection limits, request/auth timeouts, and authentication required. The server requires application dependencies; its `start()` preflight also requires a query engine and a geo-query backend. |
+| `themis::network::WireProtocolServer` — [`wire_protocol_server.h`](../../include/network/wire_protocol_server.h) | Legacy JSON/TCP component API. Source defaults include port 8766, frame limits, per-IP connection limits, timeouts, and authentication configuration. Its constructor retains injected application dependencies. This implementation has no production host caller in the inspected startup sources; the configured TLS check does not wrap its accepted plain TCP socket. Do not treat this API as a deployed or production-safe listener. |
+| `themis::wire::WireProtocolServer` — [`wire_protocol_server.hpp`](../../include/themis/network/wire_protocol_server.hpp) | Separate Protobuf-oriented component with request-context, authentication/authorization, and listener-TLS hooks. It does not own storage; its GET path returns an error directing callers to the legacy JSON port or HTTP rather than forwarding internally. No production host construction was found. Component hooks do not establish end-to-end authorization, effective host TLS, or product availability. |
 | `NetworkErrorCode` — [`network_api_contract.h`](../../include/network/network_api_contract.h) | Declared canonical categories for protocol/frame, auth/session, transport, rate/backpressure, routing, connection-limit, and internal failures. This header is a normative contract; it does not imply every current server handler maps its numeric `sendError()` responses to the enum. |
 | `PacketParser` / `PacketBuilder` — [`wire_protocol.h`](../../include/network/wire_protocol.h) | Standalone stateless packet parser/builder for the `0xDB 0x01` framing format: two magic bytes, one type byte, a four-byte big-endian payload length, then payload. Parsing raises `ParseError` for malformed, truncated, or oversized input. Do not assume this helper’s frame layout is interchangeable with every `WireProtocolServer` session/opcode format. |
 | `UDPServer` — [`udp_server.h`](../../include/network/udp_server.h) | Fire-and-forget ingestion for METRIC, LOG, EVENT, BATCH, and PING. Handler invocation is on an internal dispatch thread. ACKs are optional; UDP delivery and ordering are not guaranteed. |
@@ -37,12 +42,17 @@ Application API endpoints and query language semantics are outside
 
 ## Validation and error handling
 
-For the network server, malformed/oversized frames are rejected before normal
-handler dispatch. Authentication and request guards must remain before
-protected operations. The exact wire-server configuration and validation are
-declared in `WireProtocolServer::Config` and implemented in
-`src/network/wire_protocol_server.cpp`; consult those sources when changing
-defaults or error mapping.
+Frame validation and authentication behavior are implementation-specific and
+must be checked per handler. A session check does not establish trusted
+principal, tenant, or resource authorization; the legacy JSON path currently
+has no provider-based resource-policy call. Consult each class's header and
+implementation before making claims about a handler, default, or error mapping.
+
+The two `WireProtocolServer` classes are not interchangeable. Build inclusion
+and registered component tests do not establish a product listener. For the
+source-backed host-composition status and the conditional remove/consolidate
+acceptance, see [`ARCHITECTURE.md`](ARCHITECTURE.md) and
+[`ROADMAP.md`](ROADMAP.md).
 
 `PacketParser::parse()` is a separate API contract: it validates its own
 seven-byte minimum framing header, magic, payload size, and available bytes.
@@ -52,9 +62,12 @@ opcode dispatch, or transport lifecycle.
 ## Compatibility guidance
 
 `network_api_contract.h` states that its contracts are stable within the v1.x
-major line and that breaking changes require v2.0 with migration notes. Keep
-wire behavior additive where possible and update the contract, focused tests,
-and release/migration documentation together when compatibility changes.
+major line; that declaration does not establish a supported product listener
+or require retaining the legacy JSON implementation. Resolve the product
+requirement and canonical implementation through [`ROADMAP.md`](ROADMAP.md)
+before making a wire compatibility promise. If wire remains supported, document
+and review any migration; do not retain a compatibility façade or duplicate
+fallback solely to preserve the legacy implementation.
 
 See [`IMPLEMENTATION.md`](IMPLEMENTATION.md) for lifecycle and
 [`MODULE_GUIDE.md`](MODULE_GUIDE.md) for focused test commands.

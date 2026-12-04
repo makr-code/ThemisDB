@@ -220,6 +220,26 @@ TEST_F(FullScanStorageFailureTest, CallbackStopAndClosedDatabaseAreDistinct) {
     EXPECT_EQ(result.error().code(), errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED);
 }
 
+TEST_F(FullScanStorageFailureTest, MalformedEntityNeverReturnsPartialSuccess) {
+    put("valid", {}, "yes");
+    ASSERT_TRUE(db->put(
+        KeySchema::makeRelationalKey("items", "malformed"),
+        std::vector<uint8_t>{0x01, 0x02, 0x03}));
+
+    ConjunctiveQuery query;
+    query.table = "items";
+    query.predicates.push_back({"unindexed", "yes"});
+
+    auto keys = engine->executeAndKeysWithFallback(query, false);
+    ASSERT_FALSE(keys);
+    EXPECT_EQ(keys.error().code(), errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED);
+    EXPECT_NE(keys.error().context().find("deserialization failed"), std::string::npos);
+
+    auto entities = engine->executeAndEntitiesWithFallback(query, false);
+    ASSERT_FALSE(entities);
+    EXPECT_EQ(entities.error().code(), errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED);
+}
+
 TEST_F(FullScanStorageFailureTest, RealSstCorruptionDiscardsPartialResults) {
     corruptSst();
     ASSERT_FALSE(HasFatalFailure());

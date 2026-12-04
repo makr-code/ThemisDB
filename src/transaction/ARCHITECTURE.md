@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -19,7 +19,7 @@ Source level: 1; SOT domain: module-behavior. Canonical references: `include/tra
 # Transaction Module - Architecture Guide
 
 **Version:** 1.2
-**Last Updated:** 2026-12-02
+**Last Updated:** 2026-12-04
 **Module Path:** `src/transaction/`
 
 ## 1. Overview
@@ -30,11 +30,16 @@ The transaction module provides ACID-oriented lifecycle handling, isolation sema
 
 **Current:** [`TransactionManager`](../../include/transaction/transaction_manager.h)
 provides begin/commit/rollback and entity operations to consumers including
-the gRPC service; it consumes borrowed storage and index collaborators.
-The database and collaborators must remain valid for the transaction's
-lifetime. A local commit, a staged operation failure and replica durability
-are separate outcomes, as explained below. [`tests/transaction`](../../tests/transaction/)
-contains test sources; their presence does not establish an execution pass.
+the gRPC service and single-entity HTTP PUT/DELETE in
+[`EntityApiHandler`](../server/entity_api_handler.cpp). It consumes borrowed
+storage and index collaborators that share the same RocksDB instance. The
+database and collaborators must remain valid for the transaction's lifetime.
+The HTTP handler checks its configured single-tenant boundary, then calls the
+no-tenant `beginTransaction()` overload; this does not add the manager's
+optional tenant key prefix. A local commit, a staged operation failure and
+replica durability are separate outcomes, as explained below.
+[`tests/transaction`](../../tests/transaction/) contains test sources; their
+presence does not establish an execution pass.
 
 **Target:** Publish mutations through a domain-owned transaction and outcome
 contract only after the [transaction roadmap](ROADMAP.md) and
@@ -52,14 +57,22 @@ the native RocksDB transaction. `getTransaction(id)` returns a shared manager
 handle; it does not create a new storage transaction.
 
 Normal, bulk and optimistic entity mutations converge on
-`stageEntityPut`/`stageEntityErase`, which stage the OCC marker, entity,
-history (when configured), secondary indexes and write/conflict bookkeeping
-before reporting success. A storage/history/index failure at that stage calls
-the transaction-level rollback. Earlier non-entity operations are covered only
-by the transaction's own rollback state. Namespace encoding also differs
-between the `entity:table:pk` record and the secondary-index table key;
-non-transactional transport writes need not use this path or create both
-records.
+`stageEntityPut`/`stageEntityErase`, which stage the OCC marker, an
+`entity:<table>:<pk>` record, history (when configured), secondary indexes and
+write/conflict bookkeeping before reporting success. For entity PUT, the
+transaction overload of `SecondaryIndexManager` also writes the separate
+`rel:<table>:<pk>` record consumed by HTTP GET and QueryEngine, plus its index
+entries, within the same RocksDB transaction. DELETE stages removal of both
+entity representations and the index entries. A storage/history/index failure
+at that stage calls the transaction-level rollback. The two primary records
+have different consumers; direct, batch and raw-key transport writes are not
+guaranteed to maintain both or advance the same OCC marker. In particular,
+the HTTP multi-operation batch updates `rel:` and secondary indexes through
+`WriteBatchWrapper` but does not update the transaction-owned `entity:` record
+or `occ:ver:` marker. Interleaving that batch with transaction-version reads
+can therefore expose stale state; this is tracked in the
+[transaction roadmap](ROADMAP.md). Earlier non-entity operations are covered
+only by the transaction's own rollback state.
 
 Named and unnamed savepoint methods operate on the same underlying RocksDB
 stack, but named bookkeeping records only named entries. Mixing the methods

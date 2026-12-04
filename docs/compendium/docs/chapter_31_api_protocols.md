@@ -1,5 +1,22 @@
 # Kapitel 31: API-Protokolle & Kommunikation {#chapter_31_api-protokolle-kommunikation}
 
+**Author:** ThemisDB Contributors
+**Created:** 2026-04-19
+**Last Updated:** 2026-12-04
+**Status:** review
+**AI_Used:** true
+**AI_Models:** unknown
+**AI_Contributor:** GitHub Copilot
+**Human_Review:** false
+**Human_Author:** ThemisDB Contributors
+**Source level:** level4 · **SOT domain:** api-contract
+**Canonical references:** `src/server/API.md`, `src/server/ARCHITECTURE.md`,
+`src/server/ROADMAP.md`, `include/server/api_gateway.h`,
+`src/server/api_gateway.cpp`, `src/server/distributed_gateway.cpp`
+**Related milestone:** `DOC-MONTHLY-2026-12`
+
+Exact model backend not verifiable from final document text alone.
+
 ## v2.4.0-alpha roadmap alignment
 
 The current release baseline is v2.4.0-alpha. This chapter reflects the source-verified ROADMAP.md and FUTURE_ENHANCEMENTS.md posture and covers the active roadmap topics: API, protocol, REST, gRPC, WebSocket. 
@@ -4289,30 +4306,14 @@ Dieses Kapitel dokumentiert die C++-Schnittstellen des Server- und API-Moduls (`
 
 ### 31.14.1 APIGateway — Einheitlicher Einstiegspunkt
 
-```cpp
-#include "server/api_gateway.h"
-
-themis::server::APIGateway::Config gwcfg;
-gwcfg.enable_metrics      = true;
-gwcfg.enable_load_shedding = true;
-gwcfg.max_request_body_bytes = 64 * 1024 * 1024;
-
-// Mit V2-RateLimiter initialisieren (bevorzugt)
-auto limiter = std::make_shared<themis::server::AdaptiveRateLimiter>(limiter_cfg);
-themis::server::APIGateway gw(gwcfg, limiter);
-
-// Handler registrieren (Route → Handler-Klasse)
-gw.registerHandler("/api/v1/collections", RouteTarget::COLLECTION_HANDLER, handler_ptr);
-gw.registerHandler("/api/v1/query",       RouteTarget::QUERY_HANDLER,      query_ptr);
-
-// Deprecation-Header setzen (für Backward-Compat)
-gw.registerDeprecation("/api/v1/old-route",
-    "2027-01-01", "/api/v2/new-route");
-
-// Pro Request prüfen
-bool allowed = gw.checkRateLimit(req);
-bool shed    = gw.checkLoadShedding(req);
-```
+> **Obsolete API guidance — do not integrate.** The standalone
+> `APIGateway` is not wired as production HTTP ingress; active ingress belongs
+> to `HttpServer`. The gateway is an accepted removal target, not a
+> compatibility option. Its declared request-size, auth, proxy and rate-limit
+> controls must not be interpreted as enforced contracts. A bounded external
+> API-impact check precedes deletion of the public header. See the canonical
+> [server API contract](../../../src/server/API.md#standalone-apigateway-distributedgateway-removal-target)
+> and [removal task](../../../src/server/ROADMAP.md#in-progress).
 
 ### 31.14.2 AdaptiveRateLimiter — Feedback-basiertes Rate Limiting
 
@@ -4366,32 +4367,11 @@ if (!auth.checkScope(ctx, "query:write")) {
 
 ### 31.14.4 DistributedGateway — Cluster-weites Routing
 
-```cpp
-#include "server/distributed_gateway.h"
-
-// Cluster-Knoten definieren
-themis::server::ClusterGatewayConfig cgcfg;
-cgcfg.virtual_nodes = 200;
-cgcfg.circuit_breaker_enabled = true;
-cgcfg.failover_max_retries    = 3;
-
-themis::server::GatewayNode n1{"node-0", "10.0.0.1:8766", 100 /*weight*/};
-themis::server::GatewayNode n2{"node-1", "10.0.0.2:8766", 100};
-themis::server::GatewayNode n3{"node-2", "10.0.0.3:8766", 100};
-
-// Konsistenter Hash-Ring für Request-Routing
-themis::server::ConsistentHashRing ring(200);
-ring.addNode(n1);
-ring.addNode(n2);
-ring.addNode(n3);
-
-// Request → Knoten
-auto target_node = ring.getNode("user:alice");
-// Failover bei Circuit-Break
-if (target_node.is_circuit_open) {
-    target_node = ring.getNextHealthyNode("user:alice");
-}
-```
+> **Obsolete service claim — do not treat as a distributed production
+> gateway.** `DistributedGateway` delegates to a supplied standalone
+> `APIGateway`; the traced implementation does not establish gateway-independent
+> cross-node service behavior. It is included in the same removal target and
+> API-impact check linked above.
 
 ### 31.14.5 AsyncJobApiHandler — Async Job-Queue
 

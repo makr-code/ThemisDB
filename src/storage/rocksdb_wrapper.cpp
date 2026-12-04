@@ -2162,8 +2162,23 @@ bool RocksDBWrapper::TransactionWrapper::rollbackWithStatus() {
     if (!txn_ || (state_ != State::Active && state_ != State::RollbackPending)) {
       return false;
     }
-    
+
     try {
+        RocksDBWrapper::OperationGuard retry_guard(
+            state_ == State::RollbackPending ? db_ : nullptr);
+        if (state_ == State::RollbackPending) {
+            if (!retry_guard) {
+                THEMIS_ERROR("Cannot retry transaction rollback: database is unavailable");
+                return false;
+            }
+            const rocksdb::Status resume_status = retry_guard.get()->Resume();
+            if (!resume_status.ok()) {
+                THEMIS_ERROR("Cannot retry transaction rollback: database recovery failed: {}",
+                             resume_status.ToString());
+                return false;
+            }
+        }
+
         const rocksdb::Status status = txn_->Rollback();
         if (!status.ok()) {
             THEMIS_ERROR("Transaction rollback failed: {}", status.ToString());

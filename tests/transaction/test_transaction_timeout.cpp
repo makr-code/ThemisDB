@@ -12,20 +12,111 @@
 //   - Auto-abort via background detector loop
 //   - getTimedOutCount() tracks count correctly
 //   - Stats.total_timed_out reflects count
+//   - Unconfirmed timeout rollback cleanup remains retryable and unpublished
 
 #include <gtest/gtest.h>
+#include "transaction/saga.h"
 #include "transaction/transaction_manager.h"
 #include "storage/rocksdb_wrapper.h"
 #include "index/secondary_index.h"
 #include "index/graph_index.h"
 #include "index/vector_index.h"
 
+#include <rocksdb/env.h>
+
+#include <algorithm>
+#include <atomic>
 #include <filesystem>
 #include <thread>
 #include <chrono>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace fs = std::filesystem;
 using namespace themis;
+
+namespace {
+
+class TimeoutWalAppendFailure {
+public:
+    void arm() noexcept {
+        triggered_.store(false, std::memory_order_relaxed);
+        armed_.store(true, std::memory_order_relaxed);
+    }
+
+    void disarm() noexcept {
+        armed_.store(false, std::memory_order_relaxed);
+    }
+
+    bool shouldFail() noexcept {
+        if (!armed_.load(std::memory_order_relaxed)) {
+            return false;
+        }
+        triggered_.store(true, std::memory_order_relaxed);
+        return true;
+    }
+
+    bool triggered() const noexcept {
+        return triggered_.load(std::memory_order_relaxed);
+    }
+
+private:
+    std::atomic<bool> armed_{false};
+    std::atomic<bool> triggered_{false};
+};
+
+class TimeoutFaultInjectingWalFile final : public rocksdb::WritableFileWrapper {
+public:
+    TimeoutFaultInjectingWalFile(std::unique_ptr<rocksdb::WritableFile> target,
+                                 TimeoutWalAppendFailure& failure)
+        : rocksdb::WritableFileWrapper(target.get())
+        , target_(std::move(target))
+        , failure_(failure) {}
+
+    rocksdb::Status Append(const rocksdb::Slice& data) override {
+        if (failure_.shouldFail()) {
+            return rocksdb::Status::IOError(
+                "injected timeout transaction WAL append failure");
+        }
+        return rocksdb::WritableFileWrapper::Append(data);
+    }
+
+private:
+    std::unique_ptr<rocksdb::WritableFile> target_;
+    TimeoutWalAppendFailure& failure_;
+};
+
+class TimeoutFaultInjectingWalEnv final : public rocksdb::EnvWrapper {
+public:
+    explicit TimeoutFaultInjectingWalEnv(TimeoutWalAppendFailure& failure)
+        : rocksdb::EnvWrapper(rocksdb::Env::Default())
+        , failure_(failure) {}
+
+    rocksdb::Status NewWritableFile(
+        const std::string& filename,
+        std::unique_ptr<rocksdb::WritableFile>* result,
+        const rocksdb::EnvOptions& options) override {
+        auto status =
+            rocksdb::EnvWrapper::NewWritableFile(filename, result, options);
+        constexpr std::string_view wal_suffix = ".log";
+        if (!status.ok() || filename.size() < wal_suffix.size() ||
+            filename.compare(filename.size() - wal_suffix.size(),
+                             wal_suffix.size(), wal_suffix) != 0) {
+            return status;
+        }
+
+        *result = std::make_unique<TimeoutFaultInjectingWalFile>(
+            std::move(*result), failure_);
+        return status;
+    }
+
+private:
+    TimeoutWalAppendFailure& failure_;
+};
+
+} // namespace
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Fixture
@@ -33,6 +124,9 @@ using namespace themis;
 
 class TransactionTimeoutTest : public ::testing::Test {
 protected:
+    virtual rocksdb::Env* testEnv() { return nullptr; }
+    virtual void configureDb(RocksDBWrapper::Config&) {}
+
     void SetUp() override {
         db_path_ = (fs::temp_directory_path() /
                     ("themis_txn_timeout_" +
@@ -44,6 +138,8 @@ protected:
         RocksDBWrapper::Config cfg;
         cfg.db_path    = db_path_;
         cfg.enable_wal = true;
+        cfg.env        = testEnv();
+        configureDb(cfg);
         db_            = std::make_unique<RocksDBWrapper>(cfg);
         ASSERT_TRUE(db_->open());
 
@@ -69,6 +165,24 @@ protected:
     std::unique_ptr<GraphIndexManager>      graph_idx_;
     std::unique_ptr<VectorIndexManager>     vec_idx_;
     std::unique_ptr<TransactionManager>     mgr_;
+};
+
+class TransactionTimeoutWalFailureTest : public TransactionTimeoutTest {
+protected:
+    rocksdb::Env* testEnv() override { return &env_; }
+
+    void configureDb(RocksDBWrapper::Config& config) override {
+        config.write_policy =
+            RocksDBWrapper::Config::WritePolicy::WritePrepared;
+    }
+
+    void armWalFailure() noexcept { failure_.arm(); }
+    void disarmWalFailure() noexcept { failure_.disarm(); }
+    bool walFailureTriggered() const noexcept { return failure_.triggered(); }
+
+private:
+    TimeoutWalAppendFailure failure_;
+    TimeoutFaultInjectingWalEnv env_{failure_};
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -280,6 +394,86 @@ TEST_F(TransactionTimeoutTest, GetStats_TimedOutAppearsAfterAutoRollback) {
     EXPECT_GE(stats.total_aborted, 1u);
     // timed_out is a subset of aborted
     EXPECT_LE(stats.total_timed_out, stats.total_aborted);
+}
+
+TEST_F(TransactionTimeoutWalFailureTest,
+       SweepRetainsUnconfirmedRollbackUntilCleanupIsConfirmed) {
+    mgr_->enableCrashRecovery(
+        (fs::path(db_path_) / "recovery.log").string(), false);
+    mgr_->setTransactionTimeout(std::chrono::milliseconds(1));
+    const auto txn_id = mgr_->beginTransaction();
+    auto txn = mgr_->getTransaction(txn_id);
+    ASSERT_NE(txn, nullptr);
+
+    std::size_t compensation_count = 0;
+    txn->getSaga().addStep("timeout-cleanup-count",
+                           [&] { ++compensation_count; });
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+
+    const std::vector<uint8_t> trigger_value{'x'};
+    armWalFailure();
+    EXPECT_FALSE(db_->put("timeout-rollback-failure-trigger", trigger_value));
+    ASSERT_TRUE(walFailureTriggered());
+
+    EXPECT_EQ(mgr_->abortTimedOutTransactions(), 0u);
+    EXPECT_EQ(mgr_->getTransaction(txn_id), txn)
+        << "the winning rollback decision and session must be retained";
+    EXPECT_TRUE(txn->isFinished());
+    EXPECT_EQ(compensation_count, 1u);
+
+    const auto competing_commit = mgr_->commitTransaction(txn_id);
+    EXPECT_FALSE(competing_commit.ok);
+    EXPECT_EQ(competing_commit.finalization_outcome,
+              TransactionManager::FinalizationOutcome::LostDecision);
+    EXPECT_EQ(mgr_->getTransaction(txn_id), txn)
+        << "a losing commit must not alter the pending winning rollback";
+    EXPECT_EQ(compensation_count, 1u);
+
+    auto unresolved_stats = mgr_->getStats();
+    EXPECT_EQ(unresolved_stats.total_timed_out, 0u);
+    EXPECT_EQ(unresolved_stats.total_aborted, 0u);
+    EXPECT_EQ(unresolved_stats.active_count, 1u);
+    auto recovery_metrics =
+        mgr_->getCrashRecoveryManager()->getMetrics();
+    EXPECT_EQ(recovery_metrics.total_aborts_logged, 0u);
+    const auto unresolved_recovery_entries =
+        mgr_->getCrashRecoveryManager()->readAllEntries();
+    EXPECT_FALSE(std::any_of(
+        unresolved_recovery_entries.begin(),
+        unresolved_recovery_entries.end(),
+        [txn_id](const auto& entry) {
+            return entry.txn_id == txn_id &&
+                   entry.type ==
+                       transaction::CrashRecoveryManager::EntryType::ABORT;
+        }));
+
+    // The pending decision is retryable; recovery of the database does not
+    // create a second rollback decision or repeat one-shot compensation.
+    disarmWalFailure();
+    EXPECT_EQ(mgr_->abortTimedOutTransactions(), 1u);
+    EXPECT_EQ(mgr_->getTransaction(txn_id), nullptr);
+    EXPECT_EQ(compensation_count, 1u);
+
+    const auto completed_stats = mgr_->getStats();
+    EXPECT_EQ(completed_stats.total_timed_out, 1u);
+    EXPECT_EQ(completed_stats.total_aborted, 1u);
+    EXPECT_EQ(completed_stats.active_count, 0u);
+    recovery_metrics = mgr_->getCrashRecoveryManager()->getMetrics();
+    EXPECT_EQ(recovery_metrics.total_aborts_logged, 1u);
+    const auto completed_recovery_entries =
+        mgr_->getCrashRecoveryManager()->readAllEntries();
+    EXPECT_EQ(std::count_if(
+        completed_recovery_entries.begin(),
+        completed_recovery_entries.end(),
+        [txn_id](const auto& entry) {
+            return entry.txn_id == txn_id &&
+                   entry.type ==
+                       transaction::CrashRecoveryManager::EntryType::ABORT;
+        }), 1);
+
+    EXPECT_EQ(mgr_->abortTimedOutTransactions(), 0u);
+    recovery_metrics = mgr_->getCrashRecoveryManager()->getMetrics();
+    EXPECT_EQ(recovery_metrics.total_aborts_logged, 1u);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

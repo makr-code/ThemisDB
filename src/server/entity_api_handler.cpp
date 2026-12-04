@@ -67,6 +67,166 @@ bool isValidEntityBatchKeyPart(const std::string& value) {
            validator.validateHeaderValue(value);
 }
 
+bool rollbackEntityMutation(
+    TransactionManager& transaction_manager,
+    TransactionManager::TransactionId transaction_id,
+    const TransactionManager::Status& status)
+{
+    switch (status.finalization_outcome) {
+        case TransactionManager::FinalizationOutcome::NotAttempted:
+            return transaction_manager.rollbackTransactionOutcome(transaction_id) ==
+                   TransactionManager::RollbackOutcome::RolledBack;
+        case TransactionManager::FinalizationOutcome::RolledBack:
+        case TransactionManager::FinalizationOutcome::CommitFailedRolledBack:
+            return true;
+        default:
+            return false;
+    }
+}
+
+std::optional<std::string> encryptEntityFields(
+    RocksDBWrapper& storage,
+    const std::shared_ptr<FieldEncryption>& field_encryption,
+    const std::shared_ptr<KeyProvider>& key_provider,
+    const EntityApiHandler::AuthContext& auth_context,
+    std::string_view table,
+    BaseEntity& entity)
+{
+    try {
+        const auto schema_result = storage.getWithStatus("config:encryption_schema");
+        if (!schema_result) {
+            return "Failed to read the field-encryption schema";
+        }
+        const auto& schema_bytes = schema_result.value();
+        if (!schema_bytes) {
+            return std::nullopt;
+        }
+
+        const auto schema = json::parse(
+            std::string(schema_bytes->begin(), schema_bytes->end()));
+        if (!schema.is_object() || !schema.contains("collections") ||
+            !schema["collections"].is_object()) {
+            return "Stored field-encryption schema is invalid";
+        }
+
+        const auto& collections = schema["collections"];
+        const auto collection_it = collections.find(std::string(table));
+        if (collection_it == collections.end() ||
+            !collection_it->is_object() ||
+            !collection_it->contains("encryption")) {
+            return std::nullopt;
+        }
+
+        const auto& encryption = (*collection_it)["encryption"];
+        if (!encryption.is_object()) {
+            return "Stored field-encryption configuration is invalid";
+        }
+        if (!encryption.contains("enabled")) {
+            return std::nullopt;
+        }
+        if (!encryption["enabled"].is_boolean()) {
+            return "Stored field-encryption enabled flag is invalid";
+        }
+        if (!encryption["enabled"].get<bool>()) {
+            return std::nullopt;
+        }
+        if (!field_encryption || !key_provider) {
+            return "Field encryption is enabled but its provider is unavailable";
+        }
+        if (!encryption.contains("fields") || !encryption["fields"].is_array()) {
+            return "Stored field-encryption field list is invalid";
+        }
+
+        const auto context_type = encryption.value("context_type", "user");
+        if (context_type != "user" && context_type != "group") {
+            return "Stored field-encryption context type is invalid";
+        }
+
+        const auto pki =
+            std::dynamic_pointer_cast<themis::security::PKIKeyProvider>(key_provider);
+        if (context_type == "group" && (!pki || auth_context.groups.empty())) {
+            return "Group field encryption requires a verified group context";
+        }
+
+        for (const auto& configured_field : encryption["fields"]) {
+            if (!configured_field.is_string()) {
+                return "Stored field-encryption field name is invalid";
+            }
+            const auto field = configured_field.get<std::string>();
+            if (field.empty()) {
+                return "Stored field-encryption field name is empty";
+            }
+
+            const auto value = entity.getField(field);
+            if (!value || std::holds_alternative<std::monostate>(*value)) {
+                continue;
+            }
+
+            std::vector<uint8_t> plaintext;
+            if (std::holds_alternative<std::string>(*value)) {
+                const auto& text = std::get<std::string>(*value);
+                plaintext.assign(text.begin(), text.end());
+            } else if (std::holds_alternative<int64_t>(*value)) {
+                const auto text = std::to_string(std::get<int64_t>(*value));
+                plaintext.assign(text.begin(), text.end());
+            } else if (std::holds_alternative<double>(*value)) {
+                const auto text = std::to_string(std::get<double>(*value));
+                plaintext.assign(text.begin(), text.end());
+            } else if (std::holds_alternative<bool>(*value)) {
+                const std::string text =
+                    std::get<bool>(*value) ? "true" : "false";
+                plaintext.assign(text.begin(), text.end());
+            } else if (std::holds_alternative<std::vector<float>>(*value)) {
+                const auto& vector = std::get<std::vector<float>>(*value);
+                const auto text = json(vector).dump();
+                plaintext.assign(text.begin(), text.end());
+            } else if (std::holds_alternative<std::vector<uint8_t>>(*value)) {
+                plaintext = std::get<std::vector<uint8_t>>(*value);
+            } else {
+                return "Field encryption encountered an unsupported value type";
+            }
+
+            std::vector<uint8_t> raw_key;
+            std::string key_id;
+            if (context_type == "group") {
+                const auto& group = auth_context.groups.front();
+                const auto group_dek = pki->getGroupDEK(group);
+                if (group_dek.empty()) {
+                    return "Group field-encryption key is unavailable";
+                }
+                raw_key = utils::HKDFHelper::derive(
+                    group_dek, {}, "field:" + field, 32);
+                key_id = "group_field:" + field;
+                entity.setField(field + "_group", group);
+            } else {
+                const auto user_context =
+                    auth_context.user_id.empty() ? "anonymous" : auth_context.user_id;
+                const auto dek = key_provider->getKey("dek");
+                if (dek.empty()) {
+                    return "Field-encryption key is unavailable";
+                }
+                const std::vector<uint8_t> salt(
+                    user_context.begin(), user_context.end());
+                raw_key = utils::HKDFHelper::derive(
+                    dek, salt, "field:" + field, 32);
+                key_id = "user_field:" + field;
+            }
+
+            const std::string plaintext_text(plaintext.begin(), plaintext.end());
+            const auto encrypted =
+                field_encryption->encryptWithKey(plaintext_text, key_id, 1, raw_key);
+            entity.setField(field + "_encrypted", encrypted.toJson().dump());
+            entity.setField(field + "_enc", true);
+            entity.setField(field, std::monostate{});
+        }
+
+        return std::nullopt;
+    } catch (const std::exception& e) {
+        THEMIS_WARN("Field encryption failed for table {}: {}", table, e.what());
+        return "Field encryption failed";
+    }
+}
+
 } // namespace
 
 EntityApiHandler::EntityApiHandler(
@@ -314,7 +474,7 @@ http::response<http::string_body> EntityApiHandler::handleGet(
         span.setAttribute("entity.key", key);
 
         // Retrieve entity blob (persisted JSON string)
-        // Keys are stored as relational keys (entity:table:pk), not raw table:pk.
+        // Keys are stored as relational keys (rel:table:pk), not raw table:pk.
         auto pos = key.find(':');
         if (pos == std::string::npos || pos == 0 || pos == key.size() -1) {
             span.setStatus(false, "Invalid key format");
@@ -585,129 +745,23 @@ http::response<http::string_body> EntityApiHandler::handlePut(
         
         BaseEntity entity = BaseEntity::fromJson(pk, blob_str);
 
-        // Schema-based field encryption (MVP): If an encryption schema config is persisted,
-        // encrypt declared fields before index/storage persistence.
-        try {
-            auto schema_bytes = storage_->get("config:encryption_schema");
-            if (schema_bytes) {
-                std::string schema_json(schema_bytes->begin(), schema_bytes->end());
-                auto schema = nlohmann::json::parse(schema_json);
-                if (schema.contains("collections") && schema["collections"].contains(table)) {
-                    auto coll = schema["collections"][table];
-                    if (coll.contains("encryption") && coll["encryption"].contains("enabled") && coll["encryption"]["enabled"].get<bool>()) {
-                        // Check required components
-                        if (!field_encryption_) {
-                            THEMIS_WARN("Encryption schema active but field_encryption_ missing");
-                        } else if (!key_provider_) {
-                            THEMIS_WARN("Encryption schema active but key_provider_ missing");
-                        } else {
-                            // Context type (user|group)
-                            std::string context_type = coll["encryption"].value("context_type", "user");
-                            std::vector<std::string> fields = {};
-
-                            if (coll["encryption"].contains("fields")) {
-                                fields.reserve(coll["encryption"]["fields"].size());  // OPTIMIZATION: Pre-allocate to avoid reallocations
-                                for (auto& f : coll["encryption"]["fields"]) {
-                                    if (f.is_string()) {
-                                      fields.push_back(f.get<std::string>());
-                                    }
-                                }
-                            }
-                            // Extract user_id and groups from JWT token
-                            auto auth_ctx = extractAuthContext(req);
-                            std::string user_id = auth_ctx.user_id;
-                            std::vector<std::string> groups_claim = auth_ctx.groups;
-                            // Get DEK / Group-DEK from PKIKeyProvider (dynamic_cast for group functionality)
-                            auto pki = std::dynamic_pointer_cast<themis::security::PKIKeyProvider>(key_provider_);
-                            for (const auto& f : fields) {
-                                if (!entity.hasField(f)) continue; // Field does not exist
-                                auto valOpt = entity.getField(f);
-                                if (!valOpt.has_value()) {
-                                  continue;
-                                }
-                                
-                                // Serialization of value for all supported types
-                                std::vector<uint8_t> plain_bytes;
-                                const auto& v = *valOpt;
-                                
-                                if (std::holds_alternative<std::string>(v)) {
-                                    const auto& str = std::get<std::string>(v);
-                                    plain_bytes.assign(str.begin(), str.end());
-                                } else if (std::holds_alternative<int64_t>(v)) {
-                                    std::string str = std::to_string(std::get<int64_t>(v));
-                                    plain_bytes.assign(str.begin(), str.end());
-                                } else if (std::holds_alternative<double>(v)) {
-                                    std::string str = std::to_string(std::get<double>(v));
-                                    plain_bytes.assign(str.begin(), str.end());
-                                } else if (std::holds_alternative<bool>(v)) {
-                                    std::string str = std::get<bool>(v) ? "true" : "false";
-                                    plain_bytes.assign(str.begin(), str.end());
-                                } else if (std::holds_alternative<std::vector<float>>(v)) {
-                                    // Vector<float>: Serialize as JSON array
-                                    const auto& vec = std::get<std::vector<float>>(v);
-                                    nlohmann::json j_arr = nlohmann::json::array();
-                                    for (float val : vec) {
-                                      j_arr.push_back(val);
-                                    }
-                                    std::string json_str = j_arr.dump();
-                                    plain_bytes.assign(json_str.begin(), json_str.end());
-                                } else if (std::holds_alternative<std::vector<uint8_t>>(v)) {
-                                    // Binary blob: directly as byte array
-                                    plain_bytes = std::get<std::vector<uint8_t>>(v);
-                                } else if (std::holds_alternative<std::monostate>(v)) {
-                                    // Skip null value
-                                    continue;
-                                } else {
-                                    // Skip unknown type
-                                    THEMIS_WARN("Field encryption: Unknown type for field {}", f);
-                                    continue;
-                                }
-                                
-                                std::vector<uint8_t> raw_key;
-                                std::string key_id = {};
-                                if (context_type == "group" && pki && !groups_claim.empty()) {
-                                    // Take first group as context (MVP)
-                                    auto gdek = pki->getGroupDEK(groups_claim.front());
-                                    // HKDF over gdek with Info=field:<name>
-                                    std::vector<uint8_t> salt; // empty
-                                    std::string info = "field:" + f;
-                                    raw_key = utils::HKDFHelper::derive(gdek, salt, info, 32);
-                                    key_id = "group_field:" + f;
-                                    entity.setField(f + "_group", groups_claim.front());
-                                } else {
-                                    // Per-user or fallback to general field key
-                                    std::string user_ctx = user_id.empty() ? "anonymous" : user_id;
-                                    auto dek = key_provider_->getKey("dek");
-                                    // salt = user_id (can be empty) - if empty, fallback to static salt to keep HKDF function stable
-                                    std::vector<uint8_t> salt = {};
-
-                                    if (!user_ctx.empty()) {
-                                      salt.assign(user_ctx.begin(), user_ctx.end());
-                                    }
-                                    std::string info = "field:" + f;
-                                    raw_key = utils::HKDFHelper::derive(dek, salt, info, 32);
-                                    key_id = "user_field:" + f;
-                                }
-                                // Encrypt
-                                try {
-                                    std::string plain_str(plain_bytes.begin(), plain_bytes.end());
-                                    auto blob = field_encryption_->encryptWithKey(plain_str, key_id, 1, raw_key);
-                                    auto j = blob.toJson();
-                                    entity.setField(f + "_encrypted", j.dump());
-                                    entity.setField(f + "_enc", true);
-                                    // Remove plaintext
-                                    entity.setField(f, std::monostate{});
-                                } catch (const std::exception& e) {
-                                    THEMIS_WARN("Field encryption failed for {}: {}", f, e.what());
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (const std::exception& e) {
-            THEMIS_WARN("Schema encryption processing error: {}", e.what());
+        if (!storage_) {
+            span.setStatus(false, "Entity storage is unavailable");
+            return makeErrorResponse(
+                http::status::service_unavailable,
+                "Entity storage is unavailable",
+                req);
         }
+        if (const auto encryption_error = encryptEntityFields(
+                *storage_, field_encryption_, key_provider_, request_auth,
+                table, entity)) {
+            span.setStatus(false, *encryption_error);
+            return makeErrorResponse(
+                http::status::internal_server_error,
+                *encryption_error,
+                req);
+        }
+        const auto stored_entity_json = entity.toJson();
 
         // Capture before snapshot for CDC enrichment (read prior to the write)
         std::optional<std::string> cdc_before_snapshot = {};
@@ -719,9 +773,50 @@ http::response<http::string_body> EntityApiHandler::handlePut(
             }
         }
 
-        // Upsert via SecondaryIndexManager to keep indexes consistent
-        auto st = secondary_index_->put(table, entity);
+        if (!tx_manager_) {
+            span.setStatus(false, "Transactional entity writer is unavailable");
+            return makeErrorResponse(
+                http::status::service_unavailable,
+                "Transactional entity writer is unavailable",
+                req);
+        }
+
+        const auto transaction_id = tx_manager_->beginTransaction();
+        const auto transaction = tx_manager_->getTransaction(transaction_id);
+        if (!transaction) {
+            const auto rollback =
+                tx_manager_->rollbackTransactionOutcome(transaction_id);
+            span.setStatus(false, "Failed to create entity write transaction");
+            return makeErrorResponse(
+                rollback == TransactionManager::RollbackOutcome::RolledBack
+                    ? http::status::internal_server_error
+                    : http::status::service_unavailable,
+                "Failed to create entity write transaction",
+                req);
+        }
+
+        std::optional<std::string> geo_before_snapshot;
+        if (spatial_index_ && config_.feature_geo) {
+            try {
+                geo_before_snapshot = transaction->readEntityJson(table, pk);
+            } catch (const std::exception& e) {
+                THEMIS_WARN("Entity geo preimage read failed for {}:{}: {}",
+                            table, pk, e.what());
+            }
+        }
+
+        auto st = transaction->putEntity(table, entity);
         if (!st.ok) {
+            const bool rollback_confirmed =
+                rollbackEntityMutation(*tx_manager_, transaction_id, st);
+            if (!rollback_confirmed) {
+                span.setStatus(false, "Entity write rollback was not confirmed");
+                return makeErrorResponse(
+                    http::status::service_unavailable,
+                    "Entity write failed and transaction cleanup is not confirmed: " +
+                        st.message,
+                    req);
+            }
             // Check for unique constraint violation
             if (st.message.find("Unique constraint violation") != std::string::npos) {
                 span.setStatus(false, "Unique constraint violation");
@@ -733,10 +828,30 @@ http::response<http::string_body> EntityApiHandler::handlePut(
                 "Index/Storage update failed: " + st.message, req);
         }
         
+        const auto commit_status = tx_manager_->commitTransaction(transaction_id);
+        if (!commit_status.ok) {
+            span.setStatus(false, commit_status.message);
+            const auto response_status =
+                commit_status.message.find("MVCC conflict") != std::string::npos
+                    ? http::status::conflict
+                    : http::status::internal_server_error;
+            return makeErrorResponse(
+                response_status,
+                "Transactional entity write failed: " + commit_status.message,
+                req);
+        }
+
         // Geo MVP: Update spatial index if enabled (best-effort, non-transactional)
         if (spatial_index_ && config_.feature_geo) {
             try {
-                std::vector<uint8_t> blob_bytes(blob_str.begin(), blob_str.end());
+                if (geo_before_snapshot) {
+                    const std::vector<uint8_t> old_blob(
+                        geo_before_snapshot->begin(), geo_before_snapshot->end());
+                    api::GeoIndexHooks::onEntityDelete(
+                        *storage_, spatial_index_, table, pk, old_blob);
+                }
+                const std::vector<uint8_t> blob_bytes(
+                    stored_entity_json.begin(), stored_entity_json.end());
                 api::GeoIndexHooks::onEntityPut(*storage_, spatial_index_, table, pk, blob_bytes);
             } catch (const std::exception& e) {
                 // Log but don't fail the request - geo index is best-effort
@@ -750,13 +865,13 @@ http::response<http::string_body> EntityApiHandler::handlePut(
                 Changefeed::ChangeEvent event;
                 event.type = Changefeed::ChangeEventType::EVENT_PUT;
                 event.key = key;
-                event.value = blob_str;
+                event.value = stored_entity_json;
                 event.timestamp_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::system_clock::now().time_since_epoch()
                 ).count();
                 event.metadata = {{"table", table}, {"pk", pk}};
                 event.before_snapshot = cdc_before_snapshot;
-                event.after_snapshot = blob_str;
+                event.after_snapshot = stored_entity_json;
                 changefeed_->recordEvent(event);
             } catch (const std::exception& e) {
                 // Log but don't fail the request
@@ -915,7 +1030,8 @@ http::response<http::string_body> EntityApiHandler::handlePut(
                 std::chrono::system_clock::now().time_since_epoch()
             ).count();
             wal_entry.transaction_id = ""; // optional
-            wal_entry.data = nlohmann::json{{"key", key}, {"value", blob_str}};
+            wal_entry.data = nlohmann::json{
+                {"key", key}, {"value", stored_entity_json}};
 
             if (wal_manager_) {
                 wal_entry.lsn = wal_manager_->append(wal_entry);
@@ -997,21 +1113,6 @@ http::response<http::string_body> EntityApiHandler::handleDelete(
         span.setAttribute("entity.table", table);
         span.setAttribute("entity.pk", pk);
         
-        // Geo MVP: Remove from spatial index before delete (best-effort)
-        if (spatial_index_ && config_.feature_geo) {
-            try {
-                // Get old blob for computing sidecar
-                std::string entity_key = "entity:" + table + ":" + pk;
-                auto old_blob = storage_->get(entity_key);
-                if (old_blob) {
-                    api::GeoIndexHooks::onEntityDelete(*storage_, spatial_index_, table, pk, *old_blob);
-                }
-            } catch (const std::exception& e) {
-                // Log but don't fail the request - geo index is best-effort
-                THEMIS_WARN("Geo index delete hook failed for {}:{}: {}", table, pk, e.what());
-            }
-        }
-
         // Capture before snapshot for CDC enrichment (read prior to the delete)
         std::optional<std::string> cdc_before_snapshot = {};
 
@@ -1022,11 +1123,78 @@ http::response<http::string_body> EntityApiHandler::handleDelete(
             }
         }
 
-        auto st = secondary_index_->erase(table, pk);
+        if (!tx_manager_) {
+            span.setStatus(false, "Transactional entity writer is unavailable");
+            return makeErrorResponse(
+                http::status::service_unavailable,
+                "Transactional entity writer is unavailable",
+                req);
+        }
+
+        const auto transaction_id = tx_manager_->beginTransaction();
+        const auto transaction = tx_manager_->getTransaction(transaction_id);
+        if (!transaction) {
+            const auto rollback =
+                tx_manager_->rollbackTransactionOutcome(transaction_id);
+            span.setStatus(false, "Failed to create entity delete transaction");
+            return makeErrorResponse(
+                rollback == TransactionManager::RollbackOutcome::RolledBack
+                    ? http::status::internal_server_error
+                    : http::status::service_unavailable,
+                "Failed to create entity delete transaction",
+                req);
+        }
+
+        std::optional<std::string> geo_before_snapshot;
+        if (spatial_index_ && config_.feature_geo) {
+            try {
+                geo_before_snapshot = transaction->readEntityJson(table, pk);
+            } catch (const std::exception& e) {
+                THEMIS_WARN("Entity geo delete preimage read failed for {}:{}: {}",
+                            table, pk, e.what());
+            }
+        }
+
+        auto st = transaction->eraseEntity(table, pk);
         if (!st.ok) {
+            const bool rollback_confirmed =
+                rollbackEntityMutation(*tx_manager_, transaction_id, st);
+            if (!rollback_confirmed) {
+                span.setStatus(false, "Entity delete rollback was not confirmed");
+                return makeErrorResponse(
+                    http::status::service_unavailable,
+                    "Entity delete failed and transaction cleanup is not confirmed: " +
+                        st.message,
+                    req);
+            }
             span.setStatus(false, st.message);
             return makeErrorResponse(http::status::internal_server_error,
                 "Index/Storage delete failed: " + st.message, req);
+        }
+
+        const auto commit_status = tx_manager_->commitTransaction(transaction_id);
+        if (!commit_status.ok) {
+            span.setStatus(false, commit_status.message);
+            const auto response_status =
+                commit_status.message.find("MVCC conflict") != std::string::npos
+                    ? http::status::conflict
+                    : http::status::internal_server_error;
+            return makeErrorResponse(
+                response_status,
+                "Transactional entity delete failed: " + commit_status.message,
+                req);
+        }
+
+        if (spatial_index_ && config_.feature_geo && geo_before_snapshot) {
+            try {
+                const std::vector<uint8_t> old_blob(
+                    geo_before_snapshot->begin(), geo_before_snapshot->end());
+                api::GeoIndexHooks::onEntityDelete(
+                    *storage_, spatial_index_, table, pk, old_blob);
+            } catch (const std::exception& e) {
+                THEMIS_WARN("Geo index delete hook failed for {}:{}: {}",
+                            table, pk, e.what());
+            }
         }
 
         // Record CDC event if changefeed enabled
@@ -1122,6 +1290,7 @@ http::response<http::string_body> EntityApiHandler::handleBatch(
             std::string blob; // Only for PUT
             int64_t index;
             std::optional<std::string> before_snapshot; // captured before write for CDC
+            std::optional<BaseEntity> entity;
         };
         std::vector<ValidatedOp> validated_ops;
         validated_ops.reserve(total);
@@ -1229,116 +1398,222 @@ http::response<http::string_body> EntityApiHandler::handleBatch(
             }
         }
 
-        // Phase 2: Execute validated operations using WriteBatch
-        auto batch = storage_->createWriteBatch();
-        
-        for (auto& vop : validated_ops) {
-            try {
-                // Capture before snapshot for CDC enrichment (before the write is batched)
-                if (changefeed_ && config_.feature_cdc) {
-                    auto old_bytes = storage_->get(KeySchema::makeRelationalKey(vop.table, vop.pk));
-                    if (old_bytes.has_value()) {
-                        vop.before_snapshot = std::string(old_bytes->begin(), old_bytes->end());
-                    }
-                }
+        if (!storage_) {
+            span.setStatus(false, "Entity storage is unavailable");
+            return makeErrorResponse(
+                http::status::service_unavailable,
+                "Entity storage is unavailable",
+                req);
+        }
 
-                if (vop.op_type == "put") {
-                    // Build entity from blob
-                    BaseEntity entity = BaseEntity::fromJson(vop.pk, vop.blob);
-                    
-                    // Use SecondaryIndexManager batch variant for index consistency
-                    auto st = secondary_index_->put(vop.table, entity, *batch);
-                    if (!st.ok) {
+        // Parse and encrypt each PUT before opening the transaction so malformed
+        // or unencryptable items remain isolated validation failures.
+        std::vector<ValidatedOp> executable_ops;
+        executable_ops.reserve(validated_ops.size());
+        for (auto& operation : validated_ops) {
+            if (operation.op_type == "put") {
+                try {
+                    auto entity = BaseEntity::fromJson(operation.pk, operation.blob);
+                    if (const auto encryption_error = encryptEntityFields(
+                            *storage_, field_encryption_, key_provider_,
+                            request_auth, operation.table, entity)) {
                         errors.push_back({
-                            {"index", vop.index},
-                            {"key", vop.key},
-                            {"error", st.message}
-                        });
-                        continue; // Skip this operation but continue with others
-                    }
-                    
-                    // Geo index update (best-effort, non-transactional)
-                    if (spatial_index_ && config_.feature_geo) {
-                        try {
-                            std::vector<uint8_t> blob_bytes(vop.blob.begin(), vop.blob.end());
-                            api::GeoIndexHooks::onEntityPut(*storage_, spatial_index_, 
-                                vop.table, vop.pk, blob_bytes);
-                        } catch (const std::exception& e) {
-                            THEMIS_WARN("Geo index hook failed for {}:{}: {}", vop.table, vop.pk, e.what());
-                        }
-                    }
-                    
-                } else { // delete
-                    // Geo index cleanup (best-effort)
-                    if (spatial_index_ && config_.feature_geo) {
-                        try {
-                            std::string entity_key = "entity:" + vop.table + ":" + vop.pk;
-                            auto old_blob = storage_->get(entity_key);
-                            if (old_blob) {
-                                api::GeoIndexHooks::onEntityDelete(*storage_, spatial_index_, 
-                                    vop.table, vop.pk, *old_blob);
-                            }
-                        } catch (const std::exception& e) {
-                            THEMIS_WARN("Geo index delete hook failed for {}:{}: {}", vop.table, vop.pk, e.what());
-                        }
-                    }
-                    
-                    auto st = secondary_index_->erase(vop.table, vop.pk, *batch);
-                    if (!st.ok) {
-                        errors.push_back({
-                            {"index", vop.index},
-                            {"key", vop.key},
-                            {"error", st.message}
+                            {"index", operation.index},
+                            {"key", operation.key},
+                            {"error", *encryption_error}
                         });
                         continue;
                     }
+                    operation.entity = std::move(entity);
+                } catch (const std::exception& e) {
+                    errors.push_back({
+                        {"index", operation.index},
+                        {"key", operation.key},
+                        {"error", e.what()}
+                    });
+                    continue;
                 }
-                
-                succeeded++;
-                
-            } catch (const std::exception& e) {
-                errors.push_back({
-                    {"index", vop.index},
-                    {"key", vop.key},
-                    {"error", e.what()}
+            }
+            executable_ops.push_back(std::move(operation));
+        }
+
+        const auto makeAbortedBatchResponse = [&](http::status status,
+                                                   const std::string& message,
+                                                   std::optional<int64_t> failed_index) {
+            auto aborted_errors = errors;
+            for (const auto& operation : executable_ops) {
+                aborted_errors.push_back({
+                    {"index", operation.index},
+                    {"key", operation.key},
+                    {"error", failed_index && operation.index != *failed_index
+                        ? "Batch aborted because another operation failed"
+                        : message}
                 });
             }
+            json response = {
+                {"success", false},
+                {"total", total},
+                {"succeeded", 0},
+                {"failed", total},
+                {"errors", aborted_errors}
+            };
+            span.setStatus(false, message);
+            span.setAttribute("batch.succeeded", int64_t{0});
+            span.setAttribute("batch.failed", total);
+            return makeResponse(status, response.dump(), req);
+        };
+
+        if (executable_ops.empty()) {
+            succeeded = 0;
+        } else {
+            if (!tx_manager_) {
+                return makeAbortedBatchResponse(
+                    http::status::service_unavailable,
+                    "Transactional entity writer is unavailable",
+                    std::nullopt);
+            }
+
+            const auto transaction_id = tx_manager_->beginTransaction();
+            const auto transaction = tx_manager_->getTransaction(transaction_id);
+            if (!transaction) {
+                const auto rollback =
+                    tx_manager_->rollbackTransactionOutcome(transaction_id);
+                if (rollback != TransactionManager::RollbackOutcome::RolledBack) {
+                    return makeErrorResponse(
+                        http::status::service_unavailable,
+                        "Batch transaction creation failed and cleanup is not confirmed",
+                        req);
+                }
+                return makeAbortedBatchResponse(
+                    http::status::internal_server_error,
+                    "Failed to create batch write transaction",
+                    std::nullopt);
+            }
+
+            for (auto& operation : executable_ops) {
+                if ((changefeed_ && config_.feature_cdc) ||
+                    (spatial_index_ && config_.feature_geo)) {
+                    try {
+                        operation.before_snapshot =
+                            transaction->readEntityJson(operation.table, operation.pk);
+                    } catch (const std::exception& e) {
+                        THEMIS_WARN("Entity batch preimage read failed for {}: {}",
+                                    operation.key, e.what());
+                    }
+                }
+
+                const auto status = operation.op_type == "put"
+                    ? transaction->putEntity(operation.table, *operation.entity)
+                    : transaction->eraseEntity(operation.table, operation.pk);
+                if (!status.ok) {
+                    if (!rollbackEntityMutation(*tx_manager_, transaction_id, status)) {
+                        span.setStatus(false, "Batch transaction cleanup is not confirmed");
+                        return makeErrorResponse(
+                            http::status::service_unavailable,
+                            "Batch write failed and transaction outcome is indeterminate: " +
+                                status.message,
+                            req);
+                    }
+                    const auto response_status =
+                        status.message.find("Unique constraint violation") != std::string::npos ||
+                        status.message.find("MVCC conflict") != std::string::npos
+                            ? http::status::conflict
+                            : http::status::internal_server_error;
+                    return makeAbortedBatchResponse(
+                        response_status, status.message, operation.index);
+                }
+            }
+
+            const auto commit_status = tx_manager_->commitTransaction(transaction_id);
+            if (!commit_status.ok) {
+                if (!rollbackEntityMutation(
+                        *tx_manager_, transaction_id, commit_status)) {
+                    span.setStatus(false, "Batch commit outcome is indeterminate");
+                    return makeErrorResponse(
+                        http::status::service_unavailable,
+                        "Batch commit failed and transaction outcome is indeterminate: " +
+                            commit_status.message,
+                        req);
+                }
+                const auto response_status =
+                    commit_status.message.find("MVCC conflict") != std::string::npos
+                        ? http::status::conflict
+                        : http::status::internal_server_error;
+                return makeAbortedBatchResponse(
+                    response_status,
+                    "Batch transaction failed: " + commit_status.message,
+                    std::nullopt);
+            }
+
+            succeeded = static_cast<int64_t>(executable_ops.size());
         }
-        
-        // Phase 3: Atomic commit
-        bool commit_ok = batch->commit();
-        if (!commit_ok) {
-            span.setStatus(false, "WriteBatch commit failed");
-            return makeErrorResponse(http::status::internal_server_error, 
-                "Atomic batch commit failed", req);
-        }
-        
-        // Record CDC events if enabled (best-effort, after commit)
+
+        // Geo and CDC side effects happen only after the primary transaction commits.
         if (changefeed_ && config_.feature_cdc) {
             auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::system_clock::now().time_since_epoch()
             ).count();
             
-            for (const auto& vop : validated_ops) {
+            for (const auto& operation : executable_ops) {
                 try {
                     Changefeed::ChangeEvent event;
-                    event.type = (vop.op_type == "put") ? 
+                    event.type = (operation.op_type == "put") ?
                         Changefeed::ChangeEventType::EVENT_PUT : 
                         Changefeed::ChangeEventType::EVENT_DELETE;
-                    event.key = vop.key;
-                    if (vop.op_type == "put") {
-                        event.value = vop.blob;
-                        event.after_snapshot = vop.blob;
+                    event.key = operation.key;
+                    if (operation.op_type == "put") {
+                        const auto stored_json = operation.entity->toJson();
+                        event.value = stored_json;
+                        event.after_snapshot = stored_json;
                     } else {
                         event.value = std::nullopt;
                     }
-                    event.before_snapshot = vop.before_snapshot;
+                    event.before_snapshot = operation.before_snapshot;
                     event.timestamp_ms = now_ms;
-                    event.metadata = {{"table", vop.table}, {"pk", vop.pk}, {"batch", true}};
+                    event.metadata = {
+                        {"table", operation.table},
+                        {"pk", operation.pk},
+                        {"batch", true}
+                    };
                     changefeed_->recordEvent(event);
                 } catch (const std::exception& e) {
                     // Log but don't fail the request
-                    THEMIS_WARN("CDC event recording failed for {}: {}", vop.key, e.what());
+                    THEMIS_WARN(
+                        "CDC event recording failed for {}: {}", operation.key, e.what());
+                }
+            }
+        }
+
+        if (spatial_index_ && config_.feature_geo) {
+            for (const auto& operation : executable_ops) {
+                try {
+                    if (operation.op_type == "put") {
+                        if (operation.before_snapshot) {
+                            const std::vector<uint8_t> old_blob(
+                                operation.before_snapshot->begin(),
+                                operation.before_snapshot->end());
+                            api::GeoIndexHooks::onEntityDelete(
+                                *storage_, spatial_index_, operation.table,
+                                operation.pk, old_blob);
+                        }
+                        const auto stored_entity_json = operation.entity->toJson();
+                        const std::vector<uint8_t> blob_bytes(
+                            stored_entity_json.begin(), stored_entity_json.end());
+                        api::GeoIndexHooks::onEntityPut(
+                            *storage_, spatial_index_, operation.table,
+                            operation.pk, blob_bytes);
+                    } else if (operation.before_snapshot) {
+                        const std::vector<uint8_t> old_blob(
+                            operation.before_snapshot->begin(),
+                            operation.before_snapshot->end());
+                        api::GeoIndexHooks::onEntityDelete(
+                            *storage_, spatial_index_, operation.table,
+                            operation.pk, old_blob);
+                    }
+                } catch (const std::exception& e) {
+                    THEMIS_WARN(
+                        "Geo index hook failed for {}:{}: {}",
+                        operation.table, operation.pk, e.what());
                 }
             }
         }
@@ -1525,7 +1800,10 @@ http::response<http::string_body> EntityApiHandler::handleBulkNdjson(
 
     // Insert valid documents.
     int64_t inserted = 0;
+    const auto total_documents = static_cast<int64_t>(documents.size() + errors.size());
+    size_t document_index = 0;
     for (const auto& doc : documents) {
+        const auto current_document_index = document_index++;
         // Each document must have a "key" field; generate one if absent.
         std::string key = {};
         if (doc.contains("_key") && doc["_key"].is_string()) {
@@ -1533,15 +1811,26 @@ http::response<http::string_body> EntityApiHandler::handleBulkNdjson(
         } else if (doc.contains("key") && doc["key"].is_string()) {
             key = doc["key"].get<std::string>();
         } else {
-            // Auto-generate a key from the document index to keep behaviour deterministic.
-            key = "doc_" + std::to_string(inserted);
+            // Use the parsed-document position so a failed write cannot reuse a key.
+            key = "doc_" + std::to_string(current_document_index);
         }
 
         try {
-            if (storage_) {
-                storage_->put(key, doc.dump());
-                ++inserted;
+            if (!storage_) {
+                errors.push_back({
+                    {"key", key},
+                    {"error", "Storage is unavailable"}
+                });
+                continue;
             }
+            if (!storage_->put(key, doc.dump())) {
+                errors.push_back({
+                    {"key", key},
+                    {"error", "Storage write failed"}
+                });
+                continue;
+            }
+            ++inserted;
         } catch (const std::exception& ex) {
             errors.push_back({
                 {"key",   key},
@@ -1551,14 +1840,16 @@ http::response<http::string_body> EntityApiHandler::handleBulkNdjson(
     }
 
     span.setAttribute("bulk.inserted", inserted);
-    span.setStatus(true, "bulk_ndjson_complete");
+    span.setStatus(errors.empty(), errors.empty()
+        ? "bulk_ndjson_complete"
+        : "bulk_ndjson_partial");
 
     const http::status status =
         errors.empty() ? http::status::ok : http::status::multi_status;
 
     json result = {
         {"inserted",    inserted},
-        {"total",       static_cast<int64_t>(documents.size() + errors.size() )},
+        {"total",       total_documents},
         {"error_count", static_cast<int64_t>(errors.size())}
     };
     if (!errors.empty()) {

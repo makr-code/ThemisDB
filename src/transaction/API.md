@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Exact model backend not verifiable from final document text alone.
 
 Source level: 1
 SOT domain: api-contract
-Canonical references: `include/transaction/transaction_manager.h`, `include/transaction/lock_manager.h`, `include/transaction/saga.h`, `include/transaction/distributed_transaction_manager.h`
+Canonical references: `include/transaction/transaction_manager.h`, `include/transaction/lock_manager.h`, `include/transaction/saga.h`, `include/transaction/distributed_transaction_manager.h`, `src/transaction/transaction_manager.cpp`, `tests/test_savepoints.cpp`, `tests/transaction/test_transaction_occ.cpp`, `tests/server/test_api_integration.cpp`
 Related issues: #7093, #7167
 
 # Transaction API contract
@@ -32,7 +32,12 @@ Related issues: #7093, #7167
   confirmed rollback. `Transaction::commit()` and `rollbackOutcome()` delegate
   to the manager while it is alive. Manager destruction rejects later handle
   finalization and attempts to roll back active sessions; cleanup failure is
-  not proof of rollback.
+  not proof of rollback. If RocksDB cleanup is unconfirmed, the manager retains
+  the session with its rollback decision fixed; a later rollback request retries
+  storage cleanup without repeating SAGA compensation or publishing counters /
+  recovery records. Only confirmed cleanup publishes one abort and completes
+  the session. Repeated retries can remain unresolved while the storage error
+  persists.
 - The direct value-returning `TransactionManager::begin()` path is not stored
   in the manager session map and still finalizes directly. It therefore does
   not share session counters or recovery-record publication; this path remains
@@ -52,19 +57,41 @@ Related issues: #7093, #7167
 - `Transaction::addVector()`, `updateVector()`, and `removeVector()` reject
   before staging entity or index mutations until commit-aware vector
   publication is implemented. Other previously staged writes are unchanged.
-- `Transaction::getEntityVersion()`, `optimisticPut()`, and `optimisticErase()`
-  use an OCC version marker. A missing marker reads as version zero;
-  unreadable, malformed, and stored-zero markers fail closed rather than
-  becoming version zero. Optimistic mutations lock the marker before checking
-  it and reject version-counter overflow before staging writes.
-  They still do **not** protect against ordinary or bulk entity writes, or
-  gRPC document writers using separate `__ver/` counters. Optimistic erase
-  removes its marker, so deletion and recreation can reuse a version. Do not
-  use this API as a writer-independent create-if-absent or lost-update guard.
-  A failed optimistic mutation can have staged writes; roll back the
-  transaction rather than committing it after an error. Deterministic
-  injection coverage for an active storage-read failure remains open.
-- `Saga` registers compensating callbacks and exposes `compensate()` / `compensateWithRetry()`; retry count defaults to three.
+- `Transaction::getEntityVersion()`, normal and bulk entity mutations, and
+  `optimisticPut()` / `optimisticErase()` share the
+  `occ:ver:<table>:<pk>` marker. An absent marker is version zero only when the
+  entity is also absent; an existing legacy entity without a marker, unreadable
+  or malformed markers, and stored-zero markers fail closed. Normal writes
+  migrate an existing legacy entity by committing its first marker with the
+  rewrite. Mutations lock the marker before changing it, reject version
+  overflow, and advance it on successful writes; deletes keep a higher
+  tombstone so recreation cannot reuse a version. Direct `POST /entities/batch`
+  storage batches, raw-key `POST /v2/documents`, and gRPC document writers using
+  separate `__ver/` counters do not participate in this marker contract. Do not
+  use transaction OCC as a writer-independent create-if-absent or lost-update
+  guard until all supported writers share the contract. A failed optimistic
+  mutation can have staged writes; roll back the transaction rather than
+  committing it after an error. Deterministic injection coverage for an active
+  storage-read failure remains open.
+- `Saga` registers compensating callbacks and exposes `compensate()` /
+  `compensateWithRetry()`. `compensate()` runs callbacks once in reverse order,
+  counts failed callbacks, and continues after recognized exception types;
+  non-standard exceptions are counted and rethrown. `compensateWithRetry()`
+  uses a configurable retry count (default: three).
+- Named and anonymous `Transaction` savepoints use one ordered LIFO stack.
+  `rollbackToSavePoint()` consumes the newest entry; named rollback consumes
+  the named entry and every newer entry. Both restore RocksDB state, the
+  transaction write-set length, and per-key base/our values used for conflict
+  reporting. `releaseSavepoint()` consumes the named entry and newer entries
+  while preserving writes; each storage pop is checked, and local stack entries
+  are removed only after the corresponding storage operation succeeds.
+  `getSavepoints()` lists named entries only. Savepoint rollback does not run or
+  discard SAGA compensations: they remain registered for transaction-level
+  rollback because RocksDB cannot reverse external effects. Check SAGA metrics
+  after rollback; a failed compensator is not proof of compensation. A named
+  rollback or release can partially remove newer savepoints before a later
+  storage pop fails; the returned error is not success, and callers should
+  abort the transaction rather than assume the requested target was completed.
 - `DistributedTransactionManager` uses participant callbacks (`onPrepare`, `onCommit`, `onAbort`) and the declared distributed-state enum. Remote participants require a non-empty endpoint and explicit Phase-1 PREPARE and Phase-2 decision transports before `beginDistributed()` admits the transaction; missing values fail with `std::invalid_argument`. A transaction admitted through the static RPC hooks retains those hook snapshots until the decision is completed, so clearing a hook affects only later admissions.
 - A prepare vote can fail; commit/abort operations are not interchangeable.
 - `GlobalTransactionManager` and `DistributedTransactionManager` recovery use

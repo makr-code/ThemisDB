@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-01"
-Last Updated: "2026-12-03"
+Last Updated: "2026-12-04"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -29,6 +29,32 @@ Human_Author: "ThemisDB Team"
   [AQL DDL roadmap](../../src/query/AQL_DDL_ROADMAP.md) for the production
   integration task; `META-CONTRACT-03` remains the descriptor/enforcement
   contract.
+- `DistributedMetadataCatalog` also has no production caller. Its focused
+  tests construct three process-local `MetadataShard` objects with persistence
+  disabled; the router is not a network transport or durable multi-node
+  provider. The catalog sync is per-table and non-atomic, and backend
+  availability exceptions can escape its optional-return API. See
+  [`META-CONTRACT-04`](../../src/metadata/ROADMAP.md#meta-contract-04-distributed-catalog-consumer-and-failure-contract)
+  and [`SH-META-ROUTER-01`](../../src/sharding/ROADMAP.md#metadata-shard-router-registry-safety).
+
+## Keyspace discovery
+
+- The HTTP entity writer persists relational records as
+  `rel:<table>:<pk>` through `SecondaryIndexManager::put()`. Current
+  `SchemaManager::discoverTableNames()` takes the first segment before `:`,
+  so it reports `rel` rather than the logical tables; property, row-count and
+  index discovery then use that incorrect name. Many schema-manager tests seed
+  bare `<table>:<pk>` keys and therefore do not cover the production writer
+  format. Use
+  [`META-CONTRACT-01`](../../src/metadata/ROADMAP.md#meta-contract-01-keyspace-bound-discovery)
+  for metadata-owned discovery work.
+- Key format parsing belongs to storage's `KeySchema`, not a duplicate
+  metadata parser. Its unknown-key-to-`DOCUMENT` and separatorless-key
+  fallbacks are legacy behavior explicitly preserved by current code/tests;
+  removal and any required one-time data migration are tracked under
+  [`STO-KEY-01`](../../src/storage/ROADMAP.md).
+  `makeDocumentKey()` currently has no production caller in `src/`; query-side
+  `doc:` reads alone do not establish an implemented document writer.
 
 ## Schema override lifecycle
 
@@ -58,14 +84,28 @@ Human_Author: "ThemisDB Team"
   storage key while mutating, and refresh reloads the complete validated
   override snapshot, so separate managers converge at TTL expiry or explicit
   refresh. This is bounded eventual read coherence, not push notification. It
-  does not prove that declared indexes were installed/backfilled. Focused
-  concurrency and two-manager tests passed under ThreadSanitizer without a race
-  report. A real 1,000-table RocksDB stress test passed, and cache benchmarks
+  does not prove that declared indexes were installed/backfilled. The
+  same-manager concurrent set/patch/refresh test and sequential two-manager
+  convergence test passed under ThreadSanitizer without a race report; this
+  does not establish simultaneous cross-manager coordination. A real
+  1,000-table RocksDB stress test passed, and cache benchmarks
   now cover 1,000/10,000 tables; representative hardware and approved
   p95/p99/SLO evidence remain open. The release manifest and runner now
   classify helper-only sources, execute five independent processes per mapped
   case, and record p50/p95/p99, peak RSS, commands, seed, and host context
   without claiming a pass.
+- The stale-cache lock-scope issue is closed in the current source:
+  `getAllTables`, `getTable`, `getAllRelationships` and
+  `getDatabaseMetadata` retain a shared lock on warm reads, or hold the unique
+  lock through stale-cache revalidation, rebuild and copy. The registered
+  same-manager concurrency tests exercise those paths with real RocksDB.
+- Cache behavior still has open races and consistency limits. `setCacheTTL()`
+  writes its duration without synchronization; adaptive-TTL state is read
+  before the mutex used by its writers. `toJSON()` obtains tables,
+  relationships and database metadata through separate locked calls, not one
+  generation snapshot. Also, `isCacheValid()` treats an empty table cache as
+  invalid, forcing repeated discovery for an empty or user-table-free keyspace.
+  These are tracked in the module roadmap's remaining P1 cache task.
 
 ## Consistency outcomes
 
@@ -91,10 +131,12 @@ Human_Author: "ThemisDB Team"
 
 ## Remaining release evidence
 
-- Process-stop windows between storage acknowledgment and local publication
-  remain untested.
-- Concurrent mutations and refreshes across real manager instances need
-  dedicated evidence; the per-instance cache mutex does not provide
-  cross-manager coherence.
+- `ProcessStopAfterDurableCommitRecoversOverride` covers the commit-to-cache
+  publication window with POSIX `SIGKILL`; it is compiled only on Unix/Apple
+  and does not establish power-loss durability or Windows process-stop behavior.
+- Simultaneous mutations and refreshes across real manager instances need
+  dedicated evidence. `ExistingManagerConvergesOnOtherManagerMutations`
+  exercises sequential convergence only; per-instance cache mutexes do not
+  provide cross-manager coordination.
 - Restart checks should verify identity and storage state; invalid persisted
   overrides are ignored rather than migrated or repaired automatically.

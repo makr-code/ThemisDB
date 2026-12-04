@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -19,7 +19,14 @@ pipeline. Public declarations live in [`../../include/analytics/`](../../include
 implementations are in this directory, and focused tests are in
 [`../../tests/analytics/`](../../tests/analytics/).
 
-## Runtime areas
+## Kontext
+
+Analytics is a collection of independently used operators and services, not a
+single mandatory processing pipeline. The module owns component behavior;
+query parsing, storage, transport publication, and caller authorization remain
+with their respective modules.
+
+## Komponenten
 
 | Area | Main interfaces and implementations |
 |---|---|
@@ -32,9 +39,9 @@ implementations are in this directory, and focused tests are in
 These are source-file groupings, not guarantees that every optional backend is
 compiled or available at runtime.
 
-## Data flow and module boundaries
+## Datenfluss
 
-### Provider / consumer boundary
+### Schnittstellen
 
 **Provides:** [`DiffEngine`](../../include/analytics/diff_engine.h) computes
 changefeed-based diffs. When CDC is enabled and dependencies initialize,
@@ -85,6 +92,53 @@ not establish automatic host wiring or a runtime result.
   shards.
 - Query parsing, storage internals, server authentication, and authorization
   remain owned by their respective modules and integration boundaries.
+
+### Streaming join provider and consumer boundary
+
+`IStreamingJoin`, `HashJoin`, and `IntervalJoin` are in-memory
+`ColumnBatch` components declared in
+[`streaming_join.h`](../../include/analytics/streaming_join.h) and implemented
+in [`streaming_join.cpp`](streaming_join.cpp). A source search found no
+production caller of these exact classes under `src/` or `include/`; the
+`HashJoin` enum in the performance accelerator is a different query-operator
+representation. The focused join tests call these implementations directly,
+which does not establish query-engine, host, or release wiring.
+
+`HashJoin` retains projected build columns and a composite-key table. Its
+`max_build_rows` is opt-in (`0` means no row cap), and `probe()` materializes
+the full fan-out result. A failed capacity check can follow earlier rows from
+the same build batch already being appended. `IntervalJoin` retains build rows
+until a non-empty probe prunes by the minimum probe timestamp; it has no
+configured build-row/byte cap and also materializes the full result before
+returning. It scans timestamp candidates before filtering join keys. These
+contracts leave memory, output fan-out, key skew, and out-of-order probe
+behavior unbounded or underspecified.
+
+The existing [streaming roadmap](ROADMAP.md#in-progress) owns the bounded
+consumer/API decision and the missing limits, event-time, overflow, and
+benchmark evidence. If no supported consumer exists, assess removing this
+unused public surface rather than adding a pass-through wrapper or retaining
+an unneeded compatibility path.
+
+## Sequenz (kritischer Ablauf)
+
+```mermaid
+sequenceDiagram
+    participant H as HttpServer
+    participant D as DiffEngine
+    participant Q as QueryEngine
+    participant P as ProcessMining
+    participant J as Streaming joins
+    H->>D: Construct when CDC dependencies initialize
+    Q->>P: Construct for query LET expressions
+    Note over H,P: Separate source-backed compositions
+    Note over J: No production caller found under src/ or include/
+```
+
+**Kurzinterpretation:** The HTTP-to-diff and query-to-process-mining paths are
+separate compositions. The sequence does not imply a shared analytics
+pipeline, and the standalone streaming-join APIs are not wired into either
+path.
 
 ## Source-verified ML and data-mining paths
 
@@ -301,7 +355,7 @@ Do not introduce a transport-specific registry or duplicate feature-schema
 validation in handlers. These are target boundaries only; no route/tool/query
 registration or durable lifecycle is claimed as implemented.
 
-## Failure and resource behavior
+## Fehlerpfade und Resilienz
 
 - Use the component's declared result/status and the shared contract where
   applicable. Unsupported optional capabilities and invalid input are explicit
@@ -317,3 +371,19 @@ registration or durable lifecycle is claimed as implemented.
 For exact declarations and integration notes, see [API.md](./API.md) and
 [IMPLEMENTATION.md](./IMPLEMENTATION.md). For focused build/test instructions,
 see [MODULE_GUIDE.md](./MODULE_GUIDE.md).
+
+## Nicht-Ziele
+
+- Analytics does not own query-language parsing, canonical storage,
+  authentication, or transport authorization.
+- Current in-memory windows and joins do not provide durable checkpoint,
+  source-offset, or sink-commit recovery.
+- A declared API, registered test, or optional backend does not establish
+  production host wiring or release-scale performance.
+
+## Verweise
+
+[API contract](./API.md) · [Roadmap](./ROADMAP.md) ·
+[Performance expectations](./PERFORMANCE_EXPECTATIONS.md) ·
+[Implementation guide](./IMPLEMENTATION.md) ·
+[Focused tests](../../tests/analytics/)

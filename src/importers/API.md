@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -10,7 +10,7 @@ Human_Review: false
 Human_Author: "ThemisDB Team"
 Source_Level: "level1"
 SOT_Domain: "api-contract"
-Canonical_References: "include/importers/importer_interface.h; include/importers/importers_api_contract.h; include/importers/importer_interfaces.h; include/importers/importer_plugin.h; include/importers/importer_plugin_api.h; src/importers/README.md"
+Canonical_References: "include/importers/importer_interface.h; include/importers/importers_api_contract.h; include/importers/importer_interfaces.h; include/importers/importer_plugin.h; include/importers/importer_plugin_api.h; src/importers/README.md; src/importers/debezium_cdc_importer.cpp"
 Related_Reference: "makr-code/ThemisDB#7353"
 ---
 
@@ -66,7 +66,14 @@ callback is not an authorization policy.
 `ImportStats` reports total, imported, failed, skipped, and quarantined records;
 conflict counters; warnings; string errors; and machine-readable
 `structured_errors`. Check these fields rather than treating a returned stats
-object as success by itself.
+object as success by itself. `imported_records` is not a shared durable-commit
+acknowledgement: for example, `DebeziumCDCImporter` increments it for accepted
+events while its storage-dispatch comment marks that write as missing.
+
+`ImportHandle::getStatus()` returns `COMPLETED` when its future is ready without
+inspecting the resulting `ImportStats`; this means the async task finished, not
+that it succeeded or committed rows. Read the future result and connector
+errors to determine the outcome.
 
 ## Contract header
 
