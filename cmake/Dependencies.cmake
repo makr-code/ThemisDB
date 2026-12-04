@@ -945,11 +945,11 @@ endif()
 find_package(Threads REQUIRED)
 message(STATUS "Threads found")
 
-find_package(OpenMP)
+find_package(OpenMP QUIET)
 if(OpenMP_CXX_FOUND)
     message(STATUS "OpenMP found")
 else()
-    message(WARNING "OpenMP not found - parallel features will be disabled")
+    message(STATUS "OpenMP not found - parallel features will be disabled")
 endif()
 
 # Protobuf (required for gRPC and general serialization)
@@ -1680,11 +1680,12 @@ if(THEMIS_ENABLE_LLM)
     # Ensure C language is enabled so OpenMP::OpenMP_C target exists
     enable_language(C)
     # Try to find OpenMP - optional for LLM support (llama.cpp can work without it with reduced parallelism)
-    find_package(OpenMP)
+    find_package(OpenMP QUIET)
     if(OpenMP_FOUND)
         message(STATUS "OpenMP found for LLM support")
     else()
-        message(WARNING "OpenMP not found - llama.cpp will use single-threaded inference")
+        message(STATUS "OpenMP not found - llama.cpp will use single-threaded inference")
+        set(GGML_OPENMP OFF CACHE BOOL "Disable unavailable OpenMP backend in llama.cpp" FORCE)
     endif()
     
     # =========================================================================
