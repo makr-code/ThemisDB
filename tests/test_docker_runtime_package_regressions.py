@@ -40,10 +40,18 @@ LEGACY_UBUNTU_2204_RUNTIME_PACKAGE_TOKENS = frozenset(
 )
 
 
-def extract_stage(text: str, stage_name: str, base_image: str = "ubuntu:24.04") -> str:
-    digest_suffix = r"(?:@sha256:[0-9a-f]{64})?" if base_image == "ubuntu:24.04" else ""
+def extract_stage(text: str, stage_name: str, base_image: str | None = None) -> str:
+    if base_image is None:
+        image_pattern = r"ubuntu:\d+\.\d+(?:@sha256:[0-9a-f]{64})?"
+    else:
+        digest_suffix = (
+            r"(?:@sha256:[0-9a-f]{64})?"
+            if base_image.startswith("ubuntu:")
+            else ""
+        )
+        image_pattern = re.escape(base_image) + digest_suffix
     match = re.search(
-        rf"^FROM {re.escape(base_image)}{digest_suffix} AS {re.escape(stage_name)}\n"
+        rf"^FROM {image_pattern} AS {re.escape(stage_name)}\n"
         rf"(?P<body>.*?)(?=^FROM |\Z)",
         text,
         re.MULTILINE | re.DOTALL,
@@ -562,7 +570,7 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
                 selected_dockerfile = dockerfile
                 if missing in ("runtime", "debug"):
                     stage = re.search(
-                        rf"^FROM ubuntu:24\.04(?:@sha256:[0-9a-f]{{64}})? AS {missing}\n",
+                        rf"^FROM ubuntu:\d+\.\d+(?:@sha256:[0-9a-f]{{64}})? AS {missing}\n",
                         selected_dockerfile,
                         re.MULTILINE,
                     )
