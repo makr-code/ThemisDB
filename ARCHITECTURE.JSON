@@ -878,12 +878,12 @@
     {
       "category": "governance",
       "path": "ARCHITECTURE.md",
-      "sha256_prefix": "091d400132c7c7c4"
+      "sha256_prefix": "b1939ffb13ea5ab5"
     },
     {
       "category": "governance",
       "path": "ROADMAP.md",
-      "sha256_prefix": "d945685974d4a360"
+      "sha256_prefix": "d32e2975837ac1d0"
     },
     {
       "category": "governance",
@@ -1628,7 +1628,7 @@
     {
       "category": "docs",
       "path": "docs/api/AUTHENTICATION_AND_RATE_LIMITING.md",
-      "sha256_prefix": "dc770d764e7cfc50"
+      "sha256_prefix": "93f4a58885522056"
     },
     {
       "category": "docs",
@@ -1648,7 +1648,7 @@
     {
       "category": "docs",
       "path": "docs/api/OPERATIONAL_LIMITS_AND_TIMEOUTS.md",
-      "sha256_prefix": "7cd5765a17048966"
+      "sha256_prefix": "8d9930d57a205cef"
     },
     {
       "category": "docs",
@@ -1658,12 +1658,12 @@
     {
       "category": "docs",
       "path": "docs/api/RESOURCE_LIMITS_GUIDE.md",
-      "sha256_prefix": "9188049bff49ad42"
+      "sha256_prefix": "aa6e32a67ffe91bf"
     },
     {
       "category": "docs",
       "path": "docs/api/REST_API_REFERENCE.md",
-      "sha256_prefix": "a97394ec1e3491c7"
+      "sha256_prefix": "3b5143acb83e132e"
     },
     {
       "category": "docs",
@@ -2038,7 +2038,7 @@
     {
       "category": "docs",
       "path": "docs/architecture/wire-protocol.md",
-      "sha256_prefix": "dfd4c26fa4cdf9f2"
+      "sha256_prefix": "7b1a2c235ef0c8a9"
     },
     {
       "category": "docs",
@@ -2658,7 +2658,7 @@
     {
       "category": "docs",
       "path": "docs/code_maturity_report.md",
-      "sha256_prefix": "33bd08f632c16510"
+      "sha256_prefix": "03a7b089130c942c"
     },
     {
       "category": "docs",
@@ -5188,7 +5188,7 @@
     {
       "category": "docs",
       "path": "docs/operability/RUNBOOK_LLM_STREAMING.md",
-      "sha256_prefix": "f6d9d038ed665a95"
+      "sha256_prefix": "7266c7a2b1c8ecab"
     },
     {
       "category": "docs",
@@ -6543,7 +6543,7 @@
     {
       "category": "docs",
       "path": "docs/security/encryption_strategy.md",
-      "sha256_prefix": "dcef294be5d5ae36"
+      "sha256_prefix": "66f58e07c8243fcb"
     },
     {
       "category": "docs",
@@ -7176,7 +7176,7 @@
       "sha256_prefix": "25c1add109b01f99"
     }
   ],
-  "generated_at": "2026-12-03T19:18:57.369576+00:00",
+  "generated_at": "2026-12-04T13:07:13.605106+00:00",
   "generator": "tools/architecture-generator/generate_architecture.py",
   "modules": [
     {
@@ -9104,15 +9104,15 @@
   ],
   "schema_version": "2.0.0",
   "source_hashes": {
-    "ARCHITECTURE.md": "091d400132c7c7c4",
+    "ARCHITECTURE.md": "b1939ffb13ea5ab5",
     "FUTURE_ENHANCEMENTS.md": "04604948731bec24",
-    "ROADMAP.md": "d945685974d4a360",
+    "ROADMAP.md": "d32e2975837ac1d0",
     "ai_context/ARCHITECTURE_CLASSIFICATION.md": "57a7f2182a1193c8",
     "ai_context/MODULES_AND_NAMESPACES.md": "b76a31687665bacf",
     "ai_context/api_contracts/": "cb8b9b086a1f0cdd",
-    "ai_context/developer_llm_wiki/": "8c9b0f0321c061a7",
+    "ai_context/developer_llm_wiki/": "b605508346325784",
     "ai_working/": "f36d715f38a52acb",
-    "docs/": "81bbf9f91af509cc"
+    "docs/": "0491430161dbeb08"
   },
   "statistics": {
     "ai_working_artifact_count": 49,
