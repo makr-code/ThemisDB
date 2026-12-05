@@ -650,6 +650,26 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
             ),
         )
 
+    def test_legacy_runtime_package_guard_accepts_newer_ubuntu_release(self) -> None:
+        digest = "a" * 64
+        dockerfile = (
+            f"FROM ubuntu:26.04@sha256:{digest} AS runtime\n"
+            "RUN apt-get install -y --no-install-recommends "
+            "librocksdb8.9 libgrpc++1.51t64 libprotobuf32t64 libcurl4t64\n"
+            f"FROM ubuntu:26.04@sha256:{digest} AS debug\n"
+            "RUN apt-get install -y --no-install-recommends "
+            "librocksdb8.9 libgrpc++1.51t64 libprotobuf32t64 libcurl4t64\n"
+        )
+
+        for stage_name in ("runtime", "debug"):
+            with self.subTest(stage=stage_name):
+                packages = extract_installed_packages(
+                    extract_stage(dockerfile, stage_name), stage_name
+                )
+                self.assertFalse(
+                    packages & LEGACY_UBUNTU_2204_RUNTIME_PACKAGE_TOKENS
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
