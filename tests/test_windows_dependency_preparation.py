@@ -333,6 +333,29 @@ endif()
         )
         self.assertEqual(step["uses"], "mozilla-actions/sccache-action@v0.0.6")
 
+    def test_windows_dependency_jobs_use_local_sccache_not_gha_backend(self):
+        step = self.named("Configure sccache environment")
+        self.assertEqual(step["env"]["DEPENDENCY_MODE"], "${{ inputs.windows_dependency_mode }}")
+        with tempfile.TemporaryDirectory() as temp:
+            env_file = Path(temp) / "github-env"
+            for runner_os, dependency_mode, expected in [
+                ("Windows", "prepare", "false"),
+                ("Windows", "consume", "false"),
+                ("Windows", "off", "true"),
+                ("Linux", "consume", "true"),
+            ]:
+                with self.subTest(runner_os=runner_os, dependency_mode=dependency_mode):
+                    result = subprocess.run(
+                        ["bash", "-euo", "pipefail", "-c", step["run"]],
+                        env={**os.environ, "RUNNER_OS": runner_os,
+                             "DEPENDENCY_MODE": dependency_mode,
+                             "GITHUB_ENV": str(env_file)},
+                        text=True, capture_output=True,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(f"SCCACHE_GHA_ENABLED={expected}", env_file.read_text())
+                    env_file.write_text("")
+
     def test_windows_sccache_installation_retries_and_requires_a_working_binary(self):
         result, values = self.plan("windows-amd64-only")
         self.assertEqual(result.returncode, 0, result.stderr)
