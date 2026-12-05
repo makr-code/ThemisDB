@@ -41,6 +41,18 @@ class VcpkgLicenseAuditTests(unittest.TestCase):
         manifest = json.loads((REPO_ROOT / "vcpkg.json").read_text(encoding="utf-8"))
         self.assertNotIn("builtin-baseline", manifest)
 
+    def test_faiss_overlay_uses_available_lapack_provider(self) -> None:
+        manifest = json.loads((REPO_ROOT / "ports/faiss/vcpkg.json").read_text(encoding="utf-8"))
+        dependencies = {
+            dependency if isinstance(dependency, str) else dependency["name"]
+            for dependency in manifest["dependencies"]
+        }
+        self.assertIn("lapack", dependencies)
+        self.assertNotIn("clapack", dependencies)
+
+        portfile = (REPO_ROOT / "ports/faiss/portfile.cmake").read_text(encoding="utf-8")
+        self.assertNotIn("f2c", portfile)
+
     def test_dependency_walk_includes_default_and_feature_dependencies(self) -> None:
         manifest = {
             "builtin-baseline": "test-baseline",
