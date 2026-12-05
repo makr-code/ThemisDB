@@ -42,7 +42,7 @@ LEGACY_UBUNTU_2204_RUNTIME_PACKAGE_TOKENS = frozenset(
 
 def extract_stage(text: str, stage_name: str, base_image: str | None = None) -> str:
     if base_image is None:
-        image_pattern = r"ubuntu:\d+\.\d+(?:@sha256:[0-9a-f]{64})?"
+        image_pattern = r"\S+"
     else:
         digest_suffix = (
             r"(?:@sha256:[0-9a-f]{64})?"
@@ -51,7 +51,7 @@ def extract_stage(text: str, stage_name: str, base_image: str | None = None) -> 
         )
         image_pattern = re.escape(base_image) + digest_suffix
     match = re.search(
-        rf"^FROM {image_pattern} AS {re.escape(stage_name)}\n"
+        rf"^FROM (?:--platform=\S+\s+)?{image_pattern} AS {re.escape(stage_name)}\n"
         rf"(?P<body>.*?)(?=^FROM |\Z)",
         text,
         re.MULTILINE | re.DOTALL,
@@ -114,6 +114,14 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
 
         self.assertEqual(extract_stage(dockerfile, "runtime"), "RUN true\n")
         self.assertEqual(extract_stage(dockerfile, "debug"), "RUN false\n")
+
+    def test_extract_stage_accepts_non_ubuntu_bases(self) -> None:
+        dockerfile = (
+            "FROM --platform=$BUILDPLATFORM ghcr.io/themisdb/runtime-base:latest AS runtime\n"
+            "RUN true\n"
+        )
+
+        self.assertEqual(extract_stage(dockerfile, "runtime"), "RUN true\n")
 
     def test_root_build_does_not_require_untracked_internal_directory(self) -> None:
         root = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
