@@ -234,7 +234,7 @@
     "@types/yauzl": "3.4.0",
     "@types/node": "20.17.10",
     "@types/vscode": "1.120.0",
-    "@vscode/vsce": "3.6.2",
+    "@vscode/vsce": "4.1.1",
     "typescript": "5.9.3",
     "esbuild": "0.28.2"
   },
