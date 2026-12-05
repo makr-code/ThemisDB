@@ -109,8 +109,8 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
     def test_extract_stage_accepts_pinned_ubuntu_releases(self) -> None:
         digest = "a" * 64
         dockerfile = (
-            f"FROM ubuntu:24.04@sha256:{digest} AS runtime\nRUN true\n"
-            f"FROM ubuntu:26.04@sha256:{digest} AS debug\nRUN false\n"
+            f"FROM ubuntu:26.04@sha256:{digest} AS runtime\nRUN true\n"
+            f"FROM ubuntu:24.04@sha256:{digest} AS debug\nRUN false\n"
             f"from ghcr.io/example/base@sha256:{digest} as tools\nRUN test -n \"$PWD\"\n"
         )
 
