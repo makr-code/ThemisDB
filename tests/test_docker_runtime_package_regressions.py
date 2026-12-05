@@ -110,10 +110,12 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
         dockerfile = (
             f"FROM ubuntu:24.04@sha256:{digest} AS runtime\nRUN true\n"
             f"FROM ubuntu:26.04@sha256:{digest} AS debug\nRUN false\n"
+            f"FROM ghcr.io/example/base@sha256:{digest} AS tools\nRUN test -n \"$PWD\"\n"
         )
 
         self.assertEqual(extract_stage(dockerfile, "runtime"), "RUN true\n")
         self.assertEqual(extract_stage(dockerfile, "debug"), "RUN false\n")
+        self.assertEqual(extract_stage(dockerfile, "tools"), 'RUN test -n "$PWD"\n')
 
     def test_extract_stage_accepts_non_ubuntu_bases(self) -> None:
         dockerfile = (
