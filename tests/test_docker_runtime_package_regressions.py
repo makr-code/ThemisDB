@@ -180,7 +180,7 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
 
     def test_root_runtime_data_directory_owned_by_runtime_user(self) -> None:
         root = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
-        runtime = extract_stage(root, "runtime")
+        runtime = extract_stage(root, "runtime", base_image="ubuntu:24.04")
         self.assertIn("mkdir -p /data/runtime /data/logs /data/db /data/provenance", runtime)
         self.assertIn("chown -R themis:themis /data", runtime)
         self.assertLess(runtime.index("chown -R themis:themis /data"), runtime.index("USER themis"))
