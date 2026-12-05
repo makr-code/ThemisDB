@@ -12,9 +12,12 @@ Source_Level: "level1"
 SOT_Domain: "module-behavior"
 Canonical_References:
   - "../../include/utils/audit_logger.h"
+  - "../../include/utils/saga_logger.h"
   - "audit_logger.cpp"
+  - "saga_logger.cpp"
   - "../server/http_server.cpp"
   - "../server/audit_api_handler.cpp"
+  - "../server/saga_api_handler.cpp"
   - "../../config/compliance/audit/audit.yaml"
   - "../../cmake/ModularBuild.cmake"
   - "../../tests/audit/CMakeLists.txt"
@@ -26,7 +29,7 @@ Related_Milestone: "DOC-WEEKLY-2026-W49"
 
 # Architecture - Utils Module
 
-<!-- Status: current | validated: 2026-11-30 -->
+<!-- Status: current | validated: 2026-12-04 -->
 <!-- Links: README.md · ROADMAP.md · FUTURE_ENHANCEMENTS.md -->
 
 ## Kontext
@@ -93,6 +96,37 @@ configuration enables that check; it is not a filesystem access boundary
 ([reader](../server/audit_api_handler.cpp),
 [authorization wiring](../server/http_server.cpp),
 [writer payload format](audit_logger.cpp)).
+
+## SAGA logger source behavior
+
+`HttpServer` constructs a `SAGALogger` for the batch API, but the repository
+has no production call site for `SAGALogger::logStep()`; only logger tests call
+it. The exposed routes can list/verify existing batches and request a flush,
+but this host composition does not feed transaction SAGA steps into the
+logger. The configured `batch_interval` is checked only when `logStep()` runs;
+there is no interval worker, so an idle buffer needs an explicit flush.
+Disabled logging returns without recording; oversized and serialization-failing
+steps are diagnosed to stderr and then dropped without a typed result to the
+caller.
+
+The persisted shape also disagrees with the separate compaction/replay helpers.
+Encrypted mode writes a `{batch_id, ciphertext_b64}` wrapper plus separate
+signature metadata; plaintext mode writes a JSON array of steps. The compactor
+expects a per-step object with top-level `saga_id` and `status`, while the
+replayer expects top-level `action` and `status`. Neither helper decodes the
+logger's batch array or encrypted wrapper, so they do not compact or replay
+records emitted by `SAGALogger`. This is not a transaction WAL or a
+restart-recovery guarantee.
+
+Batch data and signature metadata are appended to separate JSONL files in
+sequence, not as one atomic persistence operation. A failure between appends
+can leave an unmatched record; crash consistency and surfaced incomplete-batch
+outcomes remain open. `listBatches()` returns an empty vector when its metadata
+file cannot be opened, while `verifyBatch()` returns `false` for absent files
+as well as verification failure; callers cannot distinguish unavailable data
+from an empty or tampered batch using those results alone. See the
+[utils roadmap](ROADMAP.md) and
+[server API contract](../server/API.md#saga-audit-batch-api).
 
 ## Datenfluss
 
@@ -194,6 +228,10 @@ production `AuditLogger` is the measured writer
 ## Sourcecode Verification (Module: utils/architecture)
 
 - Verified files:
+  - src/utils/saga_logger.cpp
+  - include/utils/saga_logger.h
+  - src/server/saga_api_handler.cpp
+  - tests/test_saga_logger.cpp
   - src/utils/audit_logger.cpp
   - src/utils/pii_detection_engine.cpp
   - src/utils/hkdf_helper.cpp

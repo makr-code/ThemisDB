@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-29"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -18,6 +18,7 @@ Datum: 2026-10-29
 **Status:** Active  
 **Module:** transaction (Coordinator, 2PC/3PC/SAGA patterns)  
 **Primary:** include/transaction/transaction_coordinator.h, src/transaction/ROADMAP.md
+**SAGA sources:** include/transaction/saga.h, include/transaction/saga_orchestrator.h, include/transaction/distributed_saga.h, src/transaction/saga.cpp, src/transaction/saga_orchestrator.cpp, src/transaction/distributed_saga.cpp, tests/test_distributed_saga.cpp, tests/transaction/test_saga_orchestration_hardening.cpp
 
 ## Public API Surface
 
@@ -50,7 +51,8 @@ best-effort and distinct from RocksDB's internal WAL.
 | `get()` | `themis::transaction::ITransaction` | Key (UTF-8, ≤8KB), ConsistencyLevel (default: isolation_level) | std::optional<Value> (read view depends on isolation level) | ReadError (if underlying storage fails), KeyNotFound OK | ✅ Read-only; no locking (snapshot view) | Value owned by return; stable for txn duration | P0; GATE-TXN-03 ≤15µs |
 | `commit()` | `themis::transaction::ITransaction` | N/A | CommitResult (committed=true or false + conflict details) | AbortReason (write conflict, timeout, validation failed) | 🔒 Coordinator serializes commits (2PC) | N/A (transaction closed after) | P0; GATE-TXN-04 ≤50µs (2-phase) |
 | `rollback()` | `themis::transaction::ITransaction` | N/A | void (all writes discarded; snapshot released) | RollbackError (rare; already aborted) | ✅ Safe to call multiple times (idempotent) | N/A (transaction invalidated) | P0; GATE-TXN-05 ≤5µs |
-| `executeSaga()` | `themis::transaction::ISagaOrchestrator` | Saga steps (Vec<Step>), compensation steps, context | SagaResult (success or failed step index + error) | StepError (if step fails; compensation runs), TimeoutError | ✅ Thread-safe (step execution queued) | Context borrowed during execution; ownership unchanged | P1 (distributed ops); timeout per step |
+| `SAGAOrchestrator::execute()` | `themis::SAGAOrchestrator` | `SAGADefinition` with caller-owned forward/compensation callbacks | `SagaOrchestratorStatus`; final report remains in memory | Validation or action failure; compensation failure is reflected in per-step state, not durable recovery | Internal locks protect selected state; callbacks may run concurrently when DAG parallelism is enabled | Callback lifetime and thread-safety are caller responsibilities | Standalone API; no unified `ISagaOrchestrator` contract |
+| `DistributedSagaCoordinator::execute()` / `executeDistributed()` | `themis::DistributedSagaCoordinator` | Local callback steps or remote-step values plus injected `RemoteStepExecutor` | `DistributedSagaReport` | Step/compensation failure, timeout, or validation error; ambiguous remote outcome is not reconciled | Parallel waves use asynchronous tasks; no configured worker cap | Executor and callback lifetime are caller responsibilities | No built-in network transport |
 | `savepoint()` | `themis::transaction::ITransaction` | SavepointName (string, unique per txn) | SavepointHandle | SavepointError (duplicate name) | ✅ Safe; nested savepoints allowed | Handle valid until rollback to or txn end | Internal; for complex txns |
 | `rollbackToSavepoint()` | `themis::transaction::ITransaction` | SavepointHandle | void (undoes all writes after savepoint) | SavepointNotFoundError | ✅ Thread-safe | N/A (mutation only) | Internal; partial rollback |
 | `isolationLevel()` | `themis::transaction::ITransaction` | N/A | IsolationLevel (SERIALIZABLE / REPEATABLE_READ / READ_COMMITTED) | None | ✅ Lock-free (immutable) | Enum value-owned | Utility; P2 |
@@ -183,12 +185,27 @@ available for custom assembly and startup flows.
 
 ## SAGA (Distributed Transactions)
 
-| Aspect | Contract | Notes |
-|---|---|---|
-| Steps | Executed sequentially; each step may fail independently | No atomicity across steps (eventual consistency) |
-| Compensation | Run in reverse order if any step fails | Must be idempotent; partial compensation OK |
-| Timeout | Per-step (default 60s); cascade to saga if step times out | Compensation runs regardless |
-| Idempotency | Each step must be idempotent or use dedup tokens | Required for fault tolerance |
+`Saga`, `SAGAOrchestrator`, and `DistributedSagaCoordinator` are distinct
+surfaces. The transaction-owned `Saga` stores caller-registered callbacks in
+memory; it is not automatically bound to entity staging or either orchestrator.
+`SAGAOrchestrator` accepts `SAGADefinition` callbacks, while
+`DistributedSagaCoordinator::executeDistributed()` delegates remote steps to
+an injected `RemoteStepExecutor`. Neither relationship is a built-in RPC or
+transaction-enlistment contract.
+
+The orchestrator's optional journal is not read during restart. Distributed
+recovery scans coarse best-effort events and creates synthetic FAILED reports;
+it does not restore step definitions or resume actions. `forceCompensate()` and
+`forceComplete()` only modify report state. If consensus verification is
+enabled without a configured verifier, the distributed coordinator currently
+records a synthetic 1/1 quorum; that is not distributed consensus evidence.
+
+Both implementations use `std::async` and `wait_for` for timeouts. Future
+destruction may wait for a non-cooperative callback, so timeout does not imply
+cancellation or bounded return. Each ready step can create a separate async
+task. See the [transaction roadmap](../../src/transaction/ROADMAP.md) for
+durable recovery, unknown outcomes, explicit consensus, and bounded execution
+acceptance criteria.
 
 ## Concurrency & Lock Management
 
@@ -234,7 +251,7 @@ available for custom assembly and startup flows.
 | ITransactionCoordinator interface | Public v1.x | Frozen (breaking change = major version) |
 | Isolation levels | Public v1.x | Stable; new levels require major bump |
 | 2PC protocol | Internal | May evolve; external API unchanged |
-| SAGA interface | Beta | Finalizes in Q4 2026 |
+| SAGA interfaces | Standalone APIs | No unified `ISagaOrchestrator` contract or production host wiring is established |
 | SavepointHandle | Internal | Implementation detail |
 
 ---

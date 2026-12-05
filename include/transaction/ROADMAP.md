@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -21,7 +21,7 @@ Exact model backend not verifiable from final document text alone.
 
 **Module Path:** `include/transaction/`
 **Canonical implementation roadmap:** [`../../src/transaction/ROADMAP.md`](../../src/transaction/ROADMAP.md)
-**Last Updated:** 2026-10-31; **Source level:** 1; **SOT domain:** api-contract. **Canonical references:** `include/transaction/*.h`, `src/transaction/ROADMAP.md`, and `tests/transaction/CMakeLists.txt`. **Related issue:** #7390.
+**Last Updated:** 2026-12-04; **Source level:** 1; **SOT domain:** api-contract. **Canonical references:** `include/transaction/*.h`, `src/transaction/saga_orchestrator.cpp`, `src/transaction/distributed_saga.cpp`, `src/transaction/ROADMAP.md`, and `tests/transaction/CMakeLists.txt`. **Related issue:** #7390.
 
 ---
 
@@ -66,7 +66,7 @@ Transaction-related headers are present, including `ITransactionCoordinator`, `I
 
 - [ ] `transaction_metrics.h` — structured per-transaction metrics emitted via `ITransactionMetricsSink` (Target: 2026-Q3)
 - [ ] `optimistic_lock_manager.h` — OCC-style optimistic locking interface for low-contention workloads (Target: 2026-Q4)
-- [ ] `saga_checkpoint.h` — durable checkpoint protocol for long-running distributed sagas (Target: 2026-Q4)
+- [ ] `saga_checkpoint.h` — proposal only; no durable checkpoint contract is established. Any pause/resume API depends on the journal, unknown-outcome, and restart-recovery acceptance criteria in the [implementation roadmap](../../src/transaction/ROADMAP.md) (Target: v3.0.0).
 
 ---
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-05-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-05"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -103,6 +103,26 @@ overlay. `THEMIS_CONFIG_ENV` selects the process-wide environment at
 initialization, absent/unknown means `prod`, and `setEnvironment` clears the
 shared path cache. A cache hit returns a previously resolved path, not its
 contents. [Resolver source](config_path_resolver.cpp#L1303).
+
+The `themis_server` host additionally resolves effective startup values at a
+separate consumer layer:
+
+- listen settings use CLI > environment > `server.*`/`storage.rocksdb_path` in
+  the loaded file > built-in default;
+- the server activation profile uses CLI > config (`server.profile`, then
+  `profile.server`) > `THEMIS_SERVER_PROFILE` > build default;
+- the explicit config path uses CLI `--config` > `THEMIS_CONFIG` > host-default
+  search, and an explicitly requested unreadable file is an error rather than
+  a silent fallback;
+- build capabilities and edition gates are compile-time facts, not values
+  supplied by the config file; runtime feature requests are validated against
+  those capabilities and HSM/degraded-build policy.
+
+This precedence model does not merge fields across lower-priority sources.
+An effective `listen` or `profile` result must preserve its winning source for
+startup diagnostics and tests. Resolver cache hits remain path results, not
+live configuration adoption. Do not infer that an edition/config profile has
+enabled a feature merely because a YAML key or CLI value names it.
 
 `loadAsJson` chooses YAML by extension, JSON otherwise. Its YAML conversion
 maps null to JSON null and tries scalar booleans, signed integer, double, then

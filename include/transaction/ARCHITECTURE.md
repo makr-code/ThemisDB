@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -12,7 +12,7 @@ Human_Author: "ThemisDB Contributors"
 
 Exact model backend not verifiable from final document text alone.
 
-Source level: 1; SOT domain: api-contract. Canonical references: `transaction_manager.h`, `isolation_level.h`, `lock_manager.h`, `distributed_transaction_manager.h`, `transaction_coordinator.h`, and `saga.h`. Related issue: #7390.
+Source level: 1; SOT domain: api-contract. Canonical references: `transaction_manager.h`, `isolation_level.h`, `lock_manager.h`, `distributed_transaction_manager.h`, `transaction_coordinator.h`, `saga.h`, `saga_orchestrator.h`, `distributed_saga.h`, `saga_plugin_bridge.h`, `src/transaction/saga_orchestrator.cpp`, and `src/transaction/distributed_saga.cpp`. Related issue: #7390.
 
 <!-- Status: current | validated: 2026-06-01 -->
 <!-- Links: README.md · ROADMAP.md · FUTURE_ENHANCEMENTS.md · ../../src/transaction/ARCHITECTURE.md -->
@@ -55,9 +55,9 @@ For full protocol details — 2PC/3PC flows, Raft log integration, saga rollback
 | `merge_engine.h` | `MergeEngine` | MVCC merge resolution engine |
 | `branch_manager.h` | `BranchManager` | Named branch lifecycle management |
 | `saga.h` | `Saga` | Compensation callback collection and execution |
-| `saga_orchestrator.h` | `SagaOrchestrator` | Long-running saga coordination |
-| `distributed_saga.h` | `DistributedSaga` | Cross-shard saga with compensation |
-| `saga_plugin_bridge.h` | `SagaPluginBridge` | Plugin-host bridge for saga steps |
+| `saga_orchestrator.h` | `SAGAOrchestrator` | In-process DAG execution over caller-supplied callbacks |
+| `distributed_saga.h` | `DistributedSagaCoordinator` | Callback-based DAG coordination; remote steps use an injected executor |
+| `saga_plugin_bridge.h` | `bindSagaOrchestratorFromPlugin()` | Plugin loader bridge returning a typed orchestrator pointer |
 
 ---
 
@@ -85,11 +85,21 @@ READ_UNCOMMITTED → READ_COMMITTED → REPEATABLE_READ → SERIALIZABLE
 
 ## 5. Saga Protocol
 
-The saga pattern is split across three headers for extensibility:
+The public SAGA surfaces are separate contracts, not a single automatically wired protocol:
 - `saga.h` — `Saga` compensation callbacks (`addStep()`, `compensate()`)
-- `saga_orchestrator.h` — ordered saga execution with compensation on failure
-- `distributed_saga.h` — cross-shard saga with RPC-based compensation
-- `saga_plugin_bridge.h` — host-side bridge for dynamically loaded saga step plugins
+- `saga_orchestrator.h` — `SAGAOrchestrator` executes caller-supplied callbacks and compensates completed steps on failure; its optional journal is not read for restart recovery
+- `distributed_saga.h` — `DistributedSagaCoordinator` executes local callbacks or uses an injected `RemoteStepExecutor`; the header does not provide an RPC transport
+- `saga_plugin_bridge.h` — loads and casts a plugin instance; this bridge alone does not establish host startup or a production consumer
+
+The distributed coordinator's optional event file is best-effort. Recovery
+creates synthetic FAILED reports from coarse `STARTED`/`COMPENSATING` events;
+it does not restore step definitions or resume work. `forceCompensate()` and
+`forceComplete()` change report state without running actions. Its default
+consensus path can synthesize a 1/1 quorum when no verifier is injected.
+Both orchestrators use `std::async`/`wait_for`; this does not cancel callbacks
+or guarantee a bounded timeout, and parallel waves are not capped. See the
+[implementation architecture](../../src/transaction/ARCHITECTURE.md#saga-orchestration-boundary)
+and [roadmap](../../src/transaction/ROADMAP.md).
 
 ---
 

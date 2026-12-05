@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -10,7 +10,7 @@ Human_Review: false
 Human_Author: "ThemisDB Team"
 Source_Level: "level1"
 SOT_Domain: "module-behavior"
-Canonical_References: "include/updates/update_state_machine.h; include/updates/updates_api_contract.h; include/updates/release_manifest.h; include/updates/delta_update_engine.h; src/updates/README.md; src/updates/ARCHITECTURE.md; src/updates/API.md; src/updates/IMPLEMENTATION.md; src/updates/OPERATIONS.md; src/updates/TRUST.md; tests/updates/CMakeLists.txt"
+Canonical_References: "include/updates/update_state_machine.h; include/updates/updates_api_contract.h; include/updates/release_manifest.h; include/updates/delta_update_engine.h; src/updates/README.md; src/updates/ARCHITECTURE.md; src/updates/API.md; src/updates/ROADMAP.md; src/updates/IMPLEMENTATION.md; src/updates/OPERATIONS.md; src/updates/TRUST.md; tests/updates/CMakeLists.txt"
 source: "src/updates/README.md; include/updates/update_state_machine.h; include/updates/delta_update_engine.h; tests/updates/CMakeLists.txt"
 source_class: "secondary"
 source_weight: 60
@@ -57,6 +57,14 @@ planes. Detailed engineering references include the
   a matching payload hash, and a valid signature. Verification-disabled
   policies and missing signer pins are rejected. Parsed fields and cached
   verification results are not proof of authenticity.
+- `ManifestDatabase::storeManifest()` is not an atomic publication contract:
+  with files, it writes the manifest through the raw RocksDB handle before
+  `storeFile()` attempts to reacquire the same non-recursive mutex. The direct
+  writes use fresh `rocksdb::WriteOptions()`, not the wrapper's configured
+  options; a returned file-write failure is logged but does not make the
+  parent result false. See the source-traced
+  [manifest lifecycle](../../src/updates/ARCHITECTURE.md#source-traced-update-lifecycle-2026-12-04)
+  and the proposed [ULF-1](../../src/updates/ROADMAP.md#update-lifecycle-contract-follow-up).
 - `DeltaUpdateEngine` checks relative paths and, when supplied, base/target
   hashes and target size. Dependency ordering is applied only when
   `DeltaManifest::enforce_order` is set. The engine is not thread-safe, and

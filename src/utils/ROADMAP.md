@@ -12,8 +12,12 @@ Source_Level: "level1"
 SOT_Domain: "module-behavior"
 Canonical_References:
   - "audit_logger.cpp"
+  - "saga_logger.cpp"
   - "../../include/utils/audit_logger.h"
+  - "../../include/utils/saga_logger.h"
   - "../../tests/audit/CMakeLists.txt"
+  - "../../tests/test_saga_logger.cpp"
+  - "../../tests/CMakeLists.txt"
 Related_Milestone: "DOC-WEEKLY-2026-W49"
 ---
 
@@ -37,6 +41,7 @@ Production-usable shared utility behavior exists for observability, privacy proc
 
 ### Short-term (3-6 months)
 - [ ] expand targeted regressions for privacy, audit, and runtime helper edge cases (Target: Q4 2026)
+- [ ] **UTL-SAGA-LOG-01: Align SAGA logger producers, persisted format, and recovery helpers** (Target: v2.5.0). `HttpServer` owns a `SAGALogger`, but no production `logStep()` caller was found; `batch_interval` is checked only on event submission. Encrypted output is a batch wrapper plus separate signature metadata, while plaintext output is a JSON array; `SAGALogCompactor` and `SAGALogReplayer` expect top-level per-step objects and cannot process either emitted format. Disabled, oversized, and serialization-failing `logStep()` calls return without a typed failure result. Define one versioned persisted contract, a supported producer boundary, truthful interval/flush semantics, and failure behavior for partial multi-file writes before claiming compaction or replay recovery. Expose unavailable metadata/data, empty history, missing batch, hash failure, and signature failure as distinct outcomes; do not encode all of them as an empty list or `false`. Acceptance: round-trip and compact/replay encrypted and plaintext batches; inject failures between data and signature appends and verify restart reports unmatched records; cover disabled, oversized, malformed, idle-buffer, explicit-flush, unreadable-file, missing-batch, and tampered-batch outcomes. The dedicated CMake target currently checks absent `tests/saga/test_saga_logger.cpp`; register it against the existing `tests/test_saga_logger.cpp` and execute it.
 - [ ] improve operator-visible diagnostics for shared helper overload and fallback conditions (Target: Q4 2026)
 - [ ] tighten lifecycle and documentation around crypto and key-management helper contracts (Target: Q4 2026)
 

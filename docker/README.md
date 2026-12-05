@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2025-12-14"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-05"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -78,7 +78,7 @@ it does not copy the external Chimera sources into the build image.
 
 ### CI parity and optional multi-arch
 
-`release-docker-image.yml` now defaults to `linux/amd64` for faster, more reliable release-consumer builds.  
+`release-docker-image.yml` now defaults to `linux/amd64` for faster, more reliable release-consumer builds.
 To reproduce that path locally:
 
 ```bash
@@ -174,6 +174,18 @@ Ports `18765`, `8765`, `8529` and `5432` are not served by the container; older 
 | `/logs` | Audit logs (`audit.jsonl`, `retention_audit.jsonl`) of the published image |
 
 Settings precedence: **CLI flag > environment variable > config file > built-in default**.
+
+## Kubernetes operator boundary
+
+The operator in `operator/` manages a CRD, StatefulSet, headless Service,
+ConfigMap and PodDisruptionBudget. It is not yet proof of the Docker runtime
+contract or of live replication correctness. The operator currently uses
+different sample ports and a `/var/lib/themisdb` data mount than the documented
+published container contract; its generated `THEMISDB_*` environment variables
+and replication ConfigMap have no verified runtime consumer in the inspected
+source tree. Treat status/leader/lag values as reconciliation observations,
+not transport-measured quorum, until `OPERATOR-RUNTIME-01` and
+`OPERATOR-TOPOLOGY-01` are complete.
 
 | Setting | CLI | Environment | Config key |
 |---------|-----|-------------|-----------|

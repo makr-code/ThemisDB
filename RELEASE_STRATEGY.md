@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-03-15"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-05"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -791,6 +791,30 @@ For historical reassignment work, also verify:
 ## 11.4 Release Publishing Approval Gates (2026 Security Hardening)
 
 Regular GitHub release publication and the issue-driven registry paths are human-gated to prevent accidental publication of incomplete or problematic releases. Nightly GitHub prereleases and validated nightly Docker manifests follow the automated exception in §8. The mainline and registry gates use commands on their respective tracking issues. The registry wrappers additionally require their protected GitHub Environment approval. Manual or reusable WinGet dispatch remains separately controlled and defaults to prerelease opt-out and dry-run.
+
+### Edition and packaging readiness evidence
+
+The edition matrix is a build-time policy: REQUIRED features are forced ON in
+normal builds and can be reported as not forced ON in
+`THEMIS_CI_MODE=ON`. The CI mode is diagnostic compatibility behavior, not a
+release exception. An edition-labeled CI artifact therefore proves neither
+required runtime feature availability nor release readiness.
+
+Before release publication, the build and package evidence must match:
+
+- edition name and release branch;
+- effective CMake feature values, especially REQUIRED/FORBIDDEN features;
+- active profile and runtime capability report;
+- package edition and private-plugin exclusion set;
+- Windows OS-DLL/runtime validation and Linux/macOS payload contents;
+- root release documents and setup/helper artifacts;
+- checksums, signatures/SBOM evidence and human approval.
+
+Community and Minimal packages must exclude private plugin payloads; adding a
+private source or credential to these edition workflows is prohibited. A
+successful ZIP, CPack target or CI build alone is not publication evidence:
+the package must be validated against the declared edition, runtime layout and
+its explicit required/release-critical feature set.
 
 ### Flow Overview
 

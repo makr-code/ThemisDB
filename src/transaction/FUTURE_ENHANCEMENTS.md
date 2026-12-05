@@ -48,12 +48,17 @@
 - Improve observability for distributed transition timelines.
 
 ### SAGA and Compensation Hardening
-**Priority:** Medium
-**Target:** Q4 2026
+**Priority:** High
+**Target:** v3.0.0
 
-- Validate compensation idempotency under retry storms and partial remote failures.
-- Expand orchestration DAG and dependency-failure test coverage.
-- Harden manual intervention and recovery paths.
+- Establish the versioned journal, durable step outcomes, restart recovery, and
+  auditable operator-resolution contract in the [transaction roadmap](ROADMAP.md).
+- Replace synthetic quorum success with explicit verifier evidence; define
+  remote timeout/response-loss outcomes and retry identity.
+- Bound parallel DAG execution and make deadline/cancellation behavior explicit
+  for forward steps, retries, and compensation.
+- Register focused tests against the current orchestrator APIs before
+  reasserting historical AC-9/AC-10 completion claims.
 
 ### Throughput and Operations Hardening
 **Priority:** Medium

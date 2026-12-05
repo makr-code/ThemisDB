@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-17"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-05"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -37,6 +37,7 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
 - **Tier 1 Criticality:** Runtime-critical path; thread-safety and fail-closed guarantees are mandatory
 
 ## In Progress
+- [ ] **SVR-SAGA-AUDIT-01: Make SAGA audit batch HTTP outcomes truthful** (Target: v2.5.0). `HttpServer` constructs the `SAGALogger`/`SAGAApiHandler` and exposes batch list/detail/verify plus flush routes. Reads and verification use `requireAccess(..., "audit:read", ...)`; flush uses `requireAccess(..., "admin", ...)`. The handler returns error-shaped JSON for failures, but dispatch wraps every result in HTTP 200, including missing batches and flush errors. `listBatches()` maps an unreadable metadata file to an empty list; `verifyBatch()` maps missing/unavailable data to `false`, which the handler labels possible tampering. No production `SAGALogger::logStep()` producer was found, so this is not an active workflow event feed. Preserve the access gates; define explicit outcomes for unavailable logger/data, empty history, missing batch, actual hash/signature failure, and persistence/flush failure; either wire a supported event producer or clearly represent that no live event source exists. Acceptance: registered live HTTP tests exercise each route's success, empty/unavailable/error status, tampered-vs-missing distinction, and denied/allowed scope behavior; unit logger tests alone do not prove the route contract. Coordinate persisted-format and producer semantics with [UTL-SAGA-LOG-01](../utils/ROADMAP.md#short-term-3-6-months) and document the current contract in [API.md](API.md#saga-audit-batch-api).
 - [ ] **SVR-HTTP-BODY-LIMITS-01: Align HTTP parser and application body limits**
   (Target: DOC-WEEKLY-2026-W49). The HTTP/1 session buffers the complete Beast
   request before route-level body/header checks; the parser's lower default
@@ -330,6 +331,32 @@ phase and assert that every acquired worker/provider/service is stopped,
 joined, finalized and released in reverse dependency order before `main`
 returns; no callback may access RocksDB, HSM or handlers after teardown,
 and storage closes exactly once.
+
+### Host readiness and transport startup
+
+- [ ] **P0: Make host readiness aggregate transport and startup outcomes (SVR-HOST-READY-01)**
+  (Target: v2.5.0). `main_server.cpp` starts HTTP and optional gRPC separately,
+  constructs retention/repair/module/concerns components, and then prints a
+  process-wide ready banner regardless of which optional or degraded startup
+  domains returned errors. `startGrpcServer()` reports failure for listen,
+  credential/TLS/mTLS and port/start errors, but the caller ignores the result;
+  repair and ConcernsContext failures are logged while startup continues.
+  Define a host-owned startup/readiness state with explicit required,
+  optional/degraded and unavailable classifications. Required failures must
+  block ready state and return a truthful startup failure; explicitly
+  permitted degraded modes must list omitted capabilities and keep
+  `--allow-degraded-build`/edition/build-profile policy fail-closed. Readiness
+  must not be inferred from HTTP listener success alone or from endpoint
+  registration; aggregate actual listener/service/worker/provider startup
+  outcomes and expose a stable operator-visible status. Acceptance:
+  deterministic tests for HTTP-only, gRPC-only, both transports, gRPC TLS
+  failure, bind/listen failure, repair initialization failure,
+  ConcernsContext construction failure, HSM startup failure and explicit
+  degraded builds. Assert startup exit, ready banner/health status,
+  advertised capability inventory and no “all transports ready” claim when
+  a required transport is unavailable. Coordinate normal and partial teardown
+  with `SVR-LIFE-01`, `P1: Unwind server resources on partial startup failure`,
+  and the HTTP/gRPC health and transport contracts.
 
 - [ ] **P0: Align PITR HTTP preview, selection and restore outcomes**
   (Target: v2.5.0). When CDC dependencies initialize, HTTP dispatches to
@@ -778,6 +805,18 @@ and storage closes exactly once.
   exposing sensitive backend details. Verify direct handler and real HTTP
   dispatch using present, absent and injected-error cases; preserve access
   checks and existing successful response shape.
+- [ ] **P0: Preserve MVCC read failures through HTTP** (Target: v2.5.0).
+  `MvccApiHandler` maps `nullopt` from `MVCCStore::getLatest()` and
+  `getAtTimestamp()` to 404, but those optional results can also represent
+  iterator creation/read failures. `getAtTimestamp()` does not inspect
+  iterator status after seeking. Consume a checked MVCC read contract and
+  return 404 only for a confirmed missing version; map storage failures to an
+  explicit server error without exposing backend details. Coordinate with the
+  [storage failure-identity task](../storage/ROADMAP.md).
+  Acceptance: direct handler and real HTTP tests distinguish a missing
+  version from iterator-creation and read failures for latest and timestamp
+  reads, while preserving snapshot timestamp semantics and successful response
+  shape.
 - [ ] **P0: Prevent indirect raw entity access through MCP graph tools**
   (Target: v2.5.0). The default `kg_node_properties` registration remains
   after network MCP removes `get_entity`; it calls `toolGetEntity` using the
@@ -1527,4 +1566,3 @@ See [`../../ROADMAP.md`](../../ROADMAP.md) for the full wave model and exit crit
   - Delivered: `benchmarks/server/bench_server_dedicated_gates.cpp` SRV-BM-01..04
 - [x] Operator-critical paths have diagnostics, alerts, and runbooks (Target: Q1 2027)
   - Delivered: `docs/operability/RUNBOOK_SERVER_CORE.md`
-                                    

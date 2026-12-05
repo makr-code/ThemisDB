@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -67,7 +67,7 @@ readiness is implied. Target timing requires maintainer approval.
 
 These refine the existing Wave 2 recovery work, not new release evidence.
 Current behavior and caller limits are traced in
-[source-traced update lifecycle](ARCHITECTURE.md#source-traced-update-lifecycle-2026-11-30).
+[source-traced update lifecycle](ARCHITECTURE.md#source-traced-update-lifecycle-2026-12-04).
 Owners below are responsible roles, not named assignees; any public v2.x
 contract change needs separate compatibility review.
 
@@ -76,12 +76,18 @@ contract change needs separate compatibility review.
   `manifest_database.h`, `tests/test_manifest_database_file_deletion.cpp`.
   Invariant: publishing a nonempty `ReleaseManifest{version,files[]}` must
   terminate and report whether manifest and `path:version` file records were
-  committed; currently the manifest Put precedes recursive acquisition of the
-  same `cf_mutex_`. Remove nested locking and define consistent batch/failure
-  semantics, without inventing a new global abstraction. Test empty and
-  multi-file manifests, concurrent readers/writers, injected Put failure and
-  retry/reopen after interruption; assert the returned result and visible
-  RocksDB records, not just absence of a deadlock.
+  committed. Currently the manifest is written with a direct
+  `getRawDB()->Put(rocksdb::WriteOptions())` before `storeFile` attempts to
+  reacquire the same non-recursive `cf_mutex_`; this can block after the
+  manifest has already been stored. The direct write also bypasses
+  `RocksDBWrapper`'s configured write options. If a file write reports failure,
+  the parent logs a warning and can still return true, so the result does not
+  describe complete publication. Remove nested locking and define a single
+  atomic publication outcome using an explicit write policy; do not invent a
+  new global abstraction. Test empty and multi-file manifests, concurrent
+  readers/writers, failure at the manifest and each file write, and retry/reopen
+  after interruption. Assert the returned result and visible RocksDB records,
+  including that no partial state is reported as complete.
 - [ ] **ULF-2 — exact selection and staged-byte identity** (Target: v2.5.0
   Wave 2). Owner: updates maintainer with release/package and deployment
   owners. Files: `release_manifest.cpp`, `hot_reload_engine.cpp`, their

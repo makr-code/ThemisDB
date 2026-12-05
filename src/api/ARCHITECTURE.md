@@ -91,6 +91,13 @@ The inspected [`ThemisDBService`](../../proto/themisdb.proto) and
 a full-schema RPC equivalent to HTTP/MCP `SchemaManager::toJSON()`. This does
 not rule out other host-registered services or indirect query paths; see the
 [transport inventory](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md#schema-across-rpc-and-wire).
+`ThemisCoreService` declares transaction lifecycle methods and has a
+`ThemisCoreServiceImpl`, but the inspected `main_server` registers only the WAL
+and `ThemisDBService` instances; no production registration of the core
+service was found. The transaction request fields in that proto therefore
+describe a component contract, not an available endpoint. Its transaction-ID
+handling and the outbound distributed bridge are tracked in the
+[transaction roadmap](../transaction/ROADMAP.md).
 
 ## Components and public interfaces
 
@@ -227,13 +234,37 @@ contracts are tracked in [transaction ROADMAP](../transaction/ROADMAP.md) and
 [API ROADMAP](ROADMAP.md).
 
 The built-in host registers `ThemisDBGrpcService` with only the database and
-transaction manager. CRUD methods ignore their `grpc::ServerContext`; the
-service has no injected `AuthMiddleware` or principal-to-policy mapping. Host
-TLS/mTLS configuration protects the transport but does not itself authorize a
-collection, tenant, or operation. The proto document request carries collection,
-key, body and optional transaction ID, not a trusted tenant/principal. Do not
-infer application authorization from an encrypted channel or a client-supplied
-metadata value.
+transaction manager. Document CRUD, `BatchRead`, and `BatchWrite` ignore their
+`grpc::ServerContext`; the service has no injected `AuthMiddleware` or
+principal-to-policy mapping. Host TLS/mTLS configuration protects the transport
+but does not itself authorize a collection, tenant, or operation. The proto
+document request carries collection, key, body and optional transaction ID,
+not a trusted tenant/principal. Do not infer application authorization from an
+encrypted channel or a client-supplied metadata value.
+
+The batch handlers cap item/key counts at 10,000, and the host permits gRPC
+messages up to 100 MiB in each direction. These independent ceilings do not
+provide an application-level aggregate byte/work budget below the transport
+message ceiling. `BatchRead` builds the complete response before serialization;
+`BatchWrite` runs its item loops without polling cancellation or deadline. A
+client stop can therefore leave a non-transactional batch partially applied,
+while a transactional batch may continue staging work until it finishes or
+hits an item error. The inspected gRPC cancellation tests cover query/search
+methods, not CRUD or batch operations. Bound bytes/work and define
+cancellation/finalization semantics before treating these methods as
+cancellation-aware.
+
+`ThemisDBGrpcServiceFactory` can inject `IQueryEngine` and `IVectorIndex`, but
+the inspected `main_server` composition does not use it and instead constructs
+the service with only RocksDB and the transaction manager. Consequently the
+registered default service has no query or vector provider: `ExecuteAQL`,
+`StreamAQL`, `VectorSearch`, `FilteredVectorSearch`, and `FullTextSearch`
+return `UNIMPLEMENTED`; `HybridSearch` also returns `UNIMPLEMENTED` when both
+providers are absent. A factory API and direct factory tests establish a
+construction option, not production dependency wiring. The API roadmap tracks
+the provider/capability matrix, while the
+[server roadmap](../server/ROADMAP.md#in-progress) tracks host AQL authorization
+and end-to-end execution.
 
 Non-transactional gRPC create/update/delete use `collection/key` directly on
 `RocksDBWrapper`; they do not call `SecondaryIndexManager` or the observed CDC

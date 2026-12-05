@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -23,7 +23,7 @@ Exact model backend not verifiable from final document text alone.
 **Canonical implementation enhancements:** [`../../src/transaction/FUTURE_ENHANCEMENTS.md`](../../src/transaction/FUTURE_ENHANCEMENTS.md)
 **Last Updated:** 2026-10-31
 **Source level:** 1 · **SOT domain:** api-contract
-**Canonical references:** `include/transaction/transaction_manager.h`, `include/transaction/distributed_transaction_manager.h`, `include/transaction/transaction_coordinator.h`. **Related issue:** #7390.
+**Canonical references:** `include/transaction/transaction_manager.h`, `include/transaction/distributed_transaction_manager.h`, `include/transaction/transaction_coordinator.h`, `include/transaction/saga.h`, `include/transaction/saga_orchestrator.h`, `include/transaction/distributed_saga.h`, and `src/transaction/ROADMAP.md`. **Related issue:** #7390.
 
 ---
 
@@ -69,10 +69,10 @@ Planned enhancements to the **public header contract** in `include/transaction/`
 ### Medium-Term (Q4 2026)
 
 - `optimistic_lock_manager.h` — proposed OCC-based validation-phase locking for read-heavy workloads; any interoperability contract depends on a future manager interface and is not currently established.
-- `saga_checkpoint.h` — durable saga checkpoint interface for pause/resume of long-running distributed sagas spanning multiple Raft epochs.
+- `saga_checkpoint.h` — proposal only; no such header or durable checkpoint contract is currently established. Any pause/resume API for distributed SAGAs must first satisfy the durable journal, unknown-outcome, and recovery acceptance criteria in `src/transaction/ROADMAP.md`.
 - Harden `in_doubt_recovery_coordinator.h` for multi-region partitions: add `recoverFromPartition(RegionId)` method.
 
 ### Long-Term
 
 - Unified optimistic+pessimistic hybrid lock manager that selects strategy per-table based on observed contention history.
-- Streaming saga compensations: extend `DistributedSaga` to stream partial compensation results back to the client as a `ResultStream`.
+- Streaming saga compensation results from `DistributedSagaCoordinator` as a `ResultStream`; define the unknown/partial outcome contract and transport owner before adding an API.

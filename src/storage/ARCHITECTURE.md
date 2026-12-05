@@ -14,13 +14,25 @@ Canonical_References:
   - "README.md"
   - "API.md"
   - "../../include/storage/storage_engine.h"
+  - "../../include/core/storage_initialization.h"
   - "../../include/storage/rocksdb_wrapper.h"
   - "../../include/storage/key_schema.h"
   - "../../include/storage/mvcc_store.h"
+  - "../../include/storage/history_manager.h"
+  - "../../include/storage/hlc.h"
+  - "../../include/transaction/transaction_manager.h"
   - "../main_server.cpp"
   - "../../include/storage/wal_storage.h"
   - "storage_engine.cpp"
   - "mvcc_store.cpp"
+  - "history_manager.cpp"
+  - "hlc.cpp"
+  - "../transaction/transaction_manager.cpp"
+  - "../transaction/ARCHITECTURE.md"
+  - "../transaction/ROADMAP.md"
+  - "../../tests/test_mvcc_history.cpp"
+  - "../server/http_server.cpp"
+  - "../server/mvcc_api_handler.cpp"
   - "wal_storage.cpp"
   - "pitr_manager.cpp"
 Related_Issue: "#7167 (closes #7091)"
@@ -62,6 +74,26 @@ pass-through layers; see [ROADMAP.md](ROADMAP.md) and the
 
 `WALStorage` is a storage log interface; it should not be conflated with RocksDB's internal write-ahead logging.
 
+`StorageEngine` provides generic key/value CRUD and callback-based scans.
+`put`, `get`, and `del` forward to `RocksDBWrapper`; `scanPredicate` invokes
+the caller-supplied predicate. The injected evaluator is used only by the
+explicit `apply_filter()` helper, and encryption only by explicit
+`encrypt_field()` / `decrypt_field()` calls. None of these helpers is wired
+into CRUD or scans. `key_provider_` and `index_manager_` are stored and checked
+at construction, but the current implementation does not call either
+collaborator during a storage operation. In particular, CRUD does not
+automatically encrypt values, update indexes, or apply filters.
+
+`StorageEngine::createDefault()` and
+`StorageEngineBuilder::standard()` (declared in
+[`storage_initialization.h`](../../include/core/storage_initialization.h))
+use the same four default factories and the same `StorageEngine` constructor.
+They are overlapping construction entry points, not duplicate default
+implementations. Their default encryption, key-provider, and index-manager
+implementations reject production mode; the default evaluator also rejects
+non-empty expressions rather than silently accepting them. These defaults
+are therefore not a production composition.
+
 `PITRManager` attempts reverse replay of changefeed events through direct
 storage writes; it does not currently establish an atomic primary/index
 restore or a real backup through its metadata tag. Its external-lock
@@ -84,6 +116,47 @@ establish all guarantees advertised by the API. See the
 4. Backup/PITR, blob placement, tiering, and compaction are separate storage operations. `PITRManager` is constructed with RocksDB, changefeed, and transaction snapshot-manager dependencies.
 
 See [`storage_engine.cpp`](storage_engine.cpp), [`mvcc_store.cpp`](mvcc_store.cpp), [`wal_storage.cpp`](wal_storage.cpp), and [`pitr_manager.cpp`](pitr_manager.cpp).
+
+`MVCCStore` encodes versions as `<base_key>\0<8-byte-HLC>` without a
+dedicated keyspace prefix. Full-keyspace discovery in `scanBaseKeys()`,
+`gcAllBefore()`, and snapshot export recognizes a candidate version by the
+NUL byte at offset `size - 9`; an unrelated RocksDB key with that shape can
+therefore be exposed as MVCC data or selected for deletion by GC. `put()`
+also accepts an empty base key, while snapshot export rejects one.
+
+The optional clock passed to `MVCCStore` is created independently when omitted.
+`HybridLogicalClock` guarantees monotonicity per instance, not uniqueness
+across instances; separate stores sharing a wrapper can assign the same
+timestamp to the same logical key, which maps to the same RocksDB key and can
+overwrite a version. The inspected HTTP composition shares one clock with its
+MVCC store, but that does not establish a wrapper-wide invariant for other
+constructors or consumers. Namespace, clock ownership, and migration
+requirements are tracked in the storage roadmap.
+
+`HistoryManager` is a separate transaction-enlisted history path. It writes
+`hist:<base_key>\0<8-byte-HLC>` records through the caller's RocksDB
+transaction, while `MVCCStore` writes `<base_key>\0<8-byte-HLC>` versions;
+neither path mirrors or reads the other's records. `TransactionManager` only
+stages these history records when its optional `HistoryManager*` is set.
+Repository production sources do not call `setHistoryManager()`; the setter
+appears in tests, while the HTTP MVCC composition uses its separate
+`MVCCStore`. Consequently, the HTTP MVCC path does not establish history for
+transaction-managed entity writes. The transaction roadmap tracks the
+production ownership, timestamp, and availability decision.
+Configured history reads also have a lossy error contract:
+`getAtTimestamp()` returns `nullopt` if iterator creation fails and does not
+inspect iterator status after seeking; `listVersions()` ignores the
+log-only `scanPrefix()` outcome and skips records that fail deserialization.
+Callers therefore cannot reliably distinguish absent history from backend or
+record-integrity failures; this is included in the storage failure-identity
+roadmap item.
+`ConflictManager` stores `conflict:` and `conflictset:` artifacts separately
+from version history. Its write methods return generated IDs without checking
+the underlying `put()` result, while point reads collapse storage errors into
+absence and list reads use the log-only prefix scan while skipping malformed
+records. The transaction commit path currently treats the returned set ID as
+evidence that diagnostics were persisted; the storage and transaction
+roadmaps track checked outcomes and partial persistence semantics.
 
 ### Core-to-client boundary: current and target
 
@@ -121,8 +194,15 @@ closed database, missing key and RocksDB read failure into `false` or
 `nullopt`; `getWithStatus` distinguishes an absent key from an error and
 holds an operation guard. `StorageEngine::get` currently uses the boolean
 overload and maps every false result to not-found. Raw `getRawDB()`/`getDB()`
-access also allows consumers to bypass wrapper-level hooks. These are current
-boundaries, not guarantees that all consumers share a single contract.
+access also allows consumers to bypass wrapper-level hooks. These accessors
+return `db_.get()` without an `OperationGuard`; `close()` drains only guarded
+wrapper operations, so callers using the raw pointer must serialize its use
+with close and wrapper destruction. For example,
+`updates::ManifestDatabase` performs direct RocksDB reads and writes with
+fresh `rocksdb::WriteOptions`, bypassing the wrapper's configured write
+options. `HttpServer` also passes the raw handle to cache, CDC and LLM
+components. These are distinct lifetime and write-policy boundaries, not
+proof that every consumer has the same contract or shutdown ordering.
 
 The target is one explicit outcome contract for each supported read and write
 path, with clear owner/lifetime, synchronization, durability and raw-handle
@@ -138,6 +218,17 @@ so successful commit alone does not establish power-loss durability. The
 explicit durable constructor enables synchronous WAL for its own transaction;
 the separate replication WAL does not automatically make a RocksDB commit
 durable or replicated.
+
+The wrapper exposes `Config::enable_wal` and the `wal_enabled` compatibility
+field, but its write-option setup does not read either value:
+`WriteOptions::disableWAL` is assigned from `disable_wal_for_benchmark`.
+Consequently, setting `enable_wal=false` does not disable RocksDB's internal
+WAL through this wrapper, while setting the benchmark flag can disable it even
+when `enable_wal` remains true. `RocksDBWrapper::getConfig()` returns the
+configured struct, and the server discovery response reports that configured
+`enable_wal` value rather than the effective write option. Treat this field and
+discovery value as requested configuration, not evidence of effective WAL
+behavior.
 
 The `themis_server` bootstrap in [`main_server.cpp`](../main_server.cpp) is a
 separate production path: it loads an explicit `--config`/`THEMIS_CONFIG` file

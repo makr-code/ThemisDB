@@ -1,5 +1,17 @@
 > **Roadmap-Hinweis:** Vage Bullets ohne Akzeptanzkriterien in Checkbox-Tasks überführen. Format: `- [ ] <Task> (Target: <Q/Jahr>)`.
 
+**Author:** ThemisDB Contributors
+**Created:** 2026-09-30
+**Last Updated:** 2026-12-05
+**Status:** active
+**AI_Used:** true
+**AI_Models:** unknown
+**AI_Contributor:** GitHub Copilot
+**Human_Review:** false
+**Human_Author:** ThemisDB Contributors
+
+> Exact model backend not verifiable from final document text alone.
+
 <!-- Status: current | generated: 2026-09-30 | source: recursive src/*/ROADMAP.md + module deep-dive + sprint backlog -->
 <!-- Use this file as the master backlog for GitHub Issue creation. -->
 <!-- Each item row maps directly to one GitHub Issue. -->
@@ -38,6 +50,17 @@
     directory as a separate implementation.
 
 ### Immediate continuation track (next updates)
+- [ ] Close source-backed provider/consumer wiring gaps using the master matrix
+  [PROVIDER_CONSUMER_WIRING_GAPS.md](PROVIDER_CONSUMER_WIRING_GAPS.md). First
+  close the broken host chains `WR-02` gRPC AQL, `WR-04` SAGA production,
+  `WR-16` operator runtime mapping, then isolate durable-data chains
+  `WR-05` history/conflict, `WR-06` CDC and `WR-08` metadata. Each item must
+  record host construction, typed injection, activation/build gate, caller
+  authorization, lifetime/shutdown and executed integration evidence.
+- [ ] Convert the remaining `WR-01`–`WR-16` entries into one issue per gap
+  using the matrix's issue packet fields. Do not merge separate trust,
+  authorization, lifetime and transport decisions into one generic
+  provider/consumer wrapper task.
 - [~] Resolve source traceability: `vector_search` now maps to the shared
   `index` runtime, tests, and benchmarks; retain missing evidence and maintainer
   sign-off as open gates. Complete the `llm_streaming` classification separately

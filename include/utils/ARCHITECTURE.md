@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -46,9 +46,16 @@ For runtime composition and implementation internals see:
 | `logger.h` | `Logger` | Structured application logger |
 | `logger_impl.h` | `LoggerImpl` | Logger backend implementation |
 | `tracing.h` | `Tracer`, `Span`, `SamplingStrategy` | Optional OpenTelemetry tracing and span sampling |
-| `saga_logger.h` | `SagaLogger` | Saga transaction event logger |
+| `saga_logger.h` | `SAGALogger`, `SAGALogCompactor`, `SAGALogReplayer` | Buffered signed SAGA batches plus separate compaction/replay helpers; persisted-format compatibility is not established |
 | `audit_logger.h` | `AuditLogger` | Security/compliance audit logger |
 | `pii_redacting_sink.h` | `PIIRedactingSink` | PII-redacting log sink |
+
+`SAGALogger::listBatches()` currently returns an empty list when its signature
+metadata file cannot be opened, and `verifyBatch()` returns `false` for missing
+or unavailable records as well as invalid hashes/signatures. The bool/list
+results do not identify the failure cause; the implementation roadmap tracks
+the required typed outcomes and format alignment.
+
 ### 2.2 Hashing and Checksums
 
 | Header | Public Type | Purpose |

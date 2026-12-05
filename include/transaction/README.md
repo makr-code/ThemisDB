@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -12,7 +12,7 @@ Human_Author: "ThemisDB Contributors"
 
 Exact model backend not verifiable from final document text alone.
 
-Source level: 1; SOT domain: api-contract. Canonical references: `transaction_manager.h`, `isolation_level.h`, `lock_manager.h`, `distributed_transaction_manager.h`, `transaction_coordinator.h`, `saga.h`, `snapshot_manager.h`, `branch_manager.h`, `merge_engine.h`, `tests/transaction/CMakeLists.txt`, `benchmarks/transaction/CMakeLists.txt`, `cmake/ModularBuild.cmake`, and `cmake/CMakeLists.txt`. Related issue: #7390.
+Source level: 1; SOT domain: api-contract. Canonical references: `transaction_manager.h`, `isolation_level.h`, `lock_manager.h`, `distributed_transaction_manager.h`, `transaction_coordinator.h`, `saga.h`, `saga_orchestrator.h`, `distributed_saga.h`, `saga_plugin_bridge.h`, `snapshot_manager.h`, `branch_manager.h`, `merge_engine.h`, `src/transaction/saga_orchestrator.cpp`, `src/transaction/distributed_saga.cpp`, `tests/transaction/CMakeLists.txt`, `benchmarks/transaction/CMakeLists.txt`, `cmake/ModularBuild.cmake`, and `cmake/CMakeLists.txt`. Related issue: #7390.
 
 # ThemisDB Transaction Module - Header Files
 
@@ -40,10 +40,12 @@ txn_mgr.commitTransaction(txn_id);
 ```
 
 ### saga.h
-Local SAGA compensation callbacks; this type does not itself coordinate remote services.
+Stores and invokes in-memory local compensation callbacks. It is not a durable
+workflow journal, a remote coordinator, or a guarantee that external effects
+were successfully reversed.
 
 **Key Classes:**
-- `Saga` - SAGA coordinator
+- `Saga` - Compensation callback collection
 - `Step` - Single operation with compensation
 - `CompensatingAction` - Undo function type
 
@@ -52,8 +54,8 @@ Local SAGA compensation callbacks; this type does not itself coordinate remote s
 #include "transaction/saga.h"
 
 themis::Saga saga;
-
-saga.compensate();  // invokes registered compensation callbacks
+saga.addStep("reserve_inventory", [&]() { releaseInventory(); });
+saga.compensate();  // attempts callbacks; inspect outcome separately
 ```
 
 ### snapshot_manager.h
@@ -126,12 +128,12 @@ if (!result.success) {
 |---|---|---|
 | `crash_recovery_manager.h` | `CrashRecoveryManager` | WAL-based crash recovery and redo/undo |
 | `deadlock_predictor.h` | `DeadlockPredictor` | Wait-for graph analysis and deadlock detection |
-| `distributed_saga.h` | `DistributedSaga`, `DistributedStep` | Multi-node SAGA coordination |
+| `distributed_saga.h` | `DistributedSagaCoordinator`, `DistributedSagaDefinition`, `RemoteStep` | Separate DAG coordinator; remote steps use an injected executor, not a built-in RPC transport or restart-recovery guarantee |
 | `distributed_transaction_manager.h` | `DistributedTransactionManager` | Participant-based distributed 2PC coordinator |
 | `global_transaction_manager.h` | `GlobalTransactionManager` | Cross-shard global transaction ID management |
 | `isolation_level.h` | `IsolationLevel` | Isolation level enum definitions |
 | `lock_manager.h` | `LockManager`, `LockType`, `LockStatus` | Lock acquisition, release, waiting, and 2PL status |
-| `saga_orchestrator.h` | `SagaOrchestrator` | Choreography-based SAGA orchestration |
+| `saga_orchestrator.h` | `SAGAOrchestrator`, `SAGADefinition` | Standalone in-process DAG execution with caller-supplied callbacks; optional journal is not read for restart recovery |
 | `transaction_auditor.h` | `TransactionAuditor` | Audit trail recording for compliance |
 | `transaction_batcher.h` | `TransactionBatcher` | Micro-batching for throughput optimisation |
 | `transaction_semantic_advisor.h` | `TransactionSemanticAdvisor` | Semantic batch-affinity (shared-entity grouping) and conflict-probability hints for pending transactions |
@@ -240,9 +242,18 @@ saga.addStep("inventory", []() { releaseInventory(); });
 chargePayment();
 saga.addStep("payment", []() { refundPayment(); });
 
-// Auto-compensate on failure
+// Finalize local RocksDB state; external compensation has a separate outcome
 txn.commit();
 ```
+
+This example registers caller-owned callbacks on the local transaction `Saga`;
+it does not persist a workflow or enlist external operations in RocksDB.
+`SAGAOrchestrator` and `DistributedSagaCoordinator` are separate APIs and are
+not automatically connected to this transaction.
+
+`rollbackToSavepoint()` restores local transaction state but does not execute
+or discard registered Saga callbacks; callbacks remain for transaction-level
+rollback. This does not atomically coordinate or reverse external effects.
 
 ### Snapshot Management
 ```cpp
@@ -386,7 +397,7 @@ void transfer(int from, int to, int amount) {
 
 ## Runtime Behavior, Errors, and Limits
 
-- **Commit:** the transaction wrapper commits its underlying RocksDB transaction; it invokes saga compensation on timeout or commit failure. Do not generalize this to external side effects.
+- **Commit:** the transaction wrapper commits its underlying RocksDB transaction; it may invoke registered local Saga callbacks on timeout or commit failure. This does not establish rollback of external effects, durable SAGA recovery, or compensation success.
 - **Isolation:** `READ_UNCOMMITTED`, `READ_COMMITTED`, `REPEATABLE_READ` (legacy `Snapshot` alias), and `SERIALIZABLE` are declared in `IsolationLevel`.
 - **Error reporting:** write and commit APIs return `TransactionManager::Status` (`ok`, `message`, optional conflict metadata).
 - **Recommended numeric limits:** no source-backed transaction-size limit is established here. TODO: link a measured benchmark/release target before stating one.
@@ -418,11 +429,9 @@ txn.commit();
 ## Build Integration
 
 ### CMake
-```cmake
-# Modular builds declare `themis_transaction` in `cmake/ModularBuild.cmake`.
-# No `themis::transaction` alias was found; monolithic source integration is
-# defined in `cmake/CMakeLists.txt`.
-```
+Modular builds declare `themis_transaction` in `cmake/ModularBuild.cmake`.
+No `themis::transaction` alias was found; monolithic source integration is
+defined in `cmake/CMakeLists.txt`.
 
 ### Include Paths
 ```cpp

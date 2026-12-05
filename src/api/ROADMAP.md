@@ -37,13 +37,33 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
   [server implementation plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md):
   inventory transport-specific exposure and errors, propagate trusted
   principal/tenant, deadline and cancellation context across the selected
-  operation. For built-in gRPC, include document CRUD and `BatchWrite`
-  cancellation/deadline propagation; enabled-transport tests must assert both
-  the RPC response and resulting storage/transaction outcome. Verify policy
+  operation. For built-in gRPC, document CRUD, `BatchRead` and `BatchWrite`
+  currently ignore `ServerContext`; the batch item cap (10,000) and host
+  message caps (100 MiB each direction) do not provide an application-level
+  aggregate byte/work budget below the transport ceiling or prevent full
+  response materialization. Add byte/work limits and define whether
+  cancellation stops before mutation, permits a partial non-transactional
+  result, or triggers confirmed rollback for transactional work. Enabled-
+  transport tests must assert both RPC response and resulting storage/
+  transaction outcome, including a stop during multi-item work and an
+  indeterminate rollback. The inspected cancellation suites cover query/search,
+  not CRUD or batch methods. Verify policy
   parity and protocol-specific behavior on real enabled transports, including
   built-in gRPC and its distinct plugin-hosted RPC counterpart. Existing
   optional or unwired adapters must remain explicitly unavailable until their
-  own gates pass.
+  own gates pass. For built-in gRPC, `ThemisDBGrpcServiceFactory` supports
+  injecting `IQueryEngine` and `IVectorIndex`, but `main_server` bypasses it
+  and constructs the registered service with only RocksDB and the transaction
+  manager. As a result, AQL, vector, filtered-vector and full-text methods
+  return `UNIMPLEMENTED`, and hybrid search is unavailable when both query
+  providers are absent. Wire the intended provider set through the actual host
+  composition or report those capabilities as unavailable; factory existence
+  and direct service tests are not runtime evidence. Acceptance: exercise each
+  advertised method through an enabled host/listener with real RocksDB,
+  assert provider-absent status behavior, returned rows/hits and backend
+  failures, and cover deadline/cancellation and authorization without storage
+  access on denial. Coordinate AQL authorization and host execution evidence
+  with [server roadmap](../server/ROADMAP.md#in-progress).
 - [ ] **P1: Make GraphQL AQL provider, schema/runtime contract, and result semantics explicit (API-FUNC-01)**
   (Target: DOC-WEEKLY-2026-W49; proposed release impact: v2.5.0).
   - **Scope / files:** `src/server/http_server.cpp`,

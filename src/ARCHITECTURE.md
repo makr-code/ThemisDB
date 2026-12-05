@@ -1,9 +1,16 @@
 # Architecture - Source Root
 
-**Author:** ThemisDB Contributors  
-**Created:** 2026-07-28  
-**Last Updated:** 2026-12-01
+**Author:** ThemisDB Contributors
+**Created:** 2026-07-28
+**Last Updated:** 2026-12-05
 **Status:** active
+**AI_Used:** true
+**AI_Models:** unknown
+**AI_Contributor:** GitHub Copilot
+**Human_Review:** false
+**Human_Author:** ThemisDB Contributors
+
+> Exact model backend not verifiable from final document text alone.
 
 <!-- Status: current | validated: 2026-09-09 -->
 <!-- Links: README.md · ROADMAP.md · FUTURE_ENHANCEMENTS.md -->
@@ -37,6 +44,22 @@ The root of src is a documentation and aggregation boundary above individual mod
 - module-local docs remain the source of truth for feature-local behavior.
 - inventory and aggregation docs must be regenerated when root or module summaries materially change.
 - repository-wide cross-module runtime review should combine MODULE_FUNCTION_USAGE_MAP with the dedicated architecture overlays in `../docs/architecture/`.
+
+## Cross-module provider / consumer wiring
+
+The source-wide wiring inventory is maintained in
+[PROVIDER_CONSUMER_WIRING_GAPS.md](PROVIDER_CONSUMER_WIRING_GAPS.md). It
+distinguishes implemented providers, implemented consumers and verified
+production wiring. A source declaration or passing unit test is not evidence
+of host injection or transport activation.
+
+Current high-risk examples include gRPC AQL engine injection, SAGA event
+production and HTTP outcome mapping, PostgreSQL host composition, CDC Kafka
+and materialized-view lifetime, execution primitive request submission,
+metadata and AQL host consumers, observability producers, plugin lifecycle
+ownership and Kubernetes runtime mapping. Module-local roadmaps own the
+implementation work; this aggregate map owns the cross-module dependency and
+acceptance boundaries.
 
 ## Sourcecode Verification (Scope: src/<root>/architecture)
 

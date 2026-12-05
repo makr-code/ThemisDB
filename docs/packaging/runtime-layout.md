@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-04-26"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-05"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -37,6 +37,15 @@ Diese Datei ist die zentrale Definition der Laufzeitumgebung fuer Packaging und 
 5. Einstiegsdokumente (`README.md`, `CHANGELOG.md`, `SETUP.md`, usw.) muessen im Paket-Root vorhanden sein.
 6. `scripts/setup-runtime-env.ps1` ist das Standard-Setup-Tool fuer Windows-Laufzeitvariablen.
 7. Runtime-Install, ZIP-Staging und CPack-Quellarchive schliessen den getrackten `plugins/themisdb_llm_wiki/`-Quellbaum in Community-/Minimal-Paketen aus; andere Editionen behalten ihr bisheriges Verhalten.
+
+Edition-Feature-Faehigkeiten und Packaging sind getrennte Evidenzebenen:
+`THEMIS_CI_MODE=ON` entspannt REQUIRED-Edition-Features fuer CI-Kompatibilitaet
+und darf nicht als Release-Nachweis fuer eine fehlende REQUIRED-Funktion
+interpretiert werden. Release-Artefakte muessen Edition, effektive
+CMake-Featurewerte, aktive Runtime-Capabilities und privaten
+Plugin-Ausschluss gemeinsam dokumentieren. Ein erfolgreich erzeugtes ZIP
+oder CPack-Artefakt beweist weder Serverstart noch die Verfuegbarkeit
+editionspflichtiger Laufzeitfunktionen.
 
 ## Schalter fuer Test-/Benchmark-Deploy
 

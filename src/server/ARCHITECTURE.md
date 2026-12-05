@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-05"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -26,9 +26,14 @@ Canonical_References:
   - "../../include/server/mcp_server.h"
   - "../../include/server/postgres_session.h"
   - "../../include/server/vector_api_handler.h"
+  - "../../include/server/mvcc_api_handler.h"
+  - "../../include/server/saga_api_handler.h"
+  - "../../include/utils/saga_logger.h"
+  - "../../tests/test_saga_logger.cpp"
   - "../../include/themis/base/hot_reload_manager.h"
   - "../../src/main_server.cpp"
   - "../../src/server/entity_api_handler.cpp"
+  - "../../src/server/mvcc_api_handler.cpp"
   - "../../src/server/chunked_response_writer.cpp"
   - "../../src/server/mcp_server.cpp"
   - "../../src/server/postgres_session.cpp"
@@ -52,6 +57,8 @@ Canonical_References:
   - "../../src/server/llm_api_handler.cpp"
   - "../../src/server/query_api_handler.cpp"
   - "../../src/server/continuous_query_api_handler.cpp"
+  - "../../src/server/saga_api_handler.cpp"
+  - "../../src/utils/saga_logger.cpp"
   - "../../src/server/changefeed_api_handler.cpp"
   - "../../tests/chaos/test_chaos_network.cpp"
   - "../../tests/network/test_http2_protocol.cpp"
@@ -218,6 +225,18 @@ JSON only. Define a trusted principal path before publishing audit or
 permission tools; do not turn `token_validate` into an unrestricted token
 oracle. No provider was found for `security_scan_status`. Track this boundary in
 [SVR-MCP-SEC-01](ROADMAP.md#mid-term-6-12-months).
+
+The SAGA audit batch routes are separate from saga execution. `HttpServer`
+constructs `SAGALogger` and `SAGAApiHandler`; batch list/detail/verify calls
+pass through `requireAccess` with `audit:read`, while flush uses `admin`.
+However, no production call site for `SAGALogger::logStep()` was found, so
+repository workflows do not feed this host-owned logger. Handler errors are
+serialized into JSON but the route dispatch wraps each result in HTTP 200,
+including not-found and flush-failure responses. The format and producer gap
+is tracked by [UTL-SAGA-LOG-01](../utils/ROADMAP.md#short-term-3-6-months);
+route status and ingress evidence are tracked by
+[SVR-SAGA-AUDIT-01](ROADMAP.md#in-progress). See the
+[SAGA audit API contract](API.md#saga-audit-batch-api).
 
 The Group 7 schema tools are registered but not behavior-complete.
 `schema_diff` always returns `diff_available=false` with empty deltas and
@@ -392,6 +411,14 @@ secondary-index and transaction managers. This is not a universal
 `StorageEngine` intermediary. `handleGet` reads the canonical
 `rel:<table>:<pk>` key through the statusless storage API and maps an empty
 optional to HTTP 404, including backend read failures.
+
+The separate `MvccApiHandler` uses `MVCCStore::getLatest()` or
+`getAtTimestamp()` for reads and also maps `nullopt` to HTTP 404. Those
+optional-returning methods can collapse iterator creation/read errors into
+`nullopt`, so an MVCC backend failure can be reported as a missing version.
+The checked `getVersionAtTimestamp()` is not used by this handler. Preserve
+the storage error distinction when mapping MVCC responses; see the linked
+storage and server roadmap items.
 
 Single PUT/DELETE currently begin a `TransactionManager` session and call
 `Transaction::putEntity`/`eraseEntity`. The transaction stages its OCC marker
@@ -626,6 +653,18 @@ sleep count simplifies to `max(1, retention_interval_hours)`; with the default
 the stop request. The [server roadmap](ROADMAP.md#process-worker-and-storage-shutdown)
 and [sharding roadmap](../sharding/ROADMAP.md#repair-worker-lifetime-and-inventory)
 track the host ordering and repair-worker contracts separately.
+
+The composition root also owns independent transport readiness domains.
+`main_server.cpp` starts HTTP and optional gRPC separately, then may print a
+process-wide ready banner even when `startGrpcServer()` returned failure.
+Repair-engine and `ConcernsContext` construction failures are warning-only,
+while startup may still expose HTTP as operational. Required HSM/provider
+failures can abort startup, but the host has no common readiness report that
+aggregates actual HTTP listener, gRPC listener/service, process worker and
+provider outcomes. The [server roadmap](ROADMAP.md#host-readiness-and-transport-startup)
+tracks a unified, edition-aware readiness contract. The current banner must
+not be interpreted as proof that every advertised transport or optional
+capability is running.
 
 ## Komponenten
 
@@ -1186,6 +1225,8 @@ are owned downstream. Active HTTP ingress is dispatched by `HttpServer`.
 
 - Verified files:
   - src/server/http_server.cpp
+  - src/server/saga_api_handler.cpp
+  - src/utils/saga_logger.cpp
   - src/server/api_gateway.cpp
   - src/server/auth_middleware.cpp
   - src/server/rate_limiting_middleware.cpp

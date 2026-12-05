@@ -1,8 +1,8 @@
 {
   "tool": "ai-dev-llm-wiki-sync",
   "version": "1.0.0",
-  "generated_at": "2026-12-04T14:57:54+00:00",
-  "source_count": 9618,
+  "generated_at": "2026-12-05T06:32:01+00:00",
+  "source_count": 9619,
   "sources": [
     {
       "path": ".github/workflows/benchmark-gate.yml",
@@ -798,9 +798,9 @@
     {
       "path": "RELEASE_STRATEGY.md",
       "category": "governance_and_docs",
-      "size": 50776,
-      "sha256": "f526784fc71e4ae130fa3a3c2684abc25511b29cefc403a41b9581cb42cd3d09",
-      "modified_utc": "2026-11-30T14:53:06+00:00"
+      "size": 51990,
+      "sha256": "bfe311ba4ccf5f0297a0cfece868649c27da164c5355e2421215653709d68291",
+      "modified_utc": "2026-12-05T06:02:27+00:00"
     },
     {
       "path": "ROADMAP.md",
@@ -1036,9 +1036,9 @@
     {
       "path": "ai_context/api_contracts/transaction.md",
       "category": "governance_and_docs",
-      "size": 16154,
-      "sha256": "521e72393753e3b0cca792a4a9061748f444af78ceb2efac19d0d2f69ff23862",
-      "modified_utc": "2026-12-03T06:18:06+00:00"
+      "size": 18049,
+      "sha256": "bc241a088d8cfeef1202928f886617372e21a02f6c869a52587808802233c510",
+      "modified_utc": "2026-12-04T16:40:21+00:00"
     },
     {
       "path": "ai_context/developer_llm_wiki/AI_METADATA_AND_PROVENANCE.md",
@@ -1253,9 +1253,9 @@
     {
       "path": "ai_context/developer_llm_wiki/STORAGE.md",
       "category": "governance_and_docs",
-      "size": 35987,
-      "sha256": "9b785fd1c56c7b5bebeae039d7d5a8b6726a064e65820fa57bddf9339fde8300",
-      "modified_utc": "2026-12-04T11:27:34+00:00"
+      "size": 41154,
+      "sha256": "7faead1527d1f53495065848afbfb1b0ccbb5ab68d21c2a97e62ecf65a55a431",
+      "modified_utc": "2026-12-04T16:29:48+00:00"
     },
     {
       "path": "ai_context/developer_llm_wiki/TEMPORAL.md",
@@ -1295,9 +1295,9 @@
     {
       "path": "ai_context/developer_llm_wiki/UPDATES.md",
       "category": "governance_and_docs",
-      "size": 6829,
-      "sha256": "c12d8d6f215315626fcd5cf0ac1447871d990eb7f0d1f07fab66d0297c274040",
-      "modified_utc": "2026-12-02T07:09:35+00:00"
+      "size": 7471,
+      "sha256": "0f5b25fe2955303a8c17bd395e11a1b898f325c3972d214b5e0e1d676325c67e",
+      "modified_utc": "2026-12-04T15:33:50+00:00"
     },
     {
       "path": "ai_context/developer_llm_wiki/USER_STORAGE_ENCRYPTED.md",
@@ -21252,9 +21252,9 @@
     {
       "path": "docs/code_maturity_report.md",
       "category": "governance_and_docs",
-      "size": 2346354,
-      "sha256": "03a7b089130c942c2ce039fddb85027d8f37cf8fc30aa851f225b838b7e723a2",
-      "modified_utc": "2026-12-04T12:54:58+00:00"
+      "size": 2347657,
+      "sha256": "3eb9fa093e130aec74e1ccb0773069cbdae13bab8eb0684b5feee138d8c04195",
+      "modified_utc": "2026-12-04T15:05:13+00:00"
     },
     {
       "path": "docs/community/Supporters.md",
@@ -36680,9 +36680,9 @@
     {
       "path": "docs/packaging/runtime-layout.md",
       "category": "governance_and_docs",
-      "size": 4110,
-      "sha256": "2c31d32ce92b536490a952676197e37811ad21a3fad427ee352136f9e54dc6a0",
-      "modified_utc": "2026-12-02T16:05:41+00:00"
+      "size": 4648,
+      "sha256": "2b1d866f642ace839ea3d2ae0acd287d04f61a73a8e15ab518791b8a9c317ba8",
+      "modified_utc": "2026-12-05T06:02:27+00:00"
     },
     {
       "path": "docs/papers/README.md",
@@ -55503,9 +55503,9 @@
     {
       "path": "src/ARCHITECTURE.md",
       "category": "modules_and_api",
-      "size": 8294,
-      "sha256": "c27a54de390cb83cfdb026abc69025c03940dd64780c092341b5b0598ac02b4b",
-      "modified_utc": "2026-12-02T07:09:35+00:00"
+      "size": 9329,
+      "sha256": "4201375a8ac2450fdae443b842f7d289417a0a83eda8df02494a94e18edb7a53",
+      "modified_utc": "2026-12-05T06:29:20+00:00"
     },
     {
       "path": "src/AUDIT.md",
@@ -55557,6 +55557,13 @@
       "modified_utc": "2026-09-01T12:05:37+00:00"
     },
     {
+      "path": "src/PROVIDER_CONSUMER_WIRING_GAPS.md",
+      "category": "modules_and_api",
+      "size": 10752,
+      "sha256": "5fd571bc8fad45aa0b8cf22c4035d9af982583bde632861494bde066cd25672d",
+      "modified_utc": "2026-12-05T06:31:45+00:00"
+    },
+    {
       "path": "src/README.md",
       "category": "modules_and_api",
       "size": 4524,
@@ -55566,9 +55573,9 @@
     {
       "path": "src/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 8060,
-      "sha256": "d8a61e6537f437cc99c892fa98ee5dd37483a95055ce8cc0bab59cbeba1b87b3",
-      "modified_utc": "2026-12-02T07:09:35+00:00"
+      "size": 9149,
+      "sha256": "b8b6fcf6578db4166248ad05759d4df1f15f5724604d9d7f32821949c2ae49cf",
+      "modified_utc": "2026-12-05T06:31:45+00:00"
     },
     {
       "path": "src/SECURITY.md",
@@ -56364,9 +56371,9 @@
     {
       "path": "src/api/ARCHITECTURE.md",
       "category": "modules_and_api",
-      "size": 18542,
-      "sha256": "07c50f25cb293cc87c5b387a719640ad5c45b56d3d1fdf3e6e56a04882fd270d",
-      "modified_utc": "2026-12-04T12:44:52+00:00"
+      "size": 20592,
+      "sha256": "1d968d1e91b6942c6f4b7c59fcf8365cd4b4bbe7a9c531fb9b4a64805e15e6b5",
+      "modified_utc": "2026-12-04T15:15:33+00:00"
     },
     {
       "path": "src/api/AUDIT.md",
@@ -56483,9 +56490,9 @@
     {
       "path": "src/api/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 45936,
-      "sha256": "a10f61fa5c13789a60187b245df7b46e3efc6df7924be2e57294cd1a085fb449",
-      "modified_utc": "2026-12-04T12:44:52+00:00"
+      "size": 47445,
+      "sha256": "98848d67ae2aa56e9bc76fcf376810cd8f04b476ad62e4f29223e8f9f4cb1a30",
+      "modified_utc": "2026-12-04T15:11:15+00:00"
     },
     {
       "path": "src/api/RUNBOOK.md",
@@ -57526,9 +57533,9 @@
     {
       "path": "src/config/ARCHITECTURE.md",
       "category": "modules_and_api",
-      "size": 13174,
-      "sha256": "debbb91137ad446dbb3afdd10644d6896056e3e41b6e28b23a9b6bbebe52eee4",
-      "modified_utc": "2026-11-30T13:41:37+00:00"
+      "size": 14290,
+      "sha256": "6b397122d2a19cfb018e6a4a680fabd9657bdbd9e5f7ac12ed37fccb646cf3c1",
+      "modified_utc": "2026-12-05T06:01:09+00:00"
     },
     {
       "path": "src/config/AUDIT.md",
@@ -57638,9 +57645,9 @@
     {
       "path": "src/config/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 26874,
-      "sha256": "c11d5001a27b136ecdb0d5e8c4ba2c0239196ef0a22b66cc94b6b54ce64b0364",
-      "modified_utc": "2026-11-30T13:40:20+00:00"
+      "size": 28242,
+      "sha256": "b374566f3175c98aa2a6315a0182a547253b9d95fbb5c76c1b769fd70bad788f",
+      "modified_utc": "2026-12-05T06:01:09+00:00"
     },
     {
       "path": "src/config/RUNBOOK.md",
@@ -57911,9 +57918,9 @@
     {
       "path": "src/core/ARCHITECTURE.md",
       "category": "modules_and_api",
-      "size": 12369,
-      "sha256": "e972556129e9a9c5eac45f3985552cc8f9a3ece6da0942ec5f934ee89b5c3763",
-      "modified_utc": "2026-11-30T07:40:18+00:00"
+      "size": 13130,
+      "sha256": "d9fbd49691a6790141bc6d6357d4da9adc9bf4252e468f3d6407ad78ded1f019",
+      "modified_utc": "2026-12-05T05:59:17+00:00"
     },
     {
       "path": "src/core/AUDIT.md",
@@ -58037,9 +58044,9 @@
     {
       "path": "src/core/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 25190,
-      "sha256": "757ebcb9853b2bdb5602ba3a6c3d0071f7615540c6335aea8e2b02d8e677d28e",
-      "modified_utc": "2026-12-03T07:07:38+00:00"
+      "size": 26557,
+      "sha256": "0580eef9c4c91ce18ffaffad789873f5adce09bf0b2f50127afb8f0d47cba86f",
+      "modified_utc": "2026-12-05T05:59:39+00:00"
     },
     {
       "path": "src/core/RUNBOOK.md",
@@ -63091,9 +63098,9 @@
     {
       "path": "src/query/ARCHITECTURE.md",
       "category": "modules_and_api",
-      "size": 25741,
-      "sha256": "7f7a04463520e2a97c550edb7a8e90c03eabd596ae14781ad811b315a1a881ec",
-      "modified_utc": "2026-12-04T14:57:43+00:00"
+      "size": 25964,
+      "sha256": "64e4cbc0c2c13984e3f33657c86f97a2bcdf80491bf446d358e6afcd26fa5d6c",
+      "modified_utc": "2026-12-04T15:04:14+00:00"
     },
     {
       "path": "src/query/AUDIT.md",
@@ -64673,16 +64680,16 @@
     {
       "path": "src/server/API.md",
       "category": "modules_and_api",
-      "size": 90556,
-      "sha256": "72635e5999610efb48da3082840e17d91b02d5042bfe1827403a92a4a57c8849",
-      "modified_utc": "2026-12-04T14:57:43+00:00"
+      "size": 93249,
+      "sha256": "c97af6fe877b332e506b9b2fb63081e07c022481c1532fa093f1417a798313d5",
+      "modified_utc": "2026-12-04T16:52:33+00:00"
     },
     {
       "path": "src/server/ARCHITECTURE.md",
       "category": "modules_and_api",
-      "size": 75148,
-      "sha256": "e7789463529e6a60e78afae3a42b7fdf1320927f9e3ed55073e9f9aa967e6023",
-      "modified_utc": "2026-12-04T14:57:43+00:00"
+      "size": 77778,
+      "sha256": "e367d1ff6db1d11d470bc98a75496e621fe65e7ec3a986f3c4a0b5404c88b688",
+      "modified_utc": "2026-12-05T05:49:28+00:00"
     },
     {
       "path": "src/server/AUDIT.md",
@@ -64806,9 +64813,9 @@
     {
       "path": "src/server/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 120506,
-      "sha256": "86e4cc8e5351547a37ad40bc89285195fe6f41fc9f81a96568d4785f2a16b5bd",
-      "modified_utc": "2026-12-04T14:57:43+00:00"
+      "size": 125206,
+      "sha256": "31c6c922e79bd99f67b40690112101b3cdaca4e6cfef8cb9d2305d5ffd1c5ba6",
+      "modified_utc": "2026-12-05T05:49:28+00:00"
     },
     {
       "path": "src/server/RUNBOOK.md",
@@ -65100,16 +65107,16 @@
     {
       "path": "src/storage/API.md",
       "category": "modules_and_api",
-      "size": 19367,
-      "sha256": "ef6b339ee82fef9e1aac9b31fb307fd70c2754be86ce14f7d9e1941cfbf3e138",
-      "modified_utc": "2026-12-04T14:17:23+00:00"
+      "size": 23137,
+      "sha256": "9808ba3dc94a748a1d8daac6b6b35182c93b5f2dad2c01378b5984818b8eb1f4",
+      "modified_utc": "2026-12-04T16:29:48+00:00"
     },
     {
       "path": "src/storage/ARCHITECTURE.md",
       "category": "modules_and_api",
-      "size": 15100,
-      "sha256": "7e31411e9283ba9eb18b34c1faf378afba0a449f9e8551d3acbc7fc640c17a2a",
-      "modified_utc": "2026-12-04T14:17:23+00:00"
+      "size": 20653,
+      "sha256": "5d3538c1bd087c538234b63e47d24f640125369dfb63ffcb5a511be2f8b6f62d",
+      "modified_utc": "2026-12-04T16:29:48+00:00"
     },
     {
       "path": "src/storage/AUDIT.md",
@@ -65226,9 +65233,9 @@
     {
       "path": "src/storage/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 67597,
-      "sha256": "99a2cbe322dc41ab51d96abb8bfca06d8dc54c7df7a2b32ac48e728a9a1499ef",
-      "modified_utc": "2026-12-04T14:17:23+00:00"
+      "size": 73314,
+      "sha256": "9fefc1f80d40fba1310add4223c0ea67c2e81b44caa0e25343e846f9e265b7b1",
+      "modified_utc": "2026-12-04T16:29:48+00:00"
     },
     {
       "path": "src/storage/RUNBOOK.md",
@@ -66262,9 +66269,9 @@
     {
       "path": "src/transaction/ARCHITECTURE.md",
       "category": "modules_and_api",
-      "size": 19112,
-      "sha256": "b83be6ea88ed1ab8962eac97f18fc0055049d558f283732b784be1b97874bc03",
-      "modified_utc": "2026-12-04T11:26:44+00:00"
+      "size": 27629,
+      "sha256": "d2f4375c2d79a81727e8843de2aee5a77c555884f2afb2fb6de1e88b74c3ffd7",
+      "modified_utc": "2026-12-04T16:52:15+00:00"
     },
     {
       "path": "src/transaction/AUDIT.md",
@@ -66304,9 +66311,9 @@
     {
       "path": "src/transaction/FUTURE_ENHANCEMENTS.md",
       "category": "modules_and_api",
-      "size": 5412,
-      "sha256": "acb5ace4dcdbf9b20ea896f2f11b5729d243d72749146f3da302b7f178e85b72",
-      "modified_utc": "2026-08-27T19:48:50+00:00"
+      "size": 5762,
+      "sha256": "ff82d1d56bff5c86a7a6a9255f752d4fad1262299e496e6fd18effce1875fc5d",
+      "modified_utc": "2026-12-04T16:41:19+00:00"
     },
     {
       "path": "src/transaction/IMPLEMENTATION.md",
@@ -66409,9 +66416,9 @@
     {
       "path": "src/transaction/README.md",
       "category": "modules_and_api",
-      "size": 44099,
-      "sha256": "92944702cb352a29edbc12a95a2c05a320ea6f05de28406bedee842d0af247d5",
-      "modified_utc": "2026-11-30T06:13:52+00:00"
+      "size": 45082,
+      "sha256": "adbff4655f437d775cdf96a2964d4a39ce2651b905c7da1988ff814268aff2bf",
+      "modified_utc": "2026-12-04T16:43:01+00:00"
     },
     {
       "path": "src/transaction/RESEARCH.md",
@@ -66423,9 +66430,9 @@
     {
       "path": "src/transaction/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 82259,
-      "sha256": "8f76e9318d0e4b76a82ad28fcb67967245889d6aabb53309ef34b2b2721e6efb",
-      "modified_utc": "2026-12-04T14:56:06+00:00"
+      "size": 91845,
+      "sha256": "719ea56b08f596296535cc9d1dcb91769df9184427fb951197e91b99de70e023",
+      "modified_utc": "2026-12-04T16:40:45+00:00"
     },
     {
       "path": "src/transaction/RUNBOOK.md",
@@ -66458,16 +66465,16 @@
     {
       "path": "src/updates/API.md",
       "category": "modules_and_api",
-      "size": 4679,
-      "sha256": "acc84c507b6314e5a2fbcc52e1dc668d1edf34e969f33f324876512a523530d0",
-      "modified_utc": "2026-11-01T08:48:24+00:00"
+      "size": 4944,
+      "sha256": "6c2e2d28b97f1c30121d43d15dd10828f05e16de0fb3e79c43182df38ce2efed",
+      "modified_utc": "2026-12-04T15:33:11+00:00"
     },
     {
       "path": "src/updates/ARCHITECTURE.md",
       "category": "modules_and_api",
-      "size": 14214,
-      "sha256": "12fe6d2a10bd7841af66ddfbb504dcac54adb05a8ed6d594d6d9219b065b502c",
-      "modified_utc": "2026-11-30T14:03:23+00:00"
+      "size": 14522,
+      "sha256": "d437917c1f0de9855e4f4c6df482d5a4d8fc50e0b2b3ebbe7e33d2005d765ff6",
+      "modified_utc": "2026-12-04T15:33:11+00:00"
     },
     {
       "path": "src/updates/AUDIT.md",
@@ -66598,9 +66605,9 @@
     {
       "path": "src/updates/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 32206,
-      "sha256": "b0fd09115451076127b808eb773303159d11acb5adda9fcec409eb9c3fef4861",
-      "modified_utc": "2026-11-30T14:03:27+00:00"
+      "size": 32655,
+      "sha256": "ce6a4ad44cf8cfcb6d8922020c03c72e6c3eb498bc0e11b3f5e6b16c2a68c4f3",
+      "modified_utc": "2026-12-04T15:33:11+00:00"
     },
     {
       "path": "src/updates/RUNBOOK.md",
@@ -66801,9 +66808,9 @@
     {
       "path": "src/utils/ARCHITECTURE.md",
       "category": "modules_and_api",
-      "size": 11916,
-      "sha256": "c8fed9a760df42a9687faaf09e5c506ddb315b56d6f99e53ae4c5530d26138d9",
-      "modified_utc": "2026-12-04T05:42:33+00:00"
+      "size": 13985,
+      "sha256": "22d584fb10e9bd59d6532d1703f5e96fdc5865451f5fe29a2eb8bac8e07cbd0c",
+      "modified_utc": "2026-12-04T16:52:33+00:00"
     },
     {
       "path": "src/utils/AUDIT.md",
@@ -66955,9 +66962,9 @@
     {
       "path": "src/utils/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 31090,
-      "sha256": "2e22a33feddef5810ea1a5328cf67509556df69aaffd565f1c3565ee358cc8e5",
-      "modified_utc": "2026-12-04T05:42:31+00:00"
+      "size": 32650,
+      "sha256": "1ae97e1a1f71cf1a29b496ba54d7262e0333632fde49f30888caeb33e0ff3385",
+      "modified_utc": "2026-12-04T16:55:07+00:00"
     },
     {
       "path": "src/utils/RUNBOOK.md",

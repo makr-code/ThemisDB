@@ -12,7 +12,7 @@ Human_Author: "ThemisDB Contributors"
 
 Exact model backend not verifiable from final document text alone.
 
-Source level: 1; SOT domain: module-behavior. Canonical references: current transaction headers/source, `tests/transaction/CMakeLists.txt`, `benchmarks/transaction/CMakeLists.txt`, and the research references in this roadmap. Related issues: #7390, #7463.
+Source level: 1; SOT domain: module-behavior. Canonical references: current transaction headers/source, `include/transaction/saga.h`, `include/transaction/saga_orchestrator.h`, `include/transaction/distributed_saga.h`, `src/transaction/saga.cpp`, `src/transaction/saga_orchestrator.cpp`, `src/transaction/distributed_saga.cpp`, `src/transaction/saga_plugin_bridge.cpp`, `include/storage/history_manager.h`, `src/storage/history_manager.cpp`, `src/server/http_server.cpp`, `tests/test_time_travel_queries.cpp`, `tests/test_savepoints.cpp`, `tests/test_mvcc_history.cpp`, `tests/test_distributed_saga.cpp`, `tests/transaction/test_saga_orchestration_hardening.cpp`, `tests/transaction/test_transaction_finalization.cpp`, `tests/transaction/CMakeLists.txt`, and the research references in this roadmap. Related issues: #7390, #7463.
 
 > **Roadmap-Hinweis:** Vage Bullets ohne Akzeptanzkriterien in Checkbox-Tasks ueberfuehren. Format: `- [ ] <Task> (Target: <Q/Jahr>)`.
 >
@@ -44,6 +44,28 @@ The source tree contains local transaction lifecycle, MVCC-backed operations, sa
   history cannot be established; this trades availability for safety.
 
 ### RocksDB transaction-to-API boundary (source review 2026-11-30)
+
+- [ ] **P0: Enlist ThemisCoreService operations in the manager transaction**
+  (Target: v2.5.0). `proto/themis_core.proto` advertises transaction IDs on
+  CRUD/batch requests and lifecycle RPCs, but `ThemisCoreServiceImpl::Create`
+  checks the manager ID then commits a separate RocksDB transaction; invalid
+  IDs or lookup exceptions fall back to a direct write. `Read`, `Update`,
+  `Delete` and batch methods ignore the supplied ID. Its `BeginTransaction`
+  does not consume the `2pc_prepare` option sent by
+  `GrpcRpcPhase1Adapter`, so a successful begin is not evidence that
+  participant writes were prepared. In addition, `main_server` does not
+  construct/register `ThemisCoreServiceImpl`; `src/main.cpp` installs outbound
+  adapters with an empty node-address map. Decide whether this is a supported
+  host surface; if so, publish it explicitly and make every operation use the
+  same active manager transaction, rejecting missing/invalid IDs without a
+  direct-write fallback. Define a real participant prepare contract instead
+  of treating ordinary begin as PREPARE. Acceptance: through a registered
+  enabled service and real RocksDB, verify read-your-writes, staged CRUD/batch
+  visibility, commit, rollback, malformed/unknown/finished IDs, storage errors,
+  and that rollback leaves no writes. Exercise two-node prepare/decision
+  failure and restart; assert that a YES vote cannot precede durable
+  participant preparation. If the service is not a supported host surface,
+  report it unavailable and keep the outbound bridge fail-closed.
 
 - [ ] **P0: Distinguish snapshot tags from recoverable snapshots**
   (Target: v2.5.0). `SnapshotManager::createTag` persists a name, timestamp
@@ -179,6 +201,40 @@ The source tree contains local transaction lifecycle, MVCC-backed operations, sa
   put/delete, injected history/commit failure, conflicts, rollback, savepoints
   and reopen for single, bulk and OCC operations; source presence remains
   distinct from a passing CTest result.
+- [ ] **P1: Define production transaction-history composition**
+  (Target: v3.0.0). `TransactionManager::history_mgr_` defaults to null and
+  `setHistoryManager()` is only called by tests in the inspected source tree.
+  Production entity mutations therefore skip `hist:` records, and transaction
+  time-travel methods return no record/empty results without explaining that
+  history is unconfigured. The HTTP `MVCCStore` path uses a separate key
+  layout and is not a substitute. Decide whether transaction history is a
+  supported production capability: if so, construct and bind the manager
+  before exposing transaction sessions, define borrowed-pointer lifetime and
+  a timestamp authority compatible with snapshot tags, and retain atomic
+  history/live/index writes and distinguish an absent version from iterator,
+  scan and record-integrity failures; otherwise expose an explicit unavailable
+  outcome rather than success-shaped absence. Acceptance: a
+  production-composition test verifies committed and rolled-back normal, bulk
+  and optimistic writes, timestamp/snapshot reads, iterator/scan failures,
+  malformed records, close/reopen behavior, and configuration absence; assert
+  the independent `MVCCStore` neither silently supplies nor claims
+  `HistoryManager` records.
+- [ ] **P1: Define conflict-diagnostic persistence and production binding**
+  (Target: v3.0.0). `conflict_mgr_` defaults to null and
+  `setConflictManager()` is only called by tests in the inspected source tree.
+  On commit failure, `Transaction::commit()` writes per-key records and then a
+  separate set; both `ConflictManager::storeConflict()` and
+  `storeConflictSet()` ignore `RocksDBWrapper::put()` failure and return an ID,
+  which causes the transaction status to claim diagnostics were recorded
+  without persistence evidence. Decide whether production transactions must
+  persist these artifacts. If enabled, define manager ownership/lifetime,
+  checked write outcomes, and the behavior for partial record/set persistence;
+  keep diagnostic persistence status separate from the unresolved commit
+  outcome. Acceptance: production-composition tests inject failures for a
+  record write and set write, then reopen RocksDB and verify that returned
+  status and retrievable artifact IDs reflect exactly what persisted, for
+  single-key and multi-key conflicts. If listing is part of the production
+  surface, define pagination/retention so full-prefix O(N) scans stay bounded.
 - [~] **P0: Unify savepoint stack and rollback bookkeeping**
   (Target: v2.5.0). The previous implementation tracked only named entries
   even though named and unnamed APIs share the RocksDB stack. It could
@@ -268,6 +324,72 @@ The source tree contains local transaction lifecycle, MVCC-backed operations, sa
   remains outside the operation mutex; callers must not access it concurrently
   with transaction operations or finalization. No full P0 closure is
   established; do not mark this item complete.
+- [ ] **P0: Make transaction SAGA compensation outcome-aware and exception-safe**
+  (Target: v2.5.0). The transaction-owned `Saga` stores in-memory callbacks,
+  does not automatically enlist entity mutations, and is separate from the
+  journaled SAGA orchestrators. `Saga::compensate()` marks the pass complete
+  even when standard callbacks fail, after which `compensateWithRetry()` skips
+  the failed work. Some `SagaOperation` callbacks ignore failed storage writes
+  or only log index/graph/vector errors, so they are marked compensated on
+  normal return. Transaction rollback reports RocksDB cleanup success without
+  including compensation completeness; compensation also runs after an
+  indeterminate commit that may have persisted. A non-standard exception can
+  escape `Saga::~Saga()` through its implicitly non-throwing destructor.
+  Acceptance: define whether transaction SAGA is a supported caller-owned
+  capability or an automatically managed workflow; keep DB finalization and
+  external compensation outcomes distinct; do not compensate an unknown commit
+  unless reconciliation proves the decision or the action is explicitly
+  idempotent. Test failed storage/index callbacks, standard and non-standard
+  exceptions, retry after a failed pass, destructor safety, incomplete
+  compensation status, unknown-commit handling, and close/reopen recovery.
+- [ ] **P0: Make distributed SAGA recovery and operator resolution truthful**
+  (Target: v3.0.0). `DistributedSagaCoordinator::journalWrite()` is best-effort
+  and unsynchronized; the log records coarse lifecycle events, not durable
+  definitions or per-step outcomes. `recoverInProgressSAGAs()` turns a last
+  `STARTED` or `COMPENSATING` event into a synthetic FAILED report without
+  restoring actions or resuming compensation. `forceCompensate()` and
+  `forceComplete()` only mutate an in-memory report and append a journal event;
+  they do not run the named workflow's effects. `SAGAOrchestrator` also keeps
+  status in memory and never reads its optional journal. Define whether these
+  APIs provide diagnostics only or durable recovery; if recovery is supported,
+  persist versioned step definitions, idempotency identity, forward/compensation
+  outcomes and operator decisions with checked durability, then replay only
+  actions whose outcome is known safe. Keep unknown remote outcomes explicit;
+  never report `COMPENSATED` or `COMPLETED` from a status-only override.
+  Acceptance: fail journal open/write/flush, truncate or corrupt records, crash
+  after each forward and compensation boundary, restart and repeat recovery;
+  verify that persisted step state is reconstructed, side effects are not
+  blindly duplicated, unknown outcomes remain unresolved, and manual
+  resolution records an auditable decision without claiming an action ran.
+  Register focused tests from the current source locations and verify the
+  build/run evidence; the existing CMake blocks point at absent
+  `tests/distributed/` and `tests/saga/` paths, while the
+  `tests/transaction/test_saga_orchestration_hardening.cpp` source is not
+  registered and calls methods absent from the current `SAGAOrchestrator`
+  header. The root `tests/test_distributed_saga.cpp` fixture skips the entire
+  suite on Windows, so Windows validation needs a non-skipped test path.
+- [ ] **P0: Require explicit remote outcome and consensus evidence**
+  (Target: v3.0.0). `DistributedSagaCoordinator` defaults consensus verification
+  on, but `verifyStepConsensus()` treats a missing `ConsensusVerifier` as a
+  successful synthetic 1/1 quorum. A `RemoteStepExecutor` callback is the
+  only remote execution boundary; there is no transport or durable request
+  identity in this module. Define the trust level and participant identity
+  represented by each response. Require an explicit verifier for claims of
+  distributed quorum and preserve executor timeout/transport ambiguity as an
+  unknown outcome rather than success or definite failure. Test missing and
+  throwing verifiers, invalid quorum/ack counts, remote success followed by
+  lost response, duplicate request delivery, and restart/reconciliation.
+- [ ] **P1: Bound SAGA concurrency and enforce deadline semantics**
+  (Target: v3.0.0). `SAGAOrchestrator` and `DistributedSagaCoordinator` launch
+  one `std::async` task per ready step. Their `wait_for` timeout paths do not
+  cancel callbacks, and destruction of an async future may block until the
+  callback finishes; retry backoff can also consume time outside the remaining
+  saga deadline. Define bounded worker/concurrency admission, cooperative
+  cancellation or an explicit unknown-outcome contract, and whether the
+  deadline includes retries and compensation. Acceptance: large independent
+  DAGs stay within a configured worker cap; slow and non-cooperative callbacks
+  produce documented bounded or unresolved outcomes; deadline tests cover
+  retries, forward steps, compensation, and parallel-wave partial failure.
 - [~] **P0: Verify transaction move identity and owner restrictions**
   (Target: v2.5.0). The earlier trace described move assignment as retaining
   destination identity and reference-bound collaborators while transferring
@@ -357,7 +479,7 @@ The source tree contains local transaction lifecycle, MVCC-backed operations, sa
     - [x] `test_transaction_saga_compensation_phase2.cpp` — 13 declared cases (AC-8/9/10); build/run unverified
     - [x] `test_transaction_fault_injection_phase3.cpp` — 11 declared cases (AC-11/12/13); build/run unverified
 - [x] Coordinator crash-recovery validation: in-doubt reconciliation via WAL replay (AC-6) under chaos scenarios; deterministic rollback under ≥30s contention without data loss — Wave D soak test `TransactionSoak_2PCStability` provides coverage; production chaos validation tracked separately (Delivered: 2026-09-16)
-- [x] SAGA orchestration hardening: partial remote failure scenarios, retry storm suppression with circuit breaker (AC-9/AC-10); compensation idempotency under concurrent retries — Wave D stress test `Concurrent2PCStress` provides coverage (Delivered: 2026-09-16)
+- [!] Historical SAGA orchestration hardening claims are not current verification. The referenced hardening source is not registered by `tests/transaction/CMakeLists.txt` and calls APIs absent from the current `SAGAOrchestrator` header; the current distributed-SAGA CMake blocks also check nonexistent `tests/distributed/` paths. Rebuild and register tests against the current contracts before claiming these behaviors.
 - [x] Timeout semantics: distributed coordinator timeout/retry with exponential backoff within deterministic bounds (AC-5) (Target: Q3 2026)
 
 ## Planned Features
@@ -390,9 +512,7 @@ The source tree contains local transaction lifecycle, MVCC-backed operations, sa
   - Inputs: WAL segment with 100 in-flight transactions; forced coordinator crash at prepare phase.
   - Expected: all transactions resolved (committed or rolled-back); no orphaned locks; WAL replay idempotent.
   - Tests: `TXN-RECOVERY-01` (clean restart), `TXN-RECOVERY-02` (crash during 2PC prepare), `TXN-RECOVERY-03` (crash during 3PC pre-commit), `TXN-RECOVERY-04` (cascading coordinator+participant crash). (Target: Q3 2026)
-- [x] **SAGA orchestration hardening (AC-9/AC-10)**: circuit breaker activates after 5 consecutive remote failures; compensation idempotency under 10 concurrent retries (same compensation step called multiple times → same committed state). **TESTS IMPLEMENTED (Sept 2, 2026)**: 20 comprehensive production-quality tests covering circuit breaker states, compensation idempotency, partial failure scenarios, retry storm suppression.
-  - Tests: `test_saga_orchestration_hardening.cpp` — 20 tests (Circuit Breaker: 5, Compensation Idempotency: 7, Partial Failure: 5, Retry Storm: 3). Build verification scheduled Sept 4-5, 2026.
-  - Evidence: `ai_working/TRANSACTION_AC9_10_5_EXECUTION_REPORT_2026_09_02.md` (Target: ✅ Sept 5, 2026)
+- [!] **Historical SAGA orchestration hardening (AC-9/AC-10) is unverified against current source.** `tests/transaction/test_saga_orchestration_hardening.cpp` refers to `executeRemoteStep`, `simulateCircuitBreakerTimeout`, and other methods absent from `include/transaction/saga_orchestrator.h`, and no target in `tests/transaction/CMakeLists.txt` registers it. The archived execution report is historical evidence only. Reimplement focused cases against current APIs and establish registration/build/run evidence before restoring a completion claim.
 - [x] **Timeout semantics (AC-5)**: exponential backoff with base 100ms, factor 2×, jitter ±20%, max 3 retries; error codes consistent across coordinator restart; no silent deadline extension. **TESTS IMPLEMENTED (Sept 2, 2026)**: 12 comprehensive determinism tests with 50x replay validation.
   - Tests: `test_transaction_timeout_determinism.cpp` — 12 tests (Timeout Detection: 3, Determinism: 4, Cascading: 3, Edge Cases: 2). Build verification scheduled Sept 4-5, 2026.
   - Evidence: `ai_working/TRANSACTION_AC9_10_5_EXECUTION_REPORT_2026_09_02.md` (Target: ✅ Sept 5, 2026)
@@ -400,7 +520,7 @@ The source tree contains local transaction lifecycle, MVCC-backed operations, sa
 
 - [~] Harden coordinator crash-recovery and in-doubt transaction reconciliation policies (Target: Q4 2026) — product feature engineering
 - [~] Expand transaction diagnostics and explainability for lock/queue/latency bottlenecks (Target: Q4 2026) — product feature engineering
-- [~] Strengthen SAGA orchestration safeguards for partial remote failures and retries (Target: Q4 2026) — product feature engineering
+- [~] Close the distributed SAGA recovery, consensus, timeout, and bounded-concurrency items above; source presence and historical test reports are not runtime evidence (Target: v3.0.0).
 
 ### Mid-term (6-12 months)
 - [~] Advance distributed transaction throughput hardening without weakening safety invariants (Target: Q1 2027) — product feature engineering

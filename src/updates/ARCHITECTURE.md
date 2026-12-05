@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -93,7 +93,7 @@ The updates module composes update state management, release manifest and delta-
 | patch/migration contract | delta and schema operations with API-specific failure handling |
 | rollout contract | local rollout state and caller-supplied coordination and health checks |
 
-## Source-traced update lifecycle (2026-11-30)
+## Source-traced update lifecycle (2026-12-04)
 
 This is a source analysis, not an executed install or restart. The
 [developer wiki](../../ai_context/developer_llm_wiki/UPDATES.md) is a secondary
@@ -106,11 +106,15 @@ orientation; its incremental snapshot is not proof of this worktree.
    `release_manifests`, `file_registry`, `signature_cache`, and
    `download_cache`, or the default family if initialization fails. Manifest
    JSON is keyed by `version`; file records by `path:version`; cached download
-   locations by `version:path`. `storeManifest` writes the manifest while
-   holding `cf_mutex_`, then calls `storeFile`, which locks that same
-   non-recursive mutex: a nonempty file list attempts an invalid self-lock,
-   which can block instead of completing. The manifest Put has already
-   occurred. Tests call this API, but the
+   locations by `version:path`. `storeManifest` writes the manifest via
+   `getRawDB()->Put(rocksdb::WriteOptions())` while holding `cf_mutex_`, then
+   calls `storeFile`, which locks that same non-recursive mutex: a nonempty
+   file list attempts an invalid self-lock after the manifest Put, so the call
+   can block instead of completing. The raw write uses fresh RocksDB options,
+   not the wrapper's configured write options. If a `storeFile` call returns
+   false, `storeManifest` only logs a warning and can still return true; the
+   manifest and file records have no single atomic publication outcome. Tests
+   call this API, but the
    inspected production sources have no manifest-ingest caller
    ([fixtures](../../tests/test_manifest_database_file_deletion.cpp)).
 2. [`ReleaseManifest`](../../include/updates/release_manifest.h) carries version,

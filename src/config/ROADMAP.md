@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-05"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -39,6 +39,25 @@ governed by the root [`../../ROADMAP.md`](../../ROADMAP.md).
 
 ## In Progress
 
+- [ ] **P0: Publish and test the effective host configuration matrix (CFG-HOST-01)**
+  (Target: v2.5.0). `themis_server` resolves config-path, listen and server
+  profile values in separate precedence chains: config path uses CLI >
+  `THEMIS_CONFIG`; listen uses CLI > environment > loaded config > default;
+  server profile uses CLI > `server.profile`/`profile.server` config >
+  `THEMIS_SERVER_PROFILE` > build default. Build capabilities and edition gates
+  are compile-time constraints, while HSM stub/degraded-build opt-in is
+  startup policy. Explicit unreadable config paths, malformed listen/profile
+  values and unsupported runtime feature requests need source-labelled,
+  deterministic outcomes. Acceptance: focused tests cover every precedence
+  tier, empty/malformed/unexpected types, CLI-vs-env-vs-file conflicts,
+  missing explicit files, profile/build/edition combinations, HSM opt-in,
+  degraded-build opt-in and effective capability reporting. Verify that
+  listener/settings/profile source labels match the values used at startup
+  and that a requested feature is never inferred active solely from a config
+  key when its build capability is absent. Coordinate host readiness and
+  partial startup behavior with
+  [SVR-HOST-READY-01](../server/ROADMAP.md#host-readiness-and-transport-startup)
+  and [CORE-CONCERN-01](../core/ROADMAP.md#in-progress).
 - [ ] Resolve each declared size, nesting, key-count, and validation-error bound
   by enforcing it or formally removing/de-scoping it, with negative and
   boundary tests (Target: v2.5.0; Wave 1).

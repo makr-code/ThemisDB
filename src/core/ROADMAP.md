@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-03"
+Last Updated: "2026-12-05"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -33,11 +33,30 @@ The module is **feature-capable but not yet evidence-complete for release-level 
 
 ## In Progress
 
+- [ ] **P0: Separate concern construction failure from optional and required host capabilities (CORE-CONCERN-01)**
+  (Target: v2.5.0). `ConcernsContext::create(config)` validates logging,
+  tracing, cache and adapter configuration and rejects disabled tracing or
+  metrics in production unless an explicit supported adapter is selected.
+  `main_server.cpp` catches construction exceptions and logs a warning, but
+  continues HTTP startup without the context. This conflates an invalid
+  required production configuration with an optional inability to construct
+  an add-on concern. Define which concerns are required for a build/profile,
+  preserve explicit degraded mode only with host approval, and return a
+  classified startup outcome instead of silently degrading to partial
+  cross-cutting functionality. Acceptance: startup tests cover valid,
+  missing, invalid and unavailable logger/tracer/metrics/cache/secrets/audit
+  configurations; production mode rejects no-op or unsupported required
+  concerns, optional concern failure cannot remove a required transport
+  silently, and HTTP/gRPC/health output report the effective capability
+  state consistently. Coordinate this task with
+  [SVR-HOST-READY-01](../server/ROADMAP.md#host-readiness-and-transport-startup)
+  and do not introduce a generic fallback service registry or unapproved
+  legacy adapter path.
 - [ ] **P0: Align concern-adapter loading with approved artifact admission**
   (Target: v3.0.0, proposed). `AdapterRegistry::loadFromPlugin` defaults to
   `kTrustAll`; `kRequireSignature` compares a co-located SHA-256 digest and
   does not authenticate a publisher. Include this separate path in the
-  [plugin admission matrix](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md#extension-and-trust-boundaries--proposed);
+  [plugin admission matrix](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md#extension-and-trust-boundaries-proposed);
   define approved trust anchors, edition/build behavior, native isolation and
   compatibility before changing defaults. Test trusted, missing/untrusted,
   modified and mismatched artifacts, failed initialization and concurrent

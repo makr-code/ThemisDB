@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -39,7 +39,7 @@ safe arithmetic, and a collection of data-structure and concurrency primitives.
 | `logger.h` | `Logger`, `Logger::Level`, `LogMetrics` | Structured spdlog-backed logging facade; per-level metrics counters |
 | `logger_impl.h` | `LoggerImpl` | Logger back-end (sink wiring); internal use only |
 | `audit_logger.h` | `AuditLogger`, `SecurityEventType` | Tamper-evident append-only audit trail; JSON events + hash chain |
-| `saga_logger.h` | `SagaLogger`, `SAGALogCompactor`, `SAGALogReplayer` | SAGA step WAL logging, compaction, and incomplete-transaction replay |
+| `saga_logger.h` | `SAGALogger`, `SAGALogCompactor`, `SAGALogReplayer` | Buffered SAGA batch encryption/signing; compactor/replayer do not consume the logger's emitted batch formats (see [implementation architecture](../../src/utils/ARCHITECTURE.md)) |
 | `tracing.h` | `Tracer`, `Span`, `SamplingStrategy` | OpenTelemetry-compatible distributed tracing; no-op when collector unreachable |
 
 ### PII Detection and Privacy

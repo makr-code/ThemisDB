@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-05"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -44,6 +44,17 @@ semantics are host-specific. The separate `AdapterRegistry::loadFromPlugin`
 defaults to `kTrustAll`; its optional `.sig` hash check does not authenticate
 the publisher. See [TRUST.md](TRUST.md). [`tests/core`](../../tests/core/)
 provides test sources, not evidence of a current pass.
+
+The factory validates explicit adapter/config combinations and production mode
+rejects disabled tracing or metrics where they are required. The HTTP host
+currently wraps `ConcernsContext::create()` in a warning-and-continue block,
+so construction failure can leave HTTP operational without the requested
+concern context. This is an integration classification problem, not proof that
+the concern implementation itself failed in a runtime test. Production profiles
+must separate required versus explicitly optional concerns and expose one
+startup/readiness outcome. The host composition gate is tracked by
+[SVR-HOST-READY-01](../server/ROADMAP.md#host-readiness-and-transport-startup);
+Core behavior and adapter evidence are tracked in [ROADMAP.md](ROADMAP.md).
 
 **Target:** Compose only the cross-cutting dependencies needed by each
 provider/consumer; do not make this context a universal service locator or

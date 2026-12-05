@@ -2,7 +2,7 @@
 
 > Author: ThemisDB Contributors
 > Created: 2026-09-09
-> Last Updated: 2026-12-02
+> Last Updated: 2026-12-05
 > Status: active
 > AI_Used: true
 > AI_Models: unknown
@@ -507,15 +507,15 @@ Kurzbeispiele:
 - Publish-Workflows nur ueber Tag- oder Environment-Gates freigeben.
 
 ### Action Pinning Policy (Tiered Strategy)
-Third-party Actions sind nach Sicherheits- und Kompatibilitaetsanforderungen in 4 Kategorien eingeteilt. 
+Third-party Actions sind nach Sicherheits- und Kompatibilitaetsanforderungen in 4 Kategorien eingeteilt.
 Siehe `.github/ACTION_PIN_POLICY.md` fuer vollstaendige Dokumentation und Allowlist.
 
-**Tier 1 (MUST PIN - Sicherheit kritisch):** 
+**Tier 1 (MUST PIN - Sicherheit kritisch):**
 - Vollständige SHA-Pins erforderlich
 - Bsp: codeql-action, fortify-action, action-gh-release (signings/credentials)
 - Enforcement: `gate-pr-core.yml` Preflight-Checks
 
-**Tier 2 (SHOULD PIN - Zuverlaessigkeit kritisch):** 
+**Tier 2 (SHOULD PIN - Zuverlaessigkeit kritisch):**
 - Semantische Version Tags (z.B. `@v4`) oder gebrochene SHA-Pins erlaubt
 - Bsp: checkout, upload-artifact, download-artifact, setup-python
 - Rationale: Aktualisierungen innerhalb Major-Version sind typischerweise compatible
@@ -550,7 +550,7 @@ Siehe `.github/ACTION_PIN_POLICY.md` fuer vollstaendige Dokumentation und Allowl
 Kanonische Implementierungen: [reusable-cmake-build.yml](workflows/reusable-cmake-build.yml),
 [release-build-matrix.yml](workflows/release-build-matrix.yml) und
 [msvc.yml](workflows/msvc.yml). Die Workflow-Inventur steht im
-[Registry](WORKFLOW_REGISTRY.md#build-cache-aktualisierung-2026-11-01).
+[Registry](WORKFLOW_REGISTRY.md#build-cache-aktualisierung-2026-11-23).
 
 | Cache-Ebene | Persistierter Inhalt | Schlüssel und Backend |
 |---|---|---|
@@ -814,6 +814,25 @@ Das Skript legt Protokolle im angegebenen Log-Ordner an, standardmaessig unter `
 
 Damit bleiben Ergebnisse reproduzierbar und lassen sich nach dem Lauf mit
 `Get-Content` oder `Tee-Object` weiter analysieren.
+
+### Evidence-Grenzen fuer lokale Workflow-Pruefungen
+
+Lokale Tests belegen keinen GitHub-Runner-/Branch-Protection-Nachweis.
+Insbesondere gelten:
+
+- `python3 tools/ci/check_workflow_boundaries.py --all` prueft repositoryweite
+  Workflow-Grenzen und kann lokal bestanden werden.
+- `scripts/test-github-actions-local.ps1 -Mode lint` benoetigt eine laufende
+  Docker-Desktop-Engine fuer den actionlint-Container. Ein fehlender Docker
+  Daemon ist keine negative Workflow-Syntaxbewertung und kein CI-FAIL.
+- Breite Python-Workflow-Suites koennen auf einem Windows-Host durch
+  Shell-/Pfad-/Interpreter-Unterschiede fehlschlagen. Solche Fehler duerfen
+  nicht als GitHub-Workflow- oder Branch-Gate-Ergebnis interpretiert werden;
+  reproduzierbare Ergebnisse werden auf einem Linux-GitHub-Runner oder einem
+  gekennzeichneten CI-Lauf verifiziert.
+- Ein erfolgreicher lokaler Contract-Test, Boundary-Guard oder Dry-Run ersetzt
+  weder notwendige CTest-/Sanitizer-/Release-Execution-Evidenz noch
+  Maintainer-Approval fuer publizierende Workflows.
 
 ### Erfolgs-/Fehlerkriterium
 

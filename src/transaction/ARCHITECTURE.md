@@ -12,7 +12,7 @@ Human_Author: "ThemisDB Contributors"
 
 Exact model backend not verifiable from final document text alone.
 
-Source level: 1; SOT domain: module-behavior. Canonical references: `include/transaction/transaction_manager.h`, `include/transaction/distributed_transaction_manager.h`, `include/transaction/lock_manager.h`, `src/transaction/transaction_manager.cpp`, and `src/transaction/distributed_transaction_manager.cpp`. Related issue: #7390.
+Source level: 1; SOT domain: module-behavior. Canonical references: `include/transaction/transaction_manager.h`, `include/transaction/distributed_transaction_manager.h`, `include/transaction/lock_manager.h`, `include/transaction/saga.h`, `include/transaction/saga_orchestrator.h`, `include/transaction/distributed_saga.h`, `include/transaction/saga_plugin_bridge.h`, `include/server/saga_api_handler.h`, `include/storage/history_manager.h`, `src/transaction/transaction_manager.cpp`, `src/transaction/distributed_transaction_manager.cpp`, `src/transaction/saga.cpp`, `src/transaction/saga_orchestrator.cpp`, `src/transaction/distributed_saga.cpp`, `src/transaction/saga_plugin_bridge.cpp`, `src/storage/history_manager.cpp`, `src/server/http_server.cpp`, `src/server/saga_api_handler.cpp`, `tests/test_time_travel_queries.cpp`, `tests/test_savepoints.cpp`, `tests/test_mvcc_history.cpp`, `tests/test_distributed_saga.cpp`, `tests/transaction/test_saga_orchestration_hardening.cpp`, and `tests/transaction/test_transaction_finalization.cpp`. Related issue: #7390.
 
 > **Architecture note:** Verify classes/types/namespaces against current source. Mark unresolved implementation-level claims with `TODO` rather than inferring them.
 
@@ -74,13 +74,41 @@ can therefore expose stale state; this is tracked in the
 [transaction roadmap](ROADMAP.md). Earlier non-entity operations are covered
 only by the transaction's own rollback state.
 
-Named and unnamed savepoint methods operate on the same underlying RocksDB
-stack, but named bookkeeping records only named entries. Mixing the methods
-can therefore target a different savepoint than the caller named. Rollback
-also leaves the manager's write set and conflict-value maps unchanged;
-named rollback trims post-savepoint SAGA steps rather than compensating their
-external effects, while unnamed rollback does not trim them. These are
-source-derived contract risks, not proof of an observed production incident.
+History recording is an optional dependency, not an automatic consequence of
+using `TransactionManager`: `history_mgr_` defaults to null and
+`setHistoryManager()` stores a borrowed raw pointer. A source search found the
+setter used by tests but not by production code. Without it, entity staging
+skips `HistoryManager::recordPut/recordDel`; `readEntityAtTimestamp()` returns
+no record and `listEntityVersions()` returns an empty list. The HTTP server's
+separate `MVCCStore` uses a different key layout and is not a fallback or
+bridge. Any production binding must define the manager lifetime and timestamp
+authority used by snapshot-tag reads. This production-composition gap is
+tracked in the [transaction roadmap](ROADMAP.md).
+Even with the manager configured, `HistoryManager::getAtTimestamp()` can
+return `nullopt` for iterator-creation failure and does not check status after
+seeking. `listVersions()` ignores the log-only `scanPrefix()` outcome and
+silently skips records that fail deserialization. Thus a missing version or
+empty list does not prove that the historical read completed successfully;
+the checked error contract is tracked in the
+[storage roadmap](../storage/ROADMAP.md).
+
+Conflict diagnostics are also optional and borrowed: `conflict_mgr_` defaults
+to null, and repository source uses `setConflictManager()` only in tests.
+When present, a failed commit writes individual `ConflictRecord`s and then a
+separate `ConflictSet`. `ConflictManager::storeConflict()` and
+`storeConflictSet()` ignore the boolean result from `RocksDBWrapper::put()`
+and return the generated ID regardless; `Transaction::commit()` treats a
+non-empty set ID as proof that diagnostics were recorded. A persistence
+failure can therefore produce a conflict status that overstates the durable
+diagnostic outcome. Production binding, checked persistence, and partial-set
+semantics are tracked in the [transaction roadmap](ROADMAP.md).
+
+Named and unnamed savepoint methods operate on one ordered RocksDB stack.
+Rollback restores the transaction write set and per-key conflict bookkeeping
+when the storage rollback succeeds. It does not execute or discard SAGA
+callbacks: they remain for transaction-level rollback, so external effects are
+not reversed by savepoint rollback. Mixed-stack, failure, and callback
+semantics are tracked in the [roadmap](ROADMAP.md).
 The [roadmap](ROADMAP.md) owns stack, failure, bookkeeping and compensation
 acceptance criteria, including the dedicated test registration gap.
 
@@ -109,6 +137,77 @@ The public mutable `getSaga()` reference remains outside the operation mutex;
 callers must not access it concurrently with transaction operations or
 finalization.
 
+The transaction-owned `Saga` stores compensation callbacks as in-memory
+`std::function` values; it is not a durable journal and is not automatically
+connected to `SagaOrchestrator` or `DistributedSagaCoordinator`. Entity
+staging does not register compensation steps itself, and the repository has
+no production `getSaga()` call site; the accessor and operation helpers are
+used by tests. This is distinct from durable workflow recovery.
+
+Compensation outcomes are not reliably reflected by this API. `Saga::compensate()`
+sets its global compensated flag after the pass even when callbacks throw
+standard exceptions; `compensateWithRetry()` then returns early, preventing a
+later retry. Several `SagaOperation` callbacks ignore failed storage writes or
+only log failed index/graph/vector status, so they return normally and are
+marked compensated. `Transaction::rollbackOutcome()` reports RocksDB cleanup
+success without incorporating `Saga::isFullyCompensated()`. Additionally,
+the `Saga` destructor calls `compensate()`, which can rethrow a non-standard
+callback exception from an implicitly non-throwing destructor;
+`Transaction::~Transaction()` also invokes the same rethrow-capable method
+during implicit rollback. The compensation and finalization contract remains
+open in the [transaction roadmap](ROADMAP.md).
+
+### SAGA orchestration boundary
+
+The local `Saga`, `SAGAOrchestrator`, and `DistributedSagaCoordinator` are
+separate execution paths; none is automatically enlisted by
+`TransactionManager`. `SAGAOrchestrator::execute()` accepts caller-owned
+`std::function` actions, keeps reports in memory, and writes optional event
+lines but has no journal reader or restart recovery. Its compensation metrics
+count a failed SAGA as compensated even if one or more compensation callbacks
+failed.
+
+These APIs also use separate step and report types, status models, and journal
+formats; no shared orchestration contract or production consumer is established.
+This is an integration and separation-of-concerns gap, not a reason to add a
+generic pass-through wrapper. Specify outcome, durability, and ownership
+semantics before considering a shared abstraction.
+
+`DistributedSagaCoordinator::executeDistributed()` maps remote step data to
+callbacks supplied through `RemoteStepExecutor`; it does not implement a
+network transport. Its optional journal is best-effort: write/open failures do
+not fail execution, the journal has no writer mutex, and `recoverInProgressSAGAs()`
+only creates synthetic FAILED reports for a last `STARTED` or `COMPENSATING`
+event. It does not restore step definitions or resume forward actions or
+compensations. `forceCompensate()` and `forceComplete()` only change an
+in-memory report and append an event; they do not execute external actions.
+When consensus verification is enabled without an injected verifier, the
+implementation reports a synthetic local 1/1 quorum. None of these behaviors
+establishes durable distributed recovery or replica consensus.
+
+Both orchestrators use `std::async` with `wait_for` for step timeouts. The
+future destructor can wait for an outstanding asynchronous action, so this is
+not cancellation and does not guarantee a bounded return time. Parallel DAG
+waves create one asynchronous task per ready step without a configured
+concurrency cap. A timed-out side effect may therefore complete without a
+recorded success and will not necessarily be included in compensation. These
+are source-backed limits, not verified production incidents.
+
+The source inventory found no runtime caller of either orchestrator outside
+their implementation and the plugin bridge. The plugin and bridge establish
+loadable components, not host startup, operation admission, or a production
+consumer. Durable recovery, side-effect outcome, timeout, concurrency, and
+host-wiring requirements are tracked in the [transaction roadmap](ROADMAP.md).
+The server's `SAGAApiHandler` exposes `SAGALogger` batch listing, verification,
+and flush operations; it is a logging API, not an execution adapter for either
+orchestrator. `HttpServer` passes `audit:read` to `requireAccess` for
+reads/verification and `admin` for flush; effective enforcement depends on
+server auth/policy configuration. The repository has no production
+`SAGALogger::logStep()` producer, so the endpoints do not establish an active
+transaction-SAGA audit feed; see the
+[server API contract](../server/API.md#saga-audit-batch-api) and
+[server roadmap](../server/ROADMAP.md#in-progress).
+
 `MergeEngine` consumes `DiffEngine` and `Changefeed`, and `BranchManager`
 can call it. Its apply step appends changefeed events individually; it does
 not update primary data or indexes. The branch manager uses creation
@@ -129,7 +228,7 @@ restoring database records. It is not the same operation as
 - Correctness first for state transitions (`begin -> prepare -> commit/abort`).
 - Isolation-level behavior is explicit in transaction manager APIs.
 - Distributed coordination paths are durability-aware and recovery-aware.
-- Compensation-based orchestration remains replay-safe and observable.
+- Compensation-based orchestration is a target; current SAGA journal and recovery behavior does not establish replay safety.
 
 ## 3. Component Architecture
 
@@ -191,12 +290,12 @@ Compensation path
 
 | Module | Via | Notes |
 |--------|-----|-------|
-| `server` | `src/server/transaction_api_handler.cpp` | HTTP batch, begin/commit/rollback, version, stats and explain routes use one injected `TransactionManager`; the batch error path currently bypasses manager finalization |
+| `server` | `src/server/transaction_api_handler.cpp`, `src/server/themis_core_grpc_service.cpp` | HTTP transaction routes call the manager lifecycle. `ThemisCoreServiceImpl` contains lifecycle RPC handlers but is not constructed/registered by `main_server`; source and direct tests do not establish a live endpoint. |
 | `query` | `include/transaction/transaction_manager.h` | Mutation transactions for DML statements |
 | `sharding` | `include/transaction/recoverable_two_phase_coordinator.h`, `include/transaction/distributed_transaction_manager.h` | Cross-shard 2PC coordination and distributed transaction management (managed circular dep) |
 | `storage` | `include/transaction/snapshot_manager.h` | Storage calls back to snapshot manager for MVCC snapshots |
 | `analytics` | `include/transaction/snapshot_manager.h` | `diff_engine` uses snapshot reads for consistent analytical diff computation (`include/analytics/diff_engine.h:16`) |
-| `api` | `include/transaction/transaction_manager.h` | gRPC service wires `TransactionManager` to expose explicit begin/commit/rollback RPC endpoints (`src/api/themisdb_grpc_service.cpp:18,243,265`) |
+| `api` | `include/transaction/transaction_manager.h`, `src/api/themisdb_grpc_service.cpp` | The registered `ThemisDBGrpcService` resolves optional existing transaction IDs but exposes no begin/commit/rollback RPCs; those sessions must be created/finalized by another API or host. |
 | `network` | `include/transaction/transaction_manager.h` | Wire-protocol server drives transaction lifecycle (begin, commit, rollback) for native client connections (`src/network/wire_protocol_server.cpp:53,324,2216`) |
 
 ---
@@ -218,16 +317,35 @@ not be described as a power-loss-durable or replica-acknowledged commit.
 Process-crash recovery depends on the configured RocksDB WAL; no in-module
 transport retry loop is implemented.
 
-HTTP and the core gRPC lifecycle RPCs call the manager's begin/commit/rollback
-methods and map numeric IDs into JSON numbers or decimal ID strings. The main
-document gRPC service is different: it accepts an optional manager transaction
-ID and resolves an existing active handle, but its lifecycle is owned by a
-separate API. The wire protocol likewise parses a decimal manager ID and
-delegates terminal operations to the manager. These IDs are not distributed
-transaction IDs and are not durable across process restart. The local manager
-does not retry `Busy`, `TimedOut`, `TryAgain` or prepare/commit errors; it
-classifies them in the returned status/conflict identity and leaves retry to
-the caller.
+The HTTP transaction handler calls the manager's begin/commit/rollback methods
+and maps numeric IDs through its HTTP contract. `ThemisCoreServiceImpl` also
+contains gRPC lifecycle handlers, but `main_server` registers only the WAL and
+`ThemisDBGrpcService`; no production construction/registration of
+`ThemisCoreServiceImpl` was found. `src/main.cpp` installs outbound
+`GrpcRpcPhase1Adapter`/`GrpcRpcPhase2Adapter` callbacks, but its node-address
+map is empty, so this composition does not establish a reachable remote
+participant. Treat the core-service RPC methods and adapter tests as component
+evidence, not a live transaction endpoint.
+
+The separately registered document `ThemisDBGrpcService` accepts an optional
+manager transaction ID and resolves an existing active handle, but its proto
+has no lifecycle RPCs; the HTTP or embedding host must create and finalize that
+session. The wire protocol also parses decimal manager IDs and delegates
+terminal operations to the manager. These IDs are not distributed transaction
+IDs and are not durable across process restart. The local manager does not
+retry `Busy`, `TimedOut`, `TryAgain` or prepare/commit errors; it classifies
+them in the returned status/conflict identity and leaves retry to the caller.
+
+The `ThemisCoreServiceImpl` proto advertises transaction IDs on CRUD and batch
+requests, but its handlers are not consistently enlisted in the manager
+transaction: `Create` commits a separate `RocksDBWrapper` transaction after
+only checking that the manager ID exists, while parse/lookup failure falls
+back to a direct write; `Read`, `Update`, `Delete`, and batch handlers ignore
+the ID. Its `BeginTransaction` handler also ignores the `2pc_prepare` options
+sent by the outbound phase-1 adapter. Do not treat those fields or a successful
+begin response as proof that remote writes are staged or prepared; the
+transaction roadmap tracks the required same-transaction and publication
+contract.
 
 Isolation mapping is exact but narrower than SQL naming may imply:
 `Snapshot`, `REPEATABLE_READ` and `SERIALIZABLE` all select a RocksDB snapshot;

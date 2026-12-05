@@ -1,6 +1,6 @@
 # Developer LLM Wiki — Governance and Roadmap
 
-Datum: 2026-12-04
+Datum: 2026-12-05
 Status: Active
 
 ## AI_WIKI_INTEGRATION_PLAYBOOK.md
@@ -59,7 +59,7 @@ Status: Active
 
 ## RELEASE_STRATEGY.md
 - Kategorie: governance_and_docs
-- Hash: `f526784fc71e4ae1`
+- Hash: `bfe311ba4ccf5f02`
 - Titel: ThemisDB Release Strategy
 - Auszug:
   - ---
@@ -365,7 +365,7 @@ Status: Active
 
 ## ai_context/api_contracts/transaction.md
 - Kategorie: governance_and_docs
-- Hash: `521e72393753e3b0`
+- Hash: `bc241a088d8cfeef`
 - Titel: Transaction Module Contract
 - Auszug:
   - ---
@@ -644,7 +644,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/STORAGE.md
 - Kategorie: governance_and_docs
-- Hash: `9b785fd1c56c7b5b`
+- Hash: `7faead1527d1f534`
 - Titel: Storage — Developer LLM Wiki
 - Auszug:
   - ---
@@ -698,7 +698,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/UPDATES.md
 - Kategorie: governance_and_docs
-- Hash: `c12d8d6f21531562`
+- Hash: `0f5b25fe2955303a`
 - Titel: Updates — Developer LLM Wiki
 - Auszug:
   - ---

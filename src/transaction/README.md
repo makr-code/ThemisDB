@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -12,7 +12,7 @@ Human_Author: "ThemisDB Contributors"
 
 Exact model backend not verifiable from final document text alone.
 
-Source level: 1; SOT domain: module-behavior. Canonical references: `include/transaction/transaction_manager.h`, `include/transaction/isolation_level.h`, `include/transaction/lock_manager.h`, `include/transaction/distributed_transaction_manager.h`, `include/transaction/saga.h`, `include/transaction/snapshot_manager.h`, `include/transaction/branch_manager.h`, `include/transaction/merge_engine.h`, `src/transaction/transaction_manager.cpp`, `src/transaction/saga.cpp`, `tests/transaction/CMakeLists.txt`, `benchmarks/transaction/CMakeLists.txt`, `cmake/ModularBuild.cmake`, and `cmake/CMakeLists.txt`. Related issue: #7390.
+Source level: 1; SOT domain: module-behavior. Canonical references: `include/transaction/transaction_manager.h`, `include/transaction/isolation_level.h`, `include/transaction/lock_manager.h`, `include/transaction/distributed_transaction_manager.h`, `include/transaction/saga.h`, `include/transaction/saga_orchestrator.h`, `include/transaction/distributed_saga.h`, `include/transaction/snapshot_manager.h`, `include/transaction/branch_manager.h`, `include/transaction/merge_engine.h`, `src/transaction/transaction_manager.cpp`, `src/transaction/saga.cpp`, `src/transaction/saga_orchestrator.cpp`, `src/transaction/distributed_saga.cpp`, `tests/test_distributed_saga.cpp`, `tests/transaction/test_saga_orchestration_hardening.cpp`, `tests/transaction/CMakeLists.txt`, `benchmarks/transaction/CMakeLists.txt`, `cmake/ModularBuild.cmake`, and `cmake/CMakeLists.txt`. Related issue: #7390.
 
 # ThemisDB Transaction Module
 
@@ -33,8 +33,8 @@ vector batches are separate commits, not a transactional substitute.
 |-----------------|------|
 | `transaction_manager.cpp` | ACID transaction lifecycle: begin, commit, rollback |
 | `saga.cpp` | SAGA pattern: step execution + compensating actions |
-| `saga_orchestrator.cpp` | SAGA orchestration and multi-step coordination |
-| `distributed_saga.cpp` | Distributed SAGA across multiple nodes |
+| `saga_orchestrator.cpp` | Standalone in-process SAGA DAG orchestration |
+| `distributed_saga.cpp` | Distributed SAGA coordinator using caller-supplied executors; no built-in transport |
 | `distributed_transaction_manager.cpp` | Two-Phase Commit (2PC) protocol implementation |
 | `global_transaction_manager.cpp` | Global transaction coordination; specific multi-region/TrueTime guarantees require verification against its current implementation |
 
@@ -277,7 +277,7 @@ txn.commit();  // commits user1 and user2 only
 - Savepoint names must be unique within the transaction and non-empty.
 - `rollbackToSavepoint(name)` removes the named savepoint **and** all savepoints created after it.
 - `releaseSavepoint(name)` removes the named savepoint and all newer ones **without** undoing any writes.
-- SAGA compensating actions registered after a savepoint are trimmed when `rollbackToSavepoint` is called.
+- Savepoint rollback restores local RocksDB/bookkeeping state but does not execute or discard SAGA callbacks. Callbacks remain for transaction-level rollback; this does not reverse or atomically coordinate external effects.
 - Do **not** mix the anonymous stack API (`setSavePoint` / `rollbackToSavePoint` / `popSavePoint`) with the named savepoint API on the same transaction.  Both APIs manipulate the same underlying RocksDB savepoint stack. Interleaving them can produce mismatched name-to-stack-index bookkeeping, incorrect rollback targets, or failed savepoint operations. TODO: verify any persisted-data impact before describing this as data corruption.
 
 ---
@@ -285,15 +285,18 @@ txn.commit();  // commits user1 and user2 only
 ### SAGA Pattern
 **Location:** `saga.cpp`, `../../include/transaction/saga.h`
 
-Implements compensation callback storage and execution. Distributed orchestration is provided by separate components; a local `Saga` does not itself coordinate remote services.
+Implements in-memory compensation callback storage and execution. The
+`SAGAOrchestrator` and `DistributedSagaCoordinator` are separate APIs; neither
+is automatically enlisted by `TransactionManager`, and neither has a
+production runtime consumer established by this source inventory.
 
 **Features:**
 - **Compensating Actions**: Each operation records an undo function
-- **Automatic Rollback**: Executes compensations in reverse order
+- **Rollback-triggered attempt**: Runs callbacks in reverse order on selected transaction cleanup paths; callback success is not implied by DB cleanup success
 - **Long-Running Transactions**: TODO: verify supported duration/timeout contract
 - **Eventual Consistency**: No general consistency guarantee for user-provided compensations
 - **Distributed Support**: Remote coordination is not provided by this class alone
-- **Step History**: Tracks all executed and compensated steps
+- **Step History**: In-memory callback and compensation state; not a durable execution journal
 
 **Pattern:**
 ```
@@ -327,11 +330,10 @@ saga.addStep("send_notification", [=]() {
     sendNotification(customer_id, "Order cancelled");
 });
 
-// If the enclosing transaction times out or its commit fails, compensation
-// callbacks registered with its Saga are invoked. External effects need
-// application-defined compensation and are not atomically committed.
+// Transaction cleanup may invoke callbacks. A callback failure is separate
+// from the RocksDB outcome, and an indeterminate commit may have persisted.
 if (!txn.commit().ok) {
-    // SAGA automatically compensated in reverse order
+    // Inspect compensation outcome; do not infer every external effect reverted
     // notification → payment → inventory
 }
 ```
@@ -355,7 +357,8 @@ int64_t duration_ms = saga.getDurationMs();
 
 **Distributed Transaction Example:**
 ```cpp
-// Microservices orchestration with SAGA
+// Caller-owned service calls with local compensation callbacks.
+// This does not provide durable orchestration or an RPC transport.
 auto txn = txn_mgr.begin();
 auto& saga = txn.getSaga();
 
@@ -381,14 +384,15 @@ saga.addStep("log_analytics_event", [=]() {
 // Commit covers the local RocksDB transaction; registered callbacks are not a distributed commit protocol.
 auto status = txn.commit();
 if (!status.ok) {
-    // Registered compensation callbacks are invoked; external effects are not atomic.
+    // Compensation may have been attempted; verify callback outcomes separately.
+    // An indeterminate commit may have persisted and still needs reconciliation.
 }
 ```
 
 **Best Practices:**
 - Keep compensating actions idempotent (can be called multiple times safely)
-- Log compensation execution for audit trail
-- Set reasonable timeouts for long-running steps
+- Persist application-owned compensation outcomes if an audit trail is required
+- Do not infer timeout/cancellation support from the local `Saga`; define it at the caller boundary
 - Use SAGA for cross-service boundaries, not local operations
 - Test compensation logic thoroughly
 
@@ -991,13 +995,13 @@ try {
             compensateOp2();
         } catch (const std::exception& e) {
             THEMIS_ERROR("Compensation failed: {}", e.what());
-            // Log for manual intervention
+            throw;  // Preserve failure so it is not reported as successful compensation
         }
     });
 
     txn.commit();
 } catch (const std::exception& e) {
-    // SAGA compensates automatically
+    // Compensation may be attempted; check its state and do not infer success
     THEMIS_ERROR("Transaction failed: {}", e.what());
 }
 ```
@@ -1128,7 +1132,7 @@ saga.addStep("payment", []() { refundPayment(); });
 sendNotification();
 saga.addStep("notification", []() { cancelNotification(); });
 
-txn.commit();  // Auto-compensate on failure
+txn.commit();  // Local commit outcome; compensation success is separate
 ```
 
 ---

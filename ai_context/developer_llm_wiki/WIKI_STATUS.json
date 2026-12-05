@@ -1,29 +1,21 @@
 {
   "tool": "ai-dev-llm-wiki-sync",
   "version": "1.0.0",
-  "generated_at": "2026-12-04T14:57:54+00:00",
+  "generated_at": "2026-12-05T06:32:01+00:00",
   "mode": "full_sync",
-  "source_count": 9618,
-  "source_hash": "ea77c0bf242c9e78fd18d740cefc55b491be021f54242f85783240a05f317c44",
+  "source_count": 9619,
+  "source_hash": "292d14a7c3504adba10ba85ed77638fb107c34a6893c3205104c23665d1bc7d2",
   "delta": {
     "added_count": 0,
     "removed_count": 0,
-    "changed_count": 10,
+    "changed_count": 2,
     "added_preview": [],
     "removed_preview": [],
     "changed_preview": [
-      "include/index/spatial_index.h",
-      "include/transaction/transaction_manager.h",
-      "src/index/API.md",
-      "src/query/ARCHITECTURE.md",
-      "src/query/ROADMAP.md",
-      "src/server/API.md",
-      "src/server/ARCHITECTURE.md",
-      "src/server/ROADMAP.md",
-      "src/transaction/API.md",
-      "src/transaction/ROADMAP.md"
+      "src/PROVIDER_CONSUMER_WIRING_GAPS.md",
+      "src/ROADMAP.md"
     ]
   },
   "manifest_path": "ai_context/developer_llm_wiki/SOURCE_MANIFEST.json",
-  "manifest_sha256": "17d25dc5ff9a0c8f9df40e0d34d8b8439ea0819b4d256fb3ba9fb5fe190215e0"
+  "manifest_sha256": "c8b3e3477746ec1d248adb19f867bac8f5e01156216d0e10121aa040971b8fdf"
 }

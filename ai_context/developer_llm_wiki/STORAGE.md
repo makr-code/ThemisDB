@@ -17,18 +17,36 @@ Canonical_References:
   - "tests/test_base_entity.cpp"
   - "include/storage/storage_api_contract.h"
   - "include/storage/storage_engine.h"
+  - "include/core/storage_initialization.h"
   - "include/storage/key_schema.h"
   - "include/themis/base/interfaces/storage_interface.h"
   - "include/storage/wal_storage.h"
   - "include/storage/rocksdb_wrapper.h"
   - "include/storage/mvcc_store.h"
+  - "include/storage/history_manager.h"
+  - "include/storage/hlc.h"
+  - "include/transaction/transaction_manager.h"
   - "src/storage/storage_engine.cpp"
   - "src/storage/key_schema.cpp"
   - "src/storage/wal_storage.cpp"
   - "src/storage/streaming_ingest_manager.cpp"
+  - "src/storage/ARCHITECTURE.md"
+  - "src/storage/ROADMAP.md"
+  - "src/updates/manifest_database.cpp"
   - "src/storage/detail/streaming_ingest_retry.h"
   - "src/storage/mvcc_store.cpp"
+  - "src/storage/history_manager.cpp"
+  - "src/storage/hlc.cpp"
+  - "src/transaction/transaction_manager.cpp"
+  - "src/transaction/ARCHITECTURE.md"
+  - "src/transaction/ROADMAP.md"
+  - "src/server/http_server.cpp"
+  - "src/server/mvcc_api_handler.cpp"
   - "tests/storage/test_mvcc_range_export.cpp"
+  - "tests/test_time_travel_queries.cpp"
+  - "tests/test_mvcc_history.cpp"
+  - "tests/test_savepoints.cpp"
+  - "tests/test_mvcc_store.cpp"
   - "src/storage/README.md"
   - "src/storage/IMPLEMENTATION.md"
   - "ai_context/api_contracts/storage.md"
@@ -50,12 +68,15 @@ Canonical_References:
   - "src/query/query_engine.cpp"
   - "src/index/secondary_index.cpp"
   - "src/transaction/transaction_manager.cpp"
+  - "src/server/ARCHITECTURE.md"
+  - "src/server/ROADMAP.md"
+  - "src/server/mvcc_api_handler.cpp"
   - "src/server/entity_api_handler.cpp"
   - "src/server/query_api_handler.cpp"
   - "src/server/http_server.cpp"
   - "src/main_server.cpp"
   - "tests/test_hybrid_queries.cpp"
-source: "include/storage/storage_api_contract.h; include/storage/storage_engine.h; include/storage/wal_storage.h; include/storage/rocksdb_wrapper.h; include/storage/mvcc_store.h; src/storage/storage_engine.cpp; src/storage/streaming_ingest_manager.cpp; src/storage/detail/streaming_ingest_retry.h; src/storage/wal_storage.cpp; src/storage/mvcc_store.cpp; tests/storage/test_storage_contract_hardening_focused.cpp; tests/storage/test_storage_engine_prod.cpp; tests/storage/test_streaming_ingest_retry_queue.cpp; tests/storage/test_streaming_ingest_rocksdb_failure.cpp; tests/storage/test_wal_process_crash.cpp; tests/storage/wal_crash_worker.cpp; tests/test_mvcc_wal_integration.cpp; tests/storage/CMakeLists.txt; benchmarks/storage/bench_storage_release_gates.cpp; benchmarks/storage/CMakeLists.txt; src/storage/DOXYGEN.md; src/query/ARCHITECTURE.md; src/query/ROADMAP.md; src/query/query_engine.cpp; src/index/secondary_index.cpp; src/transaction/transaction_manager.cpp; src/server/entity_api_handler.cpp; src/server/query_api_handler.cpp; src/server/http_server.cpp; src/main_server.cpp; tests/test_hybrid_queries.cpp"
+source: "include/storage/storage_api_contract.h; include/storage/storage_engine.h; include/storage/wal_storage.h; include/storage/rocksdb_wrapper.h; include/storage/mvcc_store.h; include/storage/hlc.h; src/storage/storage_engine.cpp; src/storage/streaming_ingest_manager.cpp; src/storage/detail/streaming_ingest_retry.h; src/storage/wal_storage.cpp; src/storage/mvcc_store.cpp; src/storage/hlc.cpp; src/server/ARCHITECTURE.md; src/server/ROADMAP.md; src/server/mvcc_api_handler.cpp; tests/storage/test_storage_contract_hardening_focused.cpp; tests/storage/test_storage_engine_prod.cpp; tests/storage/test_streaming_ingest_retry_queue.cpp; tests/storage/test_streaming_ingest_rocksdb_failure.cpp; tests/storage/test_wal_process_crash.cpp; tests/storage/wal_crash_worker.cpp; tests/test_mvcc_store.cpp; tests/test_mvcc_wal_integration.cpp; tests/storage/CMakeLists.txt; benchmarks/storage/bench_storage_release_gates.cpp; benchmarks/storage/CMakeLists.txt; src/storage/DOXYGEN.md; src/query/ARCHITECTURE.md; src/query/ROADMAP.md; src/query/query_engine.cpp; src/index/secondary_index.cpp; src/transaction/transaction_manager.cpp; src/server/entity_api_handler.cpp; src/server/query_api_handler.cpp; src/server/http_server.cpp; src/main_server.cpp; tests/test_hybrid_queries.cpp"
 source_class: "secondary"
 source_weight: 60
 Related_Milestone: "DOC-WEEKLY-2026-W49"
@@ -94,6 +115,16 @@ transaction or durability path:
   `IStorageEngine` and exposes `open`/`close`, `put`, `get`, `del`, and callback
   scans. The methods use `Result`; a missing key is an error result, not an
   `optional` value.
+- Its current CRUD methods forward key/value bytes to `RocksDBWrapper`;
+  caller-supplied predicates drive `scanPredicate()`. The injected evaluator
+  and encryption provider are used only by the standalone `apply_filter()`,
+  `encrypt_field()`, and `decrypt_field()` helpers, not automatically by CRUD
+  or scans. `key_provider_` and `index_manager_` are validated/stored but not
+  used in storage operations. `createDefault()` and
+  `StorageEngineBuilder::standard()` share the same default factories; the
+  default encryption, key-provider, and index-manager implementations reject
+  production mode. See the [API contract](../../src/storage/API.md) and
+  [architecture](../../src/storage/ARCHITECTURE.md).
 - [`KeySchema`](../../include/storage/key_schema.h) is the shared storage-key
   formatter/parser, not another storage wrapper. Relational writes use
   `rel:<table>:<pk>` and vector-index paths use `vec:<object>:<pk>`.
@@ -136,6 +167,44 @@ transaction or durability path:
   output and cancellation. It is process-local, not a durable transfer export,
   and does not provide range authorization or write quiescence. It is not, by
   itself, the transaction manager described by the broader contract header.
+  Versions use `<base_key>\0<8-byte-HLC>` without a dedicated namespace.
+  Full-keyspace discovery/export classify records by that suffix shape, so a
+  matching unrelated RocksDB record can be exposed as MVCC data or selected
+  for deletion by global GC. `put()` accepts an empty key although snapshot
+  export rejects it. A store creates an independent HLC when none is injected;
+  separate stores sharing a wrapper can assign the same timestamp and overwrite
+  the same version key. These identity and migration gaps are tracked in the
+  [storage roadmap](../../src/storage/ROADMAP.md). `getLatest()` and
+  `getAtTimestamp()` also collapse storage-read failures into `nullopt`;
+  `getAtTimestamp()` does not check iterator status after seeking, and the
+  MVCC HTTP handler maps `nullopt` to 404. `getVersionAtTimestamp()` is the
+  checked alternative.
+- [`HistoryManager`](../../include/storage/history_manager.h) writes immutable
+  `hist:<base_key>\0<8-byte-HLC>` entries through a caller-owned transaction.
+  It is distinct from `MVCCStore`'s `<base_key>\0<8-byte-HLC>` records; neither
+  store mirrors the other. `TransactionManager` stages history only when its
+  optional borrowed pointer is configured. The setter is present in tests but
+  no production source binding was found, so production TransactionManager
+  writes do not establish this history and its time-travel methods return
+  absence/empty results when unconfigured. The separate HTTP `MVCCStore` does
+  not bridge that gap. Production ownership, timestamp alignment and explicit
+  unavailable behavior are tracked in the
+  [transaction roadmap](../../src/transaction/ROADMAP.md).
+  Even when configured, `HistoryManager::getAtTimestamp()` conflates iterator
+  creation failure with no version and skips iterator-status checks;
+  `listVersions()` ignores log-only scan errors and omits malformed records.
+  These failure-identity gaps are tracked with the wrapper/MVCC read contracts
+  in the [storage roadmap](../../src/storage/ROADMAP.md).
+- [`ConflictManager`](../../include/storage/history_manager.h) persists
+  `conflict:` records and `conflictset:` groupings separately from version
+  history. Its write methods ignore `RocksDBWrapper::put()` failure and return
+  IDs unconditionally; point reads collapse storage errors and list reads
+  ignore log-only scan errors while omitting malformed records. Transaction
+  commit can therefore report diagnostics as recorded without durable
+  evidence. Production binding, checked writes and partial-set semantics are
+  tracked in the [transaction roadmap](../../src/transaction/ROADMAP.md) and
+  the [storage roadmap](../../src/storage/ROADMAP.md). `listConflicts()` and
+  `listConflictSets()` also perform full O(N) prefix scans without pagination.
 - Backup, PITR, tiering, blob, and maintenance components have their own
   interfaces and configuration. Their presence does not establish a combined
   backup/recovery or transparent-tiering guarantee.
@@ -230,6 +299,18 @@ their defaults. These are source-backed findings for the inspected entry
 points, not a claim about every external caller. The configuration gap and
 durability contract are tracked in the [storage roadmap](../../src/storage/ROADMAP.md)
 and coordinated with the [server roadmap](../../src/server/ROADMAP.md).
+
+`RocksDBWrapper::Config::enable_wal` and `wal_enabled` are not read when the
+wrapper builds its write options: `disableWAL` comes from
+`disable_wal_for_benchmark`. `getConfig()` and the server discovery response
+report the configured flag, not the effective write option. The raw
+`getRawDB()`/`getDB()` accessors return the database pointer without an
+`OperationGuard`; `close()` drains only guarded wrapper operations, so callers
+must serialize raw-handle use with close and wrapper destruction. For example,
+`updates::ManifestDatabase` writes through the raw pointer with fresh
+`rocksdb::WriteOptions()`, bypassing the wrapper's configured write policy.
+The [storage roadmap](../../src/storage/ROADMAP.md) tracks the effective
+configuration and raw-handle lifecycle contracts.
 
 ## Contract declaration versus evidence
 

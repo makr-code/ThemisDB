@@ -17,7 +17,11 @@ Canonical_References:
   - "../../include/storage/wal_storage.h"
   - "../../include/storage/rocksdb_wrapper.h"
   - "../../include/storage/mvcc_store.h"
+  - "../../include/storage/hlc.h"
+  - "../../src/storage/hlc.cpp"
+  - "../../src/server/mvcc_api_handler.cpp"
   - "../../tests/storage/test_mvcc_range_export.cpp"
+  - "../../tests/test_mvcc_store.cpp"
   - "../../include/storage/streaming_ingest_manager.h"
   - "../main_server.cpp"
   - "../../tests/storage/test_streaming_ingest_rocksdb_failure.cpp"
@@ -245,21 +249,64 @@ The source tree contains the storage, MVCC, WAL, backup/PITR, blob/tiering, and 
 - [ ] **P0: Preserve RocksDB failure identity across the storage boundary**
   (Target: v2.5.0). `RocksDBWrapper::get` returns no value for both NotFound
   and backend errors; `StorageEngine::get` turns either into not-found, and
-  boolean writes lose their underlying failure reason. Define the supported
-  result mapping using `getWithStatus` where applicable, without silently
-  changing public API or durability semantics.
+  boolean writes lose their underlying failure reason. `MVCCStore::getLatest`
+  and `getAtTimestamp` also return `nullopt` for storage-read failures;
+  `getAtTimestamp` does not inspect iterator status after seeking, and
+  `MvccApiHandler` maps the result to HTTP 404. `HistoryManager` has the same
+  ambiguity: `getAtTimestamp()` returns `nullopt` on iterator-creation failure
+  and does not check status after seeking; `listVersions()` ignores the
+  log-only `scanPrefix()` outcome and silently drops records that fail
+  deserialization. `ConflictManager` similarly returns generated IDs without
+  checking conflict-artifact write results, and its reads/list scans do not
+  distinguish missing records from backend or deserialization failures.
+  Define the supported result mapping using checked wrapper/MVCC/history/
+  conflict operations where applicable, without silently changing public API
+  or durability semantics.
   - Scope/evidence: `include/storage/rocksdb_wrapper.h`,
     `src/storage/rocksdb_wrapper.cpp`, `src/storage/storage_engine.cpp`,
-    `tests/storage/test_storage_engine_prod.cpp`; coordinate client handling
-    with [query](../query/ROADMAP.md) and [server](../server/ROADMAP.md).
+    `include/storage/mvcc_store.h`, `src/storage/mvcc_store.cpp`,
+    `include/storage/history_manager.h`, `src/storage/history_manager.cpp`,
+    `include/transaction/transaction_manager.h`,
+    `src/transaction/transaction_manager.cpp`,
+    `src/server/mvcc_api_handler.cpp`,
+    `tests/storage/test_storage_engine_prod.cpp`,
+    `tests/test_mvcc_store.cpp`, `tests/test_time_travel_queries.cpp`,
+    `tests/test_mvcc_history.cpp`;
+    coordinate client handling with
+    [query](../query/ROADMAP.md) and [server](../server/ROADMAP.md).
   - Acceptance: real missing keys remain distinguishable from closed DB,
-    injected read I/O failure and corruption; write/commit failures are not
-    reported as disk-full without evidence. Test real RocksDB and injected
-    failures, plus close/reopen and relevant concurrent-close behavior.
+    injected read I/O failure and corruption across wrapper, StorageEngine,
+    MVCC latest/timestamp reads, HistoryManager timestamp/list reads,
+    ConflictManager point/list reads and artifact writes, and the MVCC HTTP
+    response; malformed history/conflict records must not silently disappear,
+    and generated conflict IDs must not imply persistence. Write/commit
+    failures are not reported as disk-full without evidence. Test real RocksDB
+    and injected failures, plus close/reopen and relevant concurrent-close
+    behavior.
   - Validation: build the focused storage targets and run
     `ctest --test-dir <build-dir> -R "test_storage_engine_prod_StorageFocusedTests|test_storage_engine_di_StorageFocusedTests" --output-on-failure`;
     extend the focused suite for fault injection and retain results. Existing
     source or registration alone is not execution evidence.
+- [ ] **P1: Define MVCC key and clock identity for shared RocksDB** (Target:
+  v3.0.0). `MVCCStore` encodes `<base_key>\0<8-byte-HLC>` without a dedicated
+  namespace. `scanBaseKeys()` and snapshot export classify full-keyspace
+  entries by the NUL-at-`size - 9` shape; `gcAllBefore()` uses that discovery
+  before deleting candidate versions. An unrelated RocksDB record with that
+  shape can be exported or selected for deletion, and `put()` accepts an empty
+  key although snapshot export rejects it. Separately, each store creates an
+  independent HLC when none is injected; HLC monotonicity is per instance, so
+  separate stores sharing a wrapper can produce the same version key and
+  overwrite history. Define a reserved key namespace, empty-key behavior,
+  database-scoped timestamp uniqueness, and a persisted-data migration before
+  changing the format or constructor contract.
+  - Acceptance: an unrelated raw record matching the suffix pattern survives
+    global GC and is excluded from MVCC export; valid MVCC versions still
+    round-trip and remain visible to GC; empty keys are either rejected at
+    write time or supported consistently by every snapshot API. Multiple
+    stores sharing a wrapper cannot overwrite a version through independent
+    timestamp allocation (or incompatible clock construction fails closed).
+    Test concurrent writers and migration/rollback against existing encoded
+    records; do not add an unapproved dual-format fallback.
 - [ ] **P1: Define the minimal owned backend boundary** (Target: v3.0.0).
   Inventory direct wrapper and raw-handle consumers, guarded lifetimes,
   transaction/batch and cache-publication invariants; decide which accesses
@@ -268,8 +315,11 @@ The source tree contains the storage, MVCC, WAL, backup/PITR, blob/tiering, and 
   paths directly retain `RocksDBWrapper`; `StorageEngine` bundles storage I/O
   with expression evaluation, encryption/key-provider and index-manager
   dependencies, plus overlapping builder and `createDefault()` construction
-  paths. These are candidate responsibility/boundary duplications, not
-  evidence that every layer is removable. Document migration and ABI impact
+  paths. The two default-construction entry points use the same static
+  factories and constructor, so they are overlapping APIs rather than
+  duplicate default implementations. These are candidate
+  responsibility/boundary duplications, not evidence that every layer is
+  removable. Document migration and ABI impact
   before implementation. Do not introduce a forwarding-only layer or an
   unapproved compatibility path. Acceptance additionally requires one
   effective production backend identity per
@@ -281,9 +331,17 @@ The source tree contains the storage, MVCC, WAL, backup/PITR, blob/tiering, and 
   builder providers. Each supported write path
   specifies owner, error, commit, concurrency and durability semantics and
   has focused tests; raw writes are either fenced or explicitly excluded.
-  For each `StorageEngine` collaborator, document the exact methods using it;
-  make `key_provider_` and `index_manager_` either part of an evidenced
-  storage operation or move them to their owning security/index composition.
+  The current source uses `evaluator_` only in `apply_filter()` and
+  `encryption_` only in the explicit `encrypt_field()` /
+  `decrypt_field()` helpers. `put/get/del` call the wrapper directly;
+  `scanPredicate()` uses its caller-supplied predicate. `key_provider_` and
+  `index_manager_` are retained and checked at construction but are not used
+  by storage operations. Make the intended contract explicit: either wire
+  each dependency into an evidenced operation or move it to its owning
+  security/index composition. Until then, API docs must not imply automatic
+  encryption, filtering, or index maintenance on CRUD/scans.
+  Acceptance tests must prove the selected CRUD and scan contract, including
+  whether values are transformed and whether index operations are invoked.
   Add focused tests proving `createDefault()` and
   `StorageEngineBuilder::standard().build()` enforce equivalent dependency
   and production-mode semantics. Before moving or removing the public
@@ -328,16 +386,29 @@ The source tree contains the storage, MVCC, WAL, backup/PITR, blob/tiering, and 
   asynchronous profiles only against configuration-matched baselines.
   `TransactionManager::Transaction` uses the ordinary constructor;
   `beginDurableTransaction` is used by inspected sharding paths. The current
-  write-option setup assigns `disableWAL` from `disable_wal_for_benchmark`
-  and `sync` from `force_sync_on_write`, rather than reading `enable_wal` at
-  that assignment. Verify effective configuration and reconcile the
-  `enable_wal` contract, diagnostics and migration before changing behavior.
+  source confirms that the wrapper does not read `Config::enable_wal` or
+  `wal_enabled`; it assigns `disableWAL` from `disable_wal_for_benchmark` and
+  `sync` from `force_sync_on_write`. Thus `enable_wal=false` does not disable
+  the internal WAL through the wrapper, while the benchmark flag can disable
+  it with `enable_wal=true`. `getConfig()` and the server discovery response
+  expose the configured flag, not the effective `WriteOptions`. Define one
+  canonical configuration contract and migration before changing behavior.
+  Add focused coverage for both `enable_wal` values and the benchmark flag
+  across direct writes, batches, ordinary transactions, and durable
+  transactions; verify the effective WAL mode rather than only the returned
+  config. Verify process-crash recovery separately from power-loss durability,
+  and make the diagnostics distinguish configured intent from effective
+  behavior.
   Include HTTP single-entity PUT and DELETE, which use
   `TransactionManager::beginTransaction()` and `TransactionWrapper`, and the
   separate multi-operation entity batch, which uses
   `SecondaryIndexManager` with `WriteBatchWrapper`. NDJSON import is a third,
   raw-key `RocksDBWrapper::put` path and is not evidence for relational,
-  indexed or OCC-backed writes. The
+  indexed or OCC-backed writes. `updates::ManifestDatabase` is another direct
+  writer: its raw-handle `Put` calls supply fresh `rocksdb::WriteOptions()`
+  instead of the wrapper's configured options. Its publication outcome is
+  separately tracked by
+  [`ULF-1`](../updates/ROADMAP.md#update-lifecycle-contract-follow-up). The
   `THEMIS_ROCKSDB_SYNC=1` setting is suggested by a source comment
   and warning, but no in-repository reader was found; verify it or remove the
   claim. `StorageEngine::open()` sets only `db_path` and `enable_wal` on a
@@ -360,6 +431,21 @@ The source tree contains the storage, MVCC, WAL, backup/PITR, blob/tiering, and 
   `docs/de/performance/INGESTION_OPTIMIZATION_IDEAS.md`, and keep their examples
   aligned with the actual configuration loader. Coordinate server-side config
   parsing and startup validation with the [server roadmap](../server/ROADMAP.md).
+
+- [ ] **P1: Bound raw RocksDB handle lifetime and policy escape** (Target:
+  v2.5.0). `getRawDB()` and `getDB()` return the owned pointer without an
+  `OperationGuard`; `close()` waits only for operations using that guard, so
+  direct callers are outside the wrapper's shutdown barrier. Inventory and
+  classify production raw-handle consumers, document the borrowed lifetime
+  and required close ordering, and route ordinary key-value operations through
+  existing wrapper/transaction APIs where they provide the needed contract.
+  Retain direct RocksDB access only for operations that require it, with a
+  narrow owner-managed capability or an explicit caller-side lifecycle
+  invariant; do not add a pass-through layer solely for uniformity. Acceptance:
+  lifecycle tests prove each retained consumer stops before close, direct
+  writes use an explicit durability policy and report failures, and any
+  wrapper API added for a concrete RocksDB operation preserves the existing
+  performance path under a matching benchmark.
 
 - [x] Fail closed when `RocksDBWrapper::open()` is requested read-only; verify no path creation or existing database mutation, and document that true read-only TransactionDB access is unsupported (Target: Q4 2026)
 - [ ] Design a separately owned read-only storage interface without weakening TransactionDB ownership or raw-handle contracts (Target: v3.0.0)

@@ -25,6 +25,7 @@ Additional canonical references for outgoing HTTP responses and SSE buffering: `
 Additional canonical references for HTTP and wire-protocol WebSocket boundaries: `include/server/route_auth_policy.h`, `include/server/http_server.h`, `include/server/websocket_session.h`, `src/server/http_server.cpp`, `src/api/ws_handler.cpp`, `src/server/websocket_session.cpp`, `src/network/wire_protocol_server_ws.cpp`, `include/network/wire_protocol_websocket.h`, `cmake/CMakeLists.txt`, `cmake/EditionMatrix.cmake`, `src/network/ROADMAP.md`, `tests/CMakeLists.txt`, `tests/network/test_ws_handler.cpp`, `tests/network/test_wire_protocol_websocket.cpp`
 Additional canonical references for HTTP index DDL: `include/server/route_auth_policy.inc`, `include/server/index_api_handler.h`, `src/server/index_api_handler.cpp`, `src/server/http_server.cpp`, `src/server/request_validation_middleware.cpp`, `src/utils/input_validator.cpp`, `include/index/secondary_index.h`, `src/index/secondary_index.cpp`, `tests/network/test_http_range_index.cpp`
 Additional canonical references for index query consumers: `src/server/query_api_handler.cpp`, `src/server/mcp_server.cpp`, `src/server/rpc/rpc_service_impl.cpp`, `src/query/query_engine.cpp`, `include/storage/rocksdb_wrapper.h`, `src/storage/rocksdb_wrapper.cpp`
+Additional canonical references for SAGA audit batch routes: `include/server/saga_api_handler.h`, `include/utils/saga_logger.h`, `src/server/saga_api_handler.cpp`, `src/utils/saga_logger.cpp`, `tests/test_saga_logger.cpp`, and `tests/CMakeLists.txt`
 Related issues: #7093, #7167
 Related milestone: DOC-WEEKLY-2026-W49
 
@@ -1149,6 +1150,36 @@ The server roadmap tracks the required transport contract and real-RocksDB
 parity evidence. Until that work is complete, do not treat successful
 create/list/drop responses from different transports as equivalent lifecycle
 state.
+
+## SAGA audit batch API
+
+`HttpServer` constructs `SAGALogger` and `SAGAApiHandler` with hard-coded
+`data/logs/saga.jsonl` and `data/logs/saga_signatures.jsonl` paths. These
+endpoints expose signed-batch administration, not SAGA workflow execution or
+restart recovery. The host has no production call site for
+`SAGALogger::logStep()`, so its own request composition does not populate new
+workflow events; pre-existing files can still be listed.
+
+| Method and path | Handler | Access gate | Current response behavior |
+|---|---|---|---|
+| `GET /api/saga/batches` | `listBatches()` | `audit:read` | JSON batch list; logger errors are encoded in JSON |
+| `GET /api/saga/batches/{id}` | `getBatchDetail()` | `audit:read` | JSON detail; missing batch is an error object |
+| `POST /api/saga/batches/{id}/verify` | `verifyBatch()` | `audit:read` | JSON boolean; `false` is reported as possible tampering even when the file or batch is absent |
+| `POST /api/saga/flush` | `flushCurrentBatch()` | `admin` | Flush result; exceptions are encoded in JSON |
+
+If the handler is unavailable, dispatch returns 503. Otherwise the route
+dispatcher currently wraps handler results with HTTP 200, including error
+objects for missing batches and failed flushes. Treat response status and
+error-body mapping as unresolved until the contract is corrected and verified
+through HTTP ingress. The `audit:read` and `admin` requirements are passed to
+`requireAccess`; effective enforcement depends on the active server
+authentication/policy configuration. See
+[`SVR-SAGA-AUDIT-01`](ROADMAP.md#in-progress).
+The logger also maps an unreadable signature file to an empty batch list, and
+its boolean verification result conflates absent/unavailable records with
+signature or hash failure. These outcomes must not be presented as confirmed
+tampering; the utility contract is tracked by
+[`UTL-SAGA-LOG-01`](../utils/ROADMAP.md#short-term-3-6-months).
 
 ## Validation references
 
