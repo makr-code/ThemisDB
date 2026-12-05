@@ -1805,7 +1805,7 @@ if(WIN32 AND DEFINED VCPKG_TARGET_TRIPLET AND NOT "${VCPKG_TARGET_TRIPLET}" STRE
 endif()
 
 # Optional: HNSW (if not using Faiss)
-find_package(hnswlib CONFIG)
+find_package(hnswlib QUIET CONFIG)
 
 # Optional: Faiss for GPU support (graceful degradation if not found)
 if(THEMIS_ENABLE_GPU)
