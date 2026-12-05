@@ -40,7 +40,9 @@ LEGACY_UBUNTU_2204_RUNTIME_PACKAGE_TOKENS = frozenset(
 )
 
 
-def extract_stage(text: str, stage_name: str, base_image: str | None = None) -> str:
+def match_stage(
+    text: str, stage_name: str, base_image: str | None = None
+) -> re.Match[str]:
     if base_image is None:
         image_pattern = r"\S+"
     else:
@@ -59,7 +61,11 @@ def extract_stage(text: str, stage_name: str, base_image: str | None = None) -> 
     )
     if match is None:
         raise AssertionError(f"Could not find Docker stage {stage_name!r}")
-    return match.group("body")
+    return match
+
+
+def extract_stage(text: str, stage_name: str, base_image: str | None = None) -> str:
+    return match_stage(text, stage_name, base_image).group("body")
 
 
 def extract_installed_packages(stage_text: str, stage_name: str) -> set[str]:
@@ -109,8 +115,8 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
     def test_extract_stage_accepts_pinned_ubuntu_releases(self) -> None:
         digest = "a" * 64
         dockerfile = (
-            f"FROM ubuntu:24.04@sha256:{digest} AS runtime\nRUN true\n"
-            f"FROM ubuntu:26.04@sha256:{digest} AS debug\nRUN false\n"
+            f"FROM ubuntu:26.04@sha256:{digest} AS runtime\nRUN true\n"
+            f"FROM ubuntu:24.04@sha256:{digest} AS debug\nRUN false\n"
             f"from ghcr.io/example/base@sha256:{digest} as tools\nRUN test -n \"$PWD\"\n"
         )
 
@@ -178,6 +184,23 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
         self.assertIn("-name 'libggml*.so*'", build)
         self.assertIn("-exec cp -a -t /src/runtime-llm-libs -- {} +", build)
         self.assertIn("COPY --from=build /src/runtime-llm-libs/ /opt/themis/lib/", runtime)
+
+    def test_ubuntu_stages_are_pinned_to_2404(self) -> None:
+        for dockerfile in (REPO_ROOT / "Dockerfile", REPO_ROOT / "docker" / "Dockerfile.unified"):
+            with self.subTest(dockerfile=dockerfile.name):
+                images = re.findall(
+                    r"^FROM[ \t]+(ubuntu:\S+)[ \t]+AS[ \t]+\S+[ \t]*$",
+                    dockerfile.read_text(encoding="utf-8"),
+                    re.MULTILINE,
+                )
+                self.assertTrue(images, "Expected at least one Ubuntu Docker stage")
+                self.assertTrue(
+                    all(
+                        re.fullmatch(r"ubuntu:24\.04@sha256:[0-9a-f]{64}", image)
+                        for image in images
+                    ),
+                    f"Ubuntu Docker stages must stay on pinned 24.04 images: {images}",
+                )
 
     def test_root_runtime_data_directory_owned_by_runtime_user(self) -> None:
         root = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
@@ -322,16 +345,20 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
                 )
 
     def test_vcpkg_bootstrap_supports_native_arm64(self) -> None:
-        base = extract_stage(self._dockerfile_text(), "base")
-        self.assertIn(
-            "${VCPKG_ROOT}/bootstrap-vcpkg.sh -disableMetrics", base,
-            "Use the pinned vcpkg bootstrap script: it builds vcpkg natively on ARM64. "
-            "Publish a new release tag containing the corrected Dockerfile.",
-        )
-        self.assertNotRegex(
-            base, r"(?m)^ADD\s+https://\S+/vcpkg-glibc\s",
-            "vcpkg-glibc is x86-64-only and fails with Exec format error on ARM64.",
-        )
+        dockerfile = self._dockerfile_text()
+        for ubuntu_release in ("24.04", "26.04"):
+            with self.subTest(ubuntu_release=ubuntu_release):
+                text = dockerfile.replace("ubuntu:24.04", f"ubuntu:{ubuntu_release}")
+                base = extract_stage(text, "base")
+                self.assertIn(
+                    "${VCPKG_ROOT}/bootstrap-vcpkg.sh -disableMetrics", base,
+                    "Use the pinned vcpkg bootstrap script: it builds vcpkg natively on ARM64. "
+                    "Publish a new release tag containing the corrected Dockerfile.",
+                )
+                self.assertNotRegex(
+                    base, r"(?m)^ADD\s+https://\S+/vcpkg-glibc\s",
+                    "vcpkg-glibc is x86-64-only and fails with Exec format error on ARM64.",
+                )
 
     def test_base_installs_python_autoreconf_prerequisites(self) -> None:
         base = extract_stage(self._dockerfile_text(), "base")
@@ -559,6 +586,38 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
         packages = extract_installed_packages(stage, "runtime")
         self.assertTrue({"curl", "libfmt9", "libspdlog1.12"}.issubset(packages))
 
+    def test_runtime_checks_accept_newer_ubuntu_base(self) -> None:
+        dockerfile = re.sub(
+            r"ubuntu:24\.04(?=@sha256:)",
+            "ubuntu:26.04",
+            self._dockerfile_text(),
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest_path = Path("scripts/release/runtime-dependencies-ubuntu-24.04.txt")
+            (root / "docker").mkdir()
+            (root / manifest_path.parent).mkdir(parents=True)
+            (root / "docker/Dockerfile.unified").write_text(
+                dockerfile, encoding="utf-8"
+            )
+            (root / manifest_path).write_text(
+                (REPO_ROOT / manifest_path).read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(Path(__file__).resolve()),
+                    "DockerRuntimePackageRegressionTests."
+                    "test_runtime_checks_linker_and_rootless_loader_before_publishing",
+                ],
+                env={**os.environ, "THEMIS_SOURCE_ROOT": str(root)},
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_runtime_and_debug_include_modular_libraries_and_numa(self) -> None:
         dockerfile = self._dockerfile_text()
         build = extract_stage(dockerfile, "build", base_image="deps")
@@ -592,12 +651,7 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
                 (root / manifest_path.parent).mkdir(parents=True)
                 selected_dockerfile = dockerfile
                 if missing in ("runtime", "debug"):
-                    stage = re.search(
-                        rf"^FROM ubuntu:\d+\.\d+(?:@sha256:[0-9a-f]{{64}})? AS {missing}\n",
-                        selected_dockerfile,
-                        re.MULTILINE,
-                    )
-                    self.assertIsNotNone(stage)
+                    stage = match_stage(selected_dockerfile, missing)
                     stage_start = stage.start()
                     copy_start = selected_dockerfile.index(copy, stage_start)
                     selected_dockerfile = (

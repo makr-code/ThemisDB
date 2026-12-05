@@ -333,6 +333,29 @@ endif()
         )
         self.assertEqual(step["uses"], "mozilla-actions/sccache-action@v0.0.6")
 
+    def test_windows_dependency_jobs_use_local_sccache_not_gha_backend(self):
+        step = self.named("Configure sccache environment")
+        self.assertEqual(step["env"]["DEPENDENCY_MODE"], "${{ inputs.windows_dependency_mode }}")
+        with tempfile.TemporaryDirectory() as temp:
+            env_file = Path(temp) / "github-env"
+            for runner_os, dependency_mode, expected in [
+                ("Windows", "prepare", "false"),
+                ("Windows", "consume", "false"),
+                ("Windows", "off", "true"),
+                ("Linux", "consume", "true"),
+            ]:
+                with self.subTest(runner_os=runner_os, dependency_mode=dependency_mode):
+                    result = subprocess.run(
+                        ["bash", "-euo", "pipefail", "-c", step["run"]],
+                        env={**os.environ, "RUNNER_OS": runner_os,
+                             "DEPENDENCY_MODE": dependency_mode,
+                             "GITHUB_ENV": str(env_file)},
+                        text=True, capture_output=True,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(f"SCCACHE_GHA_ENABLED={expected}", env_file.read_text())
+                    env_file.write_text("")
+
     def test_windows_sccache_installation_retries_and_requires_a_working_binary(self):
         result, values = self.plan("windows-amd64-only")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -456,7 +479,7 @@ endif()
                 self.assertIn(f"-DCMAKE_BUILD_TYPE={config}", lane["configure_command"])
                 self.assertIn("-DVCPKG_HOST_TRIPLET=x64-windows", lane["configure_command"])
                 self.assertEqual(lane["triplet"], prerequisite["vcpkg_triplet"])
-                self.assertEqual("-DTHEMIS_ENABLE_GRPC=ON" in lane["configure_command"], edition != "minimal")
+                self.assertEqual("-DTHEMIS_ENABLE_GRPC:BOOL=ON" in lane["configure_command"], edition != "minimal")
                 self.assertNotIn("VCPKG_BUILD_TYPE", lane["configure_command"])
                 self.assertEqual("VCPKG_OVERLAY_TRIPLETS" in lane["configure_command"], config == "Release")
 
@@ -490,6 +513,7 @@ endif()
             "set(VCPKG_TARGET_ARCHITECTURE x64)",
             "set(VCPKG_CRT_LINKAGE dynamic)",
             "set(VCPKG_LIBRARY_LINKAGE dynamic)",
+            "set(VCPKG_PROVIDED_FORTRAN ON)",
             "set(VCPKG_BUILD_TYPE release)",
         ]:
             self.assertIn(setting, triplet)
@@ -533,6 +557,9 @@ endif()
                 '   NOT VCPKG_CRT_LINKAGE STREQUAL "dynamic" OR\n'
                 '   NOT VCPKG_LIBRARY_LINKAGE STREQUAL "dynamic")\n'
                 '  message(FATAL_ERROR "Release dependency ABI changed")\n'
+                'endif()\n'
+                'if(NOT VCPKG_PROVIDED_FORTRAN)\n'
+                '  message(FATAL_ERROR "LAPACK requires vcpkg-provided Fortran")\n'
                 'endif()\n'
                 'message(STATUS "Release-only dependency triplet loaded")\n'
             )

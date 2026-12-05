@@ -555,10 +555,17 @@ jobs:
       - name: Configure sccache environment
         if: steps.reuse_validate.outcome != 'success' && inputs.enable_sccache_gha
         shell: bash
+        env:
+          DEPENDENCY_MODE: ${{ inputs.windows_dependency_mode }}
         run: |
           set -euo pipefail
+          if [ "${RUNNER_OS:-}" = "Windows" ] && [ "${DEPENDENCY_MODE:-off}" != "off" ]; then
+            sccache_gha_enabled=false
+          else
+            sccache_gha_enabled=true
+          fi
           {
-            echo "SCCACHE_GHA_ENABLED=true"
+            echo "SCCACHE_GHA_ENABLED=${sccache_gha_enabled}"
             echo "SCCACHE_IGNORE_SERVER_IO_ERROR=1"
             echo "SCCACHE_ERROR_WHEN_DISCONNECTED=false"
           } >> "$GITHUB_ENV"
