@@ -485,7 +485,9 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
                                 self.assertIn(f"found vcpkg {library} for {triplet}", result.stdout)
 
     def test_runtime_stage_uses_ubuntu_2404_runtime_packages(self) -> None:
-        runtime_stage = extract_stage(self._dockerfile_text(), "runtime")
+        runtime_stage = extract_stage(
+            self._dockerfile_text(), "runtime", base_image="ubuntu:24.04"
+        )
         runtime_packages = extract_installed_packages(runtime_stage, "runtime")
 
         for package_name in EXPECTED_UBUNTU_2404_RUNTIME_PACKAGE_TOKENS:
@@ -607,7 +609,9 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
                     self.assertIn("libnuma1" if missing == "numa" else copy.strip(), result.stderr)
 
     def test_debug_stage_uses_ubuntu_2404_runtime_packages(self) -> None:
-        debug_stage = extract_stage(self._dockerfile_text(), "debug")
+        debug_stage = extract_stage(
+            self._dockerfile_text(), "debug", base_image="ubuntu:24.04"
+        )
         debug_packages = extract_installed_packages(debug_stage, "debug")
 
         for package_name in EXPECTED_UBUNTU_2404_RUNTIME_PACKAGE_TOKENS:
