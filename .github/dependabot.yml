@@ -11,6 +11,10 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: "build(docker)"
+    ignore:
+      - dependency-name: ubuntu
+        update-types:
+          - "version-update:semver-major"
   - package-ecosystem: docker
     directory: /docker
     target-branch: develop
@@ -22,6 +26,10 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: "build(docker)"
+    ignore:
+      - dependency-name: ubuntu
+        update-types:
+          - "version-update:semver-major"
   - package-ecosystem: gitsubmodule
     directory: /
     target-branch: develop
