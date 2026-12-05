@@ -40,7 +40,9 @@ LEGACY_UBUNTU_2204_RUNTIME_PACKAGE_TOKENS = frozenset(
 )
 
 
-def extract_stage(text: str, stage_name: str, base_image: str | None = None) -> str:
+def match_stage(
+    text: str, stage_name: str, base_image: str | None = None
+) -> re.Match[str]:
     if base_image is None:
         image_pattern = r"\S+"
     else:
@@ -59,7 +61,11 @@ def extract_stage(text: str, stage_name: str, base_image: str | None = None) -> 
     )
     if match is None:
         raise AssertionError(f"Could not find Docker stage {stage_name!r}")
-    return match.group("body")
+    return match
+
+
+def extract_stage(text: str, stage_name: str, base_image: str | None = None) -> str:
+    return match_stage(text, stage_name, base_image).group("body")
 
 
 def extract_installed_packages(stage_text: str, stage_name: str) -> set[str]:
@@ -641,12 +647,7 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
                 (root / manifest_path.parent).mkdir(parents=True)
                 selected_dockerfile = dockerfile
                 if missing in ("runtime", "debug"):
-                    stage = re.search(
-                        rf"^FROM ubuntu:\d+\.\d+(?:@sha256:[0-9a-f]{{64}})? AS {missing}\n",
-                        selected_dockerfile,
-                        re.MULTILINE,
-                    )
-                    self.assertIsNotNone(stage)
+                    stage = match_stage(selected_dockerfile, missing)
                     stage_start = stage.start()
                     copy_start = selected_dockerfile.index(copy, stage_start)
                     selected_dockerfile = (
