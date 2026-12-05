@@ -479,7 +479,7 @@ endif()
                 self.assertIn(f"-DCMAKE_BUILD_TYPE={config}", lane["configure_command"])
                 self.assertIn("-DVCPKG_HOST_TRIPLET=x64-windows", lane["configure_command"])
                 self.assertEqual(lane["triplet"], prerequisite["vcpkg_triplet"])
-                self.assertEqual("-DTHEMIS_ENABLE_GRPC=ON" in lane["configure_command"], edition != "minimal")
+                self.assertEqual("-DTHEMIS_ENABLE_GRPC:BOOL=ON" in lane["configure_command"], edition != "minimal")
                 self.assertNotIn("VCPKG_BUILD_TYPE", lane["configure_command"])
                 self.assertEqual("VCPKG_OVERLAY_TRIPLETS" in lane["configure_command"], config == "Release")
 
