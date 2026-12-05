@@ -51,10 +51,11 @@ def extract_stage(text: str, stage_name: str, base_image: str | None = None) -> 
         )
         image_pattern = re.escape(base_image) + digest_suffix
     match = re.search(
-        rf"^FROM (?:--platform=\S+\s+)?{image_pattern} AS {re.escape(stage_name)}\n"
-        rf"(?P<body>.*?)(?=^FROM |\Z)",
+        rf"^[ \t]*FROM[ \t]+(?:--platform=\S+[ \t]+)?{image_pattern}"
+        rf"[ \t]+AS[ \t]+{re.escape(stage_name)}[ \t]*\r?\n"
+        rf"(?P<body>.*?)(?=^[ \t]*FROM[ \t]+|\Z)",
         text,
-        re.MULTILINE | re.DOTALL,
+        re.MULTILINE | re.DOTALL | re.IGNORECASE,
     )
     if match is None:
         raise AssertionError(f"Could not find Docker stage {stage_name!r}")
@@ -110,7 +111,7 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
         dockerfile = (
             f"FROM ubuntu:24.04@sha256:{digest} AS runtime\nRUN true\n"
             f"FROM ubuntu:26.04@sha256:{digest} AS debug\nRUN false\n"
-            f"FROM ghcr.io/example/base@sha256:{digest} AS tools\nRUN test -n \"$PWD\"\n"
+            f"from ghcr.io/example/base@sha256:{digest} as tools\nRUN test -n \"$PWD\"\n"
         )
 
         self.assertEqual(extract_stage(dockerfile, "runtime"), "RUN true\n")
