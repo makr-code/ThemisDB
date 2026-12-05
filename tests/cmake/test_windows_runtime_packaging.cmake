@@ -165,6 +165,17 @@ execute_process(COMMAND "${CMAKE_COMMAND}"
     "-DTHEMIS_BINARY_DIR=${_tmp}/build"
     "-DTHEMIS_SOURCE_DIR=${_tmp}/fixture-source"
     "-DTHEMIS_RELEASE_DIR=${_tmp}/release"
+    "-DTHEMIS_PACKAGE_NAME=missing-edition"
+    "-DTHEMIS_PACKAGE_WINDOWS=ON"
+    -P "${_root}/cmake/packaging/CreateZipPackage.cmake"
+    RESULT_VARIABLE _result OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+if(_result EQUAL 0 OR NOT "${_out}${_err}" MATCHES "THEMIS_EDITION must name the package edition")
+    message(FATAL_ERROR "Missing package edition was not rejected: ${_out}\n${_err}")
+endif()
+execute_process(COMMAND "${CMAKE_COMMAND}"
+    "-DTHEMIS_BINARY_DIR=${_tmp}/build"
+    "-DTHEMIS_SOURCE_DIR=${_tmp}/fixture-source"
+    "-DTHEMIS_RELEASE_DIR=${_tmp}/release"
     "-DTHEMIS_PACKAGE_NAME=fixture"
     "-DTHEMIS_EDITION=COMMUNITY"
     "-DTHEMIS_PACKAGE_WINDOWS=ON"
