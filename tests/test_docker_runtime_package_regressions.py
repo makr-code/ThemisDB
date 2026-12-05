@@ -40,13 +40,22 @@ LEGACY_UBUNTU_2204_RUNTIME_PACKAGE_TOKENS = frozenset(
 )
 
 
-def extract_stage(text: str, stage_name: str, base_image: str = "ubuntu:24.04") -> str:
-    digest_suffix = r"(?:@sha256:[0-9a-f]{64})?" if base_image == "ubuntu:24.04" else ""
+def extract_stage(text: str, stage_name: str, base_image: str | None = None) -> str:
+    if base_image is None:
+        image_pattern = r"\S+"
+    else:
+        digest_suffix = (
+            r"(?:@sha256:[0-9a-f]{64})?"
+            if base_image.startswith("ubuntu:")
+            else ""
+        )
+        image_pattern = re.escape(base_image) + digest_suffix
     match = re.search(
-        rf"^FROM {re.escape(base_image)}{digest_suffix} AS {re.escape(stage_name)}\n"
-        rf"(?P<body>.*?)(?=^FROM |\Z)",
+        rf"^[ \t]*FROM[ \t]+(?:--platform=\S+[ \t]+)?{image_pattern}"
+        rf"[ \t]+AS[ \t]+{re.escape(stage_name)}[ \t]*\r?\n"
+        rf"(?P<body>.*?)(?=^[ \t]*FROM[ \t]+|\Z)",
         text,
-        re.MULTILINE | re.DOTALL,
+        re.MULTILINE | re.DOTALL | re.IGNORECASE,
     )
     if match is None:
         raise AssertionError(f"Could not find Docker stage {stage_name!r}")
@@ -96,6 +105,26 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
     @staticmethod
     def _dockerfile_text() -> str:
         return DOCKERFILE.read_text(encoding="utf-8")
+
+    def test_extract_stage_accepts_pinned_ubuntu_releases(self) -> None:
+        digest = "a" * 64
+        dockerfile = (
+            f"FROM ubuntu:24.04@sha256:{digest} AS runtime\nRUN true\n"
+            f"FROM ubuntu:26.04@sha256:{digest} AS debug\nRUN false\n"
+            f"from ghcr.io/example/base@sha256:{digest} as tools\nRUN test -n \"$PWD\"\n"
+        )
+
+        self.assertEqual(extract_stage(dockerfile, "runtime"), "RUN true\n")
+        self.assertEqual(extract_stage(dockerfile, "debug"), "RUN false\n")
+        self.assertEqual(extract_stage(dockerfile, "tools"), 'RUN test -n "$PWD"\n')
+
+    def test_extract_stage_accepts_non_ubuntu_bases(self) -> None:
+        dockerfile = (
+            "FROM --platform=$BUILDPLATFORM ghcr.io/themisdb/runtime-base:latest AS runtime\n"
+            "RUN true\n"
+        )
+
+        self.assertEqual(extract_stage(dockerfile, "runtime"), "RUN true\n")
 
     def test_root_build_does_not_require_untracked_internal_directory(self) -> None:
         root = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
@@ -152,7 +181,7 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
 
     def test_root_runtime_data_directory_owned_by_runtime_user(self) -> None:
         root = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
-        runtime = extract_stage(root, "runtime")
+        runtime = extract_stage(root, "runtime", base_image="ubuntu:24.04")
         self.assertIn("mkdir -p /data/runtime /data/logs /data/db /data/provenance", runtime)
         self.assertIn("chown -R themis:themis /data", runtime)
         self.assertLess(runtime.index("chown -R themis:themis /data"), runtime.index("USER themis"))
@@ -467,7 +496,9 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
                                 self.assertIn(f"found vcpkg {library} for {triplet}", result.stdout)
 
     def test_runtime_stage_uses_ubuntu_2404_runtime_packages(self) -> None:
-        runtime_stage = extract_stage(self._dockerfile_text(), "runtime")
+        runtime_stage = extract_stage(
+            self._dockerfile_text(), "runtime", base_image="ubuntu:24.04"
+        )
         runtime_packages = extract_installed_packages(runtime_stage, "runtime")
 
         for package_name in EXPECTED_UBUNTU_2404_RUNTIME_PACKAGE_TOKENS:
@@ -562,7 +593,7 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
                 selected_dockerfile = dockerfile
                 if missing in ("runtime", "debug"):
                     stage = re.search(
-                        rf"^FROM ubuntu:24\.04(?:@sha256:[0-9a-f]{{64}})? AS {missing}\n",
+                        rf"^FROM ubuntu:\d+\.\d+(?:@sha256:[0-9a-f]{{64}})? AS {missing}\n",
                         selected_dockerfile,
                         re.MULTILINE,
                     )
@@ -589,7 +620,9 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
                     self.assertIn("libnuma1" if missing == "numa" else copy.strip(), result.stderr)
 
     def test_debug_stage_uses_ubuntu_2404_runtime_packages(self) -> None:
-        debug_stage = extract_stage(self._dockerfile_text(), "debug")
+        debug_stage = extract_stage(
+            self._dockerfile_text(), "debug", base_image="ubuntu:24.04"
+        )
         debug_packages = extract_installed_packages(debug_stage, "debug")
 
         for package_name in EXPECTED_UBUNTU_2404_RUNTIME_PACKAGE_TOKENS:
@@ -616,6 +649,26 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
                 f"{sorted(legacy_debug_overlap)}"
             ),
         )
+
+    def test_legacy_runtime_package_guard_accepts_newer_ubuntu_release(self) -> None:
+        digest = "a" * 64
+        dockerfile = (
+            f"FROM ubuntu:26.04@sha256:{digest} AS runtime\n"
+            "RUN apt-get install -y --no-install-recommends "
+            "librocksdb8.9 libgrpc++1.51t64 libprotobuf32t64 libcurl4t64\n"
+            f"FROM ubuntu:26.04@sha256:{digest} AS debug\n"
+            "RUN apt-get install -y --no-install-recommends "
+            "librocksdb8.9 libgrpc++1.51t64 libprotobuf32t64 libcurl4t64\n"
+        )
+
+        for stage_name in ("runtime", "debug"):
+            with self.subTest(stage=stage_name):
+                packages = extract_installed_packages(
+                    extract_stage(dockerfile, stage_name), stage_name
+                )
+                self.assertFalse(
+                    packages & LEGACY_UBUNTU_2204_RUNTIME_PACKAGE_TOKENS
+                )
 
 
 if __name__ == "__main__":

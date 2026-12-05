@@ -666,11 +666,18 @@ docker() {
             (source / "docker").mkdir(parents=True)
             for name in ("Dockerfile.unified", "vcpkg-community.json"):
                 shutil.copyfile(REPO_ROOT / "docker" / name, source / "docker" / name)
+            shutil.copyfile(
+                REPO_ROOT / "docker" / "docker-compose.devdb-gemma4.yml",
+                source / "docker" / "docker-compose.devdb-gemma4.yml",
+            )
             for name in ("Dockerfile", "docker-compose.yml"):
                 shutil.copyfile(REPO_ROOT / name, source / name)
             shutil.copyfile(REPO_ROOT / ".dockerignore", source / ".dockerignore")
             shutil.copyfile(REPO_ROOT / "CMakePresets.json", source / "CMakePresets.json")
-            shutil.copyfile(REPO_ROOT / ".dockerignore", source / ".dockerignore")
+            for relative_path in ("cmake/Dependencies.cmake", "scripts/start-devdb-gemma4.ps1"):
+                destination = source / relative_path
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(REPO_ROOT / relative_path, destination)
             for directory in ("docs", "ai_context"):
                 (source / directory).mkdir()
                 (source / directory / ".gitkeep").touch()
@@ -726,7 +733,7 @@ docker() {
                 git(source, "config", "user.name", "Regression Test")
                 git(source, "config", "user.email", "test@example.invalid")
                 git(source, "add", "Dockerfile", "docker-compose.yml", "docker",
-                    "scripts", "CMakePresets.json", ".dockerignore", "docs", "ai_context")
+                    "scripts", "cmake", "CMakePresets.json", ".dockerignore", "docs", "ai_context")
                 git(source, "commit", "-m", "Source without validator")
                 source_sha = git(source, "rev-parse", "HEAD")
                 (source / "tests").mkdir()
