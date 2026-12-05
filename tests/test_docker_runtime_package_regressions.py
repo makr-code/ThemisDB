@@ -559,6 +559,38 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
         packages = extract_installed_packages(stage, "runtime")
         self.assertTrue({"curl", "libfmt9", "libspdlog1.12"}.issubset(packages))
 
+    def test_runtime_checks_accept_newer_ubuntu_base(self) -> None:
+        dockerfile = re.sub(
+            r"ubuntu:24\.04(?=@sha256:)",
+            "ubuntu:26.04",
+            self._dockerfile_text(),
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest_path = Path("scripts/release/runtime-dependencies-ubuntu-24.04.txt")
+            (root / "docker").mkdir()
+            (root / manifest_path.parent).mkdir(parents=True)
+            (root / "docker/Dockerfile.unified").write_text(
+                dockerfile, encoding="utf-8"
+            )
+            (root / manifest_path).write_text(
+                (REPO_ROOT / manifest_path).read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(Path(__file__).resolve()),
+                    "DockerRuntimePackageRegressionTests."
+                    "test_runtime_checks_linker_and_rootless_loader_before_publishing",
+                ],
+                env={**os.environ, "THEMIS_SOURCE_ROOT": str(root)},
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_runtime_and_debug_include_modular_libraries_and_numa(self) -> None:
         dockerfile = self._dockerfile_text()
         build = extract_stage(dockerfile, "build", base_image="deps")
