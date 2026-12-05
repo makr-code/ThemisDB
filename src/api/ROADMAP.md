@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-05"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -51,12 +51,12 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
   parity and protocol-specific behavior on real enabled transports, including
   built-in gRPC and its distinct plugin-hosted RPC counterpart. Existing
   optional or unwired adapters must remain explicitly unavailable until their
-  own gates pass. For built-in gRPC, `ThemisDBGrpcServiceFactory` supports
-  injecting `IQueryEngine` and `IVectorIndex`, but `main_server` bypasses it
-  and constructs the registered service with only RocksDB and the transaction
-  manager. As a result, AQL, vector, filtered-vector and full-text methods
-  return `UNIMPLEMENTED`, and hybrid search is unavailable when both query
-  providers are absent. Wire the intended provider set through the actual host
+  own gates pass. For built-in gRPC, `main_server` now constructs a host-owned
+  `QueryEngine` and injects it plus the live vector index into
+  `ThemisDBGrpcService`. The remaining provider/authorization gate is real
+  gRPC E2E and principal/tenant/collection policy evidence; provider
+  construction alone is not authorization or sustained-load evidence. Wire the
+  intended provider set through the actual host
   composition or report those capabilities as unavailable; factory existence
   and direct service tests are not runtime evidence. Acceptance: exercise each
   advertised method through an enabled host/listener with real RocksDB,

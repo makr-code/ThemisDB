@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-05"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -254,15 +254,14 @@ methods, not CRUD or batch operations. Bound bytes/work and define
 cancellation/finalization semantics before treating these methods as
 cancellation-aware.
 
-`ThemisDBGrpcServiceFactory` can inject `IQueryEngine` and `IVectorIndex`, but
-the inspected `main_server` composition does not use it and instead constructs
-the service with only RocksDB and the transaction manager. Consequently the
-registered default service has no query or vector provider: `ExecuteAQL`,
-`StreamAQL`, `VectorSearch`, `FilteredVectorSearch`, and `FullTextSearch`
-return `UNIMPLEMENTED`; `HybridSearch` also returns `UNIMPLEMENTED` when both
-providers are absent. A factory API and direct factory tests establish a
-construction option, not production dependency wiring. The API roadmap tracks
-the provider/capability matrix, while the
+`ThemisDBGrpcServiceFactory` can inject `IQueryEngine` and `IVectorIndex`, and
+`main_server` now constructs a host-owned `QueryEngine` and passes the live
+vector index to the registered `ThemisDBGrpcService`. This closes the provider
+wiring gap for AQL/vector/full-text methods. It does not by itself establish
+principal/tenant/collection authorization or real gRPC E2E execution; those
+checks remain open under the API roadmap and security review. A factory API and
+direct factory tests remain additive construction paths, not runtime
+authorization evidence.
 [server roadmap](../server/ROADMAP.md#in-progress) tracks host AQL authorization
 and end-to-end execution.
 

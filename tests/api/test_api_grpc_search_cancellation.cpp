@@ -10,6 +10,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <thread>
@@ -738,4 +740,25 @@ TEST(GrpcAqlCancellation, StreamAqlUncancelledStreamsAllRows) {
 
     EXPECT_TRUE(status.ok());
     EXPECT_EQ(rows, 5u);
+}
+
+TEST(GrpcHostWiring, MainServerWiresQueryAndVectorProviders) {
+    const auto main_server =
+        std::filesystem::path(__FILE__).parent_path()
+            .parent_path().parent_path() / "src/main_server.cpp";
+    std::ifstream source(main_server);
+    ASSERT_TRUE(source.is_open()) << main_server.string();
+    const std::string text{
+        std::istreambuf_iterator<char>(source),
+        std::istreambuf_iterator<char>()};
+
+    EXPECT_NE(
+        text.find("std::make_shared<themis::query::QueryEngine>("),
+        std::string::npos);
+    EXPECT_NE(
+        text.find("g_themisdb_grpc_service ="),
+        std::string::npos);
+    EXPECT_NE(
+        text.find("db, tx_manager, aql_engine, vector_index"),
+        std::string::npos);
 }

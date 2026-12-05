@@ -86,6 +86,9 @@
 #include "index/secondary_index.h"
 #include "index/graph_index.h"
 #include "index/vector_index.h"
+#include "query/query_engine.h"
+#include "query/aql_runner.h"
+#include "themis/base/interfaces/query_interface.h"
 #include "tensor/tensor_index_manager.h"
 #include "tensor/tensor_core_bridge.h"
 #include "tensor/tensor_ingestion_bridge.h"
@@ -186,6 +189,70 @@
 
 using namespace themis;
 using json = nlohmann::json;
+
+class MainServerQueryEngineAdapter final : public themis::IQueryEngine {
+public:
+    explicit MainServerQueryEngineAdapter(
+        std::shared_ptr<themis::query::QueryEngine> engine)
+        : engine_(std::move(engine)) {}
+
+    using IQueryEngine::execute;
+
+    [[nodiscard]] themis::Result<std::string> execute(
+        const std::string& query) override {
+        if (!engine_) {
+            return Err<std::string>(
+                themis::errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+                "AQL engine unavailable");
+        }
+        auto result = themis::executeAql(query, *engine_);
+        if (!result) {
+            return Err<std::string>(result.error().code(), result.error().message());
+        }
+        return result.value().dump();
+    }
+
+    [[nodiscard]] themis::Result<std::string> execute(
+        const std::string& query,
+        const std::string& bind_vars_json,
+        const themis::query::RequestContext& request,
+        themis::query::StopReason& stop_reason) override {
+        (void)bind_vars_json;
+        if (!engine_) {
+            stop_reason = request.stopReason();
+            return Err<std::string>(
+                themis::errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+                "AQL engine unavailable");
+        }
+        auto result = themis::executeAql(query, *engine_, request, &stop_reason);
+        if (!result) {
+            return Err<std::string>(result.error().code(), result.error().message());
+        }
+        return result.value().dump();
+    }
+
+    [[nodiscard]] themis::Result<void> validate(
+        const std::string& /*query*/) const override {
+        return {};
+    }
+
+    [[nodiscard]] themis::Result<std::unique_ptr<themis::IExpressionEvaluator>>
+    createExpressionEvaluator() const override {
+        return Err<std::unique_ptr<themis::IExpressionEvaluator>>(
+            themis::errors::ErrorCode::ERR_UNKNOWN,
+            "expression evaluator is not exposed by the host adapter");
+    }
+
+    [[nodiscard]] themis::Result<std::string> explainQuery(
+        const std::string& /*query*/) const override {
+        return Err<std::string>(
+            themis::errors::ErrorCode::ERR_UNKNOWN,
+            "AQL explain is not exposed by the host adapter");
+    }
+
+private:
+    std::shared_ptr<themis::query::QueryEngine> engine_;
+};
 
 // Global atomic flag for signal handling (async-signal-safe)
 std::atomic<bool> g_shutdown_requested{false};
@@ -2757,7 +2824,15 @@ int main(int argc, char* argv[]) {
         };
         g_wal_grpc_service = std::make_unique<server::WalGrpcService>(
             wal_applier, std::move(entity_replica_writer), local_shard_id);
-        g_themisdb_grpc_service = std::make_unique<api::ThemisDBGrpcService>(db, tx_manager);
+        auto concrete_query_engine =
+            std::make_shared<themis::query::QueryEngine>(
+                *db, *secondary_index, *graph_index, vector_index.get(), nullptr);
+        auto aql_engine =
+            std::make_shared<MainServerQueryEngineAdapter>(concrete_query_engine);
+        g_themisdb_grpc_service =
+            std::make_unique<api::ThemisDBGrpcService>(
+                db, tx_manager, aql_engine,
+                std::shared_ptr<themis::IVectorIndex>{});
 #ifdef THEMIS_HAS_PROMETHEUS
         if (g_themisdb_grpc_service && g_config_prom_registry) {
             g_themisdb_grpc_service->setPrometheusRegistry(g_config_prom_registry);

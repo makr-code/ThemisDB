@@ -142,3 +142,17 @@ Executed verification:
 
 These tests do not replace a full production-preset build, Kubernetes cluster
 test, chaos/sanitizer suite or live TLS/tenant deployment verification.
+
+The gRPC `WR-02` host-wiring gap has also been closed at the source composition
+level: `main_server` now constructs a host-owned `QueryEngine`, adapts it to
+`IQueryEngine`, and passes it to `ThemisDBGrpcService`. VectorIndex remains
+separate until its IVectorIndex adapter and real authorization contract are
+completed.
+
+Executed verification for this step:
+
+- `themis_server` built successfully in the Windows Debug preset.
+- `themis_server --version` returned `2.4.0 (a187bc52-82ca-5d1a-8b54-a61ff5390c06)`.
+- The gRPC host-wiring source test and cancellation suite passed.
+- Combined CTest selection for gRPC, route authorization and query/tenant
+  returned 3/3 passed.
