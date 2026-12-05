@@ -179,6 +179,23 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
         self.assertIn("-exec cp -a -t /src/runtime-llm-libs -- {} +", build)
         self.assertIn("COPY --from=build /src/runtime-llm-libs/ /opt/themis/lib/", runtime)
 
+    def test_ubuntu_stages_are_pinned_to_2404(self) -> None:
+        for dockerfile in (REPO_ROOT / "Dockerfile", REPO_ROOT / "docker" / "Dockerfile.unified"):
+            with self.subTest(dockerfile=dockerfile.name):
+                images = re.findall(
+                    r"^FROM[ \t]+(ubuntu:\S+)[ \t]+AS[ \t]+\S+[ \t]*$",
+                    dockerfile.read_text(encoding="utf-8"),
+                    re.MULTILINE,
+                )
+                self.assertTrue(images, "Expected at least one Ubuntu Docker stage")
+                self.assertTrue(
+                    all(
+                        re.fullmatch(r"ubuntu:24\.04@sha256:[0-9a-f]{64}", image)
+                        for image in images
+                    ),
+                    f"Ubuntu Docker stages must stay on pinned 24.04 images: {images}",
+                )
+
     def test_root_runtime_data_directory_owned_by_runtime_user(self) -> None:
         root = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
         runtime = extract_stage(root, "runtime", base_image="ubuntu:24.04")
