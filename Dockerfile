@@ -15,7 +15,7 @@ ARG BUILD_BENCHMARKS=OFF
 # even with a shallow clone (the baseline commit IS HEAD of the fetched history).
 ARG VCPKG_BASELINE=10b7a178346f3f0abef60cecd5130e295afd8da4
 
-FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b AS base
+FROM ubuntu:24.10@sha256:cdf755952ed117f6126ff4e65810bf93767d4c38f5c7185b50ec1f1078b464cc AS base
 
 ARG TARGETARCH
 ARG VCPKG_BASELINE
@@ -177,7 +177,7 @@ RUN set -eux; \
 FROM prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06 AS prometheus-upstream
 FROM grafana/grafana:13.3.0@sha256:488984b716c0862639f91a698adbe2862677a5a07bad42da5f03f3030883b205 AS grafana-upstream
 
-FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b AS runtime
+FROM ubuntu:24.10@sha256:cdf755952ed117f6126ff4e65810bf93767d4c38f5c7185b50ec1f1078b464cc AS runtime
 
 ARG THEMIS_EDITION
 ARG ENABLE_MCP
