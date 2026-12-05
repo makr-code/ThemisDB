@@ -513,6 +513,7 @@ endif()
             "set(VCPKG_TARGET_ARCHITECTURE x64)",
             "set(VCPKG_CRT_LINKAGE dynamic)",
             "set(VCPKG_LIBRARY_LINKAGE dynamic)",
+            "set(VCPKG_PROVIDED_FORTRAN ON)",
             "set(VCPKG_BUILD_TYPE release)",
         ]:
             self.assertIn(setting, triplet)
@@ -556,6 +557,9 @@ endif()
                 '   NOT VCPKG_CRT_LINKAGE STREQUAL "dynamic" OR\n'
                 '   NOT VCPKG_LIBRARY_LINKAGE STREQUAL "dynamic")\n'
                 '  message(FATAL_ERROR "Release dependency ABI changed")\n'
+                'endif()\n'
+                'if(NOT VCPKG_PROVIDED_FORTRAN)\n'
+                '  message(FATAL_ERROR "LAPACK requires vcpkg-provided Fortran")\n'
                 'endif()\n'
                 'message(STATUS "Release-only dependency triplet loaded")\n'
             )
