@@ -2832,7 +2832,8 @@ int main(int argc, char* argv[]) {
         g_themisdb_grpc_service =
             std::make_unique<api::ThemisDBGrpcService>(
                 db, tx_manager, aql_engine,
-                std::shared_ptr<themis::IVectorIndex>{});
+                std::shared_ptr<themis::IVectorIndex>{},
+                g_server ? g_server->getAuthMiddleware() : nullptr);
 #ifdef THEMIS_HAS_PROMETHEUS
         if (g_themisdb_grpc_service && g_config_prom_registry) {
             g_themisdb_grpc_service->setPrometheusRegistry(g_config_prom_registry);

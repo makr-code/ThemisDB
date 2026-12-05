@@ -47,6 +47,7 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
     set(_ctest "${_stem}_server_FocusedTests")
     if((_stem STREQUAL "test_rope_search_request_context" OR
         _stem STREQUAL "test_model_artifact_api_handler" OR
+        _stem STREQUAL "test_aql_automl_inference" OR
         _stem STREQUAL "test_route_authorization_ingress") AND
        NOT THEMIS_ENABLE_HTTP_SERVER)
         continue()
@@ -112,6 +113,14 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
         spdlog::spdlog
         Threads::Threads
     )
+    if(_stem STREQUAL "test_aql_automl_inference")
+        if(TARGET themis_query)
+            target_link_libraries(${_target} PRIVATE themis_query)
+        endif()
+        if(TARGET themis_analytics)
+            target_link_libraries(${_target} PRIVATE themis_analytics)
+        endif()
+    endif()
     if(_stem STREQUAL "test_mcp_graph_query" OR _stem STREQUAL "test_mcp_kg_tools" OR
        _stem STREQUAL "test_mcp_http_approval" OR _stem STREQUAL "test_mcp_network")
         target_compile_definitions(${_target} PRIVATE THEMIS_ENABLE_MCP=1)
@@ -141,6 +150,16 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
             TIER unit
             TIMEOUT 120
             LABELS release_critical server auth route_authorization
+        )
+    elseif(_stem STREQUAL "test_api_integration")
+        themis_register_module_focused_test(
+            MODULE server
+            NAME ${_ctest}
+            TARGET ${_target}
+            TIER unit
+            TIMEOUT 120
+            ARGS --gtest_filter=IsolatedTransactionApiIntegrationTest.*
+            LABELS release_critical server transaction http_ingress rollback
         )
     elseif(_stem STREQUAL "test_wave4a_server_hardening2")
         themis_register_module_focused_test(

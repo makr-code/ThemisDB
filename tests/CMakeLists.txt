@@ -8532,6 +8532,38 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/analytics/test_model_serving.cpp")
     endif()
 endif()
 
+# Durable model artifact store focused tests
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/analytics/test_model_artifact_store.cpp")
+    add_executable(test_model_artifact_store_focused
+        analytics/test_model_artifact_store.cpp
+    )
+
+    target_include_directories(test_model_artifact_store_focused PRIVATE
+        ${THEMIS_ROOT_DIR}/include
+        ${THEMIS_ROOT_DIR}/src
+    )
+
+    target_link_libraries(test_model_artifact_store_focused PRIVATE
+        ${TEST_LIBS}
+        themis_core
+        RocksDB::rocksdb
+        spdlog::spdlog
+        Threads::Threads
+    )
+
+    target_compile_definitions(test_model_artifact_store_focused PRIVATE
+        THEMIS_TEST_BUILD=1
+    )
+
+    add_test(NAME ModelArtifactStoreFocusedTests
+        COMMAND $<TARGET_FILE:test_model_artifact_store_focused>
+    )
+    set_tests_properties(ModelArtifactStoreFocusedTests PROPERTIES
+        LABELS "analytics;model-artifact;forecasting;rocksdb;focused;unit"
+        TIMEOUT 180
+    )
+endif()
+
 # Arrow Flight focused tests
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/analytics/test_arrow_flight.cpp")
     if(TARGET module_analytics_test_arrow_flight_focused)

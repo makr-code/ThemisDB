@@ -76,8 +76,11 @@ storage selection or distributed manifest consensus.
 - **Contract:** Keep the database open through publisher destruction and
   exclude graph mutation during publication
   ([header](../../include/distributed_tensor/local_projection_publisher.h)).
-  Publication can leave partial local state between commits; retry is
-  idempotent. Fetch failures remain unsuccessful, missing validation fails
+  Publication commits the projection, remote-readable manifest fragment and
+  local manifest record in one synchronous RocksDB WAL transaction. Retry is
+  idempotent for identical state and revocation is durable for local/mTLS
+  reads. No distributed revocation or discovery propagation is implemented.
+  Fetch failures remain unsuccessful, missing validation fails
   closed, and SHA-256 does not authenticate a producer. The host authenticates
   the mTLS principal and binds each fragment identity to exactly one tenant;
   startup rejects principals mapped to multiple tenants. The startup publisher
@@ -156,11 +159,15 @@ adapter repository. Startup enumerates keys with `listAdapters()` and loads
 each record separately; this is not a single backend snapshot. It validates
 each loaded train, builds a tenant-scoped fingerprint graph, then publishes
 using explicit principal, source-snapshot label, node, and query settings. The
-source-snapshot ID is operator-supplied metadata, not proof of a source
-revision. `LocalProjectionPublisher::publish()` writes the payload fragment,
-then a durable manifest record, then a manifest fragment; these stages are not
-one transaction and failures can leave partial local state. retry is
-idempotent, but cleanup/recovery across process failure is not established.
+source-snapshot ID is an explicit operator label, not proof of a source
+revision. `LocalProjectionPublisher` records `source_kind=operator_snapshot_label`
+and `source_revision=none`; exact source revision consistency requires a
+separate trusted revision contract. `LocalProjectionPublisher::publish()`
+commits the payload fragment, local manifest record and remote-readable
+manifest fragment as one synchronous RocksDB publication batch. Retry is
+idempotent for identical state and revocation is atomic across the two
+artifact fragment IDs. Cluster-wide revocation propagation and discovery
+remain unimplemented.
 The configured principal/tenant pair must match an explicit mTLS identity
 binding; the server rejects missing tenant assignments and any principal bound
 to multiple tenants. This is a one-time

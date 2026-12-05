@@ -138,6 +138,12 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   Inject prior-entity read failures distinct from NotFound, undecodable prior
   entities and fallback iterator errors; a primary PUT/DELETE must not commit
   with stale index families or a reported-success cleanup that did not complete.
+  Progress: `test_api_grpc_batch_transaction_api_FocusedTests` passed commit,
+  explicit rollback and close/reopen assertions for entity plus secondary-index
+  state on 2026-12-05. This verifies the present TransactionManager path for
+  regular secondary-index state but does not establish staged same-batch
+  uniqueness, sparse/partial uniqueness, concurrent direct writers or
+  fulltext/geo/TTL rebuild recovery.
   Explicitly cover value reuse after an update or delete, a failed operation
   followed by a valid one, and commit after failure: either the rejected
   operation leaves no staged effects or the transaction is marked unusable

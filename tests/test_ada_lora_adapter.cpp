@@ -232,9 +232,17 @@ TEST(AdaLoRAAdapterTest, OrthogonalityRejectsUnknownOrInvalidWeights) {
     EXPECT_THROW(ada.orthogonalityPenalty("missing"), std::out_of_range);
     EXPECT_THROW(ada.orthogonalityPenaltyGradients("missing"), std::out_of_range);
     ada.addLayer("projection", 1, 1, 1);
-    ada.setWeights("projection", {std::numeric_limits<float>::quiet_NaN()}, {1});
-    EXPECT_THROW(ada.orthogonalityPenalty("projection"), std::runtime_error);
-    EXPECT_THROW(ada.orthogonalityPenaltyGradients("projection"), std::runtime_error);
+    EXPECT_THROW(ada.setWeights("projection",
+        {std::numeric_limits<float>::quiet_NaN()}, {1}), std::invalid_argument);
+    EXPECT_TRUE(std::isfinite(ada.orthogonalityPenalty("projection")));
+    const auto preserved_gradients =
+        ada.orthogonalityPenaltyGradients("projection");
+    EXPECT_TRUE(std::all_of(preserved_gradients.first.begin(),
+                            preserved_gradients.first.end(),
+                            [](float value) { return std::isfinite(value); }));
+    EXPECT_TRUE(std::all_of(preserved_gradients.second.begin(),
+                            preserved_gradients.second.end(),
+                            [](float value) { return std::isfinite(value); }));
     ada.setWeights("projection", {std::numeric_limits<float>::max()}, {1});
     EXPECT_TRUE(std::isfinite(ada.orthogonalityPenalty("projection")));
     EXPECT_THROW(ada.orthogonalityPenaltyGradients("projection"), std::runtime_error);
@@ -331,10 +339,11 @@ TEST(AdaLoRAAdapterTest, ReallocRespectsMaxRank) {
     AdaLoRAAdapter ada(4, 8.0f, 64);
     ada.addLayer("a", 4, 4, 3);  // max_rank = 3
     ada.addLayer("b", 4, 4, 2);  // max_rank = 2
-    auto res = ada.reallocateRanks(100); // budget > sum of max_ranks
+    EXPECT_THROW(ada.reallocateRanks(100), std::invalid_argument);
+    auto res = ada.reallocateRanks(5);
+    EXPECT_EQ(res.total_active_rank, 5u);
     EXPECT_LE(ada.getActiveRank("a"), 3u);
     EXPECT_LE(ada.getActiveRank("b"), 2u);
-    (void)res;
 }
 
 TEST(AdaLoRAAdapterTest, ReallocMinimumRankIsOne) {
@@ -547,14 +556,14 @@ TEST(AdaLoRAAdapterTest, CausalLmBatchRejectsOverflowingUpdateWithoutUpdatingWei
     EXPECT_EQ(adapter.getWeights("output_shard"), before);
 }
 
-TEST(AdaLoRAAdapterTest, CausalLmBatchRejectsOverflowingImportanceWithoutUpdatingWeights) {
+TEST(AdaLoRAAdapterTest, SensitivityRejectsOverflowWithoutChangingFactors) {
     AdaLoRAAdapter adapter(1, 1.0f, 1);
     adapter.addLayer("output_shard", 1, 2, 1, 1.0f);
-    adapter.setWeights("output_shard", {1.0e20f}, {0.0f, 0.0f});
+    adapter.setWeights("output_shard", {1.0e20f}, {1.0f, 1.0f});
     const auto before = adapter.getWeights("output_shard");
 
-    EXPECT_THROW(static_cast<void>(adapter.trainCausalLmBatch(
-                     {0.0f}, {0.0f, 0.0f}, {1}, 1, 0.01f)),
+    EXPECT_THROW(adapter.updateImportanceFromGradients(
+                     "output_shard", {1.0f, 1.0f}, {1.0f}, {1.0e20f}),
                  std::runtime_error);
     EXPECT_EQ(adapter.getWeights("output_shard"), before);
 }
@@ -737,21 +746,26 @@ TEST(AdaLoRAAdapterTest, CheckpointLayoutComparisonChecksEachOrderedShard) {
     EXPECT_TRUE(AdaLoRAAdapter{}.matchesLayerLayout({}));
 }
 
-TEST(AdaLoRAAdapterTest, BudgetScheduleCheckpointDoesNotSilentlyLoseState) {
+TEST(AdaLoRAAdapterTest, BudgetScheduleCheckpointRoundTripsState) {
     CheckpointFile file;
     AdaLoRAAdapter source;
     source.saveToFile(file.path, "model");
-    const auto original = checkpointBytes(file.path);
 
     AdaLoRAAdapter target;
     target.setBudgetSchedule(24, 12, 10, 20);
-    EXPECT_THROW(target.saveToFile(file.path, "model"), std::runtime_error);
-    EXPECT_EQ(checkpointBytes(file.path), original);
+    target.setSensitivityBetas(0.7f, 0.6f);
+    target.setOrthogonalityRegWeight(0.125f);
+    EXPECT_NO_THROW(target.saveToFile(file.path, "model"));
     EXPECT_EQ(target.budgetAt(50, 110), 13u);
     EXPECT_THROW(target.loadFromFile(file.path + ".missing"), std::runtime_error);
     EXPECT_EQ(target.budgetAt(50, 110), 13u);
+    AdaLoRAAdapter restored;
+    EXPECT_EQ(restored.loadFromFile(file.path), "model");
+    EXPECT_EQ(restored.budgetAt(50, 110), 13u);
+    EXPECT_EQ(restored.sensitivityBetas(), (std::pair<float, float>{0.7f, 0.6f}));
+    EXPECT_FLOAT_EQ(restored.orthogonalityRegWeight(), 0.125f);
     EXPECT_EQ(target.loadFromFile(file.path), "model");
-    EXPECT_THROW(target.budgetAt(50, 110), std::logic_error);
+    EXPECT_EQ(target.budgetAt(50, 110), 13u);
 }
 
 TEST(AdaLoRAAdapterTest, CheckpointRestoresStateAndTrainingContinuation) {
@@ -831,7 +845,7 @@ TEST(AdaLoRAAdapterTest, CheckpointRejectsCorruptAndTruncatedWithoutMutation) {
     replaceCheckpointValue<uint32_t>(changed, 8, 1);
     reject(changed);
     EXPECT_FALSE(AdaLoRAAdapter::isCacheValid(file.path, "model"));
-    // A real empty v1 file is shorter than the minimum v2 file.
+    // A real empty v1 file is rejected even though it has no v3 payload.
     changed.resize(8 + 4 + 64 + 4);
     replaceCheckpointValue<uint32_t>(changed, 8 + 4 + 64, 0);
     writeCheckpointBytes(file.path, changed);
@@ -845,6 +859,9 @@ TEST(AdaLoRAAdapterTest, CheckpointRejectsCorruptAndTruncatedWithoutMutation) {
     EXPECT_EQ(target.getWeights("keep"), before);
     changed = valid;
     replaceCheckpointValue<uint32_t>(changed, 8, 99);
+    reject(changed);
+    changed = valid;
+    replaceCheckpointValue<uint32_t>(changed, 8, 2);
     reject(changed);
     // Recompute the checksum to exercise metadata validation, not just integrity.
     changed = valid;
@@ -900,15 +917,16 @@ TEST(AdaLoRAAdapterTest, CheckpointRejectsDuplicateNamesAndInvalidSaveState) {
     const auto valid = checkpointBytes(file.path);
     auto duplicate = valid;
     ASSERT_GT(duplicate.size(), 157u);
-    duplicate[157] = 'x'; // second one-byte name
+    duplicate[198] = 'x'; // second one-byte name in the v3 record layout
     updateCheckpointChecksum(duplicate);
     writeCheckpointBytes(file.path, duplicate);
     EXPECT_THROW(adapter.loadFromFile(file.path), std::runtime_error);
     EXPECT_EQ(adapter.layerNames(), (std::vector<std::string>{"x", "y"}));
 
     writeCheckpointBytes(file.path, valid);
-    adapter.setWeights("x", {std::numeric_limits<float>::infinity()}, {0.0f});
-    EXPECT_THROW(adapter.saveToFile(file.path, "model"), std::runtime_error);
+    EXPECT_THROW(adapter.setWeights("x",
+        {std::numeric_limits<float>::infinity()}, {0.0f}), std::invalid_argument);
+    EXPECT_NO_THROW(adapter.saveToFile(file.path, "model"));
     EXPECT_EQ(checkpointBytes(file.path), valid); // validation precedes truncation
     EXPECT_THROW(adapter.saveToFile(file.path, std::string(65, 'a')), std::runtime_error);
     EXPECT_EQ(checkpointBytes(file.path), valid);

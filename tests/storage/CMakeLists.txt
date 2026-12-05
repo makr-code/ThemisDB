@@ -69,6 +69,17 @@ if(Python3_Interpreter_FOUND)
         TIMEOUT 900
         ENVIRONMENT_MODIFICATION "${_wal_crash_environment}"
     )
+    add_test(
+        NAME WALProcessOwnershipTests
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_LIST_DIR}/test_wal_ownership.py"
+            --worker "$<TARGET_FILE:test_wal_process_crash_worker>"
+    )
+    set_tests_properties(WALProcessOwnershipTests PROPERTIES
+        LABELS "storage;wal;process;ownership;integration"
+        TIMEOUT 120
+        ENVIRONMENT_MODIFICATION "${_wal_crash_environment}"
+    )
 else()
     message(WARNING "Python 3.10+ interpreter not found; WAL process-crash tests are not registered")
 endif()

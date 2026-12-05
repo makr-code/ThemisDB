@@ -634,6 +634,10 @@ bool ShardRPCClient::commit(
     int64_t commit_timestamp,
     const std::string& coordinator_shard_id
 ) {
+    if (txn_id.empty() || commit_timestamp <= 0) {
+        THEMIS_ERROR("RPC COMMIT rejected: transaction and positive timestamp are required");
+        return false;
+    }
     THEMIS_DEBUG("RPC COMMIT to {}: txn={}, ts={}", 
                 impl_->config.endpoint, txn_id, commit_timestamp);
     
@@ -1382,7 +1386,7 @@ nlohmann::json ShardRPCClient::handlePrepareGrpc(
  * @return Return value.
  * @throws std::runtime_error if an error occurs.
  * @throws NonRetryableRpcError if an error occurs.
- * @details Calls: set_transaction_id(), value(), CommitTransaction(), ok(), isRetryableError(), error_code(), error_message(), success().
+ * @details Calls: set_transaction_id(), value(), CommitTransactionV2(), ok(), isRetryableError(), error_code(), error_message(), success().
  */
 nlohmann::json ShardRPCClient::handleCommitGrpc(
     grpc::ClientContext& context,
@@ -1391,9 +1395,21 @@ nlohmann::json ShardRPCClient::handleCommitGrpc(
     themis::sharding::proto::CommitRequest request;
     request.set_transaction_id(params.value("transaction_id", ""));
     request.set_coordinator_shard_id(params.value("coordinator_shard_id", ""));
+    try {
+        const auto commit_timestamp =
+            params.at("commit_timestamp").get<int64_t>();
+        if (commit_timestamp <= 0) {
+            throw std::invalid_argument("commit timestamp must be positive");
+        }
+        request.set_commit_timestamp_ns(commit_timestamp);
+    } catch (const std::exception&) {
+        throw NonRetryableRpcError(
+            "CommitTransaction requires a positive timestamp");
+    }
     
     themis::sharding::proto::CommitResponse response;
-    grpc::Status status = impl_->stub->CommitTransaction(&context, request, &response);
+    grpc::Status status =
+        impl_->stub->CommitTransactionV2(&context, request, &response);
     
     if (!status.ok()) {
         if (isRetryableError(status.error_code())) {

@@ -28,7 +28,10 @@
  * that a dedicated `Prepare` RPC should replace when the service schema is
  * extended.
  *
- * Phase-2 maps directly to `CommitTransaction` / `RollbackTransaction`.
+ * Phase-2 can map ABORT to `RollbackTransaction`. The existing core
+ * `CommitTransactionRequest` has no authoritative coordinator timestamp field,
+ * so this adapter intentionally rejects COMMIT rather than report a
+ * timestamp-free decision as successful.
  *
  * @version 0.0.2
  * @note Maturity: 🟡 BETA — wired, tested in-process; pending real gRPC CI lane
@@ -132,8 +135,10 @@ public:
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * @brief Factory for a `RpcPhase2Fn` that sends Phase-2 COMMIT/ROLLBACK over
- *        gRPC, with exponential-backoff retry (3 attempts: 100 ms / 200 ms /
+ * @brief Factory for a fail-closed Phase-2 gRPC callback.
+ *
+ * ROLLBACK is delivered over gRPC with exponential-backoff retry (3 attempts:
+ * 100 ms / 200 ms /
  *        400 ms).
  *
  * Usage:
@@ -144,9 +149,9 @@ public:
  * #endif
  * @endcode
  *
- * The callable throws `std::runtime_error` after all retries are exhausted so
- * the coordinator's `runPhase2Unlocked()` can surface the partial-failure to
- * its WAL and caller.
+ * COMMIT throws before opening a channel because the core request cannot carry
+ * the positive durable coordinator timestamp. ABORT throws after retries when
+ * delivery remains unacknowledged.
  */
 class GrpcRpcPhase2Adapter {
 public:
@@ -158,7 +163,8 @@ public:
      * @param mtls            Optional mTLS credential bundle (see
      *                        `GrpcRpcPhase1Adapter::make` for semantics).
      * @return                Callable compatible with
-     *                        `DistributedTransactionManager::RpcPhase2Fn`.
+     *                        `DistributedTransactionManager::RpcPhase2Fn`;
+     *                        timestamped COMMIT always fails closed.
      */
     [[nodiscard]] static DistributedTransactionManager::RpcPhase2Fn make(
         const std::map<std::string, std::string>& node_addresses,

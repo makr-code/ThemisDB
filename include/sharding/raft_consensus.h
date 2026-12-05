@@ -21,6 +21,10 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>
+#include <map>
+#include <mutex>
+#include <string>
+#include <vector>
 
 namespace themisdb {
 namespace sharding {
@@ -101,6 +105,27 @@ public:
     using HeartbeatCallback = std::function<bool(const std::string& node_id,
                                                  const Heartbeat& heartbeat)>;
     using CommittedEntriesCallback = RaftState::CommittedEntriesCallback;
+    using SnapshotCaptureCallback =
+        std::function<std::vector<uint8_t>(uint64_t snapshot_index,
+                                           uint64_t snapshot_term)>;
+    using SnapshotRestoreCallback =
+        std::function<void(const RaftSnapshot& snapshot,
+                           const std::vector<uint8_t>& extension_data)>;
+
+    /**
+     * @brief Stable declaration, apply callback, and snapshot hooks for a consumer.
+     * @note Restore callbacks must validate their payload against the exact
+     *       snapshot boundary and be idempotent: startup may retry the same
+     *       verified snapshot after an earlier consumer restore failed.
+     */
+    struct CommittedEntriesConsumer {
+        std::string name;
+        std::vector<std::string> command_prefixes;
+        CommittedEntriesCallback callback;
+        std::string snapshot_extension_name;
+        SnapshotCaptureCallback capture_snapshot;
+        SnapshotRestoreCallback restore_snapshot;
+    };
     
     /**
      * @brief Consensus configuration
@@ -113,6 +138,13 @@ public:
         bool enable_partition_detection{true};                         ///< Enables background partition detector thread.
         bool enable_split_brain_prevention{true};                      ///< Enables partition-aware safety measures.
         bool read_only_on_partition{true};                             ///< Enter read-only mode in minority partition.
+        /**
+         * @brief Reserved command prefixes that require a registered consumer.
+         * @note Each prefix must be assigned to exactly one registered consumer
+         *       before startup replay. Entries with these prefixes are never
+         *       silently treated as ordinary DB no-ops.
+         */
+        std::vector<std::string> delegated_command_prefixes;
     };
 
     /**
@@ -296,6 +328,78 @@ public:
      *       may already have been appended or committed before failure is latched.
      */
     void setCommittedEntriesCallback(CommittedEntriesCallback callback);
+
+    /**
+     * @brief Register a named committed-prefix consumer with snapshot support.
+     * @param consumer Non-empty name, exact reserved command prefixes, apply
+     *        callback, unique non-empty snapshot extension name (at most 128
+     *        bytes), capture hook, and idempotent restore hook.
+     * @return False if a consumer with the supplied name is already registered.
+     * @throws std::invalid_argument if any identity, prefix, or callback is invalid.
+     * @note The primary callback remains first; additional consumers are called
+     *       sequentially in lexicographic name order. Before any callback runs,
+     *       committed commands with reserved prefixes are checked for an owner.
+     *       All callbacks run outside Raft state and replica mutexes. Removing
+     *       a consumer prevents future dispatches;
+     *       a dispatch that already copied its callback may finish afterward.
+     *       Any apply callback failure fails application and puts this replica
+     *       into its existing fail-closed/read-only state. Consumer snapshot
+     *       restoration is required before dispatch at a nonzero snapshot anchor.
+     */
+    [[nodiscard]] bool addCommittedEntriesConsumer(
+        CommittedEntriesConsumer consumer);
+
+    /**
+     * @brief Capture every named consumer extension at one committed Raft boundary.
+     * @param snapshot_index Positive index no greater than the commit index.
+     * @param snapshot_term Exact term at the requested retained entry or current
+     *        installed anchor.
+     * @return Map of unique registered extension names to captured opaque bytes.
+     * @throws std::invalid_argument for a zero or uncommitted boundary.
+     * @throws std::runtime_error if the term does not match, a consumer capture
+     *         fails, or the boundary changes validation during capture.
+     * @note Every capture hook must reject consumer state that is not exactly at
+     *       this boundary. The returned map does not include 2PC state.
+     */
+    [[nodiscard]] RaftSnapshotExtensions
+    captureCommittedEntryConsumerSnapshotExtensions(
+        uint64_t snapshot_index, uint64_t snapshot_term) const;
+
+    /**
+     * @brief Restore all registered consumer extensions from the installed snapshot.
+     * @param snapshot_manager Manager used to load and checksum-validate the
+     *        persisted snapshot at the durable Raft anchor.
+     * @return The verified persisted snapshot, moved to the caller.
+     * @throws std::runtime_error for an anchor mismatch, absent extension, or
+     *         failed consumer restore; also when the exact snapshot is missing
+     *         or corrupt.
+     * @note Restore hooks must validate boundary-specific payload data and be
+     *       idempotent. Dispatch remains blocked at a nonzero anchor until every
+     *       hook succeeds; a failed restore does not mark the boundary ready.
+     */
+    [[nodiscard]] RaftSnapshot restoreCommittedEntryConsumerSnapshot(
+        const RaftSnapshotManager& snapshot_manager);
+
+    /**
+     * @brief Remove a previously registered named committed-prefix consumer.
+     * @param name Consumer name supplied at registration.
+     * @return True if the consumer was registered and has been removed.
+     * @note An in-flight dispatch owns its callback copy and may finish after
+     *       this method returns; removal cannot invalidate that dispatch.
+     */
+    bool removeCommittedEntriesConsumer(const std::string& name);
+
+    /**
+     * @brief Replay one committed prefix through the primary and all consumers.
+     * @param error Receives the first failure diagnostic.
+     * @return True only if every callback applied its committed prefix.
+     * @note Startup uses this single dispatch after registering all consumers.
+     *       At a nonzero snapshot anchor, named consumer dispatch remains blocked
+     *       until the exact installed snapshot has restored every consumer.
+     *       Delegated-prefix validation then starts at K+1; entries at or below
+     *       K are represented by the verified snapshot.
+     */
+    bool replayCommittedEntries(std::string& error);
     
     /**
      * @brief Handle an authenticated configured peer's leader heartbeat.
@@ -367,6 +471,17 @@ public:
                            const std::string& new_endpoint);
 
 private:
+    bool dispatchCommittedEntries(const RaftLog& log, std::string& error);
+    void refreshCommittedCallbackBridgeLocked();
+
+    struct RegisteredCommittedEntriesConsumer {
+        std::vector<std::string> command_prefixes;
+        CommittedEntriesCallback callback;
+        std::string snapshot_extension_name;
+        SnapshotCaptureCallback capture_snapshot;
+        SnapshotRestoreCallback restore_snapshot;
+    };
+
     Config config_;
     RaftState raft_state_;
     
@@ -376,6 +491,12 @@ private:
     VoteRequestCallback vote_request_callback_;  ///< Peer vote-request transport callback.
     HeartbeatCallback heartbeat_callback_;       ///< Heartbeat transport callback.
     CommittedEntriesCallback committed_entries_callback_; ///< Local committed-prefix application callback.
+    std::vector<std::string> delegated_command_prefixes_;
+    std::map<std::string, RegisteredCommittedEntriesConsumer>
+        committed_entry_consumers_;
+    std::optional<std::pair<uint64_t, uint64_t>>
+        restored_consumer_snapshot_boundary_;
+    mutable std::mutex committed_callbacks_mutex_;
     
     // Replica tracking
     mutable std::mutex replica_mutex_;

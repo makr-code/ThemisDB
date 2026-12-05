@@ -11,6 +11,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace themis {
 class RocksDBWrapper;
@@ -21,6 +23,7 @@ namespace themisdb::sharding {
 
 struct LogEntry;
 class RaftLog;
+class RaftShardManager;
 
 /**
  * @brief Applies recognized committed commands and records a durable DB watermark.
@@ -29,10 +32,10 @@ class RaftLog;
  * supply only committed entries, in log order, and must replay from the returned
  * watermark after restart. Genesis initialization is restricted to an empty DB;
  * existing state must be installed from a coordinated application snapshot.
- * Versioned entity and owner commands mutate DB state; validated 2PC decision
- * and DomainKey-bound owner read-barrier commands are DB no-ops that advance
- * the watermark. One shard group must own the database. Calls on one instance
- * are serialized; other database writers are not.
+ * Versioned entity, owner, and idempotent 2PC batch commands mutate DB state;
+ * validated 2PC decision and DomainKey-bound owner read-barrier commands are
+ * DB no-ops that advance the watermark. One shard group must own the database.
+ * Calls on one instance are serialized; other database writers are not.
  */
 class RaftDbStateMachine {
 public:
@@ -61,6 +64,24 @@ public:
         REJECTED,
         STORAGE_ERROR
     };
+
+    /** @brief One ordered mutation in an atomic committed 2PC batch. */
+    struct TwoPhaseCommitBatchOperation {
+        enum class Type { PUT, ERASE }; ///< Supported entity mutation.
+
+        Type type = Type::PUT;
+        std::string table; ///< Non-empty relational table, at most 256 bytes.
+        std::string primary_key; ///< Non-empty entity key, at most 256 bytes.
+        std::string entity_json; ///< JSON object for PUT; must be empty for DELETE.
+    };
+
+    /**
+     * @brief Hard operation cap for one synchronously committed Raft command.
+     *
+     * The Raft command byte limit remains independently enforced. The batch cap
+     * bounds RocksDB transaction staging and index work by operation count.
+     */
+    static constexpr std::size_t kMaxTwoPhaseCommitBatchOperations = 1024;
 
     /** @brief Explicit outcome; failures carry a diagnostic and never look successful. */
     struct Result {
@@ -150,12 +171,16 @@ public:
 
     /**
      * @brief Apply one recognized, already-committed command with its Raft position.
-     * @param entry Committed entity/owner command, DomainKey-bound owner read
-     *        barrier, or same-group 2PC decision; index and term must be non-zero.
+     * @param entry Committed entity/owner/2PC batch command, DomainKey-bound
+     *        owner read barrier, or same-group 2PC decision; index and term must
+     *        be non-zero.
      * @return APPLIED on durable success, ALREADY_APPLIED for the exact latest
      *         replay, or a rejection/storage error. The mutation, index updates,
      *         and watermark are committed in one synchronous-WAL transaction.
      *         Invalid, foreign-group, and unsupported commands are rejected.
+     *         Duplicate JSON fields, unexpected 2PC decision fields, and
+     *         oversized 2PC commands fail the shared decision-store validation
+     *         before DB apply.
      * @note Calls are serialized per instance. The caller must ensure no other
      *       component mutates this database outside the same committed log.
      */
@@ -168,9 +193,15 @@ public:
      *         or the first rejection/storage error. Entries above the commit index
      *         are never applied; missing committed entries fail closed.
      *         Unsupported or invalid command types stop the drain without
-     *         advancing the watermark past that entry. A non-genesis watermark
+     *         advancing the watermark past that entry. Only the coordinating
+     *         RaftShardManager can enable DB-watermark-only advancement for
+     *         prefixes assigned to registered consumers; direct callers of
+     *         this method cannot delegate unsupported commands. A non-genesis watermark
      *         must match the retained entry's term and command digest. A missing
-     *         or inaccessible boundary, including a compacted one, fails closed.
+     *         or inaccessible boundary fails closed. The manager-only startup
+     *         path may trust a watermark exactly at a checksum-verified
+     *         installed snapshot anchor after validating its index and term;
+     *         direct callers cannot supply that proof.
      *         A volatile or unhealthy Raft journal is rejected before replay,
      *         including when the database is at genesis or already caught up.
      * @note Each entry is committed atomically with its database mutation and
@@ -179,10 +210,15 @@ public:
      *       advance after this call samples the index is handled by the next call.
      *       The caller must coordinate snapshot installation and log compaction
      *       with replay; a snapshot boundary alone does not prove DB consistency.
+     *       Delegated consumers have independent durable cursors. The shard
+     *       manager restores their named extensions before startup replay and
+     *       starts delegated validation after the verified snapshot anchor.
+     *       This does not make remote snapshot installation atomic.
      *       Journal health is sampled, not held locked across database I/O;
      *       external journal mutation and loss remain the caller's responsibility.
      */
-    [[nodiscard]] Result applyCommittedEntries(const RaftLog& raft_log);
+    [[nodiscard]] Result applyCommittedEntries(
+        const RaftLog& raft_log);
 
     /**
      * @brief Read the persisted database applied watermark.
@@ -263,10 +299,45 @@ public:
         std::string_view table,
         std::string_view primary_key);
 
+    /**
+     * @brief Encode all entity mutations of one committed 2PC transaction.
+     *
+     * @param coordinator_id Non-empty bounded coordinator identity.
+     * @param transaction_id Non-empty bounded transaction identity.
+     * @param commit_timestamp_ns Positive authoritative COMMIT timestamp.
+     * @param operations Ordered, non-empty batch with distinct table/key targets.
+     * @return Canonical versioned command bytes. The full coordinator,
+     *         transaction, timestamp, and operation payload is the idempotency
+     *         identity recorded durably on first application.
+     * @throws std::invalid_argument for invalid identities, timestamp,
+     *         operations, more than kMaxTwoPhaseCommitBatchOperations operations,
+     *         malformed PUT JSON, duplicate mutation targets, or an oversized
+     *         Raft command.
+     * @note Identical canonical payloads at a later committed Raft index skip
+     *       entity/index mutation but still advance the Raft DB watermark. A
+     *       conflicting timestamp or payload for the same coordinator/transaction
+     *       key is rejected. This API neither proposes a Raft entry nor promises
+     *       that the retry layer cannot create another committed Raft index.
+     */
+    [[nodiscard]] static std::string encodeTwoPhaseCommitBatchCommand(
+        std::string_view coordinator_id,
+        std::string_view transaction_id,
+        int64_t commit_timestamp_ns,
+        const std::vector<TwoPhaseCommitBatchOperation>& operations);
+
 private:
+    friend class RaftShardManager;
+
     [[nodiscard]] std::string watermarkKey() const;
     [[nodiscard]] Result initializeEmptyDatabaseLocked();
-    [[nodiscard]] Result applyCommittedEntryLocked(const LogEntry& entry);
+    [[nodiscard]] Result applyCommittedEntriesWithDelegatedPrefixes(
+        const RaftLog& raft_log,
+        const std::vector<std::string>& delegated_command_prefixes,
+        std::optional<std::pair<uint64_t, uint64_t>>
+            verified_snapshot_boundary = std::nullopt);
+    [[nodiscard]] Result applyCommittedEntryLocked(
+        const LogEntry& entry,
+        const std::vector<std::string>& delegated_command_prefixes = {});
     [[nodiscard]] Result getAppliedWatermarkLocked(std::string* command_digest = nullptr) const;
 
     std::shared_ptr<themis::RocksDBWrapper> storage_;

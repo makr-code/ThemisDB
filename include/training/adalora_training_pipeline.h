@@ -87,6 +87,8 @@ public:
      * @return Training result; provider, model, checkpoint, and export failures are explicit.
      * @throws std::bad_alloc if bounded sample or model buffers cannot be allocated.
      * @note The caller remains responsible for authorizing the provider's source before use.
+     *       Sample weights are normalized across the accepted records and scale each
+     *       optimizer step relative to the mean sample weight; loss is token-weighted.
      *       A successful result is an artifact only; this method neither loads it
      *       into the serving model nor authorizes publication.
      */

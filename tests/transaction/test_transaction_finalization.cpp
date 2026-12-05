@@ -170,7 +170,7 @@ class TransactionWalFailureTest : public TransactionFinalizationTest {
 protected:
     rocksdb::Env* testEnv() override { return &env_; }
     void configureDb(RocksDBWrapper::Config& config) override {
-        config.write_policy = RocksDBWrapper::Config::WritePolicy::WritePrepared;
+        config.write_policy = RocksDBWrapper::Config::WritePolicy::WriteCommitted;
     }
 
     void armWalFailure() noexcept { failure_.arm(); }
@@ -233,6 +233,17 @@ TEST_F(TransactionFinalizationTest, RocksDbRollbackStatusRejectsInactiveTransact
     EXPECT_FALSE(manager_->rollbackTransaction(999999));
     EXPECT_EQ(manager_->rollbackTransactionOutcome(999999),
               TransactionManager::RollbackOutcome::NotFound);
+}
+
+TEST_F(TransactionFinalizationTest, BeginRejectsUnpublishedRecoveryRecord) {
+    const auto wal_directory =
+        test_dir_ / "begin-recovery-log-is-a-directory";
+    ASSERT_TRUE(std::filesystem::create_directory(wal_directory));
+
+    ASSERT_NO_THROW(manager_->enableCrashRecovery(wal_directory.string(), false));
+    EXPECT_THROW(manager_->beginTransaction(), std::runtime_error);
+    EXPECT_EQ(manager_->getStats().active_count, 0u);
+    EXPECT_EQ(manager_->getStats().total_begun, 0u);
 }
 
 TEST_F(TransactionWalFailureTest, CommitWalFailureIsNotReportedAsSuccess) {
@@ -402,8 +413,11 @@ TEST_F(TransactionFinalizationTest, ManagedTransactionsCannotBeMovedOutOfRegistr
 }
 
 TEST_F(TransactionFinalizationTest, DirectTransactionsMoveIdAndStateTogether) {
+    const auto begun_before = manager_->getStats().total_begun;
     auto target = manager_->begin();
     auto source = manager_->begin();
+    EXPECT_EQ(manager_->getStats().total_begun, begun_before)
+        << "direct begin() must not contaminate managed-session counters";
     const auto source_id = source.getId();
     BaseEntity entity("moved-direct");
     entity.setField("value", std::string("preserved"));

@@ -166,6 +166,7 @@ protected:
             http::request<http::string_body> req{http::verb::post, target, 11};
             req.set(http::field::host, kHost);
             req.set(http::field::content_type, "application/x-ndjson");
+            req.set(http::field::connection, "close");
             if (!auth.empty()) {
                 req.set(http::field::authorization, auth);
             }
@@ -199,6 +200,7 @@ protected:
 
                 http::request<http::string_body> req{http::verb::get, path, 11};
                 req.set(http::field::host, kHost);
+                req.set(http::field::connection, "close");
                 if (!auth.empty()) {
                   req.set(http::field::authorization, auth);
                 }
@@ -238,6 +240,7 @@ protected:
                 http::request<http::string_body> req{http::verb::post, path, 11};
                 req.set(http::field::host, kHost);
                 req.set(http::field::content_type, "application/json");
+                req.set(http::field::connection, "close");
                 if (!auth.empty()) {
                   req.set(http::field::authorization, auth);
                 }
@@ -277,6 +280,7 @@ protected:
             http::request<http::string_body> req{http::verb::put, target, 11};
             req.set(http::field::host, kHost);
             req.set(http::field::content_type, "application/json");
+            req.set(http::field::connection, "close");
             if (!auth.empty()) {
                 req.set(http::field::authorization, auth);
             }
@@ -307,6 +311,7 @@ protected:
 
                 http::request<http::string_body> req{http::verb::delete_, path, 11};
                 req.set(http::field::host, kHost);
+                req.set(http::field::connection, "close");
                 if (!auth.empty()) {
                   req.set(http::field::authorization, auth);
                 }
@@ -758,6 +763,59 @@ TEST_F(AuthenticatedApiIntegrationTest, EntityCrudRequiresTenantAndExactCollecti
     const auto missing_tenant = get(
         "/entities/users:authorized", "Bearer crud-missing-tenant-token");
     EXPECT_EQ(missing_tenant.result(), http::status::forbidden) << missing_tenant.body();
+}
+
+TEST_F(AuthenticatedApiIntegrationTest, ModelArtifactAliasUsesAuthenticatedHttpIngress) {
+    const std::string admin = "Bearer crud-admin-token";
+    const std::string artifact_path = "/api/v1/ml/artifacts/automl/risk/v1";
+    const std::string alias_path =
+        "/api/v1/ml/artifacts/automl/risk/aliases/production";
+
+    http::response<http::string_body> uploaded{http::status::internal_server_error, 11};
+    try {
+        net::io_context ioc;
+        tcp::resolver resolver(ioc);
+        beast::tcp_stream stream(ioc);
+        stream.connect(resolver.resolve(kHost, std::to_string(serverPort())));
+
+        http::request<http::string_body> request{http::verb::put, artifact_path, 11};
+        request.set(http::field::host, kHost);
+        request.set(http::field::authorization, admin);
+        request.set(http::field::content_type, "application/octet-stream");
+        request.set(http::field::connection, "close");
+        request.body() = "opaque-model-v1";
+        request.prepare_payload();
+        http::write(stream, request);
+
+        beast::flat_buffer buffer;
+        http::read(stream, buffer, uploaded);
+        beast::error_code error;
+        stream.socket().shutdown(tcp::socket::shutdown_both, error);
+    } catch (const std::exception& error) {
+        ADD_FAILURE() << "Artifact upload failed: " << error.what();
+    }
+    ASSERT_EQ(uploaded.result(), http::status::created) << uploaded.body();
+
+    const auto created = put(
+        alias_path,
+        json{{"version", "v1"}, {"expected_version", nullptr}},
+        admin);
+    ASSERT_EQ(created.result(), http::status::ok) << created.body();
+
+    const auto stale_same_target = put(
+        alias_path,
+        json{{"version", "v1"}, {"expected_version", "stale"}},
+        admin);
+    EXPECT_EQ(stale_same_target.result(), http::status::conflict);
+
+    const auto resolved = get(alias_path, admin);
+    ASSERT_EQ(resolved.result(), http::status::ok) << resolved.body();
+    EXPECT_EQ(resolved.body(), "opaque-model-v1");
+    EXPECT_EQ(resolved["X-Themis-Artifact-Version"], "v1");
+
+    const auto foreign_tenant = get(
+        alias_path, "Bearer crud-readonly-token");
+    EXPECT_EQ(foreign_tenant.result(), http::status::not_found);
 }
 
 TEST_F(AuthenticatedApiIntegrationTest, MixedBatchDenialAndRawDocumentImportHaveNoMutation) {
@@ -1705,6 +1763,7 @@ TEST_F(ApiIntegrationTest, MalformedJson_Returns400) {
         http::request<http::string_body> req{http::verb::post, "/query/aql", 11};
         req.set(http::field::host, kHost);
         req.set(http::field::content_type, "application/json");
+        req.set(http::field::connection, "close");
         req.body() = "{invalid json!!!";
         req.prepare_payload();
         http::write(stream, req);

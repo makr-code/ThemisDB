@@ -29,13 +29,48 @@ namespace {
 
 using Json = nlohmann::json;
 constexpr std::string_view kCommandPrefix = "themisdb.db.entity.v1:";
+constexpr std::string_view kTwoPhaseCommitBatchPrefix = "themisdb.db.2pc-batch.v1:";
 constexpr std::string_view kOwnerCommandPrefix = "themisdb.lora.owner.v1:";
 constexpr std::string_view kOwnerReadBarrierCommandPrefix =
     "themisdb.lora.owner.read-barrier.v1:";
 constexpr std::string_view kOwnerKeyPrefix = "themisdb.raft.owner-state.v1:";
+constexpr std::string_view kTwoPhaseCommitReceiptPrefix =
+    "themisdb.raft.2pc-receipt.v1:";
+constexpr std::string_view kTwoPhaseCommitDecisionPrefix =
+    "themisdb.2pc.decision.v1:";
 constexpr uint32_t kCommandSchemaVersion = 1;
 constexpr uint32_t kWatermarkSchemaVersion = 1;
 constexpr std::size_t kMaxIdentityBytes = 256;
+
+bool prefixesOverlap(std::string_view left, std::string_view right) {
+    return left.starts_with(right) || right.starts_with(left);
+}
+
+bool validDelegatedPrefixes(
+    const std::vector<std::string>& prefixes, std::string& error) {
+    constexpr std::array<std::string_view, 5> built_in_prefixes{
+        kCommandPrefix, kTwoPhaseCommitBatchPrefix, kOwnerCommandPrefix,
+        kOwnerReadBarrierCommandPrefix, kTwoPhaseCommitDecisionPrefix};
+    for (size_t i = 0; i < prefixes.size(); ++i) {
+        if (prefixes[i].empty()) {
+            error = "Delegated Raft command prefix cannot be empty";
+            return false;
+        }
+        for (size_t j = 0; j < i; ++j) {
+            if (prefixesOverlap(prefixes[i], prefixes[j])) {
+                error = "Delegated Raft command prefixes overlap";
+                return false;
+            }
+        }
+        for (const auto built_in : built_in_prefixes) {
+            if (prefixesOverlap(prefixes[i], built_in)) {
+                error = "Delegated Raft command prefix overlaps a DB-owned command";
+                return false;
+            }
+        }
+    }
+    return true;
+}
 
 struct WatermarkData {
     RaftDbStateMachine::AppliedWatermark value;
@@ -48,6 +83,24 @@ struct ParsedCommand {
     std::string table;
     std::string primary_key;
     std::string entity_json;
+};
+
+struct ParsedTwoPhaseCommitBatch {
+    std::string coordinator_id;
+    std::string transaction_id;
+    int64_t commit_timestamp_ns = 0;
+    std::vector<ParsedCommand> operations;
+    std::string canonical_payload;
+    std::string payload_sha256;
+};
+
+struct TwoPhaseCommitReceipt {
+    std::string coordinator_id;
+    std::string transaction_id;
+    int64_t commit_timestamp_ns = 0;
+    std::string payload_sha256;
+    uint64_t first_index = 0;
+    uint64_t first_term = 0;
 };
 
 struct OwnerCommand {
@@ -135,12 +188,23 @@ bool validOwnerCommand(const OwnerCommand& command) {
 
 Json parseStrictObject(std::string_view bytes) {
     bool duplicate = false;
-    std::set<std::string> keys;
+    std::vector<std::set<std::string>> object_keys;
     const Json::parser_callback_t callback =
-        [&keys, &duplicate](int, Json::parse_event_t event, Json& value) {
-            if (event == Json::parse_event_t::key &&
-                !keys.insert(value.get<std::string>()).second) {
-                duplicate = true;
+        [&object_keys, &duplicate](
+            int, Json::parse_event_t event, Json& value) {
+            if (event == Json::parse_event_t::object_start) {
+                object_keys.emplace_back();
+            } else if (event == Json::parse_event_t::key) {
+                if (object_keys.empty()) {
+                    duplicate = true;
+                } else if (!object_keys.back()
+                                .insert(value.get<std::string>())
+                                .second) {
+                    duplicate = true;
+                }
+            } else if (event == Json::parse_event_t::object_end &&
+                       !object_keys.empty()) {
+                object_keys.pop_back();
             }
             return true;
         };
@@ -338,8 +402,7 @@ bool parseCommand(std::string_view bytes,
         return false;
     }
 
-    const auto json = Json::parse(
-        std::string(bytes.substr(kCommandPrefix.size())), nullptr, false);
+    const auto json = parseStrictObject(bytes.substr(kCommandPrefix.size()));
     if (json.is_discarded() || !json.is_object() ||
         !json.contains("schema_version") ||
         !json["schema_version"].is_number_unsigned() ||
@@ -365,8 +428,8 @@ bool parseCommand(std::string_view bytes,
         json.contains("entity_json") && json["entity_json"].is_string()) {
         out.operation = ParsedCommand::Operation::PUT;
         out.entity_json = json["entity_json"].get<std::string>();
-        const auto entity = Json::parse(out.entity_json, nullptr, false);
-        if (entity.is_discarded() || !entity.is_object()) {
+        const auto entity = parseStrictObject(out.entity_json);
+        if (!entity.is_object()) {
             error = "Raft DB PUT payload must be a JSON object";
             return false;
         }
@@ -379,6 +442,228 @@ bool parseCommand(std::string_view bytes,
 
     error = "Raft DB command contains unsupported or inconsistent fields";
     return false;
+}
+
+bool validBatchIdentity(std::string_view value) {
+    return validOwnerIdentity(value);
+}
+
+std::string batchTargetKey(std::string_view table, std::string_view primary_key) {
+    std::string key;
+    key.reserve(table.size() + primary_key.size() + 32);
+    key.append(std::to_string(table.size())).push_back(':');
+    key.append(table).append(std::to_string(primary_key.size())).push_back(':');
+    key.append(primary_key);
+    return key;
+}
+
+Json canonicalBatchOperation(const Json& operation) {
+    const auto operation_name = operation.at("operation").get<std::string>();
+    if (operation_name == "put") {
+        const auto entity = parseStrictObject(
+            operation.at("entity_json").get<std::string>());
+        if (!entity.is_object()) {
+            throw std::invalid_argument("Raft 2PC batch PUT payload must be a JSON object");
+        }
+        return Json{
+            {"operation", "put"},
+            {"table", operation.at("table").get<std::string>()},
+            {"primary_key", operation.at("primary_key").get<std::string>()},
+            {"entity_json", entity.dump()}
+        };
+    }
+    if (operation_name == "delete") {
+        return Json{
+            {"operation", "delete"},
+            {"table", operation.at("table").get<std::string>()},
+            {"primary_key", operation.at("primary_key").get<std::string>()}
+        };
+    }
+    throw std::invalid_argument("Raft 2PC batch operation is unsupported");
+}
+
+bool parseTwoPhaseCommitBatch(
+    std::string_view bytes,
+    ParsedTwoPhaseCommitBatch& out,
+    std::string& error) {
+    if (!bytes.starts_with(kTwoPhaseCommitBatchPrefix) ||
+        bytes.size() > RaftAppendEntriesLimits::max_command_bytes) {
+        error = "Raft 2PC batch command has an unsupported prefix or exceeds the size limit";
+        return false;
+    }
+    try {
+        const auto json =
+            parseStrictObject(bytes.substr(kTwoPhaseCommitBatchPrefix.size()));
+        if (!json.is_object() || json.size() != 5 ||
+            !json.contains("schema_version") ||
+            !json["schema_version"].is_number_unsigned() ||
+            json["schema_version"].get<uint64_t>() != 1 ||
+            !json.contains("coordinator_id") ||
+            !json["coordinator_id"].is_string() ||
+            !json.contains("transaction_id") ||
+            !json["transaction_id"].is_string() ||
+            !json.contains("commit_timestamp_ns") ||
+            !json["commit_timestamp_ns"].is_number_integer() ||
+            !json.contains("operations") ||
+            !json["operations"].is_array()) {
+            throw std::invalid_argument(
+                "Raft 2PC batch command is malformed or has an unsupported schema");
+        }
+
+        out.coordinator_id = json["coordinator_id"].get<std::string>();
+        out.transaction_id = json["transaction_id"].get<std::string>();
+        out.commit_timestamp_ns = json["commit_timestamp_ns"].get<int64_t>();
+        if (!validBatchIdentity(out.coordinator_id) ||
+            !validBatchIdentity(out.transaction_id)) {
+            throw std::invalid_argument("Raft 2PC batch identity is invalid");
+        }
+        if (out.commit_timestamp_ns <= 0) {
+            throw std::invalid_argument(
+                "Raft 2PC batch commit timestamp must be positive");
+        }
+
+        const auto& operations = json["operations"];
+        if (operations.empty() ||
+            operations.size() >
+                RaftDbStateMachine::kMaxTwoPhaseCommitBatchOperations) {
+            throw std::invalid_argument(
+                "Raft 2PC batch operation count is outside the supported range");
+        }
+
+        Json canonical_operations = Json::array();
+        std::set<std::string> targets;
+        for (const auto& operation : operations) {
+            if (!operation.is_object() ||
+                !operation.contains("operation") ||
+                !operation["operation"].is_string() ||
+                !operation.contains("table") ||
+                !operation["table"].is_string() ||
+                !operation.contains("primary_key") ||
+                !operation["primary_key"].is_string()) {
+                throw std::invalid_argument(
+                    "Raft 2PC batch operation is malformed");
+            }
+            const auto operation_name = operation["operation"].get<std::string>();
+            if ((operation_name == "put" &&
+                 (operation.size() != 4 ||
+                  !operation.contains("entity_json") ||
+                  !operation["entity_json"].is_string())) ||
+                (operation_name == "delete" && operation.size() != 3)) {
+                throw std::invalid_argument(
+                    "Raft 2PC batch operation has inconsistent fields");
+            }
+            const auto table = operation["table"].get<std::string>();
+            const auto primary_key = operation["primary_key"].get<std::string>();
+            if (!validBatchIdentity(table) || !validBatchIdentity(primary_key)) {
+                throw std::invalid_argument(
+                    "Raft 2PC batch target identity is invalid");
+            }
+            if (!targets.insert(batchTargetKey(table, primary_key)).second) {
+                throw std::invalid_argument(
+                    "Raft 2PC batch contains duplicate mutation targets");
+            }
+
+            const auto canonical_operation = canonicalBatchOperation(operation);
+            ParsedCommand parsed;
+            parsed.operation =
+                operation_name == "put"
+                    ? ParsedCommand::Operation::PUT
+                    : ParsedCommand::Operation::DELETE;
+            parsed.table = table;
+            parsed.primary_key = primary_key;
+            if (parsed.operation == ParsedCommand::Operation::PUT) {
+                parsed.entity_json =
+                    canonical_operation["entity_json"].get<std::string>();
+            }
+            out.operations.push_back(std::move(parsed));
+            canonical_operations.push_back(canonical_operation);
+        }
+
+        const Json canonical{
+            {"schema_version", 1},
+            {"coordinator_id", out.coordinator_id},
+            {"transaction_id", out.transaction_id},
+            {"commit_timestamp_ns", out.commit_timestamp_ns},
+            {"operations", std::move(canonical_operations)}
+        };
+        out.canonical_payload = canonical.dump();
+        out.payload_sha256 = sha256Hex(out.canonical_payload);
+        return true;
+    } catch (const std::exception& validation_error) {
+        error = validation_error.what();
+        return false;
+    }
+}
+
+std::string twoPhaseCommitReceiptKey(
+    std::string_view group_id,
+    std::string_view coordinator_id,
+    std::string_view transaction_id) {
+    std::string key(kTwoPhaseCommitReceiptPrefix);
+    key += std::to_string(group_id.size()) + ":";
+    key.append(group_id);
+    key += std::to_string(coordinator_id.size()) + ":";
+    key.append(coordinator_id);
+    key += std::to_string(transaction_id.size()) + ":";
+    key.append(transaction_id);
+    return key;
+}
+
+std::string encodeTwoPhaseCommitReceipt(
+    const ParsedTwoPhaseCommitBatch& batch,
+    const LogEntry& entry) {
+    return Json{
+        {"schema_version", 1},
+        {"coordinator_id", batch.coordinator_id},
+        {"transaction_id", batch.transaction_id},
+        {"commit_timestamp_ns", batch.commit_timestamp_ns},
+        {"payload_sha256", batch.payload_sha256},
+        {"first_index", entry.index},
+        {"first_term", entry.term}
+    }.dump();
+}
+
+bool decodeTwoPhaseCommitReceipt(
+    std::string_view bytes,
+    const ParsedTwoPhaseCommitBatch& batch,
+    const RaftDbStateMachine::AppliedWatermark& watermark,
+    TwoPhaseCommitReceipt& out) {
+    try {
+        const auto json = parseStrictObject(bytes);
+        if (!json.is_object() || json.size() != 7 ||
+            !json.contains("schema_version") ||
+            !json["schema_version"].is_number_unsigned() ||
+            json["schema_version"].get<uint64_t>() != 1 ||
+            !json.contains("coordinator_id") ||
+            !json["coordinator_id"].is_string() ||
+            !json.contains("transaction_id") ||
+            !json["transaction_id"].is_string() ||
+            !json.contains("commit_timestamp_ns") ||
+            !json["commit_timestamp_ns"].is_number_integer() ||
+            !json.contains("payload_sha256") ||
+            !json["payload_sha256"].is_string() ||
+            !json.contains("first_index") ||
+            !json["first_index"].is_number_unsigned() ||
+            !json.contains("first_term") ||
+            !json["first_term"].is_number_unsigned()) {
+            return false;
+        }
+        out.coordinator_id = json["coordinator_id"].get<std::string>();
+        out.transaction_id = json["transaction_id"].get<std::string>();
+        out.commit_timestamp_ns = json["commit_timestamp_ns"].get<int64_t>();
+        out.payload_sha256 = json["payload_sha256"].get<std::string>();
+        out.first_index = json["first_index"].get<uint64_t>();
+        out.first_term = json["first_term"].get<uint64_t>();
+        return out.coordinator_id == batch.coordinator_id &&
+               out.transaction_id == batch.transaction_id &&
+               out.commit_timestamp_ns > 0 &&
+               isSha256Hex(out.payload_sha256) &&
+               out.first_index != 0 && out.first_term != 0 &&
+               out.first_index <= watermark.index &&
+               out.first_term <= watermark.term;
+    } catch (const Json::exception&) {
+        return false;
+    }
 }
 
 std::string encodeCommand(const Json& json) {
@@ -513,7 +798,20 @@ RaftDbStateMachine::Result RaftDbStateMachine::applyCommittedEntry(const LogEntr
 
 RaftDbStateMachine::Result RaftDbStateMachine::applyCommittedEntries(
     const RaftLog& raft_log) {
+    return applyCommittedEntriesWithDelegatedPrefixes(raft_log, {});
+}
+
+RaftDbStateMachine::Result
+RaftDbStateMachine::applyCommittedEntriesWithDelegatedPrefixes(
+    const RaftLog& raft_log,
+    const std::vector<std::string>& delegated_command_prefixes,
+    std::optional<std::pair<uint64_t, uint64_t>> verified_snapshot_boundary) {
     std::lock_guard<std::mutex> lock(mutex_);
+    std::string delegated_prefix_error;
+    if (!validDelegatedPrefixes(
+            delegated_command_prefixes, delegated_prefix_error)) {
+        return makeResult(Status::REJECTED, std::move(delegated_prefix_error));
+    }
     if (!raft_log.hasDurableJournal() || !raft_log.isPersistenceHealthy()) {
         return makeResult(Status::STORAGE_ERROR,
                           "Raft DB replay requires a healthy durable Raft journal");
@@ -539,7 +837,13 @@ RaftDbStateMachine::Result RaftDbStateMachine::applyCommittedEntries(
                           watermark);
     }
 
-    if (watermark.index != 0) {
+    const bool watermark_is_verified_snapshot_anchor =
+        verified_snapshot_boundary.has_value() &&
+        watermark.index == verified_snapshot_boundary->first &&
+        watermark.term == verified_snapshot_boundary->second &&
+        raft_log.getSnapshotIndex() == verified_snapshot_boundary->first &&
+        raft_log.getSnapshotTerm() == verified_snapshot_boundary->second;
+    if (watermark.index != 0 && !watermark_is_verified_snapshot_anchor) {
         const auto boundary = raft_log.getEntry(watermark.index);
         if (!boundary || boundary->index != watermark.index) {
             return makeResult(
@@ -581,7 +885,8 @@ RaftDbStateMachine::Result RaftDbStateMachine::applyCommittedEntries(
                               watermark);
         }
 
-        auto applied = applyCommittedEntryLocked(*entry);
+        auto applied = applyCommittedEntryLocked(
+            *entry, delegated_command_prefixes);
         if (applied.status != Status::APPLIED &&
             applied.status != Status::ALREADY_APPLIED) {
             return applied;
@@ -600,7 +905,8 @@ RaftDbStateMachine::Result RaftDbStateMachine::applyCommittedEntries(
 }
 
 RaftDbStateMachine::Result RaftDbStateMachine::applyCommittedEntryLocked(
-    const LogEntry& entry) {
+    const LogEntry& entry,
+    const std::vector<std::string>& delegated_command_prefixes) {
     if (!storage_->isOpen()) {
         return makeResult(Status::STORAGE_ERROR, "RocksDB is not open");
     }
@@ -609,15 +915,23 @@ RaftDbStateMachine::Result RaftDbStateMachine::applyCommittedEntryLocked(
     }
 
     const bool is_database_command = entry.command.starts_with(kCommandPrefix);
+    const bool is_two_phase_commit_batch =
+        entry.command.starts_with(kTwoPhaseCommitBatchPrefix);
     const bool is_owner_command = entry.command.starts_with(kOwnerCommandPrefix);
     const bool is_owner_read_barrier =
         entry.command.starts_with(kOwnerReadBarrierCommandPrefix);
+    bool is_delegated_command = false;
     ParsedCommand command;
+    ParsedTwoPhaseCommitBatch batch;
     OwnerCommand owner_command;
     OwnerReadBarrierCommand owner_read_barrier;
     std::string parse_error;
     if (is_database_command) {
         if (!parseCommand(entry.command, command, parse_error)) {
+            return makeResult(Status::REJECTED, std::move(parse_error));
+        }
+    } else if (is_two_phase_commit_batch) {
+        if (!parseTwoPhaseCommitBatch(entry.command, batch, parse_error)) {
             return makeResult(Status::REJECTED, std::move(parse_error));
         }
     } else if (is_owner_command) {
@@ -640,8 +954,16 @@ RaftDbStateMachine::Result RaftDbStateMachine::applyCommittedEntryLocked(
             return makeResult(Status::REJECTED, std::move(parse_error));
         }
     } else {
-        return makeResult(Status::REJECTED,
-                          "Raft DB apply encountered an unsupported command type");
+        is_delegated_command = std::any_of(
+            delegated_command_prefixes.begin(),
+            delegated_command_prefixes.end(),
+            [&](const std::string& prefix) {
+                return entry.command.starts_with(prefix);
+            });
+        if (!is_delegated_command) {
+            return makeResult(Status::REJECTED,
+                              "Raft DB apply encountered an unsupported command type");
+        }
     }
     std::string command_digest;
     try {
@@ -729,28 +1051,99 @@ RaftDbStateMachine::Result RaftDbStateMachine::applyCommittedEntryLocked(
     }
 
     // The 2PC store owns decision state; the DB watermark still covers this shared log index.
-    if (is_database_command) {
-        themis::SecondaryIndexManager::Status mutation_status;
-        if (command.operation == ParsedCommand::Operation::PUT) {
+    auto apply_entity_operation =
+        [&](const ParsedCommand& operation)
+            -> themis::SecondaryIndexManager::Status {
+        if (operation.operation == ParsedCommand::Operation::PUT) {
             try {
                 auto entity = themis::BaseEntity::fromJson(
-                    command.primary_key, command.entity_json);
-                mutation_status = secondary_index_->put(command.table, entity, *transaction);
+                    operation.primary_key, operation.entity_json);
+                return secondary_index_->put(
+                    operation.table, entity, *transaction);
             } catch (const std::exception& error) {
-                transaction->rollback();
-                return makeResult(Status::REJECTED,
-                                  std::string("Raft DB PUT entity is invalid: ") + error.what(),
-                                  current.value);
+                return themis::SecondaryIndexManager::Status::Error(
+                    "Raft DB PUT entity is invalid: " + std::string(error.what()));
             }
-        } else {
-            mutation_status = secondary_index_->erase(
-                command.table, command.primary_key, *transaction);
         }
+        return secondary_index_->erase(
+            operation.table, operation.primary_key, *transaction);
+    };
+
+    if (is_database_command) {
+        const auto mutation_status = apply_entity_operation(command);
         if (!mutation_status.ok) {
             transaction->rollback();
             return makeResult(Status::REJECTED,
                               "Raft DB entity/index mutation failed: " + mutation_status.message,
                               current.value);
+        }
+    } else if (is_two_phase_commit_batch) {
+        const auto receipt_key = twoPhaseCommitReceiptKey(
+            config_.shard_id, batch.coordinator_id, batch.transaction_id);
+        if (!transaction->getForUpdate(receipt_key)) {
+            transaction->rollback();
+            return makeResult(
+                Status::STORAGE_ERROR,
+                "Unable to lock Raft 2PC batch receipt",
+                current.value);
+        }
+        const auto stored_receipt = transaction->getChecked(receipt_key);
+        if (!stored_receipt) {
+            transaction->rollback();
+            return makeResult(
+                Status::STORAGE_ERROR,
+                "Unable to read Raft 2PC batch receipt: " +
+                    stored_receipt.error().message(),
+                current.value);
+        }
+
+        bool duplicate_receipt = false;
+        if (stored_receipt.value()) {
+            TwoPhaseCommitReceipt receipt;
+            if (!decodeTwoPhaseCommitReceipt(
+                    byteStringView(*stored_receipt.value()),
+                    batch, current.value, receipt)) {
+                transaction->rollback();
+                return makeResult(
+                    Status::STORAGE_ERROR,
+                    "Raft 2PC batch receipt is corrupt",
+                    current.value);
+            }
+            if (receipt.commit_timestamp_ns != batch.commit_timestamp_ns ||
+                receipt.payload_sha256 != batch.payload_sha256) {
+                transaction->rollback();
+                return makeResult(
+                    Status::REJECTED,
+                    "Raft 2PC batch receipt conflicts with the committed payload",
+                    current.value);
+            }
+            duplicate_receipt = true;
+        }
+
+        if (!duplicate_receipt) {
+            for (const auto& operation : batch.operations) {
+                const auto mutation_status = apply_entity_operation(operation);
+                if (!mutation_status.ok) {
+                    transaction->rollback();
+                    return makeResult(
+                        Status::REJECTED,
+                        "Raft 2PC batch entity/index mutation failed: " +
+                            mutation_status.message,
+                        current.value);
+                }
+            }
+            const auto encoded_receipt =
+                encodeTwoPhaseCommitReceipt(batch, entry);
+            if (!transaction->put(
+                    receipt_key,
+                    std::vector<uint8_t>(
+                        encoded_receipt.begin(), encoded_receipt.end()))) {
+                transaction->rollback();
+                return makeResult(
+                    Status::STORAGE_ERROR,
+                    "Unable to stage Raft 2PC batch receipt",
+                    current.value);
+            }
         }
     } else if (is_owner_command) {
         const auto key = ownerStorageKey(config_.shard_id, owner_command.key);
@@ -798,6 +1191,9 @@ RaftDbStateMachine::Result RaftDbStateMachine::applyCommittedEntryLocked(
     } else if (is_owner_read_barrier) {
         // The committed index is the read's linearization point; only the
         // shared applied watermark changes for this recognized no-op.
+    } else if (is_delegated_command) {
+        // The registered consumer owns application data; this transaction
+        // advances only the DB's contiguous shared-log cursor.
     }
 
     WatermarkData updated{
@@ -989,6 +1385,83 @@ std::string RaftDbStateMachine::encodeEntityDeleteCommand(
         {"table", table},
         {"primary_key", primary_key}
     });
+}
+
+std::string RaftDbStateMachine::encodeTwoPhaseCommitBatchCommand(
+    std::string_view coordinator_id,
+    std::string_view transaction_id,
+    int64_t commit_timestamp_ns,
+    const std::vector<TwoPhaseCommitBatchOperation>& operations) {
+    if (!validBatchIdentity(coordinator_id) ||
+        !validBatchIdentity(transaction_id)) {
+        throw std::invalid_argument(
+            "Raft 2PC batch requires valid coordinator and transaction identities");
+    }
+    if (commit_timestamp_ns <= 0) {
+        throw std::invalid_argument(
+            "Raft 2PC batch commit timestamp must be positive");
+    }
+    if (operations.empty() ||
+        operations.size() > kMaxTwoPhaseCommitBatchOperations) {
+        throw std::invalid_argument(
+            "Raft 2PC batch operation count is outside the supported range");
+    }
+
+    Json encoded_operations = Json::array();
+    std::set<std::string> targets;
+    for (const auto& operation : operations) {
+        if (!validBatchIdentity(operation.table) ||
+            !validBatchIdentity(operation.primary_key)) {
+            throw std::invalid_argument(
+                "Raft 2PC batch requires valid table and primary-key identities");
+        }
+        if (!targets.insert(
+                batchTargetKey(operation.table, operation.primary_key)).second) {
+            throw std::invalid_argument(
+                "Raft 2PC batch contains duplicate mutation targets");
+        }
+
+        if (operation.type == TwoPhaseCommitBatchOperation::Type::PUT) {
+            const auto entity = parseStrictObject(operation.entity_json);
+            if (!entity.is_object()) {
+                throw std::invalid_argument(
+                    "Raft 2PC batch PUT payload must be a JSON object");
+            }
+            encoded_operations.push_back(Json{
+                {"operation", "put"},
+                {"table", operation.table},
+                {"primary_key", operation.primary_key},
+                {"entity_json", entity.dump()}
+            });
+        } else if (operation.type ==
+                   TwoPhaseCommitBatchOperation::Type::ERASE) {
+            if (!operation.entity_json.empty()) {
+                throw std::invalid_argument(
+                    "Raft 2PC batch DELETE must not contain an entity payload");
+            }
+            encoded_operations.push_back(Json{
+                {"operation", "delete"},
+                {"table", operation.table},
+                {"primary_key", operation.primary_key}
+            });
+        } else {
+            throw std::invalid_argument(
+                "Raft 2PC batch operation type is unsupported");
+        }
+    }
+
+    const std::string command =
+        std::string(kTwoPhaseCommitBatchPrefix) +
+        Json{{"schema_version", 1},
+             {"coordinator_id", std::string(coordinator_id)},
+             {"transaction_id", std::string(transaction_id)},
+             {"commit_timestamp_ns", commit_timestamp_ns},
+             {"operations", std::move(encoded_operations)}}.dump();
+    if (command.size() > RaftAppendEntriesLimits::max_command_bytes) {
+        throw std::invalid_argument(
+            "Raft 2PC batch exceeds the Raft per-command size limit");
+    }
+    return command;
 }
 
 std::string RaftDbStateMachine::watermarkKey() const {

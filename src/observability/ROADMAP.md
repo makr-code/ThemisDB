@@ -28,6 +28,11 @@ alerting, anomaly detection, and diagnostics. Source inspection through
 `grpc_requests_total` family in the HTTP Prometheus scrape, an HTTP request
 span call through the separately gated utility `Tracer`, and a duplicate
 exposition owner for four config-cache metric families in that same scrape.
+The central wiring gaps are
+[WR-10](../PROVIDER_CONSUMER_WIRING_GAPS.md#issue-backlog) for profiling/tracing
+and [WR-11](../PROVIDER_CONSUMER_WIRING_GAPS.md#issue-backlog) for alert-rule
+runtime composition. A provider class or test injection is not activation in
+the production host.
 It does not establish that the independent `OpenTelemetryTracer` is wired into
 that host, that all `DistributedTraceSpan`s export, or that executed queries
 feed the observability `QueryProfiler`. See

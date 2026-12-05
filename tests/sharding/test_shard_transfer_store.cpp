@@ -380,5 +380,67 @@ TEST_F(ShardArtifactFragmentStoreTest, EnforcesImmutablePrincipalScopedManifestM
     EXPECT_EQ(after_restart->bytes, payload);
 }
 
+TEST_F(ShardArtifactFragmentStoreTest, AtomicPublicationBatchAndDurableRevocation) {
+    const std::vector<uint8_t> projection{'a', 'b', 'c'};
+    const std::vector<uint8_t> manifest{'m', 'e', 't', 'a'};
+    const std::vector<ShardArtifactFragmentStore::ImmutableFragmentWrite> fragments{
+        {"artifact-7", projection},
+        {"tspjm1-artifact-7", manifest}};
+    const std::vector<ShardArtifactFragmentStore::ImmutableExtraRecord> extra{
+        {"themis/tensor-projection-manifest/v1/tenant-a/artifact-7", manifest}};
+
+    EXPECT_EQ(fragment_store->putBatch(
+                  "tenant-a", "shard-1", fragments, extra),
+              ShardArtifactFragmentStore::PutResult::Stored);
+    EXPECT_EQ(fragment_store->putBatch(
+                  "tenant-a", "shard-1", fragments, extra),
+              ShardArtifactFragmentStore::PutResult::Unchanged);
+
+    const auto stored_projection =
+        fragment_store->read("tenant-a", "shard-1", "artifact-7", 16);
+    ASSERT_TRUE(stored_projection);
+    EXPECT_EQ(stored_projection->bytes, projection);
+    const auto stored_manifest =
+        fragment_store->read("tenant-a", "shard-1", "tspjm1-artifact-7", 16);
+    ASSERT_TRUE(stored_manifest);
+    EXPECT_EQ(stored_manifest->bytes, manifest);
+
+    const std::vector<ShardArtifactFragmentStore::ImmutableFragmentWrite> conflicting{
+        {"artifact-new", std::vector<uint8_t>{'x'}},
+        {"tspjm1-artifact-new", std::vector<uint8_t>{'y'}}};
+    const std::vector<ShardArtifactFragmentStore::ImmutableExtraRecord> conflicting_extra{
+        {"themis/tensor-projection-manifest/v1/tenant-a/artifact-7",
+         std::vector<uint8_t>{'d', 'i', 'f', 'f'}}};
+    EXPECT_EQ(fragment_store->putBatch(
+                  "tenant-a", "shard-1", conflicting, conflicting_extra),
+              ShardArtifactFragmentStore::PutResult::Conflict);
+    EXPECT_FALSE(fragment_store->read(
+        "tenant-a", "shard-1", "artifact-new", 16));
+    EXPECT_FALSE(fragment_store->read(
+        "tenant-a", "shard-1", "tspjm1-artifact-new", 16));
+
+    EXPECT_EQ(fragment_store->revokeBatch(
+                  "tenant-a", "shard-1",
+                  {"artifact-7", "tspjm1-artifact-7"}),
+              ShardArtifactFragmentStore::PutResult::Stored);
+    EXPECT_EQ(fragment_store->revokeBatch(
+                  "tenant-a", "shard-1",
+                  {"artifact-7", "tspjm1-artifact-7"}),
+              ShardArtifactFragmentStore::PutResult::Unchanged);
+    EXPECT_FALSE(fragment_store->read("tenant-a", "shard-1", "artifact-7", 16));
+    EXPECT_FALSE(fragment_store->read(
+        "tenant-a", "shard-1", "tspjm1-artifact-7", 16));
+    fragment_store.reset();
+    database->close();
+    database.reset();
+    ASSERT_TRUE(openDatabase());
+    EXPECT_FALSE(fragment_store->read("tenant-a", "shard-1", "artifact-7", 16));
+    EXPECT_FALSE(fragment_store->read(
+        "tenant-a", "shard-1", "tspjm1-artifact-7", 16));
+    EXPECT_EQ(fragment_store->putBatch(
+                  "tenant-a", "shard-1", fragments, extra),
+              ShardArtifactFragmentStore::PutResult::Conflict);
+}
+
 } // namespace
 } // namespace themis::sharding

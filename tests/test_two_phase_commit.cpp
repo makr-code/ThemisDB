@@ -139,7 +139,8 @@ static bool testValidateAndLock(const std::string&, const nlohmann::json&) {
     return true;
 }
 
-static bool testApplyOperations(const std::string&, const nlohmann::json&, int64_t) {
+static bool testApplyOperations(
+    const std::string&, const std::string&, const nlohmann::json&, int64_t) {
     return true;
 }
 
@@ -153,6 +154,7 @@ class TwoPhaseCommitParticipantTest : public ::testing::Test {
 protected:
     void SetUp() override {
         applied_ops_.clear();
+        applied_coordinators_.clear();
         locked_txns_.clear();
         released_txns_.clear();
 
@@ -174,9 +176,14 @@ protected:
                 locked_txns_.insert(txn_id);
                 return true;
             },
-            /*apply*/     [this](const std::string& txn_id, const nlohmann::json& ops, int64_t) -> bool {
+            /*apply*/     [this](const std::string& coordinator_id,
+                                const std::string& txn_id,
+                                const nlohmann::json& ops,
+                                int64_t commit_timestamp_ns) -> bool {
                 std::lock_guard<std::mutex> lk(mu_);
+                applied_coordinators_[txn_id] = coordinator_id;
                 applied_ops_[txn_id] = ops;
+                applied_timestamps_[txn_id] = commit_timestamp_ns;
                 return true;
             },
             /*release*/   [this](const std::string& txn_id) {
@@ -216,6 +223,8 @@ protected:
     // Tracking callbacks
     mutable std::mutex mu_;
     std::map<std::string, nlohmann::json> applied_ops_;
+    std::map<std::string, std::string>   applied_coordinators_;
+    std::map<std::string, int64_t>        applied_timestamps_;
     std::set<std::string>                 locked_txns_;
     std::set<std::string>                 released_txns_;
 };
@@ -240,7 +249,8 @@ TEST_F(TwoPhaseCommitParticipantTest, NormalCommitPath) {
     EXPECT_EQ(*state, ParticipantTxnState::PREPARED);
 
     // Phase 2: COMMIT
-    bool ok = participant_->onCommit(txn);
+    bool ok = participant_->onCommitFromCoordinator(
+        txn, "coordinator", 123456789);
     EXPECT_TRUE(ok);
 
     state = participant_->getTransactionState(txn);
@@ -288,7 +298,8 @@ TEST(TwoPhaseCommitParticipantRecoveryTest, MissingStorageCallbacksNeverVoteComm
                 return true;
             };
         ApplyOperationsCallback apply =
-            [](const std::string&, const nlohmann::json&, int64_t) {
+            [](const std::string&, const std::string&,
+               const nlohmann::json&, int64_t) {
                 return true;
             };
         ReleaseLockCallback release = [](const std::string&) {};
@@ -318,13 +329,15 @@ TEST(TwoPhaseCommitParticipantRecoveryTest, MissingLockCallbacksBlockPreparedRec
         TwoPhaseCommitParticipant participant(
             "shard-1", config,
             [](const std::string&, const nlohmann::json&) { return true; },
-            [](const std::string&, const nlohmann::json&, int64_t) { return true; },
+            [](const std::string&, const std::string&,
+               const nlohmann::json&, int64_t) { return true; },
             [](const std::string&) {});
         ASSERT_TRUE(participant.onPrepare(
             "prepared", "coord", opsToPayload(nlohmann::json::array())));
     }
     const ApplyOperationsCallback apply =
-        [](const std::string&, const nlohmann::json&, int64_t) { return true; };
+        [](const std::string&, const std::string&,
+           const nlohmann::json&, int64_t) { return true; };
     const ValidateAndLockCallback validate =
         [](const std::string&, const nlohmann::json&) { return true; };
     const ReleaseLockCallback release = [](const std::string&) {};
@@ -338,10 +351,11 @@ TEST(TwoPhaseCommitParticipantRecoveryTest, MissingLockCallbacksBlockPreparedRec
         TwoPhaseCommitParticipant participant(
             "shard-1", config, validate, nullptr, release);
         EXPECT_FALSE(participant.onHealthCheck().is_healthy);
-        EXPECT_FALSE(participant.onCommit("prepared"));
+        EXPECT_FALSE(participant.onCommitFromCoordinator(
+            "prepared", "coord", 123456789));
         EXPECT_EQ(participant.getTransactionState("prepared"),
                   ParticipantTxnState::PREPARED);
-        EXPECT_TRUE(participant.onAbort("prepared"));
+        EXPECT_FALSE(participant.onAbort("prepared"));
         EXPECT_FALSE(participant.onHealthCheck().is_healthy);
     }
 }
@@ -373,8 +387,9 @@ TEST(TwoPhaseCommitParticipantRecoveryTest, DurableDecisionSurvivesParticipantRe
                 const std::string&, const nlohmann::json&) {
                 restored_lock_count.fetch_add(1, std::memory_order_relaxed);
                 return true;
-            }, [&applied_count](
-                const std::string&, const nlohmann::json&, int64_t) {
+            },             [&applied_count](
+                const std::string&, const std::string&,
+                const nlohmann::json&, int64_t) {
                 applied_count.fetch_add(1, std::memory_order_relaxed);
                 return true;
             }, testReleaseLocks);
@@ -395,7 +410,8 @@ TEST(TwoPhaseCommitParticipantRecoveryTest, DurableDecisionSurvivesParticipantRe
             opsToPayload(operations, "shard-recovery", "coordinator")));
         EXPECT_FALSE(participant.onCommitFromCoordinator(transaction_id, "other"));
         EXPECT_FALSE(participant.onAbortFromCoordinator(transaction_id, "other"));
-        ASSERT_TRUE(participant.onCommit(transaction_id));
+        ASSERT_TRUE(participant.onCommitFromCoordinator(
+            transaction_id, "coordinator", 123456789));
         EXPECT_TRUE(participant.onHealthCheck().is_healthy);
         EXPECT_EQ(applied_count.load(std::memory_order_relaxed), 1);
     }
@@ -413,6 +429,148 @@ TEST(TwoPhaseCommitParticipantRecoveryTest, DurableDecisionSurvivesParticipantRe
     }
 
     std::filesystem::remove_all(wal_directory);
+}
+
+TEST(TwoPhaseCommitParticipantRecoveryTest,
+     FailedApplyPersistsCommitIntentAndRejectsConflictingRestartTimestamp) {
+    TemporaryTransactionLog log("themis_participant_failed_apply_intent");
+    const std::string directory = log.logPath().parent_path().string();
+    const std::string transaction_id = "failed-apply-crash-window";
+    const int64_t durable_timestamp = 123456789;
+    TwoPhaseCommitParticipant::Config config;
+    config.wal_directory = directory;
+    config.fencing_manager = testFencingManager("shard-intent-recovery");
+
+    std::atomic<int> apply_attempts{0};
+    {
+        TwoPhaseCommitParticipant participant(
+            "shard-intent-recovery", config, testValidateAndLock,
+            [&apply_attempts, durable_timestamp](
+                const std::string& coordinator_id, const std::string&,
+                const nlohmann::json&, int64_t ts) {
+                EXPECT_EQ(coordinator_id, "coordinator");
+                EXPECT_EQ(ts, durable_timestamp);
+                ++apply_attempts;
+                return false;
+            },
+            testReleaseLocks);
+        ASSERT_TRUE(participant.onPrepare(
+            transaction_id, "coordinator",
+            opsToPayload(nlohmann::json::array(), "shard-intent-recovery",
+                         "coordinator")));
+        EXPECT_FALSE(participant.onCommitFromCoordinator(
+            transaction_id, "coordinator", durable_timestamp));
+        EXPECT_EQ(participant.getTransactionState(transaction_id),
+                  ParticipantTxnState::PREPARED);
+        EXPECT_FALSE(participant.onAbortFromCoordinator(
+            transaction_id, "coordinator"));
+    }
+    EXPECT_EQ(apply_attempts.load(), 1);
+
+    {
+        TwoPhaseCommitParticipant recovered(
+            "shard-intent-recovery", config, testValidateAndLock,
+            [&apply_attempts, durable_timestamp](
+                const std::string& coordinator_id, const std::string&,
+                const nlohmann::json&, int64_t ts) {
+                EXPECT_EQ(coordinator_id, "coordinator");
+                EXPECT_EQ(ts, durable_timestamp);
+                ++apply_attempts;
+                return true;
+            },
+            testReleaseLocks);
+        EXPECT_EQ(recovered.getTransactionState(transaction_id),
+                  ParticipantTxnState::PREPARED);
+        EXPECT_FALSE(recovered.onCommitFromCoordinator(
+            transaction_id, "coordinator", durable_timestamp + 1));
+        EXPECT_FALSE(recovered.onCommitFromCoordinator(
+            transaction_id, "other-coordinator", durable_timestamp));
+        EXPECT_EQ(apply_attempts.load(), 1);
+        ASSERT_TRUE(recovered.onCommitFromCoordinator(
+            transaction_id, "coordinator", durable_timestamp));
+        EXPECT_EQ(apply_attempts.load(), 2);
+        EXPECT_EQ(recovered.getTransactionState(transaction_id),
+                  ParticipantTxnState::COMMITTED);
+    }
+
+    {
+        TwoPhaseCommitParticipant restarted(
+            "shard-intent-recovery", config, testValidateAndLock,
+            [&apply_attempts](
+                const std::string&, const std::string&,
+                const nlohmann::json&, int64_t) {
+                ++apply_attempts;
+                return true;
+            },
+            testReleaseLocks);
+        EXPECT_FALSE(restarted.onCommitFromCoordinator(
+            transaction_id, "coordinator", durable_timestamp + 1));
+        EXPECT_TRUE(restarted.onCommitFromCoordinator(
+            transaction_id, "coordinator", durable_timestamp));
+        EXPECT_EQ(apply_attempts.load(), 2);
+    }
+}
+
+TEST(TwoPhaseCommitParticipantRecoveryTest,
+     FailedApplyPersistsAndReusesAuthoritativeIntent) {
+    TemporaryTransactionLog log("themis_participant_authoritative_failed_apply_intent");
+    const std::string directory = log.logPath().parent_path().string();
+    const std::string transaction_id = "local-failed-apply-crash-window";
+    TwoPhaseCommitParticipant::Config config;
+    config.wal_directory = directory;
+    config.fencing_manager = testFencingManager("shard-local-intent");
+    std::optional<int64_t> first_timestamp;
+    {
+        TwoPhaseCommitParticipant participant(
+            "shard-local-intent", config, testValidateAndLock,
+            [&first_timestamp](
+                const std::string&, const std::string&,
+                const nlohmann::json&, int64_t timestamp) {
+                first_timestamp = timestamp;
+                return false;
+            },
+            testReleaseLocks);
+        ASSERT_TRUE(participant.onPrepare(
+            transaction_id, "coord",
+            opsToPayload(nlohmann::json::array(), "shard-local-intent", "coord")));
+        EXPECT_FALSE(participant.onCommitFromCoordinator(
+            transaction_id, "coord", 0));
+        EXPECT_FALSE(first_timestamp.has_value());
+        EXPECT_FALSE(participant.onCommitFromCoordinator(
+            transaction_id, "coord", 123456789));
+        ASSERT_TRUE(first_timestamp.has_value());
+        EXPECT_FALSE(participant.onAbort(transaction_id));
+    }
+
+    int apply_attempts = 0;
+    {
+        TwoPhaseCommitParticipant recovered(
+            "shard-local-intent", config, testValidateAndLock,
+            [&](const std::string&, const std::string&,
+                const nlohmann::json&, int64_t timestamp) {
+                ++apply_attempts;
+                EXPECT_EQ(timestamp, first_timestamp);
+                return true;
+            },
+            testReleaseLocks);
+        EXPECT_EQ(recovered.getTransactionState(transaction_id),
+                  ParticipantTxnState::PREPARED);
+        EXPECT_TRUE(recovered.onCommit(transaction_id));
+        EXPECT_EQ(apply_attempts, 1);
+    }
+
+    {
+        TwoPhaseCommitParticipant restarted(
+            "shard-local-intent", config, testValidateAndLock,
+            [](const std::string&, const std::string&,
+               const nlohmann::json&, int64_t) {
+                ADD_FAILURE() << "terminal replay unexpectedly reapplied storage";
+                return true;
+            },
+            testReleaseLocks);
+        EXPECT_TRUE(restarted.onCommit(transaction_id));
+        EXPECT_FALSE(restarted.onAbort(transaction_id));
+    }
 }
 
 TEST(TwoPhaseCommitParticipantRecoveryTest, AuthenticatedAbortBeforePreparePersistsIdentity) {
@@ -567,6 +725,33 @@ TEST(TwoPhaseCommitParticipantRecoveryTest, PreservesTruncatedTailRecoveryStatus
     EXPECT_EQ(participant.getStatistics()["wal_recovery_status"], "truncated_tail");
 }
 
+TEST(TwoPhaseCommitParticipantRecoveryTest,
+     HistoricalCanonicalCheckpointIsRecoveryNeutral) {
+    TemporaryTransactionLog log("themis_participant_checkpoint_recovery");
+    const auto directory = log.logPath().parent_path().string();
+    {
+        WALManagerConfig wal_config;
+        wal_config.wal_directory = directory;
+        WALManager wal(wal_config);
+        WALEntry checkpoint;
+        checkpoint.type = WALEntryType::CHECKPOINT;
+        checkpoint.data = {{"index", 1}};
+        ASSERT_GT(wal.append(checkpoint).offset, 0u);
+        ASSERT_TRUE(wal.flushDurable());
+    }
+
+    TwoPhaseCommitParticipant::Config config;
+    config.wal_directory = directory;
+    config.fencing_manager = testFencingManager("shard-checkpoint");
+    EXPECT_NO_THROW({
+        TwoPhaseCommitParticipant participant(
+            "shard-checkpoint", config,
+            testValidateAndLock, testApplyOperations, testReleaseLocks);
+        EXPECT_TRUE(participant.onHealthCheck().is_healthy);
+        EXPECT_EQ(participant.recoverFromWAL(), 0u);
+    });
+}
+
 TEST(TwoPhaseCommitParticipantRecoveryTest, FailedLockRestoreRollsBackPartialRestoration) {
     TemporaryTransactionLog log("themis_participant_failed_lock_restore");
     const auto wal_directory = log.logPath().parent_path().string();
@@ -634,7 +819,8 @@ TEST_F(TwoPhaseCommitParticipantTest, EpochBumpBetweenPrepareAndCommitBlocksAppl
         "txn-stale-after-prepare", "coord", makePayload(ops)));
 
     static_cast<void>(fencing_manager_->bumpEpoch("test failover"));
-    EXPECT_FALSE(participant_->onCommit("txn-stale-after-prepare"));
+    EXPECT_FALSE(participant_->onCommitFromCoordinator(
+        "txn-stale-after-prepare", "coord", 123456789));
     EXPECT_TRUE(applied_ops_.empty());
 }
 
@@ -730,8 +916,9 @@ TEST_F(TwoPhaseCommitParticipantTest, DuplicatePrepareRejectsDifferentCoordinato
     EXPECT_FALSE(participant_->onCommitFromCoordinator(txn, "other"));
     EXPECT_FALSE(participant_->onAbortFromCoordinator(txn, "other"));
     EXPECT_EQ(participant_->getTransactionState(txn), ParticipantTxnState::PREPARED);
-    EXPECT_TRUE(participant_->onCommitFromCoordinator(txn, "coord"));
-    ASSERT_TRUE(participant_->onCommit(txn));
+    EXPECT_FALSE(participant_->onCommitFromCoordinator(txn, "coord"));
+    ASSERT_TRUE(participant_->onCommitFromCoordinator(
+        txn, "coord", 123456789));
     EXPECT_EQ(applied_ops_.at(txn), ops);
 }
 
@@ -740,10 +927,32 @@ TEST_F(TwoPhaseCommitParticipantTest, DuplicateCommitIsIdempotent) {
     nlohmann::json ops    = nlohmann::json::array();
 
     EXPECT_TRUE(participant_->onPrepare(txn, "coord", makePayload(ops)));
-    EXPECT_TRUE(participant_->onCommit(txn));
-    EXPECT_TRUE(participant_->onCommit(txn)); // second COMMIT → idempotent
+    EXPECT_FALSE(participant_->onCommit(txn));
+    EXPECT_TRUE(locked_txns_.contains(txn));
+    EXPECT_FALSE(released_txns_.contains(txn));
+    EXPECT_FALSE(applied_ops_.contains(txn));
+    EXPECT_TRUE(participant_->onCommitFromCoordinator(
+        txn, "coord", 123456789));
+    EXPECT_TRUE(participant_->onCommit(txn)); // persisted COMMIT is idempotent
 
     EXPECT_EQ(participant_->getTransactionState(txn), ParticipantTxnState::COMMITTED);
+}
+
+TEST_F(TwoPhaseCommitParticipantTest, TimestampedCommitPreservesDurableDecisionTimestamp) {
+    const std::string txn = "txn-durable-timestamp";
+    const auto ops = nlohmann::json::array({{{"key", "timestamped"}}});
+    ASSERT_TRUE(participant_->onPrepare(txn, "coord", makePayload(ops)));
+
+    EXPECT_FALSE(participant_->onCommitFromCoordinator(txn, "coord", 0));
+    EXPECT_TRUE(participant_->onCommitFromCoordinator(
+        txn, "coord", 123456789));
+    EXPECT_EQ(applied_coordinators_.at(txn), "coord");
+    EXPECT_EQ(applied_timestamps_.at(txn), 123456789);
+    EXPECT_TRUE(participant_->onCommitFromCoordinator(
+        txn, "coord", 123456789));
+    EXPECT_EQ(applied_timestamps_.at(txn), 123456789);
+    EXPECT_FALSE(participant_->onCommitFromCoordinator(
+        txn, "coord", 987654321));
 }
 
 TEST_F(TwoPhaseCommitParticipantTest, DuplicateAbortIsIdempotent) {
@@ -755,6 +964,19 @@ TEST_F(TwoPhaseCommitParticipantTest, DuplicateAbortIsIdempotent) {
     EXPECT_TRUE(participant_->onAbort(txn)); // second ABORT → idempotent
 
     EXPECT_EQ(participant_->getTransactionState(txn), ParticipantTxnState::ABORTED);
+}
+
+TEST_F(TwoPhaseCommitParticipantTest, ApplyCallbackUsesStoredPrepareCoordinatorIdentity) {
+    const std::string txn = "txn-apply-stored-coordinator";
+    ASSERT_TRUE(participant_->onPrepare(
+        txn, "coord", makePayload(nlohmann::json::array())));
+
+    EXPECT_FALSE(participant_->onCommitFromCoordinator(
+        txn, "different-coordinator", 123456789));
+    EXPECT_FALSE(applied_coordinators_.contains(txn));
+    EXPECT_TRUE(participant_->onCommitFromCoordinator(
+        txn, "coord", 123456789));
+    EXPECT_EQ(applied_coordinators_.at(txn), "coord");
 }
 
 TEST_F(TwoPhaseCommitParticipantTest, AbortWithoutPrepareIsIdempotent) {
@@ -776,7 +998,8 @@ TEST_F(TwoPhaseCommitParticipantTest, CommitAfterAbortFails) {
     EXPECT_TRUE(participant_->onAbort(txn));
 
     // COMMIT after ABORT must fail
-    EXPECT_FALSE(participant_->onCommit(txn));
+    EXPECT_FALSE(participant_->onCommitFromCoordinator(
+        txn, "coord", 123456789));
 }
 
 TEST_F(TwoPhaseCommitParticipantTest, AbortAfterCommitFails) {
@@ -784,7 +1007,8 @@ TEST_F(TwoPhaseCommitParticipantTest, AbortAfterCommitFails) {
     nlohmann::json ops    = nlohmann::json::array();
 
     EXPECT_TRUE(participant_->onPrepare(txn, "coord", makePayload(ops)));
-    EXPECT_TRUE(participant_->onCommit(txn));
+    EXPECT_TRUE(participant_->onCommitFromCoordinator(
+        txn, "coord", 123456789));
 
     // ABORT after COMMIT must fail
     EXPECT_FALSE(participant_->onAbort(txn));
@@ -815,7 +1039,8 @@ TEST_F(TwoPhaseCommitParticipantTest, TimedOutPreparedTransactionRetainsLocksUnt
     EXPECT_FALSE(participant_->onPrepare("new-transaction", "coord", makePayload(ops)));
     EXPECT_TRUE(participant_->onPrepare(txn, "coord", makePayload(ops)));
 
-    ASSERT_TRUE(participant_->onCommit(txn));
+    ASSERT_TRUE(participant_->onCommitFromCoordinator(
+        txn, "coord", 123456789));
     EXPECT_TRUE(participant_->onCommit(txn));
     EXPECT_FALSE(participant_->onAbort(txn));
     EXPECT_EQ(released_txns_.count(txn), 1u);
@@ -892,7 +1117,8 @@ TEST(TwoPhaseCommitParticipantRecoveryTest, FailedApplyBlocksNewWorkButAllowsDec
     config.fencing_manager = testFencingManager("shard-retry");
     TwoPhaseCommitParticipant participant(
         "shard-retry", config, testValidateAndLock,
-        [&accept_apply](const std::string&, const nlohmann::json&, int64_t) {
+        [&accept_apply](const std::string&, const std::string&,
+                        const nlohmann::json&, int64_t) {
             return accept_apply;
         }, testReleaseLocks);
     const auto payload = opsToPayload(nlohmann::json::array(), "shard-retry", "coord");
@@ -902,7 +1128,8 @@ TEST(TwoPhaseCommitParticipantRecoveryTest, FailedApplyBlocksNewWorkButAllowsDec
     EXPECT_FALSE(participant.onPrepare("new", "coord", payload));
     EXPECT_EQ(participant.getTransactionState("retry"), ParticipantTxnState::PREPARED);
     accept_apply = true;
-    EXPECT_TRUE(participant.onCommit("retry"));
+    EXPECT_TRUE(participant.onCommitFromCoordinator(
+        "retry", "coord", 123456789));
     EXPECT_TRUE(participant.onHealthCheck().is_healthy);
 }
 
@@ -915,9 +1142,9 @@ TEST_F(TwoPhaseCommitParticipantTest, StatisticsAreAccurate) {
 
     // 2 commits
     participant_->onPrepare("s1", "c", makePayload(ops, false, "c"));
-    participant_->onCommit("s1");
+    participant_->onCommitFromCoordinator("s1", "c", 123456789);
     participant_->onPrepare("s2", "c", makePayload(ops, false, "c"));
-    participant_->onCommit("s2");
+    participant_->onCommitFromCoordinator("s2", "c", 123456789);
 
     // 1 abort
     participant_->onPrepare("s3", "c", makePayload(ops, false, "c"));
@@ -972,9 +1199,9 @@ TEST_F(TwoPhaseCommitParticipantTest, CoordinatorCrashRecovery) {
     // --- Coordinator "crashes" here ---
 
     // Phase 2 – new coordinator reads WAL, sees all prepared, re-sends COMMIT
-    EXPECT_TRUE(p1->onCommit(txn));
-    EXPECT_TRUE(p2->onCommit(txn));
-    EXPECT_TRUE(p3->onCommit(txn));
+    EXPECT_TRUE(p1->onCommitFromCoordinator(txn, "coord", 123456789));
+    EXPECT_TRUE(p2->onCommitFromCoordinator(txn, "coord", 123456789));
+    EXPECT_TRUE(p3->onCommitFromCoordinator(txn, "coord", 123456789));
 
     EXPECT_EQ(p1->getTransactionState(txn), ParticipantTxnState::COMMITTED);
     EXPECT_EQ(p2->getTransactionState(txn), ParticipantTxnState::COMMITTED);
@@ -1009,13 +1236,13 @@ TEST_F(TwoPhaseCommitParticipantTest, PartialCommitRecovery) {
     EXPECT_TRUE(pC->onPrepare(txn, "coord", opsToPayload(ops, "shard-C")));
 
     // Coordinator commits A, then crashes
-    EXPECT_TRUE(pA->onCommit(txn));
+    EXPECT_TRUE(pA->onCommitFromCoordinator(txn, "coord", 123456789));
     EXPECT_EQ(pA->getTransactionState(txn), ParticipantTxnState::COMMITTED);
 
     // New coordinator re-sends COMMIT to all (idempotent on A)
     EXPECT_TRUE(pA->onCommit(txn));  // idempotent
-    EXPECT_TRUE(pB->onCommit(txn));
-    EXPECT_TRUE(pC->onCommit(txn));
+    EXPECT_TRUE(pB->onCommitFromCoordinator(txn, "coord", 123456789));
+    EXPECT_TRUE(pC->onCommitFromCoordinator(txn, "coord", 123456789));
 
     EXPECT_EQ(pA->getTransactionState(txn), ParticipantTxnState::COMMITTED);
     EXPECT_EQ(pB->getTransactionState(txn), ParticipantTxnState::COMMITTED);
@@ -1042,7 +1269,8 @@ TEST_F(TwoPhaseCommitParticipantTest, ConcurrentTransactionsAreSafe) {
 
             bool vote = participant_->onPrepare(txn, "coord", payload);
             if (vote) {
-                if (participant_->onCommit(txn)) {
+                if (participant_->onCommitFromCoordinator(
+                        txn, "coord", 123456789)) {
                   ++commits;
                 }
             } else {
@@ -1102,6 +1330,9 @@ protected:
         cfg.wal_directory   = wal_log_.logPath().parent_path().string();
         cfg.sync_wal_writes = false;
         cfg.fencing_token_provider = testTokenProvider("coord-test");
+        cfg.commit_timestamp_provider = [](const std::string&) {
+            return std::optional<int64_t>{123456789};
+        };
 
         coord_ = std::make_unique<TwoPhaseCommitCoordinator>("coord-test", cfg);
 
@@ -1392,6 +1623,9 @@ TEST_F(TwoPhaseCommitCoordinatorTest,
         config.wal_directory = coordinator_log.logPath().parent_path().string();
         config.sync_wal_writes = true;
         config.fencing_token_provider = testTokenProvider("coord-test");
+        config.commit_timestamp_provider = [](const std::string&) {
+            return std::optional<int64_t>{123456789};
+        };
         config.decision_writer = decision_store->writer();
         config.decision_lookup = decision_store->lookup();
         TwoPhaseCommitCoordinator coordinator("coord-test", config);
@@ -1525,7 +1759,10 @@ TEST_F(TwoPhaseCommitCoordinatorTest,
     TwoPhaseCommitParticipant participant(
         "shard-1", participant_config,
         [](const std::string&, const nlohmann::json&) { return true; },
-        [&](const std::string& transaction_id, const nlohmann::json&, int64_t) {
+        [&](const std::string& coordinator_id,
+            const std::string& transaction_id,
+            const nlohmann::json&, int64_t) {
+            EXPECT_EQ(coordinator_id, "coord-test");
             const auto authority_decision = decision_store->lookup()(
                 "coord-test", transaction_id);
             authority_visible_when_apply_runs =
@@ -1538,6 +1775,9 @@ TEST_F(TwoPhaseCommitCoordinatorTest,
     config.wal_directory = coordinator_log.logPath().parent_path().string();
     config.sync_wal_writes = true;
     config.fencing_token_provider = testTokenProvider("coord-test");
+    config.commit_timestamp_provider = [](const std::string&) {
+        return std::optional<int64_t>{123456789};
+    };
     config.decision_writer = decision_store->writer();
     config.decision_lookup = decision_store->lookup();
     TwoPhaseCommitCoordinator coordinator("coord-test", config);
@@ -1601,13 +1841,34 @@ TEST_F(TwoPhaseCommitCoordinatorTest,
             consensus->getRaftState().getLog().getEntry(snapshot_index);
         ASSERT_TRUE(boundary.has_value());
         snapshot_term = boundary->term;
+        themisdb::sharding::RaftSnapshotExtensions consumer_extensions;
+        consumer_extensions.emplace(
+            "tests.consumer.snapshot", std::vector<uint8_t>{'c', '1'});
+        const auto expected_decision_extension =
+            decision_store.captureSnapshotState(snapshot_index, snapshot_term);
+        auto colliding_extensions = consumer_extensions;
+        colliding_extensions.emplace(
+            extension_name, std::vector<uint8_t>{'x'});
+        EXPECT_THROW(
+            (void)decision_store.createAndInstallSnapshot(
+                snapshot_manager, snapshot_index, snapshot_term,
+                application_state, colliding_extensions),
+            std::runtime_error);
+        EXPECT_EQ(consensus->getRaftState().getSnapshotIndex(), 0u);
         ASSERT_TRUE(decision_store.createAndInstallSnapshot(
-            snapshot_manager, snapshot_index, snapshot_term, application_state));
+            snapshot_manager, snapshot_index, snapshot_term, application_state,
+            consumer_extensions));
 
         const auto persisted = snapshot_manager.loadLatestSnapshot();
         ASSERT_TRUE(persisted.has_value());
         ASSERT_TRUE(persisted->extensions.contains(
             std::string(RaftTwoPhaseCommitDecisionStore::kSnapshotExtensionName)));
+        EXPECT_EQ(
+            persisted->extensions.at(extension_name),
+            expected_decision_extension);
+        EXPECT_EQ(
+            persisted->extensions.at("tests.consumer.snapshot"),
+            (std::vector<uint8_t>{'c', '1'}));
 
         const auto recovered = decision_store.lookup()(
             "coord-test", "txn-snapshot-restore");
@@ -1746,6 +2007,9 @@ TEST_F(TwoPhaseCommitCoordinatorTest,
     config.wal_directory = coordinator_log.logPath().parent_path().string();
     config.sync_wal_writes = true;
     config.fencing_token_provider = testTokenProvider("coord-test");
+    config.commit_timestamp_provider = [](const std::string&) {
+        return std::optional<int64_t>{123456789};
+    };
     config.decision_writer = [](
         const std::string&, const std::string&, const TwoPhaseCommitDecision&) {
         return false;
@@ -1877,6 +2141,9 @@ TEST(TwoPhaseCommitCoordinatorFencingTest, FailedParticipantCommitIsNotReportedA
     cfg.wal_directory = log.logPath().parent_path().string();
     cfg.sync_wal_writes = false;
     cfg.fencing_token_provider = testTokenProvider("coord-failed-apply");
+    cfg.commit_timestamp_provider = [](const std::string&) {
+        return std::optional<int64_t>{123456789};
+    };
     TwoPhaseCommitCoordinator coord("coord-failed-apply", cfg);
 
     TwoPhaseCommitParticipant::Config participant_cfg;
@@ -1884,7 +2151,8 @@ TEST(TwoPhaseCommitCoordinatorFencingTest, FailedParticipantCommitIsNotReportedA
     participant_cfg.fencing_manager = testFencingManager("shard-apply-fails");
     TwoPhaseCommitParticipant participant(
         "shard-apply-fails", participant_cfg, testValidateAndLock,
-        [](const std::string&, const nlohmann::json&, int64_t) { return false; },
+        [](const std::string&, const std::string&,
+           const nlohmann::json&, int64_t) { return false; },
         testReleaseLocks);
     coord.registerParticipant("shard-apply-fails", &participant);
 
@@ -1971,6 +2239,13 @@ public:
         const std::string& coordinator_id) override {
         return !coordinator_id.empty() && onCommit(transaction_id);
     }
+    bool onCommitFromCoordinator(
+        const std::string& transaction_id,
+        const std::string& coordinator_id,
+        int64_t commit_timestamp_ns) override {
+        return commit_timestamp_ns > 0 &&
+               onCommitFromCoordinator(transaction_id, coordinator_id);
+    }
     bool onAbort(const std::string&) override {
         ++abort_calls;
         return abort_ack;
@@ -1993,7 +2268,145 @@ public:
     bool abort_ack;
 };
 
+class TwoArgumentOnlyParticipant final : public ShardRPCServer::RequestHandler {
+public:
+    bool onPrepare(const std::string&, const std::string&,
+                   const std::string&) override {
+        return true;
+    }
+    bool onCommit(const std::string&) override {
+        ++commit_calls;
+        return true;
+    }
+    bool onCommitFromCoordinator(
+        const std::string& transaction_id,
+        const std::string& coordinator_id) override {
+        return !coordinator_id.empty() && onCommit(transaction_id);
+    }
+    bool onAbort(const std::string&) override { return true; }
+    bool onAbortFromCoordinator(const std::string&, const std::string&) override {
+        return true;
+    }
+    ShardRPCServer::HealthInfo onHealthCheck() override { return {}; }
+
+    int commit_calls = 0;
+};
+
 } // namespace
+
+TEST(TwoPhaseCommitCoordinatorFailClosedTest,
+     TimestampDispatchDoesNotFallBackToTwoArgumentHandler) {
+    TemporaryTransactionLog log("themis-2pc-two-argument-fail-closed");
+    TwoPhaseCommitCoordinator::Config config;
+    config.wal_directory = log.logPath().parent_path().string();
+    config.fencing_token_provider = testTokenProvider("coord-1");
+    config.commit_timestamp_provider = [](const std::string&) {
+        return std::optional<int64_t>{123456789};
+    };
+    TwoArgumentOnlyParticipant participant;
+    TwoPhaseCommitCoordinator coordinator("coord-1", config);
+    coordinator.registerParticipant("shard-1", &participant);
+
+    const auto outcome = coordinator.commit(
+        "timestamp-no-fallback", {{"shard-1", nlohmann::json::array()}});
+    EXPECT_EQ(outcome.result, CoordinatorTxnResult::FAILURE);
+    EXPECT_EQ(participant.commit_calls, 0);
+    EXPECT_EQ(coordinator.getTransactionState("timestamp-no-fallback"),
+              CoordinatorTxnState::COMMIT_DECIDED);
+}
+
+TEST(TwoPhaseCommitCoordinatorFailClosedTest,
+     MissingAuthoritativeTimestampBlocksCommitBeforeParticipantPhaseTwo) {
+    TemporaryTransactionLog log("themis-2pc-missing-authoritative-timestamp");
+    TwoPhaseCommitCoordinator::Config config;
+    config.wal_directory = log.logPath().parent_path().string();
+    config.fencing_token_provider = testTokenProvider("coord");
+    TwoPhaseCommitCoordinator coordinator("coord", config);
+    auto participant = makeParticipant("shard");
+    coordinator.registerParticipant("shard", participant.get());
+
+    const auto outcome = coordinator.commit(
+        "missing-timestamp", {{"shard", nlohmann::json::array()}});
+    EXPECT_EQ(outcome.result, CoordinatorTxnResult::FAILURE);
+    EXPECT_FALSE(
+        participant->getTransactionState("missing-timestamp").has_value());
+    EXPECT_TRUE(participant->onHealthCheck().is_healthy);
+
+    EXPECT_TRUE(coordinator.prepare(
+        "prepare-without-timestamp",
+        {{"shard", nlohmann::json::array()}}));
+    EXPECT_EQ(participant->getTransactionState("prepare-without-timestamp"),
+              ParticipantTxnState::PREPARED);
+    const auto prepared_outcome = coordinator.commit(
+        "prepare-without-timestamp",
+        {{"shard", nlohmann::json::array()}});
+    EXPECT_EQ(prepared_outcome.result, CoordinatorTxnResult::FAILURE);
+    EXPECT_EQ(participant->getTransactionState("prepare-without-timestamp"),
+              ParticipantTxnState::PREPARED);
+}
+
+TEST(TwoPhaseCommitCoordinatorFailClosedTest,
+     AllParticipantsReceiveTheSameAuthoritativeTimestamp) {
+    TemporaryTransactionLog log("themis-2pc-shared-authoritative-timestamp");
+    TwoPhaseCommitCoordinator::Config config;
+    config.wal_directory = log.logPath().parent_path().string();
+    config.fencing_token_provider = testTokenProvider("coord");
+    config.commit_timestamp_provider = [](const std::string&) {
+        return std::optional<int64_t>{987654321};
+    };
+    TwoPhaseCommitCoordinator coordinator("coord", config);
+    std::vector<int64_t> observed;
+    std::mutex observed_mutex;
+    std::vector<std::unique_ptr<TwoPhaseCommitParticipant>> participants;
+    for (const auto& shard : {"shard-a", "shard-b", "shard-c"}) {
+        TwoPhaseCommitParticipant::Config participant_config;
+        participant_config.wal_directory = temporaryWALDirectory();
+        participant_config.fencing_manager = testFencingManager(shard);
+        participants.push_back(std::make_unique<TwoPhaseCommitParticipant>(
+            shard, participant_config, testValidateAndLock,
+            [&](const std::string&, const std::string&,
+                const nlohmann::json&, int64_t timestamp) {
+                std::lock_guard<std::mutex> lock(observed_mutex);
+                observed.push_back(timestamp);
+                return true;
+            },
+            testReleaseLocks));
+        coordinator.registerParticipant(shard, participants.back().get());
+    }
+
+    const auto outcome = coordinator.commit(
+        "shared-timestamp",
+        {{"shard-a", nlohmann::json::array()},
+         {"shard-b", nlohmann::json::array()},
+         {"shard-c", nlohmann::json::array()}});
+    EXPECT_TRUE(outcome.committed());
+    ASSERT_EQ(observed.size(), 3u);
+    EXPECT_TRUE(std::all_of(
+        observed.begin(), observed.end(),
+        [](int64_t timestamp) { return timestamp == 987654321; }));
+}
+
+TEST(TwoPhaseCommitCoordinatorFailClosedTest,
+     InvalidProviderLeavesPreparedTransactionInDoubt) {
+    TemporaryTransactionLog log("themis-2pc-invalid-authoritative-timestamp");
+    TwoPhaseCommitCoordinator::Config config;
+    config.wal_directory = log.logPath().parent_path().string();
+    config.fencing_token_provider = testTokenProvider("coord");
+    config.commit_timestamp_provider =
+        [](const std::string&) -> std::optional<int64_t> {
+            return 0;
+        };
+    TwoPhaseCommitCoordinator coordinator("coord", config);
+    auto participant = makeParticipant("shard");
+    coordinator.registerParticipant("shard", participant.get());
+
+    const auto outcome = coordinator.commit(
+        "invalid-timestamp", {{"shard", nlohmann::json::array()}});
+    EXPECT_EQ(outcome.result, CoordinatorTxnResult::FAILURE);
+    EXPECT_EQ(participant->getTransactionState("invalid-timestamp"),
+              ParticipantTxnState::PREPARED);
+    EXPECT_TRUE(participant->onHealthCheck().is_healthy);
+}
 
 TEST(TwoPhaseCommitContractTest, DecisionPersistenceFailurePreventsPhaseTwo) {
     bool phase_two_called = false;
@@ -2759,14 +3172,15 @@ TEST(ShardRPCClientAdapterTest, CoordinatorDecisionsForwardIdentityAndFailClosed
     ShardRPCServer::RequestHandler& handler = adapter;
 
     EXPECT_FALSE(handler.onCommitFromCoordinator("txn-1", ""));
-    EXPECT_FALSE(handler.onAbortFromCoordinator("txn-1", ""));
-    EXPECT_EQ(calls, 0);
     EXPECT_TRUE(handler.onCommitFromCoordinator("txn-1", "coord-1"));
+    EXPECT_FALSE(handler.onAbortFromCoordinator("txn-1", ""));
+    EXPECT_EQ(calls, 1);
+    EXPECT_TRUE(handler.onCommitFromCoordinator("txn-1", "coord-1", 123456789));
     EXPECT_TRUE(handler.onAbortFromCoordinator("txn-1", "coord-1"));
     acknowledge = false;
-    EXPECT_FALSE(handler.onCommitFromCoordinator("txn-1", "coord-1"));
+    EXPECT_FALSE(handler.onCommitFromCoordinator("txn-1", "coord-1", 123456789));
     EXPECT_FALSE(handler.onAbortFromCoordinator("txn-1", "coord-1"));
-    EXPECT_EQ(calls, 4);
+    EXPECT_EQ(calls, 5);
 }
 
 TEST(ShardRPCClientAdapterTest, InProcessHandlerRejectsRemoteEndpoint) {
@@ -2776,6 +3190,18 @@ TEST(ShardRPCClientAdapterTest, InProcessHandlerRejectsRemoteEndpoint) {
     EXPECT_THROW(
         ShardRPCClientAdapter adapter(cfg, {}),
         std::invalid_argument);
+}
+
+TEST(ShardRPCClientAdapterTest, RealEndpointRejectsTimestampFreeCoordinatorCommit) {
+    ShardRPCClient::Config cfg;
+    cfg.endpoint = "localhost:0";
+    cfg.timeout_ms = 20;
+    cfg.max_retries = 0;
+    cfg.allow_insecure = true;
+    ShardRPCClientAdapter adapter(cfg);
+
+    EXPECT_FALSE(adapter.onCommitFromCoordinator(
+        "txn-real-no-timestamp", "coord-1"));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2800,6 +3226,14 @@ public:
                                  const std::string& coordinator) override {
         ++commit_calls;
         return participant_.onCommitFromCoordinator(id, coordinator);
+    }
+    bool onCommitFromCoordinator(
+        const std::string& id,
+        const std::string& coordinator,
+        int64_t commit_timestamp_ns) override {
+        ++commit_calls;
+        return participant_.onCommitFromCoordinator(
+            id, coordinator, commit_timestamp_ns);
     }
     bool onAbort(const std::string& id) override {
         return participant_.onAbort(id);
@@ -2846,28 +3280,16 @@ protected:
         const auto port = acceptor.local_endpoint().port();
         acceptor.close();
 
-        TwoPhaseCommitParticipant::Config participant_config;
-        participant_config.wal_directory = (root / "participant").string();
-        participant_config.fencing_manager = testFencingManager("shard-mtls");
-        participant_ = std::make_unique<TwoPhaseCommitParticipant>(
-            "shard-mtls", participant_config, testValidateAndLock,
-            [this](const std::string&, const nlohmann::json&, int64_t) {
-                ++apply_calls_;
-                return true;
-            }, testReleaseLocks);
-
-        ShardRPCServer::Config server_config;
-        server_config.listen_address = "127.0.0.1:" + std::to_string(port);
-        server_config.tls_cert_path = server_cert;
-        server_config.tls_key_path = server_key;
-        server_config.tls_ca_cert_path = client_cert;
-        server_config.coordinator_identity_bindings = {
+        participant_config_.wal_directory = (root / "participant").string();
+        participant_config_.fencing_manager = testFencingManager("shard-mtls");
+        server_config_.listen_address = "127.0.0.1:" + std::to_string(port);
+        server_config_.tls_cert_path = server_cert;
+        server_config_.tls_key_path = server_key;
+        server_config_.tls_ca_cert_path = client_cert;
+        server_config_.coordinator_identity_bindings = {
             {"x509_common_name", "coord-mtls", "coord-mtls"}
         };
-        handler_ = std::make_unique<CountingParticipantHandler>(*participant_);
-        server_ = std::make_unique<ShardRPCServer>(server_config);
-        server_->setRequestHandler(handler_.get());
-        ASSERT_TRUE(server_->start());
+        ASSERT_TRUE(startParticipantServer());
 
         rpc_.endpoint = "localhost:" + std::to_string(port);
         rpc_.timeout_ms = 3000;
@@ -2875,6 +3297,30 @@ protected:
         rpc_.tls_cert_path = client_cert;
         rpc_.tls_key_path = client_key;
         rpc_.tls_ca_cert_path = server_cert;
+    }
+
+    bool startParticipantServer() {
+        participant_ = std::make_unique<TwoPhaseCommitParticipant>(
+            "shard-mtls", participant_config_, testValidateAndLock,
+            [this](const std::string&, const std::string&, const nlohmann::json&,
+                   int64_t commit_timestamp_ns) {
+                ++apply_calls_;
+                applied_timestamp_.store(
+                    commit_timestamp_ns, std::memory_order_relaxed);
+                return true;
+            }, testReleaseLocks);
+        handler_ = std::make_unique<CountingParticipantHandler>(*participant_);
+        server_ = std::make_unique<ShardRPCServer>(server_config_);
+        server_->setRequestHandler(handler_.get());
+        return server_->start();
+    }
+
+    bool restartParticipantServer() {
+        server_->stop();
+        server_.reset();
+        handler_.reset();
+        participant_.reset();
+        return startParticipantServer();
     }
 
     TwoPhaseCommitCoordinator::Config config() const {
@@ -2888,13 +3334,23 @@ protected:
 
     TemporaryTransactionLog log_{"themis-2pc-endpoint-mtls"};
     std::atomic<int> apply_calls_{0};
+    std::atomic<int64_t> applied_timestamp_{0};
+    TwoPhaseCommitParticipant::Config participant_config_;
+    ShardRPCServer::Config server_config_;
     std::unique_ptr<TwoPhaseCommitParticipant> participant_;
     std::unique_ptr<CountingParticipantHandler> handler_;
     std::unique_ptr<ShardRPCServer> server_;
     ShardRPCClient::Config rpc_;
 };
 
-TEST_F(TwoPhaseCommitEndpointMtlsTest, TimestampedDurableCommitRemainsPendingAcrossRecovery) {
+TEST_F(TwoPhaseCommitEndpointMtlsTest,
+       TimestampedDurableCommitUsesMtlsGrpcAndSurvivesCoordinatorAndParticipantReconstruction) {
+    ASSERT_NE(rpc_.endpoint.rfind("localhost:", 0), std::string::npos);
+    ASSERT_TRUE(rpc_.enable_mtls);
+    ASSERT_TRUE(rpc_.tls_verify_server);
+    ASSERT_TRUE(server_config_.enable_mtls);
+    ASSERT_TRUE(server_config_.tls_require_client_cert);
+
     themisdb::sharding::RaftConsensus::Config raft_config;
     raft_config.raft_config.node_id = "coord-mtls";
     raft_config.raft_config.cluster_members = {"coord-mtls"};
@@ -2916,19 +3372,30 @@ TEST_F(TwoPhaseCommitEndpointMtlsTest, TimestampedDurableCommitRemainsPendingAcr
         TwoPhaseCommitCoordinator coordinator("coord-mtls", cfg);
         coordinator.registerParticipantByEndpoint("shard-mtls", rpc_);
         const auto outcome = coordinator.commit("timestamped", {{"shard-mtls", ops}});
-        ASSERT_EQ(outcome.result, CoordinatorTxnResult::FAILURE);
+        EXPECT_TRUE(outcome.committed()) << outcome.reason;
         const auto decision = store->lookup()("coord-mtls", "timestamped");
         ASSERT_TRUE(decision.has_value());
         EXPECT_TRUE(decision->commit);
         EXPECT_EQ(decision->commit_timestamp_ns, 123456789);
         EXPECT_EQ(coordinator.getTransactionState("timestamped"),
-                  CoordinatorTxnState::COMMIT_DECIDED);
-        EXPECT_FALSE(coordinator.isReady());
+                  CoordinatorTxnState::COMPLETED);
+        EXPECT_TRUE(coordinator.isReady());
         EXPECT_EQ(participant_->getTransactionState("timestamped"),
-                  ParticipantTxnState::PREPARED);
-        EXPECT_EQ(handler_->commit_calls.load(), 0);
-        EXPECT_EQ(apply_calls_.load(), 0);
+                  ParticipantTxnState::COMMITTED);
+        EXPECT_EQ(handler_->commit_calls.load(), 1);
+        EXPECT_EQ(apply_calls_.load(), 1);
+        EXPECT_EQ(applied_timestamp_.load(std::memory_order_relaxed), 123456789);
     }
+    ASSERT_TRUE(restartParticipantServer());
+    EXPECT_EQ(participant_->getTransactionState("timestamped"),
+              ParticipantTxnState::COMMITTED);
+    EXPECT_EQ(handler_->commit_calls.load(), 0);
+    EXPECT_EQ(apply_calls_.load(), 1);
+    // This is a completed-decision, same-process object/WAL reconstruction:
+    // participant state is rebuilt without reapplying the DB mutation, and
+    // coordinator/Raft reconstruction finds no in-doubt work. It does not claim
+    // an OS-process crash. The separate failed-apply test exercises unresolved
+    // participant-intent retry across reconstruction.
     cfg.decision_writer = {};
     cfg.decision_lookup = {};
     store.reset();
@@ -2947,24 +3414,24 @@ TEST_F(TwoPhaseCommitEndpointMtlsTest, TimestampedDurableCommitRemainsPendingAcr
     TwoPhaseCommitCoordinator recovered("coord-mtls", cfg);
     EXPECT_EQ(recovered.recoverInDoubtTransactions(), 0u);
     EXPECT_EQ(recovered.getTransactionState("timestamped"),
-              CoordinatorTxnState::COMMIT_DECIDED);
-    EXPECT_FALSE(recovered.isReady());
+              CoordinatorTxnState::COMPLETED);
+    EXPECT_TRUE(recovered.isReady());
     EXPECT_EQ(participant_->getTransactionState("timestamped"),
-              ParticipantTxnState::PREPARED);
+              ParticipantTxnState::COMMITTED);
     EXPECT_EQ(handler_->commit_calls.load(), 0);
-    EXPECT_EQ(apply_calls_.load(), 0);
+    EXPECT_EQ(apply_calls_.load(), 1);
+    EXPECT_EQ(applied_timestamp_.load(std::memory_order_relaxed), 123456789);
 }
 
-TEST_F(TwoPhaseCommitEndpointMtlsTest, TimestampFreeDecisionKeepsExistingGrpcRoute) {
+TEST_F(TwoPhaseCommitEndpointMtlsTest, TimestampFreeGrpcDecisionFailsClosed) {
     TwoPhaseCommitCoordinator coordinator("coord-mtls", config());
     coordinator.registerParticipantByEndpoint("shard-mtls", rpc_);
     const auto outcome = coordinator.commit(
         "untimestamped", {{"shard-mtls", nlohmann::json::array()}});
-    EXPECT_TRUE(outcome.committed()) << outcome.reason;
-    EXPECT_EQ(participant_->getTransactionState("untimestamped"),
-              ParticipantTxnState::COMMITTED);
-    EXPECT_EQ(handler_->commit_calls.load(), 1);
-    EXPECT_EQ(apply_calls_.load(), 1);
+    EXPECT_EQ(outcome.result, CoordinatorTxnResult::FAILURE);
+    EXPECT_FALSE(participant_->getTransactionState("untimestamped").has_value());
+    EXPECT_EQ(handler_->commit_calls.load(), 0);
+    EXPECT_EQ(apply_calls_.load(), 0);
 }
 #endif
 
@@ -3075,6 +3542,9 @@ TEST(TwoPhaseCommitCoordinatorRecoveryTest, RestoresEndpointForInDoubtPhaseTwoRe
     TwoPhaseCommitCoordinator::Config config;
     config.wal_directory = wal_directory;
     config.fencing_token_provider = testTokenProvider("coord-endpoint-recovery");
+    config.commit_timestamp_provider = [](const std::string&) {
+        return std::optional<int64_t>{123456789};
+    };
     config.in_process_response_handler =
         [&prepare_calls, &commit_calls, &reject_first_commit](
             std::string method, nlohmann::json) -> nlohmann::json {
@@ -3210,6 +3680,9 @@ TEST(TwoPhaseCommitCoordinatorRecoveryTest, RecoverWithWALAfterCleanRun) {
         cfg.wal_directory   = wal_dir;
         cfg.sync_wal_writes = false;
         cfg.fencing_token_provider = testTokenProvider("coord-wal-test");
+        cfg.commit_timestamp_provider = [](const std::string&) {
+            return std::optional<int64_t>{123456789};
+        };
 
         TwoPhaseCommitCoordinator coord("coord-wal-test", cfg);
         EXPECT_EQ(coord.recoverInDoubtTransactions(), 0u);
@@ -3243,6 +3716,61 @@ TEST(TwoPhaseCommitCoordinatorRecoveryTest, RecoverWithWALAfterCleanRun) {
         EXPECT_EQ(resolved, 0u);
     }
     // guard destructor removes wal_dir
+}
+
+TEST(TwoPhaseCommitCoordinatorRecoveryTest,
+     CheckpointSurvivesRealCoordinatorWalCloseAndReopen) {
+    TemporaryTransactionLog log("2pc_coord_checkpoint_reopen");
+    const auto directory = log.logPath().parent_path().string();
+    TwoPhaseCommitCoordinator::Config config;
+    config.wal_directory = directory;
+    config.fencing_token_provider = testTokenProvider("coord-checkpoint");
+
+    {
+        WALManagerConfig wal_config;
+        wal_config.wal_directory = directory;
+        wal_config.sync_on_write = true;
+        WALManager wal(wal_config);
+        WALEntry begin;
+        begin.type = WALEntryType::BEGIN_TX;
+        begin.transaction_id = "checkpoint-txn";
+        begin.data = {
+            {"transaction_id", "checkpoint-txn"},
+            {"coordinator_id", "coord-checkpoint"},
+            {"shards", nlohmann::json::array({"shard-1"})}
+        };
+        ASSERT_GT(wal.append(begin).offset, 0u);
+        WALEntry checkpoint;
+        checkpoint.type = WALEntryType::CHECKPOINT;
+        checkpoint.data = {{"index", 1}};
+        ASSERT_GT(wal.append(checkpoint).offset, 0u);
+        WALEntry decision;
+        decision.type = WALEntryType::COMMIT_TX;
+        decision.transaction_id = "checkpoint-txn";
+        decision.data = {
+            {"transaction_id", "checkpoint-txn"},
+            {"phase", "decision"},
+            {"decision", "commit"}
+        };
+        ASSERT_GT(wal.append(decision).offset, 0u);
+        WALEntry complete;
+        complete.type = WALEntryType::COMMIT_TX;
+        complete.transaction_id = "checkpoint-txn";
+        complete.data = {
+            {"transaction_id", "checkpoint-txn"},
+            {"phase", "complete"},
+            {"decision", "commit"}
+        };
+        ASSERT_GT(wal.append(complete).offset, 0u);
+        ASSERT_TRUE(wal.flushDurable());
+    }
+
+    TwoPhaseCommitCoordinator reopened("coord-checkpoint", config);
+    EXPECT_TRUE(reopened.isReady())
+        << "checkpoint must remain a successful recovery no-op";
+    EXPECT_EQ(reopened.getTransactionState("checkpoint-txn"),
+              CoordinatorTxnState::COMPLETED);
+    EXPECT_EQ(reopened.recoverInDoubtTransactions(), 0u);
 }
 
 TEST(TwoPhaseCommitCoordinatorRecoveryTest, ContradictoryDecisionWalBlocksStartup) {
@@ -3356,6 +3884,27 @@ TEST(TwoPhaseCommitWALRecoveryTimestampTest, OptionalAndMalformedValues) {
         entry.data["commit_time"] = value;
         EXPECT_THROW((void)Recovery::reconstruct({entry}), std::runtime_error);
     }
+}
+
+TEST(TwoPhaseCommitWALRecoveryTimestampTest, ForeignEntryTypeFailsInsteadOfCreatingState) {
+    WALEntry entry;
+    entry.transaction_id = "foreign";
+    entry.type = WALEntryType::COMMIT_INTENT;
+    entry.data = {{"commit_timestamp", 1}};
+
+    using Recovery = themis::transaction::TwoPhaseCommitWALRecovery;
+    EXPECT_THROW((void)Recovery::reconstruct({entry}), std::runtime_error);
+}
+
+TEST(TwoPhaseCommitWALRecoveryTimestampTest, CheckpointIsExplicitNoOp) {
+    WALEntry checkpoint;
+    checkpoint.type = WALEntryType::CHECKPOINT;
+    checkpoint.data = {{"index", 1}};
+    using Recovery = themis::transaction::TwoPhaseCommitWALRecovery;
+    Recovery::RecoveredTransactions state;
+    EXPECT_NO_THROW(Recovery::applyEntry(state, checkpoint));
+    EXPECT_TRUE(state.empty());
+    EXPECT_TRUE(Recovery::reconstruct({checkpoint}).empty());
 }
 
 TEST(TwoPhaseCommitCoordinatorRecoveryTest, ConflictingCommitTimeBlocksReplay) {
@@ -3926,6 +4475,9 @@ TEST(TwoPhaseCommitCoordinatorRecoveryTest, BlocksNewTransactionsUntilStartupRec
     config.wal_directory = wal_dir;
     config.fencing_token_provider =
         testTokenProvider("coord-recovery-before-traffic");
+    config.commit_timestamp_provider = [](const std::string&) {
+        return std::optional<int64_t>{123456789};
+    };
     TwoPhaseCommitCoordinator coordinator("coord-recovery-before-traffic", config);
     RejectingPhaseTwoParticipant participant(
         /*prepare_vote=*/true, /*commit_ack=*/true);
@@ -4034,6 +4586,9 @@ TEST(TwoPhaseCommitCoordinatorRecoveryTest, PersistsDecisionBeforeCompletionWith
     coordinator_cfg.wal_directory = wal_dir;
     coordinator_cfg.sync_wal_writes = false;
     coordinator_cfg.fencing_token_provider = testTokenProvider("coord-wal-order");
+    coordinator_cfg.commit_timestamp_provider = [](const std::string&) {
+        return std::optional<int64_t>{123456789};
+    };
     nlohmann::json ops = nlohmann::json::array();
     ops.push_back({{"key", "value"}});
     {

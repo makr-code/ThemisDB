@@ -84,11 +84,52 @@ int runVerifier(const std::string& directory, uint64_t expected_count) {
     return 0;
 }
 
+int runOwnershipHolder(const std::string& directory) {
+    themis::WALStorage::Config config;
+    config.dir = directory;
+    config.rotation_threshold_bytes = 96;
+    config.fsync_on_write = true;
+
+    auto opened = themis::WALStorage::open(config);
+    if (!opened) {
+        std::cerr << "WAL ownership holder open failed: "
+                  << opened.error().context() << '\n';
+        return 2;
+    }
+
+    std::cout << "OWNED" << std::endl;
+    std::string command;
+    if (!std::getline(std::cin, command) || command != "close") {
+        return 3;
+    }
+    opened->reset();
+    std::cout << "CLOSED" << std::endl;
+    return 0;
+}
+
+int runOwnershipProbe(const std::string& directory) {
+    themis::WALStorage::Config config;
+    config.dir = directory;
+    config.rotation_threshold_bytes = 96;
+    config.fsync_on_write = true;
+
+    auto opened = themis::WALStorage::open(config);
+    if (!opened) {
+        std::cout << "OPEN_FAILED " << opened.error().context() << '\n';
+        return 10;
+    }
+
+    std::cout << "OPEN_OK" << '\n';
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
     if (argc != 4) {
-        std::cerr << "Usage: wal_process_crash_worker <write|verify> <directory> <count>\n";
+        std::cerr << "Usage: wal_process_crash_worker "
+                     "<write|verify|ownership-hold|ownership-probe> "
+                     "<directory> <count>\n";
         return 1;
     }
 
@@ -104,6 +145,12 @@ int main(int argc, char* argv[]) {
     }
     if (mode == "verify") {
         return runVerifier(argv[2], count);
+    }
+    if (mode == "ownership-hold") {
+        return runOwnershipHolder(argv[2]);
+    }
+    if (mode == "ownership-probe") {
+        return runOwnershipProbe(argv[2]);
     }
 
     std::cerr << "Unknown mode: " << mode << '\n';

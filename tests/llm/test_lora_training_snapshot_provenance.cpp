@@ -437,6 +437,28 @@ TEST_F(MvccSnapshotStoreTest, TenantIsolationAndDirectCallerFailClosed) {
     EXPECT_TRUE(pins_->list().empty());
 }
 
+TEST_F(MvccSnapshotStoreTest, RejectsSnapshotWhenDatasetValidationSkipsFingerprintRecords) {
+    const std::string prefix = SnapshotSelector::keyPrefixFor("tenant-a", "docs");
+    store_->putWithTimestamp(prefix + "valid-1", bytes(sample("q1", "answer-1")), HLCTimestamp(10));
+    store_->putWithTimestamp(prefix + "valid-2", bytes(sample("q2", "answer-2")), HLCTimestamp(11));
+    store_->putWithTimestamp(prefix + "invalid", bytes(json{{"input", "q3"}}.dump()), HLCTimestamp(12));
+
+    LoRAOrchestrator::Config config;
+    config.use_multi_lora_manager = false;
+    LoRAOrchestrator orchestrator(config);
+    orchestrator.setTrainingSnapshotReader(std::make_shared<TrainingSnapshotReader>(store_, "tenant-a"));
+
+    const auto job_id = orchestrator.createAdapterFromSnapshot("incomplete", "tenant-a", "docs", 10);
+    const auto job = orchestrator.getJob(job_id);
+
+    ASSERT_TRUE(job);
+    EXPECT_EQ(job->status, LoRAOrchestrator::JobStatus::Failed);
+    EXPECT_NE(job->error_message.find(
+                  "excluded records from the fingerprinted training input"),
+              std::string::npos);
+    EXPECT_TRUE(pins_->list().empty());
+}
+
 TEST_F(MvccSnapshotStoreTest, PinnedSnapshotBlocksGcOfNeededVersions) {
     const std::string key = SnapshotSelector::keyPrefixFor("tenant-a", "docs") + "r1";
     store_->putWithTimestamp(key, bytes(sample("q", "v1")), HLCTimestamp(1000));

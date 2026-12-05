@@ -15,6 +15,7 @@
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
 #include "transaction/transaction_manager.h"
+#include "server/auth_middleware.h"
 #include "utils/logger.h"
 
 // IQueryEngine and IVectorIndex live in the base interface headers.
@@ -53,6 +54,7 @@
 #include <cctype>
 #include <cmath>
 #include <exception>
+#include <iterator>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -333,9 +335,10 @@ public:
     Impl(std::shared_ptr<RocksDBWrapper>                 db,
          std::shared_ptr<TransactionManager>             txn_mgr,
          std::shared_ptr<themis::IQueryEngine>     aql_engine,
-         std::shared_ptr<themis::IVectorIndex>     vector_index)
+         std::shared_ptr<themis::IVectorIndex>     vector_index,
+         std::shared_ptr<AuthMiddleware> auth)
         : service_(std::move(db), std::move(txn_mgr),
-                   std::move(aql_engine), std::move(vector_index)) {}
+                   std::move(aql_engine), std::move(vector_index), std::move(auth)) {}
 
     /**
      * @brief Get.
@@ -365,12 +368,112 @@ private:
         ServiceImpl(std::shared_ptr<RocksDBWrapper>                db,
                     std::shared_ptr<TransactionManager>            txn_mgr,
                     std::shared_ptr<themis::IQueryEngine>    aql_engine,
-                    std::shared_ptr<themis::IVectorIndex>    vector_index)
+                    std::shared_ptr<themis::IVectorIndex>    vector_index,
+                    std::shared_ptr<AuthMiddleware> auth)
             : db_(std::move(db))
             , txn_mgr_(std::move(txn_mgr))
+            , auth_(std::move(auth))
             , aql_engine_(std::move(aql_engine))
             , vector_index_(std::move(vector_index))
             , start_time_(std::chrono::steady_clock::now()) {}
+
+        grpc::Status authorizeDocument(
+            const grpc::ServerContext* context, std::string_view scope,
+            AuthMiddleware::VerifiedIdentity& identity) const {
+            if (!auth_ || !context) {
+                return {grpc::StatusCode::UNAUTHENTICATED,
+                        "Application credentials required"};
+            }
+            const auto& metadata = context->client_metadata();
+            const auto range = metadata.equal_range("authorization");
+            if (std::distance(range.first, range.second) != 1) {
+                return {grpc::StatusCode::UNAUTHENTICATED,
+                        "Exactly one bearer credential required"};
+            }
+            const auto& value = range.first->second;
+            const auto token = AuthMiddleware::extractBearerToken(
+                std::string_view(value.data(), value.size()));
+            if (!token) {
+                return {grpc::StatusCode::UNAUTHENTICATED, "Invalid credentials"};
+            }
+            try {
+                // authenticateCredential accepts static tokens/JWT only here,
+                // never the certificate-text fallback of authorize().
+                identity = auth_->authenticateCredential("bearer", *token);
+                if (!identity.valid || identity.subject.empty()) {
+                    return {grpc::StatusCode::UNAUTHENTICATED, "Invalid credentials"};
+                }
+                const auto decision = auth_->authorize(*token, scope);
+                if (!decision.authorized) {
+                    return {decision.failure == AuthMiddleware::AuthResult::Failure::ValidatorUnavailable
+                                ? grpc::StatusCode::UNAVAILABLE
+                                : decision.failure == AuthMiddleware::AuthResult::Failure::InvalidCredentials
+                                    ? grpc::StatusCode::UNAUTHENTICATED
+                                    : grpc::StatusCode::PERMISSION_DENIED,
+                            "Application authorization denied"};
+                }
+                if (decision.user_id != identity.subject ||
+                    decision.tenant_id != identity.tenant_id) {
+                    return {grpc::StatusCode::UNAUTHENTICATED, "Credential identity changed"};
+                }
+            } catch (const std::exception&) {
+                return {grpc::StatusCode::UNAVAILABLE, "Application validator unavailable"};
+            }
+            return grpc::Status::OK;
+        }
+
+        grpc::Status checkTransactionTenant(
+            const AuthMiddleware::VerifiedIdentity& identity,
+            const std::shared_ptr<TransactionManager::Transaction>& txn) const {
+            if (txn && txn->getTenantId() != identity.tenant_id) {
+                return {grpc::StatusCode::PERMISSION_DENIED, "Transaction tenant mismatch"};
+            }
+            return grpc::Status::OK;
+        }
+
+        struct DocumentTransaction {
+            std::shared_ptr<TransactionManager::Transaction> txn;
+            std::shared_ptr<TransactionManager> manager;
+            TransactionManager::TransactionId id = 0;
+            bool owned = false;
+            ~DocumentTransaction() {
+                if (owned && txn && manager) {
+                    (void)manager->rollbackTransactionOutcome(id);
+                }
+            }
+        };
+
+        grpc::Status prepareDocumentTransaction(
+            const AuthMiddleware::VerifiedIdentity& identity,
+            const std::string& id, DocumentTransaction& state) {
+            if (!txn_mgr_) {
+                return {grpc::StatusCode::FAILED_PRECONDITION,
+                        "Document mutations require TransactionManager"};
+            }
+            if (id.empty()) {
+                const auto transaction_id = txn_mgr_->beginTransaction(identity.tenant_id);
+                state.manager = txn_mgr_;
+                state.id = transaction_id;
+                state.txn = txn_mgr_->getTransaction(transaction_id);
+                state.owned = true;
+                if (!state.txn) {
+                    return {grpc::StatusCode::UNAVAILABLE, "Transaction unavailable"};
+                }
+            } else {
+                const auto status = resolveActiveTransaction(id, &state.txn);
+                if (!status.ok()) return status;
+            }
+            return checkTransactionTenant(identity, state.txn);
+        }
+
+        grpc::Status finishDocumentTransaction(DocumentTransaction& state) {
+            if (!state.owned) return grpc::Status::OK;
+            const auto result = state.manager->commitTransaction(state.id);
+            if (!result.ok) {
+                return {grpc::StatusCode::ABORTED, "Document transaction commit failed"};
+            }
+            return grpc::Status::OK;
+        }
 
         /**
          * @brief Resolve Active Transaction.
@@ -396,6 +499,9 @@ private:
 
             uint64_t parsed_id = 0;
             try {
+                if (transaction_id.find_first_not_of("0123456789") != std::string::npos) {
+                    throw std::invalid_argument("invalid transaction id");
+                }
                 parsed_id = std::stoull(transaction_id);
             } catch (const std::exception&) {
                 return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
@@ -543,16 +649,61 @@ private:
             return true;
         }
 
+        [[nodiscard]] grpc::Status resolveDocumentBody(std::string_view collection,
+                                                       std::string_view key,
+                                                       std::string& body,
+                                                       bool& found) const {
+            found = false;
+            if (!db_) {
+                return grpc::Status(grpc::StatusCode::INTERNAL, "storage read failed: database unavailable");
+            }
+
+            const std::string direct_key = std::string(collection) + "/" + std::string(key);
+            const auto direct = db_->getWithStatus(direct_key);
+            if (!direct) {
+                return grpc::Status(grpc::StatusCode::INTERNAL,
+                                    "storage read failed: " + direct.error().message());
+            }
+            if (direct.value()) {
+                body.assign(direct.value()->begin(), direct.value()->end());
+                found = true;
+                return grpc::Status::OK;
+            }
+
+            const std::string entity_key = "entity:" + std::string(collection) + ":" + std::string(key);
+            const auto entity = db_->getWithStatus(entity_key);
+            if (!entity) {
+                return grpc::Status(grpc::StatusCode::INTERNAL,
+                                    "storage read failed: " + entity.error().message());
+            }
+            if (!entity.value()) {
+                return grpc::Status::OK;
+            }
+
+            try {
+                body = BaseEntity::deserialize(key, *entity.value()).toJson();
+            } catch (const std::exception& e) {
+                return grpc::Status(grpc::StatusCode::INTERNAL,
+                                    "entity deserialization failed: " + std::string(e.what()));
+            }
+            found = true;
+            return grpc::Status::OK;
+        }
+
         // ── Document CRUD ──────────────────────────────────────────────────
 
         grpc::Status CreateDocument(
-            grpc::ServerContext*           /*ctx*/,
+            grpc::ServerContext*           ctx,
             const CreateDocumentRequest*   req,
             CreateDocumentResponse*        resp
         ) override {
             return withRpcMetrics("CreateDocument", [&]() -> grpc::Status {
-            std::shared_ptr<TransactionManager::Transaction> active_txn;
-            const auto txn_status = resolveActiveTransaction(req->transaction_id(), &active_txn);
+            AuthMiddleware::VerifiedIdentity identity;
+            const auto auth_status = authorizeDocument(ctx, "data:write", identity);
+            if (!auth_status.ok()) return auth_status;
+            DocumentTransaction transaction;
+            const auto txn_status = prepareDocumentTransaction(identity, req->transaction_id(), transaction);
+            const auto& active_txn = transaction.txn;
             if (!txn_status.ok()) {
                 resp->set_success(false);
                 auto* err = resp->mutable_error();
@@ -577,13 +728,19 @@ private:
                 return grpc::Status::OK;
             }
 
-            const std::string storage_key = doc.collection() + "/" + doc.key();
             const std::string body(doc.body().begin(), doc.body().end());
 
             if (active_txn) {
                 try {
                     auto entity = BaseEntity::fromJson(doc.key(), body);
-                    const auto st = active_txn->putEntity(doc.collection(), entity);
+                    const auto version = active_txn->getEntityVersion(doc.collection(), doc.key());
+                    if (!version) {
+                        return {grpc::StatusCode::FAILED_PRECONDITION, "Document version unavailable"};
+                    }
+                    if (active_txn->readEntityJson(doc.collection(), doc.key())) {
+                        return {grpc::StatusCode::ALREADY_EXISTS, "Document already exists"};
+                    }
+                    const auto st = active_txn->optimisticPut(doc.collection(), entity, *version);
                     if (!st.ok) {
                         resp->set_success(false);
                         auto* err = resp->mutable_error();
@@ -599,36 +756,28 @@ private:
                     return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, e.what());
                 }
 
+                const auto version = active_txn->getEntityVersion(doc.collection(), doc.key());
+                if (!version) return {grpc::StatusCode::INTERNAL, "Document version unavailable"};
+                const auto commit = finishDocumentTransaction(transaction);
+                if (!commit.ok()) return commit;
                 resp->set_success(true);
                 resp->set_key(doc.key());
-                resp->set_version(0);
+                resp->set_version(*version);
                 return grpc::Status::OK;
             }
-
-            if (!db_ || !db_->put(storage_key, body)) {
-                resp->set_success(false);
-                auto* err = resp->mutable_error();
-                err->set_code(500);
-                err->set_message("storage write failed");
-                return grpc::Status::OK;
-            }
-
-            // Persist version counter (always 1 for a fresh create).
-            db_->put(versionKey(storage_key), "1");
-
-            resp->set_success(true);
-            resp->set_key(doc.key());
-            resp->set_version(1);
-            return grpc::Status::OK;
+            return {grpc::StatusCode::INTERNAL, "Transaction unavailable"};
             });
         }
 
         grpc::Status GetDocument(
-            grpc::ServerContext*        /*ctx*/,
+            grpc::ServerContext*        ctx,
             const GetDocumentRequest*   req,
             GetDocumentResponse*        resp
         ) override {
             return withRpcMetrics("GetDocument", [&]() -> grpc::Status {
+            AuthMiddleware::VerifiedIdentity identity;
+            const auto auth_status = authorizeDocument(ctx, "data:read", identity);
+            if (!auth_status.ok()) return auth_status;
             std::shared_ptr<TransactionManager::Transaction> active_txn;
             const auto txn_status = resolveActiveTransaction(req->transaction_id(), &active_txn);
             if (!txn_status.ok()) {
@@ -637,6 +786,12 @@ private:
                 err->set_code(static_cast<int>(txn_status.error_code()));
                 err->set_message(txn_status.error_message());
                 return txn_status;
+            }
+            const auto tenant_status = checkTransactionTenant(identity, active_txn);
+            if (!tenant_status.ok()) return tenant_status;
+            if (!active_txn && !identity.tenant_id.empty()) {
+                return {grpc::StatusCode::FAILED_PRECONDITION,
+                        "Tenant document reads require an active tenant transaction"};
             }
 
             if (req->collection().empty() || req->key().empty()) {
@@ -660,7 +815,13 @@ private:
                 }
                 body = std::move(*tx_body);
             } else {
-                if (!tryResolveDocumentBody(req->collection(), req->key(), &body)) {
+                bool found = false;
+                const auto read_status = resolveDocumentBody(req->collection(), req->key(), body, found);
+                if (!read_status.ok()) {
+                    resp->set_success(false);
+                    return read_status;
+                }
+                if (!found) {
                     resp->set_success(false);
                     auto* err = resp->mutable_error();
                     err->set_code(404);
@@ -679,13 +840,17 @@ private:
         }
 
         grpc::Status UpdateDocument(
-            grpc::ServerContext*           /*ctx*/,
+            grpc::ServerContext*           ctx,
             const UpdateDocumentRequest*   req,
             UpdateDocumentResponse*        resp
         ) override {
             return withRpcMetrics("UpdateDocument", [&]() -> grpc::Status {
-            std::shared_ptr<TransactionManager::Transaction> active_txn;
-            const auto txn_status = resolveActiveTransaction(req->transaction_id(), &active_txn);
+            AuthMiddleware::VerifiedIdentity identity;
+            const auto auth_status = authorizeDocument(ctx, "data:write", identity);
+            if (!auth_status.ok()) return auth_status;
+            DocumentTransaction transaction;
+            const auto txn_status = prepareDocumentTransaction(identity, req->transaction_id(), transaction);
+            const auto& active_txn = transaction.txn;
             if (!txn_status.ok()) {
                 resp->set_success(false);
                 auto* err = resp->mutable_error();
@@ -710,13 +875,24 @@ private:
                 return grpc::Status::OK;
             }
 
-            const std::string storage_key = doc.collection() + "/" + doc.key();
             const std::string body(doc.body().begin(), doc.body().end());
+            if (doc.version() < 0) {
+                return {grpc::StatusCode::INVALID_ARGUMENT, "Document version must be non-negative"};
+            }
 
             if (active_txn) {
                 try {
                     auto entity = BaseEntity::fromJson(doc.key(), body);
-                    const auto st = active_txn->putEntity(doc.collection(), entity);
+                    const auto version = active_txn->getEntityVersion(doc.collection(), doc.key());
+                    if (!version) return {grpc::StatusCode::FAILED_PRECONDITION, "Document version unavailable"};
+                    if (doc.version() > 0 && *version != static_cast<uint64_t>(doc.version())) {
+                        return {grpc::StatusCode::ABORTED, "Stale document version"};
+                    }
+                    if (!req->create_if_missing() &&
+                        !active_txn->readEntityJson(doc.collection(), doc.key())) {
+                        return {grpc::StatusCode::NOT_FOUND, "Document not found"};
+                    }
+                    const auto st = active_txn->optimisticPut(doc.collection(), entity, *version);
                     if (!st.ok) {
                         resp->set_success(false);
                         auto* err = resp->mutable_error();
@@ -732,67 +908,31 @@ private:
                     return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, e.what());
                 }
 
+                const auto version = active_txn->getEntityVersion(doc.collection(), doc.key());
+                if (!version) return {grpc::StatusCode::INTERNAL, "Document version unavailable"};
+                const auto commit = finishDocumentTransaction(transaction);
+                if (!commit.ok()) return commit;
                 resp->set_success(true);
                 resp->set_key(doc.key());
-                resp->set_version(0);
+                resp->set_version(*version);
                 return grpc::Status::OK;
             }
-
-            // Check existence when not upserting
-            if (!req->create_if_missing()) {
-                std::string existing = {};
-                if (!db_ || !db_->get(storage_key, existing)) {
-                    resp->set_success(false);
-                    auto* err = resp->mutable_error();
-                    err->set_code(404);
-                    err->set_message("document not found");
-                    return grpc::Status::OK;
-                }
-            }
-
-            if (!db_ || !db_->put(storage_key, body)) {
-                resp->set_success(false);
-                auto* err = resp->mutable_error();
-                err->set_code(500);
-                err->set_message("storage write failed");
-                return grpc::Status::OK;
-            }
-
-            // Read-increment-store version counter.
-            uint64_t new_version = 1;
-            if (db_) {
-                std::string ver_str = {};
-                if (db_->get(versionKey(storage_key), ver_str)) {
-                    try { new_version = std::stoull(ver_str) + 1; }
-                    catch (const std::invalid_argument&) {
-                        THEMIS_WARN("UpdateDocument: malformed version counter '{}' for key '{}'; "
-                                    "resetting to 1", ver_str, storage_key);
-                        new_version = 1;
-                    }
-                    catch (const std::out_of_range&) {
-                        THEMIS_WARN("UpdateDocument: malformed version counter '{}' for key '{}'; "
-                                    "resetting to 1", ver_str, storage_key);
-                        new_version = 1;
-                    }
-                }
-                db_->put(versionKey(storage_key), std::to_string(new_version));
-            }
-
-            resp->set_success(true);
-            resp->set_key(doc.key());
-            resp->set_version(new_version);
-            return grpc::Status::OK;
+            return {grpc::StatusCode::INTERNAL, "Transaction unavailable"};
             });
         }
 
         grpc::Status DeleteDocument(
-            grpc::ServerContext*           /*ctx*/,
+            grpc::ServerContext*           ctx,
             const DeleteDocumentRequest*   req,
             DeleteDocumentResponse*        resp
         ) override {
             return withRpcMetrics("DeleteDocument", [&]() -> grpc::Status {
-            std::shared_ptr<TransactionManager::Transaction> active_txn;
-            const auto txn_status = resolveActiveTransaction(req->transaction_id(), &active_txn);
+            AuthMiddleware::VerifiedIdentity identity;
+            const auto auth_status = authorizeDocument(ctx, "data:write", identity);
+            if (!auth_status.ok()) return auth_status;
+            DocumentTransaction transaction;
+            const auto txn_status = prepareDocumentTransaction(identity, req->transaction_id(), transaction);
+            const auto& active_txn = transaction.txn;
             if (!txn_status.ok()) {
                 resp->set_success(false);
                 auto* err = resp->mutable_error();
@@ -809,10 +949,18 @@ private:
                 return grpc::Status::OK;
             }
 
-            const std::string storage_key = req->collection() + "/" + req->key();
+            if (req->expected_version() < 0) {
+                return {grpc::StatusCode::INVALID_ARGUMENT, "Expected version must be non-negative"};
+            }
 
             if (active_txn) {
-                const auto st = active_txn->eraseEntity(req->collection(), req->key());
+                const auto version = active_txn->getEntityVersion(req->collection(), req->key());
+                if (!version) return {grpc::StatusCode::FAILED_PRECONDITION, "Document version unavailable"};
+                if (req->expected_version() > 0 &&
+                    *version != static_cast<uint64_t>(req->expected_version())) {
+                    return {grpc::StatusCode::ABORTED, "Stale document version"};
+                }
+                const auto st = active_txn->optimisticErase(req->collection(), req->key(), *version);
                 if (!st.ok) {
                     resp->set_success(false);
                     auto* err = resp->mutable_error();
@@ -820,33 +968,29 @@ private:
                     err->set_message(st.message);
                     return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, st.message);
                 }
+                const auto commit = finishDocumentTransaction(transaction);
+                if (!commit.ok()) return commit;
                 resp->set_success(true);
                 return grpc::Status::OK;
             }
-
-            if (!db_ || !db_->del(storage_key)) {
-                resp->set_success(false);
-                auto* err = resp->mutable_error();
-                err->set_code(404);
-                err->set_message("document not found or delete failed");
-                return grpc::Status::OK;
-            }
-
-            resp->set_success(true);
-            return grpc::Status::OK;
+            return {grpc::StatusCode::INTERNAL, "Transaction unavailable"};
             });
         }
 
         // ── Batch operations ───────────────────────────────────────────────
 
         grpc::Status BatchWrite(
-            grpc::ServerContext*       /*ctx*/,
+            grpc::ServerContext*       ctx,
             const BatchWriteRequest*   req,
             BatchWriteResponse*        resp
         ) override {
             return withRpcMetrics("BatchWrite", [&]() -> grpc::Status {
-            std::shared_ptr<TransactionManager::Transaction> active_txn;
-            const auto txn_status = resolveActiveTransaction(req->transaction_id(), &active_txn);
+            AuthMiddleware::VerifiedIdentity identity;
+            const auto auth_status = authorizeDocument(ctx, "data:write", identity);
+            if (!auth_status.ok()) return auth_status;
+            DocumentTransaction transaction;
+            const auto txn_status = prepareDocumentTransaction(identity, req->transaction_id(), transaction);
+            const auto& active_txn = transaction.txn;
             if (!txn_status.ok()) {
                 resp->set_success(false);
                 auto* err = resp->mutable_error();
@@ -871,12 +1015,23 @@ private:
                 TransactionManager::FinalizationOutcome::NotAttempted;
 
             for (const auto& doc : req->upserts()) {
-                const std::string key  = doc.collection() + "/" + doc.key();
                 const std::string body(doc.body().begin(), doc.body().end());
                 if (active_txn) {
                     try {
+                        if (doc.collection().empty() || doc.key().empty() || doc.version() < 0) {
+                            all_ok = false;
+                            failure_message = "Invalid document key or version";
+                            break;
+                        }
                         auto entity = BaseEntity::fromJson(doc.key(), body);
-                        auto st = active_txn->putEntity(doc.collection(), entity);
+                        const auto version = active_txn->getEntityVersion(doc.collection(), doc.key());
+                        if (!version || (doc.version() > 0 &&
+                            *version != static_cast<uint64_t>(doc.version()))) {
+                            all_ok = false;
+                            failure_message = "Document version unavailable or stale";
+                            break;
+                        }
+                        auto st = active_txn->optimisticPut(doc.collection(), entity, *version);
                         if (st.ok) {
                             ++upserted;
                         } else {
@@ -889,12 +1044,6 @@ private:
                         all_ok = false;
                         failure_message = std::string("invalid document JSON: ") + e.what();
                         break;
-                    }
-                } else {
-                    if (db_ && db_->put(key, body)) {
-                        ++upserted;
-                    } else {
-                        all_ok = false;
                     }
                 }
             }
@@ -921,12 +1070,6 @@ private:
                         failure_message = st.message;
                         failure_finalization = st.finalization_outcome;
                         break;
-                    }
-                } else {
-                    if (db_ && db_->del(del_key)) {
-                        ++deleted;
-                    } else {
-                        all_ok = false;
                     }
                 }
             }
@@ -959,6 +1102,8 @@ private:
                 return grpc::Status::OK;
             }
 
+            const auto commit = finishDocumentTransaction(transaction);
+            if (!commit.ok()) return commit;
             resp->set_success(all_ok);
             resp->set_upserted_count(upserted);
             resp->set_deleted_count(deleted);
@@ -976,11 +1121,14 @@ private:
         }
 
         grpc::Status BatchRead(
-            grpc::ServerContext*      /*ctx*/,
+            grpc::ServerContext*      ctx,
             const BatchReadRequest*   req,
             BatchReadResponse*        resp
         ) override {
             return withRpcMetrics("BatchRead", [&]() -> grpc::Status {
+            AuthMiddleware::VerifiedIdentity identity;
+            const auto auth_status = authorizeDocument(ctx, "data:read", identity);
+            if (!auth_status.ok()) return auth_status;
             std::shared_ptr<TransactionManager::Transaction> active_txn;
             const auto txn_status = resolveActiveTransaction(req->transaction_id(), &active_txn);
             if (!txn_status.ok()) {
@@ -989,6 +1137,12 @@ private:
                 err->set_code(static_cast<int>(txn_status.error_code()));
                 err->set_message(txn_status.error_message());
                 return txn_status;
+            }
+            const auto tenant_status = checkTransactionTenant(identity, active_txn);
+            if (!tenant_status.ok()) return tenant_status;
+            if (!active_txn && !identity.tenant_id.empty()) {
+                return {grpc::StatusCode::FAILED_PRECONDITION,
+                        "Tenant document reads require an active tenant transaction"};
             }
 
             // Reject oversized key lists before allocating any per-item resources.
@@ -1009,8 +1163,14 @@ private:
                         body = std::move(*tx_body);
                         found = true;
                     }
-                } else if (tryResolveDocumentBody(req->collection(), key, &body)) {
-                    found = true;
+                } else {
+                    const auto read_status = resolveDocumentBody(req->collection(), key, body, found);
+                    if (!read_status.ok()) {
+                        resp->clear_documents();
+                        resp->clear_missing_keys();
+                        resp->set_success(false);
+                        return read_status;
+                    }
                 }
 
                 if (found) {
@@ -2151,6 +2311,7 @@ private:
     private:
         std::shared_ptr<RocksDBWrapper>              db_;
         std::shared_ptr<TransactionManager>          txn_mgr_;
+        std::shared_ptr<AuthMiddleware>              auth_;
         std::shared_ptr<themis::IQueryEngine>  aql_engine_;
         std::shared_ptr<themis::IVectorIndex>  vector_index_;
         std::chrono::steady_clock::time_point        start_time_;
@@ -2174,9 +2335,11 @@ private:
 
 ThemisDBGrpcService::ThemisDBGrpcService(
     std::shared_ptr<RocksDBWrapper>     db,
-    std::shared_ptr<TransactionManager> txn_mgr)
+    std::shared_ptr<TransactionManager> txn_mgr,
+    std::shared_ptr<AuthMiddleware> auth)
     : db_(std::move(db))
     , txn_mgr_(std::move(txn_mgr))
+    , auth_(std::move(auth))
 {
     buildImpl();
 }
@@ -2185,9 +2348,11 @@ ThemisDBGrpcService::ThemisDBGrpcService(
     std::shared_ptr<RocksDBWrapper>                  db,
     std::shared_ptr<TransactionManager>              txn_mgr,
     std::shared_ptr<themis::IQueryEngine>      aql_engine,
-    std::shared_ptr<themis::IVectorIndex>      vector_index)
+    std::shared_ptr<themis::IVectorIndex>      vector_index,
+    std::shared_ptr<AuthMiddleware> auth)
     : db_(std::move(db))
     , txn_mgr_(std::move(txn_mgr))
+    , auth_(std::move(auth))
     , aql_engine_(std::move(aql_engine))
     , vector_index_(std::move(vector_index))
 {
@@ -2200,7 +2365,7 @@ ThemisDBGrpcService::ThemisDBGrpcService(
  */
 void ThemisDBGrpcService::buildImpl() {
 #if THEMIS_HAS_API_GRPC
-    impl_ = std::make_unique<Impl>(db_, txn_mgr_, aql_engine_, vector_index_);
+    impl_ = std::make_unique<Impl>(db_, txn_mgr_, aql_engine_, vector_index_, auth_);
 #else
     // STUB/SIMULATION NOTE:
     // Purpose: Allow ThemisDBGrpcService to be constructed and linked without

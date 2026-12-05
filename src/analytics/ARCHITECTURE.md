@@ -302,16 +302,26 @@ This store is only the persistence core, not the complete lifecycle or
 transport-facing provider. The HTTP server now exposes an authenticated,
 tenant-scoped CRUD adapter over this store at `/api/v1/ml/artifacts`; the host
 derives tenant identity from the authorized token context and does not accept a
-caller-selected tenant. Request/response payloads use the existing
-`THEMIS_MAX_BODY_BYTES` bound, and list pages use
+caller-selected tenant. It also exposes compare-and-swap alias promotion and
+resolution at `/api/v1/ml/artifacts/{kind}/{model_id}/aliases/{alias}`. Alias
+metadata is a separate BaseEntity, and resolution returns digest-verified bytes
+for the exact target version without fallback. Request/response payloads use
+the existing `THEMIS_MAX_BODY_BYTES` bound, and list pages use
 `THEMIS_ANALYTICS_ARTIFACT_MAX_PAGE_SIZE` (default 100). Payload transfer is
 buffered, and the adapter accepts opaque bytes without model-format validation.
 Thus store state `ACTIVE` means retrievable and digest-verified, not validated
-or safe to load for inference. Per-tenant cardinality/total-byte quotas,
-lineage, aliases, automatic serving activation, AQL/Skill integration,
-retention, purge and recovery remain unimplemented. MCP integration is
-explicitly outside this work's scope; this change makes no claim about MCP
-authorization or artifact access.
+or automatically loaded into `ModelServingEngine`. Authenticated AQL provides
+pinned read-only inference, while `automl-artifact-inference` is caller-side
+Skill guidance only. Per-tenant cardinality/total-byte quotas, authoritative
+dataset lineage, automatic serving activation, retention, purge and recovery
+remain unimplemented. The store now persists internal tenant-scoped training
+run metadata as BaseEntity records and validates status transitions using
+`training::JobStatus`; it also lists runs in bounded, tenant-scoped pages. Each
+page has an independent RocksDB snapshot, and corrupt/storage outcomes discard
+partial results. Its dataset revision field is an opaque reference from a
+trusted internal caller only; no authoritative revision provider exists and
+HTTP run creation is not wired. MCP integration is explicitly outside this
+work's scope.
 
 The store keeps one BaseEntity per artifact in RocksDB rather than using
 `BlobStorageManager`; that first slice can commit the complete entity
@@ -348,12 +358,12 @@ HTTP owns management and model-payload transfer with explicit size/duration
 bounds. Streaming is a target only if the selected blob provider supports it;
 otherwise enforce a configured maximum and bounded buffering. MCP is outside
 the current artifact-lifecycle scope. Skills orchestrate authorized transports
-and do not provide authorization. AQL is limited to bounded, read-only inference using an
-authorized collection and pinned model version. It must not carry model bytes
-or mutate registry state inside query execution.
-Do not introduce a transport-specific registry or duplicate feature-schema
-validation in handlers. These are target boundaries only; no route/tool/query
-registration or durable lifecycle is claimed as implemented.
+and do not provide authorization. AQL is limited to bounded, read-only
+inference using an authorized collection and pinned model version. It must not
+carry model bytes or mutate registry state inside query execution. Do not
+introduce a transport-specific registry or duplicate feature-schema validation
+in handlers. The current AQL/Skill and HTTP alias slices are implemented but
+not yet build/test-verified; they do not complete the durable lifecycle.
 
 ## Fehlerpfade und Resilienz
 

@@ -49,6 +49,18 @@ Related issues: #7093, #7167
   `Rollback()` after cleanup succeeds. Durable reconciliation and
   process-restart recovery for an unknown decision remain open. Repeated
   retries can therefore remain unresolved.
+- `stageEntityPut()` and `stageEntityErase()` now stage a transactional CDC
+  outbox record in the same MVCC transaction as entity, OCC/history and
+  secondary-index writes. A commit publishes entity/index/outbox atomically;
+  rollback removes all staged effects. Post-commit relay remains a separate
+  at-least-once step and is not an exactly-once downstream guarantee.
+- `CrashRecoveryManager::logBegin()`, `logOperation()`, `logCommit()`, and
+  `logAbort()` now return checked publication status. A returned false means
+  the record was neither confirmed written nor synchronized; manager terminal
+  counters and completed-session publication must not proceed on that status.
+  WAL paths use `FlushFileBuffers()` on Windows and `fsync()` on POSIX when
+  `sync_on_write` is enabled. Recovery abort/checkpoint publication and failed
+  undo remain explicit failure states rather than success-shaped cleanup.
 - The direct value-returning `TransactionManager::begin()` path is not stored
   in the manager session map and still finalizes directly. It therefore does
   not share session counters or recovery-record publication; this path remains
@@ -108,7 +120,7 @@ Related issues: #7093, #7167
   rollback or release can partially remove newer savepoints before a later
   storage pop fails; the returned error is not success, and callers should
   abort the transaction rather than assume the requested target was completed.
-- `DistributedTransactionManager` uses participant callbacks (`onPrepare`, `onCommit`, `onAbort`) and the declared distributed-state enum. Remote participants require a non-empty endpoint and explicit Phase-1 PREPARE and Phase-2 decision transports before `beginDistributed()` admits the transaction; missing values fail with `std::invalid_argument`. A transaction admitted through the static RPC hooks retains those hook snapshots until the decision is completed, so clearing a hook affects only later admissions.
+- `DistributedTransactionManager` uses participant callbacks (`onPrepare`, `onCommit(txn_id, commit_timestamp_ns)`, `onAbort`) and the declared distributed-state enum. Remote participants require a non-empty endpoint and explicit Phase-1 PREPARE and Phase-2 decision transports before `beginDistributed()` admits the transaction; missing values fail with `std::invalid_argument`. A positive authoritative `commit_timestamp_provider` value is allocated once, persisted in the COMMIT decision WAL record, and passed unchanged to every local and remote Phase-2 callback and after restart. Missing, non-positive or throwing providers fail COMMIT closed before participant notification; because no COMMIT append began, a caller may still select durable ABORT. Once a configured-WAL COMMIT append starts, append/flush failure is ambiguous: Phase 2, ABORT, and timestamp replacement are blocked until complete WAL recovery. Restart may then select ABORT only if the complete replay proves no COMMIT was retained, or replay COMMIT with the retained exact timestamp. ABORT callbacks carry no COMMIT timestamp. A transaction admitted through the static RPC hooks retains those hook snapshots until the decision is completed, so clearing a hook affects only later admissions. No production `DistributedTransactionManager` construction currently supplies `commit_timestamp_provider`; deployments must wire an authoritative allocator before claiming positive DTM COMMIT E2E coverage. The generic core gRPC Phase-2 adapter cannot transport this timestamp and therefore rejects COMMIT.
 - A prepare vote can fail; commit/abort operations are not interchangeable.
 - `GlobalTransactionManager` and `DistributedTransactionManager` recovery use
   an atomic, bounded WAL-cache snapshot, not an on-disk replay. A missing

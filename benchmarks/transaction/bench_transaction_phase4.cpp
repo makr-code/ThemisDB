@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 
@@ -121,7 +122,12 @@ void publishOutcomeCounters(benchmark::State& state,
 class BenchMockParticipant : public IDistributedParticipantCallback {
 public:
     bool onPrepare(const std::string&, const std::set<std::string>&) override { return true; }
-    void onCommit(const std::string&) override {}
+    void onCommit(const std::string&, int64_t commit_timestamp_ns) override {
+        if (commit_timestamp_ns <= 0) {
+            throw std::invalid_argument(
+                "benchmark participant received a non-positive COMMIT timestamp");
+        }
+    }
     void onAbort(const std::string&) override {}
 };
 
@@ -275,6 +281,11 @@ public:
         cfg.prepare_timeout     = 5000ms;
         cfg.commit_timeout      = 5000ms;
         cfg.default_txn_timeout = 60s;
+        cfg.commit_timestamp_provider =
+            [this](const std::string&) -> std::optional<int64_t> {
+                return next_commit_timestamp_ns_.fetch_add(
+                    1, std::memory_order_relaxed);
+            };
 
         const auto unique_id = static_cast<unsigned long long>(
             std::chrono::steady_clock::now().time_since_epoch().count());
@@ -309,9 +320,10 @@ public:
     }
 
 protected:
-    std::unique_ptr<DistributedTransactionManager> mgr_;
-    std::filesystem::path wal_dir_;
+    std::atomic<int64_t> next_commit_timestamp_ns_{1};
     std::array<std::unique_ptr<BenchMockParticipant>, 3> participants_;
+    std::filesystem::path wal_dir_;
+    std::unique_ptr<DistributedTransactionManager> mgr_;
 
     std::vector<Participant> makeParticipants() {
         std::vector<Participant> ps = {};

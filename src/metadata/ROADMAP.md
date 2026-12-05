@@ -24,6 +24,11 @@
 
 Production metadata runtime exists across schema discovery, consistency tooling, lineage/export behavior, distributed metadata surfaces, and information-schema/statistics support.
 
+The unbound distributed catalog and metadata-adapter paths are
+[WR-08](../PROVIDER_CONSUMER_WIRING_GAPS.md#issue-backlog). Catalog/constraint
+and AQL bridge APIs do not become production services solely by compilation or
+focused test construction.
+
 ## In Progress
 
 - [x] **P0: Hold the cache lock through stale-cache reads**

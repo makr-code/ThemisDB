@@ -30,6 +30,12 @@ Human_Author: "unknown"
 ## Current Status
 The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL wire, gRPC, and GraphQL components. PostgreSQL wire is currently only an opt-in session implementation: the inspected host composition has no listener or `PostgresSession` construction, and its existing tests do not establish end-to-end database behavior; see [SVR-PG-01](#in-progress). Native MCP networking is opt-in and wired into `HttpServer` startup, but MCP is not production-ready and remains disabled by default until its security, cancellation, transport, and interoperability gates pass.
 
+Cross-module provider/consumer status is tracked centrally in
+[PROVIDER_CONSUMER_WIRING_GAPS.md](../PROVIDER_CONSUMER_WIRING_GAPS.md).
+The server-owned entries are `WR-01` through `WR-04`, `WR-07`, `WR-09`,
+`WR-10`, `WR-11`, and `WR-15`; they do not imply that a declaration or test
+target proves production wiring.
+
 **Wave Alignment (see root ROADMAP.md § Program Execution Model):**
 - **Wave A (Q3–Q4 2026):** HTTP timeout patterns, graceful-shutdown drain semantics, wire-protocol retry
 - **Wave A Exit Criteria:** Deterministic chaos evidence (timeout/shutdown) + fail-closed verification + release-critical CI GREEN
@@ -421,9 +427,13 @@ and storage closes exactly once.
   confirmed rollback 200 with absent persisted data and one abort count, and
   repeated rollback 409 without a duplicate count; the source is also extended
   to assert `rollback_outcome` and recovery-record exactly-once behavior.
-  Independent executions of the registered integration target on 2026-12-04
-  timed out after 120 seconds without test output; they do not establish which
-  cases ran or validate the current modified sources. This does not complete P0
+  The registered integration target is now scoped to the two isolated live
+  HTTP transaction cases via `--gtest_filter=IsolatedTransactionApiIntegrationTest.*`.
+  It passed on 2026-12-05 in 8.64 seconds and proves live TCP/HTTP begin/rollback
+  and aggregate rollback mapping for these cases. An earlier direct run of the
+  unfiltered 63-test executable completed with 57 passes and six failures outside
+  transaction rollback. It does not prove the unrelated query/index/graph cases.
+  This does not complete P0
   or test every outcome at live ingress:
   commit outcome distinctions and deterministic storage cleanup-failure
   evidence remain open. See the transaction task for the unregistered

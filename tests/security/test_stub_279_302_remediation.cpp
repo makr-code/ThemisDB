@@ -63,7 +63,7 @@ public:
         return policy_ == Policy::ALWAYS_COMMIT;
     }
 
-    void onCommit(const std::string& txn_id) override {
+    void onCommit(const std::string& txn_id, int64_t) override {
         std::lock_guard<std::mutex> lk(mu_);
         last_commit_txn_ = txn_id;
         ++commit_count_;
@@ -126,7 +126,8 @@ TEST_F(DistributedTransactionManagerStub279Test, AllowConstructionWithPhase2Tran
         return true;
     };
     
-    cfg.phase2_rpc_fn = [](const std::string&, const std::string&, bool) {
+    cfg.phase2_rpc_fn = [](const std::string&, const std::string&, bool,
+                            std::optional<int64_t>) {
         // Phase-2 delivery function
     };
 
@@ -164,7 +165,8 @@ TEST_F(DistributedTransactionManagerStub279Test, AllowConstructionWithRemotePhas
     auto cfg = createBaseConfig();
     
     cfg.remote_phase2_dispatch = [](const std::string&, const std::string&,
-                                     const std::string&, bool) {
+                                     const std::string&, bool,
+                                     std::optional<int64_t>) {
         return true;
     };
     
@@ -220,7 +222,8 @@ TEST_F(DistributedTransactionManagerStub279Test, BeginDistributedSucceedsWithRem
     auto cfg = createBaseConfig();
     
     // Configure Phase-2 bridge
-    cfg.phase2_rpc_fn = [](const std::string&, const std::string&, bool) {
+    cfg.phase2_rpc_fn = [](const std::string&, const std::string&, bool,
+                            std::optional<int64_t>) {
         // Phase-2 delivery function
     };
     

@@ -103,32 +103,52 @@ public:
         RecoveredTransactions& result,
         const themis::sharding::WALEntry& entry
     ) {
+        if (entry.type == themis::sharding::WALEntryType::CHECKPOINT) {
+            return;
+        }
+        if (entry.type != themis::sharding::WALEntryType::BEGIN_TX &&
+            entry.type != themis::sharding::WALEntryType::PREPARE_TX &&
+            entry.type != themis::sharding::WALEntryType::COMMIT_TX &&
+            entry.type != themis::sharding::WALEntryType::ABORT_TX) {
+            throw std::runtime_error(
+                "unsupported 2PC WAL recovery entry type " +
+                std::to_string(static_cast<unsigned>(entry.type)));
+        }
         const std::string& txn_id = entry.transaction_id;
         if (txn_id.empty()) {
             return;
         }
 
-        auto& rec = result[txn_id];
-        rec.transaction_id = txn_id;
-
         switch (entry.type) {
-        case themis::sharding::WALEntryType::BEGIN_TX:
-            applyBegin(rec, entry.data);
-            break;
+        case themis::sharding::WALEntryType::BEGIN_TX: {
+                auto& rec = result[txn_id];
+                rec.transaction_id = txn_id;
+                applyBegin(rec, entry.data);
+                break;
+            }
 
-        case themis::sharding::WALEntryType::PREPARE_TX:
-            mergeParticipants(rec, entry.data, "participants");
-            rec.has_decision = false;
-            rec.completed = false;
-            break;
+        case themis::sharding::WALEntryType::PREPARE_TX: {
+                auto& rec = result[txn_id];
+                rec.transaction_id = txn_id;
+                mergeParticipants(rec, entry.data, "participants");
+                rec.has_decision = false;
+                rec.completed = false;
+                break;
+            }
 
-        case themis::sharding::WALEntryType::COMMIT_TX:
-            applyDecisionOrComplete(rec, entry.data, true);
-            break;
+        case themis::sharding::WALEntryType::COMMIT_TX: {
+                auto& rec = result[txn_id];
+                rec.transaction_id = txn_id;
+                applyDecisionOrComplete(rec, entry.data, true);
+                break;
+            }
 
-        case themis::sharding::WALEntryType::ABORT_TX:
-            applyDecisionOrComplete(rec, entry.data, false);
-            break;
+        case themis::sharding::WALEntryType::ABORT_TX: {
+                auto& rec = result[txn_id];
+                rec.transaction_id = txn_id;
+                applyDecisionOrComplete(rec, entry.data, false);
+                break;
+            }
 
         default:
             break;
@@ -141,9 +161,9 @@ public:
      *        corruption before invoking recovery.
      * @return Recovered transaction states; an empty input produces an empty map.
      * @note Malformed non-null decision timestamps throw. Entries without a
-     *       transaction ID are ignored. Unsupported entry types with a
-     *       transaction ID leave a default recovered record and do not change
-     *       its 2PC state.
+     *       transaction ID are ignored only after the entry type is accepted.
+     *       CHECKPOINT records are an explicit no-op. Other foreign entry types
+     *       are rejected instead of creating default state.
      */
     [[nodiscard]] static std::map<std::string, RecoveredTwoPhaseCommitTransaction>
     reconstruct(const std::vector<themis::sharding::WALEntry>& entries) {

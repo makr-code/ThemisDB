@@ -19,6 +19,7 @@ Status: Active
 
 ## Curated module contexts
 
+- [Provider/Consumer Wiring Gaps](../../src/PROVIDER_CONSUMER_WIRING_GAPS.md) — 16 source-backed cross-module wiring gaps with issue-ready acceptance packets.
 - [AQL module context](AQL.md) — assistance API boundaries, validation behavior, and test/benchmark registration.
 - [Graph module context](GRAPH.md) — graph execution boundaries, RotatE evidence, focused tests, and archived artifacts.
 - [Ethics AI module context](ETHICS_AI.md) — in-tree API/runtime boundaries, LDM helper limits, test/benchmark registration, and canonical plugin source boundary.

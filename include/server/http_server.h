@@ -443,6 +443,16 @@ public:
         return concerns_;
     }
 
+    /**
+     * @brief Share the configured application validator with trusted transport adapters.
+     * @return Shared middleware owner; adapters must validate credentials and scopes
+     *         themselves, and must fail closed when authentication is disabled.
+     * @note Call after construction and before publishing transport listeners.
+     */
+    [[nodiscard]] std::shared_ptr<themis::AuthMiddleware> getAuthMiddleware() const {
+        return auth_;
+    }
+
     std::shared_ptr<themis::utils::AuditLogger> getAuditLogger() const {
         return audit_logger_;
     }

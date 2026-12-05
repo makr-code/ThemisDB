@@ -128,8 +128,7 @@ public:
         std::function<std::optional<int64_t>(const std::string&)> timestamp,
         bool require_timestamp)
         : delegate_(std::move(delegate)), client_(rpc), timestamp_(std::move(timestamp)),
-          require_timestamp_(require_timestamp),
-          in_process_endpoint_(isTestEndpoint(rpc.endpoint)) {
+          require_timestamp_(require_timestamp) {
         if (isTestEndpoint(rpc.endpoint) && handler) {
             client_.setInProcessResponseHandler(handler);
         }
@@ -142,11 +141,6 @@ public:
     bool onCommit(const std::string& id) override {
         const auto timestamp = timestamp_(id);
         if (timestamp) {
-            if (!in_process_endpoint_) {
-                THEMIS_ERROR("2PC COMMIT {} cannot be sent: shard gRPC does not carry "
-                             "the durable decision timestamp", id);
-                return false;
-            }
             return *timestamp > 0 && client_.commit(id, *timestamp);
         }
         return !require_timestamp_ && delegate_->onCommit(id);
@@ -156,15 +150,17 @@ public:
         const std::string& coordinator_id) override {
         const auto timestamp = timestamp_(id);
         if (timestamp) {
-            if (!in_process_endpoint_) {
-                THEMIS_ERROR("2PC COMMIT {} cannot be sent: shard gRPC does not carry "
-                             "the durable decision timestamp", id);
-                return false;
-            }
             return *timestamp > 0 && client_.commit(id, *timestamp, coordinator_id);
         }
         return !require_timestamp_ &&
                delegate_->onCommitFromCoordinator(id, coordinator_id);
+    }
+    bool onCommitFromCoordinator(
+        const std::string& id,
+        const std::string& coordinator_id,
+        int64_t commit_timestamp_ns) override {
+        return commit_timestamp_ns > 0 &&
+               client_.commit(id, commit_timestamp_ns, coordinator_id);
     }
     bool onAbort(const std::string& id) override { return delegate_->onAbort(id); }
     bool onAbortFromCoordinator(
@@ -179,7 +175,6 @@ private:
     ShardRPCClient client_;
     std::function<std::optional<int64_t>(const std::string&)> timestamp_;
     bool require_timestamp_;
-    bool in_process_endpoint_;
 };
 
 class PhaseTimeoutParticipantAdapter final : public ShardRPCServer::RequestHandler {
@@ -210,6 +205,14 @@ public:
         const std::string& transaction_id,
         const std::string& coordinator_id) override {
         return commit_->onCommitFromCoordinator(transaction_id, coordinator_id);
+    }
+
+    bool onCommitFromCoordinator(
+        const std::string& transaction_id,
+        const std::string& coordinator_id,
+        int64_t commit_timestamp_ns) override {
+        return commit_->onCommitFromCoordinator(
+            transaction_id, coordinator_id, commit_timestamp_ns);
     }
 
     bool onAbort(const std::string& transaction_id) override {
@@ -575,7 +578,6 @@ CoordinatorTxnOutcome TwoPhaseCommitCoordinator::execute(
                     coordinator_id_, transaction_id);
         return outcome;
     }
-
     bool resume_prepared = false;
     {
         std::lock_guard<std::timed_mutex> lock(mutex_);
@@ -622,6 +624,13 @@ CoordinatorTxnOutcome TwoPhaseCommitCoordinator::execute(
                 }
             }
             resume_prepared = true;
+        }
+        if (!abort_only && !prepare_only &&
+            !config_.commit_timestamp_provider) {
+            outcome.result = CoordinatorTxnResult::FAILURE;
+            outcome.reason =
+                "authoritative commit timestamp provider is unavailable";
+            return outcome;
         }
         if (!active_drivers_.insert(transaction_id).second) {
             outcome.reason = "transaction already has an active protocol driver";
@@ -814,8 +823,30 @@ CoordinatorTxnOutcome TwoPhaseCommitCoordinator::execute(
                 {"decision", do_commit ? "commit" : "abort"}
             };
             std::optional<int64_t> commit_timestamp;
-            if (do_commit && config_.commit_timestamp_provider) {
-                commit_timestamp = config_.commit_timestamp_provider(transaction_id);
+            if (do_commit) {
+                if (!config_.commit_timestamp_provider) {
+                    THEMIS_ERROR(
+                        "2PC coordinator [{}] COMMIT {} rejected: "
+                        "authoritative timestamp provider is unavailable",
+                        coordinator_id_, transaction_id);
+                    return false;
+                }
+                try {
+                    commit_timestamp =
+                        config_.commit_timestamp_provider(transaction_id);
+                } catch (const std::exception& error) {
+                    THEMIS_ERROR(
+                        "2PC coordinator [{}] COMMIT timestamp allocation failed "
+                        "for txn {}: {}",
+                        coordinator_id_, transaction_id, error.what());
+                    return false;
+                } catch (...) {
+                    THEMIS_ERROR(
+                        "2PC coordinator [{}] COMMIT timestamp allocation failed "
+                        "for txn {}",
+                        coordinator_id_, transaction_id);
+                    return false;
+                }
                 if (!commit_timestamp || *commit_timestamp <= 0) {
                     return false;
                 }
@@ -1124,18 +1155,21 @@ CoordinatorTxnOutcome TwoPhaseCommitCoordinator::commitPreparedForAdapter(
     const std::string& transaction_id) {
     CoordinatorTxnOutcome outcome;
     outcome.transaction_id = transaction_id;
+    if (!config_.commit_timestamp_provider) {
+        outcome.reason =
+            "authoritative commit timestamp provider is unavailable";
+        return outcome;
+    }
     std::optional<int64_t> commit_timestamp;
-    if (config_.commit_timestamp_provider) {
-        try {
-            commit_timestamp = config_.commit_timestamp_provider(transaction_id);
-        } catch (...) {
-            outcome.reason = "failed to allocate canonical commit timestamp";
-            return outcome;
-        }
-        if (!commit_timestamp || *commit_timestamp <= 0) {
-            outcome.reason = "canonical commit timestamp is unavailable";
-            return outcome;
-        }
+    try {
+        commit_timestamp = config_.commit_timestamp_provider(transaction_id);
+    } catch (...) {
+        outcome.reason = "failed to allocate canonical commit timestamp";
+        return outcome;
+    }
+    if (!commit_timestamp || *commit_timestamp <= 0) {
+        outcome.reason = "canonical commit timestamp is unavailable";
+        return outcome;
     }
     {
         std::lock_guard<std::timed_mutex> lock(mutex_);
@@ -2020,8 +2054,14 @@ bool TwoPhaseCommitCoordinator::runPhase2(CoordinatorTxnRecord& rec, bool do_com
         try {
             bool acknowledged = false;
             if (do_commit) {
-                acknowledged = participant->onCommitFromCoordinator(
-                    rec.transaction_id, coordinator_id_);
+                if (rec.commit_timestamp_ns) {
+                    acknowledged = participant->onCommitFromCoordinator(
+                        rec.transaction_id, coordinator_id_,
+                        *rec.commit_timestamp_ns);
+                } else {
+                    acknowledged = participant->onCommitFromCoordinator(
+                        rec.transaction_id, coordinator_id_);
+                }
             } else {
                 acknowledged = participant->onAbortFromCoordinator(
                     rec.transaction_id, coordinator_id_);

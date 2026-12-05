@@ -38,6 +38,13 @@ public:
         commit_count++;
         return true;
     }
+    bool onCommitFromCoordinator(
+        [[maybe_unused]] const std::string& transaction_id,
+        const std::string& coordinator_shard_id,
+        int64_t commit_timestamp_ns) override {
+        return commit_timestamp_ns > 0 &&
+               onCommitFromCoordinator(transaction_id, coordinator_shard_id);
+    }
     
     bool onAbort([[maybe_unused]] const std::string& transaction_id) override {
         abort_count++;

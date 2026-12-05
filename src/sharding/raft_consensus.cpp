@@ -29,6 +29,26 @@ struct VoterHealthCount {
     bool local_present = false;
 };
 
+bool prefixesOverlap(const std::string& left, const std::string& right) {
+    return left.starts_with(right) || right.starts_with(left);
+}
+
+void validateNonOverlappingPrefixes(
+    const std::vector<std::string>& prefixes, const char* description) {
+    for (size_t i = 0; i < prefixes.size(); ++i) {
+        if (prefixes[i].empty()) {
+            throw std::invalid_argument(
+                std::string(description) + " cannot contain an empty prefix");
+        }
+        for (size_t j = 0; j < i; ++j) {
+            if (prefixesOverlap(prefixes[i], prefixes[j])) {
+                throw std::invalid_argument(
+                    std::string(description) + " contains duplicate or overlapping prefixes");
+            }
+        }
+    }
+}
+
 // The caller holds replica_mutex_. RaftState validates membership at construction
 // and does not permit replacing it during the lifetime of the instance.
 VoterHealthCount countVoterHealth(
@@ -63,6 +83,9 @@ VoterHealthCount countVoterHealth(
 
 RaftConsensus::RaftConsensus(const Config& config)
     : config_(config), raft_state_(config.raft_config) {
+    validateNonOverlappingPrefixes(
+        config_.delegated_command_prefixes, "delegated command prefixes");
+    delegated_command_prefixes_ = config_.delegated_command_prefixes;
     initializeReplicaStates();
     partition_status_.is_partitioned = false;
     partition_status_.has_quorum = true;
@@ -205,7 +228,6 @@ std::optional<uint64_t> RaftConsensus::proposeWithIndex(const std::string& comma
 std::optional<uint64_t> RaftConsensus::proposeWithIndexAdmitted(
     const std::string& command) {
     ReplicationCallback cb;
-    CommittedEntriesCallback apply_committed_entries;
     AppendEntriesRequest request;
     LogEntry captured_entry;
     {
@@ -219,7 +241,6 @@ std::optional<uint64_t> RaftConsensus::proposeWithIndexAdmitted(
             return std::nullopt;
         }
         cb = replication_callback_;
-        apply_committed_entries = committed_entries_callback_;
         if (raft_state_.getClusterMembers().size() > 1 && !cb) {
             return std::nullopt;
         }
@@ -304,32 +325,13 @@ std::optional<uint64_t> RaftConsensus::proposeWithIndexAdmitted(
         }
     }
 
-    if (apply_committed_entries) {
-        std::string apply_error;
-        try {
-            if (!apply_committed_entries(raft_state_.getLog(), apply_error)) {
-                THEMIS_ERROR(
-                    "[RaftConsensus] proposal {} committed but local application failed: {}",
-                    captured_entry.index,
-                    apply_error.empty() ? "callback reported failure without a diagnostic"
-                                        : apply_error);
-                latchLocalFailure();
-                return std::nullopt;
-            }
-        } catch (const std::exception& error) {
-            THEMIS_ERROR(
-                "[RaftConsensus] proposal {} committed but local application threw: {}",
-                captured_entry.index, error.what());
-            latchLocalFailure();
-            return std::nullopt;
-        } catch (...) {
-            THEMIS_ERROR(
-                "[RaftConsensus] proposal {} committed but local application threw an "
-                "unknown exception",
-                captured_entry.index);
-            latchLocalFailure();
-            return std::nullopt;
-        }
+    std::string apply_error;
+    if (!dispatchCommittedEntries(raft_state_.getLog(), apply_error)) {
+        THEMIS_ERROR(
+            "[RaftConsensus] proposal {} committed but local application failed: {}",
+            captured_entry.index, apply_error);
+        latchLocalFailure();
+        return std::nullopt;
     }
 
     std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
@@ -337,6 +339,336 @@ std::optional<uint64_t> RaftConsensus::proposeWithIndexAdmitted(
     return failure_read_only_.load() || raft_state_.hasLocalBlock()
         ? std::nullopt
         : std::optional<uint64_t>{captured_entry.index};
+}
+
+bool RaftConsensus::dispatchCommittedEntries(
+    const RaftLog& log, std::string& error) {
+    error.clear();
+    CommittedEntriesCallback primary;
+    std::vector<std::pair<std::string, RegisteredCommittedEntriesConsumer>> consumers;
+    std::vector<std::string> delegated_prefixes;
+    {
+        std::lock_guard<std::mutex> lock(committed_callbacks_mutex_);
+        primary = committed_entries_callback_;
+        delegated_prefixes = delegated_command_prefixes_;
+        consumers.reserve(committed_entry_consumers_.size());
+        for (const auto& consumer : committed_entry_consumers_) {
+            consumers.emplace_back(consumer.first, consumer.second);
+        }
+    }
+
+    if (!delegated_prefixes.empty()) {
+        const auto commit_index = log.getCommitIndexChecked();
+        if (!commit_index) {
+            error = "unable to read commit index while validating delegated commands";
+            return false;
+        }
+        const uint64_t snapshot_index = log.getSnapshotIndex();
+        const uint64_t snapshot_term = log.getSnapshotTerm();
+        if (snapshot_index != 0 &&
+            !consumers.empty()) {
+            std::lock_guard<std::mutex> lock(committed_callbacks_mutex_);
+            if (!restored_consumer_snapshot_boundary_ ||
+                restored_consumer_snapshot_boundary_->first != snapshot_index ||
+                restored_consumer_snapshot_boundary_->second != snapshot_term) {
+                error = "named consumer snapshot restoration is not complete for "
+                        "the installed Raft boundary";
+                return false;
+            }
+        }
+        if (*commit_index < snapshot_index) {
+            error = "Raft commit index is behind the installed snapshot boundary";
+            return false;
+        }
+
+        if (snapshot_index < std::numeric_limits<uint64_t>::max()) {
+            for (uint64_t index = snapshot_index + 1;
+             index <= *commit_index; ++index) {
+            const auto entry = log.getEntry(index);
+            if (!entry || entry->index != index) {
+                error = "committed entry is unavailable while validating delegated commands";
+                return false;
+                }
+            for (const auto& prefix : delegated_prefixes) {
+                if (!entry->command.starts_with(prefix)) {
+                    continue;
+                }
+                const bool has_owner = std::any_of(
+                    consumers.begin(), consumers.end(),
+                    [&](const auto& consumer) {
+                        return std::find(
+                                   consumer.second.command_prefixes.begin(),
+                                   consumer.second.command_prefixes.end(),
+                                   prefix) != consumer.second.command_prefixes.end();
+                    });
+                if (!has_owner) {
+                    error = "committed command at index " +
+                        std::to_string(index) + " uses delegated prefix '" +
+                        prefix + "' with no registered consumer";
+                    return false;
+                }
+            }
+            if (index == std::numeric_limits<uint64_t>::max()) {
+                break;
+            }
+            }
+        }
+    }
+
+    const auto invoke = [&log, &error](
+                            const CommittedEntriesCallback& callback,
+                            const std::string& name) {
+        std::string cause;
+        try {
+            if (callback(log, cause)) {
+                return true;
+            }
+            if (cause.empty()) {
+                cause = "callback reported failure without a diagnostic";
+            }
+        } catch (const std::exception& exception) {
+            cause = exception.what();
+        } catch (...) {
+            cause = "callback threw an unknown exception";
+        }
+        error = name + ": " + cause;
+        return false;
+    };
+
+    if (primary && !invoke(primary, "primary committed-entry callback")) {
+        return false;
+    }
+    for (const auto& consumer : consumers) {
+        if (!invoke(consumer.second.callback,
+                    "committed-entry consumer '" + consumer.first + "'")) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool RaftConsensus::addCommittedEntriesConsumer(
+    CommittedEntriesConsumer consumer) {
+    const auto is_alphanumeric = [](char value) {
+        return (value >= 'a' && value <= 'z') ||
+               (value >= 'A' && value <= 'Z') ||
+               (value >= '0' && value <= '9');
+    };
+    if (consumer.name.empty() || !is_alphanumeric(consumer.name.front()) ||
+        !std::all_of(consumer.name.begin(), consumer.name.end(), [&](char value) {
+            return is_alphanumeric(value) || value == '.' ||
+                   value == '_' || value == '-';
+        }) || !consumer.callback || consumer.command_prefixes.empty() ||
+        consumer.snapshot_extension_name.empty() ||
+        consumer.snapshot_extension_name.size() > 128 ||
+        !consumer.capture_snapshot || !consumer.restore_snapshot) {
+        throw std::invalid_argument(
+            "committed-entry consumer requires valid apply and snapshot contracts");
+    }
+    validateNonOverlappingPrefixes(
+        consumer.command_prefixes, "committed-entry consumer prefixes");
+
+    std::lock_guard<std::mutex> lock(committed_callbacks_mutex_);
+    if (committed_entry_consumers_.contains(consumer.name)) {
+        return false;
+    }
+    for (const auto& prefix : consumer.command_prefixes) {
+        if (std::find(delegated_command_prefixes_.begin(),
+                      delegated_command_prefixes_.end(), prefix) ==
+            delegated_command_prefixes_.end()) {
+            throw std::invalid_argument(
+                "consumer prefix is not reserved as a delegated command prefix");
+        }
+    }
+    for (const auto& existing : committed_entry_consumers_) {
+        if (existing.second.snapshot_extension_name ==
+            consumer.snapshot_extension_name) {
+            throw std::invalid_argument(
+                "committed-entry consumer snapshot extension names must be unique");
+        }
+        for (const auto& prefix : consumer.command_prefixes) {
+            for (const auto& existing_prefix : existing.second.command_prefixes) {
+                if (prefixesOverlap(prefix, existing_prefix)) {
+                    throw std::invalid_argument(
+                        "committed-entry consumer prefixes overlap");
+                }
+            }
+        }
+    }
+    const auto inserted = committed_entry_consumers_.emplace(
+        consumer.name,
+        RegisteredCommittedEntriesConsumer{
+            std::move(consumer.command_prefixes),
+            std::move(consumer.callback),
+            std::move(consumer.snapshot_extension_name),
+            std::move(consumer.capture_snapshot),
+            std::move(consumer.restore_snapshot)}).second;
+    if (inserted) {
+        restored_consumer_snapshot_boundary_.reset();
+        refreshCommittedCallbackBridgeLocked();
+    }
+    return inserted;
+}
+
+RaftSnapshotExtensions
+RaftConsensus::captureCommittedEntryConsumerSnapshotExtensions(
+    uint64_t snapshot_index, uint64_t snapshot_term) const {
+    const auto& log = raft_state_.getLog();
+    const auto committed_index = log.getCommitIndexChecked();
+    if (snapshot_index == 0 || !committed_index ||
+        snapshot_index > *committed_index) {
+        throw std::invalid_argument(
+            "consumer snapshot boundary must be a positive committed Raft index");
+    }
+    const auto current_snapshot_index = log.getSnapshotIndex();
+    const auto current_snapshot_term = log.getSnapshotTerm();
+    if (snapshot_index == current_snapshot_index) {
+        if (snapshot_term != current_snapshot_term) {
+            throw std::runtime_error(
+                "consumer snapshot term does not match the installed Raft anchor");
+        }
+    } else {
+        const auto boundary = log.getEntry(snapshot_index);
+        if (!boundary || boundary->index != snapshot_index ||
+            boundary->term != snapshot_term) {
+            throw std::runtime_error(
+                "consumer snapshot boundary does not match the committed Raft log");
+        }
+    }
+
+    std::vector<std::pair<std::string, RegisteredCommittedEntriesConsumer>>
+        consumers;
+    {
+        std::lock_guard<std::mutex> lock(committed_callbacks_mutex_);
+        consumers.reserve(committed_entry_consumers_.size());
+        for (const auto& consumer : committed_entry_consumers_) {
+            consumers.emplace_back(consumer.first, consumer.second);
+        }
+    }
+
+    RaftSnapshotExtensions extensions;
+    for (const auto& consumer_entry : consumers) {
+        const auto& consumer = consumer_entry.second;
+        auto data = consumer.capture_snapshot(snapshot_index, snapshot_term);
+        if (!extensions.emplace(consumer.snapshot_extension_name,
+                                std::move(data)).second) {
+            throw std::runtime_error(
+                "duplicate committed-entry consumer snapshot extension name");
+        }
+        const auto current_commit = log.getCommitIndexChecked();
+        if (!current_commit || *current_commit < snapshot_index) {
+            throw std::runtime_error(
+                "consumer snapshot boundary ceased to be committed during capture");
+        }
+    }
+    const auto final_commit = log.getCommitIndexChecked();
+    const auto final_anchor_index = log.getSnapshotIndex();
+    const auto final_anchor_term = log.getSnapshotTerm();
+    const auto final_entry = snapshot_index == final_anchor_index
+        ? std::optional<LogEntry>{}
+        : log.getEntry(snapshot_index);
+    const bool boundary_still_matches =
+        final_commit && *final_commit >= snapshot_index &&
+        ((snapshot_index == final_anchor_index &&
+          snapshot_term == final_anchor_term) ||
+         (final_entry && final_entry->index == snapshot_index &&
+          final_entry->term == snapshot_term));
+    if (!boundary_still_matches) {
+        throw std::runtime_error(
+            "consumer snapshot boundary changed during extension capture");
+    }
+    return extensions;
+}
+
+RaftSnapshot RaftConsensus::restoreCommittedEntryConsumerSnapshot(
+    const RaftSnapshotManager& snapshot_manager) {
+    const auto& log = raft_state_.getLog();
+    const auto anchor_index = log.getSnapshotIndex();
+    const auto anchor_term = log.getSnapshotTerm();
+    if (anchor_index == 0 || log.getCommitIndex() < anchor_index) {
+        throw std::runtime_error(
+            "consumer snapshot restoration requires a nonzero committed Raft anchor");
+    }
+    auto snapshot = snapshot_manager.loadSnapshot(anchor_index);
+    if (!snapshot ||
+        snapshot->snapshot_index != anchor_index ||
+        snapshot->snapshot_term != anchor_term) {
+        throw std::runtime_error(
+            "persisted consumer snapshot does not match the installed Raft anchor");
+    }
+
+    std::vector<std::pair<std::string, RegisteredCommittedEntriesConsumer>>
+        consumers;
+    {
+        std::lock_guard<std::mutex> lock(committed_callbacks_mutex_);
+        restored_consumer_snapshot_boundary_.reset();
+        consumers.reserve(committed_entry_consumers_.size());
+        for (const auto& consumer : committed_entry_consumers_) {
+            consumers.emplace_back(consumer.first, consumer.second);
+        }
+    }
+
+    for (const auto& [consumer_name, consumer] : consumers) {
+        if (!snapshot->extensions.contains(consumer.snapshot_extension_name)) {
+            throw std::runtime_error(
+                "Raft snapshot is missing consumer extension '" +
+                consumer.snapshot_extension_name + "' for '" + consumer_name + "'");
+        }
+    }
+
+    for (const auto& [consumer_name, consumer] : consumers) {
+        const auto extension =
+            snapshot->extensions.find(consumer.snapshot_extension_name);
+        try {
+            consumer.restore_snapshot(*snapshot, extension->second);
+        } catch (const std::exception& error) {
+            throw std::runtime_error(
+                "consumer snapshot restore failed for '" + consumer_name +
+                "': " + error.what());
+        } catch (...) {
+            throw std::runtime_error(
+                "consumer snapshot restore failed for '" + consumer_name +
+                "' with an unknown exception");
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(committed_callbacks_mutex_);
+        restored_consumer_snapshot_boundary_ =
+            std::make_pair(snapshot->snapshot_index, snapshot->snapshot_term);
+    }
+    return std::move(*snapshot);
+}
+
+bool RaftConsensus::removeCommittedEntriesConsumer(const std::string& name) {
+    std::lock_guard<std::mutex> lock(committed_callbacks_mutex_);
+    const bool removed = committed_entry_consumers_.erase(name) != 0;
+    if (removed) {
+        refreshCommittedCallbackBridgeLocked();
+    }
+    return removed;
+}
+
+bool RaftConsensus::replayCommittedEntries(std::string& error) {
+    return dispatchCommittedEntries(raft_state_.getLog(), error);
+}
+
+void RaftConsensus::setCommittedEntriesCallback(
+    CommittedEntriesCallback callback) {
+    std::lock_guard<std::mutex> lock(committed_callbacks_mutex_);
+    committed_entries_callback_ = std::move(callback);
+    refreshCommittedCallbackBridgeLocked();
+}
+
+void RaftConsensus::refreshCommittedCallbackBridgeLocked() {
+    if (!committed_entries_callback_ && committed_entry_consumers_.empty() &&
+        delegated_command_prefixes_.empty()) {
+        raft_state_.setCommittedEntriesCallback({});
+        return;
+    }
+    raft_state_.setCommittedEntriesCallback(
+        [this](const RaftLog& log, std::string& error) {
+            return dispatchCommittedEntries(log, error);
+        });
 }
 
 bool RaftConsensus::isLeader() const {
@@ -427,13 +759,6 @@ void RaftConsensus::setVoteRequestCallback(VoteRequestCallback callback) {
 void RaftConsensus::setHeartbeatCallback(HeartbeatCallback callback) {
     std::lock_guard<std::mutex> lock(replica_mutex_);
     heartbeat_callback_ = callback;
-}
-
-void RaftConsensus::setCommittedEntriesCallback(
-    CommittedEntriesCallback callback) {
-    std::lock_guard<std::mutex> lock(replica_mutex_);
-    committed_entries_callback_ = callback;
-    raft_state_.setCommittedEntriesCallback(std::move(callback));
 }
 
 void RaftConsensus::receiveHeartbeat(const Heartbeat& heartbeat) {

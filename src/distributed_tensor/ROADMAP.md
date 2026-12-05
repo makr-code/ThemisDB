@@ -46,11 +46,16 @@ on 2026-11-24. This fixture path does not exercise production host
 configuration or a distributed-tensor soak.
 A versioned principal/shard/artifact RocksDB mapping
 and opt-in `main_server.cpp` startup are now implemented in source. A local
-single-shard publisher persists a remote-readable manifest record; callers can
-fetch it through mTLS when they already have a trusted artifact ID. An opt-in
+single-shard publisher atomically persists the payload fragment, local manifest
+record and remote-readable manifest record; callers can fetch it through mTLS
+when they already have a trusted artifact ID. A durable revoke contract now
+stops local/mTLS reads for the projection and manifest IDs, without cluster-wide
+propagation or consumer-held-copy revocation. An opt-in
 `main_server.cpp` startup publisher now loads and validates one configured
 tenant's adapter records, builds the fingerprint graph, and publishes one
 configured query projection when the ShardRPC adapter target is linked. The
+source snapshot is recorded as an explicit operator label; no exact source
+revision is inferred. The
 server link is independent of test-target registration, so production wiring
 does not disappear when focused sharding tests are disabled.
 Continuous producer updates, discovery and freshness remain open. A versioned adapter-similarity graph
@@ -317,7 +322,7 @@ are not established module capabilities.
 
 | Area | Source evidence | Gap and consequence |
 |---|---|---|
-| Application and API | `include/distributed_tensor/distributed_planner.h` exposes summary-first planning and an injectable `IFragmentFetcher`; `ShardRPCFragmentFetcher` supplies manifest-verifying gRPC/mTLS transport. `GraphSummaryProjectionCodec` accepts only the versioned adapter-similarity payload and the planner requires graph-backed evidence. `ShardArtifactFragmentStore` maps `(principal_id, shard_id, artifact_id)` into a versioned RocksDB keyspace. `main_server.cpp` can serve fragments and, when explicitly enabled and linked, publish one validated tenant adapter snapshot at startup. `TensorTrainingCoordinator` invokes worker callbacks in-process (`tensor_training_coordinator.cc`). | Startup publication is one-shot and configuration-driven; it does not refresh on later writes. Trusted artifact discovery, revocation, freshness, multi-shard publication and distributed manifest consensus remain open. The mapping is not a `TensorNetworkStorageEngine` field mapping; arbitrary tensor bytes are not projectable. Focused fixture and minimal-profile smoke evidence is limited as described above; production configuration remains unverified. |
+| Application and API | `include/distributed_tensor/distributed_planner.h` exposes summary-first planning and an injectable `IFragmentFetcher`; `ShardRPCFragmentFetcher` supplies manifest-verifying gRPC/mTLS transport. `GraphSummaryProjectionCodec` accepts only the versioned adapter-similarity payload and the planner requires graph-backed evidence. `ShardArtifactFragmentStore` maps `(principal_id, shard_id, artifact_id)` into a versioned RocksDB keyspace and supports atomic publication batches plus durable local/mTLS revocation. `main_server.cpp` can serve fragments and, when explicitly enabled and linked, publish one validated tenant adapter snapshot at startup. `TensorTrainingCoordinator` invokes worker callbacks in-process (`tensor_training_coordinator.cc`). | Startup publication is one-shot and configuration-driven; it does not refresh on later writes. Trusted artifact discovery, freshness, exact backend snapshot consistency, cluster-wide revocation propagation, multi-shard publication and distributed manifest consensus remain open. The mapping is not a `TensorNetworkStorageEngine` field mapping; arbitrary tensor bytes are not projectable. Focused fixture and minimal-profile smoke evidence is limited as described above; production configuration remains unverified. |
 | Integrity and security | The active target includes `src/distributed_tensor/integrity_verification.cc`, which now uses OpenSSL EVP SHA-256 conditionally and fails closed without it. The nested implementation remains outside the target. See `CMakeLists.txt` and `SECURITY.md`. | Hashing does not authenticate a producer; the manifest's separate `compute_manifest_hash()` remains non-cryptographic. New code/tests are unbuilt and untested; no production trust claim is established. |
 | Recovery and resilience | `recovery_manager.cc` creates in-memory jobs with timestamp-based IDs and heuristic recovery-time estimates; `recovery_manager.h` describes retries and degraded modes. | Durable job state, real shard transfer/reconstruction, idempotency, and observed recovery objectives are not established by this module source. |
 | Tests | `tests/distributed_tensor/CMakeLists.txt` registers allocation, operations, and performance tests; a separate EPIC 3 suite is registered from `tests/epic3_distributed_tensor/`. | Registration is not execution evidence. The latest recorded configure attempt in `TEST_EVIDENCE_COLLECTION.md` stopped before generating targets because `fmt` was unavailable; current pass status is unverified. |

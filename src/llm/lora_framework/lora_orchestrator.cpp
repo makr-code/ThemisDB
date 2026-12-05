@@ -1322,9 +1322,15 @@ std::string LoRAOrchestrator::createAdapterFromSnapshot(
         return impl_->rejectJob(adapter_id, "training snapshot requires a durable retention pin", md);
     }
     DatasetLoadResult data = snapshotRowsToData(snap);
-    if (!data.success) {
+    const bool snapshot_rows_preserved =
+        data.skipped_rows == 0 &&
+        static_cast<uint64_t>(data.data.samples.size()) == snap.fingerprint.record_count;
+    if (!data.success || !snapshot_rows_preserved) {
         md.update(impl_->releaseLease(snap.lease_id, reader));
-        return impl_->rejectJob(adapter_id, "training snapshot unusable: " + data.error, md);
+        const std::string reason = data.success
+            ? "snapshot dataset validation excluded records from the fingerprinted training input"
+            : data.error;
+        return impl_->rejectJob(adapter_id, "training snapshot unusable: " + reason, md);
     }
     md["snapshot"] = snapshotJobMetadata(snap.fingerprint, snap.lease_id);
     return impl_->submitTraining(adapter_id, data.data, hyperparameters.value_or(LoRAHyperparameters{}),

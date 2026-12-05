@@ -23,10 +23,14 @@
 #include "sharding/remote_executor.h"
 #include <spdlog/spdlog.h>
 #include "utils/thread_join_utils.h"
+#include "utils/checksum_utils.h"
 #include <algorithm>
+#include <bit>
+#include <cstdint>
 #include <limits>
 #include <numeric>
 #include <sstream>
+#include <tuple>
 #include <utility>
 #include "utils/logger.h"
 
@@ -449,37 +453,44 @@ void InferenceEngineEnhanced::registerModel(
         return;
     }
 
+    bool replacing_model = false;
     {
-        std::lock_guard<std::mutex> lock(models_mutex_);
+        std::lock_guard<std::mutex> models_lock(models_mutex_);
+        replacing_model = models_.contains(model_id);
+        {
+            std::lock_guard<std::mutex> adapters_lock(lora_adapters_mutex_);
+            for (auto& [adapter_id, entry] : lora_adapters_) {
+                entry.loaded_model_ids.erase(model_id);
+            }
+        }
         ModelInfo info;
         info.model_id = model_id;
         info.plugin = plugin;
         info.is_available = true;
         models_[model_id] = info;
+        model_cache_generations_[model_id] = next_model_cache_generation_++;
+    }
+    if (replacing_model) {
+        clearCache();
     }
     spdlog::info("Registered model: {}", model_id);
 
-    // Pre-load any LoRA adapters that are registered for this model (or for
-    // all models).  The lock ordering mirrors loadLoRAAdapter(): acquire
-    // lora_adapters_mutex_ first, models_mutex_ never held at the same time.
-    // Note: if an adapter is concurrently unloaded between snapshotting
-    // lora_adapters_ and calling plugin->loadLoRA(), the plugin will attempt
-    // to load a path that the engine no longer tracks.  The plugin's
-    // loadLoRA() is expected to handle unknown/missing paths gracefully
-    // (returning false), which is the correct degraded-mode behaviour.
-    std::vector<std::tuple<std::string, std::string, float>> to_load;
+    // Snapshot adapter metadata without holding the model lock during plugin calls.
+    std::vector<std::tuple<std::string, std::string, float, std::string>> to_load;
     {
         std::lock_guard<std::mutex> lock(lora_adapters_mutex_);
         for (const auto& [aid, entry] : lora_adapters_) {
             if (entry.model_id.empty() || entry.model_id == model_id) {
-                to_load.emplace_back(aid, entry.path, entry.scale);
+                to_load.emplace_back(aid, entry.path, entry.scale, entry.artifact_digest);
             }
         }
     }
-    for (const auto& [aid, apath, ascale] : to_load) {
+    for (const auto& [aid, apath, ascale, artifact_digest] : to_load) {
         if (plugin && plugin->loadLoRA(aid, apath, ascale)) {
             spdlog::info("Pre-loaded LoRA adapter '{}' on newly registered model '{}'",
                          aid, model_id);
+            markLoRAAdapterActiveOnModel(
+                aid, model_id, apath, ascale, artifact_digest, plugin);
         }
     }
 }
@@ -490,9 +501,23 @@ void InferenceEngineEnhanced::registerModel(
  * @details Calls: lock(), erase(), spdlog::info().
  */
 void InferenceEngineEnhanced::unregisterModel(const std::string& model_id) {
-    std::lock_guard<std::mutex> lock(models_mutex_);
-    
-    models_.erase(model_id);
+    bool removed_model = false;
+    {
+        std::lock_guard<std::mutex> models_lock(models_mutex_);
+        {
+            std::lock_guard<std::mutex> adapters_lock(lora_adapters_mutex_);
+            for (auto& [adapter_id, entry] : lora_adapters_) {
+                entry.loaded_model_ids.erase(model_id);
+            }
+        }
+        removed_model = models_.erase(model_id) > 0;
+        if (removed_model) {
+            model_cache_generations_.erase(model_id);
+        }
+    }
+    if (removed_model) {
+        clearCache();
+    }
     
     spdlog::info("Unregistered model: {}", model_id);
 }
@@ -530,12 +555,22 @@ void InferenceEngineEnhanced::swapModel(
     if (!new_plugin) {
         throw std::invalid_argument("New plugin cannot be null");
     }
-    std::lock_guard<std::mutex> lock(models_mutex_);
-    auto it = models_.find(model_id);
-    if (it == models_.end()) {
-        throw std::invalid_argument("Model not registered: " + model_id);
+    {
+        std::lock_guard<std::mutex> models_lock(models_mutex_);
+        const auto it = models_.find(model_id);
+        if (it == models_.end()) {
+            throw std::invalid_argument("Model not registered: " + model_id);
+        }
+        {
+            std::lock_guard<std::mutex> adapters_lock(lora_adapters_mutex_);
+            for (auto& [adapter_id, entry] : lora_adapters_) {
+                entry.loaded_model_ids.erase(model_id);
+            }
+        }
+        it->second.plugin = std::move(new_plugin);
+        model_cache_generations_[model_id] = next_model_cache_generation_++;
     }
-    it->second.plugin = std::move(new_plugin);
+    clearCache();
     spdlog::info("Hot-swapped plugin for model: {}", model_id);
 }
 
@@ -575,10 +610,22 @@ void InferenceEngineEnhanced::loadLoRAAdapter(
         throw std::invalid_argument("path must not be empty");
     }
 
+    const auto artifact_digest = utils::calculateSHA256(path);
+    if (artifact_digest.empty()) {
+        spdlog::warn("LoRA adapter '{}' could not be hashed; "
+                     "response-cache reuse is disabled for this registration",
+                     adapter_id);
+    }
+
     // Register adapter metadata first (under lora_adapters_mutex_)
     {
         std::lock_guard<std::mutex> lock(lora_adapters_mutex_);
-        lora_adapters_[adapter_id] = LoRAAdapterEntry{path, scale, model_id};
+        lora_adapters_[adapter_id] = {
+            .path = path,
+            .scale = scale,
+            .model_id = model_id,
+            .artifact_digest = artifact_digest
+        };
     }
 
     // Propagate to model plugin(s) so the adapter is pre-loaded before any
@@ -600,6 +647,8 @@ void InferenceEngineEnhanced::loadLoRAAdapter(
             if (plugin->loadLoRA(adapter_id, path, scale)) {
                 spdlog::info("Hot-loaded LoRA adapter '{}' on model '{}'",
                              adapter_id, mid);
+                markLoRAAdapterActiveOnModel(
+                    adapter_id, mid, path, scale, artifact_digest, plugin);
             } else {
                 spdlog::warn("Hot-load of LoRA adapter '{}' on model '{}' "
                              "returned false", adapter_id, mid);
@@ -610,6 +659,36 @@ void InferenceEngineEnhanced::loadLoRAAdapter(
     if (targets.empty()) {
         spdlog::info("Hot-loaded LoRA adapter '{}' (no matching models registered "
                      "yet; will be applied when a model is registered)", adapter_id);
+    }
+}
+
+void InferenceEngineEnhanced::markLoRAAdapterActiveOnModel(
+    const std::string& adapter_id,
+    const std::string& model_id,
+    const std::string& path,
+    float scale,
+    const std::string& artifact_digest,
+    const std::shared_ptr<ILLMPlugin>& plugin
+) {
+    std::lock_guard<std::mutex> models_lock(models_mutex_);
+    const auto model_it = models_.find(model_id);
+    if (model_it == models_.end() || model_it->second.plugin != plugin) {
+        return;
+    }
+
+    std::lock_guard<std::mutex> adapters_lock(lora_adapters_mutex_);
+    const auto adapter_it = lora_adapters_.find(adapter_id);
+    if (adapter_it == lora_adapters_.end()) {
+        return;
+    }
+
+    auto& entry = adapter_it->second;
+    if (entry.path == path && entry.artifact_digest == artifact_digest &&
+        (entry.model_id.empty() || entry.model_id == model_id)) {
+        if (std::bit_cast<std::uint32_t>(entry.scale) ==
+            std::bit_cast<std::uint32_t>(scale)) {
+            entry.loaded_model_ids.insert(model_id);
+        }
     }
 }
 
@@ -1443,12 +1522,28 @@ void InferenceEngineEnhanced::processBatch(
             }
 
             auto req_start = std::chrono::steady_clock::now();
+
+            // Resolve the actual model before cache lookup so cache entries
+            // cannot be reused across models selected by routing/load balancing.
+            const std::string model_id = selectModel(req);
+            std::uint64_t model_generation = 0;
+            {
+                std::lock_guard<std::mutex> lock(models_mutex_);
+                const auto generation_it = model_cache_generations_.find(model_id);
+                if (generation_it != model_cache_generations_.end()) {
+                    model_generation = generation_it->second;
+                }
+            }
+            InferenceRequest cache_request = req.base_request;
+            cache_request.model_id = model_id;
             
             // Check cache first
+            std::optional<std::string> cache_key;
             std::optional<InferenceResponse> cached_response = {};
 
             if (config_.enable_context_caching && req.allow_caching) {
-                cached_response = checkCache(req.base_request);
+                cache_key = makeAdapterCacheKey(cache_request, model_generation);
+                cached_response = checkCache(cache_request, cache_key);
                 
                 if (cached_response) {
                     spdlog::debug("Cache hit for request {}", req.request_id);
@@ -1468,9 +1563,6 @@ void InferenceEngineEnhanced::processBatch(
                 }
             }
             
-            // Select model for load balancing
-            std::string model_id = selectModel(req);
-            
             // Get model plugin
             std::shared_ptr<ILLMPlugin> plugin;
             {
@@ -1479,6 +1571,10 @@ void InferenceEngineEnhanced::processBatch(
                 if (it != models_.end()) {
                     plugin = it->second.plugin;
                     it->second.active_requests++;
+                    const auto generation_it = model_cache_generations_.find(model_id);
+                    if (generation_it != model_cache_generations_.end()) {
+                        model_generation = generation_it->second;
+                    }
                 }
             }
             // RAII guard: decrement active_requests when this scope exits,
@@ -1494,6 +1590,12 @@ void InferenceEngineEnhanced::processBatch(
             
             if (!plugin) {
                 throw std::runtime_error("No available model for request");
+            }
+
+            // Re-snapshot adapter identity after resolving the plugin that will
+            // execute this request; a model swap may have raced with cache lookup.
+            if (config_.enable_context_caching && req.allow_caching) {
+                cache_key = makeAdapterCacheKey(cache_request, model_generation);
             }
 
             // Validate requested LoRA adapter (if any) is registered.  Fail closed:
@@ -1914,8 +2016,9 @@ void InferenceEngineEnhanced::processBatch(
             }
             
             // Update cache
-            if (config_.enable_context_caching && req.allow_caching && !response.text.empty()) {
-                updateCache(req.base_request, response);
+            if (config_.enable_context_caching && req.allow_caching &&
+                cache_key && !response.text.empty()) {
+                updateCache(cache_request, response, *cache_key);
             }
             
             // Deliver response
@@ -2024,18 +2127,28 @@ bool InferenceEngineEnhanced::canAddToBatch(
  * @details Calls: get(), computeEmbeddingForCache(), empty(), size(), spdlog::warn(), clear(), recordCacheHit(), recordCacheMiss().
  */
 
-std::string InferenceEngineEnhanced::makeAdapterCacheKey(const InferenceRequest& request) const {
-    std::string key = request.prompt + "|" + request.model_id + "|lora=";
+std::optional<std::string> InferenceEngineEnhanced::makeAdapterCacheKey(
+    const InferenceRequest& request,
+    std::uint64_t model_generation
+) const {
+    if (model_generation == 0) {
+        return std::nullopt;
+    }
+
+    std::string key = request.prompt + "|" + request.model_id +
+                      "|model_generation=" + std::to_string(model_generation) +
+                      "|lora=";
     if (request.lora_adapter_id && !request.lora_adapter_id->empty()) {
-        float scale = 1.0f;
-        {
-            std::lock_guard<std::mutex> lock(lora_adapters_mutex_);
-            auto it = lora_adapters_.find(*request.lora_adapter_id);
-            if (it != lora_adapters_.end()) {
-                scale = it->second.scale;
-            }
+        std::lock_guard<std::mutex> lock(lora_adapters_mutex_);
+        const auto it = lora_adapters_.find(*request.lora_adapter_id);
+        if (it == lora_adapters_.end() || it->second.artifact_digest.empty() ||
+            !it->second.loaded_model_ids.contains(request.model_id)) {
+            return std::nullopt;
         }
-        key += *request.lora_adapter_id + "@" + std::to_string(scale);
+
+        const auto scale_bits = std::bit_cast<std::uint32_t>(it->second.scale);
+        key += *request.lora_adapter_id + "@" + it->second.artifact_digest +
+               "@scale_bits=" + std::to_string(scale_bits);
     } else {
         key += "<none>";
     }
@@ -2043,10 +2156,15 @@ std::string InferenceEngineEnhanced::makeAdapterCacheKey(const InferenceRequest&
 }
 
 std::optional<InferenceResponse> InferenceEngineEnhanced::checkCache(
-    const InferenceRequest& request
+    const InferenceRequest& request,
+    const std::optional<std::string>& cache_key
 ) {
     auto* cache = prefix_cache_.get();
     if (!cache) {
+        return std::nullopt;
+    }
+    if (!cache_key) {
+        recordCacheMiss();
         return std::nullopt;
     }
 
@@ -2074,7 +2192,7 @@ std::optional<InferenceResponse> InferenceEngineEnhanced::checkCache(
     if (has_adapter) {
         embedding.clear();
     }
-    auto cached = cache->get(makeAdapterCacheKey(request), embedding);
+    auto cached = cache->get(*cache_key, embedding);
 
     if (cached) {
         // Only return a cached response when we have a stored generated text.
@@ -2085,6 +2203,8 @@ std::optional<InferenceResponse> InferenceEngineEnhanced::checkCache(
 
             InferenceResponse response;
             response.text = cached->generated_text;
+            response.model_id = request.model_id;
+            response.lora_used = request.lora_adapter_id;
             response.tokens_prompt = static_cast<int>(cached->token_ids.size());
             response.cache_hit = true;
 
@@ -2104,7 +2224,8 @@ std::optional<InferenceResponse> InferenceEngineEnhanced::checkCache(
  */
 void InferenceEngineEnhanced::updateCache(
     const InferenceRequest& request,
-    const InferenceResponse& response
+    const InferenceResponse& response,
+    const std::string& cache_key
 ) {
     auto* cache = prefix_cache_.get();
     if (!cache || response.text.empty()) {
@@ -2133,7 +2254,7 @@ void InferenceEngineEnhanced::updateCache(
     if (request.lora_adapter_id && !request.lora_adapter_id->empty()) {
         embedding.clear();
     }
-    cache->put(makeAdapterCacheKey(request), tokens, embedding, kv_cache, response.text);
+    cache->put(cache_key, tokens, embedding, kv_cache, response.text);
 }
 
 /**

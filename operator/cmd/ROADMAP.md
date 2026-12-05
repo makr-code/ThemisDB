@@ -26,6 +26,9 @@ the emitted `THEMISDB_*` variables, the ConfigMap is not mounted, Pod ports
 and paths differ from the published Docker runtime contract, and several CRD
 fields do not create or configure corresponding runtime resources.
 
+This operator gap is `WR-16` in the cross-module
+[Provider/Consumer Wiring Matrix](../../src/PROVIDER_CONSUMER_WIRING_GAPS.md).
+
 ## In Progress
 
 - [ ] **P0: Align operator Pod contract with a real ThemisDB runtime

@@ -17,6 +17,12 @@
 #include <stdexcept>
 #include <thread>
 
+#if defined(THEMIS_ENABLE_GRPC) && __has_include("shard_rpc.grpc.pb.h")
+#include <grpcpp/grpcpp.h>
+#include "shard_rpc.grpc.pb.h"
+#include "shard_rpc.pb.h"
+#endif
+
 using namespace themis::sharding;
 
 namespace {
@@ -111,6 +117,55 @@ private:
 };
 
 #if THEMIS_TEST_HAS_SHARD_GRPC
+class OldCommitOnlyService final
+    : public themis::sharding::proto::ShardService::Service {
+public:
+    grpc::Status CommitTransaction(
+        grpc::ServerContext*,
+        const themis::sharding::proto::CommitRequest*,
+        themis::sharding::proto::CommitResponse* response) override {
+        ++old_commit_calls;
+        response->set_success(true);
+        return grpc::Status::OK;
+    }
+
+    std::atomic<int> old_commit_calls{0};
+};
+
+TEST(ShardRPCWireMigrationTest, NewClientRejectsServerWithoutCommitV2) {
+    const auto port = findFreeLoopbackPort();
+    OldCommitOnlyService service;
+    grpc::ServerBuilder builder;
+    builder.AddListeningPort(
+        "127.0.0.1:" + std::to_string(port),
+        grpc::InsecureServerCredentials());
+    builder.RegisterService(&service);
+    auto server = builder.BuildAndStart();
+    ASSERT_TRUE(server);
+
+    ShardRPCClient::Config config;
+    config.endpoint = "127.0.0.1:" + std::to_string(port);
+    config.enable_mtls = false;
+    config.allow_insecure = true;
+    config.max_retries = 1;
+    ShardRPCClient client(config);
+
+    EXPECT_FALSE(client.commit("txn-old-server", 123, "coordinator"));
+    EXPECT_EQ(service.old_commit_calls.load(), 0);
+
+    auto channel = grpc::CreateChannel(
+        config.endpoint, grpc::InsecureChannelCredentials());
+    auto stub = themis::sharding::proto::ShardService::NewStub(channel);
+    grpc::ClientContext context;
+    themis::sharding::proto::CommitRequest request;
+    request.set_transaction_id("txn-old-server-proof");
+    themis::sharding::proto::CommitResponse response;
+    EXPECT_TRUE(stub->CommitTransaction(&context, request, &response).ok());
+    EXPECT_TRUE(response.success());
+    EXPECT_EQ(service.old_commit_calls.load(), 1);
+    server->Shutdown();
+}
+
 class PeerBindingRequestHandler : public ShardRPCServer::RequestHandler {
 public:
     bool onPrepare(
@@ -138,6 +193,13 @@ public:
         }
         ++commit_count;
         return true;
+    }
+    bool onCommitFromCoordinator(
+        [[maybe_unused]] const std::string& transaction_id,
+        const std::string& coordinator_shard_id,
+        int64_t commit_timestamp_ns) override {
+        return commit_timestamp_ns > 0 &&
+               onCommitFromCoordinator(transaction_id, coordinator_shard_id);
     }
 
     bool onAbortFromCoordinator(
@@ -446,6 +508,27 @@ TEST(ShardRPCMTLSIntegrationTest, PrepareBindsCoordinatorToAuthenticatedPeer) {
     token.issuer = "spoofed-coordinator";
     EXPECT_FALSE(client.prepare("txn-spoofed-coordinator", operations, token));
     EXPECT_EQ(handler.prepare_count.load(), 1);
+
+    grpc::SslCredentialsOptions legacy_client;
+    legacy_client.pem_root_certs = server_material.certificate_pem;
+    legacy_client.pem_cert_chain = client_material.certificate_pem;
+    legacy_client.pem_private_key = client_material.private_key_pem;
+    grpc::ChannelArguments arguments;
+    arguments.SetSslTargetNameOverride("localhost");
+    auto legacy_channel = grpc::CreateCustomChannel(
+        client_config.endpoint, grpc::SslCredentials(legacy_client), arguments);
+    auto legacy_stub =
+        themis::sharding::proto::ShardService::NewStub(legacy_channel);
+    grpc::ClientContext legacy_context;
+    themis::sharding::proto::CommitRequest legacy_request;
+    legacy_request.set_transaction_id("txn-legacy-rpc-rejected");
+    legacy_request.set_coordinator_shard_id("coordinator-A");
+    legacy_request.set_commit_timestamp_ns(1);
+    themis::sharding::proto::CommitResponse legacy_response;
+    const auto legacy_status = legacy_stub->CommitTransaction(
+        &legacy_context, legacy_request, &legacy_response);
+    EXPECT_EQ(legacy_status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
+    EXPECT_EQ(handler.commit_count.load(), 1);
 }
 
 TEST(ShardRPCMTLSIntegrationTest, PrepareRejectsUnmappedAuthenticatedPeer) {

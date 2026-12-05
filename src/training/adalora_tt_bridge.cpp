@@ -365,6 +365,91 @@ bool deserializeExport(const std::vector<std::uint8_t>& bytes,
     }
 }
 
+AdaLoraTTLayerExport toTtLayer(const AdaLoRAExportLayer& source,
+                               const AdaLoraTTBridgeConfig& config) {
+    const std::size_t rank = source.rank;
+    if (source.layer_name.empty() || source.in_dim == 0 || source.out_dim == 0 ||
+        rank == 0 || !std::isfinite(source.alpha) || source.alpha <= 0.0f ||
+        !std::isfinite(config.eps_orth) || config.eps_orth <= 0.0 ||
+        (config.max_tt_rank > 0 && rank > config.max_tt_rank) ||
+        rank > std::numeric_limits<std::size_t>::max() / source.in_dim ||
+        rank > std::numeric_limits<std::size_t>::max() / source.out_dim ||
+        source.lora_a.size() != rank * source.in_dim ||
+        source.lora_b.size() != source.out_dim * rank) {
+        throw std::invalid_argument("Invalid folded LoRA layer for TT conversion");
+    }
+
+    const double scaling_value =
+        static_cast<double>(source.alpha) / static_cast<double>(rank);
+    if (!std::isfinite(scaling_value) || scaling_value <= 0.0 ||
+        scaling_value > std::numeric_limits<float>::max()) {
+        throw std::invalid_argument("Folded LoRA layer has invalid TT scaling");
+    }
+    const float scaling = static_cast<float>(scaling_value);
+    if (!std::isfinite(scaling) || scaling <= 0.0f) {
+        throw std::invalid_argument("Folded LoRA layer scaling is not representable");
+    }
+
+    std::vector<float> B(source.in_dim * rank);
+    std::vector<float> A(rank * source.out_dim);
+    for (std::size_t component = 0; component < rank; ++component) {
+        for (std::size_t input = 0; input < source.in_dim; ++input) {
+            const float value = source.lora_a[component * source.in_dim + input];
+            if (!std::isfinite(value)) {
+                throw std::invalid_argument("Folded LoRA-A contains non-finite values");
+            }
+            B[input * rank + component] = value;
+        }
+        for (std::size_t output = 0; output < source.out_dim; ++output) {
+            const float value = source.lora_b[output * rank + component];
+            if (!std::isfinite(value)) {
+                throw std::invalid_argument("Folded LoRA-B contains non-finite values");
+            }
+            A[component * source.out_dim + output] = value;
+        }
+    }
+
+    const auto singular_values =
+        approximateSingularValues(B, A, source.in_dim, rank, source.out_dim);
+    if (!std::all_of(singular_values.begin(), singular_values.end(),
+                     [](float value) { return std::isfinite(value); })) {
+        throw std::invalid_argument("Folded LoRA factors exceed TT conversion range");
+    }
+    const auto g0_data = buildG0(B, source.in_dim, rank, singular_values, 1.0f,
+                                 rank, config.normalise_sign);
+    const auto g1_data = buildG1(A, rank, source.out_dim, singular_values, 1.0f,
+                                 rank, config.normalise_sign);
+    if (!std::all_of(g0_data.begin(), g0_data.end(),
+                     [](float value) { return std::isfinite(value); }) ||
+        !std::all_of(g1_data.begin(), g1_data.end(),
+                     [](float value) { return std::isfinite(value); })) {
+        throw std::invalid_argument("TT core construction produced non-finite values");
+    }
+
+    storage::TTCore g0;
+    g0.r_left = 1;
+    g0.n = source.in_dim;
+    g0.r_right = rank;
+    g0.data = g0_data;
+
+    storage::TTCore g1;
+    g1.r_left = rank;
+    g1.n = source.out_dim;
+    g1.r_right = 1;
+    g1.data = g1_data;
+
+    AdaLoraTTLayerExport result;
+    result.layer_name = source.layer_name;
+    result.train.mode_sizes = {source.in_dim, source.out_dim};
+    result.train.cores = {std::move(g0), std::move(g1)};
+    result.active_rank = rank;
+    result.scaling = scaling;
+    result.orthogonal_validated =
+        orthonormalColumns(B, source.in_dim, rank, rank, config.eps_orth) &&
+        orthonormalRows(A, rank, source.out_dim, rank, config.eps_orth);
+    return result;
+}
+
 } // namespace
 
 struct AdaLoraTTBridge::Impl {
@@ -434,74 +519,24 @@ AdaLoraTTBridge::~AdaLoraTTBridge() = default;
 
 AdaLoraTTLayerExport AdaLoraTTBridge::exportLayer(const AdaLoRAAdapter& adapter,
                                                    const std::string& layer_name) const {
-    const auto all_stats = adapter.getLayerStats();
-    const auto it = std::find_if(all_stats.begin(), all_stats.end(),
-                                 [&](const AdaLoRALayerStats& s) {
-                                     return s.layer_name == layer_name;
-                                 });
-    if (it == all_stats.end()) {
+    const auto layer_names = adapter.layerNames();
+    if (std::find(layer_names.begin(), layer_names.end(), layer_name) == layer_names.end()) {
         throw std::invalid_argument("Layer not found: " + layer_name);
     }
-
-    const auto [B, A] = adapter.getWeights(layer_name);
-    const std::size_t max_rank = it->max_rank;
-    const std::size_t active_rank = it->active_rank;
-    if (max_rank == 0 || active_rank == 0 || active_rank > max_rank ||
-        !std::isfinite(it->alpha) || it->alpha <= 0.0f ||
-        !std::isfinite(impl_->cfg.eps_orth) || impl_->cfg.eps_orth <= 0.0) {
-        throw std::invalid_argument("Invalid layer rank, scaling, or orthogonality tolerance: " +
-                                    layer_name);
+    const auto exported = adapter.exportToLoRA(1.0f);
+    const auto it = std::find_if(exported.begin(), exported.end(),
+                                 [&](const AdaLoRAExportLayer& layer) {
+                                     return layer.layer_name == layer_name;
+                                 });
+    if (it == exported.end()) {
+        throw std::runtime_error("Folded LoRA export omitted layer: " + layer_name);
     }
-    const float scaling = it->alpha / static_cast<float>(max_rank);
-    if (!std::isfinite(scaling) || scaling <= 0.0f) {
-        throw std::invalid_argument("Layer has invalid scaling: " + layer_name);
-    }
-    if (impl_->cfg.max_tt_rank > 0 && max_rank > impl_->cfg.max_tt_rank) {
-        throw std::invalid_argument("Layer rank exceeds max_tt_rank: " + layer_name);
-    }
-    if (B.size() % max_rank != 0 || A.size() % max_rank != 0) {
-        throw std::invalid_argument("Invalid matrix shape for layer: " + layer_name);
-    }
-
-    const std::size_t d = B.size() / max_rank;
-    const std::size_t k = A.size() / max_rank;
-
-    const auto sv = approximateSingularValues(B, A, d, max_rank, k);
-    const auto g0_data = buildG0(B, d, max_rank, sv, 1.0f, active_rank,
-                                 impl_->cfg.normalise_sign);
-    const auto g1_data = buildG1(A, max_rank, k, sv, 1.0f, active_rank,
-                                 impl_->cfg.normalise_sign);
-
-    storage::TTCore g0;
-    g0.r_left = 1;
-    g0.n = d;
-    g0.r_right = max_rank;
-    g0.data = g0_data;
-
-    storage::TTCore g1;
-    g1.r_left = max_rank;
-    g1.n = k;
-    g1.r_right = 1;
-    g1.data = g1_data;
-
-    storage::TTTrain train;
-    train.mode_sizes = {d, k};
-    train.cores = {std::move(g0), std::move(g1)};
-
+    auto result = toTtLayer(*it, impl_->cfg);
     ++impl_->stats_data.exports_total;
-
-    AdaLoraTTLayerExport out = AdaLoraTTLayerExport();
-    out.layer_name = layer_name;
-    out.train = std::move(train);
-    out.active_rank = active_rank;
-    out.scaling = scaling;
-    out.orthogonal_validated =
-        orthonormalColumns(B, d, max_rank, active_rank, impl_->cfg.eps_orth) &&
-        orthonormalRows(A, max_rank, k, active_rank, impl_->cfg.eps_orth);
-    if (!out.orthogonal_validated) {
+    if (!result.orthogonal_validated) {
         ++impl_->stats_data.orth_violations;
     }
-    return out;
+    return result;
 }
 
 AdaLoraTTExport AdaLoraTTBridge::exportToTT(const AdaLoRAAdapter& adapter,
@@ -511,11 +546,14 @@ AdaLoraTTExport AdaLoraTTBridge::exportToTT(const AdaLoRAAdapter& adapter,
     out.adapter_name = adapter_name;
     out.tenant = tenant;
 
-    for (const auto& ls : adapter.getLayerStats()) {
-        if (ls.active_rank == 0) {
-            continue;
+    const auto exported = adapter.exportToLoRA(1.0f);
+    for (const auto& layer : exported) {
+        auto converted = toTtLayer(layer, impl_->cfg);
+        ++impl_->stats_data.exports_total;
+        if (!converted.orthogonal_validated) {
+            ++impl_->stats_data.orth_violations;
         }
-        out.layers.push_back(exportLayer(adapter, ls.layer_name));
+        out.layers.push_back(std::move(converted));
     }
 
     if (out.layers.empty()) {
@@ -584,8 +622,14 @@ AdaLoRAAdapter AdaLoraTTBridge::importFromTT(const AdaLoraTTExport& exp) const {
                         A.begin() + static_cast<std::ptrdiff_t>(component * k));
         }
 
+        const double alpha_value =
+            static_cast<double>(layer.scaling) * (static_cast<double>(r) + 1.0e-5);
+        if (!std::isfinite(alpha_value) || alpha_value <= 0.0 ||
+            alpha_value > std::numeric_limits<float>::max()) {
+            throw std::invalid_argument("TT layer scaling cannot be represented by AdaLoRA");
+        }
         adapter.addLayer(layer.layer_name, d, k, r,
-                         layer.scaling * static_cast<float>(r));
+                         static_cast<float>(alpha_value));
         adapter.setWeights(layer.layer_name, B, A);
     }
 

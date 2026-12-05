@@ -41,6 +41,26 @@ public:
     };
 
     /**
+     * @brief One immutable fragment in an atomic publication batch.
+     * @note Every entry uses the same principal and shard and has the existing
+     *       immutable-artifact semantics of put().
+     */
+    struct ImmutableFragmentWrite {
+        std::string artifact_id;
+        std::vector<uint8_t> payload;
+    };
+
+    /**
+     * @brief One auxiliary RocksDB record in an atomic publication batch.
+     * @note Auxiliary records are immutable: an existing byte-different value
+     *       rejects the complete batch. Keys must be caller-owned namespaced keys.
+     */
+    struct ImmutableExtraRecord {
+        std::string key;
+        std::vector<uint8_t> value;
+    };
+
+    /**
      * @brief Creates a fragment store over an already-open RocksDB instance.
      * @param storage Shared owner of an already-open database. The store retains ownership;
      *        callers must not close the database while the store is in use.
@@ -72,13 +92,49 @@ public:
         const std::vector<uint8_t>& payload);
 
     /**
+     * @brief Atomically stores payload/metadata plus caller-owned publication records.
+     * @param principal_id Authorization principal shared by every fragment.
+     * @param shard_id Exact local shard placement shared by every fragment.
+     * @param fragments Complete immutable fragment writes in the publication.
+     * @param extra_records Additional immutable records committed in the same transaction.
+     * @return Stored or Unchanged only if all records and every fragment commit.
+     *         Conflict rejects mismatched immutable state; InvalidInput and
+     *         StorageError identify validation or durability failures.
+     * @throws std::runtime_error if SHA-256 computation fails.
+     * @note The complete batch uses one synchronous WAL transaction. No fragment
+     *       or auxiliary record becomes visible if a later entry conflicts or
+     *       if commit fails. Revoked artifacts cannot be recreated through this API.
+     */
+    [[nodiscard]] PutResult putBatch(
+        std::string_view principal_id,
+        std::string_view shard_id,
+        const std::vector<ImmutableFragmentWrite>& fragments,
+        const std::vector<ImmutableExtraRecord>& extra_records = {});
+
+    /**
+     * @brief Atomically revokes one or more artifact publications.
+     * @param principal_id Authorization principal that owns the artifacts.
+     * @param shard_id Exact local shard placement.
+     * @param artifact_ids Complete artifact IDs to revoke, including remote
+     *        manifest-fragment IDs when those are separately addressable.
+     * @return Stored or Unchanged on success; InvalidInput or StorageError on failure.
+     * @note Revocation is durable and prevents subsequent publication recreation.
+     *       It does not erase acknowledged bytes; read() stops serving revoked
+     *       artifacts immediately after the transaction commits.
+     */
+    [[nodiscard]] PutResult revokeBatch(
+        std::string_view principal_id,
+        std::string_view shard_id,
+        const std::vector<std::string>& artifact_ids);
+
+    /**
      * @brief Reads and verifies one complete fragment before returning it to the RPC server.
      * @param principal_id Authorization principal resolved from the verified client identity.
      * @param shard_id Exact shard placement identity.
      * @param artifact_id Opaque manifest artifact ID.
      * @param max_bytes Per-request ceiling; must be positive and no greater than the store limit.
      * @return Complete payload with its lowercase SHA-256, or empty if absent, unauthorized,
-     *         or larger than the request ceiling.
+     *         revoked, or larger than the request ceiling.
      * @throws std::invalid_argument for invalid identifiers or byte limits.
      * @throws std::runtime_error for an unavailable database or corrupt/inconsistent stored data.
      * @note The size metadata is checked before the payload key is read. Returned bytes are

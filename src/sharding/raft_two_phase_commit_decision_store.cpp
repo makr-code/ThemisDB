@@ -15,10 +15,12 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string_view>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace themis::sharding {
 namespace {
@@ -86,6 +88,37 @@ struct DecisionRecord {
     TwoPhaseCommitDecision decision;
 };
 
+nlohmann::json parseStrictDecisionObject(std::string_view bytes) {
+    bool duplicate = false;
+    std::vector<std::set<std::string>> object_keys;
+    const nlohmann::json::parser_callback_t callback =
+        [&object_keys, &duplicate](
+            int, nlohmann::json::parse_event_t event, nlohmann::json& value) {
+            if (event == nlohmann::json::parse_event_t::object_start) {
+                object_keys.emplace_back();
+            } else if (event == nlohmann::json::parse_event_t::key) {
+                if (object_keys.empty()) {
+                    duplicate = true;
+                } else if (!object_keys.back()
+                                .insert(value.get<std::string>())
+                                .second) {
+                    duplicate = true;
+                }
+            } else if (event ==
+                           nlohmann::json::parse_event_t::object_end &&
+                       !object_keys.empty()) {
+                object_keys.pop_back();
+            }
+            return true;
+        };
+    auto payload = nlohmann::json::parse(
+        bytes.begin(), bytes.end(), callback, false);
+    if (duplicate || payload.is_discarded() || !payload.is_object()) {
+        return nlohmann::json{};
+    }
+    return payload;
+}
+
 std::optional<DecisionRecord> parseDecision(
     const themisdb::sharding::LogEntry& entry,
     const std::string& expected_group) {
@@ -93,12 +126,27 @@ std::optional<DecisionRecord> parseDecision(
         return std::nullopt;
     }
 
+    if (entry.command.size() >
+        themisdb::sharding::RaftAppendEntriesLimits::max_command_bytes) {
+        throw std::runtime_error(
+            "corrupt Raft 2PC decision at log index " +
+            std::to_string(entry.index) +
+            ": command exceeds the Raft per-command size limit");
+    }
+
     try {
-        const auto payload = nlohmann::json::parse(
+        const auto payload = parseStrictDecisionObject(
             entry.command.substr(kDecisionPrefix.size()));
-        if (!payload.is_object() ||
+        if (!payload.is_object() || payload.size() != 6 ||
+            !payload.contains("schema") ||
+            !payload.contains("raft_group_id") ||
+            !payload.contains("coordinator_id") ||
+            !payload.contains("transaction_id") ||
+            !payload.contains("decision") ||
+            !payload.contains("commit_timestamp_ns") ||
             payload.at("schema").get<std::string>() != kDecisionSchema) {
-            throw std::runtime_error("unsupported Raft 2PC decision schema");
+            throw std::runtime_error(
+                "2PC decision v1 requires unique fields and the exact schema");
         }
 
         const auto group_id = payload.at("raft_group_id").get<std::string>();
@@ -585,14 +633,19 @@ struct RaftTwoPhaseCommitDecisionStore::State {
         themisdb::sharding::RaftSnapshotManager& snapshot_manager,
         uint64_t requested_index,
         uint64_t requested_term,
-        const std::vector<uint8_t>& application_state) {
+        const std::vector<uint8_t>& application_state,
+        const themisdb::sharding::RaftSnapshotExtensions&
+            consumer_extensions = {}) {
         std::lock_guard<std::mutex> lock(*operation_mutex);
         const auto decision_state =
             captureSnapshotStateLocked(requested_index, requested_term);
-        themisdb::sharding::RaftSnapshotExtensions extensions;
-        extensions.emplace(
-            std::string(RaftTwoPhaseCommitDecisionStore::kSnapshotExtensionName),
-            decision_state);
+        auto extensions = consumer_extensions;
+        if (!extensions.emplace(
+                std::string(RaftTwoPhaseCommitDecisionStore::kSnapshotExtensionName),
+                decision_state).second) {
+            throw std::runtime_error(
+                "consumer snapshot extension collides with the 2PC decision extension");
+        }
         if (!snapshot_manager.createAndInstall(
                 raft->getRaftState(), requested_index, requested_term,
                 application_state, extensions)) {
@@ -689,6 +742,18 @@ bool RaftTwoPhaseCommitDecisionStore::createAndInstallSnapshot(
     const std::vector<uint8_t>& application_state) const {
     return state_->createAndInstallSnapshot(
         snapshot_manager, snapshot_index, snapshot_term, application_state);
+}
+
+bool RaftTwoPhaseCommitDecisionStore::createAndInstallSnapshot(
+    themisdb::sharding::RaftSnapshotManager& snapshot_manager,
+    uint64_t snapshot_index,
+    uint64_t snapshot_term,
+    const std::vector<uint8_t>& application_state,
+    const themisdb::sharding::RaftSnapshotExtensions&
+        consumer_extensions) const {
+    return state_->createAndInstallSnapshot(
+        snapshot_manager, snapshot_index, snapshot_term, application_state,
+        consumer_extensions);
 }
 
 void RaftTwoPhaseCommitDecisionStore::restoreSnapshotState(

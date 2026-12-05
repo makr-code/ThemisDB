@@ -517,6 +517,17 @@ TEST_F(DistributedPlannerTest, GraphTruthValidationProjectsVerifiedFragments) {
 
     const auto validation = planner_->validateAgainstGraphTruth(plan, "Alpha");
     EXPECT_FALSE(validation.evidences.empty());
+    if (!validation.evidences.empty()) {
+        EXPECT_EQ(validation.evidences.front().candidate_id, "adapter-alpha");
+        EXPECT_DOUBLE_EQ(validation.evidences.front().graph_score, 1.0);
+        EXPECT_NEAR(validation.evidences.front().tensor_score, 0.9, 1e-6);
+        EXPECT_TRUE(validation.evidences.front().validated);
+        EXPECT_EQ(validation.evidences.front().supporting_nodes.size(), 1U);
+        EXPECT_NE(std::find(validation.evidences.front().supporting_nodes.begin(),
+                            validation.evidences.front().supporting_nodes.end(),
+                            "alpha-node"),
+                  validation.evidences.front().supporting_nodes.end());
+    }
     EXPECT_TRUE(plan.passed_graph_validation);
     EXPECT_EQ(plan.validation_result.correlation_id, plan.correlation_id);
     EXPECT_TRUE(planner_->isValidFinalPlan(plan));

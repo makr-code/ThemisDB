@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-17"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-05"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -25,6 +25,7 @@ separately by the host:
 | `aql-query-review` | Review AQL scope, syntax evidence, and operational risk. |
 | `aql-read-query` | Draft bounded read-only AQL from a verified schema. |
 | `asset-impact-analysis` | Combine a bounded graph relation with time-series window comparisons. |
+| `automl-artifact-inference` | Run bounded, read-only AQL inference against an authorized immutable AutoML artifact version. |
 | `evidence-answer` | Answer using authorized evidence and attributable sources. |
 | `excerpt-knowledge-entity` | Guide Domain/Personal Entity workflows with separate base/profile/evidence/skill contracts; use only exposed, authorized host operations. |
 | `file-edit` | Make minimal, authorized file edits and report validation. |

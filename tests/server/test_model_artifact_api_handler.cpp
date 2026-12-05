@@ -271,4 +271,108 @@ TEST_F(ModelArtifactApiHandlerTest, RejectsMalformedAndDuplicateEncodedQueryPara
     }
 }
 
+TEST_F(ModelArtifactApiHandlerTest, PromotesAndReadsTenantScopedVersionAliases) {
+    const std::string v1_path = "/api/v1/ml/artifacts/automl/risk/v1";
+    const std::string v2_path = "/api/v1/ml/artifacts/automl/risk/v2";
+    const std::string alias_path =
+        "/api/v1/ml/artifacts/automl/risk/aliases/production";
+    for (const auto& [path, payload] :
+         std::vector<std::pair<std::string, std::string>>{
+             {v1_path, "old"}, {v2_path, "new"}}) {
+        auto put = makeRequest(http::verb::put, path, "writer-a", payload);
+        put.set(http::field::content_type, "application/octet-stream");
+        ASSERT_EQ(handler_->handle(put).result(), http::status::created);
+    }
+
+    auto create = makeRequest(
+        http::verb::put, alias_path, "writer-a",
+        R"({"version":"v1","expected_version":null})");
+    create.set(http::field::content_type, "application/json");
+    EXPECT_EQ(handler_->handle(create).result(), http::status::ok);
+
+    auto stale_same_target = makeRequest(
+        http::verb::put, alias_path, "writer-a",
+        R"({"version":"v1","expected_version":"stale"})");
+    stale_same_target.set(http::field::content_type, "application/json");
+    EXPECT_EQ(handler_->handle(stale_same_target).result(), http::status::conflict);
+
+    auto stale = makeRequest(
+        http::verb::put, alias_path, "writer-a",
+        R"({"version":"v2","expected_version":"stale"})");
+    stale.set(http::field::content_type, "application/json");
+    EXPECT_EQ(handler_->handle(stale).result(), http::status::conflict);
+
+    auto promote = makeRequest(
+        http::verb::put, alias_path, "writer-a",
+        R"({"version":"v2","expected_version":"v1"})");
+    promote.set(http::field::content_type, "application/json");
+    EXPECT_EQ(handler_->handle(promote).result(), http::status::ok);
+
+    auto read_only_promote = makeRequest(
+        http::verb::put, alias_path, "reader-a",
+        R"({"version":"v1","expected_version":"v2"})");
+    read_only_promote.set(http::field::content_type, "application/json");
+    EXPECT_EQ(handler_->handle(read_only_promote).result(), http::status::forbidden);
+
+    auto read = makeRequest(http::verb::get, alias_path, "reader-a");
+    auto response = handler_->handle(read);
+    EXPECT_EQ(response.result(), http::status::ok);
+    EXPECT_EQ(response.body(), "new");
+    EXPECT_EQ(response[http::field::content_type], "application/octet-stream");
+    EXPECT_EQ(response["X-Themis-Artifact-Version"], "v2");
+    EXPECT_FALSE(response[http::field::etag].empty());
+
+    auto foreign_read = makeRequest(http::verb::get, alias_path, "writer-b");
+    EXPECT_EQ(handler_->handle(foreign_read).result(), http::status::not_found);
+
+    handler_.reset();
+    storage_.reset();
+    themis::RocksDBWrapper::Config config;
+    config.db_path = db_path_;
+    config.enable_wal = true;
+    storage_ = std::make_shared<themis::RocksDBWrapper>(config);
+    ASSERT_TRUE(storage_->open());
+    handler_ = std::make_unique<themis::server::ModelArtifactApiHandler>(
+        storage_, auth_, 4, 1);
+    response = handler_->handle(read);
+    EXPECT_EQ(response.result(), http::status::ok);
+    EXPECT_EQ(response.body(), "new");
+    EXPECT_EQ(response["X-Themis-Artifact-Version"], "v2");
+
+    auto remove = makeRequest(http::verb::delete_, v2_path, "writer-a");
+    ASSERT_EQ(handler_->handle(remove).result(), http::status::ok);
+    EXPECT_EQ(handler_->handle(read).result(), http::status::gone);
+}
+
+TEST_F(ModelArtifactApiHandlerTest, RejectsMalformedAliasPromotionRequests) {
+    const std::string alias_path =
+        "/api/v1/ml/artifacts/automl/risk/aliases/production";
+    auto wrong_type = makeRequest(
+        http::verb::put, alias_path, "writer-a",
+        R"({"version":"v1","expected_version":null})");
+    wrong_type.set(http::field::content_type, "application/octet-stream");
+    EXPECT_EQ(handler_->handle(wrong_type).result(), http::status::unsupported_media_type);
+
+    auto extra_field = makeRequest(
+        http::verb::put, alias_path, "writer-a",
+        R"({"version":"v1","expected_version":null,"tenant_id":"tenant-a"})");
+    extra_field.set(http::field::content_type, "application/json");
+    EXPECT_EQ(handler_->handle(extra_field).result(), http::status::bad_request);
+
+    auto invalid_version = makeRequest(
+        http::verb::put, alias_path, "writer-a",
+        R"({"version":"../v1","expected_version":null})");
+    invalid_version.set(http::field::content_type, "application/json");
+    EXPECT_EQ(handler_->handle(invalid_version).result(), http::status::bad_request);
+
+    auto oversized = makeRequest(http::verb::put, alias_path, "writer-a",
+        std::string(16 * 1024 + 1, ' '));
+    oversized.set(http::field::content_type, "application/json");
+    EXPECT_EQ(handler_->handle(oversized).result(), http::status::payload_too_large);
+
+    auto query = makeRequest(
+        http::verb::get, alias_path + "?version=v1", "reader-a");
+    EXPECT_EQ(handler_->handle(query).result(), http::status::bad_request);
+}
+
 } // namespace

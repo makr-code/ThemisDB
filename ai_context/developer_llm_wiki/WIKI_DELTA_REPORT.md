@@ -21,7 +21,7 @@ Status: Active
 
 - Added: 0
 - Removed: 0
-- Changed: 2
+- Changed: 4
 
 ## Added
 
@@ -34,4 +34,6 @@ Status: Active
 ## Changed
 
 - src/PROVIDER_CONSUMER_WIRING_GAPS.md
-- src/ROADMAP.md
+- src/server/API.md
+- src/server/ROADMAP.md
+- src/transaction/ROADMAP.md

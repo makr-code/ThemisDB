@@ -1391,7 +1391,8 @@ TEST(ShardFragmentGrpc, StoredProjectionFlowsThroughMtlsAndManifestBoundPlanner)
     const auto foreign_id = "tspj1-" + sha256(id_input);
     const nlohmann::json foreign_record = {
         {"format", 1}, {"principal", "principal-a"}, {"tenant", "tenant-a"},
-        {"source", "source-foreign"}, {"shard", "shard-a"}, {"node", "node2"},
+        {"source", "source-foreign"}, {"source_kind", "operator_snapshot_label"},
+        {"source_revision", "none"}, {"shard", "shard-a"}, {"node", "node2"},
         {"scope", foreign_summary.scope_key}, {"digest", foreign_digest},
         {"size", foreign_payload.size()}, {"artifact", foreign_id}};
     const auto foreign_record_text = foreign_record.dump();
@@ -1474,6 +1475,12 @@ TEST(ShardFragmentGrpc, StoredProjectionFlowsThroughMtlsAndManifestBoundPlanner)
     EXPECT_THROW(unauthorized.fetchTensorFragment(
         "node2", "shard-a", manifest.artifact_id(), payload.size(), 1000, "corr-c"),
         std::runtime_error);
+    ASSERT_TRUE(publisher->revoke("principal-a", manifest.artifact_id()));
+    EXPECT_FALSE(publisher->load("principal-a", manifest.artifact_id()));
+    EXPECT_THROW((void)dt::LocalProjectionPublisher::loadRemote(
+                     *rpc_client, "principal-a", "tenant-a", "shard-a", "node2",
+                     manifest.artifact_id(), payload.size(), 1000, "manifest-revoke"),
+                 std::runtime_error);
 
     constexpr char digits[] = "0123456789abcdef";
     std::string artifact_hex;
@@ -2028,7 +2035,23 @@ TEST(RaftPeerGrpc, LaggingFollowerInstallsBoundedSnapshotAndResumesAppendEntries
     server = make_server();
     ASSERT_TRUE(server->start());
 
-    (void)manager.proposeWrite(kRaftGroup, "requires-snapshot").get();
+    ASSERT_TRUE(waitForRaftPeer(endpoint, certificates, "node1", "node2"))
+        << "restarted follower mTLS endpoint not ready";
+
+    const auto snapshot_request = manager.proposeWrite(kRaftGroup, "requires-snapshot");
+    ASSERT_TRUE(snapshot_request.get())
+        << "snapshot catch-up proposal was rejected";
+
+    const auto snapshot_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (installs.load() == 0 &&
+           std::chrono::steady_clock::now() < snapshot_deadline) {
+        std::this_thread::sleep_for(10ms);
+    }
+    ASSERT_GE(installs.load(), 1);
+    ASSERT_EQ(follower->getRaftState().getSnapshotIndex(), first_entry->index);
+    ASSERT_EQ(follower->getRaftState().getSnapshotTerm(), first_entry->term);
+
     ASSERT_TRUE(manager.proposeWrite(kRaftGroup, "after-snapshot").get());
 
     EXPECT_GE(installs.load(), 1);

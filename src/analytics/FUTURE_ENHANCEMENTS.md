@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-02-10"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-05"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Exact model backend not verifiable from final document text alone.
 
 # Analytics Module - Future Enhancements
 
-<!-- Status: current | validated: 2026-12-02 -->
+<!-- Status: current | validated: 2026-12-05 -->
 <!-- Links: README.md · ROADMAP.md · PERFORMANCE_EXPECTATIONS.md -->
 
 ## Scope
@@ -89,13 +89,14 @@ Exact model backend not verifiable from final document text alone.
 
 ### Implementation Notes
 - Model identity: `(authenticated tenant, artifact kind, opaque ID, immutable version)`; dataset identity includes collection and authoritative snapshot/revision.
-- State transitions: staged payload -> verified/published; training-run states change only through permitted transitions; deletion tombstones first and purges only after retention and references drain.
+- State transitions: staged payload -> verified/published; training-run states change only through permitted transitions; deletion tombstones first and purges only after retention and references drain. The current internal run-record slice uses `training::JobStatus` and CAS transitions (`Queued -> Running|Cancelled`, `Running -> Completed|Failed|Cancelled`); terminal states do not transition.
+- Dataset revision authority is not currently provided by Analytics or its connected dataset owner. Until a provider is integrated, only an internal trusted caller may supply an opaque revision reference; this is not authoritative lineage and HTTP run creation stays unwired.
 - Create retries with the same idempotency key and canonical request digest return the original result; the same key with changed content conflicts.
 - Verify tenant namespace, encryption, production wiring, backend availability and cleanup before reusing `BlobStorageManager`; never use client-controlled filesystem paths as storage IDs.
 - Recovery must reconcile staged metadata, orphan blobs, missing payloads and failed purge work without reporting incomplete artifacts as ready.
 
 ### Test Strategy
-- Unit tests for key isolation, schema validation, immutable versions, state transitions, idempotency, status/error mapping and pagination.
+- Unit tests for key isolation, schema validation, immutable versions, state transitions, idempotency, status/error mapping and pagination. The internal training-run slice has source tests for allowed/denied transitions, stale-status CAS, tenant isolation, BaseEntity representation, restart and bounded listing; CTest execution remains pending.
 - Persistence tests must deserialize each stored artifact through `BaseEntity` and verify identity, schema, binary-payload round-trip and corruption rejection; this does not replace restart/recovery tests.
 - Integration tests with real RocksDB restart and configured blob backend, including crashes before/after blob write and metadata publish, corrupt/missing payloads, retry, tombstone and purge.
 - HTTP ingress tests for authorization, tenant isolation, payload limits, promotion and deletion; AQL tests for read-only pinned inference, collection access and model-schema mismatch.

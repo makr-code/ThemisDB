@@ -129,10 +129,23 @@ public:
      * @param on_replay Optional callback for decoded records in WAL order;
      *                  invoked only during this call, before cache eviction.
      * @return False on initialization, decoding, or callback failure.
+     * @post On success, the only active WAL manager has complete physical
+     *       replay state and a confirmed durable tail.
+     * @note Reinitialization first closes the previous manager, so this
+     *       instance never overlaps two owned writers. After a
+     *       false return, including a callback exception, this instance remains
+     *       closed and append/read operations fail until a later successful
+     *       initialization.
      * @note Callback side effects are not rolled back; callers should stage
      *       state until initialization succeeds.
+     * @warning The replay callback is invoked while wal_mutex_ is held and is
+     *          not reentrant. It must not call any method of this MetadataWAL
+     *          instance and must not acquire locks through a callback path
+     *          that can synchronously re-enter this instance.
+     * @thread_safety Serialized with read, append and flush operations.
      */
-    bool initialize(std::function<void(const MetadataWALEntry&)> on_replay = {});
+    [[nodiscard]] bool initialize(
+        std::function<void(const MetadataWALEntry&)> on_replay = {});
     
     /**
      * @brief Log a PUT operation

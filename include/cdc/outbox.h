@@ -34,6 +34,7 @@
 
 #include "cdc/changefeed.h"
 #include "cdc/cdc_error.h"
+#include "storage/rocksdb_wrapper.h"
 
 #include <atomic>
 #include <chrono>
@@ -117,6 +118,16 @@ public:
      * @return Return value.
      */
     OutboxRecord& writeToOutbox(rocksdb::Transaction* txn, OutboxRecord& rec);
+    /**
+     * @brief Stage an outbox record in a Themis transaction wrapper.
+     * @param[in,out] txn Transaction wrapper whose MVCC commit will atomically
+     *                   include the application mutation and outbox record.
+     * @param[in,out] rec Outbox record; sequence and pending state are assigned.
+     * @return The updated pending outbox record.
+     * @throws cdc::CDCException if sequence reservation or record staging fails.
+     */
+    OutboxRecord& writeToOutbox(RocksDBWrapper::TransactionWrapper& txn,
+                                OutboxRecord& rec);
 
 private:
     rocksdb::TransactionDB*      db_;
@@ -244,7 +255,12 @@ private:
      * @brief Update Record.
      * @param[in] rec Input parameter.
      */
-    void        updateRecord(const OutboxRecord& rec);
+    /**
+     * @brief Persist an outbox state transition.
+     * @param rec Outbox record including PENDING, PUBLISHED or FAILED state.
+     * @return true only when RocksDB accepts the state write.
+     */
+    bool updateRecord(const OutboxRecord &rec);
     /**
      * @brief Scan Records.
      * @param[in] limit Input parameter.

@@ -1,6 +1,7 @@
 #include "index/secondary_index.h"
 #include "index/secondary_index_metadata_cache.h"
 #include "metadata/schema_manager.h"
+#include "sharding/raft_consensus.h"
 #include "sharding/raft_db_state_machine.h"
 #include "sharding/raft_log.h"
 #include "sharding/raft_shard_manager.h"
@@ -14,6 +15,7 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -26,9 +28,47 @@
 namespace {
 
 using themisdb::sharding::LogEntry;
+using themisdb::sharding::RaftConsensus;
 using themisdb::sharding::RaftDbStateMachine;
 using themisdb::sharding::RaftLog;
 using themisdb::sharding::RaftShardManager;
+
+std::vector<uint8_t> snapshotBoundaryBytes(uint64_t index, uint64_t term) {
+    const auto text = std::to_string(index) + ":" + std::to_string(term);
+    return std::vector<uint8_t>(text.begin(), text.end());
+}
+
+RaftConsensus::CommittedEntriesConsumer makeTestConsumer(
+    std::string name,
+    std::vector<std::string> prefixes,
+    RaftConsensus::CommittedEntriesCallback apply) {
+    const auto extension_name = "tests." + name + ".snapshot";
+    return {
+        std::move(name),
+        std::move(prefixes),
+        std::move(apply),
+        extension_name,
+        [](uint64_t index, uint64_t term) {
+            return snapshotBoundaryBytes(index, term);
+        },
+        [](const themisdb::sharding::RaftSnapshot& snapshot,
+           const std::vector<uint8_t>& data) {
+            if (data != snapshotBoundaryBytes(
+                            snapshot.snapshot_index, snapshot.snapshot_term)) {
+                throw std::runtime_error(
+                    "test consumer snapshot boundary payload mismatch");
+            }
+        }};
+}
+
+bool addTestConsumer(
+    RaftConsensus& raft,
+    std::string name,
+    std::vector<std::string> prefixes,
+    RaftConsensus::CommittedEntriesCallback apply) {
+    return raft.addCommittedEntriesConsumer(makeTestConsumer(
+        std::move(name), std::move(prefixes), std::move(apply)));
+}
 
 class RaftDbStateMachineTest : public ::testing::Test {
 protected:
@@ -298,8 +338,11 @@ TEST_F(RaftDbStateMachineTest, IndexMetadataIsIsolatedAcrossDatabases) {
 
 TEST_F(RaftDbStateMachineTest, IndexCacheInvalidationIsSharedAndClearedOnReopen) {
     themis::SecondaryIndexManager another_manager(*storage_);
+    const themis::BaseEntity::FieldMap warm_fields{
+        {"email", std::string("warm@example.test")}};
     const themis::BaseEntity::FieldMap fields{{"email", std::string("same@example.test")}};
-    ASSERT_TRUE(secondary_index_->put("accounts", themis::BaseEntity::fromFields("warm", fields)).ok);
+    ASSERT_TRUE(secondary_index_->put(
+        "accounts", themis::BaseEntity::fromFields("warm", warm_fields)).ok);
     ASSERT_TRUE(another_manager.createIndex("accounts", "email", true).ok);
     ASSERT_TRUE(secondary_index_->put("accounts", themis::BaseEntity::fromFields("first", fields)).ok);
     EXPECT_FALSE(secondary_index_->put("accounts", themis::BaseEntity::fromFields("duplicate", fields)).ok);
@@ -429,6 +472,260 @@ TEST_F(RaftDbStateMachineTest, CommittedPutReplacesMalformedEntityValue) {
     ASSERT_EQ(watermark.status, RaftDbStateMachine::Status::READY);
     ASSERT_TRUE(watermark.watermark.has_value());
     EXPECT_EQ(watermark.watermark->index, 1);
+}
+
+TEST_F(RaftDbStateMachineTest, RejectsAmbiguousEntityCommandWithoutDbChanges) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    const std::string duplicate_table =
+        "themisdb.db.entity.v1:{\"schema_version\":1,\"operation\":\"put\","
+        "\"table\":\"users\",\"table\":\"admins\",\"primary_key\":\"alice\","
+        "\"entity_json\":\"{\\\"name\\\":\\\"Alice\\\"}\"}";
+    const std::string duplicate_entity_field =
+        "themisdb.db.entity.v1:{\"schema_version\":1,\"operation\":\"put\","
+        "\"table\":\"users\",\"primary_key\":\"alice\","
+        "\"entity_json\":\"{\\\"name\\\":\\\"Alice\\\",\\\"name\\\":\\\"Mallory\\\"}\"}";
+
+    for (const auto& command : {duplicate_table, duplicate_entity_field}) {
+        const auto result = machine_->applyCommittedEntry(LogEntry{1, 1, command});
+        EXPECT_EQ(result.status, RaftDbStateMachine::Status::REJECTED) << result.error;
+        EXPECT_FALSE(storage_->get(entityKey("users", "alice")).has_value());
+        EXPECT_FALSE(storage_->get(entityKey("admins", "alice")).has_value());
+    }
+    const auto watermark = machine_->getAppliedWatermark();
+    ASSERT_EQ(watermark.status, RaftDbStateMachine::Status::READY);
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_EQ(watermark.watermark->index, 0);
+}
+
+TEST_F(RaftDbStateMachineTest, StrictParsingScopesKeysPerNestedObject) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    const auto nested_objects =
+        RaftDbStateMachine::encodeEntityPutCommand(
+            "users", "objects",
+            R"({"left":{"id":1},"right":{"id":2}})");
+    const auto array_objects =
+        RaftDbStateMachine::encodeEntityPutCommand(
+            "users", "array",
+            R"({"items":[{"id":1},{"id":2}]})");
+
+    const auto first =
+        machine_->applyCommittedEntry(LogEntry{1, 1, nested_objects});
+    ASSERT_EQ(first.status, RaftDbStateMachine::Status::APPLIED) << first.error;
+    const auto second =
+        machine_->applyCommittedEntry(LogEntry{1, 2, array_objects});
+    ASSERT_EQ(second.status, RaftDbStateMachine::Status::APPLIED) << second.error;
+    EXPECT_TRUE(storage_->get(entityKey("users", "objects")).has_value());
+    EXPECT_TRUE(storage_->get(entityKey("users", "array")).has_value());
+
+    const std::string duplicate_nested =
+        "themisdb.db.entity.v1:{\"schema_version\":1,\"operation\":\"put\","
+        "\"table\":\"users\",\"primary_key\":\"invalid\","
+        "\"entity_json\":\"{\\\"nested\\\":{\\\"id\\\":1,\\\"id\\\":2}}\"}";
+    const auto rejected =
+        machine_->applyCommittedEntry(LogEntry{1, 3, duplicate_nested});
+    EXPECT_EQ(rejected.status, RaftDbStateMachine::Status::REJECTED);
+    EXPECT_FALSE(storage_->get(entityKey("users", "invalid")).has_value());
+    const auto watermark = machine_->getAppliedWatermark();
+    ASSERT_EQ(watermark.status, RaftDbStateMachine::Status::READY);
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_EQ(watermark.watermark->index, 2);
+}
+
+TEST_F(RaftDbStateMachineTest, TwoPhaseCommitBatchIsAtomicAndPersistentAcrossReopen) {
+    using Operation = RaftDbStateMachine::TwoPhaseCommitBatchOperation;
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    ASSERT_TRUE(secondary_index_->createIndex("users", "email", true).ok);
+    ASSERT_TRUE(secondary_index_->put(
+        "users",
+        themis::BaseEntity::fromFields(
+            "obsolete",
+            {{"email", std::string("obsolete@example.test")}})).ok);
+
+    const std::vector<Operation> operations{
+        {Operation::Type::PUT, "users", "alice",
+         R"({"email":"alice@example.test","name":"Alice"})"},
+        {Operation::Type::PUT, "users", "bob",
+         R"({"email":"bob@example.test","name":"Bob"})"},
+        {Operation::Type::ERASE, "users", "obsolete", {}}
+    };
+    const auto command =
+        RaftDbStateMachine::encodeTwoPhaseCommitBatchCommand(
+            "coordinator-a", "transaction-a", 123, operations);
+    RaftLog raft_log((database_directory_ / "batch-replay.wal").string());
+    ASSERT_EQ(raft_log.append(LogEntry{1, 1, command}), 1);
+    ASSERT_EQ(raft_log.append(LogEntry{1, 2, command}), 2);
+    raft_log.setCommitIndex(1);
+    const auto applied = machine_->applyCommittedEntries(raft_log);
+    ASSERT_EQ(applied.status, RaftDbStateMachine::Status::APPLIED) << applied.error;
+    ASSERT_TRUE(storage_->get(entityKey("users", "alice")).has_value());
+    ASSERT_TRUE(storage_->get(entityKey("users", "bob")).has_value());
+    EXPECT_FALSE(storage_->get(entityKey("users", "obsolete")).has_value());
+
+    const auto persisted_before = contents(*storage_);
+    ASSERT_NE(std::find_if(
+                  persisted_before.begin(), persisted_before.end(),
+                  [](const auto& item) {
+                      return item.first.starts_with(
+                          "themisdb.raft.2pc-receipt.v1:");
+                  }),
+              persisted_before.end());
+
+    machine_.reset();
+    secondary_index_.reset();
+    storage_->close();
+    storage_.reset();
+    ASSERT_TRUE(openDatabase());
+
+    const auto externally_changed = std::vector<uint8_t>{
+        '{', '"', 'n', 'a', 'm', 'e', '"', ':', '"', 'X', '"', '}'};
+    ASSERT_TRUE(storage_->put(entityKey("users", "alice"), externally_changed));
+    raft_log.setCommitIndex(2);
+    const auto retry = machine_->applyCommittedEntries(raft_log);
+    ASSERT_EQ(retry.status, RaftDbStateMachine::Status::APPLIED) << retry.error;
+    ASSERT_TRUE(retry.watermark.has_value());
+    EXPECT_EQ(retry.watermark->index, 2);
+    EXPECT_EQ(storage_->get(entityKey("users", "alice")),
+              std::optional<std::vector<uint8_t>>(externally_changed));
+    ASSERT_TRUE(storage_->get(entityKey("users", "bob")).has_value());
+    EXPECT_FALSE(storage_->get(entityKey("users", "obsolete")).has_value());
+}
+
+TEST_F(RaftDbStateMachineTest, TwoPhaseCommitBatchRollsBackAllMutationsOnFailure) {
+    using Operation = RaftDbStateMachine::TwoPhaseCommitBatchOperation;
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    ASSERT_TRUE(secondary_index_->createIndex("users", "email", true).ok);
+    ASSERT_TRUE(secondary_index_->put(
+        "users",
+        themis::BaseEntity::fromFields(
+            "existing",
+            {{"email", std::string("occupied@example.test")}})).ok);
+    const auto command =
+        RaftDbStateMachine::encodeTwoPhaseCommitBatchCommand(
+            "coordinator-a", "transaction-atomic", 123,
+            {{Operation::Type::PUT, "users", "alice",
+              R"({"email":"free@example.test"})"},
+             {Operation::Type::PUT, "users", "bob",
+              R"({"email":"occupied@example.test"})"}});
+
+    const auto rejected =
+        machine_->applyCommittedEntry(LogEntry{1, 1, command});
+    EXPECT_EQ(rejected.status, RaftDbStateMachine::Status::REJECTED);
+    EXPECT_FALSE(storage_->get(entityKey("users", "alice")).has_value());
+    EXPECT_FALSE(storage_->get(entityKey("users", "bob")).has_value());
+    EXPECT_TRUE(storage_->get(entityKey("users", "existing")).has_value());
+    const auto persisted = contents(*storage_);
+    EXPECT_EQ(std::find_if(
+                  persisted.begin(), persisted.end(),
+                  [](const auto& item) {
+                      return item.first.starts_with(
+                          "themisdb.raft.2pc-receipt.v1:");
+                  }),
+              persisted.end());
+    const auto indexed = secondary_index_->scanKeysEqual(
+        "users", "email", "free@example.test");
+    ASSERT_TRUE(indexed.first.ok) << indexed.first.message;
+    EXPECT_TRUE(indexed.second.empty());
+    const auto watermark = machine_->getAppliedWatermark();
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_EQ(watermark.watermark->index, 0);
+}
+
+TEST_F(RaftDbStateMachineTest, TwoPhaseCommitBatchRejectsConflictingRetry) {
+    using Operation = RaftDbStateMachine::TwoPhaseCommitBatchOperation;
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    const std::vector<Operation> original{
+        {Operation::Type::PUT, "users", "alice", R"({"b":2,"a":1})"}
+    };
+    const auto command =
+        RaftDbStateMachine::encodeTwoPhaseCommitBatchCommand(
+            "coordinator-a", "transaction-a", 123, original);
+    ASSERT_EQ(
+        machine_->applyCommittedEntry(LogEntry{1, 1, command}).status,
+        RaftDbStateMachine::Status::APPLIED);
+
+    const auto changed_payload =
+        RaftDbStateMachine::encodeTwoPhaseCommitBatchCommand(
+            "coordinator-a", "transaction-a", 123,
+            {{Operation::Type::PUT, "users", "alice", R"({"a":9,"b":2})"}});
+    const auto changed_timestamp =
+        RaftDbStateMachine::encodeTwoPhaseCommitBatchCommand(
+            "coordinator-a", "transaction-a", 124, original);
+    for (const auto& conflict : {changed_payload, changed_timestamp}) {
+        const auto rejected =
+            machine_->applyCommittedEntry(LogEntry{1, 2, conflict});
+        EXPECT_EQ(rejected.status, RaftDbStateMachine::Status::REJECTED);
+    }
+
+    const std::vector<Operation> reordered{
+        {Operation::Type::PUT, "users", "alice", R"({"a":1,"b":2})"}
+    };
+    const auto canonical_retry =
+        RaftDbStateMachine::encodeTwoPhaseCommitBatchCommand(
+            "coordinator-a", "transaction-a", 123, reordered);
+    const auto retry =
+        machine_->applyCommittedEntry(LogEntry{1, 2, canonical_retry});
+    ASSERT_EQ(retry.status, RaftDbStateMachine::Status::APPLIED) << retry.error;
+    ASSERT_TRUE(retry.watermark.has_value());
+    EXPECT_EQ(retry.watermark->index, 2);
+}
+
+TEST_F(RaftDbStateMachineTest, TwoPhaseCommitBatchValidationIsStrict) {
+    using Operation = RaftDbStateMachine::TwoPhaseCommitBatchOperation;
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    EXPECT_THROW(
+        (void)RaftDbStateMachine::encodeTwoPhaseCommitBatchCommand(
+            "coordinator-a", "transaction-a", 0,
+            {{Operation::Type::ERASE, "users", "alice", {}}}),
+        std::invalid_argument);
+    EXPECT_THROW(
+        (void)RaftDbStateMachine::encodeTwoPhaseCommitBatchCommand(
+            "coordinator-a", "transaction-a", 1,
+            {{Operation::Type::ERASE, "users", "alice", {}},
+             {Operation::Type::ERASE, "users", "alice", {}}}),
+        std::invalid_argument);
+    std::vector<Operation> too_many;
+    too_many.reserve(
+        RaftDbStateMachine::kMaxTwoPhaseCommitBatchOperations + 1);
+    for (std::size_t i = 0;
+         i <= RaftDbStateMachine::kMaxTwoPhaseCommitBatchOperations;
+         ++i) {
+        too_many.push_back(
+            {Operation::Type::ERASE, "users",
+             "entity-" + std::to_string(i), {}});
+    }
+    EXPECT_THROW(
+        (void)RaftDbStateMachine::encodeTwoPhaseCommitBatchCommand(
+            "coordinator-a", "transaction-a", 1, too_many),
+        std::invalid_argument);
+    EXPECT_THROW(
+        (void)RaftDbStateMachine::encodeTwoPhaseCommitBatchCommand(
+            "coordinator-a", "transaction-a", 1,
+            {{Operation::Type::PUT, "users", "large",
+              "{\"padding\":\"" +
+                  std::string(
+                      themisdb::sharding::RaftAppendEntriesLimits::
+                          max_command_bytes,
+                      'x') +
+                  "\"}"}}),
+        std::invalid_argument);
+
+    const std::string duplicate_operation_field =
+        "themisdb.db.2pc-batch.v1:{\"schema_version\":1,"
+        "\"coordinator_id\":\"coordinator-a\",\"transaction_id\":\"transaction-a\","
+        "\"commit_timestamp_ns\":1,\"operations\":[{\"operation\":\"delete\","
+        "\"operation\":\"put\",\"table\":\"users\",\"primary_key\":\"alice\"}]}";
+    const auto rejected = machine_->applyCommittedEntry(
+        LogEntry{1, 1, duplicate_operation_field});
+    EXPECT_EQ(rejected.status, RaftDbStateMachine::Status::REJECTED);
+    const auto watermark = machine_->getAppliedWatermark();
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_EQ(watermark.watermark->index, 0);
 }
 
 TEST_F(RaftDbStateMachineTest, PutDeleteReplayAndRestartPreserveAppliedBoundary) {
@@ -922,6 +1219,92 @@ TEST_F(RaftDbStateMachineTest, RejectsMalformedTwoPhaseCommitEntryWithoutAdvanci
     ASSERT_EQ(watermark.status, RaftDbStateMachine::Status::READY);
     ASSERT_TRUE(watermark.watermark.has_value());
     EXPECT_EQ(watermark.watermark->index, 0);
+}
+
+TEST_F(RaftDbStateMachineTest, RejectsAmbiguousOrOversizedTwoPhaseCommitEntry) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    const std::string duplicate_group =
+        "themisdb.2pc.decision.v1:{\"schema\":\"themisdb.2pc.decision.v1\","
+        "\"raft_group_id\":\"group-b\",\"raft_group_id\":\"group-a\","
+        "\"coordinator_id\":\"coordinator-a\",\"transaction_id\":\"transaction-a\","
+        "\"decision\":\"commit\",\"commit_timestamp_ns\":123}";
+    const std::string unexpected_field =
+        "themisdb.2pc.decision.v1:{\"schema\":\"themisdb.2pc.decision.v1\","
+        "\"raft_group_id\":\"group-a\",\"coordinator_id\":\"coordinator-a\","
+        "\"transaction_id\":\"transaction-a\",\"decision\":\"commit\","
+        "\"commit_timestamp_ns\":123,\"ignored\":true}";
+    const std::string oversized =
+        "themisdb.2pc.decision.v1:{\"schema\":\"themisdb.2pc.decision.v1\","
+        "\"raft_group_id\":\"group-a\",\"coordinator_id\":\"coordinator-a\","
+        "\"transaction_id\":\"transaction-a\",\"decision\":\"commit\","
+        "\"commit_timestamp_ns\":123,\"padding\":\"" +
+        std::string(
+            themisdb::sharding::RaftAppendEntriesLimits::max_command_bytes + 1,
+            'x') + "\"}";
+
+    for (const auto& command : {duplicate_group, unexpected_field, oversized}) {
+        const auto result = machine_->applyCommittedEntry(LogEntry{1, 1, command});
+        EXPECT_EQ(result.status, RaftDbStateMachine::Status::REJECTED) << result.error;
+        const auto watermark = machine_->getAppliedWatermark();
+        ASSERT_EQ(watermark.status, RaftDbStateMachine::Status::READY);
+        ASSERT_TRUE(watermark.watermark.has_value());
+        EXPECT_EQ(watermark.watermark->index, 0);
+    }
+}
+
+TEST_F(RaftDbStateMachineTest, DecisionStoreAndDbRejectAmbiguousCommittedEntryAlike) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path =
+        (database_directory_ / "decision-parity.wal").string();
+    RaftShardManager manager(config);
+    ASSERT_TRUE(manager.initializeShard("group-a", {"node-a"}));
+    auto raft = manager.getRaftInstance("group-a");
+    ASSERT_NE(raft, nullptr);
+    raft->getRaftState().startElection();
+    ASSERT_TRUE(raft->isLeader());
+    themis::sharding::RaftTwoPhaseCommitDecisionStore store(raft, "group-a");
+
+    const std::string valid =
+        "themisdb.2pc.decision.v1:{\"schema\":\"themisdb.2pc.decision.v1\","
+        "\"raft_group_id\":\"group-a\",\"coordinator_id\":\"coordinator-a\","
+        "\"transaction_id\":\"transaction-a\",\"decision\":\"commit\","
+        "\"commit_timestamp_ns\":123}";
+    ASSERT_EQ(raft->proposeWithIndex(valid), std::optional<uint64_t>{1});
+    const auto valid_authority =
+        store.lookup()("coordinator-a", "transaction-a");
+    ASSERT_TRUE(valid_authority.has_value());
+    EXPECT_TRUE(valid_authority->commit);
+    EXPECT_EQ(valid_authority->commit_timestamp_ns, 123);
+    const auto valid_db =
+        machine_->applyCommittedEntries(raft->getRaftState().getLog());
+    ASSERT_EQ(valid_db.status, RaftDbStateMachine::Status::APPLIED) << valid_db.error;
+
+    const std::string duplicate_group =
+        "themisdb.2pc.decision.v1:{\"schema\":\"themisdb.2pc.decision.v1\","
+        "\"raft_group_id\":\"group-b\",\"raft_group_id\":\"group-a\","
+        "\"coordinator_id\":\"coordinator-a\",\"transaction_id\":\"transaction-b\","
+        "\"decision\":\"commit\",\"commit_timestamp_ns\":124}";
+    ASSERT_EQ(raft->proposeWithIndex(duplicate_group), std::optional<uint64_t>{2});
+    EXPECT_THROW(
+        (void)store.lookup()("coordinator-a", "transaction-b"),
+        std::runtime_error);
+    EXPECT_THROW(
+        (void)store.captureSnapshotState(2, raft->getCurrentTerm()),
+        std::runtime_error);
+
+    const auto rejected_db =
+        machine_->applyCommittedEntries(raft->getRaftState().getLog());
+    EXPECT_EQ(rejected_db.status, RaftDbStateMachine::Status::REJECTED);
+    const auto persisted = machine_->getAppliedWatermark();
+    ASSERT_EQ(persisted.status, RaftDbStateMachine::Status::READY);
+    ASSERT_TRUE(persisted.watermark.has_value());
+    EXPECT_EQ(persisted.watermark->index, 1);
 }
 
 TEST_F(RaftDbStateMachineTest, RejectsForeignGroupTwoPhaseCommitEntry) {
@@ -1750,6 +2133,768 @@ TEST_F(RaftDbStateMachineTest, RejectedGapGenerationAndUniqueIndexFailureDoNotAd
         "users", "email", "same@example.test");
     ASSERT_TRUE(matching_index.first.ok) << matching_index.first.message;
     EXPECT_EQ(matching_index.second, std::vector<std::string>{"alice"});
+}
+
+TEST_F(RaftDbStateMachineTest, NamedCommittedConsumersPreservePrimaryAndDispatchByName) {
+    themisdb::sharding::RaftConsensus::Config config;
+    config.raft_config.node_id = "node-a";
+    config.raft_config.cluster_members = {"node-a"};
+    config.delegated_command_prefixes = {
+        "consumer.alpha:", "consumer.zeta:"};
+    config.raft_config.persistence_path =
+        (database_directory_ / "named-consumers.wal").string();
+    themisdb::sharding::RaftConsensus raft(config);
+    std::vector<std::string> deliveries;
+    ASSERT_TRUE(addTestConsumer(
+        raft,
+        "consumer.zeta", {"consumer.zeta:"},
+        [&](const RaftLog& log, std::string&) {
+            deliveries.push_back("zeta:" + std::to_string(log.getCommitIndex()));
+            return true;
+        }));
+    ASSERT_TRUE(addTestConsumer(
+        raft,
+        "consumer.alpha", {"consumer.alpha:"},
+        [&](const RaftLog& log, std::string&) {
+            deliveries.push_back("alpha:" + std::to_string(log.getCommitIndex()));
+            return true;
+        }));
+    EXPECT_FALSE(addTestConsumer(
+        raft, "consumer.alpha", {"consumer.alpha:"},
+        [](const RaftLog&, std::string&) { return true; }));
+    EXPECT_THROW(
+        addTestConsumer(raft, "invalid consumer", {"consumer.alpha:"},
+                        [](const RaftLog&, std::string&) { return true; }),
+        std::invalid_argument);
+    EXPECT_THROW(addTestConsumer(
+                     raft, "empty-callback", {"consumer.alpha:"}, {}),
+                 std::invalid_argument);
+
+    raft.setCommittedEntriesCallback(
+        [&](const RaftLog& log, std::string&) {
+            deliveries.push_back("primary:" +
+                                 std::to_string(log.getCommitIndex()));
+            return true;
+        });
+    raft.getRaftState().startElection();
+    ASSERT_TRUE(raft.isLeader());
+    ASSERT_EQ(raft.proposeWithIndex("consumer.alpha:committed"),
+              std::optional<uint64_t>{1});
+    EXPECT_EQ(deliveries,
+              (std::vector<std::string>{
+                  "primary:1", "alpha:1", "zeta:1"}));
+
+    raft.setCommittedEntriesCallback({});
+    deliveries.clear();
+    ASSERT_EQ(raft.proposeWithIndex("consumer.alpha:primary-cleared"),
+              std::optional<uint64_t>{2});
+    EXPECT_EQ(deliveries,
+              (std::vector<std::string>{"alpha:2", "zeta:2"}));
+
+    EXPECT_TRUE(raft.removeCommittedEntriesConsumer("consumer.alpha"));
+    EXPECT_FALSE(raft.removeCommittedEntriesConsumer("consumer.alpha"));
+}
+
+TEST_F(RaftDbStateMachineTest,
+       ConsumerSnapshotCaptureRequiresExactCommittedBoundaryAndUniqueNames) {
+    themisdb::sharding::RaftConsensus::Config config;
+    config.raft_config.node_id = "node-a";
+    config.raft_config.cluster_members = {"node-a"};
+    config.raft_config.persistence_path =
+        (database_directory_ / "consumer-snapshot-capture.wal").string();
+    config.delegated_command_prefixes = {"capture.alpha:", "capture.beta:"};
+    RaftConsensus raft(config);
+    ASSERT_TRUE(addTestConsumer(
+        raft, "capture-alpha", {"capture.alpha:"},
+        [](const RaftLog&, std::string&) { return true; }));
+    auto duplicate_extension = makeTestConsumer(
+        "capture-beta", {"capture.beta:"},
+        [](const RaftLog&, std::string&) { return true; });
+    duplicate_extension.snapshot_extension_name =
+        "tests.capture-alpha.snapshot";
+    EXPECT_THROW(
+        (void)raft.addCommittedEntriesConsumer(std::move(duplicate_extension)),
+        std::invalid_argument);
+
+    raft.getRaftState().startElection();
+    ASSERT_TRUE(raft.isLeader());
+    const auto index = raft.proposeWithIndex("capture.alpha:committed");
+    ASSERT_EQ(index, std::optional<uint64_t>{1});
+    const auto entry = raft.getRaftState().getLog().getEntry(*index);
+    ASSERT_TRUE(entry.has_value());
+
+    const auto captured =
+        raft.captureCommittedEntryConsumerSnapshotExtensions(*index, entry->term);
+    ASSERT_EQ(captured.size(), 1u);
+    EXPECT_EQ(captured.at("tests.capture-alpha.snapshot"),
+              snapshotBoundaryBytes(*index, entry->term));
+    EXPECT_THROW(
+        (void)raft.captureCommittedEntryConsumerSnapshotExtensions(
+            *index, entry->term + 1),
+        std::runtime_error);
+    EXPECT_THROW(
+        (void)raft.captureCommittedEntryConsumerSnapshotExtensions(
+            *index + 1, entry->term),
+        std::invalid_argument);
+}
+
+TEST_F(RaftDbStateMachineTest, NamedConsumerFailureMakesLeaderReadOnly) {
+    themisdb::sharding::RaftConsensus::Config config;
+    config.raft_config.node_id = "node-a";
+    config.raft_config.cluster_members = {"node-a"};
+    config.delegated_command_prefixes = {
+        "consumer.a-refuses:", "consumer.z-after:"};
+    config.raft_config.persistence_path =
+        (database_directory_ / "consumer-failure.wal").string();
+    themisdb::sharding::RaftConsensus raft(config);
+    bool primary_called = false;
+    bool later_consumer_called = false;
+    raft.setCommittedEntriesCallback(
+        [&](const RaftLog&, std::string&) {
+            primary_called = true;
+            return true;
+        });
+    ASSERT_TRUE(addTestConsumer(
+        raft,
+        "consumer.a-refuses", {"consumer.a-refuses:"},
+        [](const RaftLog&, std::string& error) {
+            error = "manifest rejected";
+            return false;
+        }));
+    ASSERT_TRUE(addTestConsumer(
+        raft,
+        "consumer.z-after", {"consumer.z-after:"},
+        [&](const RaftLog&, std::string&) {
+            later_consumer_called = true;
+            return true;
+        }));
+
+    raft.getRaftState().startElection();
+    ASSERT_TRUE(raft.isLeader());
+    EXPECT_FALSE(raft.proposeWithIndex("consumer.a-refuses:committed").has_value());
+    EXPECT_TRUE(primary_called);
+    EXPECT_FALSE(later_consumer_called);
+    EXPECT_TRUE(raft.isReadOnly());
+    EXPECT_EQ(raft.getRaftState().getLog().getCommitIndex(), 1u);
+}
+
+TEST_F(RaftDbStateMachineTest, FollowerAcknowledgesOnlyAfterNamedConsumersApply) {
+    themisdb::sharding::RaftConsensus::Config config;
+    config.raft_config.node_id = "node-b";
+    config.raft_config.cluster_members = {"node-a", "node-b"};
+    config.delegated_command_prefixes = {
+        "consumer.alpha:", "consumer.beta:"};
+    config.raft_config.persistence_path =
+        (database_directory_ / "follower-consumers.wal").string();
+    themisdb::sharding::RaftConsensus raft(config);
+    std::vector<std::string> deliveries;
+    raft.setCommittedEntriesCallback(
+        [&](const RaftLog& log, std::string&) {
+            deliveries.push_back("primary:" +
+                                 std::to_string(log.getCommitIndex()));
+            return true;
+        });
+    ASSERT_TRUE(addTestConsumer(
+        raft,
+        "consumer.beta", {"consumer.beta:"},
+        [&](const RaftLog& log, std::string&) {
+            deliveries.push_back("beta:" +
+                                 std::to_string(log.getCommitIndex()));
+            return true;
+        }));
+    ASSERT_TRUE(addTestConsumer(
+        raft,
+        "consumer.alpha", {"consumer.alpha:"},
+        [&](const RaftLog& log, std::string&) {
+            deliveries.push_back("alpha:" +
+                                 std::to_string(log.getCommitIndex()));
+            return true;
+        }));
+
+    themisdb::sharding::AppendEntriesRequest request;
+    request.term = 1;
+    request.leader_id = "node-a";
+    request.entries.emplace_back(1, 1, "consumer.alpha:committed");
+    request.leader_commit = 1;
+    const auto response = raft.getRaftState().handleAppendEntries(request);
+    EXPECT_TRUE(response.success);
+    EXPECT_EQ(deliveries,
+              (std::vector<std::string>{
+                  "primary:1", "alpha:1", "beta:1"}));
+}
+
+TEST_F(RaftDbStateMachineTest, DelegatedPrefixAdvancesDbCursorAndConsumerReplaysOnRestart) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    constexpr std::string_view delegated_prefix = "test.manifest.v1:";
+    constexpr std::string_view delegated_command =
+        "test.manifest.v1:committed-payload";
+    const auto raft_path = database_directory_ / "delegated-replay.wal";
+    {
+        RaftLog log(raft_path.string());
+        log.persistHardState(1, {});
+        ASSERT_EQ(log.append(LogEntry{1, 1, std::string(delegated_command)}), 1u);
+        log.setCommitIndex(1);
+    }
+
+    constexpr std::string_view consumer_cursor_key =
+        "test.manifest.consumer.cursor";
+    std::vector<std::string> delivered;
+    const auto make_config = [&]() {
+        RaftShardManager::Config config;
+        config.replication_factor = 1;
+        config.enable_auto_start = false;
+        config.raft_config.raft_config.node_id = "node-a";
+        config.raft_config.raft_config.persistence_path = raft_path.string();
+        config.delegated_command_prefixes = {std::string(delegated_prefix)};
+        config.committed_entry_consumers.push_back(makeTestConsumer(
+            "manifest-consumer", {std::string(delegated_prefix)},
+             [storage = storage_, &delivered, consumer_cursor_key](
+                 const RaftLog& log, std::string& error) {
+                 uint64_t cursor = 0;
+                 if (const auto persisted = storage->get(
+                         std::string(consumer_cursor_key))) {
+                     cursor = std::stoull(std::string(
+                         persisted->begin(), persisted->end()));
+                 }
+                 for (uint64_t index = cursor + 1;
+                      index <= log.getCommitIndex(); ++index) {
+                     const auto entry = log.getEntry(index);
+                     if (!entry) {
+                         error = "consumer replay entry is unavailable";
+                         return false;
+                     }
+                     if (entry->command.starts_with("test.manifest.v1:")) {
+                         delivered.push_back(entry->command);
+                     }
+                     if (!storage->put(
+                             std::string(consumer_cursor_key),
+                             std::to_string(index))) {
+                         error = "unable to persist consumer replay cursor";
+                         return false;
+                     }
+                 }
+                 return true;
+             }));
+        config.raft_db_state_machine_resolver =
+            [state_machine = machine_](const std::string&) {
+                return state_machine;
+            };
+        return config;
+    };
+
+    {
+        RaftShardManager manager(make_config());
+        ASSERT_TRUE(manager.initializeShard("group-a", {"node-a"}));
+        EXPECT_EQ(delivered,
+                  (std::vector<std::string>{std::string(delegated_command)}));
+        const auto persisted_cursor =
+            storage_->get(std::string(consumer_cursor_key));
+        ASSERT_TRUE(persisted_cursor.has_value());
+        EXPECT_EQ(std::string(
+                      persisted_cursor->begin(), persisted_cursor->end()),
+                  "1");
+        const auto watermark = machine_->getAppliedWatermark();
+        ASSERT_TRUE(watermark.successful()) << watermark.error;
+        ASSERT_TRUE(watermark.watermark.has_value());
+        EXPECT_EQ(watermark.watermark->index, 1u);
+        EXPECT_FALSE(storage_->get("test.manifest.application-data").has_value());
+    }
+
+    // A newly registered consumer with an empty own cursor replays the prior
+    // committed entry even though the DB state machine is already caught up.
+    // Model a crash before its cursor transaction became durable.
+    ASSERT_TRUE(storage_->put(
+        std::string(consumer_cursor_key), "0"));
+    delivered.clear();
+    {
+        RaftShardManager manager(make_config());
+        ASSERT_TRUE(manager.initializeShard("group-a", {"node-a"}));
+        EXPECT_EQ(delivered,
+                  (std::vector<std::string>{std::string(delegated_command)}));
+        const auto persisted_cursor =
+            storage_->get(std::string(consumer_cursor_key));
+        ASSERT_TRUE(persisted_cursor.has_value());
+        EXPECT_EQ(std::string(
+                      persisted_cursor->begin(), persisted_cursor->end()),
+                  "1");
+    }
+}
+
+TEST_F(RaftDbStateMachineTest,
+       StartupRestoresConsumerSnapshotBeforeReplayingOnlyTheSuffix) {
+    const auto raft_path = database_directory_ / "snapshot-startup.wal";
+    auto snapshot_config =
+        std::make_shared<themisdb::sharding::RaftSnapshotManager>(
+            themisdb::sharding::RaftSnapshotManager::Config{
+                (database_directory_ / "startup-snapshots").string()});
+    const auto consumer_extension = "tests.manifest-consumer.snapshot";
+    themisdb::sharding::RaftSnapshotExtensions extensions;
+    extensions.emplace(consumer_extension, snapshotBoundaryBytes(2, 1));
+    {
+        RaftLog log(raft_path.string());
+        log.persistHardState(1, {});
+        ASSERT_EQ(log.append(LogEntry{1, 1, "test.manifest.v1:old-1"}), 1u);
+        ASSERT_EQ(log.append(LogEntry{1, 2, "test.manifest.v1:old-2"}), 2u);
+        ASSERT_EQ(log.append(LogEntry{1, 3, "test.manifest.v1:new-3"}), 3u);
+        log.setCommitIndex(3);
+        ASSERT_TRUE(snapshot_config->createAndInstall(
+            log, 2, 1, {'s', 't', 'a', 't', 'e'}, extensions));
+    }
+
+    std::vector<std::string> events;
+    uint64_t cursor = 0;
+    auto consumer = makeTestConsumer(
+        "manifest-consumer", {"test.manifest.v1:"},
+        [&events, &cursor](const RaftLog& log, std::string& error) {
+            for (auto index = cursor + 1; index <= log.getCommitIndex(); ++index) {
+                const auto entry = log.getEntry(index);
+                if (!entry) {
+                    error = "suffix entry unavailable";
+                    return false;
+                }
+                events.push_back("apply:" + std::to_string(entry->index));
+                cursor = entry->index;
+            }
+            return true;
+        });
+    consumer.snapshot_extension_name = consumer_extension;
+    consumer.restore_snapshot =
+        [&events, &cursor](const themisdb::sharding::RaftSnapshot& snapshot,
+                           const std::vector<uint8_t>& data) {
+            if (data != snapshotBoundaryBytes(
+                            snapshot.snapshot_index, snapshot.snapshot_term)) {
+                throw std::runtime_error("consumer snapshot boundary mismatch");
+            }
+            cursor = snapshot.snapshot_index;
+            events.push_back("restore:" + std::to_string(cursor));
+        };
+
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path = raft_path.string();
+    config.delegated_command_prefixes = {"test.manifest.v1:"};
+    config.committed_entry_consumers.push_back(std::move(consumer));
+    config.raft_snapshot_manager_resolver =
+        [snapshot_config](const std::string&) { return snapshot_config; };
+    RaftShardManager manager(config);
+
+    ASSERT_TRUE(manager.initializeShard("group-a", {"node-a"}));
+    EXPECT_EQ(events, (std::vector<std::string>{"restore:2", "apply:3"}));
+    EXPECT_EQ(cursor, 3u);
+    ASSERT_NE(manager.getRaftInstance("group-a"), nullptr);
+}
+
+TEST_F(RaftDbStateMachineTest,
+       StartupRequiresEveryConsumerExtensionAndDoesNotPublishOnRestoreFailure) {
+    const auto raft_path = database_directory_ / "snapshot-missing-extension.wal";
+    auto snapshots =
+        std::make_shared<themisdb::sharding::RaftSnapshotManager>(
+            themisdb::sharding::RaftSnapshotManager::Config{
+                (database_directory_ / "missing-extension-snapshots").string()});
+    {
+        RaftLog log(raft_path.string());
+        log.persistHardState(1, {});
+        ASSERT_EQ(log.append(LogEntry{1, 1, "test.manifest.v1:old"}), 1u);
+        ASSERT_EQ(log.append(LogEntry{1, 2, "test.manifest.v1:new"}), 2u);
+        log.setCommitIndex(2);
+        ASSERT_TRUE(snapshots->createAndInstall(
+            log, 1, 1, {'s'}, {}));
+    }
+    bool restore_called = false;
+    auto consumer = makeTestConsumer(
+        "manifest-consumer", {"test.manifest.v1:"},
+        [](const RaftLog&, std::string&) { return true; });
+    consumer.snapshot_extension_name = "tests.manifest.snapshot";
+    consumer.restore_snapshot =
+        [&restore_called](const themisdb::sharding::RaftSnapshot&,
+                          const std::vector<uint8_t>&) {
+            restore_called = true;
+        };
+
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path = raft_path.string();
+    config.delegated_command_prefixes = {"test.manifest.v1:"};
+    config.committed_entry_consumers.push_back(std::move(consumer));
+    config.raft_snapshot_manager_resolver =
+        [snapshots](const std::string&) { return snapshots; };
+    RaftShardManager manager(config);
+
+    EXPECT_FALSE(manager.initializeShard("group-a", {"node-a"}));
+    EXPECT_FALSE(restore_called);
+    EXPECT_FALSE(manager.getShardRaftInfo("group-a").has_value());
+    EXPECT_EQ(manager.getRaftInstance("group-a"), nullptr);
+
+    config.raft_snapshot_manager_resolver = {};
+    RaftShardManager manager_without_snapshot_resolver(config);
+    EXPECT_FALSE(
+        manager_without_snapshot_resolver.initializeShard(
+            "group-a", {"node-a"}));
+    EXPECT_FALSE(
+        manager_without_snapshot_resolver.getShardRaftInfo("group-a").has_value());
+}
+
+TEST_F(RaftDbStateMachineTest,
+       StartupRejectsCorruptPersistedConsumerExtensionWithoutPublishing) {
+    const auto raft_path = database_directory_ / "snapshot-corrupt-extension.wal";
+    const auto snapshot_directory = database_directory_ / "corrupt-snapshots";
+    auto snapshots =
+        std::make_shared<themisdb::sharding::RaftSnapshotManager>(
+            themisdb::sharding::RaftSnapshotManager::Config{
+                snapshot_directory.string()});
+    const std::string extension_name = "tests.corrupt.snapshot";
+    themisdb::sharding::RaftSnapshotExtensions extensions;
+    extensions.emplace(extension_name, snapshotBoundaryBytes(1, 1));
+    {
+        RaftLog log(raft_path.string());
+        log.persistHardState(1, {});
+        ASSERT_EQ(log.append(LogEntry{1, 1, "test.manifest.v1:covered"}), 1u);
+        log.setCommitIndex(1);
+        ASSERT_TRUE(snapshots->createAndInstall(
+            log, 1, 1, {'s'}, extensions));
+    }
+
+    const auto snapshot_path =
+        snapshot_directory / "raft_snapshot_1.bin";
+    std::fstream snapshot_file(
+        snapshot_path, std::ios::in | std::ios::out | std::ios::binary);
+    ASSERT_TRUE(snapshot_file.is_open());
+    const auto extension_payload_offset =
+        static_cast<std::streamoff>(64 + extension_name.size() + 64);
+    snapshot_file.seekg(extension_payload_offset);
+    char first_extension_byte = '\0';
+    snapshot_file.read(&first_extension_byte, 1);
+    ASSERT_TRUE(snapshot_file.good());
+    snapshot_file.seekp(extension_payload_offset);
+    snapshot_file.put(static_cast<char>(first_extension_byte ^ 0x01));
+    snapshot_file.flush();
+    ASSERT_TRUE(snapshot_file.good());
+    snapshot_file.close();
+
+    auto consumer = makeTestConsumer(
+        "corrupt-consumer", {"test.manifest.v1:"},
+        [](const RaftLog&, std::string&) { return true; });
+    consumer.snapshot_extension_name = extension_name;
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path = raft_path.string();
+    config.delegated_command_prefixes = {"test.manifest.v1:"};
+    config.committed_entry_consumers.push_back(std::move(consumer));
+    config.raft_snapshot_manager_resolver =
+        [snapshots](const std::string&) { return snapshots; };
+    RaftShardManager manager(config);
+
+    EXPECT_FALSE(manager.initializeShard("group-a", {"node-a"}));
+    EXPECT_FALSE(manager.getShardRaftInfo("group-a").has_value());
+}
+
+TEST_F(RaftDbStateMachineTest,
+       FailedIdempotentRestoreCanRetryWithoutPublishingPartialShard) {
+    const auto raft_path = database_directory_ / "snapshot-restore-retry.wal";
+    auto snapshots =
+        std::make_shared<themisdb::sharding::RaftSnapshotManager>(
+            themisdb::sharding::RaftSnapshotManager::Config{
+                (database_directory_ / "restore-retry-snapshots").string()});
+    themisdb::sharding::RaftSnapshotExtensions extensions;
+    extensions.emplace("tests.retry.snapshot", snapshotBoundaryBytes(1, 1));
+    {
+        RaftLog log(raft_path.string());
+        log.persistHardState(1, {});
+        ASSERT_EQ(log.append(LogEntry{1, 1, "test.manifest.v1:covered"}), 1u);
+        ASSERT_EQ(log.append(LogEntry{1, 2, "test.manifest.v1:suffix"}), 2u);
+        log.setCommitIndex(2);
+        ASSERT_TRUE(snapshots->createAndInstall(
+            log, 1, 1, {'s'}, extensions));
+    }
+
+    uint64_t consumer_cursor = 0;
+    std::size_t restore_attempts = 0;
+    auto consumer = makeTestConsumer(
+        "retry-consumer", {"test.manifest.v1:"},
+        [&consumer_cursor](const RaftLog& log, std::string& error) {
+            for (auto index = consumer_cursor + 1; index <= log.getCommitIndex(); ++index) {
+                if (!log.getEntry(index)) {
+                    error = "suffix entry unavailable";
+                    return false;
+                }
+                consumer_cursor = index;
+            }
+            return true;
+        });
+    consumer.snapshot_extension_name = "tests.retry.snapshot";
+    consumer.restore_snapshot =
+        [&consumer_cursor, &restore_attempts](
+            const themisdb::sharding::RaftSnapshot& snapshot,
+            const std::vector<uint8_t>& data) {
+            if (data != snapshotBoundaryBytes(
+                            snapshot.snapshot_index, snapshot.snapshot_term)) {
+                throw std::runtime_error("retry consumer snapshot mismatch");
+            }
+            consumer_cursor = snapshot.snapshot_index;
+            ++restore_attempts;
+            if (restore_attempts == 1) {
+                throw std::runtime_error("injected first restore failure");
+            }
+        };
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path = raft_path.string();
+    config.delegated_command_prefixes = {"test.manifest.v1:"};
+    config.committed_entry_consumers.push_back(std::move(consumer));
+    config.raft_snapshot_manager_resolver =
+        [snapshots](const std::string&) { return snapshots; };
+    RaftShardManager manager(config);
+
+    EXPECT_FALSE(manager.initializeShard("group-a", {"node-a"}));
+    EXPECT_FALSE(manager.getShardRaftInfo("group-a").has_value());
+    EXPECT_EQ(manager.getRaftInstance("group-a"), nullptr);
+    ASSERT_TRUE(manager.initializeShard("group-a", {"node-a"}));
+    EXPECT_EQ(restore_attempts, 2u);
+    EXPECT_EQ(consumer_cursor, 2u);
+    ASSERT_NE(manager.getRaftInstance("group-a"), nullptr);
+}
+
+TEST_F(RaftDbStateMachineTest,
+       StartupRejectsPersistedSnapshotWhoseTermDiffersFromInstalledAnchor) {
+    const auto raft_path = database_directory_ / "snapshot-term-mismatch.wal";
+    auto snapshots =
+        std::make_shared<themisdb::sharding::RaftSnapshotManager>(
+            themisdb::sharding::RaftSnapshotManager::Config{
+                (database_directory_ / "mismatched-snapshots").string()});
+    {
+        RaftLog snapshot_source((database_directory_ / "snapshot-source.wal").string());
+        snapshot_source.persistHardState(1, {});
+        ASSERT_EQ(snapshot_source.append(LogEntry{1, 1, "one"}), 1u);
+        ASSERT_EQ(snapshot_source.append(LogEntry{1, 2, "two"}), 2u);
+        snapshot_source.setCommitIndex(2);
+        ASSERT_TRUE(snapshots->createAndInstall(
+            snapshot_source, 1, 1, {'s'}, {}));
+    }
+    {
+        RaftLog installed_log(raft_path.string());
+        installed_log.persistHardState(2, {});
+        ASSERT_EQ(installed_log.append(LogEntry{2, 1, "one"}), 1u);
+        ASSERT_EQ(installed_log.append(LogEntry{2, 2, "two"}), 2u);
+        installed_log.setCommitIndex(2);
+        installed_log.setSnapshotMeta(1, 2);
+        installed_log.compactUpTo(1, 2);
+    }
+
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path = raft_path.string();
+    config.raft_snapshot_manager_resolver =
+        [snapshots](const std::string&) { return snapshots; };
+    RaftShardManager manager(config);
+
+    EXPECT_FALSE(manager.initializeShard("group-a", {"node-a"}));
+    EXPECT_FALSE(manager.getShardRaftInfo("group-a").has_value());
+}
+
+TEST_F(RaftDbStateMachineTest,
+       StartupValidatesDbSnapshotWatermarkAndReplaysFromKPlusOne) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    const auto raft_path = database_directory_ / "db-snapshot-startup.wal";
+    const auto snapshots_directory = database_directory_ / "db-snapshot-files";
+    auto snapshots =
+        std::make_shared<themisdb::sharding::RaftSnapshotManager>(
+            themisdb::sharding::RaftSnapshotManager::Config{
+                snapshots_directory.string()});
+    const auto first = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "snapshot-one", R"({"name":"one"})");
+    const auto second = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "snapshot-two", R"({"name":"two"})");
+    themisdb::sharding::RaftSnapshotExtensions extensions;
+    extensions.emplace("tests.manifest.snapshot", snapshotBoundaryBytes(2, 1));
+    {
+        RaftLog log(raft_path.string());
+        log.persistHardState(1, {});
+        ASSERT_EQ(log.append(LogEntry{1, 1, first}), 1u);
+        ASSERT_EQ(log.append(LogEntry{1, 2, second}), 2u);
+        ASSERT_EQ(log.append(LogEntry{1, 3, "test.manifest.v1:after-k"}), 3u);
+        log.setCommitIndex(2);
+        const auto applied = machine_->applyCommittedEntries(log);
+        ASSERT_TRUE(applied.successful()) << applied.error;
+        ASSERT_TRUE(applied.watermark.has_value());
+        ASSERT_EQ(applied.watermark->index, 2u);
+        log.setCommitIndex(3);
+        ASSERT_TRUE(snapshots->createAndInstall(
+            log, 2, 1, {'d', 'b'}, extensions));
+    }
+
+    uint64_t consumer_cursor = 0;
+    auto consumer = makeTestConsumer(
+        "manifest-consumer", {"test.manifest.v1:"},
+        [&consumer_cursor](const RaftLog& log, std::string& error) {
+            for (auto index = consumer_cursor + 1;
+                 index <= log.getCommitIndex(); ++index) {
+                if (!log.getEntry(index)) {
+                    error = "suffix entry unavailable";
+                    return false;
+                }
+                consumer_cursor = index;
+            }
+            return true;
+        });
+    consumer.snapshot_extension_name = "tests.manifest.snapshot";
+    consumer.capture_snapshot =
+        [](uint64_t index, uint64_t term) {
+            return snapshotBoundaryBytes(index, term);
+        };
+    consumer.restore_snapshot =
+        [&consumer_cursor](const themisdb::sharding::RaftSnapshot& snapshot,
+                           const std::vector<uint8_t>& data) {
+            if (data != snapshotBoundaryBytes(
+                            snapshot.snapshot_index, snapshot.snapshot_term)) {
+                throw std::runtime_error("consumer snapshot boundary mismatch");
+            }
+            consumer_cursor = snapshot.snapshot_index;
+        };
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path = raft_path.string();
+    config.delegated_command_prefixes = {"test.manifest.v1:"};
+    config.committed_entry_consumers.push_back(std::move(consumer));
+    config.raft_snapshot_manager_resolver =
+        [snapshots](const std::string&) { return snapshots; };
+    config.raft_db_state_machine_resolver =
+        [machine = machine_](const std::string&) { return machine; };
+    RaftShardManager manager(config);
+
+    ASSERT_TRUE(manager.initializeShard("group-a", {"node-a"}));
+    EXPECT_EQ(consumer_cursor, 3u);
+    const auto watermark = machine_->getAppliedWatermark();
+    ASSERT_TRUE(watermark.successful()) << watermark.error;
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_EQ(watermark.watermark->index, 3u);
+    EXPECT_EQ(watermark.watermark->term, 1u);
+}
+
+TEST_F(RaftDbStateMachineTest,
+       StartupRejectsDbWatermarkThatDoesNotEqualSnapshotBoundary) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    const auto raft_path = database_directory_ / "db-snapshot-mismatch.wal";
+    auto snapshots =
+        std::make_shared<themisdb::sharding::RaftSnapshotManager>(
+            themisdb::sharding::RaftSnapshotManager::Config{
+                (database_directory_ / "db-snapshot-mismatch-files").string()});
+    const auto first = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "watermark-one", R"({"name":"one"})");
+    const auto second = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "watermark-two", R"({"name":"two"})");
+    {
+        RaftLog log(raft_path.string());
+        log.persistHardState(1, {});
+        ASSERT_EQ(log.append(LogEntry{1, 1, first}), 1u);
+        log.setCommitIndex(1);
+        const auto applied = machine_->applyCommittedEntries(log);
+        ASSERT_TRUE(applied.successful()) << applied.error;
+        ASSERT_EQ(log.append(LogEntry{1, 2, second}), 2u);
+        log.setCommitIndex(2);
+        ASSERT_TRUE(snapshots->createAndInstall(
+            log, 2, 1, {'d', 'b'}, {}));
+    }
+
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path = raft_path.string();
+    config.raft_snapshot_manager_resolver =
+        [snapshots](const std::string&) { return snapshots; };
+    config.raft_db_state_machine_resolver =
+        [machine = machine_](const std::string&) { return machine; };
+    RaftShardManager manager(config);
+
+    EXPECT_FALSE(manager.initializeShard("group-a", {"node-a"}));
+    EXPECT_FALSE(manager.getShardRaftInfo("group-a").has_value());
+    const auto watermark = machine_->getAppliedWatermark();
+    ASSERT_TRUE(watermark.successful()) << watermark.error;
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_EQ(watermark.watermark->index, 1u);
+}
+
+TEST_F(RaftDbStateMachineTest, DelegatedPrefixWithoutConsumerFailsBeforeDbReplay) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    const auto raft_path = database_directory_ / "missing-consumer.wal";
+    {
+        RaftLog log(raft_path.string());
+        log.persistHardState(1, {});
+        ASSERT_EQ(log.append(LogEntry{1, 1, "test.manifest.v1:orphaned"}), 1u);
+        log.setCommitIndex(1);
+    }
+
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path = raft_path.string();
+    config.delegated_command_prefixes = {"test.manifest.v1:"};
+    config.raft_db_state_machine_resolver =
+        [state_machine = machine_](const std::string&) { return state_machine; };
+    RaftShardManager manager(config);
+    EXPECT_FALSE(manager.initializeShard("group-a", {"node-a"}));
+    const auto watermark = machine_->getAppliedWatermark();
+    ASSERT_TRUE(watermark.successful()) << watermark.error;
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_EQ(watermark.watermark->index, 0u);
+}
+
+TEST_F(RaftDbStateMachineTest, RemovingDelegatedConsumerBlocksItsNextCommittedApply) {
+    themisdb::sharding::RaftConsensus::Config config;
+    config.raft_config.node_id = "node-a";
+    config.raft_config.cluster_members = {"node-a"};
+    config.raft_config.persistence_path =
+        (database_directory_ / "removed-consumer.wal").string();
+    config.delegated_command_prefixes = {"test.manifest.v1:"};
+    themisdb::sharding::RaftConsensus raft(config);
+    bool primary_called = false;
+    raft.setCommittedEntriesCallback(
+        [&](const RaftLog&, std::string&) {
+            primary_called = true;
+            return true;
+        });
+    ASSERT_TRUE(addTestConsumer(
+        raft,
+        "manifest-consumer", {"test.manifest.v1:"},
+        [](const RaftLog&, std::string&) { return true; }));
+    ASSERT_TRUE(raft.removeCommittedEntriesConsumer("manifest-consumer"));
+    raft.getRaftState().startElection();
+    ASSERT_TRUE(raft.isLeader());
+
+    EXPECT_FALSE(
+        raft.proposeWithIndex("test.manifest.v1:unowned").has_value());
+    EXPECT_FALSE(primary_called);
+    EXPECT_TRUE(raft.isReadOnly());
+}
+
+TEST_F(RaftDbStateMachineTest, DelegatedCommandPrefixesRejectOverlap) {
+    themisdb::sharding::RaftConsensus::Config config;
+    config.raft_config.node_id = "node-a";
+    config.raft_config.cluster_members = {"node-a"};
+    config.raft_config.persistence_path =
+        (database_directory_ / "overlapping-prefixes.wal").string();
+    config.delegated_command_prefixes = {
+        "test.manifest.v1:", "test.manifest.v1:child:"};
+    EXPECT_THROW(
+        (void)themisdb::sharding::RaftConsensus(config),
+        std::invalid_argument);
 }
 
 } // namespace

@@ -14,6 +14,10 @@
 #include <string_view>
 #include <vector>
 
+namespace themis::training {
+enum class JobStatus;
+}
+
 namespace themisdb::analytics {
 
 struct ModelArtifactIdentity {
@@ -34,6 +38,43 @@ struct ModelArtifactSummary {
     uint64_t payload_size = 0;
     std::string sha256;
     bool tombstoned = false;
+};
+
+/**
+ * @brief Identifies a serving alias within one tenant and model namespace.
+ * @note Tenant identity must come from the authenticated host context, not a request field.
+ */
+struct ModelArtifactAliasIdentity {
+    std::string tenant_id;
+    std::string artifact_kind;
+    std::string model_id;
+    std::string alias;
+};
+
+/**
+ * @brief Identifies a dataset revision supplied by a trusted internal caller.
+ * @note ModelArtifactStore does not validate revision authority. No authoritative
+ *       dataset-revision provider is currently wired, so this reference must not be
+ *       represented as independently verified dataset lineage.
+ */
+struct InternalDatasetRevisionRef {
+    std::string collection;
+    std::string revision;
+};
+
+/** @brief Tenant-scoped identity of a durable training-run record. */
+struct TrainingRunIdentity {
+    std::string tenant_id;
+    std::string run_id;
+};
+
+/** @brief Dataset reference and lifecycle state persisted for one training run. */
+struct TrainingRunRecord {
+    TrainingRunIdentity identity;
+    InternalDatasetRevisionRef dataset;
+    themis::training::JobStatus status{};
+    int64_t created_at_unix_ms = 0;
+    int64_t updated_at_unix_ms = 0;
 };
 
 class ModelArtifactStore final {
@@ -75,9 +116,99 @@ public:
         StorageError
     };
 
+    /**
+     * @brief Outcome of compare-and-swap alias promotion.
+     * @note Conflict means the expected prior alias did not match; target errors never
+     *       activate an older or unverified version.
+     */
+    enum class AliasPromoteStatus {
+        Promoted,
+        Unchanged,
+        Conflict,
+        TargetNotFound,
+        TargetTombstoned,
+        TooLarge,
+        InvalidInput,
+        Corrupt,
+        StorageError
+    };
+
+    /**
+     * @brief Outcome of resolving alias metadata and its exact artifact version.
+     * @note Missing/tombstoned targets are explicit; no fallback is attempted.
+     */
+    enum class AliasReadStatus {
+        Found,
+        NotFound,
+        TargetNotFound,
+        TargetTombstoned,
+        TooLarge,
+        InvalidInput,
+        Corrupt,
+        StorageError
+    };
+
+    /** @brief Outcomes when creating an initially Queued training-run record. */
+    enum class TrainingRunCreateStatus {
+        Created,
+        Conflict,
+        InvalidInput,
+        Corrupt,
+        StorageError
+    };
+
+    /** @brief Outcomes when reading a tenant-scoped training-run record. */
+    enum class TrainingRunReadStatus {
+        Found,
+        NotFound,
+        InvalidInput,
+        Corrupt,
+        StorageError
+    };
+
+    /** @brief Outcomes when listing tenant-scoped training-run records. */
+    enum class TrainingRunListStatus {
+        Ok,
+        InvalidInput,
+        Corrupt,
+        StorageError
+    };
+
+    /** @brief Outcomes of a compare-and-swap training-run state transition. */
+    enum class TrainingRunTransitionStatus {
+        Updated,
+        Conflict,
+        InvalidTransition,
+        NotFound,
+        InvalidInput,
+        Corrupt,
+        StorageError
+    };
+
     struct ReadResult {
         ReadStatus status = ReadStatus::StorageError;
         std::optional<ModelArtifactRecord> artifact;
+    };
+
+    /**
+     * @brief Carries verified artifact bytes returned by alias resolution.
+     */
+    struct AliasReadResult {
+        AliasReadStatus status = AliasReadStatus::StorageError;
+        std::optional<ModelArtifactRecord> artifact;
+    };
+
+    /** @brief Training-run lookup result with no partial record on failure. */
+    struct TrainingRunReadResult {
+        TrainingRunReadStatus status = TrainingRunReadStatus::StorageError;
+        std::optional<TrainingRunRecord> run;
+    };
+
+    /** @brief Bounded tenant-scoped training-run page with no partial error results. */
+    struct TrainingRunPage {
+        TrainingRunListStatus status = TrainingRunListStatus::StorageError;
+        std::vector<TrainingRunRecord> runs;
+        std::string next_cursor;
     };
 
     struct ListPage {
@@ -151,6 +282,38 @@ public:
     [[nodiscard]] TombstoneStatus tombstone(const ModelArtifactIdentity& identity);
 
     /**
+     * @brief Compare-and-swaps a tenant-scoped serving alias to one verified version.
+     * @param identity Tenant, artifact kind, model and alias identity.
+     * @param version Existing immutable version to activate; it must be active and
+     *        within the configured payload bound.
+     * @param expected_version Expected prior alias version, or nullopt to create an
+     *        absent alias. It must match even when the requested target is already current.
+     * @return Promoted or Unchanged on success; Conflict for a failed compare-and-swap;
+     *         target, integrity, validation and storage failures remain distinct.
+     * @throws std::runtime_error if SHA-256 computation fails while validating the target.
+     * @note Alias metadata is a BaseEntity and the target must remain readable at the
+     *       transaction snapshot. This does not load the in-memory serving cache.
+     */
+    [[nodiscard]] AliasPromoteStatus promoteAlias(
+        const ModelArtifactAliasIdentity& identity,
+        std::string_view version,
+        std::optional<std::string> expected_version);
+
+    /**
+     * @brief Resolves an alias to verified bytes from one consistent RocksDB snapshot.
+     * @param identity Tenant, artifact kind, model and alias identity.
+     * @param max_bytes Positive per-read ceiling; the effective limit is the lower of this
+     *        value and the store's configured payload limit.
+     * @return Found with the exact immutable version and verified bytes, or a status
+     *         distinguishing missing aliases/targets, tombstones, size, corruption and
+     *         storage failures. No stale-version fallback is performed.
+     * @throws std::runtime_error if SHA-256 computation fails.
+     */
+    [[nodiscard]] AliasReadResult getAlias(
+        const ModelArtifactAliasIdentity& identity,
+        uint64_t max_bytes) const;
+
+    /**
      * @brief Lists one bounded, tenant-scoped metadata page in key order.
      * @param tenant_id Non-empty opaque tenant identifier, at most 1024 bytes.
      * @param page_size Number of entries requested; must be in [1, configured maximum].
@@ -167,11 +330,70 @@ public:
         std::size_t page_size,
         std::string_view after_cursor = {}) const;
 
+    /**
+     * @brief Creates a tenant-scoped training-run record in the Queued state.
+     * @param identity Non-empty tenant and opaque run identifiers, each at most 1024 bytes.
+     * @param dataset Internal dataset collection/revision reference from a trusted caller.
+     * @return Created, Conflict for an existing run identity, or an explicit validation,
+     *         corruption, or storage error.
+     * @note This stores lineage metadata only; it does not schedule or execute training.
+     *       The reference is not checked against an authoritative revision provider, and
+     *       no HTTP creation route is wired. Do not treat caller-supplied values as
+     *       authoritative dataset lineage.
+     */
+    [[nodiscard]] TrainingRunCreateStatus createTrainingRun(
+        const TrainingRunIdentity& identity,
+        const InternalDatasetRevisionRef& dataset);
+
+    /**
+     * @brief Reads one run record from the requested tenant namespace.
+     * @param identity Tenant and opaque run identifier.
+     * @return Found with the record, or an explicit absence, validation, corruption, or
+     *         storage status.
+     */
+    [[nodiscard]] TrainingRunReadResult getTrainingRun(
+        const TrainingRunIdentity& identity) const;
+
+    /**
+     * @brief Lists one bounded page of runs for a tenant in encoded-key order.
+     * @param tenant_id Non-empty opaque tenant identifier, at most 1024 bytes.
+     * @param page_size Number of records requested; must be in [1, configured maximum].
+     * @param after_cursor Opaque cursor from a prior page for this tenant, or empty to
+     *        start at the first key. It is not an authorization token.
+     * @return A complete page, or an explicit validation, corruption, or storage status
+     *         with no partial records. next_cursor is empty when there is no next page.
+     * @note Each page observes its own RocksDB snapshot; a multi-page traversal is not a
+     *       point-in-time listing. Stored dataset revision references remain unverified.
+     */
+    [[nodiscard]] TrainingRunPage listTrainingRuns(
+        std::string_view tenant_id,
+        std::size_t page_size,
+        std::string_view after_cursor = {}) const;
+
+    /**
+     * @brief Compare-and-swaps a run status through the permitted lifecycle.
+     * @param identity Tenant and opaque run identifier.
+     * @param expected_status Required current status; stale expectations return Conflict.
+     * @param desired_status New status, permitted only for Queued->Running,
+     *        Queued->Cancelled, or Running->Completed/Failed/Cancelled.
+     * @return Updated, Conflict for a stale expected status, InvalidTransition for a
+     *         disallowed edge, or an explicit absence, validation, corruption, or storage
+     *         status. Terminal states cannot transition again.
+     */
+    [[nodiscard]] TrainingRunTransitionStatus transitionTrainingRun(
+        const TrainingRunIdentity& identity,
+        themis::training::JobStatus expected_status,
+        themis::training::JobStatus desired_status);
+
 private:
     [[nodiscard]] static bool validIdentifier(std::string_view value) noexcept;
     [[nodiscard]] static bool validIdentity(const ModelArtifactIdentity& identity) noexcept;
+    [[nodiscard]] static bool validAliasIdentity(
+        const ModelArtifactAliasIdentity& identity) noexcept;
     [[nodiscard]] static std::string tenantPrefix(std::string_view tenant_id);
     [[nodiscard]] static std::string artifactKey(const ModelArtifactIdentity& identity);
+    [[nodiscard]] static std::string aliasKey(const ModelArtifactAliasIdentity& identity);
+    [[nodiscard]] static std::string trainingRunKey(const TrainingRunIdentity& identity);
 
     std::shared_ptr<themis::RocksDBWrapper> storage_;
     uint64_t max_payload_bytes_;

@@ -50,6 +50,7 @@
 #include "utils/retry_contract.h"
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <condition_variable>
 #include <functional>
 #include <future>
@@ -84,10 +85,16 @@ public:
     ) = 0;
 
     /**
-     * @brief On Commit.
-     * @param[in] txn_id Identifier of the txn.
+     * @brief Apply a coordinator COMMIT with its immutable durable timestamp.
+     * @param txn_id Transaction identifier.
+     * @param commit_timestamp_ns Positive timestamp bound to the persisted
+     *        coordinator decision.
+     * @note Implementations must reject non-positive timestamps and must not
+     *       replace the supplied value with a local clock value.
      */
-    virtual void onCommit(const std::string& txn_id) = 0;
+    virtual void onCommit(
+        const std::string& txn_id,
+        int64_t commit_timestamp_ns) = 0;
 
     /**
      * @brief On Abort.
@@ -148,6 +155,13 @@ struct DistributedTransaction {
 
     std::string error_detail;
     bool decision_durable = false; ///< Coordinator WAL decision was flushed successfully.
+    /**
+     * COMMIT append/flush was attempted against a configured WAL, so absence
+     * of an acknowledgement must not authorize ABORT or a new timestamp until
+     * a complete WAL recovery establishes what was retained.
+     */
+    bool commit_persistence_ambiguous = false;
+    std::optional<int64_t> commit_timestamp_ns;
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -219,8 +233,21 @@ struct DistributedTxnManagerConfig {
         const std::string& txn_id,
         const std::string& node_id,
         const std::string& endpoint,
-        bool do_commit
+        bool do_commit,
+        std::optional<int64_t> commit_timestamp_ns
     )> remote_phase2_dispatch;
+
+    /**
+     * @brief Allocate the authoritative timestamp for a COMMIT decision.
+     *
+     * The provider is called at most once for an in-memory PREPARED
+     * transaction. Its value is persisted as part of the decision before any
+     * Phase-2 delivery and replayed exactly after restart. ABORT never calls
+     * this provider. Missing, throwing, or non-positive providers fail COMMIT
+     * closed without notifying participants.
+     */
+    std::function<std::optional<int64_t>(const std::string& txn_id)>
+        commit_timestamp_provider;
 
     // ── Performance / PERF-D4 ────────────────────────────────────────────────
 
@@ -231,7 +258,8 @@ struct DistributedTxnManagerConfig {
     using Phase2RpcFn = std::function<void(
         const std::string& endpoint,
         const std::string& txn_id,
-        bool               do_commit
+        bool               do_commit,
+        std::optional<int64_t> commit_timestamp_ns
     )>;
     std::optional<Phase2RpcFn> phase2_rpc_fn;
 
@@ -317,8 +345,12 @@ public:
     /**
      * @brief Commit Distributed.
      * @param[in] txn_id Identifier of the txn.
-     * @return Status; Phase-2 COMMIT is sent only after the decision is durably
-     *         flushed. Delivery or completion-record failure remains unresolved.
+     * @return Status; Phase-2 COMMIT is sent only after the positive timestamp
+     *         and decision are durably flushed. Once COMMIT persistence starts,
+     *         append/flush failure is treated as ambiguous: the transaction
+     *         blocks ABORT and timestamp replacement until complete WAL recovery
+     *         establishes whether COMMIT was retained. Delivery or completion
+     *         record failure remains unresolved.
      */
     DistributedTxnStatus commitDistributed(const TransactionId& txn_id);
 
@@ -394,7 +426,8 @@ public:
     using RemotePhase2Fn = std::function<void(
         const std::string& endpoint,
         const TransactionId& txn_id,
-        bool do_commit
+        bool do_commit,
+        std::optional<int64_t> commit_timestamp_ns
     )>;
 
 
@@ -440,7 +473,9 @@ public:
 
     using RpcPhase2Fn = std::function<void(const std::string& node_id,
                                            const std::string& txn_id,
-                                           bool               do_commit)>;
+                                           bool               do_commit,
+                                           std::optional<int64_t>
+                                               commit_timestamp_ns)>;
 
     /**
      * @brief Install the remote Phase-2 transport used for participant decisions.
@@ -517,7 +552,8 @@ private:
         themis::sharding::WALEntryType type,
         const std::string&             txn_id,
         const std::string&             data = "",
-        const std::vector<Participant>* participants = nullptr
+        const std::vector<Participant>* participants = nullptr,
+        std::optional<int64_t>          commit_timestamp_ns = std::nullopt
     );
 
     void applyRecoveryEntry(const themis::sharding::WALEntry& entry);
@@ -539,7 +575,8 @@ private:
     bool runPhase2Unlocked(
         const TransactionId&            txn_id,
         const std::vector<Participant>& parts,
-        bool                            do_commit
+        bool                            do_commit,
+        std::optional<int64_t>          commit_timestamp_ns
     );
 
     /**
@@ -613,6 +650,7 @@ private:
     mutable std::mutex                                        mutex_;
     mutable std::recursive_mutex                              wal_replay_mutex_;
     std::map<std::string, themis::sharding::WALEntryType>     recovery_last_decision_;
+    std::map<std::string, int64_t>                            recovery_commit_timestamps_;
     std::map<std::string, std::vector<Participant>>           recovery_participants_;
     std::set<std::string>                                     recovery_invalid_participants_;
     std::set<std::string>                                     recovery_completed_txns_;

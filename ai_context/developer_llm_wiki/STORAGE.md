@@ -150,6 +150,16 @@ transaction or durability path:
   passes through this WAL. `Config::recovery_timeout` (milliseconds) bounds replay
   across all segments when nonzero; `0` means recovery is unbounded, and
   blocking file I/O and callbacks cannot be interrupted.
+  The bounded sharding participant pilot adds a `WALManagerSharedOwner` that
+  owns one such object for a complete, explicit registration set. A consumer
+  receives only its stream from the already validated physical replay; global
+  sequences may contain stream gaps. Shared mode rejects old unmarked records
+  and unknown/missing stream/codec/shard identities, persists assignments for
+  empty streams, enforces restart limits before live admission, and globally
+  poisons the owner after uncertain append, flush, recovery-consumer, or local
+  publication exceptions. It does not migrate, retain/truncate, or imply
+  quorum/DB apply. It currently covers 2PC participants only; execution
+  evidence remains open.
   Optional `RecoveryResult` output reports status, the valid replay prefix,
   byte/segment progress, elapsed time, and failure detail. The process-wide
   `MetricsCollector` records `storage_wal_recovery_entries_total`,

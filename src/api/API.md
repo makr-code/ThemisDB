@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-05"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -79,12 +79,56 @@ Related issues: #7093, #7167
 - On a successful transactional request, the counts report operations staged
   in the caller-owned transaction, not committed writes. They become durable
   only after the transaction manager confirms commit.
-- Without a `transaction_id`, writes remain independent direct storage
-  operations and may partially succeed; the response counts those successful
-  operations and reports partial failure.
+- Without a `transaction_id`, the adapter owns one tenant-bound transaction;
+  successful counts are returned only after commit. Item failures roll back
+  the batch instead of persisting partial direct-key writes.
 - The current gRPC service has no transaction begin/commit/rollback RPCs.
   Transaction lifecycle remains owned by the embedding host/client integration;
-  do not infer a committed result from a successful `BatchWrite` response.
+  do not infer commit from a successful response carrying a caller transaction.
+
+## Verified gRPC document identity and conditional mutations
+
+Document CRUD, `BatchRead` and `BatchWrite` require exactly one
+`authorization: Bearer <credential>` metadata entry. The adapter first verifies
+static-token/JWT identity through `AuthMiddleware::authenticateCredential`,
+then enforces `data:read` or `data:write` through `authorize`. Missing/invalid
+credentials or an absent validator return `UNAUTHENTICATED`; missing scope and
+transaction tenant mismatch return `PERMISSION_DENIED`. Validator exceptions
+fail closed. Client principal/tenant/scope metadata is ignored; TLS/mTLS alone
+never authorizes an operation.
+
+`main_server` shares the HTTP server's configured middleware via
+`getAuthMiddleware()`; an absent HTTP server leaves document access denied.
+This host wiring compiled-source change is not a verified full-host TLS test.
+The factory's default construction still denies document calls.
+
+Create/update/delete and batch mutations use the shared transaction entity,
+index and OCC path; no new writes use `collection/key` or separate `__ver/`
+counters. Create rejects existing documents. Update honors `create_if_missing`;
+positive document versions and delete `expected_version` must match or return
+`ABORTED`. Negative versions are invalid. CRUD mutation responses carry the
+shared post-mutation version (delete has no version response field).
+Autocommit owns and finalizes a transaction; explicit transactions only stage.
+Tenant-bearing reads without an explicit tenant transaction currently fail
+closed with `FAILED_PRECONDITION`, rather than reading the global namespace.
+
+Verified by real insecure TCP loopback (`127.0.0.1:0`) tests in
+`test_api_grpc_batch_transaction.cpp`: anonymous/spoofed/duplicate credentials,
+read-only writes, tenant mismatch, missing validator, authorized indexed
+commit/rollback, tenant-isolated autocommit and stale update/delete followed by
+reopen. Strict focused CTest passed in the existing Windows Debug build.
+Full-host TLS/mTLS, resource policy/transaction principal ownership, CDC and
+cross-transport reconciliation remain unverified; the roadmap stays open.
+
+## Non-transactional gRPC document reads
+
+`GetDocument` and `BatchRead` check `collection/key` first and only check
+`entity:collection:key` when the direct key is absent. A direct value wins
+even when both exist. When neither exists, `GetDocument` returns an application
+404 and `BatchRead` includes the key in `missing_keys`. Storage read failures
+and entity deserialization failures return gRPC `INTERNAL`, not a miss;
+`BatchRead` does not return partial results on failure. Transactional reads
+use a different path, and these rules do not reconcile HTTP's relational keys.
 
 ## Integration obligations and edge cases
 

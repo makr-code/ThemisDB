@@ -17165,6 +17165,10 @@ std::vector<HttpServer::RegisteredEndpoint> HttpServer::getRegisteredEndpoints()
                          "Store an immutable ML artifact"});
     endpoints.push_back({"DELETE", "/api/v1/ml/artifacts/{kind}/{model_id}/{version}",
                          "Tombstone an ML artifact"});
+    endpoints.push_back({"GET", "/api/v1/ml/artifacts/{kind}/{model_id}/aliases/{alias}",
+                         "Resolve a tenant-scoped ML artifact alias"});
+    endpoints.push_back({"PUT", "/api/v1/ml/artifacts/{kind}/{model_id}/aliases/{alias}",
+                         "Compare-and-swap an ML artifact alias"});
 
     // RoPE API (Relative Position Encoding)
     endpoints.push_back({"POST", "/api/v1/vector-index/{name}/rope/config",      "RoPE configuration"});

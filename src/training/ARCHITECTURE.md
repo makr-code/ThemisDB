@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-05"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -24,7 +24,7 @@ Exact model backend not verifiable from final document text alone.
 
 # Architecture - Training Module
 
-<!-- Status: current | source paths and dataflow reviewed: 2026-11-30 -->
+<!-- Status: current | source paths and dataflow reviewed: 2026-12-05 -->
 <!-- Links: README.md · ROADMAP.md · FUTURE_ENHANCEMENTS.md -->
 
 ## Kontext
@@ -66,14 +66,28 @@ source files and module contracts linked below determine the current behavior.
 
 2. Adapter training plane
 - LoRA/AdaLoRA adapter, merge, checkpoint, and serving-handoff behavior
-- `AdaLoRAAdapter` exposes the unweighted orthogonality penalty and analytical
-  gradients for both full physical factor matrices, including inactive rank
-  components. These are explicit calculations, not a loss term automatically
-  applied by the existing training methods. Its cubic budget schedule is a
-  separate calculation, not connected to training or rank allocation. A
-  configured schedule makes v2 checkpoint saves fail rather than silently drop
-  state; successful v2 loads clear it. Native Λ, sensitivity-based rank
-  allocation, schedule integration, and v3 checkpoint state remain WP-T1 work.
+- `AdaLoRAAdapter` stores the transposed internal factors `Qᵀ` and `Pᵀ`, a
+  per-triplet Λ, mask, per-weight sensitivity/uncertainty EMAs, scores, and a
+  successful optimizer-step counter. Its effective update is
+  `alpha/(r_init+1e-5) · P·diag(Λ_masked)·Q`. Global top-budget allocation is
+  deterministic and masks rather than moves triplets, so later scoring can
+  reactivate them. `finalize()` compacts the active set; `exportToLoRA()` folds
+  Λ and the AdaLoRA scale into standard factors at the requested target alpha.
+- `setBudgetSchedule()` implements the exact cubic schedule. When a horizon and
+  `delta_t` are supplied, successful optimizer steps trigger reallocation
+  inside the budget phase. The analytical orthogonality penalty/gradients cover
+  the full physical P/Q rank, including masked triplets; optimizer steps apply
+  that term to all P/Q components while task-loss gradients and Λ updates remain
+  mask-gated.
+- Checkpoint v3 persists the factors, Λ, masks, sensitivity state, scores,
+  schedule, step count, betas, regularization weight, and rank configuration.
+  Loading rejects every non-v3 version and replaces adapter state only after
+  complete validation and checksum verification.
+- The provider pipeline finalizes rank allocation and calls `exportToLoRA()`
+  before GGUF serialization. Its writer validates shard layouts, folds each
+  active Λ into standard factors, and compensates for per-shard ranks when
+  concatenating the output tensors. This closes the local math-to-GGUF fold;
+  it does not wire the separate llama.cpp backend into signed admission.
 
 3. Governance and orchestration plane
 - provenance tracking, data selection, and end-to-end training pipeline behavior
@@ -167,7 +181,7 @@ before use. The docs.db adapter is not a docs-specific trainer; it only translat
 the repository's RocksDB record format. Cryptographic signing of trained artifacts
 is not implemented by this path and remains a deployment gate.
 
-### AdaLoRA end-to-end boundaries (source inspection; 2026-11-30)
+### AdaLoRA end-to-end boundaries (source inspection; 2026-12-05)
 
 1. **Local source to artifact.** A caller supplies an AQL iterator or the
    read-only docs.db provider to `trainFromProvider()`. The latter reads JSON
@@ -178,10 +192,11 @@ is not implemented by this path and remains a deployment gate.
    materializes accepted records and tokenized samples; the default accepted
    text/identity byte limit is 64 MiB, not a bound on all model/logit memory.
    The synchronous API has no cancellation input. It checks the base GGUF
-   digest, trains only output shards, writes a version-2 checkpoint and exports
-   F32 `output.weight.lora_a/b` to GGUF. It does not load the exported artifact
-   into the serving model. A failed export can leave the checkpoint on disk;
-   there is no signed cluster publication in this path.
+   digest, trains only output shards, writes a version-3 checkpoint, finalizes
+   the active rank set, and folds the masked P·Λ·Q update into F32
+   `output.weight.lora_a/b` tensors in GGUF. It does not load the exported
+   artifact into the serving model. A failed export can leave the checkpoint
+   on disk; there is no signed cluster publication in this path.
    Sources: [provider](docs_db_training_sample_provider.cpp),
    [consumer](adalora_training_pipeline.cpp), and
    [configuration](../../include/training/adalora_training_pipeline.h).
@@ -248,9 +263,10 @@ checkpoint reuse or export. The model-backed
 different already-loaded model and skips without the specified model artifact.
 
 The current
-[checkpoint writer/loader](ada_lora_adapter.cpp) writes version 2 and restores
-stored rank, alpha and importance into a temporary implementation before
-swapping it into place after validation. Before warm-start training, the
+[checkpoint writer/loader](ada_lora_adapter.cpp) writes version 3 and restores
+the complete adapter state into a temporary implementation before swapping it
+into place after validation. Versions 1 and 2 have no migration reader.
+Before warm-start training, the
 pipeline also checks ordered shard names, individual input/output dimensions,
 maximum ranks and alpha against the model and requested configuration, without
 copying weight tensors. Its FNV checksum detects accidental
@@ -304,8 +320,9 @@ argument in this per-sample path; the per-sample optimizer step has one row per
 output target token and uses the preceding causal-model hidden state/logits.
 Prompt positions are context only and do not contribute loss. The actual
 objective is softmax next-token cross-entropy over target tokens;
-`AdaLoRAAdapter` clips the combined gradient norm and applies a direct
-gradient-descent update to A/B factors, then periodically reallocates rank.
+`AdaLoRAAdapter` clips the combined gradient norm and updates P, Λ, and Q
+through its equivalent transposed factor storage, then periodically masks
+triplets by the global rank budget.
 Although a sample weight is passed for every target row, the adapter normalizes
 by the sum of those same weights, so for the current one-sample optimizer call
 the weight cancels and does not change its relative contribution.
@@ -313,17 +330,18 @@ the weight cancels and does not change its relative contribution.
 per epoch. Export writes F32 `output.weight.lora_a` with GGUF dimensions
 `(hidden_size, total_active_rank)` and `output.weight.lora_b` with dimensions
 `(total_active_rank, vocabulary_size)` after concatenating the vocabulary
-shards.
+shards. `exportToLoRA()` folds Λ and the initial-rank scale into the exported
+factors; the writer adjusts each shard for the combined GGUF rank.
 
 The configured base GGUF file is SHA-256 checked against the loaded wrapper;
 this is the only persisted model identity. No tokenizer digest or independent
-tokenizer generation is recorded. The version-2 AdaLoRA checkpoint stores the
-base fingerprint, rank/alpha/budget, shard dimensions/active rank/importance,
-and adapter weights with an FNV-1a accidental-corruption checksum. It does not
-store source/sample revision, training configuration, tokenizer, epoch/sample
-cursor, or optimizer state. A pre-existing checkpoint is loaded as adapter
-weights before the configured epoch loop; that loop starts again from its
-beginning, so this is a warm-start, not exact job resume.
+tokenizer generation is recorded. The version-3 AdaLoRA checkpoint stores the
+base fingerprint, P/Λ/Q factors, masks, sensitivity EMAs, rank schedule, step
+counter, betas, regularization weight, and rank configuration with an FNV-1a
+accidental-corruption checksum. It does not store source/sample revision,
+tokenizer, epoch/sample cursor, or optimizer state. A pre-existing checkpoint
+is loaded as adapter weights before the configured epoch loop; that loop starts
+again from its beginning, so this is a warm-start, not exact job resume.
 
 After each configured epoch, the checkpoint is written through a `.tmp` file
 and atomically replaced. GGUF export happens after checkpointing and refuses
@@ -354,8 +372,9 @@ Multi-LoRA serving -> monitor/rollback. Keep training on a dedicated wrapper,
 outside interactive request threads and without long-held DB locks.
 
 Tensor export through
-[`AdaLoraTTBridge`](../../include/training/adalora_tt_bridge.h) preserves the
-effective alpha/max-rank scaling and checks orthogonality of normalized active
+[`AdaLoraTTBridge`](../../include/training/adalora_tt_bridge.h) uses the folded
+plain-LoRA factors, preserving the active mask, Λ values, and effective scale
+before TT decomposition. It checks orthogonality of normalized active
 directions against `eps_orth`; it does not orthogonalize them. Complete exports
 are serialized through `TensorNetworkStorageEngine` metadata. Durable restart
 behavior depends on the configured backend, and the fingerprint index is

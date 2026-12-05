@@ -746,7 +746,9 @@ int runParticipantProcess(const fs::path& root,
         shard_id,
         participant_config,
         [](const std::string&, const nlohmann::json&) { return true; },
-        [&](const std::string&, const nlohmann::json&, int64_t) {
+        [&](const std::string& coordinator_id, const std::string&,
+            const nlohmann::json&, int64_t) {
+            EXPECT_EQ(coordinator_id, std::string(kCoordinatorId));
             if (behavior == "signal_then_hang_on_commit" && first_commit) {
                 first_commit = false;
                 writePem(root / "participant-a-commit-entered", "S");
@@ -815,6 +817,10 @@ int runCoordinatorProcess(const fs::path& root,
     TwoPhaseCommitCoordinator::Config coordinator_config;
     coordinator_config.wal_directory = (root / "coordinator-wal").string();
     coordinator_config.prepare_timeout = 1000ms;
+    coordinator_config.commit_timestamp_provider =
+        [](const std::string&) {
+            return std::optional<int64_t>{123456789};
+        };
     coordinator_config.fencing_token_provider = [](const std::string& shard_id) -> std::optional<EpochToken> {
         EpochToken token;
         token.epoch = 1;

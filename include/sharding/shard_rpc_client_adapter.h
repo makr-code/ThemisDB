@@ -60,7 +60,7 @@ public:
      * @param config  ShardRPCClient configuration (endpoint, TLS, timeouts)
      */
     explicit ShardRPCClientAdapter(const ShardRPCClient::Config& config)
-        : client_(config)
+        : client_(config), in_process_endpoint_(isInProcessEndpoint(config))
     {}
 
     /**
@@ -75,7 +75,8 @@ public:
     ShardRPCClientAdapter(
         const ShardRPCClient::Config& config,
         ShardRPCClient::InProcessResponseHandler handler)
-        : client_(requireInProcessEndpoint(config)) {
+        : client_(requireInProcessEndpoint(config)),
+          in_process_endpoint_(true) {
         client_.setInProcessResponseHandler(std::move(handler));
     }
 
@@ -148,21 +149,41 @@ public:
      * @brief Forward a coordinator's COMMIT decision to the remote participant.
      * @param transaction_id Transaction identifier.
      * @param coordinator_shard_id Coordinator identity; must not be empty.
-     * @return true on remote acknowledgement; false for an empty identity,
-     *         rejection, or transport failure.
+     * @return Explicit in-process endpoints may retain their trusted legacy
+     *         contract by generating a local timestamp. Real endpoints always
+     *         require the durable timestamp overload and return false.
      */
     bool onCommitFromCoordinator(
         const std::string& transaction_id,
         const std::string& coordinator_shard_id
     ) override {
+        if (!in_process_endpoint_ || coordinator_shard_id.empty()) {
+            return false;
+        }
         const int64_t commit_ts = static_cast<int64_t>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(
-                std::chrono::system_clock::now().time_since_epoch()
-            ).count()
-        );
+                std::chrono::system_clock::now().time_since_epoch()).count());
         try {
-            return !coordinator_shard_id.empty() &&
-                   client_.commit(transaction_id, commit_ts, coordinator_shard_id);
+            return commit_ts > 0 &&
+                   client_.commit(transaction_id, commit_ts,
+                                  coordinator_shard_id);
+        } catch (...) {
+            return false;
+        }
+    }
+
+    /**
+     * @brief Forward a coordinator COMMIT with its immutable durable timestamp.
+     */
+    bool onCommitFromCoordinator(
+        const std::string& transaction_id,
+        const std::string& coordinator_shard_id,
+        int64_t commit_timestamp_ns
+    ) override {
+        try {
+            return !coordinator_shard_id.empty() && commit_timestamp_ns > 0 &&
+                   client_.commit(transaction_id, commit_timestamp_ns,
+                                  coordinator_shard_id);
         } catch (...) {
             return false;
         }
@@ -219,6 +240,11 @@ public:
     }
 
 private:
+    static bool isInProcessEndpoint(const ShardRPCClient::Config& config) {
+        return config.endpoint.rfind("inproc://", 0) == 0 ||
+               config.endpoint.rfind("loopback://", 0) == 0;
+    }
+
     static const ShardRPCClient::Config& requireInProcessEndpoint(
         const ShardRPCClient::Config& config) {
         if (config.endpoint.rfind("inproc://", 0) != 0 &&
@@ -230,6 +256,7 @@ private:
     }
 
     ShardRPCClient client_;
+    bool in_process_endpoint_;
 };
 
 } // namespace themis::sharding

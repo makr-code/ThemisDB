@@ -329,10 +329,11 @@ establish its registration or execution.
   `cleanup_failed_or_unknown`. Operation and caught-exception cleanup continue
   to use manager finalization. An unknown commit outcome must not be relabeled
   as a confirmed rollback merely because storage cleanup was subsequently
-  attempted. The registered integration target timed out without test output
-  in independent runs on 2026-12-04; those runs do not establish which cases
-  executed or validate the current modified sources. Injected storage-cleanup
-  failure evidence remains open.
+  attempted. The registered integration target is now scoped to both isolated
+  live-HTTP transaction cases via `--gtest_filter=IsolatedTransactionApiIntegrationTest.*`;
+  it passed on 2026-12-05 in 8.64 seconds and covers begin/rollback and aggregate
+  rollback outcome mapping. It does not cover the complete HTTP target or
+  injected storage-cleanup failure; that evidence remains open.
 
 - All dispatcher routes and early module routers now have explicit ingress
   scope registrations; unknown authorization policies fail closed. HTTP/1.1,
@@ -938,9 +939,16 @@ establish its registration or execution.
   PUT reports a corrupt existing active artifact as 500 and an existing active
   artifact above the current payload limit as 413 without integrity validation;
   a different verified payload or a tombstoned identity returns 409.
-  This API stores opaque bytes only and does not validate model
-  formats or enforce per-tenant storage quotas; it does not make artifacts
-  available for inference.
+  `GET /api/v1/ml/artifacts/{kind}/{model_id}/aliases/{alias}` resolves the
+  alias to verified binary bytes and returns the immutable target version in
+  `X-Themis-Artifact-Version`. `PUT` on that route requires JSON
+  `{ "version": "...", "expected_version": "..." | null }`; `null` creates an
+  absent alias, while a string performs compare-and-swap against the current
+  version. A stale expectation returns 409; a missing target returns 404 and
+  a tombstoned target returns 410. Alias records are tenant-scoped BaseEntities,
+  and resolution does not fall back to another version. This API stores opaque
+  bytes only and does not validate model formats, automatically activate the
+  in-memory serving cache, or enforce per-tenant storage quotas.
 - Query masking processes serialized JSON object/array result rows as structured
   values before re-serializing them. Masked rows remain valid JSON strings and
   field-based masking applies within them; scalar rows retain their existing form.
@@ -956,6 +964,30 @@ establish its registration or execution.
 - `POST /search/hybrid` applies the live server-configured `request_timeout_ms` (`0` means unbounded) to base vector retrieval, graph expansion, result filtering, and response construction. An observed deadline/cancellation returns HTTP 504 without partial results; a valid no-match result remains HTTP 200 with `count: 0`. The legacy `ContentManager` behavior also maps an unavailable/uninitialized vector index, a missing text processor, or a base KNN status error to an empty result (HTTP 200); this degraded fallback is not evidence of a successful indexed search. The built-in `TextProcessor` fallback polls during tokenization/embedding; injected callbacks, vector ANN calls, graph neighbor/Dijkstra reads, whitelist scans, and sorting are checkpoint-only. The session peer-disconnect probe is observed at cooperative poll sites, and the response write is suppressed after disconnect.
 - `POST /query` receives the live server-configured `request_timeout_ms` (`0` means unbounded) and the connection peer-disconnect probe. An observed server deadline/cancellation returns HTTP 504 and discards results; the existing body `timeout_ms` is a stricter per-query bound and retains HTTP 408 when it expires first. The explicitly enabled `allow_full_scan` path polls the storage scan and discards partial results. Indexed execution and synchronous storage/index operations are checked at stage boundaries and can overrun until they return; they are not described as interruptible.
 - `POST /query/aql` applies the live server-configured `request_timeout_ms` (`0` means unbounded) to AQL full-text scans, structural key-list intersection, score lookups, full-text result hydration, non-full-text `allow_full_scan` fallback collection/filtering, range-aware key processing/entity hydration, optimized equality plan checkpoints/key intersection/entity hydration. The request-aware full-scan fallback and optimized equality path process rows sequentially, poll cooperatively, and discard partial results on stop. Equality-plan selection checks cancellation before and after each index estimate, statistics access, sorting, cost-advice stage, and metrics emission; each individual estimate, sorting operation, statistics/cost operation, and metrics call remains synchronous. `allow_full_scan` does not bypass the indexed `FULLTEXT()` predicate. Structural equality/range index reads and sorting are checked at stage boundaries; the synchronous index operations themselves remain non-interruptible. An observed server deadline/cancellation returns HTTP 504 and discards partial results; the existing body `timeout_ms` remains an additional limit and continues to return HTTP 408 when it expires first. Caller-provided limits cannot extend the server deadline. AQL parsing, non-optimized indexed execution, result sorting, serialization, and synchronous storage/index calls remain checkpoint-only; the session peer-disconnect probe is observed at cooperative poll sites, and response writing is suppressed after disconnect.
+- Authenticated HTTP single-`FOR` AQL supports read-only
+  `AUTOML_PREDICT(model_id, immutable_version, numeric_features_object)` in a
+  `LET` expression. Before execution, the handler requires
+  `analytics:artifacts:read` and verifies that the token tenant matches the
+  configured database tenant and the AQL collection authorization context.
+  `model_id` and `immutable_version` must be string literals, with one
+  immutable identity per query; tenant is never accepted from query text.
+  Calls outside `LET` expressions are rejected. The handler reads only the exact
+  `{tenant, "automl", model_id, immutable_version}` identity from the canonical
+  BaseEntity-backed `ModelArtifactStore`; the store verifies payload size and
+  SHA-256 before `AutoMLModel::deserialize()` and `predictOne()`. One verified
+  model is held for the request only. Artifact bytes are capped at 10 MiB, and
+  HTTP query input remains bounded by the configured request-body limit. There
+  is no latest-version fallback, alias mutation,
+  training, upload, deletion, or MCP exposure. The per-request provider is
+  passed to `executeJoin()` for this HTTP request; direct engine consumers get no
+  implicit authentication or artifact authorization.
+  HTTP inference is unavailable unless `server.aql_full_scan_entry_limit` is
+  configured above zero; `executeJoin()` enforces that configured entry budget
+  on the single-FOR scan before evaluating any per-row inference.
+  An absent exact version returns 404, a tombstone returns 410, and corrupt or
+  unavailable storage returns 500. Invalid per-row features fail the entire
+  inference query and discard all results; the handler never returns a
+  success-shaped partial result after a failed prediction.
 - On the standard single-FOR, non-full-text `allow_full_scan` path, a checked
   prefix-iterator storage failure returns HTTP 500 with no result rows; its
   internal RocksDB details are logged, not sent in the response. Observed

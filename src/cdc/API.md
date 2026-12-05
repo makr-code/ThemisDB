@@ -52,6 +52,13 @@ Doxygen comments.
   authorization. The hosting API/server must enforce its own access policy.
 - Kafka support depends on `THEMIS_ENABLE_KAFKA` and librdkafka; consult the
   concrete adapter header and build configuration.
+- `OutboxWriter::writeToOutbox(RocksDBWrapper::TransactionWrapper&)` stages
+  the outbox sequence and record inside the caller's MVCC transaction. Commit
+  makes entity/index/outbox mutations visible atomically; rollback removes
+  them together. Post-commit relay still advances the Changefeed separately and
+  preserves at-least-once delivery semantics. This overload was validated by
+  `test_api_grpc_batch_transaction_api_FocusedTests` for commit/reopen and
+  rollback/no-outbox behavior, not for relay/crash idempotence.
 
 ## Compatibility
 

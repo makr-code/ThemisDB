@@ -302,6 +302,19 @@ using GraphIndexManager = ::themis::GraphIndexManager;
 
 class QueryEngine {
 public:
+    /**
+     * @brief Callback for inference against one request-authorized model version.
+     * @param model_id Opaque artifact ID selected by the query.
+     * @param immutable_version Exact immutable version; aliases are not resolved.
+     * @param numeric_features Object containing finite numeric feature values.
+     * @return The prediction as JSON.
+     * @note The host is responsible for authenticating and authorizing the artifact.
+     */
+    using AutoMLPredictor = std::function<nlohmann::json(
+        const std::string& model_id,
+        const std::string& immutable_version,
+        const nlohmann::json& numeric_features)>;
+
     // DEPRECATED: Legacy Status struct - use Result<T> instead
     // Kept temporarily for backward compatibility during migration
     struct [[deprecated("Use Result<T> pattern instead")]] Status {
@@ -699,6 +712,20 @@ public:
     // Join/LET/COLLECT Support (MVP) - Declared in cpp to avoid header dependency
     struct EvaluationContext;
     
+    /**
+     * @brief Execute a join using the existing request and evaluation context.
+     * @param for_nodes Collection iterations.
+     * @param filters Query filters evaluated for each candidate row.
+     * @param let_nodes LET bindings evaluated in order.
+     * @param return_node Optional result expression.
+     * @param sort Optional result ordering.
+     * @param limit Optional result limit.
+     * @param parent_context Borrowed CTE context, if present; it must outlive this call.
+     * @param request Borrowed cancellation/deadline context, if present.
+     * @param stop_reason Receives the observed stop cause when a request is stopped.
+     * @return Result rows, or an error without partial rows on execution failure.
+     * @note Use the overload with an AutoML predictor for AutoML LET expressions.
+     */
     Result<std::vector<nlohmann::json>> executeJoin(
         const std::vector<query::ForNode>& for_nodes,
         const std::vector<std::shared_ptr<query::FilterNode>>& filters,
@@ -706,16 +733,54 @@ public:
         const std::shared_ptr<query::ReturnNode>& return_node,
         const std::shared_ptr<query::SortNode>& sort,
         const std::shared_ptr<query::LimitNode>& limit,
-        const EvaluationContext* parent_context = nullptr,  // Phase 4.1: For CTE results
+        const EvaluationContext* parent_context = nullptr,
         const RequestContext* request = nullptr,
         StopReason* stop_reason = nullptr
     ) const;
 
     /**
+     * @brief Execute a join and evaluate LET expressions with optional scoped inference.
+     * @param for_nodes Collection iterations; AutoML HTTP callers currently use one FOR.
+     * @param filters Query filters evaluated for each candidate row.
+     * @param let_nodes LET bindings evaluated in order.
+     * @param return_node Optional result expression.
+     * @param sort Optional result ordering.
+     * @param limit Optional result limit.
+     * @param parent_context Borrowed CTE context, if present; it must outlive this call.
+     * @param request Borrowed cancellation/deadline and scan-budget context, if present.
+     * @param stop_reason Receives the observed stop cause when a request is stopped.
+     * @param automl_predictor Optional request-scoped provider for exact model versions.
+     * @return Result rows, or an error without partial rows on scan, storage, or inference failure.
+     * @note An AutoML LET error discards the entire result set; a failed row is not silently
+     *       omitted. AutoML LETs require a provider and a nonzero request scan budget.
+     *       The provider is used only during this synchronous call.
+     */
+    Result<std::vector<nlohmann::json>> executeJoin(
+        const std::vector<query::ForNode>& for_nodes,
+        const std::vector<std::shared_ptr<query::FilterNode>>& filters,
+        const std::vector<query::LetNode>& let_nodes,
+        const std::shared_ptr<query::ReturnNode>& return_node,
+        const std::shared_ptr<query::SortNode>& sort,
+        const std::shared_ptr<query::LimitNode>& limit,
+        const EvaluationContext* parent_context,
+        const RequestContext* request,
+        StopReason* stop_reason,
+        AutoMLPredictor automl_predictor
+    ) const;
+
+    /**
      * @brief Execute a join under one request cancellation/deadline context.
-     * @param request Request context used for cooperative cancellation and deadline checks.
+     * @param for_nodes Collection iterations.
+     * @param filters Query filters evaluated for each candidate row.
+     * @param let_nodes LET bindings evaluated in order.
+     * @param return_node Optional result expression.
+     * @param sort Optional result ordering.
+     * @param limit Optional result limit.
+     * @param request Request context used for cooperative cancellation and deadlines.
      * @param stop_reason Optional output for the observed stop reason.
-     * @return Join rows, or an error with no partial rows on stop or storage failure.
+     * @param parent_context Borrowed CTE context, if present; it must outlive this call.
+     * @return Join rows, or an error without partial rows on execution failure.
+     * @note Use the overload with an AutoML predictor for AutoML LET expressions.
      */
     Result<std::vector<nlohmann::json>> executeJoin(
         const std::vector<query::ForNode>& for_nodes,
@@ -727,6 +792,36 @@ public:
         const RequestContext& request,
         StopReason* stop_reason = nullptr,
         const EvaluationContext* parent_context = nullptr
+    ) const;
+
+    /**
+     * @brief Execute a join under one request cancellation/deadline and inference context.
+     * @param for_nodes Collection iterations; AutoML HTTP callers currently use one FOR.
+     * @param filters Query filters evaluated for each candidate row.
+     * @param let_nodes LET bindings evaluated in order.
+     * @param return_node Optional result expression.
+     * @param sort Optional result ordering.
+     * @param limit Optional result limit.
+     * @param request Request context used for cooperative cancellation and deadline checks.
+     * @param stop_reason Optional output for the observed stop reason.
+     * @param parent_context Borrowed CTE context, if present; it must outlive this call.
+     * @param automl_predictor Optional request-scoped provider for exact model versions.
+     * @return Join rows, or an error with no partial rows on stop, storage, or inference failure.
+     * @note An AutoML LET error discards the entire result set. Missing providers fail closed.
+     *       AutoML LETs also require a nonzero request scan budget. The provider is used
+     *       only during this synchronous call.
+     */
+    Result<std::vector<nlohmann::json>> executeJoin(
+        const std::vector<query::ForNode>& for_nodes,
+        const std::vector<std::shared_ptr<query::FilterNode>>& filters,
+        const std::vector<query::LetNode>& let_nodes,
+        const std::shared_ptr<query::ReturnNode>& return_node,
+        const std::shared_ptr<query::SortNode>& sort,
+        const std::shared_ptr<query::LimitNode>& limit,
+        const RequestContext& request,
+        StopReason* stop_reason,
+        const EvaluationContext* parent_context,
+        AutoMLPredictor automl_predictor
     ) const;
     
     /**

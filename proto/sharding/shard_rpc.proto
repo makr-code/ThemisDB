@@ -21,7 +21,9 @@ service ShardService {
     
     // Distributed Transactions (2PC)
     rpc PrepareTransaction(PrepareRequest) returns (PrepareResponse);
+    // Retained only as a hard rejection endpoint; timestamped 2PC uses V2.
     rpc CommitTransaction(CommitRequest) returns (CommitResponse);
+    rpc CommitTransactionV2(CommitRequest) returns (CommitResponse);
     rpc AbortTransaction(AbortRequest) returns (AbortResponse);
     
     // Data Migration
@@ -165,6 +167,7 @@ message PrepareResponse {
 message CommitRequest {
     string transaction_id = 1;
     string coordinator_shard_id = 2;
+    int64 commit_timestamp_ns = 3;
 }
 
 message CommitResponse {

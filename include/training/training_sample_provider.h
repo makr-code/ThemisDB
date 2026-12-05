@@ -13,10 +13,10 @@ namespace themis::training {
 struct TrainingSampleRecord {
     std::string sample_id;   ///< Stable opaque identifier within the source snapshot.
     std::string source_uri;  ///< Source location or record key; must not contain raw content.
-    std::string instruction; ///< Training instruction; may be empty when input is sufficient.
+    std::string instruction; ///< May be empty only when input supplies the prompt context.
     std::string input;       ///< Optional context or prompt prefix.
     std::string output;      ///< Required completion target; empty targets are rejected by consumers.
-    double weight = 1.0;     ///< Finite positive contribution weight.
+    double weight = 1.0;     ///< Finite positive relative optimizer-step contribution.
 };
 
 /**
@@ -24,6 +24,8 @@ struct TrainingSampleRecord {
  *
  * Providers own source-specific parsing and resource lifetime. Consumers receive
  * only validated value records and do not depend on RocksDB, AQL, or file formats.
+ * Records must have a non-empty prompt context, a non-empty target, and a
+ * positive finite weight representable as float by the native AdaLoRA consumer.
  * Implementations are single-consumer objects and are not safe for concurrent calls.
  */
 class ITrainingSampleProvider {

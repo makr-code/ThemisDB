@@ -24,7 +24,7 @@ Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_E
 - Ziel: Onboarding- und Coding-relevantes Wissen fuer Entwickler-LLMs
 - Laufmodus: FULL_SYNC
 - Quellen gesamt: 9619
-- Quellen-Hash: `292d14a7c3504adba10ba85ed77638fb107c34a6893c3205104c23665d1bc7d2`
+- Quellen-Hash: `85beb341c72119a42310cf98cd845118ac2e7463093949377c1636bea4a00859`
 
 ## Status And Source-of-Truth Governance
 
@@ -35,6 +35,7 @@ Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_E
 ## Artefakte
 
 - [MODULES_AND_APIS.md](MODULES_AND_APIS.md)
+- [Provider/Consumer Wiring Gaps](../../src/PROVIDER_CONSUMER_WIRING_GAPS.md) — 16 source-backed cross-module wiring gaps with issue-ready acceptance packets
 - [BUILD_TEST_CI_AND_OPERATIONS.md](BUILD_TEST_CI_AND_OPERATIONS.md)
 - [GOVERNANCE_AND_ROADMAP.md](GOVERNANCE_AND_ROADMAP.md)
 - [VECTOR_WRITE_VALIDATION.md](VECTOR_WRITE_VALIDATION.md) — vector write/cache publication boundaries

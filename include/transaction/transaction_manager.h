@@ -682,7 +682,13 @@ public:
      */
     size_t abortTenantTransactions(std::string_view tenant_id);
     
-    // Direct transaction (legacy API)
+    /**
+     * @brief Begin an unregistered direct transaction.
+     * @deprecated Prefer beginTransaction() for manager-owned, published,
+     *             and crash-recovery-aware transaction lifecycle.
+     * @details Direct handles are not included in managed-session counters,
+     *          recovery publication, or completed-session registry.
+     */
     Transaction begin(IsolationLevel isolation = IsolationLevel::ReadCommitted);
 
 

@@ -125,16 +125,16 @@ private:
     
     // Adapter CRUD endpoints
     /**
-     * @brief POST /api/v1/llm/lora/adapters: submit a real training job.
+     * @brief POST /api/v1/llm/lora/adapters: validate and gate a training request.
      *
      * Body: `adapter_id` plus either `dataset_id` (+ optional `limit`, default
-     * 10000) — rejected because this handler lacks a verified tenant — or inline `samples`
-     * (`[{input, output, context?}]`, ≥ 2; signed but without snapshot
-     * reference).  Optional `rank`/`alpha`; `base_model`, if given, must equal
-     * the configured training base model.
-     * @return 202 with job id and `status_url`; 400 on invalid input; 503 if
-     *         a required server component (backend, signer, snapshot reader)
-     *         is not configured; 422 if the job failed on submission otherwise.
+     * 10000) or inline `samples` (`[{input, output, context?}]`, at least two).
+     * Both data forms are rejected because this handler does not receive a
+     * verified tenant identity and inline samples have no snapshot provenance.
+     * `base_model`, if given, must equal the configured training base model.
+     * @return 400 for malformed or invalid input; 503 for a valid training
+     *         request until tenant-scoped snapshot input and owner-authorized
+     *         training are wired. No job is created while the route is unavailable.
      */
     http::response<http::string_body> handleCreateAdapter(
         const http::request<http::string_body>& req);
@@ -277,13 +277,6 @@ private:
      * @return True when the operation succeeds.
      */
     bool validateBearerToken(const http::request<http::string_body>& req);
-
-    /**
-     * @brief GET /api/v1/llm/lora/jobs/{job_id}: real job state (status,
-     *        progress, error, metrics, snapshot lease) from the orchestrator.
-     */
-    http::response<http::string_body> handleGetJob(
-        const http::request<http::string_body>& req);
 
     /**
      * @brief POST /api/v1/llm/lora/adapters/{source_id}/regenerate (admin):

@@ -5,11 +5,13 @@
 #include "analytics/model_artifact_store.h"
 
 #include "storage/base_entity.h"
+#include "training/training_interfaces.h"
 
 #include <openssl/evp.h>
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -20,6 +22,10 @@ namespace {
 
 constexpr std::string_view kArtifactCollection = "_ml_model_artifacts:";
 constexpr std::string_view kArtifactEntityType = "ML_MODEL_ARTIFACT";
+constexpr std::string_view kAliasCollection = "_ml_model_artifact_aliases:";
+constexpr std::string_view kAliasEntityType = "ML_MODEL_ARTIFACT_ALIAS";
+constexpr std::string_view kTrainingRunCollection = "_ml_training_runs:";
+constexpr std::string_view kTrainingRunEntityType = "ML_TRAINING_RUN";
 constexpr uint64_t kMaxIdentifierBytes = 1024;
 constexpr int64_t kEntitySchemaVersion = 1;
 constexpr std::string_view kActiveState = "ACTIVE";
@@ -214,6 +220,199 @@ std::vector<uint8_t> encodeArtifact(
     return entity.serialize();
 }
 
+std::vector<uint8_t> encodeAlias(
+    std::string_view key,
+    const ModelArtifactAliasIdentity& identity,
+    std::string_view version) {
+    const themis::BaseEntity::FieldMap fields{
+        {"_type", std::string(kAliasEntityType)},
+        {"schema_version", kEntitySchemaVersion},
+        {"tenant_id", identity.tenant_id},
+        {"artifact_kind", identity.artifact_kind},
+        {"model_id", identity.model_id},
+        {"alias", identity.alias},
+        {"version", std::string(version)}
+    };
+    const themis::BaseEntity entity(key, fields);
+    return entity.serialize();
+}
+
+std::optional<std::string> decodeAlias(
+    std::string_view key,
+    std::vector<uint8_t> bytes,
+    const ModelArtifactAliasIdentity& expected_identity) {
+    try {
+        const themis::BaseEntity entity(key, std::move(bytes));
+        const auto entity_type = readEntityField<std::string>(entity, "_type");
+        const auto schema_version = readEntityField<int64_t>(entity, "schema_version");
+        const auto tenant = readEntityField<std::string>(entity, "tenant_id");
+        const auto kind = readEntityField<std::string>(entity, "artifact_kind");
+        const auto model = readEntityField<std::string>(entity, "model_id");
+        const auto alias = readEntityField<std::string>(entity, "alias");
+        const auto version = readEntityField<std::string>(entity, "version");
+        if (!entity_type || std::string_view(*entity_type) != kAliasEntityType ||
+            !schema_version || *schema_version != kEntitySchemaVersion ||
+            !tenant || *tenant != expected_identity.tenant_id ||
+            !kind || *kind != expected_identity.artifact_kind ||
+            !model || *model != expected_identity.model_id ||
+            !alias || *alias != expected_identity.alias ||
+            !version || version->empty() ||
+            version->size() > kMaxIdentifierBytes || entity.hasField("payload")) {
+            return std::nullopt;
+        }
+        return version;
+    } catch (const std::runtime_error&) {
+        return std::nullopt;
+    }
+}
+
+std::string_view jobStatusName(themis::training::JobStatus status) noexcept {
+    using themis::training::JobStatus;
+    switch (status) {
+        case JobStatus::Queued: return "QUEUED";
+        case JobStatus::Running: return "RUNNING";
+        case JobStatus::Completed: return "COMPLETED";
+        case JobStatus::Failed: return "FAILED";
+        case JobStatus::Cancelled: return "CANCELLED";
+    }
+    return {};
+}
+
+std::optional<themis::training::JobStatus> parseJobStatus(
+    std::string_view status) noexcept {
+    using themis::training::JobStatus;
+    if (status == "QUEUED") return JobStatus::Queued;
+    if (status == "RUNNING") return JobStatus::Running;
+    if (status == "COMPLETED") return JobStatus::Completed;
+    if (status == "FAILED") return JobStatus::Failed;
+    if (status == "CANCELLED") return JobStatus::Cancelled;
+    return std::nullopt;
+}
+
+bool validRunIdentity(const TrainingRunIdentity& identity) noexcept {
+    return !identity.tenant_id.empty() &&
+           identity.tenant_id.size() <= kMaxIdentifierBytes &&
+           !identity.run_id.empty() &&
+           identity.run_id.size() <= kMaxIdentifierBytes;
+}
+
+std::string makeTrainingRunKey(const TrainingRunIdentity& identity) {
+    std::string key(kTrainingRunCollection);
+    key += encodeKeyComponent(identity.tenant_id);
+    key.push_back('/');
+    key += encodeKeyComponent(identity.run_id);
+    return key;
+}
+
+std::optional<TrainingRunIdentity> identityFromTrainingRunKey(
+    std::string_view key,
+    std::string_view tenant_prefix,
+    std::string_view tenant_id) {
+    if (!startsWith(key, tenant_prefix)) {
+        return std::nullopt;
+    }
+
+    const auto run_id = decodeKeyComponent(key.substr(tenant_prefix.size()));
+    if (!run_id) {
+        return std::nullopt;
+    }
+    TrainingRunIdentity identity{std::string(tenant_id), *run_id};
+    if (!validRunIdentity(identity) || makeTrainingRunKey(identity) != key) {
+        return std::nullopt;
+    }
+    return identity;
+}
+
+std::optional<TrainingRunRecord> decodeTrainingRun(
+    std::string_view key,
+    std::vector<uint8_t> bytes,
+    const TrainingRunIdentity& expected_identity) {
+    try {
+        const themis::BaseEntity entity(key, std::move(bytes));
+        const auto entity_type = readEntityField<std::string>(entity, "_type");
+        const auto schema_version = readEntityField<int64_t>(entity, "schema_version");
+        const auto tenant = readEntityField<std::string>(entity, "tenant_id");
+        const auto run_id = readEntityField<std::string>(entity, "run_id");
+        const auto dataset_collection =
+            readEntityField<std::string>(entity, "dataset_collection");
+        const auto dataset_revision =
+            readEntityField<std::string>(entity, "dataset_revision_ref");
+        const auto stored_status = readEntityField<std::string>(entity, "status");
+        const auto created_at = readEntityField<int64_t>(entity, "created_at_unix_ms");
+        const auto updated_at = readEntityField<int64_t>(entity, "updated_at_unix_ms");
+        std::optional<themis::training::JobStatus> status;
+        if (stored_status) {
+            status = parseJobStatus(*stored_status);
+        }
+        if (!entity_type || *entity_type != kTrainingRunEntityType ||
+            !schema_version || *schema_version != kEntitySchemaVersion ||
+            !tenant || *tenant != expected_identity.tenant_id ||
+            !run_id || *run_id != expected_identity.run_id ||
+            !dataset_collection || dataset_collection->empty() ||
+            dataset_collection->size() > kMaxIdentifierBytes ||
+            !dataset_revision || dataset_revision->empty() ||
+            dataset_revision->size() > kMaxIdentifierBytes ||
+            !status || !created_at || *created_at < 0 ||
+            !updated_at || *updated_at < *created_at ||
+            entity.hasField("payload")) {
+            return std::nullopt;
+        }
+        return TrainingRunRecord{
+            expected_identity,
+            InternalDatasetRevisionRef{
+                *dataset_collection, *dataset_revision},
+            *status,
+            *created_at,
+            *updated_at
+        };
+    } catch (const std::runtime_error&) {
+        return std::nullopt;
+    }
+}
+
+std::vector<uint8_t> encodeTrainingRun(
+    std::string_view key,
+    const TrainingRunRecord& run) {
+    const auto status = jobStatusName(run.status);
+    if (status.empty()) {
+        throw std::invalid_argument("Unsupported training JobStatus");
+    }
+    const themis::BaseEntity::FieldMap fields{
+        {"_type", std::string(kTrainingRunEntityType)},
+        {"schema_version", kEntitySchemaVersion},
+        {"tenant_id", run.identity.tenant_id},
+        {"run_id", run.identity.run_id},
+        {"dataset_collection", run.dataset.collection},
+        {"dataset_revision_ref", run.dataset.revision},
+        {"status", std::string(status)},
+        {"created_at_unix_ms", run.created_at_unix_ms},
+        {"updated_at_unix_ms", run.updated_at_unix_ms}
+    };
+    const themis::BaseEntity entity(key, fields);
+    return entity.serialize();
+}
+
+int64_t currentUnixMillis() noexcept {
+    const auto now = std::chrono::system_clock::now().time_since_epoch();
+    const auto millis = std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
+    return millis < 0 ? 0 : millis;
+}
+
+bool permittedRunTransition(
+    themis::training::JobStatus current,
+    themis::training::JobStatus desired) noexcept {
+    using themis::training::JobStatus;
+    if (current == JobStatus::Queued) {
+        return desired == JobStatus::Running || desired == JobStatus::Cancelled;
+    }
+    if (current == JobStatus::Running) {
+        return desired == JobStatus::Completed ||
+               desired == JobStatus::Failed ||
+               desired == JobStatus::Cancelled;
+    }
+    return false;
+}
+
 std::optional<ModelArtifactIdentity> identityFromArtifactKey(
     std::string_view key,
     std::string_view tenant_prefix) {
@@ -288,6 +487,14 @@ bool ModelArtifactStore::validIdentity(const ModelArtifactIdentity& identity) no
            validIdentifier(identity.version);
 }
 
+bool ModelArtifactStore::validAliasIdentity(
+    const ModelArtifactAliasIdentity& identity) noexcept {
+    return validIdentifier(identity.tenant_id) &&
+           validIdentifier(identity.artifact_kind) &&
+           validIdentifier(identity.model_id) &&
+           validIdentifier(identity.alias);
+}
+
 std::string ModelArtifactStore::tenantPrefix(std::string_view tenant_id) {
     std::string prefix(kArtifactCollection);
     prefix += encodeKeyComponent(tenant_id);
@@ -303,6 +510,24 @@ std::string ModelArtifactStore::artifactKey(const ModelArtifactIdentity& identit
     key.push_back('/');
     key += encodeKeyComponent(identity.version);
     return key;
+}
+
+std::string ModelArtifactStore::aliasKey(
+    const ModelArtifactAliasIdentity& identity) {
+    std::string key(kAliasCollection);
+    key += encodeKeyComponent(identity.tenant_id);
+    key.push_back('/');
+    key += encodeKeyComponent(identity.artifact_kind);
+    key.push_back('/');
+    key += encodeKeyComponent(identity.model_id);
+    key.push_back('/');
+    key += encodeKeyComponent(identity.alias);
+    return key;
+}
+
+std::string ModelArtifactStore::trainingRunKey(
+    const TrainingRunIdentity& identity) {
+    return makeTrainingRunKey(identity);
 }
 
 ModelArtifactStore::PutStatus ModelArtifactStore::put(
@@ -499,6 +724,171 @@ ModelArtifactStore::TombstoneStatus ModelArtifactStore::tombstone(
     return TombstoneStatus::Tombstoned;
 }
 
+ModelArtifactStore::AliasPromoteStatus ModelArtifactStore::promoteAlias(
+    const ModelArtifactAliasIdentity& identity,
+    std::string_view version,
+    std::optional<std::string> expected_version) {
+    if (!validAliasIdentity(identity) || !validIdentifier(version) ||
+        (expected_version && !validIdentifier(*expected_version))) {
+        return AliasPromoteStatus::InvalidInput;
+    }
+    if (!storage_ || !storage_->isOpen()) {
+        return AliasPromoteStatus::StorageError;
+    }
+
+    const ModelArtifactIdentity target_identity{
+        identity.tenant_id, identity.artifact_kind, identity.model_id, std::string(version)};
+    const auto target_key = artifactKey(target_identity);
+    const auto key = aliasKey(identity);
+    auto transaction = storage_->beginDurableTransaction(
+        themis::RocksDBWrapper::TransactionIsolationLevel::Snapshot);
+    if (!transaction || !transaction->isActive() ||
+        !transaction->getForUpdate(key) ||
+        !transaction->getForUpdate(target_key)) {
+        if (transaction) {
+            transaction->rollback();
+        }
+        return AliasPromoteStatus::StorageError;
+    }
+
+    auto alias_read = transaction->getChecked(key);
+    auto target_read = transaction->getChecked(target_key);
+    if (!alias_read || !target_read) {
+        transaction->rollback();
+        return AliasPromoteStatus::StorageError;
+    }
+
+    std::optional<std::string> current_version;
+    if (*alias_read) {
+        current_version = decodeAlias(key, std::move(**alias_read), identity);
+        if (!current_version) {
+            transaction->rollback();
+            return AliasPromoteStatus::Corrupt;
+        }
+    }
+    if (!*target_read) {
+        transaction->rollback();
+        return AliasPromoteStatus::TargetNotFound;
+    }
+
+    auto target = decodeArtifact(
+        target_key, std::move(**target_read), target_identity, true, max_payload_bytes_);
+    if (!target) {
+        transaction->rollback();
+        return AliasPromoteStatus::Corrupt;
+    }
+    if (target->metadata.state == ArtifactState::Tombstoned) {
+        transaction->rollback();
+        return AliasPromoteStatus::TargetTombstoned;
+    }
+    if (target->metadata.payload_size > max_payload_bytes_) {
+        transaction->rollback();
+        return AliasPromoteStatus::TooLarge;
+    }
+    if (!target->payload ||
+        target->payload->size() != target->metadata.payload_size ||
+        sha256Hex(byteView(*target->payload)) != target->metadata.sha256) {
+        transaction->rollback();
+        return AliasPromoteStatus::Corrupt;
+    }
+
+    const bool expected_matches = expected_version
+        ? current_version && *current_version == *expected_version
+        : !current_version;
+    if (!expected_matches) {
+        transaction->rollback();
+        return AliasPromoteStatus::Conflict;
+    }
+    if (current_version && *current_version == version) {
+        transaction->rollback();
+        return AliasPromoteStatus::Unchanged;
+    }
+
+    const auto entity_bytes = encodeAlias(key, identity, version);
+    if (!transaction->put(key, entity_bytes) || !transaction->commit()) {
+        transaction->rollback();
+        return AliasPromoteStatus::StorageError;
+    }
+    return AliasPromoteStatus::Promoted;
+}
+
+ModelArtifactStore::AliasReadResult ModelArtifactStore::getAlias(
+    const ModelArtifactAliasIdentity& identity,
+    uint64_t max_bytes) const {
+    if (!validAliasIdentity(identity) || max_bytes == 0) {
+        return {AliasReadStatus::InvalidInput, std::nullopt};
+    }
+    if (!storage_ || !storage_->isOpen()) {
+        return {AliasReadStatus::StorageError, std::nullopt};
+    }
+
+    auto transaction = storage_->beginTransaction(
+        themis::RocksDBWrapper::TransactionIsolationLevel::Snapshot);
+    if (!transaction || !transaction->isActive()) {
+        if (transaction) {
+            transaction->rollback();
+        }
+        return {AliasReadStatus::StorageError, std::nullopt};
+    }
+
+    const auto key = aliasKey(identity);
+    auto alias_read = transaction->getChecked(key);
+    if (!alias_read) {
+        transaction->rollback();
+        return {AliasReadStatus::StorageError, std::nullopt};
+    }
+    if (!*alias_read) {
+        transaction->rollback();
+        return {AliasReadStatus::NotFound, std::nullopt};
+    }
+    const auto version = decodeAlias(key, std::move(**alias_read), identity);
+    if (!version) {
+        transaction->rollback();
+        return {AliasReadStatus::Corrupt, std::nullopt};
+    }
+
+    const ModelArtifactIdentity target_identity{
+        identity.tenant_id, identity.artifact_kind, identity.model_id, *version};
+    const auto target_key = artifactKey(target_identity);
+    auto target_read = transaction->getChecked(target_key);
+    transaction->rollback();
+    if (!target_read) {
+        return {AliasReadStatus::StorageError, std::nullopt};
+    }
+    if (!*target_read) {
+        return {AliasReadStatus::TargetNotFound, std::nullopt};
+    }
+
+    const auto effective_limit = std::min(max_bytes, max_payload_bytes_);
+    auto target = decodeArtifact(
+        target_key, std::move(**target_read), target_identity, true, effective_limit);
+    if (!target) {
+        return {AliasReadStatus::Corrupt, std::nullopt};
+    }
+    if (target->metadata.state == ArtifactState::Tombstoned) {
+        return {AliasReadStatus::TargetTombstoned, std::nullopt};
+    }
+    if (target->metadata.payload_size > effective_limit ||
+        target->metadata.payload_size >
+            static_cast<uint64_t>(std::numeric_limits<std::size_t>::max())) {
+        return {AliasReadStatus::TooLarge, std::nullopt};
+    }
+    if (!target->payload ||
+        target->payload->size() != target->metadata.payload_size ||
+        sha256Hex(byteView(*target->payload)) != target->metadata.sha256) {
+        return {AliasReadStatus::Corrupt, std::nullopt};
+    }
+
+    return {
+        AliasReadStatus::Found,
+        ModelArtifactRecord{
+            target_identity,
+            std::move(*target->payload),
+            std::move(target->metadata.sha256)
+        }
+    };
+}
+
 ModelArtifactStore::ListPage ModelArtifactStore::listPage(
     std::string_view tenant_id,
     std::size_t page_size,
@@ -581,6 +971,239 @@ ModelArtifactStore::ListPage ModelArtifactStore::listPage(
     }
     page.status = ListStatus::Ok;
     return page;
+}
+
+ModelArtifactStore::TrainingRunCreateStatus ModelArtifactStore::createTrainingRun(
+    const TrainingRunIdentity& identity,
+    const InternalDatasetRevisionRef& dataset) {
+    if (!validRunIdentity(identity) ||
+        !validIdentifier(dataset.collection) ||
+        !validIdentifier(dataset.revision)) {
+        return TrainingRunCreateStatus::InvalidInput;
+    }
+    if (!storage_ || !storage_->isOpen()) {
+        return TrainingRunCreateStatus::StorageError;
+    }
+
+    const auto key = trainingRunKey(identity);
+    auto transaction = storage_->beginDurableTransaction(
+        themis::RocksDBWrapper::TransactionIsolationLevel::Snapshot);
+    if (!transaction || !transaction->isActive() ||
+        !transaction->getForUpdate(key)) {
+        if (transaction) {
+            transaction->rollback();
+        }
+        return TrainingRunCreateStatus::StorageError;
+    }
+
+    auto existing = transaction->getChecked(key);
+    if (!existing) {
+        transaction->rollback();
+        return TrainingRunCreateStatus::StorageError;
+    }
+    if (*existing) {
+        if (!decodeTrainingRun(key, std::move(**existing), identity)) {
+            transaction->rollback();
+            return TrainingRunCreateStatus::Corrupt;
+        }
+        transaction->rollback();
+        return TrainingRunCreateStatus::Conflict;
+    }
+
+    const auto now = currentUnixMillis();
+    const TrainingRunRecord run{
+        identity,
+        dataset,
+        themis::training::JobStatus::Queued,
+        now,
+        now
+    };
+    const auto entity_bytes = encodeTrainingRun(key, run);
+    if (!transaction->put(key, entity_bytes) || !transaction->commit()) {
+        transaction->rollback();
+        return TrainingRunCreateStatus::StorageError;
+    }
+    return TrainingRunCreateStatus::Created;
+}
+
+ModelArtifactStore::TrainingRunReadResult ModelArtifactStore::getTrainingRun(
+    const TrainingRunIdentity& identity) const {
+    if (!validRunIdentity(identity)) {
+        return {TrainingRunReadStatus::InvalidInput, std::nullopt};
+    }
+    if (!storage_ || !storage_->isOpen()) {
+        return {TrainingRunReadStatus::StorageError, std::nullopt};
+    }
+
+    const auto key = trainingRunKey(identity);
+    auto transaction = storage_->beginTransaction(
+        themis::RocksDBWrapper::TransactionIsolationLevel::Snapshot);
+    if (!transaction || !transaction->isActive()) {
+        if (transaction) {
+            transaction->rollback();
+        }
+        return {TrainingRunReadStatus::StorageError, std::nullopt};
+    }
+
+    auto entity_read = transaction->getChecked(key);
+    transaction->rollback();
+    if (!entity_read) {
+        return {TrainingRunReadStatus::StorageError, std::nullopt};
+    }
+    if (!*entity_read) {
+        return {TrainingRunReadStatus::NotFound, std::nullopt};
+    }
+
+    auto run = decodeTrainingRun(key, std::move(**entity_read), identity);
+    if (!run) {
+        return {TrainingRunReadStatus::Corrupt, std::nullopt};
+    }
+    return {TrainingRunReadStatus::Found, std::move(run)};
+}
+
+ModelArtifactStore::TrainingRunPage ModelArtifactStore::listTrainingRuns(
+    std::string_view tenant_id,
+    std::size_t page_size,
+    std::string_view after_cursor) const {
+    TrainingRunPage page;
+    if (!validIdentifier(tenant_id) || page_size == 0 ||
+        page_size > max_page_size_) {
+        page.status = TrainingRunListStatus::InvalidInput;
+        return page;
+    }
+
+    std::string prefix(kTrainingRunCollection);
+    prefix += encodeKeyComponent(tenant_id);
+    prefix.push_back('/');
+    if (!after_cursor.empty() &&
+        !identityFromTrainingRunKey(after_cursor, prefix, tenant_id)) {
+        page.status = TrainingRunListStatus::InvalidInput;
+        return page;
+    }
+    if (!storage_ || !storage_->isOpen()) {
+        page.status = TrainingRunListStatus::StorageError;
+        return page;
+    }
+
+    auto snapshot_result = storage_->createSnapshot();
+    if (!snapshot_result) {
+        page.status = TrainingRunListStatus::StorageError;
+        return page;
+    }
+    auto snapshot = std::move(snapshot_result.value());
+    auto iterator_result = storage_->newSafeIterator(snapshot);
+    if (!iterator_result) {
+        page.status = TrainingRunListStatus::StorageError;
+        return page;
+    }
+    auto iterator = std::move(iterator_result.value());
+    iterator.Seek(std::string(after_cursor.empty() ? std::string_view(prefix) : after_cursor));
+
+    std::string last_key;
+    while (iterator.Valid()) {
+        const auto key = iterator.key();
+        if (!startsWith(key, prefix)) {
+            break;
+        }
+        if (!after_cursor.empty() && key == after_cursor) {
+            iterator.Next();
+            continue;
+        }
+        if (page.runs.size() == page_size) {
+            page.next_cursor = std::move(last_key);
+            break;
+        }
+
+        const auto identity = identityFromTrainingRunKey(key, prefix, tenant_id);
+        const auto value = iterator.value();
+        std::vector<uint8_t> entity_bytes(value.begin(), value.end());
+        const auto run = identity
+            ? decodeTrainingRun(key, std::move(entity_bytes), *identity)
+            : std::nullopt;
+        if (!identity || !run) {
+            page.runs.clear();
+            page.next_cursor.clear();
+            page.status = TrainingRunListStatus::Corrupt;
+            return page;
+        }
+
+        page.runs.push_back(std::move(*run));
+        last_key.assign(key);
+        iterator.Next();
+    }
+
+    if (!iterator.statusMessage().empty()) {
+        page.runs.clear();
+        page.next_cursor.clear();
+        page.status = TrainingRunListStatus::StorageError;
+        return page;
+    }
+    page.status = TrainingRunListStatus::Ok;
+    return page;
+}
+
+ModelArtifactStore::TrainingRunTransitionStatus
+ModelArtifactStore::transitionTrainingRun(
+    const TrainingRunIdentity& identity,
+    themis::training::JobStatus expected_status,
+    themis::training::JobStatus desired_status) {
+    if (!validRunIdentity(identity) ||
+        jobStatusName(expected_status).empty() ||
+        jobStatusName(desired_status).empty()) {
+        return TrainingRunTransitionStatus::InvalidInput;
+    }
+    if (!storage_ || !storage_->isOpen()) {
+        return TrainingRunTransitionStatus::StorageError;
+    }
+
+    const auto key = trainingRunKey(identity);
+    auto transaction = storage_->beginDurableTransaction(
+        themis::RocksDBWrapper::TransactionIsolationLevel::Snapshot);
+    if (!transaction || !transaction->isActive() ||
+        !transaction->getForUpdate(key)) {
+        if (transaction) {
+            transaction->rollback();
+        }
+        return TrainingRunTransitionStatus::StorageError;
+    }
+
+    auto entity_read = transaction->getChecked(key);
+    if (!entity_read) {
+        transaction->rollback();
+        return TrainingRunTransitionStatus::StorageError;
+    }
+    if (!*entity_read) {
+        transaction->rollback();
+        return TrainingRunTransitionStatus::NotFound;
+    }
+
+    auto run = decodeTrainingRun(key, std::move(**entity_read), identity);
+    if (!run) {
+        transaction->rollback();
+        return TrainingRunTransitionStatus::Corrupt;
+    }
+    if (run->status != expected_status) {
+        transaction->rollback();
+        return TrainingRunTransitionStatus::Conflict;
+    }
+    if (!permittedRunTransition(run->status, desired_status)) {
+        transaction->rollback();
+        return TrainingRunTransitionStatus::InvalidTransition;
+    }
+    if (run->updated_at_unix_ms == std::numeric_limits<int64_t>::max()) {
+        transaction->rollback();
+        return TrainingRunTransitionStatus::StorageError;
+    }
+
+    run->status = desired_status;
+    run->updated_at_unix_ms = std::max(
+        currentUnixMillis(), run->updated_at_unix_ms + 1);
+    const auto entity_bytes = encodeTrainingRun(key, *run);
+    if (!transaction->put(key, entity_bytes) || !transaction->commit()) {
+        transaction->rollback();
+        return TrainingRunTransitionStatus::StorageError;
+    }
+    return TrainingRunTransitionStatus::Updated;
 }
 
 } // namespace themisdb::analytics

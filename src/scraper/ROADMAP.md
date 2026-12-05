@@ -21,6 +21,12 @@ Exact model backend not verifiable from final document text alone.
 
 ### Provider / consumer follow-up (proposed)
 
+Cross-module scraper production wiring is tracked as
+[WR-14](../PROVIDER_CONSUMER_WIRING_GAPS.md#issue-backlog). A
+`ScraperPlugin` provider or injected evaluator/writer does not prove host
+admission, durable persistence, cancellation, egress authorization or a live
+network route.
+
 - [x] Reconcile the [`IScraperPlugin`](../../include/scraper/scraper_plugin.h)
   lifecycle with [`reset()`](scraper_plugin.cpp), which clears results but
   leaves `initialized_` true; setters and `isInitialized()` are now serialized

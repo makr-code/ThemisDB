@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-11-29
+Last Updated: 2026-12-05
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -179,6 +179,18 @@ watermark's term and command digest to match its retained Raft entry; it fails
 closed if that entry is missing or compacted. A coordinated snapshot proof
 and recovery mechanism is still required to reopen compacted DB boundaries.
 This last-entry check does not prove complete DB/history consistency.
+`themisdb.db.2pc-batch.v1` is now an available, bounded local apply foundation:
+it atomically stages multiple PUT/DELETE operations, a durable coordinator/
+transaction receipt, and the Raft DB watermark. Identical canonical payloads
+at later committed indices skip DB/index mutation while advancing the watermark;
+timestamp or payload conflicts fail closed. The positive timestamp is only a
+receipt/identity component and is not currently enforced as an entity MVCC/HLC
+version. Windows Release strict `RaftDbStateMachineTests` passed on 2026-12-05
+in 43.23 seconds with reopen, rollback, retry and conflict coverage. This is
+not participant wiring or an E2E 2PC result.
+Next gates remain Participant/server command production, multi-process
+Raft/RocksDB crash proof, coordinated receipt/watermark snapshot boundaries,
+and cross-platform/repeated evidence.
 Production server resolver wiring is
 blocked specifically by the missing durable ownership mapping between each
 shard group and its distinct database, including stable database-generation
@@ -256,11 +268,28 @@ returning no 2PC decision after another majority committed one. Multi-voter
 authority operations are now fail-closed until a fresh quorum-bound
 decision-read mechanism exists; the diagnosis used durable in-process peers,
 not mTLS.
-Timestamped coordinator decisions cannot currently be delivered safely over
-the shard gRPC COMMIT message; the endpoint adapter fails closed before sending
-them. Direct clients and older versions are not protected. Define a
-mixed-version fail-closed wire contract and durable participant apply before
-claiming a common MVCC timestamp. Decision, coordinator, participant and global
+Timestamped coordinator decisions now travel in the shard gRPC COMMIT message
+and the participant apply callback receives the exact durable value; zero,
+negative and conflicting values fail closed. Matching coordinator/server builds
+are required and mixed-version delivery is unsupported rather than inferred.
+`CommitTransactionV2` is required; the original endpoint is disabled and an old
+server returns `UNIMPLEMENTED` for V2. The participant synchronously records a
+distinct `COMMIT_INTENT` entry containing that value
+before invoking the storage apply callback; restart recovery preserves it across
+failed apply and rejects changed retry timestamps. A first COMMIT without a
+positive coordinator-supplied timestamp now fails before intent, apply and
+lock release; timestamp-omitting calls can only retry a recovered intent or
+acknowledge an already durable COMMIT. Old canonical WAL readers
+cannot decode type 9 through the current `PARTICIPANT_2PC` domain boundary.
+Canonical explicitly rejects it, while participant accepts lifecycle/maintenance
+subset 5/6/7/8/9 to preserve valid historical participant histories. The overlap
+on 5/6/7/8 is not a durable stream identity; separate WAL directories and
+payload/state validation remain required, and complete physical isolation must
+not be claimed. Old-binary type-9 replay remains untested. Rollback requires
+external offline fencing, WAL quarantine and reconciliation before an older
+process may start.
+Production still requires a durable participant apply implementation and a
+mapping to the storage engine's MVCC/HLC timestamp domain. Decision, coordinator, participant and global
 transaction WAL decoders now reject present malformed or out-of-range timestamps.
 Unified recovery reporting records exceptions from coordinator metadata,
 snapshots, or recovery and reports not ready; its `*_known` flags distinguish

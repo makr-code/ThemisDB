@@ -7,6 +7,7 @@
 #include "sharding/two_phase_commit_coordinator.h"
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -29,6 +30,14 @@ namespace themis::sharding {
  * remains available on followers and in multi-voter groups. One store instance
  * may be shared by coordinators using the same Raft instance; writes through
  * the instance are serialized.
+ *
+ * Decision-log validation is strict and shared with the Raft DB state machine:
+ * v1 records must use the exact six-field schema, unique JSON keys, and the
+ * Raft command size limit. A retained legacy or corrupt record that fails these
+ * checks blocks lookup, snapshot capture/restore, and DB application rather than
+ * being interpreted differently. Normal v1 records emitted by writer() are
+ * compatible. Recovery does not reinterpret or rewrite the committed log; it
+ * requires a valid retained prefix or coordinated snapshot at a valid boundary.
  *
  * The store exposes capture/restore methods for the named Raft snapshot
  * extension. Callers must capture that extension before compaction and restore
@@ -131,6 +140,30 @@ public:
         uint64_t snapshot_index,
         uint64_t snapshot_term,
         const std::vector<uint8_t>& application_state) const;
+
+    /**
+     * @brief Persist application, consumer extensions, and 2PC state at one boundary.
+     * @param snapshot_manager Snapshot manager that owns the durable snapshot directory.
+     * @param snapshot_index Last committed entry represented by the snapshot.
+     * @param snapshot_term Term of the entry at @p snapshot_index.
+     * @param application_state Complete application state at the same Raft boundary.
+     * @param consumer_extensions Additional named extension bytes captured by the
+     *        registered Raft consumers for this exact boundary. They must not use
+     *        @ref kSnapshotExtensionName.
+     * @return True only when the combined snapshot is installed and Raft compacted;
+     *         false when persistence or compaction fails.
+     * @throws std::runtime_error if the existing 2PC authority/capture policy
+     *         rejects the operation or an extension name collides.
+     * @note This retains the existing single-voter snapshot capture policy for 2PC.
+     *       It does not change remote installation or transfer contracts.
+     */
+    [[nodiscard]] bool createAndInstallSnapshot(
+        themisdb::sharding::RaftSnapshotManager& snapshot_manager,
+        uint64_t snapshot_index,
+        uint64_t snapshot_term,
+        const std::vector<uint8_t>& application_state,
+        const std::map<std::string, std::vector<uint8_t>>&
+            consumer_extensions) const;
 
     /**
      * @brief Restore decision state from a verified persisted Raft snapshot extension.

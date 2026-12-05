@@ -24,6 +24,7 @@ constexpr std::string_view kItemPathPrefix{"/api/v1/ml/artifacts/"};
 constexpr std::string_view kReadScope{"analytics:artifacts:read"};
 constexpr std::string_view kWriteScope{"analytics:artifacts:write"};
 constexpr std::size_t kMaxCursorBytes = 16 * 1024;
+constexpr std::size_t kMaxAliasRequestBytes = 16 * 1024;
 
 using json = nlohmann::json;
 
@@ -70,6 +71,64 @@ std::optional<themisdb::analytics::ModelArtifactIdentity> parseIdentity(
 
     return themisdb::analytics::ModelArtifactIdentity{
         {}, std::string(kind), std::string(model), std::string(version)};
+}
+
+bool isAliasRoute(std::string_view path) noexcept {
+    if (path.size() <= kItemPathPrefix.size() ||
+        path.substr(0, kItemPathPrefix.size()) != kItemPathPrefix) {
+        return false;
+    }
+
+    path.remove_prefix(kItemPathPrefix.size());
+    const auto kind_end = path.find('/');
+    const auto model_end = kind_end == std::string_view::npos
+        ? std::string_view::npos
+        : path.find('/', kind_end + 1);
+    const auto alias_marker_end = model_end == std::string_view::npos
+        ? std::string_view::npos
+        : path.find('/', model_end + 1);
+    if (kind_end == std::string_view::npos ||
+        model_end == std::string_view::npos ||
+        alias_marker_end == std::string_view::npos ||
+        path.find('/', alias_marker_end + 1) != std::string_view::npos) {
+        return false;
+    }
+    return path.substr(model_end + 1, alias_marker_end - model_end - 1) == "aliases";
+}
+
+std::optional<themisdb::analytics::ModelArtifactAliasIdentity> parseAliasIdentity(
+    std::string_view path) {
+    if (!isAliasRoute(path)) {
+        return std::nullopt;
+    }
+
+    path.remove_prefix(kItemPathPrefix.size());
+    const auto kind_end = path.find('/');
+    const auto model_end = path.find('/', kind_end + 1);
+    const auto alias_marker_end = path.find('/', model_end + 1);
+    const auto kind = path.substr(0, kind_end);
+    const auto model = path.substr(kind_end + 1, model_end - kind_end - 1);
+    const auto alias = path.substr(alias_marker_end + 1);
+    if (!isPathSegment(kind) || !isPathSegment(model) || !isPathSegment(alias)) {
+        return std::nullopt;
+    }
+
+    return themisdb::analytics::ModelArtifactAliasIdentity{
+        {}, std::string(kind), std::string(model), std::string(alias)};
+}
+
+bool isJsonContentType(std::string_view content_type) {
+    const auto semicolon = content_type.find(';');
+    auto media_type = content_type.substr(0, semicolon);
+    while (!media_type.empty() &&
+           std::isspace(static_cast<unsigned char>(media_type.front()))) {
+        media_type.remove_prefix(1);
+    }
+    while (!media_type.empty() &&
+           std::isspace(static_cast<unsigned char>(media_type.back()))) {
+        media_type.remove_suffix(1);
+    }
+    return boost::beast::iequals(media_type, "application/json");
 }
 
 int hexDigit(char ch) noexcept {
@@ -160,6 +219,22 @@ http::status readStatusToHttp(
     return http::status::internal_server_error;
 }
 
+http::status aliasReadStatusToHttp(
+    themisdb::analytics::ModelArtifactStore::AliasReadStatus status) noexcept {
+    using AliasReadStatus = themisdb::analytics::ModelArtifactStore::AliasReadStatus;
+    switch (status) {
+        case AliasReadStatus::NotFound:
+        case AliasReadStatus::TargetNotFound: return http::status::not_found;
+        case AliasReadStatus::TargetTombstoned: return http::status::gone;
+        case AliasReadStatus::TooLarge: return http::status::payload_too_large;
+        case AliasReadStatus::InvalidInput: return http::status::bad_request;
+        case AliasReadStatus::Corrupt: return http::status::internal_server_error;
+        case AliasReadStatus::StorageError: return http::status::service_unavailable;
+        case AliasReadStatus::Found: break;
+    }
+    return http::status::internal_server_error;
+}
+
 } // namespace
 
 ModelArtifactApiHandler::ModelArtifactApiHandler(
@@ -178,16 +253,18 @@ http::response<http::string_body> ModelArtifactApiHandler::handle(
     const auto target = std::string_view(req.target().data(), req.target().size());
     const auto path = pathOnly(target);
     const bool is_collection = path == kCollectionPath;
-    const bool is_item = path.size() > kItemPathPrefix.size() &&
+    const bool is_alias = isAliasRoute(path);
+    const bool is_item = !is_alias && path.size() > kItemPathPrefix.size() &&
                          path.substr(0, kItemPathPrefix.size()) == kItemPathPrefix;
-    if (!is_collection && !is_item) {
+    if (!is_collection && !is_item && !is_alias) {
         return makeErrorResponse(http::status::not_found, "Artifact route not found", req);
     }
 
     const bool is_list = is_collection && req.method() == http::verb::get;
-    const bool is_read = is_item && req.method() == http::verb::get;
-    const bool is_write = is_item &&
-        (req.method() == http::verb::put || req.method() == http::verb::delete_);
+    const bool is_read = (is_item || is_alias) && req.method() == http::verb::get;
+    const bool is_write =
+        (is_item && (req.method() == http::verb::put || req.method() == http::verb::delete_)) ||
+        (is_alias && req.method() == http::verb::put);
     if (!is_list && !is_read && !is_write) {
         return makeErrorResponse(http::status::method_not_allowed,
             "Method is not supported for this artifact route", req);
@@ -260,6 +337,109 @@ http::response<http::string_body> ModelArtifactApiHandler::handle(
         return makeResponse(http::status::ok,
             json{{"artifacts", std::move(artifacts)},
                  {"next_cursor", page.next_cursor}}.dump(), req);
+    }
+
+    if (is_alias) {
+        if (target.find('?') != std::string_view::npos) {
+            return makeErrorResponse(http::status::bad_request,
+                "Alias routes do not accept query parameters", req);
+        }
+        auto alias_identity = parseAliasIdentity(path);
+        if (!alias_identity) {
+            return makeErrorResponse(http::status::bad_request,
+                "Alias path must contain valid kind, model_id, and alias segments", req);
+        }
+        alias_identity->tenant_id = tenant_id;
+
+        if (req.method() == http::verb::get) {
+            const auto result = store_.getAlias(*alias_identity, max_payload_bytes_);
+            if (result.status !=
+                    themisdb::analytics::ModelArtifactStore::AliasReadStatus::Found ||
+                !result.artifact) {
+                return makeErrorResponse(aliasReadStatusToHttp(result.status),
+                    "Unable to resolve model artifact alias", req);
+            }
+
+            std::string body(result.artifact->payload.begin(), result.artifact->payload.end());
+            auto response = makeResponse(http::status::ok, body, req);
+            response.set(http::field::content_type, "application/octet-stream");
+            response.set(http::field::etag,
+                "\"sha256:" + result.artifact->sha256 + "\"");
+            response.set("X-Themis-Artifact-Version", result.artifact->identity.version);
+            return response;
+        }
+
+        if (req.body().size() > kMaxAliasRequestBytes) {
+            return makeErrorResponse(http::status::payload_too_large,
+                "Alias promotion request exceeds the configured maximum", req);
+        }
+        const auto content_type = req[http::field::content_type];
+        if (!isJsonContentType(
+                std::string_view(content_type.data(), content_type.size()))) {
+            return makeErrorResponse(http::status::unsupported_media_type,
+                "Content-Type must be application/json", req);
+        }
+
+        const auto document = json::parse(req.body(), nullptr, false);
+        if (document.is_discarded() || !document.is_object() ||
+            document.size() != 2 || !document.contains("version") ||
+            !document.contains("expected_version") ||
+            !document["version"].is_string() ||
+            !(document["expected_version"].is_string() ||
+              document["expected_version"].is_null())) {
+            return makeErrorResponse(http::status::bad_request,
+                "Promotion body must contain version and expected_version", req);
+        }
+
+        const auto version = document["version"].get<std::string>();
+        if (!isPathSegment(version)) {
+            return makeErrorResponse(http::status::bad_request,
+                "version must be a non-empty URL-unreserved identifier", req);
+        }
+        std::optional<std::string> expected_version;
+        if (document["expected_version"].is_string()) {
+            expected_version = document["expected_version"].get<std::string>();
+            if (!isPathSegment(*expected_version)) {
+                return makeErrorResponse(http::status::bad_request,
+                    "expected_version must be null or a URL-unreserved identifier", req);
+            }
+        }
+
+        using AliasPromoteStatus = themisdb::analytics::ModelArtifactStore::AliasPromoteStatus;
+        const auto status = store_.promoteAlias(
+            *alias_identity, version, std::move(expected_version));
+        switch (status) {
+            case AliasPromoteStatus::Promoted:
+                return makeResponse(http::status::ok,
+                    json{{"promoted", true}, {"version", version}}.dump(), req);
+            case AliasPromoteStatus::Unchanged:
+                return makeResponse(http::status::ok,
+                    json{{"promoted", false}, {"unchanged", true},
+                         {"version", version}}.dump(), req);
+            case AliasPromoteStatus::Conflict:
+                return makeErrorResponse(http::status::conflict,
+                    "Alias changed or did not match expected_version", req);
+            case AliasPromoteStatus::TargetNotFound:
+                return makeErrorResponse(http::status::not_found,
+                    "Target model artifact not found", req);
+            case AliasPromoteStatus::TargetTombstoned:
+                return makeErrorResponse(http::status::gone,
+                    "Target model artifact is tombstoned", req);
+            case AliasPromoteStatus::TooLarge:
+                return makeErrorResponse(http::status::payload_too_large,
+                    "Target model artifact exceeds the configured maximum", req);
+            case AliasPromoteStatus::InvalidInput:
+                return makeErrorResponse(http::status::bad_request,
+                    "Invalid alias identity or target version", req);
+            case AliasPromoteStatus::Corrupt:
+                return makeErrorResponse(http::status::internal_server_error,
+                    "Target model artifact or alias failed integrity validation", req);
+            case AliasPromoteStatus::StorageError:
+                return makeErrorResponse(http::status::service_unavailable,
+                    "Artifact storage is unavailable", req);
+        }
+        return makeErrorResponse(http::status::internal_server_error,
+            "Unhandled alias promotion status", req);
     }
 
     if (target.find('?') != std::string_view::npos) {

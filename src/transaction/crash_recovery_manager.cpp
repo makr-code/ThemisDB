@@ -21,6 +21,15 @@
 #include <stdexcept>
 #include <cstring>
 #include <array>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 namespace themis {
 namespace transaction {
@@ -170,17 +179,63 @@ CrashRecoveryManager::~CrashRecoveryManager() = default;
  * @param[in] json_line Input parameter.
  * @details Calls: f(), is_open(), THEMIS_WARN(), flush().
  */
-void CrashRecoveryManager::appendLine(const std::string& json_line) {
+bool CrashRecoveryManager::appendLine(const std::string& json_line) {
     // mutex_ must be held by caller
     std::ofstream f(wal_path_, std::ios::app | std::ios::binary);
     if (!f.is_open()) {
         THEMIS_WARN("CrashRecoveryManager: cannot open WAL file '{}'", wal_path_);
-        return;
+        return false;
     }
     f << json_line << '\n';
-    if (sync_on_write_) {
-      f.flush();
+    if (!f.good()) {
+        THEMIS_WARN("CrashRecoveryManager: WAL write failed for '{}'", wal_path_);
+        f.close();
+        return false;
     }
+    f.flush();
+    if (!f.good()) {
+        THEMIS_WARN("CrashRecoveryManager: WAL flush failed for '{}'", wal_path_);
+        f.close();
+        return false;
+    }
+    f.close();
+    if (f.fail()) {
+        THEMIS_WARN("CrashRecoveryManager: WAL close failed for '{}'", wal_path_);
+        return false;
+    }
+
+#ifdef _WIN32
+    if (sync_on_write_) {
+        HANDLE handle = CreateFileA(wal_path_.c_str(), GENERIC_READ | GENERIC_WRITE,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle == INVALID_HANDLE_VALUE) {
+            THEMIS_WARN("CrashRecoveryManager: cannot open WAL for sync '{}'", wal_path_);
+            return false;
+        }
+        const BOOL synced = FlushFileBuffers(handle);
+        CloseHandle(handle);
+        if (!synced) {
+            THEMIS_WARN("CrashRecoveryManager: WAL fsync failed for '{}'", wal_path_);
+            return false;
+        }
+    }
+#else
+    if (sync_on_write_) {
+        const int fd = ::open(wal_path_.c_str(), O_RDWR);
+        if (fd < 0) {
+            THEMIS_WARN("CrashRecoveryManager: cannot open WAL for fsync '{}'", wal_path_);
+            return false;
+        }
+        const int synced = ::fsync(fd);
+        ::close(fd);
+        if (synced != 0) {
+            THEMIS_WARN("CrashRecoveryManager: WAL fsync failed for '{}'", wal_path_);
+            return false;
+        }
+    }
+#endif
+    return true;
 }
 
 /**
@@ -189,20 +244,27 @@ void CrashRecoveryManager::appendLine(const std::string& json_line) {
  * @param[in] isolation Input parameter.
  * @details Calls: lk(), emplace(), erase(), nowMs(), appendLine(), serialize(), fetch_add().
  */
-void CrashRecoveryManager::logBegin(uint64_t txn_id, IsolationLevel isolation) {
+bool CrashRecoveryManager::logBegin(uint64_t txn_id, IsolationLevel isolation) {
     std::lock_guard<std::mutex> lk(mutex_);
-    pending_ops_.emplace(txn_id, std::vector<OperationEntry>{});
-    committed_ids_.erase(txn_id);
-    aborted_ids_.erase(txn_id);
+    if (committed_ids_.count(txn_id) != 0 || aborted_ids_.count(txn_id) != 0) {
+        THEMIS_ERROR("CrashRecoveryManager: cannot BEGIN terminal txn {}", txn_id);
+        return false;
+    }
 
     LogEntry e;
     e.timestamp_ms = nowMs();
     e.txn_id       = txn_id;
     e.type         = EntryType::BEGIN;
     e.isolation    = isolation;
-    appendLine(serialize(e));
+    if (!appendLine(serialize(e))) {
+        return false;
+    }
 
+    pending_ops_.emplace(txn_id, std::vector<OperationEntry>{});
+    committed_ids_.erase(txn_id);
+    aborted_ids_.erase(txn_id);
     metric_begins_.fetch_add(1, std::memory_order_relaxed);
+    return true;
 }
 
 /**
@@ -213,7 +275,7 @@ void CrashRecoveryManager::logBegin(uint64_t txn_id, IsolationLevel isolation) {
  * @param[in] old_value Input parameter.
  * @param[in] new_value Input parameter.
  */
-void CrashRecoveryManager::logOperation(
+bool CrashRecoveryManager::logOperation(
     uint64_t txn_id,
     const std::string& op,
     const std::string& key,
@@ -234,58 +296,82 @@ void CrashRecoveryManager::logOperation(
     oe.old_value = old_value.value_or("");
     oe.new_value = new_value.value_or("");
 
-    // Keep in-memory undo list for this txn
     auto it = pending_ops_.find(txn_id);
-    if (it != pending_ops_.end()) {
-        it->second.push_back(oe);
-    }
 
     LogEntry e;
     e.timestamp_ms = nowMs();
     e.txn_id       = txn_id;
     e.type         = EntryType::OPERATION;
     e.operation    = oe;
-    appendLine(serialize(e));
+    if (!appendLine(serialize(e))) {
+        return false;
+    }
 
+    if (it != pending_ops_.end()) {
+        it->second.push_back(oe);
+    }
     metric_ops_.fetch_add(1, std::memory_order_relaxed);
+    return true;
 }
 
-void CrashRecoveryManager::logCommit([[maybe_unused]] uint64_t txn_id) {
+bool CrashRecoveryManager::logCommit([[maybe_unused]] uint64_t txn_id) {
     /**
      * @brief Lk.
      * @param[in] mutex_ Input parameter.
      * @return Return value.
      */
     std::lock_guard<std::mutex> lk(mutex_);
-    pending_ops_.erase(txn_id);
-    committed_ids_.insert(txn_id);
+    if (aborted_ids_.count(txn_id) != 0) {
+        THEMIS_ERROR("CrashRecoveryManager: conflicting COMMIT for aborted txn {}", txn_id);
+        return false;
+    }
+    if (committed_ids_.count(txn_id) != 0) {
+        THEMIS_WARN("CrashRecoveryManager: duplicate COMMIT for txn {}", txn_id);
+        return true;
+    }
 
     LogEntry e;
     e.timestamp_ms = nowMs();
     e.txn_id       = txn_id;
     e.type         = EntryType::COMMIT;
-    appendLine(serialize(e));
+    if (!appendLine(serialize(e))) {
+        return false;
+    }
 
+    pending_ops_.erase(txn_id);
+    committed_ids_.insert(txn_id);
     metric_commits_.fetch_add(1, std::memory_order_relaxed);
+    return true;
 }
 
-void CrashRecoveryManager::logAbort([[maybe_unused]] uint64_t txn_id) {
+bool CrashRecoveryManager::logAbort([[maybe_unused]] uint64_t txn_id) {
     /**
      * @brief Lk.
      * @param[in] mutex_ Input parameter.
      * @return Return value.
      */
     std::lock_guard<std::mutex> lk(mutex_);
-    pending_ops_.erase(txn_id);
-    aborted_ids_.insert(txn_id);
+    if (committed_ids_.count(txn_id) != 0) {
+        THEMIS_ERROR("CrashRecoveryManager: conflicting ABORT for committed txn {}", txn_id);
+        return false;
+    }
+    if (aborted_ids_.count(txn_id) != 0) {
+        THEMIS_WARN("CrashRecoveryManager: duplicate ABORT for txn {}", txn_id);
+        return true;
+    }
 
     LogEntry e;
     e.timestamp_ms = nowMs();
     e.txn_id       = txn_id;
     e.type         = EntryType::ABORT;
-    appendLine(serialize(e));
+    if (!appendLine(serialize(e))) {
+        return false;
+    }
 
+    pending_ops_.erase(txn_id);
+    aborted_ids_.insert(txn_id);
     metric_aborts_.fetch_add(1, std::memory_order_relaxed);
+    return true;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -422,8 +508,10 @@ CrashRecoveryManager::recover(RocksDBWrapper& db) {
     }
 
     // 3. Undo each in-flight transaction in reverse operation order
+    result.success = true;
     for (auto txn_id : in_flight) {
         auto& ops = ops_by_txn[txn_id];
+        bool transaction_recovered = true;
         // Reverse: undo last operation first
         for (auto rit = ops.rbegin(); rit != ops.rend(); ++rit) {
             const auto& op = *rit;
@@ -443,9 +531,18 @@ CrashRecoveryManager::recover(RocksDBWrapper& db) {
             if (ok) {
                 ++result.operations_undone;
             } else {
-                THEMIS_WARN("CrashRecoveryManager: undo op for txn={} key='{}' returned false "
-                            "(key may not exist; continuing)", txn_id, op.key);
+                transaction_recovered = false;
+                THEMIS_ERROR("CrashRecoveryManager: undo op for txn={} key='{}' failed",
+                             txn_id, op.key);
             }
+        }
+
+        if (!transaction_recovered) {
+            result.success = false;
+            result.message = "Crash recovery undo failed for transaction " +
+                             std::to_string(txn_id);
+            THEMIS_ERROR("CrashRecoveryManager: {}", result.message);
+            continue;
         }
 
         result.rolled_back_ids.push_back(txn_id);
@@ -457,7 +554,16 @@ CrashRecoveryManager::recover(RocksDBWrapper& db) {
         abort_entry.timestamp_ms = nowMs();
         abort_entry.txn_id       = txn_id;
         abort_entry.type         = EntryType::ABORT;
-        appendLine(serialize(abort_entry));
+        if (!appendLine(serialize(abort_entry))) {
+            result.success = false;
+            result.message = "Crash recovery ABORT publication failed for transaction " +
+                             std::to_string(txn_id);
+            THEMIS_ERROR("CrashRecoveryManager: {}", result.message);
+        }
+    }
+
+    if (!result.success) {
+        return result;
     }
 
     // 4. Append CHECKPOINT so next startup can skip these entries
@@ -465,7 +571,16 @@ CrashRecoveryManager::recover(RocksDBWrapper& db) {
     ckpt.timestamp_ms = nowMs();
     ckpt.txn_id       = 0;
     ckpt.type         = EntryType::CHECKPOINT;
-    appendLine(serialize(ckpt));
+    if (!appendLine(serialize(ckpt))) {
+        result.success = false;
+        result.message = "Crash recovery CHECKPOINT publication failed";
+        THEMIS_ERROR("CrashRecoveryManager: {}", result.message);
+        return result;
+    }
+
+    if (!result.success) {
+        return result;
+    }
 
     result.success = true;
     result.message = "Recovery complete: " + std::to_string(result.rolled_back) +

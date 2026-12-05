@@ -11,6 +11,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <utility>
@@ -26,8 +27,8 @@ struct AdaLoRALayerStats {
     std::string layer_name;         ///< Layer identifier
     size_t      max_rank    = 0;    ///< Maximum allowed rank for this layer
     size_t      active_rank = 0;    ///< Currently active (unpruned) rank
-    float       importance  = 0.0f; ///< Magnitude score at the last importance update
-    float       alpha       = 0.0f; ///< LoRA alpha (scaling = alpha / max_rank)
+    float       importance  = 0.0f; ///< Mean active-triplet score at last update
+    float       alpha       = 0.0f; ///< LoRA alpha (initial scale uses initial rank)
     size_t      in_dim      = 0;    ///< Input dimension of the projection
     size_t      out_dim     = 0;    ///< Output dimension of the projection
 };
@@ -48,21 +49,36 @@ struct ReallocResult {
 /** @brief Result of one supervised AdaLoRA adapter update. */
 struct AdaLoRATrainStepResult {
     float loss = 0.0f;          ///< Mean half-squared error before the update
-    float gradient_norm = 0.0f; ///< L2 norm of the active A/B gradients
+    float       gradient_norm = 0.0f; ///< L2 norm of active P/Λ/Q gradients
     size_t sample_count = 0;    ///< Number of feature rows processed
+};
+
+/**
+ * @brief A compact, plain-LoRA projection exported from an AdaLoRA layer.
+ *
+ * `lora_a` is row-major [rank, in_dim], `lora_b` is row-major
+ * [out_dim, rank], and `alpha` is the requested target alpha. Their standard
+ * `alpha / rank` scaled product exactly matches the masked AdaLoRA delta.
+ */
+struct AdaLoRAExportLayer {
+    std::string layer_name;
+    size_t in_dim = 0;
+    size_t out_dim = 0;
+    size_t rank = 0;
+    float alpha = 0.0f;
+    std::vector<float> lora_a;
+    std::vector<float> lora_b;
 };
 
 /**
  * @brief AdaLoRA adapter with importance-based rank allocation
  *        (Zhang et al., ICLR 2023, arXiv:2303.10512).
  *
- * Each layer stores ΔW = B · A, with B (in_dim × max_rank) and A
- * (max_rank × out_dim). The implemented allocator uses a per-layer magnitude
- * importance and changes the active prefix; it does not reorder components.
- *
- * @warning Gradient-sensitivity and triplet-score methods have no
- * implementation in this build. The budget schedule is not integrated into
- * training or persisted by the current checkpoint format.
+ * The stored projection is mathematically P·diag(Λ)·Q, with P (out_dim × r)
+ * and Q (r × in_dim). The existing weight accessors expose the equivalent
+ * transposed internal layouts: B=Qᵀ (in_dim × r), A=Pᵀ (r × out_dim).
+ * Rank reallocation masks triplets without moving factors; `finalize()` makes
+ * the active triplets a compact prefix for export. Checkpoints use format v3.
  *
  * Not thread-safe: an instance must not be shared between threads without
  * external synchronisation.
@@ -93,8 +109,8 @@ public:
     /**
      * @brief Register a new adapter layer.
      *
-     * B is Kaiming-uniform initialised; A is zero-initialised.  The effective
-     * rank starts at @p max_rank (or the adapter default if 0).
+     * Qᵀ (exposed as B) is Kaiming-uniform initialised; Pᵀ (exposed as A) is
+     * zero-initialised. The effective rank starts fully active.
      *
      * @param layer_name  Unique identifier (must not already exist)
      * @param in_dim      Input feature dimension (> 0)
@@ -131,8 +147,8 @@ public:
     /**
      * @brief Weight-magnitude fallback score (no gradients available).
      *
-     * Sets layer importance to the mean of ||B[:,i]||² · ||A[i,:]||²
-     * over the active rank prefix. This is a magnitude heuristic, not the
+     * Sets layer importance from the magnitude of active P·Λ·Q triplets.
+     * This is a magnitude heuristic, not the
      * AdaLoRA sensitivity score.
      *
      * @param layer_name  Target layer
@@ -148,24 +164,27 @@ public:
     /**
      * @brief AdaLoRA sensitivity-based importance update for one layer.
      *
-     * For every element w of B and A (using the currently stored weights and
+     * For every element w of P, Λ, and Q (using the currently stored weights and
      * the gradients of the loss w.r.t. them at the same step):
      *   I(t) = |w · ∂L/∂w|
      *   Ī(t) = β1 · Ī(t-1) + (1-β1) · I(t)
      *   Ū(t) = β2 · Ū(t-1) + (1-β2) · |I(t) - Ī(t)|
      *   s    = Ī(t) · Ū(t)
-     * and the triplet score becomes S_i = mean_j s(B[j,i]) + mean_j s(A[i,j]).
+     * and the triplet score becomes S_i = s(Λ_i) + mean_j s(P[j,i]) +
+     * mean_j s(Q[i,j]).
      * Ī and Ū start at zero.  Call before the optimiser updates the weights.
      *
      * @param layer_name  Target layer
-     * @param grad_B      ∂L/∂B, same layout as B (in_dim × max_rank, row-major)
-     * @param grad_A      ∂L/∂A, same layout as A (max_rank × out_dim, row-major)
+     * @param grad_P      ∂L/∂P, same layout as P (out_dim × max_rank, row-major)
+     * @param grad_lambda ∂L/∂Λ, one value per rank component
+     * @param grad_Q      ∂L/∂Q, same layout as Q (max_rank × in_dim, row-major)
      * @throws std::out_of_range     if the layer does not exist
      * @throws std::invalid_argument on size mismatch or non-finite gradients
      */
     void updateImportanceFromGradients(const std::string&        layer_name,
-                                       const std::vector<float>& grad_B,
-                                       const std::vector<float>& grad_A);
+                                       const std::vector<float>& grad_P,
+                                       const std::vector<float>& grad_lambda,
+                                       const std::vector<float>& grad_Q);
 
     /**
      * @brief Configure the EMA coefficients for sensitivity smoothing.
@@ -181,31 +200,31 @@ public:
     /**
      * @brief Current per-triplet scores S_i of a layer (max_rank entries).
      *
-     * Entry i corresponds to rank component i in the current physical order
-     * (entries [0, active_rank) are the active triplets).
+     * Entry i corresponds to rank component i in the current physical order.
+     * Before finalization, the mask—not a prefix—identifies active triplets.
      * @throws std::out_of_range if the layer does not exist
      */
     std::vector<float> getTripletScores(const std::string& layer_name) const;
 
     /**
-     * @brief Adjust layer ranks using their relative magnitude importance.
+     * @brief Globally mask the lowest-scoring triplets to meet the rank budget.
      *
-     * Every layer receives at least one rank, up to its maximum. When all
-     * importances are zero the budget is divided evenly, rounded down.
-     * Otherwise ranks are allocated proportionally, with a rounding adjustment
-     * to the most important layer. The resulting total can differ from the
-     * requested budget. Rank components are not reordered.
+     * Every layer retains at least one triplet. Remaining slots are selected
+     * globally by score descending, then component index ascending, then layer
+     * insertion order ascending. Factors and EMA state are not moved, so a
+     * masked triplet can be reactivated by a later call.
      *
      * @param total_budget  Requested total number of active ranks (> 0)
-     * @return Actual total and the numbers of layers pruned and expanded.
-     * @throws std::invalid_argument if total_budget == 0
+     * @return Actual total and the numbers of layers whose active counts changed.
+     * @throws std::invalid_argument if the budget is zero, below layer count,
+     *         or above the sum of maximum ranks.
      */
     ReallocResult reallocateRanks(size_t total_budget);
 
     /**
      * @brief Reallocate using the adapter's configured rank_budget.
      * @throws std::invalid_argument under the same conditions as
-     *         reallocateRanks(size_t).
+     *         reallocateRanks(size_t), except an empty adapter returns empty.
      */
     ReallocResult reallocateRanks();
 
@@ -220,15 +239,35 @@ public:
      * @param target_budget   b(T) (> 0)
      * @param warmup_steps    t_i: steps that keep b(0)
      * @param final_steps     t_f: final steps that keep b(T)
+     * @param total_steps     Optional training horizon; zero disables automatic
+     *                        reallocation during optimizer updates.
+     * @param delta_t         Reallocation interval when total_steps is nonzero.
      * @throws std::invalid_argument if target_budget == 0 or
-     *         initial_budget < target_budget
-     * @note Invalid input leaves a previously configured schedule unchanged.
-     *       The schedule is not applied automatically and cannot be saved in v2.
+     *         initial_budget < target_budget, or the horizon/interval is invalid.
+     * @note Invalid input leaves the previous schedule unchanged.
      */
     void setBudgetSchedule(size_t initial_budget,
                            size_t target_budget,
                            size_t warmup_steps,
-                           size_t final_steps);
+                           size_t final_steps,
+                           size_t total_steps = 0,
+                           size_t delta_t = 0);
+
+    /**
+     * @brief Set the orthogonality regularization weight used by optimizer steps.
+     * @param weight Finite, non-negative coefficient applied to the full physical
+     *        P/Q factor penalty, including masked rank components.
+     * @throws std::invalid_argument if @p weight is negative or non-finite.
+     * @note Task-loss gradients and Λ updates remain mask-gated; the orthogonality
+     *       term updates all P/Q components so its reported loss and gradients agree.
+     */
+    void setOrthogonalityRegWeight(float weight);
+
+    /** @brief Current orthogonality regularization weight. */
+    float orthogonalityRegWeight() const;
+
+    /** @brief Number of successful optimizer steps applied by this adapter. */
+    uint64_t stepCount() const;
 
     /**
      * @brief Budget b(t) of the configured cubic schedule.
@@ -247,21 +286,42 @@ public:
     size_t budgetAt(size_t step, size_t total_steps) const;
 
     /**
-     * @brief Orthogonality regulariser R(P,Q) = ||PᵀP − I||²_F + ||QQᵀ − I||²_F
-     *        for a layer, with P = B and Q = A over all max_rank components.
+     * @brief Compact active components to the prefix and freeze rank allocation.
+     *
+     * Calling this is a finalization boundary: training and reallocation are
+     * rejected afterwards. Returns (layer name, exported rank) in insertion
+     * order.
+     */
+    std::vector<std::pair<std::string, size_t>> finalize();
+
+    /**
+     * @brief Fold masked AdaLoRA triplets into ordinary LoRA factors.
+     * @param target_alpha Positive target LoRA alpha.
+     * @return Compact layer factors whose alpha/rank scaled product equals the
+     *         current masked AdaLoRA update.
+     */
+    std::vector<AdaLoRAExportLayer> exportToLoRA(float target_alpha) const;
+
+    /**
+     * @brief Orthogonality regulariser R(P,Q) over all configured rank components:
+     *        ||PᵀP − I||²_F + ||QQᵀ − I||²_F.
      * @param layer_name Registered layer.
-     * @return Unweighted penalty, including inactive rank components.
+     * @return Unweighted penalty over the full physical rank, including masked
+     *         components.
      * @throws std::out_of_range if the layer does not exist
      * @throws std::runtime_error if weights or the computed penalty are non-finite.
-     * @note This is a calculation only; the training methods do not add it to their loss.
+     * @note The returned penalty is unweighted. Optimizer methods add it only
+     *       when a positive orthogonality regularization weight is configured.
+     * @note Masked components remain part of the regularizer so they can be
+     *       reactivated without changing the regularization contract.
      */
     double orthogonalityPenalty(const std::string& layer_name) const;
 
     /**
-     * @brief Gradients of R(P,Q) w.r.t. B and A.
+     * @brief Gradients of R(P,Q) mapped to the transposed B and A storage.
      *
-     * ∂R/∂B = 4 · B (BᵀB − I),  ∂R/∂A = 4 · (AAᵀ − I) A, returned in the
-     * same layouts as getWeights(), including inactive components.
+     * The gradients are returned in the same layouts as getWeights() and cover
+     * all configured rank components, including currently masked components.
      * @param layer_name Registered layer.
      * @return Unweighted gradients in B, A order.
      * @throws std::out_of_range if the layer does not exist
@@ -289,7 +349,7 @@ public:
     size_t getMaxRank(const std::string& layer_name) const;
 
     /**
-     * @brief Mean magnitude score over the active rank at the last update.
+     * @brief Mean active-triplet importance score at the last update.
      * @throws std::out_of_range if the layer does not exist
      */
     float getImportance(const std::string& layer_name) const;
@@ -322,13 +382,13 @@ public:
     // -------------------------------------------------------------------------
 
     /**
-     * @brief Overwrite B and A matrices for a layer.
+     * @brief Overwrite the equivalent transposed Qᵀ and Pᵀ matrices for a layer.
      *
      * @param layer_name  Target layer
-     * @param B           Flat row-major B data (in_dim × max_rank floats)
-     * @param A           Flat row-major A data (max_rank × out_dim floats)
+     * @param B           Flat row-major Qᵀ data (in_dim × max_rank floats)
+     * @param A           Flat row-major Pᵀ data (max_rank × out_dim floats)
      * @throws std::out_of_range    if the layer does not exist
-     * @throws std::invalid_argument if the vector sizes do not match
+     * @throws std::invalid_argument if vector sizes do not match or weights are non-finite
      */
     void setWeights(const std::string&        layer_name,
                     const std::vector<float>& B,
@@ -348,10 +408,8 @@ public:
     /**
      * @brief Compute the LoRA contribution using only the active rank components.
      *
-     * Performs (using only the first active_rank columns of B / rows of A):
-     *   hidden = input @ B[:, :active_rank]     (batch_size × active_rank)
-     *   output = hidden @ A[:active_rank, :]    (batch_size × out_dim)
-     *   return  output × scaling               where scaling = alpha / max_rank
+     * Performs the masked P·diag(Λ)·Q product with scale
+     * alpha/(r_init + 1e-5).
      *
      * @param layer_name  Layer whose weights are applied
      * @param input       Flat row-major input (batch_size × in_dim)
@@ -450,7 +508,7 @@ public:
      *
      * The bounded format uses host byte order and IEEE-754 32-bit floats:
      *   - 8-byte magic ("ADALORA\0")
-     *   - 4-byte uint32 version (currently 2; other versions are rejected)
+     *   - 4-byte uint32 version (3; every other version is rejected)
      *   - 64-byte model fingerprint (SHA-256 hex, NUL-padded)
      *   - uint64 default_rank, float default_alpha, uint64 rank_budget
      *   - 4-byte uint32 layer count
@@ -458,7 +516,11 @@ public:
      *       - uint32 name length, nonempty name bytes (no NUL, at most 4096)
      *       - uint64 in_dim, out_dim, max_rank, active_rank
      *       - float alpha, float importance
-     *       - B (in_dim × max_rank) and A (max_rank × out_dim) float32 values
+     *       - float32 Qᵀ (in_dim × max_rank), Pᵀ (max_rank × out_dim)
+     *       - uint64 initial rank, Λ, byte mask, per-triplet scores
+     *       - per-element sensitivity/uncertainty EMA state for P, Λ and Q
+     *   - schedule, step count, sensitivity betas, orthogonality weight,
+     *     reallocation interval and training horizon
      *   - uint64 FNV-1a checksum of all preceding bytes
      *
      * Files are limited to 256 MiB and 65536 layers. Default rank and budget
@@ -467,17 +529,14 @@ public:
      * accidental corruption, not malicious tampering. Saving truncates the
      * destination and is not atomic; use a temporary file and atomic rename
      * when required. The checkpoint covers implemented adapter state only.
-     * Sensitivity EMA and triplet scores are not implemented. A configured
-     * schedule cannot be saved in this format: save fails before opening the
-     * destination. The caller must separately
-     * persist training progress, optimizer state, random state, data position,
+     * The caller must separately persist optimizer state, random state, data position,
      * and any base-model or tokenizer state needed to resume training.
      *
      * @param path             Destination file path (parent directory must exist).
      * @param model_fingerprint Optional SHA-256 fingerprint of the base model
      *                          (up to 64 bytes, without NUL); stored for cache
      *                          invalidation. Empty stores all-zero bytes.
-     * @throws std::runtime_error on a configured schedule, invalid or non-finite
+     * @throws std::runtime_error on invalid or non-finite
      *         state, size limit, invalid fingerprint or I/O failure.
      */
     void saveToFile(const std::string& path,
@@ -486,12 +545,10 @@ public:
     /**
      * @brief Restore adapter state from a binary checkpoint file.
      *
-     * Replaces implemented adapter state: defaults, rank budget, ordered
-     * layers, dimensions, active ranks, alpha, importance and weights.
-     * Sensitivity EMA and triplet scores do not exist in this implementation.
-     * The current format has no schedule; a successful load clears any
-     * configured schedule. On any error the current state is left unchanged.
-     * Version 1 and all other versions are rejected.
+     * Parses a complete v3 checkpoint into a fresh implementation and swaps it
+     * into place only after all fields, bounds and the checksum validate.
+     * Every non-v3 version is rejected. On any error the current state remains
+     * unchanged.
      *
      * @param path  Source file path.
      * @return The model fingerprint string stored in the checkpoint header

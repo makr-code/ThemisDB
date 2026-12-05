@@ -1156,6 +1156,7 @@ set(THEMIS_SHARDING_SOURCES
     
     # Raft consensus
     ../src/sharding/raft_configuration.cpp
+    ../src/sharding/static_federation_config.cpp
     ../src/sharding/raft_log.cpp
     ../src/sharding/raft_state.cpp
     ../src/sharding/raft_wal_integration.cpp
@@ -1786,6 +1787,7 @@ set(THEMIS_CONTENT_SOURCES
 # which historically produced oversized Unity objects on MSVC (LNK1248).
 # Add heavy sources here to compile them outside of Unity batches.
 set(THEMIS_UNITY_SKIP_SOURCES
+    ../src/sharding/static_federation_config.cpp
     ../src/server/http_server.cpp
     ../src/query/query_engine.cpp
     ../src/query/functions/function_registry.cpp
@@ -2852,6 +2854,7 @@ function(themis_build_modular)
                 themis_query
                 themis_transaction
         )
+        target_link_libraries(themis_sharding PRIVATE OpenSSL::Crypto)
         # Link the lightweight LLM API module (if built) to provide
         # runtime-facing LLM symbols used by query/sharding without
         # pulling in the full LLM implementation that depends on sharding.

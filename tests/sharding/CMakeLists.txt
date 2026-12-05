@@ -15,7 +15,10 @@ themis_register_module_focused_test(
     LABELS DIS-03 routing ownership compatibility)
 
 add_executable(test_shard_transfer_store test_shard_transfer_store.cpp)
-target_link_libraries(test_shard_transfer_store PRIVATE ${TEST_LIBS} themis_core)
+# This suite uses GoogleTest only.  Do not link GMock on Windows:
+# gmock.dll can maintain a different GoogleTest registry than gtest_main.dll.
+target_link_libraries(test_shard_transfer_store PRIVATE
+    GTest::gtest GTest::gtest_main themis_core)
 if(THEMIS_BUILD_MODULAR AND TARGET themis_sharding)
     target_link_libraries(test_shard_transfer_store PRIVATE themis_sharding)
 endif()
@@ -113,6 +116,11 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_two_phase_commit.cpp")
     endif()
     target_link_libraries(test_two_phase_commit_focused PRIVATE GTest::gtest GTest::gtest_main ${_two_phase_commit_module} spdlog::spdlog Threads::Threads)
     target_compile_definitions(test_two_phase_commit_focused PRIVATE THEMIS_TEST_BUILD=1)
+    if(THEMIS_ENABLE_GRPC AND TARGET themis_shard_proto AND TARGET gRPC::grpc++)
+        target_compile_definitions(test_two_phase_commit_focused PRIVATE THEMIS_ENABLE_GRPC=1)
+        target_link_libraries(test_two_phase_commit_focused PRIVATE
+            themis_shard_proto gRPC::grpc++ OpenSSL::Crypto)
+    endif()
     # Whole-suite CTest budget for variable durable-WAL and recovery runtimes;
     # this does not change RPC or election deadlines.
     themis_register_module_focused_test(MODULE sharding NAME TwoPhaseCommitFocusedTests TARGET test_two_phase_commit_focused TIER unit TIMEOUT 300 LABELS 2pc distributed transaction)
@@ -128,8 +136,6 @@ target_link_libraries(test_two_phase_commit_participant_wal PRIVATE
 if(THEMIS_BUILD_MODULAR AND TARGET themis_sharding)
     target_link_libraries(test_two_phase_commit_participant_wal PRIVATE themis_sharding)
 endif()
-target_compile_definitions(test_two_phase_commit_participant_wal PRIVATE
-    THEMIS_TEST_BUILD=1)
 themis_register_module_focused_test(
     MODULE sharding
     NAME TwoPhaseCommitParticipantWalTests
@@ -251,6 +257,27 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_raft_configuration.cpp")
         LABELS raft consensus membership fail-closed)
 endif()
 
+add_executable(test_static_federation_config test_static_federation_config.cpp)
+target_include_directories(test_static_federation_config PRIVATE
+    ${THEMIS_ROOT_DIR}/include)
+target_link_libraries(test_static_federation_config PRIVATE
+    GTest::gtest GTest::gtest_main OpenSSL::Crypto
+    nlohmann_json::nlohmann_json Threads::Threads)
+if(THEMIS_BUILD_MODULAR AND TARGET themis_sharding)
+    target_link_libraries(test_static_federation_config PRIVATE themis_sharding)
+else()
+    target_link_libraries(test_static_federation_config PRIVATE themis_core)
+endif()
+target_compile_definitions(test_static_federation_config PRIVATE
+    THEMIS_TEST_BUILD=1)
+themis_register_module_focused_test(
+    MODULE sharding
+    NAME StaticFederationConfigTests
+    TARGET test_static_federation_config
+    TIER unit
+    TIMEOUT 30
+    LABELS federation static-configuration validation fail-closed)
+
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_replication_coordinator_focused.cpp")
     message(STATUS "Adding Sharding: ReplicationCoordinator focused tests (QW-28)")
     add_executable(test_replication_coordinator_focused ../test_replication_coordinator_focused.cpp)
@@ -339,7 +366,10 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_cross_shard_transaction_focused.cpp
     message(STATUS "Adding Sharding: CrossShardTransaction focused tests (W2-S04)")
     add_executable(test_cross_shard_transaction_focused ../test_cross_shard_transaction_focused.cpp)
     target_include_directories(test_cross_shard_transaction_focused PRIVATE ${THEMIS_ROOT_DIR}/include)
-    target_link_libraries(test_cross_shard_transaction_focused PRIVATE ${TEST_LIBS} themis_core spdlog::spdlog Threads::Threads ${TEST_GMOCK_LIB})
+    # This suite uses GoogleTest only. Linking Windows gmock.dll can expose a
+    # different GoogleTest test registry than the one owned by gtest_main.dll.
+    target_link_libraries(test_cross_shard_transaction_focused PRIVATE
+        GTest::gtest GTest::gtest_main themis_core spdlog::spdlog Threads::Threads)
     target_compile_definitions(test_cross_shard_transaction_focused PRIVATE THEMIS_TEST_BUILD=1)
     # Whole-suite CTest budget; does not change 2PC RPC/election deadlines.
     # Durable-WAL cases and coordinator setup have variable runtime.

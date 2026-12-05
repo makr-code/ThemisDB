@@ -235,6 +235,26 @@ public:
             return false;
         }
 
+        /**
+         * @brief Apply an authenticated, timestamped coordinator COMMIT decision.
+         * @param transaction_id Transaction ID.
+         * @param coordinator_shard_id Authenticated coordinator identity.
+         * @param commit_timestamp_ns Positive nanosecond timestamp from the durable
+         *        coordinator decision.
+         * @return True only when the exact durable timestamp was accepted.
+         * @note The default rejects the request. Implementations must not replace
+         *       a supplied timestamp with a local clock value.
+         */
+        virtual bool onCommitFromCoordinator(
+            const std::string& transaction_id,
+            const std::string& coordinator_shard_id,
+            int64_t commit_timestamp_ns) {
+            (void)transaction_id;
+            (void)coordinator_shard_id;
+            (void)commit_timestamp_ns;
+            return false;
+        }
+
         /** @brief Handle an internal, already-authorized COMMIT decision. */
         virtual bool onCommit(const std::string& transaction_id) = 0;
         

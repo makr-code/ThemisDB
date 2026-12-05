@@ -198,16 +198,17 @@ protected:
     std::shared_ptr<RecordingAuthorizer> auth_;
 };
 
-// LA7: inline samples without a training backend: job Failed → 503 with reason, no adapter.
-TEST_F(LoraApiTrainingTest, LA7_InlineSamplesWithoutBackend_Returns503) {
+// LA7: inline samples lack tenant-bound provenance and must not create a job.
+TEST_F(LoraApiTrainingTest, LA7_InlineSamplesFailClosedWithoutTenantSnapshot) {
     auto resp = handler_->handleRequest(makeRequest(
         http::verb::post, "/api/v1/llm/lora/adapters",
         R"({"adapter_id":"a1","samples":[{"input":"q1","output":"a1"},{"input":"q2","output":"a2"}]})"));
     EXPECT_EQ(resp.result(), http::status::service_unavailable);
     const auto j = bodyOf(resp);
     ASSERT_TRUE(j.is_object());
-    EXPECT_EQ(j.value("status", std::string{}), "failed");
-    EXPECT_NE(j.value("error", std::string{}).find("configured"), std::string::npos);
+    EXPECT_NE(j.value("error", std::string{}).find("Tenant-authorized"), std::string::npos);
+    EXPECT_FALSE(j.contains("job_id"));
+    EXPECT_TRUE(orch_->listJobs().empty());
     EXPECT_FALSE(orch_->getAdapter("a1").has_value());
 }
 
@@ -251,18 +252,18 @@ TEST_F(LoraApiTrainingTest, LA9_InvalidInput_Returns400) {
     EXPECT_TRUE(orch_->listJobs().empty());
 }
 
-// LA10: job status endpoint reflects orchestrator state; unknown job → 404.
-TEST_F(LoraApiTrainingTest, LA10_JobStatusEndpoint) {
-    auto created = handler_->handleRequest(makeRequest(
+// LA10: a rejected training request leaves no job visible to the status endpoint.
+TEST_F(LoraApiTrainingTest, LA10_RejectedTrainingCreatesNoPollableJob) {
+    auto rejected = handler_->handleRequest(makeRequest(
         http::verb::post, "/api/v1/llm/lora/adapters",
         R"({"adapter_id":"a1","samples":[{"input":"q1","output":"a1"},{"input":"q2","output":"a2"}]})"));
-    const std::string job_id = bodyOf(created).value("job_id", std::string{});
-    ASSERT_FALSE(job_id.empty());
-    auto resp = handler_->handleRequest(makeRequest(http::verb::get, "/api/v1/llm/lora/jobs/" + job_id));
-    EXPECT_EQ(resp.result(), http::status::ok);
-    EXPECT_EQ(bodyOf(resp).value("status", std::string{}), "failed");
-    auto missing = handler_->handleRequest(makeRequest(http::verb::get, "/api/v1/llm/lora/jobs/nope"));
-    EXPECT_EQ(missing.result(), http::status::not_found);
+    EXPECT_EQ(rejected.result(), http::status::service_unavailable);
+    EXPECT_FALSE(bodyOf(rejected).contains("job_id"));
+    EXPECT_TRUE(orch_->listJobs().empty());
+
+    auto status = handler_->handleRequest(makeRequest(http::verb::get, "/api/v1/llm/lora/jobs/nope"));
+    EXPECT_EQ(status.result(), http::status::service_unavailable);
+    EXPECT_FALSE(bodyOf(status).contains("job_id"));
 }
 
 // LA11: admin endpoints are denied without a server authorizer (fail closed).

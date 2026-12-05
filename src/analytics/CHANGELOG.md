@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-03-12"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-05"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -25,6 +25,26 @@ The format is based on Keep a Changelog.
 ## [Unreleased]
 
 ### Added
+- Added durable tenant-scoped training-run metadata to `ModelArtifactStore`.
+  Each run is one BaseEntity, starts Queued, and uses compare-and-swap for
+  permitted `JobStatus` transitions. Bounded key-ordered listing uses
+  tenant-bound cursors and returns no partial page on corruption or storage
+  failure. Focused tests cover transitions, tenant separation, BaseEntity
+  fields, restart and listing edge cases; the target builds, but CTest execution
+  remains unverified. Dataset revision values remain unverified internal
+  references: no authoritative revision provider or HTTP run-creation route is
+  wired.
+- Added BaseEntity-backed tenant-scoped serving aliases with compare-and-swap
+  promotion and exact-version resolution through the authenticated HTTP
+  adapter. Storage and handler tests cover restart, stale expectations,
+  tenant isolation and tombstoned targets. The initial focused targets compiled,
+  but the final stale-expectation edge-case change remains unbuilt and tests have
+  not run because unrelated current-worktree compile errors block the rebuild.
+- Added focused ForecastModel serialized-snapshot coverage through the existing
+  ModelArtifactStore, registered as `ModelArtifactStoreFocusedTests`: the test
+  checks one BaseEntity's metadata and payload, a real RocksDB close/reopen,
+  and exact prediction parity. Not built or run yet; execution evidence is
+  pending.
 - Versioned AutoML KNN classification and regression snapshots preserve the
   normalized training matrix, targets, preprocessing and `k`; serving restore
   and BaseEntity-backed RocksDB restart coverage were added.

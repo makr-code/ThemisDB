@@ -57,6 +57,13 @@ Exact model backend not verifiable from final document text alone.
 
 The source tree contains the storage, MVCC, WAL, backup/PITR, blob/tiering, and integrity components listed below. Their presence does not establish a combined transaction path, deployment configuration, or blanket production-readiness claim. `StorageEngine` production-mode dependency checks are implemented in `storage_engine.cpp`; other status claims require matching current execution evidence.
 
+Storage-side provider/consumer gaps are tracked by
+[WR-05](../PROVIDER_CONSUMER_WIRING_GAPS.md#issue-backlog),
+[WR-06](../PROVIDER_CONSUMER_WIRING_GAPS.md#issue-backlog), and
+[WR-08](../PROVIDER_CONSUMER_WIRING_GAPS.md#issue-backlog). The relevant
+owner, injection and failure contracts remain in this module's provider/consumer
+roadmap until executed host evidence exists.
+
 ### STO-01 / STO-07 / STO-10 follow-up (2026-11-02)
 
 - [~] **STO-01 — partially implemented:** `WALStorage::open()` exposes structured recovery status, strict-by-default recovery, configurable timeout (zero unlimited; negative rejected), final-tail handling, explicit corrupt-segment quarantine, and failure propagation for callback/I/O errors. Replication deserialization failure now aborts recovery. Process-crash, focused test-execution, and ≤5% replay-regression evidence remain open.
@@ -75,6 +82,81 @@ The source tree contains the storage, MVCC, WAL, backup/PITR, blob/tiering, and 
   (Target: v3.0.0). Stream isolation, durable cutover and retention must be
   specified and verified before independent consumers share physical segments;
   RocksDB retains its own WAL.
+  - **WAL-U1 ownership preparation (2026-12-05, source complete; execution open):**
+    `WALStorage::open()` now establishes a non-blocking exclusive OS lock on
+    the stable `.themis-wal.lock` file before it enumerates or mutates WAL
+    segments. The lock is retained for the complete `WALStorage` object
+    lifetime and released by RAII after normal close, unwind, or process death.
+    Same-process and cross-process conflicts, lock-path I/O errors and
+    lock-system errors fail closed without replay or segment creation. The file
+    is never truncated, renamed or unlinked.
+  - **Ownership boundary:** this is cooperative writer fencing for one
+    configured directory, not a defense against writers that bypass
+    `WALStorage`. It carries no persistent logical stream identity, does not
+    supply a migration generation anchor, and does not make separate WAL
+    directories or their payload/recovery contracts interchangeable. `WAL-U1`
+    stream identity, manifest/migration, retention, cutover, and shared-service
+    work remain open. Filesystems without the required native lock semantics
+    are unsupported for this ownership contract.
+  - **Bounded consumer pilot:** the sharding
+    `WALManagerSharedOwner` now permits multiple explicitly registered 2PC
+    participant streams to lease one physical `WALStorage` object. This does
+    not weaken the lock: a second physical owner for the directory is still
+    rejected. The pilot rejects unmarked/unknown-stream records and disables
+    retention/checkpoint/truncation; it is source coverage, not WAL-U1 closure
+    or cross-module migration evidence.
+  - The ownership lock protects only cooperative writers that contain this
+    contract. Older binaries do not know or observe `.themis-wal.lock`; mixed
+    old/new operation therefore requires external writer fencing and an
+    operator-controlled offline cutover. It is not a supported safe
+    rolling-upgrade claim. Operators and maintenance code must not delete,
+    rename, replace, or recreate the lock file or its containing directory
+    while a `WALStorage` instance owns it.
+  - Focused source coverage adds same-process conflict, lock-file stability,
+    lock I/O failure, cross-process conflict, graceful close/reopen, and
+    crash/restart cases. The cross-platform test is registered as
+    `WALProcessOwnershipTests`; platform-specific results are recorded
+    separately below.
+  - Windows symlink creation is privilege/Developer-Mode dependent and is not
+    used as a reason to skip the storage test. The in-process test uses a
+    non-regular lock path without privilege assumptions; the process harness
+    additionally creates a real NTFS junction with `mklink /J` and verifies that
+    `WALStorage` rejects the reparse-point lock without creating a segment.
+    A junction is a directory reparse point, and `CreateFileW` may reject that
+    fixture through directory-open semantics before the explicit
+    `FILE_ATTRIBUTE_REPARSE_POINT` inspection. This proves the observed junction
+    fail-closed path, but it does **not** prove traversal of a file symlink or
+    file reparse point. That Windows file-reparse evidence remains unexecuted
+    until a CI/operator account has the required symlink privilege or Windows
+    Developer Mode.
+  - The cross-process conflict assertion accepts only a result whose error
+    explicitly reports `cannot exclusively lock WAL directory`; generic
+    `OPEN_FAILED` outcomes cannot satisfy the second-writer conflict case.
+    Reparse/non-regular-path rejection is asserted separately and is never
+    counted as ownership-lock contention evidence.
+  - On 2026-12-05, the ownership process harness required a bounded
+    asynchronous marker reader because linked modules emit startup logs before
+    the `OWNED`/`CLOSED` protocol markers. The repaired
+    `WALProcessOwnershipTests` passed in 1.32 seconds on the existing Windows
+    Release binary without rebuilding.
+  - Windows Release verification is now complete for the narrow ownership
+    block: `WALStorageFocusedTests` passed under strict evidence,
+    `WALProcessOwnershipTests` passed, and both
+    `WALProcessCrashRecoveryTests` and `WALProcessUnobservedAppendTests`
+    passed with 50 crash cases each. This is not full WAL-U1 acceptance:
+    Windows file-symlink evidence and POSIX execution remain open, and the
+    lock still does not fence legacy binaries that bypass the new contract.
+  - `MetadataWALRecoveryFocusedTests` is not lock-contention dominated: its
+    existing Release binary completed the 10,002-write
+    `BoundedReadsRejectEvictionWhileShardReplaysFullWAL` case in 206.622
+    seconds and the remaining 29 cases in 83.238 seconds (289.860 seconds
+    aggregate, direct per-group runs). Lock acquisition occurs only when a
+    WALStorage owner is opened; this test spends its time in synchronous writes,
+    replay, and repeated full-suite fixtures. The 300-second CTest timeout is
+    therefore a workload/budget-margin issue rather than evidence of a lock
+    deadlock. A subsequent isolated rerun of the unchanged registered CTest
+    passed in 136.40 seconds, confirming substantial filesystem/cache
+    variability and no reproducible ownership-lock hang.
   Windows local evidence on 2026-12-01: the registered
   `WALProcessCrashRecoveryTests` and `WALProcessUnobservedAppendTests` each
   passed 50 process-kill iterations against `WALStorage` with synchronous
@@ -375,6 +457,12 @@ The source tree contains the storage, MVCC, WAL, backup/PITR, blob/tiering, and 
   retain unresolved rollback cleanup and allow another request to retry it, but
   cleanup following an indeterminate commit does not resolve its decision or
   authorize an ABORT record. The focused WAL-error retry remains unconfirmed;
+  Progress on 2026-12-05: `test_api_grpc_batch_transaction_api_FocusedTests`
+  passed real RocksDB commit, explicit rollback and close/reopen with entity
+  plus secondary-index state. The same transaction now stages a CDC outbox
+  record in the MVCC transaction. This verifies atomic staging and reopen, not
+  active-transaction close ordering, fsync/power-loss recovery or prepared-
+  rollback WAL retry; those remain open.
   isolated lifecycle and
   sanitizer evidence remain open.
 - [ ] **P0: Make local commit durability explicit** (Target: v2.5.0).

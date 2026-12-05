@@ -41,6 +41,46 @@ namespace themis {
 namespace query {
 namespace functions {
 
+namespace {
+
+class AutoMLPredictFunction final : public IFunction {
+public:
+    FunctionSignature signature() const override {
+        FunctionSignature sig;
+        sig.name = "AUTOML_PREDICT";
+        sig.category = "Analytics";
+        sig.description =
+            "Predict with an authenticated, tenant-scoped immutable AutoML artifact version.";
+        sig.arguments = {
+            {"model_id", ArgType::STRING, true, nullptr, "Immutable artifact model ID"},
+            {"immutable_version", ArgType::STRING, true, nullptr, "Exact artifact version"},
+            {"numeric_features", ArgType::OBJECT, true, nullptr,
+             "Object containing numeric model features"}
+        };
+        sig.return_type = ArgType::ANY;
+        sig.is_deterministic = false;
+        sig.cost.complexity = CostComplexity::EXTERNAL;
+        sig.cost.base_cost = 100.0;
+        return sig;
+    }
+
+    nlohmann::json execute(
+        const std::vector<nlohmann::json>& args,
+        const FunctionContext& context) const override {
+        if (args.size() != 3 || !args[0].is_string() ||
+            !args[1].is_string() || !args[2].is_object()) {
+            throw std::runtime_error(
+                "AUTOML_PREDICT expects (model_id, immutable_version, numeric_features_object)");
+        }
+        return context.predictAutoML(
+            args[0].get<std::string>(),
+            args[1].get<std::string>(),
+            args[2]);
+    }
+};
+
+} // namespace
+
 /**
  * @brief Register Builtin Functions.
  * @throws std::runtime_error if an error occurs.
@@ -112,6 +152,10 @@ void registerBuiltinFunctions() {
         // Fulltext functions (search, phrase matching, fuzzy search, n-gram similarity)
         // Includes: FULLTEXT, PHRASE, FUZZY, NGRAM_MATCH, TOKENS, SOUNDEX, METAPHONE, DOUBLE_METAPHONE
         registerFulltextFunctions(registry);
+
+        // Read-only, request-scoped inference. The function itself has no storage or
+        // authentication fallback; the host supplies a verified provider per execution.
+        registry.registerFunction(std::make_unique<AutoMLPredictFunction>());
     } catch (const std::exception& ex) {
         // Re-throw with more context - will be caught by FunctionRegistryInitializer
         std::cerr << "registerBuiltinFunctions() exception: " << ex.what() << std::endl;

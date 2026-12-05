@@ -41,7 +41,7 @@ struct AdaLoraTTLayerExport {
     std::string       layer_name;
     storage::TTTrain  train;      ///< TT-train: G₀ (1×d×r) and G₁ (r×k×1)
     std::size_t       active_rank = 0;  ///< Effective rank (pruned entries zeroed)
-    float             scaling     = 1.0f; ///< Effective alpha/max-rank factor, preserved separately
+    float             scaling     = 1.0f; ///< Effective alpha/rank scale of the folded LoRA update
 
     /// True only when normalized active B-column and A-row Gram matrices pass eps_orth.
     bool              orthogonal_validated = false;
@@ -191,31 +191,33 @@ public:
     /**
      * @brief Export all layers of an AdaLoRAAdapter to TT-format.
      *
-     * For each registered layer, converts B/A matrices to TT-cores G₀, G₁.
-     * Applies sign normalization and optional TT-rounding per the config. Export
-     * reports whether normalized active B-column and A-row directions satisfy
-     * `eps_orth`; the bridge does not orthogonalize them.
+     * Folds masked Λ and the initial-rank scale into compact plain-LoRA factors,
+     * then converts those factors to TT-cores G₀/G₁. Applies sign normalization
+     * and optional TT-rounding per the config. Export reports whether normalized
+     * active directions satisfy `eps_orth`; the bridge does not orthogonalize them.
      *
      * @param adapter      Source AdaLoRAAdapter (must have at least one layer).
      * @param adapter_name Logical name for storage (used as field key).
      * @param tenant       ThemisDB tenant ID.
      * @return Complete AdaLoraTTExport with one entry per layer.
      *
-     * @throws std::invalid_argument if rank/scaling metadata or `eps_orth` is
-     *         invalid, a layer rank exceeds `max_tt_rank`, or no layer is exportable.
+     * @throws std::invalid_argument if folded factors, scaling metadata or
+     *         `eps_orth` is invalid, a layer rank exceeds `max_tt_rank`, or no
+     *         layer is exportable.
      */
     AdaLoraTTExport exportToTT(const AdaLoRAAdapter& adapter,
                                 const std::string&    adapter_name,
                                 const std::string&    tenant = "") const;
 
     /**
-     * @brief Export a single named layer.
+     * @brief Export a single named layer after folding its current AdaLoRA update.
      *
      * @param adapter     Source AdaLoRAAdapter.
      * @param layer_name  Name of the layer to export.
-     * @return TT-export for that layer.
-     * @throws std::invalid_argument if the layer rank, scaling, matrix shape,
-     *         or configured orthogonality tolerance is invalid.
+     * @return TT-export for that layer with effective scaling preserved.
+     * @throws std::invalid_argument if the layer is missing, its folded factors
+     *         are invalid, its rank exceeds the configured limit, or the
+     *         orthogonality tolerance is invalid.
      */
     AdaLoraTTLayerExport exportLayer(const AdaLoRAAdapter& adapter,
                                       const std::string&    layer_name) const;

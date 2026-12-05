@@ -22,6 +22,12 @@ Exact model backend not verifiable from final document text alone.
 
 Production runtime foundations exist for secure module loading, sandboxing, dependency handling, hot reload, registry client integration, and plugin runtime composition.
 
+The plugin-loader hot-reload boundary is tracked as
+[WR-15](../PROVIDER_CONSUMER_WIRING_GAPS.md#issue-backlog). Loader
+construction, HTTP injection and hot-reload registration are separate lifecycles;
+an available loader or sandbox API is not proof of production plugin isolation
+or in-flight unload safety.
+
 The generic resource-pool contracts now reject `AdaptiveConnectionPool`
 configurations with `min_size > max_size` or `max_size` outside the integer slot
 ID range, reject unacquired or duplicate slot releases, and keep oversized

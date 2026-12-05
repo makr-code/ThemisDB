@@ -24,6 +24,14 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+### Added
+- Added authenticated HTTP alias promotion and resolution at
+  `/api/v1/ml/artifacts/{kind}/{model_id}/aliases/{alias}`. Promotion requires
+  an explicit expected version (or null for create-if-absent); resolution
+  returns verified bytes for the exact target and never falls back. The initial
+  handler target compiled, but the final CAS edge-case test has not run; an
+  unrelated current-worktree build failure prevents the latest rebuild.
+
 ### Changed
 - Entity batch PUT/DELETE now use one transaction-managed entity/index write
   path, including canonical OCC markers. Preparation errors remain

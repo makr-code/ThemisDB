@@ -75,6 +75,15 @@ local minimal-profile startup smoke exercised publication, but production
 configuration, graceful shutdown, and power-loss behavior remain unverified.
 `LocalProjectionPublisher` requires a trusted caller to supply an authenticated
 tenant, tenant-bound principal, authoritative shard/node and summary provenance.
+The manifest record explicitly identifies `source_kind` as
+`operator_snapshot_label` and `source_revision` as `none`; this is an operator
+label contract, not an exact backend/source revision claim. Publication uses
+one synchronous RocksDB transaction for the payload fragment, local manifest
+record and remote-readable manifest fragment. Identical retries remain
+idempotent, mismatched immutable state fails the batch, and `revoke()` writes
+a durable revocation for the payload and manifest-fragment IDs.
+Local and mTLS reads stop serving revoked IDs after commit. Revocation does not
+erase existing copies held by consumers and is not propagated cluster-wide.
 `loadRemote()` binds the record to the configured mTLS peer and validates its
 content-bound artifact ID and expected tenant, principal, shard and node. It
 also verifies the fetched projection's digest, scope and candidate keys. It
@@ -103,9 +112,11 @@ graph truth.
 
 This boundary still depends on a trusted manifest and a conforming fetcher;
 the format does not authenticate its publisher or authorize graph assertions.
-No automatic publisher emits the projection today, and the implementation and
-new tests have not been built or run. These controls are source-level design,
-not verified production guarantees.
+An opt-in `main_server` startup publisher emits one configured projection from
+persisted tenant adapters, while trusted artifact discovery and cluster-wide
+revocation propagation remain open. The new atomic-publication/revocation source
+and focused tests have not been built or run in this implementation block.
+These controls are source-level design, not newly verified production guarantees.
 
 More generally, declarations do not establish that every runtime path enforces
 advisory-only behavior or that the module has passed a security review. The

@@ -100,6 +100,8 @@ struct ManifestRecord {
   std::string principal;
   std::string tenant;
   std::string source;
+  std::string source_kind;
+  std::string source_revision;
   std::string shard;
   std::string node;
   std::string scope;
@@ -122,6 +124,8 @@ ManifestRecord decodeManifest(const std::vector<uint8_t>& bytes,
         json.at("principal").get<std::string>(),
         json.at("tenant").get<std::string>(),
         json.at("source").get<std::string>(),
+        json.at("source_kind").get<std::string>(),
+        json.at("source_revision").get<std::string>(),
         json.at("shard").get<std::string>(),
         json.at("node").get<std::string>(),
         json.at("scope").get<std::string>(),
@@ -138,6 +142,8 @@ ManifestRecord decodeManifest(const std::vector<uint8_t>& bytes,
         record.tenant.empty() || record.tenant.size() > kMaxIdentityBytes ||
         record.tenant.find(':') != std::string::npos ||
         record.source.empty() || record.source.size() > kMaxIdentityBytes ||
+        record.source_kind != "operator_snapshot_label" ||
+        record.source_revision != "none" ||
         record.scope.size() > GraphSummaryProjectionCodec::kMaxTextBytes ||
         record.scope.size() <= tenant_prefix.size() ||
         record.scope.rfind(tenant_prefix, 0) != 0 || !digest_is_sha256 ||
@@ -210,7 +216,8 @@ ArtifactManifest LocalProjectionPublisher::publish(
                                    node_id_, summary.scope_key, digest);
   nlohmann::json record = {
       {"format", 1}, {"principal", principal_id}, {"tenant", tenant_id},
-      {"source", source_id}, {"shard", shard_id_}, {"node", node_id_},
+      {"source", source_id}, {"source_kind", "operator_snapshot_label"},
+      {"source_revision", "none"}, {"shard", shard_id_}, {"node", node_id_},
       {"scope", summary.scope_key}, {"digest", digest}, {"size", payload.size()},
       {"artifact", artifact}};
   std::string serialized;
@@ -224,31 +231,18 @@ ArtifactManifest LocalProjectionPublisher::publish(
   }
   const std::vector<uint8_t> bytes(serialized.begin(), serialized.end());
   const auto key = manifestKey(principal_id, artifact);
-  const auto outcome = fragments_->put(principal_id, shard_id_, artifact, payload);
+  const std::vector<sharding::ShardArtifactFragmentStore::ImmutableFragmentWrite>
+      fragments{
+          {artifact, payload},
+          {manifestArtifact(artifact), bytes}};
+  const std::vector<sharding::ShardArtifactFragmentStore::ImmutableExtraRecord>
+      extra_records{{key, bytes}};
+  const auto outcome = fragments_->putBatch(
+      principal_id, shard_id_, fragments, extra_records);
   if (outcome != sharding::ShardArtifactFragmentStore::PutResult::Stored &&
       outcome != sharding::ShardArtifactFragmentStore::PutResult::Unchanged) {
-    throw std::runtime_error("projection fragment could not be persisted");
-  }
-  auto transaction = database_->beginDurableTransaction(
-      RocksDBWrapper::TransactionIsolationLevel::Snapshot);
-  if (!transaction || !transaction->isActive() || !transaction->getForUpdate(key)) {
-    throw std::runtime_error("projection manifest transaction unavailable");
-  }
-  const auto existing = transaction->getChecked(key);
-  if (!existing) {
-    throw std::runtime_error("projection manifest read failed: " + existing.error().message());
-  }
-  if (*existing && **existing != bytes) {
-    throw std::runtime_error("projection manifest conflicts with existing record");
-  }
-  if (!transaction->put(key, bytes) || !transaction->commit()) {
-    throw std::runtime_error("projection manifest commit failed");
-  }
-  const auto manifest_outcome =
-      fragments_->put(principal_id, shard_id_, manifestArtifact(artifact), bytes);
-  if (manifest_outcome != sharding::ShardArtifactFragmentStore::PutResult::Stored &&
-      manifest_outcome != sharding::ShardArtifactFragmentStore::PutResult::Unchanged) {
-    throw std::runtime_error("projection manifest publication failed");
+    throw std::runtime_error(
+        "projection fragment and manifest publication could not be committed atomically");
   }
   return makeManifest(artifact, source_id, shard_id_, node_id_, digest, payload.size());
 }
@@ -301,12 +295,29 @@ std::optional<ArtifactManifest> LocalProjectionPublisher::load(
   const auto record =
       decodeManifest(**stored, principal_id, shard_id_, node_id_, artifact_id, max_fragment_bytes_);
   const auto fragment = fragments_->read(record.principal, record.shard, artifact_id, record.size);
-  if (!fragment || fragment->bytes.size() != record.size || fragment->sha256 != record.digest) {
+  if (!fragment) {
+    return std::nullopt;
+  }
+  if (fragment->bytes.size() != record.size || fragment->sha256 != record.digest) {
     throw std::runtime_error("projection manifest fragment is unavailable or inconsistent");
   }
   validateProjection(fragment->bytes, record);
   return makeManifest(artifact_id, record.source, record.shard, record.node,
                       record.digest, record.size);
+}
+
+bool LocalProjectionPublisher::revoke(
+    const std::string& principal_id, const std::string& artifact_id) {
+  requireIdentity(principal_id);
+  requireIdentity(artifact_id);
+  const auto outcome = fragments_->revokeBatch(
+      principal_id, shard_id_,
+      {artifact_id, manifestArtifact(artifact_id)});
+  if (outcome != sharding::ShardArtifactFragmentStore::PutResult::Stored &&
+      outcome != sharding::ShardArtifactFragmentStore::PutResult::Unchanged) {
+    throw std::runtime_error("projection artifact revocation could not be committed");
+  }
+  return true;
 }
 
 ArtifactManifest LocalProjectionPublisher::loadRemote(

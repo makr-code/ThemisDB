@@ -34,22 +34,38 @@ MetadataWAL::~MetadataWAL() {
 /**
  * @brief Initialize.
  * @return True when the operation succeeds.
- * @details Calls: std::filesystem::exists(), std::filesystem::create_directories(), spdlog::info(), spdlog::error(), what().
+ * @details Replaces the active manager only after complete physical replay
+ *          and durable-tail confirmation. Any failed reinitialization closes
+ *          the previous manager and leaves writes unavailable.
+ * @details Calls: std::filesystem::create_directories(), WALManager::flushDurable(),
+ *          spdlog::info(), spdlog::error(), what().
  */
 bool MetadataWAL::initialize(
     std::function<void(const MetadataWALEntry&)> on_replay) {
+    std::lock_guard<std::mutex> lock(wal_mutex_);
+
     try {
-        // Create WAL directory if it doesn't exist
-        if (!std::filesystem::exists(config_.wal_directory)) {
-            std::filesystem::create_directories(config_.wal_directory);
+        // Reinitialization is a replacement, not an additional open. Confirm
+        // and close the old manager before a candidate touches the same WAL
+        // directory. Once reinitialization starts, any failure leaves this
+        // wrapper unusable; retaining the old manager would allow writes after
+        // a failed recovery.
+        if (wal_manager_ && !wal_manager_->flushDurable()) {
+            wal_manager_.reset();
+            spdlog::error(
+                "MetadataWAL reinitialization failed before opening a "
+                "replacement: the previous WAL tail could not be confirmed "
+                "durable, wal_dir={}",
+                config_.wal_directory);
+            return false;
         }
+        wal_manager_.reset();
+
+        std::filesystem::create_directories(config_.wal_directory);
+        std::filesystem::create_directories(config_.snapshot_directory);
         
-        // Create snapshot directory if it doesn't exist
-        if (!std::filesystem::exists(config_.snapshot_directory)) {
-            std::filesystem::create_directories(config_.snapshot_directory);
-        }
-        
-        // Initialize WAL manager
+        // Build and validate a candidate off to the side. Publishing ownership
+        // occurs only after complete replay and a durable-tail confirmation.
         themis::sharding::WALManagerConfig wal_config;
         wal_config.wal_directory = config_.wal_directory;
         wal_config.segment_size = config_.segment_size;
@@ -64,21 +80,29 @@ bool MetadataWAL::initialize(
                 };
         }
         
-        wal_manager_ = std::make_unique<themis::sharding::WALManager>(
+        auto candidate = std::make_unique<themis::sharding::WALManager>(
             wal_config, themis::sharding::WALTypeDomain::METADATA);
 
-        if (!wal_manager_->hasCompleteRecoveryReplay()) {
+        if (!candidate->hasCompleteRecoveryReplay()) {
             spdlog::error("MetadataWAL recovery replay is incomplete: wal_dir={}",
                           config_.wal_directory);
-            wal_manager_.reset();
             return false;
         }
-        
+
+        if (!candidate->flushDurable()) {
+            spdlog::error(
+                "MetadataWAL could not confirm a durable recovered tail: wal_dir={}",
+                config_.wal_directory);
+            return false;
+        }
+
+        wal_manager_ = std::move(candidate);
         spdlog::info("MetadataWAL initialized: wal_dir={}, snapshot_dir={}",
                     config_.wal_directory, config_.snapshot_directory);
         
         return true;
     } catch (const std::exception& e) {
+        wal_manager_.reset();
         spdlog::error("Exception initializing MetadataWAL: {}", e.what());
         return false;
     }

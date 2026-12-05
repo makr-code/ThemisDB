@@ -128,6 +128,100 @@ TEST_F(WALTypeDomainTest, CanonicalDefaultRemainsRestrictedToOneThroughEight) {
     EXPECT_EQ(reopened.readRange(LSN(0, 0)).size(), 8);
 }
 
+TEST_F(WALTypeDomainTest, ParticipantDomainSurvivesRealCloseAndReopen) {
+    const auto directory = domainPath("participant-domain");
+    const std::vector<WALEntryType> expected = {
+        WALEntryType::PREPARE_TX,
+        WALEntryType::CHECKPOINT,
+        WALEntryType::COMMIT_INTENT,
+        WALEntryType::COMMIT_TX,
+        WALEntryType::ABORT_TX};
+    {
+        WALManager manager(
+            managerConfig(directory), WALTypeDomain::PARTICIPANT_2PC);
+        for (const auto type : expected) {
+            EXPECT_NO_THROW(manager.append(rawEntry(
+                static_cast<uint8_t>(type))));
+        }
+    }
+
+    std::vector<WALEntryType> replayed;
+    auto config = managerConfig(directory);
+    config.recovery_callback = [&replayed](const WALEntry& entry) {
+        replayed.push_back(entry.type);
+        return true;
+    };
+    WALManager reopened(config, WALTypeDomain::PARTICIPANT_2PC);
+    EXPECT_EQ(replayed, expected);
+    const auto entries = reopened.readRange(LSN(0, 0));
+    ASSERT_EQ(entries.size(), expected.size());
+    for (size_t index = 0; index < entries.size(); ++index) {
+        EXPECT_EQ(entries[index].type, expected[index]);
+    }
+}
+
+TEST_F(WALTypeDomainTest, ParticipantDomainRejectsSemanticallyForeignWrites) {
+    WALManager manager(
+        managerConfig(domainPath("participant-foreign")),
+        WALTypeDomain::PARTICIPANT_2PC);
+    for (const uint8_t foreign : {1, 2, 3, 4, 110, 120, 130}) {
+        EXPECT_THROW(manager.append(rawEntry(foreign)), std::runtime_error);
+    }
+}
+
+TEST_F(WALTypeDomainTest, ParticipantAndCanonicalRejectEachOthersExclusiveRecords) {
+    const auto participant_directory = domainPath("participant-only-intent");
+    {
+        WALManager participant(
+            managerConfig(participant_directory),
+            WALTypeDomain::PARTICIPANT_2PC);
+        participant.append(rawEntry(
+            static_cast<uint8_t>(WALEntryType::COMMIT_INTENT)));
+    }
+    EXPECT_THROW(
+        { (void)WALManager(managerConfig(participant_directory)); },
+        std::runtime_error);
+
+    const auto canonical_directory = domainPath("canonical-not-participant");
+    {
+        WALManager canonical(managerConfig(canonical_directory));
+        canonical.append(rawEntry(
+            static_cast<uint8_t>(WALEntryType::INSERT)));
+    }
+    EXPECT_THROW(
+        { (void)WALManager(
+              managerConfig(canonical_directory),
+              WALTypeDomain::PARTICIPANT_2PC); },
+        std::runtime_error);
+}
+
+TEST_F(WALTypeDomainTest, ParticipantDomainAcceptsOlderValidParticipantHistory) {
+    const auto directory = domainPath("participant-legacy-history");
+    {
+        WALManager historical_canonical(managerConfig(directory));
+        historical_canonical.append(rawEntry(
+            static_cast<uint8_t>(WALEntryType::PREPARE_TX)));
+        historical_canonical.append(rawEntry(
+            static_cast<uint8_t>(WALEntryType::CHECKPOINT)));
+        historical_canonical.append(rawEntry(
+            static_cast<uint8_t>(WALEntryType::COMMIT_TX)));
+    }
+
+    size_t callback_count = 0;
+    auto config = managerConfig(directory);
+    config.recovery_callback = [&callback_count](const WALEntry&) {
+        ++callback_count;
+        return true;
+    };
+    WALManager participant(config, WALTypeDomain::PARTICIPANT_2PC);
+    EXPECT_EQ(callback_count, 3u);
+    const auto entries = participant.readRange(LSN(0, 0));
+    ASSERT_EQ(entries.size(), 3u);
+    EXPECT_EQ(entries[0].type, WALEntryType::PREPARE_TX);
+    EXPECT_EQ(entries[1].type, WALEntryType::CHECKPOINT);
+    EXPECT_EQ(entries[2].type, WALEntryType::COMMIT_TX);
+}
+
 TEST_F(WALTypeDomainTest, PaxosAllTypesSurviveRealCloseAndReopenWithFields) {
     const auto directory = domainPath("paxos") / "wal";
     themis::sharding::PaxosWALConfig config;
@@ -484,6 +578,8 @@ TEST_F(WALTypeDomainTest, RestartRejectsForeignAndUnknownBeforeRecoveryCallback)
         {"transaction-unknown", WALTypeDomain::TRANSACTION, 138},
         {"canonical-foreign", WALTypeDomain::CANONICAL, 120},
         {"canonical-unknown", WALTypeDomain::CANONICAL, 9},
+        {"participant-foreign", WALTypeDomain::PARTICIPANT_2PC, 4},
+        {"participant-foreign-domain", WALTypeDomain::PARTICIPANT_2PC, 110},
     };
 
     for (const auto& item : cases) {
@@ -548,6 +644,10 @@ TEST(WALTypeDomainSerialization, LegacyAndExplicitDeserializeStayDistinct) {
         WALEntry::deserialize(
             canonical, static_cast<WALTypeDomain>(255)),
         std::invalid_argument);
+    const auto intent = rawEntry(9).serialize();
+    EXPECT_THROW(WALEntry::deserialize(intent), std::runtime_error);
+    EXPECT_NO_THROW(WALEntry::deserialize(
+        intent, WALTypeDomain::PARTICIPANT_2PC));
 }
 
 } // namespace

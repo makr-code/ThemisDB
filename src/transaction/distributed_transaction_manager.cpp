@@ -23,6 +23,7 @@
 //   • transactions_ is now an std::unordered_map for O(1) lookup.
 
 #include "transaction/distributed_transaction_manager.h"
+#include "transaction/two_phase_commit_wal_recovery.h"
 #include "utils/logger.h"
 
 #include <algorithm>
@@ -118,7 +119,8 @@ DistributedTransactionManager::RpcPhase2Fn makeDefaultRpcPhase2Fn() {
     return [](
                const std::string& node_id,
                const std::string& txn_id,
-               bool               do_commit) {
+               bool               do_commit,
+               std::optional<int64_t>) {
         throw std::runtime_error(
             "DistributedTransactionManager: no Phase-2 RPC bridge configured for remote participant '"
             + node_id + "' while delivering " + (do_commit ? "COMMIT" : "ABORT")
@@ -677,10 +679,39 @@ DistributedTransactionManager::commitDistributed(const TransactionId& txn_id) {
     // This ensures that if the coordinator crashes after logging but before all
     // ACKs arrive, recoverInDoubtTransactions() will re-send COMMIT.
     bool decision_durable = false;
+    bool persistence_started = false;
     try {
+        if (!txn->commit_timestamp_ns) {
+            if (!config_.commit_timestamp_provider) {
+                txn->error_detail =
+                    "COMMIT requires an authoritative timestamp provider";
+                return DistributedTxnStatus::Error(txn->error_detail);
+            }
+            const auto allocated =
+                config_.commit_timestamp_provider(txn_id);
+            if (!allocated || *allocated <= 0) {
+                txn->error_detail =
+                    "COMMIT timestamp provider returned no positive timestamp";
+                return DistributedTxnStatus::Error(txn->error_detail);
+            }
+            txn->commit_timestamp_ns = *allocated;
+        }
+        if (!wal_) {
+            txn->error_detail =
+                "COMMIT requires a configured WAL before persistence can be attempted";
+            return DistributedTxnStatus::Error(txn->error_detail);
+        }
+        // From this point the storage result is authoritative only if the
+        // append and durability acknowledgement both succeed. A failure may
+        // occur after the complete frame reached storage, so ABORT and
+        // timestamp replacement are forbidden until restart/recovery.
+        txn->commit_persistence_ambiguous = true;
+        persistence_started = true;
+        txn->state = DistributedTxnState::COMMITTING;
         decision_durable =
             logToWAL(themis::sharding::WALEntryType::COMMIT_TX, txn_id,
-                     "decision", &txn->participants) &&
+                     "decision", &txn->participants,
+                     txn->commit_timestamp_ns) &&
             wal_->flushDurable();
     } catch (const std::exception& ex) {
         THEMIS_ERROR("DistributedTransactionManager [{}] could not persist COMMIT "
@@ -688,21 +719,31 @@ DistributedTransactionManager::commitDistributed(const TransactionId& txn_id) {
                      coordinator_id_, txn_id, ex.what());
     }
     if (!decision_durable) {
-        // Keep the transaction PREPARED/in-doubt. Never send Phase-2 COMMIT
-        // when there is no configured WAL or the decision's durability is
-        // ambiguous; a later retry/recovery must establish a durable decision.
-        txn->error_detail = "COMMIT decision was not confirmed durable; participants remain in doubt";
+        if (!persistence_started) {
+            txn->state = DistributedTxnState::PREPARED;
+            txn->commit_persistence_ambiguous = false;
+            txn->error_detail =
+                "COMMIT timestamp allocation failed before WAL persistence began";
+            return DistributedTxnStatus::Error(txn->error_detail);
+        }
+        txn->state = DistributedTxnState::COMMITTING;
+        txn->error_detail =
+            "COMMIT persistence is ambiguous; restart and recover the WAL "
+            "before any terminal decision replay";
         return DistributedTxnStatus::Error(txn->error_detail);
     }
     txn->decision_durable = true;
+    txn->commit_persistence_ambiguous = false;
     txn->state = DistributedTxnState::COMMITTING;
 
     // Collect a snapshot of participants under the lock.
     const std::vector<Participant> parts = txn->participants;
+    const auto commit_timestamp_ns = txn->commit_timestamp_ns;
     lock.unlock();
 
     // Phase 2: send COMMIT to all participants that voted YES.
-    const bool phase2_ok = runPhase2Unlocked(txn_id, parts, /*do_commit=*/true);
+    const bool phase2_ok = runPhase2Unlocked(
+        txn_id, parts, /*do_commit=*/true, commit_timestamp_ns);
 
     lock.lock();
     txn = findTransaction(txn_id);
@@ -726,7 +767,7 @@ DistributedTransactionManager::commitDistributed(const TransactionId& txn_id) {
     lock.unlock();
     try {
         if (!logToWAL(themis::sharding::WALEntryType::COMMIT_TX, txn_id,
-                      "phase2_complete", &parts) ||
+                      "phase2_complete", &parts, commit_timestamp_ns) ||
             !wal_->flushDurable()) {
             lock.lock();
             txn = findTransaction(txn_id);
@@ -782,13 +823,18 @@ void DistributedTransactionManager::abortDistributed(const TransactionId& txn_id
         st == DistributedTxnState::ABORTED) {
         return;
     }
-    if (st == DistributedTxnState::COMMITTING && txn->decision_durable) {
+    if ((st == DistributedTxnState::COMMITTING &&
+         (txn->decision_durable || txn->commit_persistence_ambiguous)) ||
+        txn->commit_persistence_ambiguous) {
         THEMIS_ERROR("DistributedTransactionManager [{}] refusing ABORT for txn={} "
-                     "after durable COMMIT decision; recovery must finish COMMIT",
+                     "after COMMIT persistence was attempted without a confirmed "
+                     "outcome; WAL recovery must resolve the decision",
                      coordinator_id_, txn_id);
         return;
     }
 
+    // A timestamp can be discarded only when no COMMIT storage attempt began.
+    txn->commit_timestamp_ns.reset();
     txn->state = DistributedTxnState::ABORTING;
 
     // Record and confirm the decision before notifying participants. If
@@ -815,7 +861,8 @@ void DistributedTransactionManager::abortDistributed(const TransactionId& txn_id
     lock.unlock();
 
     // Send ABORT to all participants regardless of whether they voted.
-    const bool phase2_ok = runPhase2Unlocked(txn_id, parts, /*do_commit=*/false);
+    const bool phase2_ok = runPhase2Unlocked(
+        txn_id, parts, /*do_commit=*/false, std::nullopt);
 
     lock.lock();
     txn = findTransaction(txn_id);
@@ -962,10 +1009,26 @@ size_t DistributedTransactionManager::recoverInDoubtTransactions() {
         TransactionId txn_id;
         std::vector<Participant> participants;
         DistributedTxnState state;
+        std::optional<int64_t> commit_timestamp_ns;
     };
 
     auto finalizeRecovery =
         [this](const PendingRecovery& item, bool recovered_commit) -> bool {
+            if (recovered_commit &&
+                (!item.commit_timestamp_ns || *item.commit_timestamp_ns <= 0)) {
+                THEMIS_ERROR(
+                    "DistributedTransactionManager [{}] recovery cannot deliver "
+                    "COMMIT for txn={} without its persisted positive timestamp",
+                    coordinator_id_, item.txn_id);
+                return false;
+            }
+            if (!recovered_commit && item.commit_timestamp_ns) {
+                THEMIS_ERROR(
+                    "DistributedTransactionManager [{}] recovery found a timestamp "
+                    "on ABORT for txn={}",
+                    coordinator_id_, item.txn_id);
+                return false;
+            }
             bool decision_durable = false;
             try {
                 if (wal_) {
@@ -993,11 +1056,13 @@ size_t DistributedTransactionManager::recoverInDoubtTransactions() {
                 std::lock_guard<std::mutex> lock(mutex_);
                 if (auto* txn = findTransaction(item.txn_id)) {
                     txn->decision_durable = true;
+                    txn->commit_persistence_ambiguous = false;
                 }
             }
 
             const bool phase2_ok = runPhase2Unlocked(
-                item.txn_id, item.participants, /*do_commit=*/recovered_commit);
+                item.txn_id, item.participants, /*do_commit=*/recovered_commit,
+                item.commit_timestamp_ns);
 
             bool completion_durable = false;
             if (phase2_ok) {
@@ -1007,7 +1072,8 @@ size_t DistributedTransactionManager::recoverInDoubtTransactions() {
                         : themis::sharding::WALEntryType::ABORT_TX;
                     completion_durable =
                         logToWAL(type, item.txn_id, "phase2_complete",
-                                 &item.participants) &&
+                                 &item.participants,
+                                 item.commit_timestamp_ns) &&
                         wal_->flushDurable();
                 } catch (const std::exception& ex) {
                     THEMIS_ERROR("DistributedTransactionManager [{}] recovery could not persist "
@@ -1052,12 +1118,19 @@ size_t DistributedTransactionManager::recoverInDoubtTransactions() {
                 switch (txn.state) {
                 case DistributedTxnState::PREPARING:
                 case DistributedTxnState::PREPARED:
+                    if (!txn.commit_persistence_ambiguous) {
+                        txn.commit_timestamp_ns.reset();
+                    }
                     txn.state = DistributedTxnState::ABORTING;
-                    pending.push_back(PendingRecovery{tid, txn.participants, txn.state});
+                    pending.push_back(PendingRecovery{
+                        tid, txn.participants, txn.state,
+                        txn.commit_timestamp_ns});
                     break;
                 case DistributedTxnState::COMMITTING:
                 case DistributedTxnState::ABORTING:
-                    pending.push_back(PendingRecovery{tid, txn.participants, txn.state});
+                    pending.push_back(PendingRecovery{
+                        tid, txn.participants, txn.state,
+                        txn.commit_timestamp_ns});
                     break;
                 default:
                     break;
@@ -1079,6 +1152,7 @@ size_t DistributedTransactionManager::recoverInDoubtTransactions() {
     THEMIS_INFO("DistributedTransactionManager [{}] starting in-doubt recovery", coordinator_id_);
 
     std::map<std::string, themis::sharding::WALEntryType> last_decision;
+    std::map<std::string, int64_t> commit_timestamps;
     std::map<std::string, std::vector<Participant>> participant_descriptors;
     std::set<std::string> invalid_participant_descriptors;
     std::set<std::string> completed_txns;
@@ -1095,6 +1169,7 @@ size_t DistributedTransactionManager::recoverInDoubtTransactions() {
             throw std::runtime_error("cannot confirm WAL durability before recovery");
         }
         last_decision = recovery_last_decision_;
+        commit_timestamps = recovery_commit_timestamps_;
         participant_descriptors = recovery_participants_;
         invalid_participant_descriptors = recovery_invalid_participants_;
         completed_txns = recovery_completed_txns_;
@@ -1114,7 +1189,8 @@ size_t DistributedTransactionManager::recoverInDoubtTransactions() {
                     break;
                 }
                 txn.state = DistributedTxnState::ABORTING;
-                live_pending.push_back(PendingRecovery{tid, txn.participants, txn.state});
+                live_pending.push_back(PendingRecovery{
+                    tid, txn.participants, txn.state, txn.commit_timestamp_ns});
                 handled_live_txns.insert(tid);
                 break;
             case DistributedTxnState::PREPARED: {
@@ -1130,10 +1206,20 @@ size_t DistributedTransactionManager::recoverInDoubtTransactions() {
                     // A previous flush may have returned an ambiguous result
                     // after append. Re-confirm durability before re-driving it.
                     txn.state = DistributedTxnState::COMMITTING;
+                    const auto timestamp = commit_timestamps.find(tid);
+                    if (timestamp == commit_timestamps.end()) {
+                        txn.error_detail =
+                            "Persisted COMMIT decision has no authoritative timestamp";
+                        handled_live_txns.insert(tid);
+                        break;
+                    }
+                    txn.commit_timestamp_ns = timestamp->second;
                 } else {
                     txn.state = DistributedTxnState::ABORTING;
+                    txn.commit_timestamp_ns.reset();
                 }
-                live_pending.push_back(PendingRecovery{tid, txn.participants, txn.state});
+                live_pending.push_back(PendingRecovery{
+                    tid, txn.participants, txn.state, txn.commit_timestamp_ns});
                 handled_live_txns.insert(tid);
                 break;
             }
@@ -1145,7 +1231,24 @@ size_t DistributedTransactionManager::recoverInDoubtTransactions() {
                     handled_live_txns.insert(tid);
                     break;
                 }
-                live_pending.push_back(PendingRecovery{tid, txn.participants, txn.state});
+                if (txn.state == DistributedTxnState::COMMITTING) {
+                    const auto decision = last_decision.find(tid);
+                    if (decision == last_decision.end() ||
+                        decision->second !=
+                            themis::sharding::WALEntryType::COMMIT_TX) {
+                        txn.error_detail =
+                            "COMMIT append outcome is unresolved; "
+                            "restart is required before recovery";
+                        handled_live_txns.insert(tid);
+                        break;
+                    }
+                }
+                live_pending.push_back(PendingRecovery{
+                    tid, txn.participants, txn.state,
+                    txn.state == DistributedTxnState::COMMITTING
+                        ? std::optional<int64_t>{
+                              commit_timestamps.at(tid)}
+                        : std::nullopt});
                 handled_live_txns.insert(tid);
                 break;
             default:
@@ -1185,6 +1288,13 @@ size_t DistributedTransactionManager::recoverInDoubtTransactions() {
                     case themis::sharding::WALEntryType::COMMIT_TX:
                         unresolved.state = DistributedTxnState::COMMITTING;
                         unresolved.decision_durable = true;
+                        unresolved.commit_persistence_ambiguous = false;
+                        {
+                            const auto timestamp = commit_timestamps.find(tid);
+                            if (timestamp != commit_timestamps.end()) {
+                                unresolved.commit_timestamp_ns = timestamp->second;
+                            }
+                        }
                         break;
                     case themis::sharding::WALEntryType::ABORT_TX:
                         unresolved.state = DistributedTxnState::ABORTING;
@@ -1213,6 +1323,13 @@ size_t DistributedTransactionManager::recoverInDoubtTransactions() {
                     case themis::sharding::WALEntryType::COMMIT_TX:
                         unresolved.state = DistributedTxnState::COMMITTING;
                         unresolved.decision_durable = true;
+                        unresolved.commit_persistence_ambiguous = false;
+                        {
+                            const auto timestamp = commit_timestamps.find(tid);
+                            if (timestamp != commit_timestamps.end()) {
+                                unresolved.commit_timestamp_ns = timestamp->second;
+                            }
+                        }
                         break;
                     case themis::sharding::WALEntryType::ABORT_TX:
                         unresolved.state = DistributedTxnState::ABORTING;
@@ -1256,7 +1373,11 @@ size_t DistributedTransactionManager::recoverInDoubtTransactions() {
                                  tid,
                                  std::move(parts),
                                  recovered_commit ? DistributedTxnState::COMMITTING
-                                                  : DistributedTxnState::ABORTING},
+                                                  : DistributedTxnState::ABORTING,
+                                 recovered_commit
+                                     ? std::optional<int64_t>{
+                                           commit_timestamps.at(tid)}
+                                     : std::nullopt},
                              recovered_commit)) {
             ++resolved;
         } else {
@@ -1596,7 +1717,8 @@ bool DistributedTransactionManager::logToWAL(
     themis::sharding::WALEntryType type,
     const std::string&             txn_id,
     const std::string&             data,
-    const std::vector<Participant>* participants
+    const std::vector<Participant>* participants,
+    std::optional<int64_t>          commit_timestamp_ns
 ) {
     if (!wal_) {
       return false;
@@ -1617,6 +1739,14 @@ bool DistributedTransactionManager::logToWAL(
         }
         if (participants != nullptr) {
             entry.data["participants"] = serializeParticipants(*participants);
+        }
+        if (commit_timestamp_ns) {
+            if (*commit_timestamp_ns <= 0 ||
+                type != themis::sharding::WALEntryType::COMMIT_TX) {
+                throw std::invalid_argument(
+                    "invalid commit timestamp in coordinator decision WAL record");
+            }
+            entry.data["commit_timestamp_ns"] = *commit_timestamp_ns;
         }
     }
 
@@ -1657,12 +1787,54 @@ void DistributedTransactionManager::applyRecoveryEntry(
 
     switch (entry.type) {
     case themis::sharding::WALEntryType::BEGIN_TX:
-    case themis::sharding::WALEntryType::PREPARE_TX:
+    case themis::sharding::WALEntryType::PREPARE_TX: {
+        const auto decision = recovery_last_decision_.find(tid);
+        if (decision != recovery_last_decision_.end() &&
+            (decision->second == themis::sharding::WALEntryType::COMMIT_TX ||
+             decision->second == themis::sharding::WALEntryType::ABORT_TX)) {
+            throw std::runtime_error(
+                "coordinator WAL contradicts an immutable terminal decision");
+        }
         recovery_last_decision_[tid] = entry.type;
         recovery_completed_txns_.erase(tid);
         break;
+    }
     case themis::sharding::WALEntryType::COMMIT_TX:
+        {
+            if (!entry.data.is_object() ||
+                !entry.data.contains("commit_timestamp_ns")) {
+                throw std::runtime_error(
+                    "coordinator COMMIT decision lacks commit_timestamp_ns");
+            }
+            const auto timestamp =
+                detail::positive2PCCommitTimestamp(
+                    entry.data.at("commit_timestamp_ns"));
+            const auto known = recovery_commit_timestamps_.find(tid);
+            if (known != recovery_commit_timestamps_.end() &&
+                known->second != timestamp) {
+                throw std::runtime_error(
+                    "coordinator COMMIT timestamp contradicts persisted decision");
+            }
+            recovery_commit_timestamps_[tid] = timestamp;
+        }
+        [[fallthrough]];
     case themis::sharding::WALEntryType::ABORT_TX:
+        {
+            const auto decision = recovery_last_decision_.find(tid);
+            if (decision != recovery_last_decision_.end() &&
+                decision->second != entry.type &&
+                (decision->second == themis::sharding::WALEntryType::COMMIT_TX ||
+                 decision->second == themis::sharding::WALEntryType::ABORT_TX)) {
+                throw std::runtime_error(
+                    "coordinator WAL contains conflicting terminal decisions");
+            }
+        }
+        if (entry.type == themis::sharding::WALEntryType::ABORT_TX &&
+            entry.data.is_object() &&
+            entry.data.contains("commit_timestamp_ns")) {
+            throw std::runtime_error(
+                "coordinator ABORT decision contains commit_timestamp_ns");
+        }
         recovery_last_decision_[tid] = entry.type;
         if (entry.data.is_object() &&
             entry.data.value("detail", std::string{}) == "phase2_complete") {
@@ -1720,6 +1892,8 @@ bool DistributedTransactionManager::runPhase1Unlocked(const TransactionId& txn_i
         std::string node_id = {};
         bool        voted = {};
         bool        can_commit = {};
+        std::chrono::steady_clock::time_point completed_at =
+            std::chrono::steady_clock::now();
     };
 
     std::vector<std::future<VoteResult>> futures;
@@ -1839,27 +2013,82 @@ bool DistributedTransactionManager::runPhase1Unlocked(const TransactionId& txn_i
         }));
     }
 
-    // Collect votes with deadline.
+    // Collect votes with deadline. A deterministic delayed-collector test is
+    // not currently possible without injecting the scheduler/clock; existing
+    // Phase-2 expiry coverage plus repeated concurrent stress exercise the
+    // surrounding paths without claiming that exact OS scheduling scenario.
     bool all_commit = true;
     size_t definitive_votes = 0;
     std::string abort_reason = {};
 
     for (auto& fut : futures) {
+        // Consume completed work before evaluating wall time. Windows may
+        // deschedule the coordinator thread long enough that the current
+        // time crosses the deadline after a participant already completed.
+        // Such scheduler delay must not turn a timely vote into a timeout.
+        if (fut.wait_for(std::chrono::milliseconds(0)) ==
+            std::future_status::ready) {
+            const VoteResult result = fut.get();
+            if (result.completed_at > deadline) {
+                all_commit = false;
+                abort_reason =
+                    "Prepare participant completed after phase deadline";
+                break;
+            }
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                auto* txn = findTransaction(txn_id);
+                if (txn && result.voted) {
+                    txn->votes[result.node_id] = result.can_commit;
+                }
+            }
+            vote_cv_.notify_all();
+            if (result.voted) {
+                ++definitive_votes;
+            }
+            if (result.voted && !result.can_commit) {
+                all_commit = false;
+                abort_reason = "Participant " + result.node_id +
+                               " voted ABORT";
+            }
+            continue;
+        }
+
         const auto remaining = deadline - std::chrono::steady_clock::now();
         if (remaining <= std::chrono::milliseconds(0)) {
             all_commit   = false;
-            abort_reason = "Prepare phase timed out";
+            size_t queued_tasks = 0;
+            {
+                std::lock_guard<std::mutex> pool_lock(pool_mutex_);
+                queued_tasks = task_queue_.size();
+            }
+            abort_reason =
+                "Prepare phase deadline expired before waiting for participant "
+                "result; queued_tasks=" + std::to_string(queued_tasks);
             break;
         }
 
         const auto status = fut.wait_for(remaining);
         if (status == std::future_status::timeout) {
             all_commit   = false;
-            abort_reason = "Prepare phase timed out waiting for participant";
+            size_t queued_tasks = 0;
+            {
+                std::lock_guard<std::mutex> pool_lock(pool_mutex_);
+                queued_tasks = task_queue_.size();
+            }
+            abort_reason =
+                "Prepare phase timed out waiting for participant; queued_tasks=" +
+                std::to_string(queued_tasks);
             break;
         }
 
         const VoteResult result = fut.get();
+        if (result.completed_at > deadline) {
+            all_commit = false;
+            abort_reason =
+                "Prepare participant completed after phase deadline";
+            break;
+        }
         {
             std::lock_guard<std::mutex> lock(mutex_);
             auto* txn = findTransaction(txn_id);
@@ -1907,8 +2136,19 @@ bool DistributedTransactionManager::runPhase1Unlocked(const TransactionId& txn_i
 bool DistributedTransactionManager::runPhase2Unlocked(
     const TransactionId&         txn_id,
     const std::vector<Participant>& parts,
-    bool                         do_commit
+    bool                         do_commit,
+    std::optional<int64_t>       commit_timestamp_ns
 ) {
+    if ((do_commit &&
+         (!commit_timestamp_ns || *commit_timestamp_ns <= 0)) ||
+        (!do_commit && commit_timestamp_ns)) {
+        THEMIS_ERROR(
+            "DistributedTransactionManager [{}] refusing invalid Phase-2 {} "
+            "timestamp payload for txn={}",
+            coordinator_id_, do_commit ? "COMMIT" : "ABORT", txn_id);
+        return false;
+    }
+
     std::optional<RpcPhase2Fn> static_phase2_fn;
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -1921,7 +2161,12 @@ bool DistributedTransactionManager::runPhase2Unlocked(
     const auto deadline =
         std::chrono::steady_clock::now() + config_.commit_timeout;
 
-    std::vector<std::future<bool>> futures;
+    struct Phase2Result {
+        bool ok = false;
+        std::chrono::steady_clock::time_point completed_at =
+            std::chrono::steady_clock::now();
+    };
+    std::vector<std::future<Phase2Result>> futures;
     futures.reserve(parts.size());
     bool all_delivered = true;
 
@@ -1960,25 +2205,33 @@ bool DistributedTransactionManager::runPhase2Unlocked(
 
             if (config_.phase2_rpc_fn && static_cast<bool>(*config_.phase2_rpc_fn)) {
                 auto rpc_fn = *config_.phase2_rpc_fn;
-                futures.push_back(submitTask([rpc_fn, ep, nid, tid, cid, dc]() {
-                    return deliverPhase2WithRetry(
-                        [&]() {
-                            rpc_fn(ep, tid, dc);
-                            return true;
-                        },
-                        "Phase-2 RPC", nid, tid, cid, dc);
+                futures.push_back(submitTask(
+                    [rpc_fn, ep, nid, tid, cid, dc, commit_timestamp_ns]() {
+                    return Phase2Result{
+                        deliverPhase2WithRetry(
+                            [&]() {
+                                rpc_fn(ep, tid, dc, commit_timestamp_ns);
+                                return true;
+                            },
+                            "Phase-2 RPC", nid, tid, cid, dc),
+                        std::chrono::steady_clock::now()};
                 }));
                 continue;
             }
 
             if (config_.remote_phase2_dispatch) {
                 auto remote_dispatch = config_.remote_phase2_dispatch;
-                futures.push_back(submitTask([remote_dispatch, ep, nid, tid, cid, dc]() {
-                    return deliverPhase2WithRetry(
-                        [&]() {
-                            return remote_dispatch(tid, nid, ep, dc);
-                        },
-                        "remote_phase2_dispatch", nid, tid, cid, dc);
+                futures.push_back(submitTask(
+                    [remote_dispatch, ep, nid, tid, cid, dc,
+                     commit_timestamp_ns]() {
+                    return Phase2Result{
+                        deliverPhase2WithRetry(
+                            [&]() {
+                                return remote_dispatch(
+                                    tid, nid, ep, dc, commit_timestamp_ns);
+                            },
+                            "remote_phase2_dispatch", nid, tid, cid, dc),
+                        std::chrono::steady_clock::now()};
                 }));
                 continue;
             }
@@ -1987,13 +2240,18 @@ bool DistributedTransactionManager::runPhase2Unlocked(
                 ? static_phase2_fn
                 : getExplicitRpcPhase2Fn();
             if (legacy_rpc_fn) {
-                futures.push_back(submitTask([legacy_rpc_fn, nid, tid, cid, dc]() {
-                    return deliverPhase2WithRetry(
-                        [&]() {
-                            (*legacy_rpc_fn)(nid, tid, dc);
-                            return true;
-                        },
-                        "legacy Phase-2 RPC", nid, tid, cid, dc);
+                futures.push_back(submitTask(
+                    [legacy_rpc_fn, nid, tid, cid, dc,
+                     commit_timestamp_ns]() {
+                    return Phase2Result{
+                        deliverPhase2WithRetry(
+                            [&]() {
+                                (*legacy_rpc_fn)(
+                                    nid, tid, dc, commit_timestamp_ns);
+                                return true;
+                            },
+                            "legacy Phase-2 RPC", nid, tid, cid, dc),
+                        std::chrono::steady_clock::now()};
                 }));
                 continue;
             }
@@ -2018,31 +2276,51 @@ bool DistributedTransactionManager::runPhase2Unlocked(
         const std::string                cid = coordinator_id_;
 
         if (do_commit) {
-            futures.push_back(submitTask([cb, nid, tid, cid]() {
+            futures.push_back(submitTask(
+                [cb, nid, tid, cid, commit_timestamp_ns]() {
                 try {
-                    cb->onCommit(tid);
-                    return true;
+                    cb->onCommit(tid, *commit_timestamp_ns);
+                    return Phase2Result{
+                        true, std::chrono::steady_clock::now()};
                 } catch (const std::exception& ex) {
                     THEMIS_ERROR("2PC COMMIT threw for node={} txn={} coordinator={}: {}",
                                  nid, tid, cid, ex.what());
-                    return false;
+                    return Phase2Result{
+                        false, std::chrono::steady_clock::now()};
                 }
             }));
         } else {
             futures.push_back(submitTask([cb, nid, tid, cid]() {
                 try {
                     cb->onAbort(tid);
-                    return true;
+                    return Phase2Result{
+                        true, std::chrono::steady_clock::now()};
                 } catch (const std::exception& ex) {
                     THEMIS_ERROR("2PC ABORT threw for node={} txn={} coordinator={}: {}",
                                  nid, tid, cid, ex.what());
-                    return false;
+                    return Phase2Result{
+                        false, std::chrono::steady_clock::now()};
                 }
             }));
         }
     }
 
     for (auto& fut : futures) {
+        if (fut.wait_for(std::chrono::milliseconds(0)) ==
+            std::future_status::ready) {
+            try {
+                const auto result = fut.get();
+                if (!result.ok || result.completed_at > deadline) {
+                    all_delivered = false;
+                }
+            } catch (const std::exception& ex) {
+                THEMIS_ERROR("DistributedTransactionManager [{}] Phase-2 future failed for txn={}: {}",
+                             coordinator_id_, txn_id, ex.what());
+                all_delivered = false;
+            }
+            continue;
+        }
+
         const auto remaining = deadline - std::chrono::steady_clock::now();
         if (remaining <= std::chrono::milliseconds(0)) {
             THEMIS_WARN("DistributedTransactionManager [{}] Phase-2 deadline expired for txn={}",
@@ -2058,7 +2336,8 @@ bool DistributedTransactionManager::runPhase2Unlocked(
             continue;
         }
         try {
-            if (!fut.get()) {
+            const auto result = fut.get();
+            if (!result.ok || result.completed_at > deadline) {
                 all_delivered = false;
             }
         } catch (const std::exception& ex) {

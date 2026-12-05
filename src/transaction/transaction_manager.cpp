@@ -15,6 +15,7 @@
 #include "storage/rocksdb_wrapper.h"
 #include "storage/history_manager.h"
 #include "storage/base_entity.h"
+#include "cdc/outbox.h"
 #include "index/secondary_index.h"
 #include "index/graph_index.h"
 #include "index/vector_index.h"
@@ -576,13 +577,20 @@ TransactionManager::TransactionId TransactionManager::beginTransaction(Isolation
     txn->history_mgr_  = history_mgr_;
     txn->conflict_mgr_ = conflict_mgr_;
     applyDefaultTimeout(*txn);
-    
+
+    if (crash_recovery_mgr_) {
+        if (!crash_recovery_mgr_->logBegin(txn_id, isolation)) {
+            THEMIS_ERROR("Transaction {} BEGIN record publication failed", txn_id);
+            throw std::runtime_error(
+                "transaction BEGIN recovery record publication failed");
+        }
+    }
+
     {
         std::lock_guard<std::mutex> lock(sessions_mutex_);
         active_transactions_[txn_id] = txn;
     }
-    
-    // SOLUTION 2B: Update statistics with sequence lock
+
     updateStatsWithSeqLock([this]() {
         total_begun_.fetch_add(1, std::memory_order_relaxed);
     });
@@ -592,11 +600,6 @@ TransactionManager::TransactionId TransactionManager::beginTransaction(Isolation
                isolation == IsolationLevel::REPEATABLE_READ   ? "REPEATABLE_READ"   :
                isolation == IsolationLevel::SERIALIZABLE      ? "SERIALIZABLE"      :
                                                                 "UNKNOWN");
-
-    // Phase 8: WAL – log transaction begin for crash recovery
-    if (crash_recovery_mgr_) {
-        crash_recovery_mgr_->logBegin(txn_id, isolation);
-    }
 
     return txn_id;
 }
@@ -623,6 +626,13 @@ TransactionManager::TransactionId TransactionManager::beginTransaction(
     txn->history_mgr_  = history_mgr_;
     txn->conflict_mgr_ = conflict_mgr_;
     applyDefaultTimeout(*txn);
+
+    if (crash_recovery_mgr_ &&
+        !crash_recovery_mgr_->logBegin(txn_id, isolation)) {
+        THEMIS_ERROR("Transaction {} tenant BEGIN record publication failed", txn_id);
+        throw std::runtime_error(
+            "tenant transaction BEGIN recovery record publication failed");
+    }
 
     {
         /**
@@ -714,6 +724,35 @@ TransactionManager::Status TransactionManager::commitTransaction(TransactionId i
         }
 
         if (status.finalization_outcome == FinalizationOutcome::Committed) {
+            if (crash_recovery_mgr_) {
+                try {
+                    if (!crash_recovery_mgr_->logCommit(id)) {
+                        THEMIS_ERROR(
+                            "Transaction {} COMMIT record publication failed",
+                            id);
+                        status.finalization_outcome =
+                            FinalizationOutcome::CleanupFailedOrUnknown;
+                        status.message =
+                            "commit: RocksDB committed, recovery record publication failed";
+                        return status;
+                    }
+                } catch (const std::exception& e) {
+                    THEMIS_ERROR(
+                        "Transaction {} COMMIT record publication failed: {}",
+                        id, e.what());
+                    status.finalization_outcome =
+                        FinalizationOutcome::CleanupFailedOrUnknown;
+                    status.message =
+                        "commit: RocksDB committed, recovery record publication failed";
+                    return status;
+                } catch (...) {
+                    status.finalization_outcome =
+                        FinalizationOutcome::CleanupFailedOrUnknown;
+                    status.message =
+                        "commit: RocksDB committed, recovery record publication failed";
+                    return status;
+                }
+            }
         // SOLUTION 2B: Update statistics with sequence lock
             updateStatsWithSeqLock([this]() {
                 total_committed_.fetch_add(1, std::memory_order_relaxed);
@@ -722,39 +761,46 @@ TransactionManager::Status TransactionManager::commitTransaction(TransactionId i
                 tenant_stats_[txn->tenant_id_].total_committed++;
             }
             THEMIS_DEBUG("Transaction {} committed (duration: {} ms)", id, txn->getDurationMs());
-            if (crash_recovery_mgr_) {
-                try {
-                    crash_recovery_mgr_->logCommit(id);
-                } catch (const std::exception& e) {
-                    THEMIS_ERROR(
-                        "Transaction {} commit record publication failed: {}",
-                        id, e.what());
-                } catch (...) {
-                    THEMIS_ERROR(
-                        "Transaction {} commit record publication failed", id);
-                }
-            }
         } else if (status.finalization_outcome ==
                    FinalizationOutcome::CommitFailedRolledBack ||
                    status.finalization_outcome == FinalizationOutcome::RolledBack) {
+            THEMIS_WARN("Transaction {} commit failed: {}", id, status.message);
+            if (crash_recovery_mgr_) {
+                try {
+                    if (!crash_recovery_mgr_->logAbort(id)) {
+                        THEMIS_ERROR(
+                            "Transaction {} ABORT record publication failed",
+                            id);
+                        status.finalization_outcome =
+                            FinalizationOutcome::CleanupFailedOrUnknown;
+                        status.message =
+                            "abort: rollback confirmed, recovery record publication failed";
+                        return status;
+                    }
+                } catch (const std::exception& e) {
+                    THEMIS_ERROR(
+                        "Transaction {} abort record publication failed: {}",
+                        id, e.what());
+                    status.finalization_outcome =
+                        FinalizationOutcome::CleanupFailedOrUnknown;
+                    status.message =
+                        "abort: rollback confirmed, recovery record publication failed";
+                    return status;
+                } catch (...) {
+                    THEMIS_ERROR(
+                        "Transaction {} abort record publication failed", id);
+                    status.finalization_outcome =
+                        FinalizationOutcome::CleanupFailedOrUnknown;
+                    status.message =
+                        "abort: rollback confirmed, recovery record publication failed";
+                    return status;
+                }
+            }
             updateStatsWithSeqLock([this]() {
                 total_aborted_.fetch_add(1, std::memory_order_relaxed);
             });
             if (!txn->tenant_id_.empty()) {
                 tenant_stats_[txn->tenant_id_].total_aborted++;
-            }
-            THEMIS_WARN("Transaction {} commit failed: {}", id, status.message);
-            if (crash_recovery_mgr_) {
-                try {
-                    crash_recovery_mgr_->logAbort(id);
-                } catch (const std::exception& e) {
-                    THEMIS_ERROR(
-                        "Transaction {} abort record publication failed: {}",
-                        id, e.what());
-                } catch (...) {
-                    THEMIS_ERROR(
-                        "Transaction {} abort record publication failed", id);
-                }
             }
         } else if (status.finalization_outcome ==
                    FinalizationOutcome::CleanupFailedOrUnknown) {
@@ -840,6 +886,25 @@ TransactionManager::rollbackTransactionOutcome(TransactionId id) {
         }
 
         if (outcome == RollbackOutcome::RolledBack) {
+            if (crash_recovery_mgr_) {
+                try {
+                    if (!crash_recovery_mgr_->logAbort(id)) {
+                        THEMIS_ERROR(
+                            "Transaction {} ABORT record publication failed",
+                            id);
+                        return RollbackOutcome::CleanupFailedOrUnknown;
+                    }
+                } catch (const std::exception& e) {
+                    THEMIS_ERROR(
+                        "Transaction {} abort record publication failed: {}",
+                        id, e.what());
+                    return RollbackOutcome::CleanupFailedOrUnknown;
+                } catch (...) {
+                    THEMIS_ERROR(
+                        "Transaction {} abort record publication failed", id);
+                    return RollbackOutcome::CleanupFailedOrUnknown;
+                }
+            }
             updateStatsWithSeqLock([this]() {
                 total_aborted_.fetch_add(1, std::memory_order_relaxed);
             });
@@ -848,18 +913,6 @@ TransactionManager::rollbackTransactionOutcome(TransactionId id) {
             }
             THEMIS_DEBUG("Transaction {} rolled back (duration: {} ms)",
                          id, txn->getDurationMs());
-            if (crash_recovery_mgr_) {
-                try {
-                    crash_recovery_mgr_->logAbort(id);
-                } catch (const std::exception& e) {
-                    THEMIS_ERROR(
-                        "Transaction {} abort record publication failed: {}",
-                        id, e.what());
-                } catch (...) {
-                    THEMIS_ERROR(
-                        "Transaction {} abort record publication failed", id);
-                }
-            }
         }
         moveToCompletedLocked(id);
     }
@@ -1260,10 +1313,6 @@ size_t TransactionManager::abortTimedOutTransactions() {
  */
 TransactionManager::Transaction TransactionManager::begin(IsolationLevel isolation) {
     auto txn_id = generateTransactionId();
-    // SOLUTION 2B: Update statistics with sequence lock
-    updateStatsWithSeqLock([this]() {
-        total_begun_.fetch_add(1, std::memory_order_relaxed);
-    });
     Transaction txn(txn_id, db_, secIdx_, graphIdx_, vecIdx_, isolation, &lock_manager_);
     txn.history_mgr_  = history_mgr_;
     txn.conflict_mgr_ = conflict_mgr_;
@@ -1429,6 +1478,11 @@ TransactionManager::Transaction& TransactionManager::Transaction::operator=(Tran
             throw std::runtime_error(
                 "Transaction move assignment cannot replace unresolved finalization state");
         }
+        if (&db_ != &other.db_ || &secIdx_ != &other.secIdx_ ||
+            &graphIdx_ != &other.graphIdx_ || &vecIdx_ != &other.vecIdx_) {
+            throw std::runtime_error(
+                "Transaction move assignment requires identical storage and index owners");
+        }
 
         if (!finished_.load(std::memory_order_acquire) && mvcc_txn_ && mvcc_txn_->isActive()) {
             mvcc_txn_->rollback();
@@ -1439,11 +1493,6 @@ TransactionManager::Transaction& TransactionManager::Transaction::operator=(Tran
         }
         // Anmerkung: db_, secIdx_, graphIdx_ sind Referenzen und können nicht erneut gebunden werden.
         // Diese werden in Konstruktor initialisiert und bleiben über Lebensdauer konstant.
-        if (&db_ != &other.db_ || &secIdx_ != &other.secIdx_ ||
-            &graphIdx_ != &other.graphIdx_ || &vecIdx_ != &other.vecIdx_) {
-            throw std::runtime_error(
-                "Transaction move assignment requires identical storage and index owners");
-        }
         id_ = other.id_;
         isolation_ = other.isolation_;
         start_time_ = other.start_time_;
@@ -1907,6 +1956,26 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
             cleanup);
     }
 
+    try {
+        cdc::OutboxWriter outbox_writer(db_.getRawDB());
+        cdc::OutboxRecord outbox;
+        outbox.collection = std::string(table);
+        outbox.key = pk;
+        outbox.event_type = Changefeed::ChangeEventType::EVENT_PUT;
+        outbox.value = std::string(serialized.begin(), serialized.end());
+        outbox.metadata["tx_id"] = id_;
+        outbox_writer.writeToOutbox(*mvcc_txn_, outbox);
+    } catch (const std::exception& e) {
+        const auto cleanup = rollbackOutcome();
+        return rollbackOperationError(
+            "putEntity: transactional CDC outbox write failed: " +
+            std::string(e.what()) +
+            (cleanup == RollbackOutcome::RolledBack
+                ? "; rollback confirmed"
+                : "; rollback failed, unknown, or superseded"),
+            cleanup);
+    }
+
     trackWrite(key, "put");
     return Status::OK();
 }
@@ -1955,6 +2024,26 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityErase(
         const auto cleanup = rollbackOutcome();
         return rollbackOperationError(
             "eraseEntity: secondary-index update failed: " + status.message +
+            (cleanup == RollbackOutcome::RolledBack
+                ? "; rollback confirmed"
+                : "; rollback failed, unknown, or superseded"),
+            cleanup);
+    }
+
+    try {
+        cdc::OutboxWriter outbox_writer(db_.getRawDB());
+        cdc::OutboxRecord outbox;
+        outbox.collection = std::string(table);
+        outbox.key = std::string(pk);
+        outbox.event_type = Changefeed::ChangeEventType::EVENT_DELETE;
+        outbox.value = std::nullopt;
+        outbox.metadata["tx_id"] = id_;
+        outbox_writer.writeToOutbox(*mvcc_txn_, outbox);
+    } catch (const std::exception& e) {
+        const auto cleanup = rollbackOutcome();
+        return rollbackOperationError(
+            "eraseEntity: transactional CDC outbox write failed: " +
+            std::string(e.what()) +
             (cleanup == RollbackOutcome::RolledBack
                 ? "; rollback confirmed"
                 : "; rollback failed, unknown, or superseded"),

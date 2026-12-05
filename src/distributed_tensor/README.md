@@ -122,7 +122,12 @@ invalid adapter, or a storage/publication error. This one-shot source label is
 not freshness or discovery, and the graph is not refreshed after startup.
 The fragment keyspace is not a `TensorFieldKey` mapping.
 `LocalProjectionPublisher` provides a single-shard local publisher and
-persistent public-manifest reader.
+persistent public-manifest reader. Publication now commits the projection
+fragment, remote-readable manifest fragment and local manifest record in one
+synchronous RocksDB WAL transaction. Retry is idempotent for identical state;
+mismatched immutable state rejects the complete batch. `revoke()` durably
+revokes the projection and manifest fragments from local reads and mTLS serving;
+it does not erase bytes already held by consumers or propagate cluster-wide.
 `publishFromGraph()` builds the summary from a tenant-checked fingerprint
 graph query and requires query metadata and candidate keys to match the tenant.
 Its `loadRemote()` reads an immutable manifest record over the existing mTLS

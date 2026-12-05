@@ -404,6 +404,28 @@ std::vector<Entity> EntityLinker::extract(const std::string& text) const {
                                         span_start, span_end});
                 }
             }
+
+            // Preserve individual capitalised words as entities too.  Candidate
+            // projections such as "Alpha Alpha adapter-alpha" otherwise become
+            // a single "Alpha Alpha" span that cannot match the graph node "Alpha".
+            if (config_.extract_single_word_entities) {
+                std::istringstream individual_words(trimmed);
+                std::string word;
+                while (individual_words >> word &&
+                       entities.size() < config_.max_entities_per_text) {
+                    std::string clean;
+                    for (unsigned char ch : word) {
+                        if (std::isalnum(ch) || ch == '-' || ch == '\'') {
+                            clean.push_back(static_cast<char>(ch));
+                        }
+                    }
+                    if (clean.size() >= config_.min_entity_length &&
+                        std::isupper(static_cast<unsigned char>(clean[0]))) {
+                        entities.push_back({clean, EntityType::OTHER, 0.7,
+                                            span_start, span_end});
+                    }
+                }
+            }
         }
         span_buf.clear();
         span_start = std::string::npos;

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-07-17"
-Last Updated: "2026-11-20"
+Last Updated: "2026-12-05"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -271,7 +271,8 @@ Used by `DistributedTransactionManager` (transaction module), not by
 struct IDistributedParticipantCallback {
     virtual bool onPrepare(const std::string& txn_id,
                            const std::set<std::string>& keys) = 0;
-    virtual void onCommit(const std::string& txn_id) = 0;
+    virtual void onCommit(const std::string& txn_id,
+                          int64_t commit_timestamp_ns) = 0;
     virtual void onAbort(const std::string& txn_id) = 0;
 };
 ```
@@ -279,7 +280,13 @@ struct IDistributedParticipantCallback {
 **Contract:**
 - `onPrepare()` — may return `false` to cast an ABORT vote; **must not throw** (a throw is
   counted as an ABORT vote).
+- `onCommit()` receives the positive coordinator COMMIT timestamp exactly as
+  persisted in the decision WAL. Implementations must reject a non-positive
+  value and must not replace it with a local clock reading.
 - `onCommit()` / `onAbort()` — **must not throw**; exceptions are caught and logged.
+- Remote Phase-2 transports receive the same value: `Phase2RpcFn`,
+  `RpcPhase2Fn`, and `remote_phase2_dispatch` receive a populated
+  `std::optional<int64_t>` for COMMIT and `std::nullopt` for ABORT.
 - All three methods are called from the coordinator's internal thread; avoid coordinator
   re-entrancy (do not call `commit()`/`abort()` from within the callback).
 

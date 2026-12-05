@@ -57,8 +57,11 @@ end-to-end service:
    fingerprint graph, then exercises publication, mTLS retrieval, and
    manifest-bound planning. The two focused gtests passed 2/2, the complete
    executable passed 8/8, and the CTest selection passed 1/1 on 2026-11-24.
-   `LocalProjectionPublisher` persists a local and mTLS-readable manifest after
-   the fragment; `publishFromGraph()` derives a summary from a tenant-checked
+   `LocalProjectionPublisher` commits the payload fragment, local manifest record
+   and mTLS-readable manifest fragment in one synchronous RocksDB transaction;
+   identical retries are unchanged and mismatched batches fail closed.
+   `revoke()` durably revokes both artifact fragment IDs from local/mTLS reads.
+   `publishFromGraph()` derives a summary from a tenant-checked
    fingerprint graph. Remote loading requires a trusted artifact ID and established
    peer/principal bindings. An opt-in `main_server` configuration now loads
    validated adapter trains for one tenant and publishes one query projection
@@ -67,13 +70,15 @@ end-to-end service:
    bindings. Each principal is configured for one tenant; missing or conflicting
    assignments fail startup. This is static operator-managed policy, not a
    dynamic authorization service. Adapter enumeration and
-   loading are separate calls, the source ID is an operator label, and
-   publication writes payload and manifest records in separate stages.
+   loading are separate calls, and the publication manifest explicitly identifies
+   `source_kind=operator_snapshot_label` plus `source_revision=none`.
+   This is an operator-label contract, not a backend/source revision guarantee.
    A local minimal-profile startup smoke published a projection, and a helper
    reopened RocksDB after process exit to read the manifest and nonempty
    fragment. Production configuration, graceful shutdown, and power-loss
-   behavior remain unverified. Trusted artifact discovery, revocation,
-   freshness, and multi-shard publication remain open. When `TensorMidLayer`
+   behavior remain unverified. Revocation is local/durable and does not propagate
+   cluster-wide. Trusted artifact discovery, freshness, exact backend snapshot
+   consistency, and multi-shard publication remain open. When `TensorMidLayer`
    queries an adapter repository, it rejects a mismatched or empty tenant;
    graph fallback also checks the registered query tenant under the graph lock.
    Neither check authenticates the caller or validates injected candidates.

@@ -445,6 +445,19 @@ public:
     }
     
     grpc::Status CommitTransaction(
+        grpc::ServerContext*,
+        const themis::sharding::proto::CommitRequest*,
+        themis::sharding::proto::CommitResponse*
+    ) override {
+        // Retained RPC name is intentionally disabled. Timestamped 2PC must use
+        // CommitTransactionV2 so an old server returns UNIMPLEMENTED instead of
+        // ignoring the timestamp field and applying a locally generated value.
+        return grpc::Status(
+            grpc::StatusCode::UNIMPLEMENTED,
+            "timestamped 2PC requires CommitTransactionV2");
+    }
+
+    grpc::Status CommitTransactionV2(
         grpc::ServerContext* context,
         const themis::sharding::proto::CommitRequest* request,
         themis::sharding::proto::CommitResponse* response
@@ -462,18 +475,25 @@ public:
             return grpc::Status(grpc::StatusCode::PERMISSION_DENIED,
                                 "claimed coordinator identity does not match authenticated peer");
         }
+        if (request->commit_timestamp_ns() <= 0) {
+            response->set_success(false);
+            return grpc::Status(
+                grpc::StatusCode::INVALID_ARGUMENT,
+                "COMMIT requires a positive durable decision timestamp");
+        }
         
-        THEMIS_DEBUG("gRPC CommitTransaction: txn_id={}", request->transaction_id());
+        THEMIS_DEBUG("gRPC CommitTransactionV2: txn_id={}", request->transaction_id());
         
         try {
             bool success = handler_->onCommitFromCoordinator(
-                request->transaction_id(), coordinator_shard_id);
+                request->transaction_id(), coordinator_shard_id,
+                request->commit_timestamp_ns());
             response->set_success(success);
             
             return grpc::Status::OK;
             
         } catch (const std::exception& e) {
-            THEMIS_ERROR("CommitTransaction failed: {}", e.what());
+            THEMIS_ERROR("CommitTransactionV2 failed: {}", e.what());
             response->set_success(false);
             response->set_error(e.what());
             return grpc::Status(grpc::StatusCode::INTERNAL, e.what());

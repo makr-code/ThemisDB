@@ -36,7 +36,7 @@ TEST(AdaLoraTTBridgeHardening, ExportPreservesEffectiveScalingAndUpdate) {
 
     const auto exported = bridge.exportToTT(adapter, "test-adapter");
     ASSERT_EQ(exported.layers.size(), 1u);
-    EXPECT_FLOAT_EQ(exported.layers.front().scaling, 3.0f);
+    EXPECT_FLOAT_EQ(exported.layers.front().scaling, 0.5f);
     EXPECT_TRUE(exported.layers.front().orthogonal_validated);
 
     const auto imported = bridge.importFromTT(exported);
@@ -45,6 +45,48 @@ TEST(AdaLoraTTBridgeHardening, ExportPreservesEffectiveScalingAndUpdate) {
     ASSERT_EQ(imported_output.size(), original_output.size());
     for (std::size_t i = 0; i < original_output.size(); ++i) {
         EXPECT_NEAR(imported_output[i], original_output[i], 1e-5f);
+    }
+}
+
+TEST(AdaLoraTTBridgeHardening, ExportRoundTripPreservesLearnedLambdaAndNonPrefixMask) {
+    themis::training::AdaLoRAAdapter adapter(2, 4.0f, 2);
+    adapter.addLayer("projection", 2, 2, 2, 4.0f);
+    adapter.setWeights("projection", {1.0f, 0.5f, 0.25f, 1.5f},
+                       {0.5f, 0.25f, 1.0f, 0.75f});
+    (void)adapter.trainBatch("projection", {1.0f, 2.0f}, {0.0f, 0.0f}, 1, 0.05f);
+
+    const auto [b, a] = adapter.getWeights("projection");
+    themis::training::AdaLoRAAdapter without_lambda(2, 4.0f, 2);
+    without_lambda.addLayer("projection", 2, 2, 2, 4.0f);
+    without_lambda.setWeights("projection", b, a);
+    const auto trained_output = adapter.forward("projection", {1.0f, 2.0f}, 1);
+    const auto unit_lambda_output =
+        without_lambda.forward("projection", {1.0f, 2.0f}, 1);
+    ASSERT_EQ(trained_output.size(), unit_lambda_output.size());
+    EXPECT_NE(trained_output, unit_lambda_output);
+
+    adapter.setSensitivityBetas(0.5f, 0.0f);
+    adapter.updateImportanceFromGradients(
+        "projection", std::vector<float>(4, 0.0f), {0.0f, 1000.0f},
+        std::vector<float>(4, 0.0f));
+    const auto scores = adapter.getTripletScores("projection");
+    ASSERT_EQ(scores.size(), 2u);
+    ASSERT_GT(scores[1], scores[0]);
+    const auto allocation = adapter.reallocateRanks(1);
+    ASSERT_TRUE(allocation.success);
+    ASSERT_EQ(adapter.getActiveRank("projection"), 1u);
+
+    themis::training::AdaLoraTTBridge bridge(nullptr);
+    const auto exported = bridge.exportToTT(adapter, "masked-adapter");
+    ASSERT_EQ(exported.layers.size(), 1u);
+    EXPECT_EQ(exported.layers.front().active_rank, 1u);
+
+    const auto imported = bridge.importFromTT(exported);
+    const auto expected = adapter.forward("projection", {1.0f, 2.0f}, 1);
+    const auto actual = imported.forward("projection", {1.0f, 2.0f}, 1);
+    ASSERT_EQ(actual.size(), expected.size());
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        EXPECT_NEAR(actual[i], expected[i], 1e-5f);
     }
 }
 

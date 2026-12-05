@@ -26,6 +26,7 @@
 #include "sharding/remote_executor.h"
 
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <future>
 #include <memory>
@@ -34,6 +35,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace themis {
@@ -178,15 +180,19 @@ public:
     // Model management
     
     /**
-     * @brief Register Model.
-     * @param[in] model_id Identifier of the model.
-     * @param[in] plugin Input parameter.
+     * @brief Register or replace a model plugin.
+     * @param[in] model_id Non-empty identifier used for routing and cache partitioning.
+     * @param[in] plugin Backend plugin associated with the model identifier.
+     * @note Replacing a registered model clears cached responses and attempts to
+     *       load its registered LoRA adapters on the replacement plugin.
      */
     void registerModel(const std::string& model_id, std::shared_ptr<ILLMPlugin> plugin);
     
     /**
-     * @brief Unregister Model.
-     * @param[in] model_id Identifier of the model.
+     * @brief Remove a model plugin from routing.
+     * @param[in] model_id Identifier of the registered model.
+     * @note Removing a registered model clears cached responses and invalidates
+     *       its LoRA activation state.
      */
     void unregisterModel(const std::string& model_id);
 
@@ -203,12 +209,26 @@ public:
     void setAdapterRegistry(std::shared_ptr<AdapterRegistry> registry);
 
     /**
-     * @brief Swap Model.
-     * @param[in] model_id Identifier of the model.
-     * @param[in] new_plugin Input parameter.
+     * @brief Replace the plugin for a registered model.
+     * @param[in] model_id Identifier of the registered model.
+     * @param[in] new_plugin Non-null replacement backend plugin.
+     * @throws std::invalid_argument if the plugin is null or the model is unknown.
+     * @note Clears cached responses and invalidates prior LoRA activation state;
+     *       adapters must be loaded successfully on the replacement plugin before
+     *       their responses are cacheable.
      */
     void swapModel(const std::string& model_id, std::shared_ptr<ILLMPlugin> new_plugin);
 
+    /**
+     * @brief Register an adapter and attempt to load it on matching model plugins.
+     * @param[in] adapter_id Non-empty identifier used by inference requests.
+     * @param[in] path Filesystem path passed to matching plugins.
+     * @param[in] scale Adapter scale passed to plugins and included exactly in cache identity.
+     * @param[in] model_id Target model; empty applies to all current and subsequently registered models.
+     * @throws std::invalid_argument if adapter_id or path is empty.
+     * @note Cache reuse requires a readable SHA-256 digest and a successful load
+     *       on the model selected for the request.
+     */
     void loadLoRAAdapter(const std::string& adapter_id,
                          const std::string& path,
                          float scale = 1.0f,
@@ -469,6 +489,9 @@ private:
     
     // Model registry for load balancing
     std::unordered_map<std::string, ModelInfo> models_;
+    // Prevents exact adapter-cache entries from matching a same-ID replacement plugin.
+    std::unordered_map<std::string, std::uint64_t> model_cache_generations_;
+    std::uint64_t next_model_cache_generation_ = 1;
     mutable std::mutex models_mutex_;
     std::atomic<size_t> round_robin_index_{0};
 
@@ -477,9 +500,20 @@ private:
         std::string path;          ///< Filesystem path to adapter weights
         float       scale = 1.0f; ///< LoRA scaling factor
         std::string model_id;      ///< Pinned model (empty = all models)
+        std::string artifact_digest; ///< SHA-256 of the registered adapter weight file
+        std::unordered_set<std::string> loaded_model_ids;
     };
     std::unordered_map<std::string, LoRAAdapterEntry> lora_adapters_;
     mutable std::mutex lora_adapters_mutex_;
+
+    /// Record activation only when the plugin and registration still match the completed load.
+    void markLoRAAdapterActiveOnModel(
+        const std::string& adapter_id,
+        const std::string& model_id,
+        const std::string& path,
+        float scale,
+        const std::string& artifact_digest,
+        const std::shared_ptr<ILLMPlugin>& plugin);
 
     // Request tracking
     struct TrackedRequest {
@@ -534,26 +568,40 @@ private:
     
     // Cache integration
     /**
-     * @brief Builds the response-cache key: prompt, model id and requested LoRA adapter
-     *        id with its registered scale ("<none>" marker when no adapter).
+     * @brief Builds the response-cache key from prompt, model generation and adapter identity.
      * @param[in] request Inference request.
-     * @return Adapter-qualified cache key (prevents cross-adapter cache collisions).
-     * @note Thread-safe; acquires lora_adapters_mutex_ briefly.
+     * @param[in] model_generation Unique generation of the selected model plugin.
+     * @return A key containing model generation, adapter SHA-256 and exact scale bits, or
+     *         std::nullopt when the requested adapter is unregistered, not
+     *         active on the selected model, or its artifact could not be hashed.
+     * @note Thread-safe; snapshots adapter metadata while holding lora_adapters_mutex_.
+     * @note processBatch() supplies the model selected for this execution.
      */
-    [[nodiscard]] std::string makeAdapterCacheKey(const InferenceRequest& request) const;
+    [[nodiscard]] std::optional<std::string> makeAdapterCacheKey(
+        const InferenceRequest& request,
+        std::uint64_t model_generation) const;
 
     /**
      * @brief Check Cache.
      * @param[in] request Input parameter.
+     * @param[in] cache_key Identity captured before model execution; an unset key disables reuse.
      * @return Return value.
      */
-    std::optional<InferenceResponse> checkCache(const InferenceRequest& request);
+    std::optional<InferenceResponse> checkCache(
+        const InferenceRequest& request,
+        const std::optional<std::string>& cache_key);
     /**
      * @brief Update Cache.
      * @param[in] request Input parameter.
      * @param[in] response Input parameter.
+     * @param[in] cache_key Identity captured before model execution.
+     * @note The identity is not recomputed after generation; replaced model
+     *       generations cannot reuse this entry.
      */
-    void updateCache(const InferenceRequest& request, const InferenceResponse& response);
+    void updateCache(
+        const InferenceRequest& request,
+        const InferenceResponse& response,
+        const std::string& cache_key);
     
     // Load balancing
     /**

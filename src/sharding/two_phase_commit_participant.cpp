@@ -49,16 +49,32 @@ TwoPhaseCommitParticipant::TwoPhaseCommitParticipant(
     , apply_operations_(std::move(apply))
     , release_locks_(std::move(release))
 {
-    if (!config_.wal_directory.empty()) {
+    if (config_.shared_wal_owner &&
+        !config_.wal_directory.empty()) {
+        throw std::invalid_argument(
+            "participant WAL cannot configure both a dedicated directory and a shared owner");
+    }
+    if (!config_.shared_wal_owner &&
+        !config_.shared_wal_stream_id.empty()) {
+        throw std::invalid_argument(
+            "participant shared_wal_stream_id requires shared_wal_owner");
+    }
+    if (!config_.wal_directory.empty() || config_.shared_wal_owner) {
         WALManagerConfig wal_cfg;
         wal_cfg.wal_directory = config_.wal_directory;
         wal_cfg.sync_on_write = config_.sync_wal_writes;
+        wal_cfg.shared_owner = config_.shared_wal_owner;
+        wal_cfg.shared_stream_id = config_.shared_wal_stream_id;
+        wal_cfg.shared_codec_id =
+            std::string(kParticipant2PCSharedWALCodec);
+        wal_cfg.shared_shard_id = shard_id_;
         wal_cfg.recovery_callback = [this](const WALEntry& entry) {
             applyRecoveredEntry(entry);
             return true;
         };
         recovery_complete_ = false;
-        wal_ = std::make_unique<WALManager>(wal_cfg);
+        wal_ = std::make_unique<WALManager>(
+            wal_cfg, WALTypeDomain::PARTICIPANT_2PC);
         recovery_complete_ = std::none_of(
             transactions_.begin(), transactions_.end(), [](const auto& item) {
                 return item.second.state == ParticipantTxnState::PREPARED;
@@ -66,7 +82,10 @@ TwoPhaseCommitParticipant::TwoPhaseCommitParticipant(
         if (!recovery_complete_) {
             (void)recoverFromWAL();
         }
-        THEMIS_INFO("2PC participant [{}] WAL initialised at {}", shard_id_, config_.wal_directory);
+        THEMIS_INFO("2PC participant [{}] WAL initialised for {}",
+                    shard_id_, config_.shared_wal_owner
+                        ? "shared stream " + config_.shared_wal_stream_id
+                        : config_.wal_directory);
     }
 }
 
@@ -256,7 +275,9 @@ bool TwoPhaseCommitParticipant::onPrepare(
  * @brief On Commit.
  * @param[in] transaction_id Identifier of the transaction.
  * @return True when the operation succeeds.
- * @details Calls: std::chrono::steady_clock::now(), lock(), find(), end(), THEMIS_DEBUG(), THEMIS_ERROR(), std::chrono::system_clock::now(), time_since_epoch().
+ * @details Retries a transaction with a previously durable COMMIT intent or
+ *          acknowledges an already durable COMMIT. A first COMMIT without an
+ *          authoritative timestamp is rejected.
  */
 bool TwoPhaseCommitParticipant::onCommit(const std::string& transaction_id) {
     return onCommitInternal(transaction_id, std::nullopt);
@@ -272,9 +293,22 @@ bool TwoPhaseCommitParticipant::onCommitFromCoordinator(
     return onCommitInternal(transaction_id, coordinator_shard_id);
 }
 
+bool TwoPhaseCommitParticipant::onCommitFromCoordinator(
+    const std::string& transaction_id,
+    const std::string& coordinator_shard_id,
+    int64_t commit_timestamp_ns
+) {
+    if (coordinator_shard_id.empty() || commit_timestamp_ns <= 0) {
+        return false;
+    }
+    return onCommitInternal(
+        transaction_id, coordinator_shard_id, commit_timestamp_ns);
+}
+
 bool TwoPhaseCommitParticipant::onCommitInternal(
     const std::string& transaction_id,
-    const std::optional<std::string>& coordinator_shard_id
+    const std::optional<std::string>& coordinator_shard_id,
+    std::optional<int64_t> commit_timestamp_ns
 ) {
     if (transaction_id.empty()) {
         return false;
@@ -297,6 +331,14 @@ bool TwoPhaseCommitParticipant::onCommitInternal(
 
     // Idempotency: already committed
     if (it != transactions_.end() && it->second.state == ParticipantTxnState::COMMITTED) {
+        if (commit_timestamp_ns &&
+            (*commit_timestamp_ns <= 0 ||
+             it->second.commit_timestamp != *commit_timestamp_ns)) {
+            THEMIS_ERROR("2PC participant [{}] duplicate COMMIT {} rejected: "
+                         "timestamp differs from durable record",
+                         shard_id_, transaction_id);
+            return false;
+        }
         THEMIS_DEBUG("2PC participant [{}] duplicate COMMIT for {} – idempotent ok",
                      shard_id_, transaction_id);
         return true;
@@ -309,16 +351,50 @@ bool TwoPhaseCommitParticipant::onCommitInternal(
     }
 
     auto& txn = it->second;
+    if (commit_timestamp_ns) {
+        if (*commit_timestamp_ns <= 0 ||
+            (txn.commit_timestamp != 0 &&
+             txn.commit_timestamp != *commit_timestamp_ns)) {
+            txn.resolution_pending = true;
+            THEMIS_ERROR("2PC participant [{}] COMMIT {} rejected: timestamp conflicts "
+                         "with prepared transaction", shard_id_, transaction_id);
+            return false;
+        }
+        if (txn.commit_timestamp == 0) {
+            if (!logToWAL(WALEntryType::COMMIT_INTENT, transaction_id, {
+                    {"transaction_id", transaction_id},
+                    {"coordinator_shard", txn.coordinator_shard_id},
+                    {"shard_id", shard_id_},
+                    {"phase", "commit_intent"},
+                    {"commit_timestamp", *commit_timestamp_ns}
+                }, true)) {
+                durability_failed_ = true;
+                txn.resolution_pending = true;
+                THEMIS_ERROR("2PC participant [{}] COMMIT {} intent could not be durably "
+                             "recorded; apply was not attempted",
+                             shard_id_, transaction_id);
+                return false;
+            }
+            txn.commit_timestamp = *commit_timestamp_ns;
+        }
+    } else if (txn.commit_timestamp == 0) {
+        txn.resolution_pending = true;
+        THEMIS_ERROR(
+            "2PC participant [{}] COMMIT {} rejected: authoritative decision "
+            "timestamp is required before intent or apply",
+            shard_id_, transaction_id);
+        return false;
+    }
+    if (txn.commit_timestamp <= 0) {
+        txn.resolution_pending = true;
+        return false;
+    }
+
     if (!apply_operations_) {
         txn.resolution_pending = true;
         THEMIS_ERROR("2PC participant [{}] COMMIT {} rejected: storage apply callback is missing",
                      shard_id_, transaction_id);
         return false;
-    }
-    if (txn.commit_timestamp == 0) {
-        txn.commit_timestamp = std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::system_clock::now().time_since_epoch()
-        ).count();
     }
 
     // Apply buffered operations to the storage engine
@@ -329,8 +405,9 @@ bool TwoPhaseCommitParticipant::onCommitInternal(
         try {
             fencing_result = config_.fencing_manager->applyWithToken(
                 txn.fencing_token, txn.fencing_token.issuer, [&] {
-                    applied = apply_operations_(transaction_id, txn.operations,
-                                                txn.commit_timestamp);
+                    applied = apply_operations_(
+                        txn.coordinator_shard_id, transaction_id,
+                        txn.operations, txn.commit_timestamp);
                 });
         } catch (const std::exception& e) {
             THEMIS_ERROR("2PC participant [{}] COMMIT {}: apply error: {}",
@@ -417,6 +494,11 @@ bool TwoPhaseCommitParticipant::onAbortInternal(
     }
 
     auto it = transactions_.find(transaction_id);
+    if (it != transactions_.end() && it->second.commit_timestamp != 0) {
+        THEMIS_ERROR("2PC participant [{}] ABORT {} rejected after durable COMMIT intent",
+                     shard_id_, transaction_id);
+        return false;
+    }
     if (coordinator_shard_id && it != transactions_.end() &&
         it->second.coordinator_shard_id != *coordinator_shard_id) {
         THEMIS_ERROR("2PC participant [{}] ABORT {} rejected: coordinator identity mismatch",
@@ -631,8 +713,48 @@ void TwoPhaseCommitParticipant::applyRecoveredEntry(const WALEntry& entry) {
     }
 
     const auto& txn_id = entry.transaction_id;
-    if (entry.type == WALEntryType::PREPARE_TX) {
-        if (transactions_.find(txn_id) != transactions_.end()) {
+    if (entry.type == WALEntryType::PREPARE_TX ||
+        entry.type == WALEntryType::COMMIT_INTENT) {
+        const auto existing = transactions_.find(txn_id);
+        if (entry.type == WALEntryType::PREPARE_TX &&
+            entry.data.value("phase", std::string{}) == "commit_intent") {
+            throw std::runtime_error(
+                "unsupported participant PREPARE_TX commit-intent encoding for " + txn_id);
+        }
+        if (entry.type == WALEntryType::COMMIT_INTENT) {
+            int64_t commit_timestamp = 0;
+            try {
+                commit_timestamp = themis::transaction::detail::positive2PCCommitTimestamp(
+                    entry.data.at("commit_timestamp"));
+            } catch (const std::runtime_error&) {
+                throw std::runtime_error(
+                    "invalid participant COMMIT intent WAL timestamp for " + txn_id);
+            }
+            const auto coordinator =
+                entry.data.value("coordinator_shard", std::string{});
+            const auto shard =
+                entry.data.value("shard_id", std::string{});
+            if (existing == transactions_.end()) {
+                throw std::runtime_error(
+                    "participant WAL COMMIT intent has no matching PREPARE for " + txn_id);
+            }
+            if (existing->second.state != ParticipantTxnState::PREPARED) {
+                throw std::runtime_error(
+                    "participant WAL COMMIT intent conflicts with state for " + txn_id);
+            }
+            if (coordinator.empty() ||
+                coordinator != existing->second.coordinator_shard_id ||
+                shard != shard_id_ ||
+                (existing->second.commit_timestamp != 0 &&
+                 existing->second.commit_timestamp != commit_timestamp)) {
+                throw std::runtime_error(
+                    "participant WAL COMMIT intent conflicts for " + txn_id);
+            }
+            existing->second.commit_timestamp = commit_timestamp;
+            existing->second.resolution_pending = true;
+            return;
+        }
+        if (existing != transactions_.end()) {
             return;
         }
 
@@ -702,11 +824,23 @@ void TwoPhaseCommitParticipant::applyRecoveredEntry(const WALEntry& entry) {
                     "invalid participant COMMIT WAL timestamp for " + txn_id);
             }
         }
+        if (it->second.commit_timestamp != 0 &&
+            (commit_timestamp == 0 ||
+             it->second.commit_timestamp != commit_timestamp)) {
+            throw std::runtime_error(
+                "participant WAL COMMIT timestamp conflicts with prior intent for " + txn_id);
+        }
         it->second.state = ParticipantTxnState::COMMITTED;
-        it->second.commit_timestamp = commit_timestamp;
+        if (commit_timestamp != 0) {
+            it->second.commit_timestamp = commit_timestamp;
+        }
     } else {
         if (it->second.state == ParticipantTxnState::COMMITTED) {
             throw std::runtime_error("participant WAL contains ABORT after COMMIT for " + txn_id);
+        }
+        if (it->second.commit_timestamp != 0) {
+            throw std::runtime_error(
+                "participant WAL contains ABORT after COMMIT intent for " + txn_id);
         }
         it->second.state = ParticipantTxnState::ABORTED;
     }

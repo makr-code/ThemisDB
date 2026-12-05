@@ -38,18 +38,178 @@
 
 #include <fcntl.h>
 #if defined(_WIN32)
+#include <windows.h>
 #include <io.h>
 #ifndef O_CLOEXEC
 #define O_CLOEXEC 0
 #endif
 #else
+#include <sys/file.h>
 #include <unistd.h>
+#if !defined(O_NOFOLLOW)
+#error "WAL ownership locking requires POSIX O_NOFOLLOW support"
+#endif
 #endif
 #include <sys/stat.h>
 
 namespace themis {
 
 namespace fs = std::filesystem;
+
+namespace {
+
+constexpr std::string_view kWalOwnershipLockFile = ".themis-wal.lock";
+
+std::string systemErrorText(int error_code) {
+    return std::system_category().message(error_code);
+}
+
+}  // namespace
+
+/**
+ * Process-lifetime OS lock for one WALStorage directory.
+ *
+ * The permanent lock pathname is opened without truncation and locked
+ * non-blockingly. The handle/descriptor is released only when its owning
+ * WALStorage object is destroyed.
+ */
+class WALStorage::DirectoryLock {
+public:
+    DirectoryLock(const DirectoryLock&) = delete;
+    DirectoryLock& operator=(const DirectoryLock&) = delete;
+
+#if defined(_WIN32)
+    DirectoryLock() = default;
+
+    ~DirectoryLock() {
+        close();
+    }
+
+    static std::unique_ptr<DirectoryLock> acquire(
+        const std::string& directory, std::string& error) {
+        // Allocate the RAII owner before acquiring the native handle. From the
+        // successful CreateFileW call onward, any throwing path allocation or
+        // inspection failure releases the handle through this owner.
+        auto owner = std::make_unique<DirectoryLock>();
+        const auto lock_path =
+            fs::path(directory) /
+            fs::path(std::string(kWalOwnershipLockFile));
+        const auto path = lock_path.string();
+        owner->handle_ = ::CreateFileW(
+            lock_path.native().c_str(),
+            GENERIC_READ | GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            nullptr,
+            OPEN_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
+            nullptr);
+        if (owner->handle_ == INVALID_HANDLE_VALUE) {
+            const DWORD open_error = ::GetLastError();
+            error = "cannot open WAL ownership lock '" + path + "': " +
+                    systemErrorText(static_cast<int>(open_error));
+            return nullptr;
+        }
+
+        BY_HANDLE_FILE_INFORMATION information{};
+        if (!::GetFileInformationByHandle(owner->handle_, &information)) {
+            const DWORD inspect_error = ::GetLastError();
+            error = "cannot inspect WAL ownership lock '" + path + "': " +
+                    systemErrorText(static_cast<int>(inspect_error));
+            return nullptr;
+        }
+        if (::GetFileType(owner->handle_) != FILE_TYPE_DISK ||
+            (information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ||
+            (information.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+            error = "WAL ownership lock is not a regular non-reparse file: " +
+                    path;
+            return nullptr;
+        }
+
+        OVERLAPPED region{};
+        if (!::LockFileEx(owner->handle_,
+                          LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+                          0, 1, 0, &region)) {
+            const DWORD lock_error = ::GetLastError();
+            error = "cannot exclusively lock WAL directory '" + directory +
+                    "': " +
+                    systemErrorText(static_cast<int>(lock_error));
+            return nullptr;
+        }
+        return owner;
+    }
+
+private:
+    void close() noexcept {
+        if (handle_ != INVALID_HANDLE_VALUE) {
+            ::CloseHandle(handle_);
+            handle_ = INVALID_HANDLE_VALUE;
+        }
+    }
+
+    HANDLE handle_{INVALID_HANDLE_VALUE};
+#else
+    DirectoryLock() = default;
+
+    ~DirectoryLock() {
+        close();
+    }
+
+    static std::unique_ptr<DirectoryLock> acquire(
+        const std::string& directory, std::string& error) {
+        // Allocate the RAII owner before acquiring the descriptor. From the
+        // successful open call onward, all throwing diagnostics are covered.
+        auto owner = std::make_unique<DirectoryLock>();
+        const auto path =
+            (fs::path(directory) /
+             fs::path(std::string(kWalOwnershipLockFile))).string();
+        do {
+            owner->fd_ = ::open(path.c_str(),
+                                O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW,
+                                0600);
+        } while (owner->fd_ < 0 && errno == EINTR);
+        if (owner->fd_ < 0) {
+            const int open_error = errno;
+            error = "cannot open WAL ownership lock '" + path + "': " +
+                    systemErrorText(open_error);
+            return nullptr;
+        }
+
+        struct stat info{};
+        if (::fstat(owner->fd_, &info) != 0) {
+            const int stat_error = errno;
+            error = "cannot inspect WAL ownership lock '" + path + "': " +
+                    systemErrorText(stat_error);
+            return nullptr;
+        }
+        if (!S_ISREG(info.st_mode)) {
+            error = "WAL ownership lock is not a regular file: " + path;
+            return nullptr;
+        }
+
+        int lock_result = -1;
+        do {
+            lock_result = ::flock(owner->fd_, LOCK_EX | LOCK_NB);
+        } while (lock_result != 0 && errno == EINTR);
+        if (lock_result != 0) {
+            const int lock_error = errno;
+            error = "cannot exclusively lock WAL directory '" + directory +
+                    "': " + systemErrorText(lock_error);
+            return nullptr;
+        }
+        return owner;
+    }
+
+private:
+    void close() noexcept {
+        if (fd_ >= 0) {
+            (void)::close(fd_);
+            fd_ = -1;
+        }
+    }
+
+    int fd_{-1};
+#endif
+};
 
 #if defined(_WIN32)
 using themis_ssize_t = std::ptrdiff_t;
@@ -128,6 +288,7 @@ using themis_ssize_t = ssize_t;
  * @return True when the operation succeeds.
  * @details Calls: std::getenv(), unsetenv().
  */
+#if defined(THEMIS_TEST_BUILD)
 static bool themis_test_flag_once(const char* name) {
     const char* value = std::getenv(name);
     if (value == nullptr || value[0] == '\0' ||
@@ -137,6 +298,7 @@ static bool themis_test_flag_once(const char* name) {
     ::unsetenv(name);
     return true;
 }
+#endif
 /**
  * @brief O_CLOEXEC ensures the WAL FD is not inherited by child processes and is automatically closed on exec — prevents FD leaks without explicit action.
  * @param[in] path Input parameter.
@@ -147,14 +309,18 @@ static bool themis_test_flag_once(const char* name) {
  */
 static int themis_open_fd(const char* path, int flags, int mode) {
     for (;;) {
+#if defined(THEMIS_TEST_BUILD)
         if (themis_test_flag_once("THEMIS_TEST_WAL_OPEN_EINTR_ONCE")) {
             errno = EINTR;
         } else {
+#endif
             int fd = ::open(path, flags | O_CLOEXEC, mode);
             if (fd >= 0 || errno != EINTR) {
                 return fd;
             }
+#if defined(THEMIS_TEST_BUILD)
         }
+#endif
     }
 }
 /**
@@ -192,17 +358,21 @@ static int themis_truncate_fd(int fd, uint64_t size) {
  */
 static int themis_fsync_fd(int fd) {
     for (;;) {
+#if defined(THEMIS_TEST_BUILD)
         if (themis_test_flag_once("THEMIS_TEST_WAL_FSYNC_EINTR_ONCE")) {
             errno = EINTR;
         } else if (themis_test_flag_once("THEMIS_TEST_WAL_FSYNC_FAIL_ONCE")) {
             errno = EIO;
             return -1;
         } else {
+#endif
             int rc = ::fsync(fd);
             if (rc == 0 || errno != EINTR) {
                 return rc;
             }
+#if defined(THEMIS_TEST_BUILD)
         }
+#endif
     }
 }
 /**
@@ -217,14 +387,18 @@ static themis_ssize_t themis_write_fd(int fd, const void* data, size_t len) {
     // no_timeout scanner alert: local WAL write — blocking POSIX write on local
     // storage; no network timeout applicable here.
     for (;;) {
+#if defined(THEMIS_TEST_BUILD)
         if (themis_test_flag_once("THEMIS_TEST_WAL_WRITE_EINTR_ONCE")) {
             errno = EINTR;
         } else {
+#endif
             themis_ssize_t rc = ::write(fd, data, len);
             if (rc >= 0 || errno != EINTR) {
                 return rc;
             }
+#if defined(THEMIS_TEST_BUILD)
         }
+#endif
     }
 }
 #endif
@@ -262,12 +436,16 @@ static bool themis_sync_wal_directory_metadata(const std::string& path,
         }
 
         int sync_result = 0;
+#if defined(THEMIS_TEST_BUILD)
         if (themis_test_flag_once("THEMIS_TEST_WAL_DIRECTORY_FSYNC_FAIL_ONCE")) {
             errno = EIO;
             sync_result = -1;
         } else {
+#endif
             sync_result = themis_fsync_fd(directory_fd);
+#if defined(THEMIS_TEST_BUILD)
         }
+#endif
         const int sync_error = errno;
         themis_close_fd(directory_fd);
         if (sync_result != 0) {
@@ -693,16 +871,53 @@ Result<void> WALStorage::openOrCreate(
                     "cannot create WAL directory: " + ec.message());
     }
 
+    // Ownership must be established before inspecting or mutating any WAL
+    // segment. OPEN/CREATE plus the immediate OS lock avoids a check-then-lock
+    // TOCTOU window, and the handle remains attached to this object.
+    std::string lock_error;
+    ownership_lock_ = DirectoryLock::acquire(config_.dir, lock_error);
+    if (!ownership_lock_) {
+        return fail(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                    RecoveryStatus::Failed, std::move(lock_error));
+    }
+
     // Collect existing segments sorted by ID.
     segments_.clear();
-    for (const auto& entry : fs::directory_iterator(config_.dir)) {
-        if (!entry.is_regular_file()) {
-          continue;
+    fs::directory_iterator directory(config_.dir, ec);
+    const fs::directory_iterator directory_end;
+    if (ec) {
+        return fail(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                    RecoveryStatus::Failed,
+                    "cannot enumerate WAL directory: " + ec.message());
+    }
+    for (; directory != directory_end; directory.increment(ec)) {
+        if (ec) {
+            return fail(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                        RecoveryStatus::Failed,
+                        "cannot advance WAL directory enumeration: " +
+                            ec.message());
         }
-        uint64_t sid = parseSegmentId(entry.path().filename().string());
+        const bool is_regular = directory->is_regular_file(ec);
+        if (ec) {
+            return fail(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                        RecoveryStatus::Failed,
+                        "cannot inspect WAL directory entry '" +
+                            directory->path().string() + "': " + ec.message());
+        }
+        if (!is_regular) {
+            continue;
+        }
+        uint64_t sid =
+            parseSegmentId(directory->path().filename().string());
         if (sid > 0) {
             segments_.push_back(sid);
         }
+    }
+    if (ec) {
+        return fail(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                    RecoveryStatus::Failed,
+                    "cannot advance WAL directory enumeration: " +
+                        ec.message());
     }
     std::sort(segments_.begin(), segments_.end());
     recovery_result.total_segments = static_cast<uint64_t>(segments_.size());

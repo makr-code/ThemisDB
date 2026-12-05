@@ -353,14 +353,18 @@ the other local levels select RocksDB read-committed behavior. Serializable
 predicate conflicts are an additional manager/`LockManager` check, not a
 storage-wide claim that every read path is predicate-locked.
 The optional `CrashRecoveryManager` writes a separate helper log, not the
-RocksDB WAL. Session lifecycle methods write begin/terminal entries but the
-inspected `src` tree has no caller of its `logOperation` method; direct
-`begin()` does not write those session records. The helper's `sync_on_write`
-uses stream flush, not an explicit fsync, and errors can be reported as a
-clean scan or successful recovery. Its in-flight scan also cannot distinguish
-reused manager IDs within a checkpoint epoch. These source observations do not
-establish that a particular deployment enables the helper or suffered loss;
-the [roadmap](ROADMAP.md) tracks safe recovery ownership and validation.
+RocksDB WAL. Its lifecycle methods now return checked publication status;
+BEGIN/OPERATION/COMMIT/ABORT failure leaves metrics and in-memory terminal
+state unadvanced. Synchronized writes use `FlushFileBuffers()` on Windows and
+`fsync()` on POSIX. Recovery undo failures and ABORT/CHECKPOINT publication
+failures remain explicit rather than success-shaped. Session lifecycle methods
+write begin/terminal entries but the inspected `src` tree has no caller of its
+`logOperation` method; direct `begin()` is legacy, unregistered, and does not
+write those session records or managed counters. The in-flight scan also cannot
+yet distinguish reused manager IDs within a checkpoint epoch. These source
+observations do not establish that a particular deployment enables the helper
+or eliminates crash-loss; the [roadmap](ROADMAP.md) tracks safe recovery
+ownership and validation.
 `putEntity` stages an entity before invoking secondary-index maintenance;
 if that maintenance fails, the method returns an error without explicitly
 rolling back the staged work or marking the transaction finished. Callers must

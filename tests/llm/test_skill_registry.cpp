@@ -304,8 +304,8 @@ TEST(SkillDelegationContextTest, RootIssuanceRequiresPolicyApproval) {
 TEST(SkillRegistryTest, DiscoversAndLoadsShippedSkillsAndReference) {
     constexpr const char* expected_names[] = {
         "aql-mutation-draft", "aql-plan-analysis", "aql-query-review",
-        "aql-read-query", "asset-impact-analysis", "evidence-answer",
-        "excerpt-knowledge-entity", "file-edit",
+        "aql-read-query", "asset-impact-analysis", "automl-artifact-inference",
+        "evidence-answer", "excerpt-knowledge-entity", "file-edit",
         "file-import-planning", "file-inspection", "graph-exploration",
         "hybrid-search-diagnostics", "log-analysis", "process-bpmn-mining",
         "rag-evaluation", "rag-retrieval", "similar-case-research", "themisdb-yaml-config",

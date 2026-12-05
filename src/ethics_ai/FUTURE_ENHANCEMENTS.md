@@ -27,6 +27,11 @@ Exact model backend not verifiable from final document text alone.
 - Expansion of deterministic reliability under multi-school and profile-edge pressure
 - Stricter benchmark-backed guardrails for decision and context hot paths
 
+Provider/consumer wiring is tracked as
+[WR-13](../PROVIDER_CONSUMER_WIRING_GAPS.md#issue-backlog). LDM helper paths,
+mirror school handling and legal/inference providers are not production-wired
+unless the plugin and discourse host explicitly inject and call them.
+
 ---
 
 ## Design Constraints

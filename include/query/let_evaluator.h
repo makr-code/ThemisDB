@@ -31,6 +31,17 @@ namespace query {
 class LetEvaluator {
 public:
     LetEvaluator() = default;
+    /**
+     * @brief Callback used to predict with a request-authorized immutable model version.
+     * @param model_id Opaque artifact ID.
+     * @param immutable_version Exact immutable version; aliases are not resolved.
+     * @param numeric_features Finite numeric features to evaluate.
+     * @return The prediction as JSON.
+     */
+    using AutoMLPredictor = std::function<nlohmann::json(
+        const std::string& model_id,
+        const std::string& immutable_version,
+        const nlohmann::json& numeric_features)>;
 
     /**
      * @brief Set Secondary Index Manager.
@@ -59,6 +70,15 @@ public:
      */
     void setCollectionAccessChecker(CollectionAccessChecker checker) {
         collection_access_checker_ = std::move(checker);
+    }
+
+    /**
+     * @brief Configure model inference for the lifetime of this evaluator.
+     * @param predictor Authorized request-scoped callback; empty disables inference.
+     * @note The evaluator does not resolve artifact identity or perform authorization.
+     */
+    void setAutoMLPredictor(AutoMLPredictor predictor) {
+        automl_predictor_ = std::move(predictor);
     }
 
     /**
@@ -111,6 +131,7 @@ private:
     themis::SecondaryIndexManager* secondary_idx_mgr_ = nullptr;
     themis::ProcessMining* process_mining_ = nullptr;
     CollectionAccessChecker collection_access_checker_;
+    AutoMLPredictor automl_predictor_;
 
     /**
      * @brief Helper: Evaluiert Field Access (z.

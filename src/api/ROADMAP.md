@@ -168,8 +168,9 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
   before `entity:collection:key`, while transactional reads use the
   transaction's namespaced `entity:` key and HTTP entity GET uses
   `rel:table:pk`. Two existing values can therefore yield different answers;
-  boolean storage reads also collapse errors into misses and can advance to
-  the second probe after a read failure. Inventory actual producers, stored
+  status-aware non-transactional reads stop on storage failures and report
+  corrupt entity payloads, but cross-surface reconciliation remains open.
+  Inventory actual producers, stored
   data and supported model/tenant semantics; agree canonical operation,
   conflict and migration behavior before changing paths. Do not introduce
   another compatibility fallback. Test real gRPC and HTTP paths with direct-
@@ -188,31 +189,36 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
   Any path advertised as CDC-captured must prove that only committed successful
   mutations publish events and that failed/rolled-back work publishes none;
   otherwise report CDC capture as unsupported for that operation.
-- [ ] **P0: Bind built-in gRPC document calls to verified application identity**
-  (Target: v2.5.0). `ThemisDBGrpcService` is constructed without
-  `AuthMiddleware`; document CRUD ignores `grpc::ServerContext`, and the proto
-  carries no trusted tenant/principal. TLS or optional client-certificate
-  verification does not map a peer to collection/tenant policy. Define a
-  trusted identity source and map it to principal, tenant and CRUD scopes
-  before any storage or transaction access. Client-supplied gRPC metadata may
-  not self-assert the identity. If the deployment intentionally exposes only a
-  network-restricted service, document that explicit boundary and keep
-  application-level authorization unavailable rather than implied.
+- [~] **P0: Bind built-in gRPC document calls to verified application identity**
+  (Target: v2.5.0). Document CRUD and batch now verify bearer static-token/JWT
+  identity with injected `AuthMiddleware`, enforce `data:read`/`data:write`,
+  reject duplicate credentials, and bind explicit transactions to the verified
+  tenant. Missing middleware fails closed. Client identity/tenant metadata and
+  TLS/mTLS alone never grant access. `main_server` passes the HTTP middleware;
+  full-host compilation/runtime qualification remains pending.
+  Real insecure loopback tests in `test_api_grpc_batch_transaction.cpp` passed
+  strict Windows Debug CTest for anonymous/spoofed/scope/tenant denials and
+  authorized indexed writes, rollback and tenant-isolated autocommit.
+  Remaining: full-host TLS/mTLS tests, collection/resource authorization and
+  transaction principal ownership; tenant reads without explicit transactions
+  currently return `FAILED_PRECONDITION`. No certificate-to-principal mapping
+  is implemented or implied.
   Acceptance: real enabled gRPC tests cover anonymous/insecure mode, TLS
   without client cert, verified mTLS peer with and without a mapped principal,
   tenant mismatch, read/write/delete scope mismatch and admin policy. Denials
   perform no RocksDB read/write, transaction staging, index mutation or CDC
   publication. Verify same-resource cross-transport behavior and status
   mapping after storage reopen; report the actual listen profile.
-- [ ] **P0: Honor gRPC conditional mutation and version contracts**
-  (Target: v2.5.0). `DeleteDocumentRequest.expected_version` declares
-  conditional deletion, but `DeleteDocument` does not inspect it. The
-  transactional update path also calls `putEntity` without checking
-  `create_if_missing`, and reports version 0. Direct create/update write the
-  document and `__ver/` counter separately, ignore counter-write failure,
-  and update the counter by an unsynchronized read/increment/write; create
-  resets it to 1. Direct delete removes only `collection/key`, while a
-  subsequent direct GET may find the separate `entity:` representation.
+- [~] **P0: Honor gRPC conditional mutation and version contracts**
+  (Target: v2.5.0). CRUD/batch mutations now use shared entity OCC transactions,
+  including adapter-owned autocommit. Update checks `create_if_missing` and
+  positive document versions; delete checks positive `expected_version`.
+  Stale CRUD versions return `ABORTED`; create rejects existing documents.
+  Mutation responses return shared versions instead of 0; separate direct
+  document/counter writes are removed. Real loopback stale update/delete and
+  authorized index persistence/removal after reopen passed focused Debug CTest.
+  Remaining: read-version reporting, old direct-key migration/conflicts,
+  concurrent writers, fault injection and delete/recreate qualification.
   Define atomic conditional mutation, version ownership, missing-key and
   transaction semantics with a migration for existing conflicting records.
   Fail explicit conditions on mismatch; do not claim atomicity from a

@@ -30,10 +30,30 @@ public:
         commit_count++;
         return true;
     }
+
+    bool onCommitFromCoordinator(
+        const std::string& transaction_id,
+        const std::string& coordinator_shard_id) override {
+        return !coordinator_shard_id.empty() && onCommit(transaction_id);
+    }
+
+    bool onCommitFromCoordinator(
+        const std::string& transaction_id,
+        const std::string& coordinator_shard_id,
+        int64_t commit_timestamp_ns) override {
+        return !coordinator_shard_id.empty() && commit_timestamp_ns > 0 &&
+               onCommit(transaction_id);
+    }
     
     bool onAbort([[maybe_unused]] const std::string& transaction_id) override {
         abort_count++;
         return true;
+    }
+
+    bool onAbortFromCoordinator(
+        const std::string& transaction_id,
+        const std::string& coordinator_shard_id) override {
+        return !coordinator_shard_id.empty() && onAbort(transaction_id);
     }
     
     ShardRPCServer::HealthInfo onHealthCheck() override {

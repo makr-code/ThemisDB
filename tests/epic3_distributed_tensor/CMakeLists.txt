@@ -26,7 +26,9 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/distributed_planner_test.cc")
             PRIVATE ${THEMIS_ROOT_DIR}/src/tensor/tensor_summary_types.cpp
         )
     endif()
-    list(APPEND _epic3_link_libs ${TEST_LIBS} GTest::gtest_main Threads::Threads)
+    # This suite uses GoogleTest only.  Do not link GMock on Windows:
+    # gmock.dll can maintain a different GoogleTest registry than gtest_main.dll.
+    list(APPEND _epic3_link_libs GTest::gtest GTest::gtest_main Threads::Threads)
     target_link_libraries(module_epic3_distributed_tensor_distributed_planner_test_focused
         PRIVATE ${_epic3_link_libs}
     )

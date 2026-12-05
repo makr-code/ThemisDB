@@ -12,6 +12,20 @@ Human_Author: "ThemisDB Team"
 
 Exact model backend not verifiable from final document text alone.
 
+---
+Author: "ThemisDB Contributors"
+Created: "2026-10-31"
+Last Updated: "2026-12-05"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+> Exact model backend not verifiable from final document text alone.
+
 # Execution Module Roadmap
 
 ## Current Status
@@ -21,6 +35,10 @@ central-queue pool. Source review confirms the primitives are constructed and
 torn down by `HttpServer` but not used by request execution. Server member
 comments still imply query execution/backpressure, and one integration-test
 name implies active work stealing; both overstate the current wiring. The
+request/subscriber wiring is tracked under
+[WR-07](../PROVIDER_CONSUMER_WIRING_GAPS.md#issue-backlog). A provider being
+constructed by `HttpServer` is not equivalent to a real query request path,
+in-flight cancellation or drain contract. The
 seven governance documents are present and their stale status claims have been
 corrected. No
 execution Doxygen XML is tracked in this checkout, and the 2026-12-01 local

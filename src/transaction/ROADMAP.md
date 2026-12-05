@@ -25,6 +25,12 @@ Source level: 1; SOT domain: module-behavior. Canonical references: current tran
 ## Current Status
 The source tree contains local transaction lifecycle, MVCC-backed operations, savepoints, distributed-coordination, saga, audit, and batching components. Release maturity/active-deployment claims are governed by the root roadmap and release evidence, not established by this source inventory.
 
+Cross-module transaction wiring gaps are listed centrally as
+[WR-04](../PROVIDER_CONSUMER_WIRING_GAPS.md#issue-backlog) (SAGA event
+production) and [WR-05](../PROVIDER_CONSUMER_WIRING_GAPS.md#issue-backlog)
+(history/conflict binding). These entries distinguish transaction APIs from
+proven host composition and durable audit recovery.
+
 ## In Progress
 
 - [ ] Align transaction journal ownership and recovery with the
@@ -286,8 +292,12 @@ The source tree contains local transaction lifecycle, MVCC-backed operations, sa
   mutation operation. `TransactionWalFailureTest.CommitWalFailureIsNotReportedAsSuccess`
   is intended to inject a real RocksDB WAL-append error during commit and
   assert a retained unknown decision with no success/abort publication; the
-  current revision has not been run and does not establish whether the entity
-  persisted. That case does not inject a prepared rollback failure.
+  current revision ran successfully in `TransactionFinalizationFocusedTests`
+  and verifies no entity persistence or terminal publication; this is evidence
+  for a real RocksDB WAL/commit fault under `WriteCommitted`, not a prepared
+  rollback fault or the `WritePrepared` policy. A prior `WritePrepared` fixture
+  reproduced a RocksDB internal invariant assertion during the move/WAL test,
+  so it remains outside the passing evidence.
   The rollback test then commits a new transaction against the same entity
   key, proving lock reacquisition, and verifies after close/reopen that the
   follow-up commit persists while a second rolled-back entity remains absent.
@@ -313,6 +323,28 @@ The source tree contains local transaction lifecycle, MVCC-backed operations, sa
   direct `begin()` remains unregistered; deterministic prepare-failure injection
   and race-detection evidence have not been established. Close/reopen verifies
   persisted data, not process-crash recovery or recovery-log durability.
+  The local CrashRecoveryManager now returns checked publication status for
+  BEGIN/OPERATION/COMMIT/ABORT and uses Windows FlushFileBuffers or POSIX fsync
+  for synchronized writes. Manager commit/abort publication gates terminal
+  counters and session completion on successful publication; failed publication
+  remains CleanupFailedOrUnknown. Direct `begin()` no longer increments
+  managed-session begun counters. Participant COMMIT-intent replay reconstructs
+  a prepared/in-doubt state when the PREPARE record is not present in that
+  replay view, and test inspection uses the PARTICIPANT_2PC WAL domain.
+  Runtime evidence: `TransactionProcessCrashRecoveryTests` passed 7/7 after
+  this correction, including participant restart and prepared/durable
+  decision matrices. `TransactionFinalizationFocusedTests` and
+  `TransactionManagerFocusedTests` also passed in the combined verification.
+  Remaining gaps are WAL open/stream fault injection, exact once durable
+  recovery of a failed undo, recovery metrics, and process-reopen verification
+  of the local helper WAL itself.
+  Verified on 2026-12-05: `TransactionProcessCrashRecoveryTests`,
+  `TransactionFinalizationFocusedTests`, `TransactionManagerFocusedTests`, and
+  the filtered live-HTTP `test_api_integration_server_FocusedTests` passed
+  together under Windows. These results prove process participant recovery,
+  terminal race/cleanup behavior, and live HTTP rollback; they do not replace
+  WAL stream-fault, fsync-failure, recovery partial-undo, or independent
+  process-reopen evidence for the helper log.
   Existing SAGA compensation still runs after an indeterminate commit, even
   though the commit may have persisted; its side-effect semantics need review.
   Recovery-record publication is best effort: the helper warns and returns
@@ -465,7 +497,7 @@ The source tree contains local transaction lifecycle, MVCC-backed operations, sa
   - Missing or malformed participant IDs/endpoints remain in-doubt instead of being skipped and falsely marked complete; the shared recovery report is not a universal gate for other coordinator implementations.
   - A configured participant WAL failure prevents a YES vote; WAL fsync timeout is a recovery error, not degraded success.
   - Replication replay aborts on invalid serialized entries; incomplete final tails remain the only recoverable malformed-record case at the shared storage layer.
-  - The registered subprocess harness covers coordinator decision boundaries, participant crashes before PREPARE/after durable PREPARE/during apply/after ACK, replica-WAL crashes across prepare/decision/commit boundaries, and a combined coordinator/participant/replica restart scenario. The new tests remain unbuilt and unexecuted; they provide WAL-process evidence, not network replication or storage-engine application proof.
+  - The registered subprocess harness covers coordinator decision boundaries, participant crashes before PREPARE/after durable PREPARE/during apply/after ACK, replica-WAL crashes across prepare/decision/commit boundaries, and a combined coordinator/participant/replica restart scenario. `TransactionProcessCrashRecoveryTests` passed 7/7 on Windows on 2026-12-05; this provides process/WAL evidence, not network replication or storage-engine application proof.
   - [!] CI evidence blocker: Build: Wave B Transaction run `41389381448` failed configure in phase2 and wave-a because `yaml-cpp`'s CMake config package was absent; the workflow package lists now include `libyaml-cpp-dev` in compile, smoke, full-suite, and chaos jobs. A successful rerun with artifacts is still required before publishing transaction evidence.
 - [~] Transaction hardening wave for distributed safety, timeout semantics, and recovery guarantees (Target: Q3 2026)
   - [x] `ITransactionCoordinator` interface declaration includes protocol identifiers (2PC, 3PC, SAGA, Percolator, Calvin); concrete implementation of every protocol is not implied — Issue #5374

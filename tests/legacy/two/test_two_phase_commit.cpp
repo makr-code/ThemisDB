@@ -60,7 +60,8 @@ protected:
                 locked_txns_.insert(txn_id);
                 return true;
             },
-            /*apply*/     [this](const std::string& txn_id, const nlohmann::json& ops, int64_t) -> bool {
+            /*apply*/     [this](const std::string&, const std::string& txn_id,
+                                 const nlohmann::json& ops, int64_t) -> bool {
                 std::lock_guard<std::mutex> lk(mu_);
                 applied_ops_[txn_id] = ops;
                 return true;

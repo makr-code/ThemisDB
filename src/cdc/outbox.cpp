@@ -10,6 +10,7 @@
 
 
 #include "cdc/outbox.h"
+#include "storage/rocksdb_wrapper.h"
 
 #include <chrono>
 #include <cstdio>
@@ -254,6 +255,80 @@ OutboxRecord &OutboxWriter::writeToOutbox(rocksdb::Transaction *txn, OutboxRecor
     return rec;
 }
 
+OutboxRecord &OutboxWriter::writeToOutbox(
+    RocksDBWrapper::TransactionWrapper& txn, OutboxRecord& rec) {
+    if (rec.key.empty()) {
+        throw error::invalidArgument(
+            "OutboxWriter::writeToOutbox: record key cannot be empty");
+    }
+
+    if (!txn.getForUpdate(SEQUENCE_KEY)) {
+        throw CDCException(
+            ErrorCode::DB_WRITE_FAILED,
+            ErrorSeverity::FAILURE,
+            "OutboxWriter: failed to reserve outbox sequence",
+            "version marker lock failed");
+    }
+
+    const auto current = txn.getChecked(SEQUENCE_KEY);
+    if (!current) {
+        throw CDCException(
+            ErrorCode::DB_READ_FAILED,
+            ErrorSeverity::FAILURE,
+            "OutboxWriter: failed to read outbox sequence",
+            current.error().message());
+    }
+
+    uint64_t next = 1;
+    if (current.value().has_value()) {
+        const auto& raw = *current.value();
+        std::string value(raw.begin(), raw.end());
+        try {
+            next = std::stoull(value) + 1;
+        } catch (...) {
+            throw CDCException(
+                ErrorCode::DB_OPERATION_FAILED,
+                ErrorSeverity::FAILURE,
+                "OutboxWriter: corrupt outbox sequence",
+                value);
+        }
+    }
+
+    rec.outbox_sequence = next;
+    rec.state = OutboxState::PENDING;
+    rec.relay_attempts = 0;
+    rec.published_at_ms = 0;
+    const auto now = std::chrono::system_clock::now();
+    rec.created_at_ms = static_cast<int64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            now.time_since_epoch()).count());
+
+    const std::string next_value = std::to_string(next);
+    std::vector<uint8_t> next_bytes(next_value.begin(), next_value.end());
+    if (!txn.put(SEQUENCE_KEY, next_bytes)) {
+        throw CDCException(
+            ErrorCode::DB_WRITE_FAILED,
+            ErrorSeverity::FAILURE,
+            "OutboxWriter: failed to persist outbox sequence",
+            "TransactionWrapper put failed");
+    }
+
+    const std::string serialized = rec.toJson().dump();
+    std::vector<uint8_t> outbox_bytes(serialized.begin(), serialized.end());
+    if (!txn.put(makeKey(next), outbox_bytes)) {
+        throw CDCException(
+            ErrorCode::DB_WRITE_FAILED,
+            ErrorSeverity::FAILURE,
+            "OutboxWriter: failed to stage outbox record",
+            "TransactionWrapper put failed");
+    }
+
+    THEMIS_DEBUG(
+        "OutboxWriter: staged record seq={} key={} in application transaction",
+        next, rec.key);
+    return rec;
+}
+
 // ============================================================
 // OutboxRelay helpers
 // ============================================================
@@ -281,7 +356,7 @@ std::string OutboxRelay::makeKey(uint64_t seq) const {
  * @param[in] rec Input parameter.
  * @details Calls: makeKey(), toJson(), dump(), Put(), ok(), THEMIS_WARN(), ToString().
  */
-void OutboxRelay::updateRecord(const OutboxRecord &rec) {
+bool OutboxRelay::updateRecord(const OutboxRecord &rec) {
     std::string db_key     = makeKey(rec.outbox_sequence);
     std::string serialised = rec.toJson().dump();
 
@@ -294,7 +369,9 @@ void OutboxRelay::updateRecord(const OutboxRecord &rec) {
     }
     if (!s.ok()) {
         THEMIS_WARN("OutboxRelay: failed to update record seq={}: {}", rec.outbox_sequence, s.ToString());
+        return false;
     }
+    return true;
 }
 
 std::vector<OutboxRecord> OutboxRelay::scanRecords(size_t limit, OutboxState filter_state, bool all_states) const {
@@ -380,7 +457,15 @@ size_t OutboxRelay::relayOnce() {
             rec.published_at_ms = static_cast<int64_t>(
                 std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count());
 
-            updateRecord(rec);
+            if (!updateRecord(rec)) {
+                rec.state = OutboxState::PENDING;
+                rec.published_at_ms = 0;
+                rec.failure_reason = "failed to persist PUBLISHED outbox state";
+                (void)updateRecord(rec);
+                THEMIS_ERROR("OutboxRelay: Changefeed event seq was appended but outbox state publication failed for seq={}",
+                             rec.outbox_sequence);
+                continue;
+            }
             ++published;
             total_relayed_.fetch_add(1, std::memory_order_relaxed);
 

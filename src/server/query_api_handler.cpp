@@ -39,6 +39,8 @@
 #include "query/aql_parser.h"
 #include "query/aql_translator.h"
 #include "query/query_resource_limits.h"
+#include "analytics/automl.h"
+#include "analytics/model_artifact_store.h"
 #include "llm/llm_interaction_store.h"
 #include "prompt_engineering/prompt_manager.h"
 #include "cache/semantic_cache.h"
@@ -58,9 +60,12 @@
 #include <queue>
 #include <ctime>
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
+#include <limits>
 #include <ostream>
 #include <streambuf>
 
@@ -72,6 +77,82 @@ using json = nlohmann::json;
 namespace {
 
 struct ResponseSizeLimitExceeded {};
+
+constexpr uint64_t kMaxAqlAutoMLArtifactBytes = 10ull * 1024ull * 1024ull;
+constexpr std::string_view kAutoMLArtifactReadScope = "analytics:artifacts:read";
+
+struct AutoMLQueryUsage {
+    bool found{false};
+    bool valid{true};
+    size_t call_count{0};
+    std::string model_id;
+    std::string immutable_version;
+};
+
+void inspectAutoMLCalls(const nlohmann::json& node, AutoMLQueryUsage& usage) {
+    if (node.is_object()) {
+        if (node.value("type", std::string{}) == "function_call") {
+            auto function_name = node.value("name", std::string{});
+            std::transform(function_name.begin(), function_name.end(),
+                function_name.begin(), [](unsigned char ch) {
+                    return static_cast<char>(std::toupper(ch));
+                });
+            if (function_name == "AUTOML_PREDICT") {
+                usage.found = true;
+                ++usage.call_count;
+                const auto arguments = node.find("arguments");
+                if (arguments == node.end() || !arguments->is_array() ||
+                    arguments->size() != 3 ||
+                    !(*arguments)[0].is_object() ||
+                    (*arguments)[0].value("type", std::string{}) != "literal" ||
+                    !(*arguments)[0].contains("value") ||
+                    !(*arguments)[0]["value"].is_string() ||
+                    !(*arguments)[1].is_object() ||
+                    (*arguments)[1].value("type", std::string{}) != "literal" ||
+                    !(*arguments)[1].contains("value") ||
+                    !(*arguments)[1]["value"].is_string()) {
+                    usage.valid = false;
+                } else {
+                    const auto model_id = (*arguments)[0]["value"].get<std::string>();
+                    const auto version = (*arguments)[1]["value"].get<std::string>();
+                    if ((!usage.model_id.empty() &&
+                         (usage.model_id != model_id ||
+                          usage.immutable_version != version)) ||
+                        model_id.empty() || version.empty()) {
+                        usage.valid = false;
+                    } else {
+                        usage.model_id = model_id;
+                        usage.immutable_version = version;
+                    }
+                }
+            }
+        }
+        for (const auto& [key, value] : node.items()) {
+            (void)key;
+            inspectAutoMLCalls(value, usage);
+        }
+    } else if (node.is_array()) {
+        for (const auto& value : node) {
+            inspectAutoMLCalls(value, usage);
+        }
+    }
+}
+
+AutoMLQueryUsage inspectAutoMLQuery(const themis::query::Query& query) {
+    AutoMLQueryUsage usage;
+    for (const auto& let : query.let_nodes) {
+        if (let.expression) {
+            inspectAutoMLCalls(let.expression->toJSON(), usage);
+        }
+    }
+    AutoMLQueryUsage all_query_calls;
+    inspectAutoMLCalls(query.toJSON(), all_query_calls);
+    usage.found = usage.found || all_query_calls.found;
+    if (all_query_calls.call_count != usage.call_count) {
+        usage.valid = false;
+    }
+    return usage;
+}
 
 class BoundedResponseBuffer final : public std::streambuf {
 public:
@@ -1100,6 +1181,160 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                     }
                 }
             }
+        }
+
+        themis::query::QueryEngine::AutoMLPredictor automl_predictor;
+        const auto automl_usage = *parse_result
+            ? inspectAutoMLQuery(**parse_result)
+            : AutoMLQueryUsage{};
+        if (automl_usage.found) {
+            if (!automl_usage.valid) {
+                span.setStatus(false, "AUTOML_PREDICT placement or arguments are unsupported");
+                return makeErrorResponse(http::status::bad_request,
+                    "AUTOML_PREDICT is supported only in LET expressions with literal "
+                    "model_id and immutable_version values, and all calls must pin the "
+                    "same artifact", req);
+            }
+            if ((*parse_result)->for_nodes.size() != 1) {
+                span.setStatus(false, "AQL AutoML inference requires one FOR collection");
+                return makeErrorResponse(http::status::bad_request,
+                    "AUTOML_PREDICT currently requires a single-FOR AQL query", req);
+            }
+            if (!auth_ || !auth_->isEnabled()) {
+                span.setStatus(false, "AQL AutoML inference requires authentication");
+                return makeErrorResponse(http::status::service_unavailable,
+                    "AQL AutoML inference requires configured authentication", req);
+            }
+            if (full_scan_entry_limit_ == 0) {
+                span.setStatus(false, "AQL AutoML inference requires a configured scan limit");
+                return makeErrorResponse(http::status::service_unavailable,
+                    "AQL AutoML inference requires server.aql_full_scan_entry_limit > 0", req);
+            }
+
+            const auto auth_header = req[http::field::authorization];
+            const auto token = auth_header.empty()
+                ? std::optional<std::string>{}
+                : themis::AuthMiddleware::extractBearerToken(
+                    std::string_view(auth_header.data(), auth_header.size()));
+            if (!token) {
+                span.setStatus(false, "AQL AutoML inference authentication missing");
+                return makeErrorResponse(http::status::unauthorized,
+                    "Authentication required for AQL AutoML inference", req);
+            }
+
+            const auto artifact_authorization =
+                auth_->authorize(*token, kAutoMLArtifactReadScope);
+            if (!artifact_authorization.authorized) {
+                span.setStatus(false, "AQL AutoML artifact read scope denied");
+                return makeErrorResponse(
+                    static_cast<http::status>(artifact_authorization.httpStatus()),
+                    "AQL AutoML inference requires analytics:artifacts:read", req);
+            }
+            if (tenant_id_.empty() || artifact_authorization.tenant_id.empty() ||
+                artifact_authorization.tenant_id != tenant_id_ ||
+                artifact_authorization.tenant_id != aql_auth_context.tenant_id) {
+                span.setStatus(false, "AQL AutoML inference tenant authorization mismatch");
+                return makeErrorResponse(http::status::forbidden,
+                    "AQL AutoML inference requires the authenticated database tenant", req);
+            }
+
+            const themisdb::analytics::ModelArtifactIdentity identity{
+                artifact_authorization.tenant_id, "automl",
+                automl_usage.model_id, automl_usage.immutable_version};
+            themisdb::analytics::ModelArtifactStore store(
+                storage_, kMaxAqlAutoMLArtifactBytes, 1);
+            const auto read = store.get(identity, kMaxAqlAutoMLArtifactBytes);
+            if (read.status !=
+                    themisdb::analytics::ModelArtifactStore::ReadStatus::Found ||
+                !read.artifact) {
+                auto status = http::status::internal_server_error;
+                switch (read.status) {
+                    case themisdb::analytics::ModelArtifactStore::ReadStatus::NotFound:
+                        status = http::status::not_found;
+                        break;
+                    case themisdb::analytics::ModelArtifactStore::ReadStatus::Tombstoned:
+                        status = http::status::gone;
+                        break;
+                    case themisdb::analytics::ModelArtifactStore::ReadStatus::TooLarge:
+                        status = http::status::payload_too_large;
+                        break;
+                    case themisdb::analytics::ModelArtifactStore::ReadStatus::InvalidInput:
+                        status = http::status::bad_request;
+                        break;
+                    case themisdb::analytics::ModelArtifactStore::ReadStatus::Corrupt:
+                    case themisdb::analytics::ModelArtifactStore::ReadStatus::StorageError:
+                        status = http::status::internal_server_error;
+                        break;
+                    case themisdb::analytics::ModelArtifactStore::ReadStatus::Found:
+                        break;
+                }
+                span.setStatus(false, "Pinned AutoML artifact read failed");
+                return makeErrorResponse(status,
+                    "Pinned AutoML artifact version is unavailable or invalid", req);
+            }
+
+            std::shared_ptr<const themisdb::analytics::AutoMLModel> inference_model;
+            try {
+                const std::string serialized_model(
+                    read.artifact->payload.begin(), read.artifact->payload.end());
+                auto decoded_model =
+                    themisdb::analytics::AutoMLModel::deserialize(serialized_model);
+                if (!decoded_model.isTrained()) {
+                    return makeErrorResponse(http::status::unprocessable_entity,
+                        "Pinned AutoML artifact is not inference-ready", req);
+                }
+                inference_model =
+                    std::make_shared<themisdb::analytics::AutoMLModel>(
+                        std::move(decoded_model));
+            } catch (const std::exception&) {
+                span.setStatus(false, "Pinned AutoML artifact deserialization failed");
+                return makeErrorResponse(http::status::internal_server_error,
+                    "Pinned AutoML artifact is invalid", req);
+            }
+
+            automl_predictor =
+                [expected_model_id = automl_usage.model_id,
+                 expected_version = automl_usage.immutable_version,
+                 inference_model = std::move(inference_model)](
+                    const std::string& model_id,
+                    const std::string& immutable_version,
+                    const nlohmann::json& features) -> nlohmann::json {
+                    if (model_id != expected_model_id ||
+                        immutable_version != expected_version) {
+                        throw std::runtime_error(
+                            "AUTOML_PREDICT identity differs from the request-pinned artifact");
+                    }
+                    if (!features.is_object()) {
+                        throw std::runtime_error(
+                            "AUTOML_PREDICT features must be a numeric object");
+                    }
+
+                    themisdb::analytics::DataPoint point;
+                    for (const auto& [name, value] : features.items()) {
+                        if (value.is_number_unsigned()) {
+                            const auto number = value.get<uint64_t>();
+                            if (number > static_cast<uint64_t>(
+                                    std::numeric_limits<int64_t>::max())) {
+                                throw std::runtime_error(
+                                    "AUTOML_PREDICT integer feature is out of range");
+                            }
+                            point.set(name, static_cast<int64_t>(number));
+                        } else if (value.is_number_integer()) {
+                            point.set(name, value.get<int64_t>());
+                        } else if (value.is_number_float()) {
+                            const double number = value.get<double>();
+                            if (!std::isfinite(number)) {
+                                throw std::runtime_error(
+                                    "AUTOML_PREDICT features must be finite numbers");
+                            }
+                            point.set(name, number);
+                        } else {
+                            throw std::runtime_error(
+                                "AUTOML_PREDICT features must contain only numbers");
+                        }
+                    }
+                    return inference_model->predictOne(point);
+                };
         }
 
         // EARLY: Join-Erkennung vor Translation (Translator unterstützt keine Field==Field Prädikate)
@@ -3037,15 +3272,23 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                 if (stats_collector) {
                   engine.setStatisticsCollector(stats_collector);
                 }
+                query::StopReason join_stop_reason = query::StopReason::None;
                 auto res = engine.executeJoin(
                     jq.for_nodes,
                     jq.filters,
                     jq.let_nodes,
                     jq.return_node,
                     jq.sort,
-                    jq.limit
+                    jq.limit,
+                    query_request,
+                    &join_stop_reason,
+                    nullptr,
+                    std::move(automl_predictor)
                 );
                 
+                if (join_stop_reason != query::StopReason::None) {
+                    return joinEngineStopResponse(join_stop_reason);
+                }
                 if (!res.has_value()) {
                     joinSpan.setStatus(false, res.error().message());
                     span.setStatus(false, "JOIN execution failed");

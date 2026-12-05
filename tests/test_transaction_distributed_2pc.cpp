@@ -63,7 +63,7 @@ public:
         return policy_ == Policy::ALWAYS_COMMIT;
     }
 
-    void onCommit(const std::string& txn_id) override {
+    void onCommit(const std::string& txn_id, int64_t) override {
         std::lock_guard<std::mutex> lk(mu_);
         last_commit_txn_ = txn_id;
         ++commit_count_;
@@ -391,7 +391,7 @@ TEST_F(DistributedTxnManagerTest, PrepareTimeoutAbortsTransaction) {
             std::this_thread::sleep_for(500ms);
             return true;
         }
-        void onCommit(const std::string&) override {}
+        void onCommit(const std::string&, int64_t) override {}
         void onAbort(const std::string&) override {}
     } slow;
 
@@ -642,7 +642,7 @@ TEST_F(DistributedTxnManagerTest, AffectedKeysForwardedToPrepare) {
             received_keys = keys;
             return true;
         }
-        void onCommit(const std::string&) override {}
+        void onCommit(const std::string&, int64_t) override {}
         void onAbort(const std::string&) override {}
         std::set<std::string> received_keys;
     } capture;
@@ -1151,7 +1151,8 @@ TEST_F(DistributedTxnManagerTest, Stub279_RemoteAbortUsesConfiguredPhase2Dispatc
             const std::string& /*txn_id*/,
             const std::string& node_id,
             const std::string& endpoint,
-            bool do_commit) {
+            bool do_commit,
+            std::optional<int64_t>) {
             ++dispatch_calls;
             EXPECT_EQ(node_id, "remote-node");
             EXPECT_EQ(endpoint, "remote-node:9090");
@@ -1188,7 +1189,8 @@ TEST_F(DistributedTxnManagerTest, Stub279_RemoteCommitUsesConfiguredPhase2Dispat
             const std::string& /*txn_id*/,
             const std::string& node_id,
             const std::string& endpoint,
-            bool do_commit) {
+            bool do_commit,
+            std::optional<int64_t>) {
             ++dispatch_calls;
             EXPECT_EQ(node_id, "remote-node");
             EXPECT_EQ(endpoint, "remote-node:9090");
@@ -1239,7 +1241,8 @@ TEST_F(DistributedTxnManagerTest, Stub279_Phase1RpcFnYesVoteAllowsCommit) {
             const std::string& /*txn_id*/,
             const std::string& /*node_id*/,
             const std::string& /*endpoint*/,
-            bool do_commit) {
+            bool do_commit,
+            std::optional<int64_t>) {
         ++p2_calls;
         return do_commit;  // echo back success
     };
@@ -1281,7 +1284,8 @@ TEST_F(DistributedTxnManagerTest, Stub279_Phase1RpcFnNoVoteAbortsTransaction) {
             const std::string& /*txn_id*/,
             const std::string& /*node_id*/,
             const std::string& /*endpoint*/,
-            bool /*do_commit*/) {
+            bool /*do_commit*/,
+            std::optional<int64_t>) {
         ++p2_calls;
         return true;
     };
@@ -1316,7 +1320,8 @@ TEST_F(DistributedTxnManagerTest, Stub279_Phase1RpcFnExceptionIsAbortVote) {
     };
     cfg.remote_phase2_dispatch = [](
             const std::string& /*txn_id*/, const std::string& /*node_id*/,
-            const std::string& /*endpoint*/, bool /*do_commit*/) {
+            const std::string& /*endpoint*/, bool /*do_commit*/,
+            std::optional<int64_t>) {
         return true;
     };
 
@@ -1350,7 +1355,8 @@ TEST_F(DistributedTxnManagerTest, Stub279_RemotePhase1DispatchCommit) {
             const std::string& /*txn_id*/,
             const std::string& /*node_id*/,
             const std::string& /*endpoint*/,
-            bool do_commit) {
+            bool do_commit,
+            std::optional<int64_t>) {
         ++p2_calls;
         return do_commit;
     };
@@ -1388,7 +1394,8 @@ TEST_F(DistributedTxnManagerTest, Stub279_PureRemoteTransactionSucceedsWithPhase
             const std::string& /*txn_id*/,
             const std::string& /*node_id*/,
             const std::string& /*endpoint*/,
-            bool do_commit) {
+            bool do_commit,
+            std::optional<int64_t>) {
         if (do_commit) {
           ++commit_calls;
         }
@@ -1422,7 +1429,8 @@ TEST_F(DistributedTxnManagerTest, Stub279_StaticPhase1FnCommit) {
     cfg.default_txn_timeout = 60s;
     cfg.remote_phase2_dispatch = [](
             const std::string& /*txn_id*/, const std::string& /*node_id*/,
-            const std::string& /*endpoint*/, bool do_commit) {
+            const std::string& /*endpoint*/, bool do_commit,
+            std::optional<int64_t>) {
         return do_commit;
     };
 
@@ -1470,7 +1478,8 @@ TEST_F(DistributedTxnManagerTest, DTM3_LivenessBridgeInstanceReturnsTrue) {
     cfg.phase1_rpc_fn = [](const std::string&, const std::string&,
                             const std::set<std::string>&) { return true; };
     cfg.remote_phase2_dispatch = [](const std::string&, const std::string&,
-                                     const std::string&, bool) { return true; };
+                                     const std::string&, bool,
+                                     std::optional<int64_t>) { return true; };
 
     DistributedTransactionManager mgr2("coord-liveness-true", cfg);
     const auto tid = mgr2.beginDistributed({

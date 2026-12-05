@@ -88,14 +88,31 @@ host registration/call site was found for this helper. The separate gRPC
 construction supplies no `IQueryEngine`, so AQL methods return `UNIMPLEMENTED`.
 See the [server API contract](../server/API.md#index-ddl-provider-boundary-across-transports).
 
-HTTP `QueryApiHandler` also creates local `QueryEngine` instances for
-structured and AQL queries without installing
-`setCollectionAccessChecker()`. Its ingress routes require `data:read`, but
-that route scope does not bind the query's selected collection to an access
-policy; SSE delegates to the same AQL handler. HTTP RAG retrieval is the
-contrasting consumer: it authorizes the requested collection and installs a
-matching checker. The server roadmap tracks the missing cross-route
-authorization contract and E2E evidence.
+HTTP `QueryApiHandler` creates local `QueryEngine` instances for structured
+and AQL queries without installing `setCollectionAccessChecker()`. The
+handler separately calls `requireTenantAndCollectionAccess()` for the
+structured table or each parsed AQL `FOR` collection before execution; the
+route's `data:read` scope alone is not the resource authorization. Direct
+`QueryEngine` consumers do not inherit that handler check. HTTP RAG retrieval
+uses a separate resource-bound path and installs a matching checker.
+
+The authenticated HTTP AQL single-`FOR` `LET` path can additionally receive an
+`AUTOML_PREDICT(model_id, immutable_version, numeric_features_object)` provider
+as an argument to that request's `executeJoin()` call. The provider is copied
+into the per-evaluation `FunctionContext`; it is not stored on `QueryEngine` or
+in the global function registry. The server authorizes
+`analytics:artifacts:read` and resolves the tenant from the verified token
+before enabling the provider. It reads only the exact `automl` artifact
+identity through `ModelArtifactStore`, then deserializes the store-verified
+bytes and calls `AutoMLModel::predictOne()`. HTTP queries must use literal
+model/version strings and can pin only one identity; the verified model is
+retained only for that request. The query function has no ambient auth, tenant
+argument, latest-version fallback, or write operation. This capability is
+specific to the authenticated HTTP route; MCP is explicitly not wired to it.
+The HTTP route requires a nonzero configured full-scan entry budget, and the
+single-FOR join scan enforces that budget before evaluating per-row LETs.
+Inference LET failures discard the query's full result set instead of
+silently skipping the affected row.
 
 The HTTP-hosted MCP dispatcher carries the authenticated principal for
 operation-guard and approval handling, but `McpServer::attachDatabase()` does

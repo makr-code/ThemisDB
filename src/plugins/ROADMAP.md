@@ -32,6 +32,11 @@ catalog API, RPC registration, and optional WASM loading. This inventory does
 not prove that every declared header interface has runtime/build wiring, nor
 that a build or test passed.
 
+Cross-module plugin/trust lifecycle wiring is tracked as
+[WR-15](../PROVIDER_CONSUMER_WIRING_GAPS.md#issue-backlog). Manifest,
+explicit-path, OCI/catalog, WASM and AdapterRegistry paths retain distinct
+publisher, authorization, isolation and lifetime contracts.
+
 The largest gaps are consistency of artifact/publisher policy across load paths,
 the native in-process trust boundary, operational ownership of durable audit
 retention, reproducible end-to-end performance evidence, and an enforced

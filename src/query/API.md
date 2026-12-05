@@ -52,6 +52,25 @@ This page is for callers and maintainers integrating the AQL parser and query ex
   `RequestContext` layout changed; rebuild dependent binaries together.
 - `QueryResourceGuard` counts attempted rows and caller-reported row-byte estimates. Its counters saturate on `size_t` overflow; timeout takes precedence over row-count and byte-limit violations. The byte limit is not a measurement of actual or peak heap usage, and the guard only bounds work when callers check it before materializing each row.
 - Process-mining functions are evaluated in AQL `LET` expressions with a query-local `ProcessMining` engine when the `QueryEngine` has a RocksDB backend. Collection-reading functions use the query's collection-access policy; an unavailable engine, denied collection, or mining failure returns an explicit function error rather than a placeholder result.
+- `AUTOML_PREDICT(model_id, immutable_version, numeric_features_object)` is a
+  read-only function for authenticated HTTP AQL single-`FOR` `LET` expressions. The query
+  layer only dispatches through a request-scoped provider; without one the
+  function fails closed. In HTTP AQL, `model_id` and `immutable_version` must
+  be string literals, and one query may pin only one artifact identity. The
+  function is accepted only in `LET` expressions; any failed inference
+  evaluation discards the query's result set rather than silently skipping a
+  row. The HTTP provider requires
+  `analytics:artifacts:read`, derives tenant solely from the verified token,
+  reads artifact kind `automl` at the exact supplied immutable version through
+  `ModelArtifactStore::get()`, and deserializes only its SHA-256-verified bytes.
+  The feature argument must be an object of finite numeric values. Its output
+  is `AutoMLModel::predictOne()`'s string result. There is no tenant argument,
+  latest-version lookup, upload, deletion, training, alias mutation, or MCP
+  integration. The verified model is request-scoped; artifact bytes are capped
+  at 10 MiB, and HTTP query input remains bounded by the server's configured
+  request-body limit. HTTP inference is unavailable unless
+  `server.aql_full_scan_entry_limit` is configured above zero; the AQL scan
+  stops with a resource-exhausted error when that entry budget is exceeded.
 
 ## Mutation execution status
 

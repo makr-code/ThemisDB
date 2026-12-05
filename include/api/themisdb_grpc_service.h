@@ -24,6 +24,7 @@
 namespace themis {
 class RocksDBWrapper;
 class TransactionManager;
+class AuthMiddleware;
 } // namespace themis
 
 // Interface forward declarations (always available without proto stubs)
@@ -40,16 +41,36 @@ class ThemisDBGrpcService {
 public:
     using ServiceFn = std::function<void*()>;
 
+    /**
+     * @brief Construct the built-in document adapter with shared authentication.
+     * @param db Shared storage owner.
+     * @param txn_mgr Shared transaction manager; required for mutations.
+     * @param auth Shared application credential validator; null denies document calls.
+     * @note Only provider-verified bearer credentials grant access; TLS peer
+     *       certificates and client identity/tenant metadata never grant scopes.
+     */
     ThemisDBGrpcService(
         std::shared_ptr<RocksDBWrapper>     db,
-        std::shared_ptr<TransactionManager> txn_mgr
+        std::shared_ptr<TransactionManager> txn_mgr,
+        std::shared_ptr<AuthMiddleware> auth = {}
     );
 
+    /**
+     * @brief Construct the document and query adapter.
+     * @param db Shared storage owner.
+     * @param txn_mgr Shared transaction manager; required for mutations.
+     * @param aql_engine Shared query engine, optionally absent.
+     * @param vector_index Shared vector index, optionally absent.
+     * @param auth Shared application validator; null denies document calls.
+     * @note Configure dependencies before publishing service(); query/search
+     *       authorization is outside the document adapter's scope.
+     */
     ThemisDBGrpcService(
         std::shared_ptr<RocksDBWrapper>          db,
         std::shared_ptr<TransactionManager>      txn_mgr,
         std::shared_ptr<themis::IQueryEngine>    aql_engine,
-        std::shared_ptr<themis::IVectorIndex>    vector_index
+        std::shared_ptr<themis::IVectorIndex>    vector_index,
+        std::shared_ptr<AuthMiddleware> auth = {}
     );
 
     ~ThemisDBGrpcService();
@@ -77,6 +98,7 @@ public:
 private:
     std::shared_ptr<RocksDBWrapper>             db_;
     std::shared_ptr<TransactionManager>         txn_mgr_;
+    std::shared_ptr<AuthMiddleware>             auth_;
     std::shared_ptr<themis::IQueryEngine>       aql_engine_;
     std::shared_ptr<themis::IVectorIndex>       vector_index_;
 

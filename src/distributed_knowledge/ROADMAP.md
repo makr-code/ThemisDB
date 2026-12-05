@@ -34,6 +34,11 @@ module target, which root CMake registers inside
 enterprise-plugin setting. Source inclusion does not establish host wiring
 or successful build/test evidence.
 
+Production merger, feedback, federation and distillation injection is tracked
+as [WR-12](../PROVIDER_CONSUMER_WIRING_GAPS.md#issue-backlog). A host setter
+or callback contract must establish lifetime, authorization, transport, retry
+and partial-outcome behavior before runtime activation.
+
 Evidence reconciliation (2026-11-19):
 - The module has five implementation surfaces in the library target; no live graph synchronization implementation is present.
 - Current test-source inventory: 110 GoogleTest declarations across 9 translation units; this is static source evidence, not proof that tests were built or run.

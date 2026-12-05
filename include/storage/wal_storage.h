@@ -69,6 +69,29 @@ namespace themis {
  *          segment now fails closed without truncation; operators must preserve
  *          the segment and follow the approved recovery/restore procedure.
  *
+ * ## Directory ownership
+ *
+ * A `WALStorage` instance exclusively owns its configured directory for its
+ * complete lifetime. `open()` atomically creates or opens a permanent
+ * `.themis-wal.lock` file and takes a non-blocking OS lock before enumerating,
+ * recovering, truncating, quarantining, or creating segment files. Another
+ * open in the same process or another process fails closed until the owning
+ * object is destroyed. The lock file is never truncated, renamed, or deleted.
+ *
+ * This is cooperative-writer fencing: it does not stop software that bypasses
+ * `WALStorage` or intentionally modifies the lock/segments. It does not encode
+ * a persistent logical stream identity, provide a generation/anchor for
+ * migration, or make independent `WALStorage` directories one shared WAL.
+ * Existing binaries that predate this lock contract do not participate in
+ * ownership checks. A mixed old/new writer deployment therefore requires
+ * external fencing or an offline cutover and must not be treated as a safe
+ * rolling-upgrade path. While ownership is held, the lock file and containing
+ * directory must not be deleted, renamed, or replaced.
+ * A filesystem that does not implement the required POSIX advisory-lock or
+ * Windows byte-range-lock semantics is not a supported ownership backend.
+ * POSIX additionally requires `O_NOFOLLOW`; Windows rejects reparse-point
+ * lock files rather than following a symlink.
+ *
  * ## Log rotation
  *
  * When the active log file exceeds @c rotation_threshold_bytes, a new log
@@ -214,7 +237,9 @@ public:
      *                        populated on success and returned failures.
      * @return Result<std::unique_ptr<WALStorage>> on success, Error on failure.
      *         Corrupt records, recovery timeouts, I/O errors, or a callback
-     *         that aborts replay are reported as errors. A physically
+     *         that aborts replay are reported as errors. Directory ownership
+     *         conflicts (including another open in the same process) also
+     *         report an error. A physically
      *         incomplete final v2 header is truncated only when its available
      *         bytes match the v2 magic prefix; an incomplete v2 body/boundary
      *         is truncatable only after its full header checksum validates.
@@ -414,6 +439,8 @@ public:
     static uint64_t parseSegmentId(const std::string& filename);
 
 private:
+    class DirectoryLock;
+
     explicit WALStorage(const Config& cfg);
 
     Result<void> openOrCreate(RecoveryCallback& on_recover,
@@ -449,6 +476,10 @@ private:
 
     // Track segment IDs present on disk for cleanup
     std::vector<uint64_t> segments_;
+
+    // Held from successful directory acquisition until the storage object is
+    // destroyed, including during recovery, segment close, and unwind.
+    std::unique_ptr<DirectoryLock> ownership_lock_;
 };
 
 } // namespace themis

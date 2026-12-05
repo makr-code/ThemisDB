@@ -378,9 +378,11 @@ TEST(DIS10ConcurrentSerializability, ConcurrentConflictingTransactionsHaveSerial
                 return true;
             };
         ApplyOperationsCallback apply =
-            [&, model, shard_id](const std::string& transaction_id,
+            [&, model, shard_id](const std::string& coordinator_id,
+                                 const std::string& transaction_id,
                                  const nlohmann::json& operations,
                                  int64_t) {
+                EXPECT_EQ(coordinator_id, "coord-serializability");
                 std::lock_guard<std::mutex> lock(model->values_mutex);
                 for (const auto& operation : operations) {
                     if (operation.value("type", std::string{}) == "write") {
@@ -410,6 +412,21 @@ TEST(DIS10ConcurrentSerializability, ConcurrentConflictingTransactionsHaveSerial
     coordinator_config.fencing_token_provider =
         [](const std::string& shard_id) -> std::optional<EpochToken> {
             return makeToken(shard_id, "coord-serializability");
+        };
+    coordinator_config.commit_timestamp_provider =
+        [](const std::string& transaction_id) -> std::optional<int64_t> {
+            const auto separator = transaction_id.rfind('-');
+            if (separator == std::string::npos) {
+                return std::nullopt;
+            }
+            std::size_t consumed = 0;
+            const auto rank = std::stoull(
+                transaction_id.substr(separator + 1), &consumed);
+            if (consumed !=
+                transaction_id.size() - separator - 1) {
+                return std::nullopt;
+            }
+            return static_cast<int64_t>(rank + 1);
         };
     TwoPhaseCommitCoordinator coordinator("coord-serializability", coordinator_config);
     for (const auto& [shard_id, participant] : participants) {

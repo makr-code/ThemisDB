@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-06"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-05"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -212,11 +212,31 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   not measured. The host must supply positive payload/page limits; SHA-256 is
   integrity checking, not signer provenance. It does not implement the planned
   blob-provider staging/reconciliation contract. Tenant-key separation is not
-  request authentication/authorization. Dataset lineage, run records, aliases,
+  request authentication/authorization. An internal run-record slice now
+  persists tenant-scoped metadata as one BaseEntity, starts in the shared
+  `training::JobStatus::Queued` state and uses compare-and-swap transitions:
+  `Queued -> Running|Cancelled` and
+  `Running -> Completed|Failed|Cancelled`; terminal states cannot transition.
+  Dataset revision references are accepted only from a trusted internal caller.
+  No authoritative dataset-revision provider exists, so the reference is not
+  verified lineage, and HTTP run creation remains unwired. The focused source
+  tests cover allowed/denied transitions, stale-status CAS, tenant isolation,
+  BaseEntity fields and RocksDB restart. The store now also provides bounded,
+  key-ordered tenant-scoped run listing; focused tests cover pagination,
+  cross-tenant cursor rejection and all-or-nothing corruption results. The
+  focused target builds in the existing `build-msvc-windows-debug` directory,
+  but CMake Tools has not produced a current CTest result.
+  The Developer LLM Wiki has no curated Analytics module page; this remains a
+  documentation-sync gap and is not evidence of runtime integration.
+  Authoritative dataset lineage,
   model-format validation beyond the linear-regression, logistic-regression,
-  decision-tree and random-forest serializers, automatic serving load-through,
-  hard purge, AQL/Skill
-  integration and staged recovery remain open. A bounded HTTP adapter now
+  decision-tree, random-forest, gradient-boosting and KNN serializers,
+  automatic serving load-through, hard purge and staged recovery remain open.
+  A version-pinned, read-only `AUTOML_PREDICT(model_id, immutable_version,
+  numeric_features)` AQL slice, inert Skill guidance, and BaseEntity-backed
+  compare-and-swap alias promotion/resolution were added on 2026-12-05. These
+  slices do not provide authoritative dataset lineage or automatic in-memory
+  serving activation; AQL remains read-only. A bounded HTTP adapter now
   exposes list/read/immutable-put/tombstone at `/api/v1/ml/artifacts`. It
   derives tenant identity from the authorized token result, requires
   `analytics:artifacts:read` / `analytics:artifacts:write`, ignores
@@ -230,20 +250,45 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   open. Focused real-RocksDB tests assert the BaseEntity representation and
   restart behavior; HTTP adapter tests cover tenant scope, immutable CRUD,
   binary transfer, request limits and a handler-level database reopen after
-  create and tombstone. These tests do not exercise actual network ingress or
-  crash recovery. On 2026-12-02, the focused AutoML, serving and artifact-store
-  targets built in `build-msvc-windows-release`; registered test wrappers
-  reported 115 passed and two opt-in performance tests skipped. That evidence
+  create and tombstone. An additional live-server alias-ingress regression
+  test now covers authenticated upload/promote/read, stale-CAS conflict and
+  foreign-tenant not-found behavior, but it has not been run; there is no
+  network-execution evidence or crash-recovery evidence. On 2026-12-02, the
+  focused AutoML, serving and artifact-store targets built in
+  `build-msvc-windows-release`; registered test wrappers reported 115 passed
+  and two opt-in performance tests skipped. That evidence
   covers DecisionTree and RandomForest snapshots, alongside explicit
   metadata-only rejection; it predates the subsequent Logistic Regression
   and Gradient Boosting snapshot tests. Those newer targets compiled, but
   their test execution has not been verified because the active VS Code CMake
-  Tools test profile does not discover the registered Analytics tests. KNN
-  round-trip, serving and BaseEntity/RocksDB-restart tests have since been
-  added; no build or test run was performed for this KNN continuation, per
-  the requested build deferral.
-  This snapshot
-  slice does not complete Phase 2 acceptance.
+  Tools test profile did not discover the registered Analytics tests at that
+  time. KNN round-trip, serving and BaseEntity/RocksDB-restart tests were
+  subsequently added; no build or test run was performed for that KNN
+  continuation during the requested build deferral. On 2026-12-05, a focused
+  ForecastModel snapshot-to-ModelArtifactStore real-RocksDB restart test was
+  added and registered as `ModelArtifactStoreFocusedTests`, checking canonical
+  BaseEntity payload placement and exact prediction/timestamp/confidence-bound
+  parity after reopen. It has not yet been built or run; this is source
+  coverage only, not execution evidence. The AQL slice requires
+  `analytics:artifacts:read`, derives tenant scope from authenticated request
+  context, pins literal model/version arguments, and fails closed unless a
+  nonzero request scan budget is configured; inference payloads are capped at
+  10 MiB. Alias promotion requires `analytics:artifacts:write` and an explicit
+  expected version (or null for create-if-absent). Focused AQL, HTTP, AutoML,
+  artifact-store alias/restart and Skill-registry tests are registered.
+  Training-run tests cover transition, CAS, tenant isolation, BaseEntity and
+  restart behavior. CMake Tools successfully built the focused artifact-store,
+  HTTP-handler, live-server HTTP-ingress, AQL pinned-inference and Skill
+  registry targets in the existing `build-msvc-windows-debug` directory after
+  the final CAS change and lineage addition. The selected CMake Tools test
+  invocation returned only
+  `Fehler beim Buildvorgang`; no current-run test results were available, and
+  the Problems panel showed only unrelated warnings. The live-server alias
+  ingress test is therefore compiled but not execution evidence. Do not treat
+  source or build success as test, network, or recovery evidence. These
+  additions do not complete Phase 2 acceptance or provide evidence for
+  authoritative dataset lineage, purge or crash recovery. This slice does not
+  complete Phase 2 acceptance.
   MCP integration, including request-scoped tenant authorization and artifact
   tools, is explicitly out of scope for this roadmap item.
 - [ ] **P0: Make incremental view results and replay semantics explicit**

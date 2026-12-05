@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-05"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -116,6 +116,10 @@ provide model-registry identity, tenant ownership, dataset lineage or retention.
 CRC-32 detects serialisation mismatch but is not cryptographic artifact trust.
 Auto-tuning and in-sample computation are synchronous work under a fit lock;
 callers must not assume cancellation or a hard training deadline.
+The existing serialized snapshot can be stored as the payload of an internal
+`ModelArtifactStore` artifact; `ModelArtifactStoreFocusedTests` now includes a
+real-RocksDB restart/prediction-parity case for this path. That test has not
+yet been built or run, so runtime validation remains pending.
 
 ### External ML serving
 
@@ -188,19 +192,34 @@ input, not a second lookup by the generated name.
 Generated feature labels can still duplicate literal names (for example,
 `x^2`); explanation labels are ambiguous and the feature-importance map
 merges entries with the same label.
-There is no durable lineage, alias/promotion, retention/purge, or recovery
-contract yet; AQL and Skill integrations remain unimplemented, and MCP is
-explicitly out of scope. See the
+The internal `ModelArtifactStore` now persists tenant-scoped training-run
+records with the shared `training::JobStatus` values and compare-and-swap
+transitions, and provides bounded key-ordered listing with tenant-bound opaque
+cursors. Each page uses its own RocksDB snapshot; corrupt records or storage
+failures return no partial page. Run creation accepts only an internal dataset
+collection/revision reference; no authoritative dataset-revision provider
+exists, so the store does not validate the reference or claim authoritative
+dataset lineage. HTTP run creation remains unwired. Retention/purge and
+recovery remain unimplemented.
+The HTTP adapter now supports tenant-scoped compare-and-swap alias promotion and
+resolution to verified bytes; this does not automatically load the
+`ModelServingEngine` cache. Authenticated AQL provides pinned, read-only
+inference, and the `automl-artifact-inference` Skill is caller-side guidance
+only. MCP is explicitly out of scope. See the
 [roadmap acceptance plan](./ROADMAP.md#in-progress) and
 [target data flow](./ARCHITECTURE.md#ml-artifact-lifecycle-implemented-core-and-proposed-target).
+A live-server alias ingress regression test has been added for authenticated
+upload/promote/read, stale compare-and-swap conflict and foreign-tenant
+not-found behavior, but it has not been run; there is no network-execution
+evidence for this slice.
 
 | Operation | Target semantics |
 |---|---|
 | Create/import | Authenticate and derive tenant from request context; validate model format, schema and limits; accept an idempotency key; persist immutable payload and metadata; publish `READY` only after digest verification. |
 | Read/list | Authorize before payload access; scope every query by tenant; return metadata with stable pagination; verify SHA-256 before deserialization. Not-found is distinct from backend-unavailable and corrupt/incompatible data. |
 | Update | Never replace a published version. Create a new immutable version with explicit parent/source lineage. |
-| Train/run | Record a dataset collection plus authoritative snapshot revision and a validated run-state transition. Scheduling/training is a separate capability; run metadata is not proof that training completed. |
-| Promote/serve | Compare-and-swap a serving alias to an exact immutable version. AQL inference is read-only, bounded and collection-authorized; it does not upload bytes or mutate aliases. |
+| Train/run | Internal storage records a dataset collection plus an opaque trusted-caller revision reference and validates run-state CAS transitions. No authoritative revision provider or HTTP run-creation route exists; metadata is not proof that training ran or completed. Scheduling/training remains separate. |
+| Promote/serve | HTTP compare-and-swaps an alias to an exact active version and resolves it to verified bytes. It does not automatically activate the in-memory serving cache. AQL inference remains read-only, bounded, collection-authorized and pinned to an immutable version. |
 | Delete | Idempotently tombstone and prevent new loads; hard purge is deferred until retention and serving references/in-flight leases permit it. |
 
 Target identity is `(authenticated tenant, artifact kind, opaque ID,
@@ -222,15 +241,12 @@ Integrity/schema failures never fall back to an older or unverified version.
 explicit size/duration bounds. Streaming is conditional on the selected blob
 provider; otherwise enforce a configured maximum and bounded buffering. MCP
 integration is outside this artifact-lifecycle scope. Skills orchestrate
-authorized transports but grant no access. AQL may expose bounded, read-only
+authorized transports but grant no access. AQL exposes bounded, read-only
 inference against an authorized collection and pinned model version, but not
-artifact mutation.
-Skills are caller-side orchestration, not a provider or security boundary. Do
-not expose artifact mutation as AQL side effects. Any future AQL inference
-function must pin a model version, enforce collection access, define
-timeout/cancellation and reject schema-incompatible inputs. These transport
-contracts require their own source-backed integration tests before being
-marked available.
+artifact mutation. The `AUTOML_PREDICT` request provider is installed only by
+the authenticated HTTP query handler; direct QueryEngine callers receive no
+ambient artifact access. Transport and model-serving contracts still require
+source-backed integration evidence before lifecycle acceptance.
 
 ## Namespace and compatibility notes
 

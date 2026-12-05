@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-05"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -113,6 +113,16 @@ creates three in-memory shards with persistence disabled. `MetadataShard`
 persistence is opt-in, persistent strong-consistency initialization currently
 fails closed, and snapshot creation is disabled. These sources therefore do
 not establish a durable cross-process catalog.
+
+`MetadataWAL::initialize()` treats reinitialization as replacement of the
+single owned `WALManager`: it closes the previous manager before opening the
+candidate and publishes the candidate only after complete physical replay and
+durable-tail confirmation. Any failure leaves the wrapper closed rather than
+retaining the former writer. The synchronous replay callback runs while the
+wrapper mutex is held; it is intentionally non-reentrant and must not call
+back into the same `MetadataWAL` instance or acquire locks that lead to such a
+call. Callback-built recovery state remains caller-staged until initialization
+reports success.
 
 The router also holds its global `shards_mutex_` while calling shard methods
 for reads, writes, deletes, scatter-gather listing, and statistics. A write
@@ -302,6 +312,39 @@ and restart, awaiting only the coordinator decision; an unreachable coordinator
 does not cause a timeout-based local ABORT. Full DIS-06 crash/transport/release
 acceptance remains open. CrossShard constructs an internal canonical coordinator;
 no broader external-caller migration or API removal is claimed.
+
+### Bounded participant shared-WAL ownership
+
+`WALManagerSharedOwner` is the sole owner of one shared directory's
+`WALStorage`; participant `WALManager` instances are stream consumers, not
+additional file owners. Shared mode is opt-in and is limited to
+`PARTICIPANT_2PC`. The owner is constructed from the complete stream/codec
+registration set, strictly replays and validates every physical record, then
+allows consumers to project only their registered stream from the recovered
+cache. Physical sequence 1 is a single, bounded, checksummed manifest that
+persists the complete stream/codec/shard binding even when a stream has no
+participant records, preventing later empty-stream reuse. The manifest is
+explicitly flushed before owner publication independently of append fsync
+policy.
+Every data envelope repeats that shard identity and is checked at append and
+recovery before `TwoPhaseCommitParticipant` state is mutated. Global physical
+sequence values are the cursor authority, so interleaved
+streams naturally have gaps. The owner assigns that sequence and serializes the
+participant payload under the same mutex as physical append, so the embedded
+LSN is authoritative. Live cache limits are checked before I/O with the same
+record/byte bounds used by recovery. Append serialization and fail-closed
+state live in the owner, while each participant keeps its existing domain/state
+validation.
+
+An incomplete identity, unknown stream, codec mismatch, old unmarked
+WAL-record payload, callback/application recovery failure, uncertain
+append/flush, or post-append cache-publication failure blocks publication or
+further append. Consumer recovery failure poisons the whole owner; another
+stream may not acknowledge around the invalid consumer. Shared retention,
+checkpointing and truncation are not exposed. No dual-write, compatibility
+reader or automatic migration exists. This does not merge the coordinator,
+Raft, replication, RocksDB or database-apply durability boundaries, and it
+does not turn a local append acknowledgement into quorum or DB-apply evidence.
 
 ## Datenfluss
 

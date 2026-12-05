@@ -964,16 +964,39 @@ tenant isolation at the RocksDB cold tier. Track both boundaries in
 cooperative `RequestContext` into `handleQueryAql`. That context carries
 deadline/cancellation, not the verified principal's resource grants. The
 handler takes table names from AQL and constructs `QueryEngine` with concrete
-storage/index references. Although `QueryEngine` exposes an optional
-collection-access checker, this handler path does not install one or perform a
-collection/table authorization check before those reads. Do not treat route
-scope as per-table isolation; the
-[server authorization task](ROADMAP.md) requires resource denial before any
-backend read or scan. This handler calls the query-only `AQLParser::parse`;
+storage/index references. Before execution, it resolves every parsed `FOR`
+collection through `requireTenantAndCollectionAccess()`; the route-level
+`data:read` scope alone is not per-table isolation. `QueryEngine`'s optional
+collection checker is not installed on this handler path, so callers that
+bypass `QueryApiHandler` do not inherit this authorization. This handler calls
+the query-only `AQLParser::parse`;
 DML parsing/execution is implemented by the separate transaction-block runner
 and is not dispatched by this route. The `data:read` policy is therefore
 insufficient for table isolation, but this path is not itself an HTTP mutation
 endpoint.
+
+The AQL `AUTOML_PREDICT(model_id, immutable_version, numeric_features_object)`
+slice is narrower than general table authorization: it runs only through the
+authenticated single-`FOR` `QueryApiHandler` `LET`/`executeJoin()` route. That route first
+authorizes each parsed collection, then independently requires
+`analytics:artifacts:read` before installing the request-scoped inference
+provider. The verified token tenant must match the configured database tenant
+and collection authorization context. The provider performs exact pinned
+`automl` artifact reads via the canonical BaseEntity-backed store; this is
+read-only and is not exposed to MCP. No provider or ambient auth is attached
+to the shared engine or global function registry.
+The query layer discards all results if an inference `LET` fails; it does not
+silently omit the affected row.
+
+The artifact HTTP adapter also handles tenant-scoped
+`GET|PUT /api/v1/ml/artifacts/{kind}/{model_id}/aliases/{alias}` routes.
+GET requires `analytics:artifacts:read` and resolves the BaseEntity alias and
+its exact immutable artifact in one RocksDB snapshot; it returns verified bytes
+and identifies the version in `X-Themis-Artifact-Version`. PUT requires
+`analytics:artifacts:write` and compare-and-swaps the alias using an explicit
+`expected_version`; stale expectations fail with 409. Tombstoned targets cannot
+be resolved, and no older-version fallback is performed. This route does not
+load the shared in-memory serving registry.
 
 **GraphQL operation boundary:** `GraphQLPost` is statically authorized with
 `data:read`, but the GraphQL schema declares `Mutation.aqlMutation` as DML.

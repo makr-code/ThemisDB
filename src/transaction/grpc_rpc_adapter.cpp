@@ -257,8 +257,19 @@ DistributedTransactionManager::RpcPhase2Fn GrpcRpcPhase2Adapter::make(
     return [node_addresses, timeout, mtls](
                const std::string& node_id,
                const std::string& txn_id,
-               bool               do_commit)
+               bool               do_commit,
+               std::optional<int64_t> commit_timestamp_ns)
     {
+        if (do_commit) {
+            (void)commit_timestamp_ns;
+            throw std::runtime_error(
+                "GrpcRpcPhase2Adapter: CommitTransactionRequest cannot transport "
+                "the authoritative coordinator timestamp; COMMIT is fail-closed");
+        }
+        if (commit_timestamp_ns) {
+            throw std::runtime_error(
+                "GrpcRpcPhase2Adapter: ABORT must not carry a COMMIT timestamp");
+        }
         auto it = node_addresses.find(node_id);
         if (it == node_addresses.end()) {
             THEMIS_WARN("GrpcRpcPhase2Adapter: no address for node_id={} txn={} {} — skipping",
@@ -285,24 +296,13 @@ DistributedTransactionManager::RpcPhase2Fn GrpcRpcPhase2Adapter::make(
             bool         remote_success = false;
             std::string  remote_error = {};
 
-            if (do_commit) {
-                themis::core::CommitTransactionRequest req;
-                req.set_transaction_id(txn_id);
-                themis::core::CommitTransactionResponse resp;
-                status         = stub->CommitTransaction(&ctx, req, &resp);
-                remote_success = status.ok() && resp.success();
-                if (status.ok() && !resp.success() && resp.has_error()) {
-                    remote_error = resp.error().message();
-                }
-            } else {
-                themis::core::RollbackTransactionRequest req;
-                req.set_transaction_id(txn_id);
-                themis::core::RollbackTransactionResponse resp;
-                status         = stub->RollbackTransaction(&ctx, req, &resp);
-                remote_success = status.ok() && resp.success();
-                if (status.ok() && !resp.success() && resp.has_error()) {
-                    remote_error = resp.error().message();
-                }
+            themis::core::RollbackTransactionRequest req;
+            req.set_transaction_id(txn_id);
+            themis::core::RollbackTransactionResponse resp;
+            status         = stub->RollbackTransaction(&ctx, req, &resp);
+            remote_success = status.ok() && resp.success();
+            if (status.ok() && !resp.success() && resp.has_error()) {
+                remote_error = resp.error().message();
             }
 
             if (remote_success) {
@@ -367,8 +367,10 @@ DistributedTransactionManager::RpcPhase2Fn GrpcRpcPhase2Adapter::make(
 
     return [](const std::string& node_id,
               const std::string& txn_id,
-              bool               do_commit)
+              bool               do_commit,
+              std::optional<int64_t> commit_timestamp_ns)
     {
+        (void)commit_timestamp_ns;
         THEMIS_WARN("GrpcRpcPhase2Adapter: gRPC transport unavailable "
                     "(THEMIS_HAS_CORE_GRPC undefined or themis_core.grpc.pb.h missing) — "
                     "node={} txn={} {} cannot be delivered (no gRPC transport)",

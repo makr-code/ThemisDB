@@ -23,6 +23,13 @@ The format is based on Keep a Changelog.
 ## [Unreleased]
 
 ### Changed
+- **Native AdaLoRA adapter math**: implement masked P·Λ·Q factors, sensitivity
+  and uncertainty EMAs, deterministic global rank allocation, cubic schedule
+  stepping, orthogonality-regularized updates, compact plain-LoRA folding, and
+  checkpoint format v3. `updateImportanceFromGradients()` now requires
+  gradients for P, Λ, and Q; v1/v2 checkpoints are rejected without migration.
+  The existing native pipeline GGUF finalizer still requires a separate
+  integration change to consume the exact folded export.
 - **AdaLoRA serving boundary**: native training now returns the exported GGUF
   artifact without loading it directly into `LlamaWrapper`. Serving requires
   the authorized artifact admission and publication path. Removed the

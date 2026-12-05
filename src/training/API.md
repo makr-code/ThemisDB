@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-05"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -47,6 +47,17 @@ and their Doxygen comments are authoritative. Public types use the
   supports any collection allowed by its caller; docs.db uses a read-only
   provider. The caller must authorize each source before training, and serving
   must remain gated on its deployment's artifact-signing/verification policy.
+- Native training rejects records without prompt context or a target, as well as
+  weights that are not positive finite floats. It normalizes accepted sample
+  weights by their mean for optimizer-step scaling and reports token-weighted
+  loss; provider contract violations fail before training.
+- `AdaLoRAAdapter` implements masked P·Λ·Q rank allocation and v3 resumable
+  checkpoints. Sensitivity updates take gradients for P, Λ, and Q in that
+  order; callers exporting a plain-LoRA representation must use
+  `exportToLoRA(target_alpha)` rather than interpreting `getWeights()` as
+  already-folded factors. The native pipeline's GGUF finalizer has not yet been
+  connected to this export API, so this adapter API alone does not establish
+  pipeline artifact parity.
 - `TrainingSampleRecord` has no tenant or snapshot field, and native training
   has no cancellation argument. A successful local GGUF export/load does not
   imply snapshot provenance, signed admission, Raft commit or remote readiness.

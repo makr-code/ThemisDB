@@ -43,6 +43,7 @@
 #endif
 
 #include <string>
+#include <string_view>
 #include <vector>
 #include <memory>
 #include <functional>
@@ -52,10 +53,162 @@
 #include <filesystem>
 #include <optional>
 #include <cstdint>
+#include <tuple>
+#include <unordered_map>
+#include <unordered_set>
 #include <nlohmann/json.hpp>
 #include "storage/wal_storage.h"
 
 namespace themis::sharding {
+
+struct WALEntry;
+class WALManagerSharedOwner;
+
+/** Versioned codec identity for the participant shared-WAL pilot. */
+inline constexpr std::string_view kParticipant2PCSharedWALCodec =
+    "themis.2pc-participant/v1";
+
+/**
+ * @brief One explicitly registered logical stream in a shared physical WAL.
+ *
+ * The three identities are persisted with every record and matched byte-for-byte during
+ * recovery. Shared mode never infers a stream identity from a directory,
+ * participant identifier, or legacy record shape.
+ */
+struct WALManagerStreamRegistration {
+    std::string stream_id; ///< Non-empty stable logical stream identity.
+    std::string codec_id;  ///< Non-empty versioned payload codec identity.
+    std::string shard_id;  ///< Immutable participant shard identity for this stream.
+};
+
+/**
+ * @brief Durable-directory configuration for the bounded shared-WAL pilot.
+ *
+ * The complete registration set is a startup authority: every physical record
+ * is validated against it before any WALManager consumer is published. This
+ * first pilot accepts only `kParticipant2PCSharedWALCodec`. A single
+ * versioned, checksummed manifest at physical sequence 1 binds every
+ * stream/codec/shard identity, including empty streams. The initial manifest
+ * is flushed before the owner is published even when sync_on_write is false.
+ */
+struct WALManagerSharedConfig {
+    std::string wal_directory; ///< Exclusive physical directory owned by the returned object.
+    size_t segment_size = 16 * 1024 * 1024; ///< Physical segment rotation threshold.
+    size_t max_entry_bytes = 16 * 1024 * 1024; ///< Maximum codec payload bytes.
+    uint64_t max_recovery_records = 100'000; ///< Full-scan physical record limit.
+    uint64_t max_recovery_bytes = 256ULL * 1024 * 1024; ///< Full-scan payload-byte limit.
+    bool sync_on_write = true; ///< Require fsync before append acknowledgement.
+    uint32_t max_manifest_bytes = 1024 * 1024; ///< One-frame manifest allocation bound.
+    /** Complete set of streams that may occur in the physical directory. */
+    std::vector<WALManagerStreamRegistration> streams;
+};
+
+/**
+ * @brief Single physical WALStorage owner for explicitly registered streams.
+ *
+ * Ownership is RAII based and may be shared only by consumers in one process.
+ * The owner holds the only WALStorage for its directory; concurrent appends are
+ * serialized. The owner assigns and serializes the authoritative physical
+ * sequence while holding the same lock used for I/O, so interleaved streams
+ * never persist a speculative consumer-local LSN. A failed or exceptional
+ * append after possible I/O, a flush failure, or a consumer recovery-publication
+ * failure makes the owner permanently unusable until strict reopen recovery.
+ * Live record/byte capacity is enforced before I/O using the same configured
+ * limits as strict recovery, preventing successful writes that cannot reopen.
+ * A registered stream has at most one active consumer; duplicate consumers
+ * fail closed instead of competing for protocol state. The consumer shard
+ * must equal the persisted stream registration before append or replay.
+ * The one-record manifest is record/byte capacity bearing and is never
+ * migrated or repaired.
+ *
+ * @note Consumer recovery errors poison the entire physical owner, not only
+ *       the failing stream: another consumer must not continue acknowledging
+ *       work after a registered stream has invalid history.
+ * @note Retention, checkpoints, truncation and automatic migration are
+ *       intentionally unavailable. A local durability acknowledgement is not
+ *       a quorum acknowledgement and does not mean that a database apply
+ *       completed.
+ * @throws std::invalid_argument from open() for an invalid registration set.
+ * @note Physical recovery or ownership failures are returned as Result errors.
+ */
+class WALManagerSharedOwner {
+public:
+    /** @brief One payload recovered for an individual logical stream. */
+    struct RecoveredRecord {
+        uint64_t physical_sequence = 0;
+        std::string payload;
+    };
+
+    /**
+     * @brief Strictly recover and publish one physical owner.
+     * @param config Durable WAL policy plus the complete stream registration.
+     * @return Shared owner on complete strict recovery.
+     * @note Existing dedicated/unmarked WAL records are rejected; shared mode
+     *       performs no dual read, dual write, migration, or interpretation.
+     */
+    [[nodiscard]] static Result<std::shared_ptr<WALManagerSharedOwner>> open(
+        const WALManagerSharedConfig& config);
+
+    /** @brief Release the sole physical owner and all OS lock state. */
+    ~WALManagerSharedOwner();
+
+    WALManagerSharedOwner(const WALManagerSharedOwner&) = delete;
+    WALManagerSharedOwner& operator=(const WALManagerSharedOwner&) = delete;
+
+    /**
+     * @brief Return the highest assigned physical sequence at the WAL tail.
+     * @note This is a global cursor. A logical stream can legitimately observe
+     *       gaps when another registered stream appended between its records.
+     *       Durability of that sequence is governed by `sync_on_write` and the
+     *       result of an explicit flush.
+     */
+    [[nodiscard]] uint64_t lastSequence() const;
+
+    /**
+     * @brief Return the number of physically retained segments.
+     * @return Segment count owned by this object, or zero before storage opens.
+     */
+    [[nodiscard]] size_t segmentCount() const;
+
+    /**
+     * @brief Return a copy of the owner's completed recovery report.
+     * @return WALStorage recovery report from the strict full physical scan.
+     */
+    [[nodiscard]] themis::WALStorage::RecoveryResult recoveryResult() const;
+
+private:
+    friend class WALManager;
+
+    explicit WALManagerSharedOwner(const WALManagerSharedConfig& config);
+
+    [[nodiscard]] std::string codecForStream(const std::string& stream_id) const;
+    [[nodiscard]] bool syncOnWrite() const;
+    [[nodiscard]] bool healthy() const;
+    void registerConsumer(const std::string& stream_id,
+                          const std::string& shard_id);
+    void releaseConsumer(const std::string& stream_id) noexcept;
+    void failConsumerRecovery() noexcept;
+    void failAppendPublication() noexcept;
+    [[nodiscard]] std::vector<RecoveredRecord> recordsForStream(
+        const std::string& stream_id) const;
+    [[nodiscard]] Result<uint64_t> append(
+        const std::string& stream_id, const std::string& shard_id,
+        WALEntry& entry,
+        uint64_t timestamp, size_t max_entry_bytes);
+    [[nodiscard]] Result<void> flush();
+
+    WALManagerSharedConfig config_;
+    mutable std::mutex mutex_;
+    std::unique_ptr<themis::WALStorage> storage_;
+    themis::WALStorage::RecoveryResult recovery_result_;
+    std::unordered_map<std::string, uint32_t> stream_indices_;
+    std::string manifest_payload_;
+    std::unordered_set<std::string> active_stream_consumers_;
+    std::vector<std::tuple<uint32_t, uint64_t, std::string>> records_;
+    uint64_t physical_record_count_ = 0;
+    uint64_t retained_payload_bytes_ = 0;
+    bool append_blocked_ = false;
+};
 
 /**
  * Write-Ahead Log (WAL) Manager
@@ -126,21 +279,27 @@ enum class WALEntryType : uint8_t {
     COMMIT_TX = 5,
     ABORT_TX = 6,
     CHECKPOINT = 7,
-    PREPARE_TX = 8   // 2PC PREPARE phase log entry (in-doubt recovery)
+    PREPARE_TX = 8,  // 2PC PREPARE phase log entry (in-doubt recovery)
+    COMMIT_INTENT = 9 // Participant's immutable pre-apply timestamp binding.
 };
 
 /**
  * @brief Explicit type namespace owned by one WAL manager instance.
  *
  * Canonical is the compatibility default and accepts only WALEntryType 1..8.
- * Domain selections are exclusive: Paxos, metadata, and transaction WALs do
- * not accept canonical or foreign-domain values.
+ * PARTICIPANT_2PC accepts the participant lifecycle subset, COMMIT_INTENT and
+ * logical CHECKPOINT records. CHECKPOINT remains recovery-neutral.
+ * The domain value fences new instances, but historical canonical records 5/6/7/8
+ * are intentionally accepted by the participant domain for upgrade compatibility.
+ * Other domains remain exclusive and reject canonical/foreign values.
  */
 enum class WALTypeDomain : uint8_t {
     CANONICAL = 0,
     PAXOS = 1,
     METADATA = 2,
-    TRANSACTION = 3
+    TRANSACTION = 3,
+    /** Participant-owned 2PC lifecycle; rejects other canonical record types. */
+    PARTICIPANT_2PC = 4
 };
 
 /** @brief One atomic WAL record including type, LSN, timestamp and payload. */
@@ -213,6 +372,24 @@ struct WALManagerConfig {
     std::function<bool(const WALEntry&)> recovery_callback;
     /** @brief Reject rather than discard an incomplete physical WAL tail. */
     bool reject_incomplete_tail = false;
+    /**
+     * @brief Explicit shared-mode owner. Null preserves dedicated-store mode.
+     * @note The owner must outlive this manager. This manager does not create
+     *       or own a second WALStorage for the configured directory.
+     */
+    std::shared_ptr<WALManagerSharedOwner> shared_owner;
+    /**
+     * @brief Stable stream registration used with shared_owner.
+     * @note Required only in shared mode and is never inferred.
+     */
+    std::string shared_stream_id;
+    /**
+     * @brief Required participant codec identity for shared-mode records.
+     * @note It must exactly match the corresponding owner registration.
+     */
+    std::string shared_codec_id;
+    /** @brief Participant shard identity bound to shared_stream_id. */
+    std::string shared_shard_id;
 };
 
 /** @brief Thread-safe write-ahead log manager with segment rotation and retention. */
@@ -353,6 +530,8 @@ private:
     std::unique_ptr<themis::WALStorage> durability_wal_;
     themis::WALStorage::RecoveryResult recovery_result_;
     std::vector<WALEntry> entries_;
+    /** True after this manager acquired the owner's unique stream lease. */
+    bool shared_consumer_registered_{false};
     /** @brief True only when the current WAL tail has been durably flushed. */
     bool durability_confirmed_{false};
     /** @brief True while the physical replay/append integrity is trustworthy. */

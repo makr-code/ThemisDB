@@ -16,8 +16,13 @@
 #include "llm/inference_engine_enhanced.h"
 #include "llm/llm_plugin_interface.h"
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <unordered_set>
@@ -100,6 +105,68 @@ private:
     std::unordered_set<std::string> loaded_loras_;
 };
 
+class LoRARejectingPlugin final : public LoRATrackingPlugin {
+public:
+    using LoRATrackingPlugin::LoRATrackingPlugin;
+
+    bool loadLoRA(const std::string&, const std::string&, float) override {
+        return false;
+    }
+};
+
+class BlockingGeneratePlugin final : public LoRATrackingPlugin {
+public:
+    using LoRATrackingPlugin::LoRATrackingPlugin;
+
+    InferenceResponse generate(const InferenceRequest& request) override {
+        {
+            std::unique_lock<std::mutex> lock(gate_mutex_);
+            entered_ = true;
+            gate_cv_.notify_all();
+            gate_cv_.wait(lock, [this] { return released_; });
+        }
+        auto response = LoRATrackingPlugin::generate(request);
+        response.text = "old-generation-response";
+        return response;
+    }
+
+    bool waitUntilEntered(std::chrono::milliseconds timeout) {
+        std::unique_lock<std::mutex> lock(gate_mutex_);
+        return gate_cv_.wait_for(lock, timeout, [this] { return entered_; });
+    }
+
+    void release() {
+        {
+            std::lock_guard<std::mutex> lock(gate_mutex_);
+            released_ = true;
+        }
+        gate_cv_.notify_all();
+    }
+
+private:
+    std::mutex gate_mutex_;
+    std::condition_variable gate_cv_;
+    bool entered_ = false;
+    bool released_ = false;
+};
+
+/// Create a mock adapter file whose contents can vary between registrations.
+static std::string makeMockAdapterFile(
+    const std::string& name,
+    const std::string& contents = "LORA_MOCK"
+) {
+    const auto directory =
+        std::filesystem::temp_directory_path() / "themis_lora_hot_test";
+    std::filesystem::create_directories(directory);
+    const auto path = directory / (name + ".bin");
+    std::ofstream file(path, std::ios::binary);
+    file.write(contents.data(), static_cast<std::streamsize>(contents.size()));
+    if (!file) {
+        throw std::runtime_error("failed to write mock LoRA adapter file");
+    }
+    return path.string();
+}
+
 /// Fixture that provides a running InferenceEngineEnhanced with one mock model.
 class LoRAHotLoadingTest : public ::testing::Test {
 protected:
@@ -120,17 +187,6 @@ protected:
 
     void TearDown() override {
         engine_->shutdown();
-    }
-
-    /// Helper: create a mock adapter file and return its path.
-    static std::string makeMockAdapterFile(const std::string& name) {
-        auto dir  = std::filesystem::temp_directory_path() / "themis_lora_hot_test";
-        std::filesystem::create_directories(dir);
-        auto path = dir / (name + ".bin");
-        std::ofstream f(path, std::ios::binary);
-        // Write minimal content so the file exists
-        f.write("LORA_MOCK", 9);
-        return path.string();
     }
 
     std::unique_ptr<InferenceEngineEnhanced> engine_;
@@ -251,6 +307,143 @@ TEST_F(LoRAHotLoadingTest, PerRequestAdapter_ForwardedToPlugin) {
     // The mock plugin echoes lora_used from the request
     ASSERT_TRUE(resp.lora_used.has_value());
     EXPECT_EQ(*resp.lora_used, "qa-lora");
+}
+
+/// Cache identity follows adapter bytes and exact float scale.
+TEST(LoRAHotLoadingCacheTest, CacheIdentityIncludesAdapterDigestAndExactScale) {
+    InferenceEngineEnhanced::Config cfg;
+    cfg.num_worker_threads = 1;
+    cfg.max_queue_size = 8;
+    cfg.batch_timeout_ms = 1;
+    cfg.enable_context_caching = true;
+    cfg.enable_load_balancing = false;
+
+    InferenceEngineEnhanced engine(cfg);
+    auto plugin = std::make_shared<LoRATrackingPlugin>("model1");
+    auto plugin2 = std::make_shared<LoRATrackingPlugin>("model2");
+    engine.registerModel("model1", plugin);
+    engine.start();
+
+    const auto path_v1 =
+        makeMockAdapterFile("cache_identity_v1", "adapter-bytes-v1");
+    engine.loadLoRAAdapter("cache-lora", path_v1, 0.8f);
+    engine.registerModel("model2", plugin2);
+
+    const auto submit = [&engine](const std::string& request_id,
+                                  const std::string& model_id = "model1",
+                                  const std::string& adapter_id = "cache-lora") {
+        InferenceEngineEnhanced::EnhancedInferenceRequest request;
+        request.request_id = request_id;
+        request.base_request.prompt = "stable cache identity prompt";
+        request.base_request.lora_adapter_id = adapter_id;
+        request.preferred_model_id = model_id;
+        request.timeout = std::chrono::milliseconds(5000);
+        return engine.submit(request).get();
+    };
+
+    const auto first = submit("cache-identity-1");
+    EXPECT_FALSE(first.cache_hit);
+    const auto same_adapter = submit("cache-identity-2");
+    EXPECT_TRUE(same_adapter.cache_hit);
+    const auto other_model = submit("cache-identity-model-2", "model2");
+    EXPECT_FALSE(other_model.cache_hit);
+    EXPECT_EQ(other_model.model_id, "model2");
+    const auto same_adapter_other_model =
+        submit("cache-identity-model-2-again", "model2");
+    EXPECT_TRUE(same_adapter_other_model.cache_hit);
+    EXPECT_EQ(same_adapter_other_model.model_id, "model2");
+
+    engine.swapModel("model2", std::make_shared<LoRARejectingPlugin>("model2"));
+    const auto after_model_swap = submit("cache-identity-model-2-swapped", "model2");
+    EXPECT_FALSE(after_model_swap.cache_hit);
+
+    engine.swapModel("model2", std::make_shared<LoRATrackingPlugin>("model2"));
+    engine.loadLoRAAdapter("cache-lora", path_v1, 0.8f);
+    const auto after_same_adapter_model_swap =
+        submit("cache-identity-model-2-reloaded", "model2");
+    EXPECT_FALSE(after_same_adapter_model_swap.cache_hit);
+
+    engine.registerModel("model2", std::make_shared<LoRATrackingPlugin>("model2"));
+    const auto after_model_reregistration =
+        submit("cache-identity-model-2-reregistered", "model2");
+    EXPECT_FALSE(after_model_reregistration.cache_hit);
+
+    const auto path_v2 =
+        makeMockAdapterFile("cache_identity_v2", "adapter-bytes-v2");
+    engine.loadLoRAAdapter("cache-lora", path_v2, 0.8f);
+    const auto changed_artifact = submit("cache-identity-3");
+    EXPECT_FALSE(changed_artifact.cache_hit);
+
+    engine.loadLoRAAdapter("cache-lora", path_v2, 0.8000001f);
+    const auto changed_scale = submit("cache-identity-4");
+    EXPECT_FALSE(changed_scale.cache_hit);
+
+    const auto missing_path =
+        std::filesystem::temp_directory_path() /
+        ("themis_lora_missing_" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()) + ".bin");
+    engine.loadLoRAAdapter("unhashed-lora", missing_path.string(), 0.8f);
+    EXPECT_FALSE(submit("cache-identity-5", "model1", "unhashed-lora").cache_hit);
+    EXPECT_FALSE(submit("cache-identity-6", "model1", "unhashed-lora").cache_hit);
+
+    engine.shutdown();
+}
+
+/// An in-flight old-model response must not populate the replacement generation's cache.
+TEST(LoRAHotLoadingCacheTest, ModelSwapFencesInFlightCacheWrites) {
+    InferenceEngineEnhanced::Config cfg;
+    cfg.num_worker_threads = 1;
+    cfg.max_queue_size = 8;
+    cfg.batch_timeout_ms = 1;
+    cfg.enable_context_caching = true;
+    cfg.enable_load_balancing = false;
+
+    InferenceEngineEnhanced engine(cfg);
+    auto old_plugin = std::make_shared<BlockingGeneratePlugin>("model1");
+    engine.registerModel("model1", old_plugin);
+    const auto adapter_path =
+        makeMockAdapterFile("cache_swap_generation", "adapter-bytes");
+    engine.loadLoRAAdapter("swap-lora", adapter_path, 0.8f);
+    engine.start();
+
+    InferenceEngineEnhanced::EnhancedInferenceRequest old_request;
+    old_request.request_id = "cache-old-generation";
+    old_request.base_request.prompt = "generation swap cache prompt";
+    old_request.base_request.lora_adapter_id = "swap-lora";
+    old_request.preferred_model_id = "model1";
+    old_request.timeout = std::chrono::milliseconds(5000);
+    auto old_handle = engine.submit(old_request);
+
+    if (!old_plugin->waitUntilEntered(std::chrono::milliseconds(5000))) {
+        old_plugin->release();
+        engine.shutdown();
+        FAIL() << "old model plugin did not start generation";
+        return;
+    }
+
+    engine.swapModel("model1", std::make_shared<LoRATrackingPlugin>("model1"));
+    engine.loadLoRAAdapter("swap-lora", adapter_path, 0.8f);
+    old_plugin->release();
+    EXPECT_EQ(old_handle.get().text, "old-generation-response");
+
+    const auto submit = [&engine](const std::string& request_id) {
+        InferenceEngineEnhanced::EnhancedInferenceRequest request;
+        request.request_id = request_id;
+        request.base_request.prompt = "generation swap cache prompt";
+        request.base_request.lora_adapter_id = "swap-lora";
+        request.preferred_model_id = "model1";
+        request.timeout = std::chrono::milliseconds(5000);
+        return engine.submit(request).get();
+    };
+
+    const auto new_generation = submit("cache-new-generation");
+    EXPECT_FALSE(new_generation.cache_hit);
+    EXPECT_EQ(new_generation.text, "response");
+    const auto cached_new_generation = submit("cache-new-generation-hit");
+    EXPECT_TRUE(cached_new_generation.cache_hit);
+    EXPECT_EQ(cached_new_generation.text, "response");
+
+    engine.shutdown();
 }
 
 /// Requests referencing an unknown adapter still complete (degraded mode).

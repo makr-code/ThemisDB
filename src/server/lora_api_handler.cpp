@@ -160,7 +160,9 @@ http::response<http::string_body> LoRAApiHandler::handleRequest(
 
     // Training jobs, regeneration and snapshot pins (WP D/H)
     if (path.starts_with(kJobsPrefix) && method == http::verb::get) {
-        return handleGetJob(req);
+        // The in-memory job registry is not tenant-scoped; do not expose it over HTTP.
+        return createErrorResponse(http::status::service_unavailable,
+                                   "Tenant-scoped training job lookup is unavailable");
     }
     if (admin && method == http::verb::post) {
         return handleRegenerateAdapter(req);
@@ -478,9 +480,7 @@ http::response<http::string_body> LoRAApiHandler::handleCreateAdapter(
             return createErrorResponse(http::status::bad_request,
                                        "Specify either 'dataset_id' or 'samples', not both");
         }
-        const auto hyperparams = hyperparamsFrom(*body);
 
-        std::string job_id;
         if (!dataset_id.empty()) {
             // This handler has no verified tenant context.
             if (!llm::lora::LoRADatasetLoader::isValidCollectionName(dataset_id)) {
@@ -503,7 +503,6 @@ http::response<http::string_body> LoRAApiHandler::handleCreateAdapter(
             return createErrorResponse(http::status::service_unavailable,
                                        "Tenant-bound snapshot training is unavailable");
         } else if (samples != nullptr) {
-            // Inline samples: trained and signed, but carry no snapshot reference.
             if (!samples->is_array()) {
                 return createErrorResponse(http::status::bad_request, "'samples' must be an array");
             }
@@ -513,15 +512,14 @@ http::response<http::string_body> LoRAApiHandler::handleCreateAdapter(
                 return createErrorResponse(http::status::bad_request, "Invalid training samples",
                                            loaded.error);
             }
-            job_id = orchestrator_->createAdapter(adapter_id, loaded.data, hyperparams, /*async=*/true);
+            return createErrorResponse(
+                http::status::service_unavailable,
+                "Tenant-authorized HTTP training is unavailable",
+                "Inline samples have no tenant-scoped snapshot provenance");
         } else {
             return createErrorResponse(http::status::bad_request, "Missing training data",
-                                       "Provide 'dataset_id' (MVCC snapshot) or inline 'samples'");
+                                       "Provide 'dataset_id' or inline 'samples'");
         }
-
-        THEMIS_INFO("LoRAApiHandler::handleCreateAdapter submitted: adapter_id='{}' dataset='{}' job_id='{}'",
-                    adapter_id, dataset_id.empty() ? std::string("inline") : dataset_id, job_id);
-        return submittedJobResponse(adapter_id, job_id);
     } catch (const std::exception& e) {
         return createErrorResponse(
             http::status::internal_server_error,
@@ -551,25 +549,6 @@ http::response<http::string_body> LoRAApiHandler::submittedJobResponse(const std
                                                     : http::status::unprocessable_entity);
     }
     return createJsonResponse(data, http::status::accepted);
-}
-
-http::response<http::string_body> LoRAApiHandler::handleGetJob(
-    const http::request<http::string_body>& req) {
-    if (!orchestrator_) {
-        return createErrorResponse(http::status::service_unavailable, "Orchestrator not available");
-    }
-    const std::string_view target = requestTargetView(req);
-    const std::string job_id = singleSegment(target.substr(0, target.find('?')), kJobsPrefix);
-    if (job_id.empty()) {
-        return createErrorResponse(http::status::bad_request, "Missing job_id");
-    }
-    const auto job = orchestrator_->getJob(job_id);
-    if (!job) {
-        return createErrorResponse(http::status::not_found, "Job not found");
-    }
-    json data = job->toJSON();
-    data["status"] = jobStatusName(job->status);
-    return createJsonResponse(data);
 }
 
 http::response<http::string_body> LoRAApiHandler::handleRegenerateAdapter(

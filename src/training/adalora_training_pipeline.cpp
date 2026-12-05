@@ -39,6 +39,7 @@ struct PreparedSample {
     std::vector<int> prompt_tokens;
     std::vector<int> target_tokens;
     float weight = 1.0f;
+    float learning_rate = 0.0f;
 };
 
 void validateTrainingConfig(const AdaLoRATrainingConfig& config) {
@@ -168,10 +169,11 @@ private:
     bool initialized_ = false;
 };
 
-void writeAdapterGGUF(const AdaLoRAAdapter& adapter,
+void writeAdapterGGUF(const std::vector<AdaLoRAExportLayer>& layers,
                       const AdaLoRATrainingConfig& config,
                       size_t hidden_size,
                       size_t vocabulary_size,
+                      float export_alpha,
                       const std::string& model_fingerprint,
                       std::string_view training_source) {
     namespace fs = std::filesystem;
@@ -186,16 +188,32 @@ void writeAdapterGGUF(const AdaLoRAAdapter& adapter,
         fs::create_directories(output_path.parent_path());
     }
 
-    const auto stats = adapter.getLayerStats();
-    if (stats.empty()) {
+    if (layers.empty()) {
         throw std::runtime_error("Cannot export an AdaLoRA adapter without output shards");
     }
+    if (!std::isfinite(export_alpha) || export_alpha <= 0.0f ||
+        hidden_size == 0 || vocabulary_size == 0) {
+        throw std::runtime_error("Invalid AdaLoRA export dimensions or alpha");
+    }
+
     size_t total_rank = 0;
-    for (const auto& layer : stats) {
-        if (layer.active_rank == 0 || total_rank > std::numeric_limits<size_t>::max() - layer.active_rank) {
+    size_t total_vocabulary = 0;
+    for (const auto& layer : layers) {
+        if (layer.in_dim != hidden_size || layer.out_dim == 0 || layer.rank == 0 ||
+            layer.alpha != export_alpha ||
+            layer.rank > std::numeric_limits<size_t>::max() - total_rank ||
+            layer.rank > std::numeric_limits<size_t>::max() / layer.in_dim ||
+            layer.rank > std::numeric_limits<size_t>::max() / layer.out_dim ||
+            layer.lora_a.size() != layer.rank * layer.in_dim ||
+            layer.lora_b.size() != layer.out_dim * layer.rank ||
+            layer.out_dim > vocabulary_size - total_vocabulary) {
             throw std::runtime_error("Invalid active AdaLoRA rank during GGUF export");
         }
-        total_rank += layer.active_rank;
+        total_rank += layer.rank;
+        total_vocabulary += layer.out_dim;
+    }
+    if (total_vocabulary != vocabulary_size || total_rank == 0) {
+        throw std::runtime_error("AdaLoRA output shards do not cover the model vocabulary");
     }
     if (hidden_size > static_cast<size_t>(std::numeric_limits<int64_t>::max()) ||
         vocabulary_size > static_cast<size_t>(std::numeric_limits<int64_t>::max()) ||
@@ -209,30 +227,31 @@ void writeAdapterGGUF(const AdaLoRAAdapter& adapter,
     std::vector<float> lora_b(vocabulary_size * total_rank, 0.0f);
     size_t rank_offset = 0;
     size_t vocabulary_offset = 0;
-    for (const auto& layer_stats : stats) {
-        const auto [b_internal, a_internal] = adapter.getWeights(layer_stats.layer_name);
-        if (layer_stats.max_rank == 0 ||
-            b_internal.size() != hidden_size * layer_stats.max_rank ||
-            a_internal.size() % layer_stats.max_rank != 0) {
-            throw std::runtime_error("AdaLoRA output-shard weight shape does not match model dimensions");
-        }
-        const size_t shard_vocabulary = a_internal.size() / layer_stats.max_rank;
-        if (shard_vocabulary == 0 || shard_vocabulary > vocabulary_size ||
-            vocabulary_offset > vocabulary_size - shard_vocabulary) {
-            throw std::runtime_error("AdaLoRA output shard is outside the model vocabulary");
-        }
-        for (size_t component = 0; component < layer_stats.active_rank; ++component) {
+    for (const auto& layer : layers) {
+        const double rank_compensation =
+            static_cast<double>(total_rank) / static_cast<double>(layer.rank);
+        for (size_t component = 0; component < layer.rank; ++component) {
             for (size_t hidden = 0; hidden < hidden_size; ++hidden) {
-                lora_a[(rank_offset + component) * hidden_size + hidden] =
-                    b_internal[hidden * layer_stats.max_rank + component];
+                const float value = layer.lora_a[component * hidden_size + hidden];
+                if (!std::isfinite(value)) {
+                    throw std::runtime_error("AdaLoRA export contains non-finite LoRA-A weights");
+                }
+                lora_a[(rank_offset + component) * hidden_size + hidden] = value;
             }
-            for (size_t token = 0; token < shard_vocabulary; ++token) {
+            for (size_t token = 0; token < layer.out_dim; ++token) {
+                const double value =
+                    static_cast<double>(layer.lora_b[token * layer.rank + component]) *
+                    rank_compensation;
+                if (!std::isfinite(value) ||
+                    std::abs(value) > std::numeric_limits<float>::max()) {
+                    throw std::runtime_error("AdaLoRA export contains non-finite LoRA-B weights");
+                }
                 lora_b[(vocabulary_offset + token) * total_rank + rank_offset + component] =
-                    a_internal[component * shard_vocabulary + token];
+                    static_cast<float>(value);
             }
         }
-        rank_offset += layer_stats.active_rank;
-        vocabulary_offset += shard_vocabulary;
+        rank_offset += layer.rank;
+        vocabulary_offset += layer.out_dim;
     }
     if (vocabulary_offset != vocabulary_size || rank_offset != total_rank) {
         throw std::runtime_error("AdaLoRA output shards do not cover the full model vocabulary");
@@ -249,8 +268,6 @@ void writeAdapterGGUF(const AdaLoRAAdapter& adapter,
     gguf_set_val_str(gguf.get(), "general.architecture", config.model_architecture.c_str());
     gguf_set_val_str(gguf.get(), "general.name", config.adapter_id.c_str());
     gguf_set_val_str(gguf.get(), "adapter.type", "lora");
-    const float export_alpha = config.alpha / static_cast<float>(config.initial_rank) *
-                               static_cast<float>(total_rank);
     gguf_set_val_f32(gguf.get(), "adapter.lora.alpha", export_alpha);
     gguf_set_val_str(gguf.get(), "themis.base_model.sha256", model_fingerprint.c_str());
     const std::string source_name(training_source);
@@ -324,12 +341,14 @@ AdaLoRATrainingResult trainPreparedSamples(
         for (const auto& sample : samples) {
             const std::string prompt = makePrompt(sample);
             if (prompt.empty()) {
-                continue;
+                throw std::runtime_error(
+                    "Training sample provider returned a sample without instruction or input");
             }
             auto prompt_tokens = model.tokenizeForBridge(prompt, true);
             auto target_tokens = model.tokenizeForBridge(sample.output, false);
             if (prompt_tokens.empty() || target_tokens.empty()) {
-                continue;
+                throw std::runtime_error(
+                    "Training sample tokenized to an empty prompt or target");
             }
             const size_t max_target = config.max_sequence_length - 1;
             if (target_tokens.size() > max_target) {
@@ -353,6 +372,31 @@ AdaLoRATrainingResult trainPreparedSamples(
         result.samples_read = prepared.size();
         if (prepared.empty() || hidden_size == 0 || vocabulary_size == 0) {
             throw std::runtime_error("No usable model-tokenized training samples");
+        }
+        double total_sample_weight = 0.0;
+        for (const auto& sample : prepared) {
+            total_sample_weight += static_cast<double>(sample.weight);
+        }
+        if (!std::isfinite(total_sample_weight) || total_sample_weight <= 0.0) {
+            throw std::runtime_error("Training sample weights have an invalid total");
+        }
+        for (auto& sample : prepared) {
+            const double relative_weight =
+                static_cast<double>(sample.weight) * static_cast<double>(prepared.size()) /
+                total_sample_weight;
+            const double weighted_learning_rate =
+                static_cast<double>(config.learning_rate) * relative_weight;
+            if (!std::isfinite(weighted_learning_rate) || weighted_learning_rate <= 0.0 ||
+                weighted_learning_rate > std::numeric_limits<float>::max()) {
+                throw std::runtime_error(
+                    "Training sample weight produces an invalid optimizer learning rate");
+            }
+            const float learning_rate = static_cast<float>(weighted_learning_rate);
+            if (!std::isfinite(learning_rate) || learning_rate <= 0.0f) {
+                throw std::runtime_error(
+                    "Training sample weight produces an unrepresentable optimizer learning rate");
+            }
+            sample.learning_rate = learning_rate;
         }
 
         const size_t shard_count = std::min(config.output_shard_count, vocabulary_size);
@@ -386,7 +430,8 @@ AdaLoRATrainingResult trainPreparedSamples(
             throw std::runtime_error("Could not apply the configured initial AdaLoRA rank budget");
         }
 
-        float loss_sum = 0.0f;
+        double weighted_loss_sum = 0.0;
+        double weighted_target_tokens = 0.0;
         size_t reallocation_step = 0;
         for (int epoch = 0; epoch < config.epochs; ++epoch) {
             for (const auto& sample : prepared) {
@@ -394,7 +439,7 @@ AdaLoRATrainingResult trainPreparedSamples(
                 const size_t target_begin = tokens.size();
                 tokens.insert(tokens.end(), sample.target_tokens.begin(), sample.target_tokens.end());
                 if (tokens.size() <= target_begin) {
-                    continue;
+                    throw std::runtime_error("Prepared training sample has no target tokens");
                 }
                 const auto forward = model.forwardCausalBatchForTraining(tokens);
                 const size_t target_rows = tokens.size() - target_begin;
@@ -411,9 +456,11 @@ AdaLoRATrainingResult trainPreparedSamples(
                 }
                 const auto step = adapter.trainCausalLmBatch(
                     features, base_logits, targets,
-                    std::vector<float>(target_rows, sample.weight), target_rows,
-                    config.learning_rate, config.max_gradient_norm);
-                loss_sum += step.loss * static_cast<float>(target_rows);
+                    {}, target_rows, sample.learning_rate, config.max_gradient_norm);
+                weighted_loss_sum += static_cast<double>(step.loss) *
+                    static_cast<double>(target_rows) * static_cast<double>(sample.weight);
+                weighted_target_tokens +=
+                    static_cast<double>(target_rows) * static_cast<double>(sample.weight);
                 result.target_tokens_trained += target_rows;
                 ++result.samples_trained;
                 ++result.optimizer_steps;
@@ -436,10 +483,45 @@ AdaLoRATrainingResult trainPreparedSamples(
         if (result.target_tokens_trained == 0) {
             throw std::runtime_error("No next-token targets were processed");
         }
-        result.mean_loss = loss_sum / static_cast<float>(result.target_tokens_trained);
-        result.final_rank = adapter.reallocateRanks(config.rank_budget).total_active_rank;
-        writeAdapterGGUF(adapter, config, hidden_size, vocabulary_size,
-                         result.model_fingerprint, training_source);
+        if (!std::isfinite(weighted_loss_sum) || !std::isfinite(weighted_target_tokens) ||
+            weighted_target_tokens <= 0.0) {
+            throw std::runtime_error("Weighted training loss could not be calculated");
+        }
+        result.mean_loss = static_cast<float>(weighted_loss_sum / weighted_target_tokens);
+        if (!std::isfinite(result.mean_loss)) {
+            throw std::runtime_error("Weighted training loss is not finite");
+        }
+        const auto final_allocation = adapter.reallocateRanks(config.rank_budget);
+        if (!final_allocation.success || final_allocation.total_active_rank == 0) {
+            throw std::runtime_error("Could not finalize the AdaLoRA rank allocation");
+        }
+        result.final_rank = final_allocation.total_active_rank;
+        const auto finalized_ranks = adapter.finalize();
+        size_t finalized_rank = 0;
+        for (const auto& [layer_name, rank] : finalized_ranks) {
+            (void)layer_name;
+            if (rank > std::numeric_limits<size_t>::max() - finalized_rank) {
+                throw std::runtime_error("Final AdaLoRA rank total overflowed");
+            }
+            finalized_rank += rank;
+        }
+        if (finalized_rank != result.final_rank) {
+            throw std::runtime_error("AdaLoRA finalization changed the allocated rank budget");
+        }
+        const double export_alpha_value =
+            static_cast<double>(config.alpha) * static_cast<double>(result.final_rank) /
+            (static_cast<double>(config.initial_rank) + 1.0e-5);
+        if (!std::isfinite(export_alpha_value) || export_alpha_value <= 0.0 ||
+            export_alpha_value > std::numeric_limits<float>::max()) {
+            throw std::runtime_error("AdaLoRA GGUF export alpha is outside the supported range");
+        }
+        const float export_alpha = static_cast<float>(export_alpha_value);
+        if (!std::isfinite(export_alpha) || export_alpha <= 0.0f) {
+            throw std::runtime_error("AdaLoRA GGUF export alpha is not representable");
+        }
+        const auto exported_layers = adapter.exportToLoRA(export_alpha);
+        writeAdapterGGUF(exported_layers, config, hidden_size, vocabulary_size,
+                         export_alpha, result.model_fingerprint, training_source);
         result.success = true;
     } catch (const std::exception& exception) {
         result.error_message = exception.what();
@@ -467,7 +549,6 @@ AdaLoRATrainingResult AdaLoRATrainingPipeline::trainFromProvider(
     try {
         validateTrainingConfig(config);
         provider.initialize(config.max_samples, config.provider_batch_size);
-        size_t empty_batches = 0;
         size_t total_sample_bytes = 0;
         while (provider.hasNext() && samples.size() < config.max_samples) {
             auto batch = provider.nextBatch();
@@ -475,34 +556,41 @@ AdaLoRATrainingResult AdaLoRATrainingPipeline::trainFromProvider(
                 if (!provider.hasNext()) {
                     break;
                 }
-                if (++empty_batches > 32) {
-                    throw std::runtime_error("Training sample provider made no progress");
-                }
-                continue;
+                throw std::runtime_error(
+                    "Training sample provider returned an empty batch while reporting more samples");
             }
-            empty_batches = 0;
             for (auto& sample : batch) {
                 if (samples.size() == config.max_samples) {
                     break;
                 }
-                if (!sample.output.empty() && std::isfinite(sample.weight) && sample.weight > 0.0) {
-                    const size_t sample_limit = std::min(config.max_sample_bytes,
-                        config.max_training_data_bytes - total_sample_bytes);
-                    size_t sample_bytes = 0;
-                    const auto add_bytes = [&sample_bytes, sample_limit](size_t value) {
-                        if (value > sample_limit - sample_bytes) {
-                            throw std::runtime_error("Training sample byte limit exceeded");
-                        }
-                        sample_bytes += value;
-                    };
-                    add_bytes(sample.sample_id.size());
-                    add_bytes(sample.source_uri.size());
-                    add_bytes(sample.instruction.size());
-                    add_bytes(sample.input.size());
-                    add_bytes(sample.output.size());
-                    total_sample_bytes += sample_bytes;
-                    samples.push_back(std::move(sample));
+                if (sample.output.empty()) {
+                    throw std::runtime_error("Training sample provider returned an empty target");
                 }
+                const float training_weight = static_cast<float>(sample.weight);
+                if (!std::isfinite(sample.weight) || sample.weight <= 0.0 ||
+                    !std::isfinite(training_weight) || training_weight <= 0.0f) {
+                    throw std::runtime_error("Training sample provider returned an invalid sample weight");
+                }
+                if (makePrompt(sample).empty()) {
+                    throw std::runtime_error(
+                        "Training sample provider returned a sample without instruction or input");
+                }
+                const size_t sample_limit = std::min(config.max_sample_bytes,
+                    config.max_training_data_bytes - total_sample_bytes);
+                size_t sample_bytes = 0;
+                const auto add_bytes = [&sample_bytes, sample_limit](size_t value) {
+                    if (value > sample_limit - sample_bytes) {
+                        throw std::runtime_error("Training sample byte limit exceeded");
+                    }
+                    sample_bytes += value;
+                };
+                add_bytes(sample.sample_id.size());
+                add_bytes(sample.source_uri.size());
+                add_bytes(sample.instruction.size());
+                add_bytes(sample.input.size());
+                add_bytes(sample.output.size());
+                total_sample_bytes += sample_bytes;
+                samples.push_back(std::move(sample));
             }
         }
         result.samples_read = samples.size();

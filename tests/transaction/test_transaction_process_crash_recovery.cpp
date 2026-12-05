@@ -9,6 +9,7 @@
 #include <rocksdb/write_batch.h>
 
 #include <algorithm>
+#include <cctype>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -83,10 +84,13 @@ void appendParticipantRecord(
     wal.flush();
 }
 
-std::vector<themis::sharding::WALEntry> readWal(const std::string& wal_directory) {
+std::vector<themis::sharding::WALEntry> readWal(
+    const std::string& wal_directory,
+    themis::sharding::WALTypeDomain domain =
+        themis::sharding::WALTypeDomain::CANONICAL) {
     themis::sharding::WALManagerConfig config;
     config.wal_directory = wal_directory;
-    themis::sharding::WALManager wal(config);
+    themis::sharding::WALManager wal(config, domain);
     return wal.readRange(wal.getOldestLSN());
 }
 
@@ -147,6 +151,10 @@ int runCoordinatorChild(
 ) {
     DistributedTxnManagerConfig config;
     config.wal_directory = coordinator_wal;
+    config.commit_timestamp_provider =
+        [](const std::string&) -> std::optional<int64_t> {
+            return 123456789;
+        };
     config.prepare_timeout = std::chrono::minutes(2);
     config.commit_timeout = std::chrono::minutes(2);
     config.remote_phase1_dispatch =
@@ -172,7 +180,11 @@ int runCoordinatorChild(
             const std::string& transaction_id,
             const std::string&,
             const std::string&,
-            bool do_commit) {
+            bool do_commit,
+            std::optional<int64_t> commit_timestamp_ns) {
+            if (do_commit && commit_timestamp_ns != 123456789) {
+                return false;
+            }
             if (stage == "after_decision") {
                 notifyAndWait(control_fd, 'D');
             }
@@ -240,7 +252,12 @@ int runParticipantChild(
     themis::sharding::TwoPhaseCommitParticipant participant(
         "participant-process", config,
         [](const std::string&, const nlohmann::json&) { return true; },
-        [&stage, control_fd](const std::string&, const nlohmann::json&, int64_t) {
+        [&stage, control_fd](
+            const std::string& coordinator_id, const std::string&,
+            const nlohmann::json&, int64_t) {
+            if (coordinator_id != "coordinator-process") {
+                return false;
+            }
             if (stage == "during_commit") {
                 notifyAndWait(control_fd, 'A');
             }
@@ -284,7 +301,8 @@ int runParticipantChild(
         if (!participant.onPrepare(transaction_id, "coordinator-process", payload)) {
             return 14;
         }
-        if (!participant.onCommit(transaction_id)) {
+        if (!participant.onCommitFromCoordinator(
+                transaction_id, "coordinator-process", 123456789)) {
             return 15;
         }
         if (stage == "after_ack") {
@@ -297,7 +315,8 @@ int runParticipantChild(
         if (participant.recoverFromWAL() != 1 ||
             participant.getTransactionState(transaction_id) !=
                 themis::sharding::ParticipantTxnState::PREPARED ||
-            !participant.onCommit(transaction_id) ||
+            !participant.onCommitFromCoordinator(
+                transaction_id, "coordinator-process", 123456789) ||
             participant.getTransactionState(transaction_id) !=
                 themis::sharding::ParticipantTxnState::COMMITTED) {
             return 11;
@@ -405,6 +424,15 @@ public:
             }
             ::Sleep(10);
         }
+    }
+
+    std::optional<DWORD> exitCode() const {
+        DWORD exit_code = STILL_ACTIVE;
+        if (!process_ || !::GetExitCodeProcess(process_, &exit_code) ||
+            exit_code == STILL_ACTIVE) {
+            return std::nullopt;
+        }
+        return exit_code;
     }
 
     void terminateAndReap() {
@@ -590,6 +618,16 @@ public:
         const int result = ::poll(&descriptor, 1, 15000);
         return result > 0 && (descriptor.revents & POLLIN) != 0 &&
                ::read(read_fd_, &marker, sizeof(marker)) == sizeof(marker);
+    }
+
+    std::optional<int> exitCode() const {
+        siginfo_t info{};
+        if (::waitid(P_PID, static_cast<id_t>(pid_),
+                     &info, WEXITED | WNOHANG | WNOWAIT) != 0 ||
+            info.si_pid == 0 || info.si_code != CLD_EXITED) {
+            return std::nullopt;
+        }
+        return info.si_status;
     }
 
     void terminateAndReap() {
@@ -841,13 +879,17 @@ void writePacket(ProcessDescriptor fd, const nlohmann::json& packet) {
     }
 }
 
-nlohmann::json readPacket(ProcessDescriptor fd) {
+nlohmann::json readPacket(
+    ProcessDescriptor fd,
+    std::optional<std::chrono::milliseconds> timeout =
+        std::chrono::seconds(30)
+) {
     std::string bytes;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    const auto deadline = timeout
+        ? std::optional{std::chrono::steady_clock::now() + *timeout}
+        : std::nullopt;
     while (bytes.size() < 1024 * 1024) {
-        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
-            deadline - std::chrono::steady_clock::now()).count();
-        if (remaining <= 0) {
+        if (deadline && std::chrono::steady_clock::now() >= *deadline) {
             throw std::runtime_error("canonical 2PC pipe response timed out");
         }
 #if defined(_WIN32)
@@ -866,7 +908,13 @@ nlohmann::json readPacket(ProcessDescriptor fd) {
         }
 #else
         pollfd descriptor{fd, POLLIN, 0};
-        const auto ready = ::poll(&descriptor, 1, static_cast<int>(remaining));
+        int timeout_ms = -1;
+        if (deadline) {
+            timeout_ms = static_cast<int>(std::max<int64_t>(
+                0, std::chrono::duration_cast<std::chrono::milliseconds>(
+                    *deadline - std::chrono::steady_clock::now()).count()));
+        }
+        const auto ready = ::poll(&descriptor, 1, timeout_ms);
         if (ready < 0 && errno == EINTR) {
             continue;
         }
@@ -972,7 +1020,14 @@ public:
     bool onAbort(const std::string&) override { return false; }
     bool onCommitFromCoordinator(
         const std::string& id, const std::string& coordinator_id) override {
-        return phaseTwo("commit", id, coordinator_id);
+        return false;
+    }
+    bool onCommitFromCoordinator(
+        const std::string& id,
+        const std::string& coordinator_id,
+        int64_t commit_timestamp_ns) override {
+        return phaseTwo(
+            "commit", id, coordinator_id, commit_timestamp_ns);
     }
     bool onAbortFromCoordinator(
         const std::string& id, const std::string& coordinator_id) override {
@@ -984,15 +1039,20 @@ private:
     bool phaseTwo(
         const std::string& method,
         const std::string& id,
-        const std::string& coordinator_id) {
+        const std::string& coordinator_id,
+        std::optional<int64_t> commit_timestamp_ns = std::nullopt) {
         if (coordinator_id != "canonical-coordinator") {
             return false;
         }
         if (stage_ == "crash_decision") {
             notifyAndWait(control_fd_, 'D');
         }
-        const bool acknowledged = request({
-            {"method", method}, {"id", id}, {"coordinator", coordinator_id}}).at("ok");
+        nlohmann::json message{
+            {"method", method}, {"id", id}, {"coordinator", coordinator_id}};
+        if (commit_timestamp_ns) {
+            message["commit_timestamp_ns"] = *commit_timestamp_ns;
+        }
+        const bool acknowledged = request(message).at("ok");
         // The participant really receives and durably applies the decision;
         // this fault drops its reply, never fabricates a successful ACK.
         return acknowledged && stage_ != "drop_ack";
@@ -1015,7 +1075,11 @@ public:
         replies_.closeWrite();
         char marker = '\0';
         if (!process_.waitForMarker(marker) || marker != 'S') {
-            throw std::runtime_error("canonical participant did not become ready");
+            const auto exit_code = process_.exitCode();
+            throw std::runtime_error(
+                "canonical participant " + shard +
+                " did not become ready; exit_code=" +
+                (exit_code ? std::to_string(*exit_code) : "none/timeout"));
         }
     }
     PipeRequestHandler& handler() { return handler_; }
@@ -1044,9 +1108,32 @@ int runCanonicalParticipant(const std::string& root, const std::string& shard,
     rocksdb::Options options;
     options.create_if_missing = true;
     std::unique_ptr<rocksdb::DB> db;
-    const auto opened =
-        rocksdb::DB::Open(options, root + "/" + shard + "-db", &db);
+    rocksdb::Status opened;
+    const auto open_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    do {
+        opened = rocksdb::DB::Open(options, root + "/" + shard + "-db", &db);
+        if (opened.ok()) {
+            break;
+        }
+        auto message = opened.ToString();
+        std::transform(message.begin(), message.end(), message.begin(),
+                       [](unsigned char ch) {
+                           return static_cast<char>(std::tolower(ch));
+                       });
+        const bool lock_still_releasing =
+            message.find("lock") != std::string::npos ||
+            message.find("busy") != std::string::npos;
+        if (!lock_still_releasing ||
+            std::chrono::steady_clock::now() >= open_deadline) {
+            break;
+        }
+        db.reset();
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    } while (true);
     if (!opened.ok()) {
+        std::cerr << "canonical participant DB open failed for " << shard
+                  << ": " << opened.ToString() << '\n';
         return 30;
     }
     themis::LockManager locks;
@@ -1072,7 +1159,11 @@ int runCanonicalParticipant(const std::string& root, const std::string& shard,
                                      std::chrono::milliseconds(0)).status ==
                    themis::LockStatus::GRANTED;
         },
-        [&](const std::string& id, const nlohmann::json& ops, int64_t) {
+        [&](const std::string& coordinator_id,
+            const std::string& id, const nlohmann::json& ops, int64_t) {
+            if (coordinator_id != "canonical-coordinator") {
+                return false;
+            }
             // Test wiring to a real durable store, not the shard server's full
             // TransactionManager/index/MVCC integration.
             ++apply_calls;
@@ -1105,7 +1196,10 @@ int runCanonicalParticipant(const std::string& root, const std::string& shard,
         return 31;
     }
     for (;;) {
-        const auto message = readPacket(request_fd);
+        // Participant servers stay alive while a sequential coordinator works
+        // on another shard. A bounded coordinator-side response wait remains;
+        // an idle participant must not self-terminate and force a false ABORT.
+        const auto message = readPacket(request_fd, std::nullopt);
         const auto method = message.at("method").get<std::string>();
         const auto id = message.at("id").get<std::string>();
         nlohmann::json response;
@@ -1113,8 +1207,13 @@ int runCanonicalParticipant(const std::string& root, const std::string& shard,
             response["ok"] = participant.onPrepare(
                 id, message.at("coordinator"), message.at("payload"));
         } else if (method == "commit") {
-            response["ok"] = participant.onCommitFromCoordinator(
-                id, message.value("coordinator", std::string{}));
+            if (message.contains("commit_timestamp_ns")) {
+                response["ok"] = participant.onCommitFromCoordinator(
+                    id, message.value("coordinator", std::string{}),
+                    message.at("commit_timestamp_ns").get<int64_t>());
+            } else {
+                response["ok"] = false;
+            }
         } else if (method == "abort") {
             response["ok"] = participant.onAbortFromCoordinator(
                 id, message.value("coordinator", std::string{}));
@@ -1147,6 +1246,9 @@ int runCanonicalCoordinator(const std::string& stage, const std::string& root,
     using namespace themis::sharding;
     TwoPhaseCommitCoordinator::Config config;
     config.wal_directory = root + "/canonical-coordinator-wal";
+    config.commit_timestamp_provider = [](const std::string&) {
+        return std::optional<int64_t>{123456789};
+    };
     config.fencing_token_provider = [](const std::string& shard) -> std::optional<EpochToken> {
         EpochToken token;
         token.epoch = 1;
@@ -1307,7 +1409,8 @@ TEST(TransactionProcessCrashRecovery, CanonicalDecisionsSurviveProcessCrashesAnd
         // A genuine SIGKILL/re-exec restores PREPARE and its real lock callback.
         first->crash();
         second->crash();
-        const auto prepared_entries = readWal(root + "/a-wal");
+        const auto prepared_entries = readWal(
+            root + "/a-wal", themis::sharding::WALTypeDomain::PARTICIPANT_2PC);
         EXPECT_EQ(std::count_if(prepared_entries.begin(), prepared_entries.end(),
             [&](const auto& entry) {
                 return entry.transaction_id == id && entry.type == WALEntryType::PREPARE_TX;
@@ -1359,7 +1462,7 @@ TEST(TransactionProcessCrashRecovery, CanonicalDecisionsSurviveProcessCrashesAnd
             EXPECT_EQ(state.at("apply_calls"), do_commit ? 1u : 0u);
             EXPECT_TRUE(do_commit
                 ? participant->handler().onCommitFromCoordinator(
-                    id, "canonical-coordinator")
+                    id, "canonical-coordinator", 123456789)
                 : participant->handler().onAbortFromCoordinator(
                     id, "canonical-coordinator"));
             // An opposite terminal message must neither rewrite nor undo it.
@@ -1367,7 +1470,7 @@ TEST(TransactionProcessCrashRecovery, CanonicalDecisionsSurviveProcessCrashesAnd
                 ? participant->handler().onAbortFromCoordinator(
                     id, "canonical-coordinator")
                 : participant->handler().onCommitFromCoordinator(
-                    id, "canonical-coordinator"));
+                    id, "canonical-coordinator", 987654321));
             state = participant->handler().request({{"method", "inspect"}, {"id", id}});
             EXPECT_EQ(state.at("state"), static_cast<int>(terminal));
             EXPECT_EQ(state.at("apply_calls"), do_commit ? 1u : 0u);
@@ -1513,9 +1616,12 @@ TEST(TransactionProcessCrashRecovery, RecoversDecisionBoundariesAcrossCoordinato
                 const std::string& txn_id,
                 const std::string&,
                 const std::string& endpoint,
-                bool do_commit) {
+                bool do_commit,
+                std::optional<int64_t> commit_timestamp_ns) {
                 const bool expected = do_commit == scenario.expected_commit &&
-                                      endpoint == "process://participant-1";
+                                      endpoint == "process://participant-1" &&
+                                      (!do_commit ||
+                                       commit_timestamp_ns == 123456789);
                 appendParticipantRecord(
                     participant_wal, txn_id,
                     do_commit ? themis::sharding::WALEntryType::COMMIT_TX
@@ -1541,7 +1647,8 @@ TEST(TransactionProcessCrashRecovery, RecoversDecisionBoundariesAcrossCoordinato
         EXPECT_EQ(replayed_expected_decision.load(), scenario.expected_recovery);
         EXPECT_TRUE(restarted.getRecoverableTransactions().empty());
 
-        const auto final_participant_entries = readWal(participant_wal);
+        const auto final_participant_entries = readWal(
+            participant_wal, themis::sharding::WALTypeDomain::PARTICIPANT_2PC);
         std::optional<themis::sharding::WALEntryType> final_decision;
         for (const auto& entry : final_participant_entries) {
             if (entry.transaction_id == transaction_id &&
@@ -1576,7 +1683,8 @@ TEST(TransactionProcessCrashRecovery, ParticipantProcessRestartRecoversPreparedT
     EXPECT_EQ(marker, 'C');
     restarted_participant.terminateAndReap();
 
-    const auto entries = readWal(participant_wal);
+    const auto entries = readWal(
+        participant_wal, themis::sharding::WALTypeDomain::PARTICIPANT_2PC);
     bool saw_prepare = false;
     bool saw_commit = false;
     for (const auto& entry : entries) {
@@ -1620,7 +1728,8 @@ TEST(TransactionProcessCrashRecovery, ParticipantCrashMatrixRecoversDurableDecis
         ASSERT_EQ(marker, scenario.marker);
         crashed_participant.terminateAndReap();
 
-        const auto entries_before_recovery = readWal(participant_wal);
+        const auto entries_before_recovery = readWal(
+            participant_wal, themis::sharding::WALTypeDomain::PARTICIPANT_2PC);
         if (!scenario.has_prepare) {
             EXPECT_TRUE(entries_before_recovery.empty());
             continue;
@@ -1634,7 +1743,8 @@ TEST(TransactionProcessCrashRecovery, ParticipantCrashMatrixRecoversDurableDecis
         EXPECT_EQ(marker, decision_already_durable ? 'V' : 'C');
         recovered_participant.terminateAndReap();
 
-        const auto entries_after_recovery = readWal(participant_wal);
+        const auto entries_after_recovery = readWal(
+            participant_wal, themis::sharding::WALTypeDomain::PARTICIPANT_2PC);
         EXPECT_TRUE(std::any_of(
             entries_after_recovery.begin(), entries_after_recovery.end(),
             [&transaction_id](const auto& entry) {
@@ -1644,7 +1754,8 @@ TEST(TransactionProcessCrashRecovery, ParticipantCrashMatrixRecoversDurableDecis
     }
 }
 
-TEST(TransactionProcessCrashRecovery, CombinedCoordinatorParticipantAndReplicaCrashesRecoverDecision) {
+TEST(TransactionProcessCrashRecovery,
+     CombinedCrashReplaysTheSameDurableDecisionTimestamp) {
     CrashDirectory directory("combined_crash_matrix");
     const auto& root = directory.path;
     const auto coordinator_wal = (std::filesystem::path(root) / "coordinator").string();
@@ -1689,7 +1800,8 @@ TEST(TransactionProcessCrashRecovery, CombinedCoordinatorParticipantAndReplicaCr
         themis::sharding::TwoPhaseCommitParticipant recovered_participant(
             "participant-process", participant_config,
             [](const std::string&, const nlohmann::json&) { return true; },
-            [](const std::string&, const nlohmann::json&, int64_t) { return true; },
+            [](const std::string&, const std::string&,
+               const nlohmann::json&, int64_t) { return true; },
             [](const std::string&) {});
         ASSERT_EQ(recovered_participant.recoverFromWAL(), 1u);
         ASSERT_EQ(recovered_participant.getTransactionState(transaction_id),
@@ -1707,12 +1819,16 @@ TEST(TransactionProcessCrashRecovery, CombinedCoordinatorParticipantAndReplicaCr
             [&recovered_participant](const std::string& txn_id,
                                      const std::string&,
                                      const std::string& endpoint,
-                                     bool do_commit) {
+                                     bool do_commit,
+                                     std::optional<int64_t>
+                                         commit_timestamp_ns) {
                 if (endpoint != "process://participant-1" || !do_commit) {
                     return false;
                 }
-                return recovered_participant.onCommitFromCoordinator(
-                    txn_id, "coordinator-process");
+                return commit_timestamp_ns == 123456789 &&
+                       recovered_participant.onCommitFromCoordinator(
+                           txn_id, "coordinator-process",
+                           *commit_timestamp_ns);
             };
 
         DistributedTransactionManager restarted_coordinator(
@@ -1722,6 +1838,8 @@ TEST(TransactionProcessCrashRecovery, CombinedCoordinatorParticipantAndReplicaCr
         ASSERT_EQ(recovery_report.resolved, 1u);
         EXPECT_EQ(recovery_report.in_doubt_after, 0u);
         EXPECT_TRUE(recovery_report.ready_for_service);
+        EXPECT_EQ(recovered_participant.getTransactionState(transaction_id),
+                  themis::sharding::ParticipantTxnState::COMMITTED);
     }
 
     auto crashed_replica =

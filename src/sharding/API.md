@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-05"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -45,17 +45,61 @@ the transaction facade accepts 130..137. The domain is checked before append
 and before a recovery callback is invoked during startup, so foreign and
 unknown bytes fail closed without reaching coordinator, participant, or
 cross-shard consumers that otherwise intentionally ignore unrelated canonical
-records. The one-byte on-disk format, directory names, and LSN encoding are
-unchanged. There is no migration fallback and WAL directories remain
-single-owner domain-specific; do not share one directory across facades.
+records. The historical one-byte payload format, directory names, and LSN encoding are
+unchanged for dedicated stores. There is no migration fallback.
+
+An explicitly configured exception is the bounded 2PC-participant pilot:
+`WALManagerSharedOwner` opens one physical `WALStorage`, and one or more
+`PARTICIPANT_2PC` managers lease it through exact `shared_stream_id` and
+`shared_codec_id` plus `shared_shard_id` values. Physical sequence 1 is one
+versioned, checksummed manifest containing the complete canonical stream,
+codec and shard registration, including streams with no user records.
+Every shared data record is a versioned envelope carrying stream, codec and
+shard identities. Recovery validates the entire physical directory against the
+owner's complete registration before returning the owner; missing or unknown
+identities and old unmarked records fail closed. Logical stream cursors use the
+global physical sequence, so gaps are expected rather than contiguous stream
+numbers. The owner serializes append and sequence assignment together before
+encoding the payload, eliminating speculative per-consumer LSN values. The
+owner enforces `max_recovery_records` and `max_recovery_bytes` against live
+cache growth before I/O as well as during reopen. A failed capacity admission
+adds no physical record; a result failure or exception after possible I/O makes
+the whole owner fail-closed. A consumer's replay callback/publication failure
+also globally poisons the owner, so other registered streams cannot continue
+ACKing around invalid history. Shared checkpoint/retention/truncation is
+disabled. A successful local
+append/flush is not a 2PC quorum acknowledgement and does not imply DB apply.
+At most one `WALManager` consumer can lease a registered stream at a time;
+duplicate consumer construction fails closed. The pilot codec is
+`themis.2pc-participant/v1`; arbitrary codecs are not interpreted.
+Changing the shard assignment of an existing or empty stream fails strict
+recovery; a consumer cannot adopt another shard's committed history.
+The manifest is a single frame, bounded by `max_manifest_bytes`, and counts as
+one record and its exact payload size against recovery/live limits. Initial
+creation explicitly calls durable flush before owner publication regardless of
+`sync_on_write`. A duplicate/missing/corrupt manifest, unexpected old
+per-stream registration, or incompatible version/set fails closed without
+repair, legacy interpretation, dual write or automatic migration. Current
+evidence is process-crash scoped; it is not a Windows power-loss assertion.
+The post-append owner-exception and manager-publication exception cases run in
+the test-enabled Windows build and pass when guarded test hooks are active.
+They use RAII environment restoration. This source result must not be
+generalized into a separate production-build contract. Actual fsync/write
+fault injection remains Linux-only in the participant suite.
+Coordinators, Raft, replication and other domains must retain separate
+directories until their own reviewed integration exists.
 
 The explicit domain overload changes `WALManager` C++ object layout by adding
 an immutable domain selector. Rebuild all `WALManager` consumers together; the
 old constructor remains source-compatible and selects the canonical domain.
-Because canonical type 7 is the only `WALManager::checkpoint()` record, typed
-custom domains reject that operation rather than persisting a canonical record
-into a custom stream. Their backing storage may still be checkpointed through
-domain-specific maintenance. `PaxosWAL::compact()` is currently fail-closed:
+The shared-owner pilot adds fields to `WALManagerConfig` and participant
+`Config`; consumers using either public C++ header must be rebuilt together.
+Because canonical type 7 is the `WALManager::checkpoint()` record, Paxos,
+metadata and transaction domains reject that operation. `PARTICIPANT_2PC`
+explicitly admits CHECKPOINT as a recovery-neutral legacy maintenance record;
+participant instances may therefore preserve historical checkpoint-bearing
+WALs. Other custom domains continue to require domain-specific maintenance.
+`PaxosWAL::compact()` is currently fail-closed:
 it returns false without writing a marker or deleting segments.
 `WALStorage::checkpoint(true)` is segment-granular, but a logical tail LSN
 alone cannot prove that an independently created snapshot is durable,
@@ -311,11 +355,18 @@ This is not a clean build or CTest, nor multi-process recovery evidence.
 Before any replay or caught-up result, a nonzero watermark must match the retained
 log entry's term and stored command SHA-256. A conflict is rejected; a missing
 or inaccessible entry is a storage error. This behavior also blocks replay
-when the watermark entry has been compacted, until a coordinated snapshot
-recovery mechanism can prove the DB/log boundary; matching snapshot index and
-term alone are not such proof. Callers must coordinate compaction and snapshot
-installation with replay. This checks only the last applied entry, not the
-entire DB contents or earlier log history. The
+when the watermark entry has been compacted, except during
+`RaftShardManager::initializeShard()` recovery from the exact persisted snapshot
+at the installed anchor. That path requires a snapshot manager and matching
+snapshot index/term, restores all registered named consumer extensions before
+replay, and requires a configured DB watermark to equal the anchor index and
+term; replay then starts at K+1. A missing, corrupt, or mismatched snapshot,
+consumer extension, or DB watermark fails initialization before the shard is
+published or started. Consumer restore hooks must validate boundary-specific
+payloads and be idempotent because initialization may retry the same snapshot
+after a partial callback failure. The direct DB replay primitive still rejects
+a compacted boundary without this manager-verified anchor. This checks only
+the last applied boundary, not the entire DB contents or earlier log history. The
 drain uses `RaftLog::getCommitIndexChecked()` so a lock timeout is reported as a
 storage error rather than mistaken for an empty committed prefix. With the
 manager resolver configured, leaders apply after durable quorum commit and
@@ -342,6 +393,106 @@ per-shard DB mapping with stable generation identity, startup committed-prefix
 replay, and readiness gating until recovery completes. Coordinated DB/Raft/2PC
 snapshot activation and crash-atomic recovery, multi-process recovery evidence,
 and RAID/Raft writes remain open; `enable_raft_consensus` stays fail-closed.
+
+`themisdb.db.2pc-batch.v1` adds a structured `PUT`/`DELETE` batch contract for a
+single coordinator/transaction identity. A positive commit timestamp, the
+canonical full operation payload and the identity are covered by a durable
+receipt; entity/index mutations, first receipt, and Raft watermark commit in
+one synchronous-WAL RocksDB transaction. An identical receipt at a later
+committed Raft index skips mutation and only advances the watermark. A changed
+timestamp or payload for the same identity fails closed. Commands are bounded
+by the Raft 1 MiB command limit and 1,024 ordered operations, reject duplicate
+JSON fields and duplicate mutation targets, and add no legacy fallback. The
+commit timestamp is currently part of receipt identity and conflict detection;
+batch apply does **not** enforce it as an `MVCCStore`/HLC entity version.
+Therefore this contract is not a global MVCC, coordinator/participant or
+end-to-end 2PC proof. Participant/server wiring, multi-process Raft/RocksDB
+crash evidence, coordinated receipt/watermark snapshot activation, and
+cross-platform evidence remain open. On 2026-12-05, the Windows Release strict
+`RaftDbStateMachineTests` run passed in 43.23 seconds, including reopen,
+multi-operation rollback, duplicate retry and conflict cases.
+
+The participant-to-storage callback now takes
+`(coordinator_id, transaction_id, operations, commit_timestamp_ns)`. The
+participant supplies the coordinator identity restored from the transaction's
+authenticated, durable PREPARE state, not from mutable COMMIT request fields.
+This binds later batch-receipt construction to the same identity that issued
+the fencing token and voted YES. It is an input-contract change only: the
+callback migration does not itself wire a production Raft DB applier, and the
+timestamp is not yet an enforced `MVCCStore` entity version. Consumers must
+rebuild against the new C++ ABI and implement the full four-argument callback;
+there is no legacy overload or fallback.
+
+The local batch/receipt contract is not exposed as the Participant's successful
+four-argument `ApplyOperationsCallback`. That callback documents `commit_ts` as
+the MVCC commit timestamp, but no safe mapping from the coordinator's nanosecond
+decision timestamp to the storage HLC timestamp domain is established. The
+current batch apply does not write explicit-timestamped MVCC primary versions,
+does not define timestamped secondary-index behavior, and has no canonical
+operation schema shared with all Participant PREPARE producers. Participant
+wiring therefore remains blocked. A future adapter must additionally prove
+external quorum commit, durable local receipt/application, consistent MVCC
+primary/index timestamps, and callback registration lifetime across shard
+removal/reinitialization; proposal success alone is insufficient. No always-false
+stub or optimistic acknowledgement substitutes for that contract.
+`TwoPhaseCommitCoordinator::commit()` requires a configured authoritative
+timestamp provider before BEGIN/PREPARE. `prepare()` remains valid without one.
+If a provider exists but fails or returns a nonpositive value after PREPARE, the
+coordinator does not infer ABORT: the participant transaction remains prepared
+and recovery/in-doubt resolution is required.
+
+The separate `DistributedTransactionManager` path now has the same failure
+contract: `commit_timestamp_provider` allocates a positive COMMIT timestamp
+once, the decision WAL binds it before Phase 2, and `remote_phase2_dispatch`,
+`phase2_rpc_fn`, static RPC callbacks, and local participant callbacks receive
+the exact persisted optional value. ABORT carries `std::nullopt`. Recovery
+rejects timestamp-free or conflicting COMMIT history instead of fabricating a
+local-clock value. The generic core gRPC adapter remains unsuitable for COMMIT
+because its request schema cannot carry this timestamp; it fails that operation
+closed while retaining timestamp-free rollback delivery.
+
+No production `DistributedTransactionManager` configuration site currently
+installs `commit_timestamp_provider`; this is a validated decision/replay and
+fail-closed contract, not a deployable positive DTM COMMIT E2E claim. Once a
+configured-WAL COMMIT append starts, append or flush failure blocks ABORT and
+timestamp replacement until complete restart recovery proves whether the
+decision was retained.
+
+The proposed `commit_timestamp_ns / 1'000'000` plus nanosecond remainder
+mapping is not an existing HLC contract. It fits numerically in the 20-bit
+logical field, but the field is already a shared namespace for locally generated
+HLC counters and `RaftMvccBridge` low-log-index values, not a separately tagged
+nanosecond origin. For example, a coordinator remainder of `7` in physical
+millisecond `M` produces the same packed key as a local or Raft-derived HLC with
+physical `M` and logical `7`. Different Raft groups can therefore also use the
+same packed timestamp without an externally established domain or tie-break
+source. Even if coordinator timestamps are globally increasing, reinterpreting
+the remainder as a logical HLC counter and then advancing the HLC clock must
+define how it relates to pre-existing local and remote HLC values.
+
+`MVCCStore` currently supplies `putWithTimestamp` as a separate direct write and
+`putInTxn`/`delInTxn` as transactional APIs that allocate their own HLC
+timestamp. There is no transaction API that accepts an authoritative explicit
+timestamp, no per-key same-timestamp existence/conflict check before staging,
+and no secondary-index versioning contract tied to that timestamp. Calling
+`clock_->update(ts)` after or around an explicit write also advances local clock
+state past the received timestamp; this does not make the persisted version use
+that advanced value. Consequently a timestamped Participant apply cannot yet
+be implemented as one atomic live-entity/index/MVCC/receipt/watermark transaction.
+
+The next architecture contract must define, before any API is added:
+
+1. one unambiguous, collision-resolving encoding from canonical coordinator
+   timestamp identity to `HLCTimestamp` within the shared HLC namespace,
+2. a source domain and tie-break order shared by all producers,
+3. transaction-local explicit-timestamp staging for PUT/tombstone, with
+   same-key/version conflict detection and clock recovery semantics,
+4. the timestamped secondary-index write/delete/read contract, and
+5. authoritative operation fields shared by Participant PREPARE and Raft DB
+   batch validation.
+
+Until all five are specified and tested together, direct `MVCCStore` writes or
+an entity-only HLC version would violate the callback's durable MVCC guarantee.
 
 The DB applier also recognizes `themisdb.lora.owner.v1:` commands. Their JSON
 object has exactly `schema_version`, `group_id`, `tenant_id`, `domain`,
@@ -375,8 +526,9 @@ ownership authority, lease, or authorization. Independent groups can still
 project conflicting owners. No training or publication path enforces the
 epoch; no exclusivity or fencing is claimed. Selecting one authoritative group,
 wiring admission and use-site fencing, and coordinating DB/Raft/2PC snapshots
-and crash recovery remain required. Compacted DB boundaries still fail closed;
-this projection does not add a snapshot restore path.
+and crash recovery remain required. Local startup recovery supports named
+consumer extensions and the exact DB watermark boundary only; it does not make
+remote application/Raft/consumer snapshot installation atomic.
 
 An isolated Windows MSVC run compiled the changed applier and test source and
 linked existing archives: 28 selected Raft DB tests passed, including owner
@@ -689,18 +841,54 @@ This does not make online recovery safe.
 CrossShard supplies its TrueTime/snapshot-aware timestamp policy through
 `commit_timestamp_provider`. A single timestamp is recorded in the existing
 optional `commit_timestamp_ns` decision metadata and reused on recovery.
-The current gRPC `CommitRequest` does not carry that timestamp, and
-`TwoPhaseCommitParticipant` can assign its own timestamp for apply. To avoid
-silently discarding it, the canonical coordinator's endpoint adapter now
-rejects timestamped COMMITs to remote endpoints before sending the RPC; a
-durable COMMIT remains in doubt and blocks readiness. This intentionally reduces
-availability. Timestamp-free decisions and explicit in-process test endpoints
-retain their existing routes. Directly registered handlers, direct clients and
-older versions are not protected by this guard. In-process tests do not
-establish remote timestamp agreement. A coordinated fail-closed mixed-version
-wire contract and a durable participant apply path remain required. The binary
-WAL encoding is unchanged; this does not make the participant or replication
-logs compatible with coordinator logs. CrossShard's timestamp is in
+The shard gRPC `CommitRequest` carries that value as `commit_timestamp_ns` over
+`CommitTransactionV2`. New servers reject the original `CommitTransaction` RPC
+with `UNIMPLEMENTED`; an old server similarly reports `UNIMPLEMENTED` for V2
+instead of silently ignoring field 3. There is no negotiation or insecure
+fallback.
+The authenticated server rejects zero or negative timestamps, and the
+participant passes the exact value to the apply callback. The request handler
+timestamped overload fails closed by default, so direct handler implementations
+must explicitly accept the durable timestamp. A participant never substitutes a
+local clock value for a supplied decision timestamp. Authenticated gRPC COMMIT
+requires this durable timestamp; a timestamp-free network decision remains
+in-doubt and blocks coordinator readiness. A first participant COMMIT also
+fails closed without a positive authoritative timestamp, including direct and
+in-process callers: endpoint naming is not permission to synthesize a local
+timestamp. Timestamp-omitting overloads remain usable only to replay a persisted
+COMMIT intent or acknowledge an already durable COMMIT. Before storage apply,
+the participant synchronously appends a distinct `COMMIT_INTENT` WAL record with
+the supplied timestamp. Recovery rejects a conflicting or
+orphaned intent; the later `COMMIT_TX` is written only after apply succeeds.
+Thus retries and restarts retain the first received timestamp even when DB
+apply fails or crashes before terminal acknowledgement. Coordinators and shard services must be deployed
+from matching builds: an older server cannot implement the timestamped wire
+contract, and mixed-version delivery is not claimed. The timestamped
+`RequestHandler` overload changes the C++ vtable, and the added protobuf method
+changes generated stubs; all linked participants, coordinators and services
+must be rebuilt together. In-place C++ binary/ABI mixing is unsupported.
+The public `WALTypeDomain` enum gains value 4 (`PARTICIPANT_2PC`) without
+renumbering values 0..3. Consumers that persist, serialize or switch over the
+enum must rebuild and explicitly handle the new value; no numeric migration is
+performed.
+Existing PREPARE/COMMIT/
+ABORT WALs retain their encoding. New participant instances open WALs with the
+exclusive `PARTICIPANT_2PC` domain, which accepts PREPARE, COMMIT_INTENT,
+COMMIT, ABORT and recovery-neutral CHECKPOINT. This preserves reading of valid historical participant
+histories using the overlapping 5/6/7/8 values. Canonical does not accept type 9.
+It is not a globally unique on-disk magic: historical Participant and
+Canonical streams overlap on 5/6/7/8, and the WAL bytes have no persistent
+stream-identity field. Complete physical isolation therefore requires separate
+configured directories and is not inferred by the decoder. A directory
+misconfigured with another canonical record, including types 1..4, is
+rejected by the participant domain; semantically incompatible but
+type-overlapping 5/6/7/8 history cannot be distinguished from bytes alone.
+Recovery validates payload shape/state as a second fence. No actual old-binary
+replay test exists for type 9; executable downgrade compatibility remains
+untested and rollback to historical binaries requires an externally enforced
+offline fencing/reconciliation gate. Shared coordinator recovery treats an
+accepted `CHECKPOINT` record as an explicit no-op and continues to reject all
+other non-2PC types. CrossShard's timestamp is in
 nanoseconds, whereas `MVCCStore` uses an HLC encoding with milliseconds and a
 logical counter (`include/storage/hlc.h`). A correct mapping and atomic,
 crash-idempotent storage apply have not been established; the two values must
@@ -775,9 +963,23 @@ not read version-2 files. `RaftTwoPhaseCommitDecisionStore::createAndInstallSnap
 committed decisions through the requested boundary, persists them under
 `kSnapshotExtensionName`, installs the application snapshot, compacts Raft, and
 advances the shared in-memory decision state as one serialized operation.
-Callers still choose when to snapshot and must provide the complete application
-state. The lower-level `captureSnapshotState()` remains available for custom
-snapshot assembly. After loading and installing a snapshot, startup can
+Its overload accepting `RaftSnapshotExtensions` merges additional consumer
+extensions into the same persisted snapshot and rejects a name collision with
+the 2PC extension; the existing single-voter authority policy for 2PC capture
+is unchanged. `RaftConsensus::captureCommittedEntryConsumerSnapshotExtensions()`
+captures registered consumer extensions only after validating the exact
+committed index/term. Consumer capture hooks must ensure their own state is
+exactly at that boundary. Callers still choose when to snapshot and must provide
+the complete application state. The lower-level `captureSnapshotState()`
+remains available for custom snapshot assembly. At local startup,
+`RaftShardManager` loads the exact persisted snapshot for a nonzero installed
+anchor, restores each required consumer extension, checks the DB watermark
+against that anchor when configured, and only then replays the suffix and
+publishes/starts the shard. This startup recovery does not change the
+caller-configured `ShardRPCServer::RaftSnapshotInstallHandler`: remote
+application, consumer, and journal installation is not made atomic by these
+hooks and remains fail-closed unless the application safely wires it. After
+loading and installing a snapshot, startup can
 construct the store with the `RaftSnapshotManager` overload. It loads the
 snapshot at the journal's installed boundary and restores the named extension
 before the store is returned; a missing snapshot, mismatched boundary, or

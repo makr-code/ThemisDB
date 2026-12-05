@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-12-04
+Last Updated: 2026-12-05
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -156,6 +156,16 @@ DB state machine unhealthy. Replay checks the nonzero watermark's term and
 command digest against the retained log entry even when caught up. Missing or
 compacted boundaries fail closed until coordinated snapshot proof is implemented;
 matching the last entry alone does not establish full DB/history consistency.
+Implemented local batch-apply foundation: `themisdb.db.2pc-batch.v1` records a
+coordinator/transaction receipt with positive commit timestamp and canonical
+full payload, atomically with ordered PUT/DELETE index mutations and the DB
+watermark. An identical receipt at a later committed Raft index advances the
+watermark without repeating mutations; conflicting timestamp or payload fails
+closed. The batch is capped at 1,024 operations and the existing 1 MiB Raft
+command limit, rejects duplicate JSON fields and duplicate targets, and
+preserves existing command semantics. The timestamp is receipt/identity data
+only: this apply path does not write an MVCC/HLC entity version and does not
+prove global MVCC or end-to-end 2PC.
 This manager-level DB apply/replay capability is
 implemented and opt-in, but production resolver wiring is blocked by the
 missing durable ownership mapping between each shard group and its distinct
@@ -183,19 +193,94 @@ check does not establish durable shard ownership or a database-generation mappin
 Coordinated DB/Raft/2PC snapshot activation, crash-atomic recovery,
 multi-process recovery evidence, and RAID/Raft writes remain open; the
 `enable_raft_consensus` gate stays fail-closed.
-The CrossShard coordinator persists its configured commit timestamp and passes
-it to the endpoint adapter, but the current gRPC `CommitRequest` omits it and
-the participant can generate its own apply timestamp. The adapter now rejects
-timestamped remote COMMITs before RPC, leaving the durable decision in doubt
-and blocking readiness; this intentionally reduces availability. Direct
-clients, directly registered handlers and older versions are not protected.
-The single-timestamp guarantee is not established across gRPC or recovery.
-A safe mixed-version, fail-closed wire contract and durable participant
-application remain open; the decision store currently also permits COMMIT
-without a timestamp. Source inspection found no production participant apply
-wiring in this repository, but cannot rule out external consumers. Focused
-tests cover real mTLS, a single-voter durable decision and same-process
-coordinator/Raft/store reconstruction, not process crashes or production apply.
+The batch contract's additional open gates are:
+
+- [ ] Wire Participant/server COMMIT data to the batch command without changing
+  the authoritative Participant/WAL decision contract.
+- [ ] Prove multi-process crashes between Raft commit, RocksDB batch apply,
+  receipt persistence, and restart recovery.
+- [ ] Define and test a coordinated snapshot boundary containing receipt state,
+  application DB state, and the matching Raft watermark; a Raft index/term pair
+  alone is insufficient.
+- [ ] Revalidate the strict batch suite on supported non-Windows platforms.
+
+On 2026-12-05, Windows Release strict `RaftDbStateMachineTests` passed in
+43.23 seconds. The focused result covers local real-RocksDB apply, reopen,
+rollback, canonical retry and receipt conflicts, not the open gates above.
+The successful Participant apply bridge remains intentionally absent. Open
+contract work must define the nanosecond-to-HLC mapping, transactional
+explicit-timestamp writes for primary MVCC versions and secondary indexes, and
+one canonical operations schema accepted by Participant PREPARE producers.
+It must also prove callback lifetime and stale-registration fencing across
+`removeShard()`/reinitialization, and require independent quorum-commit plus a
+durable matching receipt/application proof rather than Raft proposal success.
+No always-false stub or E2E release gate is added.
+Normal coordinator COMMIT is preflighted before BEGIN/PREPARE: without a
+configured timestamp provider it fails without creating participant PREPARED
+state. `prepare()` remains intentionally timestamp-independent so a separately
+authoritative COMMIT can be supplied later. Once PREPARE exists, provider failure
+or a nonpositive returned value leaves the transaction prepared/in-doubt and does
+not issue an automatic ABORT.
+The separate `DistributedTransactionManager` callback surface now carries the
+durable optional COMMIT timestamp through local and remote Phase-2 dispatch and
+recovery. Its combined process-crash regression verifies that the exact
+persisted value reaches the participant after restart; missing, nonpositive, or
+conflicting COMMIT timestamp history remains in-doubt. Once COMMIT WAL
+persistence starts, append/flush uncertainty blocks ABORT and timestamp
+replacement until complete restart recovery. ABORT never carries a timestamp.
+No production `DistributedTransactionManager` configuration currently installs
+the provider, and the generic core gRPC COMMIT bridge is deliberately
+fail-closed until its request schema can transport the authoritative value;
+positive deployable DTM COMMIT E2E is therefore not claimed.
+No existing shared-domain mapping was established on 2026-12-05. Although a
+nanosecond remainder fits numerically in the 20-bit HLC logical field, using it
+there is not architecturally safe: local HLC counters and low Raft-index values
+already occupy the same packed range without a source/domain discriminator.
+For example, coordinator remainder 7, local HLC logical counter 7 and a
+Raft-derived logical counter 7 in the same physical millisecond produce the
+same packed `HLCTimestamp`. Transactional MVCC APIs allocate
+their own timestamps, direct explicit-timestamp MVCC write is outside the
+RocksDB transaction, same-timestamp conflict behavior is not specified, and
+secondary indexes have no timestamped version contract.
+Do not add an explicit timestamp API until an ADR-level contract defines source
+identity, collision resolution, exact HLC conversion, transaction staging and
+rollback, local-clock advancement, primary/index timestamp parity and snapshot
+read semantics. Tests must include cross-domain equal timestamps, logical
+overflow, duplicate version staging, rollback, reopen, and primary/index
+snapshot visibility.
+The CrossShard coordinator persists its configured commit timestamp, the shard
+gRPC `CommitRequest` carries it, and `TwoPhaseCommitParticipant` passes that
+exact value to its apply callback. Missing, nonpositive or conflicting
+timestamps fail closed at the relevant endpoint. Recovery reuses the durable
+decision timestamp. `CommitTransactionV2` is now the only accepted timestamped
+COMMIT method: the old endpoint is explicitly `UNIMPLEMENTED`, and an old
+server cannot implement V2, so it also returns `UNIMPLEMENTED`. No negotiation
+or fallback permits field-3 loss. The decision store still represents historical
+timestamp-free records, but a first participant COMMIT no longer creates a local
+timestamp and fails before COMMIT_INTENT, apply or lock release. Timestamp-omitting
+participant calls are restricted to an existing persisted intent or terminal
+COMMIT replay. Source inspection found
+no production participant apply wiring in this repository, but cannot rule out
+external consumers. Focused tests cover real mTLS, a single-voter durable
+decision and coordinator/Raft/store reconstruction. Participant WAL recovery
+also binds the exact timestamp before DB apply and rejects conflicting retries
+after reconstruction, including failed-apply crash windows. The focused mTLS
+test performs coordinator, Raft and participant object/WAL reconstruction in
+one process; it does not establish multi-process production crash proof or a
+production participant apply adapter.
+Participant commit binding is persisted as shared-enum `COMMIT_INTENT` WAL
+type 9 from an authoritative positive timestamp, and new participant
+instances read and write under the exclusive `PARTICIPANT_2PC` domain.
+Canonical rejects type 9, while Participant accepts only 5/6/7/8/9 so valid
+historical participant PREPARE/COMMIT/ABORT records remain readable. The
+historical overlap on 5/6/7/8 is not a persistent physical stream identity:
+operators must still provide distinct WAL directories, and semantically foreign
+history with only overlapping types cannot be inferred from type bytes alone.
+Real close/reopen tests cover accepted participant history, canonical versus
+participant exclusive types, and misconfigured directories. Executable
+downgrade compatibility for old binaries remains **untested**; rollback requires
+external offline fencing and reconciliation. No compatibility bypass is
+provided.
 Decision-log and snapshot decoding and coordinator WAL replay now reject
 non-integer, nonpositive and out-of-range non-null timestamps before signed
 conversion. Timestamp-free decisions remain permitted where already supported;
@@ -871,6 +956,30 @@ open/in-progress work here.
   [unified Themis WAL program](../../ROADMAP.md#unified-themis-wal-program-planned-2026-12-01)
   (Target: v3.0.0). Preserve each protocol's decision, truncation, replay and
   failure semantics; a shared storage backend alone is not a shared journal.
+- [~] **Bounded 2PC participant shared-WAL pilot (2026-12-05; execution open):**
+  `WALManagerSharedOwner` is the single `WALStorage` owner for an explicitly
+  registered directory and can feed two `PARTICIPANT_2PC` consumers. Durable
+  one versioned manifest binds stream/codec/shard, including empty streams;
+  data records persist the same versioned identity. Recovery validates every physical
+  record and the complete registration before consumer construction. Stream
+  cursors use global physical sequence values and preserve legitimate gaps.
+  Unknown/missing identities, old unmarked WALs, codec mismatch and uncertain
+  append/flush outcomes fail closed. Shared checkpoint/retention/truncation,
+  dual-write, automatic migration and coordinator/Raft/replication adoption
+  remain out of scope. Focused source covers consumer isolation, concurrent
+  append serialization, close/reopen and strict faults; execution and
+  post-append publication/callback-poison regressions; execution and
+  process-crash evidence remain open.
+  The single-manifest, live-capacity, shard-binding, concurrent-append,
+  post-I/O exception, cache-publication exception and Reopen tests are
+  platform-independent source cases. The 2026-12-05 Windows test-enabled
+  compile database reports `THEMIS_TEST_BUILD`/`THEMIS_TEST_MODE` in the
+  linked build, and the two post-I/O/publication exception cases executed and
+  passed in that run. This does not change or authorize the global production
+  library compile-definition contract.
+  POSIX fsync and injected partial-write syscall cases
+  plus fresh-process recovery remain Linux-only; they must not be counted as
+  Windows execution evidence.
 - [~] Restore domain-specific WAL replay without weakening fail-closed
   recovery (Target: WAL-U1 / v3.0.0). `PaxosWAL`, `MetadataWAL` and
   `TransactionWAL` write type values outside the generic

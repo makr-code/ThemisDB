@@ -14,6 +14,7 @@
 #define _USE_MATH_DEFINES
 #include <atomic>
 #include <charconv>
+#include <cctype>
 #include <iostream>
 #include <stdexcept>
 #include <utility>
@@ -4779,7 +4780,39 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 	const EvaluationContext* parent_context
 ) const {
 	return executeJoin(for_nodes, filters, let_nodes, return_node, sort, limit,
-	                   parent_context, &request, stop_reason);
+	                   request, stop_reason, parent_context, {});
+}
+
+Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
+	const std::vector<query::ForNode>& for_nodes,
+	const std::vector<std::shared_ptr<query::FilterNode>>& filters,
+	const std::vector<query::LetNode>& let_nodes,
+	const std::shared_ptr<query::ReturnNode>& return_node,
+	const std::shared_ptr<query::SortNode>& sort,
+	const std::shared_ptr<query::LimitNode>& limit,
+	const RequestContext& request,
+	StopReason* stop_reason,
+	const EvaluationContext* parent_context,
+	AutoMLPredictor automl_predictor
+) const {
+	return executeJoin(for_nodes, filters, let_nodes, return_node, sort, limit,
+	                   parent_context, &request, stop_reason,
+	                   std::move(automl_predictor));
+}
+
+Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
+	const std::vector<query::ForNode>& for_nodes,
+	const std::vector<std::shared_ptr<query::FilterNode>>& filters,
+	const std::vector<query::LetNode>& let_nodes,
+	const std::shared_ptr<query::ReturnNode>& return_node,
+	const std::shared_ptr<query::SortNode>& sort,
+	const std::shared_ptr<query::LimitNode>& limit,
+	const EvaluationContext* parent_context,
+	const RequestContext* request,
+	StopReason* stop_reason
+) const {
+	return executeJoin(for_nodes, filters, let_nodes, return_node, sort, limit,
+	                   parent_context, request, stop_reason, {});
 }
 
 Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
@@ -4791,7 +4824,8 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 	const std::shared_ptr<query::LimitNode>& limit,
 	const EvaluationContext* parent_context,  // Phase 4.1
 	const RequestContext* request,
-	StopReason* stop_reason
+	StopReason* stop_reason,
+	AutoMLPredictor automl_predictor
 ) const {
 	auto span = Tracer::startSpan("QueryEngine.executeJoin");
 	span.setAttribute("join.for_count", static_cast<int64_t>(for_nodes.size()));
@@ -4831,6 +4865,51 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 	}
 	
 	std::vector<nlohmann::json> results;
+	std::function<bool(const nlohmann::json&)> contains_automl_call;
+	contains_automl_call = [&](const nlohmann::json& node) {
+		if (node.is_object()) {
+			if (node.value("type", std::string{}) == "function_call") {
+				auto function_name = node.value("name", std::string{});
+				std::transform(function_name.begin(), function_name.end(),
+					function_name.begin(), [](unsigned char ch) {
+						return static_cast<char>(std::toupper(ch));
+					});
+				if (function_name == "AUTOML_PREDICT") {
+					return true;
+				}
+			}
+			for (const auto& [key, value] : node.items()) {
+				(void)key;
+				if (contains_automl_call(value)) {
+					return true;
+				}
+			}
+		} else if (node.is_array()) {
+			for (const auto& value : node) {
+				if (contains_automl_call(value)) {
+					return true;
+				}
+			}
+		}
+		return false;
+	};
+	const bool query_uses_automl_predict = std::any_of(
+		let_nodes.begin(), let_nodes.end(), [&](const query::LetNode& let) {
+			return let.expression &&
+				contains_automl_call(let.expression->toJSON());
+		});
+	if (query_uses_automl_predict && !automl_predictor) {
+		return Err<std::vector<nlohmann::json>>(
+			errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+			"AUTOML_PREDICT requires an authorized request-scoped provider");
+	}
+	if (query_uses_automl_predict &&
+		(!request || request->fullScanEntryLimit() == 0)) {
+		return Err<std::vector<nlohmann::json>>(
+			errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+			"AUTOML_PREDICT requires a nonzero request scan budget");
+	}
+	bool automl_let_evaluation_failed = false;
 
 	// A query-local engine keeps the borrowed ProcessMining pointer valid for every
 	// LET evaluation without introducing shared mutable state on QueryEngine.
@@ -4858,6 +4937,9 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 				[access_checker, access_caller_id](const std::string& collection) {
 					return access_checker(collection, access_caller_id);
 				});
+		}
+		if (automl_predictor) {
+			evaluator.setAutoMLPredictor(automl_predictor);
 		}
 	};
 	
@@ -5015,7 +5097,7 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 			}
 		
 			auto processProbeDoc = [&]([[maybe_unused]] const nlohmann::json& doc) {
-				if (shouldStopJoin()) {
+				if (shouldStopJoin() || automl_let_evaluation_failed) {
 					return;
 				}
 				// Apply pushed-down filters
@@ -5066,6 +5148,10 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 					for (const auto& let : let_nodes) {
 						if (!letEval.evaluateLet(let, currentDoc)) {
 							THEMIS_WARN("LET evaluation failed for variable '{}' in hash-join", let.variable);
+							if (query_uses_automl_predict) {
+								automl_let_evaluation_failed = true;
+								return;
+							}
 							continue;
 						}
 						auto letVal = letEval.resolveVariable(let.variable);
@@ -5136,7 +5222,7 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 				std::sort(ordered_probe_docs.begin(), ordered_probe_docs.end(), stableJsonLess);
 				for (const auto& doc : ordered_probe_docs) {
 					processProbeDoc(doc);
-					if (shouldStopJoin()) {
+					if (shouldStopJoin() || automl_let_evaluation_failed) {
 						break;
 					}
 				}
@@ -5168,10 +5254,15 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 				std::sort(ordered_probe_docs.begin(), ordered_probe_docs.end(), stableJsonLess);
 				for (const auto& doc : ordered_probe_docs) {
 					processProbeDoc(doc);
-					if (shouldStopJoin()) {
+					if (shouldStopJoin() || automl_let_evaluation_failed) {
 						break;
 					}
 				}
+			}
+			if (automl_let_evaluation_failed) {
+				return Err<std::vector<nlohmann::json>>(
+					errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+					"AUTOML_PREDICT LET evaluation failed; result set discarded");
 			}
 			if (shouldStopJoin()) {
 				return stopped(observed_join_stop);
@@ -5217,6 +5308,10 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 					// Evaluate LET with LetEvaluator for proper variable resolution
 					if (!letEval.evaluateLet(let, currentDoc)) {
 						THEMIS_WARN("LET evaluation failed for variable '{}', skipping result", let.variable);
+						if (query_uses_automl_predict) {
+							automl_let_evaluation_failed = true;
+							join_stopped = true;
+						}
 						return;
 					}
 					// Bind LET variable to context for downstream use
@@ -5298,11 +5393,21 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 			// Get pushed-down filters for this variable
 			auto push_filters = single_var_filters.find(for_node.variable);
 			std::vector<nlohmann::json> ordered_scan_docs;
+			const size_t automl_scan_limit =
+				(automl_predictor && request) ? request->fullScanEntryLimit() : 0;
+			size_t automl_scanned_entries = 0;
+			bool automl_scan_limit_exceeded = false;
 			
 			auto nested_scan = db_->scanPrefixChecked(prefix, [&](std::string_view key, std::string_view value) -> bool {
 				if (shouldStopJoin()) {
 					return false;
 				}
+				if (automl_scan_limit != 0 &&
+					automl_scanned_entries >= automl_scan_limit) {
+					automl_scan_limit_exceeded = true;
+					return false;
+				}
+				++automl_scanned_entries;
 				// Extract PK
 				std::string pk = KeySchema::extractPrimaryKey(key);
 				
@@ -5339,6 +5444,13 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 				nested_scan_failed = true;
 				nested_scan_code = nested_scan.error().code();
 				nested_scan_context = nested_scan.error().context();
+			} else if (automl_scan_limit_exceeded) {
+				join_stopped = true;
+				nested_scan_failed = true;
+				nested_scan_code = errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED;
+				nested_scan_context =
+					"AutoML inference scan exceeded max scan entries of " +
+					std::to_string(automl_scan_limit);
 			} else if (shouldStopJoin()) {
 				join_stopped = true;
 			}
@@ -5349,6 +5461,10 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 			std::sort(ordered_scan_docs.begin(), ordered_scan_docs.end(), stableJsonLess);
 
 			for (const auto& doc : ordered_scan_docs) {
+				if (join_stopped || shouldStopJoin()) {
+					join_stopped = true;
+					break;
+				}
 				// Bind current variable
 				EvaluationContext newCtx = ctx;
 				newCtx.bind(for_node.variable, doc);
@@ -5359,6 +5475,11 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 		};
 		
 		nestedLoop(0, initial_context);
+		if (automl_let_evaluation_failed) {
+			return Err<std::vector<nlohmann::json>>(
+				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+				"AUTOML_PREDICT LET evaluation failed; result set discarded");
+		}
 		if (nested_scan_failed) {
 			return Err<std::vector<nlohmann::json>>(nested_scan_code, nested_scan_context);
 		}

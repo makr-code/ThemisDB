@@ -100,7 +100,8 @@ public:
      * @param[in] txn_id Identifier of the txn.
      * @param[in] isolation Input parameter.
      */
-    void logBegin(uint64_t txn_id, IsolationLevel isolation);
+    /// @return true only when the BEGIN record was written and synchronized.
+    bool logBegin(uint64_t txn_id, IsolationLevel isolation);
 
     /**
      * @brief Log Operation.
@@ -110,7 +111,8 @@ public:
      * @param[in] old_value Input parameter.
      * @param[in] new_value Input parameter.
      */
-    void logOperation(uint64_t txn_id,
+    /// @return true only when the operation record was written and synchronized.
+    bool logOperation(uint64_t txn_id,
                       const std::string& op,
                       const std::string& key,
                       const std::optional<std::string>& old_value,
@@ -120,13 +122,15 @@ public:
      * @brief Log Commit.
      * @param[in] txn_id Identifier of the txn.
      */
-    void logCommit(uint64_t txn_id);
+    /// @return true only when the COMMIT record was written and synchronized.
+    bool logCommit(uint64_t txn_id);
 
     /**
      * @brief Log Abort.
      * @param[in] txn_id Identifier of the txn.
      */
-    void logAbort(uint64_t txn_id);
+    /// @return true only when the ABORT record was written and synchronized.
+    bool logAbort(uint64_t txn_id);
 
 
     /**
@@ -200,7 +204,7 @@ private:
      * @brief Append Line.
      * @param[in] json_line Input parameter.
      */
-    void appendLine(const std::string& json_line);
+    bool appendLine(const std::string& json_line);
 
     /**
      * @brief Scan In Flight.

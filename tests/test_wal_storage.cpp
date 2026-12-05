@@ -19,6 +19,7 @@
 #include <fstream>
 #include <iterator>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -170,6 +171,130 @@ TEST_F(WALStorageTest, InitialSegmentCount) {
     auto wal = WALStorage::open(config());
     ASSERT_TRUE(wal.has_value());
     EXPECT_EQ((*wal)->segmentCount(), 1u);
+}
+
+TEST_F(WALStorageTest, OpenRejectsSecondOwnershipInSameProcess) {
+    auto first = WALStorage::open(config());
+    ASSERT_TRUE(first.has_value());
+    ASSERT_TRUE((*first)->appendPut("preserved-key", "preserved-value").has_value());
+    const auto segment_path = fs::path(dir_) / WALStorage::segmentName(1);
+    const auto segment_size = fs::file_size(segment_path);
+
+    size_t replayed = 0;
+    WALStorage::RecoveryResult recovery_result;
+    auto second = WALStorage::open(
+        config(), [&replayed](const WALStorage::Entry&) {
+            ++replayed;
+            return true;
+        }, &recovery_result);
+    EXPECT_FALSE(second.has_value());
+    if (!second) {
+        EXPECT_NE(second.error().context().find("exclusively lock"),
+                  std::string::npos);
+    }
+    EXPECT_EQ(recovery_result.status, WALStorage::RecoveryStatus::Failed);
+    EXPECT_EQ(replayed, 0u);
+    EXPECT_EQ(fs::file_size(segment_path), segment_size);
+
+    first->reset();
+    auto reopened = WALStorage::open(config());
+    EXPECT_TRUE(reopened.has_value());
+}
+
+TEST_F(WALStorageTest, OwnershipLockIoFailureDoesNotCreateOrInspectSegments) {
+    ASSERT_TRUE(fs::create_directories(
+        fs::path(dir_) / ".themis-wal.lock"));
+
+    WALStorage::RecoveryResult recovery_result;
+    auto wal = WALStorage::open(config(), nullptr, &recovery_result);
+    EXPECT_FALSE(wal.has_value());
+    EXPECT_EQ(recovery_result.status, WALStorage::RecoveryStatus::Failed);
+    EXPECT_FALSE(fs::exists(fs::path(dir_) / WALStorage::segmentName(1)));
+}
+
+TEST_F(WALStorageTest, OwnershipLockRejectsNonRegularPathWithoutFollowing) {
+    ASSERT_TRUE(fs::create_directories(dir_));
+    const auto target_path = fs::path(dir_) / "lock-target";
+    {
+        std::ofstream target(target_path, std::ios::binary);
+        ASSERT_TRUE(target.is_open());
+        target << "preserved-target";
+        ASSERT_TRUE(target.good());
+    }
+    const auto lock_path = fs::path(dir_) / ".themis-wal.lock";
+#if defined(_WIN32)
+    // Symlink creation commonly requires a process privilege on Windows.
+    // Exercise the same fail-closed type validation without relying on that
+    // privilege here. WALProcessOwnershipTests creates a real junction
+    // (which does not require Developer Mode) and covers reparse rejection.
+    ASSERT_TRUE(fs::create_directory(lock_path));
+#else
+    std::error_code symlink_error;
+    fs::create_symlink(target_path, lock_path, symlink_error);
+    ASSERT_FALSE(symlink_error) << symlink_error.message();
+#endif
+
+    auto wal = WALStorage::open(config());
+    EXPECT_FALSE(wal.has_value());
+    EXPECT_FALSE(fs::exists(fs::path(dir_) / WALStorage::segmentName(1)));
+    std::ifstream target(target_path, std::ios::binary);
+    ASSERT_TRUE(target.is_open());
+    std::string contents((std::istreambuf_iterator<char>(target)),
+                         std::istreambuf_iterator<char>());
+    EXPECT_EQ(contents, "preserved-target");
+
+#if defined(_WIN32)
+    ASSERT_TRUE(fs::is_directory(lock_path));
+#else
+    ASSERT_TRUE(fs::is_symlink(lock_path));
+#endif
+}
+
+TEST_F(WALStorageTest, OwnershipLockReleasesWhenRecoveryCallbackThrows) {
+    {
+        auto wal = WALStorage::open(config());
+        ASSERT_TRUE(wal.has_value());
+        ASSERT_TRUE((*wal)->appendPut("key", "value").has_value());
+    }
+
+    EXPECT_THROW(
+        {
+            auto failed = WALStorage::open(
+                config(), [](const WALStorage::Entry&) -> bool {
+                    throw std::runtime_error("callback failure");
+                });
+            (void)failed;
+        },
+        std::runtime_error);
+
+    auto reopened = WALStorage::open(config());
+    EXPECT_TRUE(reopened.has_value());
+}
+
+TEST_F(WALStorageTest, OwnershipLockRemainsStableAndIsNeverTruncated) {
+    ASSERT_TRUE(fs::create_directories(dir_));
+    const auto lock_path = fs::path(dir_) / ".themis-wal.lock";
+    {
+        std::ofstream lock(lock_path, std::ios::binary);
+        ASSERT_TRUE(lock.is_open());
+        lock << "existing-lock-content";
+        ASSERT_TRUE(lock.good());
+    }
+    const auto original_size = fs::file_size(lock_path);
+
+    {
+        auto wal = WALStorage::open(config());
+        ASSERT_TRUE(wal.has_value());
+        EXPECT_EQ(fs::file_size(lock_path), original_size);
+    }
+
+    EXPECT_TRUE(fs::exists(lock_path));
+    EXPECT_EQ(fs::file_size(lock_path), original_size);
+    std::ifstream lock(lock_path, std::ios::binary);
+    ASSERT_TRUE(lock.is_open());
+    std::string contents((std::istreambuf_iterator<char>(lock)),
+                         std::istreambuf_iterator<char>());
+    EXPECT_EQ(contents, "existing-lock-content");
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

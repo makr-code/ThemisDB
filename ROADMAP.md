@@ -1258,6 +1258,24 @@ Decision: `audit/ADR_DIS-05_CANONICAL_2PC_COORDINATOR.md` selects `TwoPhaseCommi
     approved contract. Preserve 2PC, Raft and replication-specific validation.
     Do not place current independent managers in the same directory: current
     keys, sequences, replay assumptions and ownership are not multiplexed.
+    **2026-12-05 bounded pilot (source only):**
+    `WALManagerSharedOwner` supplies one `WALStorage` owner for explicitly
+    registered 2PC-participant streams. One durable manifest record binds
+    every stream, including an empty stream, to one explicit shard identity.
+    Every physical data record carries a versioned stream/codec/shard envelope;
+    global physical sequence values are the
+    only cursor source, so a stream may have gaps. The full physical WAL and
+    complete registration set are strictly recovered before any consumer is
+    published. Unknown/missing identities, old unmarked files, codec mismatch,
+    uncertain append/flush outcomes and incomplete tails fail closed. Shared
+    checkpoint/retention/truncation is disabled, and no dual-write or
+    automatic migration path exists. This is not a completion of WAL-U1: only
+    participant `WALManager`/`TwoPhaseCommitParticipant` wiring is opt-in; Raft,
+    replication, coordinators, DB apply and quorum semantics remain separate.
+    Live record/byte admission uses the same restart limits and the owner
+    serializes authoritative LSN assignment with physical append. Consumer
+    replay or post-append publication exceptions globally poison the owner.
+    Build/process-crash/rotation evidence for the pilot remains open.
   - **Phase 3 — recovery and migration:** design explicit offline,
     crash-resumable migration with source/target identity and integrity checks,
     write fencing, durable cutover and operator-controlled rollback. Unknown

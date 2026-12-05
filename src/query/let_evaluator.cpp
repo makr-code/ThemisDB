@@ -495,6 +495,9 @@ nlohmann::json LetEvaluator::evaluateFunctionCall(
             if (collection_access_checker_) {
                 ctx.setCollectionAccessChecker(collection_access_checker_);
             }
+            if (automl_predictor_) {
+                ctx.setAutoMLPredictor(automl_predictor_);
+            }
             
             // Call the function through registry
             return registry.call(funcName, evaluatedArgs, ctx);

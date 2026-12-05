@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-05"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -564,6 +564,10 @@ yet a reproducible snapshot guarantee under concurrent writers.
   - `TrainingSnapshotReader::capture()` takes one fresh HLC tick T, pins T,
     then reads every key at T: the newest version with `ts <= T`, in
     ascending key order, up to `limit` records.
+  - Before submission, `createAdapterFromSnapshot()` rejects any dataset
+    conversion that skips a fingerprinted row or returns a different record
+    count; it attempts to release the pin and records an unconfirmed lease for
+    operator follow-up instead of training on an un-fingerprinted subset.
   - AQL reads (`LoRADatasetLoader::load`) see live data and cannot be pinned
     to T, so they are not used for snapshot-bound jobs.
   - Each capture or verification uses one RocksDB sequence for both key
@@ -648,8 +652,9 @@ yet a reproducible snapshot guarantee under concurrent writers.
     always rejected.
   - Regeneration always fails closed: the adapter registry is not tenant-scoped.
     The artifact tenant is never accepted as a caller identity. HttpServer's
-    training route and the standalone handler's snapshot route remain
-    unavailable; the standalone handler still accepts inline samples.
+    training route and standalone handler reject both snapshot and inline
+    training requests until verified tenant context and owner authorization are
+    wired; no HTTP job is created or polled.
 - **Known gaps.**
   - The tenant argument is a namespace, not authentication or authorization.
     Trusted callers must authorize collection and adapter access independently.
@@ -662,12 +667,16 @@ yet a reproducible snapshot guarantee under concurrent writers.
     Owner tags are not authentication: caller authorization and privileged
     direct registry access remain necessary. Old unmarked pins are not released
     by readers and require separate privileged operational cleanup.
-    This change has not been built or tested.
+    The pin and HTTP training/job gate changes have not been built or tested.
   - Durable reproducibility across concurrent writes requires a commit barrier
     or an equivalent durable snapshot contract, including all writer paths.
   - GGUF tensor bytes are not covered by the signature; only the safetensors
     tensor hash is signed, and the manifest records `gguf_sha256`.
-  - Adapters trained from inline/AQL datasets carry no snapshot reference.
+  - Direct local orchestrator workflows can still train from inline/AQL data
+    without a snapshot reference; those artifacts are not eligible for
+    distributed publication. The HTTP handler rejects inline samples because
+    it has no verified tenant context, and rejects job polling until a
+    tenant-scoped job registry is available.
 
 ### Snapshot tenant change: local verification (2026-12-02)
 

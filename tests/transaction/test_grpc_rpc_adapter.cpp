@@ -74,7 +74,7 @@ public:
         }
         return policy_ == Policy::COMMIT;
     }
-    void onCommit(const std::string&) override { ++commit_count; }
+    void onCommit(const std::string&, int64_t) override { ++commit_count; }
     void onAbort(const std::string&)  override { ++abort_count;  }
 
     std::atomic<int> prepare_count{0};
@@ -93,6 +93,8 @@ static DistributedTxnManagerConfig makeConfig() {
     cfg.wal_directory        = "/tmp/test_grpc_rpc_adapter_wal";
     cfg.prepare_timeout = 200ms;
     cfg.commit_timeout  = 200ms;
+    cfg.commit_timestamp_provider =
+        [](const std::string&) -> std::optional<int64_t> { return 123456789; };
     return cfg;
 }
 
@@ -131,7 +133,8 @@ TEST(GrpcRpcAdapterPreflight, RemoteAdmissionRequiresBothExplicitPhaseBridges) {
     EXPECT_EQ(dtm.activeTransactionCount(), 0u);
 
     DistributedTransactionManager::setRpcPhase2Fn(
-        [](const std::string&, const std::string&, bool) {});
+        [](const std::string&, const std::string&, bool,
+           std::optional<int64_t>) {});
     EXPECT_FALSE(dtm.beginDistributed({remote}).empty());
     EXPECT_EQ(dtm.activeTransactionCount(), 1u);
 }
@@ -155,7 +158,8 @@ TEST(GrpcRpcAdapterPreflight, EngagedEmptyRpcCallbacksAreNotTransports) {
     phase1_config.wal_directory.clear();
     phase1_config.phase1_rpc_fn.emplace();
     phase1_config.phase2_rpc_fn =
-        [](const std::string&, const std::string&, bool) {};
+        [](const std::string&, const std::string&, bool,
+           std::optional<int64_t>) {};
     DistributedTransactionManager phase1_empty("coord-empty-p1", phase1_config);
     EXPECT_THROW(phase1_empty.beginDistributed({remote}), std::invalid_argument);
     EXPECT_EQ(phase1_empty.activeTransactionCount(), 0u);
@@ -177,6 +181,7 @@ struct Phase2Record {
     std::mutex                          mu;
     std::vector<std::string>            nodes;
     std::vector<bool>                   commits;
+    std::vector<std::optional<int64_t>> commit_timestamps;
 };
 
 static DistributedTransactionManager::RpcPhase2Fn makeP2RecordFn(
@@ -186,7 +191,8 @@ static DistributedTransactionManager::RpcPhase2Fn makeP2RecordFn(
     return [&rec, throw_on_attempt, succeed_after, attempt_count](
                const std::string& node_id,
                const std::string& /*txn_id*/,
-               bool               do_commit)
+               bool               do_commit,
+               std::optional<int64_t> commit_timestamp_ns)
     {
         int att = ++(*attempt_count);
         if (throw_on_attempt && att <= succeed_after) {
@@ -195,6 +201,7 @@ static DistributedTransactionManager::RpcPhase2Fn makeP2RecordFn(
         std::lock_guard<std::mutex> lk(rec.mu);
         rec.nodes.push_back(node_id);
         rec.commits.push_back(do_commit);
+        rec.commit_timestamps.push_back(commit_timestamp_ns);
     };
 }
 
@@ -341,10 +348,12 @@ TEST(GrpcRpcAdapterPhase2, CommitOnFirstAttempt) {
     Phase2Record rec;
     auto p2fn = makeP2RecordFn(rec, /*throw_on_attempt=*/false);
 
-    EXPECT_NO_THROW(p2fn("node-a", "txn-001", /*do_commit=*/true));
+    EXPECT_NO_THROW(p2fn(
+        "node-a", "txn-001", /*do_commit=*/true, 123456789));
     ASSERT_EQ(rec.nodes.size(), 1u);
     EXPECT_EQ(rec.nodes[0], "node-a");
     EXPECT_TRUE(rec.commits[0]);
+    EXPECT_EQ(rec.commit_timestamps[0], 123456789);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -354,9 +363,11 @@ TEST(GrpcRpcAdapterPhase2, RollbackOnFirstAttempt) {
     Phase2Record rec;
     auto p2fn = makeP2RecordFn(rec, /*throw_on_attempt=*/false);
 
-    EXPECT_NO_THROW(p2fn("node-b", "txn-002", /*do_commit=*/false));
+    EXPECT_NO_THROW(p2fn(
+        "node-b", "txn-002", /*do_commit=*/false, std::nullopt));
     ASSERT_EQ(rec.nodes.size(), 1u);
     EXPECT_FALSE(rec.commits[0]);
+    EXPECT_EQ(rec.commit_timestamps[0], std::nullopt);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -366,7 +377,8 @@ TEST(GrpcRpcAdapterPhase2, RetrySucceedsOnSecondAttempt) {
     // Build a callable that fails on the first call, succeeds on the second.
     int call_count = 0;
     DistributedTransactionManager::RpcPhase2Fn fn =
-        [&call_count](const std::string&, const std::string&, bool) {
+        [&call_count](const std::string&, const std::string&, bool,
+                      std::optional<int64_t>) {
             ++call_count;
             if (call_count == 1) {
                 throw std::runtime_error("transient network error");
@@ -380,7 +392,7 @@ TEST(GrpcRpcAdapterPhase2, RetrySucceedsOnSecondAttempt) {
     bool succeeded = false;
     for (int i = 0; i < kMax; ++i) {
         try {
-            fn("node-c", "txn-003", true);
+            fn("node-c", "txn-003", true, 123456789);
             succeeded = true;
             break;
         } catch (const std::runtime_error&) {
@@ -401,7 +413,8 @@ TEST(GrpcRpcAdapterPhase2, FailAfterThreeRetries) {
     // A callable that always throws.
     int call_count = 0;
     DistributedTransactionManager::RpcPhase2Fn always_fail =
-        [&call_count](const std::string&, const std::string&, bool) {
+        [&call_count](const std::string&, const std::string&, bool,
+                      std::optional<int64_t>) {
             ++call_count;
             throw std::runtime_error("persistent network error");
         };
@@ -412,7 +425,7 @@ TEST(GrpcRpcAdapterPhase2, FailAfterThreeRetries) {
     try {
         for (int i = 0; i < kMax; ++i) {
             try {
-                always_fail("node-d", "txn-004", true);
+                always_fail("node-d", "txn-004", true, 123456789);
             } catch (const std::runtime_error&) {
                 if (i + 1 == kMax) {
                   throw;
@@ -437,7 +450,9 @@ TEST(GrpcRpcAdapterPhase2, UnknownNodeThrows) {
 
     // Without gRPC the fallback stub throws.  With gRPC + empty map it also
     // throws (unknown node_id).
-    EXPECT_THROW(p2fn("unknown-node", "txn-999", true), std::runtime_error);
+    EXPECT_THROW(
+        p2fn("unknown-node", "txn-999", true, 123456789),
+        std::runtime_error);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -505,7 +520,11 @@ TEST(GrpcRpcAdapterDtmIntegration, Phase2FnDeliverCommit) {
     std::lock_guard<std::mutex> lk(rec.mu);
     bool found = false;
     for (size_t i = 0; i < rec.nodes.size(); ++i) {
-        if (rec.nodes[i] == "s4" && rec.commits[i]) { found = true; break; }
+        if (rec.nodes[i] == "s4" && rec.commits[i] &&
+            rec.commit_timestamps[i] == 123456789) {
+            found = true;
+            break;
+        }
     }
     EXPECT_TRUE(found) << "Phase-2 commit fn was not called for node s4";
 
@@ -565,7 +584,8 @@ TEST(GrpcRpcAdapterWal, Phase2CallbackAfterSuccessfulCommit) {
 
     std::atomic<bool> phase2_called{false};
     DistributedTransactionManager::setRpcPhase2Fn(
-        [&phase2_called](const std::string&, const std::string&, bool) {
+        [&phase2_called](const std::string&, const std::string&, bool,
+                         std::optional<int64_t>) {
             phase2_called.store(true);
         });
 
@@ -630,7 +650,7 @@ TEST(GrpcRpcAdapterMtls, ConstructWithNulloptFailsClosed) {
     auto fn2 = GrpcRpcPhase2Adapter::make(node_addresses, std::chrono::milliseconds{2000},
                                           std::nullopt);
     EXPECT_THROW({
-        fn2("node-a", "txn-mtls-02", true);
+        fn2("node-a", "txn-mtls-02", true, 123456789);
     }, std::runtime_error);
 }
 
@@ -652,6 +672,6 @@ TEST(GrpcRpcAdapterMtls, ConstructWithExplicitInsecureOverride) {
 
     auto fn2 = GrpcRpcPhase2Adapter::make(node_addresses, std::chrono::milliseconds{2000}, cfg);
     EXPECT_THROW({
-        fn2("node-a", "txn-mtls-03", true);
+        fn2("node-a", "txn-mtls-03", true, 123456789);
     }, std::runtime_error);
 }

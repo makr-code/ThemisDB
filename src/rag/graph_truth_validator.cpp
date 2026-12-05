@@ -163,7 +163,11 @@ GraphTruthValidationResult GraphTruthValidator::buildFromOntologyResult(
 
         for (const auto& link : doc.entity_links) {
             if (link.is_linked) {
-                evidence.supporting_nodes.push_back(link.node_id);
+                if (std::find(evidence.supporting_nodes.begin(),
+                              evidence.supporting_nodes.end(),
+                              link.node_id) == evidence.supporting_nodes.end()) {
+                    evidence.supporting_nodes.push_back(link.node_id);
+                }
             }
         }
 
@@ -210,7 +214,11 @@ GraphTruthValidationResult GraphTruthValidator::buildFromKgResult(
 
         for (const auto& link : doc.entity_links) {
             if (link.is_linked) {
-                evidence.supporting_nodes.push_back(link.node_id);
+                if (std::find(evidence.supporting_nodes.begin(),
+                              evidence.supporting_nodes.end(),
+                              link.node_id) == evidence.supporting_nodes.end()) {
+                    evidence.supporting_nodes.push_back(link.node_id);
+                }
             }
         }
 

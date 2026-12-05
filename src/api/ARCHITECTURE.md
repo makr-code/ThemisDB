@@ -227,16 +227,18 @@ work. Transactional `BatchWrite` now stops at the first failed item and requests
 whole-transaction rollback; confirmed rollback returns zero operation counts,
 while an unknown rollback outcome is surfaced explicitly. Successful
 transactional counts mean staged operations, not committed writes. The
-non-transactional path retains independent per-item writes and partial counts.
+autocommit path now owns and commits one atomic transaction.
 The gRPC proto has no transaction lifecycle RPCs, so begin/commit/rollback
 remain embedding-host responsibilities. The transaction and protocol error
 contracts are tracked in [transaction ROADMAP](../transaction/ROADMAP.md) and
 [API ROADMAP](ROADMAP.md).
 
-The built-in host registers `ThemisDBGrpcService` with only the database and
-transaction manager. Document CRUD, `BatchRead`, and `BatchWrite` ignore their
-`grpc::ServerContext`; the service has no injected `AuthMiddleware` or
-principal-to-policy mapping. Host TLS/mTLS configuration protects the transport
+The built-in host passes the HTTP server's shared `AuthMiddleware` to
+`ThemisDBGrpcService`. Document CRUD and batch validate one bearer credential,
+enforce read/write scopes and bind transactions to the verified tenant.
+Absent middleware or self-asserted identity metadata cannot grant access.
+Full-host TLS/mTLS qualification and resource/principal ownership remain open.
+Host TLS/mTLS configuration protects the transport
 but does not itself authorize a collection, tenant, or operation. The proto
 document request carries collection, key, body and optional transaction ID,
 not a trusted tenant/principal. Do not infer application authorization from an
@@ -247,8 +249,8 @@ messages up to 100 MiB in each direction. These independent ceilings do not
 provide an application-level aggregate byte/work budget below the transport
 message ceiling. `BatchRead` builds the complete response before serialization;
 `BatchWrite` runs its item loops without polling cancellation or deadline. A
-client stop can therefore leave a non-transactional batch partially applied,
-while a transactional batch may continue staging work until it finishes or
+client stop can therefore be followed by an autocommit batch completing,
+while an explicit transactional batch may continue staging until it finishes or
 hits an item error. The inspected gRPC cancellation tests cover query/search
 methods, not CRUD or batch operations. Bound bytes/work and define
 cancellation/finalization semantics before treating these methods as
@@ -265,32 +267,31 @@ authorization evidence.
 [server roadmap](../server/ROADMAP.md#in-progress) tracks host AQL authorization
 and end-to-end execution.
 
-Non-transactional gRPC create/update/delete use `collection/key` directly on
-`RocksDBWrapper`; they do not call `SecondaryIndexManager` or the observed CDC
-capture hook. Transactional paths instead call `putEntity`, `eraseEntity` and
-`readEntityJson` on the transaction object. These are distinct mutation paths,
-not equivalent wrappers over one committed entity contract. The direct path
-also writes version counters separately, as described below. Until host policy,
+All gRPC document mutations now use the transaction entity/index/OCC path;
+autocommit owns its transaction and explicit transactions only stage changes.
+The former direct `collection/key` mutation and separate counter writes are
+removed, but old direct records are not migrated and reads retain their
+existing precedence. Until host policy,
 index publication, CDC capture and cross-transport key identity are qualified,
 gRPC document success establishes only the selected storage operation—not
 HTTP-equivalent authorization, indexed visibility or changefeed delivery.
 
-For non-transactional reads, `GetDocument` first probes `collection/key`
-and then `entity:collection:key`; the transactional path reads the latter
+For non-transactional reads, `GetDocument` and `BatchRead` first probe
+`collection/key` and then `entity:collection:key` only if absent; the transactional path reads the latter
 through the transaction's namespace. The HTTP entity handler instead uses
 `KeySchema::makeRelationalKey`, producing `rel:table:pk`. A direct key can
-therefore shadow the entity-key result when both exist, and a failed boolean
-read can be treated as absence before the second probe. These source-level
+therefore shadow the entity-key result when both exist. Status-aware reads
+return gRPC `INTERNAL` on storage or entity decoding errors rather than
+treating them as absence, and a failed batch returns no partial results. These source-level
 differences do not establish which keys exist in a deployment; see the
 [API roadmap](ROADMAP.md) for compatibility and failure-evidence work.
 
-The built-in gRPC mutation paths have additional contract differences:
-transactional update does not check `create_if_missing` and reports version 0;
-direct create/update store the body and version in separate operations and
-ignore version-write failure. `DeleteDocument` does not inspect the proto's
-`expected_version` and its direct path deletes only `collection/key`. These
-are source observations, not live-endpoint or concurrent-test evidence; see
-the [conditional mutation task](ROADMAP.md).
+The built-in gRPC mutations now check update `create_if_missing`, enforce
+positive conditional update/delete versions, and report shared post-mutation
+versions. Real insecure loopback tests verify stale rejection and committed
+index removal after reopen. Read-version reporting, existing direct-key
+migration, concurrent writers and injected-fault qualification remain open;
+see the [conditional mutation task](ROADMAP.md).
 
 `GraphQLWsHandler` validates subscription variables but only registers a CDC
 callback when `onChange` has a literal string collection; a variable reference

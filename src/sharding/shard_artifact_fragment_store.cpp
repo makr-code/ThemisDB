@@ -12,6 +12,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <unordered_map>
 
 namespace themis::sharding {
 namespace {
@@ -19,9 +20,12 @@ namespace {
 constexpr std::string_view kKeyspace = "themis/shard-artifact-fragment/v1/";
 constexpr std::string_view kMetadataSuffix = "/metadata";
 constexpr std::string_view kPayloadSuffix = "/payload";
+constexpr std::string_view kRevokedSuffix = "/revoked";
 constexpr std::size_t kMaxIdentifierBytes = 1024;
 constexpr uint64_t kMaxFragmentBytes = 1024ULL * 1024ULL * 1024ULL;
 constexpr std::size_t kMetadataBytes = 4 + sizeof(uint64_t) + 64;
+constexpr std::size_t kMaxExtraKeyBytes = 4096;
+constexpr std::size_t kMaxExtraValueBytes = 16384;
 
 struct FragmentMetadata {
     uint64_t size = 0;
@@ -131,71 +135,229 @@ ShardArtifactFragmentStore::PutResult ShardArtifactFragmentStore::put(
     std::string_view shard_id,
     std::string_view artifact_id,
     const std::vector<uint8_t>& payload) {
+    return putBatch(principal_id, shard_id,
+                    {{std::string(artifact_id), payload}});
+}
+
+ShardArtifactFragmentStore::PutResult ShardArtifactFragmentStore::putBatch(
+    std::string_view principal_id,
+    std::string_view shard_id,
+    const std::vector<ImmutableFragmentWrite>& fragments,
+    const std::vector<ImmutableExtraRecord>& extra_records) {
     if (!validIdentifier(principal_id) || !validIdentifier(shard_id) ||
-        !validIdentifier(artifact_id) || payload.size() > max_fragment_bytes_) {
+        fragments.empty()) {
         return PutResult::InvalidInput;
     }
 
-    const auto digest = sha256Hex(payload);
-    const auto prefix = keyPrefix(principal_id, shard_id, artifact_id);
-    const auto metadata_key = prefix + std::string(kMetadataSuffix);
-    const auto payload_key = prefix + std::string(kPayloadSuffix);
+    std::unordered_map<std::string, std::vector<uint8_t>> unique_fragments;
+    unique_fragments.reserve(fragments.size());
+    for (const auto& fragment : fragments) {
+        if (!validIdentifier(fragment.artifact_id) ||
+            fragment.payload.size() > max_fragment_bytes_) {
+            return PutResult::InvalidInput;
+        }
+        const auto [it, inserted] =
+            unique_fragments.emplace(fragment.artifact_id, fragment.payload);
+        if (!inserted && it->second != fragment.payload) {
+            return PutResult::Conflict;
+        }
+    }
+
+    std::unordered_map<std::string, std::vector<uint8_t>> unique_extra;
+    unique_extra.reserve(extra_records.size());
+    for (const auto& record : extra_records) {
+        if (record.key.empty() || record.key.size() > kMaxExtraKeyBytes ||
+            record.value.size() > kMaxExtraValueBytes) {
+            return PutResult::InvalidInput;
+        }
+        const auto [it, inserted] =
+            unique_extra.emplace(record.key, record.value);
+        if (!inserted && it->second != record.value) {
+            return PutResult::Conflict;
+        }
+    }
+
     auto transaction = storage_->beginDurableTransaction(
         RocksDBWrapper::TransactionIsolationLevel::Snapshot);
-    if (!transaction || !transaction->isActive() ||
-        !transaction->getForUpdate(metadata_key)) {
+    if (!transaction || !transaction->isActive()) {
         if (transaction) {
             transaction->rollback();
         }
         return PutResult::StorageError;
     }
 
-    const auto metadata_read = transaction->getChecked(metadata_key);
-    if (!metadata_read) {
-        transaction->rollback();
-        return PutResult::StorageError;
-    }
-    if (const auto& existing_metadata_bytes = *metadata_read) {
-        const auto existing_metadata = decodeMetadata(*existing_metadata_bytes);
-        const auto payload_read = transaction->getChecked(payload_key);
-        if (!payload_read || !existing_metadata || !*payload_read ||
-            existing_metadata->size != (*payload_read)->size() ||
-            existing_metadata->size > max_fragment_bytes_ ||
-            sha256Hex(**payload_read) != existing_metadata->sha256) {
+    for (const auto& [artifact_id, payload] : unique_fragments) {
+        const auto prefix = keyPrefix(principal_id, shard_id, artifact_id);
+        const auto metadata_key = prefix + std::string(kMetadataSuffix);
+        const auto payload_key = prefix + std::string(kPayloadSuffix);
+        const auto revoked_key = prefix + std::string(kRevokedSuffix);
+        if (!transaction->getForUpdate(metadata_key) ||
+            !transaction->getForUpdate(payload_key) ||
+            !transaction->getForUpdate(revoked_key)) {
             transaction->rollback();
             return PutResult::StorageError;
         }
-        if (**payload_read != payload) {
+
+        const auto revoked_read = transaction->getChecked(revoked_key);
+        if (!revoked_read) {
+            transaction->rollback();
+            return PutResult::StorageError;
+        }
+        if (*revoked_read) {
             transaction->rollback();
             return PutResult::Conflict;
         }
-        if (!transaction->put(payload_key, payload) ||
-            !transaction->put(metadata_key, *existing_metadata_bytes) ||
-            !transaction->commit()) {
+
+        const auto metadata_read = transaction->getChecked(metadata_key);
+        const auto payload_read = transaction->getChecked(payload_key);
+        if (!metadata_read || !payload_read) {
             transaction->rollback();
             return PutResult::StorageError;
         }
-        return PutResult::Unchanged;
+        const auto& existing_metadata_bytes = *metadata_read;
+        const auto& existing_payload = *payload_read;
+        if (existing_metadata_bytes) {
+            const auto existing_metadata = decodeMetadata(*existing_metadata_bytes);
+            if (!existing_metadata || !existing_payload ||
+                existing_metadata->size != existing_payload->size() ||
+                existing_metadata->size > max_fragment_bytes_ ||
+                sha256Hex(*existing_payload) != existing_metadata->sha256) {
+                transaction->rollback();
+                return PutResult::StorageError;
+            }
+            if (*existing_payload != payload) {
+                transaction->rollback();
+                return PutResult::Conflict;
+            }
+        } else if (existing_payload) {
+            transaction->rollback();
+            return PutResult::StorageError;
+        }
     }
 
-    if (!transaction->getForUpdate(payload_key)) {
+    for (const auto& [key, value] : unique_extra) {
+        if (!transaction->getForUpdate(key)) {
+            transaction->rollback();
+            return PutResult::StorageError;
+        }
+        const auto existing = transaction->getChecked(key);
+        if (!existing) {
+            transaction->rollback();
+            return PutResult::StorageError;
+        }
+        if (*existing && **existing != value) {
+            transaction->rollback();
+            return PutResult::Conflict;
+        }
+    }
+
+    bool stored = false;
+    for (const auto& [artifact_id, payload] : unique_fragments) {
+        const auto prefix = keyPrefix(principal_id, shard_id, artifact_id);
+        const auto metadata_key = prefix + std::string(kMetadataSuffix);
+        const auto payload_key = prefix + std::string(kPayloadSuffix);
+        const auto metadata_read = transaction->getChecked(metadata_key);
+        if (!metadata_read) {
+            transaction->rollback();
+            return PutResult::StorageError;
+        }
+        if (!*metadata_read) {
+            const auto digest = sha256Hex(payload);
+            const auto metadata =
+                encodeMetadata(static_cast<uint64_t>(payload.size()), digest);
+            if (!transaction->put(payload_key, payload) ||
+                !transaction->put(metadata_key, metadata)) {
+                transaction->rollback();
+                return PutResult::StorageError;
+            }
+            stored = true;
+        } else {
+            if (!transaction->put(payload_key, payload) ||
+                !transaction->put(metadata_key, **metadata_read)) {
+                transaction->rollback();
+                return PutResult::StorageError;
+            }
+        }
+    }
+    for (const auto& [key, value] : unique_extra) {
+        const auto existing = transaction->getChecked(key);
+        if (!existing) {
+            transaction->rollback();
+            return PutResult::StorageError;
+        }
+        if (!*existing) {
+            stored = true;
+        }
+        if (!transaction->put(key, value)) {
+            transaction->rollback();
+            return PutResult::StorageError;
+        }
+    }
+    if (!transaction->commit()) {
         transaction->rollback();
         return PutResult::StorageError;
     }
-    const auto payload_read = transaction->getChecked(payload_key);
-    if (!payload_read || *payload_read) {
-        transaction->rollback();
+    return stored ? PutResult::Stored : PutResult::Unchanged;
+}
+
+ShardArtifactFragmentStore::PutResult ShardArtifactFragmentStore::revokeBatch(
+    std::string_view principal_id,
+    std::string_view shard_id,
+    const std::vector<std::string>& artifact_ids) {
+    if (!validIdentifier(principal_id) || !validIdentifier(shard_id) ||
+        artifact_ids.empty()) {
+        return PutResult::InvalidInput;
+    }
+
+    std::unordered_map<std::string, std::vector<uint8_t>> unique_revocations;
+    unique_revocations.reserve(artifact_ids.size());
+    const std::vector<uint8_t> revoked_marker{'R', 'V', 'K', '1'};
+    for (const auto& artifact_id : artifact_ids) {
+        if (!validIdentifier(artifact_id)) {
+            return PutResult::InvalidInput;
+        }
+        unique_revocations.emplace(artifact_id, revoked_marker);
+    }
+
+    auto transaction = storage_->beginDurableTransaction(
+        RocksDBWrapper::TransactionIsolationLevel::Snapshot);
+    if (!transaction || !transaction->isActive()) {
+        if (transaction) {
+            transaction->rollback();
+        }
         return PutResult::StorageError;
     }
 
-    const auto metadata = encodeMetadata(static_cast<uint64_t>(payload.size()), digest);
-    if (!transaction->put(payload_key, payload) ||
-        !transaction->put(metadata_key, metadata) ||
-        !transaction->commit()) {
+    bool stored = false;
+    for (const auto& [artifact_id, marker] : unique_revocations) {
+        const auto prefix = keyPrefix(principal_id, shard_id, artifact_id);
+        const auto revoked_key = prefix + std::string(kRevokedSuffix);
+        if (!transaction->getForUpdate(revoked_key)) {
+            transaction->rollback();
+            return PutResult::StorageError;
+        }
+        const auto existing = transaction->getChecked(revoked_key);
+        if (!existing) {
+            transaction->rollback();
+            return PutResult::StorageError;
+        }
+        if (*existing && **existing != marker) {
+            transaction->rollback();
+            return PutResult::Conflict;
+        }
+        if (!*existing) {
+            stored = true;
+        }
+        if (!transaction->put(revoked_key, marker)) {
+            transaction->rollback();
+            return PutResult::StorageError;
+        }
+    }
+    if (!transaction->commit()) {
         transaction->rollback();
         return PutResult::StorageError;
     }
-    return PutResult::Stored;
+    return stored ? PutResult::Stored : PutResult::Unchanged;
 }
 
 std::optional<TensorFragmentPayload> ShardArtifactFragmentStore::read(
@@ -217,10 +379,22 @@ std::optional<TensorFragmentPayload> ShardArtifactFragmentStore::read(
     const auto prefix = keyPrefix(principal_id, shard_id, artifact_id);
     const auto metadata_key = prefix + std::string(kMetadataSuffix);
     const auto payload_key = prefix + std::string(kPayloadSuffix);
+    const auto revoked_key = prefix + std::string(kRevokedSuffix);
     auto transaction = storage_->beginTransaction(
         RocksDBWrapper::TransactionIsolationLevel::Snapshot);
     if (!transaction || !transaction->isActive()) {
         throw std::runtime_error("Unable to begin tensor fragment read transaction");
+    }
+
+    const auto revoked_read = transaction->getChecked(revoked_key);
+    if (!revoked_read) {
+        transaction->rollback();
+        throw std::runtime_error("Unable to read tensor fragment revocation: " +
+                                 revoked_read.error().message());
+    }
+    if (*revoked_read) {
+        transaction->rollback();
+        return std::nullopt;
     }
 
     const auto metadata_read = transaction->getChecked(metadata_key);

@@ -57,9 +57,12 @@ public:
         return policy_ == Policy::ALWAYS_COMMIT;
     }
 
-    void onCommit(const std::string& txn_id) override {
+    void onCommit(
+        const std::string& txn_id,
+        int64_t commit_timestamp_ns) override {
         std::lock_guard<std::mutex> lk(mu_);
         last_commit_txn_ = txn_id;
+        last_commit_timestamp_ns_ = commit_timestamp_ns;
         ++commit_count_;
     }
 
@@ -72,11 +75,16 @@ public:
     int prepareCount() const { return prepare_count_.load(); }
     int commitCount()  const { return commit_count_.load();  }
     int abortCount()   const { return abort_count_.load();   }
+    int64_t lastCommitTimestampNs() const {
+        std::lock_guard<std::mutex> lk(mu_);
+        return last_commit_timestamp_ns_;
+    }
 
 private:
     Policy            policy_;
     mutable std::mutex mu_;
     std::string       last_prepare_txn_, last_commit_txn_, last_abort_txn_;
+    int64_t last_commit_timestamp_ns_ = 0;
     std::atomic<int>  prepare_count_{0}, commit_count_{0}, abort_count_{0};
 };
 
@@ -104,6 +112,8 @@ static DistributedTxnManagerConfig makeDefaultConfig() {
     cfg.wal_directory = (std::filesystem::temp_directory_path() /
         ("themis_phase2_wal_" + std::to_string(
             std::chrono::steady_clock::now().time_since_epoch().count()))).string();
+    cfg.commit_timestamp_provider =
+        [](const std::string&) -> std::optional<int64_t> { return 424242; };
     return cfg;
 }
 
@@ -163,6 +173,43 @@ TEST_F(TransactionDistributedPhase2Test, CoordinatorProtocol_2PC_HappyPath) {
     EXPECT_EQ(p1->commitCount(), 1);
     EXPECT_EQ(p2->commitCount(), 1);
     EXPECT_EQ(p3->commitCount(), 1);
+    EXPECT_EQ(p1->lastCommitTimestampNs(), 424242);
+    EXPECT_EQ(p2->lastCommitTimestampNs(), 424242);
+    EXPECT_EQ(p3->lastCommitTimestampNs(), 424242);
+}
+
+TEST(TransactionDistributedPhase2Contract,
+     CommitTimestampProviderIsRequiredAndMustBePositive) {
+    const auto wal_directory =
+        (std::filesystem::temp_directory_path() /
+         ("themis_phase2_missing_timestamp_" +
+          std::to_string(
+              std::chrono::steady_clock::now().time_since_epoch().count())))
+            .string();
+
+    for (const auto& scenario :
+         std::vector<std::optional<int64_t>>{std::nullopt, 0, -1}) {
+        DistributedTxnManagerConfig config;
+        config.wal_directory = wal_directory;
+        if (scenario.has_value()) {
+            config.commit_timestamp_provider =
+                [scenario](const std::string&) { return scenario; };
+        }
+        Phase2MockParticipant participant;
+        DistributedTransactionManager manager("missing-ts", config);
+        const auto transaction_id =
+            manager.beginDistributed({makeParticipant("p", &participant)});
+        ASSERT_TRUE(manager.prepareDistributed(transaction_id).ok);
+        EXPECT_FALSE(manager.commitDistributed(transaction_id).ok);
+        EXPECT_EQ(participant.commitCount(), 0);
+        const auto transaction = manager.getTransaction(transaction_id);
+        ASSERT_TRUE(transaction.has_value());
+        EXPECT_EQ(transaction->state, DistributedTxnState::PREPARED);
+    }
+
+    std::error_code ec;
+    std::filesystem::remove_all(wal_directory, ec);
+    EXPECT_FALSE(ec);
 }
 
 /**

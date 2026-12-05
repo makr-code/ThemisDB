@@ -18,7 +18,7 @@
 // Each Raft-group leader runs a TwoPhaseCommitParticipant that handles:
 //
 //   PREPARE  → validate ops, acquire row locks, write PREPARE_TX to WAL, vote
-//   COMMIT   → apply operations, release locks, write COMMIT_TX to WAL
+//   COMMIT   → durably bind timestamp, apply operations, write COMMIT_TX, release locks
 //   ABORT    → release locks, write ABORT_TX to WAL
 //
 // Idempotency: duplicate PREPARE/COMMIT/ABORT messages for the same transaction
@@ -64,7 +64,7 @@ struct ParticipantTransaction {
     EpochToken              fencing_token; ///< Epoch credential checked at PREPARE and COMMIT.
     std::chrono::steady_clock::time_point prepared_at;
     int64_t                 prepare_timestamp = 0; ///< Optionaler PREPARE-Zeitstempel vom Coordinator.
-    int64_t                 commit_timestamp  = 0; ///< MVCC-COMMIT-Zeitstempel (auf COMMIT gesetzt).
+    int64_t                 commit_timestamp  = 0; ///< Durably bound COMMIT timestamp; zero before intent.
     bool                    vote_committed    = true; ///< Gespeicherte PREPARE-Stimme (idempotente Antworten).
     bool                    resolution_pending = false; ///< Recovered, expired, or failed delivery awaits the coordinator.
     bool                    timeout_reported = false; ///< Counts an expired PREPARE once; never changes the decision.
@@ -73,16 +73,20 @@ struct ParticipantTransaction {
 /**
  * @brief Callback for applying committed operations to the storage engine
  *
+ * @param coordinator_id Authenticated coordinator identity persisted at PREPARE.
  * @param txn_id    Transaction ID
  * @param ops       JSON array of operations to apply
  * @param commit_ts MVCC commit timestamp
  * @return true only after atomically applying and durably persisting the writes.
  * @note Must deduplicate by transaction ID across crashes between applying writes
  *       and recording participant COMMIT. The borrowed operations are valid only
- *       during this call; a false return must remain safe to retry.
+ *       during this call; a false return must remain safe to retry. The
+ *       coordinator identity comes from the stored PREPARE/WAL state and is
+ *       never taken from mutable COMMIT input.
  */
 using ApplyOperationsCallback =
-    std::function<bool(const std::string& txn_id,
+    std::function<bool(const std::string& coordinator_id,
+                       const std::string& txn_id,
                        const nlohmann::json& ops,
                        int64_t commit_ts)>;
 
@@ -126,6 +130,17 @@ public:
         std::chrono::milliseconds prepare_timeout{60000}; ///< PREPARED age before reporting unresolved recovery, never auto-ABORT.
         bool sync_wal_writes = true; ///< Erzwingt synchrones WAL-Flush pro Eintrag.
         std::shared_ptr<EpochFencingManager> fencing_manager; ///< Required for write authorization.
+        /**
+         * @brief Opt-in physical owner for an explicitly registered shared WAL.
+         * @note Null preserves the existing dedicated WALStorage directory mode.
+         *       The caller owns the shared object's lifetime.
+         */
+        std::shared_ptr<WALManagerSharedOwner> shared_wal_owner;
+        /**
+         * @brief Stable registered stream identity used with shared_wal_owner.
+         * @note Required in shared mode; it is never inferred from shard_id.
+         */
+        std::string shared_wal_stream_id;
     };
 
     /**
@@ -136,7 +151,8 @@ public:
      *
      * @param shard_id   Identifier of this shard
      * @param validate   Callback to validate & lock ops in PREPARE phase
-     * @param apply      Callback to apply ops in COMMIT phase
+     * @param apply      Callback receiving the stored PREPARE coordinator,
+     *                   transaction ID, operations and commit timestamp.
      * @param release    Callback to release locks in ABORT/after COMMIT
      */
     explicit TwoPhaseCommitParticipant(
@@ -156,9 +172,22 @@ public:
      * @param shard_id   Identifier of this shard
      * @param config     Participant configuration
      * @param validate   Callback to validate & lock ops in PREPARE phase
-     * @param apply      Callback to apply ops in COMMIT phase
+     * @param apply      Callback receiving the stored PREPARE coordinator,
+     *                   transaction ID, operations and commit timestamp.
      * @param release    Callback to release locks in ABORT/after COMMIT
+     * @throws std::invalid_argument for an ambiguous or incomplete shared-WAL
+     *         configuration.
      * @throws std::runtime_error if prepared WAL state cannot be restored safely.
+     * @note New participant instances use the `PARTICIPANT_2PC` WAL domain.
+     *       Historical PREPARE/COMMIT/ABORT/CHECKPOINT records remain readable;
+     *       unrelated canonical record types block startup.
+     * @note Shared use is explicit: configure shared_wal_owner plus
+     *       shared_wal_stream_id for an owner that was strictly recovered with
+     *       the complete registration set. The participant never migrates a
+     *       dedicated or unmarked WAL and does not interpret unknown streams.
+     *       The participant's shard_id must exactly match the owner's
+     *       persisted stream-to-shard registration before replay mutates
+     *       participant state.
      */
     explicit TwoPhaseCommitParticipant(
         const std::string&          shard_id,
@@ -198,8 +227,16 @@ public:
     /**
      * @brief Handle COMMIT request (2PC Phase 2)
      *
-     * Applies buffered operations using the MVCC commit timestamp, durably
-     * writes COMMIT_TX before acknowledging the request, and then releases locks.
+     * For authenticated timestamped requests, durably writes a COMMIT intent
+     * containing the exact timestamp before applying buffered operations. It
+     * then durably writes COMMIT_TX before acknowledging and releases locks.
+     * Recovery restores the intent and rejects a different timestamp even when
+     * apply previously failed or the process crashed before COMMIT_TX. The
+     * intent is stored as a distinct COMMIT_INTENT WAL type, not PREPARE_TX.
+     * A first COMMIT must supply a positive authoritative coordinator timestamp;
+     * the participant never creates a timestamp from its local system clock.
+     * Timestamp-omitting entry points may replay an already persisted intent or
+     * acknowledge an already durable COMMIT, but cannot create a first intent.
      * If the WAL write fails, returns false and retains the prepared state.
      * Idempotent: duplicate COMMIT messages return true immediately.
      * Missing WAL, empty IDs and contradictory terminal decisions return false.
@@ -212,6 +249,19 @@ public:
     bool onCommitFromCoordinator(
         const std::string& transaction_id,
         const std::string& coordinator_shard_id
+    ) override;
+    /**
+     * @brief Apply an authenticated COMMIT at the coordinator's durable timestamp.
+     * @param transaction_id Non-empty globally unique transaction ID.
+     * @param coordinator_shard_id Authenticated coordinator bound at PREPARE.
+     * @param commit_timestamp_ns Positive durable decision timestamp in nanoseconds.
+     * @return True only when the exact timestamp is durably applied and recorded.
+     * @note The timestamp is never replaced by a participant-local clock value.
+     */
+    bool onCommitFromCoordinator(
+        const std::string& transaction_id,
+        const std::string& coordinator_shard_id,
+        int64_t commit_timestamp_ns
     ) override;
 
     /**
@@ -310,7 +360,8 @@ public:
 private:
     bool onCommitInternal(
         const std::string& transaction_id,
-        const std::optional<std::string>& coordinator_shard_id
+        const std::optional<std::string>& coordinator_shard_id,
+        std::optional<int64_t> commit_timestamp_ns = std::nullopt
     );
     bool onAbortInternal(
         const std::string& transaction_id,

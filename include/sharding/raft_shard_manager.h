@@ -90,12 +90,14 @@ public:
             const std::string& peer_node_id)> raft_peer_config_resolver;
 
         /**
-         * @brief Resolve the local durable snapshot source used for follower catch-up.
+         * @brief Resolve the local durable snapshot source for startup and follower catch-up.
          * @param shard_id Logical Raft group whose local snapshot should be sent.
          * @return Shared snapshot manager, or null when the group has no available snapshot.
-         * @note Called concurrently by Raft heartbeat workers. The resolver must be
-         *       thread-safe. Without it, lagging followers behind compaction remain
-         *       unable to catch up and the transport fails closed.
+         * @note Called during shard startup for a nonzero installed snapshot
+         *       anchor and concurrently by Raft heartbeat workers. The resolver
+         *       must be thread-safe. Missing startup snapshots fail shard
+         *       initialization; without it, lagging followers behind compaction
+         *       remain unable to catch up and the transport fails closed.
          */
         std::function<std::shared_ptr<RaftSnapshotManager>(
             const std::string& shard_id)> raft_snapshot_manager_resolver;
@@ -117,9 +119,37 @@ public:
          *       a single-voter group; volatile journals reject initialization.
          *       The caller must initialize genesis only for an empty database or
          *       restore a coordinated application snapshot before returning it.
+         *       Configured delegated consumers are installed before one
+         *       coordinated replay. At a nonzero installed snapshot anchor,
+         *       initialization requires the exact persisted snapshot, restores
+         *       every named consumer extension, and requires the DB watermark
+         *       to match the anchor before replay resumes at K+1. Restore hooks
+         *       must validate payload boundaries and be idempotent. Runtime
+         *       remote snapshot installation remains caller-configured and does
+         *       not gain atomic application/consumer restore from this startup
+         *       contract.
          */
         std::function<std::shared_ptr<RaftDbStateMachine>(
             const std::string& shard_id)> raft_db_state_machine_resolver;
+
+        /**
+         * @brief Reserved command prefixes that must have exactly one consumer.
+         * @note Prefix declarations are independent of callbacks so startup
+         *       fails closed when a required consumer is absent. Prefixes may
+         *       neither duplicate nor overlap.
+         */
+        std::vector<std::string> delegated_command_prefixes;
+
+        /**
+         * @brief Named consumers installed before startup replay.
+         * @note Each consumer owns one or more exact prefixes from
+         *       `delegated_command_prefixes`, a unique snapshot extension, and
+         *       exact-boundary capture/restore hooks. Restore callbacks must be
+         *       idempotent because failed initialization may retry the same
+         *       persisted snapshot.
+         */
+        std::vector<RaftConsensus::CommittedEntriesConsumer>
+            committed_entry_consumers;
     };
 
     /**
@@ -141,7 +171,8 @@ public:
      * @param shard_id Logical Raft group/shard identifier used as the manager key.
      * @param replica_ids Unique member node IDs, including the local ID configured in
      *        node ID in the manager's nested Raft configuration.
-     * @return true if successful
+     * @return True only after snapshot/consumer/DB validation and committed replay
+     *         succeed; false leaves the shard unregistered and not started.
      * @note Empty IDs, duplicate members, or a membership that omits the configured
      *       local node are rejected; the group ID is not treated as a node ID.
      */

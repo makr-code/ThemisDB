@@ -29,6 +29,10 @@ class CuratedModuleIndexTests(unittest.TestCase):
         self.assertIn("[UPDATES.md](UPDATES.md)", index)
         self.assertIn("[PROCESS.md](PROCESS.md)", index)
         self.assertIn("[AQL module context](AQL.md)", index)
+        self.assertIn(
+            "[Provider/Consumer Wiring Gaps](../../src/PROVIDER_CONSUMER_WIRING_GAPS.md)",
+            index,
+        )
         self.assertIn("[VECTOR_WRITE_VALIDATION.md](VECTOR_WRITE_VALIDATION.md)", index)
         self.assertIn("[Graph module context](GRAPH.md)", index)
         self.assertIn("[Ethics AI module context](ETHICS_AI.md)", index)
@@ -37,6 +41,10 @@ class CuratedModuleIndexTests(unittest.TestCase):
         self.assertIn("[Excerpt module context](EXCERPT.md)", index)
         self.assertIn("must not redefine project status", index)
         self.assertIn("[AQL module context](AQL.md)", modules)
+        self.assertIn(
+            "[Provider/Consumer Wiring Gaps](../../src/PROVIDER_CONSUMER_WIRING_GAPS.md)",
+            modules,
+        )
         self.assertIn("[Graph module context](GRAPH.md)", modules)
         self.assertIn("[Ethics AI module context](ETHICS_AI.md)", modules)
         self.assertIn("[LLM Agent Skills context](LLM_SKILLS.md)", modules)

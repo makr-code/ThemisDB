@@ -22,6 +22,11 @@ Human_Author: "ThemisDB Contributors"
 
 CDC is an established, feature-rich module, but its source interfaces and unit tests do not amount to an end-to-end, transaction-integrated CDC guarantee. The implementation provides a RocksDB-backed changefeed, sequence-based listing/replay, consumer groups, at-least-once delivery tracking, bounded backpressure contracts, outbox/DLQ, optional Kafka/WebSocket transports, schema interfaces, retention, redaction, and administrative diagnostics.
 
+The cross-module lifecycle gap is
+[WR-06](../PROVIDER_CONSUMER_WIRING_GAPS.md#issue-backlog): Kafka and
+materialized-view providers are implemented, but no source-established host
+subscription or process-lifecycle owner was found.
+
 The maturity gap is primarily consistency across process failure, source integration, multi-tenant operation, and representative workload evidence:
 
 | Area | Source-backed baseline | Gap / consequence |
@@ -144,6 +149,14 @@ The maturity gap is primarily consistency across process failure, source integra
   crash between publish and state update, retention and restart against real
   RocksDB. Record explicit at-least-once/duplicate semantics, not exactly-once
   external effects.
+  Progress: `OutboxWriter` now provides a transaction-wrapper overload that
+  reserves and stages `cdc_outbox_sequence` plus the outbox record in the
+  caller's MVCC transaction. `TransactionManager::stageEntityPut/Erase`
+  stages outbox records together with entity, OCC/history and secondary-index
+  mutations. `test_api_grpc_batch_transaction_api_FocusedTests` passed
+  commit/reopen/published-outbox assertions on 2026-12-05. This proves
+  atomic staging and reopen, not relay/state crash recovery, counter corruption
+  handling, or exactly-once external delivery; those remain open.
 - [ ] **P0: Preserve buffered events and their ordering on failure**
   (Target: v2.5.0). `ChangefeedBuffer` groups entries by event type and flushes
   the ordered type map, rather than input order: a DELETE followed by a PUT

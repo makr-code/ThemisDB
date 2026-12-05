@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-26"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-05"
 Status: "draft"
 AI_Used: true
 AI_Models: "unknown"
@@ -607,7 +607,7 @@ stays fail-closed.
 
 | ID | Decision | Rationale | Rejected alternative |
 |----|----------|-----------|----------------------|
-| D1 | Reuse `PeftSubprocessTrainingBackend` and adapt the source-neutral native pipeline behind `ILoRATrainingBackend`. The current pipeline is output-only; the delivery target is patched Attention/MLP LoRA with explicit CPU/GPU qualification (§19.3). Select engine and device explicitly per job; no fallback. | Reuse provider and admission contracts while replacing the stubbed native backend; GPU training is a required target, not evidence supplied by CPU tests | A parallel native/GPU training pipeline or silent engine/device fallback |
+| D1 | Reuse the existing provider/backend/admission interfaces only if native optimizer state and output satisfy the canonical signed Safetensors-to-GGUF path. Keep the current `output.weight` AdaLoRA pipeline and the patched llama.cpp Attention/MLP trainer distinct until their optimizer/checkpoint mapping is validated. Select engine and device explicitly per job; no fallback. | Reuse established contracts without claiming an adapter-only bridge across incompatible training and artifact formats; GPU training remains a separate qualification target, not evidence supplied by CPU tests | A parallel native pipeline, direct-GGUF admission bypass, second serializer/signature, or silent engine/device fallback |
 | D2 | Native AdaLoRA becomes P·Λ·Q (Λ = per-triplet vector):<br>• sensitivity `|w·∇w|` with EMA Ī/Ū;<br>• triplet score;<br>• cubic budget schedule;<br>• **masking** of λ during training (paper), compaction to an active prefix only at export;<br>• orthogonality regulariser.<br>Checkpoint format **v3**; v1/v2 are rejected (no reader, no converter). | Paper conformance (arXiv:2303.10512). Same fold formula as `themis_lora_train.py:404-445` | Keeping B·A with physical pruning (not paper-conformant; prevents reactivation) |
 | D3 | Distribution is scoped to the **shard Raft groups** of `RaftShardManager`, with explicit `target_shards`. Each group commits independently; this does not establish a unique domain owner across groups. Select and verify a single quorum-committed ownership authority before implementing owner transitions. Static voter configuration remains subject to mismatch checks. | Reuses existing shard boundaries without assuming independent commits establish global ownership | Uncommitted local lease or independent configuration rollout as the ownership authority |
 | D4 | Keep the orchestrator's pinned MVCC snapshot as the canonical **publishable** training source, using the existing `TrainingSnapshotReader` and provider contracts. Keep existing AQL/docs.db providers for supported local training workflows; do not let an unpinned result publish through the Raft path. | Provenance and Merkle fingerprint must cover all data used by a cluster-published artifact | Removing established providers or adding a parallel sample reader |
@@ -829,18 +829,29 @@ parallel where interfaces permit.
 
 **WP-T2: Native backend adapter** (existing `AdaLoRATrainingPipeline` and backend interface)
 
-- [ ] Adapt the existing native pipeline to `ILoRATrainingBackend::train(request, progress, cancel)` (Target: Q1 2027):
+**Blocking contract gap (source-traced 2026-12-05):** the native llama.cpp
+trainer saves a fixed-rank Attention/MLP adapter directly as GGUF, while the
+canonical orchestrator requires a Safetensors package that is verified and
+signed before the existing converter produces serving GGUF. The current
+`AdaLoRATrainingPipeline` instead optimizes `output.weight` and owns a separate
+AdaLoRA checkpoint/export state. These paths do not compose through a backend
+adapter alone. Do not report native training as admitted by wrapping the direct
+GGUF saver, bypass Safetensors admission, or add a parallel serializer/signing
+path. Resolve one canonical artifact and optimizer-state contract before
+implementing WP-T2.
+
+- [?] Adapt the existing native pipeline to `ILoRATrainingBackend::train(request, progress, cancel)` (Target: Q1 2027):
   - consumes the orchestrator's existing bounded snapshot/provider input;
   - reuses the established native model/training lifecycle and verifies the configured base-model fingerprint;
   - applies `AdaLoRAScheduleParams` (init_r, target_r, tinit, tfinal, deltaT, β1, β2, orth_reg_weight);
   - runs a holdout eval and a baseline eval loss.
 - [x] Remove `load_for_inference` and the direct `loadLoRA` side effect; native training now produces an artifact without changing serving state (Target: Q1 2027)
-- [ ] Adapt the native pipeline to the existing backend seam and return its
+- [?] Adapt the native pipeline to the existing backend seam and return its
   artifact and metrics to the same admission path as PEFT. Keep provider,
   AQL/docs.db source contracts; the Raft publish entry point requires the
   orchestrator's pinned snapshot (Target: Q1 2027; removal completed for
   #8652 on 2026-12-02).
-- [ ] Use the existing safetensors package and PEFT converter/finalization path. Add native training metadata (`themis.training.engine=native`, actual target names/shapes and backend/device profile, `themis.adapter.rank_pattern`, `themis.training.adalora.*`) through the existing canonical metadata interface; do not add a parallel `AdapterPackageWriter` or signature format (Target: Q1 2027)
+- [?] Use the existing safetensors package and PEFT converter/finalization path. Add native training metadata (`themis.training.engine=native`, actual target names/shapes and backend/device profile, `themis.adapter.rank_pattern`, `themis.training.adalora.*`) through the existing canonical metadata interface; do not add a parallel `AdapterPackageWriter` or signature format (Target: Q1 2027)
 
 **WP-T3: Orchestrator** (`src/llm/lora_framework/lora_orchestrator.cpp`)
 

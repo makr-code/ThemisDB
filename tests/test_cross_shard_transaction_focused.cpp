@@ -97,9 +97,6 @@ private:
 class CrossShardTransactionCoordinatorTest : public ::testing::Test {
 protected:
     void SetUp() override {
-#ifdef _WIN32
-        GTEST_SKIP() << "Skipping CrossShardTransactionCoordinatorTest on Windows due to recurring std::system_error deadlock exceptions in focused coordinator fixture.";
-#endif
         config_.coordinator_id = "coord-1";
         config_.lock_timeout = std::chrono::milliseconds(100);
         directory_ = std::filesystem::temp_directory_path() / ".build-dis06-coordinator" /
@@ -145,6 +142,21 @@ protected:
     std::shared_ptr<FakeConsensusModule> consensus_;
     std::filesystem::path directory_;
 };
+
+TEST_F(CrossShardTransactionCoordinatorTest, RepeatedInitializeStartStopLifecycleIsExceptionSafe) {
+    for (int iteration = 0; iteration < 3; ++iteration) {
+        std::unique_ptr<CrossShardTransactionCoordinator> coordinator;
+        EXPECT_NO_THROW({
+            coordinator =
+                std::make_unique<CrossShardTransactionCoordinator>(
+                    config_, consensus_, nullptr);
+        });
+        ASSERT_NE(coordinator, nullptr);
+        EXPECT_TRUE(coordinator->initialize());
+        EXPECT_TRUE(coordinator->start());
+        EXPECT_NO_THROW(coordinator->stop());
+    }
+}
 
 TEST_F(CrossShardTransactionCoordinatorTest, BeginTransactionRejectsEmptyId) {
     auto coordinator = createCoordinator();
@@ -361,6 +373,13 @@ public:
         const std::string& transaction_id,
         const std::string& coordinator_id) override {
         return !coordinator_id.empty() && onCommit(transaction_id);
+    }
+    bool onCommitFromCoordinator(
+        const std::string& transaction_id,
+        const std::string& coordinator_id,
+        int64_t commit_timestamp_ns) override {
+        return commit_timestamp_ns > 0 &&
+               onCommitFromCoordinator(transaction_id, coordinator_id);
     }
     bool onAbort(const std::string&) override {
         ++aborts;
@@ -667,10 +686,8 @@ TEST_F(CrossShardTransactionCoordinatorTest, ContradictoryCanonicalWalRejectsSta
                  std::runtime_error);
 }
 
+#ifndef _WIN32
 TEST_F(CrossShardTransactionCoordinatorTest, DecisionFsyncFailureBlocksRpcAndRequiresRescan) {
-#ifdef _WIN32
-    GTEST_SKIP() << "Existing WAL fsync failure injection is POSIX-only";
-#else
     themis::sharding::TwoPhaseCommitCoordinator::Config config;
     config.wal_directory = (directory_ / "fsync-failure").string();
     config.sync_wal_writes = false;
@@ -706,8 +723,8 @@ TEST_F(CrossShardTransactionCoordinatorTest, DecisionFsyncFailureBlocksRpcAndReq
     EXPECT_TRUE(recovered.isReady());
     EXPECT_EQ(first.commits + second.commits, 2);
     EXPECT_EQ(first.aborts + second.aborts, 0);
-#endif
 }
+#endif
 
 TEST_F(CrossShardTransactionCoordinatorTest, PrepareSerializesWithTerminalDecisions) {
     std::mutex mutex;

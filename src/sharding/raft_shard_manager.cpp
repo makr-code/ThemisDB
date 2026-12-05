@@ -100,6 +100,46 @@ bool RaftShardManager::initializeShard(const std::string& shard_id,
     // Create Raft instance
     try {
         auto raft = std::make_shared<RaftConsensus>(raft_config);
+        std::set<std::string> registered_prefixes;
+        for (const auto& consumer : config_.committed_entry_consumers) {
+            if (!raft->addCommittedEntriesConsumer(consumer)) {
+                throw std::runtime_error(
+                    "Duplicate committed-entry consumer name: " + consumer.name);
+            }
+            registered_prefixes.insert(
+                consumer.command_prefixes.begin(),
+                consumer.command_prefixes.end());
+        }
+        for (const auto& prefix : config_.delegated_command_prefixes) {
+            if (!registered_prefixes.contains(prefix)) {
+                throw std::runtime_error(
+                    "Delegated command prefix has no registered consumer: " +
+                    prefix);
+            }
+        }
+
+        const auto& raft_log = raft->getRaftState().getLog();
+        const auto snapshot_index = raft_log.getSnapshotIndex();
+        std::optional<RaftSnapshot> installed_snapshot;
+        std::optional<std::pair<uint64_t, uint64_t>> verified_snapshot_boundary;
+        if (snapshot_index != 0) {
+            if (!config_.raft_snapshot_manager_resolver) {
+                throw std::runtime_error(
+                    "installed Raft snapshot requires a snapshot manager during startup");
+            }
+            auto snapshot_manager =
+                config_.raft_snapshot_manager_resolver(shard_id);
+            if (!snapshot_manager) {
+                throw std::runtime_error(
+                    "Raft snapshot manager resolver returned no manager for startup");
+            }
+            installed_snapshot =
+                raft->restoreCommittedEntryConsumerSnapshot(*snapshot_manager);
+            verified_snapshot_boundary =
+                std::make_pair(installed_snapshot->snapshot_index,
+                               installed_snapshot->snapshot_term);
+        }
+
         std::shared_ptr<RaftDbStateMachine> db_state_machine;
         if (config_.raft_db_state_machine_resolver) {
             db_state_machine =
@@ -120,11 +160,23 @@ bool RaftShardManager::initializeShard(const std::string& shard_id,
                     "Raft DB state machine has no valid persisted watermark: " +
                     watermark.error);
             }
+            if (verified_snapshot_boundary &&
+                (watermark.watermark->index != verified_snapshot_boundary->first ||
+                 watermark.watermark->term != verified_snapshot_boundary->second)) {
+                throw std::runtime_error(
+                    "Raft DB applied watermark does not match the installed snapshot boundary");
+            }
 
+            const auto delegated_prefixes =
+                config_.delegated_command_prefixes;
             const auto apply_committed_entries =
-                [db_state_machine](const RaftLog& log, std::string& error) {
+                [db_state_machine, delegated_prefixes,
+                 verified_snapshot_boundary](
+                    const RaftLog& log, std::string& error) {
                     const auto applied =
-                        db_state_machine->applyCommittedEntries(log);
+                        db_state_machine->applyCommittedEntriesWithDelegatedPrefixes(
+                            log, delegated_prefixes,
+                            verified_snapshot_boundary);
                     if (!applied.successful()) {
                         error = applied.error;
                         return false;
@@ -132,13 +184,13 @@ bool RaftShardManager::initializeShard(const std::string& shard_id,
                     return true;
                 };
             raft->setCommittedEntriesCallback(apply_committed_entries);
-            std::string replay_error;
-            if (!apply_committed_entries(
-                    raft->getRaftState().getLog(), replay_error)) {
-                throw std::runtime_error(
-                    "Raft committed-prefix startup replay failed: " +
-                    replay_error);
-            }
+        }
+
+        std::string replay_error;
+        if (!raft->replayCommittedEntries(replay_error)) {
+            throw std::runtime_error(
+                "Raft committed-prefix startup replay failed: " +
+                replay_error);
         }
 
         if (config_.raft_peer_config_resolver && replica_ids.size() > 1) {
@@ -249,17 +301,18 @@ bool RaftShardManager::initializeShard(const std::string& shard_id,
             // replica's tracked next_index on its heartbeat loop, allowing
             // the same authenticated transport to repair a lagging prefix.
         }
+        // Auto-start if enabled
+        if (config_.enable_auto_start) {
+            raft->start();
+        }
+
         raft_instances_[shard_id] = raft;
         if (db_state_machine) {
             db_state_machines_[shard_id] = std::move(db_state_machine);
         }
-        
         spdlog::info("Initialized Raft instance for shard: {} with {} replicas",
-                    shard_id,replica_ids.size());
-        
-        // Auto-start if enabled
+                     shard_id, replica_ids.size());
         if (config_.enable_auto_start) {
-            raft->start();
             spdlog::info("Auto-started Raft instance for shard: {}", shard_id);
         }
         
@@ -680,6 +733,8 @@ RaftConsensus::Config RaftShardManager::createRaftConfig(
     // Enable partition detection for production use
     raft_config.enable_partition_detection = true;
     raft_config.enable_split_brain_prevention = true;
+    raft_config.delegated_command_prefixes =
+        config_.delegated_command_prefixes;
     
     return raft_config;
 }

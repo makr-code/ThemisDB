@@ -115,6 +115,19 @@ struct FunctionSignature {
 
 class FunctionContext {
 public:
+    /**
+     * @brief Callback for one exact, request-authorized AutoML artifact version.
+     * @param model_id Opaque artifact ID selected by the query.
+     * @param immutable_version Exact immutable version; no alias resolution is implied.
+     * @param numeric_features Object containing finite numeric feature values.
+     * @return The model prediction as JSON.
+     * @note The host must authorize and pin the artifact before installing the callback.
+     */
+    using AutoMLPredictor = std::function<nlohmann::json(
+        const std::string& model_id,
+        const std::string& immutable_version,
+        const nlohmann::json& numeric_features)>;
+
     FunctionContext() = default;
     explicit FunctionContext(const nlohmann::json& doc) : current_doc_(doc) {}
     
@@ -221,6 +234,34 @@ public:
     }
 
     /**
+     * @brief Install an authorized provider for exact-version model inference.
+     * @param predictor Request-scoped provider; an empty callback disables inference.
+     * @note The provider is held only by this function context; absent providers fail closed.
+     */
+    void setAutoMLPredictor(AutoMLPredictor predictor) {
+        automl_predictor_ = std::move(predictor);
+    }
+
+    /**
+     * @brief Predict through the configured request-scoped AutoML provider.
+     * @param model_id Opaque artifact ID.
+     * @param immutable_version Exact immutable artifact version.
+     * @param numeric_features Object containing numeric feature values.
+     * @return The provider's JSON prediction.
+     * @throws std::exception when no provider is installed or the provider fails.
+     */
+    [[nodiscard]] nlohmann::json predictAutoML(
+        const std::string& model_id,
+        const std::string& immutable_version,
+        const nlohmann::json& numeric_features) const {
+        if (!automl_predictor_) {
+            throw std::runtime_error(
+                "AUTOML_PREDICT requires an authenticated request-scoped provider");
+        }
+        return automl_predictor_(model_id, immutable_version, numeric_features);
+    }
+
+    /**
      * @brief Check whether this function context may read a collection.
      * @param collection Collection name requested by an AQL function.
      * @return True when access is allowed. If no checker is configured, access is allowed.
@@ -318,6 +359,7 @@ private:
     themis::ProcessMining* process_mining_ = nullptr;
     CollectionScanner collection_scanner_;
     CollectionAccessChecker collection_access_checker_;
+    AutoMLPredictor automl_predictor_;
     AdminModelLoadFn admin_model_load_fn_;
     AdminModelListFn admin_model_list_fn_;
     RegisterTaskFn register_task_fn_;

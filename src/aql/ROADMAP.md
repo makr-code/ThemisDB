@@ -31,6 +31,11 @@ headers under `include/aql/`, 66 focused `test_aql_*.cpp` sources under
 registration is not evidence that targets built, tests passed, or benchmarks
 were run.
 
+The host handoff gap is tracked as
+[WR-09](../PROVIDER_CONSUMER_WIRING_GAPS.md#issue-backlog). Translation output
+is not production query execution until one canonical parser/engine/admission
+owner is selected and caller/tenant authorization is tested.
+
 The current maturity assessment is **implemented assistance surface with
 material evaluation, contract, and release-evidence gaps**. Translation
 sanitizes bounded inputs, constructs provider requests, validates returned

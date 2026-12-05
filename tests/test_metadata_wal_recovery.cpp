@@ -15,6 +15,7 @@
 #include <limits>
 #include <thread>
 
+#include "utils/scoped_env_var.h"
 #include "utils/test_stability.h"
 
 using namespace themisdb::sharding;
@@ -58,6 +59,93 @@ TEST_F(MetadataWALTest, WALInitialization) {
     EXPECT_TRUE(std::filesystem::exists(config.wal_directory));
     EXPECT_TRUE(std::filesystem::exists(config.snapshot_directory));
 }
+
+TEST_F(MetadataWALTest, FailedReinitializationClosesOldWriterAndPreservesSequence) {
+    MetadataWALConfig config;
+    config.wal_directory = test_dir_ + "/wal";
+    config.snapshot_directory = test_dir_ + "/snapshots";
+
+    {
+        MetadataWAL wal(config);
+        ASSERT_TRUE(wal.initialize());
+        const LSN first =
+            wal.logPut(MetadataPartitionKey::SCHEMA, "before",
+                       {{"value", 1}}, 1);
+
+        bool callback_started = false;
+        EXPECT_FALSE(wal.initialize(
+            [&callback_started](const MetadataWALEntry&) {
+                callback_started = true;
+                throw std::runtime_error("injected replay rejection");
+            }));
+        EXPECT_TRUE(callback_started);
+        EXPECT_THROW(
+            wal.logPut(MetadataPartitionKey::SCHEMA, "must-not-write",
+                       {{"value", 2}}, 2),
+            std::runtime_error);
+        EXPECT_THROW(wal.readEntries(LSN(0, 0)), std::runtime_error);
+
+        ASSERT_TRUE(wal.initialize());
+        const LSN second =
+            wal.logPut(MetadataPartitionKey::SCHEMA, "after",
+                       {{"value", 3}}, 1);
+        EXPECT_GT(second, first);
+    }
+
+    MetadataWAL reopened(config);
+    ASSERT_TRUE(reopened.initialize());
+    const auto entries = reopened.readEntries(LSN(0, 0));
+    ASSERT_EQ(entries.size(), 2u);
+    EXPECT_EQ(entries[0].key, "before");
+    EXPECT_EQ(entries[1].key, "after");
+}
+
+#ifndef _WIN32
+// Windows provides ScopedEnvVar and compiles themis_test_flag_once in
+// test-enabled library builds, but its _commit-based fsync shim does not yet
+// consume THEMIS_TEST_WAL_FSYNC_FAIL_ONCE. Keep this failure injection
+// POSIX-only until a Windows-specific injection path is deliberately
+// implemented and verified in the storage target.
+TEST_F(MetadataWALTest,
+       FailedDurabilityConfirmationClosesWriterBeforeReplacement) {
+    MetadataWALConfig config;
+    config.wal_directory = test_dir_ + "/wal";
+    config.snapshot_directory = test_dir_ + "/snapshots";
+    config.sync_on_write = false;
+
+    {
+        MetadataWAL wal(config);
+        ASSERT_TRUE(wal.initialize());
+        wal.logPut(MetadataPartitionKey::SCHEMA, "durable-prefix",
+                   {{"value", 1}}, 1);
+        wal.flush();
+
+        {
+            themis::test::ScopedEnvVar inject(
+                "THEMIS_TEST_WAL_FSYNC_FAIL_ONCE", "1");
+            EXPECT_FALSE(wal.initialize());
+        }
+
+        EXPECT_THROW(
+            wal.logPut(MetadataPartitionKey::SCHEMA, "must-not-append",
+                       {{"value", 2}}, 1),
+            std::runtime_error);
+
+        ASSERT_TRUE(wal.initialize());
+        const LSN appended =
+            wal.logPut(MetadataPartitionKey::SCHEMA, "after-retry",
+                       {{"value", 3}}, 1);
+        EXPECT_GT(appended, LSN(1, 1));
+    }
+
+    MetadataWAL reopened(config);
+    ASSERT_TRUE(reopened.initialize());
+    const auto entries = reopened.readEntries(LSN(0, 0));
+    ASSERT_EQ(entries.size(), 2u);
+    EXPECT_EQ(entries[0].key, "durable-prefix");
+    EXPECT_EQ(entries[1].key, "after-retry");
+}
+#endif
 
 // Test 2: Log Metadata Operations
 TEST_F(MetadataWALTest, LogMetadataOperations) {
