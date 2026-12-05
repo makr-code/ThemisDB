@@ -345,16 +345,20 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
                 )
 
     def test_vcpkg_bootstrap_supports_native_arm64(self) -> None:
-        base = extract_stage(self._dockerfile_text(), "base")
-        self.assertIn(
-            "${VCPKG_ROOT}/bootstrap-vcpkg.sh -disableMetrics", base,
-            "Use the pinned vcpkg bootstrap script: it builds vcpkg natively on ARM64. "
-            "Publish a new release tag containing the corrected Dockerfile.",
-        )
-        self.assertNotRegex(
-            base, r"(?m)^ADD\s+https://\S+/vcpkg-glibc\s",
-            "vcpkg-glibc is x86-64-only and fails with Exec format error on ARM64.",
-        )
+        dockerfile = self._dockerfile_text()
+        for ubuntu_release in ("24.04", "26.04"):
+            with self.subTest(ubuntu_release=ubuntu_release):
+                text = dockerfile.replace("ubuntu:24.04", f"ubuntu:{ubuntu_release}")
+                base = extract_stage(text, "base")
+                self.assertIn(
+                    "${VCPKG_ROOT}/bootstrap-vcpkg.sh -disableMetrics", base,
+                    "Use the pinned vcpkg bootstrap script: it builds vcpkg natively on ARM64. "
+                    "Publish a new release tag containing the corrected Dockerfile.",
+                )
+                self.assertNotRegex(
+                    base, r"(?m)^ADD\s+https://\S+/vcpkg-glibc\s",
+                    "vcpkg-glibc is x86-64-only and fails with Exec format error on ARM64.",
+                )
 
     def test_base_installs_python_autoreconf_prerequisites(self) -> None:
         base = extract_stage(self._dockerfile_text(), "base")
