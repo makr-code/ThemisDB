@@ -346,6 +346,11 @@ jobs:
                       "  echo \"::warning::sccache installation attempt $attempt failed; retrying\"\n"
                       "  sleep \"$((attempt * 15))\"\n"
                       "done\n"
+                      "if ! ninja --version >/dev/null 2>&1; then\n"
+                      "  choco install -y ninja --no-progress\n"
+                      "fi\n"
+                      "command -v ninja\n"
+                      "ninja --version\n"
                       "git submodule sync -- vcpkg whisper.cpp stable-diffusion.cpp ffmpeg external/GIUF || true\ngit submodule update --init --depth 1 vcpkg whisper.cpp stable-diffusion.cpp ffmpeg external/GIUF\ntest -f vcpkg/scripts/buildsystems/vcpkg.cmake || {\n  echo \"::error::vcpkg submodule/toolchain missing before bootstrap\"\n  exit 1\n}\n"
                       "for attempt in 1 2 3; do\n"
                       "  if ./vcpkg/bootstrap-vcpkg.bat -disableMetrics; then\n"
@@ -367,7 +372,9 @@ jobs:
                       "export CMAKE_C_COMPILER_LAUNCHER=sccache\nexport CMAKE_CXX_COMPILER_LAUNCHER=sccache\n"
                       + ('VCPKG_RELEASE_TRIPLETS="$(cygpath -m "${GITHUB_WORKSPACE}/${THEMIS_CACHE_TOOLS_PREFIX}triplets")"\n'
                          if build_type == "Release" else "")
-                      + "cmake --preset windows-release ${CMAKE_FLAGS} -DVCPKG_HOST_TRIPLET=x64-windows "
+                      + "cmake --preset windows-release ${CMAKE_FLAGS} "
+                      + '-DCMAKE_MAKE_PROGRAM="$(cygpath -m "$(command -v ninja)")" '
+                      + "-DVCPKG_HOST_TRIPLET=x64-windows "
                       + ('"-DVCPKG_OVERLAY_TRIPLETS=${VCPKG_RELEASE_TRIPLETS}" ' if build_type == "Release" else "")
                       + "${THEMIS_WINDOWS_DEPENDENCY_FLAGS:-} 2>&1 | tee configure-windows-release.log"
                   ),

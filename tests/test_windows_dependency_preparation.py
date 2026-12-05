@@ -406,6 +406,18 @@ endif()
                 if status:
                     self.assertIn("::error::sccache installation failed after 3 attempts", lines)
 
+    def test_windows_release_setup_requires_ninja_and_pins_cmake_make_program(self):
+        result, values = self.plan("windows-amd64-only")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lane = json.loads(values["windows_lane"])
+        self.assertIn("choco install -y ninja --no-progress", lane["setup_command"])
+        self.assertIn("command -v ninja", lane["setup_command"])
+        self.assertIn("ninja --version", lane["setup_command"])
+        self.assertIn(
+            '-DCMAKE_MAKE_PROGRAM="$(cygpath -m "$(command -v ninja)")"',
+            lane["configure_command"],
+        )
+
     def test_windows_bootstrap_retries_are_bounded_and_preserve_failure_status(self):
         result, values = self.plan("windows-amd64-only")
         self.assertEqual(result.returncode, 0, result.stderr)
