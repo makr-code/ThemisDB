@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-05"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -1150,6 +1150,26 @@ The server roadmap tracks the required transport contract and real-RocksDB
 parity evidence. Until that work is complete, do not treat successful
 create/list/drop responses from different transports as equivalent lifecycle
 state.
+
+## Auth-disabled startup and query authorization
+
+An HTTP listener with no configured authentication provider fails closed when
+bound to a non-loopback address. Loopback listeners may use unauthenticated
+development mode. An explicit `THEMIS_ALLOW_UNAUTHENTICATED=true` opt-in also
+permits unauthenticated operation for development; it is not a safe
+multi-tenant or public-listener mode.
+
+Authenticated non-loopback HTTP listeners require TLS or
+`THEMIS_TRUSTED_PROXY=true` with a verified trusted-proxy topology. These
+checks do not replace application authorization.
+
+`POST /query` and `POST /query/aql` resolve collection/table names before
+query execution. For authenticated requests, the resolved tenant must match
+the configured database tenant and the exact `collection:<table>` policy must
+allow `read`. AQL joins are checked for each resolved `FOR` collection before
+the query path executes. Authentication-disabled direct construction remains
+available only through the explicit trusted-single-tenant mode; it provides no
+multi-tenant or collection isolation.
 
 ## SAGA audit batch API
 

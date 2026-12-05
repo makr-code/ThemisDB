@@ -1967,6 +1967,9 @@ private:
 
     // Authorization middleware
     std::shared_ptr<themis::AuthMiddleware> auth_;
+    /// @brief Explicitly permits authentication-disabled operation in a
+    ///        loopback or development-only deployment.
+    bool allow_unauthenticated_{false};
     
     // Rate Limiter for DoS protection
     std::unique_ptr<RateLimiter> rate_limiter_;

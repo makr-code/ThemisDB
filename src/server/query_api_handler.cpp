@@ -28,6 +28,7 @@
 #endif
 
 #include "server/query_api_handler.h"
+#include "server/policy_engine.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
 #include "storage/key_schema.h"
@@ -173,7 +174,10 @@ QueryApiHandler::QueryApiHandler(
     bool feature_llm_store,
     size_t full_scan_entry_limit,
     size_t max_rows,
-    size_t max_memory_bytes
+    size_t max_memory_bytes,
+    std::string tenant_id,
+    bool trusted_single_tenant_mode,
+    themis::PolicyEngine* policy_engine
 )
     : storage_(std::move(storage))
     , secondary_index_(std::move(secondary_index))
@@ -184,6 +188,9 @@ QueryApiHandler::QueryApiHandler(
     , llm_store_(std::move(llm_store))
     , prompt_manager_(std::move(prompt_manager))
     , auth_(std::move(auth))
+    , tenant_id_(std::move(tenant_id))
+    , trusted_single_tenant_mode_(trusted_single_tenant_mode)
+    , policy_engine_(policy_engine)
     , feature_llm_query_enhancement_(feature_llm_query_enhancement)
     , feature_llm_store_(feature_llm_store)
     , full_scan_entry_limit_(full_scan_entry_limit)
@@ -362,7 +369,14 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
         }
 
         std::string table = body["table"].get<std::string>();
-        
+
+        AuthContext query_auth_context;
+        if (auto denied = requireTenantAndCollectionAccess(
+                req, "read", table, query_auth_context)) {
+            span.setStatus(false, "Query tenant or collection authorization denied");
+            return *denied;
+        }
+
         // QW-46 Guard: Fail-closed collection name validation
         {
             utils::InputValidator validator;
@@ -1071,6 +1085,21 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
         parseSpan.setStatus(true);
         if (const auto stop = joinStop()) {
             return joinStopResponse(*stop);
+        }
+
+        AuthContext aql_auth_context;
+        if (*parse_result) {
+            std::unordered_set<std::string> authorized_collections;
+            for (const auto& for_node : (*parse_result)->for_nodes) {
+                if (!for_node.collection.empty() &&
+                    authorized_collections.insert(for_node.collection).second) {
+                    if (auto denied = requireTenantAndCollectionAccess(
+                            req, "read", for_node.collection, aql_auth_context)) {
+                        span.setStatus(false, "AQL collection authorization denied");
+                        return *denied;
+                    }
+                }
+            }
         }
 
         // EARLY: Join-Erkennung vor Translation (Translator unterstützt keine Field==Field Prädikate)
@@ -4427,7 +4456,7 @@ std::optional<http::response<http::string_body>> QueryApiHandler::requireAccess(
     if (!auth_ || !auth_->isEnabled()) {
         return std::nullopt;
     }
-    
+
     // Extract and validate token
     const auto auth_header = req[http::field::authorization];
     if (auth_header.empty()) {
@@ -4453,6 +4482,92 @@ std::optional<http::response<http::string_body>> QueryApiHandler::requireAccess(
     }
 
     // NOTE: AuthMiddleware::AuthResult does not expose scopes; token validation is sufficient here.
+    return std::nullopt;
+}
+
+std::optional<http::response<http::string_body>>
+QueryApiHandler::requireTenantAndCollectionAccess(
+    const http::request<http::string_body>& req,
+    std::string_view action,
+    const std::string& collection,
+    QueryApiHandler::AuthContext& context) {
+    context = {};
+    if (collection.empty()) {
+        return makeErrorResponse(
+            http::status::bad_request,
+            "Query collection is missing",
+            req);
+    }
+
+    if (!auth_ || !auth_->isEnabled()) {
+        if (trusted_single_tenant_mode_) {
+            return std::nullopt;
+        }
+        return makeErrorResponse(
+            http::status::forbidden,
+            "Query access requires authentication or explicit trusted single-tenant mode",
+            req);
+    }
+
+    const auto auth_header = req[http::field::authorization];
+    if (auth_header.empty()) {
+        return makeErrorResponse(
+            http::status::unauthorized,
+            "Missing Authorization header",
+            req);
+    }
+
+    auto token = themis::AuthMiddleware::extractBearerToken(
+        std::string_view(auth_header.data(), auth_header.size()));
+    if (!token) {
+        return makeErrorResponse(
+            http::status::unauthorized,
+            "Invalid Authorization header format",
+            req);
+    }
+
+    auto authorization = auth_->authorize(*token, "data:read");
+    if (!authorization.authorized) {
+        return makeErrorResponse(
+            http::status::forbidden,
+            "Required query data scope is missing",
+            req);
+    }
+
+    if (tenant_id_.empty() || authorization.tenant_id.empty() ||
+        authorization.tenant_id != tenant_id_) {
+        return makeErrorResponse(
+            http::status::forbidden,
+            "Verified tenant does not match the database tenant",
+            req);
+    }
+
+    context.user_id = authorization.user_id;
+    context.tenant_id = authorization.tenant_id;
+    context.groups = authorization.groups;
+
+    if (!policy_engine_) {
+        return makeErrorResponse(
+            http::status::forbidden,
+            "An explicit collection policy is required",
+            req);
+    }
+
+    const auto decision = policy_engine_->authorizeWithEmptyPolicyDefault(
+        context.user_id,
+        std::string(action),
+        "collection:" + collection,
+        std::nullopt,
+        std::nullopt,
+        false,
+        true);
+    if (!decision.allowed) {
+        return makeErrorResponse(
+            http::status::forbidden,
+            "Collection query policy denied",
+            req);
+    }
+
     return std::nullopt;
 }
 
@@ -4488,6 +4603,7 @@ QueryApiHandler::AuthContext QueryApiHandler::extractAuthContext(const http::req
     auto ar = auth_->validateToken(*token);
     if (ar.authorized) {
         ctx.user_id = ar.user_id;
+        ctx.tenant_id = ar.tenant_id;
         ctx.groups = ar.groups;
     }
     

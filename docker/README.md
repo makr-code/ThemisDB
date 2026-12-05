@@ -195,6 +195,11 @@ not transport-measured quorum, until `OPERATOR-RUNTIME-01` and
 | Data directory | `--data-dir` | `THEMIS_DATA_DIR` | `storage.rocksdb_path` |
 | Worker threads | `--threads` | `THEMIS_WORKER_THREADS` | `server.worker_threads` |
 
+Authentication-disabled operation is explicit development opt-in only:
+`THEMIS_ALLOW_UNAUTHENTICATED=true`. Non-loopback production listeners must
+configure authentication. Authenticated non-loopback listeners require TLS or
+`THEMIS_TRUSTED_PROXY=true` behind a verified trusted-proxy topology.
+
 An explicitly requested config file (`--config`/`THEMIS_CONFIG`) that cannot be read, or an invalid port/thread value, aborts startup. The image `CMD` is empty, so no CLI flag silently overrides your environment. The container healthcheck probes `http://127.0.0.1:${THEMIS_PORT:-8080}/health`; set `THEMIS_PORT` (not only `server.port`) when changing the port.
 
 ```bash

@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <cstdlib>
 
 namespace themis::server {
 struct ServerAuthorizationTestAccess {
@@ -119,11 +120,29 @@ TEST_F(RouteAuthorizationIngress, UnknownHttpAndUpgradePoliciesFailClosedEvenFor
             ASSERT_TRUE(response);
             EXPECT_EQ(response->result(), http::status::forbidden);
         }
+
     }
     Access::auth(*server_).clearTokens();
     const auto response = Access::ingress(*server_, request("/v2/unregistered-policy"));
     ASSERT_TRUE(response);
     EXPECT_EQ(response->result(), http::status::forbidden);
+}
+
+TEST_F(RouteAuthorizationIngress, WildcardBindWithoutAuthenticationFailsClosed) {
+#ifdef _WIN32
+    _putenv_s("THEMIS_ALLOW_UNAUTHENTICATED", "false");
+#else
+    setenv("THEMIS_ALLOW_UNAUTHENTICATED", "false", 1);
+#endif
+
+    themis::server::HttpServer::Config config;
+    config.host = "0.0.0.0";
+    config.port = 0;
+
+    EXPECT_THROW(
+        (void)std::make_unique<themis::server::HttpServer>(
+            config, storage_, secondary_, graph_, vector_, transactions_),
+        std::runtime_error);
 }
 
 TEST_F(RouteAuthorizationIngress, RestSseGraphqlAndUpgradeIngressUseTheGate) {
@@ -232,7 +251,7 @@ TEST_F(RouteAuthorizationIngress, MaintenanceRequiresOwnedExplicitPolicyIncludin
     policy.id = "maintenance-owner";
     policy.subjects = {"admin"};
     policy.actions = {"maintenance.status"};
-    policy.resources = {"/api/v1/maintenance/"};
+    policy.resources = {"/api/v1/maintenance/status"};
     Access::policies(*server_)->setPolicies({policy});
     EXPECT_FALSE(Access::maintenance(*server_, req));
     policy.resources = {"/api/v1/maintenance/schedules/"};

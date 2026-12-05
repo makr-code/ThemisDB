@@ -7,6 +7,8 @@
 
 #include "index/secondary_index.h"
 #include "query/request_context.h"
+#include "server/auth_middleware.h"
+#include "server/policy_engine.h"
 #include "server/query_api_handler.h"
 #include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
@@ -92,6 +94,33 @@ protected:
     std::shared_ptr<themis::SecondaryIndexManager> index_;
     std::unique_ptr<themis::server::QueryApiHandler> handler_;
 };
+
+TEST_F(QueryDeadlineTest, TenantMismatchIsDeniedBeforeQueryExecution) {
+    auto auth = std::make_shared<themis::AuthMiddleware>();
+    auth->addToken({"reader", "reader", "tenant-b",
+                    {"data:read"}});
+
+    themis::PolicyEngine policy;
+    themis::PolicyEngine::Policy collection_policy;
+    collection_policy.id = "reader-articles";
+    collection_policy.subjects = {"reader"};
+    collection_policy.actions = {"read"};
+    collection_policy.resources = {"collection:articles"};
+    collection_policy.effect_allow = true;
+    policy.setPolicies({collection_policy});
+
+    auto tenant_handler = std::make_unique<themis::server::QueryApiHandler>(
+        db_, index_, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+        auth, false, false, 0, 0, 0, "tenant-a", false, &policy);
+
+    auto request = makeRequest();
+    request.set(http::field::authorization, "Bearer reader");
+    const auto response =
+        tenant_handler->handleQuery(request, themis::query::RequestContext{});
+
+    EXPECT_EQ(response.result(), http::status::forbidden);
+    EXPECT_NE(response.body().find("tenant"), std::string::npos);
+}
 
 TEST_F(QueryDeadlineTest, FullScanSuccessReturnsMatchingEntities) {
     const themis::query::RequestContext active_request;

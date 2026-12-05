@@ -1045,6 +1045,42 @@ HttpServer::HttpServer(
         THEMIS_INFO("Auth: JWT validation configured via environment");
     }
 
+    if (config_.entity_tenant_id.empty()) {
+        if (auto tenant = themis_get_env("THEMIS_ENTITY_TENANT_ID")) {
+            config_.entity_tenant_id = *tenant;
+        }
+    }
+    if (themis_env_enabled("THEMIS_ENTITY_TRUSTED_SINGLE_TENANT")) {
+        config_.trusted_single_tenant_entity_crud = true;
+    }
+
+    const bool loopback_bind =
+        config_.host == "127.0.0.1" ||
+        config_.host == "localhost" ||
+        config_.host == "::1";
+    const bool explicitly_allow_unauthenticated =
+        themis_env_enabled("THEMIS_ALLOW_UNAUTHENTICATED");
+    const bool trusted_proxy =
+        themis_env_enabled("THEMIS_TRUSTED_PROXY");
+
+    allow_unauthenticated_ = loopback_bind || explicitly_allow_unauthenticated;
+
+    if (!auth_->isEnabled()) {
+        if (!allow_unauthenticated_) {
+            throw std::runtime_error(
+                "Authentication is required for a non-loopback HTTP listener; "
+                "configure a token/JWT provider or set "
+                "THEMIS_ALLOW_UNAUTHENTICATED=true explicitly for development");
+        }
+        THEMIS_WARN("HTTP listener is running without authentication "
+                    "(loopback={} explicit_allow={})",
+                    loopback_bind, explicitly_allow_unauthenticated);
+    } else if (!loopback_bind && !config_.enable_tls && !trusted_proxy) {
+        throw std::runtime_error(
+            "Authenticated non-loopback HTTP listeners require TLS or an "
+            "explicit trusted-proxy deployment");
+    }
+
     // Initialize security components  
     key_provider_ = std::make_shared<themis::security::PKIKeyProvider>(
         std::make_shared<themis::utils::VCCPKIClient>(themis::utils::PKIConfig{}),
@@ -1360,7 +1396,10 @@ HttpServer::HttpServer(
         config_.feature_llm_store,
         config_.aql_full_scan_entry_limit,
         config_.aql_max_rows,
-        config_.aql_max_memory_bytes
+        config_.aql_max_memory_bytes,
+        config_.entity_tenant_id,
+        config_.trusted_single_tenant_entity_crud,
+        policy_engine_.get()
     );
     query_api_->setQueryMaskingPolicy(themis::security::QueryMaskingPolicy::create());
     THEMIS_INFO("Query API Handler initialized");
@@ -12927,7 +12966,18 @@ std::optional<http::response<http::string_body>> HttpServer::requireScope(
     const http::request<http::string_body>& req,
     std::string_view scope
 ) {
-    if (!auth_ || !auth_->isEnabled()) return std::nullopt; // No auth configured
+    if (!auth_ || !auth_->isEnabled()) {
+        if (allow_unauthenticated_) {
+            return std::nullopt;
+        }
+        http::response<http::string_body> res{http::status::service_unavailable, req.version()};
+        res.set(http::field::content_type, "application/json");
+        res.keep_alive(req.keep_alive());
+        res.body() = R"({"error":"authentication_unavailable","message":"Authentication is required for this deployment"})";
+        applyGovernanceHeaders(req, res);
+        res.prepare_payload();
+        return res;
+    }
 
     const auto auth_header = req[http::field::authorization];
     if (auth_header.empty()) {
@@ -13056,11 +13106,21 @@ std::optional<http::response<http::string_body>> HttpServer::requireAccess(
         maintenance_request || server::isMaintenanceResource(boundary_path);
     require_explicit_policy = require_explicit_policy || maintenance_boundary;
 
-    // If auth is disabled and no policy engine configured, allow
+    // Authentication-disabled operation is permitted only when the server
+    // explicitly established loopback/development mode at construction.
     bool auth_enabled = (auth_ && auth_->isEnabled());
     bool policy_enabled = (policy_engine_ != nullptr);
     if (!auth_enabled && !policy_enabled) {
-      return std::nullopt;
+      if (allow_unauthenticated_) {
+        return std::nullopt;
+      }
+      http::response<http::string_body> res{http::status::service_unavailable, req.version()};
+      res.set(http::field::content_type, "application/json");
+      res.keep_alive(req.keep_alive());
+      res.body() = R"({"error":"authentication_unavailable","message":"Authentication is required for this deployment"})";
+      applyGovernanceHeaders(req, res);
+      res.prepare_payload();
+      return res;
     }
 
     // Normalize resource path (strip query string) if empty passed
@@ -13167,10 +13227,19 @@ std::optional<http::response<http::string_body>> HttpServer::requireAccess(
 
     // 2) Policy evaluation (if enabled)
     if (policy_enabled) {
-        // In unauthenticated mode (no tokens configured), treat PolicyEngine as advisory only.
-        // Do not enforce denials to keep developer/test ergonomics unless auth is enabled.
+        // Authentication-disabled operation is explicit development/loopback
+        // mode only. Policy evaluation cannot substitute for a missing identity.
         if (!auth_enabled) {
-            return std::nullopt;
+            if (allow_unauthenticated_) {
+                return std::nullopt;
+            }
+            http::response<http::string_body> res{http::status::service_unavailable, req.version()};
+            res.set(http::field::content_type, "application/json");
+            res.keep_alive(req.keep_alive());
+            res.body() = R"({"error":"authentication_unavailable","message":"Authentication is required for this deployment"})";
+            applyGovernanceHeaders(req, res);
+            res.prepare_payload();
+            return res;
         }
         // Admin users bypass policy checks by design
         if (!maintenance_boundary && !user_id.empty() && user_id == "admin") {

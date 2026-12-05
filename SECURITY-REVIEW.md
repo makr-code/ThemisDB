@@ -116,3 +116,29 @@ Required migration notes include:
 4. Retain one real executed build, CTest, sanitizer, Kubernetes, chaos/recovery,
    and performance evidence set per release lane.
 5. Require human review for publication and security findings.
+
+## Remediation status (2026-12-05)
+
+The first high-severity auth startup and query tenant/collection findings
+have been patched and covered by focused Windows Debug tests:
+
+- Wildcard bind without authentication fails construction unless
+  `THEMIS_ALLOW_UNAUTHENTICATED=true` explicitly enables development mode.
+- Authenticated non-loopback listeners require TLS or
+  `THEMIS_TRUSTED_PROXY=true`.
+- `/query` and `/query/aql` resolve collections before execution and require
+  a verified tenant plus an exact `collection:<table>` policy for authenticated
+  requests.
+- Auth-disabled direct-query construction remains allowed only when the
+  existing trusted-single-tenant mode is explicitly set.
+
+Executed verification:
+
+- `windows-debug` configured successfully.
+- `module_server_test_route_authorization_ingress_focused` built.
+- `module_api_test_api_query_deadline_focused` built.
+- CTest selection `test_(route_authorization_ingress|api_query_deadline)` passed
+  2/2 tests on Windows in the current Debug preset.
+
+These tests do not replace a full production-preset build, Kubernetes cluster
+test, chaos/sanitizer suite or live TLS/tenant deployment verification.

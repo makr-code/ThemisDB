@@ -47,6 +47,8 @@ namespace security {
 class PKIKeyProvider;
 }
 
+class PolicyEngine;
+
 // Config flags forwarded from HttpServer; use booleans to avoid circular include
 
 namespace server {
@@ -61,6 +63,11 @@ public:
      * @param full_scan_entry_limit Maximum entries per standard non-full-text
      *        single-FOR fallback scan, or 0 for unlimited. Request contexts can
      *        only tighten this limit. Other query paths are not bounded.
+     * @param tenant_id Sole tenant owning the database for authenticated queries.
+     * @param trusted_single_tenant_mode Explicit development-only mode that permits
+     *        unauthenticated direct-handler construction. It provides no isolation.
+     * @param policy_engine Optional exact collection policy engine. When
+     *        authentication is enabled, collection policy is required.
      * @note The limit is fixed for the handler lifetime and safe for concurrent reads.
      */
     QueryApiHandler(
@@ -77,7 +84,10 @@ public:
         bool feature_llm_store,
         size_t full_scan_entry_limit = 0,
         size_t max_rows = 0,
-        size_t max_memory_bytes = 0
+        size_t max_memory_bytes = 0,
+        std::string tenant_id = {},
+        bool trusted_single_tenant_mode = true,
+        themis::PolicyEngine* policy_engine = nullptr
     );
 
     /// @brief Handle a structured query using the legacy unbounded execution path.
@@ -163,6 +173,9 @@ private:
     std::shared_ptr<LLMInteractionStore> llm_store_;
     std::shared_ptr<themis::prompt_engineering::PromptManager> prompt_manager_;
     std::shared_ptr<::themis::AuthMiddleware> auth_;
+    std::string tenant_id_;
+    bool trusted_single_tenant_mode_{true};
+    themis::PolicyEngine* policy_engine_{nullptr};
     bool feature_llm_query_enhancement_{false};
     bool feature_llm_store_{false};
     const size_t full_scan_entry_limit_;
@@ -206,12 +219,29 @@ private:
         const std::string& permission,
         const std::string& resource_type,
         const std::string& resource_id);
-    
+
     // Auth context extraction
     struct AuthContext {
         std::string user_id;
+        std::string tenant_id;
         std::vector<std::string> groups;
     };
+
+    /**
+     * @brief Require a verified database tenant and exact collection policy.
+     * @param req HTTP request whose Authorization header supplies the identity.
+     * @param action Read/query action to authorize.
+     * @param collection Collection/table name resolved by the query parser.
+     * @param context Receives the verified user, tenant and groups.
+     * @return HTTP denial before query execution, or no value when permitted.
+     * @note Authentication-disabled direct-handler construction is allowed only
+     *       through the constructor's explicit trusted-single-tenant mode.
+     */
+    std::optional<http::response<http::string_body>> requireTenantAndCollectionAccess(
+        const http::request<http::string_body>& req,
+        std::string_view action,
+        const std::string& collection,
+        AuthContext& context);
     /**
      * @brief Extract Auth Context.
      * @param[in] req Input parameter.

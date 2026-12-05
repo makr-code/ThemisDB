@@ -41,6 +41,7 @@ services:
       - THEMIS_CONFIG=/etc/themis/config.yaml
       - THEMIS_DATA_DIR=/var/lib/themis/data
       - THEMIS_PORT=8080
+      - THEMIS_ALLOW_UNAUTHENTICATED=true
       - THEMIS_HEALTH_BIND_ADDRESS=0.0.0.0
       - THEMIS_HEALTH_PORT=9090
     depends_on:
