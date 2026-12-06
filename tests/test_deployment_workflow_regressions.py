@@ -522,6 +522,39 @@ class DeploymentWorkflowTests(unittest.TestCase):
         self.assertIn("command -v light", validation)
         self.assertIn('echo "::error::CPack WiX generator failed."', validation)
         self.assertIn("Selected WiX generator did not produce an MSI package", validation)
+        with tempfile.TemporaryDirectory(prefix="wix regression ") as temp:
+            directory = Path(temp)
+            tools = directory / "tools"
+            tools.mkdir()
+            build = directory / "build-msvc-windows-release"
+            (build / "proto_generated").mkdir(parents=True)
+            (build / "CMakeCache.txt").write_text(
+                "THEMIS_ENABLE_GRPC:BOOL=ON\nTHEMIS_REQUIRE_SHARD_GRPC:BOOL=ON\n",
+                encoding="utf-8",
+            )
+            (build / "proto_generated" / "shard_rpc.grpc.pb.h").write_text(
+                "generated\n",
+                encoding="utf-8",
+            )
+            for name in ("cmake", "candle", "light", "python3"):
+                tool = tools / name
+                tool.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
+                tool.chmod(0o755)
+            cpack = tools / "cpack"
+            cpack.write_text(
+                '#!/bin/bash\nexit 42\n',
+                encoding="utf-8",
+            )
+            cpack.chmod(0o755)
+            result, _ = run_bash(
+                validation,
+                directory,
+                PATH=f"{tools}{os.pathsep}{os.environ['PATH']}",
+                GITHUB_WORKSPACE=str(directory),
+                PACKAGE_GENERATORS="WIX",
+            )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("CPack WiX generator failed.", result.stdout)
 
         cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
         self.assertRegex(
