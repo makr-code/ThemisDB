@@ -3,8 +3,8 @@
  * @brief gRPC transport adapters for the distributed 2PC/3PC RPC bridges.
  *
  * Provides `GrpcRpcPhase1Adapter` and `GrpcRpcPhase2Adapter`, which produce
- * `DistributedTransactionManager::RpcPhase1Fn` / `RpcPhase2Fn` callables that
- * drive Phase-1 PREPARE and Phase-2 COMMIT/ABORT over a real gRPC channel.
+ * `DistributedTransactionManager::RpcPhase1Fn` / `RpcPhase2Fn` callables with
+ * the final safety behavior of the currently unsupported core gRPC bridge.
  *
  * ## Architecture note — W9 Block 2 (W9-7..W9-9)
  *
@@ -12,29 +12,21 @@
  *   - `setRpcPhase1Fn(fn)` — called per remote participant during Phase-1
  *   - `setRpcPhase2Fn(fn)` — called per remote participant during Phase-2
  *
- * These adapters fulfil those injection points with real gRPC calls instead of
- * the in-process simulation fallback.  All gRPC code is conditionally compiled
- * behind `THEMIS_HAS_CORE_GRPC` so the translation unit compiles cleanly in
- * test/headless builds that do not link gRPC.
+ * The callbacks fail closed because the core service has no participant
+ * PREPARE operation and its lifecycle transaction IDs are not bound to the
+ * coordinator's distributed transaction identity.
  *
  * ## Proto service used
  *
- * `ThemisCoreService` (proto/themis_core.proto) is the only distributed service
- * currently proto-compiled in this repository.  Because no transaction-specific
- * `Prepare` RPC exists yet, Phase-1 PREPARE is proxied via `BeginTransaction`
- * (isolation=SERIALIZABLE, timeout=prepare_timeout_ms, options["2pc_prepare"]="1").
- * A `success=true` response → COMMIT vote; any failure, timeout, or
- * `success=false` → ABORT vote.  This is documented as a bridge architecture
- * that a dedicated `Prepare` RPC should replace when the service schema is
- * extended.
+ * `ThemisCoreService::BeginTransaction` only opens a fresh local transaction;
+ * it does not prepare supplied writes.  Phase-1 therefore always votes ABORT.
+ * `RollbackTransaction` expects that fresh local numeric ID, so sending a
+ * coordinator ID could target the wrong identity and ABORT also fails closed.
+ * COMMIT remains unsupported because no authoritative coordinator timestamp
+ * is represented by the request.
  *
- * Phase-2 can map ABORT to `RollbackTransaction`. The existing core
- * `CommitTransactionRequest` has no authoritative coordinator timestamp field,
- * so this adapter intentionally rejects COMMIT rather than report a
- * timestamp-free decision as successful.
- *
- * @version 0.0.2
- * @note Maturity: 🟡 BETA — wired, tested in-process; pending real gRPC CI lane
+ * @version 0.1.0
+ * @note Maturity: fail-closed API contract; no functional 2PC gRPC transport
  * @note Wave: Wave 9 Block 2 (W9-7..W9-9); mTLS added Wave 10 (W10-A)
  */
 
@@ -59,9 +51,9 @@ namespace themis::transaction {
 /**
  * @brief Mutual-TLS credential bundle for gRPC channel creation.
  *
- * This path is fail-closed: the adapter will only create a secure gRPC channel
- * when all three PEM fields are present and valid. Missing material is rejected
- * unless `allow_insecure` is explicitly set for a local test-only override.
+ * The fields remain part of the callback-factory contract for a future
+ * participant protocol.  They are not consumed while the adapters reject every
+ * PREPARE/decision call before channel creation.
  *
  * @note For production deployments populate from files or a secret manager —
  *       never hard-code PEM material in source code.
@@ -76,16 +68,16 @@ struct MtlsConfig {
     /**
      * @brief Optional TLS server-name override.
      *
-     * When non-empty this is set via `grpc::ChannelArguments::SetSslTargetNameOverride`.
-     * Useful in test environments where the server certificate CN does not
-     * match the dial address (e.g. `"localhost"` vs `"127.0.0.1"`).
+     * Reserved for a future participant transport; currently no channel is
+     * created and this value is not applied.
      */
     std::string target_name_override;
     /**
      * @brief Allow the explicit development/test-only insecure fallback.
      *
-     * This must remain false in production. The distributed transaction path
-     * treats any other usage as a hard error to avoid silent trust degradation.
+     * This remains false in production.  It is not currently consumed because
+     * no supported callback opens a channel; it is retained for a future,
+     * reviewed participant transport.
      */
     bool allow_insecure = false;
 };
@@ -95,7 +87,7 @@ struct MtlsConfig {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * @brief Factory for a `RpcPhase1Fn` that sends Phase-1 PREPARE over gRPC.
+ * @brief Factory for a fail-closed Phase-1 callback.
  *
  * Usage:
  * @code
@@ -105,22 +97,21 @@ struct MtlsConfig {
  * #endif
  * @endcode
  *
- * When `THEMIS_HAS_CORE_GRPC` is not defined, `make()` returns a callable that
- * always votes ABORT and logs a warning, so test/headless builds fail-closed.
+ * No gRPC request is sent: `ThemisCoreService` has no implemented participant
+ * PREPARE contract.  The callable always votes ABORT, including in gRPC-enabled
+ * builds, until a first-class protocol is available.
  */
 class GrpcRpcPhase1Adapter {
 public:
     /**
      * @brief Create a `RpcPhase1Fn` callable.
      *
-     * @param node_addresses  Map from node_id → "host:port".  Unknown node_ids
-     *                        vote ABORT.
-     * @param timeout         gRPC deadline applied to every PREPARE call.
-     * @param mtls            Optional mTLS credential bundle.  When present and
-     *                        all three PEM fields are non-empty, the channel is
-     *                        created with `grpc::SslCredentials`.  Missing PEM
-     *                        material is rejected unless `allow_insecure` is
-     *                        explicitly set for a local test override.
+     * @param node_addresses  Map from node_id → "host:port". All node IDs,
+     *                        including configured ones, vote ABORT.
+     * @param timeout         Retained for callback-factory compatibility; no
+     *                        gRPC deadline is created while PREPARE is unsupported.
+     * @param mtls            Retained for callback-factory compatibility; no
+     *                        channel or credentials are created.
      * @return                Callable compatible with
      *                        `DistributedTransactionManager::RpcPhase1Fn`.
      */
@@ -137,9 +128,9 @@ public:
 /**
  * @brief Factory for a fail-closed Phase-2 gRPC callback.
  *
- * ROLLBACK is delivered over gRPC with exponential-backoff retry (3 attempts:
- * 100 ms / 200 ms /
- *        400 ms).
+ * No COMMIT or ABORT is delivered: the callback throws before opening a
+ * channel because neither decision can safely bind to a prepared participant
+ * transaction.
  *
  * Usage:
  * @code
@@ -149,9 +140,8 @@ public:
  * #endif
  * @endcode
  *
- * COMMIT throws before opening a channel because the core request cannot carry
- * the positive durable coordinator timestamp. ABORT throws after retries when
- * delivery remains unacknowledged.
+ * This explicit failure is preferable to claiming delivery to an unrelated
+ * local transaction ID or a transaction with no durable PREPARE.
  */
 class GrpcRpcPhase2Adapter {
 public:
@@ -159,12 +149,13 @@ public:
      * @brief Create a `RpcPhase2Fn` callable.
      *
      * @param node_addresses  Map from node_id → "host:port".
-     * @param timeout         Per-attempt gRPC deadline.
+     * @param timeout         Retained for callback-factory compatibility; no
+     *                        gRPC attempt or deadline is created.
      * @param mtls            Optional mTLS credential bundle (see
      *                        `GrpcRpcPhase1Adapter::make` for semantics).
      * @return                Callable compatible with
      *                        `DistributedTransactionManager::RpcPhase2Fn`;
-     *                        timestamped COMMIT always fails closed.
+     *                        COMMIT and ABORT always throw fail-closed.
      */
     [[nodiscard]] static DistributedTransactionManager::RpcPhase2Fn make(
         const std::map<std::string, std::string>& node_addresses,

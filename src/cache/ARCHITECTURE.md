@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-02-24"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-06"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -78,26 +78,33 @@ these capabilities do not imply universal bounds or freshness.
 ### Provider / consumer boundary
 
 **Provides:** [`AdaptiveQueryCache`](../../include/cache/adaptive_query_cache.h)
-offers get/put/invalidation operations to consumers such as
-[`QueryCacheManager`](../query/query_cache_manager.cpp), which owns an
-adaptive instance only for the corresponding enabled configuration.
-[`HttpServer`](../server/http_server.cpp) instead constructs a separate
-adaptive instance for `CacheAdminApiHandler`; administering that instance does
-not establish control over the query manager's cache.
+and other cache implementations expose get/put/invalidation operations.
+[`QueryCacheManager`](../query/query_cache_manager.cpp) can compose a basic or
+adaptive cache when enabled, but the inspected production source has no
+construction or query-execution call site for the manager. Its test fixture is
+not production-consumer evidence. [`HttpServer`](../server/http_server.cpp)
+owns a separate adaptive instance for `CacheAdminApiHandler`; those admin
+operations do not control query results or establish that query-result caching
+is active.
 
 **Consumes:** Cache implementations use selected storage/index and optional
 coordinator dependencies; their result, lifetime and tenant guarantees differ.
 Authorization and write/invalidation ordering remain caller responsibilities.
-The host currently constructs the admin handler before initializing its auth
-pointer; its null-pointer branch allows access. The inspected admin dispatch
-cases do not add a local `requireAccess` check; upstream controls were not
-verified. See the [roadmap](ROADMAP.md) for the ingress restriction, fix and
-tests. [Cache test sources](../../tests/cache/) do not prove a running server
-enforces authorization.
+The host constructs the admin handler before assigning its auth pointer, so
+direct handler calls with that null pointer are allowed. The HTTP dispatcher
+separately calls `requireRegisteredAccess()` before dispatch, and all twelve
+cache-admin routes have `admin:cache:read` or `admin:cache:write` policies;
+therefore constructor ordering alone does not establish an auth-enabled HTTP
+bypass. The built-in `THEMIS_TOKEN_ADMIN` lacks these granular scopes, and no
+cache-specific live HTTP authorization test was found. See the
+[server architecture](../server/ARCHITECTURE.md) and
+[roadmap](ROADMAP.md) for the ingress contract and remaining evidence.
 
-**Target:** Select explicitly which live cache instances admin operations
-address, and preserve tenant and failure semantics while migrating to
-composition; do not introduce a cache-wide service locator.
+**Target:** Decide whether cache administration is intentionally limited to
+its admin-owned instance or must share the live query-result cache. If sharing
+is required, establish one production owner and inject the exact instance
+directly; preserve tenant and failure semantics and do not add an accessor-only
+wrapper or cache-wide service locator.
 
 - **Adaptive query cache:** callers create a fingerprint and pass it with query parameters and tenant context to `get()` / `put()`. Reads search the available L1/L2/L3 paths; L3 is absent when its path is empty or initialization fails. `enable_write_through` is opt-in. When a coordinator is configured, entry and invalidation events are published separately from local cache operations.
   - **Tenant-key boundary (reviewed 2026-12-02):** L1 and the tenant-aware

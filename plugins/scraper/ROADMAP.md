@@ -1,6 +1,27 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-05-04"
+Last Updated: "2026-12-06"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "unknown"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Scraper Plugin – Roadmap
 
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] Issue  [P] PR  [?] blocked  [!] unclear -->
+
+> **Source/build boundary:** This roadmap describes the alternate
+> `plugins/scraper` source tree, not the canonical root implementation. Root
+> CMake selects `src/scraper`; the duplicate plugin target is skipped when
+> that target already exists. Standalone support is unverified, and the
+> source/target ownership decision is tracked in the canonical
+> [scraper roadmap](../../src/scraper/ROADMAP.md).
 
 ## Current Status
 v1.1.0 – Provenance flags on all record types; comprehensive 56-source `knowledge_sources.yaml` catalog; 60 unit tests.

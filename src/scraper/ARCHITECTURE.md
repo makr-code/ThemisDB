@@ -5,7 +5,7 @@
 
 **Author:** ThemisDB Contributors<br>
 **Created:** 2026-10-31<br>
-**Last Updated:** 2026-11-30<br>
+**Last Updated:** 2026-12-06<br>
 **Status:** review
 
 **AI_Used:** true
@@ -146,3 +146,26 @@ scrape loop; its presence does not establish plugin loading or route availabilit
 | `server` | `src/server/scraper_plugin_api_handler.cpp`, `src/server/http_server.cpp` | Conditional handler and dispatch exist; initialization is explicitly skipped. |
 | `plugin_host` | TODO | No scraper-module CMake registration or verified plugin-host load path is established by the sources referenced above. |
 | _(tests)_ | Public `include/scraper/` headers | `tests/scraper/` contains focused test consumers; the separately declared server handler has no verified runtime wiring in this review. |
+
+### Canonical source and compatibility build path
+
+Both `src/scraper/CMakeLists.txt` and `plugins/scraper/CMakeLists.txt`
+declare a static target named `scraper_plugin` from different source lists.
+In the root plugin build block, `cmake/CMakeLists.txt` adds `src/scraper`
+before `plugins/`, and the `plugins/CMakeLists.txt` entry checks
+`NOT TARGET scraper_plugin`; the root build therefore selects the
+`src/scraper` implementation and skips the `plugins/scraper` copy.
+`tests/scraper/CMakeLists.txt` links the existing target, or adds
+`src/scraper` when no target exists. This establishes root target selection
+and test linkage, not handler activation or a separately configured
+plugin-tree build.
+
+The parallel `plugins/scraper/src/scraper_plugin.cpp` implementation is not
+equivalent to the canonical source: it lacks the current diagnostic-sink path
+and does not lock the dependency setter methods. Its static target and
+manifest do not establish dynamic plugin admission. Treat
+[`plugins/scraper/README.md`](../../plugins/scraper/README.md) and its roadmap
+as non-canonical until the duplicate target/source ownership is resolved. A
+direct configure of `plugins/scraper/CMakeLists.txt` defines the alternate
+target, but no standalone configure/build was verified here; do not use that
+path as production or canonical-test evidence.

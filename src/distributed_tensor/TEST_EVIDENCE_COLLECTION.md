@@ -347,8 +347,9 @@ soak coverage remain open.
 - Result: configuration reached the module test-registration stage, then
   blocked in WSL `p9_client_rpc` while reading the repository from `/mnt/c`.
   The process was stopped after about seven minutes; no `build.ninja` was
-  generated, so the updated Linux gRPC target was not built or run. The new
-  CMake linkage and fixture registration therefore remain unverified.
+  generated, so the updated Linux gRPC target was not built or run in that
+  attempt. A later fresh mirrored-source configure/build/CTest run is recorded
+  below.
 
 ## Focused Linux `loadRemote()` freshness execution (2026-12-06)
 
@@ -372,10 +373,63 @@ soak coverage remain open.
   Result: passed, 1/1 GoogleTest case. The case exercises the mTLS-backed
   manifest-bound load and verifies that `loadRemote()` rejects the artifact
   after a 10 ms fixture delay when `max_age_ms` is 1.
+- The same manually linked executable then ran without a filter in the same
+  WSL invocation: all 14 tests across five suites passed in 81.31 seconds,
+  including the integrated freshness case.
 - This is focused runtime evidence from a manually linked executable. It does
   not establish a regenerated Linux CMake build, the configured target's
   linkage, CTest registration/execution, or the monolithic source-list state.
   The configure attempt above remains blocked on WSL filesystem I/O.
+
+## Fresh modular Linux CMake/CTest validation (2026-12-06)
+
+- Source: a local mirror of the current tracked and non-generated untracked
+  worktree at `F:\themisdb-wsl-src-20261206` (`/mnt/f/themisdb-wsl-src-20261206`
+  in WSL). This avoided the slow `/mnt/c` source path. The mirror has no Git
+  metadata, so CMake used a configure-time build timestamp; this is not
+  reproducible-build evidence.
+- Configuration:
+
+  ```sh
+  cmake -S /mnt/f/themisdb-wsl-src-20261206 \
+    -B /mnt/f/themis-e2e-tensor-modular-20261206 -G Ninja \
+    -DCMAKE_BUILD_TYPE=Debug -DCMAKE_TOOLCHAIN_FILE= \
+    -DTHEMIS_BUILD_MODULAR=ON -DTHEMIS_BUILD_TESTS=ON \
+    -DTHEMIS_BUILD_DOCS_DB=OFF -DTHEMIS_BUILD_BENCHMARKS=OFF \
+    -DTHEMIS_ENABLE_GRPC=ON -DTHEMIS_ENABLE_HTTP_SERVER=OFF \
+    -DTHEMIS_ENABLE_LLM=OFF -DTHEMIS_ENABLE_GPU=OFF \
+    -DTHEMIS_ENABLE_VULKAN=OFF -DTHEMIS_ENABLE_HSM=OFF \
+    -DTHEMIS_AUTO_BOOTSTRAP_DEPS=OFF -DTHEMIS_MODELS_MODE=SKIP \
+    -DTHEMIS_DIAGNOSTIC_MODE=ON -DTHEMIS_ALLOW_MISSING_ROCKSDB=OFF
+  ```
+
+  Result: passed; CMake generated the Ninja build and registered
+  `ShardTransferGrpcTests`. Configuration and generation took 563.4 and
+  580.8 seconds respectively.
+- Build:
+
+  ```sh
+  cmake --build /mnt/f/themis-e2e-tensor-modular-20261206 \
+    --target test_shard_transfer_grpc --parallel 12
+  ```
+
+  Result: passed, all 1,257 build actions completed, including the
+  distributed-tensor library, ShardRPC adapter, and test executable.
+- CTest:
+
+  ```sh
+  THEMIS_CTEST_STRICT_EVIDENCE=1 THEMIS_CTEST_EMIT_TEST_OUTPUT=1 \
+    ctest --test-dir /mnt/f/themis-e2e-tensor-modular-20261206 \
+    -R '^ShardTransferGrpcTests$' --output-on-failure
+  ```
+
+  Result: passed, 1/1 CTest test in 40.17 seconds. The registered executable
+  includes `ShardFragmentGrpc.StoredProjectionFlowsThroughMtlsAndManifestBoundPlanner`,
+  including the stale `loadRemote()` rejection assertion.
+- This establishes the modular Linux CMake target's linkage, registration, and
+  runtime behavior in the stated Debug/diagnostic configuration. It does not
+  validate the monolithic source list, production-profile behavior, or
+  reproducible-build metadata.
 
 ## Validation attempt (2026-10-31)
 
@@ -398,9 +452,23 @@ soak coverage remain open.
 
 - Distributed-tensor module and EPIC 3 suite pass status remains unverified
   because those suites were not built or run. The focused gRPC executable has
-  the separate Linux runtime evidence recorded above; its CMake target
-  integration and the monolithic source-list changes remain unverified.
+  the separate Linux runtime evidence recorded above, and its modular Linux
+  CMake target and CTest now pass in the mirrored Debug/diagnostic
+  configuration. The monolithic source-list changes remain unverified.
 - No benchmark was built or run; no representative-hardware measurements or
   production sign-off are recorded here.
 - The configured sources do not, on their own, establish coverage adequacy for
   every production integration path.
+- The fragment store now rejects byte-different auxiliary records for both
+  `RequireIdentical` and `CreateIfAbsentWithNewFragment` modes. The
+  catalog-timestamp replay regression asserts `Conflict` and that an immediate
+  replay with the original bytes remains `Unchanged`. On 2026-12-06, the
+  modular Linux mirrored-source build of `test_shard_transfer_store` passed and
+  strict CTest selection passed `ShardTransferStoreTests` 1/1.
+- On 2026-12-06, the modular Linux mirror built
+  `module_tensor_test_adapter_repository_snapshot_focused` and strict CTest
+  passed `test_adapter_repository_snapshot_tensor_FocusedTests` 1/1. The
+  target exercises concurrent atomic adapter updates and snapshot reads,
+  including tenant isolation and reopen/persisted snapshot behavior. It
+  proves snapshot consistency, not configured host startup under concurrent
+  mutation or power-loss durability.

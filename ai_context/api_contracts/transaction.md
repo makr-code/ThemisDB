@@ -89,6 +89,18 @@ replay or durability guarantee is established.
 | **Commit** | Coordinator broadcasts commit; all participants write + ack | 30s | test_txn_2pc_commit.cpp |
 | Recovery | Replay immutable durable decision; without a decision only coordinator recovery may select durable ABORT; participants never timeout-abort after YES | Blocking until decision reachable | See sharding crash/recovery tests below |
 
+The generic core-gRPC callbacks do not implement this participant protocol:
+PREPARE votes ABORT and COMMIT/ABORT throw without sending an RPC. Ordinary
+`BeginTransaction` does not prepare distributed writes, and the coordinator
+ID is not a participant-local transaction ID. See
+[`src/transaction/API.md`](../../src/transaction/API.md).
+To prevent older clients from interpreting an ignored metadata request as a
+successful prepare, the core service rejects the reserved Begin options
+`2pc_prepare`, `2pc_txn_id`, and `2pc_coordinator` with `success=false`, error
+code 400, before opening a local transaction. Ordinary Begin requests and
+unrelated options remain valid. The rejection is a deliberate availability
+tradeoff in favor of not creating false participant state.
+
 ### Durable DTM Recovery
 
 `DistributedTransactionManager` persists stable participant node IDs in its

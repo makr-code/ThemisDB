@@ -68,7 +68,7 @@ Status: Active
 
 ## ROADMAP.md
 - Kategorie: governance_and_docs
-- Hash: `3c51223fa390e5a9`
+- Hash: `3536587d90b06791`
 - Titel: ThemisDB Project Roadmap
 - Auszug:
   - ---
@@ -365,7 +365,7 @@ Status: Active
 
 ## ai_context/api_contracts/transaction.md
 - Kategorie: governance_and_docs
-- Hash: `6ac0b40e6f619662`
+- Hash: `ad88e0ef81ab3da5`
 - Titel: Transaction Module Contract
 - Auszug:
   - ---
@@ -401,7 +401,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/DISTRIBUTED_TENSOR.md
 - Kategorie: governance_and_docs
-- Hash: `aa060f11a7a37c01`
+- Hash: `5cc93f342fb43261`
 - Titel: Distributed Tensor — Developer LLM Wiki
 - Auszug:
   - ---
@@ -644,7 +644,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/STORAGE.md
 - Kategorie: governance_and_docs
-- Hash: `f0359ea35d4b6e1e`
+- Hash: `2d09e60f51a6dc15`
 - Titel: Storage — Developer LLM Wiki
 - Auszug:
   - ---

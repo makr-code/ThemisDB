@@ -1070,7 +1070,7 @@ endif()
 # ===== WAVE 9 BLOCK 2 — gRPC RPC BRIDGE ADAPTER TESTS (W9-7..W9-9) =====
 
 # GrpcRpcPhase1Adapter / GrpcRpcPhase2Adapter unit tests (W9-7, W9-8)
-# GRPC-P1-01..05, GRPC-P2-01..05, GRPC-DTM-01..03, GRPC-CONTENTION-01, GRPC-WAL-01
+# GRPC-P1/P2/DTM fail-closed contracts plus the existing integration checks
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_grpc_rpc_adapter.cpp")
     message(STATUS "Adding Wave 9 Block 2 gRPC RPC adapter tests (W9-7..W9-9)")
 
@@ -1103,9 +1103,7 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_grpc_rpc_adapter.cpp")
         Threads::Threads
     )
 
-    # grpc_rpc_adapter.cpp is compiled as a header-only-style inclusion test;
-    # when THEMIS_HAS_CORE_GRPC is NOT defined (default for unit tests) the
-    # adapter falls back to fail-closed stubs, so no gRPC library is required.
+    # The regular target validates fail-closed callbacks without a network claim.
     target_compile_definitions(test_grpc_rpc_adapter PRIVATE
         THEMIS_TEST_BUILD=1
     )
@@ -1120,7 +1118,8 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_grpc_rpc_adapter.cpp")
         LABELS transaction wave9 grpc rpc 2pc 3pc distributed release_critical
     )
 
-    message(STATUS "  Wave 9 Block 2: GRPC-P1-01..05, GRPC-P2-01..05, GRPC-DTM-01..03, GRPC-CONTENTION-01, GRPC-WAL-01")
+    message(STATUS "  Wave 9 Block 2: adapter contract, fail-closed PREPARE and Phase-2 rejection")
+
 else()
     message(STATUS "Wave 9 Block 2 gRPC RPC adapter tests not found at ${CMAKE_CURRENT_LIST_DIR}/test_grpc_rpc_adapter.cpp")
 endif()

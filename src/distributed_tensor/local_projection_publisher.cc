@@ -272,8 +272,26 @@ ArtifactManifest LocalProjectionPublisher::publish(
       principal_id, shard_id_, fragments, extra_records);
   if (outcome != sharding::ShardArtifactFragmentStore::PutResult::Stored &&
       outcome != sharding::ShardArtifactFragmentStore::PutResult::Unchanged) {
+    const char* reason = "unknown";
+    switch (outcome) {
+      case sharding::ShardArtifactFragmentStore::PutResult::Conflict:
+        reason = "immutable state conflict";
+        break;
+      case sharding::ShardArtifactFragmentStore::PutResult::InvalidInput:
+        reason = "invalid publication input";
+        break;
+      case sharding::ShardArtifactFragmentStore::PutResult::StorageError:
+        reason = "storage transaction error";
+        break;
+      case sharding::ShardArtifactFragmentStore::PutResult::Stored:
+      case sharding::ShardArtifactFragmentStore::PutResult::Unchanged:
+        reason = "unexpected successful outcome";
+        break;
+    }
     throw std::runtime_error(
-        "projection fragment and manifest publication could not be committed atomically");
+        std::string("projection fragment and manifest publication could not be "
+                    "committed atomically: ") +
+        reason);
   }
   return makeManifest(artifact, source_id, shard_id_, node_id_, digest, payload.size());
 }

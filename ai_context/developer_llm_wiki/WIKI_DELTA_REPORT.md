@@ -33,7 +33,7 @@ Status: Active
 
 ## Changed
 
-- ai_context/developer_llm_wiki/DISTRIBUTED_TENSOR.md
+- ROADMAP.md
+- ai_context/developer_llm_wiki/STORAGE.md
 - src/distributed_tensor/ROADMAP.md
 - src/distributed_tensor/TEST_EVIDENCE_COLLECTION.md
-- src/server/ARCHITECTURE.md

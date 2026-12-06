@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-02-21"
-Last Updated: "2026-12-03"
+Last Updated: "2026-12-06"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -119,24 +119,41 @@ activation limits are in the [functional paths](ARCHITECTURE.md#functional-cache
   eviction and restart yield documented safe outcomes. Expose configured
   memory/work budgets and measure rather than promise latency.
 
-- [ ] **P0: Repair cache-admin authentication wiring and verify ingress**
-  (Target: v2.5.0). `HttpServer` constructs `CacheAdminApiHandler` with
-  `auth_` before initializing `auth_`; the handler retains that null pointer
-  and `checkAuth()` allows it. The inspected cache-admin dispatch cases do
-  not add a local `requireAccess` check. Upstream deployment/transport
-  protections were not verified and must not be assumed. Initialize and
-  inject the intended middleware before publishing these routes, define
-  explicit disabled-auth behavior, and validate authenticated scope/policy
-  enforcement on real HTTP ingress, including missing, invalid, insufficient
-  and revoked credentials and read versus mutation actions. Confirm denied
-  requests do not read or change cache state. Until verified, restrict these
-  routes at a trusted ingress. See the [server roadmap](../server/ROADMAP.md).
-- [ ] **P1: Decide which cache admin operations address** (Target: v2.5.0).
-  `HttpServer` creates an admin-specific `AdaptiveQueryCache`, while
-  `QueryCacheManager` creates its own adaptive instance when configured.
-  Define whether admin operations target either or both, preserve tenant
-  isolation and invalidation ordering, and test the actual selected instances
-  through HTTP and query execution rather than assuming a shared cache.
+- [ ] **P1: Verify cache-admin authorization at actual HTTP ingress**
+  (Target: v2.5.0). Reclassified from P0 because source verifies the
+  auth-enabled host's pre-dispatch policy gate; no HTTP bypass is established.
+  The handler is constructed before `HttpServer::auth_` is assigned, so its
+  local `checkAuth()` allows direct calls with the retained null pointer. The
+  host HTTP path has an explicit gate: all twelve cache-admin routes require
+  `admin:cache:read` or `admin:cache:write`, and the compile-time route
+  inventory rejects unregistered dispatcher routes. This source wiring means
+  the null handler pointer alone does not establish an auth-enabled HTTP
+  bypass. Two gaps remain: the cache-handler unit fixture passes null auth and
+  no cache-specific live HTTP test was found; also, the built-in
+  `THEMIS_TOKEN_ADMIN` static-token configuration lacks both cache scopes,
+  while `AuthMiddleware::authorize()` matches scopes exactly. Verify actual
+  host ingress with missing, invalid, insufficient, explicitly scoped and
+  revoked credentials; confirm the default admin-token behavior, read versus
+  mutation authorization, and zero cache access/state change on denial.
+  Define and test the explicitly allowed auth-disabled development mode.
+  Coordinate the server-side route gate and evidence in the
+  [server roadmap](../server/ROADMAP.md).
+- [ ] **P1: Define query-result cache ownership and admin target** (Target:
+  v2.5.0). `HttpServer` owns an admin-specific `AdaptiveQueryCache`.
+  `QueryCacheManager` can construct a separate basic or adaptive cache, but
+  the inspected production source has no manager owner or query-execution
+  call site. Do not describe the admin instance as the live query cache.
+  Choose either to keep the manager library-only and document the admin cache
+  as isolated, or to wire one production-owned instance directly into query
+  execution and the admin handler; do not add an accessor-only wrapper or
+  service locator. For a wired path, prove a cold miss followed by a hit,
+  tenant separation, write/invalidation ordering, and that an admin clear or
+  eviction affects the subsequent query result through real HTTP/query
+  execution. Record disabled/degraded behavior and run the integration
+  benchmark against the cache module's published performance gates. Preserve
+  the existing `QueryCacheManager` TTL, tenant and dependency caveats tracked
+  below; component tests or standalone cache benchmarks do not prove host
+  wiring.
 - [x] hardening distributed consistency and degradation behavior across cache coordinators (Target: Q3 2026)
   - Delivered: `include/cache/cache_contract.h` §5–§7 (coordinator capability flags, fail-closed semantics, async replication consistency)
   - Delivered: `tests/cache/test_cache_coordinator_degradation.cpp` (CCD-01..CCD-08)

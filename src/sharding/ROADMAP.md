@@ -963,25 +963,51 @@ open/in-progress work here.
   [unified Themis WAL program](../../ROADMAP.md#unified-themis-wal-program-planned-2026-12-01)
   (Target: v3.0.0). Preserve each protocol's decision, truncation, replay and
   failure semantics; a shared storage backend alone is not a shared journal.
-- [~] **Bounded participant/metadata shared-WAL pilot (2026-12-05):**
+- [~] **Bounded participant/metadata/coordinator shared-WAL pilot (2026-12-06):**
   `WALManagerSharedOwner` is the single `WALStorage` owner for an explicitly
-  registered directory and can feed the exact `PARTICIPANT_2PC` and
-  `METADATA` codec/domain matrix. Durable
-  one versioned manifest binds stream/codec/shard, including empty streams;
+  registered directory and can feed the exact `PARTICIPANT_2PC`,
+  `METADATA` and `COORDINATOR_2PC` codec/domain matrix. One durable versioned
+  manifest binds stream/codec/shard, including empty streams;
   data records persist the same versioned identity. Recovery validates every physical
   record and the complete registration before consumer construction. Stream
   cursors use global physical sequence values and preserve legitimate gaps.
   Unknown/missing identities, old unmarked WALs, codec mismatch and uncertain
-  append/flush outcomes fail closed. Shared checkpoint/retention/truncation,
-  dual-write, automatic migration and coordinator/Raft/replication adoption
-  remain out of scope. Focused Windows tests cover consumer isolation,
+  append/flush outcomes fail closed. Participant records use the shared
+  state-transition validator; coordinator records preserve stream identity,
+  immutable decisions and timestamp validation on append and strict reopen.
+  Coordinator configuration is opt-in through its caller-owned owner and
+  stream fields, with a matching persisted coordinator ID. Shared
+  checkpoint/retention/truncation, dual-write, automatic migration, Raft and
+  replication adoption remain out of scope. On 2026-12-06 the Windows Release
+  `TwoPhaseCommitFocusedTests` CTest passed (35.92 s); its two new shared
+  coordinator cases also passed directly (245 ms total) and cover real-file
+  decision close/reopen, opposite decisions under the same transaction ID in
+  isolated streams, duplicate-consumer rejection, and pre-I/O rejection of
+  contradictory decisions and coordinator-identity mismatches. Focused Windows
+  tests cover consumer isolation,
   concurrent append serialization, close/reopen, capacity and strict faults.
   A Windows child-process test terminates a writer after three acknowledged
   synchronous appends across two streams, then strictly reopens both streams;
   that test, concurrent append and reopen-capacity tests each passed five
-  repeated iterations. Truncated initial-manifest and data frames are rejected
-  on repeated reopen without modifying the damaged segment. Crashes during
-  write/flush and rotation remain open.
+  repeated iterations. The Windows Release
+  `TwoPhaseCommitParticipantWalTests` CTest passed 1/1 in 3.17 seconds. One
+  Windows child used the same owner for all three explicit domains:
+  `MetadataWAL::initialize/logPut/flush`, a real shared-WAL
+  `TwoPhaseCommitParticipant` registered with the actual coordinator, and
+  `TwoPhaseCommitCoordinator::commit()`. The strict parent reopen verified
+  metadata at physical sequence 2, coordinator BEGIN/decision/completion at
+  3/5/8, participant PREPARE/COMMIT_INTENT/COMMIT at 4/6/7, exact metadata
+  contents, participant `COMMITTED`, and coordinator `COMPLETED` with immutable
+  timestamp 424242. The child retained the exclusive lock until hard
+  termination without unwind, and five direct repetitions passed. This is
+  process-death evidence at the acknowledged completion boundary. The child
+  and strict-reopen parent both assert at least two segments with a 512-byte
+  rotation threshold, so recovery across rotation is covered for this
+  boundary. It does not cover interruption within a write/flush or during
+  rotation, production startup, quorum or DB apply. Truncated
+  initial-manifest and data frames are rejected on repeated reopen without
+  modifying the damaged segment. Crashes during write/flush and rotation
+  remain open.
   The single-manifest, live-capacity, shard-binding, concurrent-append,
   post-I/O exception, cache-publication exception and Reopen tests are
   platform-independent source cases. The 2026-12-05 Windows test-enabled
@@ -989,10 +1015,15 @@ open/in-progress work here.
   linked build, and the two post-I/O/publication exception cases executed and
   passed in that run. This does not change or authorize the global production
   library compile-definition contract.
-  Windows test-enabled `_commit` fault injection verifies that failed initial
-  and reopened manifest flushes block owner publication. Injected partial-write
-  syscall cases and the POSIX fresh-process test remain Linux-only and must
-  not be counted as Windows execution evidence.
+  Windows test-enabled fault injection also covers a data append failure after
+  the frame header and a data-record `_commit` failure. Strict reopen after the
+  header failure recovers only the manifest prefix and accepts a subsequent
+  append; strict reopen after the `_commit` error recovers the complete
+  uncertain record while the original append and later writes remain
+  unacknowledged. The Windows Release test executable passed all 44 cases
+  directly after these additions. These hooks do not terminate a process
+  inside an OS syscall; interruption during append/flush or rotation and power
+  loss remain unverified. The POSIX fresh-process test remains Linux-only.
   Metadata wiring is explicit DI only: `MetadataShardConfig::shard_id` must
   match the manifest binding, `data_dir` remains the snapshot base, and no
   separate shared-mode `/wal` directory is created. Callback recovery runs

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-06"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -27,7 +27,7 @@ Related milestone: `v2.5.0 → v3.0.0 module rollout`
 # Query Module Roadmap
 
 ## Current Status
-Read-query parser, optimizer, execution, federation, caching, and compatibility layers are in active use. AQL mutation parsing and executor scaffolding are not production-ready; the P0 DML storage and atomicity gate below remains open.
+Read-query parser, optimizer, execution, federation, and query plan caching are in active use. `QueryCacheManager` result caching has no source-established production owner or query-execution call site; its module test registration is not host-wiring evidence. AQL mutation parsing and executor scaffolding are not production-ready; the P0 DML storage and atomicity gate below remains open.
 
 **Wave Alignment (see root ROADMAP.md § Program Execution Model):**
 - **Wave A (Q3–Q4 2026):** Query planning determinism, timeout behavior consistency, cancellation semantics, distributed write stress
@@ -533,6 +533,7 @@ Performance and scalability optimization with measurable, gated performance impr
 ### Short-term (3-6 months)
 - [x] Replace `makeNotImplemented()`/stub-backed process-mining AQL gaps with context-backed trace, pattern-match, and ideal-comparison execution in `src/query/functions/process_mining_functions.cpp` (Target: Q4 2026) — delivered 2026-08-31
 - [x] Replace the three generic runtime-error paths in `src/query/functions/ethics_functions.cpp` (`ETHICS_GET_ARGUMENTS`, `ETHICS_FIND_SIMILAR_DILEMMAS`, `ETHICS_TRAVERSE_CHAIN`) with collection/graph/vector-backed execution over `FunctionContext` scanners (Target: Q4 2026) — delivered 2026-08-31
+- [ ] **P1: Establish query-result cache ownership and production behavior** (Target: v2.5.0). `QueryCacheManager` constructs a basic or adaptive cache when enabled, but no production owner or `QueryEngine`/query-handler call site was found. The `HttpServer` cache-admin API owns a separate instance and does not prove query-result caching is active. Choose either an explicit library-only status or direct injection of one production-owned cache into query execution and the admin handler; keep query-plan caching distinct and do not add a pass-through accessor or service locator. Acceptance for a wired path: real host/query tests prove cold miss then hit, tenant separation, invalidation after a successful write, and admin clear/eviction changing the next query outcome; disabled/degraded and invalidation-failure behavior must remain explicit. Run the integration benchmark against the cache module's published gates and retain profile, test and benchmark evidence before claiming production readiness. See [cache architecture](../cache/ARCHITECTURE.md), [cache roadmap](../cache/ROADMAP.md), and [cache performance expectations](../cache/PERFORMANCE_EXPECTATIONS.md).
 - [ ] **AQL Mutations:** complete production INSERT/UPDATE/REPLACE/REMOVE/UPSERT execution and atomic storage integration; parser and executor scaffolding alone are not production support (Target: v2.5.0; see P0 acceptance above).
 - [ ] Harden optimizer decision quality under skewed statistics and changing workloads (Target: Q4 2026)
 - [ ] Expand federated query failure handling with deterministic partial-result policies (Target: Q4 2026)

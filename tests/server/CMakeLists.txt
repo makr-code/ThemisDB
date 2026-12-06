@@ -33,6 +33,100 @@ file(GLOB SERVER_MODULE_TEST_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/test_*.cpp"
 )
 
+# Isolated core-gRPC service regression target. The generated contract and the
+# actual service TU are intentionally test-local: no production target receives
+# themis_core.grpc.pb.h merely because this focused test is configured.
+if(THEMIS_ENABLE_GRPC)
+    if(NOT TARGET protobuf::protoc OR NOT TARGET gRPC::grpc_cpp_plugin)
+        message(FATAL_ERROR
+            "GrpcCoreServiceTests requires protobuf::protoc and "
+            "gRPC::grpc_cpp_plugin when THEMIS_ENABLE_GRPC=ON")
+    endif()
+
+    set(_grpc_core_test_proto
+        "${THEMIS_ROOT_DIR}/proto/themis_core.proto")
+    set(_grpc_core_test_gen_dir
+        "${CMAKE_CURRENT_BINARY_DIR}/grpc_core_proto")
+    file(MAKE_DIRECTORY "${_grpc_core_test_gen_dir}")
+
+    set(_grpc_core_test_proto_sources
+        "${_grpc_core_test_gen_dir}/themis_core.pb.cc"
+        "${_grpc_core_test_gen_dir}/themis_core.grpc.pb.cc"
+    )
+    set(_grpc_core_test_proto_headers
+        "${_grpc_core_test_gen_dir}/themis_core.pb.h"
+        "${_grpc_core_test_gen_dir}/themis_core.grpc.pb.h"
+    )
+    add_custom_command(
+        OUTPUT ${_grpc_core_test_proto_sources} ${_grpc_core_test_proto_headers}
+        COMMAND $<TARGET_FILE:protobuf::protoc>
+        ARGS
+            --cpp_out "${_grpc_core_test_gen_dir}"
+            --grpc_out "${_grpc_core_test_gen_dir}"
+            --plugin=protoc-gen-grpc=$<TARGET_FILE:gRPC::grpc_cpp_plugin>
+            -I "${THEMIS_ROOT_DIR}/proto"
+            "${_grpc_core_test_proto}"
+        DEPENDS
+            "${_grpc_core_test_proto}"
+            protobuf::protoc
+            gRPC::grpc_cpp_plugin
+        COMMENT "Generating isolated themis_core gRPC sources for GrpcCoreServiceTests"
+        VERBATIM
+    )
+
+    add_library(grpc_core_service_test_proto STATIC
+        ${_grpc_core_test_proto_sources}
+        ${_grpc_core_test_proto_headers}
+    )
+    target_include_directories(grpc_core_service_test_proto PUBLIC
+        "${_grpc_core_test_gen_dir}")
+    target_link_libraries(grpc_core_service_test_proto PUBLIC
+        gRPC::grpc++ protobuf::libprotobuf)
+    if(MSVC)
+        target_compile_options(grpc_core_service_test_proto PRIVATE
+            /wd4996 /wd4018 /wd4244 /wd4267)
+    else()
+        target_compile_options(grpc_core_service_test_proto PRIVATE
+            -Wno-unused-parameter
+            -Wno-deprecated-declarations
+            -Wno-conversion)
+    endif()
+
+    add_executable(module_server_test_grpc_core_service_focused
+        test_grpc_core_service.cpp
+        "${THEMIS_ROOT_DIR}/src/server/themis_core_grpc_service.cpp"
+    )
+    set_target_properties(module_server_test_grpc_core_service_focused
+        PROPERTIES UNITY_BUILD OFF)
+    target_include_directories(module_server_test_grpc_core_service_focused PRIVATE
+        "${THEMIS_ROOT_DIR}/include"
+        "${THEMIS_ROOT_DIR}/src"
+    )
+    target_link_libraries(module_server_test_grpc_core_service_focused PRIVATE
+        ${TEST_LIBS}
+        grpc_core_service_test_proto
+        themis_core
+        Threads::Threads
+    )
+    target_compile_definitions(module_server_test_grpc_core_service_focused PRIVATE
+        THEMIS_TEST_BUILD=1
+        THEMIS_CORE_GRPC_SERVICE_TEST=1
+    )
+    themis_register_module_focused_test(
+        MODULE server
+        NAME GrpcCoreServiceTests
+        TARGET module_server_test_grpc_core_service_focused
+        TIER integration
+        TIMEOUT 120
+        LABELS grpc wave9 transaction release_critical
+    )
+    message(STATUS
+        "Adding isolated gRPC core service tests (GCS-01..GCS-33)")
+else()
+    message(STATUS
+        "Skipping GrpcCoreServiceTests: THEMIS_ENABLE_GRPC=OFF")
+endif()
+
 find_package(benchmark QUIET CONFIG)
 set(_server_benchmark_target "")
 if(TARGET benchmark::benchmark)
@@ -43,6 +137,9 @@ endif()
 
 foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
     get_filename_component(_stem "${_src}" NAME_WE)
+    if(_stem STREQUAL "test_grpc_core_service")
+        continue()
+    endif()
     set(_target "module_server_${_stem}_focused")
     set(_ctest "${_stem}_server_FocusedTests")
     if((_stem STREQUAL "test_rope_search_request_context" OR

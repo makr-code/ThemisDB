@@ -52,12 +52,14 @@ unchanged for dedicated stores. There is no migration fallback.
 An explicitly configured exception is the bounded shared-WAL pilot:
 `WALManagerSharedOwner` opens one physical `WALStorage`, and exact
 `shared_stream_id`, `shared_codec_id` and `shared_shard_id` values lease
-participant or metadata domains. The allowed matrix is deliberately closed:
+participant, metadata or canonical coordinator domains. The allowed matrix is
+deliberately closed:
 `themis.2pc-participant/v1` maps only to `PARTICIPANT_2PC`, and
-`themis.metadata/v1` maps only to `METADATA`. Other codecs and codec/domain
-crossings fail before a consumer lease is registered. Physical sequence 1 is one
-versioned, checksummed manifest containing the complete canonical stream,
-codec and shard registration, including streams with no user records.
+`themis.metadata/v1` maps only to `METADATA`, while
+`themis.2pc-coordinator/v1` maps only to `COORDINATOR_2PC`. Other codecs and
+codec/domain crossings fail before a consumer lease is registered. Physical
+sequence 1 is one versioned, checksummed manifest containing the complete
+canonical stream, codec and shard registration, including streams with no user records.
 Every shared data record is a versioned envelope carrying stream, codec and
 shard identities. Recovery validates the entire physical directory against the
 owner's complete registration before returning the owner; missing or unknown
@@ -90,6 +92,17 @@ Per-stream state is bounded by the owner's configured physical recovery limits
 and stores only transaction identities/recovery fields, not another WAL-history
 copy. Legacy COMMIT records may omit a timestamp and CHECKPOINT remains
 payload-neutral.
+The `TwoPhaseCommitCoordinator::Config` opt-in binds one coordinator to a
+registered shared stream whose manifest shard identity must equal its
+`coordinator_id`; configuring both the shared owner and a dedicated
+`wal_directory` is rejected. Coordinator records are decision-validated in
+physical order on append and strict reopen, including stream identity,
+immutable COMMIT/ABORT decisions and positive COMMIT timestamps. This is
+caller-owned dependency injection only; it does not create a replica-wide
+owner or change dedicated coordinator WAL behavior.
+The Windows Release `TwoPhaseCommitFocusedTests` registration passed on
+2026-12-06 (35.92 s), including the real-file shared coordinator close/reopen,
+stream-isolation, duplicate-consumer and semantic/identity rejection cases.
 Changing the shard assignment of an existing or empty stream fails strict
 recovery; a consumer cannot adopt another shard's committed history.
 The manifest is a single frame, bounded by `max_manifest_bytes`, and counts as
@@ -99,17 +112,26 @@ publication regardless of `sync_on_write`. Older segments rely on the
 successful rotation fsync, while this publication barrier synchronizes the
 active segment. A duplicate/missing/corrupt manifest, unexpected old
 per-stream registration, or incompatible version/set fails closed without
-repair, legacy interpretation, dual write or automatic migration. Current
-Windows process-crash evidence covers termination after acknowledged
-synchronous appends to two streams and strict reopen, not interruption during
-write/flush, rotation or power loss.
+repair, legacy interpretation, dual write or automatic migration. Windows
+process-crash evidence covers termination after acknowledged synchronous
+appends to two streams and strict reopen, plus a three-domain child/parent
+recovery across at least two segments at the acknowledged completion boundary.
+Neither test covers interruption during write/flush or during rotation, or
+power loss.
 The post-append owner-exception and manager-publication exception cases run in
 the test-enabled Windows build and pass when guarded test hooks are active.
 They use RAII environment restoration. This source result must not be
 generalized into a separate production-build contract. Initial and reopened
 manifest publication also fail closed under an injected Windows `_commit`
-failure in the test-enabled build. Partial-write injection remains Linux-only
-and is not Windows runtime evidence.
+failure in the test-enabled build. Windows Release
+`TwoPhaseCommitParticipantWalTests` now also exercises injected failure after
+the data-frame header and injected data-record `_commit` failure. The first
+case verifies rollback to the manifest prefix and successful append after
+strict reopen; the second verifies that the append returns no success, blocks
+the shared owner and other consumers, and that strict reopen recovers the
+complete physical record whose durability was uncertain. These are
+deterministic test-hook results, not process termination inside a syscall or
+power-loss evidence.
 `MetadataShardConfig` exposes the owner and stream as explicit opt-in fields.
 `MetadataShardConfig::data_dir` remains the snapshot base; shared mode creates
 no `data_dir/wal` directory and never creates a central owner or migrates a
@@ -900,13 +922,23 @@ or producer authenticity.
 `ShardTransferStoreTests` now includes source regressions for principal/shard
 isolation, digest verification, size bounds, immutable replay/conflict
 behavior, database restart persistence, and catalog paging/freshness/revocation.
-The Linux-only
-`ShardTransferGrpcTests` includes an additional unrun case composing the
-local publisher and RocksDB fragment reader with the mTLS adapter, fixture
-summary, and catalog discovery. The focused Windows catalog tests passed 6/6;
-the Linux gRPC catalog build/runtime check is pending. Production startup,
-automatic publishing, and production-profile lifecycle evidence remain
-unverified.
+The Linux-only `ShardTransferGrpcTests` composes the local publisher and RocksDB
+fragment reader with the mTLS adapter, fixture summary, catalog discovery, and
+manifest-bound planning. Its fresh mirrored-source modular Debug/diagnostic
+CMake target built successfully and passed CTest 1/1, including the stale
+`loadRemote()` rejection assertion. The focused Windows catalog tests passed
+6/6. These fixture results do not establish production startup, automatic
+publishing, or production-profile lifecycle behavior.
+
+Fragment publication is atomic across payload, metadata, and caller-owned
+auxiliary records. Existing auxiliary records are immutable: a byte-different
+value rejects the complete batch with `Conflict`, regardless of whether the
+record uses `RequireIdentical` or `CreateIfAbsentWithNewFragment`. This prevents
+a replay from changing a catalog timestamp or introducing a conflicting
+manifest record. The focused store suite includes the stale-catalog replay
+regression, and `ShardTransferStoreTests` passed 1/1 in the modular Linux
+mirror build on 2026-12-06. Remaining write/commit fault injection and
+power-loss evidence are not established.
 
 Compatibility: the protobuf additions are additive and leave existing RPCs
 unchanged. The new `ShardRPCClient::Config` and `ShardRPCServer::Config`

@@ -4,8 +4,7 @@
  *
  * ## What these tests verify
  *
- * All tests operate in-process without a live gRPC server.  The adapter
- * factories produce callables that are compatible with the
+ * The adapter factories produce callables compatible with the
  * `DistributedTransactionManager` injection points; the tests exercise the
  * *structural contract* (correct vote, retry count, exception propagation) by
  * injecting the produced callables directly into a `DistributedTransactionManager`
@@ -21,6 +20,7 @@
  * GRPC-P1-03  Phase-1 adapt: vote ABORT on timeout (deadline-exceeded simulation)
  * GRPC-P1-04  Phase-1 adapt: vote ABORT on network exception
  * GRPC-P1-05  Phase-1 adapt: unknown node_id votes ABORT (no address)
+ * GRPC-P1-06  Phase-1 adapter configured target still votes ABORT
  * GRPC-P2-01  Phase-2 adapt: commit confirmed on first attempt
  * GRPC-P2-02  Phase-2 adapt: rollback confirmed on first attempt
  * GRPC-P2-03  Phase-2 adapt: retry on transient error, succeed on 2nd attempt
@@ -341,6 +341,18 @@ TEST(GrpcRpcAdapterPhase1, UnknownNodeVotesAbort) {
     EXPECT_FALSE(vote);
 }
 
+TEST(GrpcRpcAdapterPhase1, ConfiguredTargetCannotProducePrepareYesVote) {
+    const std::map<std::string, std::string> node_addresses = {
+        {"node-a", "127.0.0.1:50051"}
+    };
+    auto p1fn = GrpcRpcPhase1Adapter::make(node_addresses, 500ms);
+
+    bool vote = true;
+    EXPECT_NO_THROW(vote = p1fn("node-a", "dtx2pc-coord-1-1", {}));
+    EXPECT_FALSE(vote)
+        << "A successful ordinary BeginTransaction is not evidence of PREPARE";
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // GRPC-P2-01  Phase-2 adapt: commit confirmed on first attempt
 // ─────────────────────────────────────────────────────────────────────────────
@@ -448,10 +460,20 @@ TEST(GrpcRpcAdapterPhase2, UnknownNodeThrows) {
     std::map<std::string, std::string> empty_map;
     auto p2fn = GrpcRpcPhase2Adapter::make(empty_map, 500ms);
 
-    // Without gRPC the fallback stub throws.  With gRPC + empty map it also
-    // throws (unknown node_id).
+    // The unsupported Phase-2 delivery contract is rejected.
     EXPECT_THROW(
         p2fn("unknown-node", "txn-999", true, 123456789),
+        std::runtime_error);
+}
+
+TEST(GrpcRpcAdapterPhase2, AbortFailsClosedWithoutParticipantTransactionIdentity) {
+    const std::map<std::string, std::string> node_addresses = {
+        {"node-a", "127.0.0.1:50051"}
+    };
+    auto p2fn = GrpcRpcPhase2Adapter::make(node_addresses, 500ms);
+
+    EXPECT_THROW(
+        p2fn("node-a", "dtx2pc-coordinator-id", false, std::nullopt),
         std::runtime_error);
 }
 
@@ -642,10 +664,10 @@ TEST(GrpcRpcAdapterMtls, ConstructWithNulloptFailsClosed) {
 
     auto fn1 = GrpcRpcPhase1Adapter::make(node_addresses, std::chrono::milliseconds{500},
                                           std::nullopt);
-    EXPECT_THROW({
+    EXPECT_NO_THROW({
         bool vote = fn1("node-a", "txn-mtls-02", {});
-        (void)vote;
-    }, std::runtime_error);
+        EXPECT_FALSE(vote);
+    });
 
     auto fn2 = GrpcRpcPhase2Adapter::make(node_addresses, std::chrono::milliseconds{2000},
                                           std::nullopt);
@@ -655,9 +677,9 @@ TEST(GrpcRpcAdapterMtls, ConstructWithNulloptFailsClosed) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// MTLS-03  explicit dev/test override can opt into insecure credentials.
+// MTLS-03  an insecure-credentials hint cannot activate an unsupported RPC.
 // ─────────────────────────────────────────────────────────────────────────────
-TEST(GrpcRpcAdapterMtls, ConstructWithExplicitInsecureOverride) {
+TEST(GrpcRpcAdapterMtls, ExplicitInsecureOverrideStillFailsClosed) {
     themis::transaction::MtlsConfig cfg;
     cfg.allow_insecure = true;
     const std::map<std::string, std::string> node_addresses = {
@@ -667,7 +689,8 @@ TEST(GrpcRpcAdapterMtls, ConstructWithExplicitInsecureOverride) {
     auto fn1 = GrpcRpcPhase1Adapter::make(node_addresses, std::chrono::milliseconds{500}, cfg);
     EXPECT_NO_THROW({
         bool vote = fn1("node-a", "txn-mtls-03", {});
-        EXPECT_FALSE(vote) << "The test-only insecure override should still vote ABORT when no server is reachable.";
+        EXPECT_FALSE(vote)
+            << "The override must not activate an unsupported PREPARE bridge.";
     });
 
     auto fn2 = GrpcRpcPhase2Adapter::make(node_addresses, std::chrono::milliseconds{2000}, cfg);

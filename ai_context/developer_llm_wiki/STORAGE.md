@@ -21,6 +21,8 @@ Canonical_References:
   - "include/storage/key_schema.h"
   - "include/themis/base/interfaces/storage_interface.h"
   - "include/storage/wal_storage.h"
+  - "include/sharding/wal_manager.h"
+  - "include/sharding/two_phase_commit_coordinator.h"
   - "include/storage/rocksdb_wrapper.h"
   - "include/storage/pitr_manager.h"
   - "include/storage/mvcc_store.h"
@@ -30,6 +32,13 @@ Canonical_References:
   - "src/storage/storage_engine.cpp"
   - "src/storage/key_schema.cpp"
   - "src/storage/wal_storage.cpp"
+  - "src/sharding/wal_manager.cpp"
+  - "src/sharding/two_phase_commit_coordinator.cpp"
+  - "src/sharding/API.md"
+  - "src/sharding/ARCHITECTURE.md"
+  - "tests/test_two_phase_commit.cpp"
+  - "tests/sharding/test_two_phase_commit_participant_wal.cpp"
+  - "tests/sharding/test_wal_type_domains.cpp"
   - "src/storage/streaming_ingest_manager.cpp"
   - "src/storage/ARCHITECTURE.md"
   - "src/storage/ROADMAP.md"
@@ -83,7 +92,7 @@ Canonical_References:
   - "src/server/http_server.cpp"
   - "src/main_server.cpp"
   - "tests/test_hybrid_queries.cpp"
-source: "include/storage/storage_api_contract.h; include/storage/storage_engine.h; include/storage/wal_storage.h; include/storage/rocksdb_wrapper.h; include/storage/pitr_manager.h; include/storage/mvcc_store.h; include/storage/hlc.h; src/storage/storage_engine.cpp; src/storage/streaming_ingest_manager.cpp; src/storage/detail/streaming_ingest_retry.h; src/storage/wal_storage.cpp; src/storage/pitr_manager.cpp; src/storage/mvcc_store.cpp; src/storage/hlc.cpp; src/server/ARCHITECTURE.md; src/server/ROADMAP.md; src/server/mvcc_api_handler.cpp; src/server/pitr_api_handler.cpp; include/server/pitr_api_handler.h; include/server/route_auth_policy.inc; tests/storage/test_storage_contract_hardening_focused.cpp; tests/storage/test_storage_engine_prod.cpp; tests/test_pitr_manager.cpp; tests/CMakeLists.txt; tests/storage/test_streaming_ingest_retry_queue.cpp; tests/storage/test_streaming_ingest_rocksdb_failure.cpp; tests/storage/test_wal_process_crash.cpp; tests/storage/wal_crash_worker.cpp; tests/test_mvcc_store.cpp; tests/test_mvcc_wal_integration.cpp; tests/storage/CMakeLists.txt; benchmarks/storage/bench_storage_release_gates.cpp; benchmarks/storage/CMakeLists.txt; src/storage/DOXYGEN.md; src/query/ARCHITECTURE.md; src/query/ROADMAP.md; src/query/query_engine.cpp; src/index/secondary_index.cpp; src/transaction/transaction_manager.cpp; src/server/entity_api_handler.cpp; src/server/query_api_handler.cpp; src/server/http_server.cpp; src/main_server.cpp; tests/test_hybrid_queries.cpp"
+source: "include/storage/storage_api_contract.h; include/storage/storage_engine.h; include/storage/wal_storage.h; include/sharding/wal_manager.h; include/sharding/two_phase_commit_coordinator.h; include/storage/rocksdb_wrapper.h; include/storage/pitr_manager.h; include/storage/mvcc_store.h; include/storage/hlc.h; src/storage/storage_engine.cpp; src/storage/streaming_ingest_manager.cpp; src/storage/detail/streaming_ingest_retry.h; src/storage/wal_storage.cpp; src/sharding/wal_manager.cpp; src/sharding/two_phase_commit_coordinator.cpp; src/sharding/API.md; src/sharding/ARCHITECTURE.md; tests/test_two_phase_commit.cpp; tests/sharding/test_two_phase_commit_participant_wal.cpp; tests/sharding/test_wal_type_domains.cpp; src/storage/pitr_manager.cpp; src/storage/mvcc_store.cpp; src/storage/hlc.cpp; src/server/ARCHITECTURE.md; src/server/ROADMAP.md; src/server/mvcc_api_handler.cpp; src/server/pitr_api_handler.cpp; include/server/pitr_api_handler.h; include/server/route_auth_policy.inc; tests/storage/test_storage_contract_hardening_focused.cpp; tests/storage/test_storage_engine_prod.cpp; tests/test_pitr_manager.cpp; tests/CMakeLists.txt; tests/storage/test_streaming_ingest_retry_queue.cpp; tests/storage/test_streaming_ingest_rocksdb_failure.cpp; tests/storage/test_wal_process_crash.cpp; tests/storage/wal_crash_worker.cpp; tests/test_mvcc_store.cpp; tests/test_mvcc_wal_integration.cpp; tests/storage/CMakeLists.txt; benchmarks/storage/bench_storage_release_gates.cpp; benchmarks/storage/CMakeLists.txt; src/storage/DOXYGEN.md; src/query/ARCHITECTURE.md; src/query/ROADMAP.md; src/query/query_engine.cpp; src/index/secondary_index.cpp; src/transaction/transaction_manager.cpp; src/server/entity_api_handler.cpp; src/server/query_api_handler.cpp; src/server/http_server.cpp; src/main_server.cpp; tests/test_hybrid_queries.cpp"
 source_class: "secondary"
 source_weight: 60
 Related_Milestone: "DOC-WEEKLY-2026-W49"
@@ -168,8 +177,14 @@ transaction or durability path:
   before live admission, and globally
   poisons the owner after uncertain append, flush, recovery-consumer, or local
   publication exceptions. It does not migrate, retain/truncate, or imply
-  quorum/DB apply. Its exact codec/domain matrix is participant 2PC plus
-  metadata. Metadata remains opt-in through an externally supplied owner;
+  quorum/DB apply. Its exact codec/domain matrix includes participant 2PC,
+  metadata, and canonical coordinator 2PC. A
+  `TwoPhaseCommitCoordinator::Config` may opt into its registered
+  `themis.2pc-coordinator/v1` stream; the manifest shard binding must match
+  the coordinator ID. Coordinator records keep immutable decision and commit
+  timestamp validation during append and strict owner replay. This caller-owned
+  dependency injection does not create production replica startup wiring.
+  Metadata remains opt-in through an externally supplied owner;
   `MetadataShard::data_dir` stays responsible for snapshots and shared mode
   does not create a dedicated `/wal`. The manifest binds
   `MetadataShardConfig::shard_id`, replay callbacks run before bounded cache
@@ -186,14 +201,39 @@ transaction or durability path:
   still poisons it globally. Per-stream semantic state is bounded by the
   owner's existing recovery limits and does not copy complete WAL history; see
   the [sharding API](../../src/sharding/API.md).
+  On 2026-12-06 in the Windows Release worktree,
+  `TwoPhaseCommitFocusedTests` passed 1/1 (12.50 s), and the direct
+  `TwoPhaseCommitCoordinatorSharedWalTest.*` filter passed 2/2 (118 ms).
+  `MetadataWALRecoveryFocusedTests` and
+  `ShardingWALTypeDomainsFocusedTests` passed 2/2 (8.50 s total). These cover
+  coordinator decision/reopen, interleaved stream isolation, strict rejection
+  and adjacent metadata/domain regressions.
+  `TwoPhaseCommitParticipantWalTests` passed 1/1 (3.17 s), and the mixed-domain
+  direct case passed 5/5. One Windows child used the same owner for
+  `MetadataWAL`, a real `TwoPhaseCommitParticipant`, and the actual
+  `TwoPhaseCommitCoordinator::commit()` path. The global sequence interleaving
+  was metadata 2, coordinator 3/5/8, and participant 4/6/7. After the fully
+  synchronous coordinator completion ACK, the child held the exclusive lock
+  until hard termination without unwind. Strict parent reopen recovered the
+  exact metadata payload, participant `COMMITTED`, and coordinator `COMPLETED`
+  with immutable COMMIT timestamp 424242. The mixed-domain child and strict
+  parent assert recovery across at least two segments using a 512-byte
+  rotation threshold. The Windows Release participant
+  WAL executable later passed all 44 tests, including injected post-header
+  write failure (rollback to the manifest prefix) and data-record `_commit`
+  failure (owner blocks writes; strict reopen recovers the complete uncertain
+  record). These are deterministic fault hooks, not process interruption
+  inside a syscall. Process-death evidence remains limited to the acknowledged
+  boundary and does not cover in-flight append/flush or mid-rotation crashes,
+  production startup, quorum, DB apply or power loss.
   Shared
   raw-history reads reject an evicted exact start instead of returning a
   suffix. Shared metadata acknowledgements
   remain synchronous. Cached/installed reads are not atomically revoked when a
   different consumer poisons the owner. Focused participant Windows
   tests pass, including termination after acknowledged synchronous appends in
-  two streams and strict reopen. Write/flush interruption, rotation crashes
-  and power loss remain unverified.
+  two streams and strict reopen. In-flight append/flush or mid-rotation
+  crashes and power loss remain unverified.
   Optional `RecoveryResult` output reports status, the valid replay prefix,
   byte/segment progress, elapsed time, and failure detail. The process-wide
   `MetricsCollector` records `storage_wal_recovery_entries_total`,

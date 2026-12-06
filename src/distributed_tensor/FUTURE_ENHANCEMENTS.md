@@ -99,9 +99,10 @@ Exact model backend not verifiable from final document text alone.
   metadata and manifest-bound SHA-256. Source mutation, partial publication
   failure, power loss, and stale-catalog consumer behavior remain open. A
   `loadRemote()` stale-rejection assertion is now in the Linux gRPC fixture and
-  its translation unit compiled with the feature macro, but the updated target
-  and CTest have not run because fresh WSL configuration blocked on repository
-  filesystem I/O. The publisher does not refresh on writes; its source snapshot
+  passed in a fresh modular CMake build; `ShardTransferGrpcTests` passed 1/1 in
+  the mirrored Debug/diagnostic configuration. The earlier `/mnt/c` configure
+  remains blocked on WSL filesystem I/O, but the mirrored-source build and CTest
+  completed. The publisher does not refresh on writes; its source snapshot
   field is an explicit operator label, not an exact source revision.
   Publications without catalog timestamps are intentionally undiscoverable and
   require republication.

@@ -438,6 +438,31 @@ private:
             const BeginTransactionRequest*    req,
             BeginTransactionResponse*         resp
         ) override {
+            // These names were used by the former outbound 2PC adapter, but a
+            // local BeginTransaction cannot prepare distributed writes or
+            // bind a coordinator transaction ID.  Reject legacy requests
+            // before touching TransactionManager so a false YES cannot be
+            // inferred from a newly opened local transaction.
+            constexpr const char* kReserved2pcOptions[] = {
+                "2pc_prepare",
+                "2pc_txn_id",
+                "2pc_coordinator",
+            };
+            for (const char* option : kReserved2pcOptions) {
+                if (req->options().find(std::string(option)) != req->options().end()) {
+                    resp->set_success(false);
+                    auto* error = resp->mutable_error();
+                    error->set_code(400);
+                    error->set_message(
+                        std::string("reserved 2PC BeginTransaction option is unsupported: ") +
+                        option);
+                    error->set_details(
+                        "Core BeginTransaction opens a local transaction only and "
+                        "cannot accept 2PC prepare metadata");
+                    return grpc::Status::OK;
+                }
+            }
+
             if (!txn_mgr_) {
                 resp->set_success(false);
                 resp->mutable_error()->set_code(501);

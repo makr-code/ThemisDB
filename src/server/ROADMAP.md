@@ -597,17 +597,30 @@ and storage closes exactly once.
   CTest passed (1/1, 38.40 seconds) after these changes. The test explicitly
   enables the helper and is in-process evidence, not production-default or
   process-restart recovery evidence.
-- [ ] **P0: Correct cache-admin authentication before exposing routes**
-  (Target: v2.5.0). The constructor passes `auth_` to `CacheAdminApiHandler`
-  before creating the middleware; the handler retains the null pointer and
-  treats it as authentication disabled. The inspected route cases dispatch
-  without a local `requireAccess` check. Do not rely on unverified upstream
-  controls: restrict these routes at a trusted ingress until the
-  [cache roadmap](../cache/ROADMAP.md) fix and real-ingress authorization
-  regressions demonstrate correct read/write scope and policy enforcement.
-  Also coordinate `CACHE-FUNC-05`: separate cache instances and L3 RocksDB
-  tenant-key composition must not be mistaken for one administratively
-  controlled or cross-tenant-isolated cache.
+- [ ] **P1: Verify cache-admin authorization at actual HTTP ingress**
+  (Target: v2.5.0). Reclassified from P0 because source verifies the
+  auth-enabled host's pre-dispatch policy gate; no HTTP bypass is established.
+  `HttpServer` constructs `CacheAdminApiHandler` before assigning `auth_`, so
+  its local `checkAuth()` permits direct calls. For network requests,
+  `routeRequest()` invokes `requireRegisteredAccess()` before handler
+  dispatch, and all twelve cache-admin routes have explicit
+  `admin:cache:read`/`admin:cache:write` policies. The route-inventory
+  `static_assert` fails closed if a dispatcher route lacks a policy. However,
+  no cache-specific live HTTP authorization test was found. The cache-handler
+  unit fixture supplies null auth; `RouteAuthorizationMatrix` verifies exact
+  scope decisions at the middleware level, and the ingress-gate tests do not
+  exercise cache-admin paths. In addition, the built-in `THEMIS_TOKEN_ADMIN`
+  static token omits both cache scopes, and `AuthMiddleware::authorize()`
+  requires exact scope matches, so that credential is denied for cache-admin
+  operations unless another configured provider supplies the scopes.
+  Verify missing, invalid, insufficient, explicit read/write and revoked
+  credentials through actual server ingress; assert denied requests do not
+  read or mutate cache state, and document the intended auth-disabled
+  development boundary. Do not describe the null handler dependency as a
+  proven HTTP bypass, or claim end-to-end authorization from registry/unit
+  tests alone. Coordinate with [cache](../cache/ROADMAP.md), including
+  `CACHE-FUNC-05`: the admin-specific cache and query cache may be separate,
+  and their L3 tenant-key composition is not thereby cross-tenant-safe.
 - [ ] **P1: Design and migrate a composition-based HTTP/MCP server core**
   (Target: v3.0.0, subject to security and contract gates). Execute the
   phased [implementation and documentation rollout plan](MODULAR_SERVER_IMPLEMENTATION_PLAN.md):

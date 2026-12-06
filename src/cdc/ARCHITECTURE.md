@@ -231,6 +231,20 @@ equivalent snapshots, so the [CDC](ROADMAP.md) and
 application-result, persistence, recovery and handoff contracts before
 automatic or restart-safe maintenance is claimed.
 
+`CrossCollectionStream` merges per-collection `Changefeed::listEvents` results
+and sorts them by timestamp. It has no status-bearing result: a collection
+query exception is logged and skipped, `listEvents` returns the remaining
+events as a normal vector, and `getHighWatermark` similarly returns the
+maximum of successful collection reads while ignoring failed reads. The caller
+cannot distinguish complete data from a silent partial result. The merged
+limit is applied after collection-level limits and timestamp sorting, but
+global cursor ownership and per-collection acknowledgements are not part of
+the class contract. `CrossCollectionStream` unit tests cover merge, filter,
+cursor, limit and watermark happy paths, but no injected collection read
+failure or partial-completion assertion was found
+(`src/cdc/cross_collection_stream.cpp:133-186,220-245`;
+`tests/cdc/test_cdc_cross_collection_stream.cpp:174-393`).
+
 For group subscriptions, `CdcWebSocketHandler::pollEvents` logs partition
 lookup exceptions and proceeds to deliver the event; its mutex also covers
 feed reads and partition checks. Kafka manual `publish` reports queue
@@ -254,8 +268,25 @@ tenant or consumer ownership. A SSE/WebSocket session must therefore not be
 described as tenant-isolated or gap-free replay until identity propagation,
 cursor ownership and overflow outcomes are specified and tested.
 
+The dedicated `/v2/cdc/stream` upgrade is gated by the registered `cdc:read`
+policy and `WsChangeHandler::validate`'s `cdc:subscribe` authorization. The
+decision contains `user_id` and `tenant_id`, but the plain and TLS upgrade
+paths only log the user and construct `WebSocketSession` with the socket and
+server; they do not pass the decision into the session. `WebSocketSession::run`
+then constructs `CdcWebSocketHandler` with only the pending-ACK limit and
+optional `ConsumerGroupManager`, and frame dispatch passes the frame without
+principal context. Thus the upgrade is authenticated, but the inspected
+handler path does not bind subscriptions, partitions or ACK state to the
+authorized tenant or user. This is a host-to-module identity wiring gap, not
+evidence of an unauthenticated upgrade
+(`include/server/route_auth_policy.h:24-34`;
+`src/api/ws_handler.cpp:48-49,82-149`;
+`src/server/http_server.cpp:15807,15844-15878,16279,16316-16349`;
+`src/server/websocket_session.cpp:97-105,283-289`;
+`include/cdc/cdc_ws_handler.h:28-36`).
+
 With `THEMIS_ENABLE_SSE`, `keep_alive=true`, and an available manager,
-`handleStreamGet` registers a connection with `SseConnectionManager` before
+`handleStreamSse` registers a connection with `SseConnectionManager` before
 checking the optional `SseStreamWriterFn`. No writer registration call was
 found in the repository's `src/` host code, so the default path also starts
 `AsyncSSEStream`, which subscribes directly to `Changefeed` and does not drain
@@ -264,7 +295,28 @@ the manager's buffer. The manager continues polling into its bounded buffer
 unregistered, when that unused buffer is discarded. This is redundant feed
 read work and per-connection memory, not duplicate client delivery; it is
 source-derived and has no measured workload impact. An embedding host that
-registers a writer can select a different path.
+registers a writer can select the callback path, but its `std::ostream&`
+interface and the absence of an in-tree registration do not establish a
+socket-bound response lifecycle.
+
+The in-tree default path is buffered at the HTTP boundary as well:
+`handleStreamSse` returns `http::response<http::string_body>` and writes into a
+local `std::ostringstream`; the HTTP dispatcher receives that complete response
+only after the handler returns. `AsyncSSEStream` flushing this stream does not
+flush bytes to the client. With the default `max_seconds=30` (clamped to
+1..60), events and heartbeats are therefore not observable over HTTP until the
+handler finishes; this is a bounded-duration response, not live network SSE.
+`max_buffered_events=1000` limits only queued, undrained events.
+`delivered_events_` and the serialized response body accumulate through the
+whole interval without a total event or byte limit, so memory scales with event
+rate, payload size and concurrent requests. This is source-derived and
+unbenchmarked. Live SSE requires a writer bound to the network response
+lifecycle, transport backpressure and disconnect cancellation, plus explicit
+per-response and aggregate memory limits; otherwise the endpoint contract must
+describe batch delivery. Source: `src/server/changefeed_api_handler.cpp:497,
+519-520,573-590,717,774-781,880`;
+`include/server/changefeed_api_handler.h:43,122,147-153,179`;
+`src/server/http_server.cpp:8439-8444`.
 
 Capture coverage is ingress-specific, not storage-wide. Entity HTTP PUT/DELETE
 and batch handlers call `Changefeed::recordEvent` after their mutation path;

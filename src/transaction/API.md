@@ -134,7 +134,29 @@ Related issues: #7093, #7167
   rollback or release can partially remove newer savepoints before a later
   storage pop fails; the returned error is not success, and callers should
   abort the transaction rather than assume the requested target was completed.
-- `DistributedTransactionManager` uses participant callbacks (`onPrepare`, `onCommit(txn_id, commit_timestamp_ns)`, `onAbort`) and the declared distributed-state enum. Remote participants require a non-empty endpoint and explicit Phase-1 PREPARE and Phase-2 decision transports before `beginDistributed()` admits the transaction; missing values fail with `std::invalid_argument`. A positive authoritative `commit_timestamp_provider` value is allocated once, persisted in the COMMIT decision WAL record, and passed unchanged to every local and remote Phase-2 callback and after restart. Missing, non-positive or throwing providers fail COMMIT closed before participant notification; because no COMMIT append began, a caller may still select durable ABORT. Once a configured-WAL COMMIT append starts, append/flush failure is ambiguous: Phase 2, ABORT, and timestamp replacement are blocked until complete WAL recovery. Restart may then select ABORT only if the complete replay proves no COMMIT was retained, or replay COMMIT with the retained exact timestamp. ABORT callbacks carry no COMMIT timestamp. A transaction admitted through the static RPC hooks retains those hook snapshots until the decision is completed, so clearing a hook affects only later admissions. No production `DistributedTransactionManager` construction currently supplies `commit_timestamp_provider`; deployments must wire an authoritative allocator before claiming positive DTM COMMIT E2E coverage. The generic core gRPC Phase-2 adapter cannot transport this timestamp and therefore rejects COMMIT.
+- `DistributedTransactionManager` uses participant callbacks (`onPrepare`, `onCommit(txn_id, commit_timestamp_ns)`, `onAbort`) and the declared distributed-state enum. Remote participants require a non-empty endpoint and explicit Phase-1 PREPARE and Phase-2 decision transports before `beginDistributed()` admits the transaction; missing values fail with `std::invalid_argument`. A positive authoritative `commit_timestamp_provider` value is allocated once, persisted in the COMMIT decision WAL record, and passed unchanged to every local and remote Phase-2 callback and after restart. Missing, non-positive or throwing providers fail COMMIT closed before participant notification; because no COMMIT append began, a caller may still select durable ABORT. Once a configured-WAL COMMIT append starts, append/flush failure is ambiguous: Phase 2, ABORT, and timestamp replacement are blocked until complete WAL recovery. Restart may then select ABORT only if the complete replay proves no COMMIT was retained, or replay COMMIT with the retained exact timestamp. ABORT callbacks carry no COMMIT timestamp. A transaction admitted through the static RPC hooks retains those hook snapshots until the decision is completed, so clearing a hook affects only later admissions. No production `DistributedTransactionManager` construction currently supplies `commit_timestamp_provider`; deployments must wire an authoritative allocator before claiming positive DTM COMMIT E2E coverage.
+- `GrpcRpcPhase1Adapter` is currently fail-closed and never reports a YES vote.
+  `ThemisCoreService::BeginTransaction` opens a fresh participant-local
+  transaction and does not consume the distributed coordinator identity or
+  prepare supplied writes. `GrpcRpcPhase2Adapter` rejects both COMMIT and ABORT
+  before opening a channel: COMMIT lacks authoritative timestamp transport,
+  while ABORT cannot safely address a prepared transaction because the
+  coordinator ID is not a participant-local transaction ID. These callbacks
+  preserve the public signatures but are not a functional 2PC gRPC transport.
+  The regular adapter test target verifies those callback rejection contracts;
+  it is not network-transport or generated-core-proto evidence.
+  For fail-closed compatibility with older clients, the core service rejects a
+  `BeginTransactionRequest` containing any of the reserved options
+  `2pc_prepare`, `2pc_txn_id`, or `2pc_coordinator` before calling the local
+  `TransactionManager`. The response has `success=false` and application error
+  code 400, and no local transaction is allocated. Other options remain
+  forward-compatible and an ordinary local begin is unchanged. This is
+  intentional: accepting those names while ignoring their distributed
+  semantics could misrepresent an ordinary local begin as participant PREPARE.
+  Upgrading only clients or only servers does not make old-client/old-server
+  pairs safe. Fence those pairs during rollout and do not infer PREPARE from
+  historical Begin responses; unresolved transactions require recovery using
+  an actually supported participant protocol.
 - A prepare vote can fail; commit/abort operations are not interchangeable.
 - `GlobalTransactionManager` and `DistributedTransactionManager` recovery use
   an atomic, bounded WAL-cache snapshot, not an on-disk replay. A missing

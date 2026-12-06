@@ -23,12 +23,16 @@ Canonical_References:
   - "../../src/server/diff_api_handler.cpp"
   - "../../src/server/merge_api_handler.cpp"
   - "../../src/server/branch_api_handler.cpp"
+  - "../../src/server/cache_admin_api_handler.cpp"
   - "../../src/analytics/diff_engine.cpp"
   - "../../src/transaction/merge_engine.cpp"
   - "../../src/transaction/branch_manager.cpp"
   - "../../tests/test_diff_engine.cpp"
   - "../../tests/test_merge_engine.cpp"
   - "../../tests/test_branch_manager.cpp"
+  - "../../tests/cache/test_cache_admin_api_handler.cpp"
+  - "../../tests/server/test_route_authorization_ingress.cpp"
+  - "../../tests/server/test_route_authorization_matrix.cpp"
   - "../../tests/CMakeLists.txt"
   - "../../include/server/chunked_response_writer.h"
   - "../../include/query/aql_parser.h"
@@ -1014,14 +1018,31 @@ admin-bypass deployments require an explicit deployment contract; they must
 not be described as tenant-isolated or as evidence of per-resource policy.
 
 **Cache admin boundary:** `HttpServer` constructs a separate
-`AdaptiveQueryCache` for `CacheAdminApiHandler`, while `QueryCacheManager`
-may create another adaptive instance. The inspected cache-admin handler has
-local scope checks, but the host previously supplies its auth middleware
-before initialization and the cache-admin route cases do not add a
-`requireAccess` bridge. The composition and real-ingress auth behavior are
-therefore open P0 work. The AdaptiveQueryCache L3 key path also needs
-cross-tenant review; tenant isolation in L1/L2 does not by itself establish
-tenant isolation at the RocksDB cold tier. Track both boundaries in
+`AdaptiveQueryCache` for `CacheAdminApiHandler`. `QueryCacheManager` can
+construct a separate result cache, but no production owner or query-execution
+call site was found; the admin instance is not a shared live query-result
+cache. The source comment proposing a shared accessor records follow-up intent,
+not a current construction or injection path. The host constructs the handler
+before assigning `auth_`, so its handler-local auth pointer remains null and
+`checkAuth()` allows direct handler calls. The HTTP dispatcher has a separate
+pre-dispatch gate: `routeRequest()` invokes `requireRegisteredAccess()`, and
+all twelve cache-admin routes have `admin:cache:read` or `admin:cache:write`
+policies in the route registry; a compile-time inventory check rejects a
+dispatcher route without a policy. With authentication enabled, this gate
+uses the initialized server middleware, so constructor ordering alone is not
+evidence of an HTTP authorization bypass.
+
+The built-in `THEMIS_TOKEN_ADMIN` static-token configuration does not include
+the cache-specific scopes, and `AuthMiddleware::authorize()` requires an
+exact scope match; that token therefore cannot use these routes unless another
+configured credential source grants the required scopes. The cache-handler
+unit fixture passes a null middleware, while the route-policy matrix checks
+scope decisions without exercising cache route dispatch. No cache-specific
+live HTTP authorization test was found. Keep the actual ingress and
+credential-scope contract open until those cases are verified. The
+`AdaptiveQueryCache` L3 key path also needs cross-tenant review; tenant
+isolation in L1/L2 does not by itself establish tenant isolation at the RocksDB
+cold tier. Track these boundaries in
 [`src/cache/ROADMAP.md`](../cache/ROADMAP.md) and
 [`src/server/ROADMAP.md`](ROADMAP.md).
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-05"
-Last Updated: "2026-12-05"
+Last Updated: "2026-12-06"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -49,6 +49,9 @@ consumed by the ThemisDB runtime.
 - Replication settings are passed as `THEMISDB_*` environment variables.
 - A replication ConfigMap is created but is not mounted or attached to the
   Pod template by the inspected controller.
+- The controller comment above `reconcileReplicationConfigMap` says Pods mount
+  that ConfigMap, but the StatefulSet builder mounts only the `data` PVC; the
+  comment is not evidence of runtime configuration wiring.
 - No production caller for the `THEMISDB_*` names was found under `src/`;
   absence of a runtime consumer prevents claiming effective replication
   configuration.

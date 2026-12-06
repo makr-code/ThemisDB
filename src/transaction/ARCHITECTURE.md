@@ -385,11 +385,13 @@ requests, but its handlers are not consistently enlisted in the manager
 transaction: `Create` commits a separate `RocksDBWrapper` transaction after
 only checking that the manager ID exists, while parse/lookup failure falls
 back to a direct write; `Read`, `Update`, `Delete`, and batch handlers ignore
-the ID. Its `BeginTransaction` handler also ignores the `2pc_prepare` options
-sent by the outbound phase-1 adapter. Do not treat those fields or a successful
-begin response as proof that remote writes are staged or prepared; the
-transaction roadmap tracks the required same-transaction and publication
-contract.
+the ID. Older outbound phase-1 adapters sent `2pc_prepare` options to the
+ordinary `BeginTransaction` handler. The service now fail-closes any of
+the reserved keys `2pc_prepare`, `2pc_txn_id`, and `2pc_coordinator` before
+opening a local manager transaction. Ordinary local Begin requests remain
+supported. Do not treat historical successful begin responses from older
+servers as proof that remote writes were staged or prepared; the transaction
+roadmap tracks the required same-transaction and publication contract.
 
 Isolation mapping is exact but narrower than SQL naming may imply:
 `Snapshot`, `REPEATABLE_READ` and `SERIALIZABLE` all select a RocksDB snapshot;

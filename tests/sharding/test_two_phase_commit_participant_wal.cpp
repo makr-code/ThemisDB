@@ -4,6 +4,8 @@
  */
 #include <gtest/gtest.h>
 
+#include "sharding/metadata_wal.h"
+#include "sharding/two_phase_commit_coordinator.h"
 #include "sharding/two_phase_commit_participant.h"
 #include "sharding/participant_wal_codec.h"
 #include "sharding/wal_manager.h"
@@ -255,7 +257,10 @@ std::wstring quoteWindowsArgument(const std::string& value) {
     return quoted;
 }
 
-SharedWalChildGuard startSharedWalWriter(const std::string& directory) {
+SharedWalChildGuard startSharedWalWriter(
+    const std::string& directory,
+    const std::string& worker_switch =
+        "--shared-wal-process-writer") {
     SECURITY_ATTRIBUTES security{
         sizeof(security), nullptr, TRUE};
     HANDLE marker_read = nullptr;
@@ -304,7 +309,7 @@ SharedWalChildGuard startSharedWalWriter(const std::string& directory) {
 
     std::wstring command =
         quoteWindowsArgument(g_executable_path) + L" " +
-        L"--shared-wal-process-writer " +
+        wideArgument(worker_switch) + L" " +
         quoteWindowsArgument(directory) + L" " +
         std::to_wstring(reinterpret_cast<uintptr_t>(marker_write));
     STARTUPINFOEXW startup{};
@@ -424,6 +429,152 @@ int runWindowsSharedWalWriter(
         writeSharedWalMarker(
             marker_pipe, "FAILED " + std::string(error.what()));
         return 13;
+    }
+}
+
+int runWindowsSharedCoordinatorWriter(
+    const std::string& directory, HANDLE marker_pipe) {
+    try {
+        constexpr int64_t commit_timestamp_ns = 424242;
+        WALManagerSharedConfig shared_config;
+        shared_config.wal_directory = directory;
+        shared_config.segment_size = 512;
+        shared_config.sync_on_write = true;
+        shared_config.streams = {
+            {"coordinator",
+             std::string(kCoordinator2PCSharedWALCodec), "coord-process"},
+            {"metadata",
+             std::string(kMetadataSharedWALCodec), "metadata-process"},
+            {"participant",
+             std::string(kParticipant2PCSharedWALCodec), "shard-process"}
+        };
+        auto owner_result =
+            WALManagerSharedOwner::open(shared_config);
+        if (!owner_result) {
+            writeSharedWalMarker(
+                marker_pipe, "OPEN_FAILED " +
+                    owner_result.error().context());
+            return 20;
+        }
+        auto owner = std::move(*owner_result);
+
+        themisdb::sharding::MetadataWALConfig metadata_config;
+        metadata_config.shared_wal_owner = owner;
+        metadata_config.shared_wal_stream_id = "metadata";
+        metadata_config.shard_id = "metadata-process";
+        metadata_config.snapshot_directory =
+            (std::filesystem::path(directory) / "metadata-snapshots").string();
+        metadata_config.sync_on_write = true;
+        metadata_config.wal_directory.clear();
+        themisdb::sharding::MetadataWAL metadata(metadata_config);
+        if (!metadata.initialize()) {
+            writeSharedWalMarker(marker_pipe, "METADATA_INIT_FAILED");
+            return 21;
+        }
+        const auto metadata_lsn = metadata.logPut(
+            themisdb::sharding::MetadataPartitionKey::SCHEMA,
+            "process-schema",
+            nlohmann::json{{"columns", nlohmann::json::array({"id", "name"})}},
+            7);
+        if (metadata_lsn != LSN(1, 2)) {
+            writeSharedWalMarker(marker_pipe, "METADATA_LSN_FAILED");
+            return 22;
+        }
+        metadata.flush();
+
+        TwoPhaseCommitParticipant::Config participant_config;
+        participant_config.shared_wal_owner = owner;
+        participant_config.shared_wal_stream_id = "participant";
+        participant_config.sync_wal_writes = true;
+        EpochFencingConfig fencing_config;
+        fencing_config.shard_id = "shard-process";
+        fencing_config.node_id = "coord-process";
+        fencing_config.auto_stonith = false;
+        participant_config.fencing_manager =
+            std::make_shared<EpochFencingManager>(fencing_config);
+
+        bool lock_held = false;
+        size_t apply_calls = 0;
+        TwoPhaseCommitParticipant participant(
+            "shard-process",
+            participant_config,
+            [&lock_held](
+                const std::string&, const nlohmann::json& operations) {
+                if (operations != nlohmann::json::array(
+                        {nlohmann::json{{"put", "process-key"}}}) ||
+                    lock_held) {
+                    return false;
+                }
+                lock_held = true;
+                return true;
+            },
+            [&apply_calls, &lock_held](
+                const std::string& coordinator_id,
+                const std::string& transaction_id,
+                const nlohmann::json& operations,
+                int64_t timestamp_ns) {
+                if (coordinator_id != "coord-process" ||
+                    transaction_id != "process-coordinator-txn" ||
+                    operations != nlohmann::json::array(
+                        {nlohmann::json{{"put", "process-key"}}}) ||
+                    timestamp_ns != commit_timestamp_ns || !lock_held) {
+                    return false;
+                }
+                ++apply_calls;
+                return true;
+            },
+            [&lock_held](const std::string&) { lock_held = false; });
+
+        TwoPhaseCommitCoordinator::Config coordinator_config;
+        coordinator_config.shared_wal_owner = owner;
+        coordinator_config.shared_wal_stream_id = "coordinator";
+        coordinator_config.sync_wal_writes = true;
+        coordinator_config.fencing_token_provider =
+            [](const std::string& shard_id) {
+                EpochToken token;
+                token.epoch = 1;
+                token.issuer = "coord-process";
+                token.shard_id = shard_id;
+                token.issued_at = std::chrono::system_clock::now();
+                return std::optional<EpochToken>{token};
+            };
+        coordinator_config.commit_timestamp_provider =
+            [](const std::string&) {
+                return std::optional<int64_t>{commit_timestamp_ns};
+            };
+
+        TwoPhaseCommitCoordinator coordinator(
+            "coord-process", coordinator_config);
+        coordinator.registerParticipant("shard-process", &participant);
+        const auto outcome = coordinator.commit(
+            "process-coordinator-txn",
+            {{"shard-process",
+              nlohmann::json::array(
+                  {nlohmann::json{{"put", "process-key"}}})}});
+        if (!outcome.committed() ||
+            apply_calls != 1u || lock_held ||
+            participant.getTransactionState("process-coordinator-txn") !=
+                ParticipantTxnState::COMMITTED ||
+            owner->lastSequence() != 8u ||
+            owner->segmentCount() < 2u) {
+            writeSharedWalMarker(
+                marker_pipe, "COMMIT_FAILED " + outcome.reason);
+            return 23;
+        }
+
+        // This marker is after the coordinator decision, participant phase-two
+        // acknowledgement, participant COMMIT, metadata flush, and durable
+        // coordinator completion. The child performs no cleanup or unwind
+        // before the parent terminates it.
+        writeSharedWalMarker(
+            marker_pipe,
+            "ACK mixed coord-process process-coordinator-txn 8 424242");
+        ::Sleep(INFINITE);
+        return 0;
+    } catch (const std::exception& error) {
+        writeSharedWalMarker(
+            marker_pipe, "FAILED " + std::string(error.what()));
+        return 24;
     }
 }
 #endif
@@ -1916,7 +2067,7 @@ TEST(TwoPhaseCommitParticipantWalTimestampTest,
         std::invalid_argument);
 }
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(_WIN32)
 TEST(TwoPhaseCommitParticipantWalTimestampTest,
      SharedOwnerFailsClosedAfterDubiousFlush) {
     TemporaryWal directory;
@@ -2008,7 +2159,7 @@ TEST(TwoPhaseCommitParticipantWalTimestampTest,
     EXPECT_EQ((*reopened)->lastSequence(), 1u);
 }
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(_WIN32)
 TEST(TwoPhaseCommitParticipantWalTimestampTest,
      SharedOwnerFailsClosedAfterPartialWriteFault) {
     TemporaryWal directory;
@@ -2018,27 +2169,61 @@ TEST(TwoPhaseCommitParticipantWalTimestampTest,
     shared_config.streams = {
         {"participant/a", std::string(kParticipant2PCSharedWALCodec), "shard-a"}
     };
-    auto owner_result = WALManagerSharedOwner::open(shared_config);
-    ASSERT_TRUE(owner_result);
-    auto owner = std::move(*owner_result);
+    {
+        auto owner_result = WALManagerSharedOwner::open(shared_config);
+        ASSERT_TRUE(owner_result);
+        auto owner = std::move(*owner_result);
 
-    WALManagerConfig manager_config;
-    manager_config.sync_on_write = false;
-    manager_config.shared_owner = owner;
-    manager_config.shared_stream_id = "participant/a";
-    manager_config.shared_shard_id = "shard-a";
-    manager_config.shared_codec_id =
+        WALManagerConfig manager_config;
+        manager_config.sync_on_write = false;
+        manager_config.shared_owner = owner;
+        manager_config.shared_stream_id = "participant/a";
+        manager_config.shared_shard_id = "shard-a";
+        manager_config.shared_codec_id =
+            std::string(kParticipant2PCSharedWALCodec);
+        WALManager manager(
+            manager_config, WALTypeDomain::PARTICIPANT_2PC);
+
+        WALEntry entry;
+        entry.type = WALEntryType::COMMIT_TX;
+        entry.transaction_id = "partial-write";
+        entry.data = nlohmann::json::object();
+        ScopedEnvironmentVariable fault(
+            "THEMIS_TEST_WAL_WRITE_FAIL_AFTER_HEADER_ONCE", "1");
+        EXPECT_THROW(manager.append(entry), std::runtime_error);
+        EXPECT_EQ(owner->lastSequence(), 1u);
+        EXPECT_FALSE(manager.hasCompleteRecoveryReplay());
+        EXPECT_THROW(manager.append(entry), std::runtime_error);
+        EXPECT_EQ(owner->lastSequence(), 1u);
+    }
+
+    auto reopened_result = WALManagerSharedOwner::open(shared_config);
+    ASSERT_TRUE(reopened_result) << reopened_result.error().context();
+    auto reopened = std::move(*reopened_result);
+    EXPECT_EQ(reopened->lastSequence(), 1u);
+
+    WALManagerConfig recovered_config;
+    recovered_config.sync_on_write = false;
+    recovered_config.shared_owner = reopened;
+    recovered_config.shared_stream_id = "participant/a";
+    recovered_config.shared_shard_id = "shard-a";
+    recovered_config.shared_codec_id =
         std::string(kParticipant2PCSharedWALCodec);
-    WALManager manager(manager_config, WALTypeDomain::PARTICIPANT_2PC);
+    WALManager recovered_manager(
+        recovered_config, WALTypeDomain::PARTICIPANT_2PC);
+    EXPECT_FALSE(recovered_manager.read(LSN(1, 2)).has_value());
 
-    WALEntry entry;
-    entry.type = WALEntryType::COMMIT_TX;
-    entry.transaction_id = "partial-write";
-    entry.data = nlohmann::json::object();
-    ScopedEnvironmentVariable fault(
-        "THEMIS_TEST_WAL_WRITE_FAIL_AFTER_HEADER_ONCE", "1");
-    EXPECT_THROW(manager.append(entry), std::runtime_error);
-    EXPECT_THROW(manager.append(entry), std::runtime_error);
+    WALEntry retry;
+    retry.type = WALEntryType::PREPARE_TX;
+    retry.transaction_id = "after-partial-write";
+    retry.data = {
+        {"coordinator_shard", "coordinator-a"},
+        {"shard_id", "shard-a"},
+        {"vote", true},
+        {"operations", nlohmann::json::array()}
+    };
+    EXPECT_EQ(recovered_manager.append(retry), LSN(1, 2));
+    EXPECT_EQ(reopened->lastSequence(), 2u);
 }
 #endif
 
@@ -2153,7 +2338,7 @@ TEST(TwoPhaseCommitParticipantWalTimestampTest,
     EXPECT_EQ(recovered->transaction_id, "publication-failed");
 }
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(_WIN32)
 TEST(TwoPhaseCommitParticipantWalTimestampTest,
      SharedOwnerInvalidatesOtherConsumersDurabilityMarker) {
     TemporaryWal directory;
@@ -2164,38 +2349,273 @@ TEST(TwoPhaseCommitParticipantWalTimestampTest,
         {"participant/a", std::string(kParticipant2PCSharedWALCodec), "shard-a"},
         {"participant/b", std::string(kParticipant2PCSharedWALCodec), "shard-b"}
     };
-    auto owner_result = WALManagerSharedOwner::open(shared_config);
-    ASSERT_TRUE(owner_result);
-    auto owner = std::move(*owner_result);
+    {
+        auto owner_result = WALManagerSharedOwner::open(shared_config);
+        ASSERT_TRUE(owner_result);
+        auto owner = std::move(*owner_result);
 
-    WALManagerConfig manager_config;
-    manager_config.shared_owner = owner;
-    manager_config.shared_stream_id = "participant/a";
-    manager_config.shared_shard_id = "shard-a";
-    manager_config.shared_codec_id =
+        WALManagerConfig manager_config;
+        manager_config.shared_owner = owner;
+        manager_config.shared_stream_id = "participant/a";
+        manager_config.shared_shard_id = "shard-a";
+        manager_config.shared_codec_id =
+            std::string(kParticipant2PCSharedWALCodec);
+        WALManager a(manager_config, WALTypeDomain::PARTICIPANT_2PC);
+        manager_config.shared_stream_id = "participant/b";
+        manager_config.shared_shard_id = "shard-b";
+        WALManager b(manager_config, WALTypeDomain::PARTICIPANT_2PC);
+
+        WALEntry entry;
+        entry.type = WALEntryType::COMMIT_TX;
+        entry.transaction_id = "confirmed-a";
+        entry.data = nlohmann::json::object();
+        (void)a.append(entry);
+        ASSERT_TRUE(a.flushDurable());
+
+        ScopedEnvironmentVariable fault(
+            "THEMIS_TEST_WAL_FSYNC_FAIL_ONCE", "1");
+        entry.transaction_id = "uncertain-b";
+        EXPECT_THROW(b.append(entry), std::runtime_error);
+        EXPECT_EQ(owner->lastSequence(), 3u);
+        EXPECT_FALSE(a.flushDurable());
+        EXPECT_THROW(a.append(entry), std::runtime_error);
+    }
+
+    auto reopened_result = WALManagerSharedOwner::open(shared_config);
+    ASSERT_TRUE(reopened_result) << reopened_result.error().context();
+    auto reopened = std::move(*reopened_result);
+    EXPECT_EQ(reopened->lastSequence(), 3u);
+
+    WALManagerConfig recovered_config;
+    recovered_config.shared_owner = reopened;
+    recovered_config.shared_stream_id = "participant/a";
+    recovered_config.shared_shard_id = "shard-a";
+    recovered_config.shared_codec_id =
         std::string(kParticipant2PCSharedWALCodec);
-    WALManager a(manager_config, WALTypeDomain::PARTICIPANT_2PC);
-    manager_config.shared_stream_id = "participant/b";
-    manager_config.shared_shard_id = "shard-b";
-    WALManager b(manager_config, WALTypeDomain::PARTICIPANT_2PC);
+    WALManager recovered_a(
+        recovered_config, WALTypeDomain::PARTICIPANT_2PC);
+    const auto confirmed = recovered_a.read(LSN(1, 2));
+    ASSERT_TRUE(confirmed.has_value());
+    EXPECT_EQ(confirmed->transaction_id, "confirmed-a");
 
-    WALEntry entry;
-    entry.type = WALEntryType::COMMIT_TX;
-    entry.transaction_id = "confirmed-a";
-    entry.data = nlohmann::json::object();
-    (void)a.append(entry);
-    ASSERT_TRUE(a.flushDurable());
-
-    ScopedEnvironmentVariable fault(
-        "THEMIS_TEST_WAL_FSYNC_FAIL_ONCE", "1");
-    entry.transaction_id = "uncertain-b";
-    EXPECT_THROW(b.append(entry), std::runtime_error);
-    EXPECT_FALSE(a.flushDurable());
-    EXPECT_THROW(a.append(entry), std::runtime_error);
+    recovered_config.shared_stream_id = "participant/b";
+    recovered_config.shared_shard_id = "shard-b";
+    WALManager recovered_b(
+        recovered_config, WALTypeDomain::PARTICIPANT_2PC);
+    const auto uncertain = recovered_b.read(LSN(1, 3));
+    ASSERT_TRUE(uncertain.has_value());
+    EXPECT_EQ(uncertain->transaction_id, "uncertain-b");
 }
 #endif
 
 #if defined(_WIN32)
+TEST(TwoPhaseCommitParticipantWalTimestampTest,
+     SharedThreeDomainsRecoverAfterWindowsProcessTermination) {
+    // Process-crash evidence only at the fully acknowledged mixed-domain commit
+    // boundary. This does not cover interruption inside write/fsync/rotation,
+    // power loss, quorum, production startup, or database apply.
+    TemporaryWal directory;
+    auto child = startSharedWalWriter(
+        directory.path(), "--shared-coordinator-process-writer");
+
+    std::string marker;
+    ASSERT_TRUE(child.readMarker(marker)) << "mixed-domain ACK marker timed out";
+    ASSERT_EQ(marker, "ACK mixed coord-process process-coordinator-txn 8 424242");
+
+    WALManagerSharedConfig shared_config;
+    shared_config.wal_directory = directory.path();
+    shared_config.segment_size = 512;
+    shared_config.sync_on_write = true;
+    shared_config.streams = {
+        {"coordinator",
+         std::string(kCoordinator2PCSharedWALCodec), "coord-process"},
+        {"metadata",
+         std::string(kMetadataSharedWALCodec), "metadata-process"},
+        {"participant",
+         std::string(kParticipant2PCSharedWALCodec), "shard-process"}
+    };
+    EXPECT_FALSE(WALManagerSharedOwner::open(shared_config))
+        << "the live child must retain exclusive WAL-directory ownership";
+
+    ASSERT_TRUE(child.terminateAndReap())
+        << "failed to terminate and reap the coordinator writer";
+
+    auto owner_result = WALManagerSharedOwner::open(shared_config);
+    ASSERT_TRUE(owner_result) << owner_result.error().context();
+    auto owner = std::move(*owner_result);
+    EXPECT_EQ(owner->lastSequence(), 8u);
+    EXPECT_GE(owner->segmentCount(), 2u);
+
+    {
+        WALManagerConfig coordinator_wal_config;
+        coordinator_wal_config.shared_owner = owner;
+        coordinator_wal_config.shared_stream_id = "coordinator";
+        coordinator_wal_config.shared_codec_id =
+            std::string(kCoordinator2PCSharedWALCodec);
+        coordinator_wal_config.shared_shard_id = "coord-process";
+        WALManager coordinator_wal(
+            coordinator_wal_config, WALTypeDomain::COORDINATOR_2PC);
+
+        const auto begin = coordinator_wal.read(LSN(1, 3));
+        const auto decision = coordinator_wal.read(LSN(1, 5));
+        const auto completion = coordinator_wal.read(LSN(1, 8));
+        ASSERT_TRUE(begin.has_value());
+        ASSERT_TRUE(decision.has_value());
+        ASSERT_TRUE(completion.has_value());
+        const auto history = coordinator_wal.readRange(LSN(1, 0));
+        ASSERT_EQ(history.size(), 3u);
+        EXPECT_EQ(history[0].lsn, LSN(1, 3));
+        EXPECT_EQ(history[1].lsn, LSN(1, 5));
+        EXPECT_EQ(history[2].lsn, LSN(1, 8));
+        EXPECT_EQ(begin->lsn, LSN(1, 3));
+        EXPECT_EQ(begin->type, WALEntryType::BEGIN_TX);
+        EXPECT_EQ(begin->transaction_id, "process-coordinator-txn");
+        EXPECT_EQ(begin->data.at("coordinator_id"), "coord-process");
+        EXPECT_EQ(begin->data.at("shards"),
+                  nlohmann::json::array({"shard-process"}));
+        EXPECT_EQ(decision->lsn, LSN(1, 5));
+        EXPECT_EQ(decision->type, WALEntryType::COMMIT_TX);
+        EXPECT_EQ(decision->transaction_id, "process-coordinator-txn");
+        EXPECT_EQ(decision->data.at("coordinator_id"), "coord-process");
+        EXPECT_EQ(decision->data.at("phase"), "decision");
+        EXPECT_EQ(decision->data.at("decision"), "commit");
+        EXPECT_EQ(decision->data.at("commit_timestamp_ns"), 424242);
+        EXPECT_EQ(completion->lsn, LSN(1, 8));
+        EXPECT_EQ(completion->type, WALEntryType::COMMIT_TX);
+        EXPECT_EQ(completion->transaction_id, "process-coordinator-txn");
+        EXPECT_EQ(completion->data.at("coordinator_id"), "coord-process");
+        EXPECT_EQ(completion->data.at("phase"), "complete");
+        EXPECT_FALSE(coordinator_wal.read(LSN(1, 2)).has_value());
+        EXPECT_FALSE(coordinator_wal.read(LSN(1, 4)).has_value());
+        EXPECT_FALSE(coordinator_wal.read(LSN(1, 6)).has_value());
+        EXPECT_FALSE(coordinator_wal.read(LSN(1, 7)).has_value());
+        EXPECT_TRUE(coordinator_wal.hasCompleteRecoveryReplay());
+    }
+
+    {
+        WALManagerConfig participant_wal_config;
+        participant_wal_config.shared_owner = owner;
+        participant_wal_config.shared_stream_id = "participant";
+        participant_wal_config.shared_codec_id =
+            std::string(kParticipant2PCSharedWALCodec);
+        participant_wal_config.shared_shard_id = "shard-process";
+        WALManager participant_wal(
+            participant_wal_config, WALTypeDomain::PARTICIPANT_2PC);
+
+        const auto prepare = participant_wal.read(LSN(1, 4));
+        const auto intent = participant_wal.read(LSN(1, 6));
+        const auto commit = participant_wal.read(LSN(1, 7));
+        ASSERT_TRUE(prepare.has_value());
+        ASSERT_TRUE(intent.has_value());
+        ASSERT_TRUE(commit.has_value());
+        const auto history = participant_wal.readRange(LSN(1, 0));
+        ASSERT_EQ(history.size(), 3u);
+        EXPECT_EQ(history[0].lsn, LSN(1, 4));
+        EXPECT_EQ(history[1].lsn, LSN(1, 6));
+        EXPECT_EQ(history[2].lsn, LSN(1, 7));
+        EXPECT_EQ(prepare->type, WALEntryType::PREPARE_TX);
+        EXPECT_EQ(prepare->transaction_id, "process-coordinator-txn");
+        EXPECT_EQ(prepare->data.at("vote"), true);
+        EXPECT_EQ(prepare->data.at("coordinator_shard"), "coord-process");
+        EXPECT_EQ(prepare->data.at("operations"),
+                  nlohmann::json::array(
+                      {nlohmann::json{{"put", "process-key"}}}));
+        EXPECT_EQ(intent->type, WALEntryType::COMMIT_INTENT);
+        EXPECT_EQ(intent->data.at("commit_timestamp"), 424242);
+        EXPECT_EQ(commit->type, WALEntryType::COMMIT_TX);
+        EXPECT_EQ(commit->data.at("commit_timestamp"), 424242);
+        EXPECT_FALSE(participant_wal.read(LSN(1, 2)).has_value());
+        EXPECT_FALSE(participant_wal.read(LSN(1, 3)).has_value());
+        EXPECT_FALSE(participant_wal.read(LSN(1, 5)).has_value());
+        EXPECT_FALSE(participant_wal.read(LSN(1, 8)).has_value());
+        EXPECT_TRUE(participant_wal.hasCompleteRecoveryReplay());
+    }
+
+    {
+        themisdb::sharding::MetadataWALConfig metadata_config;
+        metadata_config.shared_wal_owner = owner;
+        metadata_config.shared_wal_stream_id = "metadata";
+        metadata_config.shard_id = "metadata-process";
+        metadata_config.snapshot_directory =
+            (std::filesystem::path(directory.path()) /
+             "metadata-snapshots")
+                .string();
+        metadata_config.sync_on_write = true;
+        metadata_config.wal_directory.clear();
+        themisdb::sharding::MetadataWAL metadata(metadata_config);
+        std::vector<themisdb::sharding::MetadataWALEntry> replayed;
+        ASSERT_TRUE(metadata.initialize(
+            [&replayed](const themisdb::sharding::MetadataWALEntry& entry) {
+                replayed.push_back(entry);
+            }));
+        ASSERT_EQ(replayed.size(), 1u);
+        EXPECT_EQ(replayed[0].lsn, LSN(1, 2));
+        EXPECT_EQ(
+            replayed[0].type,
+            themisdb::sharding::MetadataWALEntryType::PUT);
+        EXPECT_EQ(
+            replayed[0].partition,
+            themisdb::sharding::MetadataPartitionKey::SCHEMA);
+        EXPECT_EQ(replayed[0].key, "process-schema");
+        const auto expected_metadata_value =
+            nlohmann::json{
+                {"columns", nlohmann::json::array({"id", "name"})}};
+        EXPECT_EQ(replayed[0].value, expected_metadata_value);
+        EXPECT_EQ(replayed[0].version, 7u);
+        const auto entries = metadata.readEntries(LSN(1, 0));
+        ASSERT_EQ(entries.size(), 1u);
+        EXPECT_EQ(entries[0].lsn, replayed[0].lsn);
+        EXPECT_EQ(entries[0].type, replayed[0].type);
+        EXPECT_EQ(entries[0].timestamp, replayed[0].timestamp);
+        EXPECT_EQ(entries[0].partition, replayed[0].partition);
+        EXPECT_EQ(entries[0].key, replayed[0].key);
+        EXPECT_EQ(entries[0].value, replayed[0].value);
+        EXPECT_EQ(entries[0].version, replayed[0].version);
+    }
+
+    {
+        TwoPhaseCommitCoordinator::Config coordinator_config;
+        coordinator_config.shared_wal_owner = owner;
+        coordinator_config.shared_wal_stream_id = "coordinator";
+        coordinator_config.sync_wal_writes = true;
+        TwoPhaseCommitCoordinator coordinator(
+            "coord-process", coordinator_config);
+        EXPECT_EQ(coordinator.getTransactionState("process-coordinator-txn"),
+                  CoordinatorTxnState::COMPLETED);
+        EXPECT_EQ(coordinator.getTransactionDecision("process-coordinator-txn"),
+                  true);
+        const auto recovered =
+            coordinator.getTransactionRecord("process-coordinator-txn");
+        ASSERT_TRUE(recovered.has_value());
+        EXPECT_EQ(recovered->participant_shards,
+                  std::vector<std::string>({"shard-process"}));
+        EXPECT_EQ(recovered->commit_timestamp_ns,
+                  std::optional<int64_t>{424242});
+        EXPECT_TRUE(coordinator.isReady());
+
+        TwoPhaseCommitParticipant::Config participant_config;
+        participant_config.shared_wal_owner = owner;
+        participant_config.shared_wal_stream_id = "participant";
+        participant_config.sync_wal_writes = true;
+        EpochFencingConfig fencing_config;
+        fencing_config.shard_id = "shard-process";
+        fencing_config.node_id = "coord-process";
+        fencing_config.auto_stonith = false;
+        participant_config.fencing_manager =
+            std::make_shared<EpochFencingManager>(fencing_config);
+        TwoPhaseCommitParticipant recovered_participant(
+            "shard-process", participant_config);
+        EXPECT_EQ(
+            recovered_participant.getTransactionState(
+                "process-coordinator-txn"),
+            ParticipantTxnState::COMMITTED);
+    }
+
+    owner.reset();
+    auto lock_released = WALManagerSharedOwner::open(shared_config);
+    ASSERT_TRUE(lock_released) << lock_released.error().context();
+}
+
 TEST(TwoPhaseCommitParticipantWalTimestampTest,
      SharedWalRecoversTwoStreamsAfterWindowsProcessTermination) {
     // Process-crash evidence only at ACK boundaries. This test does not cover
@@ -2392,6 +2812,17 @@ int main(int argc, char** argv) {
             std::cerr << "shared WAL process writer: "
                       << error.what() << '\n';
             return 14;
+        }
+    }
+    if (argc == 4 &&
+        std::string(argv[1]) == "--shared-coordinator-process-writer") {
+        try {
+            return runWindowsSharedCoordinatorWriter(
+                argv[2], parseWindowsHandle(argv[3]));
+        } catch (const std::exception& error) {
+            std::cerr << "shared coordinator process writer: "
+                      << error.what() << '\n';
+            return 23;
         }
     }
 #endif

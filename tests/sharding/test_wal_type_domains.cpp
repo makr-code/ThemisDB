@@ -696,7 +696,10 @@ TEST_F(WALTypeDomainTest,
          "replica-a"},
         {"metadata/a",
          std::string(themis::sharding::kMetadataSharedWALCodec),
-         "metadata-shard-a"}};
+         "metadata-shard-a"},
+        {"coordinator/a",
+         std::string(themis::sharding::kCoordinator2PCSharedWALCodec),
+         "coordinator-a"}};
 
     {
         auto owner_result = WALManagerSharedOwner::open(shared);
@@ -722,6 +725,15 @@ TEST_F(WALTypeDomainTest,
         WALManager metadata(
             metadata_config, WALTypeDomain::METADATA);
 
+        WALManagerConfig coordinator_config;
+        coordinator_config.shared_owner = owner;
+        coordinator_config.shared_stream_id = "coordinator/a";
+        coordinator_config.shared_codec_id =
+            std::string(themis::sharding::kCoordinator2PCSharedWALCodec);
+        coordinator_config.shared_shard_id = "coordinator-a";
+        WALManager coordinator(
+            coordinator_config, WALTypeDomain::COORDINATOR_2PC);
+
         WALEntry foreign_participant;
         foreign_participant.type = WALEntryType::COMMIT_TX;
         foreign_participant.data = nlohmann::json::object();
@@ -743,14 +755,25 @@ TEST_F(WALTypeDomainTest,
         EXPECT_THROW(
             participant.append(metadata_entry), std::runtime_error);
 
+        WALEntry coordinator_entry;
+        coordinator_entry.type = WALEntryType::BEGIN_TX;
+        coordinator_entry.transaction_id = "coordinator-1";
+        coordinator_entry.data = {
+            {"transaction_id", "coordinator-1"},
+            {"coordinator_id", "coordinator-a"},
+            {"shards", nlohmann::json::array({"replica-a"})}};
+        EXPECT_EQ(coordinator.append(coordinator_entry), LSN(1, 4));
+        EXPECT_THROW(
+            participant.append(coordinator_entry), std::runtime_error);
+
         participant_entry.transaction_id = "participant-2";
-        EXPECT_EQ(participant.append(participant_entry), LSN(1, 4));
+        EXPECT_EQ(participant.append(participant_entry), LSN(1, 5));
     }
 
     auto reopened_result = WALManagerSharedOwner::open(shared);
     ASSERT_TRUE(reopened_result);
     auto reopened = std::move(*reopened_result);
-    EXPECT_EQ(reopened->lastSequence(), 4u);
+    EXPECT_EQ(reopened->lastSequence(), 5u);
 
     WALManagerConfig participant_config;
     participant_config.shared_owner = reopened;
@@ -769,9 +792,19 @@ TEST_F(WALTypeDomainTest,
     metadata_config.shared_shard_id = "metadata-shard-a";
     WALManager metadata(metadata_config, WALTypeDomain::METADATA);
 
+    WALManagerConfig coordinator_config;
+    coordinator_config.shared_owner = reopened;
+    coordinator_config.shared_stream_id = "coordinator/a";
+    coordinator_config.shared_codec_id =
+        std::string(themis::sharding::kCoordinator2PCSharedWALCodec);
+    coordinator_config.shared_shard_id = "coordinator-a";
+    WALManager coordinator(
+        coordinator_config, WALTypeDomain::COORDINATOR_2PC);
+
     EXPECT_EQ(participant.read(LSN(1, 2))->transaction_id, "participant-1");
     EXPECT_FALSE(participant.read(LSN(1, 3)).has_value());
-    EXPECT_EQ(participant.read(LSN(1, 4))->transaction_id, "participant-2");
+    EXPECT_FALSE(participant.read(LSN(1, 4)).has_value());
+    EXPECT_EQ(participant.read(LSN(1, 5))->transaction_id, "participant-2");
     EXPECT_FALSE(metadata.read(LSN(1, 2)).has_value());
     ASSERT_TRUE(metadata.read(LSN(1, 3)).has_value());
     EXPECT_EQ(metadata.read(LSN(1, 3))->data.at("key"), "catalog");
@@ -779,6 +812,12 @@ TEST_F(WALTypeDomainTest,
         metadata.read(LSN(1, 3))->data.contains("shard_id"));
     EXPECT_EQ(
         metadata.readCompleteHistory().front().lsn, LSN(1, 3));
+    EXPECT_FALSE(coordinator.read(LSN(1, 3)).has_value());
+    ASSERT_TRUE(coordinator.read(LSN(1, 4)).has_value());
+    EXPECT_EQ(
+        coordinator.read(LSN(1, 4))->data.at("coordinator_id"),
+        "coordinator-a");
+    EXPECT_FALSE(coordinator.read(LSN(1, 5)).has_value());
 }
 
 TEST_F(WALTypeDomainTest,

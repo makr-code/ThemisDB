@@ -511,10 +511,15 @@ acceptance.
   above and the existing [CDC authorization task](ROADMAP.md#in-progress).
   Changefeed GET/SSE/ACK
   also do not establish tenant-scoped delivery or consumer ownership.
-  The fallback keep-alive SSE handler buffers its response and does not replay
-  `from_seq` before subscribing to live events. These are current limitations,
-  not intended guarantees; see [architecture](ARCHITECTURE.md) and
-  [roadmap](ROADMAP.md).
+  The `THEMIS_ENABLE_SSE` keep-alive path buffers `handleStreamSse` output in a
+  local `std::ostringstream` and returns a complete `string_body`; the default
+  in-tree path sends neither events nor heartbeats to the client until its
+  bounded `max_seconds` window completes (30 seconds by default, clamped to
+  1..60). Its 1,000-event queue bound covers pending callbacks only, not the
+  delivered-event vector or total serialized response bytes. It also does not
+  replay `from_seq` before subscribing to future events. These are current
+  limitations, not intended guarantees; see the CDC
+  [architecture](../cdc/ARCHITECTURE.md) and [roadmap](../cdc/ROADMAP.md).
 - Legacy 19/19 evidence, where encountered, is a prior diagnostic snapshot
   only. It does not validate this branch or establish MCP/TLS production
   readiness.

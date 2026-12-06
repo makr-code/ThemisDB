@@ -557,6 +557,9 @@ TEST_F(ShardArtifactFragmentStoreTest, CatalogTimestampCannotBeRefreshedByReplay
                             "artifact-old", 950), WriteMode::CreateIfAbsentWithNewFragment}};
     EXPECT_EQ(fragment_store->putBatch(
                   "principal-a", "shard-1", fragments, replay_extra),
+              ShardArtifactFragmentStore::PutResult::Conflict);
+    EXPECT_EQ(fragment_store->putBatch(
+                  "principal-a", "shard-1", fragments, first_extra),
               ShardArtifactFragmentStore::PutResult::Unchanged);
     const auto page = fragment_store->listTensorArtifacts(
         "principal-a", "tenant-a", "shard-1", 1000, 100, 10, {});

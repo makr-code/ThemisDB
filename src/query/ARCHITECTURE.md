@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-06"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -17,6 +17,7 @@ Canonical_References:
   - "../../include/query/aql_runner.h"
   - "../../include/query/query_engine.h"
   - "../../include/query/query_optimizer.h"
+  - "../../include/query/query_cache_manager.h"
   - "../../include/query/request_context.h"
   - "../../include/query/query_resource_limits.h"
   - "../../include/query/mutation_execution_plan.h"
@@ -38,6 +39,11 @@ Canonical_References:
   - "aql_mutation_translator.cpp"
   - "mutation_executor.cpp"
   - "query_engine.cpp"
+  - "query_cache_manager.cpp"
+  - "../cache/ARCHITECTURE.md"
+  - "../server/http_server.cpp"
+  - "../../tests/query/CMakeLists.txt"
+  - "../../tests/query/test_query_cache_manager.cpp"
   - "query_federation.cpp"
   - "continuous_query_engine.cpp"
   - "parallel_executor.cpp"
@@ -147,6 +153,19 @@ the HTTP AQL ingress and its table-resource authorization remain server-owned.
 | Caches and federation | [`QueryCache`](../../include/query/query_cache.h), [`QueryFederation`](../../include/query/query_federation.h) | Cache eligible query work and route federated work through the shard-router interface. |
 
 These are representative interfaces, not an exhaustive listing of query functions and specialized operators.
+
+### Query-result cache provider / consumer boundary
+
+`QueryCacheManager` composes `QueryCache` or `AdaptiveQueryCache` when its
+configuration enables caching, but no production construction or query
+execution call site for the manager was found in the inspected source. The
+query-local manager test is discovered by the `test_query_*.cpp` auto-focused
+registration in `tests/query/CMakeLists.txt`; registration and unit behavior
+do not establish production wiring. The `HttpServer` cache-admin handler owns
+a separate adaptive instance, so its routes cannot be treated as controls for
+query results. Query plan-cache work is a distinct path and is not evidence
+that result caching is active. The query and cache roadmaps track the ownership,
+injection, tenant and invalidation decision.
 
 The internal RAG materialization bridge resolves only typed ContentManager
 `content_chunk` references: it reads the exact `chunk:<id>` RocksDB key and

@@ -343,17 +343,18 @@ does not cause a timeout-based local ABORT. Full DIS-06 crash/transport/release
 acceptance remains open. CrossShard constructs an internal canonical coordinator;
 no broader external-caller migration or API removal is claimed.
 
-### Bounded participant shared-WAL ownership
+### Bounded caller-owned shared-WAL pilot
 
 `WALManagerSharedOwner` is the sole owner of one shared directory's
-`WALStorage`; participant `WALManager` instances are stream consumers, not
-additional file owners. Shared mode is opt-in and is limited to
-`PARTICIPANT_2PC`. The owner is constructed from the complete stream/codec
+`WALStorage`; participant, metadata and coordinator consumers do not open
+additional physical files. Shared mode is opt-in and only accepts the closed
+codec/domain matrix for `PARTICIPANT_2PC`, `METADATA` and `COORDINATOR_2PC`.
+The owner is constructed from the complete stream/codec
 registration set, strictly replays and validates every physical record, then
 allows consumers to project only their registered stream from the recovered
 cache. Physical sequence 1 is a single, bounded, checksummed manifest that
 persists the complete stream/codec/shard binding even when a stream has no
-participant records, preventing later empty-stream reuse. The manifest is
+records, preventing later empty-stream reuse. The manifest is
 explicitly flushed before owner publication independently of append fsync
 policy.
 Every data envelope repeats that shard identity and is checked at append and
@@ -365,6 +366,21 @@ LSN is authoritative. Live cache limits are checked before I/O with the same
 record/byte bounds used by recovery. Append serialization and fail-closed
 state live in the owner, while each participant keeps its existing domain/state
 validation.
+
+`TwoPhaseCommitCoordinator::Config` can opt into a registered
+`themis.2pc-coordinator/v1` stream; the manifest shard binding must match the
+coordinator ID, and a shared owner cannot be combined with a dedicated WAL
+directory. Coordinator decision state is validated before append and during
+strict full-owner replay, so immutable decisions and timestamp constraints are
+preserved while physical records from other streams are interleaved. This is
+dependency injection by the caller, not production replica startup wiring.
+The existing coordinator recovery adapter and participant/metadata facades
+remain separate consumers with their own protocol contracts.
+Windows Release evidence from 2026-12-06 is limited to the passing
+`TwoPhaseCommitFocusedTests` CTest (35.92 s): the coordinator cases used real
+files for strict close/reopen, proved isolated opposite decisions for the same
+transaction ID, and rejected duplicate consumers plus contradictory or
+wrong-identity records before physical append.
 
 An incomplete identity, unknown stream, codec mismatch, old unmarked
 WAL-record payload, callback/application recovery failure, uncertain

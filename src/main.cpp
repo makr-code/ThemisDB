@@ -203,10 +203,11 @@ int main(int argc, char* argv[]) {
                     !cfg.client_key_pem.empty())
                 {
                     mtls_cfg = std::move(cfg);
-                    THEMIS_INFO("W10-A: mTLS credentials loaded from environment variables");
+                    THEMIS_INFO("W10-A: mTLS configuration retained for a future "
+                                "participant RPC transport; current callbacks remain fail-closed");
                 }
-                // else: mtls_cfg stays nullopt → adapters fail closed unless an
-                // explicit test override is configured via MtlsConfig.allow_insecure
+                // else: mtls_cfg stays nullopt. The adapters remain fail-closed;
+                // allow_insecure cannot activate a participant RPC today.
             }
 
             themis::transaction::DistributedTransactionManager::setRpcPhase1Fn(
@@ -217,13 +218,10 @@ int main(int argc, char* argv[]) {
                 themis::transaction::GrpcRpcPhase2Adapter::make(
                     node_addresses, commit_timeout, mtls_cfg));
 
-            THEMIS_INFO("W9-9: gRPC RPC bridges installed for distributed 2PC/3PC "
-                        "(node_count={}, prepare_timeout={}ms, commit_timeout={}ms, "
-                        "mtls={})",
-                        node_addresses.size(),
-                        prepare_timeout.count(),
-                        commit_timeout.count(),
-                        mtls_cfg.has_value() ? "enabled" : "fail-closed");
+            THEMIS_WARN("W9-9: distributed 2PC/3PC gRPC callbacks configured in "
+                        "fail-closed mode; no functional PREPARE/decision RPC is "
+                        "available (node_count={})",
+                        node_addresses.size());
         }
         // ────────────────────────────────────────────────────────────────────
         

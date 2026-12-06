@@ -1365,6 +1365,31 @@ TEST(ShardFragmentGrpc, StoredProjectionFlowsThroughMtlsAndManifestBoundPlanner)
                 principal, tenant, shard, now_unix_ms, max_age_ms,
                 page_size, after_artifact_id);
         };
+    const int occupied_fd = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    ASSERT_GE(occupied_fd, 0);
+    sockaddr_in occupied_addr{};
+    occupied_addr.sin_family = AF_INET;
+    occupied_addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    occupied_addr.sin_port =
+        htons(static_cast<uint16_t>(std::stoi(config.listen_address.substr(
+            config.listen_address.rfind(':') + 1))));
+    ASSERT_EQ(::bind(occupied_fd,
+                     reinterpret_cast<const sockaddr*>(&occupied_addr),
+                     sizeof(occupied_addr)),
+              0);
+    ASSERT_EQ(::listen(occupied_fd, 1), 0);
+    ShardRPCServer bind_failure_server(config);
+    EXPECT_FALSE(bind_failure_server.start());
+    EXPECT_EQ(::close(occupied_fd), 0);
+    const auto retained_manifest =
+        publisher->load("principal-a", manifest.artifact_id());
+    ASSERT_TRUE(retained_manifest);
+    EXPECT_EQ(retained_manifest->artifact_id(), manifest.artifact_id());
+    const auto retained_payload = store->read(
+        "principal-a", "shard-a", manifest.artifact_id(),
+        themis::sharding::ShardArtifactFragmentStore::kDefaultMaxFragmentBytes);
+    ASSERT_TRUE(retained_payload);
+    EXPECT_FALSE(retained_payload->bytes.empty());
     ShardRPCServer server(config);
     ASSERT_TRUE(server.start());
     const auto client_config =

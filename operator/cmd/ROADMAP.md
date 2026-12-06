@@ -57,6 +57,10 @@ This operator gap is `WR-16` in the cross-module
   (OPERATOR-CONFIG-01)** (Target: v2.5.0). Either mount and consume the
   ConfigMap through the server contract or stop publishing it. Define precedence
   against `THEMISDB_*` environment variables and CLI/config-file settings.
+  The comment above `reconcileReplicationConfigMap` currently claims the Pods
+  mount the ConfigMap, while the StatefulSet builder declares only the data
+  PVC mount; correct this source/documentation mismatch as part of the chosen
+  contract rather than treating the comment as wiring evidence.
 
 ## Implementation Phases
 

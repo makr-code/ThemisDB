@@ -1,4 +1,26 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-05-04"
+Last Updated: "2026-12-06"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "unknown"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Scraper Plugin – Future Enhancements
+
+> **Source/build boundary:** The proposals below apply to the alternate
+> `plugins/scraper` source tree; they do not establish current capabilities or
+> commitments for the canonical root module. Root product behavior and
+> accepted work are tracked in the
+> [canonical architecture](../../src/scraper/ARCHITECTURE.md) and
+> [roadmap](../../src/scraper/ROADMAP.md). The alternate target's standalone
+> support and source ownership remain unresolved.
 
 ## Scope
 

@@ -99,12 +99,34 @@ roadmap until executed host evidence exists.
     work remain open. Filesystems without the required native lock semantics
     are unsupported for this ownership contract.
   - **Bounded consumer pilot:** the sharding
-    `WALManagerSharedOwner` now permits multiple explicitly registered 2PC
-    participant streams to lease one physical `WALStorage` object. This does
+    `WALManagerSharedOwner` now permits explicitly registered 2PC participant,
+    metadata and canonical coordinator streams to lease one physical
+    `WALStorage` object. This does
     not weaken the lock: a second physical owner for the directory is still
     rejected. The pilot rejects unmarked/unknown-stream records and disables
     retention/checkpoint/truncation; it is source coverage, not WAL-U1 closure
-    or cross-module migration evidence.
+    or cross-module migration evidence. On 2026-12-06 the Windows Release
+    `TwoPhaseCommitFocusedTests` CTest passed (35.92 s), including real-file
+    coordinator close/reopen, stream isolation and pre-I/O rejection of
+    contradictory decisions and bound-identity mismatches. The same day's
+    `TwoPhaseCommitParticipantWalTests` passed 1/1 in 3.17 seconds, and its
+    mixed-domain process case passed five direct repetitions. A Windows child
+    used one owner for all three registered domains: metadata sequence 2,
+    participant 4/6/7 (PREPARE/COMMIT_INTENT/COMMIT), and coordinator 3/5/8
+    (BEGIN/decision/completion). The production metadata facade and a real
+    `TwoPhaseCommitParticipant` ran under the actual coordinator. After the
+    synchronous completion ACK, the live child held the exclusive lock and
+    was hard-terminated without unwind; strict parent reopen recovered the
+    exact record and semantic states, including participant `COMMITTED` and
+    coordinator `COMPLETED` with timestamp 424242. The mixed-domain child and
+    parent assert recovery across at least two segments using a 512-byte
+    rotation threshold. This is not evidence for process interruption inside
+    append/flush or during rotation, quorum, production startup, DB apply, or
+    power loss. Separate Windows test-hook cases inject a
+    post-header write failure and a data-record flush error; strict reopen
+    verifies rollback of the incomplete frame and recovery of a complete but
+    unconfirmed frame, respectively. These do not simulate process termination
+    during a syscall or power loss.
   - The ownership lock protects only cooperative writers that contain this
     contract. Older binaries do not know or observe `.themis-wal.lock`; mixed
     old/new operation therefore requires external writer fencing and an

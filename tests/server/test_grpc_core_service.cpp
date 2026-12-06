@@ -35,13 +35,17 @@
  *  GCS-27 — BatchDelete removes all specified keys
  *  GCS-28 — ExecuteAQL returns UNIMPLEMENTED when no engine wired
  *  GCS-29 — GetStatus returns uptime_seconds >= 0 and version non-empty
+ *  GCS-30 — Ordinary BeginTransaction succeeds against a live manager
+ *  GCS-31 — Reserved option 2pc_prepare is rejected before allocation
+ *  GCS-32 — Reserved option 2pc_txn_id is rejected before allocation
+ *  GCS-33 — Reserved option 2pc_coordinator is rejected before allocation
  *
  * QRY-07 coverage:
  * core gRPC AQL cancellation/deadline propagation, late-result discard, and
  * streaming cleanup are exercised by GrpcCoreServiceCancellation tests.
  *
  * Tests GCS-01..GCS-16 compile and run in all build configurations.
- * Tests GCS-17..GCS-29 are guarded by THEMIS_HAS_CORE_GRPC.
+ * Tests GCS-17..GCS-33 are guarded by generated themis_core gRPC headers.
  *
  * @version 1.0.0
  * @note CTest labels: server grpc wave9
@@ -276,13 +280,19 @@ TEST(GrpcCoreService, AQLEngineAlias_CompilesAsIQueryEngine) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// GCS-17..GCS-29 — Full RPC tests (only when gRPC stubs present)
+// GCS-17..GCS-33 — Full RPC tests (only when gRPC stubs present)
 // ─────────────────────────────────────────────────────────────────────────────
-#if __has_include("themis_core.grpc.pb.h")
+#if !__has_include("themis_core.grpc.pb.h") || \
+    !__has_include("themis_core.pb.h")
+#  error "GrpcCoreServiceTests must be built with its isolated generated themis_core proto headers"
+#endif
 #include <grpcpp/grpcpp.h>
 #include "themis_core.grpc.pb.h"
 #include "themis_core.pb.h"
 #include "storage/rocksdb_wrapper.h"
+#include "index/secondary_index.h"
+#include "index/graph_index.h"
+#include "index/vector_index.h"
 #include "transaction/transaction_manager.h"
 
 /// Minimal in-memory mock for AQLEngine (IQueryEngine).
@@ -399,7 +409,14 @@ void waitForEngine(const std::atomic<bool>& entered) {
 class RunningCoreGrpcServer {
 public:
     explicit RunningCoreGrpcServer(std::shared_ptr<themis::IQueryEngine> engine)
-        : owner_(nullptr, nullptr, std::move(engine)) {
+        : RunningCoreGrpcServer(
+              nullptr, nullptr, std::move(engine)) {}
+
+    RunningCoreGrpcServer(
+        std::shared_ptr<themis::RocksDBWrapper> db,
+        std::shared_ptr<themis::TransactionManager> transaction_manager,
+        std::shared_ptr<themis::IQueryEngine> engine)
+        : owner_(std::move(db), std::move(transaction_manager), std::move(engine)) {
         grpc::ServerBuilder builder;
         builder.AddListeningPort("127.0.0.1:0",
                                  grpc::InsecureServerCredentials(),
@@ -488,6 +505,112 @@ protected:
     std::unique_ptr<ThemisCoreServiceImpl>  impl_;
     ThemisCoreService::Service*             svc_ = nullptr;
 };
+
+/// Adds the real manager/index stack only for transaction lifecycle RPC tests.
+class GrpcCoreTransactionServiceRPCTest : public GrpcCoreServiceRPCTest {
+protected:
+    void SetUp() override {
+        GrpcCoreServiceRPCTest::SetUp();
+        ASSERT_NE(db_, nullptr);
+
+        secondary_index_ = std::make_shared<themis::SecondaryIndexManager>(*db_);
+        graph_index_ = std::make_shared<themis::GraphIndexManager>(*db_);
+        vector_index_ = std::make_shared<themis::VectorIndexManager>(*db_);
+        txn_mgr_ = std::make_shared<themis::TransactionManager>(
+            *db_, *secondary_index_, *graph_index_, *vector_index_);
+
+        impl_.reset();
+        impl_ = std::make_unique<ThemisCoreServiceImpl>(db_, txn_mgr_, aql_);
+        svc_ = static_cast<ThemisCoreService::Service*>(impl_->getServiceInstance());
+        ASSERT_NE(svc_, nullptr);
+    }
+
+    void TearDown() override {
+        impl_.reset();
+        txn_mgr_.reset();
+        vector_index_.reset();
+        graph_index_.reset();
+        secondary_index_.reset();
+        GrpcCoreServiceRPCTest::TearDown();
+    }
+
+    std::shared_ptr<themis::SecondaryIndexManager> secondary_index_;
+    std::shared_ptr<themis::GraphIndexManager> graph_index_;
+    std::shared_ptr<themis::VectorIndexManager> vector_index_;
+    std::shared_ptr<themis::TransactionManager> txn_mgr_;
+};
+
+BeginTransactionResponse rejectReserved2pcBeginOption(
+    ThemisCoreService::Stub& stub,
+    const std::string& option,
+    themis::TransactionManager& transaction_manager) {
+    const auto before = transaction_manager.getStats();
+
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() +
+                         std::chrono::seconds{5});
+    BeginTransactionRequest request;
+    request.set_timeout_ms(30'000);
+    (*request.mutable_options())[option] = "legacy-client-value";
+    BeginTransactionResponse response;
+    const auto status = stub.BeginTransaction(&context, request, &response);
+
+    EXPECT_TRUE(status.ok());
+    EXPECT_FALSE(response.success());
+    EXPECT_EQ(response.error().code(), 400);
+    EXPECT_TRUE(response.transaction_id().empty());
+    EXPECT_NE(response.error().message().find(option), std::string::npos);
+
+    const auto after = transaction_manager.getStats();
+    EXPECT_EQ(after.total_begun, before.total_begun);
+    EXPECT_EQ(after.active_count, before.active_count);
+    return response;
+}
+
+TEST_F(GrpcCoreTransactionServiceRPCTest, BeginTransaction_OrdinaryBeginSucceeds) {
+    RunningCoreGrpcServer server(db_, txn_mgr_, aql_);
+    ASSERT_TRUE(server.ready());
+
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() +
+                         std::chrono::seconds{5});
+    BeginTransactionRequest request;
+    request.set_isolation_level(BeginTransactionRequest::READ_COMMITTED);
+    request.set_timeout_ms(30'000);
+    (*request.mutable_options())["application_tag"] = "ordinary-local-begin";
+    BeginTransactionResponse response;
+
+    const auto before = txn_mgr_->getStats();
+    const auto status = server.stub().BeginTransaction(&context, request, &response);
+
+    ASSERT_TRUE(status.ok());
+    ASSERT_TRUE(response.success());
+    ASSERT_FALSE(response.transaction_id().empty());
+    const auto transaction_id = std::stoull(response.transaction_id());
+    EXPECT_NE(txn_mgr_->getTransaction(transaction_id), nullptr);
+    const auto after = txn_mgr_->getStats();
+    EXPECT_EQ(after.total_begun, before.total_begun + 1);
+    EXPECT_EQ(after.active_count, before.active_count + 1);
+    ASSERT_TRUE(txn_mgr_->rollbackTransaction(transaction_id));
+}
+
+TEST_F(GrpcCoreTransactionServiceRPCTest, BeginTransaction_Rejects2pcPrepareBeforeOpen) {
+    RunningCoreGrpcServer server(db_, txn_mgr_, aql_);
+    ASSERT_TRUE(server.ready());
+    rejectReserved2pcBeginOption(server.stub(), "2pc_prepare", *txn_mgr_);
+}
+
+TEST_F(GrpcCoreTransactionServiceRPCTest, BeginTransaction_Rejects2pcTxnIdBeforeOpen) {
+    RunningCoreGrpcServer server(db_, txn_mgr_, aql_);
+    ASSERT_TRUE(server.ready());
+    rejectReserved2pcBeginOption(server.stub(), "2pc_txn_id", *txn_mgr_);
+}
+
+TEST_F(GrpcCoreTransactionServiceRPCTest, BeginTransaction_Rejects2pcCoordinatorBeforeOpen) {
+    RunningCoreGrpcServer server(db_, txn_mgr_, aql_);
+    ASSERT_TRUE(server.ready());
+    rejectReserved2pcBeginOption(server.stub(), "2pc_coordinator", *txn_mgr_);
+}
 
 // GCS-17 — Create with empty collection returns success=false, code=400
 TEST_F(GrpcCoreServiceRPCTest, Create_EmptyCollection_Returns400) {
@@ -800,7 +923,5 @@ TEST(GrpcCoreServiceCancellation, StreamQueryStopsBeforeWritingAfterCancellation
     EXPECT_EQ(status.error_code(), grpc::StatusCode::CANCELLED);
     EXPECT_EQ(engine->context_calls.load(), 1u);
 }
-
-#endif // THEMIS_HAS_CORE_GRPC
 
 } // namespace themis::core::test

@@ -6,7 +6,7 @@
 
 **Author:** ThemisDB Contributors<br>
 **Created:** 2026-10-31<br>
-**Last Updated:** 2026-12-01<br>
+**Last Updated:** 2026-12-06<br>
 **Status:** review
 
 **AI_Used:** true
@@ -35,6 +35,21 @@ network route.
   focused canonical-source tests assert the post-reset state and failure-safe
   initialization. Concurrent borrowed-result access still requires sanitizer
   evidence. Target: v2.5.0.
+- [ ] **P1: Establish one canonical scraper source and target owner** (Target:
+  v2.5.0). Both `src/scraper/CMakeLists.txt` and
+  `plugins/scraper/CMakeLists.txt` define a static `scraper_plugin` target from
+  different implementations. The root build adds `src/scraper` before the
+  guarded plugin compatibility entry, so root tests link the canonical target;
+  a direct configure of `plugins/scraper/CMakeLists.txt` defines the divergent
+  copy (standalone configure/build was not verified). Review bounded external
+  consumers, then retire the duplicate implementation or explicitly scope its
+  supported use without presenting it as the root production path.
+  Acceptance: one source tree owns the supported target, no two divergent
+  source lists can silently satisfy the same target name, and the focused
+  scraper CTest is shown to compile and run against that canonical target.
+  Preserve the distinct host finding: the HTTP handler remains disabled until
+  a durable metadata writer is wired. Do not add a forwarding wrapper or
+  service locator.
 
 ### v2.5.0 evidence-first hardening delivered in this change
 

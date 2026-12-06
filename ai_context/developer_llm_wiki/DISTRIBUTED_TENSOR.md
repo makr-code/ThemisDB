@@ -112,9 +112,13 @@ end-to-end service:
    entries for a 1 ms age window and one entry for 24 hours. On 2026-12-06 the
    integrated `loadRemote()` stale-rejection assertion passed 1/1 in a
    manually linked Linux gRPC executable, using a 10 ms fixture delay and a
-   1 ms maximum age. The configured Linux CMake target and CTest remain
-   unverified because fresh WSL configuration blocked on repository filesystem
-   I/O. Source mutation, partial failure, and power-loss remain unverified.
+   1 ms maximum age; the complete manually linked executable passed 14/14
+   tests including this case. A fresh modular CMake build from a local source
+   mirror then built the registered gRPC target and passed
+   `ShardTransferGrpcTests` 1/1 with strict evidence. The `/mnt/c` configure
+   attempt remains blocked on WSL filesystem I/O; the mirrored Debug/diagnostic
+   build is not production-profile evidence. Source mutation, partial failure,
+   and power-loss remain unverified.
    Snapshot loading still materializes the complete tenant set
    without byte/record bounds or cancellation; this is tracked in the tensor
    roadmap. Continuous refresh, cluster-wide revocation,
@@ -189,16 +193,19 @@ API types.
   catalog, manifest, and payload reads, including SHA-256 binding and
   wrong-shard rejection. A mismatched publisher principal/tenant configuration
   exited before listener startup and without publishing; an mTLS catalog
-  request returned zero entries at 1 ms and one at 24 hours, but integrated
-  `loadRemote()` stale rejection remains unverified; its new fixture assertion
-  has not run. A separate controlled-shutdown run is recorded above. This is
-  not production-profile or power-loss evidence. Bounded
+  request returned zero entries at 1 ms and one at 24 hours. The integrated
+  `loadRemote()` stale-rejection assertion passed in the full manual Linux
+  executable and in the fresh mirrored-source modular CMake target; its
+  registered `ShardTransferGrpcTests` CTest passed 1/1. A separate
+  controlled-shutdown run is recorded above. This is not production-profile
+  or power-loss evidence. Bounded
   tenant-scoped catalog discovery and local-publication
   freshness are source-implemented. The Linux gRPC executable passed 14/14 on
   2026-12-06 with a manual link workaround. The adapter-snapshot tensor target
   separately passed its generated Windows Debug CMake build and CTest 1/1
-  with 2/2 GoogleTests;
-  regenerated Linux gRPC target integration remains unverified.
+  with 2/2 GoogleTests. The earlier `/mnt/c` configure remains blocked on WSL
+  filesystem I/O; the mirrored Debug/diagnostic build is not production-profile
+  evidence, and monolithic source-list integration remains unverified.
   Exact source freshness, continuous refresh, and multi-shard coordination
   remain unverified. The mapping is not a `TensorNetworkStorageEngine` mapping.
   Graph-truth validation fails closed for missing, invalid, or unsupported
@@ -239,10 +246,12 @@ planning. The two focused gtests passed 2/2, the complete executable passed
 8/8, and the CTest selection passed 1/1 on 2026-11-24. This does not validate
 configured production startup.
 The updated Linux gRPC executable passed 14/14 tests on 2026-12-06 after a
-manual link workaround for the LLM-off codec symbol; its regenerated CMake
-target build and CTest run remain unverified because regeneration stalled on
-WSL filesystem I/O. The separate adapter-snapshot tensor target built and
-passed CTest 1/1 in an isolated Windows Debug modular build. See the
+manual link workaround for the LLM-off codec symbol. A fresh mirrored-source
+modular Debug/diagnostic CMake configure and target build later succeeded, and
+`ShardTransferGrpcTests` passed CTest 1/1 with strict evidence. The separate
+adapter-snapshot tensor target built and passed CTest 1/1 in an isolated
+Windows Debug modular build. The Linux monolithic source list and production
+profile remain unverified. See the
 [test evidence guide](../../src/distributed_tensor/TEST_EVIDENCE_COLLECTION.md)
 for the exact validation boundary.
 The existing `ShardTransferStoreTests` target also contains RocksDB-backed

@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -259,6 +260,8 @@ ShardArtifactFragmentStore::PutResult ShardArtifactFragmentStore::putBatch(
         }
         if (*revoked_read) {
             transaction->rollback();
+            std::fprintf(stderr, "SHARD_FRAGMENT_CONFLICT extra key=%.*s\n",
+                         static_cast<int>(key.size()), key.data());
             return PutResult::Conflict;
         }
 
@@ -281,6 +284,8 @@ ShardArtifactFragmentStore::PutResult ShardArtifactFragmentStore::putBatch(
             }
             if (*existing_payload != payload) {
                 transaction->rollback();
+                std::fprintf(stderr, "SHARD_FRAGMENT_CONFLICT payload key=%.*s\n",
+                             static_cast<int>(payload_key.size()), payload_key.data());
                 return PutResult::Conflict;
             }
         } else if (existing_payload) {
@@ -301,10 +306,10 @@ ShardArtifactFragmentStore::PutResult ShardArtifactFragmentStore::putBatch(
             transaction->rollback();
             return PutResult::StorageError;
         }
-        if (*existing &&
-            record.write_mode == ImmutableExtraRecord::WriteMode::RequireIdentical &&
-            **existing != record.value) {
+        if (*existing && **existing != record.value) {
             transaction->rollback();
+            std::fprintf(stderr, "SHARD_FRAGMENT_CONFLICT revoked key=%.*s\n",
+                         static_cast<int>(revoked_key.size()), revoked_key.data());
             return PutResult::Conflict;
         }
         if (!*existing &&

@@ -1,6 +1,29 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-04-02"
+Last Updated: "2026-12-06"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "unknown"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Scraper Plugin
 
 Agentic AI module for gap-detection-driven web scraping in ThemisDB.
+
+> **Source/build boundary:** This document describes the alternate
+> `plugins/scraper` source tree, whose CMake file defines a static
+> `scraper_plugin` target. The root build adds `src/scraper` first and skips
+> this duplicate target; this README is not authoritative for the root product
+> implementation. Standalone support has not been verified. See the canonical
+> [module README](../../src/scraper/README.md),
+> [architecture](../../src/scraper/ARCHITECTURE.md), and
+> [roadmap](../../src/scraper/ROADMAP.md).
 
 ## Overview
 
@@ -105,6 +128,13 @@ crawl_options:
   render_mode: js_rendered
   js_renderer_cmd: "node /opt/themis/scripts/renderer.js"
 ```
+
+## Installation
+
+This subtree does not define a separate install target or package contract.
+For the root product implementation, use the canonical
+[scraper module](../../src/scraper/README.md). Standalone installation of this
+alternate target has not been verified.
 
 ## Building
 

@@ -57,9 +57,14 @@ proven host composition and durable audit recovery.
   checks the manager ID then commits a separate RocksDB transaction; invalid
   IDs or lookup exceptions fall back to a direct write. `Read`, `Update`,
   `Delete` and batch methods ignore the supplied ID. Its `BeginTransaction`
-  does not consume the `2pc_prepare` option sent by
-  `GrpcRpcPhase1Adapter`, so a successful begin is not evidence that
-  participant writes were prepared. In addition, `main_server` does not
+  deliberately rejects legacy `2pc_prepare`, `2pc_txn_id`, and
+  `2pc_coordinator` options before local transaction allocation rather than
+  silently accepting unsupported PREPARE semantics. The outbound adapter no
+  longer sends that proxy request and votes ABORT because a successful begin
+  is not evidence that participant writes were prepared. ABORT also remains
+  fail-closed: the coordinator ID cannot safely be passed to
+  `RollbackTransaction`, whose
+  service expects the participant-local numeric ID. In addition, `main_server` does not
   construct/register `ThemisCoreServiceImpl`; `src/main.cpp` installs outbound
   adapters with an empty node-address map. Decide whether this is a supported
   host surface; if so, publish it explicitly and make every operation use the
@@ -579,7 +584,12 @@ proven host composition and durable audit recovery.
 > **FP confirmed closed:** `saga_orchestrator.cpp` H=10 — Kahn's algorithm cycle-return and circuit breaker FSM states are correct patterns; no unimplemented paths  
 > **FP confirmed closed:** `global_transaction_manager.cpp` H=22 — `scope_mismatch` × 1413 + `circular_lock_ordering` FPs on correct mutex usage
 
-- [x] **T1 — RPC bridge preflight** (`distributed_transaction_manager.cpp`): actual transport adapters are installed by runtime wiring; remote participants now require explicit Phase-1 and Phase-2 bridges at admission, while absent hooks fail closed. Local callback participants remain unchanged.
+- [x] **T1 — RPC bridge preflight** (`distributed_transaction_manager.cpp`):
+  remote participants now require explicit Phase-1 and Phase-2 callbacks at
+  admission, while absent hooks fail closed. This admission check does not
+  establish that an installed callback provides a functional network
+  transport; the current core-gRPC adapters deliberately reject both protocol
+  phases. Local callback participants remain unchanged.
   - Files: `src/transaction/distributed_transaction_manager.cpp`
   - Tests: remote `beginDistributed()` without either bridge throws before transaction admission.
 - [x] **T2 — Upgrade Deadlock** (`lock_manager.cpp:258-265`): two transactions both holding SHARED on key `k` call `upgradeLock(k)` → both enqueue exclusive waiter → mutual block until timeout; add mutual-upgrade cycle detection before enqueuing OR wire `DeadlockPredictor` into the upgrade-wait path — **Done 2026-08-26**
@@ -1001,46 +1011,54 @@ See [`../../ROADMAP.md`](../../ROADMAP.md) for the full Wave A → B → C → D
 
 ---
 
-## Wave 9 Block 2 — gRPC RPC Bridges for Distributed 2PC/3PC
+## Wave 9 Block 2 — gRPC RPC Bridge Safety Boundary for Distributed 2PC/3PC
 
 > Added: 2026-08-26
 
 ### Scope
 
-Wire real gRPC transport into the `DistributedTransactionManager` static
-injection points (`setRpcPhase1Fn` / `setRpcPhase2Fn`) so distributed
-transactions drive actual network calls instead of falling back to the
-in-process simulation.
+Keep the `DistributedTransactionManager` callback surface wired without
+claiming unsupported core-gRPC 2PC delivery. A functional participant protocol
+remains open work.
 
 | Item | Description | Status |
 |------|-------------|--------|
-| [x] **W9-7** | `GrpcRpcPhase1Adapter` — Phase-1 PREPARE gRPC adapter | Done 2026-08-26 |
-| [x] **W9-8** | `GrpcRpcPhase2Adapter` — Phase-2 COMMIT/ABORT gRPC adapter with 3-attempt exp-backoff | Done 2026-08-26 |
-| [x] **W9-9** | Wire adapters in DI root (`src/main.cpp`) behind `THEMIS_HAS_CORE_GRPC` guard | Done 2026-08-26 |
+| [x] **W9-7 safety** | `GrpcRpcPhase1Adapter` always votes ABORT | Revised 2026-12-06 |
+| [x] **W9-8 safety** | `GrpcRpcPhase2Adapter` rejects COMMIT and ABORT before delivery | Revised 2026-12-06 |
+| [x] **W9-9 safety** | Runtime log accurately states that configured callbacks are fail-closed | Revised 2026-12-06 |
+| [ ] **W9 E2E** | Define and implement participant PREPARE/COMMIT/ABORT RPCs (Target: v3.0.0 multi-node beta) | Open |
 
 ### Files delivered
 
 | File | Role |
 |------|------|
 | `include/transaction/grpc_rpc_adapter.h` | Public API — `GrpcRpcPhase1Adapter::make()`, `GrpcRpcPhase2Adapter::make()` |
-| `src/transaction/grpc_rpc_adapter.cpp` | Implementation; all gRPC code in `#ifdef THEMIS_HAS_CORE_GRPC` |
-| `tests/transaction/test_grpc_rpc_adapter.cpp` | 15 tests (GRPC-P1-01..05, GRPC-P2-01..05, GRPC-DTM-01..03, GRPC-CONTENTION-01, GRPC-WAL-01) |
+| `src/transaction/grpc_rpc_adapter.cpp` | Fail-closed callback implementation without a 2PC transport claim |
+| `tests/transaction/test_grpc_rpc_adapter.cpp` | Registered callback-contract and coordinator tests |
 
 ### Bridge architecture note
 
-`ThemisCoreService::BeginTransaction` (with `options["2pc_prepare"]="1"`) is
-used as a Phase-1 PREPARE proxy because the current proto schema has no
-dedicated `PrepareTransaction` RPC.  This is intentional for the W9 bridge;
-when the schema is extended a first-class `Prepare` RPC should replace it.
+`ThemisCoreService::BeginTransaction` is not a PREPARE operation: it creates a
+new local transaction ID and does not bind or prepare distributed writes.
+`RollbackTransaction` expects that local ID, not the coordinator's `dtx2pc-*`
+ID. `CommitTransaction` cannot transport the authoritative coordinator
+timestamp. The adapter therefore sends no 2PC RPC today.
 
 ### Acceptance criteria closure
 
-- [x] STUB #279 Phase-1 transport bridge — resolved; `GrpcRpcPhase1Adapter` wired
-- [x] STUB #279 Phase-2 transport bridge — resolved; `GrpcRpcPhase2Adapter` wired
-- [x] Retry-with-backoff (3 attempts: 100 ms / 200 ms / 400 ms) for Phase-2
-- [x] `THEMIS_HAS_CORE_GRPC` compile guard — non-gRPC builds compile cleanly
-- [x] Fail-closed stubs in non-gRPC path (vote ABORT / throw)
-- [x] 15 tests registered `release_critical` in `tests/transaction/CMakeLists.txt`
+- [x] PREPARE cannot produce a YES vote from ordinary transaction begin.
+- [x] COMMIT and ABORT fail closed before network delivery.
+- [x] Regular adapter target exercises configured-target PREPARE rejection and
+  coordinator-ID ABORT rejection.
+- [ ] Verified gRPC core-proto service evidence with a live
+  `TransactionManager`. Isolated module-test wiring now generates
+  `themis_core.pb.h` / `themis_core.grpc.pb.h` into the test target's own CMake
+  binary subdirectory and compiles `themis_core_grpc_service.cpp` into that
+  target without exposing those headers to production targets. GCS-30..33
+  exercise ordinary Begin plus all three reserved options over a live server.
+  Execution remains pending the user's bundled build/test run.
+- [ ] Multi-node prepare, decision, timeout, restart and durable participant
+  state evidence.
 
 ---
 
@@ -1050,9 +1068,9 @@ when the schema is extended a first-class `Prepare` RPC should replace it.
 
 ### Scope
 
-Replace the `InsecureChannelCredentials()` TODO in both adapter `make()`
-factories with real mTLS (`grpc::SslCredentials`) support; preserve an
-insecure fallback for dev/test environments.
+Retain mTLS configuration fields in the public callback-factory contract for
+a future real participant transport. The current fail-closed implementation
+does not create channels or credentials, so mTLS is not delivery evidence.
 
 | Item | Description | Status |
 |------|-------------|--------|
@@ -1060,28 +1078,31 @@ insecure fallback for dev/test environments.
 | [x] **W10-A** | `GrpcRpcPhase1Adapter::make()` accepts `std::optional<MtlsConfig>` | Done 2026-08-27 |
 | [x] **W10-A** | `GrpcRpcPhase2Adapter::make()` accepts `std::optional<MtlsConfig>` | Done 2026-08-27 |
 | [x] **W10-A** | `src/main.cpp` reads `THEMIS_GRPC_CA_CERT` / `THEMIS_GRPC_CLIENT_CERT` / `THEMIS_GRPC_CLIENT_KEY` | Done 2026-08-27 |
-| [x] **W10-A** | MTLS-01: construction with all PEM fields populated does not throw | Done 2026-08-27 |
-| [x] **W10-A** | MTLS-02: `nullopt` falls back to insecure credentials without throwing | Done 2026-08-27 |
+| [x] **W10-A contract** | Config construction accepts populated credentials without error | Revised 2026-12-06 |
+| [x] **W10-A safety** | Missing credentials cannot activate the unsupported RPC path | Revised 2026-12-06 |
 
 ### Files touched
 
 | File | Change |
 |------|--------|
 | `include/transaction/grpc_rpc_adapter.h` | `MtlsConfig` struct; `[[nodiscard]]` + optional param on `make()` |
-| `src/transaction/grpc_rpc_adapter.cpp` | `makeChannelCredentials` / `makeChannelArguments` helpers; `grpc::CreateCustomChannel` |
+| `src/transaction/grpc_rpc_adapter.cpp` | Retains the optional config in callback signatures; no channel creation |
 | `src/main.cpp` | Env-var reading block; pass `mtls_cfg` to both adapters |
 | `tests/transaction/test_grpc_rpc_adapter.cpp` | MTLS-01, MTLS-02 tests |
 
 ### Acceptance criteria closure
 
 - [x] `MtlsConfig` struct with Doxygen docs in public header
-- [x] `SslCredentials` used when all three PEM fields are non-empty
-- [x] `InsecureChannelCredentials()` fallback with `spdlog::warn` when any PEM field absent or `mtls = nullopt`
-- [x] `target_name_override` wired via `grpc::ChannelArguments::SetSslTargetNameOverride`
-- [x] No raw `new`/`delete`; `grpc::SslCredentialsOptions` used directly
+- [ ] Real channel credential construction and certificate validation
+  (requires an implemented participant transport and transport integration
+  tests)
+- [x] Neither missing nor explicit insecure configuration bypasses fail-closed
+  PREPARE/decision rejection
+- [x] No raw `new`/`delete` introduced in the retained callback contract
 - [x] `make()` marked `[[nodiscard]]`
 - [x] `THEMIS_GRPC_CA_CERT`, `THEMIS_GRPC_CLIENT_CERT`, `THEMIS_GRPC_CLIENT_KEY` env vars read in `src/main.cpp`
-- [x] 2 new tests (MTLS-01, MTLS-02) in `tests/transaction/test_grpc_rpc_adapter.cpp`
+- [x] Regular adapter target covers `MtlsConfig` construction and fail-closed
+  invocation without claiming channel creation.
 
 ---
 

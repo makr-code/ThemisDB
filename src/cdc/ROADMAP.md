@@ -53,6 +53,14 @@ The maturity gap is primarily consistency across process failure, source integra
   the default path does not drain that manager buffer before unregistering the
   connection. This is redundant feed I/O and discarded buffered work, not
   duplicate client delivery; it is source-derived and not benchmarked.
+  The in-tree route returns `http::response<http::string_body>` after writing
+  into a local `std::ostringstream`; the default keep-alive path therefore
+  withholds events and heartbeats until `max_seconds` completes (30 seconds by
+  default, clamped to 1..60), rather than streaming them to the client. The
+  1,000-event queue cap covers only undrained callbacks: `delivered_events_`
+  and the serialized response body have no total event/byte bound and grow
+  across the response window. Memory use under high event rates, large payloads
+  or concurrent connections has not been measured.
   Queue overflow, disconnect, redelivery and acknowledged progress must produce
   explicit gap/drop/redelivery outcomes rather than appearing as a normal
   completed stream.
@@ -62,9 +70,14 @@ The maturity gap is primarily consistency across process failure, source integra
   ACK timeout, process restart and concurrent callbacks cannot expose an
   unverified cursor as complete. Give each connection one authoritative
   polling/delivery owner and verify cleanup leaves no unused poller or buffer.
-  Add real HTTP/TCP or focused transport tests for backlog, live handoff,
-  overflow, heartbeat and teardown; retain logs or artifacts for the exact
-  test profile.
+  Add real HTTP/TCP tests proving the first event and heartbeat reach the client
+  before the response window ends, or explicitly define the endpoint as batch
+  delivery instead of live SSE. Enforce total per-response and aggregate byte
+  budgets that include queued events, delivered-event tracking and serialized
+  output; test the exact limit and limit-plus-one with large payloads and
+  concurrent connections. Cover backlog, live handoff, overflow, disconnect,
+  heartbeat and teardown, and retain logs or artifacts for the exact test
+  profile.
 
 - [ ] **P0: Bind CDC HTTP/SSE/WebSocket identity to tenant and consumer**
   (Target: v2.5.0). Inspect `ChangefeedApiHandler`, `CdcWebSocketHandler`,
@@ -295,6 +308,25 @@ The maturity gap is primarily consistency across process failure, source integra
   failure, non-owned partition, out-of-range ACK, backpressure, reconnect and
   restart using `tests/cdc/test_cdc_ws_handler.cpp` plus actual enabled
   HTTP/TLS transport dispatch.
+- [ ] **P1: Return explicit completion for cross-collection aggregation**
+  (Target: v2.5.0). `CrossCollectionStream::listEvents` skips per-collection
+  exceptions and returns remaining events without a partial-result status;
+  `getHighWatermark` ignores failed collection reads and can return a value
+  from only a subset of requested collections. The merged limit is applied
+  after collection-level reads, and the class has no status-bearing cursor or
+  acknowledged cross-collection checkpoint. Existing unit tests cover merge,
+  filtering, independent cursors and limits, but not injected read failures,
+  mixed-success/high-watermark behavior or host wiring.
+  Acceptance: add a typed completion result or explicit status/failed-collection
+  metadata while retaining direct collection APIs. Callers must not present
+  partial events or a partial watermark as complete; define an exact default
+  for non-readable collections (fail closed for replay, or explicitly
+  incomplete). Bound per-collection fetches and the merged result, and test
+  injected collection failure, removal during merge, limit-plus-one,
+  timestamp ties, cursor jumps and repeated/failed read recovery. Add a
+  production caller or document the helper as embedding-only
+  (`src/cdc/cross_collection_stream.cpp:133-245`;
+  `tests/cdc/test_cdc_cross_collection_stream.cpp:174-393`).
 - [ ] **P1: Wire Kafka transport and define delivery/restart checkpoint**
   (Target: v2.5.0). No production construction/start/stop caller for
   `KafkaCDCProducer` was found under `src/`; build-flag and class presence do
