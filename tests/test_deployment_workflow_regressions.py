@@ -522,6 +522,8 @@ class DeploymentWorkflowTests(unittest.TestCase):
         self.assertIn("command -v light", validation)
         self.assertIn('echo "::error::CPack WiX generator failed."', validation)
         self.assertIn("Selected WiX generator did not produce an MSI package", validation)
+        self.assertNotIn("MSI generator skipped", validation)
+        self.assertNotIn("CPack generator WIX failed - continuing", validation)
 
         cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
         self.assertRegex(
