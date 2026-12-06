@@ -287,6 +287,13 @@ class ShardingWalTranslationUnitTests(unittest.TestCase):
             "[[nodiscard]] bool decodeSharedManifest(",
             "[[nodiscard]] std::string encodeSharedEnvelope(",
         ]
+        for definition in definitions:
+            with self.subTest(definition=definition):
+                self.assertEqual(
+                    source.count(definition),
+                    1,
+                    "shared WAL helper definitions must be unique",
+                )
         positions = [source.index(definition) for definition in definitions]
         self.assertEqual(
             positions,
