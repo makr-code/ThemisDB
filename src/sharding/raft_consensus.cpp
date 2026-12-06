@@ -1111,7 +1111,7 @@ bool RaftConsensus::installSnapshotIfRequired(const std::string& node_id,
         match_index = replica->second.match_index;
         callback = snapshot_install_callback_;
     }
-    if (next_index > snapshot_index || match_index >= snapshot_index) {
+    if (next_index > snapshot_index && match_index >= snapshot_index) {
         return true;
     }
     if (!callback) {

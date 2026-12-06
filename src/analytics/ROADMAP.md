@@ -224,8 +224,10 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   BaseEntity fields and RocksDB restart. The store now also provides bounded,
   key-ordered tenant-scoped run listing; focused tests cover pagination,
   cross-tenant cursor rejection and all-or-nothing corruption results. The
-  focused target builds in the existing `build-msvc-windows-debug` directory,
-  but CMake Tools has not produced a current CTest result.
+  authenticated server now exposes a bounded, read-only tenant-scoped list route;
+  HTTP run creation remains unwired. The focused target builds in the existing
+  `build-msvc-windows-debug` directory, but CMake Tools has not produced a
+  current CTest result.
   The Developer LLM Wiki has no curated Analytics module page; this remains a
   documentation-sync gap and is not evidence of runtime integration.
   Authoritative dataset lineage,

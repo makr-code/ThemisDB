@@ -80,6 +80,22 @@ bool RaftShardManager::initializeShard(const std::string& shard_id,
                       local_node_id, shard_id);
         return false;
     }
+
+    if (config_.static_federation_config) {
+        if (!config_.static_federation_config->matchesShardVoters(
+                shard_id, replica_ids)) {
+            spdlog::error(
+                "Raft group {} does not match the pinned federation voter configuration",
+                shard_id);
+            return false;
+        }
+        if (replica_ids.size() > 1 && !config_.raft_peer_config_resolver) {
+            spdlog::error(
+                "Federated multi-voter Raft group {} requires verified mTLS peer configuration",
+                shard_id);
+            return false;
+        }
+    }
     
     // Check if already initialized
     if (raft_instances_.find(shard_id) != raft_instances_.end()) {

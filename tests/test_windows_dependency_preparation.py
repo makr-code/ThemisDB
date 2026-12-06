@@ -515,6 +515,10 @@ endif()
                 self.assertNotIn("test-windows-release", windows["artifact_paths"])
                 self.assertIn("cmake --install", windows["validation_command"])
                 self.assertIn("cpack --config", windows["validation_command"])
+                self.assertIn(
+                    'CPACK_COMPONENTS_ALL=runtime;tools;models',
+                    windows["validation_command"],
+                )
                 self.assertIn("validate_runtime_payload.py", windows["validation_command"])
                 for lane_id in ("linux-amd64", "linux-arm64", "macos-arm64"):
                     self.assertIn("-DTHEMIS_BUILD_TESTS=OFF", lanes[lane_id]["configure_command"])

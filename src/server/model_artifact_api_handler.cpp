@@ -1,8 +1,9 @@
 /**
  * @file model_artifact_api_handler.cpp
- * @brief Authenticated HTTP access to tenant-scoped Analytics artifact bytes and metadata.
+ * @brief Authenticated HTTP access to tenant-scoped Analytics artifacts and run metadata.
  */
 #include "server/model_artifact_api_handler.h"
+#include "training/training_interfaces.h"
 
 #include <algorithm>
 #include <charconv>
@@ -20,6 +21,8 @@ namespace themis::server {
 namespace {
 
 constexpr std::string_view kCollectionPath{"/api/v1/ml/artifacts"};
+constexpr std::string_view kTrainingRunCollectionPath{
+    "/api/v1/ml/artifacts/training-runs"};
 constexpr std::string_view kItemPathPrefix{"/api/v1/ml/artifacts/"};
 constexpr std::string_view kReadScope{"analytics:artifacts:read"};
 constexpr std::string_view kWriteScope{"analytics:artifacts:write"};
@@ -235,6 +238,19 @@ http::status aliasReadStatusToHttp(
     return http::status::internal_server_error;
 }
 
+std::optional<std::string_view> trainingRunStatusName(
+    themis::training::JobStatus status) noexcept {
+    using themis::training::JobStatus;
+    switch (status) {
+        case JobStatus::Queued: return "QUEUED";
+        case JobStatus::Running: return "RUNNING";
+        case JobStatus::Completed: return "COMPLETED";
+        case JobStatus::Failed: return "FAILED";
+        case JobStatus::Cancelled: return "CANCELLED";
+    }
+    return std::nullopt;
+}
+
 } // namespace
 
 ModelArtifactApiHandler::ModelArtifactApiHandler(
@@ -253,14 +269,17 @@ http::response<http::string_body> ModelArtifactApiHandler::handle(
     const auto target = std::string_view(req.target().data(), req.target().size());
     const auto path = pathOnly(target);
     const bool is_collection = path == kCollectionPath;
+    const bool is_training_run_collection = path == kTrainingRunCollectionPath;
     const bool is_alias = isAliasRoute(path);
-    const bool is_item = !is_alias && path.size() > kItemPathPrefix.size() &&
+    const bool is_item = !is_alias && !is_training_run_collection &&
+                         path.size() > kItemPathPrefix.size() &&
                          path.substr(0, kItemPathPrefix.size()) == kItemPathPrefix;
-    if (!is_collection && !is_item && !is_alias) {
+    if (!is_collection && !is_training_run_collection && !is_item && !is_alias) {
         return makeErrorResponse(http::status::not_found, "Artifact route not found", req);
     }
 
-    const bool is_list = is_collection && req.method() == http::verb::get;
+    const bool is_list =
+        (is_collection || is_training_run_collection) && req.method() == http::verb::get;
     const bool is_read = (is_item || is_alias) && req.method() == http::verb::get;
     const bool is_write =
         (is_item && (req.method() == http::verb::put || req.method() == http::verb::delete_)) ||
@@ -310,6 +329,40 @@ http::response<http::string_body> ModelArtifactApiHandler::handle(
                 return makeErrorResponse(http::status::bad_request, "cursor is too long", req);
             }
             cursor = cursor_it->second;
+        }
+
+        if (is_training_run_collection) {
+            auto page = store_.listTrainingRuns(tenant_id, page_size, cursor);
+            using ListStatus = themisdb::analytics::ModelArtifactStore::TrainingRunListStatus;
+            if (page.status != ListStatus::Ok) {
+                const auto status = page.status == ListStatus::InvalidInput
+                    ? http::status::bad_request
+                    : page.status == ListStatus::Corrupt
+                        ? http::status::internal_server_error
+                        : http::status::service_unavailable;
+                return makeErrorResponse(status, "Unable to list training runs", req);
+            }
+
+            json runs = json::array();
+            for (const auto& run : page.runs) {
+                const auto status = trainingRunStatusName(run.status);
+                if (!status) {
+                    return makeErrorResponse(http::status::internal_server_error,
+                        "Training run contains an unsupported status", req);
+                }
+                runs.push_back({
+                    {"run_id", run.identity.run_id},
+                    {"dataset_collection", run.dataset.collection},
+                    {"dataset_revision_ref", run.dataset.revision},
+                    {"dataset_revision_verified", false},
+                    {"status", std::string(*status)},
+                    {"created_at_unix_ms", run.created_at_unix_ms},
+                    {"updated_at_unix_ms", run.updated_at_unix_ms}
+                });
+            }
+            return makeResponse(http::status::ok,
+                json{{"runs", std::move(runs)},
+                     {"next_cursor", page.next_cursor}}.dump(), req);
         }
 
         auto page = store_.listPage(tenant_id, page_size, cursor);

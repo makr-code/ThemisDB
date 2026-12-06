@@ -507,6 +507,28 @@ class DeploymentWorkflowTests(unittest.TestCase):
             "${{ matrix.build_continue_on_error || false }}",
         )
 
+    def test_windows_release_requires_successful_wix_msi(self):
+        script = step("release-build-matrix.yml", "prepare-release-matrix", "plan")["run"]
+        with tempfile.TemporaryDirectory() as temp:
+            result, values = run_bash(
+                script, Path(temp), BUILD_MATRIX="all", OS_SELECTOR="windows",
+                ARCH_SELECTOR="amd64", EDITION="community", BUILD_TYPE="Release",
+                PACKAGING="auto", DISTRIBUTION="all", RUN_NUMBER="123",
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        windows = json.loads(values["matrix"])["include"][0]
+        validation = windows["validation_command"]
+        self.assertIn("command -v candle", validation)
+        self.assertIn("command -v light", validation)
+        self.assertIn('echo "::error::CPack WiX generator failed."', validation)
+        self.assertIn("Selected WiX generator did not produce an MSI package", validation)
+
+        cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertRegex(
+            cmake,
+            r"set\(CPACK_COMPONENTS_ALL\s+runtime\s+tools\s+models\s*\)",
+        )
+
     def test_invalid_release_matrix_selectors_fail_before_lane_planning(self):
         script = step("release-build-matrix.yml", "prepare-release-matrix", "plan")["run"]
         common_environment = {

@@ -11,19 +11,93 @@
 
 #include "cdc/delivery_tracker.h"
 #include "utils/logger.h"
+#include <rocksdb/db.h>
+#include <rocksdb/utilities/transaction_db.h>
+#include <charconv>
+#include <limits>
 
 namespace themis {
 namespace cdc {
 
 DeliveryTracker::DeliveryTracker(DeliveryTrackerConfig config,
-                                 RedeliveryCallback callback)
+                                 RedeliveryCallback callback,
+                                 rocksdb::TransactionDB* storage_db)
     : config_(std::move(config))
     , redelivery_callback_(std::move(callback))
+    , storage_db_(storage_db)
 {
 }
 
 DeliveryTracker::~DeliveryTracker() {
     stop();
+}
+
+std::string DeliveryTracker::ackKey(const std::string& consumer_id) const {
+    std::string key = "cdc_delivery_ack:v1:";
+    key += std::to_string(consumer_id.size());
+    key += ':';
+    key += consumer_id;
+    return key;
+}
+
+uint64_t DeliveryTracker::loadAcknowledgedUpTo(
+    const std::string& consumer_id) const {
+    if (!storage_db_) {
+        return 0;
+    }
+
+    std::string value;
+    const rocksdb::Status status =
+        storage_db_->Get(rocksdb::ReadOptions{}, ackKey(consumer_id), &value);
+    if (status.IsNotFound()) {
+        return 0;
+    }
+    if (!status.ok()) {
+        throw std::runtime_error(
+            "failed to read durable CDC consumer ACK: " + status.ToString());
+    }
+    if (value.empty()) {
+        throw std::runtime_error("empty durable CDC consumer ACK");
+    }
+
+    uint64_t sequence = 0;
+    const auto result = std::from_chars(
+        value.data(), value.data() + value.size(), sequence);
+    if (result.ec != std::errc{} ||
+        result.ptr != value.data() + value.size() ||
+        sequence == std::numeric_limits<uint64_t>::max()) {
+        throw std::runtime_error("malformed durable CDC consumer ACK");
+    }
+    return sequence;
+}
+
+bool DeliveryTracker::persistAcknowledgedUpTo(
+    const std::string& consumer_id, uint64_t sequence) {
+    if (!storage_db_) {
+        return true;
+    }
+
+    rocksdb::WriteOptions write_options;
+    write_options.sync = true;
+    write_options.disableWAL = false;
+    const rocksdb::Status status = storage_db_->Put(
+        write_options, ackKey(consumer_id), std::to_string(sequence));
+    if (!status.ok()) {
+        THEMIS_ERROR("DeliveryTracker: failed to persist ACK consumer={} sequence={} status={}",
+                     consumer_id, sequence, status.ToString());
+        return false;
+    }
+    return true;
+}
+
+uint64_t DeliveryTracker::getAcknowledgedUpTo(
+    const std::string& consumer_id) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto it = consumers_.find(consumer_id);
+    if (it != consumers_.end()) {
+        return it->second.acknowledged_up_to;
+    }
+    return loadAcknowledgedUpTo(consumer_id);
 }
 
 /**
@@ -76,26 +150,48 @@ bool DeliveryTracker::trackDelivery(const std::string& consumer_id,
     std::lock_guard<std::mutex> lock(mutex_);
 
     ConsumerState& state = consumers_[consumer_id];
+    if (state.acknowledged_up_to == 0) {
+        try {
+            state.acknowledged_up_to =
+                loadAcknowledgedUpTo(consumer_id);
+        } catch (const std::exception& e) {
+            THEMIS_ERROR("DeliveryTracker: cannot load durable ACK for consumer '{}': {}",
+                         consumer_id, e.what());
+            return false;
+        }
+    }
 
-    // Check pending limit before adding
+    size_t new_pending = 0;
+    for (const auto& ev : events) {
+        if (ev.sequence <= state.acknowledged_up_to ||
+            state.pending.count(ev.sequence) != 0) {
+            continue;
+        }
+        ++new_pending;
+    }
+
     if (config_.max_pending_per_consumer > 0 &&
-        state.pending.size() + events.size() > config_.max_pending_per_consumer) {
+        state.pending.size() + new_pending > config_.max_pending_per_consumer) {
         THEMIS_WARN("DeliveryTracker: consumer '{}' pending limit ({}) would be exceeded "
                     "(current={}, adding={}); rejecting delivery",
                     consumer_id, config_.max_pending_per_consumer,
-                    state.pending.size(),events.size());
+                    state.pending.size(), new_pending);
         return false;
     }
 
     auto now = std::chrono::steady_clock::now();
     for (const auto& ev : events) {
+        if (ev.sequence <= state.acknowledged_up_to ||
+            state.pending.count(ev.sequence) != 0) {
+            continue;
+        }
         PendingEvent pending;
         pending.event = ev;
         pending.delivered_at = now;
         pending.attempt = 1;
         state.pending.emplace(ev.sequence, std::move(pending));
     }
-    state.total_delivered += events.size();
+    state.total_delivered += new_pending;
 
     THEMIS_DEBUG("DeliveryTracker: tracked {} event(s) for consumer '{}' (pending={})",
                  events.size(), consumer_id,state.pending.size());
@@ -113,18 +209,37 @@ bool DeliveryTracker::acknowledge(const std::string& consumer_id, uint64_t seque
     std::lock_guard<std::mutex> lock(mutex_);
 
     auto cit = consumers_.find(consumer_id);
-    if (cit == consumers_.end()) {
+    if (cit == consumers_.end() && !storage_db_) {
         return false;
     }
 
-    ConsumerState& state = cit->second;
-    auto eit = state.pending.find(sequence);
-    if (eit == state.pending.end()) {
+    ConsumerState& state = consumers_[consumer_id];
+    if (state.acknowledged_up_to == 0) {
+        try {
+            state.acknowledged_up_to =
+                loadAcknowledgedUpTo(consumer_id);
+        } catch (...) {
+            return false;
+        }
+    }
+    if (sequence <= state.acknowledged_up_to) {
+        return true;
+    }
+    if (!persistAcknowledgedUpTo(consumer_id, sequence)) {
         return false;
     }
+    state.acknowledged_up_to = sequence;
 
-    state.pending.erase(eit);
-    state.total_acknowledged++;
+    size_t removed = 0;
+    for (auto it = state.pending.begin(); it != state.pending.end();) {
+        if (it->first <= sequence) {
+            it = state.pending.erase(it);
+            ++removed;
+        } else {
+            ++it;
+        }
+    }
+    state.total_acknowledged += removed;
 
     THEMIS_DEBUG("DeliveryTracker: consumer '{}' acknowledged sequence {} (pending={})",
                  consumer_id, sequence,state.pending.size());
@@ -142,12 +257,22 @@ size_t DeliveryTracker::acknowledgeUpTo(const std::string& consumer_id,
                                          uint64_t up_to_sequence) {
     std::lock_guard<std::mutex> lock(mutex_);
 
-    auto cit = consumers_.find(consumer_id);
-    if (cit == consumers_.end()) {
+    ConsumerState& state = consumers_[consumer_id];
+    if (state.acknowledged_up_to == 0) {
+        try {
+            state.acknowledged_up_to =
+                loadAcknowledgedUpTo(consumer_id);
+        } catch (...) {
+            return 0;
+        }
+    }
+    if (up_to_sequence <= state.acknowledged_up_to) {
         return 0;
     }
-
-    ConsumerState& state = cit->second;
+    if (!persistAcknowledgedUpTo(consumer_id, up_to_sequence)) {
+        return 0;
+    }
+    state.acknowledged_up_to = up_to_sequence;
 
     // Erase all pending events with sequence <= up_to_sequence
     size_t removed = 0;

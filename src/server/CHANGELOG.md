@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-03-12"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-05"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -25,6 +25,11 @@ The format is based on Keep a Changelog.
 ## [Unreleased]
 
 ### Added
+- Added authenticated, bounded listing of internally created Analytics
+  training-run metadata at `/api/v1/ml/artifacts/training-runs`. It is
+  tenant-scoped, uses the artifact-read scope, and reports dataset revision
+  references as unverified; no HTTP create or training-start operation is
+  provided.
 - Added authenticated HTTP alias promotion and resolution at
   `/api/v1/ml/artifacts/{kind}/{model_id}/aliases/{alias}`. Promotion requires
   an explicit expected version (or null for create-if-absent); resolution

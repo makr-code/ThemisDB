@@ -924,6 +924,7 @@ establish its registration or execution.
 - `THEMIS_TOKEN_RAG` configures a static `rag_reader` identity with only `llm` and `data:read` scopes for deployments that need a dedicated RAG caller. Its value must differ from configured admin, readonly, and analyst tokens; a collision fails server construction.
 - `THEMIS_TOKEN_RAG_TENANT` optionally binds that static RAG identity to one configured tenant. It is trusted server configuration, not a request-header value; it has no effect unless `THEMIS_TOKEN_RAG` is set. Without it, the RAG token has no tenant scope.
 - The Analytics artifact HTTP adapter exposes `GET /api/v1/ml/artifacts`,
+  `GET /api/v1/ml/artifacts/training-runs`,
   `GET|PUT|DELETE /api/v1/ml/artifacts/{kind}/{model_id}/{version}`. It
   requires `analytics:artifacts:read` for GET and
   `analytics:artifacts:write` for PUT/DELETE, derives tenant scope from the
@@ -939,6 +940,17 @@ establish its registration or execution.
   PUT reports a corrupt existing active artifact as 500 and an existing active
   artifact above the current payload limit as 413 without integrity validation;
   a different verified payload or a tombstoned identity returns 409.
+  The read-only training-run list accepts the same bounded `page_size` and
+  tenant-bound opaque `cursor` parameters and returns `runs` plus `next_cursor`.
+  Each run entry contains `run_id`, `dataset_collection`,
+  `dataset_revision_ref`, `status` (`QUEUED`, `RUNNING`, `COMPLETED`, `FAILED`
+  or `CANCELLED`), `created_at_unix_ms`, and `updated_at_unix_ms`;
+  `dataset_revision_verified` is always false because no authoritative revision
+  provider is wired. Pages use separate RocksDB snapshots, so cursor traversal
+  is not a point-in-time listing. Invalid cursors return 400, corrupt records
+  return 500, and storage failures return 503 without partial results. Run
+  records can only be created by trusted internal callers; this endpoint
+  neither creates nor starts training runs.
   `GET /api/v1/ml/artifacts/{kind}/{model_id}/aliases/{alias}` resolves the
   alias to verified binary bytes and returns the immutable target version in
   `X-Themis-Artifact-Version`. `PUT` on that route requires JSON

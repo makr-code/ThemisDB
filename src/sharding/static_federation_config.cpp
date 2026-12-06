@@ -175,12 +175,16 @@ void requireExactFields(
 }
 
 [[nodiscard]] OrderedJson toCanonicalJson(
+    const std::string& cluster_id,
+    const std::string& authority_shard_id,
     const std::vector<StaticShardVoters>& shards,
     const std::vector<BaseModelCatalogEntry>& models,
     const std::string& catalog_digest,
     const std::vector<StaticDomainOwnership>& domains) {
     OrderedJson root = OrderedJson::object();
-    root["schema_version"] = 1;
+    root["schema_version"] = 2;
+    root["cluster_id"] = cluster_id;
+    root["authority_shard_id"] = authority_shard_id;
 
     OrderedJson shard_array = OrderedJson::array();
     for (const auto& shard : shards) {
@@ -221,13 +225,19 @@ void requireExactFields(
 }  // namespace
 
 StaticFederationConfig::StaticFederationConfig(
+    std::string cluster_id,
+    std::string authority_shard_id,
+    std::vector<std::string> authority_voters,
     std::vector<StaticShardVoters> shards,
     std::vector<BaseModelCatalogEntry> base_models,
     std::string catalog_digest,
     std::vector<StaticDomainOwnership> domains,
     std::string canonical_serialization,
     std::string digest)
-    : shards_(std::move(shards)),
+    : cluster_id_(std::move(cluster_id)),
+      authority_shard_id_(std::move(authority_shard_id)),
+      authority_voters_(std::move(authority_voters)),
+      shards_(std::move(shards)),
       base_models_(std::move(base_models)),
       catalog_digest_(std::move(catalog_digest)),
       domains_(std::move(domains)),
@@ -256,12 +266,19 @@ std::string StaticFederationConfig::computeCatalogDigest(
 
 StaticFederationConfig StaticFederationConfig::fromJson(std::string_view json_text) {
     const Json root = parseStrictJson(json_text);
-    requireExactFields(root, {"schema_version", "shards", "base_model_catalog", "domains"},
+    requireExactFields(root,
+                       {"schema_version", "cluster_id", "authority_shard_id",
+                        "shards", "base_model_catalog", "domains"},
                        "configuration");
     if (!root["schema_version"].is_number_integer() ||
-        root["schema_version"] != Json(1)) {
-        throw std::invalid_argument("schema_version must be integer 1");
+        root["schema_version"] != Json(2)) {
+        throw std::invalid_argument("schema_version must be integer 2");
     }
+    const auto cluster_id = requireString(root, "cluster_id", "configuration");
+    const auto authority_shard_id =
+        requireString(root, "authority_shard_id", "configuration");
+    requireIdentifier(cluster_id, "cluster_id");
+    requireIdentifier(authority_shard_id, "authority_shard_id");
 
     if (!root["shards"].is_array() || root["shards"].empty()) {
         throw std::invalid_argument("shards must be a non-empty array");
@@ -299,6 +316,15 @@ StaticFederationConfig StaticFederationConfig::fromJson(std::string_view json_te
     std::sort(shards.begin(), shards.end(), [](const auto& lhs, const auto& rhs) {
         return lhs.shard_id < rhs.shard_id;
     });
+    const auto authority_shard = std::lower_bound(
+        shards.begin(), shards.end(), authority_shard_id,
+        [](const auto& shard, const auto& id) { return shard.shard_id < id; });
+    if (authority_shard == shards.end() ||
+        authority_shard->shard_id != authority_shard_id) {
+        throw std::invalid_argument(
+            "authority_shard_id references an unknown configured shard");
+    }
+    const auto authority_voters = authority_shard->voters;
 
     const auto& catalog_json = root["base_model_catalog"];
     requireExactFields(catalog_json, {"digest", "models"}, "base_model_catalog");
@@ -402,11 +428,41 @@ StaticFederationConfig StaticFederationConfig::fromJson(std::string_view json_te
     });
 
     const auto canonical = toCanonicalJson(
-        shards, models, actual_catalog_digest, domains).dump();
+        cluster_id, authority_shard_id, shards, models,
+        actual_catalog_digest, domains).dump();
     auto digest = sha256Hex(canonical);
     return StaticFederationConfig(
-        std::move(shards), std::move(models), actual_catalog_digest,
-        std::move(domains), canonical, std::move(digest));
+        cluster_id, authority_shard_id, authority_voters, std::move(shards),
+        std::move(models), actual_catalog_digest, std::move(domains),
+        canonical, std::move(digest));
+}
+
+bool StaticFederationConfig::matchesShardVoters(
+    std::string_view shard_id,
+    const std::vector<std::string>& configured_voters) const {
+    if (!isIdentifier(shard_id) || configured_voters.empty()) {
+        return false;
+    }
+    const auto shard = std::lower_bound(
+        shards_.begin(), shards_.end(), shard_id,
+        [](const auto& configured, const auto id) {
+            return configured.shard_id < id;
+        });
+    if (shard == shards_.end() || shard->shard_id != shard_id) {
+        return false;
+    }
+    auto normalized_voters = configured_voters;
+    for (const auto& voter : normalized_voters) {
+        if (!isIdentifier(voter)) {
+            return false;
+        }
+    }
+    std::sort(normalized_voters.begin(), normalized_voters.end());
+    if (std::adjacent_find(normalized_voters.begin(), normalized_voters.end()) !=
+        normalized_voters.end()) {
+        return false;
+    }
+    return normalized_voters == shard->voters;
 }
 
 }  // namespace themis::sharding

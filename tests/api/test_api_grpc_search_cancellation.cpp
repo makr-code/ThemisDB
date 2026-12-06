@@ -3,6 +3,7 @@
 #include "api/themisdb_grpc_service.h"
 #include "themis/base/interfaces/index_interface.h"
 #include "themis/base/interfaces/query_interface.h"
+#include "storage/rocksdb_wrapper.h"
 
 #include <grpcpp/grpcpp.h>
 #include "themisdb.grpc.pb.h"
@@ -61,6 +62,33 @@ public:
 
     mutable std::atomic<unsigned int> cooperative_search_calls{0};
     mutable std::atomic<bool> entered{false};
+};
+
+class StaticVectorIndex final : public themis::IVectorIndex {
+public:
+    [[nodiscard]] bool insert(std::string_view, const std::vector<float>&) override {
+        return true;
+    }
+
+    [[nodiscard]] bool remove(std::string_view) override { return true; }
+
+    [[nodiscard]] std::vector<themis::VectorSearchResult> search(
+        const std::vector<float>&,
+        uint32_t,
+        const themis::IExpressionEvaluator*) const override {
+        return {themis::VectorSearchResult("result", 0.25f)};
+    }
+
+    [[nodiscard]] std::vector<themis::VectorSearchResult> rangeSearch(
+        const std::vector<float>&,
+        float,
+        const themis::IExpressionEvaluator*) const override {
+        return {};
+    }
+
+    [[nodiscard]] std::string getName() const override { return "static"; }
+    [[nodiscard]] uint32_t getDimension() const override { return 1; }
+    [[nodiscard]] std::string getStatistics() const override { return "{}"; }
 };
 
 /// Query engine used to exercise the AQL stages of FullTextSearch/HybridSearch.
@@ -149,7 +177,12 @@ class RunningSearchServer {
 public:
     explicit RunningSearchServer(std::shared_ptr<CooperativeVectorIndex> index,
                                  std::shared_ptr<themis::IQueryEngine> engine = nullptr)
-        : owner_(nullptr, nullptr, std::move(engine), std::move(index)) {
+        : RunningSearchServer(std::move(index), std::move(engine), nullptr) {}
+
+    explicit RunningSearchServer(std::shared_ptr<themis::IVectorIndex> index,
+                                 std::shared_ptr<themis::IQueryEngine> engine,
+                                 std::shared_ptr<themis::RocksDBWrapper> db)
+        : owner_(std::move(db), nullptr, std::move(engine), std::move(index)) {
         grpc::ServerBuilder builder;
         builder.AddListeningPort("127.0.0.1:0",
                                  grpc::InsecureServerCredentials(),
@@ -180,6 +213,24 @@ private:
     std::shared_ptr<grpc::Channel> channel_;
     std::unique_ptr<themis::api::ThemisDBService::Stub> stub_;
 };
+
+std::filesystem::path makeSearchStoragePath() {
+    return std::filesystem::temp_directory_path() /
+        ("themis_grpc_search_resolution_" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+}
+
+std::shared_ptr<themis::RocksDBWrapper> openSearchStorage(
+    const std::filesystem::path& path) {
+    themis::RocksDBWrapper::Config config;
+    config.db_path = path.string();
+    config.enable_statistics = false;
+    auto db = std::make_shared<themis::RocksDBWrapper>(config);
+    if (!db->open()) {
+        return nullptr;
+    }
+    return db;
+}
 
 template <typename Request, typename Response, typename Rpc>
 void expectCooperativeCancellationInFlight(
@@ -213,6 +264,156 @@ void expectCooperativeCancellationInFlight(
 }
 
 } // namespace
+
+TEST(GrpcSearchDocumentResolution, ClosedStorageFailsVectorFetchDocsWithoutHits) {
+    const auto path = makeSearchStoragePath();
+    auto db = openSearchStorage(path);
+    ASSERT_NE(db, nullptr);
+    db->close();
+
+    {
+        auto index = std::make_shared<StaticVectorIndex>();
+        RunningSearchServer server(index, nullptr, db);
+        ASSERT_TRUE(server.ready());
+
+        grpc::ClientContext context;
+        themis::api::VectorSearchRequest request;
+        request.set_collection("docs");
+        request.set_fetch_docs(true);
+        setValidVector(request.mutable_query_vector());
+        themis::api::VectorSearchResponse response;
+        const auto status = server.stub().VectorSearch(&context, request, &response);
+
+        EXPECT_EQ(status.error_code(), grpc::StatusCode::INTERNAL);
+        EXPECT_NE(status.error_message().find("storage read failed"), std::string::npos);
+        EXPECT_FALSE(response.success());
+        EXPECT_EQ(response.hits_size(), 0);
+    }
+
+    std::error_code cleanup_error;
+    std::filesystem::remove_all(path, cleanup_error);
+}
+
+TEST(GrpcSearchDocumentResolution, CorruptEntityFailsVectorFetchDocsWithoutHits) {
+    const auto path = makeSearchStoragePath();
+    auto db = openSearchStorage(path);
+    ASSERT_NE(db, nullptr);
+    ASSERT_TRUE(db->put("entity:docs:result", "{"));
+
+    {
+        auto index = std::make_shared<StaticVectorIndex>();
+        RunningSearchServer server(index, nullptr, db);
+        ASSERT_TRUE(server.ready());
+
+        grpc::ClientContext context;
+        themis::api::VectorSearchRequest request;
+        request.set_collection("docs");
+        request.set_fetch_docs(true);
+        setValidVector(request.mutable_query_vector());
+        themis::api::VectorSearchResponse response;
+        const auto status = server.stub().VectorSearch(&context, request, &response);
+
+        EXPECT_EQ(status.error_code(), grpc::StatusCode::INTERNAL);
+        EXPECT_NE(status.error_message().find("entity deserialization failed"), std::string::npos);
+        EXPECT_FALSE(response.success());
+        EXPECT_EQ(response.hits_size(), 0);
+    }
+
+    db->close();
+    std::error_code cleanup_error;
+    std::filesystem::remove_all(path, cleanup_error);
+}
+
+TEST(GrpcSearchDocumentResolution, ClosedStorageFailsHybridFetchDocsWithoutHits) {
+    const auto path = makeSearchStoragePath();
+    auto db = openSearchStorage(path);
+    ASSERT_NE(db, nullptr);
+    db->close();
+
+    {
+        auto index = std::make_shared<StaticVectorIndex>();
+        RunningSearchServer server(index, nullptr, db);
+        ASSERT_TRUE(server.ready());
+
+        grpc::ClientContext context;
+        themis::api::HybridSearchRequest request;
+        request.set_collection("docs");
+        request.set_fetch_docs(true);
+        setValidVector(request.mutable_dense_vector());
+        themis::api::HybridSearchResponse response;
+        const auto status = server.stub().HybridSearch(&context, request, &response);
+
+        EXPECT_EQ(status.error_code(), grpc::StatusCode::INTERNAL);
+        EXPECT_NE(status.error_message().find("storage read failed"), std::string::npos);
+        EXPECT_FALSE(response.success());
+        EXPECT_EQ(response.hits_size(), 0);
+    }
+
+    std::error_code cleanup_error;
+    std::filesystem::remove_all(path, cleanup_error);
+}
+
+TEST(GrpcSearchDocumentResolution, MissingDocumentKeepsVectorHitWithoutBody) {
+    const auto path = makeSearchStoragePath();
+    auto db = openSearchStorage(path);
+    ASSERT_NE(db, nullptr);
+
+    {
+        auto index = std::make_shared<StaticVectorIndex>();
+        RunningSearchServer server(index, nullptr, db);
+        ASSERT_TRUE(server.ready());
+
+        grpc::ClientContext context;
+        themis::api::VectorSearchRequest request;
+        request.set_collection("docs");
+        request.set_fetch_docs(true);
+        setValidVector(request.mutable_query_vector());
+        themis::api::VectorSearchResponse response;
+        const auto status = server.stub().VectorSearch(&context, request, &response);
+
+        EXPECT_TRUE(status.ok());
+        EXPECT_TRUE(response.success());
+        ASSERT_EQ(response.hits_size(), 1);
+        EXPECT_EQ(response.hits(0).key(), "result");
+        EXPECT_TRUE(response.hits(0).document().empty());
+    }
+
+    db->close();
+    std::error_code cleanup_error;
+    std::filesystem::remove_all(path, cleanup_error);
+}
+
+TEST(GrpcSearchDocumentResolution, ClosedStorageFailsFilteredAttributeLookup) {
+    const auto path = makeSearchStoragePath();
+    auto db = openSearchStorage(path);
+    ASSERT_NE(db, nullptr);
+    db->close();
+
+    {
+        auto index = std::make_shared<StaticVectorIndex>();
+        RunningSearchServer server(index, nullptr, db);
+        ASSERT_TRUE(server.ready());
+
+        grpc::ClientContext context;
+        themis::api::FilteredVectorSearchRequest request;
+        request.set_collection("docs");
+        setValidVector(request.mutable_query_vector());
+        auto* filter = request.add_filters();
+        filter->set_field("title");
+        filter->set_operator_("eq");
+        filter->set_value("\"example\"");
+        themis::api::VectorSearchResponse response;
+        const auto status = server.stub().FilteredVectorSearch(&context, request, &response);
+
+        EXPECT_EQ(status.error_code(), grpc::StatusCode::INTERNAL);
+        EXPECT_NE(status.error_message().find("storage read failed"), std::string::npos);
+        EXPECT_FALSE(response.success());
+        EXPECT_EQ(response.hits_size(), 0);
+    }
+
+    std::error_code cleanup_error;
+    std::filesystem::remove_all(path, cleanup_error);
+}
 
 TEST(GrpcSearchCancellation, AlreadyCancelledCallsReturnCancelledForAllVectorRoutes) {
     auto index = std::make_shared<CooperativeVectorIndex>();
