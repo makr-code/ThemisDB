@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-26"
-Last Updated: "2026-12-05"
+Last Updated: "2026-12-06"
 Status: "draft"
 AI_Used: true
 AI_Models: "unknown"
@@ -13,6 +13,199 @@ Human_Author: "ThemisDB Team"
 # E2E plan: AdaLoRA training → Raft-committed shard distribution → Multi-LoRA serving
 
 Exact model backend not verifiable from final document text alone.
+
+## Execution update (2026-12-06 — snapshot term guard)
+
+Raft rejects a later snapshot boundary whose term is below the local committed
+boundary before replacing the journal or hard state. The guard checks the
+committed entry or compacted anchor, not an uncommitted suffix. It does not
+prove shared history, genesis, membership, provenance, anti-rollback or
+coordinated application snapshot activation. The Windows Debug
+`test_raft_persistence_focused` build succeeded; the focused
+`RaftPersistenceFocusedTests` CTest and the new case passed. This is local
+evidence, not a multi-process, network or crash-atomicity qualification.
+
+## Execution update (2026-12-06 — cooperative CAS range cancellation)
+
+The local range reader now accepts a stop token and monotonic deadline. It
+checks them before and after acquiring the digest lock, between scan and
+delivery chunks, and after proof construction and sink callbacks. This is
+cooperative: lock waits, I/O, proof construction and callbacks are not
+preemptible. A partially delivered range is not success; verified receive
+staging can be resumed. A hard RPC deadline and network authorization remain
+separate requirements.
+
+Focused source tests cover cancellation before reading, expiration before
+reading, interruption followed by verified receive resume, and expiration
+during the final callback. CMake Tools returned build code `-1` with empty
+output and no diagnostics for the focused target. These latest changes have
+not yet been built or executed; the preceding range-reader test pass below
+does not validate them.
+
+## Execution update (2026-12-06 — bounded local CAS ranges)
+
+The Phase A trust root and Phase C membership contract remain open; a genesis
+entry committed by caller-selected voters cannot establish its own authority.
+The independent WP-D1 local range/proof prerequisite is implemented:
+one full digest/Merkle pass per range, at most 256 chunks, at most 65,536 leaf
+digests, exact expected metadata and per-chunk re-verification before delivery.
+Tests cover odd tree widths, 256 proofs, range-to-receiver finalization,
+corruption, metadata mismatches, overflow, the leaf cap and sink failure.
+Callbacks may have received a partial range when a later failure occurs.
+The caller supplies authorization, authoritative metadata, deadlines and
+stream-completion handling; no RPC or Raft membership behavior changed.
+
+Verification: `SCCACHE_DISABLE=1 cmake --build --preset windows-debug --target
+module_llm_test_adapter_blob_store_focused --parallel 4` and `ctest --test-dir
+build-msvc-windows-debug -C Debug -R '^test_adapter_blob_store_LlmFocusedTests$'
+--output-on-failure --no-tests=error --timeout 180` passed. The first CTest run
+revealed an existing quota test used identical content for both files, so the
+second file now differs. One incremental build encountered a shared archive
+lock and the retry succeeded. This is local Windows Debug evidence, not network,
+multi-process, crash-injection or performance qualification.
+
+## Execution update (2026-12-06 — WP-D1 authorization gate)
+
+The bounded `TransferBlob` implementation was not added because the current
+authority contracts cannot prove a safe reader. `RaftConsensus` and `RaftState`
+membership is supplied at construction and is explicitly not durable committed
+membership; `RaftConfiguration` is a local helper and does not establish or
+persist committed membership. The durable manifest projection contains
+per-version `voters`, but `AdapterManifestStateMachine` validates those values
+against the pinned static federation voter list. Reading that projection is
+necessary for freshness, but does not turn its static voter snapshot into proof
+of the source group's actual committed membership. `GetLoRAManifestState` is a
+metadata-read API, not transfer authorization.
+
+There is also no committed source-to-destination grant or owner-fencing proof
+for cross-shard reads. No seed-grant protocol was introduced. A configured
+consumer relationship and `AdapterBlobStore::PublicationGrant` do not authorize
+transfer; publication grants remain local CAS retention metadata. Accordingly,
+both same-shard and cross-shard serving remain unavailable until an
+independently committed voter/reader authority can be resolved and bound to
+the authenticated mTLS node identity. The precise same-shard gap is a
+durable committed Raft membership projection distinct from caller-supplied
+initial membership and the static voter snapshot. The cross-shard gap is an
+additional committed source-to-destination grant/owner-fencing record and
+validation path.
+
+The current generic `TransferBlob`/`VerifyBlob` proto methods are unimplemented.
+They remain so; a later AdaLoRA-specific CAS contract will intentionally replace
+them without compatibility or migration behavior. `BlobChunk` is retained for
+the independent local `BlobTransferHandler` and must not be repurposed for
+AdaLoRA. A future contract remains bounded to 1 MiB Merkle chunks, at most 256
+chunks per stream, and an effective deadline capped at five minutes; it must
+validate committed version/artifact metadata, digest, format, size, range,
+proof, identity, interruption and receiver state. Client resume must preserve
+only verified staging and reject partial streams. The existing
+`fetchChunkToSink()` re-verifies the whole blob on each selected chunk, so
+transport work requires a bounded-memory range/proof path that avoids
+repeating full-file verification per chunk; see the newer local range update
+above for that separate prerequisite.
+
+This block changed documentation only; no RPC or authorization behavior is
+claimed. The Developer Wiki was not modified.
+
+## Execution update (2026-12-06 — durable blob references and startup replay)
+
+`AdapterBlobStore` now persists version references and explicit purge
+deadlines, retaining CAS blobs while active references or publication grants
+still protect them. The Raft manifest consumer rejects a retained log suffix
+that conflicts with its durable cursor, and a new manager-startup regression
+covers snapshot restoration before suffix replay. This closes local storage
+and replay-hardening work only; authenticated blob RPCs, reconciliation,
+training publication and serving remain open.
+
+Verification: the combined Windows Debug build
+`cmake --build --preset windows-debug --target module_llm_test_adapter_blob_store_focused test_raft_db_state_machine --parallel 4`
+succeeded with `SCCACHE_DISABLE=1`. `git diff --check` passed.
+`RunCtest_CMakeTools` returned a generic build error for the requested focused
+tests; `GetDiagnostics_CMakeTools` reported no diagnostics. The focused test
+executables therefore compiled, but the current changes have no test-pass
+evidence yet.
+
+The first `TransferBlob` implementation review stopped before adding RPC code:
+the existing `RaftState::getClusterMembers()` is caller-supplied membership,
+and static federation configuration explicitly does not prove committed
+membership. Seed-source authorization therefore needs a state query backed by
+the durable manifest consumer and an authenticated, explicit reader binding.
+`GetLoRAManifestState` has since been implemented as a prerequisite, but blob
+serving remains fail-closed until the transfer path and source authorization
+are implemented and verified.
+
+## Execution update (2026-12-06 — authenticated manifest-state query)
+
+Added the `GetLoRAManifestState` protobuf RPC, server handler, and mTLS client
+API. The server requires an exact certificate-to-principal/shard binding and
+configured Raft-group plus manifest-state-machine resolvers; it serves only a
+READY durable projection whose cursor and term match the local committed
+boundary, rechecks the commit index, and enforces a 16 MiB response limit and
+five-second deadline. The client verifies peer configuration, canonical JSON,
+projection shape, cursor consistency, and SHA-256. Focused gRPC tests cover
+authorized reads, wrong-group/unmapped identities, missing resolvers, stale
+cursors, malformed responses, digest mismatch, and deadline failure.
+
+This is only the metadata-query prerequisite, not `TransferBlob`. The current
+`src/main_server.cpp` tensor-fragment server composition does not configure the
+Raft or manifest resolvers, so the endpoint is not yet available in the
+production host; application wiring must supply the actual registered committed
+consumer. The gRPC integration test target is Linux-only and is absent from the
+current Windows configuration. CMake Tools returned a generic failure with no
+diagnostics; the direct `windows-debug` target build then found MSVC C2039 for
+an unsupported per-call gRPC receive-limit setter. That setter has been replaced
+with a dedicated bounded-response channel. The consolidated build
+`cmake --build --preset windows-debug --target themis_sharding test_raft_db_state_machine --parallel 4`
+passed, compiling and linking the current sharding RPC source and Raft test
+target. The focused CMake Tools test run returned a generic build error with
+no diagnostics, so no test-pass evidence is claimed. The new >4 MiB client
+response regression is in the Linux-only gRPC test target and was not run on
+Windows.
+
+## Execution update (2026-12-06 — manifest Raft apply and snapshots)
+
+The bounded WP-R2 manifest state-machine block now applies committed entries
+through the existing named `CommittedEntriesConsumer` seam. It tracks every
+committed index (including unrelated commands), durably commits the projection
+and index/term/command digest together, records deterministic transition and
+request-ID rejections, and captures/restores a checksummed named extension only
+at an exact index/term boundary. The projection validates owner/consumer role,
+base-model catalog, and static voter/config digests from an immutable pinned
+`StaticFederationConfig`. Canonical JSON duplicate-key tracking was corrected
+to scope keys to each object, so repeated field names in distinct nested or
+sibling objects remain valid while actual duplicates fail closed.
+
+Replay now checks a retained entry beyond the snapshot anchor against the
+durable cursor's index, term, and command digest before applying any suffix;
+regressions cover term and command conflicts while preserving valid replay.
+The implemented `erasure_hold` transition is owner-shard only. The consumer
+mirror specified by §3.3/WP-F3 remains open: the current command carries no
+verifiable owner-origin authority binding, so consumer-side application must
+not be inferred or enabled by this block.
+
+Wiki gap: the compiled `ai_context/developer_llm_wiki/MODULES_AND_APIS.md`
+contains no dedicated AdaLoRA/Raft-shard contract page. This execution plan and
+the source remain the evidence for this work; add curated wiki coverage after
+the D2/server wiring boundaries stabilize.
+
+This is not full AdaLoRA E2E and does not provide artifact transport,
+reconciliation, runtime serving, training, or server/RPC wiring. Bootstrap
+ownership is fixed at epoch 1; owner moves and epoch changes are unsupported.
+The static config does not prove cluster-wide owner uniqueness, so WP-F1's
+quorum-committed authority/fencing remains open. Owner uniqueness and safe
+membership changes must not be inferred from this block.
+
+Verification: with `SCCACHE_DISABLE=1`,
+`cmake --build --preset windows-debug --target test_raft_db_state_machine
+--parallel 4` succeeded. The direct GoogleTest
+`--gtest_filter=RaftDbStateMachineTest.*Manifest*` run passed 10/10, and the
+complete `test_raft_db_state_machine.exe` passed 77/77.
+`git diff --check` reported no whitespace errors. This was a Windows Debug
+build and direct GoogleTest executable run, not a CTest or multi-process/network
+qualification. These 77-test results preceded the newly added
+`ManifestRaftShardStartupRestoresSnapshotBeforeSuffixReplay` integration test.
+The later combined Debug build compiled it, but its test execution remains
+unverified; see the current execution update above.
+AI-assisted documentation update; exact model backend is not verifiable.
 
 ## Bounded removal update (2026-12-02)
 
@@ -483,7 +676,8 @@ Common fields:
   epoch, `owner_version` > `last_followed.owner_version`. The local version number equals
   `owner_version`, so `adapter_id@<owner_shard>:<version>` identifies the same digest everywhere.
 - `erasure_hold`: `versions[]`, `erasure_ticket_sha256`, `deadline_unix_s` (data, not an
-  apply-time clock input). Owner-proposed; consumers mirror it.
+  apply-time clock input). Owner-proposed; consumer mirroring is deferred to WP-F3
+  until the command carries verifiable owner-origin authority.
 - `begin_activation`: `version`, `expected_alias_generation`, `deadline_ms`. Opens a new round
   for a SUPERSEDED version (rollback). Rejected while another round is open.
 - `receipt`: `version`, `round_id`, `node_id`, `node_incarnation` (random 128-bit id per
@@ -734,21 +928,38 @@ parallel where interfaces permit.
 - [x] Codec (Target: Q1 2027): `AdapterManifestCommand` now enforces canonical
   sorted-key JSON, prefix `themisdb.lora.manifest.v1:`, a 64 KiB command cap,
   strict operation/nested-field validation, lowercase-hex digests, UUIDv4
-  request IDs and duplicate-key rejection. It does not authorize or apply
-  state; WP-R1, durable transitions, dedup and snapshots remain open.
-- [ ] Deterministic transition table from §3.2. Publish CAS against `publication_high_water`; alias CAS via `expected_alias_generation`; activation rounds. Persist the bounded, index-ordered dedup table as in §3.3 in the same state `WriteBatch` and snapshot (Target: Q1 2027)
-- [ ] Apply-time validation as in §3.3 (Target: Q1 2027):
+  request IDs and duplicate-key rejection. Object-scoped duplicate tracking
+  permits identical field names in distinct nested/sibling objects.
+- [x] Deterministic transitions from §3.2: publish/follow, alias-generation
+  CAS, activation rounds, retire/purge, owner-side erasure holds, and request-ID
+  dedup/conflict behavior are persisted with the consumer cursor. Consumer
+  mirroring of an owner hold remains open under WP-F3 pending verifiable
+  owner-origin authority.
+- [x] Apply-time validation as in §3.3:
   - receipts are checked for membership in the manifest's committed static voter snapshot, digest, round, and `(incarnation, seq)` ordering;
   - `activate` requires a latest `loaded` receipt for this round from every voter in that snapshot, plus the alias CAS;
   - otherwise the command is a recorded rejection.
-- [ ] No wall-clock reads in apply: timeout is a leader-watchdog proposal, and terminal ordering is the committed log order (§3.3) (Target: Q1 2027)
-- [ ] Persistence: RocksDB keys `lora:m:<shard>:<adapter_id>:<version>`, `lora:alias:<shard>:<adapter_id>`, `lora:round:<shard>:<adapter_id>`, `lora:rcpt:<shard>:<adapter_id>:<version>:<round>:<node>`, `lora:dedup:<shard>:<request_id>`, `lora:sm:last_applied:<shard>`. State and `last_applied` are written in one `WriteBatch` with `sync=true` (Target: Q1 2027)
+- [x] No wall-clock reads in apply: the leader watchdog represents timeout as
+  a committed abort command and terminal ordering follows log order.
+  Bootstrap owner epoch is fixed at 1; owner transfer and WP-F1 fencing remain
+  open.
+- [x] Persistence: the per-shard manifest projection and durable
+  index/term/command digest cursor are committed atomically in one durable
+  RocksDB transaction. Version state remains scoped by
+  `(tenant_id, shard_id, adapter_id)` within the projection; the physical
+  storage layout differs from the individual-key sketch above.
 - [ ] Observers: `onVersionStateChanged`, `onAliasChanged`, `onReceipt`. They are invoked after the durable write and outside locks, on an executor, never on the applier thread (Target: Q1 2027)
-- [ ] Snapshot extension `themisdb.lora.manifest-state.v1`: canonical binary/JSON with a SHA-256 checksum. Restore swaps the whole state atomically (Target: Q1 2027)
+- [x] Snapshot extension `themisdb.lora.manifest-state.v1`: checksummed
+  complete consumer projection, pinned config/shard identity, and exact
+  index/term validation; restore atomically replaces only this consumer's
+  projection and is idempotent.
 
 **WP-D1: Blob store + transfer**
 
-- [ ] File-backed `AdapterBlobStore` (Target: Q1 2027):
+- [~] File-backed `AdapterBlobStore` local primitives (Target: Q1 2027):
+  - implemented CAS streaming, Merkle chunk receive/fetch, persisted publication grants,
+    version references, and explicit purge-deadline GC; consumer integration and
+    focused test execution remain open.
   - layout `<root>/sha256/<aa>/<digest>.<ext>`, `<root>/staging/<digest>.part` + `.progress` (last verified chunk);
   - fsync of file and directory, atomic rename;
   - streaming `putFile()` and chunk-sink `fetch()` APIs; digest/Merkle computation and transfer are bounded-memory;
@@ -1337,7 +1548,8 @@ its training snapshot contained personal data. Distributing only weights does no
    - held versions cannot be (re)activated (`erasure_blocked`)
    - the orchestrator automatically starts a retrain on a snapshot taken after the erasure
    - after the retrained version is ACTIVE on owner and consumers, the held versions are retired
-     and purged. Consumers mirror retire and purge through `follow`
+     and purged. Consumer-side hold mirroring remains gated on a verifiable owner-origin
+     authority contract; consumers mirror retire and purge through `follow`
 3. `deadline_unix_s` is data for operators and audit (legal deadline), not an apply-time clock.
    Missed deadline → alert and optional operator `retire` without replacement (alias unset → 503).
 4. Prevention beats erasure: pseudonymize or exclude direct identifiers before the snapshot
@@ -1558,8 +1770,17 @@ stub #304, OCR placeholder samples.
 
 #### Step 3: Transfer and runtime (Target: Q1 2027, after 1.2)
 
-- [ ] **3.1 WP-D1** `AdapterBlobStore` (file streaming, Merkle chunks, grants, GC) + `TransferBlob`
-  + `GetLoRAManifestState` RPC (S-8). No document/JSONL/lineage RPC exists.
+- [~] **3.1 WP-D1** `AdapterBlobStore` (file streaming, Merkle chunks, grants,
+  GC) + `GetLoRAManifestState` RPC (S-8). The state-query implementation and
+  focused tests are present, but host wiring and Linux gRPC test execution
+  remain open. `TransferBlob` remains unimplemented: current caller-supplied
+  initial membership and projection voter snapshots pinned to static federation
+  do not prove actual committed membership, and no committed cross-shard
+  source/destination grant exists. No seed-grant or compatibility path is
+  allowed. Implement transport only after the committed voter authority and
+  cross-shard grant/owner-fencing models are represented and validated; also
+  provide a range-proof read that avoids full-blob verification per chunk.
+  No document/JSONL/lineage RPC exists.
 - [ ] **3.2 WP-D2** `AdapterReconciler`, `MultiLoRAAdapterRuntime`, receipts, activation driver
   (S-9).
 - Gate: 3-node in-process cluster tests: fetch resume, corrupt chunk, receipt fencing, drain.
@@ -1586,7 +1807,8 @@ stub #304, OCR placeholder samples.
   one job per `DomainKey`.
 - [ ] **6.2 WP-F2** leader-only `DomainFollower` on consumers (poll + gossip trigger), base-model
   compatibility filter, classification clearance.
-- [ ] **6.3 WP-F3** owner-local lineage index, `erasure_hold`, automatic retrain, retire/purge mirror.
+- [ ] **6.3 WP-F3** owner-local lineage index and `erasure_hold`; define and verify
+  owner-origin authority before consumer hold mirroring; automatic retrain and retire/purge mirror.
 - Gate: multi-group tests: owner down, epoch change mid-job, consumer without base model or
   clearance, erasure on the only ACTIVE version (§18.9).
 

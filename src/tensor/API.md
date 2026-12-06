@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-06"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -212,6 +212,17 @@ Contract notes:
   do not share a cross-component transaction.
 - `setAnnFrontdoor()` may run concurrently with repository reads and writes;
   operations take a shared pointer snapshot under the repository graph lock.
+- `loadAdaptersSnapshot()` reads all tenant adapter keys and bytes from one
+  backend point-in-time view, then validates and decodes the complete set.
+  Unsupported atomic snapshots, malformed keys, empty records, and invalid
+  tensor trains fail the call without returning partial results. The snapshot
+  is not a backend revision identifier; `source_snapshot_id` remains an
+  operator-supplied label.
+- The current snapshot read materializes all serialized records and all
+  decoded adapter trains before returning. It has no record/byte limit or
+  cancellation contract, so memory use grows with the complete tenant
+  population. The opt-in startup tensor-projection publisher currently calls
+  it; its `top_k` bound limits published candidates, not records read.
 - missing or malformed adapter state is treated as a fail-safe condition
 
 ### `TensorMidLayer`

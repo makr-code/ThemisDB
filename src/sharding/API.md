@@ -17,6 +17,7 @@ SOT domain: api-contract
 Canonical references: `include/sharding/sharding_api_contract.h`, `include/sharding/shard_router.h`, `include/sharding/consistent_hash.h`, `include/sharding/epoch_fencing.h`, `include/sharding/raft_consensus.h`, `include/sharding/raft_shard_manager.h`, `include/sharding/raft_state.h`, `include/sharding/raft_log.h`, `include/sharding/raft_two_phase_commit_decision_store.h`, `include/sharding/two_phase_commit_coordinator.h`, `include/sharding/two_phase_commit_participant.h`, `include/sharding/shard_rpc_client.h`, `include/sharding/shard_rpc_server.h`, `include/sharding/shard_artifact_fragment_store.h`, `include/sharding/shard_rpc_client_adapter.h`, `proto/sharding/shard_rpc.proto`, `include/sharding/distributed_transaction.h`, `include/sharding/cross_shard_transaction.h`, `include/sharding/mtls_client.h`, `include/sharding/remote_executor.h`, `include/storage/mvcc_store.h`, `include/storage/rocksdb_wrapper.h`, `src/sharding/consistent_hash.cpp`, `src/storage/mvcc_store.cpp`, `src/sharding/mtls_client.cpp`, `src/sharding/remote_executor.cpp`, `src/sharding/raft_consensus.cpp`, `src/sharding/raft_shard_manager.cpp`, `src/sharding/raft_state.cpp`, `src/sharding/raft_log.cpp`, `src/sharding/raft_two_phase_commit_decision_store.cpp`, `tests/sharding/test_dis03_routing_contract_focused.cpp`, `tests/storage/test_mvcc_range_export.cpp`, `tests/sharding/test_mtls_client_cancellation.cpp`, `tests/test_raft_persistence_focused.cpp`, `tests/test_two_phase_commit.cpp`, `src/sharding/epoch_fencing.cpp`, `src/sharding/two_phase_commit_coordinator.cpp`, `src/sharding/two_phase_commit_participant.cpp`, `src/sharding/shard_rpc_client.cpp`, `src/sharding/shard_rpc_server.cpp`, `src/sharding/shard_artifact_fragment_store.cpp`, `src/main_server.cpp`, `src/sharding/distributed_transaction.cpp`, `src/sharding/cross_shard_transaction.cpp`, `tests/test_epoch_fencing.cpp`
 Additional canonical references for DB apply: `include/sharding/raft_db_state_machine.h`, `src/sharding/raft_db_state_machine.cpp`, `tests/sharding/test_raft_db_state_machine.cpp`, `tests/sharding/CMakeLists.txt`
 Additional canonical references for membership validation: `include/sharding/raft_configuration.h`, `src/sharding/raft_configuration.cpp`, `include/sharding/raft_consensus_adapter.h`, `src/sharding/raft_consensus_adapter.cpp`, `tests/test_raft_configuration.cpp`, `tests/test_raft_consensus_adapter.cpp`
+Additional canonical references for AdaLoRA manifest RPC: `include/llm/lora_framework/adapter_manifest_state_machine.h`, `src/sharding/adapter_manifest_state_machine.cpp`, `tests/sharding/test_shard_transfer_grpc.cpp`
 Related issues: #7093, #7167
 Related milestone: DOC-WEEKLY-2026-W45
 
@@ -286,6 +287,66 @@ resolves the logical group, checks membership, and only then calls the durable
 `RaftShardManager` can construct those clients through
 `raft_peer_config_resolver` and installs vote, append, and heartbeat callbacks.
 Without that resolver, multi-node elections and proposals remain fail-closed.
+The read-only `GetLoRAManifestState` RPC requires verified mTLS, an explicit
+certificate-identity-to-principal-and-shard binding, a local Raft-group
+resolver, and a resolver for that group's registered
+`AdapterManifestStateMachine` committed-entry consumer. It serves only a READY
+projection whose durable cursor matches the local committed index and boundary
+term, rechecks the commit index before responding, and caps the projection at
+16 MiB and the deadline at five seconds. The client verifies canonical JSON,
+shard/cursor consistency, and SHA-256; this digest is transport integrity, not
+membership proof or blob-transfer authorization. The current main-server RPC
+composition does not configure these AdaLoRA resolvers, so the endpoint remains
+unavailable there until application wiring supplies the actual consumer.
+
+### AdaLoRA CAS blob transfer status
+
+The generic `TransferBlob(BlobTransferRequest) -> stream BlobChunk` and
+`VerifyBlob` declarations are not implemented by `ShardService`; calls currently
+receive gRPC `UNIMPLEMENTED`. They are not an AdaLoRA transport contract and
+must not be treated as an authorization or storage path. `BlobChunk` remains
+defined because the independent local `BlobTransferHandler` consumes that
+message; AdaLoRA transport must not route through that handler. Replacing the
+unimplemented generic RPC declarations with an AdaLoRA-specific CAS wire
+contract will be an intentional, breaking protocol change, with no legacy or
+migration path.
+
+No AdaLoRA `TransferBlob` path is enabled until source authorization can be
+proven. `RaftConsensus`/`RaftState` currently accept initial membership from
+caller configuration and document that it is not durable committed
+membership; `RaftConfiguration` does not persist or establish committed
+membership. The `AdapterManifestStateMachine` projection is committed and
+cursor-checked, but its version `voters` field is validated against pinned
+static federation configuration. That field therefore cannot independently
+prove the source group's actual committed voter set. `GetLoRAManifestState`
+authenticates a metadata reader and returns the projection; it does not grant
+blob-read authority. `AdapterBlobStore::PublicationGrant` is local retention
+metadata only and is never authorization.
+
+Consequently, neither same-shard nor cross-shard transfer is currently
+authorized: the same-shard path lacks an independently committed voter proof,
+and cross-shard transfer additionally lacks a committed source-to-destination
+grant/owner-fencing proof. There is no seed-grant protocol. Configured consumer
+shards, static federation entries, and local publication grants must not be
+used to fill either gap. Calls must remain unavailable rather than return blob
+bytes until the authority model is represented in committed state and bound to
+the authenticated mTLS node identity.
+
+The bounded transport requirement for a future implementation is CAS-only
+range streaming in exact 1 MiB Merkle chunks, at most 256 chunks per RPC stream,
+and an effective request deadline no greater than five minutes. The request
+must bind the source group, committed adapter/version, artifact digest, format,
+size, chunk geometry and requested range to the source's fresh committed
+projection. The server must reject unauthenticated or unmapped peers,
+uncommitted/stale versions, metadata mismatches, invalid or overflowing ranges,
+missing/corrupt source bytes, malformed proofs, cancellation, and deadlines;
+the client must reject inconsistent frames and partial streams. Resume may
+reuse only durable chunks already verified against the exact artifact Merkle
+root. The local `AdapterBlobStore::fetchRangeToSink()` now verifies the full
+file once per bounded range and provides individually verified Merkle proofs;
+it has no peer authorization, RPC deadline, or stream correlation. The
+transport and authority requirements above remain unimplemented.
+
 `RaftShardManager::initializeShard()` uses its `shard_id` argument as the
 logical Raft group key; the local voting member is the node ID in
 the nested `RaftConfig::node_id` field of `RaftShardManager::Config::raft_config`.
@@ -720,8 +781,9 @@ leader advances commit only after a quorum has durably acknowledged the full
 prefix through a current-term entry, so older retained entries become committed
 only as part of that verified prefix.
 Replication requests and production heartbeats resume from each follower's
-tracked `next_index`; conflicts backtrack that index and later calls retry the
-missing prefix. Each AppendEntries request is bounded to 256 entries, 1 MiB per
+tracked `next_index`; follower rejections can backtrack that index and later calls
+retry the missing prefix. Transport errors affect peer health, not log progress.
+Each AppendEntries request is bounded to 256 entries, 1 MiB per
 command and 3 MiB aggregate command payload, with the configured transport's
 bounded deadline and durable-ack contract unchanged. Multi-node proposals over
 the 1 MiB command limit are rejected before durable append, so an unsupported
@@ -733,7 +795,10 @@ the snapshot file. Concurrent streams fail with `RESOURCE_EXHAUSTED`. A success
 response is sent only after a configured installer reports success and the
 durable Raft boundary matches the requested index/term. `RaftShardManager` can
 send that snapshot automatically when tracked peer progress falls behind
-compaction, then resume AppendEntries. `ShardRPCClient::installRaftSnapshot`
+compaction, then resume AppendEntries. Heartbeats and proposals serialize
+installs to the same peer and recheck its acknowledged boundary after an
+in-flight install completes. The snapshot acknowledgement alone does not
+count toward a proposal's quorum. `ShardRPCClient::installRaftSnapshot`
 requires the sender's expected snapshot term and checks the loaded source
 boundary against it before opening the stream; the manager passes its journal
 anchor term. This C++ signature change requires callers to pass that term and
@@ -819,16 +884,31 @@ opaque bytes; the separate distributed-tensor
 accepts only its versioned adapter-similarity format and does not change the
 transport or storage contract.
 
+`ListTensorArtifacts` is an additive unary RPC for bounded catalog discovery.
+The server derives principal and tenant from the verified mTLS certificate
+binding; the requested tenant is not an authorization input. Results are
+scoped to that principal, tenant, and the exact local shard. The client checks
+peer identity, response correlation and ordering, tenant/shard identity, age
+bounds, and exclusive cursor progression. A page scans 1–100 catalog records;
+the maximum age is bounded to 365 days, and stale or durably revoked records
+are omitted. Catalog timestamps are written with the first immutable
+publication and are not refreshed by identical retries. Records created
+without catalog metadata are not discoverable. The timestamp is local
+publication age, not proof of source revision, backend snapshot consistency,
+or producer authenticity.
+
 `ShardTransferStoreTests` now includes source regressions for principal/shard
 isolation, digest verification, size bounds, immutable replay/conflict
-behavior, and database restart persistence. The Linux-only
+behavior, database restart persistence, and catalog paging/freshness/revocation.
+The Linux-only
 `ShardTransferGrpcTests` includes an additional unrun case composing the
-local publisher and RocksDB fragment reader with the mTLS adapter and a
-fixture summary.
-Production startup, automatic publishing, and gRPC-to-RocksDB runtime evidence
-remain unverified.
+local publisher and RocksDB fragment reader with the mTLS adapter, fixture
+summary, and catalog discovery. The focused Windows catalog tests passed 6/6;
+the Linux gRPC catalog build/runtime check is pending. Production startup,
+automatic publishing, and production-profile lifecycle evidence remain
+unverified.
 
-Compatibility: the protobuf addition is additive and leaves existing RPCs
+Compatibility: the protobuf additions are additive and leave existing RPCs
 unchanged. The new `ShardRPCClient::Config` and `ShardRPCServer::Config`
 members change C++ object layout, and `ShardArtifactFragmentStore` adds a
 public C++ API, so consumers must rebuild against matching headers;
@@ -1086,7 +1166,13 @@ accepts only another configured member, a non-stale term, and a snapshot
 boundary with a positive index and term. It
 atomically rewrites the durable Raft journal and hard state; a
 matching local boundary preserves its suffix, while a conflicting committed
-boundary is rejected without changing the journal. A snapshot from a leader in
+boundary is rejected without changing the journal. A snapshot beyond the local
+commit index is also rejected before journal or hard-state replacement if its
+term is older than the local committed entry or compacted anchor. The check does
+not prove that a snapshot with an equal or newer term contains the same history:
+authenticated provenance, committed membership, anti-rollback and coordinated
+DB/Raft/2PC activation remain open. The payload may already have been stored
+by the caller before this journal check. A snapshot from a leader in
 the current term is accepted even if the follower voted for another member;
 that prior vote remains durable and prevents a second vote in the term. If the
 boundary does not match only uncommitted local history, that suffix is discarded. The caller must

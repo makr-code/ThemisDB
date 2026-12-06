@@ -14,6 +14,7 @@
 #include <limits>
 #include <span>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace {
@@ -277,6 +278,184 @@ TEST(AdapterBlobStoreTests, PutAndFetchStreamWithVerifiedMerkleProof) {
         chunk.merkle_root));
 }
 
+TEST(AdapterMerkleTests, RangeProofsMatchStreamingTreeAcrossOddWidths) {
+    const auto full = makeBytes(AdapterMerkle::kChunkBytes);
+    const auto tail = bytesFrom("tail");
+    for (std::size_t count : {1U, 2U, 3U, 5U, 7U, 8U, 9U}) {
+        std::vector<AdapterMerkle::Digest> leaves;
+        AdapterMerkle streaming;
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto bytes = i + 1U == count
+                ? std::span<const std::byte>(tail)
+                : std::span<const std::byte>(full);
+            leaves.push_back(AdapterMerkle::hashChunk(bytes));
+            streaming.append(bytes);
+        }
+        const auto result = AdapterMerkle::buildRangeProofs(leaves, 0, count);
+        EXPECT_EQ(result.root, streaming.finish().root);
+        ASSERT_EQ(result.proofs.size(), count);
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto bytes = i + 1U == count
+                ? std::span<const std::byte>(tail)
+                : std::span<const std::byte>(full);
+            EXPECT_TRUE(AdapterMerkle::verifyChunk(
+                i, count, bytes, result.proofs[i], result.root));
+        }
+    }
+    std::vector<AdapterMerkle::Digest> one{AdapterMerkle::hashChunk(tail)};
+    EXPECT_THROW((void)AdapterMerkle::buildRangeProofs(one, 0, 0),
+                 std::invalid_argument);
+    EXPECT_THROW((void)AdapterMerkle::buildRangeProofs(one, UINT64_MAX, 2),
+                 std::invalid_argument);
+    EXPECT_THROW((void)AdapterMerkle::buildRangeProofs(one, 0, 257),
+                 std::invalid_argument);
+    EXPECT_THROW((void)AdapterMerkle::buildRangeProofs(
+        std::vector<AdapterMerkle::Digest>(65537), 0, 1),
+        std::invalid_argument);
+    auto many = std::vector<AdapterMerkle::Digest>(257, one.front());
+    const auto bounded = AdapterMerkle::buildRangeProofs(many, 1, 256);
+    ASSERT_EQ(bounded.proofs.size(), 256U);
+    EXPECT_EQ(bounded.proofs.back().leaf_index, 256U);
+    EXPECT_TRUE(AdapterMerkle::verifyChunk(
+        256U, 257U, tail, bounded.proofs.back(), bounded.root));
+}
+
+TEST(AdapterBlobStoreTests, RangeFetchVerifiesMetadataAndProofsOncePerRange) {
+    TemporaryDirectory temporary;
+    const auto payload = makeBytes(4U * AdapterMerkle::kChunkBytes + 37U);
+    const auto source = temporary.path() / "adapter.gguf";
+    writeFile(source, payload);
+    AdapterBlobStore store(temporary.path() / "cas");
+    const auto blob = store.putFile(source, digestOf(payload), "gguf");
+    ReceiveMetadata metadata{
+        blob.sha256, "gguf", blob.size_bytes, blob.chunk_count, blob.merkle_root};
+    AdapterBlobStore receiver(temporary.path() / "receiver");
+    EXPECT_EQ(receiver.nextReceiveChunk(metadata), 0U);
+    store.fetchRangeToSink(metadata, 0, 5, {},
+        [&](const std::span<const std::byte> bytes,
+            const AdapterBlobStore::FetchedChunk& chunk) {
+            EXPECT_EQ(store.usedBytes(), blob.size_bytes);
+            receiver.receiveChunk(metadata, chunk.chunk_index, bytes, chunk.proof);
+        });
+    EXPECT_EQ(receiver.finalizeReceive(metadata).merkle_root, blob.merkle_root);
+    std::uint64_t delivered = 0;
+    store.fetchRangeToSink(metadata, 1, 4, {},
+        [&](const std::span<const std::byte> bytes,
+            const AdapterBlobStore::FetchedChunk& chunk) {
+            const auto expected = receiveChunkBytes(payload, 1U + delivered);
+            EXPECT_TRUE(std::equal(bytes.begin(), bytes.end(), expected.begin(),
+                                   expected.end()));
+            EXPECT_EQ(chunk.chunk_index, 1U + delivered);
+            EXPECT_EQ(chunk.chunk_sha256, AdapterMerkle::sha256(bytes));
+            EXPECT_TRUE(AdapterMerkle::verifyChunk(
+                chunk.chunk_index, metadata.chunk_count, bytes, chunk.proof,
+                metadata.merkle_root));
+            ++delivered;
+        });
+    EXPECT_EQ(delivered, 4U);
+
+    const auto sink = [&](std::span<const std::byte>,
+                          const AdapterBlobStore::FetchedChunk&) { ++delivered; };
+    EXPECT_THROW(store.fetchRangeToSink(metadata, 0, 0, {}, sink), std::invalid_argument);
+    EXPECT_THROW(store.fetchRangeToSink(metadata, UINT64_MAX, 2, {}, sink), std::invalid_argument);
+    EXPECT_THROW(store.fetchRangeToSink(metadata, 4, 2, {}, sink), std::invalid_argument);
+    EXPECT_THROW(store.fetchRangeToSink(metadata, 0, 257, {}, sink), std::invalid_argument);
+    EXPECT_THROW(store.fetchRangeToSink(metadata, 0, 1, {}, {}), std::invalid_argument);
+    auto bad = metadata;
+    bad.merkle_root[0] ^= std::byte{1};
+    EXPECT_THROW(store.fetchRangeToSink(bad, 0, 1, {}, sink), std::runtime_error);
+    bad = metadata;
+    ++bad.size_bytes;
+    EXPECT_THROW(store.fetchRangeToSink(bad, 0, 1, {}, sink), std::runtime_error);
+    EXPECT_EQ(delivered, 4U);
+
+    std::size_t calls = 0;
+    EXPECT_THROW(store.fetchRangeToSink(metadata, 0, 3, {},
+        [&](std::span<const std::byte>, const AdapterBlobStore::FetchedChunk&) {
+            if (++calls == 2U) throw std::runtime_error("cancelled");
+        }), std::runtime_error);
+    EXPECT_EQ(calls, 2U);
+
+    auto corrupted = payload;
+    corrupted[0] ^= std::byte{1};
+    const auto cas_file = temporary.path() / "cas" / "sha256" /
+        blob.sha256.substr(0, 2) / (blob.sha256 + ".gguf");
+    writeFile(cas_file, corrupted);
+    EXPECT_THROW(store.fetchRangeToSink(metadata, 1, 2, {}, sink), std::runtime_error);
+    EXPECT_EQ(delivered, 4U);
+}
+
+TEST(AdapterBlobStoreTests, RangeFetchRejectsExcessiveProofLeavesBeforeOpening) {
+    TemporaryDirectory temporary;
+    constexpr std::uint64_t chunks = AdapterMerkle::kMaxProofLeaves + 1U;
+    constexpr std::uint64_t size = chunks * AdapterMerkle::kChunkBytes;
+    AdapterBlobStore store(temporary.path() / "cas",
+                           AdapterBlobStore::Limits{size, size});
+    ReceiveMetadata metadata{std::string(64, '0'), "gguf", size, chunks, {}};
+    EXPECT_THROW(store.fetchRangeToSink(metadata, 0, 1, {},
+        [](std::span<const std::byte>, const AdapterBlobStore::FetchedChunk&) {}),
+        std::length_error);
+}
+
+TEST(AdapterBlobStoreTests, RangeReadCancellationAndDeadlineDoNotReportCompletion) {
+    TemporaryDirectory temporary;
+    const auto payload = makeBytes(2U * AdapterMerkle::kChunkBytes + 1U);
+    const auto source = temporary.path() / "adapter.gguf";
+    writeFile(source, payload);
+    AdapterBlobStore store(temporary.path() / "cas");
+    const auto blob = store.putFile(source, digestOf(payload), "gguf");
+    const ReceiveMetadata metadata{
+        blob.sha256, "gguf", blob.size_bytes, blob.chunk_count, blob.merkle_root};
+    std::size_t delivered = 0;
+    const auto sink = [&](std::span<const std::byte>,
+                          const AdapterBlobStore::FetchedChunk&) { ++delivered; };
+    const auto expect_error = [](const auto& operation, const std::errc expected) {
+        try {
+            operation();
+            FAIL() << "expected an interrupted range read";
+        } catch (const std::system_error& error) {
+            EXPECT_EQ(error.code(), std::make_error_code(expected));
+        }
+    };
+
+    std::stop_source cancelled;
+    cancelled.request_stop();
+    expect_error([&] {
+        store.fetchRangeToSink(metadata, 0, 3, {cancelled.get_token()}, sink);
+    }, std::errc::operation_canceled);
+    expect_error([&] {
+        store.fetchRangeToSink(metadata, 0, 3,
+            {{}, std::chrono::steady_clock::now()}, sink);
+    }, std::errc::timed_out);
+    EXPECT_EQ(delivered, 0U);
+
+    std::stop_source interrupted;
+    AdapterBlobStore receiver(temporary.path() / "receiver");
+    expect_error([&] {
+        store.fetchRangeToSink(metadata, 0, 3, {interrupted.get_token()},
+            [&](const std::span<const std::byte> bytes,
+                const AdapterBlobStore::FetchedChunk& chunk) {
+                receiver.receiveChunk(metadata, chunk.chunk_index, bytes, chunk.proof);
+                interrupted.request_stop();
+            });
+    }, std::errc::operation_canceled);
+    EXPECT_EQ(receiver.nextReceiveChunk(metadata), 1U);
+    store.fetchRangeToSink(metadata, 1, 2, {},
+        [&](const std::span<const std::byte> bytes,
+            const AdapterBlobStore::FetchedChunk& chunk) {
+            receiver.receiveChunk(metadata, chunk.chunk_index, bytes, chunk.proof);
+        });
+    EXPECT_EQ(receiver.finalizeReceive(metadata).sha256, blob.sha256);
+
+    AdapterBlobStore::RangeReadControl expires_during_sink;
+    expect_error([&] {
+        store.fetchRangeToSink(metadata, 2, 1, expires_during_sink,
+            [&](std::span<const std::byte>, const AdapterBlobStore::FetchedChunk&) {
+                expires_during_sink.deadline = std::chrono::steady_clock::now();
+            });
+    }, std::errc::timed_out);
+}
+
 TEST(AdapterBlobStoreTests, ConcurrentDuplicateWritesAreEquivalent) {
     TemporaryDirectory temporary;
     const auto payload = makeBytes(8192U);
@@ -407,7 +586,8 @@ TEST(AdapterBlobStoreTests, EnforcesBlobAndStoreLimitsAndCleansFailedStaging) {
     TemporaryDirectory temporary;
     const auto too_large = makeBytes(11U);
     const auto first = makeBytes(6U);
-    const auto second = makeBytes(6U);
+    auto second = makeBytes(6U);
+    second.front() ^= std::byte{1};
     const auto large_path = temporary.path() / "large.bin";
     const auto first_path = temporary.path() / "first.bin";
     const auto second_path = temporary.path() / "second.bin";
@@ -815,6 +995,140 @@ TEST(AdapterBlobStoreTests, CorruptPublicationGrantMetadataFailsStartup) {
         (std::string(kGrantRequestId) + ".grant");
     const auto corrupt = bytesFrom("not a publication grant");
     writeFile(record, corrupt);
+    EXPECT_THROW((void)AdapterBlobStore(root), std::runtime_error);
+}
+
+TEST(AdapterBlobStoreTests, VersionReferencePersistsAndGcHonorsDeadline) {
+    TemporaryDirectory temporary;
+    const auto root = temporary.path() / "cas";
+    const auto payload = bytesFrom("referenced adapter version");
+    const auto source = temporary.path() / "version.gguf";
+    writeFile(source, payload);
+    const auto digest = digestOf(payload);
+    const auto blob_path = root / "sha256" / digest.substr(0, 2) /
+        (digest + ".gguf");
+    const auto portable_path = root / "sha256" / digest.substr(0, 2) /
+        (digest + ".safetensors");
+    const AdapterBlobStore::VersionReference reference{
+        "shard-1", "adapter-a", 1U, {digest}};
+
+    {
+        AdapterBlobStore store(root);
+        (void)store.putFile(source, digest, "gguf");
+        (void)store.putFile(source, digest, "safetensors");
+        EXPECT_TRUE(store.retainVersionReference(reference));
+        EXPECT_FALSE(store.retainVersionReference(reference));
+        EXPECT_TRUE(store.markVersionPurged(reference, 200U));
+        EXPECT_FALSE(store.markVersionPurged(reference, 200U));
+
+        const auto before_deadline = store.collectGarbage(199U);
+        EXPECT_EQ(before_deadline.removed_blob_files, 0U);
+        EXPECT_EQ(before_deadline.removed_version_references, 0U);
+        EXPECT_TRUE(std::filesystem::is_regular_file(blob_path));
+    }
+
+    AdapterBlobStore reopened(root);
+    const auto before_deadline = reopened.collectGarbage(199U);
+    EXPECT_EQ(before_deadline.removed_blob_files, 0U);
+    const auto after_deadline = reopened.collectGarbage(200U);
+    EXPECT_EQ(after_deadline.removed_blob_files, 2U);
+    EXPECT_EQ(after_deadline.removed_bytes, 2U * payload.size());
+    EXPECT_EQ(after_deadline.removed_version_references, 1U);
+    EXPECT_EQ(reopened.usedBytes(), 0U);
+    EXPECT_FALSE(std::filesystem::exists(blob_path));
+    EXPECT_FALSE(std::filesystem::exists(portable_path));
+    EXPECT_EQ(reopened.collectGarbage(200U).removed_blob_files, 0U);
+}
+
+TEST(AdapterBlobStoreTests, SharedVersionReferenceAndGrantPreventGc) {
+    TemporaryDirectory temporary;
+    const auto root = temporary.path() / "cas";
+    const auto payload = bytesFrom("shared retained adapter bytes");
+    const auto source = temporary.path() / "shared.gguf";
+    writeFile(source, payload);
+    const auto digest = digestOf(payload);
+    const auto blob_path = root / "sha256" / digest.substr(0, 2) /
+        (digest + ".gguf");
+    const AdapterBlobStore::VersionReference old_version{
+        "shard-1", "adapter-a", 1U, {digest}};
+    const AdapterBlobStore::VersionReference active_version{
+        "shard-2", "adapter-b", 3U, {digest}};
+    const PublicationGrant grant{
+        "shard-1", {digest}, std::string(kGrantRequestId), 1'797'000'000U};
+
+    AdapterBlobStore store(root);
+    (void)store.putFile(source, digest, "gguf");
+    ASSERT_TRUE(store.retainVersionReference(old_version));
+    ASSERT_TRUE(store.retainVersionReference(active_version));
+    ASSERT_TRUE(store.createPublicationGrant(grant));
+    ASSERT_TRUE(store.markVersionPurged(old_version, 100U));
+
+    auto shared = store.collectGarbage(100U);
+    EXPECT_EQ(shared.removed_blob_files, 0U);
+    EXPECT_EQ(shared.removed_version_references, 0U);
+    EXPECT_TRUE(std::filesystem::is_regular_file(blob_path));
+
+    ASSERT_TRUE(store.markVersionPurged(active_version, 150U));
+    auto grant_retained = store.collectGarbage(150U);
+    EXPECT_EQ(grant_retained.removed_blob_files, 0U);
+    EXPECT_TRUE(std::filesystem::is_regular_file(blob_path));
+
+    ASSERT_TRUE(store.releasePublicationGrant(grant.request_id));
+    const auto collected = store.collectGarbage(150U);
+    EXPECT_EQ(collected.removed_blob_files, 1U);
+    EXPECT_EQ(collected.removed_version_references, 2U);
+    EXPECT_EQ(store.usedBytes(), 0U);
+}
+
+TEST(AdapterBlobStoreTests, VersionReferencesRejectConflictsAndMissingContent) {
+    TemporaryDirectory temporary;
+    const auto payload = bytesFrom("version reference validation");
+    const auto source = temporary.path() / "valid.gguf";
+    writeFile(source, payload);
+    const auto digest = digestOf(payload);
+    AdapterBlobStore store(temporary.path() / "cas");
+    (void)store.putFile(source, digest, "gguf");
+
+    const AdapterBlobStore::VersionReference reference{
+        "shard-1", "adapter-a", 1U, {digest}};
+    ASSERT_TRUE(store.retainVersionReference(reference));
+
+    auto changed = reference;
+    changed.digests = {std::string(64U, '0')};
+    EXPECT_THROW(
+        (void)store.retainVersionReference(changed), std::invalid_argument);
+    EXPECT_THROW(
+        (void)store.markVersionPurged(changed, 100U), std::runtime_error);
+    EXPECT_THROW(
+        (void)store.markVersionPurged(reference, 253402300800ULL),
+        std::invalid_argument);
+    EXPECT_THROW((void)store.collectGarbage(253402300800ULL),
+                 std::invalid_argument);
+
+    const AdapterBlobStore::VersionReference missing{
+        "shard-1", "adapter-a", 2U, {std::string(64U, '0')}};
+    EXPECT_THROW(
+        (void)store.retainVersionReference(missing), std::runtime_error);
+    EXPECT_EQ(store.collectGarbage(100U).removed_blob_files, 0U);
+}
+
+TEST(AdapterBlobStoreTests, ActiveVersionReferenceCorruptionFailsStartup) {
+    TemporaryDirectory temporary;
+    const auto root = temporary.path() / "cas";
+    const auto payload = bytesFrom("durable active version");
+    const auto source = temporary.path() / "active.gguf";
+    writeFile(source, payload);
+    const auto digest = digestOf(payload);
+    const AdapterBlobStore::VersionReference reference{
+        "shard-1", "adapter-a", 7U, {digest}};
+    {
+        AdapterBlobStore store(root);
+        (void)store.putFile(source, digest, "gguf");
+        ASSERT_TRUE(store.retainVersionReference(reference));
+    }
+
+    std::filesystem::remove(
+        root / "sha256" / digest.substr(0, 2) / (digest + ".gguf"));
     EXPECT_THROW((void)AdapterBlobStore(root), std::runtime_error);
 }
 

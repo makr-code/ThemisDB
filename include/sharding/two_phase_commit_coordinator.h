@@ -193,6 +193,18 @@ public:
         /// Sync non-mandatory WAL writes; BEGIN and decision records are always synced.
         bool sync_wal_writes = true;
 
+        /**
+         * @brief Opt-in caller-owned physical owner for one coordinator stream.
+         * @note Null preserves the existing dedicated directory behavior.
+         */
+        std::shared_ptr<WALManagerSharedOwner> shared_wal_owner;
+
+        /**
+         * @brief Explicit shared stream registered for this coordinator.
+         * @note The owner's persisted shard binding must equal coordinator_id.
+         */
+        std::string shared_wal_stream_id;
+
         /// Supplies a trusted current-epoch token scoped to each target shard.
         /// Missing or invalid providers fail write transactions closed.
         std::function<std::optional<EpochToken>(const std::string&)> fencing_token_provider;

@@ -14,7 +14,7 @@ Exact model backend not verifiable from final document text alone.
 
 Source level: 1
 SOT domain: api-contract
-Canonical references: `include/transaction/transaction_manager.h`, `include/transaction/lock_manager.h`, `include/transaction/saga.h`, `include/transaction/distributed_transaction_manager.h`, `src/transaction/transaction_manager.cpp`, `tests/test_savepoints.cpp`, `tests/transaction/test_transaction_occ.cpp`, `tests/server/test_api_integration.cpp`
+Canonical references: `include/transaction/transaction_manager.h`, `include/transaction/crash_recovery_manager.h`, `include/transaction/lock_manager.h`, `include/transaction/saga.h`, `include/transaction/distributed_transaction_manager.h`, `src/transaction/transaction_manager.cpp`, `src/transaction/crash_recovery_manager.cpp`, `tests/test_savepoints.cpp`, `tests/transaction/test_transaction_occ.cpp`, `tests/transaction/test_transaction_finalization.cpp`, `tests/server/test_api_integration.cpp`, `src/server/transaction_api_handler.cpp`
 Related issues: #7093, #7167
 
 # Transaction API contract
@@ -24,23 +24,37 @@ Related issues: #7093, #7167
 - `TransactionManager` coordinates local transaction lifecycle and exposes transaction state/timeout behavior.
 - Session transactions created by `beginTransaction()` are manager-owned.
   Their terminal calls serialize with transaction operations; only a winning
-  confirmed commit or RocksDB rollback increments its terminal counter and
-  invokes the best-effort recovery-record helper.
-  Recovery-record metrics count attempts, not confirmed persisted records:
-  the helper warns and returns if its file cannot be opened, does not check
-  subsequent stream errors, and terminal success does not report that failure.
-  Exactly-once durable recovery publication is not established.
+  confirmed commit or RocksDB rollback may finalize the manager session.
+  When the optional `CrashRecoveryManager` is enabled, terminal counters and
+  session retirement wait until its COMMIT/ABORT record is confirmed published.
+  `logCommitResult()` and `logAbortResult()` classify publication as
+  `Published`, `RetryableFailure`, or `UncertainFailure`: only a WAL file-open
+  failure before output is retryable; failures after output begins, during
+  flush/close, or during optional sync are uncertain. A conflicting previously
+  published terminal decision is also rejected as non-retryable
+  `UncertainFailure`. The existing bool
+  `logCommit()` / `logAbort()` APIs remain compatibility wrappers and return
+  true only for confirmed publication.
+  A pre-write failure returns `RecoveryRecordPending` while preserving the
+  winning terminal intent and confirmed RocksDB outcome. Retrying that same
+  intent republishes only the recovery record; it does not repeat the RocksDB
+  commit/rollback or SAGA compensation. The opposite terminal decision cannot
+  win. An ambiguous publication returns `RecoveryRecordUnknown`, is not
+  blindly retried, and likewise blocks terminal counters and session retirement.
+  Recovery-record metrics count confirmed publications, not attempts. This is
+  an in-memory retry contract only; it does not establish process-restart
+  durability, replay, or exactly-once publication across restart.
   `rollbackTransactionOutcome()` distinguishes `NotFound`, `AlreadyCompleted`,
-  `CompetingDecision`, and
-  `CleanupFailedOrUnknown`; the bool `rollbackTransaction()` is true only for
-  confirmed rollback. `Transaction::commit()` and `rollbackOutcome()` delegate
-  to the manager while it is alive. Manager destruction rejects later handle
+  `CompetingDecision`, `CleanupFailedOrUnknown`, `CommitOutcomeUnknown`,
+  `RecoveryRecordPending`, and `RecoveryRecordUnknown`; the bool
+  `rollbackTransaction()` is true only for a confirmed rollback.
+  `Transaction::commit()` and `rollbackOutcome()` delegate to the manager while
+  it is alive. Manager destruction rejects later handle
   finalization and attempts to roll back active sessions; cleanup failure is
   not proof of rollback. If RocksDB cleanup is unconfirmed, the manager retains
   the session with its rollback decision fixed; a later rollback request retries
   storage cleanup without repeating SAGA compensation or publishing counters /
-  recovery records. Only a confirmed rollback decision publishes one abort and
-  completes the session. An indeterminate RocksDB commit outcome is tracked
+  recovery records. An indeterminate RocksDB commit outcome is tracked
   separately from cleanup: confirmed `Rollback()` establishes storage cleanup
   only, not that the attempted commit failed to persist. Until cleanup is
   confirmed, rollback returns `CleanupFailedOrUnknown`; after cleanup is
@@ -54,13 +68,13 @@ Related issues: #7093, #7167
   secondary-index writes. A commit publishes entity/index/outbox atomically;
   rollback removes all staged effects. Post-commit relay remains a separate
   at-least-once step and is not an exactly-once downstream guarantee.
-- `CrashRecoveryManager::logBegin()`, `logOperation()`, `logCommit()`, and
-  `logAbort()` now return checked publication status. A returned false means
-  the record was neither confirmed written nor synchronized; manager terminal
-  counters and completed-session publication must not proceed on that status.
-  WAL paths use `FlushFileBuffers()` on Windows and `fsync()` on POSIX when
-  `sync_on_write` is enabled. Recovery abort/checkpoint publication and failed
-  undo remain explicit failure states rather than success-shaped cleanup.
+- `CrashRecoveryManager::logBegin()` and `logOperation()` return checked bool
+  status; `logCommit()` and `logAbort()` retain bool compatibility APIs and
+  have result-returning counterparts with retryable-versus-uncertain
+  classification. When `sync_on_write` is enabled, successful publication
+  includes `FlushFileBuffers()` on Windows or `fsync()` on POSIX. Recovery
+  abort/checkpoint publication and failed undo remain explicit failure states
+  rather than success-shaped cleanup.
 - The direct value-returning `TransactionManager::begin()` path is not stored
   in the manager session map and still finalizes directly. It therefore does
   not share session counters or recovery-record publication; this path remains
@@ -160,12 +174,20 @@ and `test_transaction_distributed_2pc.cpp`. The live HTTP cases are in
 `tests/server/test_api_integration.cpp`; targets are registered by the module
 CMake files.
 
-Verification on 2026-12-06: `TransactionFinalizationFocusedTests` passed
-(14 tests), and `test_api_integration_server_FocusedTests` passed (4 selected
-live HTTP tests). The WAL-fault ingress case verifies an indeterminate commit
-followed by unconfirmed cleanup, including retained manager state and no abort
-counter or record. It does not exercise confirmed cleanup after an indeterminate
-commit (`CommitOutcomeUnknown`) or deterministically fail RocksDB's
-`Rollback()` operation; those cases remain unverified.
+Verification on 2026-12-06: the registered
+`TransactionFinalizationFocusedTests` CTest passed, including record-open
+failure classification and same-intent record-only retry for commit and
+rollback. The registered `test_api_integration_server_FocusedTests` CTest also
+passed after adding
+`RollbackRecoveryRecordOpenFailureRetriesOnlyOverHttpIngress`; its live TCP/HTTP
+case observes HTTP 500 while the ABORT record is pending, then HTTP 200 after
+restoring the log and retrying the same rollback, with absent data and exactly
+one ABORT publication. This is in-process HTTP ingress evidence, not a process
+crash/restart test. The earlier WAL-fault ingress case verifies an indeterminate
+commit followed by unconfirmed cleanup, including retained manager state and no
+abort counter or record. Ambiguous recovery-record write/flush/close/sync
+failure, confirmed cleanup after an indeterminate commit
+(`CommitOutcomeUnknown`), and deterministic RocksDB `Rollback()` failure
+remain unverified.
 
 See `IMPLEMENTATION.md` and `MODULE_GUIDE.md` for source and workflow guidance.

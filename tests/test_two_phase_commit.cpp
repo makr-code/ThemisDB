@@ -2294,6 +2294,158 @@ public:
 
 } // namespace
 
+TEST(TwoPhaseCommitCoordinatorSharedWalTest,
+     SharedDecisionsSurviveStrictReopenAndRemainStreamIsolated) {
+    TemporaryTransactionLog log("2pc_shared_coordinator_decisions");
+    WALManagerSharedConfig shared_config;
+    shared_config.wal_directory = log.logPath().parent_path().string();
+    shared_config.sync_on_write = true;
+    shared_config.streams = {
+        {"coordinator-a", std::string(kCoordinator2PCSharedWALCodec), "coord-a"},
+        {"coordinator-b", std::string(kCoordinator2PCSharedWALCodec), "coord-b"}};
+
+    {
+        auto opened = WALManagerSharedOwner::open(shared_config);
+        ASSERT_TRUE(opened);
+        auto owner = std::move(*opened);
+
+        TwoPhaseCommitCoordinator::Config first_config;
+        first_config.shared_wal_owner = owner;
+        first_config.shared_wal_stream_id = "coordinator-a";
+        first_config.fencing_token_provider = testTokenProvider("coord-a");
+        first_config.commit_timestamp_provider = [](const std::string&) {
+            return std::optional<int64_t>{7001};
+        };
+        TwoPhaseCommitCoordinator::Config second_config = first_config;
+        second_config.shared_wal_stream_id = "coordinator-b";
+        second_config.fencing_token_provider = testTokenProvider("coord-b");
+        second_config.commit_timestamp_provider = [](const std::string&) {
+            return std::optional<int64_t>{7002};
+        };
+
+        RejectingPhaseTwoParticipant commit_participant(
+            /*prepare_vote=*/true, /*commit_ack=*/true);
+        RejectingPhaseTwoParticipant abort_participant(
+            /*prepare_vote=*/false, /*commit_ack=*/true,
+            /*abort_ack=*/true);
+        TwoPhaseCommitCoordinator first("coord-a", first_config);
+        TwoPhaseCommitCoordinator second("coord-b", second_config);
+        first.registerParticipant("shard-a", &commit_participant);
+        second.registerParticipant("shard-b", &abort_participant);
+
+        ASSERT_TRUE(first.commit(
+            "same-transaction-id",
+            {{"shard-a", nlohmann::json::array()}}).committed());
+        EXPECT_EQ(second.commit(
+            "same-transaction-id",
+            {{"shard-b", nlohmann::json::array()}}).result,
+                  CoordinatorTxnResult::ABORTED);
+        EXPECT_EQ(first.getTransactionDecision("same-transaction-id"), true);
+        EXPECT_EQ(second.getTransactionDecision("same-transaction-id"), false);
+
+        EXPECT_THROW(
+            (void)TwoPhaseCommitCoordinator("coord-a", first_config),
+            std::runtime_error);
+        EXPECT_GT(commit_participant.commit_calls, 0);
+        EXPECT_GT(abort_participant.abort_calls, 0);
+    }
+
+    auto reopened = WALManagerSharedOwner::open(shared_config);
+    ASSERT_TRUE(reopened);
+    auto owner = std::move(*reopened);
+    TwoPhaseCommitCoordinator::Config first_config;
+    first_config.shared_wal_owner = owner;
+    first_config.shared_wal_stream_id = "coordinator-a";
+    first_config.fencing_token_provider = testTokenProvider("coord-a");
+    first_config.commit_timestamp_provider = [](const std::string&) {
+        return std::optional<int64_t>{7001};
+    };
+    TwoPhaseCommitCoordinator::Config second_config = first_config;
+    second_config.shared_wal_stream_id = "coordinator-b";
+    second_config.fencing_token_provider = testTokenProvider("coord-b");
+    second_config.commit_timestamp_provider = [](const std::string&) {
+        return std::optional<int64_t>{7002};
+    };
+    TwoPhaseCommitCoordinator first("coord-a", first_config);
+    TwoPhaseCommitCoordinator second("coord-b", second_config);
+
+    EXPECT_EQ(first.getTransactionState("same-transaction-id"),
+              CoordinatorTxnState::COMPLETED);
+    EXPECT_EQ(first.getTransactionDecision("same-transaction-id"), true);
+    EXPECT_EQ(second.getTransactionState("same-transaction-id"),
+              CoordinatorTxnState::COMPLETED);
+    EXPECT_EQ(second.getTransactionDecision("same-transaction-id"), false);
+    EXPECT_TRUE(first.isReady());
+    EXPECT_TRUE(second.isReady());
+    EXPECT_FALSE(first.getTransactionRecord("unrelated").has_value());
+    EXPECT_FALSE(second.getTransactionRecord("unrelated").has_value());
+}
+
+TEST(TwoPhaseCommitCoordinatorSharedWalTest,
+     RejectsContradictoryDecisionAndIdentityBeforePhysicalAppend) {
+    TemporaryTransactionLog log("2pc_shared_coordinator_rejection");
+    WALManagerSharedConfig shared_config;
+    shared_config.wal_directory = log.logPath().parent_path().string();
+    shared_config.sync_on_write = true;
+    shared_config.streams = {
+        {"coordinator", std::string(kCoordinator2PCSharedWALCodec), "coord"}};
+
+    {
+        auto opened = WALManagerSharedOwner::open(shared_config);
+        ASSERT_TRUE(opened);
+        auto owner = std::move(*opened);
+        WALManagerConfig manager_config;
+        manager_config.sync_on_write = true;
+        manager_config.shared_owner = owner;
+        manager_config.shared_stream_id = "coordinator";
+        manager_config.shared_codec_id =
+            std::string(kCoordinator2PCSharedWALCodec);
+        manager_config.shared_shard_id = "coord";
+        WALManager wal(manager_config, WALTypeDomain::COORDINATOR_2PC);
+
+        WALEntry entry;
+        entry.type = WALEntryType::BEGIN_TX;
+        entry.transaction_id = "immutable";
+        entry.data = {
+            {"transaction_id", "immutable"},
+            {"coordinator_id", "coord"},
+            {"shards", nlohmann::json::array({"shard"})}};
+        ASSERT_GT(wal.append(entry).offset, 0u);
+        entry.type = WALEntryType::COMMIT_TX;
+        entry.data = {
+            {"transaction_id", "immutable"},
+            {"coordinator_id", "coord"},
+            {"phase", "decision"},
+            {"decision", "commit"}};
+        ASSERT_GT(wal.append(entry).offset, 0u);
+        const auto sequence_after_commit = owner->lastSequence();
+
+        entry.type = WALEntryType::ABORT_TX;
+        entry.data = {
+            {"transaction_id", "immutable"},
+            {"coordinator_id", "coord"},
+            {"phase", "decision"},
+            {"decision", "abort"}};
+        EXPECT_THROW((void)wal.append(entry), std::runtime_error);
+        EXPECT_EQ(owner->lastSequence(), sequence_after_commit);
+        EXPECT_TRUE(wal.flushDurable());
+
+        entry.type = WALEntryType::COMMIT_TX;
+        entry.transaction_id = "identity";
+        entry.data = {
+            {"transaction_id", "identity"},
+            {"coordinator_id", "other-coordinator"},
+            {"phase", "decision"},
+            {"decision", "commit"}};
+        EXPECT_THROW((void)wal.append(entry), std::runtime_error);
+        EXPECT_EQ(owner->lastSequence(), sequence_after_commit);
+        EXPECT_TRUE(wal.flushDurable());
+    }
+
+    const auto reopened = WALManagerSharedOwner::open(shared_config);
+    ASSERT_TRUE(reopened);
+}
+
 TEST(TwoPhaseCommitCoordinatorFailClosedTest,
      TimestampDispatchDoesNotFallBackToTwoArgumentHandler) {
     TemporaryTransactionLog log("themis-2pc-two-argument-fail-closed");

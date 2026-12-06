@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-30"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-06"
 Status: "draft"
 AI_Used: true
 AI_Models: "unknown"
@@ -1280,9 +1280,9 @@ separate lifetime boundaries.
 
 | Functional path | Provider/consumer data contract | Current mismatch and owning work |
 |---|---|---|
-| Main host -> HTTP request/RAG drain -> vector index and RocksDB close | `HttpServer::stop()` drains its active HTTP/RAG counters, then asks its RAG resource-lifetime state to shut down the vector index and close storage once RAG leases are idle. This protects those tracked request consumers. | Retention and shard-repair workers are not included in those lease counts. `main_server.cpp` stops `HttpServer` before signaling/joining retention, and resets database owners before stopping repair. [SVR-LIFE-01](../server/ROADMAP.md#process-worker-and-storage-shutdown) owns one host shutdown barrier; the existing HTTP-only P5-S02 evidence does not prove process-wide quiescence. |
-| Retention timer -> entity enumeration/purge -> RocksDB | The optional worker captures a shared database pointer and may scan or delete entities. Its stop flag is checked between one-minute sleeps; the current count is `max(1, retention_interval_hours)`, so the default configuration can delay shutdown observation by up to 24 minutes. | Make the wait interruptible and order worker completion before storage close; test active callback and idle-wait shutdown. This is part of [SVR-LIFE-01](../server/ROADMAP.md#process-worker-and-storage-shutdown), not a claim that retention is enabled in every deployment. |
-| RAID shard-repair worker -> document-list provider -> RocksDB and hash ring | The host starts background scan/repair lambdas. The list provider scans all RocksDB keys and filters by ring ownership for one shard. | The provider is O(total keys) per shard and materializes IDs. Missing dependencies return an empty vector; caught failures may return partial results. The engine's bounded stop can return while `this`-capturing worker code remains active. [SH-REPAIR-01/02](../sharding/ROADMAP.md#repair-worker-lifetime-and-inventory) own quiescent worker lifetime, explicit complete/error outcomes and measured scan cost. |
+| Main host -> HTTP request/RAG drain -> vector index and RocksDB close | `HttpServer::stop(DeferToHost)` drains HTTP intake without closing the host-shared database. `main_server.cpp` then stops and joins process-owned workers before releasing the server and transaction manager and explicitly closing RocksDB. | The order protects host-owned workers and manager cleanup, but retained external/direct transaction handles and failed cleanup remain risks; deferred server shutdown is not automatically retried. [SVR-LIFE-01](../server/ROADMAP.md#process-worker-and-storage-shutdown) tracks bounded close and remaining process-level evidence. |
+| Retention timer -> entity enumeration/purge -> RocksDB | The optional worker captures database/index dependencies and waits until a `steady_clock` deadline through an interruptible condition-variable helper. The host requests stop and joins it before storage teardown; non-positive intervals are rejected when enabled. | The worker can still block while an active callback is running. Test active retention work and process-level teardown; this is part of [SVR-LIFE-01](../server/ROADMAP.md#process-worker-and-storage-shutdown), not a claim that retention is enabled in every deployment. |
+| Shard-repair worker -> document-list provider -> RocksDB and hash ring | The host starts background scan/repair workers. `stop()` wakes waits and directly joins both workers before the host releases their database dependencies. The list provider scans all RocksDB keys and filters by ring ownership for one shard. | The provider is O(total keys) per shard and materializes IDs. Missing dependencies can still produce an empty vector and caught failures may return partial results. Direct join can block indefinitely in an active callback; [SH-REPAIR-01/02](../sharding/ROADMAP.md#repair-worker-lifetime-and-inventory) track truthful stop outcomes, complete/error results and measured scan cost. |
 
 These are source-derived lifecycle and complexity risks, not reproduced
 failures or benchmark results. The direct-composition target keeps workers

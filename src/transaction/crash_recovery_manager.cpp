@@ -179,29 +179,30 @@ CrashRecoveryManager::~CrashRecoveryManager() = default;
  * @param[in] json_line Input parameter.
  * @details Calls: f(), is_open(), THEMIS_WARN(), flush().
  */
-bool CrashRecoveryManager::appendLine(const std::string& json_line) {
+CrashRecoveryManager::PublicationResult
+CrashRecoveryManager::appendLine(const std::string& json_line) {
     // mutex_ must be held by caller
     std::ofstream f(wal_path_, std::ios::app | std::ios::binary);
     if (!f.is_open()) {
         THEMIS_WARN("CrashRecoveryManager: cannot open WAL file '{}'", wal_path_);
-        return false;
+        return PublicationResult::RetryableFailure;
     }
     f << json_line << '\n';
     if (!f.good()) {
         THEMIS_WARN("CrashRecoveryManager: WAL write failed for '{}'", wal_path_);
         f.close();
-        return false;
+        return PublicationResult::UncertainFailure;
     }
     f.flush();
     if (!f.good()) {
         THEMIS_WARN("CrashRecoveryManager: WAL flush failed for '{}'", wal_path_);
         f.close();
-        return false;
+        return PublicationResult::UncertainFailure;
     }
     f.close();
     if (f.fail()) {
         THEMIS_WARN("CrashRecoveryManager: WAL close failed for '{}'", wal_path_);
-        return false;
+        return PublicationResult::UncertainFailure;
     }
 
 #ifdef _WIN32
@@ -211,13 +212,13 @@ bool CrashRecoveryManager::appendLine(const std::string& json_line) {
                                     OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (handle == INVALID_HANDLE_VALUE) {
             THEMIS_WARN("CrashRecoveryManager: cannot open WAL for sync '{}'", wal_path_);
-            return false;
+            return PublicationResult::UncertainFailure;
         }
         const BOOL synced = FlushFileBuffers(handle);
-        CloseHandle(handle);
-        if (!synced) {
-            THEMIS_WARN("CrashRecoveryManager: WAL fsync failed for '{}'", wal_path_);
-            return false;
+        const BOOL closed = CloseHandle(handle);
+        if (!synced || !closed) {
+            THEMIS_WARN("CrashRecoveryManager: WAL sync or close failed for '{}'", wal_path_);
+            return PublicationResult::UncertainFailure;
         }
     }
 #else
@@ -225,17 +226,17 @@ bool CrashRecoveryManager::appendLine(const std::string& json_line) {
         const int fd = ::open(wal_path_.c_str(), O_RDWR);
         if (fd < 0) {
             THEMIS_WARN("CrashRecoveryManager: cannot open WAL for fsync '{}'", wal_path_);
-            return false;
+            return PublicationResult::UncertainFailure;
         }
         const int synced = ::fsync(fd);
-        ::close(fd);
-        if (synced != 0) {
-            THEMIS_WARN("CrashRecoveryManager: WAL fsync failed for '{}'", wal_path_);
-            return false;
+        const int close_result = ::close(fd);
+        if (synced != 0 || close_result != 0) {
+            THEMIS_WARN("CrashRecoveryManager: WAL sync or close failed for '{}'", wal_path_);
+            return PublicationResult::UncertainFailure;
         }
     }
 #endif
-    return true;
+    return PublicationResult::Published;
 }
 
 /**
@@ -256,7 +257,7 @@ bool CrashRecoveryManager::logBegin(uint64_t txn_id, IsolationLevel isolation) {
     e.txn_id       = txn_id;
     e.type         = EntryType::BEGIN;
     e.isolation    = isolation;
-    if (!appendLine(serialize(e))) {
+    if (appendLine(serialize(e)) != PublicationResult::Published) {
         return false;
     }
 
@@ -303,7 +304,7 @@ bool CrashRecoveryManager::logOperation(
     e.txn_id       = txn_id;
     e.type         = EntryType::OPERATION;
     e.operation    = oe;
-    if (!appendLine(serialize(e))) {
+    if (appendLine(serialize(e)) != PublicationResult::Published) {
         return false;
     }
 
@@ -315,6 +316,11 @@ bool CrashRecoveryManager::logOperation(
 }
 
 bool CrashRecoveryManager::logCommit([[maybe_unused]] uint64_t txn_id) {
+    return logCommitResult(txn_id) == PublicationResult::Published;
+}
+
+CrashRecoveryManager::PublicationResult
+CrashRecoveryManager::logCommitResult([[maybe_unused]] uint64_t txn_id) {
     /**
      * @brief Lk.
      * @param[in] mutex_ Input parameter.
@@ -323,28 +329,34 @@ bool CrashRecoveryManager::logCommit([[maybe_unused]] uint64_t txn_id) {
     std::lock_guard<std::mutex> lk(mutex_);
     if (aborted_ids_.count(txn_id) != 0) {
         THEMIS_ERROR("CrashRecoveryManager: conflicting COMMIT for aborted txn {}", txn_id);
-        return false;
+        return PublicationResult::UncertainFailure;
     }
     if (committed_ids_.count(txn_id) != 0) {
         THEMIS_WARN("CrashRecoveryManager: duplicate COMMIT for txn {}", txn_id);
-        return true;
+        return PublicationResult::Published;
     }
 
     LogEntry e;
     e.timestamp_ms = nowMs();
     e.txn_id       = txn_id;
     e.type         = EntryType::COMMIT;
-    if (!appendLine(serialize(e))) {
-        return false;
+    const auto publication = appendLine(serialize(e));
+    if (publication != PublicationResult::Published) {
+        return publication;
     }
 
     pending_ops_.erase(txn_id);
     committed_ids_.insert(txn_id);
     metric_commits_.fetch_add(1, std::memory_order_relaxed);
-    return true;
+    return PublicationResult::Published;
 }
 
 bool CrashRecoveryManager::logAbort([[maybe_unused]] uint64_t txn_id) {
+    return logAbortResult(txn_id) == PublicationResult::Published;
+}
+
+CrashRecoveryManager::PublicationResult
+CrashRecoveryManager::logAbortResult([[maybe_unused]] uint64_t txn_id) {
     /**
      * @brief Lk.
      * @param[in] mutex_ Input parameter.
@@ -353,25 +365,26 @@ bool CrashRecoveryManager::logAbort([[maybe_unused]] uint64_t txn_id) {
     std::lock_guard<std::mutex> lk(mutex_);
     if (committed_ids_.count(txn_id) != 0) {
         THEMIS_ERROR("CrashRecoveryManager: conflicting ABORT for committed txn {}", txn_id);
-        return false;
+        return PublicationResult::UncertainFailure;
     }
     if (aborted_ids_.count(txn_id) != 0) {
         THEMIS_WARN("CrashRecoveryManager: duplicate ABORT for txn {}", txn_id);
-        return true;
+        return PublicationResult::Published;
     }
 
     LogEntry e;
     e.timestamp_ms = nowMs();
     e.txn_id       = txn_id;
     e.type         = EntryType::ABORT;
-    if (!appendLine(serialize(e))) {
-        return false;
+    const auto publication = appendLine(serialize(e));
+    if (publication != PublicationResult::Published) {
+        return publication;
     }
 
     pending_ops_.erase(txn_id);
     aborted_ids_.insert(txn_id);
     metric_aborts_.fetch_add(1, std::memory_order_relaxed);
-    return true;
+    return PublicationResult::Published;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -554,7 +567,7 @@ CrashRecoveryManager::recover(RocksDBWrapper& db) {
         abort_entry.timestamp_ms = nowMs();
         abort_entry.txn_id       = txn_id;
         abort_entry.type         = EntryType::ABORT;
-        if (!appendLine(serialize(abort_entry))) {
+        if (appendLine(serialize(abort_entry)) != PublicationResult::Published) {
             result.success = false;
             result.message = "Crash recovery ABORT publication failed for transaction " +
                              std::to_string(txn_id);
@@ -571,7 +584,7 @@ CrashRecoveryManager::recover(RocksDBWrapper& db) {
     ckpt.timestamp_ms = nowMs();
     ckpt.txn_id       = 0;
     ckpt.type         = EntryType::CHECKPOINT;
-    if (!appendLine(serialize(ckpt))) {
+    if (appendLine(serialize(ckpt)) != PublicationResult::Published) {
         result.success = false;
         result.message = "Crash recovery CHECKPOINT publication failed";
         THEMIS_ERROR("CrashRecoveryManager: {}", result.message);

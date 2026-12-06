@@ -303,6 +303,12 @@ struct ObjectConstructExpr : Expression {
         : fields(std::move(f)) {}
     
     ASTNodeType getType() const override { return ASTNodeType::ObjectConstruct; }
+    /**
+     * @brief Serialize the object construction AST.
+     * @return AST JSON. If keys repeat, duplicate_keys is true and
+     *         duplicate_values preserves the overwritten value ASTs for inspection.
+     * @note Normal object evaluation semantics are unchanged.
+     */
     nlohmann::json toJSON() const override;
 };
 

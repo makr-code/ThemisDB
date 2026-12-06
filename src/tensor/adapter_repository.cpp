@@ -521,6 +521,46 @@ AdapterRepository::listAdapters() const {
     return result;
 }
 
+std::vector<GgmlCoreDescriptor>
+AdapterRepository::loadAdaptersSnapshot() const {
+    const std::string prefix = "__adapters__:" + tenant_id_ + ":";
+    const auto entries = backend_->readPrefixSnapshot(prefix);
+    std::vector<GgmlCoreDescriptor> adapters;
+    adapters.reserve(entries.size());
+
+    for (const auto& [key, raw] : entries) {
+        if (key.size() <= prefix.size()) {
+            throw std::runtime_error(
+                "AdapterRepository::loadAdaptersSnapshot: malformed adapter key");
+        }
+        const std::string rest = key.substr(prefix.size());
+        const auto sep = adapterDomainSeparator(rest);
+        if (sep == std::string::npos || sep == 0 || sep + 1 >= rest.size()) {
+            throw std::runtime_error(
+                "AdapterRepository::loadAdaptersSnapshot: malformed adapter key");
+        }
+        if (raw.empty()) {
+            throw std::runtime_error(
+                "AdapterRepository::loadAdaptersSnapshot: adapter record is empty");
+        }
+
+        GgmlCoreDescriptor descriptor;
+        descriptor.adapter_key = key;
+        descriptor.tenant_id = tenant_id_;
+        descriptor.domain = rest.substr(0, sep);
+        descriptor.base_model_id = rest.substr(sep + 1);
+        auto train = storage::TTTrain::deserialize(raw);
+        if (!train || !TensorFingerprintGraph::isTrainValid(*train)) {
+            throw std::runtime_error(
+                "AdapterRepository::loadAdaptersSnapshot: adapter record is corrupt or invalid");
+        }
+        descriptor.train = std::move(*train);
+        descriptor.valid = true;
+        adapters.push_back(std::move(descriptor));
+    }
+    return adapters;
+}
+
 // ============================================================================
 // setFingerprintGraph()
 // ============================================================================

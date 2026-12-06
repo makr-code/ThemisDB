@@ -13,6 +13,7 @@
 #include <vector>
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 #include <rocksdb/db.h>
 #include <rocksdb/statistics.h>
 #include <rocksdb/utilities/transaction_db.h>
@@ -25,6 +26,39 @@ constexpr auto kB = "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59
 constexpr auto kAB = "fb8e20fc2e4c3f248c60c39bd652f3c1347298bb977b8b4d5903b85055620603";
 constexpr auto kABC = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 constexpr auto kEmpty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+std::string encodeCatalogComponent(std::string_view value) {
+    constexpr char digits[] = "0123456789abcdef";
+    std::string encoded;
+    encoded.reserve(value.size() * 2);
+    for (const unsigned char byte : value) {
+        encoded.push_back(digits[byte >> 4]);
+        encoded.push_back(digits[byte & 0x0f]);
+    }
+    return encoded;
+}
+
+std::string catalogKey(std::string_view principal, std::string_view tenant,
+                       std::string_view shard, std::string_view artifact) {
+    return "themis/tensor-projection-catalog/v1/" +
+           encodeCatalogComponent(principal) + "/" +
+           encodeCatalogComponent(tenant) + "/" +
+           encodeCatalogComponent(shard) + "/" +
+           encodeCatalogComponent(artifact) + "/record";
+}
+
+std::vector<uint8_t> catalogRecord(std::string_view principal,
+                                   std::string_view tenant,
+                                   std::string_view shard,
+                                   std::string_view artifact,
+                                   uint64_t published_at_unix_ms) {
+    const nlohmann::json record = {
+        {"format", 1}, {"principal", principal}, {"tenant", tenant},
+        {"shard", shard}, {"artifact", artifact},
+        {"published_at_unix_ms", published_at_unix_ms}};
+    const auto encoded = record.dump();
+    return {encoded.begin(), encoded.end()};
+}
 
 TEST(ShardRangeSnapshot, UsesCanonicalRecordsAndRejectsRecordsOutsideTheAssignment) {
     const ShardTransferManifest assignment{"snapshot", "source", "target", "42", {}, 100, 200, 17};
@@ -439,6 +473,117 @@ TEST_F(ShardArtifactFragmentStoreTest, AtomicPublicationBatchAndDurableRevocatio
         "tenant-a", "shard-1", "tspjm1-artifact-7", 16));
     EXPECT_EQ(fragment_store->putBatch(
                   "tenant-a", "shard-1", fragments, extra),
+              ShardArtifactFragmentStore::PutResult::Conflict);
+}
+
+TEST_F(ShardArtifactFragmentStoreTest, ListsFreshTenantScopedArtifactsWithStablePagination) {
+    using WriteMode = ShardArtifactFragmentStore::ImmutableExtraRecord::WriteMode;
+    const auto publish = [&](const std::string& tenant,
+                             const std::string& artifact,
+                             uint64_t published_at_unix_ms) {
+        const std::vector<ShardArtifactFragmentStore::ImmutableFragmentWrite>
+            fragments{{artifact, std::vector<uint8_t>{'x'}}};
+        const std::vector<ShardArtifactFragmentStore::ImmutableExtraRecord>
+            extra{{catalogKey("principal-a", tenant, "shard-1", artifact),
+                   catalogRecord("principal-a", tenant, "shard-1", artifact,
+                                 published_at_unix_ms),
+                   WriteMode::CreateIfAbsentWithNewFragment}};
+        return fragment_store->putBatch("principal-a", "shard-1", fragments, extra);
+    };
+
+    EXPECT_EQ(publish("tenant-a", "artifact-a", 9950),
+              ShardArtifactFragmentStore::PutResult::Stored);
+    EXPECT_EQ(publish("tenant-a", "artifact-b", 5000),
+              ShardArtifactFragmentStore::PutResult::Stored);
+    EXPECT_EQ(publish("tenant-a", "artifact-c", 9960),
+              ShardArtifactFragmentStore::PutResult::Stored);
+    EXPECT_EQ(publish("tenant-b", "artifact-d", 9970),
+              ShardArtifactFragmentStore::PutResult::Stored);
+    EXPECT_EQ(fragment_store->revokeBatch(
+                  "principal-a", "shard-1", {"artifact-c"}),
+              ShardArtifactFragmentStore::PutResult::Stored);
+
+    const auto first = fragment_store->listTensorArtifacts(
+        "principal-a", "tenant-a", "shard-1", 10000, 100, 1, {});
+    ASSERT_EQ(first.entries.size(), 1u);
+    EXPECT_EQ(first.entries.front().artifact_id, "artifact-a");
+    EXPECT_EQ(first.entries.front().tenant_id, "tenant-a");
+    EXPECT_EQ(first.entries.front().published_at_unix_ms, 9950u);
+    EXPECT_EQ(first.next_after_artifact_id, "artifact-a");
+
+    const auto second = fragment_store->listTensorArtifacts(
+        "principal-a", "tenant-a", "shard-1", 10000, 100, 1,
+        first.next_after_artifact_id);
+    EXPECT_TRUE(second.entries.empty());
+    EXPECT_EQ(second.next_after_artifact_id, "artifact-b");
+
+    const auto final = fragment_store->listTensorArtifacts(
+        "principal-a", "tenant-a", "shard-1", 10000, 100, 1,
+        second.next_after_artifact_id);
+    EXPECT_TRUE(final.entries.empty());
+    EXPECT_TRUE(final.next_after_artifact_id.empty());
+
+    const auto other_tenant = fragment_store->listTensorArtifacts(
+        "principal-a", "tenant-b", "shard-1", 10000, 100, 10, {});
+    ASSERT_EQ(other_tenant.entries.size(), 1u);
+    EXPECT_EQ(other_tenant.entries.front().artifact_id, "artifact-d");
+    EXPECT_TRUE(fragment_store->listTensorArtifacts(
+        "principal-b", "tenant-a", "shard-1", 10000, 100, 10, {}).entries.empty());
+    EXPECT_TRUE(fragment_store->listTensorArtifacts(
+        "principal-a", "tenant-missing", "shard-1", 10000, 100, 10, {}).entries.empty());
+
+    EXPECT_THROW((void)fragment_store->listTensorArtifacts(
+                     "principal-a", "tenant-a", "shard-1", 10000, 0, 10, {}),
+                 std::invalid_argument);
+    EXPECT_THROW((void)fragment_store->listTensorArtifacts(
+                     "principal-a", "tenant-a", "shard-1", 10000, 100, 0, {}),
+                 std::invalid_argument);
+}
+
+TEST_F(ShardArtifactFragmentStoreTest, CatalogTimestampCannotBeRefreshedByReplayingOldFragments) {
+    using WriteMode = ShardArtifactFragmentStore::ImmutableExtraRecord::WriteMode;
+    const std::vector<ShardArtifactFragmentStore::ImmutableFragmentWrite>
+        fragments{{"artifact-old", std::vector<uint8_t>{'x'}}};
+    const auto key = catalogKey("principal-a", "tenant-a", "shard-1", "artifact-old");
+    const std::vector<ShardArtifactFragmentStore::ImmutableExtraRecord> first_extra{
+        {key, catalogRecord("principal-a", "tenant-a", "shard-1",
+                            "artifact-old", 100), WriteMode::CreateIfAbsentWithNewFragment}};
+    EXPECT_EQ(fragment_store->putBatch(
+                  "principal-a", "shard-1", fragments, first_extra),
+              ShardArtifactFragmentStore::PutResult::Stored);
+
+    const std::vector<ShardArtifactFragmentStore::ImmutableExtraRecord> replay_extra{
+        {key, catalogRecord("principal-a", "tenant-a", "shard-1",
+                            "artifact-old", 950), WriteMode::CreateIfAbsentWithNewFragment}};
+    EXPECT_EQ(fragment_store->putBatch(
+                  "principal-a", "shard-1", fragments, replay_extra),
+              ShardArtifactFragmentStore::PutResult::Unchanged);
+    const auto page = fragment_store->listTensorArtifacts(
+        "principal-a", "tenant-a", "shard-1", 1000, 100, 10, {});
+    EXPECT_TRUE(page.entries.empty());
+
+    fragment_store.reset();
+    database->close();
+    database.reset();
+    ASSERT_TRUE(openDatabase());
+    const auto restored = fragment_store->listTensorArtifacts(
+        "principal-a", "tenant-a", "shard-1", 1000, 100, 10, {});
+    EXPECT_TRUE(restored.entries.empty());
+
+    const std::vector<ShardArtifactFragmentStore::ImmutableFragmentWrite>
+        pre_catalog_fragments{{"artifact-pre-catalog", std::vector<uint8_t>{'y'}}};
+    EXPECT_EQ(fragment_store->putBatch(
+                  "principal-a", "shard-1", pre_catalog_fragments),
+              ShardArtifactFragmentStore::PutResult::Stored);
+    const std::vector<ShardArtifactFragmentStore::ImmutableExtraRecord>
+        late_catalog{{
+            catalogKey("principal-a", "tenant-a", "shard-1",
+                       "artifact-pre-catalog"),
+            catalogRecord("principal-a", "tenant-a", "shard-1",
+                          "artifact-pre-catalog", 950),
+            WriteMode::CreateIfAbsentWithNewFragment}};
+    EXPECT_EQ(fragment_store->putBatch(
+                  "principal-a", "shard-1", pre_catalog_fragments, late_catalog),
               ShardArtifactFragmentStore::PutResult::Conflict);
 }
 

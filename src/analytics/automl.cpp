@@ -1841,6 +1841,63 @@ std::string AutoMLModel::predictOne(const DataPoint &p) const {
     return std::to_string(impl_->model->predictOneReg(row));
 }
 
+std::string AutoMLModel::predictOneStrict(const DataPoint &p) const {
+    auto& impl = checkedImpl();
+    std::lock_guard<std::recursive_mutex> lk(impl.access_mutex);
+    impl.requireTrained();
+    const auto count = impl.feat_names.size();
+    if (count == 0 || (impl.use_poly && count % 2 != 0)) {
+        throw std::logic_error("AutoMLModel: invalid feature schema");
+    }
+    const size_t raw_count = impl.use_poly ? count / 2 : count;
+    std::set<std::string> names;
+    for (size_t i = 0; i < raw_count; ++i) {
+        const auto& name = impl.feat_names[i];
+        if (name.empty() || !names.insert(name).second) {
+            throw std::logic_error("AutoMLModel: ambiguous feature schema");
+        }
+    }
+    if (impl.use_poly) {
+        for (size_t i = 0; i < raw_count; ++i) {
+            if (impl.feat_names[i + raw_count] != impl.feat_names[i] + "^2") {
+                throw std::logic_error("AutoMLModel: invalid polynomial feature schema");
+            }
+        }
+    }
+    if (p.fields.size() != raw_count) {
+        throw std::invalid_argument("AutoMLModel: input feature schema mismatch");
+    }
+    for (size_t i = 0; i < raw_count; ++i) {
+        const auto it = p.fields.find(impl.feat_names[i]);
+        if (it == p.fields.end()) {
+            throw std::invalid_argument("AutoMLModel: input feature schema mismatch");
+        }
+        double value;
+        if (const auto* d = std::get_if<double>(&it->second)) {
+            value = *d;
+        } else if (const auto* n = std::get_if<int64_t>(&it->second)) {
+            value = static_cast<double>(*n);
+        } else {
+            throw std::invalid_argument("AutoMLModel: input features must be numeric");
+        }
+        if (!std::isfinite(value) || (impl.use_poly && !std::isfinite(value * value))) {
+            throw std::invalid_argument("AutoMLModel: non-finite input feature");
+        }
+    }
+    const auto row = impl.prepareRow(p);
+    if (!std::all_of(row.begin(), row.end(), [](double v) { return std::isfinite(v); })) {
+        throw std::invalid_argument("AutoMLModel: non-finite scaled feature");
+    }
+    if (impl.task == AutoMLTask::CLASSIFICATION) {
+        return impl.label_enc.decode(impl.model->predictOneCls(row));
+    }
+    const double prediction = impl.model->predictOneReg(row);
+    if (!std::isfinite(prediction)) {
+        throw std::invalid_argument("AutoMLModel: non-finite regression prediction");
+    }
+    return std::to_string(prediction);
+}
+
 std::vector<std::map<std::string, double>> AutoMLModel::predictProba(const std::vector<DataPoint> &data) const {
     auto& impl = checkedImpl();
     std::lock_guard<std::recursive_mutex> lk(impl.access_mutex);

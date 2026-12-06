@@ -44,9 +44,13 @@ public:
     http::response<http::string_body> handleTransaction(const http::request<http::string_body>& req);
 
     /**
-     * @brief Handle Begin.
-     * @param[in] req Input parameter.
-     * @return Return value.
+     * @brief Starts a managed transaction and optionally stages initial entity operations.
+     * @param[in] req JSON object with optional isolation and an optional operations
+     *            array containing only put/delete operations; puts require object data.
+     * @return HTTP 200 with an active transaction ID after staging succeeds; 400 for
+     *         invalid input, 409 for a competing terminal decision, or 500 when
+     *         storage or rollback cleanup fails. A failed stage never reports success.
+     * @note Successful initial operations remain uncommitted for later commit/rollback.
      */
     http::response<http::string_body> handleBegin(const http::request<http::string_body>& req);
 

@@ -65,6 +65,7 @@ struct WALEntry;
 class WALManagerSharedOwner;
 namespace detail {
 struct ParticipantWALSharedRecoveryState;
+struct CoordinatorWALSharedRecoveryState;
 }
 
 /** Versioned codec identity for 2PC participant shared-WAL records. */
@@ -74,6 +75,10 @@ inline constexpr std::string_view kParticipant2PCSharedWALCodec =
 /** Versioned codec identity for metadata shared-WAL records. */
 inline constexpr std::string_view kMetadataSharedWALCodec =
     "themis.metadata/v1";
+
+/** Versioned codec identity for canonical 2PC coordinator shared-WAL records. */
+inline constexpr std::string_view kCoordinator2PCSharedWALCodec =
+    "themis.2pc-coordinator/v1";
 
 /**
  * @brief One explicitly registered logical stream in a shared physical WAL.
@@ -93,8 +98,8 @@ struct WALManagerStreamRegistration {
  *
  * The complete registration set is a startup authority: every physical record
  * is validated against it before any WALManager consumer is published. This
- * supported pilot accepts the exact participant and metadata codec identities
- * declared above. A single versioned, checksummed manifest at physical
+ * supported pilot accepts the exact participant, metadata, and coordinator
+ * codec identities declared above. A single versioned, checksummed manifest at physical
  * sequence 1 binds every
  * stream/codec/shard identity, including empty streams. The initial manifest
  * is flushed before the owner is published even when sync_on_write is false;
@@ -134,7 +139,8 @@ struct WALManagerSharedConfig {
  *
  * @note The exact supported codec/domain matrix is
  *       `themis.2pc-participant/v1` → `PARTICIPANT_2PC` and
- *       `themis.metadata/v1` → `METADATA`.
+ *       `themis.metadata/v1` → `METADATA`, and
+ *       `themis.2pc-coordinator/v1` → `COORDINATOR_2PC`.
  *       Participant and metadata payload fields are decoded with their
  *       canonical consumer codec before append acknowledgement and again
  *       during strict owner recovery. Participant streams additionally retain
@@ -229,6 +235,8 @@ private:
     std::vector<std::tuple<uint32_t, uint64_t, std::string>> records_;
     std::unique_ptr<detail::ParticipantWALSharedRecoveryState>
         participant_recovery_;
+    std::unique_ptr<detail::CoordinatorWALSharedRecoveryState>
+        coordinator_recovery_;
     uint64_t physical_record_count_ = 0;
     uint64_t retained_payload_bytes_ = 0;
     bool append_blocked_ = false;
@@ -323,7 +331,9 @@ enum class WALTypeDomain : uint8_t {
     METADATA = 2,
     TRANSACTION = 3,
     /** Participant-owned 2PC lifecycle; rejects other canonical record types. */
-    PARTICIPANT_2PC = 4
+    PARTICIPANT_2PC = 4,
+    /** Canonical coordinator lifecycle; excludes participant-only intent. */
+    COORDINATOR_2PC = 5
 };
 
 /** @brief One atomic WAL record including type, LSN, timestamp and payload. */

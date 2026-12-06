@@ -23,6 +23,7 @@
 #include <string_view>
 #include <cstdlib>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -1650,7 +1651,6 @@ TEST_F(ApiIntegrationTest, TransactionBegin_ReturnsTransactionId) {
 }
 
 TEST_F(ApiIntegrationTest, TransactionBeginCommit_RoundTrip) {
-    // Begin
     auto begin_res = post("/transaction/begin", json::object());
     ASSERT_EQ(begin_res.result(), http::status::ok);
     json begin_body = json::parse(begin_res.body());
@@ -1669,22 +1669,24 @@ TEST_F(IsolatedTransactionApiIntegrationTest, TransactionBeginRollback_RoundTrip
     tx_manager_->enableCrashRecovery(
         (std::filesystem::path(databasePath()) / "transaction-recovery.log").string(), false);
 
-    // Begin
-    auto begin_res = post("/transaction/begin", json::object());
+    // Begin and stage through live HTTP on the same managed transaction.
+    const json initial_operations = {
+        {"operations", json::array({
+            {{"type", "put"}, {"table", "users"}, {"key", "network-rollback"},
+             {"data", {{"value", "must-not-persist"}}}}
+        })}
+    };
+    auto begin_res = post("/transaction/begin", initial_operations);
     ASSERT_EQ(begin_res.result(), http::status::ok);
     json begin_body = json::parse(begin_res.body());
     ASSERT_TRUE(begin_body.contains("transaction_id"));
+    EXPECT_EQ(begin_body.value("staged", 0), 1u);
     json txn_id = begin_body["transaction_id"];
     const auto numeric_txn_id = txn_id.is_string()
         ? static_cast<themis::TransactionManager::TransactionId>(
               std::stoull(txn_id.get<std::string>()))
         : txn_id.get<themis::TransactionManager::TransactionId>();
 
-    auto txn = tx_manager_->getTransaction(numeric_txn_id);
-    ASSERT_NE(txn, nullptr);
-    themis::BaseEntity staged_entity("network-rollback");
-    staged_entity.setField("value", std::string("must-not-persist"));
-    ASSERT_TRUE(txn->putEntity("users", staged_entity).ok);
     EXPECT_FALSE(storage_->get("entity:users:network-rollback").has_value());
 
     const auto unknown_rollback = post(
@@ -1740,6 +1742,320 @@ TEST_F(IsolatedTransactionApiIntegrationTest, TransactionBeginRollback_RoundTrip
               1u);
     EXPECT_EQ(count_abort_records(), 1);
     EXPECT_FALSE(storage_->get("entity:users:network-rollback").has_value());
+}
+
+TEST_F(IsolatedTransactionApiIntegrationTest,
+       RollbackRecoveryRecordOpenFailureRetriesOnlyOverHttpIngress) {
+    const auto recovery_log_path =
+        std::filesystem::path(databasePath()) / "http-publication-recovery.log";
+    const auto preserved_log_path =
+        std::filesystem::path(databasePath()) / "http-publication-recovery.log.begin";
+    tx_manager_->enableCrashRecovery(recovery_log_path.string(), false);
+
+    const auto begin = post("/transaction/begin", json{
+        {"operations", json::array({
+            {{"type", "put"}, {"table", "users"},
+             {"key", "http-publication-retry"},
+             {"data", {{"value", "must-not-persist"}}}}
+        })}
+    });
+    ASSERT_EQ(begin.result(), http::status::ok) << begin.body();
+    const auto begin_body = json::parse(begin.body());
+    ASSERT_TRUE(begin_body.contains("transaction_id"));
+    const auto transaction_id_value = begin_body.at("transaction_id");
+    const auto transaction_id = transaction_id_value.is_string()
+        ? static_cast<themis::TransactionManager::TransactionId>(
+              std::stoull(transaction_id_value.get<std::string>()))
+        : transaction_id_value.get<themis::TransactionManager::TransactionId>();
+    const auto transaction = tx_manager_->getTransaction(transaction_id);
+    ASSERT_NE(transaction, nullptr);
+    ASSERT_TRUE(std::filesystem::exists(recovery_log_path));
+
+    std::error_code rename_error;
+    std::filesystem::rename(recovery_log_path, preserved_log_path, rename_error);
+    ASSERT_FALSE(rename_error)
+        << "Unable to preserve recovery log: " << rename_error.message();
+
+    struct RecoveryLogPathRestorer {
+        std::filesystem::path log_path;
+        std::filesystem::path preserved_path;
+        bool displaced{true};
+
+        bool restore() noexcept {
+            if (!displaced) {
+                return true;
+            }
+            std::error_code error;
+            std::filesystem::remove_all(log_path, error);
+            if (error) {
+                return false;
+            }
+            std::filesystem::rename(preserved_path, log_path, error);
+            if (error) {
+                return false;
+            }
+            displaced = false;
+            return true;
+        }
+
+        ~RecoveryLogPathRestorer() {
+            (void)restore();
+        }
+    } restorer{recovery_log_path, preserved_log_path};
+
+    std::error_code create_directory_error;
+    std::filesystem::create_directory(
+        recovery_log_path, create_directory_error);
+    ASSERT_FALSE(create_directory_error)
+        << "Unable to replace recovery log with directory: "
+        << create_directory_error.message();
+
+    const json rollback_request = {{"transaction_id", transaction_id}};
+    const auto pending = post("/transaction/rollback", rollback_request);
+    EXPECT_EQ(pending.result(), http::status::internal_server_error)
+        << pending.body();
+    json pending_body;
+    EXPECT_NO_THROW(pending_body = json::parse(pending.body()));
+    EXPECT_EQ(pending_body.value("status", std::string{}),
+              "recovery_record_pending");
+    EXPECT_EQ(pending_body.value("rollback_outcome", std::string{}),
+              "recovery_record_pending");
+    EXPECT_FALSE(storage_->get("entity:users:http-publication-retry").has_value());
+    EXPECT_EQ(tx_manager_->getTransaction(transaction_id), transaction);
+    const auto pending_stats = tx_manager_->getStats();
+    EXPECT_EQ(pending_stats.active_count, 1u);
+    EXPECT_EQ(pending_stats.total_aborted, 0u);
+    EXPECT_EQ(tx_manager_->getCrashRecoveryManager()
+                  ->getMetrics().total_aborts_logged,
+              0u);
+    const auto pending_entries =
+        tx_manager_->getCrashRecoveryManager()->readAllEntries();
+    EXPECT_EQ(std::count_if(
+                  pending_entries.begin(), pending_entries.end(),
+                  [transaction_id](const auto& entry) {
+                      return entry.txn_id == transaction_id &&
+                             entry.type ==
+                                 themis::transaction::CrashRecoveryManager::
+                                     EntryType::ABORT;
+                  }),
+              0);
+
+    EXPECT_TRUE(restorer.restore());
+    ASSERT_FALSE(restorer.displaced)
+        << "Recovery log path could not be restored for retry";
+
+    const auto retried = post("/transaction/rollback", rollback_request);
+    EXPECT_EQ(retried.result(), http::status::ok) << retried.body();
+    const auto retried_body = json::parse(retried.body());
+    EXPECT_EQ(retried_body.value("status", std::string{}), "rolled_back");
+    EXPECT_EQ(retried_body.value("rollback_outcome", std::string{}),
+              "rolled_back");
+    EXPECT_FALSE(storage_->get("entity:users:http-publication-retry").has_value());
+    const auto completed_stats = tx_manager_->getStats();
+    EXPECT_EQ(completed_stats.active_count, 0u);
+    EXPECT_EQ(completed_stats.total_aborted, 1u);
+    EXPECT_EQ(tx_manager_->getCrashRecoveryManager()
+                  ->getMetrics().total_aborts_logged,
+              1u);
+    const auto completed_entries =
+        tx_manager_->getCrashRecoveryManager()->readAllEntries();
+    EXPECT_EQ(std::count_if(
+                  completed_entries.begin(), completed_entries.end(),
+                  [transaction_id](const auto& entry) {
+                      return entry.txn_id == transaction_id &&
+                             entry.type ==
+                                 themis::transaction::CrashRecoveryManager::
+                                     EntryType::ABORT;
+                  }),
+              1);
+}
+
+TEST_F(IsolatedTransactionApiIntegrationTest,
+       CommitRecoveryRecordOpenFailureRetriesOnlyOverHttpIngress) {
+    const auto unknown_commit = post(
+        "/transaction/commit",
+        json{{"transaction_id",
+              std::numeric_limits<
+                  themis::TransactionManager::TransactionId>::max()}});
+    ASSERT_EQ(unknown_commit.result(), http::status::not_found)
+        << unknown_commit.body();
+    const auto unknown_commit_body = json::parse(unknown_commit.body());
+    EXPECT_EQ(unknown_commit_body.value("status", std::string{}), "failed");
+    EXPECT_EQ(
+        unknown_commit_body.value("finalization_outcome", std::string{}),
+        "not_attempted");
+    EXPECT_EQ(unknown_commit_body.value("cleanup_status", std::string{}),
+              "not_attempted");
+
+    const auto recovery_log_path =
+        std::filesystem::path(databasePath()) / "http-commit-publication-recovery.log";
+    const auto preserved_log_path =
+        std::filesystem::path(databasePath()) /
+        "http-commit-publication-recovery.log.begin";
+    tx_manager_->enableCrashRecovery(recovery_log_path.string(), false);
+
+    const auto begin = post("/transaction/begin", json{
+        {"operations", json::array({
+            {{"type", "put"}, {"table", "users"},
+             {"key", "http-commit-publication-retry"},
+             {"data", {{"value", "persist-exactly-once"}}}}
+        })}
+    });
+    ASSERT_EQ(begin.result(), http::status::ok) << begin.body();
+    const auto begin_body = json::parse(begin.body());
+    ASSERT_TRUE(begin_body.contains("transaction_id"));
+    const auto transaction_id_value = begin_body.at("transaction_id");
+    const auto transaction_id = transaction_id_value.is_string()
+        ? static_cast<themis::TransactionManager::TransactionId>(
+              std::stoull(transaction_id_value.get<std::string>()))
+        : transaction_id_value.get<themis::TransactionManager::TransactionId>();
+    const auto transaction = tx_manager_->getTransaction(transaction_id);
+    ASSERT_NE(transaction, nullptr);
+    ASSERT_TRUE(std::filesystem::exists(recovery_log_path));
+    EXPECT_FALSE(
+        storage_->get("entity:users:http-commit-publication-retry").has_value());
+
+    std::error_code rename_error;
+    std::filesystem::rename(recovery_log_path, preserved_log_path, rename_error);
+    ASSERT_FALSE(rename_error)
+        << "Unable to preserve recovery log: " << rename_error.message();
+
+    struct RecoveryLogPathRestorer {
+        std::filesystem::path log_path;
+        std::filesystem::path preserved_path;
+        bool displaced{true};
+
+        bool restore() noexcept {
+            if (!displaced) {
+                return true;
+            }
+            std::error_code error;
+            std::filesystem::remove_all(log_path, error);
+            if (error) {
+                return false;
+            }
+            std::filesystem::rename(preserved_path, log_path, error);
+            if (error) {
+                return false;
+            }
+            displaced = false;
+            return true;
+        }
+
+        ~RecoveryLogPathRestorer() {
+            (void)restore();
+        }
+    } restorer{recovery_log_path, preserved_log_path};
+
+    std::error_code create_directory_error;
+    std::filesystem::create_directory(
+        recovery_log_path, create_directory_error);
+    ASSERT_FALSE(create_directory_error)
+        << "Unable to replace recovery log with directory: "
+        << create_directory_error.message();
+
+    const json commit_request = {{"transaction_id", transaction_id}};
+    const auto pending = post("/transaction/commit", commit_request);
+    ASSERT_EQ(pending.result(), http::status::internal_server_error)
+        << pending.body();
+    const auto pending_body = json::parse(pending.body());
+    EXPECT_EQ(pending_body.value("status", std::string{}), "failed");
+    EXPECT_EQ(pending_body.value("finalization_outcome", std::string{}),
+              "recovery_record_pending");
+    EXPECT_EQ(pending_body.value("cleanup_status", std::string{}),
+              "storage_finalization_confirmed");
+    const auto persisted_after_pending =
+        storage_->get("entity:users:http-commit-publication-retry");
+    ASSERT_TRUE(persisted_after_pending.has_value());
+    EXPECT_EQ(tx_manager_->getTransaction(transaction_id), transaction);
+    EXPECT_TRUE(transaction->isFinished());
+    const auto pending_stats = tx_manager_->getStats();
+    EXPECT_EQ(pending_stats.active_count, 1u);
+    EXPECT_EQ(pending_stats.total_committed, 0u);
+    EXPECT_EQ(tx_manager_->getCrashRecoveryManager()
+                  ->getMetrics().total_commits_logged,
+              0u);
+    const auto pending_entries =
+        tx_manager_->getCrashRecoveryManager()->readAllEntries();
+    EXPECT_EQ(std::count_if(
+                  pending_entries.begin(), pending_entries.end(),
+                  [transaction_id](const auto& entry) {
+                      return entry.txn_id == transaction_id &&
+                             entry.type ==
+                                 themis::transaction::CrashRecoveryManager::
+                                     EntryType::COMMIT;
+                  }),
+              0);
+
+    EXPECT_TRUE(restorer.restore());
+    ASSERT_FALSE(restorer.displaced)
+        << "Recovery log path could not be restored for retry";
+
+    const auto retried = post("/transaction/commit", commit_request);
+    ASSERT_EQ(retried.result(), http::status::ok) << retried.body();
+    const auto retried_body = json::parse(retried.body());
+    EXPECT_EQ(retried_body.value("status", std::string{}), "committed");
+    EXPECT_EQ(
+        storage_->get("entity:users:http-commit-publication-retry"),
+        persisted_after_pending);
+    EXPECT_EQ(tx_manager_->getTransaction(transaction_id), nullptr);
+    const auto completed_stats = tx_manager_->getStats();
+    EXPECT_EQ(completed_stats.active_count, 0u);
+    EXPECT_EQ(completed_stats.total_committed, 1u);
+    EXPECT_EQ(tx_manager_->getCrashRecoveryManager()
+                  ->getMetrics().total_commits_logged,
+              1u);
+    const auto completed_entries =
+        tx_manager_->getCrashRecoveryManager()->readAllEntries();
+    EXPECT_EQ(std::count_if(
+                  completed_entries.begin(), completed_entries.end(),
+                  [transaction_id](const auto& entry) {
+                      return entry.txn_id == transaction_id &&
+                             entry.type ==
+                                 themis::transaction::CrashRecoveryManager::
+                                     EntryType::COMMIT;
+                  }),
+              1);
+
+    const auto repeated = post("/transaction/commit", commit_request);
+    ASSERT_EQ(repeated.result(), http::status::conflict) << repeated.body();
+    const auto repeated_body = json::parse(repeated.body());
+    EXPECT_EQ(repeated_body.value("status", std::string{}), "failed");
+    EXPECT_EQ(repeated_body.value("finalization_outcome", std::string{}),
+              "lost_decision");
+    EXPECT_EQ(repeated_body.value("cleanup_status", std::string{}),
+              "decision_not_owned");
+    EXPECT_EQ(tx_manager_->getStats().total_committed, 1u);
+    EXPECT_EQ(tx_manager_->getCrashRecoveryManager()
+                  ->getMetrics().total_commits_logged,
+              1u);
+}
+
+TEST_F(IsolatedTransactionApiIntegrationTest,
+       BeginRejectsInvalidInitialOperationsWithoutOpeningSession) {
+    const auto active_before = tx_manager_->getStats().active_count;
+    const auto invalid = post("/transaction/begin", json{
+        {"operations", json::array({
+            {{"type", "put"}, {"table", "users"}, {"key", "invalid-operation"},
+             {"data", json::array()}}
+        })}
+    });
+    EXPECT_EQ(invalid.result(), http::status::bad_request) << invalid.body();
+    EXPECT_EQ(tx_manager_->getStats().active_count, active_before);
+    EXPECT_FALSE(storage_->get("entity:users:invalid-operation").has_value());
+}
+
+TEST_F(IsolatedTransactionApiIntegrationTest,
+       HostOwnedStopDefersIdleStorageCloseUntilHostTeardown) {
+    ASSERT_TRUE(storage_->isOpen());
+    ASSERT_EQ(tx_manager_->getStats().active_count, 0u);
+
+    server_->stop(
+        themis::server::HttpServer::StorageShutdownPolicy::DeferToHost);
+    server_.reset();
+
+    EXPECT_TRUE(storage_->isOpen());
+    EXPECT_EQ(tx_manager_->getStats().active_count, 0u);
 }
 
 TEST_F(IsolatedTransactionApiIntegrationTest,
@@ -1812,6 +2128,72 @@ TEST_F(IsolatedTransactionApiIntegrationTest,
 }
 
 TEST_F(IsolatedTransactionApiIntegrationTest,
+       HostLikeShutdownRollsBackActiveManagerSessionBeforeStorageReopen) {
+    const auto recovery_log_path =
+        (std::filesystem::path(databasePath()) / "host-order-recovery.log").string();
+    tx_manager_->enableCrashRecovery(recovery_log_path, false);
+
+    const auto begin = post("/transaction/begin", json::object());
+    ASSERT_EQ(begin.result(), http::status::ok) << begin.body();
+    const auto begin_body = json::parse(begin.body());
+    ASSERT_TRUE(begin_body.contains("transaction_id"));
+    const auto transaction_id_value = begin_body.at("transaction_id");
+    const auto transaction_id = transaction_id_value.is_string()
+        ? static_cast<themis::TransactionManager::TransactionId>(
+              std::stoull(transaction_id_value.get<std::string>()))
+        : transaction_id_value.get<themis::TransactionManager::TransactionId>();
+
+    auto transaction = tx_manager_->getTransaction(transaction_id);
+    ASSERT_NE(transaction, nullptr);
+    themis::BaseEntity staged_entity("host-order-rollback");
+    staged_entity.setField("value", std::string("must-not-persist"));
+    ASSERT_TRUE(transaction->putEntity("users", staged_entity).ok);
+    EXPECT_FALSE(storage_->get("entity:users:host-order-rollback").has_value());
+    EXPECT_FALSE(transaction->isFinished());
+    EXPECT_EQ(tx_manager_->getStats().active_count, 1u);
+
+    transaction.reset();
+    EXPECT_EQ(tx_manager_->getStats().active_count, 1u);
+
+    server_->stop();
+    server_.reset();
+    ASSERT_TRUE(storage_->isOpen());
+    tx_manager_.reset();
+
+    ASSERT_TRUE(storage_->isOpen());
+    EXPECT_NE(secondary_index_, nullptr);
+    EXPECT_NE(graph_index_, nullptr);
+    EXPECT_NE(vector_index_, nullptr);
+
+    themis::transaction::CrashRecoveryManager recovery_reader(
+        recovery_log_path, false);
+    const auto recovery_entries = recovery_reader.readAllEntries();
+    EXPECT_EQ(std::count_if(
+                  recovery_entries.begin(), recovery_entries.end(),
+                  [transaction_id](const auto& entry) {
+                      return entry.txn_id == transaction_id &&
+                             entry.type ==
+                                 themis::transaction::CrashRecoveryManager::
+                                     EntryType::ABORT;
+                  }),
+              1);
+    EXPECT_FALSE(std::any_of(
+        recovery_entries.begin(), recovery_entries.end(),
+        [transaction_id](const auto& entry) {
+            return entry.txn_id == transaction_id &&
+                   entry.type ==
+                       themis::transaction::CrashRecoveryManager::EntryType::COMMIT;
+        }));
+
+    storage_->close();
+    ASSERT_FALSE(storage_->isOpen());
+
+    ASSERT_TRUE(storage_->open());
+    EXPECT_TRUE(storage_->isOpen());
+    EXPECT_FALSE(storage_->get("entity:users:host-order-rollback").has_value());
+}
+
+TEST_F(IsolatedTransactionApiIntegrationTest,
        IndeterminateCommitCleanupFailureStaysUnknownAtRollbackHttpIngress) {
     tx_manager_->enableCrashRecovery(
         (std::filesystem::path(databasePath()) / "indeterminate-recovery.log").string(),
@@ -1842,6 +2224,10 @@ TEST_F(IsolatedTransactionApiIntegrationTest,
     const auto commit_body = json::parse(commit.body());
     EXPECT_EQ(commit_body.value("status", std::string{}), "failed");
     EXPECT_TRUE(commit_body.contains("error"));
+    EXPECT_EQ(commit_body.value("finalization_outcome", std::string{}),
+              "cleanup_failed_or_unknown");
+    EXPECT_EQ(commit_body.value("cleanup_status", std::string{}),
+              "failed_or_unknown");
 
     const auto after_commit = tx_manager_->getStats();
     EXPECT_EQ(after_commit.total_committed, 0u);

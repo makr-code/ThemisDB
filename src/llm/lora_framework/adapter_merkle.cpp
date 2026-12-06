@@ -75,6 +75,44 @@ AdapterMerkle::AdapterMerkle(
     const std::optional<std::uint64_t> proof_leaf_index)
     : proof_leaf_index_(proof_leaf_index) {}
 
+AdapterMerkle::RangeResult AdapterMerkle::buildRangeProofs(
+    std::vector<Digest> leaves,
+    const std::uint64_t first,
+    const std::uint64_t count) {
+    const auto leaf_count = static_cast<std::uint64_t>(leaves.size());
+    if (leaf_count == 0U || leaf_count > kMaxProofLeaves || count == 0U ||
+        count > kMaxProofRange || first >= leaf_count || count > leaf_count - first) {
+        throw std::invalid_argument("invalid bounded Merkle proof range");
+    }
+
+    RangeResult result;
+    result.proofs.reserve(static_cast<std::size_t>(count));
+    for (std::uint64_t i = 0; i < count; ++i) {
+        result.proofs.push_back(Proof{leaf_count, first + i, {}});
+    }
+    std::size_t width = leaves.size();
+    std::size_t level = 0;
+    while (width > 1U) {
+        for (auto& proof : result.proofs) {
+            const auto position = static_cast<std::size_t>(
+                proof.leaf_index >> level);
+            const auto sibling = position ^ std::size_t{1};
+            proof.siblings.push_back(
+                leaves[sibling < width ? sibling : position]);
+        }
+        const auto next_width = width / 2U + width % 2U;
+        for (std::size_t i = 0; i < next_width; ++i) {
+            const auto left = i * 2U;
+            const auto right = std::min(left + 1U, width - 1U);
+            leaves[i] = hashPair(leaves[left], leaves[right]);
+        }
+        width = next_width;
+        ++level;
+    }
+    result.root = leaves.front();
+    return result;
+}
+
 void AdapterMerkle::append(const std::span<const std::byte> chunk) {
     if (finished_) {
         throw std::logic_error("cannot append to a finished Merkle accumulator");

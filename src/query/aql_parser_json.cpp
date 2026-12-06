@@ -121,14 +121,23 @@ nlohmann::json ArrayLiteralExpr::toJSON() const {
 
 nlohmann::json ObjectConstructExpr::toJSON() const {
     nlohmann::json fields_json = nlohmann::json::object();
+    nlohmann::json duplicate_values = nlohmann::json::array();
     for (const auto& [key, value] : fields) {
+        if (fields_json.contains(key)) {
+            duplicate_values.push_back(fields_json[key]);
+        }
         fields_json[key] = value->toJSON();
     }
     
-    return {
+    nlohmann::json result = {
         {"type", "object_construct"},
         {"fields", fields_json}
     };
+    if (!duplicate_values.empty()) {
+        result["duplicate_keys"] = true;
+        result["duplicate_values"] = std::move(duplicate_values);
+    }
+    return result;
 }
 
 // Out-of-line toJSON for CTEDefinition (requires complete Query)

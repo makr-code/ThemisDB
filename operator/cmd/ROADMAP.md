@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-05"
-Last Updated: "2026-12-05"
+Last Updated: "2026-12-06"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -25,6 +25,12 @@ The current runtime contract is incomplete: no runtime consumer was found for
 the emitted `THEMISDB_*` variables, the ConfigMap is not mounted, Pod ports
 and paths differ from the published Docker runtime contract, and several CRD
 fields do not create or configure corresponding runtime resources.
+
+On 2026-12-06, `go test ./internal/controller` passed (0.211s) from the
+`operator/` module. Its reconciler integration tests use controller-runtime's
+`fake.Client`; they verify generated Kubernetes objects, not a live API server,
+Pod startup, runtime configuration, HTTP probes or persistence across Pod
+restart. The real-cluster acceptance below remains open.
 
 This operator gap is `WR-16` in the cross-module
 [Provider/Consumer Wiring Matrix](../../src/PROVIDER_CONSUMER_WIRING_GAPS.md).

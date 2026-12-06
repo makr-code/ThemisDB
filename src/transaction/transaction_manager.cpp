@@ -725,32 +725,45 @@ TransactionManager::Status TransactionManager::commitTransaction(TransactionId i
 
         if (status.finalization_outcome == FinalizationOutcome::Committed) {
             if (crash_recovery_mgr_) {
-                try {
-                    if (!crash_recovery_mgr_->logCommit(id)) {
+                auto& publication_state = txn->record_publication_state_;
+                if (publication_state == Transaction::RecordPublicationState::Ambiguous) {
+                    status = Status::Error(
+                        "commit: RocksDB committed, recovery record publication outcome is unknown");
+                    status.finalization_outcome =
+                        FinalizationOutcome::RecoveryRecordUnknown;
+                    return status;
+                }
+                if (publication_state != Transaction::RecordPublicationState::Published) {
+                    auto publication =
+                        transaction::CrashRecoveryManager::PublicationResult::UncertainFailure;
+                    try {
+                        publication = crash_recovery_mgr_->logCommitResult(id);
+                    } catch (const std::exception& e) {
                         THEMIS_ERROR(
-                            "Transaction {} COMMIT record publication failed",
+                            "Transaction {} COMMIT record publication threw: {}",
+                            id, e.what());
+                    } catch (...) {
+                        THEMIS_ERROR(
+                            "Transaction {} COMMIT record publication threw",
                             id);
-                        status.finalization_outcome =
-                            FinalizationOutcome::CleanupFailedOrUnknown;
-                        status.message =
-                            "commit: RocksDB committed, recovery record publication failed";
+                    }
+                    if (publication !=
+                        transaction::CrashRecoveryManager::PublicationResult::Published) {
+                        const bool retryable =
+                            publication ==
+                            transaction::CrashRecoveryManager::PublicationResult::RetryableFailure;
+                        publication_state = retryable
+                            ? Transaction::RecordPublicationState::Retryable
+                            : Transaction::RecordPublicationState::Ambiguous;
+                        status = Status::Error(retryable
+                            ? "commit: RocksDB committed, recovery record not yet published"
+                            : "commit: RocksDB committed, recovery record publication outcome is unknown");
+                        status.finalization_outcome = retryable
+                            ? FinalizationOutcome::RecoveryRecordPending
+                            : FinalizationOutcome::RecoveryRecordUnknown;
                         return status;
                     }
-                } catch (const std::exception& e) {
-                    THEMIS_ERROR(
-                        "Transaction {} COMMIT record publication failed: {}",
-                        id, e.what());
-                    status.finalization_outcome =
-                        FinalizationOutcome::CleanupFailedOrUnknown;
-                    status.message =
-                        "commit: RocksDB committed, recovery record publication failed";
-                    return status;
-                } catch (...) {
-                    status.finalization_outcome =
-                        FinalizationOutcome::CleanupFailedOrUnknown;
-                    status.message =
-                        "commit: RocksDB committed, recovery record publication failed";
-                    return status;
+                    publication_state = Transaction::RecordPublicationState::Published;
                 }
             }
         // SOLUTION 2B: Update statistics with sequence lock
@@ -766,34 +779,45 @@ TransactionManager::Status TransactionManager::commitTransaction(TransactionId i
                    status.finalization_outcome == FinalizationOutcome::RolledBack) {
             THEMIS_WARN("Transaction {} commit failed: {}", id, status.message);
             if (crash_recovery_mgr_) {
-                try {
-                    if (!crash_recovery_mgr_->logAbort(id)) {
+                auto& publication_state = txn->record_publication_state_;
+                if (publication_state == Transaction::RecordPublicationState::Ambiguous) {
+                    status = Status::Error(
+                        "abort: rollback confirmed, recovery record publication outcome is unknown");
+                    status.finalization_outcome =
+                        FinalizationOutcome::RecoveryRecordUnknown;
+                    return status;
+                }
+                if (publication_state != Transaction::RecordPublicationState::Published) {
+                    auto publication =
+                        transaction::CrashRecoveryManager::PublicationResult::UncertainFailure;
+                    try {
+                        publication = crash_recovery_mgr_->logAbortResult(id);
+                    } catch (const std::exception& e) {
                         THEMIS_ERROR(
-                            "Transaction {} ABORT record publication failed",
+                            "Transaction {} ABORT record publication threw: {}",
+                            id, e.what());
+                    } catch (...) {
+                        THEMIS_ERROR(
+                            "Transaction {} ABORT record publication threw",
                             id);
-                        status.finalization_outcome =
-                            FinalizationOutcome::CleanupFailedOrUnknown;
-                        status.message =
-                            "abort: rollback confirmed, recovery record publication failed";
+                    }
+                    if (publication !=
+                        transaction::CrashRecoveryManager::PublicationResult::Published) {
+                        const bool retryable =
+                            publication ==
+                            transaction::CrashRecoveryManager::PublicationResult::RetryableFailure;
+                        publication_state = retryable
+                            ? Transaction::RecordPublicationState::Retryable
+                            : Transaction::RecordPublicationState::Ambiguous;
+                        status = Status::Error(retryable
+                            ? "abort: rollback confirmed, recovery record not yet published"
+                            : "abort: rollback confirmed, recovery record publication outcome is unknown");
+                        status.finalization_outcome = retryable
+                            ? FinalizationOutcome::RecoveryRecordPending
+                            : FinalizationOutcome::RecoveryRecordUnknown;
                         return status;
                     }
-                } catch (const std::exception& e) {
-                    THEMIS_ERROR(
-                        "Transaction {} abort record publication failed: {}",
-                        id, e.what());
-                    status.finalization_outcome =
-                        FinalizationOutcome::CleanupFailedOrUnknown;
-                    status.message =
-                        "abort: rollback confirmed, recovery record publication failed";
-                    return status;
-                } catch (...) {
-                    THEMIS_ERROR(
-                        "Transaction {} abort record publication failed", id);
-                    status.finalization_outcome =
-                        FinalizationOutcome::CleanupFailedOrUnknown;
-                    status.message =
-                        "abort: rollback confirmed, recovery record publication failed";
-                    return status;
+                    publication_state = Transaction::RecordPublicationState::Published;
                 }
             }
             updateStatsWithSeqLock([this]() {
@@ -893,22 +917,38 @@ TransactionManager::rollbackTransactionOutcome(TransactionId id) {
 
         if (outcome == RollbackOutcome::RolledBack) {
             if (crash_recovery_mgr_) {
-                try {
-                    if (!crash_recovery_mgr_->logAbort(id)) {
+                auto& publication_state = txn->record_publication_state_;
+                if (publication_state == Transaction::RecordPublicationState::Ambiguous) {
+                    return RollbackOutcome::RecoveryRecordUnknown;
+                }
+                if (publication_state != Transaction::RecordPublicationState::Published) {
+                    auto publication =
+                        transaction::CrashRecoveryManager::PublicationResult::UncertainFailure;
+                    try {
+                        publication = crash_recovery_mgr_->logAbortResult(id);
+                    } catch (const std::exception& e) {
                         THEMIS_ERROR(
-                            "Transaction {} ABORT record publication failed",
+                            "Transaction {} abort record publication threw: {}",
+                            id, e.what());
+                    } catch (...) {
+                        THEMIS_ERROR(
+                            "Transaction {} abort record publication threw",
                             id);
-                        return RollbackOutcome::CleanupFailedOrUnknown;
                     }
-                } catch (const std::exception& e) {
-                    THEMIS_ERROR(
-                        "Transaction {} abort record publication failed: {}",
-                        id, e.what());
-                    return RollbackOutcome::CleanupFailedOrUnknown;
-                } catch (...) {
-                    THEMIS_ERROR(
-                        "Transaction {} abort record publication failed", id);
-                    return RollbackOutcome::CleanupFailedOrUnknown;
+                    if (publication !=
+                        transaction::CrashRecoveryManager::PublicationResult::Published) {
+                        if (publication ==
+                            transaction::CrashRecoveryManager::PublicationResult::
+                                RetryableFailure) {
+                            publication_state =
+                                Transaction::RecordPublicationState::Retryable;
+                            return RollbackOutcome::RecoveryRecordPending;
+                        }
+                        publication_state =
+                            Transaction::RecordPublicationState::Ambiguous;
+                        return RollbackOutcome::RecoveryRecordUnknown;
+                    }
+                    publication_state = Transaction::RecordPublicationState::Published;
                 }
             }
             updateStatsWithSeqLock([this]() {
@@ -1452,6 +1492,9 @@ TransactionManager::Transaction::Transaction(Transaction&& other)
       rollback_cleanup_pending_(other.rollback_cleanup_pending_),
       commit_outcome_unknown_(other.commit_outcome_unknown_),
       rollback_compensation_attempted_(other.rollback_compensation_attempted_),
+      terminal_decision_(other.terminal_decision_),
+      confirmed_storage_outcome_(other.confirmed_storage_outcome_),
+      record_publication_state_(other.record_publication_state_),
       lock_manager_(other.lock_manager_),
       history_mgr_(other.history_mgr_),
       conflict_mgr_(other.conflict_mgr_),
@@ -1465,6 +1508,9 @@ TransactionManager::Transaction::Transaction(Transaction&& other)
     other.rollback_cleanup_pending_ = false;
     other.commit_outcome_unknown_ = false;
     other.rollback_compensation_attempted_ = false;
+    other.terminal_decision_ = TerminalDecision::None;
+    other.confirmed_storage_outcome_ = FinalizationOutcome::NotAttempted;
+    other.record_publication_state_ = RecordPublicationState::NotRequired;
     other.lock_manager_ = nullptr;
     other.history_mgr_  = nullptr;
     other.conflict_mgr_ = nullptr;
@@ -1522,9 +1568,15 @@ TransactionManager::Transaction& TransactionManager::Transaction::operator=(Tran
         commit_outcome_unknown_ = other.commit_outcome_unknown_;
         rollback_compensation_attempted_ =
             other.rollback_compensation_attempted_;
+        terminal_decision_ = other.terminal_decision_;
+        confirmed_storage_outcome_ = other.confirmed_storage_outcome_;
+        record_publication_state_ = other.record_publication_state_;
         other.rollback_cleanup_pending_ = false;
         other.commit_outcome_unknown_ = false;
         other.rollback_compensation_attempted_ = false;
+        other.terminal_decision_ = TerminalDecision::None;
+        other.confirmed_storage_outcome_ = FinalizationOutcome::NotAttempted;
+        other.record_publication_state_ = RecordPublicationState::NotRequired;
         finished_.store(other.finished_.load(std::memory_order_acquire), std::memory_order_release);
         other.finished_.store(true, std::memory_order_release);
     }
@@ -2461,10 +2513,22 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
     // RACE CONDITION FIX: Use atomic compare-exchange to prevent double commit
     bool expected = false;
     if (!finished_.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+        if (terminal_decision_ == TerminalDecision::Commit &&
+            (confirmed_storage_outcome_ == FinalizationOutcome::Committed ||
+             confirmed_storage_outcome_ == FinalizationOutcome::RolledBack ||
+             confirmed_storage_outcome_ == FinalizationOutcome::CommitFailedRolledBack)) {
+            auto status = confirmed_storage_outcome_ == FinalizationOutcome::Committed
+                ? Status::OK()
+                : Status::Error(
+                    "commit: rollback confirmed; recovery publication remains pending");
+            status.finalization_outcome = confirmed_storage_outcome_;
+            return status;
+        }
         auto status = Status::Error("commit: transaction already finalized");
         status.finalization_outcome = FinalizationOutcome::LostDecision;
         return status;
     }
+    terminal_decision_ = TerminalDecision::Commit;
 
     // Capture the actual run duration now that we are the exclusive owner.
     // getDurationMs() returns this frozen value once finished_ is true, so that
@@ -2500,6 +2564,10 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
         status.finalization_outcome = cleanup_ok
             ? FinalizationOutcome::RolledBack
             : FinalizationOutcome::CleanupFailedOrUnknown;
+        if (cleanup_ok) {
+            confirmed_storage_outcome_ = FinalizationOutcome::RolledBack;
+            record_publication_state_ = RecordPublicationState::AwaitingAttempt;
+        }
         return status;
     }
 
@@ -2523,6 +2591,8 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
         }
         auto status = Status::OK();
         status.finalization_outcome = FinalizationOutcome::Committed;
+        confirmed_storage_outcome_ = FinalizationOutcome::Committed;
+        record_publication_state_ = RecordPublicationState::AwaitingAttempt;
         return status;
     }
     
@@ -2630,6 +2700,8 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
     THEMIS_DEBUG("Transaction {} committed successfully (MVCC)", id_);
     auto status = Status::OK();
     status.finalization_outcome = FinalizationOutcome::Committed;
+    confirmed_storage_outcome_ = FinalizationOutcome::Committed;
+    record_publication_state_ = RecordPublicationState::AwaitingAttempt;
     return status;
 }
 
@@ -2689,11 +2761,16 @@ TransactionManager::Transaction::rollbackOwned() {
     // The finished flag still prevents a later commit from superseding it.
     bool expected = false;
     if (!finished_.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+        if (terminal_decision_ == TerminalDecision::Rollback &&
+            confirmed_storage_outcome_ == FinalizationOutcome::RolledBack) {
+            return RollbackOutcome::RolledBack;
+        }
         if (!rollback_cleanup_pending_) {
             THEMIS_WARN("Transaction {} already finished, rollback skipped", id_);
             return RollbackOutcome::CompetingDecision;
         }
     } else {
+        terminal_decision_ = TerminalDecision::Rollback;
         rollback_cleanup_pending_ = true;
         captureDuration();
     }
@@ -2718,6 +2795,8 @@ TransactionManager::Transaction::rollbackOwned() {
         }
         THEMIS_INFO("Transaction {} rolled back, {} steps compensated",
                     id_, saga_->compensatedCount());
+        confirmed_storage_outcome_ = FinalizationOutcome::RolledBack;
+        record_publication_state_ = RecordPublicationState::AwaitingAttempt;
         return RollbackOutcome::RolledBack;
     }
     THEMIS_ERROR("Transaction {} rollback cleanup failed or is unknown", id_);

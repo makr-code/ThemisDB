@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-07"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-06"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -47,6 +47,30 @@ source vectors; focused regression sources are present but not runtime-validated
 
 ## In Progress
 
+- [ ] **P1: Bound tenant-wide adapter snapshot reads** (Target: Q1 2027).
+  `AdapterRepository::loadAdaptersSnapshot()` reads a consistent tenant
+  prefix through `ITensorStorageBackend::readPrefixSnapshot()`, then retains
+  the complete serialized entry vector while allocating the decoded
+  `GgmlCoreDescriptor` vector. Neither API currently limits record count,
+  serialized bytes, decoded bytes or elapsed work, and neither supports
+  cancellation. Large tenant populations can therefore exhaust process memory
+  during a full tenant read. The opt-in `sharding.tensor_projection_publisher`
+  path in `main_server.cpp` calls it before selecting candidates; `top_k` is
+  bounded but does not limit snapshot input size. Preserve one point-in-time
+  view and fail explicitly without publishing partial graph state; define
+  configurable record/byte bounds and cooperative cancellation, and avoid
+  retaining two unbounded full copies. A bounded snapshot visitor or
+  equivalent typed storage contract must not emulate consistency with
+  separate list/get calls or add an unbounded pass-through wrapper.
+  Acceptance: tests cover exact record/byte boundaries, one-over-limit
+  failure, cancellation, a corrupt record, tenant isolation and concurrent
+  atomic multi-record replacement. Peak working memory must be bounded by
+  the configured snapshot budget plus one record's decode allowance.
+  `tests/tensor/test_adapter_repository_snapshot.cpp` checks tenant isolation,
+  reopen and that concurrent replacements do not yield a mixed snapshot; it
+  is discovered by `tests/tensor/CMakeLists.txt`. The distributed-tensor
+  roadmap records its isolated Windows CTest 1/1 pass; the test does not
+  exercise the host publisher path.
 - [~] Consolidate tensor CMake ownership across monolithic and modular builds
   (Target: v2.5.0). `themis_tensor` is now registered before tests/benchmarks
   and independently of the enterprise-plugin switch. With

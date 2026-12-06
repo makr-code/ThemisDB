@@ -7,13 +7,16 @@
 
 #include "llm/lora_framework/adapter_merkle.h"
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -27,10 +30,12 @@ namespace themis::llm::lora {
  * Immutable blobs are stored at `<root>/sha256/<aa>/<digest>.<ext>`. Writes
  * stream through temporary staging files and become visible only after a
  * digest check, file flush, atomic no-replace placement, and directory
- * durability flush. Publication grants are local retention metadata only;
- * they do not authorize a caller or participate in Raft state. This class
- * provides no network transfer, reference counting, or garbage collection.
- * The caller owns root access controls and any at-rest filesystem encryption.
+ * durability flush. Publication grants and version references are local
+ * retention metadata only; they do not authorize a caller or participate in
+ * Raft state. Garbage collection requires the caller to supply an
+ * already-authoritative purge/grace deadline. This class provides no network
+ * transfer or Raft integration. The caller owns root access controls and any
+ * at-rest filesystem encryption.
  */
 class AdapterBlobStore final {
 public:
@@ -50,6 +55,35 @@ public:
         std::string request_id;
         /** @brief Caller-supplied Unix timestamp through 9999-12-31 UTC. */
         std::uint64_t created_at_unix_s{0};
+    };
+
+    /**
+     * @brief Local reference from an immutable shard adapter version to blobs.
+     *
+     * This record covers the complete set of blobs needed by that version
+     * across local groups. Digests must be sorted and unique. A reference is
+     * retained until its caller observes a committed purge and records a
+     * conservative local GC deadline.
+     */
+    struct VersionReference final {
+        /** @brief Safe local shard identifier. */
+        std::string shard_id;
+        /** @brief Safe immutable adapter identifier. */
+        std::string adapter_id;
+        /** @brief Immutable version number within the shard and adapter. */
+        std::uint64_t version{0};
+        /** @brief Sorted, unique lowercase SHA-256 digests retained by version. */
+        std::vector<std::string> digests;
+    };
+
+    /** @brief Outcome of one explicit local garbage-collection pass. */
+    struct GarbageCollectionResult final {
+        /** @brief Number of immutable CAS files durably removed. */
+        std::uint64_t removed_blob_files{0};
+        /** @brief Number of CAS bytes durably removed. */
+        std::uint64_t removed_bytes{0};
+        /** @brief Number of expired purge-reference records durably removed. */
+        std::uint64_t removed_version_references{0};
     };
 
     /** @brief Resource limits; both limits must be positive. */
@@ -104,20 +138,36 @@ public:
     using ChunkSink =
         std::function<void(std::span<const std::byte> chunk_bytes)>;
 
+    /** @brief Receives borrowed, verified bytes and proof for one range chunk. */
+    using RangeChunkSink = std::function<void(
+        std::span<const std::byte> chunk_bytes, const FetchedChunk& chunk)>;
+
+    /** @brief Cooperative cancellation and monotonic deadline for a range read. */
+    struct RangeReadControl final {
+        /** @brief Caller-owned cancellation state, retained by the token. */
+        std::stop_token cancellation;
+        /** @brief Absolute monotonic deadline; max means no deadline. */
+        std::chrono::steady_clock::time_point deadline{
+            std::chrono::steady_clock::time_point::max()};
+    };
+
     /**
      * @brief Opens or initializes an owned CAS root with default limits.
-     * @param root Storage root; created if absent. `sha256`, `staging`, and
-     *        `publication_grants` subdirectories are managed by this store.
+     * @param root Storage root; created if absent. `sha256`, `staging`,
+     *        `publication_grants`, and `version_references` are managed by
+     *        this store.
      * @throws std::invalid_argument for an empty root.
      * @throws std::system_error if the root cannot be inspected, created, or
      *         durably initialized.
-     * @throws std::runtime_error if persisted grants are malformed, corrupt,
-     *         or refer to missing/corrupt CAS content.
+     * @throws std::runtime_error if persisted grants/references are malformed
+     *         or corrupt, if a grant or active reference points to missing
+     *         content.
      * @note Default limits are 4 GiB per blob and 32 GiB for CAS data. Existing
-     *       CAS files count toward the quota on construction. Concurrent
-     *       operations on one instance are thread-safe; external root mutation
-     *       while the store is live is unsupported. Files are not encrypted by
-     *       this class.
+     *       CAS files count toward the quota on construction. Corrupt retention
+     *       records and active references to missing content fail startup.
+     *       Concurrent operations on one instance are thread-safe; external
+     *       root mutation while the store is live is unsupported. Files are
+     *       not encrypted by this class.
      */
     explicit AdapterBlobStore(std::filesystem::path root);
 
@@ -128,8 +178,9 @@ public:
      * @throws std::invalid_argument for an empty root or non-positive limits.
      * @throws std::system_error if the root cannot be inspected, created, or
      *         durably initialized.
-     * @throws std::runtime_error if persisted grants are malformed, corrupt,
-     *         or refer to missing/corrupt CAS content.
+     * @throws std::runtime_error if persisted grants/references are malformed
+     *         or corrupt, if a grant or active reference points to missing
+     *         content.
      */
     AdapterBlobStore(std::filesystem::path root, Limits limits);
 
@@ -183,6 +234,39 @@ public:
         const ChunkSink& sink) const;
 
     /**
+     * @brief Verify a CAS file once and deliver an ordered chunk range with proofs.
+     * @param metadata Exact expected content identity, size, count and Merkle root.
+     * @param first Zero-based first chunk.
+     * @param count Number of chunks, 1–256, entirely within the blob.
+     * @param control Cooperative cancellation token and monotonic deadline.
+     * @param sink Required callback; bytes and metadata are borrowed for the call.
+     * @throws std::invalid_argument for invalid metadata, range or callback.
+     * @throws std::length_error for more than 65536 blob chunks.
+     * @throws std::runtime_error for inconsistent or corrupt bytes/metadata.
+     * @throws std::system_error for file I/O, cancellation (operation_canceled),
+     *         or expiry (timed_out); sink exceptions propagate.
+     * @note One full file pass precedes any callback; each selected chunk is
+     *       reread and proof-verified before delivery. Proof memory is bounded
+     *       by 65536 leaf digests plus 256 paths, with one 1 MiB byte buffer.
+     *       A later I/O or sink failure can follow earlier deliveries; callers
+     *       must reject incomplete streams. The sink runs without store locks,
+     *       but the file remains open; concurrent GC may fail on Windows.
+     *       Cancellation and deadlines are checked cooperatively before and
+     *       after lock acquisition, between scan and delivery chunks, and after
+     *       proof construction and callbacks. They do not interrupt a lock
+     *       wait, file I/O, proof construction, or a running sink callback.
+     *       Callers requiring a hard RPC deadline must enforce it separately.
+     *       External CAS mutation is unsupported. This API neither authorizes
+     *       readers nor establishes the authority of the supplied metadata.
+     */
+    void fetchRangeToSink(
+        const ReceiveMetadata& metadata,
+        std::uint64_t first,
+        std::uint64_t count,
+        const RangeReadControl& control,
+        const RangeChunkSink& sink) const;
+
+    /**
      * @brief Return the next sequential chunk index for a durable local receive.
      * @param metadata Stable digest, extension, size, count, and Merkle root;
      *        later calls for this digest must provide identical values.
@@ -234,7 +318,8 @@ public:
      * @throws std::system_error for filesystem or durability failures.
      * @note Successful finalization removes durable staging files. An
      *       equivalent existing CAS object is idempotent. No peer
-     *       authorization, Raft state, references, or GC are provided.
+     *       authorization, Raft state, version reference, or GC operation is
+     *       performed by finalization.
      */
     [[nodiscard]] Blob finalizeReceive(const ReceiveMetadata& metadata);
 
@@ -276,28 +361,93 @@ public:
     [[nodiscard]] std::vector<PublicationGrant> publicationGrants() const;
 
     /**
+     * @brief Persist an active local reference for an immutable adapter version.
+     * @param reference Safe `(shard_id, adapter_id, version)` identity and
+     *        1-256 sorted unique digests already present as verified CAS
+     *        content.
+     * @return `true` when created; `false` for an exact existing reference.
+     * @throws std::invalid_argument for malformed fields or a conflicting
+     *        reference with the same version identity.
+     * @throws std::runtime_error if a digest is absent/corrupt or durable
+     *        persistence fails.
+     * @throws std::system_error for filesystem failures.
+     * @note Callers must add this reference for every locally retained,
+     *       committed version before allowing GC to run. The store rejects
+     *       more than 65,536 total digest references. This metadata is local
+     *       retention state, not authorization or Raft state.
+     */
+    [[nodiscard]] bool retainVersionReference(
+        const VersionReference& reference);
+
+    /**
+     * @brief Record the local GC deadline for an observed committed purge.
+     * @param reference Exact reference previously retained.
+     * @param eligible_after_unix_s Caller-computed conservative purge-grace
+     *        deadline, no later than 9999-12-31 UTC.
+     * @return `true` when newly marked; `false` for the same existing deadline.
+     * @throws std::invalid_argument for malformed identity/deadline or a
+     *         deadline conflicting with existing purge state.
+     * @throws std::runtime_error if the reference is absent or its identity
+     *         and digest set conflict with the retained record.
+     * @throws std::system_error for durable persistence failures.
+     * @note The caller must only call this after observing the authoritative
+     *       committed purge and must include the configured grace period.
+     *       The store does not consult a clock or infer Raft state.
+     */
+    [[nodiscard]] bool markVersionPurged(
+        const VersionReference& reference,
+        std::uint64_t eligible_after_unix_s);
+
+    /**
+     * @brief Remove expired, unreferenced CAS files and purge metadata.
+     * @param now_unix_s Caller-supplied current Unix timestamp through
+     *        9999-12-31 UTC.
+     * @return Counts of CAS files/bytes and purge references durably removed.
+     * @throws std::invalid_argument for a timestamp beyond year 9999.
+     * @throws std::runtime_error for corrupt CAS or retention metadata.
+     * @throws std::system_error for deletion or durability failures.
+     * @note Active version references, unexpired purge references, and
+     *       publication grants retain their digests. Unreferenced blobs
+     *       without an expired purge reference are deliberately left alone.
+     *       The caller must serialize this operation with authoritative
+     *       reference reconciliation across all local groups.
+     */
+    [[nodiscard]] GarbageCollectionResult collectGarbage(
+        std::uint64_t now_unix_s);
+
+    /**
      * @brief Returns currently accounted stored bytes.
-     * @return CAS file bytes counted at initialization and successful placement.
+     * @return CAS file bytes counted at initialization and successful placement,
+     *         less bytes durably removed by GC.
      * @note Staging files are excluded; external root mutation is unsupported.
      */
     [[nodiscard]] std::uint64_t usedBytes() const;
 
 private:
+    struct StoredVersionReference final {
+        VersionReference reference;
+        std::optional<std::uint64_t> eligible_after_unix_s;
+    };
+
     [[nodiscard]] std::filesystem::path blobPath(
         std::string_view digest,
         std::string_view extension) const;
     [[nodiscard]] std::shared_ptr<std::mutex> digestMutex(
-        std::string_view digest);
+        std::string_view digest) const;
     [[nodiscard]] bool hasVerifiedBlob(std::string_view digest) const;
 
     std::filesystem::path root_;
     Limits limits_;
     mutable std::mutex quota_mutex_;
     std::uint64_t used_bytes_{0};
-    std::mutex digest_locks_mutex_;
-    std::unordered_map<std::string, std::weak_ptr<std::mutex>> digest_locks_;
+    mutable std::mutex digest_locks_mutex_;
+    mutable std::unordered_map<std::string, std::weak_ptr<std::mutex>>
+        digest_locks_;
     mutable std::mutex grants_mutex_;
     std::unordered_map<std::string, PublicationGrant> grants_;
+    mutable std::mutex references_mutex_;
+    std::unordered_map<std::string, StoredVersionReference> references_;
+    std::size_t reference_digest_count_{0};
 };
 
 }  // namespace themis::llm::lora

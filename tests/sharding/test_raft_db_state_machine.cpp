@@ -359,9 +359,10 @@ TEST_F(RaftDbStateMachineTest, ManifestConsumerReplaysCommittedPrefixAndSurvives
     auto payload = makePublishPayload(*federation, manifestRequestId(1));
 
     RaftLog log;
-    ASSERT_TRUE(log.appendProposal(1, "ordinary command").has_value());
-    ASSERT_TRUE(log.appendProposal(
-        1, AdapterManifestCommand::encode(payload)).has_value());
+    ASSERT_EQ(log.append(LogEntry{1, 1, "ordinary command"}), 1U);
+    ASSERT_EQ(log.append(LogEntry{
+                  1, 2, AdapterManifestCommand::encode(payload)}),
+              2U);
     log.setCommitIndex(2);
 
     auto consumer =
@@ -394,6 +395,8 @@ TEST_F(RaftDbStateMachineTest, ManifestConsumerReplaysCommittedPrefixAndSurvives
     storage_.reset();
     ASSERT_TRUE(openDatabase());
     state_machine = makeManifestStateMachine(federation);
+    consumer =
+        AdapterManifestStateMachine::makeCommittedEntriesConsumer(state_machine);
     const auto restarted = state_machine->readProjection();
     ASSERT_EQ(restarted.status, AdapterManifestStateMachine::Status::READY);
     EXPECT_EQ(restarted.cursor.index, 2U);
@@ -402,6 +405,142 @@ TEST_F(RaftDbStateMachineTest, ManifestConsumerReplaysCommittedPrefixAndSurvives
     EXPECT_EQ(restarted.projection.at("aliases").begin().value()
                   .at("publication_high_water"), 1U);
     EXPECT_TRUE(consumer.callback(log, error)) << error;
+}
+
+TEST_F(RaftDbStateMachineTest,
+       ManifestRaftShardStartupRestoresSnapshotBeforeSuffixReplay) {
+    const auto federation = makeFederationConfig("group-a", {"node-a"});
+    auto state_machine = makeManifestStateMachine(federation);
+    const auto raft_path = database_directory_ / "manifest-snapshot-startup.wal";
+    auto snapshots =
+        std::make_shared<themisdb::sharding::RaftSnapshotManager>(
+            themisdb::sharding::RaftSnapshotManager::Config{
+                (database_directory_ / "manifest-startup-snapshots").string()});
+    const auto first_payload =
+        makePublishPayload(*federation, manifestRequestId(26));
+    auto second_payload =
+        makePublishPayload(*federation, manifestRequestId(27));
+    second_payload["expected_prev_version"] = 1;
+    {
+        RaftLog log(raft_path.string());
+        log.persistHardState(1, {});
+        ASSERT_EQ(log.append(LogEntry{
+                      1, 1, AdapterManifestCommand::encode(first_payload)}),
+                  1U);
+        log.setCommitIndex(1U);
+        const auto applied = state_machine->applyCommittedEntries(log);
+        ASSERT_TRUE(applied.successful()) << applied.error;
+        themisdb::sharding::RaftSnapshotExtensions extensions;
+        extensions.emplace(
+            std::string(AdapterManifestStateMachine::kSnapshotExtensionName),
+            state_machine->captureSnapshot(1U, 1U));
+        ASSERT_TRUE(snapshots->createAndInstall(
+            log, 1U, 1U, {'m'}, extensions));
+        ASSERT_EQ(log.append(LogEntry{
+                      1, 2, AdapterManifestCommand::encode(second_payload)}),
+                  2U);
+        log.setCommitIndex(2U);
+    }
+
+    state_machine.reset();
+    manifest_state_machine_.reset();
+    machine_.reset();
+    secondary_index_.reset();
+    storage_->close();
+    storage_.reset();
+    ASSERT_TRUE(openDatabase());
+    state_machine = makeManifestStateMachine(federation);
+
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path = raft_path.string();
+    config.delegated_command_prefixes = {
+        std::string(AdapterManifestCommand::kPrefix)};
+    config.committed_entry_consumers.push_back(
+        AdapterManifestStateMachine::makeCommittedEntriesConsumer(
+            state_machine));
+    config.raft_snapshot_manager_resolver =
+        [snapshots](const std::string&) { return snapshots; };
+    RaftShardManager manager(config);
+
+    ASSERT_TRUE(manager.initializeShard("group-a", {"node-a"}));
+    const auto projection = state_machine->readProjection();
+    ASSERT_EQ(projection.status, AdapterManifestStateMachine::Status::READY)
+        << projection.error;
+    EXPECT_EQ(projection.cursor.index, 2U);
+    ASSERT_EQ(projection.projection.at("aliases").size(), 1U);
+    const auto& alias =
+        projection.projection.at("aliases").begin().value();
+    EXPECT_EQ(alias.at("publication_high_water"), 2U);
+}
+
+TEST_F(RaftDbStateMachineTest, MalformedManifestAndIndexGapDoNotAdvanceCursor) {
+    const auto federation = makeManifestFederation();
+    auto state_machine = makeManifestStateMachine(federation);
+    const std::string malformed =
+        std::string(AdapterManifestCommand::kPrefix) +
+        R"({"adapter_id":"adapter-a","adapter_id":"adapter-b"})";
+    const auto malformed_result =
+        state_machine->applyCommittedEntry(LogEntry{1, 1, malformed});
+    EXPECT_EQ(malformed_result.status,
+              AdapterManifestStateMachine::Status::REJECTED);
+    EXPECT_FALSE(malformed_result.error.empty());
+    EXPECT_EQ(state_machine->readProjection().cursor.index, 0U);
+
+    const auto valid_payload =
+        makePublishPayload(*federation, manifestRequestId(22));
+    const auto gap_result = state_machine->applyCommittedEntry(LogEntry{
+        1, 2, AdapterManifestCommand::encode(valid_payload)});
+    EXPECT_EQ(gap_result.status, AdapterManifestStateMachine::Status::REJECTED);
+    EXPECT_EQ(state_machine->readProjection().cursor.index, 0U);
+}
+
+TEST_F(RaftDbStateMachineTest, ManifestReplayRejectsConflictAtDurableCursor) {
+    const auto federation = makeManifestFederation();
+    auto state_machine = makeManifestStateMachine(federation);
+    const LogEntry original_entry{
+        1, 1, AdapterManifestCommand::encode(
+                  makePublishPayload(*federation, manifestRequestId(22)))};
+    ASSERT_TRUE(state_machine->applyCommittedEntry(original_entry).successful());
+    ASSERT_EQ(state_machine->readProjection().cursor.index, 1U);
+
+    const auto expect_conflict_rejected = [&](const LogEntry& cursor_entry) {
+        RaftLog log;
+        ASSERT_EQ(log.append(cursor_entry), 1U);
+        ASSERT_EQ(log.append(LogEntry{
+                      cursor_entry.term, 2,
+                      AdapterManifestCommand::encode(makePublishPayload(
+                          *federation, manifestRequestId(23)))}),
+                  2U);
+        log.setCommitIndex(2U);
+
+        const auto replay = state_machine->applyCommittedEntries(log);
+        EXPECT_EQ(replay.status, AdapterManifestStateMachine::Status::REJECTED)
+            << replay.error;
+        EXPECT_FALSE(replay.error.empty());
+        const auto projection = state_machine->readProjection();
+        ASSERT_EQ(projection.status, AdapterManifestStateMachine::Status::READY)
+            << projection.error;
+        EXPECT_EQ(projection.cursor.index, 1U);
+    };
+
+    expect_conflict_rejected(LogEntry{2, 1, original_entry.command});
+    expect_conflict_rejected(LogEntry{
+        1, 1, AdapterManifestCommand::encode(
+                  makePublishPayload(*federation, manifestRequestId(24)))});
+
+    RaftLog matching_log;
+    ASSERT_EQ(matching_log.append(original_entry), 1U);
+    ASSERT_EQ(matching_log.append(LogEntry{
+                  1, 2, AdapterManifestCommand::encode(makePublishPayload(
+                            *federation, manifestRequestId(25)))}),
+              2U);
+    matching_log.setCommitIndex(2U);
+    const auto replayed = state_machine->applyCommittedEntries(matching_log);
+    EXPECT_TRUE(replayed.successful()) << replayed.error;
+    EXPECT_EQ(state_machine->readProjection().cursor.index, 2U);
 }
 
 TEST_F(RaftDbStateMachineTest, ManifestRecordsTransitionRejectionsWithoutMutatingAlias) {

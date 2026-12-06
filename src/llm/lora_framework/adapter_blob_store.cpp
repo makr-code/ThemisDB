@@ -15,6 +15,8 @@
 #include <fstream>
 #include <limits>
 #include <memory>
+#include <optional>
+#include <set>
 #include <stdexcept>
 #include <system_error>
 #include <thread>
@@ -40,15 +42,25 @@ constexpr std::size_t kIoBufferBytes = 64U * 1024U;
 constexpr std::size_t kMaxPublicationGrants = 4096U;
 constexpr std::size_t kMaxGrantDigests = 256U;
 constexpr std::size_t kMaxGrantRecordBytes = 20U * 1024U;
+constexpr std::size_t kMaxVersionReferences = 65536U;
+constexpr std::size_t kMaxVersionReferenceDigests = 65536U;
 constexpr std::uint64_t kMaxGrantTimestamp = 253402300799ULL;
 constexpr std::string_view kGrantRecordHeader =
     "themisdb.lora.publication-grant.v1\n";
+constexpr std::string_view kVersionReferenceHeader =
+    "themisdb.lora.version-reference.v1\n";
 constexpr std::string_view kReceiveProgressHeader =
     "themisdb.lora.receive-progress.v1\n";
 using Digest = AdapterMerkle::Digest;
 using Grant = AdapterBlobStore::PublicationGrant;
+using VersionReference = AdapterBlobStore::VersionReference;
 using ReceiveMetadata = AdapterBlobStore::ReceiveMetadata;
 using Json = nlohmann::json;
+
+struct DurableVersionReference final {
+    VersionReference reference;
+    std::optional<std::uint64_t> eligible_after_unix_s;
+};
 
 class BlobIntegrityError final : public std::runtime_error {
 public:
@@ -152,6 +164,182 @@ void validatePublicationGrant(const Grant& grant) {
         throw std::invalid_argument(
             "publication grant timestamp exceeds year 9999");
     }
+}
+
+void validateVersionReference(const VersionReference& reference) {
+    if (!isSafeIdentifier(reference.shard_id) ||
+        !isSafeIdentifier(reference.adapter_id) || reference.version == 0U) {
+        throw std::invalid_argument(
+            "adapter version reference has an invalid identity");
+    }
+    if (reference.digests.empty() ||
+        reference.digests.size() > kMaxGrantDigests) {
+        throw std::invalid_argument(
+            "adapter version reference must contain 1-256 digests");
+    }
+    std::string_view previous;
+    for (const auto& digest : reference.digests) {
+        validateDigest(digest);
+        if (!previous.empty() && previous >= digest) {
+            throw std::invalid_argument(
+                "adapter version reference digests must be sorted and unique");
+        }
+        previous = digest;
+    }
+}
+
+[[nodiscard]] bool sameVersionReference(
+    const VersionReference& left,
+    const VersionReference& right) noexcept {
+    return left.shard_id == right.shard_id &&
+        left.adapter_id == right.adapter_id &&
+        left.version == right.version &&
+        left.digests == right.digests;
+}
+
+[[nodiscard]] std::string versionReferenceIdentity(
+    const VersionReference& reference) {
+    return reference.shard_id + '\0' + reference.adapter_id + '\0' +
+        std::to_string(reference.version);
+}
+
+[[nodiscard]] std::string versionReferenceFilename(
+    const VersionReference& reference) {
+    const auto identity = versionReferenceIdentity(reference);
+    const auto bytes =
+        std::as_bytes(std::span(identity.data(), identity.size()));
+    return AdapterMerkle::toHex(AdapterMerkle::sha256(bytes)) + ".ref";
+}
+
+[[nodiscard]] Json versionReferencePayload(
+    const DurableVersionReference& record) {
+    Json payload = Json::object();
+    payload["adapter_id"] = record.reference.adapter_id;
+    payload["digests"] = record.reference.digests;
+    payload["eligible_after_unix_s"] =
+        record.eligible_after_unix_s
+        ? Json(*record.eligible_after_unix_s)
+        : Json(nullptr);
+    payload["shard_id"] = record.reference.shard_id;
+    payload["version"] = record.reference.version;
+    return payload;
+}
+
+[[nodiscard]] std::string serializeVersionReference(
+    const DurableVersionReference& record) {
+    const auto payload = versionReferencePayload(record).dump();
+    const auto payload_bytes =
+        std::as_bytes(std::span(payload.data(), payload.size()));
+    return std::string(kVersionReferenceHeader) + payload + "\n" +
+        AdapterMerkle::toHex(AdapterMerkle::sha256(payload_bytes)) + "\n";
+}
+
+[[nodiscard]] DurableVersionReference deserializeVersionReference(
+    const std::string_view encoded,
+    const std::string_view expected_filename) {
+    const auto invalidRecord = []() -> std::runtime_error {
+        return std::runtime_error(
+            "invalid durable adapter version-reference record");
+    };
+    if (encoded.size() > kMaxGrantRecordBytes ||
+        !encoded.starts_with(kVersionReferenceHeader)) {
+        throw invalidRecord();
+    }
+    const auto payload_begin = kVersionReferenceHeader.size();
+    const auto payload_end = encoded.find('\n', payload_begin);
+    const auto checksum_end = payload_end == std::string_view::npos
+        ? std::string_view::npos
+        : encoded.find('\n', payload_end + 1U);
+    if (payload_end == std::string_view::npos ||
+        checksum_end != encoded.size() - 1U ||
+        encoded.find('\n', checksum_end + 1U) != std::string_view::npos) {
+        throw invalidRecord();
+    }
+    const auto payload = encoded.substr(
+        payload_begin, payload_end - payload_begin);
+    const auto checksum = encoded.substr(
+        payload_end + 1U, checksum_end - payload_end - 1U);
+    if (!isLowerHexDigest(checksum) ||
+        AdapterMerkle::toHex(AdapterMerkle::sha256(
+            std::as_bytes(std::span(payload.data(), payload.size())))) !=
+            checksum) {
+        throw std::runtime_error(
+            "adapter version-reference checksum mismatch");
+    }
+
+    try {
+        const auto json = Json::parse(payload.begin(), payload.end());
+        if (!json.is_object() || json.size() != 5U ||
+            !json.contains("adapter_id") || !json["adapter_id"].is_string() ||
+            !json.contains("digests") || !json["digests"].is_array() ||
+            !json.contains("eligible_after_unix_s") ||
+            !json.contains("shard_id") || !json["shard_id"].is_string() ||
+            !json.contains("version") ||
+            !json["version"].is_number_unsigned()) {
+            throw invalidRecord();
+        }
+        DurableVersionReference record;
+        record.reference.adapter_id =
+            json["adapter_id"].get<std::string>();
+        record.reference.shard_id = json["shard_id"].get<std::string>();
+        record.reference.version = json["version"].get<std::uint64_t>();
+        for (const auto& digest : json["digests"]) {
+            if (!digest.is_string()) {
+                throw invalidRecord();
+            }
+            record.reference.digests.push_back(digest.get<std::string>());
+        }
+        if (!json["eligible_after_unix_s"].is_null()) {
+            if (!json["eligible_after_unix_s"].is_number_unsigned()) {
+                throw invalidRecord();
+            }
+            record.eligible_after_unix_s =
+                json["eligible_after_unix_s"].get<std::uint64_t>();
+            if (*record.eligible_after_unix_s > kMaxGrantTimestamp) {
+                throw invalidRecord();
+            }
+        }
+        validateVersionReference(record.reference);
+        const auto canonical_payload = versionReferencePayload(record).dump();
+        if (versionReferenceFilename(record.reference) != expected_filename ||
+            std::string_view(canonical_payload) != payload) {
+            throw invalidRecord();
+        }
+        return record;
+    } catch (const nlohmann::json::exception&) {
+        throw invalidRecord();
+    } catch (const std::invalid_argument&) {
+        throw invalidRecord();
+    }
+}
+
+[[nodiscard]] DurableVersionReference readVersionReferenceRecord(
+    const std::filesystem::path& path,
+    const std::string_view expected_filename) {
+    const auto status = std::filesystem::symlink_status(path);
+    if (std::filesystem::is_symlink(status) ||
+        !std::filesystem::is_regular_file(status)) {
+        throw std::runtime_error(
+            "adapter version-reference path is not a regular file");
+    }
+    const auto size = std::filesystem::file_size(path);
+    if (size == 0U || size > kMaxGrantRecordBytes) {
+        throw std::runtime_error(
+            "adapter version-reference record has invalid size");
+    }
+    std::ifstream input(path, std::ios::binary);
+    if (!input.is_open()) {
+        throw std::runtime_error(
+            "unable to read adapter version-reference record");
+    }
+    std::string encoded(static_cast<std::size_t>(size), '\0');
+    input.read(encoded.data(), static_cast<std::streamsize>(encoded.size()));
+    if (input.gcount() != static_cast<std::streamsize>(encoded.size()) ||
+        input.peek() != std::char_traits<char>::eof()) {
+        throw std::runtime_error(
+            "adapter version-reference record changed while reading");
+    }
+    return deserializeVersionReference(encoded, expected_filename);
 }
 
 [[nodiscard]] bool sameGrant(const Grant& left, const Grant& right) noexcept {
@@ -280,6 +468,18 @@ void validatePublicationGrant(const Grant& grant) {
     const std::string_view request_id) {
     return root / "publication_grants" /
         (std::string(request_id) + ".grant");
+}
+
+[[nodiscard]] std::filesystem::path versionReferencesDirectory(
+    const std::filesystem::path& root) {
+    return root / "version_references";
+}
+
+[[nodiscard]] std::filesystem::path versionReferencePath(
+    const std::filesystem::path& root,
+    const VersionReference& reference) {
+    return versionReferencesDirectory(root) /
+        versionReferenceFilename(reference);
 }
 
 [[nodiscard]] std::runtime_error ioError(
@@ -423,6 +623,28 @@ public:
                          std::numeric_limits<off_t>::max()) ||
             ::lseek(descriptor_, static_cast<off_t>(offset), SEEK_SET) < 0) {
             throw ioError("seeking adapter input file");
+        }
+#endif
+    }
+
+    void close() {
+#ifdef _WIN32
+        if (handle_ == INVALID_HANDLE_VALUE) {
+            return;
+        }
+        const auto handle = handle_;
+        handle_ = INVALID_HANDLE_VALUE;
+        if (!CloseHandle(handle)) {
+            throw ioError("closing adapter input file");
+        }
+#else
+        if (descriptor_ < 0) {
+            return;
+        }
+        const auto descriptor = descriptor_;
+        descriptor_ = -1;
+        if (::close(descriptor) != 0) {
+            throw ioError("closing adapter input file");
         }
 #endif
     }
@@ -1038,6 +1260,81 @@ void writeAtDurably(
 #endif
 }
 
+void persistVersionReference(
+    const std::filesystem::path& root,
+    const DurableVersionReference& record) {
+    const auto directory = versionReferencesDirectory(root);
+    const auto destination = versionReferencePath(root, record.reference);
+    const auto temporary_path = makeStagingPath(
+        root / "staging", versionReferenceFilename(record.reference));
+    StagingFile temporary(temporary_path);
+    const auto encoded = serializeVersionReference(record);
+    temporary.writeAll(std::as_bytes(std::span(encoded.data(), encoded.size())));
+    temporary.flushAndClose();
+    replaceDurably(temporary.path(), destination);
+    temporary.removeStaging();
+    syncDirectory(directory);
+    syncDirectory(root / "staging");
+}
+
+[[nodiscard]] std::uint64_t hashFileAndSize(
+    const std::filesystem::path& path,
+    Digest& digest);
+
+struct StoredBlobFile final {
+    std::filesystem::path path;
+    std::uint64_t size_bytes{0};
+};
+
+[[nodiscard]] std::optional<StoredBlobFile> findVerifiedBlobFile(
+    const std::filesystem::path& root,
+    const std::string_view digest,
+    const std::uint64_t max_blob_bytes) {
+    const auto directory = root / "sha256" / std::string(digest.substr(0, 2));
+    const auto directory_status = std::filesystem::symlink_status(directory);
+    if (!std::filesystem::exists(directory_status)) {
+        return std::nullopt;
+    }
+    if (std::filesystem::is_symlink(directory_status) ||
+        !std::filesystem::is_directory(directory_status)) {
+        throw std::runtime_error(
+            "adapter CAS digest prefix is not a safe directory");
+    }
+
+    const auto filename_prefix = std::string(digest) + ".";
+    for (std::filesystem::directory_iterator item(directory), end;
+         item != end; ++item) {
+        const auto status = item->symlink_status();
+        if (std::filesystem::is_symlink(status)) {
+            throw std::runtime_error("symlinks are not allowed in adapter CAS");
+        }
+        const auto filename = item->path().filename().string();
+        if (!filename.starts_with(filename_prefix)) {
+            continue;
+        }
+        const auto extension = std::string_view(filename).substr(
+            filename_prefix.size());
+        try {
+            validateExtension(extension);
+        } catch (const std::invalid_argument&) {
+            continue;
+        }
+        if (!std::filesystem::is_regular_file(status)) {
+            throw std::runtime_error(
+                "content-addressed adapter blob is not a regular file");
+        }
+        Digest actual_digest{};
+        const auto size = hashFileAndSize(item->path(), actual_digest);
+        if (size == 0U || size > max_blob_bytes ||
+            AdapterMerkle::toHex(actual_digest) != digest) {
+            throw std::runtime_error(
+                "content-addressed adapter blob failed size or digest verification");
+        }
+        return StoredBlobFile{item->path(), size};
+    }
+    return std::nullopt;
+}
+
 [[nodiscard]] std::uint64_t hashFileAndSize(
     const std::filesystem::path& path,
     Digest& digest) {
@@ -1105,6 +1402,8 @@ AdapterBlobStore::AdapterBlobStore(
     ensureDurableDirectory(root_ / "staging");
     const auto grants_directory = root_ / "publication_grants";
     ensureDurableDirectory(grants_directory);
+    const auto references_directory = versionReferencesDirectory(root_);
+    ensureDurableDirectory(references_directory);
     used_bytes_ = scanStoredBytes(root_ / "sha256");
 
     std::size_t grant_count = 0;
@@ -1137,6 +1436,50 @@ AdapterBlobStore::AdapterBlobStore(
             }
         }
         grants_.emplace(grant.request_id, std::move(grant));
+    }
+
+    std::size_t reference_count = 0;
+    for (std::filesystem::directory_iterator item(references_directory), end;
+         item != end; ++item) {
+        const auto status = item->symlink_status();
+        if (std::filesystem::is_symlink(status) ||
+            !std::filesystem::is_regular_file(status)) {
+            throw std::runtime_error(
+                "unexpected entry in adapter version-reference directory");
+        }
+        const auto filename = item->path().filename().string();
+        if (filename.size() != 68U || !filename.ends_with(".ref") ||
+            !isLowerHexDigest(std::string_view(filename).substr(0, 64U)) ||
+            ++reference_count > kMaxVersionReferences) {
+            throw std::runtime_error(
+                "invalid or excessive adapter version-reference records");
+        }
+        auto record = readVersionReferenceRecord(item->path(), filename);
+        if (!record.eligible_after_unix_s) {
+            for (const auto& digest : record.reference.digests) {
+                if (!hasVerifiedBlob(digest)) {
+                    throw std::runtime_error(
+                        "active adapter version reference points to missing "
+                        "CAS content");
+                }
+            }
+        }
+        const auto identity = versionReferenceIdentity(record.reference);
+        if (record.reference.digests.size() >
+            kMaxVersionReferenceDigests - reference_digest_count_) {
+            throw std::runtime_error(
+                "adapter version-reference digest limit exceeded");
+        }
+        if (!references_.emplace(
+                identity,
+                StoredVersionReference{
+                    std::move(record.reference),
+                    record.eligible_after_unix_s}).second) {
+            throw std::runtime_error(
+                "duplicate durable adapter version-reference identity");
+        }
+        reference_digest_count_ +=
+            references_.at(identity).reference.digests.size();
     }
 }
 
@@ -1199,7 +1542,7 @@ bool AdapterBlobStore::hasVerifiedBlob(const std::string_view digest) const {
 }
 
 std::shared_ptr<std::mutex> AdapterBlobStore::digestMutex(
-    const std::string_view digest) {
+    const std::string_view digest) const {
     std::lock_guard lock(digest_locks_mutex_);
     for (auto item = digest_locks_.begin(); item != digest_locks_.end();) {
         if (item->second.expired()) {
@@ -1335,6 +1678,8 @@ AdapterBlobStore::FetchedChunk AdapterBlobStore::fetchChunkToSink(
         throw std::invalid_argument("adapter chunk sink must be callable");
     }
 
+    const auto per_digest_lock = digestMutex(sha256);
+    std::unique_lock digest_guard(*per_digest_lock);
     const auto path = blobPath(sha256, extension);
     InputFile input(path);
     const auto file_size = input.size();
@@ -1403,6 +1748,8 @@ AdapterBlobStore::FetchedChunk AdapterBlobStore::fetchChunkToSink(
             merkle_result.root)) {
         throw std::runtime_error("stored adapter Merkle proof verification failed");
     }
+    input.close();
+    digest_guard.unlock();
     sink(requested_chunk);
     return FetchedChunk{
         chunk_index,
@@ -1410,6 +1757,95 @@ AdapterBlobStore::FetchedChunk AdapterBlobStore::fetchChunkToSink(
         chunk_digest,
         merkle_result.root,
         proof};
+}
+
+void AdapterBlobStore::fetchRangeToSink(
+    const ReceiveMetadata& metadata,
+    const std::uint64_t first,
+    const std::uint64_t count,
+    const RangeReadControl& control,
+    const RangeChunkSink& sink) const {
+    validateReceiveMetadata(metadata, limits_.max_blob_bytes);
+    if (!sink || count == 0U || count > AdapterMerkle::kMaxProofRange ||
+        first >= metadata.chunk_count || count > metadata.chunk_count - first) {
+        throw std::invalid_argument("invalid adapter chunk range or sink");
+    }
+    if (metadata.chunk_count > AdapterMerkle::kMaxProofLeaves) {
+        throw std::length_error("adapter range proof leaf limit exceeded");
+    }
+
+    const auto checkpoint = [&control] {
+        if (control.cancellation.stop_requested()) {
+            throw std::system_error(
+                std::make_error_code(std::errc::operation_canceled),
+                "adapter range read cancelled");
+        }
+        if (std::chrono::steady_clock::now() >= control.deadline) {
+            throw std::system_error(
+                std::make_error_code(std::errc::timed_out),
+                "adapter range read deadline expired");
+        }
+    };
+    checkpoint();
+    const auto per_digest_lock = digestMutex(metadata.sha256);
+    std::unique_lock digest_guard(*per_digest_lock);
+    checkpoint();
+    InputFile input(blobPath(metadata.sha256, metadata.extension));
+    if (input.size() != metadata.size_bytes) {
+        throw std::runtime_error("stored adapter blob size mismatch");
+    }
+
+    DigestContext content_hash;
+    std::vector<Digest> leaves;
+    leaves.reserve(static_cast<std::size_t>(metadata.chunk_count));
+    std::vector<std::byte> chunk(AdapterMerkle::kChunkBytes);
+    std::uint64_t remaining = metadata.size_bytes;
+    while (remaining > 0U) {
+        checkpoint();
+        const auto size = static_cast<std::size_t>(
+            std::min<std::uint64_t>(remaining, chunk.size()));
+        auto bytes = std::span(chunk.data(), size);
+        input.readExact(bytes);
+        content_hash.update(bytes);
+        leaves.push_back(AdapterMerkle::hashChunk(bytes));
+        remaining -= size;
+    }
+    std::byte extra{};
+    if (input.read(std::span(&extra, 1U)) != 0U ||
+        AdapterMerkle::toHex(content_hash.finish()) != metadata.sha256) {
+        throw std::runtime_error("stored adapter blob SHA-256 verification failed");
+    }
+    auto range = AdapterMerkle::buildRangeProofs(std::move(leaves), first, count);
+    checkpoint();
+    if (range.root != metadata.merkle_root) {
+        throw std::runtime_error("stored adapter blob Merkle root mismatch");
+    }
+
+    // The descriptor remains open; callbacks must not run under store locks.
+    digest_guard.unlock();
+    for (std::uint64_t i = 0; i < count; ++i) {
+        checkpoint();
+        const auto index = first + i;
+        const auto offset = index * AdapterMerkle::kChunkBytes;
+        const auto size = static_cast<std::size_t>(
+            std::min<std::uint64_t>(
+                AdapterMerkle::kChunkBytes, metadata.size_bytes - offset));
+        auto bytes = std::span(chunk.data(), size);
+        input.seek(offset);
+        input.readExact(bytes);
+        const auto& proof = range.proofs[static_cast<std::size_t>(i)];
+        if (!AdapterMerkle::verifyChunk(
+                index, metadata.chunk_count, bytes, proof, range.root)) {
+            throw std::runtime_error("stored adapter chunk changed during range read");
+        }
+        FetchedChunk fetched{
+            index, metadata.chunk_count, AdapterMerkle::sha256(bytes),
+            range.root, proof};
+        checkpoint();
+        sink(bytes, fetched);
+        checkpoint();
+    }
+    input.close();
 }
 
 std::uint64_t AdapterBlobStore::nextReceiveChunk(
@@ -1863,6 +2299,214 @@ AdapterBlobStore::publicationGrants() const {
         [](const PublicationGrant& left, const PublicationGrant& right) {
             return left.request_id < right.request_id;
         });
+    return result;
+}
+
+bool AdapterBlobStore::retainVersionReference(
+    const VersionReference& reference) {
+    validateVersionReference(reference);
+    const auto identity = versionReferenceIdentity(reference);
+    std::lock_guard references_guard(references_mutex_);
+
+    const auto existing = references_.find(identity);
+    if (existing != references_.end()) {
+        if (!sameVersionReference(existing->second.reference, reference) ||
+            existing->second.eligible_after_unix_s) {
+            throw std::invalid_argument(
+                "adapter version reference conflicts with existing retention "
+                "state");
+        }
+        for (const auto& digest : reference.digests) {
+            if (!hasVerifiedBlob(digest)) {
+                throw std::runtime_error(
+                    "active adapter version reference points to missing CAS "
+                    "content");
+            }
+        }
+        return false;
+    }
+    if (references_.size() >= kMaxVersionReferences) {
+        throw std::length_error(
+            "adapter version-reference record limit has been reached");
+    }
+    if (reference.digests.size() >
+        kMaxVersionReferenceDigests - reference_digest_count_) {
+        throw std::length_error(
+            "adapter version-reference digest limit has been reached");
+    }
+
+    std::vector<std::shared_ptr<std::mutex>> digest_mutexes;
+    digest_mutexes.reserve(reference.digests.size());
+    for (const auto& digest : reference.digests) {
+        digest_mutexes.push_back(digestMutex(digest));
+    }
+    std::vector<std::unique_lock<std::mutex>> digest_guards;
+    digest_guards.reserve(digest_mutexes.size());
+    for (const auto& digest_lock : digest_mutexes) {
+        digest_guards.emplace_back(*digest_lock);
+    }
+    for (const auto& digest : reference.digests) {
+        if (!hasVerifiedBlob(digest)) {
+            throw std::runtime_error(
+                "adapter version reference requires verified CAS content");
+        }
+    }
+
+    const DurableVersionReference record{reference, std::nullopt};
+    persistVersionReference(root_, record);
+    references_.emplace(
+        identity,
+        StoredVersionReference{reference, std::nullopt});
+    reference_digest_count_ += reference.digests.size();
+    return true;
+}
+
+bool AdapterBlobStore::markVersionPurged(
+    const VersionReference& reference,
+    const std::uint64_t eligible_after_unix_s) {
+    validateVersionReference(reference);
+    if (eligible_after_unix_s > kMaxGrantTimestamp) {
+        throw std::invalid_argument(
+            "adapter version purge deadline exceeds year 9999");
+    }
+    std::lock_guard references_guard(references_mutex_);
+    const auto identity = versionReferenceIdentity(reference);
+    const auto existing = references_.find(identity);
+    if (existing == references_.end() ||
+        !sameVersionReference(existing->second.reference, reference)) {
+        throw std::runtime_error(
+            "adapter version purge does not match a retained reference");
+    }
+    if (existing->second.eligible_after_unix_s) {
+        if (*existing->second.eligible_after_unix_s != eligible_after_unix_s) {
+            throw std::invalid_argument(
+                "adapter version purge deadline conflicts with existing state");
+        }
+        return false;
+    }
+
+    const DurableVersionReference record{
+        existing->second.reference, eligible_after_unix_s};
+    persistVersionReference(root_, record);
+    existing->second.eligible_after_unix_s = eligible_after_unix_s;
+    return true;
+}
+
+AdapterBlobStore::GarbageCollectionResult AdapterBlobStore::collectGarbage(
+    const std::uint64_t now_unix_s) {
+    if (now_unix_s > kMaxGrantTimestamp) {
+        throw std::invalid_argument(
+            "adapter garbage-collection time exceeds year 9999");
+    }
+
+    std::lock_guard references_guard(references_mutex_);
+    std::set<std::string> candidates;
+    for (const auto& [identity, record] : references_) {
+        (void)identity;
+        if (record.eligible_after_unix_s &&
+            *record.eligible_after_unix_s <= now_unix_s) {
+            candidates.insert(
+                record.reference.digests.begin(),
+                record.reference.digests.end());
+        }
+    }
+    if (candidates.empty()) {
+        return {};
+    }
+
+    std::vector<std::shared_ptr<std::mutex>> digest_mutexes;
+    digest_mutexes.reserve(candidates.size());
+    for (const auto& digest : candidates) {
+        digest_mutexes.push_back(digestMutex(digest));
+    }
+    std::vector<std::unique_lock<std::mutex>> digest_guards;
+    digest_guards.reserve(digest_mutexes.size());
+    for (const auto& digest_lock : digest_mutexes) {
+        digest_guards.emplace_back(*digest_lock);
+    }
+
+    std::lock_guard grants_guard(grants_mutex_);
+    std::set<std::string> retained;
+    for (const auto& [identity, record] : references_) {
+        (void)identity;
+        if (!record.eligible_after_unix_s ||
+            *record.eligible_after_unix_s > now_unix_s) {
+            retained.insert(
+                record.reference.digests.begin(),
+                record.reference.digests.end());
+        }
+    }
+    for (const auto& [request_id, grant] : grants_) {
+        (void)request_id;
+        retained.insert(grant.digests.begin(), grant.digests.end());
+    }
+
+    std::lock_guard quota_guard(quota_mutex_);
+    GarbageCollectionResult result;
+    std::set<std::filesystem::path> changed_directories;
+    for (const auto& digest : candidates) {
+        if (retained.contains(digest)) {
+            continue;
+        }
+        while (const auto file =
+                   findVerifiedBlobFile(root_, digest, limits_.max_blob_bytes)) {
+            if (file->size_bytes > used_bytes_) {
+                throw std::runtime_error(
+                    "adapter CAS byte accounting is inconsistent during GC");
+            }
+            std::error_code error;
+            const bool removed = std::filesystem::remove(file->path, error);
+            if (error) {
+                throw std::system_error(
+                    error, "removing expired adapter CAS blob");
+            }
+            if (!removed) {
+                throw std::runtime_error(
+                    "adapter CAS blob changed during garbage collection");
+            }
+            used_bytes_ -= file->size_bytes;
+            ++result.removed_blob_files;
+            result.removed_bytes += file->size_bytes;
+            changed_directories.insert(file->path.parent_path());
+        }
+    }
+    for (const auto& directory : changed_directories) {
+        syncDirectory(directory);
+    }
+
+    for (auto item = references_.begin(); item != references_.end();) {
+        const auto& record = item->second;
+        if (!record.eligible_after_unix_s ||
+            *record.eligible_after_unix_s > now_unix_s) {
+            ++item;
+            continue;
+        }
+        const bool still_retained = std::any_of(
+            record.reference.digests.begin(),
+            record.reference.digests.end(),
+            [&retained](const std::string& digest) {
+                return retained.contains(digest);
+            });
+        if (still_retained) {
+            ++item;
+            continue;
+        }
+        const auto path = versionReferencePath(root_, record.reference);
+        std::error_code error;
+        (void)std::filesystem::remove(path, error);
+        if (error) {
+            throw std::system_error(
+                error, "removing expired adapter version reference");
+        }
+        syncDirectory(versionReferencesDirectory(root_));
+        if (record.reference.digests.size() > reference_digest_count_) {
+            throw std::runtime_error(
+                "adapter version-reference digest accounting is inconsistent");
+        }
+        reference_digest_count_ -= record.reference.digests.size();
+        item = references_.erase(item);
+        ++result.removed_version_references;
+    }
     return result;
 }
 

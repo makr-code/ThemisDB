@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-05"
+Last Updated: "2026-12-06"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -37,8 +37,10 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
   [server implementation plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md):
   inventory transport-specific exposure and errors, propagate trusted
   principal/tenant, deadline and cancellation context across the selected
-  operation. For built-in gRPC, document CRUD, `BatchRead` and `BatchWrite`
-  currently ignore `ServerContext`; the batch item cap (10,000) and host
+  operation. For built-in gRPC, document CRUD and batch handlers use
+  `ServerContext` to validate bearer credentials and read/write scopes, but
+  do not poll cancellation or deadline while doing CRUD or item-loop work. The
+  batch item cap (10,000) and host
   message caps (100 MiB each direction) do not provide an application-level
   aggregate byte/work budget below the transport ceiling or prevent full
   response materialization. Add byte/work limits and define whether
@@ -46,17 +48,22 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
   result, or triggers confirmed rollback for transactional work. Enabled-
   transport tests must assert both RPC response and resulting storage/
   transaction outcome, including a stop during multi-item work and an
-  indeterminate rollback. The inspected cancellation suites cover query/search,
-  not CRUD or batch methods. Verify policy
+  indeterminate rollback. The source declares cancellation cases for
+  query/search, but the Windows Debug focused CTest target currently fails
+  because the executable links no test cases; do not count those source cases
+  as executed evidence. No CRUD or batch cancellation tests were found. Verify policy
   parity and protocol-specific behavior on real enabled transports, including
   built-in gRPC and its distinct plugin-hosted RPC counterpart. Existing
   optional or unwired adapters must remain explicitly unavailable until their
   own gates pass. For built-in gRPC, `main_server` now constructs a host-owned
-  `QueryEngine` and injects it plus the live vector index into
-  `ThemisDBGrpcService`. The remaining provider/authorization gate is real
-  gRPC E2E and principal/tenant/collection policy evidence; provider
-  construction alone is not authorization or sustained-load evidence. Wire the
-  intended provider set through the actual host
+  `QueryEngine` adapter and injects it into `ThemisDBGrpcService`; the host
+  passes an empty `IVectorIndex`, so vector and filtered-vector RPCs remain
+  `UNIMPLEMENTED` and hybrid search has only its sparse AQL path. The host
+  conditionally injects `AuthMiddleware`, but query/search RPCs do not invoke
+  the document authorization helper and have no source-established
+  principal/tenant/collection policy. The remaining provider/authorization
+  gate is real gRPC E2E and query/search policy evidence; provider construction
+  alone is not authorization or sustained-load evidence. Wire the intended provider set through the actual host
   composition or report those capabilities as unavailable; factory existence
   and direct service tests are not runtime evidence. Acceptance: exercise each
   advertised method through an enabled host/listener with real RocksDB,
@@ -64,6 +71,10 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
   failures, and cover deadline/cancellation and authorization without storage
   access on denial. Coordinate AQL authorization and host execution evidence
   with [server roadmap](../server/ROADMAP.md#in-progress).
+  `test_api_grpc_search_cancellation.cpp` also contains a static host-wiring
+  assertion for a `vector_index` constructor argument that the current
+  `main_server` source does not pass. Together with the no-tests-linked CTest
+  failure, this source test is not valid evidence for current host wiring.
 - [ ] **P1: Make GraphQL AQL provider, schema/runtime contract, and result semantics explicit (API-FUNC-01)**
   (Target: DOC-WEEKLY-2026-W49; proposed release impact: v2.5.0).
   - **Scope / files:** `src/server/http_server.cpp`,
@@ -195,10 +206,15 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
   Preserve current NotFound behavior: fetch-docs hits remain without an
   attached body, while attribute filters exclude missing documents. On storage
   or deserialization failure, return non-OK `INTERNAL`, `success=false`, and no
-  partial hits. `tests/api/test_api_grpc_search_cancellation.cpp` adds real
-  loopback coverage for closed storage, corrupt entities, and the missing-body
-  behavior. This is separate from the owner-agreement keyspace reconciliation
-  above; do not change document identity or fallback behavior here.
+  partial hits. `tests/api/test_api_grpc_search_cancellation.cpp` declares
+  real loopback cases for closed storage, corrupt entities, and missing-body
+  behavior, but the Windows Debug focused CTest target currently fails because
+  its executable links no test cases. Its static host-wiring assertion also
+  expects a vector provider that the host does not currently inject. Align
+  that assertion with the supported host contract and execute the target before
+  claiming this coverage. This is separate from the owner-agreement keyspace
+  reconciliation above; do not change document identity or fallback behavior
+  here.
 - [~] **P0: Bind built-in gRPC document calls to verified application identity**
   (Target: v2.5.0). Document CRUD and batch now verify bearer static-token/JWT
   identity with injected `AuthMiddleware`, enforce `data:read`/`data:write`,

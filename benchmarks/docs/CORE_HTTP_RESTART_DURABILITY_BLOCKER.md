@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-11-24"
+Last Updated: "2026-12-06"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Core HTTP restart check: Windows opt-in verified; durability limits remain
 
 The original `CTRL_BREAK_EVENT` blocker is reproduced below for context. A
@@ -92,6 +106,12 @@ Each successful stop independently requires all of:
 4. a waited **normal exit code 0** (default deadline 65 seconds).
 
 Only after all four conditions does restart occur on the **same private DB**.
+With `--enable-retention-worker`, each launched generation additionally has
+to log the actual
+`Retention worker started (interval: 1h)` marker before readiness is accepted.
+Each completed stop report then records `retention_worker_clean_stop: true`;
+that flag is derived only from the same deadline-bounded normal-exit proof and
+is not evidence about arbitrary blocked callbacks.
 Two uniquely named owned entities are read back exactly, including their keys
 and JSON types. Deleting the record must leave the owned sentinel unchanged;
 then the sentinel is deleted and both absences are verified with HTTP 404.
@@ -102,8 +122,9 @@ The new JSON report is published only on complete success, including directory
 cleanup; an existing report is never overwritten.
 
 On failure there is no success report and no restart after an unproven stop.
-If necessary, final failure cleanup terminates **only the retained Popen handle
-created by this invocation**, never a process found by name or an arbitrary PID.
+If necessary, final failure cleanup checks the owned process's creation time,
+parent and executable and invokes `Stop-Process` for that specific PID, never
+a process found by name or an arbitrary PID. A mismatch refuses termination.
 That forced cleanup is explicitly reported and is not clean-stop evidence.
 Cleanup cannot remove private data while its owned server still runs; if OS
 cleanup fails, inspect the reported private path, not shared databases.
@@ -125,6 +146,77 @@ created `themis-private-restart-<uuid>` child is used and removed. No helper
 script is generated in global OS temp: the versioned internal helper is run
 directly. The success report remains at the requested new output path.
 Nothing is scheduled in CI or existing workload runners automatically.
+
+For the retention-worker process variant, add
+`--enable-retention-worker`. It writes a private JSON configuration enabling
+the real worker at a valid positive one-hour interval and points it at a
+private YAML file containing exactly `policies: []`. No caller retention
+configuration or policy path is inherited. The harness requires the real
+worker-start marker on both generations and requires both stops to pass the
+existing handler/completion/normal-exit proof within the shutdown deadline.
+The policy list is deliberately empty so this mode validates lifecycle wiring,
+not data deletion policy.
+
+The retention option's config, marker and CLI contracts are covered by focused
+Python tests. An earlier worker-only retention process probe was useful but did
+not include an active transaction. The current evidence is the combined run
+below, not that earlier probe:
+
+```powershell
+python -m benchmarks.core_http_restart `
+  --allow-private-windows-restart `
+  --enable-retention-worker `
+  --active-transaction-at-first-stop `
+  --server-exe F:\ThemisDB-ga-tx-build\bin\themis_server.exe `
+  --scratch-parent . `
+  --output core-http-restart-combined-20261206-142300-private.json
+```
+
+The command exited 0. The preflight proved its timestamp
+`2026-12-06T13:12:39Z` was newer than the lifecycle sources. Both generations
+logged `Retention worker started (interval: 1h)`; both stops recorded the
+handler and completion messages, `exit_code: 0`, and clean-stop evidence.
+Restart readback and private-directory removal passed. The explicit-path rerun
+generated run `98637e0b12964321b734c55ac9ad77f6`; the active count changed from
+1 before stop to 0 after reopen, the staged entity remained absent, and both
+stops exited 0. The preceding combined diagnostic additionally returned 404
+for an unknown rollback ID, 200 for the active ID and 409 on repetition;
+rollback won that run's competing decision (rollback 200, commit 500) and the
+counters advanced by one abort. The copied binary
+SHA-256 was
+`94f971be0856b041aac5d1673140d1f9aad2b803d3acd50c1632af55ef904002`.
+The output file was removed after recording this evidence. This validates the
+empty-policy worker plus managed-transaction lifecycle path; it does not
+close active retention callback, repair-scan, bounded-stop or other
+SVR-LIFE-01 criteria.
+
+For the transaction-shutdown variant, add
+`--active-transaction-at-first-stop`. It starts an HTTP transaction containing
+one staged `put` through `POST /transaction/begin`, verifies that entity is
+not yet visible, and leaves it open at the first stop. The probe also checks
+HTTP 404 for an
+unknown ID, HTTP 200 on rollback, HTTP 409 on repetition, and exactly one
+abort counter increment. Concurrently submitted HTTP commit/rollback requests
+on a separate empty transaction must produce one winner and exactly one
+corresponding terminal counter increment. This is not a forced internal
+interleaving. The report records these results, active counts, the open session ID and
+restart readback results; the staged entity must remain absent after restart.
+The private admin token and entity handler use the same per-run tenant, with a
+private collection policy limited to that run's keys. This does not verify
+transaction recovery records or cleanup-failure behavior.
+
+On 2026-12-06 this variant passed with the isolated Windows Debug executable:
+both stops exited 0 with handler/completion evidence, the staged entity stayed
+absent after the first restart, and both committed
+entities survived the first restart. A separate empty HTTP rollback returned
+404 for an unknown ID, 200 for the active ID and 409 on repetition; its abort
+counter changed from 0 to 1. In one concurrent-submission run rollback won
+(HTTP 200), commit lost (HTTP 500), and only the abort counter advanced.
+The open-session count changed from 1 before shutdown to 0 after restart.
+The staged entity was also confirmed absent via authenticated HTTP after reopen.
+Binary provenance remains limited to the copied executable hash recorded in the report.
+`themis_server` does not currently enable `CrashRecoveryManager`, so this
+process check cannot verify transaction recovery records.
 
 ## Real Windows evidence, 2026-11-23
 
@@ -171,7 +263,8 @@ python -m unittest discover -s benchmarks\tests -p test_core_http_restart.py -v
 python -m unittest discover -s benchmarks\tests -p test_core_http_mix.py -v
 ```
 
-Restart tests cover opt-in/platform refusal before process launch, unknown/
+Restart tests cover opt-in/platform refusal before process launch, retention
+start-marker/configuration/CLI behavior, unknown/
 changed/duplicate membership at each of the three checkpoints, API/identity
 errors and list overflow, console-wide rather than process-group event
 arguments, missing handler/completion/nonzero-exit proof, stop timeout,
@@ -180,7 +273,7 @@ proof, owned-key-only cleanup, nested `../logs` containment, concurrent build
 input-change rejection before launch, no overwrite and no failure success-report.
 These unit tests use controlled test transports/mocks, not real durability
 evidence; the separate real runs above establish the observed Windows result.
-All **15** restart tests passed. The existing **28** Core HTTP mix tests also
+All **23** restart tests passed. The existing **28** Core HTTP mix tests also
 passed.
 
 ## Explicitly unproven / still blocked
@@ -198,3 +291,11 @@ passed.
   configuration, Windows service/GUI executable or hostile concurrent local
   console attachment requires separate evidence. Missing handler logs or a
   nonzero/timeout exit keep that run blocked, regardless of earlier successes.
+- SVR-LIFE-01 process-worker acceptance remains open. An actual retention
+  callback and process shutdown during an in-flight shard-repair scan,
+  concurrent HTTP work, truthful cancellation/deadline failure, and a policy
+  for bounded close have not been proven. Focused in-process tests do verify
+  that `ShardRepairEngine::stop()` waits for a blocked repair callback and
+  wakes a periodic scan wait; they do not establish process teardown or
+  dependency-destruction safety with active callbacks. Direct-joined callbacks
+  preserve owner lifetime but can make stop unbounded.

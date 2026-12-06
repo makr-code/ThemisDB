@@ -356,7 +356,7 @@ Status: Active
 
 ## ai_context/api_contracts/storage.md
 - Kategorie: governance_and_docs
-- Hash: `f51fbb3a56a65bc6`
+- Hash: `633fadf7f6af87d7`
 - Titel: Storage API contract and conformance evidence
 - Auszug:
   - ---
@@ -365,7 +365,7 @@ Status: Active
 
 ## ai_context/api_contracts/transaction.md
 - Kategorie: governance_and_docs
-- Hash: `bc241a088d8cfeef`
+- Hash: `6ac0b40e6f619662`
 - Titel: Transaction Module Contract
 - Auszug:
   - ---
@@ -401,7 +401,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/DISTRIBUTED_TENSOR.md
 - Kategorie: governance_and_docs
-- Hash: `3d4b603ea0b3adc6`
+- Hash: `aa060f11a7a37c01`
 - Titel: Distributed Tensor — Developer LLM Wiki
 - Auszug:
   - ---
@@ -473,7 +473,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/LLM_SKILLS.md
 - Kategorie: governance_and_docs
-- Hash: `8e395c38d930dbb7`
+- Hash: `fa969396a27b1597`
 - Titel: LLM Agent Skills
 - Auszug:
   - ---
@@ -509,7 +509,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/METADATA.md
 - Kategorie: governance_and_docs
-- Hash: `ba3ec3446bcc78f5`
+- Hash: `61eb12af6d56e653`
 - Titel: Metadata module context
 - Auszug:
   - ---
@@ -644,7 +644,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/STORAGE.md
 - Kategorie: governance_and_docs
-- Hash: `cd84d839ac059701`
+- Hash: `f0359ea35d4b6e1e`
 - Titel: Storage — Developer LLM Wiki
 - Auszug:
   - ---

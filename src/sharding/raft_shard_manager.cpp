@@ -242,7 +242,9 @@ bool RaftShardManager::initializeShard(const std::string& shard_id,
             }
 
             const auto group_id = shard_id;
-            const auto send_append =
+            // Let consensus distinguish transport failure from a peer's
+            // AppendEntries rejection; only the latter can backtrack next_index.
+            raft->setReplicationCallback(
                 [peer_clients, group_id](const std::string& peer_node_id,
                                          const AppendEntriesRequest& request) {
                     const auto client = peer_clients->find(peer_node_id);
@@ -251,7 +253,7 @@ bool RaftShardManager::initializeShard(const std::string& shard_id,
                     }
                     return client->second->appendRaftEntries(
                         group_id, peer_node_id, request);
-                };
+                });
             raft->setVoteRequestCallback(
                 [peer_clients, group_id](const std::string& peer_node_id,
                                          const VoteRequest& request) {
@@ -261,17 +263,6 @@ bool RaftShardManager::initializeShard(const std::string& shard_id,
                     }
                     return client->second->requestRaftVote(
                         group_id, peer_node_id, request);
-                });
-            raft->setReplicationCallback(
-                [send_append](const std::string& peer_node_id,
-                              const AppendEntriesRequest& request) {
-                    try {
-                        return send_append(peer_node_id, request);
-                    } catch (const std::exception& error) {
-                        spdlog::warn("Raft AppendEntries to {} failed: {}",
-                                     peer_node_id, error.what());
-                        return AppendEntriesResponse(request.term, false, 0);
-                    }
                 });
             if (config_.raft_snapshot_manager_resolver) {
                 const auto snapshot_manager_resolver =

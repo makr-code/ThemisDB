@@ -238,13 +238,17 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   numeric_features)` AQL slice, inert Skill guidance, and BaseEntity-backed
   compare-and-swap alias promotion/resolution were added on 2026-12-05. These
   slices do not provide authoritative dataset lineage or automatic in-memory
-  serving activation; AQL remains read-only. The Skill now warns that missing
-  input features become zero before scaling and requires independent
-  model-version schema evidence; this is guidance, not runtime schema
-  enforcement. The HTTP inference provider does not check feature-name
-  completeness against the model. Runtime schema enforcement remains open:
-  define a version-bound input contract and test missing, extra and invalid
-  features before treating a successful prediction as compatibility evidence.
+  serving activation; AQL remains read-only. The authenticated HTTP AQL
+  provider now opts into a strict exact raw-feature contract against the
+  deserialized pinned model, rejecting missing, extra, invalid, duplicate raw
+  names, non-finite preprocessing inputs and non-finite regression outputs;
+  generated labels may overlap raw names because polynomial columns are
+  positional. Other AutoML callers remain unchanged. Focused source tests
+  cover schema differences between versions, polynomial names, duplicates,
+  input/output overflow and database reopen. The focused CMake Tools build
+  returned `-1` without output and the CTest invocation stopped before
+  test execution; these source tests are not execution evidence. Feature
+  meaning and provenance still require independent evidence.
   A bounded HTTP adapter now
   exposes list/read/immutable-put/tombstone at `/api/v1/ml/artifacts`. It
   derives tenant identity from the authorized token result, requires
@@ -364,8 +368,13 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   values on/off, prefix collisions, unordered and equal timestamps, windows
   before/after all events, future upper bounds, retention and corrupt records.
   `tests/test_diff_engine.cpp` uses a fixed recursively removed directory and
-  skips Windows; verify an isolated fixture and actual CTest registration
-  before running it. This is source evidence, not a current pass.
+  skips Windows. The focused CMake block checks for
+  `tests/diff/test_diff_engine.cpp`, which is not the current source path; the
+  root test source is therefore not registered by that focused block. Root
+  registrations are skipped in modular builds, so this source is not proof of
+  a current modular CTest run. Correct registration and isolated,
+  platform-safe fixtures before relying on these tests; this is source
+  evidence, not a current pass.
 - [ ] **P1: Bound changefeed diff materialization** (Target: v2.5.0,
   proposed). `DiffEngine::computeDiff` requests an unlimited number of
   changefeed events in the selected sequence range before applying result

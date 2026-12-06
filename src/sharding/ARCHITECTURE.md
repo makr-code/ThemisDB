@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-05"
+Last Updated: "2026-12-06"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -270,14 +270,16 @@ can make absence/error look like a complete shard inventory; the architecture
 does not claim that repair will detect or resolve such a failure correctly.
 
 `ShardRepairEngine` worker lambdas capture `this`. Its `stop()` clears the run
-flag and delegates each join to `joinThreadWithin`; after the five-second
-deadline, a detached watcher retains the thread join but `stop()` returns
-before the worker necessarily finishes. The host currently resets database
-owners before stopping this engine. Therefore a bounded return is not proof of
-worker quiescence or safe engine destruction. The [repair backlog](ROADMAP.md#repair-worker-lifetime-and-inventory)
-tracks both ownership/error semantics and representative scan-cost evidence;
-the [server roadmap](../server/ROADMAP.md#process-worker-and-storage-shutdown)
-owns process-level teardown ordering. No runtime race or production-scale
+state, wakes the scan and repair waits, then directly joins both workers.
+`main_server.cpp` now stops HTTP intake and joins the repair worker before
+releasing the server, transaction manager or RocksDB. This removes the prior
+bounded-return/detached-worker and host owner-ordering claims. A callback
+already in progress is not cancellable, however, so `stop()` can block
+indefinitely; the API does not yet expose a distinct timeout/failure outcome.
+The [repair backlog](ROADMAP.md#repair-worker-lifetime-and-inventory) tracks
+that remaining stop contract alongside inventory completeness and scan-cost
+evidence; the [server roadmap](../server/ROADMAP.md#process-worker-and-storage-shutdown)
+owns process-level teardown evidence. No runtime race or production-scale
 latency is claimed from source inspection.
 
 ## Komponenten
@@ -551,7 +553,7 @@ dem laufenden Routing und stellen weder Range-Quieszenz noch einen
 autoritativen Fencing-Cutover bereit. Sie erweitern deshalb nicht die
 Produktionsfreigabe der bestehenden [Transfer-APIs](API.md#shard-transfer-dis-03).
 
-#### Typisierte Routing-Identität ohne impliziten Hashwechsel
+### Typisierte Routing-Identität ohne impliziten Hashwechsel
 
 `RoutingKeyDescriptor` trägt Schlüsseltyp, exakte Schlüsselbytes,
 Algorithmus-ID und nichtnull Topologie-Epoche. `resolveRoutingToken()` und

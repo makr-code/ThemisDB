@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-06"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -99,13 +99,17 @@ error, provenance and storage/mapping ownership. Qualify approximate summaries
 with exact artifact/evidence checks where required; similarity is neither
 authorization nor adapter compatibility.
 
-**Observed AdaLoRA bridge limitation:** the inspected
-[`AdaLoraTTBridge`](../training/adalora_tt_bridge.cpp#L216) export sets
-`scaling` to `1.0` and reports `orthogonal_validated=true`; an orthogonality
-check is not visible in that export path. Its `store()`/`loadAdapter()` methods
-use an instance-local cache, while the injected storage engine is not used by
-those methods. This path does not establish validated orthogonality, durable
-TT persistence, or a llama.cpp handoff.
+**Observed AdaLoRA bridge behavior:** [`AdaLoraTTBridge`](../training/adalora_tt_bridge.cpp)
+stores the effective `alpha/rank` separately from the TT cores and marks
+`orthogonal_validated` only when normalized active directions satisfy
+`eps_orth`; it checks but does not orthogonalize them. `store()` validates and
+serializes the export (maximum 256 MiB) to tenant/name-scoped metadata through
+the injected `TensorNetworkStorageEngine`, then updates an instance-local
+export cache and in-process fingerprint graph. `loadAdapter()` checks that
+cache first and reads the backend on a miss. Metadata persistence therefore
+depends on the configured backend, while the cache and similarity graph are
+not durable state. The injectable `mapAdapter()` hook does not itself establish
+a default llama.cpp serving handoff.
 
 Tensor representations do not create an unlimited semantic context window.
 The existing RAG `tensor_hybrid`/`tensor_prefix` text compatibility modes are
@@ -172,7 +176,17 @@ backend capability, numerical/quality tests and runtime evidence. See
   separate stores without a shared transaction. The
   RAG pipeline's configured tenant and scope are fixed per pipeline instance;
   hosts serving multiple tenants must not share that context without an
-  external per-request authorization boundary.
+  external per-request authorization boundary. The opt-in
+  `sharding.tensor_projection_publisher` host path calls
+  `loadAdaptersSnapshot()` to build the graph consumed by
+  `LocalProjectionPublisher`. The read is point-in-time consistent, but
+  currently materializes all serialized records and all decoded trains with no
+  byte/record limit or cancellation. The configured `top_k` bounds publication
+  output only; peak read memory grows with the tenant's complete adapter set.
+  `test_adapter_repository_snapshot.cpp` covers concurrent atomic updates and
+  reopen at the repository boundary; the distributed-tensor roadmap records
+  its isolated Windows CTest pass. It does not cover host startup, identity
+  binding or fragment publication.
 - **Federated summary:** `TensorMidLayer::summarizeFederatedShards()` iterates
   the supplied scope IDs and calls the same local `summarize()` dependencies
   for each. A scope is counted as contributing only when it returns candidates.

@@ -295,12 +295,15 @@ public:
      *         the journal is not durable/healthy;
      *         true only after durable install.
      * @throws std::runtime_error if the snapshot conflicts with committed local
-     *         history or the durable journal cannot be replaced.
+     *         history, a later boundary has a term below the local committed
+     *         boundary, or the durable journal cannot be replaced.
      * @note The caller must validate and durably store the snapshot payload before
      *       invoking this method, and restore the application state before serving
      *       requests. Journal anchor and hard state are replaced in one durable
      *       operation. A prior vote in the same term is retained even when it
      *       names another member; this method does not persist or apply the payload.
+     *       The term check cannot establish shared history, provenance, authority,
+     *       or crash-atomic application-state activation.
      */
     [[nodiscard]] bool installSnapshotFromLeader(
         const std::string& leader_id,

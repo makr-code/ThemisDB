@@ -30,6 +30,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND THEMIS_ENABLE_GRPC
     add_executable(test_shard_transfer_grpc test_shard_transfer_grpc.cpp)
     target_link_libraries(test_shard_transfer_grpc PRIVATE
         ${TEST_LIBS} themis_core themis_shard_proto gRPC::grpc++ OpenSSL::Crypto)
+    if(TARGET themis_distributed_tensor_shard_rpc_adapter)
+        target_link_libraries(test_shard_transfer_grpc PRIVATE
+            themis_distributed_tensor_shard_rpc_adapter)
+        target_compile_definitions(test_shard_transfer_grpc PRIVATE
+            THEMIS_TEST_HAS_DISTRIBUTED_TENSOR_RPC_ADAPTER=1)
+    endif()
     if(THEMIS_BUILD_MODULAR AND TARGET themis_sharding)
         target_link_libraries(test_shard_transfer_grpc PRIVATE themis_sharding)
     endif()
@@ -421,7 +427,9 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_sharding_repair.cpp")
     message(STATUS "Adding Sharding: RS Repair Engine Parallelisation focused tests")
     add_executable(test_rs_repair_parallelisation_focused ../test_sharding_repair.cpp)
     target_include_directories(test_rs_repair_parallelisation_focused PRIVATE ${THEMIS_ROOT_DIR}/include ${THEMIS_ROOT_DIR}/src ${CMAKE_BINARY_DIR}/proto_generated)
-    target_link_libraries(test_rs_repair_parallelisation_focused PRIVATE ${TEST_LIBS} themis_core spdlog::spdlog nlohmann_json::nlohmann_json Threads::Threads)
+    # This suite does not use GMock; its Windows DLL can register tests in a
+    # different GoogleTest instance than the one used by gtest_main.
+    target_link_libraries(test_rs_repair_parallelisation_focused PRIVATE GTest::gtest GTest::gtest_main themis_core spdlog::spdlog nlohmann_json::nlohmann_json Threads::Threads)
     target_compile_definitions(test_rs_repair_parallelisation_focused PRIVATE THEMIS_TEST_BUILD=1)
     themis_register_module_focused_test(MODULE sharding NAME RSRepairParallelisationFocusedTests TARGET test_rs_repair_parallelisation_focused TIER unit TIMEOUT 120 LABELS repair reed-solomon parallelisation slo iops gpu)
     message(STATUS "  RSRepairParallelisation: parallel scan bands, SLO progress, IOPS throttle, GPU flag")

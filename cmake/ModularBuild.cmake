@@ -2858,6 +2858,11 @@ function(themis_build_modular)
                 themis_query
                 themis_transaction
         )
+        if(NOT THEMIS_MODULE_LLM)
+            # Keep the Raft manifest state machine linkable without the LLM module.
+            target_sources(themis_sharding PRIVATE
+                ../src/llm/lora_framework/adapter_manifest_command.cpp)
+        endif()
         target_link_libraries(themis_sharding PRIVATE OpenSSL::Crypto)
         # Link the lightweight LLM API module (if built) to provide
         # runtime-facing LLM symbols used by query/sharding without

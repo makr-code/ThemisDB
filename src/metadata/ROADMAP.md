@@ -6,7 +6,7 @@
 
 **Author:** ThemisDB Contributors  
 **Created:** 2026-10-31  
-**Last Updated:** 2026-12-04
+**Last Updated:** 2026-12-06
 **Status:** review  
 **AI_Used:** true  
 **AI_Models:** unknown  
@@ -22,12 +22,16 @@
 
 ## Current Status
 
-Production metadata runtime exists across schema discovery, consistency tooling, lineage/export behavior, distributed metadata surfaces, and information-schema/statistics support.
-
-The unbound distributed catalog and metadata-adapter paths are
-[WR-08](../PROVIDER_CONSUMER_WIRING_GAPS.md#issue-backlog). Catalog/constraint
-and AQL bridge APIs do not become production services solely by compilation or
-focused test construction.
+Production metadata runtime covers schema discovery, consistency diagnostics,
+lineage/export behavior, and information-schema/statistics support. The
+distributed catalog remains a test-only in-memory composition, and the
+metadata-to-AQL adapter has no production call site. `HttpServer` loads
+`SchemaConstraints` and injects it into `SchemaApiHandler` and the consistency
+checker; the batch-validation endpoint calls `enforce()` on supplied rows but
+does not write them. The entity-write path does not call `enforce()`, so
+explicit validation is not DML enforcement. See
+[`WR-08`](../PROVIDER_CONSUMER_WIRING_GAPS.md#issue-backlog) and
+[`META-CONTRACT-03`](#meta-contract-03-descriptor-authority-and-write-enforcement).
 
 ## In Progress
 

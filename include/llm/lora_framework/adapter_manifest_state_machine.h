@@ -136,7 +136,10 @@ public:
      * @param raft_log Source log; only its committed prefix is considered.
      * @return Result for the final applied entry, or the first explicit failure.
      * @note Missing entries and cursors behind an installed/compacted boundary
-     *       fail closed. No Raft mutex is held while this consumer applies.
+     *       fail closed. When the cursor is beyond the snapshot anchor, its
+     *       retained Raft entry must match the persisted term and command
+     *       digest before replay continues. No Raft mutex is held while this
+     *       consumer applies.
      */
     [[nodiscard]] Result applyCommittedEntries(
         const themisdb::sharding::RaftLog& raft_log);

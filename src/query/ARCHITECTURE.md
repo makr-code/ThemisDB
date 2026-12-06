@@ -104,7 +104,9 @@ in the global function registry. The server authorizes
 `analytics:artifacts:read` and resolves the tenant from the verified token
 before enabling the provider. It reads only the exact `automl` artifact
 identity through `ModelArtifactStore`, then deserializes the store-verified
-bytes and calls `AutoMLModel::predictOne()`. HTTP queries must use literal
+bytes and calls `AutoMLModel::predictOneStrict()`, checking the exact raw
+feature set and finite preprocessing of that model. Duplicate LET object
+literal keys are rejected in this HTTP path. HTTP queries must use literal
 model/version strings and can pin only one identity; the verified model is
 retained only for that request. The query function has no ambient auth, tenant
 argument, latest-version fallback, or write operation. This capability is

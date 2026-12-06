@@ -1277,6 +1277,24 @@ void RaftLog::installSnapshotLocked(
         return;
     }
 
+    // A later position cannot have a term older than the committed prefix.
+    // This is only a necessary consistency check, not proof of shared history.
+    if (snapshot_index > commit_index_ && commit_index_ != 0) {
+        uint64_t committed_term = snapshot_term_;
+        if (commit_index_ != snapshot_index_) {
+            const auto committed = log_.find(commit_index_);
+            if (committed == log_.end()) {
+                throw std::runtime_error(
+                    "Raft committed boundary is missing from the retained log");
+            }
+            committed_term = committed->second.term;
+        }
+        if (snapshot_term < committed_term) {
+            throw std::runtime_error(
+                "Raft snapshot term regresses behind the committed boundary");
+        }
+    }
+
     const auto boundary = log_.find(snapshot_index);
     const bool matching_boundary =
         boundary != log_.end() && boundary->second.term == snapshot_term;

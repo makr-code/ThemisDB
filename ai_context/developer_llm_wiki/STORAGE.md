@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-01"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-06"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -22,6 +22,7 @@ Canonical_References:
   - "include/themis/base/interfaces/storage_interface.h"
   - "include/storage/wal_storage.h"
   - "include/storage/rocksdb_wrapper.h"
+  - "include/storage/pitr_manager.h"
   - "include/storage/mvcc_store.h"
   - "include/storage/history_manager.h"
   - "include/storage/hlc.h"
@@ -34,6 +35,7 @@ Canonical_References:
   - "src/storage/ROADMAP.md"
   - "src/updates/manifest_database.cpp"
   - "src/storage/detail/streaming_ingest_retry.h"
+  - "src/storage/pitr_manager.cpp"
   - "src/storage/mvcc_store.cpp"
   - "src/storage/history_manager.cpp"
   - "src/storage/hlc.cpp"
@@ -54,6 +56,8 @@ Canonical_References:
   - "tests/test_key_schema.cpp"
   - "tests/metadata/test_schema_manager.cpp"
   - "tests/storage/test_storage_engine_prod.cpp"
+  - "tests/test_pitr_manager.cpp"
+  - "tests/CMakeLists.txt"
   - "tests/storage/test_wal_process_crash.cpp"
   - "tests/storage/wal_crash_worker.cpp"
   - "tests/storage/test_streaming_ingest_retry_queue.cpp"
@@ -71,12 +75,15 @@ Canonical_References:
   - "src/server/ARCHITECTURE.md"
   - "src/server/ROADMAP.md"
   - "src/server/mvcc_api_handler.cpp"
+  - "src/server/pitr_api_handler.cpp"
+  - "include/server/pitr_api_handler.h"
+  - "include/server/route_auth_policy.inc"
   - "src/server/entity_api_handler.cpp"
   - "src/server/query_api_handler.cpp"
   - "src/server/http_server.cpp"
   - "src/main_server.cpp"
   - "tests/test_hybrid_queries.cpp"
-source: "include/storage/storage_api_contract.h; include/storage/storage_engine.h; include/storage/wal_storage.h; include/storage/rocksdb_wrapper.h; include/storage/mvcc_store.h; include/storage/hlc.h; src/storage/storage_engine.cpp; src/storage/streaming_ingest_manager.cpp; src/storage/detail/streaming_ingest_retry.h; src/storage/wal_storage.cpp; src/storage/mvcc_store.cpp; src/storage/hlc.cpp; src/server/ARCHITECTURE.md; src/server/ROADMAP.md; src/server/mvcc_api_handler.cpp; tests/storage/test_storage_contract_hardening_focused.cpp; tests/storage/test_storage_engine_prod.cpp; tests/storage/test_streaming_ingest_retry_queue.cpp; tests/storage/test_streaming_ingest_rocksdb_failure.cpp; tests/storage/test_wal_process_crash.cpp; tests/storage/wal_crash_worker.cpp; tests/test_mvcc_store.cpp; tests/test_mvcc_wal_integration.cpp; tests/storage/CMakeLists.txt; benchmarks/storage/bench_storage_release_gates.cpp; benchmarks/storage/CMakeLists.txt; src/storage/DOXYGEN.md; src/query/ARCHITECTURE.md; src/query/ROADMAP.md; src/query/query_engine.cpp; src/index/secondary_index.cpp; src/transaction/transaction_manager.cpp; src/server/entity_api_handler.cpp; src/server/query_api_handler.cpp; src/server/http_server.cpp; src/main_server.cpp; tests/test_hybrid_queries.cpp"
+source: "include/storage/storage_api_contract.h; include/storage/storage_engine.h; include/storage/wal_storage.h; include/storage/rocksdb_wrapper.h; include/storage/pitr_manager.h; include/storage/mvcc_store.h; include/storage/hlc.h; src/storage/storage_engine.cpp; src/storage/streaming_ingest_manager.cpp; src/storage/detail/streaming_ingest_retry.h; src/storage/wal_storage.cpp; src/storage/pitr_manager.cpp; src/storage/mvcc_store.cpp; src/storage/hlc.cpp; src/server/ARCHITECTURE.md; src/server/ROADMAP.md; src/server/mvcc_api_handler.cpp; src/server/pitr_api_handler.cpp; include/server/pitr_api_handler.h; include/server/route_auth_policy.inc; tests/storage/test_storage_contract_hardening_focused.cpp; tests/storage/test_storage_engine_prod.cpp; tests/test_pitr_manager.cpp; tests/CMakeLists.txt; tests/storage/test_streaming_ingest_retry_queue.cpp; tests/storage/test_streaming_ingest_rocksdb_failure.cpp; tests/storage/test_wal_process_crash.cpp; tests/storage/wal_crash_worker.cpp; tests/test_mvcc_store.cpp; tests/test_mvcc_wal_integration.cpp; tests/storage/CMakeLists.txt; benchmarks/storage/bench_storage_release_gates.cpp; benchmarks/storage/CMakeLists.txt; src/storage/DOXYGEN.md; src/query/ARCHITECTURE.md; src/query/ROADMAP.md; src/query/query_engine.cpp; src/index/secondary_index.cpp; src/transaction/transaction_manager.cpp; src/server/entity_api_handler.cpp; src/server/query_api_handler.cpp; src/server/http_server.cpp; src/main_server.cpp; tests/test_hybrid_queries.cpp"
 source_class: "secondary"
 source_weight: 60
 Related_Milestone: "DOC-WEEKLY-2026-W49"
@@ -246,6 +253,21 @@ transaction or durability path:
   interfaces and configuration. Their presence does not establish a combined
   backup/recovery or transparent-tiering guarantee.
 
+`PITRManager` preview and replay are not aligned: preview counts and estimates
+the full event range before table filtering and ignores the replay cap, while
+filtered replay still applies keys without the expected `:` separator that
+preview omits from its affected-table sample. A nonzero cap can bypass the
+completeness check and report success after partial replay. At the HTTP
+boundary, restore reads options from `body.options` but preview reads them from
+the top-level body; invalid or non-array table selections can resolve to an
+empty selection, which means all tables. The routes declare `admin` scope but
+do not establish table-level authorization. Existing manager tests do not
+exercise HTTP ingress; root-level tests are skipped in modular builds, and the
+dedicated comprehensive CTest path is absent. See the [storage roadmap](../../src/storage/ROADMAP.md),
+[server roadmap](../../src/server/ROADMAP.md), and
+[server architecture](../../src/server/ARCHITECTURE.md). These are source and
+registration findings, not evidence of executed HTTP E2E tests.
+
 Use the [storage module README](../../src/storage/README.md),
 [implementation guide](../../src/storage/IMPLEMENTATION.md), and
 [header index](../../include/storage/README.md) to navigate component
@@ -302,6 +324,26 @@ WAL and a follower acknowledgement are distinct boundaries. See the
 [replication](../../src/replication/ROADMAP.md) and
 [sharding](../../src/sharding/ROADMAP.md) tasks for the unresolved end-to-end
 contract; no new execution or power-loss evidence is implied.
+
+When explicitly enabled, `CrashRecoveryManager` writes terminal records to a
+helper log separate from the RocksDB WAL. A pre-output log-open failure leaves
+the manager's terminal decision and confirmed RocksDB outcome in memory as
+`RecoveryRecordPending`; retrying the same intent republishes only the record,
+without repeating RocksDB finalization or SAGA compensation. Failures after
+output begins or during flush, close, or optional sync are
+`RecoveryRecordUnknown` and are not blindly re-appended. This retry state is
+not process-restart recovery or a durability guarantee, and the production
+server composition does not enable this helper. At the explicit helper-enabled
+HTTP ingress, `/transaction/commit` reports pending or ambiguous terminal-record
+publication with HTTP 500, `finalization_outcome`, and
+`cleanup_status: storage_finalization_confirmed`; this confirms RocksDB
+finalization only, not helper-record publication. The live TCP/HTTP regression
+for pending COMMIT publication verifies record-only retry and exactly-once
+COMMIT publication. See the server
+[API contract](../../src/server/API.md), the
+[transaction architecture](../../src/transaction/ARCHITECTURE.md), and the
+[finalization roadmap](../../src/transaction/ROADMAP.md) for evidence and
+remaining recovery gaps.
 
 `WriteBatchWrapper::commit` and `WriteBatchWithIndexWrapper::commit` both
 reject graph-prefixed writes but acquire `graph_write_mutex_` before RocksDB

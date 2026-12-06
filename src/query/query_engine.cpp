@@ -4868,8 +4868,11 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 	std::function<bool(const nlohmann::json&)> contains_automl_call;
 	contains_automl_call = [&](const nlohmann::json& node) {
 		if (node.is_object()) {
-			if (node.value("type", std::string{}) == "function_call") {
-				auto function_name = node.value("name", std::string{});
+			const auto type = node.find("type");
+			if (type != node.end() && type->is_string() && *type == "function_call") {
+				const auto name = node.find("name");
+				auto function_name = name != node.end() && name->is_string()
+					? name->get<std::string>() : std::string{};
 				std::transform(function_name.begin(), function_name.end(),
 					function_name.begin(), [](unsigned char ch) {
 						return static_cast<char>(std::toupper(ch));

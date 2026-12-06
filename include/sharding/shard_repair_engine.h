@@ -187,7 +187,13 @@ public:
 
     /** @brief Start periodic scan and repair worker loops according to config. */
     void start();
-    /** @brief Stop scan/repair loops and join worker threads. */
+    /**
+     * @brief Stop scan/repair loops and join every worker before returning.
+     * @note This wait is intentionally unbounded: a worker executing a read,
+     *       write, or scan callback may keep teardown blocked, because
+     *       detaching it would allow use-after-free access to the engine and
+     *       its storage dependencies.
+     */
     void stop();
     bool isRunning() const { return running_.load(); }
 
@@ -338,6 +344,9 @@ private:
     std::atomic<bool> running_{false};
     std::thread scan_thread_;
     std::thread repair_thread_;
+    std::mutex lifecycle_mutex_;
+    std::condition_variable scan_cv_;
+    std::mutex scan_wait_mutex_;
 
     // Job registry
     mutable std::timed_mutex jobs_mutex_;

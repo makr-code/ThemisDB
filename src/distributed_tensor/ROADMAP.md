@@ -1,9 +1,9 @@
 # Distributed Tensor Module Roadmap
 
-**Last Updated:** 2026-11-30
+**Last Updated:** 2026-12-06
 **Source level:** Level 1 — module implementation
 **SOT domain:** module-behavior
-**Canonical references:** `src/distributed_tensor/CMakeLists.txt`, `include/distributed_tensor/local_projection_publisher.h`, `include/distributed_tensor/shard_rpc_fragment_fetcher.h`, `proto/sharding/shard_rpc.proto`, `src/main_server.cpp`, `cmake/CMakeLists.txt`, `tests/CMakeLists.txt`, `tests/distributed_tensor/CMakeLists.txt`, `tests/epic3_distributed_tensor/CMakeLists.txt`, `tests/integration/CMakeLists.txt`, `tests/sharding/CMakeLists.txt`, `tests/sharding/test_shard_transfer_grpc.cpp`, `benchmarks/CMakeLists.txt`, `benchmarks/distributed_tensor/CMakeLists.txt`, `benchmarks/epic3_distributed_tensor/CMakeLists.txt`
+**Canonical references:** `src/distributed_tensor/CMakeLists.txt`, `include/distributed_tensor/local_projection_publisher.h`, `include/distributed_tensor/shard_rpc_fragment_fetcher.h`, `include/sharding/shard_artifact_fragment_store.h`, `include/sharding/shard_rpc_client.h`, `include/sharding/shard_rpc_server.h`, `src/sharding/shard_artifact_fragment_store.cpp`, `src/sharding/shard_rpc_client.cpp`, `src/sharding/shard_rpc_server.cpp`, `proto/sharding/shard_rpc.proto`, `src/main_server.cpp`, `cmake/CMakeLists.txt`, `tests/CMakeLists.txt`, `tests/tensor/CMakeLists.txt`, `tests/tensor/test_adapter_repository_snapshot.cpp`, `tests/distributed_tensor/CMakeLists.txt`, `tests/epic3_distributed_tensor/CMakeLists.txt`, `tests/integration/CMakeLists.txt`, `tests/sharding/CMakeLists.txt`, `tests/sharding/test_shard_transfer_grpc.cpp`, `benchmarks/CMakeLists.txt`, `benchmarks/distributed_tensor/CMakeLists.txt`, `benchmarks/epic3_distributed_tensor/CMakeLists.txt`
 **Related:** Issues #7341, #7414
 
 <!--
@@ -45,29 +45,68 @@ test executable passed 8/8, and `ShardTransferGrpcTests` passed 1/1 in CTest
 on 2026-11-24. This fixture path does not exercise production host
 configuration or a distributed-tensor soak.
 A versioned principal/shard/artifact RocksDB mapping
-and opt-in `main_server.cpp` startup are now implemented in source. A local
-single-shard publisher atomically persists the payload fragment, local manifest
-record and remote-readable manifest record; callers can fetch it through mTLS
-when they already have a trusted artifact ID. A durable revoke contract now
-stops local/mTLS reads for the projection and manifest IDs, without cluster-wide
-propagation or consumer-held-copy revocation. An opt-in
+and opt-in `main_server.cpp` startup are implemented in source. A local
+single-shard publisher atomically persists the payload fragment, local manifest,
+remote-readable manifest record, and first-publication catalog timestamp.
+Consumers can enumerate a bounded, tenant-scoped catalog over authenticated
+mTLS and apply a freshness window before fetching an artifact. Identical
+publication retries do not refresh the original timestamp. Publications made
+before catalog timestamps existed are intentionally undiscoverable and must be
+republished as new artifacts. A durable revoke contract now stops local/mTLS
+reads and catalog discovery for the projection and manifest IDs, without
+cluster-wide propagation or revocation of consumer-held copies. An opt-in
 `main_server.cpp` startup publisher now loads and validates one configured
 tenant's adapter records, builds the fingerprint graph, and publishes one
 configured query projection when the ShardRPC adapter target is linked. The
-source snapshot is recorded as an explicit operator label; no exact source
-revision is inferred. The
+ShardRPC listener starts only after publisher validation and publication
+succeed. The source snapshot is recorded as an explicit operator label; no
+exact source revision is inferred. The
 server link is independent of test-target registration, so production wiring
 does not disappear when focused sharding tests are disabled.
-Continuous producer updates, discovery and freshness remain open. A versioned adapter-similarity graph
-projection and fail-closed planner validation are source-implemented and were
-built and exercised by the focused mTLS test. The RocksDB fragment-store
+`AdapterRepository::loadAdaptersSnapshot()` now reads the tenant's keys and
+serialized adapter records from one backend point-in-time view; unsupported
+backends and malformed records fail closed. Continuous producer updates,
+cluster-wide revocation, and multi-shard publication remain open. The
+snapshot regression passed when manually compiled and linked into the Linux
+gRPC test executable, and its separate tensor test target built and passed
+CTest 1/1 with 2/2 registered GoogleTests in an isolated Windows Debug modular
+configuration. This does not verify CMake linkage for the Linux gRPC executable
+or the monolithic core.
+A versioned
+adapter-similarity graph projection and fail-closed planner validation are
+source-implemented and were built and exercised by the focused mTLS test. The
+new local catalog regressions passed 6/6 in the Windows Debug executable.
+On 2026-12-06 the manually linked Linux gRPC executable passed 14/14 tests,
+including the adapter snapshot concurrency regression. An initial run had one
+transient Raft mTLS failure; the isolated case and a complete rerun passed.
+The separate adapter snapshot tensor target was discovered, built, and passed
+CTest 1/1 in an isolated Windows Debug modular configuration. The Linux gRPC
+target's CMake linkage and monolithic source-list changes remain unverified.
+The RocksDB fragment-store
 regressions also built and passed in `ShardTransferStoreTests` on 2026-11-24.
 `themis_server` also built with
 the ShardRPC adapter linked while `THEMIS_ENABLE_HTTP_SERVER=OFF`. A local
-minimal-profile startup smoke published a projection, and a separate helper
-reopened RocksDB after process exit to read its manifest and nonempty fragment.
-This did not validate graceful shutdown, power-loss durability, or a production
-configuration. The benchmark parent configuration adds
+minimal-profile host run with a fresh persisted query/peer adapter pair then
+published a projection; an external mTLS gRPC client listed the tenant-scoped
+catalog entry and fetched both manifest and payload, verifying frame metadata,
+payload size, SHA-256 binding, and wrong-shard rejection. This was a Windows
+Debug/degraded-development run, not a production profile. A separate
+controlled Ctrl+C run exited with code 0 after stopping ShardRPC, gRPC, and
+RocksDB cleanly. The principal/tenant mismatch path was also verified to fail
+startup without publishing. Production-profile behavior, power-loss
+durability, concurrent source mutation, and partial publication failure remain
+unverified. On 2026-12-06 the integrated stale `loadRemote()` rejection
+assertion passed 1/1 in a manually linked Linux gRPC executable; the configured
+Linux CMake target and CTest run remain unverified. A controlled Windows
+Debug/degraded-development listener-bind failure after publication returned
+exit code 1, but a publisher-disabled restart of the same database still
+listed the committed artifact over mTLS and fetched its manifest and payload,
+verifying frame metadata and manifest-bound SHA-256 after clean close/reopen.
+This verifies post-failure local artifact retention and retrieval, not
+power-loss durability. An ungraceful process restart served the same artifact
+and hashes, and a further publisher restart retained the original catalog
+timestamp. The
+benchmark parent configuration adds
 `benchmarks/epic3_distributed_tensor/` and its placement, integrity, recovery,
 retrieval, partial-refit, and summary-first sources. The separate private
 integrity test and benchmark are registered only when OpenSSL Crypto is found.
@@ -85,6 +124,16 @@ generated no targets and is superseded for the focused paths by the
 - `./build-linux-raft-grpc/bin/tests_by_module/sharding/Debug/test_shard_transfer_grpc` — passed, 8/8 tests.
 - `THEMIS_CTEST_EMIT_TEST_OUTPUT=1 ctest --test-dir build-linux-raft-grpc -R "^ShardTransferGrpcTests$" --output-on-failure` — passed, 1/1 CTest test on retry; the first attempt timed out at 90 seconds.
 - The changed test translation unit compiled from its existing `compile_commands.json` entry and linked using the generated Ninja link command. A standard CMake rebuild was stopped after regeneration expanded the target to 731 actions (8 had started).
+- On 2026-12-06, the updated Linux gRPC test executable was linked by invoking
+  the generated Ninja link rule with
+  `/tmp/themis-adapter-manifest-command.o` inserted before
+  `cmake/libthemis_core.a`. The focused catalog/manifest filter passed 3/3 and
+  the later full executable, including the snapshot regression, passed 14/14
+  after an isolated rerun of one transient Raft mTLS failure. CMake regeneration
+  stalled on WSL Plan9-filesystem I/O; this manual link does not verify the
+  regenerated Linux gRPC target, monolithic source list, server build, or CTest
+  registration. The separate Windows snapshot-test CMake result is recorded in
+  `TEST_EVIDENCE_COLLECTION.md`.
 
 No full module suite, benchmark, production-profile startup, or soak test
 was run. Source registration and this focused evidence do not establish
@@ -229,7 +278,7 @@ pending.
 ### Phase 4: Tests
 - [x] focused Phase 3 regression suite implemented in `tests/epic3_distributed_tensor/`
 - [x] broaden contract and fault-path coverage across all EPIC 3 components — `test_phase4_contract_coverage.cpp` (58 tests, sub-issues 3.1–3.7)
-- [~] RocksDB fragment-store regressions and opt-in host startup publication are implemented in source. The Linux mTLS fixture case built and passed through publisher, RocksDB reopen, transport, and manifest-bound retrieval. A local minimal-profile host startup smoke published a projection and a separate helper read its manifest and fragment after process exit; production configuration, graceful shutdown, and power-loss behavior remain untested.
+- [~] RocksDB fragment-store regressions and opt-in host startup publication are implemented in source. The Linux mTLS fixture case built and passed through publisher, RocksDB reopen, transport, and manifest-bound retrieval. A Windows minimal-profile host run with persisted query/peer adapters published a projection; an external mTLS client listed its catalog entry, fetched and SHA-256-verified its manifest and payload, and confirmed wrong-shard rejection. An ungraceful process restart served the same artifact and hashes, and a further restart retained the catalog timestamp. A separate controlled Ctrl+C shutdown exited cleanly and closed RocksDB. Production configuration and power-loss behavior remain untested.
 - [?] Historical test-source/pass claims remain unvalidated; they do not establish current behavior. New SHA-256 regressions are registered in focused test sources but have not been run.
 - [?] Integrity test and benchmark sources are configured, but their results and cryptographic behavior are unverified.
 - [x] lifecycle & staleness management unit tests — `test_lifecycle_staleness_management.cpp` (31 tests, LSM-01..LSM-31, issue #5442)
@@ -322,10 +371,10 @@ are not established module capabilities.
 
 | Area | Source evidence | Gap and consequence |
 |---|---|---|
-| Application and API | `include/distributed_tensor/distributed_planner.h` exposes summary-first planning and an injectable `IFragmentFetcher`; `ShardRPCFragmentFetcher` supplies manifest-verifying gRPC/mTLS transport. `GraphSummaryProjectionCodec` accepts only the versioned adapter-similarity payload and the planner requires graph-backed evidence. `ShardArtifactFragmentStore` maps `(principal_id, shard_id, artifact_id)` into a versioned RocksDB keyspace and supports atomic publication batches plus durable local/mTLS revocation. `main_server.cpp` can serve fragments and, when explicitly enabled and linked, publish one validated tenant adapter snapshot at startup. `TensorTrainingCoordinator` invokes worker callbacks in-process (`tensor_training_coordinator.cc`). | Startup publication is one-shot and configuration-driven; it does not refresh on later writes. Trusted artifact discovery, freshness, exact backend snapshot consistency, cluster-wide revocation propagation, multi-shard publication and distributed manifest consensus remain open. The mapping is not a `TensorNetworkStorageEngine` field mapping; arbitrary tensor bytes are not projectable. Focused fixture and minimal-profile smoke evidence is limited as described above; production configuration remains unverified. |
+| Application and API | `include/distributed_tensor/distributed_planner.h` exposes summary-first planning and an injectable `IFragmentFetcher`; `ShardRPCFragmentFetcher` supplies manifest-verifying gRPC/mTLS transport. `GraphSummaryProjectionCodec` accepts only the versioned adapter-similarity payload and the planner requires graph-backed evidence. `ShardArtifactFragmentStore` maps `(principal_id, shard_id, artifact_id)` into a versioned RocksDB keyspace and supports atomic publication batches, timestamped catalog discovery, freshness filtering, and durable local/mTLS revocation. `main_server.cpp` can serve fragments and, when explicitly enabled and linked, publish one validated tenant adapter snapshot at startup. `TensorTrainingCoordinator` invokes worker callbacks in-process (`tensor_training_coordinator.cc`). | Startup publication is one-shot and configuration-driven; it does not refresh on later writes. Exact backend snapshot consistency, cluster-wide revocation propagation, multi-shard publication and distributed manifest consensus remain open. Catalog timestamps establish local first-publication age only, not source freshness or producer authenticity. The mapping is not a `TensorNetworkStorageEngine` field mapping; arbitrary tensor bytes are not projectable. Fixture, Windows Debug/degraded-development host mTLS, and ungraceful-restart evidence is recorded below; production-profile configuration remains unverified. |
 | Integrity and security | The active target includes `src/distributed_tensor/integrity_verification.cc`, which now uses OpenSSL EVP SHA-256 conditionally and fails closed without it. The nested implementation remains outside the target. See `CMakeLists.txt` and `SECURITY.md`. | Hashing does not authenticate a producer; the manifest's separate `compute_manifest_hash()` remains non-cryptographic. New code/tests are unbuilt and untested; no production trust claim is established. |
 | Recovery and resilience | `recovery_manager.cc` creates in-memory jobs with timestamp-based IDs and heuristic recovery-time estimates; `recovery_manager.h` describes retries and degraded modes. | Durable job state, real shard transfer/reconstruction, idempotency, and observed recovery objectives are not established by this module source. |
-| Tests | `tests/distributed_tensor/CMakeLists.txt` registers allocation, operations, and performance tests; a separate EPIC 3 suite is registered from `tests/epic3_distributed_tensor/`. | Registration is not execution evidence. The latest recorded configure attempt in `TEST_EVIDENCE_COLLECTION.md` stopped before generating targets because `fmt` was unavailable; current pass status is unverified. |
+| Tests | `tests/distributed_tensor/CMakeLists.txt` registers allocation, operations, and performance tests; a separate EPIC 3 suite is registered from `tests/epic3_distributed_tensor/`. | The separate adapter snapshot regression was discovered, built, and passed 1/1 through CMake/CTest in an isolated Windows Debug modular configuration. A stale `LocalProjectionPublisher::loadRemote()` assertion is present in the Linux gRPC fixture and its translation unit compiled with the feature macro, but the updated target and CTest remain unverified. The distributed-tensor and EPIC 3 suites were not built or run. |
 | Performance and operations | `benchmarks/distributed_tensor/bench_distributed_tensor_dedicated_gates.cpp` benchmarks in-process stubs. Separate EPIC 3 benchmark sources are configured independently. | Stub thresholds are not network/GPU measurements. No representative-hardware p95/p99 baseline, SLO, or production runbook validation is established. |
 
 ### Research basis and design implications
@@ -366,10 +415,10 @@ criterion to be checked against a recorded baseline.
   - [~] Specify manifest/receipt versioning, shard identity and ordering, freshness, graph-truth fallback, and failure semantics in the module contracts; the adapter-similarity projection and fail-closed planner path are now specified in source/docs, while runtime evidence remains open (Target: v2.5.0).
   - [x] Select ShardRPC gRPC/mTLS as the optional fragment transport and add the manifest-bound adapter; host storage and opt-in startup are source-implemented, while durable-job-state ownership remains unresolved (Target: v2.5.0).
   - [~] Integrate fragment writes into the owner-side artifact publication path and validate the production startup/storage composition; source registration alone is not acceptance evidence (Target: v2.5.0).
-  - [ ] Define and test the publication commit/recovery contract across payload fragment, local manifest, and manifest fragment writes; inject failure after each stage and verify retry/cleanup behavior (Target: v2.5.0).
-  - [~] Bind the configured publisher principal to the configured tenant using an approved host authorization policy; identity bindings now require tenant IDs, reject cross-tenant principal reuse, and the startup publisher requires an exact principal/tenant pair. Focused source regressions are added; runtime validation remains pending (Target: v2.5.0).
-  - [ ] Bind `source_snapshot_id` to a verifiable source revision or explicitly keep it an operator label; define snapshot consistency while adapter keys are listed and loaded (Target: v2.5.0).
-  - [ ] Define trusted artifact discovery, freshness/expiry, and revocation for consumers; test unknown, stale, and revoked artifacts without relying on an out-of-band artifact ID (Target: v2.5.0).
+  - [~] Define and test publication recovery across payload, manifest, and catalog writes; a controlled Windows Debug/degraded-development listener-bind failure after commit left the artifact discoverable and its manifest/payload retrievable over mTLS after clean close/reopen with publication disabled, with frame and SHA-256 checks. This is not power-loss evidence or automated regression coverage. Add focused fault injection for the remaining write/retry/cleanup cases and codify the observed bind-failure behavior (Target: v2.5.0).
+  - [~] Bind the configured publisher principal to the configured tenant using an approved host authorization policy; identity bindings now require tenant IDs, reject cross-tenant principal reuse, and the startup publisher requires an exact principal/tenant pair. The Windows host mTLS run passed with the exact binding; the mismatch regression exits with code 1 before listener startup and does not publish (Target: v2.5.0).
+  - [~] Define adapter snapshot identity and consistency (Target: v2.5.0). `AdapterRepository::loadAdaptersSnapshot()` now reads adapter keys and bytes from one RocksDB point-in-time snapshot; the Windows tensor CTest passed 1/1 with 2/2 GoogleTests for concurrent atomic updates, reopen, and persisted query/peer adapters. A separate Windows host run published from that persisted snapshot and an external mTLS client verified catalog, manifest, payload digest, and wrong-shard rejection. `source_snapshot_id` remains an operator label and is not bound to that RocksDB snapshot revision. Decide and document the label contract or bind it to a verifiable source revision; production-profile and failure-path gates remain open. The unbounded tenant snapshot memory/cancellation issue is tracked in the [tensor roadmap](../tensor/ROADMAP.md).
+  - [~] Implement bounded tenant-scoped artifact discovery, local-publication freshness/expiry, and durable local revocation; focused store tests pass and the Linux gRPC executable passed 14/14 after a manual link workaround. The adapter snapshot regression separately passed its generated Windows tensor CMake target and CTest 1/1; Linux gRPC target integration remains unverified. A Windows mTLS host query returned zero records for a 1 ms age window and one for a 24-hour window. The integrated `loadRemote()` stale-rejection assertion is now in the Linux fixture but has not been linked or run because fresh WSL configuration stalled on repository filesystem I/O. Catalog timestamps do not prove source revision or producer authenticity (Target: v2.5.0).
 - **Risk / trade-off:** premature API commitments can create compatibility debt; limit changes to additive/versioned contracts and record unresolved integration ownership.
 - **Exit metrics:** 100% of public distributed operations have a documented owner, input/validation rule, failure outcome, and test target; every current performance claim is either linked to a raw result or marked as a target/unverified.
 - **Validation:** review CMake inventories and call paths; run focused tests after the required dependencies are available; retain exact configure/build/CTest output and mark unavailable runs as blocked, not passed.
@@ -399,7 +448,7 @@ criterion to be checked against a recorded baseline.
   - [ ] Add contract tests for missing fetcher, timeout, cancellation, duplicate/unknown shard, partial response, corruption, exhausted retries, and primary-artifact degraded-mode rejection (Target: v2.5.0).
 - **Risk / trade-off:** retries and degraded reads can amplify load or weaken correctness; default to bounded fail-closed behavior for primary/ground-truth artifacts and make any advisory path explicit.
 - **Exit metrics:** 100% of injected failure cases terminate within the configured deadline plus documented test tolerance; retry count never exceeds the configured cap; zero incomplete, wrong-identity, or invalid-integrity results are accepted as success.
-- **Validation:** deterministic fault-injection tests; concurrency/race checks for recovery state; the Linux ShardRPC mTLS fixture case is built and passed, and the Windows RocksDB store test passed. Production startup/storage runtime evidence and caller-driven cancellation remain unverified.
+- **Validation:** deterministic fault-injection tests; concurrency/race checks for recovery state; the Linux ShardRPC mTLS fixture case is built and passed, and the Windows RocksDB store test passed. The Windows Debug/degraded-development host mTLS happy path and ungraceful restart persistence passed; production-profile startup, caller-driven cancellation, and failure-path runtime evidence remain unverified.
 
 #### Wave 4 — v2.5.0 integration and performance evidence (P0; 2–4 engineering weeks)
 
@@ -408,7 +457,7 @@ criterion to be checked against a recorded baseline.
 - **Dependencies:** Waves 1–3 and a provisioned representative multi-process or multi-node environment.
 - **Tasks:**
   - [~] Add end-to-end tests that exercise placement → fetch → integrity check → fallback/recovery with the selected adapter, including a failed node and stale summary; the passing fixture case composes local graph-summary publication, RocksDB reopen, mTLS, manifest-bound fetch and conditional graph validation, but does not cover distributed recovery (Target: v2.5.0).
-  - [ ] Exercise the configured host startup publisher and remote consumer together, including tenant-principal mismatch, concurrent source mutation, partial publication failure, restart, and stale/discovery behavior; keep fixture-only evidence distinct from host acceptance (Target: v2.5.0).
+  - [~] Exercise the configured host startup publisher and remote consumer together, including tenant-principal mismatch, concurrent source mutation, partial publication failure, restart, and stale/discovery behavior; the Windows Debug/degraded-development happy path proves publication before listener startup, tenant catalog listing, manifest/payload retrieval with SHA-256 binding, and wrong-shard rejection over mTLS. A mismatched principal/tenant configuration exits before listener startup and without publishing; an ungraceful restart preserves the same artifact, hashes, and original catalog timestamp. A controlled listener-bind failure after publication returned exit code 1, and a publisher-disabled restart listed the committed artifact and fetched its manifest/payload over mTLS after clean close/reopen, validating frame metadata and manifest-bound SHA-256. A separate controlled Ctrl+C shutdown exited with code 0 after stopping ShardRPC/gRPC and closing RocksDB. The mTLS catalog age filter returned zero records at 1 ms and one at 24 hours. On 2026-12-06 the integrated `loadRemote()` stale-rejection assertion passed 1/1 in a manually linked Linux gRPC executable; the configured Linux CMake target and CTest remain unverified. Concurrent mutation, partial failure, and power-loss remain open (Target: v2.5.0).
   - [ ] Replace any release decision based on DT-BM-01..04 stub thresholds with measurements from the real execution path; retain the stubs only as isolated microbenchmarks (Target: v2.5.0).
   - [ ] Capture p50/p95/p99 latency, throughput, bytes transferred, resource use, and recovery time for 1/2/4-node profiles and 1 MiB/64 MiB/1 GiB artifacts; run each profile at least three times and archive raw outputs with topology/build metadata (Target: v2.5.0).
 - **Risk / trade-off:** representative hardware and network variability may block or dominate results; publish environment and variance, and do not generalize a single topology’s result.
@@ -460,7 +509,7 @@ criterion to be checked against a recorded baseline.
 ### Open assumptions and decision points
 
 - The root roadmap currently identifies v2.4.0-alpha as the current release; v2.5.0 and v3.0.0 are planning targets in this issue, not release dates or approved compatibility commitments.
-- The ShardRPC adapter, principal/shard/artifact mapping and opt-in startup have the focused build, fixture and minimal-profile smoke evidence described above, not production-profile validation. Continuous owner-side publication, durable recovery jobs, authorization/key-management ownership beyond configured principals, and representative cluster evidence remain open. Waves depending on those gaps remain blocked.
+- The ShardRPC adapter, principal/shard/artifact mapping and opt-in startup have focused build, fixture, Windows Debug/degraded-development host mTLS, ungraceful-restart, and controlled-shutdown evidence described above, not production-profile validation. Continuous owner-side publication, durable recovery jobs, authorization/key-management ownership beyond configured principals, and representative cluster evidence remain open. Waves depending on those gaps remain blocked.
 - The target hash library, receipt migration policy, supported topology matrix, workload mix, and deployment SLOs require maintainer decisions. Numeric performance targets above are proposed gates, not measured baselines.
 - Research papers report results for their own systems and hardware. Reproduce relevant comparisons using ThemisDB’s real execution path before adopting algorithmic or performance claims.
 
@@ -487,13 +536,25 @@ See [`../../ROADMAP.md`](../../ROADMAP.md) for the full wave model and exit crit
   passed in the Linux focused CTest run on 2026-11-24. The
   production storage mapping, optional mTLS serving, and an opt-in one-shot
   startup publisher now build successfully. The fixture path has runtime test
-  evidence; a separate minimal-profile host startup smoke also verified local
-  manifest and fragment readback after process exit. Production configuration
-  and graceful lifecycle remain unverified.
-  Trusted artifact discovery and refresh remain open. A bounded adapter-similarity projection
-  and planner validation path are exercised by that fixture case. No
-  consumer discovery path or distributed-tensor soak exists; those ownership
-  and deployment gates remain open.
+  evidence. A Windows Debug/degraded-development minimal-profile host run also
+  published from a persisted adapter snapshot; an external mTLS client listed
+  its catalog entry, fetched the manifest and payload, checked frame/correlation
+  metadata and SHA-256 binding, and confirmed wrong-shard rejection. An
+  ungraceful process restart served the same artifact and hashes, and a further
+  restart preserved its catalog timestamp. A separate controlled Ctrl+C run
+  exited cleanly after stopping the ShardRPC service and closing RocksDB.
+  Production configuration and power-loss durability remain unverified.
+  Bounded tenant-scoped artifact discovery and local-publication freshness are
+  now source-implemented. On 2026-12-06 the Linux gRPC test executable passed
+  14/14 tests, including the catalog and manifest-state cases, after a manual
+  link workaround for the LLM-off codec symbol. The adapter snapshot tensor
+  test separately passed its generated Windows Debug CMake target and CTest
+  1/1. This does not validate the Linux gRPC target's CMake linkage or the
+  monolithic source list. Continuous producer refresh,
+  cluster-wide revocation, exact source revision binding, and a distributed-
+  tensor soak remain open. A bounded adapter-similarity projection and planner
+  validation path are exercised by the fixture case; production ownership and
+  deployment gates remain open.
 
 ### Cross-Wave Requirements
 - `release_critical` CI must remain green on `develop` throughout all waves (Target: ongoing)

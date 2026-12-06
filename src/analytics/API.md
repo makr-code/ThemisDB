@@ -247,8 +247,12 @@ authorized transports but grant no access. AQL exposes bounded, read-only
 inference against an authorized collection and pinned model version, but not
 artifact mutation. The `AUTOML_PREDICT` request provider is installed only by
 the authenticated HTTP query handler; direct QueryEngine callers receive no
-ambient artifact access. Transport and model-serving contracts still require
-source-backed integration evidence before lifecycle acceptance.
+ambient artifact access. The provider opts into `predictOneStrict()` to check
+the exact raw numeric schema of the loaded snapshot, including polynomial
+preprocessing, and to reject non-finite regression outputs; ordinary
+`predictOne()` remains permissive. Schema matching does not validate the
+meaning or provenance of supplied values. Transport and model-serving contracts
+still require source-backed integration evidence before lifecycle acceptance.
 
 ## Namespace and compatibility notes
 

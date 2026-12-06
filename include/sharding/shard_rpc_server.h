@@ -23,6 +23,10 @@ namespace themisdb::sharding {
 class RaftConsensus;
 }
 
+namespace themis::llm::lora {
+class AdapterManifestStateMachine;
+}
+
 namespace themis::sharding {
 
 class ShardTransferStore;
@@ -72,6 +76,18 @@ public:
         std::string property_name;   ///< Exact authenticated gRPC X.509 property name.
         std::string property_value;  ///< Exact certificate identity value for that property.
         std::string node_id;         ///< Configured Raft member ID represented by the certificate.
+    };
+
+    /**
+     * @brief Maps one exact authenticated X.509 identity to a manifest-read principal and shard.
+     * @note This binding authorizes metadata reads only. It is independent of
+     *       transfer identity policy and does not establish committed Raft membership.
+     */
+    struct LoRAManifestReadIdentityBinding {
+        std::string property_name;   ///< Exact authenticated gRPC X.509 property name.
+        std::string property_value;  ///< Exact certificate identity value for that property.
+        std::string shard_id;        ///< Logical manifest/Raft group permitted to this identity.
+        std::string principal_id;    ///< Configured principal label bound to this certificate identity.
     };
     
     /**
@@ -134,6 +150,28 @@ public:
             const std::string& artifact_id,
             uint64_t max_bytes)>;
 
+        /**
+         * @brief Enumerates a principal/tenant-scoped page of fresh publications.
+         * @param principal_id Principal resolved from the verified mTLS identity.
+         * @param tenant_id Tenant resolved from the same operator-managed binding.
+         * @param shard_id Local shard served by this endpoint.
+         * @param now_unix_ms Server wall-clock time at the request boundary.
+         * @param max_age_ms Consumer freshness window, bounded by the protocol.
+         * @param page_size Maximum catalog records to scan.
+         * @param after_artifact_id Exclusive cursor from the preceding page.
+         * @return Deterministically ordered entries and an exclusive continuation cursor.
+         * @note Implementations must be thread-safe, tenant-scoped, bounded, and
+         *       exclude stale and durably revoked artifacts.
+         */
+        using TensorArtifactCatalogReader = std::function<TensorArtifactCatalogPage(
+            const std::string& principal_id,
+            const std::string& tenant_id,
+            const std::string& shard_id,
+            uint64_t now_unix_ms,
+            uint64_t max_age_ms,
+            uint32_t page_size,
+            const std::string& after_artifact_id)>;
+
         /// Explicit Raft-group resolver; called concurrently and must be thread-safe.
         /// Returning null rejects the RPC; resolver exceptions fail the RPC.
         std::function<std::shared_ptr<themisdb::sharding::RaftConsensus>(
@@ -141,6 +179,24 @@ public:
 
         /// Exact X.509 identity-to-member mappings required when Raft is enabled.
         std::vector<RaftIdentityBinding> raft_identity_bindings;
+
+        /**
+         * @brief Resolve the exact manifest state machine registered as this Raft group's named consumer.
+         * @param shard_id Requested logical Raft group ID.
+         * @return The group's registered AdapterManifestStateMachine, or null to reject the RPC.
+         * @note The resolver must return the same instance registered under
+         *       `AdapterManifestStateMachine::kConsumerName` as a committed-entry
+         *       consumer for this group; returning an unrelated local projection
+         *       is a configuration error. Called concurrently and must be
+         *       thread-safe. It is distinct from static federation and transfer
+         *       authorization.
+         */
+        std::function<std::shared_ptr<themis::llm::lora::AdapterManifestStateMachine>(
+            const std::string& shard_id)> lora_manifest_state_machine_resolver;
+
+        /// Exact X.509 identity-to-principal/group bindings for manifest reads only.
+        std::vector<LoRAManifestReadIdentityBinding>
+            lora_manifest_read_identity_bindings;
 
         /// Resolve the durable snapshot directory for the requested Raft group.
         std::function<std::shared_ptr<themisdb::sharding::RaftSnapshotManager>(
@@ -182,6 +238,8 @@ public:
         std::string tensor_fragment_shard_id;
         /// Storage-owner callback. If absent, the fragment RPC is unavailable.
         TensorFragmentReader tensor_fragment_reader;
+        /// Catalog callback. If absent, artifact discovery fails closed.
+        TensorArtifactCatalogReader tensor_artifact_catalog_reader;
         /// Explicit client certificate identities mapped to a single-tenant principal.
         std::vector<FragmentFetchIdentityBinding> tensor_fragment_identity_bindings;
         /// Hard response limit enforced before streaming.

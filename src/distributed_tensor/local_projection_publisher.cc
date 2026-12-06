@@ -25,6 +25,7 @@ namespace {
 constexpr std::size_t kMaxIdentityBytes = 1024;
 constexpr std::size_t kMaxManifestBytes = 16384;
 constexpr std::string_view kManifestPrefix = "themis/tensor-projection-manifest/v1/";
+constexpr std::string_view kCatalogPrefix = "themis/tensor-projection-catalog/v1/";
 
 void requireIdentity(std::string_view value) {
   if (value.empty() || value.size() > kMaxIdentityBytes) {
@@ -45,6 +46,21 @@ std::string hexEncode(std::string_view value) {
 
 std::string manifestKey(std::string_view principal, std::string_view artifact) {
   return std::string(kManifestPrefix) + hexEncode(principal) + "/" + hexEncode(artifact);
+}
+
+std::string catalogKey(std::string_view principal, std::string_view tenant,
+                     std::string_view shard, std::string_view artifact) {
+  return std::string(kCatalogPrefix) + hexEncode(principal) + "/" + hexEncode(tenant) +
+       "/" + hexEncode(shard) + "/" + hexEncode(artifact) + "/record";
+}
+
+uint64_t currentUnixTimeMs() {
+  const auto value = std::chrono::duration_cast<std::chrono::milliseconds>(
+    std::chrono::system_clock::now().time_since_epoch()).count();
+  if (value <= 0) {
+  throw std::runtime_error("system clock cannot provide a positive publication timestamp");
+  }
+  return static_cast<uint64_t>(value);
 }
 
 std::string manifestArtifact(std::string_view artifact) {
@@ -231,12 +247,27 @@ ArtifactManifest LocalProjectionPublisher::publish(
   }
   const std::vector<uint8_t> bytes(serialized.begin(), serialized.end());
   const auto key = manifestKey(principal_id, artifact);
+  const nlohmann::json catalog_record = {
+      {"format", 1}, {"principal", principal_id}, {"tenant", tenant_id},
+      {"shard", shard_id_}, {"artifact", artifact},
+      {"published_at_unix_ms", currentUnixTimeMs()}};
+  const auto catalog_serialized = catalog_record.dump();
+  if (catalog_serialized.size() > kMaxManifestBytes) {
+    throw std::invalid_argument("projection catalog record exceeds its size limit");
+  }
+  const std::vector<uint8_t> catalog_bytes(
+      catalog_serialized.begin(), catalog_serialized.end());
   const std::vector<sharding::ShardArtifactFragmentStore::ImmutableFragmentWrite>
       fragments{
           {artifact, payload},
           {manifestArtifact(artifact), bytes}};
   const std::vector<sharding::ShardArtifactFragmentStore::ImmutableExtraRecord>
-      extra_records{{key, bytes}};
+      extra_records{
+          {key, bytes},
+          {catalogKey(principal_id, tenant_id, shard_id_, artifact),
+           catalog_bytes,
+           sharding::ShardArtifactFragmentStore::ImmutableExtraRecord::WriteMode::
+               CreateIfAbsentWithNewFragment}};
   const auto outcome = fragments_->putBatch(
       principal_id, shard_id_, fragments, extra_records);
   if (outcome != sharding::ShardArtifactFragmentStore::PutResult::Stored &&
@@ -325,7 +356,7 @@ ArtifactManifest LocalProjectionPublisher::loadRemote(
     const std::string& tenant_id, const std::string& shard_id,
     const std::string& node_id, const std::string& artifact_id,
     uint64_t max_projection_bytes, uint32_t timeout_ms,
-    const std::string& correlation_id) {
+    const std::string& correlation_id, uint64_t max_age_ms) {
   requireIdentity(principal_id);
   requireIdentity(tenant_id);
   requireIdentity(shard_id);
@@ -333,14 +364,47 @@ ArtifactManifest LocalProjectionPublisher::loadRemote(
   requireIdentity(artifact_id);
   if (tenant_id.find(':') != std::string::npos || max_projection_bytes == 0 ||
       max_projection_bytes > (1ULL << 30) || timeout_ms == 0 || timeout_ms > 30000 ||
-      correlation_id.size() > 256) {
+      correlation_id.size() > 256 || max_age_ms == 0 ||
+      max_age_ms > sharding::kMaxTensorArtifactCatalogAgeMs) {
     throw std::invalid_argument("invalid projection manifest request");
   }
   const auto deadline = std::chrono::steady_clock::now() +
                         std::chrono::milliseconds(timeout_ms);
+  std::string catalog_cursor;
+  bool found_in_fresh_catalog = false;
+  do {
+    const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+        deadline - std::chrono::steady_clock::now()).count();
+    if (remaining <= 0) {
+      throw std::runtime_error("projection catalog retrieval deadline exceeded");
+    }
+    const auto page = client.listTensorArtifacts(
+        node_id, shard_id, tenant_id, max_age_ms,
+        sharding::kMaxTensorArtifactCatalogPageSize, catalog_cursor,
+        static_cast<uint32_t>(remaining), correlation_id);
+    found_in_fresh_catalog = std::any_of(
+        page.entries.begin(), page.entries.end(),
+        [&artifact_id](const auto& entry) {
+          return entry.artifact_id == artifact_id;
+        });
+    if (found_in_fresh_catalog || page.next_after_artifact_id.empty()) {
+      break;
+    }
+    catalog_cursor = page.next_after_artifact_id;
+  } while (true);
+  if (!found_in_fresh_catalog) {
+    throw std::runtime_error(
+        "projection artifact is unknown, revoked, or outside the freshness window");
+  }
+
+  const auto remaining_before_manifest = std::chrono::duration_cast<
+      std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+  if (remaining_before_manifest <= 0) {
+    throw std::runtime_error("projection manifest retrieval deadline exceeded");
+  }
   const auto payload = client.fetchTensorFragment(
       node_id, shard_id, manifestArtifact(artifact_id), kMaxManifestBytes,
-      timeout_ms, correlation_id);
+      static_cast<uint32_t>(remaining_before_manifest), correlation_id);
   if (payload.bytes.empty()) {
     throw std::runtime_error("projection manifest response is empty");
   }

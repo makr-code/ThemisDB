@@ -20,6 +20,16 @@ Canonical_References:
   - "../../include/server/http2_session.h"
   - "../../include/server/http3_session.h"
   - "../../include/server/route_auth_policy.inc"
+  - "../../src/server/diff_api_handler.cpp"
+  - "../../src/server/merge_api_handler.cpp"
+  - "../../src/server/branch_api_handler.cpp"
+  - "../../src/analytics/diff_engine.cpp"
+  - "../../src/transaction/merge_engine.cpp"
+  - "../../src/transaction/branch_manager.cpp"
+  - "../../tests/test_diff_engine.cpp"
+  - "../../tests/test_merge_engine.cpp"
+  - "../../tests/test_branch_manager.cpp"
+  - "../../tests/CMakeLists.txt"
   - "../../include/server/chunked_response_writer.h"
   - "../../include/query/aql_parser.h"
   - "../../include/query/aql_runner.h"
@@ -171,21 +181,30 @@ The HTTP `QueryApiHandler` is another direct `QueryEngine` consumer.
 route-level `data:read` scope, while the handler creates local engines without
 installing the optional collection checker. Its local `requireAccess()` does
 not apply its permission/resource arguments; it validates the token after the
-central route-scope check. This is not a collection policy. The HTTP RAG
-retrieval paths instead call `HttpServer::requireAccess()` with the requested
-collection and install an equality checker on the engine, demonstrating a
-separate resource-bound path.
+central route-scope check. Structured `/query` separately authorizes its
+requested table, and `/query/aql` authorizes each parsed `FOR` collection
+through `requireTenantAndCollectionAccess()` before engine execution; these
+checks belong to [`QueryApiHandler`](query_api_handler.cpp), not to
+`QueryEngine`. The SSE route parses its `q` parameter, forwards the
+Authorization header in a synthetic request to `handleQueryAql()`, and
+therefore inherits that handler's collection check. Direct `QueryEngine`
+consumers do not inherit the handler checks. The HTTP RAG retrieval paths instead call
+`HttpServer::requireAccess()` with the requested collection and install an
+equality checker on the engine, demonstrating a separate resource-bound path.
 
 The HTTP index and query handlers receive `HttpServer`'s shared secondary
 index manager. MCP AQL instead uses the separate manager created by
 `attachDatabase()` over the attached storage. RPC collection queries, search
 and pagination are direct scans only in the `ThemisRPCService` JSON-RPC
-helper; no production host registration/call site was found. The actual gRPC
-service is registered by `main_server` when enabled, but the default host
-constructs `ThemisDBGrpcService` without an `IQueryEngine`; its AQL methods
-return `UNIMPLEMENTED` when the engine is absent. See the
-[API contract](API.md#index-ddl-provider-boundary-across-transports) for
-transport and authorization limits.
+helper; no production host registration/call site was found. The gRPC service
+is registered by `main_server` when enabled. The host injects an AQL engine
+adapter but passes no `IVectorIndex`, so vector and filtered-vector RPCs remain
+`UNIMPLEMENTED`; hybrid search has only its sparse AQL path. Document CRUD and
+batch methods use the injected bearer-auth middleware, while query/search RPCs
+do not call the document authorization helper and lack source-established
+tenant/collection policy. Focused service tests do not prove the full host
+composition. See the [API contract](../api/ARCHITECTURE.md) for transport and
+authorization limits.
 
 The default MCP tool set also contains none of the Group 4 operations:
 `health_check`, `metrics_snapshot`, `shard_status`, `compaction_trigger` or
@@ -488,15 +507,20 @@ YAML values do not become effective merely by being present in a selected file.
 The startup mapping and its validation are tracked in the [server roadmap](ROADMAP.md),
 with durability semantics owned by the [storage roadmap](../storage/ROADMAP.md).
 
-Entity PUT/DELETE records CDC after the primary change and logs recording
-failures without failing the request. Batch CDC now iterates only executable
+Entity PUT/DELETE handlers append a direct CDC feed event after the primary
+change and log recording failures without failing the request. Batch CDC now iterates only executable
 operations after their shared transaction commits; failed transaction staging
 does not publish events. Batch before-image capture uses
 `Transaction::readEntityJson` before each mutation, but that API returns
 `nullopt` for both an absent entity and a failed read, so an absent snapshot
-does not prove absence at mutation time. CDC events are still best-effort
-post-commit effects, not atomic with the entity write. Batch PUT CDC values and
-after-snapshots use the post-encryption entity representation. Single and batch
+does not prove absence at mutation time. The direct
+`Changefeed::recordEvent` append remains a best-effort post-commit effect, not
+atomic with the entity write. Separately,
+`TransactionManager::stageEntityPut/Erase` stages an outbox intent in the same
+MVCC transaction as supported entity mutations; the host does not start
+`OutboxRelay`, so that intent does not establish downstream feed delivery.
+Batch PUT CDC values and after-snapshots use the post-encryption entity
+representation. Single and batch
 PUT geo hooks now receive the same post-encryption representation, and the
 single PUT non-ONE logical WAL value uses it as well. A protected geometry or
 location field is consequently unavailable for new spatial-index updates.
@@ -636,45 +660,74 @@ and configuration logic in one large `main()` obscures dependency ordering and
 failure cleanup. Prefer named startup/shutdown phases and small owners with
 explicit dependencies, not a generic service registry or pass-through facade.
 
-On shutdown, `HttpServer::stop()` drains its tracked requests and RAG workers,
-then its resource-lifetime state shuts down the vector index and closes
-RocksDB only when RAG leases are idle and the `TransactionManager` has no
-active sessions. If sessions remain, the server logs a warning and defers
+On shutdown, `HttpServer::stop()` closes intake and attempts a bounded drain,
+then force-closes remaining sessions; it can proceed while request or RAG work
+is still reported active. In the default `CloseWhenIdle` mode, its
+resource-lifetime state shuts down the vector index and closes RocksDB only
+when RAG leases are idle and the `TransactionManager` has no active sessions.
+If manager sessions remain, the server logs a warning and defers
 query-resource/RocksDB shutdown; the external storage owner must close them
-after transaction cleanup or destruction. This avoids closing RocksDB beneath
-a retained transaction handle during `stop()`, but deferred resource shutdown
-is not automatically retried after sessions finish. The process currently
-calls `db->close()` before destroying `g_server` and its `TransactionManager`;
-an active transaction guard can therefore make close wait indefinitely before
-manager destruction can attempt cleanup. Retained external transaction handles
-or direct storage transactions can outlive a manager reset as well. This is a
-source-derived shutdown hazard, not a process-level reproduction or proof of
-safe ordering for arbitrary `TransactionWrapper` users.
-`main_server.cpp` currently calls this before
-signaling and joining the retention worker; the retention callback captures
-the database and can enumerate or delete records. The repair engine is stopped
-only after the database and other host pointers are reset. Its worker functions
-capture `this`, while `stop()` uses a bounded join that can return with the
-worker still running. These source paths create a possible teardown race and
-owner-lifetime hazard; no runtime reproduction is claimed. HTTP request drain
-coverage does not prove process-wide worker quiescence.
+after transaction cleanup or destruction. With `DeferToHost`, which the process
+composition root uses, server-owned query/storage teardown is left to the host
+even when those resources are idle. This avoids closing RocksDB beneath a
+retained transaction handle during `stop()`, but deferred resource shutdown is
+not automatically retried after sessions finish. The host now destroys
+`g_server` and releases its `TransactionManager` before its explicit
+`db->close()`, keeping index owners alive through manager cleanup. An isolated HTTP fixture verified this sequence for a normal
+active manager session. The opt-in Windows process check stages an entity through
+`POST /transaction/begin` and verifies it remains absent after the manager's
+graceful-shutdown rollback and database reopen. It does not inspect recovery
+records or inject storage failures; separately committed entities were read
+back after restart. A separate empty-session HTTP rollback check observed
+unknown-ID 404, rollback 200, repeated rollback 409 and one abort counter
+increment; a concurrent commit/rollback submission produced one winner. Neither
+the concurrency probe nor shutdown check forces every interleaving. Retained external transaction handles or direct storage
+transactions can outlive manager destruction, and unconfirmed cleanup remains
+unresolved; none of these establishes bounded close or safe ordering for
+arbitrary `TransactionWrapper` users.
+The host shutdown order now keeps database ownership explicit:
+`main_server.cpp` calls `stop(DeferToHost)` to drain HTTP intake without asking
+`HttpServer` to close the shared RocksDB instance, requests retention-worker
+stop, stops and joins the shard-repair worker, then joins retention before
+releasing the server and transaction manager and explicitly closing RocksDB.
+Indexes remain alive while transaction-manager cleanup runs. The retention
+worker waits against a `steady_clock` deadline through an interruptible
+condition-variable helper, and a non-positive configured interval is rejected
+when retention is enabled. `ShardRepairEngine::stop()` wakes its worker and
+directly joins it rather than detaching a timed-out worker.
 
-The retention loop checks its stop flag between one-minute sleeps. The current
-sleep count simplifies to `max(1, retention_interval_hours)`; with the default
-24-hour interval, shutdown can wait up to 24 minutes for that worker to observe
-the stop request. The [server roadmap](ROADMAP.md#process-worker-and-storage-shutdown)
-and [sharding roadmap](../sharding/ROADMAP.md#repair-worker-lifetime-and-inventory)
-track the host ordering and repair-worker contracts separately.
+This is the preferred composition pattern for shared resources: the composition
+root owns the database lifetime, servers stop intake and drain their own work,
+and process-owned workers are quiesced before their borrowed providers are
+closed. `DeferToHost` is an explicit ownership choice, not a second storage
+wrapper. The direct join can still wait indefinitely for an active repair or
+retention callback, and the stop surface has no cancellation/deadline outcome.
+Retained external transaction handles or failed cleanup remain separate open
+risks. A combined 2026-12-06 process E2E observed the real retention marker on
+two generations, clean normal exits, and an HTTP transaction active at the
+first stop. The transaction disappeared on reopen without publishing its
+staged entity. This establishes the combined empty-policy/idle-worker and
+active-managed-transaction path, not an active retention or repair callback.
+Recorded isolated
+HTTP and host-like shutdown tests and the earlier process
+check do not prove process-wide worker quiescence or bounded shutdown;
+see the [server roadmap](ROADMAP.md#process-worker-and-storage-shutdown)
+and [sharding roadmap](../sharding/ROADMAP.md#repair-worker-lifetime-and-inventory).
 
 The composition root also owns independent transport readiness domains.
-`main_server.cpp` starts HTTP and optional gRPC separately, then may print a
-process-wide ready banner even when `startGrpcServer()` returned failure.
+`HttpServer::start()` logs a ready message after HTTP listener startup even if
+the optional Health/Error service or enabled HTTP/3 handler failed
+non-fatally. `main_server.cpp` starts HTTP and optional gRPC separately, then
+may print a process-wide ready banner even when its initial
+`startGrpcServer()` call returned failure: that call discards the result, and
+`false` also represents intentionally absent service stubs. The SIGHUP TLS
+reload path checks the result and leaves gRPC stopped on failure.
 Repair-engine and `ConcernsContext` construction failures are warning-only,
 while startup may still expose HTTP as operational. Required HSM/provider
 failures can abort startup, but the host has no common readiness report that
 aggregates actual HTTP listener, gRPC listener/service, process worker and
 provider outcomes. The [server roadmap](ROADMAP.md#host-readiness-and-transport-startup)
-tracks a unified, edition-aware readiness contract. The current banner must
+tracks a unified, edition-aware readiness contract. The current banners must
 not be interpreted as proof that every advertised transport or optional
 capability is running.
 
@@ -997,6 +1050,10 @@ and collection authorization context. The provider performs exact pinned
 `automl` artifact reads via the canonical BaseEntity-backed store; this is
 read-only and is not exposed to MCP. No provider or ambient auth is attached
 to the shared engine or global function registry.
+The provider checks the exact raw feature set and finite preprocessing against
+the deserialized model; duplicate or empty raw feature names and inconsistent
+polynomial name structure fail closed. Generated labels may overlap raw names.
+Duplicate LET object literal keys are rejected before object materialization.
 The query layer discards all results if an inference `LET` fails; it does not
 silently omit the affected row.
 
@@ -1189,6 +1246,52 @@ shared retrieval provider as a cooperative deadline. An expired deadline returns
 HTTP 504; a blocking QueryEngine/backend operation cannot be interrupted, and
 query embedding and backend calls are only checked when they return. This does
 not add caller, tenant, or row-level policy propagation.
+
+### PITR HTTP recovery boundary
+
+`HttpServer` constructs `PITRManager` from its RocksDB, changefeed and
+snapshot-manager dependencies when available, then dispatches restore, preview
+and progress through `PITRApiHandler` ([host wiring](http_server.cpp),
+[handler](pitr_api_handler.cpp)). The route policy declares all three
+operations `admin` ([route policy](../../include/server/route_auth_policy.inc));
+this does not establish per-table authorization, and effective enforcement
+depends on the active authentication/policy configuration. The host uses direct
+handler dispatch, not the separate `registerRoutes()` helper. The handler
+currently reads restore options from `body.options` but preview options from the
+top-level body, so preview is not a guaranteed representation of the subsequent
+operation. Manager replay, preview, backup and recovery limitations are tracked
+in the [server](ROADMAP.md) and [storage](../storage/ROADMAP.md) roadmaps. The
+inspected PITR gRPC bridge returns no service instance, so this boundary is
+HTTP-only in the current host source.
+
+### HTTP diff and merge boundary
+
+When CDC dependencies are available, `HttpServer` constructs the
+`DiffEngine`/diff handler and then the `MergeEngine`/merge handler; it creates
+`BranchManager` first and injects the merge engine only if that initialization
+succeeds ([host wiring](http_server.cpp), [handlers](diff_api_handler.cpp),
+[merge](merge_api_handler.cpp), [branch merge](branch_api_handler.cpp)).
+Consequently, a reachable branch manager does not prove that the merge engine
+is present. Its no-engine path is a separate success-reporting fallback, not an
+equivalent consumer of the merge engine.
+
+The route policies grant `data:read` to diff and merge preview, and `data:write`
+to merge and branch merge ([route policy](../../include/server/route_auth_policy.inc)).
+These are route-level scopes; they do not establish table-level or
+resource-level authorization. The current merge engine reads changefeed diffs
+and appends individual changefeed events; it does not apply the resulting
+changes to primary records or indexes, and a failed append may follow earlier
+published events. The branch manager's default fast-forward decision relies on
+creation sequences and writes a merge-status marker without advancing the
+target branch record. Merge/preview JSON responses can carry `success: false`
+with HTTP 200, while the branch-merge route maps failure to 409. Preview uses
+default merge options rather than the commit request's strategy options.
+
+`src/server/API.md` does not currently define these versioned diff/merge route
+contracts. Detailed source-derived gaps, required behavior and HTTP acceptance
+tests are tracked in the [server](ROADMAP.md), [analytics](../analytics/ROADMAP.md)
+and [transaction](../transaction/ROADMAP.md) roadmaps; this wiring is not
+evidence of a committed data merge or an executed end-to-end test.
 
 ### Protocol and session ownership
 **Files:** `src/server/websocket_session.cpp`, `src/server/mqtt_session.cpp`, `src/server/postgres_session.cpp`, and `src/server/themis_core_grpc_service.cpp`

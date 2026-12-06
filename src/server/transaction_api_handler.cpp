@@ -11,6 +11,7 @@
 
 #include "server/transaction_api_handler.h"
 #include <stdexcept>
+#include <vector>
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
 #include "transaction/transaction_manager.h"
@@ -100,6 +101,106 @@ static const char* isolationLevelToString(IsolationLevel iso) noexcept {
         case IsolationLevel::Snapshot:     return "snapshot";
         default:                           return "read_committed";
     }
+}
+
+static const char* rollbackOutcomeToString(
+    TransactionManager::RollbackOutcome outcome) noexcept {
+    switch (outcome) {
+        case TransactionManager::RollbackOutcome::RolledBack: return "rolled_back";
+        case TransactionManager::RollbackOutcome::NotFound: return "not_found";
+        case TransactionManager::RollbackOutcome::AlreadyCompleted: return "already_completed";
+        case TransactionManager::RollbackOutcome::CompetingDecision: return "competing_decision";
+        case TransactionManager::RollbackOutcome::CleanupFailedOrUnknown:
+            return "cleanup_failed_or_unknown";
+        case TransactionManager::RollbackOutcome::CommitOutcomeUnknown:
+            return "commit_outcome_unknown";
+        case TransactionManager::RollbackOutcome::RecoveryRecordPending:
+            return "recovery_record_pending";
+        case TransactionManager::RollbackOutcome::RecoveryRecordUnknown:
+            return "recovery_record_unknown";
+    }
+    return "cleanup_failed_or_unknown";
+}
+
+static const char* finalizationOutcomeToString(
+    TransactionManager::FinalizationOutcome outcome) noexcept {
+    switch (outcome) {
+        case TransactionManager::FinalizationOutcome::NotAttempted:
+            return "not_attempted";
+        case TransactionManager::FinalizationOutcome::Committed:
+            return "committed";
+        case TransactionManager::FinalizationOutcome::RolledBack:
+            return "rolled_back";
+        case TransactionManager::FinalizationOutcome::CommitFailedRolledBack:
+            return "commit_failed_rolled_back";
+        case TransactionManager::FinalizationOutcome::CleanupFailedOrUnknown:
+            return "cleanup_failed_or_unknown";
+        case TransactionManager::FinalizationOutcome::RecoveryRecordPending:
+            return "recovery_record_pending";
+        case TransactionManager::FinalizationOutcome::RecoveryRecordUnknown:
+            return "recovery_record_unknown";
+        case TransactionManager::FinalizationOutcome::LostDecision:
+            return "lost_decision";
+    }
+    return "cleanup_failed_or_unknown";
+}
+
+static const char* finalizationFailureCleanupStatus(
+    TransactionManager::FinalizationOutcome outcome) noexcept {
+    switch (outcome) {
+        case TransactionManager::FinalizationOutcome::Committed:
+        case TransactionManager::FinalizationOutcome::RecoveryRecordPending:
+        case TransactionManager::FinalizationOutcome::RecoveryRecordUnknown:
+            return "storage_finalization_confirmed";
+        case TransactionManager::FinalizationOutcome::RolledBack:
+        case TransactionManager::FinalizationOutcome::CommitFailedRolledBack:
+            return "rollback_confirmed";
+        case TransactionManager::FinalizationOutcome::NotAttempted:
+            return "not_attempted";
+        case TransactionManager::FinalizationOutcome::LostDecision:
+            return "decision_not_owned";
+        case TransactionManager::FinalizationOutcome::CleanupFailedOrUnknown:
+            return "failed_or_unknown";
+    }
+    return "failed_or_unknown";
+}
+
+static http::status finalizationFailureHttpStatus(
+    TransactionManager::FinalizationOutcome outcome) noexcept {
+    switch (outcome) {
+        case TransactionManager::FinalizationOutcome::NotAttempted:
+            return http::status::not_found;
+        case TransactionManager::FinalizationOutcome::LostDecision:
+            return http::status::conflict;
+        default:
+            return http::status::internal_server_error;
+    }
+}
+
+static const char* stagedBeginFailureStatus(
+    TransactionManager::RollbackOutcome outcome) noexcept {
+    switch (outcome) {
+        case TransactionManager::RollbackOutcome::RolledBack: return "staging_failed";
+        case TransactionManager::RollbackOutcome::NotFound: return "not_found";
+        case TransactionManager::RollbackOutcome::AlreadyCompleted: return "already_completed";
+        case TransactionManager::RollbackOutcome::CompetingDecision: return "competing_decision";
+        case TransactionManager::RollbackOutcome::CleanupFailedOrUnknown:
+            return "rollback_unknown";
+        case TransactionManager::RollbackOutcome::CommitOutcomeUnknown:
+            return "commit_outcome_unknown";
+        case TransactionManager::RollbackOutcome::RecoveryRecordPending:
+        case TransactionManager::RollbackOutcome::RecoveryRecordUnknown:
+            return "rollback_unknown";
+    }
+    return "rollback_unknown";
+}
+
+static http::status stagedBeginFailureHttpStatus(
+    TransactionManager::RollbackOutcome outcome) noexcept {
+    return outcome == TransactionManager::RollbackOutcome::AlreadyCompleted ||
+                   outcome == TransactionManager::RollbackOutcome::CompetingDecision
+        ? http::status::conflict
+        : http::status::internal_server_error;
 }
 
 TransactionApiHandler::TransactionApiHandler(
@@ -311,6 +412,12 @@ http::response<http::string_body> TransactionApiHandler::handleTransaction(
                 const bool already_completed =
                     rollback_outcome ==
                     TransactionManager::RollbackOutcome::AlreadyCompleted;
+                const bool recovery_record_pending =
+                    rollback_outcome ==
+                    TransactionManager::RollbackOutcome::RecoveryRecordPending;
+                const bool recovery_record_unknown =
+                    rollback_outcome ==
+                    TransactionManager::RollbackOutcome::RecoveryRecordUnknown;
                 std::string status_text = "competing_decision";
                 std::string outcome_text = "competing_decision";
                 if (cleanup_error) {
@@ -325,6 +432,12 @@ http::response<http::string_body> TransactionApiHandler::handleTransaction(
                 } else if (already_completed) {
                     status_text = "finalization_conflict";
                     outcome_text = "already_completed";
+                } else if (recovery_record_pending) {
+                    status_text = "recovery_record_pending";
+                    outcome_text = "recovery_record_pending";
+                } else if (recovery_record_unknown) {
+                    status_text = "recovery_record_unknown";
+                    outcome_text = "recovery_record_unknown";
                 }
                 json resp = {
                     {"transaction_id", txn_id},
@@ -333,7 +446,8 @@ http::response<http::string_body> TransactionApiHandler::handleTransaction(
                     {"errors", errors_array},
                     {"rollback_outcome", outcome_text}
                 };
-                return makeResponse(cleanup_error || commit_outcome_unknown || not_found
+                return makeResponse(cleanup_error || commit_outcome_unknown || not_found ||
+                                    recovery_record_pending || recovery_record_unknown
                     ? http::status::internal_server_error
                     : http::status::conflict, resp.dump(2), req);
             }
@@ -350,16 +464,25 @@ http::response<http::string_body> TransactionApiHandler::handleTransaction(
         auto commit_status = tx_manager_->commitTransaction(txn_id);
         active_txn_id.reset();
         if (!commit_status.ok) {
+            const auto outcome = commit_status.finalization_outcome;
+            const bool record_publication_unconfirmed =
+                outcome == TransactionManager::FinalizationOutcome::RecoveryRecordPending ||
+                outcome == TransactionManager::FinalizationOutcome::RecoveryRecordUnknown;
+            const bool rollback_confirmed =
+                outcome == TransactionManager::FinalizationOutcome::RolledBack ||
+                outcome == TransactionManager::FinalizationOutcome::CommitFailedRolledBack;
             json resp = {
                 {"transaction_id", txn_id},
                 {"status", "failed"},
                 {"applied", applied},
                 {"error", commit_status.message},
+                {"finalization_outcome", finalizationOutcomeToString(outcome)},
                 {"cleanup_status",
-                    commit_status.finalization_outcome ==
-                    TransactionManager::FinalizationOutcome::CommitFailedRolledBack
-                        ? "rollback_confirmed"
-                        : "failed_or_unknown"}
+                    record_publication_unconfirmed
+                        ? "storage_finalization_confirmed"
+                        : rollback_confirmed
+                            ? "rollback_confirmed"
+                            : "failed_or_unknown"}
             };
             return makeResponse(http::status::internal_server_error, resp.dump(2), req);
         }
@@ -416,9 +539,10 @@ http::response<http::string_body> TransactionApiHandler::handleBegin(
     const http::request<http::string_body>& req
 ) {
     auto span = Tracer::startSpan("POST /transaction/begin");
+    std::optional<TransactionManager::TransactionId> active_txn_id;
     // Implementation moved from http_server.cpp handleTransactionBegin()
     try {
-        // Parse optional isolation level from request body
+        json body = json::object();
         IsolationLevel isolation = IsolationLevel::ReadCommitted;
 
         if (!req.body().empty()) {
@@ -427,7 +551,12 @@ http::response<http::string_body> TransactionApiHandler::handleBegin(
                 return makeErrorResponse(http::status::bad_request,
                     "Request body exceeds maximum allowed size", req);
             }
-            json body = json::parse(req.body());
+            body = json::parse(req.body());
+            if (!body.is_object()) {
+                span.setStatus(false, "Request body must be an object");
+                return makeErrorResponse(http::status::bad_request,
+                    "Request body must be an object", req);
+            }
             bool iso_valid = true;
             std::string iso_error = {};
             isolation = parseIsolationLevel(body, &iso_valid, &iso_error);
@@ -437,26 +566,142 @@ http::response<http::string_body> TransactionApiHandler::handleBegin(
             }
         }
 
+        struct InitialOperation {
+            std::string type;
+            std::string table;
+            std::optional<BaseEntity> entity;
+            std::string key;
+        };
+        std::vector<InitialOperation> operations;
+        if (body.contains("operations")) {
+            if (!body["operations"].is_array()) {
+                return makeErrorResponse(http::status::bad_request,
+                    "'operations' must be an array", req);
+            }
+            operations.reserve(body["operations"].size());
+            for (const auto& operation : body["operations"]) {
+                if (!operation.is_object() ||
+                    !operation.contains("type") || !operation["type"].is_string() ||
+                    !operation.contains("table") || !operation["table"].is_string() ||
+                    !operation.contains("key") || !operation["key"].is_string()) {
+                    return makeErrorResponse(http::status::bad_request,
+                        "Each operation requires string 'type', 'table', and 'key' fields", req);
+                }
+
+                InitialOperation parsed;
+                parsed.type = operation["type"].get<std::string>();
+                parsed.table = operation["table"].get<std::string>();
+                parsed.key = operation["key"].get<std::string>();
+                if (parsed.type != "put" && parsed.type != "delete") {
+                    return makeErrorResponse(http::status::bad_request,
+                        "Initial operations support only 'put' and 'delete'", req);
+                }
+                if (!validateTxnTableName(parsed.table)) {
+                    return makeErrorResponse(http::status::bad_request,
+                        "Field 'table' contains invalid characters or length", req);
+                }
+                if (!validateTxnField(parsed.key, 512)) {
+                    return makeErrorResponse(http::status::bad_request,
+                        "Field 'key' exceeds maximum allowed length", req);
+                }
+                if (parsed.type == "put") {
+                    const auto data = operation.value("data", json::object());
+                    if (!data.is_object()) {
+                        return makeErrorResponse(http::status::bad_request,
+                            "Field 'data' must be an object for put operations", req);
+                    }
+                    parsed.entity.emplace(BaseEntity::fromJson(parsed.key, data.dump()));
+                }
+                operations.push_back(std::move(parsed));
+            }
+        }
+
         auto txn_id = tx_manager_->beginTransaction(isolation);
+        active_txn_id = txn_id;
         span.setAttribute("transaction.id", static_cast<int64_t>(txn_id));
         span.setAttribute("transaction.isolation", isolationLevelToString(isolation));
+
+        if (!operations.empty()) {
+            auto transaction = tx_manager_->getTransaction(txn_id);
+            if (!transaction) {
+                const auto rollback = tx_manager_->rollbackTransactionOutcome(txn_id);
+                active_txn_id.reset();
+                json response = {
+                    {"transaction_id", txn_id},
+                    {"status", stagedBeginFailureStatus(rollback)},
+                    {"error", "Transaction became unavailable while staging initial operations"},
+                    {"rollback_outcome", rollbackOutcomeToString(rollback)}
+                };
+                return makeResponse(stagedBeginFailureHttpStatus(rollback),
+                                    response.dump(2), req);
+            }
+
+            for (const auto& operation : operations) {
+                const auto status = operation.type == "put"
+                    ? transaction->putEntity(operation.table, *operation.entity)
+                    : transaction->eraseEntity(operation.table, operation.key);
+                if (!status.ok) {
+                    auto rollback = TransactionManager::RollbackOutcome::NotFound;
+                    if (status.finalization_outcome ==
+                        TransactionManager::FinalizationOutcome::RolledBack) {
+                        rollback = TransactionManager::RollbackOutcome::RolledBack;
+                    } else if (status.finalization_outcome ==
+                               TransactionManager::FinalizationOutcome::CleanupFailedOrUnknown) {
+                        rollback = TransactionManager::RollbackOutcome::CleanupFailedOrUnknown;
+                    } else {
+                        rollback = tx_manager_->rollbackTransactionOutcome(txn_id);
+                    }
+                    active_txn_id.reset();
+                    json response = {
+                        {"transaction_id", txn_id},
+                        {"status", stagedBeginFailureStatus(rollback)},
+                        {"error", status.message},
+                        {"rollback_outcome", rollbackOutcomeToString(rollback)}
+                    };
+                    return makeResponse(stagedBeginFailureHttpStatus(rollback),
+                                        response.dump(2), req);
+                }
+            }
+        }
 
         json response = {
             {"transaction_id", txn_id},
             {"isolation", isolationLevelToString(isolation)},
             {"status", "active"}
         };
+        if (body.contains("operations")) {
+            response["staged"] = operations.size();
+        }
 
         span.setStatus(true);
+        active_txn_id.reset();
         return makeResponse(http::status::ok, response.dump(2), req);
     } catch (const json::exception& e) {
+        std::string rollback_detail;
+        if (active_txn_id) {
+            const auto rollback = tx_manager_->rollbackTransactionOutcome(*active_txn_id);
+            active_txn_id.reset();
+            rollback_detail = rollback == TransactionManager::RollbackOutcome::RolledBack
+                ? "; rollback confirmed"
+                : "; rollback outcome is " + std::string(rollbackOutcomeToString(rollback));
+        }
         span.recordError(e.what());
         span.setStatus(false, "Invalid JSON");
-        return makeErrorResponse(http::status::bad_request, "Invalid JSON: " + std::string(e.what()), req);
+        return makeErrorResponse(http::status::bad_request,
+            "Invalid JSON: " + std::string(e.what()) + rollback_detail, req);
     } catch (const std::exception& e) {
+        std::string rollback_detail;
+        if (active_txn_id) {
+            const auto rollback = tx_manager_->rollbackTransactionOutcome(*active_txn_id);
+            active_txn_id.reset();
+            rollback_detail = rollback == TransactionManager::RollbackOutcome::RolledBack
+                ? "; rollback confirmed"
+                : "; rollback outcome is " + std::string(rollbackOutcomeToString(rollback));
+        }
         span.recordError(e.what());
         span.setStatus(false, e.what());
-        return makeErrorResponse(http::status::internal_server_error, "Error: " + std::string(e.what()), req);
+        return makeErrorResponse(http::status::internal_server_error,
+            "Error: " + std::string(e.what()) + rollback_detail, req);
     }
 }
 
@@ -488,8 +733,12 @@ http::response<http::string_body> TransactionApiHandler::handleCommit(
         span.setAttribute("transaction.id", static_cast<int64_t>(txn_id));
         
         auto status = tx_manager_->commitTransaction(txn_id);
-        
-        if (status.ok) {
+        const auto outcome = status.finalization_outcome;
+        const bool committed =
+            status.ok &&
+            outcome == TransactionManager::FinalizationOutcome::Committed;
+
+        if (committed) {
             span.setStatus(true);
             json response = {
                 {"transaction_id", txn_id},
@@ -498,13 +747,19 @@ http::response<http::string_body> TransactionApiHandler::handleCommit(
             };
             return makeResponse(http::status::ok, response.dump(2), req);
         } else {
-            span.setStatus(false, status.message);
+            const std::string error = status.message.empty()
+                ? "Commit did not confirm finalization"
+                : status.message;
+            span.setStatus(false, error);
             json response = {
                 {"transaction_id", txn_id},
                 {"status", "failed"},
-                {"error", status.message}
+                {"error", error},
+                {"finalization_outcome", finalizationOutcomeToString(outcome)},
+                {"cleanup_status", finalizationFailureCleanupStatus(outcome)}
             };
-            return makeResponse(http::status::internal_server_error, response.dump(2), req);
+            return makeResponse(
+                finalizationFailureHttpStatus(outcome), response.dump(2), req);
         }
     } catch (const json::exception& e) {
         span.recordError(e.what());
@@ -580,6 +835,18 @@ http::response<http::string_body> TransactionApiHandler::handleRollback(
                 message =
                     "Commit outcome remains unknown after storage cleanup was confirmed";
                 break;
+            case TransactionManager::RollbackOutcome::RecoveryRecordPending:
+                http_status = http::status::internal_server_error;
+                status_text = "recovery_record_pending";
+                message =
+                    "Rollback is confirmed but its recovery record is not yet published";
+                break;
+            case TransactionManager::RollbackOutcome::RecoveryRecordUnknown:
+                http_status = http::status::internal_server_error;
+                status_text = "recovery_record_unknown";
+                message =
+                    "Rollback is confirmed but recovery record publication is ambiguous";
+                break;
         }
         if (http_status != http::status::ok) {
             span.setStatus(false, message);
@@ -599,6 +866,10 @@ http::response<http::string_body> TransactionApiHandler::handleRollback(
                                 ? "competing_decision"
                                 : outcome == TransactionManager::RollbackOutcome::CommitOutcomeUnknown
                                     ? "commit_outcome_unknown"
+                                    : outcome == TransactionManager::RollbackOutcome::RecoveryRecordPending
+                                        ? "recovery_record_pending"
+                                        : outcome == TransactionManager::RollbackOutcome::RecoveryRecordUnknown
+                                            ? "recovery_record_unknown"
                                     : "cleanup_failed_or_unknown"}
         };
         return makeResponse(http_status, response.dump(2), req);

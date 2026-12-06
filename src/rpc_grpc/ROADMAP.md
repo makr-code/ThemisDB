@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-06"
 Status: "review"
 Source_Level: "level1"
 SOT_Domain: "module-behavior"
@@ -49,19 +49,25 @@ performance threshold has passed.
   production exposure. Test live authorized/denied requests, build-disabled
   behavior, registered-service ownership, cancellation and shutdown with
   in-flight streams.
-  - **Files / evidence:** [grpc_plugin.cpp:296–371](grpc_plugin.cpp),
-    [main_server.cpp:2753,2865–2876,3624–3631](../main_server.cpp),
-    [themisdb_grpc_service.cpp:2147–2251](../api/themisdb_grpc_service.cpp),
+  - **Files / evidence:** [grpc_plugin.cpp](grpc_plugin.cpp),
+    [main_server.cpp](../main_server.cpp),
+    [themisdb_grpc_service.cpp](../api/themisdb_grpc_service.cpp),
+    [PluginManager](../plugins/plugin_manager.cpp),
     [typed factory](../../include/api/themisdb_grpc_service_factory.h),
     [plugin build](CMakeLists.txt), [API build](../../cmake/CMakeLists.txt).
   - **Observed → target:** plugin registration borrows opaque service pointers;
-    built-in main uses a direct builder and the storage/transaction-only
-    constructor, so its AQL engine is absent. No-proto callback services have
-    host-defined schema/lifetime, not built-in AQL semantics. Specify the
-    supported composition explicitly: directly inject existing typed providers
-    only where intended, otherwise publish accurate unavailable capability;
-    retain owners through handler completion and stop/join before destruction.
-    Do not add a service locator, universal facade or a provider wrapper layer.
+    the generic `PluginManager` can load the manifest-backed plugin object, but
+    no in-tree production consumer calls `IRPCPlugin::createServer()` or
+    publishes its services. The built-in main is separate: it injects a
+    `MainServerQueryEngineAdapter`, an empty vector provider and, when HTTP is
+    enabled, `AuthMiddleware`. AQL is available through the injected engine;
+    vector-index operations are not wired, and query/search authorization
+    remains open. No-proto callback services have host-defined
+    schema/lifetime, not built-in AQL semantics. Specify the supported
+    composition explicitly: directly inject existing typed providers only
+    where intended, otherwise publish accurate unavailable capability; retain
+    owners through handler completion and stop/join before destruction. Do not
+    add a service locator, universal facade or a provider wrapper layer.
   - **Errors / edges:** null/late/duplicate registration, missing proto/provider,
     callback failure or stale returned pointer, blocked backend during stop/
     reload, concurrent lifecycle calls and deadline expiry during teardown.

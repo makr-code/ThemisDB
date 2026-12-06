@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-06"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -37,6 +37,15 @@ established. Track this host boundary in
 [SVR-EXT-02](../server/ROADMAP.md#in-progress). Instances returned by the
 manager are manager-owned. Capability snapshots and escalation checks are
 not per-invocation sandboxing.
+
+The separate [`rpc_grpc` plugin](../rpc_grpc/ARCHITECTURE.md) is loadable
+through its exported `createPlugin` factory, but generic plugin loading does
+not create or publish its `GRPCServer`. Semantic references to
+`IRPCPlugin::createServer()` resolve to the interface, implementation and test
+callers only; no in-tree production caller was found. The built-in gRPC
+service in `main_server.cpp` belongs to `src/api` and is not a consumer of
+this plugin. Track explicit RPC publication and service ownership in
+[`RPC-FLOW-04`](../rpc_grpc/ROADMAP.md#in-progress).
 
 **Target:** Plugin-provided operations follow the same provider/consumer
 contract as statically linked operations and server modules. Artifact admission

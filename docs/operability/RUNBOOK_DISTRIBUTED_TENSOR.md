@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-16"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-06"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -21,10 +21,27 @@ Human_Author: "ThemisDB Team"
 > a separate helper reopened RocksDB after process exit and read its manifest
 > and nonempty fragment. This is not production-profile, graceful-shutdown, or
 > power-loss evidence: HTTP and HSM were unavailable in the build, with the HSM
-> stub explicitly opted into. No live freshness, trusted artifact discovery,
-> or distributed worker service is claimed.
+> stub explicitly opted into. The source now provides authenticated,
+> tenant-scoped catalog discovery and local publication-age filtering. The
+> Linux gRPC executable passed 14/14 on a complete rerun on 2026-12-06,
+> including the manually linked adapter-snapshot concurrency regression. An
+> initial run had one transient Raft mTLS failure; its isolated rerun passed.
+> The manual link supplied the LLM-off codec and ANN frontdoor objects.
+> The adapter snapshot regression separately built and passed its generated
+> tensor CMake target and CTest 1/1 in an isolated Windows Debug modular
+> configuration with LLM, GPU, Vulkan, and HTTP server disabled. This does not
+> verify the Linux gRPC target's CMake linkage, monolithic source lists, or
+> production-profile behavior. No exact backend revision/freshness,
+> cluster-wide revocation, or distributed worker service is claimed.
 > The former in-process
 > stub soak was removed; no transport-backed soak result is claimed.
+> A controlled Windows Debug/degraded-development bind-failure check on
+> 2026-12-06 confirmed that startup publication precedes the ShardRPC bind
+> error. After the host aborted with exit code 1, a publisher-disabled restart
+> reopened the same database; an mTLS client listed the artifact and fetched
+> its manifest/payload, checking frame metadata and manifest-bound SHA-256.
+> This proves clean close/reopen retention and retrieval, not power-loss
+> durability or production readiness.
 
 ## Purpose
 
@@ -78,6 +95,26 @@ behavior, not tested power-loss evidence, and depends on the storage stack
 honoring sync operations. A publisher must commit the manifest only after the
 fragment write succeeds.
 
+### Tensor artifact catalog and freshness
+
+The same mTLS service exposes a bounded `ListTensorArtifacts` catalog scoped
+to the certificate-resolved principal, its configured tenant, and the local
+shard. The client-supplied tenant is checked against the response; it does not
+grant access. Pages scan at most 100 catalog records and use an exclusive
+artifact-ID cursor. Consumers select a maximum age from 1 ms through 365 days;
+`LocalProjectionPublisher::loadRemote()` uses 24 hours by default and shares
+one deadline across catalog and fragment reads. Stale and revoked records are
+excluded.
+
+The timestamp is committed atomically on the fragment's first successful
+publication and never refreshed by an identical retry. It measures local
+publication time only, not the age or consistency of the adapter/database
+snapshot. Publications created before catalog timestamps were introduced are
+not discoverable; republish as a new artifact rather than assigning a
+misleading fresh timestamp. A durable local revoke removes artifacts from
+future listings and reads, but does not erase consumer-held copies or
+propagate to other shards.
+
 ### Optional startup projection publication
 
 The server can publish one adapter-similarity projection at startup when the
@@ -102,27 +139,30 @@ The exact `principal_id`/`tenant_id` pair must occur in
 `tensor_fragment_rpc.identity_bindings`; certificate-to-principal presence
 without a matching tenant is not authorization. The RPC server must also be
 enabled, and its shard, TLS, listener, and identity configuration remain
-mandatory. At startup the host enumerates and
-loads the tenant's adapter records from RocksDB, rejects an invalid or
+mandatory. At startup the host reads tenant adapter keys and payloads from one
+backend point-in-time snapshot, rejects an invalid or
 unreadable record, builds a fingerprint graph, and publishes one query summary.
 Missing query data, no publishable candidates, incompatible optional build
 configuration, and persistence failures abort startup. The source snapshot ID
 is an operator-supplied label, not a measured source revision or freshness
 proof. This publication does not track subsequent adapter changes; operators
 must restart with an updated snapshot label to publish again. The resulting
-artifact ID is logged but not entered in a trusted cross-shard discovery
-service.
+artifact ID is logged; the mTLS catalog makes the local publication
+discoverable to authorized clients but is not a cross-shard discovery or
+consensus service.
 
 `LocalProjectionPublisher` additionally stores a manifest record readable through
-the same mTLS fragment endpoint. `loadRemote()` requires a trusted artifact ID,
-tenant-bound principal, expected shard and node, and an explicitly configured
-peer SAN; client and server response limits must allow at least 16 KiB. It fetches
-and verifies the projection before returning the manifest; the planner may fetch
-the projection again. Both RPCs share the requested deadline budget. It does
-not discover current artifacts or authenticate the original producer. Records
-published before this transport was added must be republished to create the
-remote-readable record. The three synchronous writes are not one transaction;
-retry the same publication after failure.
+the same mTLS fragment endpoint. `loadRemote()` requires the artifact to appear
+in the authenticated catalog within its freshness window, plus a tenant-bound
+principal, expected shard and node, and an explicitly configured peer SAN;
+client and server response limits must allow at least 16 KiB. It fetches and
+verifies the projection before returning the manifest; the planner may fetch
+the projection again. Catalog and fragment RPCs share the requested deadline
+budget. Neither mTLS nor the catalog authenticates the original producer or
+proves an exact source revision. Records published before catalog timestamps
+were added are not discoverable and must be republished as new artifacts.
+Publication commits the fragment, manifest, and catalog timestamp in one
+synchronous transaction.
 
 If enabled configuration lacks an explicit shard identity, listener/TLS fields,
 or identity bindings, server startup fails. During shutdown the fragment RPC
@@ -133,10 +173,11 @@ projection, not arbitrary opaque tensor fragments. The publisher remains
 single-shard and startup-only; discovery, refresh, revocation, and
 multi-shard coordination are not implemented.
 
-The fixture path and the limited local startup smoke are runtime-tested; the
-production configuration and graceful host lifecycle are not. The smoke did
-not exercise a client RPC against the running host. Do not treat this evidence
-as production readiness.
+The fixture path and limited local startup smoke are runtime-tested. The later
+bind-failure readback exercised catalog, manifest, and payload RPCs against a
+restarted host with publication disabled; it did not test an RPC against the
+host whose listener failed. Production configuration and power-loss behavior
+remain unverified. Do not treat this evidence as production readiness.
 
 ## Scenario 1 — Shard Sync Failure
 

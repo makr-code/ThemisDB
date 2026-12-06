@@ -147,11 +147,10 @@ These paths describe current packaging behavior, not a default registry root.
 ## AutoML artifact inference skill
 
 The `automl-artifact-inference` skill is guidance for authorized, version-pinned
-read-only AQL inference. It requires independently established model-input
-compatibility: the current HTTP provider validates supplied numeric values,
-not feature-name completeness, and `AutoMLModel` fills missing inputs with zero
-before scaling. A successful prediction is not schema validation. The skill
-does not enforce this check or grant access; see the
+read-only AQL inference. The authenticated HTTP provider validates exact raw
+feature names and numeric preprocessing against the pinned model. The caller
+must still establish feature meaning and provenance independently; other AutoML
+prediction APIs remain permissive. The skill does not enforce checks or grant access; see the
 [query API](../../src/query/API.md).
 
 ## Native time series tool

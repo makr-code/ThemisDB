@@ -20,7 +20,9 @@
 #include <optional>
 #include <shared_mutex>
 #include <string>
+#include <stdexcept>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 // Forward-declare RocksDBWrapper so callers that only use InMemoryTensorBackend
@@ -154,6 +156,23 @@ public:
     virtual std::vector<std::string>
     listKeys(const std::string& prefix) const = 0;
 
+    /**
+     * @brief Read matching keys and values from one consistent storage view.
+     * @param prefix Prefix to match; empty selects all keys.
+     * @return Complete matching key/value pairs in ascending key order.
+     * @throws std::runtime_error if this backend does not implement atomic
+     *         prefix reads, or if snapshot creation or enumeration fails.
+     * @note Implementations must not emulate this operation with separate
+     *       listKeys() and get() calls. The returned pairs must represent one
+     *       point-in-time view, and no partial result is returned on failure.
+     */
+    [[nodiscard]] virtual std::vector<std::pair<std::string, std::vector<uint8_t>>>
+    readPrefixSnapshot(const std::string& prefix) const {
+        (void)prefix;
+        throw std::runtime_error(
+            "ITensorStorageBackend does not support atomic prefix snapshots");
+    }
+
 };
 
 // ============================================================================
@@ -177,6 +196,9 @@ public:
 
     std::vector<std::string>
     listKeys(const std::string& prefix) const override;
+
+    [[nodiscard]] std::vector<std::pair<std::string, std::vector<uint8_t>>>
+    readPrefixSnapshot(const std::string& prefix) const override;
 
 private:
     mutable std::mutex mutex_;
@@ -238,6 +260,18 @@ public:
      */
     std::vector<std::string>
     listKeys(const std::string& prefix) const override;
+
+    /**
+     * @brief Read all matching records through one RocksDB point-in-time snapshot.
+     * @param prefix Prefix to match; empty selects all keys.
+     * @return Complete matching key/value pairs in ascending key order.
+     * @throws std::runtime_error if snapshot creation, iterator creation, or
+     *         iterator enumeration fails. No partial result is returned.
+     * @note Key enumeration and record bytes come from the same RocksDB
+     *       snapshot. This does not expose or infer a backend revision label.
+     */
+    [[nodiscard]] std::vector<std::pair<std::string, std::vector<uint8_t>>>
+    readPrefixSnapshot(const std::string& prefix) const override;
 
 private:
     std::shared_ptr<RocksDBWrapper> db_;

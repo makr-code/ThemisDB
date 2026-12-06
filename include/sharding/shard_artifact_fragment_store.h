@@ -53,11 +53,17 @@ public:
     /**
      * @brief One auxiliary RocksDB record in an atomic publication batch.
      * @note Auxiliary records are immutable: an existing byte-different value
-     *       rejects the complete batch. Keys must be caller-owned namespaced keys.
+     *       rejects the complete batch. `CreateIfAbsent` metadata can only be
+     *       created in the same batch as a new fragment, preventing a replay of
+     *       old content from refreshing its publication timestamp.
      */
     struct ImmutableExtraRecord {
         std::string key;
         std::vector<uint8_t> value;
+        enum class WriteMode {
+            RequireIdentical,
+            CreateIfAbsentWithNewFragment
+        } write_mode = WriteMode::RequireIdentical;
     };
 
     /**
@@ -126,6 +132,44 @@ public:
         std::string_view principal_id,
         std::string_view shard_id,
         const std::vector<std::string>& artifact_ids);
+
+    /**
+     * @brief Enumerate a bounded page of fresh, non-revoked tensor artifacts.
+     * @param principal_id Authenticated storage principal resolved from mTLS identity.
+     * @param tenant_id Tenant bound to that principal by host authorization policy.
+     * @param shard_id Exact local shard identity.
+     * @param now_unix_ms Current wall-clock time in Unix milliseconds.
+     * @param max_age_ms Consumer freshness window, in [1, 365 days].
+     * @param page_size Catalog records to scan, in [1, 100]; stale/revoked records count.
+     * @param after_artifact_id Exclusive cursor from the previous page; empty starts enumeration.
+     * @return Ordered active entries and a continuation cursor, empty cursor at end.
+     * @throws std::invalid_argument for invalid identities, time, age, page size, or cursor.
+     * @throws std::runtime_error for database, catalog corruption, or invalid revocation state.
+     * @note Catalog membership is scoped to the principal, tenant and shard. Old publications
+     *       without a catalog timestamp are not discoverable; freshness is consumer policy.
+     */
+    [[nodiscard]] TensorArtifactCatalogPage listTensorArtifacts(
+        std::string_view principal_id,
+        std::string_view tenant_id,
+        std::string_view shard_id,
+        uint64_t now_unix_ms,
+        uint64_t max_age_ms,
+        uint32_t page_size,
+        std::string_view after_artifact_id) const;
+
+    /**
+     * @brief Check the durable revocation marker without loading fragment bytes.
+     * @param principal_id Storage principal that owns the artifact.
+     * @param shard_id Exact shard placement identity.
+     * @param artifact_id Opaque artifact identifier.
+     * @return True only when a valid durable revocation marker exists.
+     * @throws std::invalid_argument for invalid identifiers.
+     * @throws std::runtime_error for storage failures or corrupt revocation state.
+     */
+    [[nodiscard]] bool isRevoked(
+        std::string_view principal_id,
+        std::string_view shard_id,
+        std::string_view artifact_id) const;
 
     /**
      * @brief Reads and verifies one complete fragment before returning it to the RPC server.

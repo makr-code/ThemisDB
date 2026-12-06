@@ -1,6 +1,6 @@
 # Distributed Tensor Module Security Notes
 
-**Last Updated:** 2026-12-02
+**Last Updated:** 2026-12-06
 **Source level:** Level 1 — module implementation
 **SOT domain:** security
 **Canonical references:** `include/distributed_tensor/integrity_verification.h`, `include/distributed_tensor/distributed_planner.h`, `include/distributed_tensor/graph_summary_projection.h`, `include/distributed_tensor/shard_rpc_fragment_fetcher.h`, `include/sharding/shard_rpc_client.h`, `include/sharding/shard_rpc_server.h`, `proto/sharding/shard_rpc.proto`, `include/distributed_tensor/tensor_storage_strategy.h`, `src/distributed_tensor/integrity_verification.cc`, `src/distributed_tensor/CMakeLists.txt`, `src/sharding/shard_rpc_client.cpp`, `src/sharding/shard_rpc_server.cpp`
@@ -84,11 +84,23 @@ idempotent, mismatched immutable state fails the batch, and `revoke()` writes
 a durable revocation for the payload and manifest-fragment IDs.
 Local and mTLS reads stop serving revoked IDs after commit. Revocation does not
 erase existing copies held by consumers and is not propagated cluster-wide.
+The store also persists a first-publication timestamp with the immutable
+fragment/manifest batch. `ListTensorArtifacts` derives principal and tenant
+authorization from the verified client certificate binding, scans a bounded
+tenant/shard catalog, and filters stale or durably revoked entries. The
+consumer-selected age window is bounded to 365 days; `loadRemote()` defaults
+to 24 hours. An identical replay does not refresh the timestamp, and older
+records without a catalog timestamp are not discoverable. This timestamp
+measures local publication age only: it is not a source revision, proof of
+backend snapshot consistency, or producer-authenticity guarantee. Revocation
+is local to the serving store and does not invalidate already-held copies or
+propagate cluster-wide.
 `loadRemote()` binds the record to the configured mTLS peer and validates its
 content-bound artifact ID and expected tenant, principal, shard and node. It
-also verifies the fetched projection's digest, scope and candidate keys. It
-does not authenticate the original producer, discover artifacts, or establish
-freshness; these remain caller responsibilities. The publisher
+first requires catalog membership within the requested freshness window, then
+verifies the fetched projection's digest, scope and candidate keys. It does
+not authenticate the original producer or establish exact source freshness;
+the catalog's age is only local publication time. The publisher
 checks the scope tenant prefix and requires each candidate key to match its
 tenant, domain and base-model fields; these checks do not establish provenance
 or caller authorization.
@@ -113,10 +125,10 @@ graph truth.
 This boundary still depends on a trusted manifest and a conforming fetcher;
 the format does not authenticate its publisher or authorize graph assertions.
 An opt-in `main_server` startup publisher emits one configured projection from
-persisted tenant adapters, while trusted artifact discovery and cluster-wide
-revocation propagation remain open. The new atomic-publication/revocation source
-and focused tests have not been built or run in this implementation block.
-These controls are source-level design, not newly verified production guarantees.
+persisted tenant adapters. Exact backend snapshot consistency, continuous
+refresh, and cluster-wide revocation propagation remain open. Windows Debug
+catalog tests passed 6/6; Linux gRPC catalog validation and production host
+lifecycle remain unverified. These controls are not production guarantees.
 
 More generally, declarations do not establish that every runtime path enforces
 advisory-only behavior or that the module has passed a security review. The

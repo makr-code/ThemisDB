@@ -1,9 +1,9 @@
 # Distributed Tensor Test Evidence Collection
 
-**Last Updated:** 2026-11-24
+**Last Updated:** 2026-12-06
 **Source level:** Level 1 — module implementation
 **SOT domain:** build-test
-**Canonical references:** `tests/CMakeLists.txt`, `tests/distributed_tensor/CMakeLists.txt`, `tests/epic3_distributed_tensor/CMakeLists.txt`, `tests/integration/CMakeLists.txt`, `tests/sharding/CMakeLists.txt`, `tests/sharding/test_shard_transfer_grpc.cpp`, `benchmarks/CMakeLists.txt`, `benchmarks/epic3_distributed_tensor/CMakeLists.txt`
+**Canonical references:** `tests/CMakeLists.txt`, `tests/tensor/CMakeLists.txt`, `tests/tensor/test_adapter_repository_snapshot.cpp`, `tests/distributed_tensor/CMakeLists.txt`, `tests/epic3_distributed_tensor/CMakeLists.txt`, `tests/integration/CMakeLists.txt`, `tests/sharding/CMakeLists.txt`, `tests/sharding/test_shard_transfer_grpc.cpp`, `benchmarks/CMakeLists.txt`, `benchmarks/epic3_distributed_tensor/CMakeLists.txt`
 **Related:** Issue #7341
 
 <!--
@@ -129,6 +129,254 @@ production-profile, graceful-shutdown, power-loss, or RPC-client evidence.
 Trusted discovery, freshness/invalidation, continuous updates, benchmarks, and
 soak coverage remain open.
 
+## Focused Linux gRPC validation evidence (2026-12-06)
+
+- Environment: Linux/WSL Debug build tree
+  `/mnt/f/themis-e2e-tensor-20261205`, gRPC enabled and LLM disabled.
+- `tests/tensor/test_adapter_repository_snapshot.cpp` is discovered by the
+  tensor test source glob. Its translation unit was manually compiled with the
+  configured test flags because CMake did not regenerate after the source was
+  added. The new `AdapterRepositorySnapshot.NeverMixesAtomicUpdates` case
+  passed 1/1.
+- The generated Ninja link rule was invoked with the current adapter-repository,
+  tensor-storage, ANN frontdoor, and LLM-off codec objects before
+  `cmake/libthemis_core.a`. The focused snapshot case passed 1/1, and the full
+  executable passed 14/14 on a complete rerun. An initial full run had one
+  transient `RaftPeerGrpc.AuthenticatedVoteAndDurableAppendEntries` mTLS
+  failure; the isolated case and complete rerun passed.
+- CMake regeneration in that WSL tree did not complete because of stalled
+  Plan9-filesystem I/O. This Linux gRPC result is runtime evidence from a
+  manually linked executable, not a CMake build of the gRPC target. The
+  monolithic source-list entries for `AnnFrontdoor` and the
+  `AdapterManifestCommand` LLM-off codec remain unverified.
+
+## Focused Windows CMake/CTest snapshot validation (2026-12-06)
+
+- Environment: Windows/MSVC 2022, Ninja, isolated Debug build, modular mode,
+  tests enabled, documentation database, LLM, GPU, Vulkan, and HTTP server
+  disabled. The isolated build directory was outside the repository.
+- Configure command:
+
+  ```sh
+  cmake --preset windows-debug -B <build-dir> -DTHEMIS_BUILD_MODULAR=ON -DTHEMIS_BUILD_DOCS_DB=OFF -DTHEMIS_ENABLE_LLM=OFF -DTHEMIS_ENABLE_GPU=OFF -DTHEMIS_ENABLE_VULKAN=OFF -DTHEMIS_ENABLE_HTTP_SERVER=OFF
+  ```
+
+  Result: passed; CMake generated the Ninja build and discovered
+  `test_adapter_repository_snapshot_tensor_FocusedTests`.
+- Build command:
+
+  ```sh
+  cmake --build <build-dir> --target module_tensor_test_adapter_repository_snapshot_focused --parallel 4
+  ```
+
+  Result: passed.
+- CTest command:
+
+  ```sh
+  $env:THEMIS_CTEST_STRICT_EVIDENCE='1'
+  $env:THEMIS_CTEST_EMIT_TEST_OUTPUT='1'
+  ctest --test-dir F:\CopilotSessionBuilds\ThemisDB-snapshot-502d2bad -C Debug -R '^test_adapter_repository_snapshot_tensor_FocusedTests$' -V
+  ```
+
+  Result: passed, 1/1 CTest test; the executable registered and passed both
+  GoogleTests (`NeverMixesAtomicUpdates` and
+  `PersistsAdapterForStartupPublisher`) in 2.08 seconds. Strict evidence mode
+  was enabled to reject empty test registries.
+- This verifies CMake discovery, compilation, and execution of the focused
+  snapshot regression in this modular Windows configuration. It does not
+  validate the Linux gRPC target's CMake linkage, the monolithic core source
+  list, the distributed-tensor/EPIC 3 suites, or production startup.
+
+## Focused Windows mTLS host E2E validation (2026-12-06)
+
+- Revision: `8d2936d4d185531d72406fad7ea345da0b6f5cca` on `develop`.
+- Environment: Windows/MSVC 2022 (MSVC 14.44.35207), Ninja, isolated Debug
+  modular build tree `F:\CopilotSessionBuilds\ThemisDB-snapshot-502d2bad`;
+  tests enabled and HTTP server disabled. This was a local degraded-development
+  run, not a release or production profile.
+- A fresh RocksDB database was seeded by
+  `AdapterRepositorySnapshot.PersistsAdapterForStartupPublisher` with the
+  configured query adapter and a separate same-tenant peer candidate. The
+  focused test passed 1/1 when run directly with
+  `THEMIS_E2E_ADAPTER_DB_PATH` set to the isolated database path.
+- Host command:
+
+  ```powershell
+  & 'F:\CopilotSessionBuilds\ThemisDB-snapshot-502d2bad\bin\themis_server.exe' `
+    --config "$env:TEMP\themis-distributed-tensor-e2e-502d2bad\server-e2e.json" `
+    --data-dir "$env:TEMP\themis-distributed-tensor-e2e-502d2bad\adapter-db-e2e2" `
+    --server-profile minimal --allow-stub-hsm --allow-degraded-build
+  ```
+
+  Result: the server opened the seeded database, started the ShardRPC listener
+  on `127.0.0.1:61923` with mTLS, and completed startup publication. The
+  configuration bound `principal-live` to `tenant-live`.
+- A descriptor-set-driven Python gRPC client authenticated with the configured
+  SPIFFE client certificate and CA, then verified:
+  - one fresh catalog entry for `tenant-live`;
+  - successful manifest (`tspjm1-...`) and projection payload (`tspj1-...`)
+    stream retrieval, including sequence, correlation, final-frame, and
+    declared-size checks;
+  - manifest identity/scope fields and payload size/digest binding;
+  - manifest SHA-256
+    `f267584d12fd6d8907fe94e52509f038f66821d7498894a7a7d57950d2a4ce07`;
+  - payload size 129 bytes and SHA-256
+    `cbcdcd2dfec08ac3a537c58d569dd7faeee954273be0b3082cbb742c1fe643e6`;
+  - a request for `wrong-shard` was rejected with `PERMISSION_DENIED`.
+- After an ungraceful process termination, the host restarted against the same
+  RocksDB and served the same artifact ID, manifest SHA-256, and payload
+  SHA-256. A further publisher restart retained catalog timestamp
+  `1796564187147` rather than refreshing it. This verifies process-restart
+  persistence and non-refreshing idempotent publication, but does not simulate
+  power loss or verify graceful shutdown.
+- Negative startup check: the mTLS binding mapped `principal-live` to
+  `tenant-other` while the publisher still requested `tenant-live`. The server
+  exited with code 1 on the required RPC-authorized principal/tenant binding,
+  stopped the listener, closed RocksDB, and did not publish a startup artifact.
+- The configured 10-second maximum RPC deadline rejected a client request at
+  exactly 10 seconds; the complete client run passed when bounded to 8 seconds.
+  Each server process was stopped by terminating its specific process after
+  validation, so graceful shutdown was not tested. Power-loss durability,
+  production profile, wrong-principal/tenant startup rejection, concurrent
+  source mutation, partial publication failure, and stale-catalog rejection
+  remain open.
+
+## Startup-order regression retest (2026-12-06)
+
+- Rebuild command:
+
+  ```powershell
+  cmake --build 'F:\CopilotSessionBuilds\ThemisDB-snapshot-502d2bad' --target themis_server --parallel 4
+  ```
+
+  Result: passed. MSVC emitted the existing `THEMIS_HAS_CORE_GRPC` macro
+  redefinition warning from `src/server/themis_core_grpc_service.cpp`.
+- With the rebuilt server and the valid `tenant-live` fixture, startup logs
+  recorded projection publication before the ShardRPC listener started. The
+  external mTLS client again listed one catalog entry, fetched and verified
+  the 426-byte manifest and 129-byte payload, and received
+  `PERMISSION_DENIED` for `wrong-shard`. The manifest and payload SHA-256
+  values matched the preceding E2E run.
+- With `server-e2e-wrong-tenant.json`, the process exited with code 1 and logged
+  the principal/tenant authorization error. Neither the gRPC service listening
+  line nor the host's ShardRPC listening line appeared; the listener was never
+  started for the rejected configuration.
+- A live mTLS catalog request with `max_age_ms=1` returned zero entries; a
+  subsequent `max_age_ms=86400000` request returned one `tenant-live` entry.
+  This verifies the RPC catalog's age filter, not stale rejection through the
+  integrated `LocalProjectionPublisher::loadRemote()` consumer. A stale-
+  rejection assertion was added to the Linux fixture and its translation unit
+  compiled with `THEMIS_TEST_HAS_DISTRIBUTED_TENSOR_RPC_ADAPTER=1`; the linked
+  executable and CTest case have not yet run.
+- This is Windows Debug/degraded-development evidence, not production-profile
+  validation. Power-loss durability, concurrent source mutation, partial
+  publication failure, and integrated `loadRemote()` stale rejection remain
+  open. Listener-bind failure after publication was subsequently injected; see
+  the readback validation below.
+
+## Focused Windows listener-bind failure and catalog readback (2026-12-06)
+
+- Environment: the same Windows Debug/degraded-development host fixture and
+  RocksDB database described above. A temporary TCP listener occupied
+  `127.0.0.1:61923`, while the publisher used
+  `source_snapshot_id=snapshot-bind-failure-20261206`.
+- The host logged publication of artifact
+  `tspj1-a7337af7d03eca14c60d48997b17757d56fdf5fd609936d90873f4fcc78a36ea`
+  before gRPC reported the address-in-use bind error. Startup then aborted with
+  exit code 1 and RocksDB closed cleanly.
+- After releasing the port, the same database was reopened with the publisher
+  disabled. A descriptor-set-driven mTLS client called
+  `ListTensorArtifacts` and received exactly one catalog entry for
+  `tenant-live`, with the same artifact ID and publication timestamp
+  `1796572357463`. This proves that the artifact remained discoverable after
+  the failed startup and a clean database close/reopen, without republishing.
+- The client then fetched the manifest and projection from that restarted host.
+  It verified frame sequence, correlation IDs, final-frame and declared-size
+  metadata, and both SHA-256 digests. The 435-byte manifest digest was
+  `1170c5ecda3aa4ac81c8cb29a4bb2691dc38dd374511b677370c47426c293da7`; the
+  129-byte projection digest was
+  `cbcdcd2dfec08ac3a537c58d569dd7faeee954273be0b3082cbb742c1fe643e6`.
+  The manifest's tenant, principal, shard, node, source label, artifact ID,
+  size, and payload digest matched the fetched projection.
+- Repeat run at 17:27 CET used the unique label
+  `snapshot-bind-failure-repeat-20261206-1726`. Publication again preceded the
+  bind failure and the host exited with code 1. After reopening the same
+  database with publication disabled, the catalog page contained two fresh
+  entries from the two runs; exactly one matched the repeat artifact
+  `tspj1-3652d60b25cd54b87c8a4cb3ab58450f3bff36331feef068362ed905e59eee31`.
+  The mTLS client fetched its 447-byte manifest
+  (`1757671d7faa4c232b91770aed024a593e11daa92cd147d07cf141b4a1e685cc`) and
+  129-byte projection
+  (`cbcdcd2dfec08ac3a537c58d569dd7faeee954273be0b3082cbb742c1fe643e6`),
+  verifying frame metadata, manifest scope, and payload digest again.
+- This controlled development-profile check establishes the observed
+  post-publication bind-failure behavior; it does not prove power-loss
+  durability, production-profile behavior, or integrated `loadRemote()`
+  stale rejection. The Linux gRPC target's CMake integration and updated CTest
+  remain unverified.
+
+## Focused Windows graceful-shutdown validation (2026-12-06)
+
+- Environment: the Windows Debug/degraded-development host fixture described
+  above, with the opt-in mTLS ShardRPC listener and RocksDB publisher enabled.
+- The host received Ctrl+C and exited with code 0. The captured
+  `graceful-verified-0734eeb3bdae4edba81ed859497d5f09.stderr.log` records
+  shutdown signal handling, stopping the tensor fragment ShardRPC server,
+  stopping `ShardService`, closing the database cleanly, and completing
+  shutdown.
+- This verifies controlled process shutdown and resource stop ordering for
+  this development profile. It does not establish production-profile behavior,
+  active-RPC drain under load, or power-loss durability.
+
+## Linux gRPC CMake integration attempt (2026-12-06)
+
+- Configure command:
+
+  ```sh
+  cmake -S /mnt/c/Projects/ThemisDB -B /tmp/themis-distributed-tensor-modular -G Ninja \
+    -DCMAKE_BUILD_TYPE=Debug -DCMAKE_TOOLCHAIN_FILE= \
+    -DTHEMIS_BUILD_MODULAR=ON -DTHEMIS_BUILD_TESTS=ON \
+    -DTHEMIS_BUILD_DOCS_DB=OFF -DTHEMIS_BUILD_BENCHMARKS=OFF \
+    -DTHEMIS_ENABLE_GRPC=ON -DTHEMIS_ENABLE_HTTP_SERVER=OFF \
+    -DTHEMIS_ENABLE_LLM=OFF -DTHEMIS_ENABLE_GPU=OFF \
+    -DTHEMIS_ENABLE_VULKAN=OFF -DTHEMIS_ENABLE_HSM=OFF \
+    -DTHEMIS_AUTO_BOOTSTRAP_DEPS=OFF -DTHEMIS_MODELS_MODE=SKIP \
+    -DTHEMIS_DIAGNOSTIC_MODE=ON -DTHEMIS_ALLOW_MISSING_ROCKSDB=OFF
+  ```
+
+- Result: configuration reached the module test-registration stage, then
+  blocked in WSL `p9_client_rpc` while reading the repository from `/mnt/c`.
+  The process was stopped after about seven minutes; no `build.ninja` was
+  generated, so the updated Linux gRPC target was not built or run. The new
+  CMake linkage and fixture registration therefore remain unverified.
+
+## Focused Linux `loadRemote()` freshness execution (2026-12-06)
+
+- Environment: Linux/WSL Debug build tree
+  `/mnt/f/themis-e2e-tensor-20261205`, gRPC enabled and LLM disabled.
+- The existing test translation-unit object contains
+  `ShardFragmentGrpc.StoredProjectionFlowsThroughMtlsAndManifestBoundPlanner`
+  and its stale-catalog assertion. The missing distributed-tensor and integrity
+  objects were compiled using entries from that tree's existing
+  `compile_commands.json`. A separate executable was linked from the generated
+  Ninja link command with those objects and the existing adapter objects;
+  neither the configured test executable nor its build-tree output was
+  overwritten.
+- Command:
+
+  ```sh
+  /tmp/test_shard_transfer_grpc_freshness \
+    --gtest_filter=ShardFragmentGrpc.StoredProjectionFlowsThroughMtlsAndManifestBoundPlanner
+  ```
+
+  Result: passed, 1/1 GoogleTest case. The case exercises the mTLS-backed
+  manifest-bound load and verifies that `loadRemote()` rejects the artifact
+  after a 10 ms fixture delay when `max_age_ms` is 1.
+- This is focused runtime evidence from a manually linked executable. It does
+  not establish a regenerated Linux CMake build, the configured target's
+  linkage, CTest registration/execution, or the monolithic source-list state.
+  The configure attempt above remains blocked on WSL filesystem I/O.
+
 ## Validation attempt (2026-10-31)
 
 - Configure command: `cmake -S . -B /tmp/themis-distributed-tensor-build
@@ -148,8 +396,10 @@ soak coverage remain open.
 
 ## Current evidence gaps
 
-- Distributed-tensor test pass status remains unverified because configuration
-  stopped before targets were generated.
+- Distributed-tensor module and EPIC 3 suite pass status remains unverified
+  because those suites were not built or run. The focused gRPC executable has
+  the separate Linux runtime evidence recorded above; its CMake target
+  integration and the monolithic source-list changes remain unverified.
 - No benchmark was built or run; no representative-hardware measurements or
   production sign-off are recorded here.
 - The configured sources do not, on their own, establish coverage adequacy for

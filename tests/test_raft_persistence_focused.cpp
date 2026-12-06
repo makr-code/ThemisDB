@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <iterator>
 #include <memory>
 #include <stdexcept>
 #include <thread>
@@ -2453,6 +2454,77 @@ TEST_F(RaftPersistenceTest, RemoteSnapshotInstallRejectsCommittedConflictWithout
     EXPECT_EQ(recovered.getLog().getCommitIndex(), 2u);
     ASSERT_TRUE(recovered.getLog().getEntry(2).has_value());
     EXPECT_EQ(recovered.getLog().getEntry(2)->command, "entry-2");
+}
+
+TEST_F(RaftPersistenceTest, LaterSnapshotRejectsTermBehindCommittedBoundaryAcrossRestart) {
+    // Exercise both an un-compacted prefix and committed boundaries in or
+    // beyond the snapshot anchor. A higher uncommitted term is not the bound.
+    for (const int compact_to : {0, 1, 2}) {
+        SCOPED_TRACE(compact_to);
+        RaftConfig config;
+        config.node_id = "node2";
+        config.cluster_members = {"node1", "node2", "node3"};
+        config.persistence_path = (directory_ /
+            ("committed-term-" + std::to_string(compact_to) + ".wal")).string();
+        {
+            RaftLog log(config.persistence_path);
+            log.persistHardState(4, "node2");
+            log.append(LogEntry{1, 1, "first"});
+            log.append(LogEntry{3, 2, "committed"});
+            log.append(LogEntry{4, 3, "uncommitted"});
+            log.setCommitIndex(2);
+            if (compact_to != 0) {
+                log.compactUpTo(compact_to, compact_to == 1 ? 1 : 3);
+            }
+        }
+        std::ifstream before_file(config.persistence_path, std::ios::binary);
+        const std::string before((std::istreambuf_iterator<char>(before_file)), {});
+        before_file.close();
+        {
+            RaftState state(config);
+            for (const uint64_t index : {3u, 5u}) {
+                SCOPED_TRACE(index);
+                EXPECT_THROW(
+                    static_cast<void>(state.installSnapshotFromLeader("node1", 5, index, 2)),
+                    std::runtime_error);
+            }
+            EXPECT_EQ(state.getCurrentTerm(), 4u);
+            EXPECT_EQ(state.getVotedFor(), "node2");
+            EXPECT_EQ(state.getSnapshotIndex(), static_cast<uint64_t>(compact_to));
+            EXPECT_EQ(state.getLog().getCommitIndex(), 2u);
+            ASSERT_TRUE(state.getLog().getEntry(3).has_value());
+            EXPECT_EQ(state.getLog().getEntry(3)->command, "uncommitted");
+        }
+        std::ifstream after_file(config.persistence_path, std::ios::binary);
+        const std::string after((std::istreambuf_iterator<char>(after_file)), {});
+        EXPECT_EQ(after, before);
+        after_file.close();
+        {
+            RaftState recovered(config);
+            EXPECT_EQ(recovered.getCurrentTerm(), 4u);
+            EXPECT_EQ(recovered.getVotedFor(), "node2");
+            EXPECT_EQ(recovered.getSnapshotIndex(), static_cast<uint64_t>(compact_to));
+            EXPECT_EQ(recovered.getLog().getCommitIndex(), 2u);
+            ASSERT_TRUE(recovered.getLog().getEntry(3).has_value());
+            EXPECT_EQ(recovered.getLog().getEntry(3)->term, 4u);
+            EXPECT_THROW(
+                static_cast<void>(recovered.installSnapshotFromLeader("node1", 5, 5, 2)),
+                std::runtime_error);
+            EXPECT_EQ(recovered.getCurrentTerm(), 4u);
+            EXPECT_EQ(recovered.getVotedFor(), "node2");
+            EXPECT_EQ(recovered.getLog().getCommitIndex(), 2u);
+        }
+        {
+            RaftState recovered(config);
+            // Equal to the committed term is allowed even though an
+            // uncommitted suffix has a higher term.
+            ASSERT_TRUE(recovered.installSnapshotFromLeader("node1", 5, 5, 3));
+        }
+        RaftState installed(config);
+        EXPECT_EQ(installed.getSnapshotIndex(), 5u);
+        EXPECT_EQ(installed.getSnapshotTerm(), 3u);
+        EXPECT_EQ(installed.getLog().getCommitIndex(), 5u);
+    }
 }
 
 TEST_F(RaftPersistenceTest, SnapshotInstallFromLeaderPersistsAnchorAndNewTermTogether) {

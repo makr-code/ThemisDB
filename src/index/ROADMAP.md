@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-02"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-06"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -144,6 +144,14 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   regular secondary-index state but does not establish staged same-batch
   uniqueness, sparse/partial uniqueness, concurrent direct writers or
   fulltext/geo/TTL rebuild recovery.
+  On 2026-12-06, the CMake Tools test and target inventories included
+  `test_api_grpc_batch_transaction_api_FocusedTests` and
+  `module_api_test_api_grpc_batch_transaction_focused`, but the targeted build
+  returned `-1` with empty output and no CMake diagnostics. The test did not
+  execute on this worktree. A subsequent CMake Tools `RunCtest` attempt also
+  stopped at `Fehler beim Buildvorgang`; diagnostics were empty, so this is not
+  a test failure or pass. The 2026-12-05 pass remains historical evidence, not
+  a current-worktree pass.
   Explicitly cover value reuse after an update or delete, a failed operation
   followed by a valid one, and commit after failure: either the rejected
   operation leaves no staged effects or the transaction is marked unusable

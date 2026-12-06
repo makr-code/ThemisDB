@@ -1,10 +1,19 @@
 # Distributed Tensor Module
 
-**Last Updated:** 2026-12-02
+**Last Updated:** 2026-12-06
 **Source level:** Level 1 — module implementation
 **SOT domain:** module-behavior
-**Canonical references:** `src/distributed_tensor/CMakeLists.txt`, `include/distributed_tensor/*.h`, `include/sharding/shard_artifact_fragment_store.h`, `include/sharding/shard_rpc_server.h`, `src/main_server.cpp`, `proto/sharding/shard_rpc.proto`, `tests/CMakeLists.txt`, `tests/distributed_tensor/CMakeLists.txt`, `tests/epic3_distributed_tensor/CMakeLists.txt`, `tests/integration/CMakeLists.txt`, `tests/sharding/CMakeLists.txt`, `tests/sharding/test_shard_transfer_store.cpp`, `tests/sharding/test_shard_transfer_grpc.cpp`, `benchmarks/CMakeLists.txt`, `benchmarks/distributed_tensor/CMakeLists.txt`, `benchmarks/epic3_distributed_tensor/CMakeLists.txt`
+**Canonical references:** `src/distributed_tensor/CMakeLists.txt`, `include/distributed_tensor/*.h`, `include/sharding/shard_artifact_fragment_store.h`, `include/sharding/shard_rpc_server.h`, `src/main_server.cpp`, `proto/sharding/shard_rpc.proto`, `tests/CMakeLists.txt`, `tests/tensor/CMakeLists.txt`, `tests/tensor/test_adapter_repository_snapshot.cpp`, `tests/distributed_tensor/CMakeLists.txt`, `tests/epic3_distributed_tensor/CMakeLists.txt`, `tests/integration/CMakeLists.txt`, `tests/sharding/CMakeLists.txt`, `tests/sharding/test_shard_transfer_store.cpp`, `tests/sharding/test_shard_transfer_grpc.cpp`, `benchmarks/CMakeLists.txt`, `benchmarks/distributed_tensor/CMakeLists.txt`, `benchmarks/epic3_distributed_tensor/CMakeLists.txt`
 **Related:** Issue #7341
+
+<!--
+AI_Used: true
+AI_Models: unknown
+AI_Contributor: GitHub Copilot
+Human_Review: false
+Human_Author: unknown
+Exact model backend not verifiable from final document text alone.
+-->
 
 <!--
 AI_Used: true
@@ -86,8 +95,20 @@ checksum and is not an integrity or authenticity guarantee.
   required mTLS configuration and the canonical storage mapping.
   A separate local minimal-profile host startup smoke published a projection;
   a helper reopened RocksDB after process exit and read its manifest and
-  nonempty fragment. It did not validate production configuration, graceful
-  shutdown, power-loss durability, or a client RPC against the running host.
+  nonempty fragment. A later Windows Debug/degraded-development run deliberately
+  occupied the ShardRPC port: startup published before the bind error and
+  aborted with exit code 1, then a publisher-disabled restart listed the same
+  artifact and fetched its manifest/payload over mTLS from the reopened
+  database, verifying frame metadata and manifest-bound SHA-256. These checks
+  do not validate production configuration or power-loss durability.
+  On 2026-12-06 the Linux `test_shard_transfer_grpc` executable passed 14/14
+  tests after a manual link workaround for the LLM-off codec symbol. The new
+  adapter snapshot regression was separately discovered, built, and passed
+  1/1 in an isolated Windows Debug modular CMake/CTest run with LLM, GPU,
+  Vulkan, and the HTTP server disabled. This verifies that tensor test target
+  only; regenerated gRPC target linkage, monolithic source registration, and
+  production startup remain unverified. See
+  [`TEST_EVIDENCE_COLLECTION.md`](TEST_EVIDENCE_COLLECTION.md).
 - `benchmarks/distributed_tensor/CMakeLists.txt` conditionally registers
   `bench_distributed_tensor_dedicated_gates.cpp` when
   `THEMIS_BUILD_BENCHMARKS` is enabled. That benchmark uses in-process stubs;
@@ -118,25 +139,35 @@ startup fails closed for missing or conflicting tenant assignments. It loads
 and validates the tenant's stored adapter trains,
 constructs the fingerprint graph, then persists the projection and remote
 manifest. Startup fails closed on invalid configuration, a missing query,
-invalid adapter, or a storage/publication error. This one-shot source label is
-not freshness or discovery, and the graph is not refreshed after startup.
+invalid adapter, or a storage/publication error. Adapter enumeration reads
+tenant keys and payloads from one backend point-in-time snapshot; the source
+label is not an exact backend revision, and the graph is
+not refreshed after startup. Each successful first publication also records
+a local catalog timestamp; an authenticated mTLS catalog RPC can enumerate
+fresh, non-revoked artifacts for the bound principal, tenant, and shard.
+Consumers choose the age window (default 24 hours in `loadRemote()`, maximum
+365 days). Identical retries do not refresh the timestamp. Pre-catalog
+publications are not discoverable and must be republished as new artifacts.
 The fragment keyspace is not a `TensorFieldKey` mapping.
 `LocalProjectionPublisher` provides a single-shard local publisher and
 persistent public-manifest reader. Publication now commits the projection
 fragment, remote-readable manifest fragment and local manifest record in one
 synchronous RocksDB WAL transaction. Retry is idempotent for identical state;
 mismatched immutable state rejects the complete batch. `revoke()` durably
-revokes the projection and manifest fragments from local reads and mTLS serving;
-it does not erase bytes already held by consumers or propagate cluster-wide.
+revokes the projection and manifest fragments from local reads, mTLS serving,
+and future catalog listings; it does not erase bytes already held by consumers
+or propagate cluster-wide.
 `publishFromGraph()` builds the summary from a tenant-checked fingerprint
 graph query and requires query metadata and candidate keys to match the tenant.
 Its `loadRemote()` reads an immutable manifest record over the existing mTLS
 fragment transport, for an artifact ID supplied by the caller, and verifies the
 referenced projection's digest, scope and candidate keys before returning. The caller must
 supply authenticated tenant/principal and authoritative placement, verify
-summary provenance, establish peer-to-node trust, and obtain a fresh artifact
-ID through a trusted channel. No artifact-discovery or dynamic authorization
-service is provided; tenant bindings are static operator-managed policy.
+summary provenance, and establish peer-to-node trust. Catalog enumeration is
+authenticated and tenant-scoped but reports only local first-publication age;
+it does not authenticate the original producer, prove an exact backend
+revision, coordinate across shards, or provide dynamic authorization. Tenant
+bindings remain static operator-managed policy.
 
 ## Graph-summary projection
 
@@ -163,8 +194,9 @@ decoded candidates and invokes `GraphTruthValidator`; strict validation passes
 only when every evidence item is validated, meets the configured graph-score
 threshold, and has supporting graph nodes. Missing, malformed, conflicting, or
 unsupported projections fail closed. The opt-in startup publisher encodes
-this format from stored tenant adapters, but trusted artifact discovery,
-refresh/invalidation, and multi-shard publication are not implemented. The
+this format from stored tenant adapters. Bounded catalog discovery, freshness
+filtering, and local revocation are implemented; continuous source refresh,
+cluster-wide revocation, and multi-shard publication are not. The
 publisher, host wiring, codec, and planner built in the focused Linux targets;
 the mTLS fixture case passed. A local minimal-profile startup smoke published
 a projection and verified manifest/fragment readback after process exit.
@@ -208,9 +240,11 @@ projection validity, and graph-backed evidence are all required.
 The codec, planner, publisher, and host composition have now built, and the
 focused mTLS fixture test passed. A local minimal-profile startup smoke also
 published a projection and verified manifest/fragment readback after process
-exit. Production configuration, graceful shutdown, power-loss behavior, trusted
-artifact discovery, refresh/invalidation, and multi-shard publication remain
-unverified or unimplemented.
+exit. Production configuration, graceful shutdown, power-loss behavior,
+continuous refresh, cluster-wide revocation, and multi-shard publication
+remain unverified or unimplemented. Catalog discovery and freshness are
+implemented in source; validation of the new Linux gRPC catalog path is
+tracked separately.
 
 ## Historical verification attempt (2026-10-31)
 
@@ -253,7 +287,10 @@ The changed gRPC test translation unit was compiled from the existing
 `compile_commands.json` entry and relinked with the target's generated Ninja
 link command. A normal CMake rebuild was stopped after CMake regeneration
 expanded the target to 731 actions (8 had started); the focused test source
-and executable were validated separately as described above.
+and executable were validated separately as described above. A later isolated
+Windows CMake build verified registration and execution of the separate
+adapter-snapshot tensor test, not the gRPC target; exact commands and scope are
+recorded in [`TEST_EVIDENCE_COLLECTION.md`](TEST_EVIDENCE_COLLECTION.md).
 
 ## Verweise
 
@@ -283,11 +320,13 @@ closed. Read and eviction paths also fail closed rather than serving malformed
 records.
 
 The durable metadata includes manifest identity, version, placement, integrity
-fields, and creation time used by freshness decisions. This remains local
-manifest metadata, separate from shard payloads. The host fragment store
-persists payload and SHA-256 metadata atomically in a separate RocksDB
-keyspace; the server starts only under explicit mTLS configuration. Payload
-publication and multi-node manifest recovery remain caller responsibilities.
+fields, and creation time used by local freshness decisions. The host fragment
+store persists payload, SHA-256 metadata, and the first-publication catalog
+timestamp atomically in a separate RocksDB keyspace; the server starts only
+under explicit mTLS configuration. Catalog discovery is tenant-scoped and
+bounded. The startup read is internally snapshot-consistent, but payload
+refresh, backend revision/freshness proof, and multi-node manifest recovery
+remain caller responsibilities.
 The nightly coverage
 workflow runs the tests labelled `distributed_tensor`, publishes module-level
 summaries and LCOV reports, and enforces 70% line / 60% branch coverage on

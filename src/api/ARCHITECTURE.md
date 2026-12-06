@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-05"
+Last Updated: "2026-12-06"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -251,19 +251,26 @@ message ceiling. `BatchRead` builds the complete response before serialization;
 `BatchWrite` runs its item loops without polling cancellation or deadline. A
 client stop can therefore be followed by an autocommit batch completing,
 while an explicit transactional batch may continue staging until it finishes or
-hits an item error. The inspected gRPC cancellation tests cover query/search
-methods, not CRUD or batch operations. Bound bytes/work and define
-cancellation/finalization semantics before treating these methods as
-cancellation-aware.
+hits an item error. The source declares gRPC query/search cancellation tests,
+but the Windows Debug focused CTest target failed with “This test program does
+NOT link in any test case”; those cases are not executed evidence in that
+configuration. No CRUD or batch cancellation tests were found. Bound
+bytes/work and define cancellation/finalization semantics before treating
+these methods as cancellation-aware.
 
-`ThemisDBGrpcServiceFactory` can inject `IQueryEngine` and `IVectorIndex`, and
-`main_server` now constructs a host-owned `QueryEngine` and passes the live
-vector index to the registered `ThemisDBGrpcService`. This closes the provider
-wiring gap for AQL/vector/full-text methods. It does not by itself establish
-principal/tenant/collection authorization or real gRPC E2E execution; those
-checks remain open under the API roadmap and security review. A factory API and
-direct factory tests remain additive construction paths, not runtime
-authorization evidence.
+`ThemisDBGrpcServiceFactory` can inject `IQueryEngine` and `IVectorIndex`.
+`main_server` constructs a host-owned `QueryEngine` adapter and injects it into
+the registered service. It passes an empty `IVectorIndex` shared pointer, so
+the host's `VectorSearch` and `FilteredVectorSearch` methods return
+`UNIMPLEMENTED`; `HybridSearch` can use its sparse AQL path but has no dense
+provider in this composition. When HTTP is enabled, the host also injects its
+`AuthMiddleware`; otherwise it passes null and document calls fail closed.
+Document CRUD/batch methods validate bearer credentials and read/write scopes.
+The query/search RPC implementations do not call `authorizeDocument()` and
+receive no equivalent principal/tenant/collection policy, so wiring the AQL
+provider does not make those operations authorized. Real host/listener E2E,
+query/search authorization and a host-owned vector provider remain open under
+the API roadmap. Direct service tests are not host-composition evidence.
 [server roadmap](../server/ROADMAP.md#in-progress) tracks host AQL authorization
 and end-to-end execution.
 

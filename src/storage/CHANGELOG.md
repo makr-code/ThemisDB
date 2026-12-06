@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-07-19"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-06"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -31,6 +31,13 @@ All notable changes to the storage module are documented here.
 The format is based on Keep a Changelog.
 
 ## [Unreleased]
+
+### Added
+- Added `ITensorStorageBackend::readPrefixSnapshot()` for consistent prefix
+  reads; RocksDB implementations use one point-in-time snapshot and unsupported
+  backends fail closed. The operation currently materializes the full prefix
+  without record/byte limits; tensor adapter consumers track that resource
+  bound separately.
 
 ### Changed
 - WAL writes now use versioned v2 frames with a header CRC checked before lengths and a separately checksummed commit boundary. Legacy v1 frames remain readable, ambiguous full-header v1 tails fail closed without truncation, and rollback after v2 append requires restoring a pre-upgrade WAL/data backup. Focused regression source is added; execution evidence remains pending.

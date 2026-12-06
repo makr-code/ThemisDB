@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <map>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -522,23 +521,26 @@ void validateCommand(const Json& payload) {
 }
 
 [[nodiscard]] Json parseStrictJson(std::string_view text) {
-    std::map<int, std::set<std::string>> keys_by_depth;
+    std::vector<std::set<std::string>> object_keys;
     bool duplicate_key = false;
-    const auto callback = [&keys_by_depth, &duplicate_key](
-                              const int depth,
+    const auto callback = [&object_keys, &duplicate_key](
+                              const int,
                               const Json::parse_event_t event,
                               Json& parsed) {
         switch (event) {
             case Json::parse_event_t::object_start:
-                keys_by_depth[depth].clear();
+                object_keys.emplace_back();
                 break;
             case Json::parse_event_t::key:
-                if (!keys_by_depth[depth].insert(parsed.get<std::string>()).second) {
+                if (object_keys.empty() ||
+                    !object_keys.back().insert(parsed.get<std::string>()).second) {
                     duplicate_key = true;
                 }
                 break;
             case Json::parse_event_t::object_end:
-                keys_by_depth.erase(depth);
+                if (!object_keys.empty()) {
+                    object_keys.pop_back();
+                }
                 break;
             default:
                 break;

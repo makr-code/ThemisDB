@@ -382,10 +382,23 @@ public:
      */
     void start();
 
-    /**
-     * @brief Stop.
-     */
+    /// Controls whether stop() may close the query/storage resources it owns.
+    enum class StorageShutdownPolicy {
+        CloseWhenIdle, ///< Preserve the existing server-owned close behavior.
+        DeferToHost    ///< Leave RocksDB/index teardown to the composition root.
+    };
+
+    /** @brief Stop intake and workers using server-owned storage shutdown. */
     void stop();
+
+    /**
+     * @brief Stop intake and workers with an explicit storage ownership policy.
+     * @param storage_policy Close query/storage resources when idle, or leave
+     *        them open for host-managed teardown.
+     * @note DeferToHost is intended for a composition root that will still
+     *       quiesce other storage consumers before closing the database.
+     */
+    void stop(StorageShutdownPolicy storage_policy);
 
     /**
      * @brief Wait.

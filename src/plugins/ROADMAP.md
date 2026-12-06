@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-03"
+Last Updated: "2026-12-06"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -124,7 +124,12 @@ least-authority execution model and a stable plugin compatibility contract.
   `PluginManager::loadPlugin` but the inspected server bootstrap does not
   discover the manifest first. Coordinate this concrete host case with
   [SVR-EXT-02](../server/ROADMAP.md#in-progress); do not conflate it with the
-  separate `ModuleLoader` route.
+  separate `ModuleLoader` route. The separate `rpc_grpc` artifact is also
+  manifest-loadable, but no in-tree production caller invokes
+  `IRPCPlugin::createServer()` or publishes its services; the built-in
+  `main_server` gRPC service is the distinct `src/api` implementation. Track
+  the RPC host's explicit publication and service-lifetime acceptance in
+  [`RPC-FLOW-04`](../rpc_grpc/ROADMAP.md#in-progress).
 - [?] Approve the required publisher-identity/provenance policy for every load
   path and name its security owner (Target: v2.5.0 Wave 1).
 - [?] Decide the native-plugin isolation and durable audit-retention ownership

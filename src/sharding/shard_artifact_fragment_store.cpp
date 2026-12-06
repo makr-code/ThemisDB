@@ -4,6 +4,7 @@
  */
 #include "sharding/shard_artifact_fragment_store.h"
 
+#include <nlohmann/json.hpp>
 #include <openssl/evp.h>
 
 #include <algorithm>
@@ -21,6 +22,8 @@ constexpr std::string_view kKeyspace = "themis/shard-artifact-fragment/v1/";
 constexpr std::string_view kMetadataSuffix = "/metadata";
 constexpr std::string_view kPayloadSuffix = "/payload";
 constexpr std::string_view kRevokedSuffix = "/revoked";
+constexpr std::string_view kTensorArtifactCatalogPrefix =
+    "themis/tensor-projection-catalog/v1/";
 constexpr std::size_t kMaxIdentifierBytes = 1024;
 constexpr uint64_t kMaxFragmentBytes = 1024ULL * 1024ULL * 1024ULL;
 constexpr std::size_t kMetadataBytes = 4 + sizeof(uint64_t) + 64;
@@ -41,6 +44,55 @@ std::string encodeKeyComponent(std::string_view value) {
         encoded.push_back(hex[byte & 0x0f]);
     }
     return encoded;
+}
+
+std::optional<std::string> decodeKeyComponent(std::string_view value) {
+    if (value.empty() || value.size() % 2 != 0 ||
+        value.size() > kMaxIdentifierBytes * 2) {
+        return std::nullopt;
+    }
+    const auto decode_nibble = [](char ch) -> int {
+        if (ch >= '0' && ch <= '9') {
+            return ch - '0';
+        }
+        if (ch >= 'a' && ch <= 'f') {
+            return ch - 'a' + 10;
+        }
+        return -1;
+    };
+
+    std::string decoded;
+    decoded.reserve(value.size() / 2);
+    for (std::size_t i = 0; i < value.size(); i += 2) {
+        const auto high = decode_nibble(value[i]);
+        const auto low = decode_nibble(value[i + 1]);
+        if (high < 0 || low < 0) {
+            return std::nullopt;
+        }
+        decoded.push_back(static_cast<char>((high << 4) | low));
+    }
+    return decoded;
+}
+
+bool isNonNegativeJsonInteger(const nlohmann::json& value) {
+    if (value.is_number_unsigned()) {
+        return true;
+    }
+    return value.is_number_integer() && value.get<int64_t>() >= 0;
+}
+
+std::string catalogPrefix(
+    std::string_view principal_id,
+    std::string_view tenant_id,
+    std::string_view shard_id) {
+    std::string prefix(kTensorArtifactCatalogPrefix);
+    prefix += encodeKeyComponent(principal_id);
+    prefix.push_back('/');
+    prefix += encodeKeyComponent(tenant_id);
+    prefix.push_back('/');
+    prefix += encodeKeyComponent(shard_id);
+    prefix.push_back('/');
+    return prefix;
 }
 
 std::string sha256Hex(const std::vector<uint8_t>& bytes) {
@@ -163,16 +215,17 @@ ShardArtifactFragmentStore::PutResult ShardArtifactFragmentStore::putBatch(
         }
     }
 
-    std::unordered_map<std::string, std::vector<uint8_t>> unique_extra;
+    std::unordered_map<std::string, ImmutableExtraRecord> unique_extra;
     unique_extra.reserve(extra_records.size());
     for (const auto& record : extra_records) {
         if (record.key.empty() || record.key.size() > kMaxExtraKeyBytes ||
             record.value.size() > kMaxExtraValueBytes) {
             return PutResult::InvalidInput;
         }
-        const auto [it, inserted] =
-            unique_extra.emplace(record.key, record.value);
-        if (!inserted && it->second != record.value) {
+        const auto [it, inserted] = unique_extra.emplace(record.key, record);
+        if (!inserted &&
+            (it->second.value != record.value ||
+             it->second.write_mode != record.write_mode)) {
             return PutResult::Conflict;
         }
     }
@@ -186,6 +239,7 @@ ShardArtifactFragmentStore::PutResult ShardArtifactFragmentStore::putBatch(
         return PutResult::StorageError;
     }
 
+    bool has_new_fragments = false;
     for (const auto& [artifact_id, payload] : unique_fragments) {
         const auto prefix = keyPrefix(principal_id, shard_id, artifact_id);
         const auto metadata_key = prefix + std::string(kMetadataSuffix);
@@ -232,10 +286,12 @@ ShardArtifactFragmentStore::PutResult ShardArtifactFragmentStore::putBatch(
         } else if (existing_payload) {
             transaction->rollback();
             return PutResult::StorageError;
+        } else {
+            has_new_fragments = true;
         }
     }
 
-    for (const auto& [key, value] : unique_extra) {
+    for (const auto& [key, record] : unique_extra) {
         if (!transaction->getForUpdate(key)) {
             transaction->rollback();
             return PutResult::StorageError;
@@ -245,7 +301,16 @@ ShardArtifactFragmentStore::PutResult ShardArtifactFragmentStore::putBatch(
             transaction->rollback();
             return PutResult::StorageError;
         }
-        if (*existing && **existing != value) {
+        if (*existing &&
+            record.write_mode == ImmutableExtraRecord::WriteMode::RequireIdentical &&
+            **existing != record.value) {
+            transaction->rollback();
+            return PutResult::Conflict;
+        }
+        if (!*existing &&
+            record.write_mode ==
+                ImmutableExtraRecord::WriteMode::CreateIfAbsentWithNewFragment &&
+            !has_new_fragments) {
             transaction->rollback();
             return PutResult::Conflict;
         }
@@ -279,7 +344,7 @@ ShardArtifactFragmentStore::PutResult ShardArtifactFragmentStore::putBatch(
             }
         }
     }
-    for (const auto& [key, value] : unique_extra) {
+    for (const auto& [key, record] : unique_extra) {
         const auto existing = transaction->getChecked(key);
         if (!existing) {
             transaction->rollback();
@@ -287,8 +352,13 @@ ShardArtifactFragmentStore::PutResult ShardArtifactFragmentStore::putBatch(
         }
         if (!*existing) {
             stored = true;
-        }
-        if (!transaction->put(key, value)) {
+            if (!transaction->put(key, record.value)) {
+                transaction->rollback();
+                return PutResult::StorageError;
+            }
+        } else if (record.write_mode ==
+                   ImmutableExtraRecord::WriteMode::RequireIdentical &&
+                   !transaction->put(key, record.value)) {
             transaction->rollback();
             return PutResult::StorageError;
         }
@@ -298,6 +368,139 @@ ShardArtifactFragmentStore::PutResult ShardArtifactFragmentStore::putBatch(
         return PutResult::StorageError;
     }
     return stored ? PutResult::Stored : PutResult::Unchanged;
+}
+
+TensorArtifactCatalogPage ShardArtifactFragmentStore::listTensorArtifacts(
+    std::string_view principal_id,
+    std::string_view tenant_id,
+    std::string_view shard_id,
+    uint64_t now_unix_ms,
+    uint64_t max_age_ms,
+    uint32_t page_size,
+    std::string_view after_artifact_id) const {
+    if (!validIdentifier(principal_id) || !validIdentifier(tenant_id) ||
+        !validIdentifier(shard_id) || now_unix_ms == 0 || max_age_ms == 0 ||
+        max_age_ms > kMaxTensorArtifactCatalogAgeMs || page_size == 0 ||
+        page_size > kMaxTensorArtifactCatalogPageSize ||
+        (!after_artifact_id.empty() && !validIdentifier(after_artifact_id))) {
+        throw std::invalid_argument("invalid tensor artifact catalog query");
+    }
+    if (!storage_ || !storage_->isOpen()) {
+        throw std::runtime_error("Tensor artifact catalog database is not open");
+    }
+
+    const auto prefix = catalogPrefix(principal_id, tenant_id, shard_id);
+    auto iterator_result = storage_->prefixIterator(prefix);
+    if (!iterator_result) {
+        throw std::runtime_error("Unable to create tensor artifact catalog iterator: " +
+                                 iterator_result.error().message());
+    }
+    auto iterator = std::move(iterator_result.value());
+    if (!after_artifact_id.empty()) {
+        iterator.Seek(prefix + encodeKeyComponent(after_artifact_id) + "/record");
+    }
+
+    TensorArtifactCatalogPage page;
+    uint32_t scanned = 0;
+    std::string last_scanned_artifact_id;
+    while (iterator.Valid()) {
+        const auto key = iterator.key();
+        if (key.substr(0, prefix.size()) != prefix) {
+            break;
+        }
+        const auto encoded_id = key.substr(prefix.size());
+        constexpr std::string_view kRecordSuffix = "/record";
+        if (encoded_id.size() <= kRecordSuffix.size() ||
+            encoded_id.substr(encoded_id.size() - kRecordSuffix.size()) !=
+                kRecordSuffix) {
+            throw std::runtime_error("Tensor artifact catalog contains an invalid key");
+        }
+        const auto artifact_id = decodeKeyComponent(
+            encoded_id.substr(0, encoded_id.size() - kRecordSuffix.size()));
+        if (!artifact_id || !validIdentifier(*artifact_id)) {
+            throw std::runtime_error("Tensor artifact catalog contains an invalid artifact ID");
+        }
+        if (!after_artifact_id.empty() && *artifact_id <= after_artifact_id) {
+            iterator.Next();
+            continue;
+        }
+        if (scanned == page_size) {
+            page.next_after_artifact_id = std::move(last_scanned_artifact_id);
+            break;
+        }
+
+        nlohmann::json record;
+        uint64_t published_at = 0;
+        try {
+            const auto value = iterator.value();
+            record = nlohmann::json::parse(value.begin(), value.end());
+            if (record.value("format", 0) != 1 ||
+                record.value("principal", std::string{}) != principal_id ||
+                record.value("tenant", std::string{}) != tenant_id ||
+                record.value("shard", std::string{}) != shard_id ||
+                record.value("artifact", std::string{}) != *artifact_id ||
+                !record.contains("published_at_unix_ms") ||
+                !isNonNegativeJsonInteger(record["published_at_unix_ms"])) {
+                throw std::runtime_error(
+                    "Tensor artifact catalog record identity is invalid");
+            }
+            published_at = record["published_at_unix_ms"].get<uint64_t>();
+        } catch (const nlohmann::json::exception& error) {
+            throw std::runtime_error(
+                std::string("Tensor artifact catalog record is corrupt: ") +
+                error.what());
+        }
+        if (published_at == 0 || published_at > now_unix_ms) {
+            throw std::runtime_error("Tensor artifact catalog timestamp is invalid");
+        }
+
+        ++scanned;
+        last_scanned_artifact_id = *artifact_id;
+        if (now_unix_ms - published_at <= max_age_ms &&
+            !isRevoked(principal_id, shard_id, *artifact_id)) {
+            page.entries.push_back(
+                {*artifact_id, std::string(tenant_id), published_at});
+        }
+        iterator.Next();
+    }
+    if (const auto error = iterator.statusMessage(); !error.empty()) {
+        throw std::runtime_error("Tensor artifact catalog scan failed: " + error);
+    }
+    return page;
+}
+
+bool ShardArtifactFragmentStore::isRevoked(
+    std::string_view principal_id,
+    std::string_view shard_id,
+    std::string_view artifact_id) const {
+    if (!validIdentifier(principal_id) || !validIdentifier(shard_id) ||
+        !validIdentifier(artifact_id)) {
+        throw std::invalid_argument("Tensor fragment identifiers must be non-empty and bounded");
+    }
+    if (!storage_ || !storage_->isOpen()) {
+        throw std::runtime_error("Tensor fragment database is not open");
+    }
+
+    const auto revoked_key =
+        keyPrefix(principal_id, shard_id, artifact_id) + std::string(kRevokedSuffix);
+    auto transaction = storage_->beginTransaction(
+        RocksDBWrapper::TransactionIsolationLevel::Snapshot);
+    if (!transaction || !transaction->isActive()) {
+        throw std::runtime_error("Unable to begin tensor fragment revocation read");
+    }
+    const auto revoked = transaction->getChecked(revoked_key);
+    transaction->rollback();
+    if (!revoked) {
+        throw std::runtime_error("Unable to read tensor fragment revocation: " +
+                                 revoked.error().message());
+    }
+    if (!*revoked) {
+        return false;
+    }
+    if (**revoked != std::vector<uint8_t>{'R', 'V', 'K', '1'}) {
+        throw std::runtime_error("Tensor fragment revocation marker is corrupt");
+    }
+    return true;
 }
 
 ShardArtifactFragmentStore::PutResult ShardArtifactFragmentStore::revokeBatch(

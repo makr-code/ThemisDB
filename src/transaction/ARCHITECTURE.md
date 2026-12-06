@@ -12,32 +12,40 @@ Human_Author: "ThemisDB Contributors"
 
 Exact model backend not verifiable from final document text alone.
 
-Source level: 1; SOT domain: module-behavior. Canonical references: `include/transaction/transaction_manager.h`, `include/transaction/distributed_transaction_manager.h`, `include/transaction/lock_manager.h`, `include/transaction/saga.h`, `include/transaction/saga_orchestrator.h`, `include/transaction/distributed_saga.h`, `include/transaction/saga_plugin_bridge.h`, `include/server/saga_api_handler.h`, `include/storage/history_manager.h`, `src/transaction/transaction_manager.cpp`, `src/transaction/distributed_transaction_manager.cpp`, `src/transaction/saga.cpp`, `src/transaction/saga_orchestrator.cpp`, `src/transaction/distributed_saga.cpp`, `src/transaction/saga_plugin_bridge.cpp`, `src/storage/history_manager.cpp`, `src/server/http_server.cpp`, `src/server/saga_api_handler.cpp`, `tests/test_time_travel_queries.cpp`, `tests/test_savepoints.cpp`, `tests/test_mvcc_history.cpp`, `tests/test_distributed_saga.cpp`, `tests/transaction/test_saga_orchestration_hardening.cpp`, and `tests/transaction/test_transaction_finalization.cpp`. Related issue: #7390.
+Source level: 1; SOT domain: module-behavior. Canonical references: `include/transaction/transaction_manager.h`, `include/transaction/crash_recovery_manager.h`, `include/transaction/distributed_transaction_manager.h`, `include/transaction/lock_manager.h`, `include/transaction/saga.h`, `include/transaction/saga_orchestrator.h`, `include/transaction/distributed_saga.h`, `include/transaction/saga_plugin_bridge.h`, `include/server/saga_api_handler.h`, `include/storage/history_manager.h`, `src/transaction/transaction_manager.cpp`, `src/transaction/crash_recovery_manager.cpp`, `src/transaction/distributed_transaction_manager.cpp`, `src/transaction/saga.cpp`, `src/transaction/saga_orchestrator.cpp`, `src/transaction/distributed_saga.cpp`, `src/transaction/saga_plugin_bridge.cpp`, `src/storage/history_manager.cpp`, `src/server/http_server.cpp`, `src/server/saga_api_handler.cpp`, `src/server/transaction_api_handler.cpp`, `tests/test_time_travel_queries.cpp`, `tests/test_savepoints.cpp`, `tests/test_mvcc_history.cpp`, `tests/test_distributed_saga.cpp`, `tests/transaction/test_saga_orchestration_hardening.cpp`, `tests/transaction/test_transaction_finalization.cpp`, and `tests/server/test_api_integration.cpp`. Related issue: #7390.
 
 > **Architecture note:** Verify classes/types/namespaces against current source. Mark unresolved implementation-level claims with `TODO` rather than inferring them.
 
 # Transaction Module - Architecture Guide
 
 **Version:** 1.2
-**Last Updated:** 2026-12-04
+**Last Updated:** 2026-12-06
 **Module Path:** `src/transaction/`
 
-## 1. Overview
+## Kontext
 
 The transaction module provides ACID-oriented lifecycle handling, isolation semantics, distributed coordination, SAGA orchestration, and operational helpers for batching/auditing.
 
-## Provider / consumer boundary
+## Schnittstellen
 
 **Current:** [`TransactionManager`](../../include/transaction/transaction_manager.h)
 provides begin/commit/rollback and entity operations to consumers including
-the gRPC service and single-entity HTTP PUT/DELETE in
-[`EntityApiHandler`](../server/entity_api_handler.cpp). It consumes borrowed
-storage and index collaborators that share the same RocksDB instance. The
-database and collaborators must remain valid for the transaction's lifetime.
-The HTTP handler checks its configured single-tenant boundary, then calls the
-no-tenant `beginTransaction()` overload; this does not add the manager's
-optional tenant key prefix. A local commit, a staged operation failure and
-replica durability are separate outcomes, as explained below.
+the gRPC service, single-entity HTTP PUT/DELETE in
+[`EntityApiHandler`](../server/entity_api_handler.cpp), and the registered
+HTTP lifecycle routes in [`TransactionApiHandler`](../server/transaction_api_handler.cpp).
+`HttpServer` constructs that handler with its shared manager and dispatches
+`/transaction/begin`, `/transaction/commit`, and `/transaction/rollback` to it.
+The begin route can stage optional initial put/delete operations in the same
+manager session before returning its ID; staging failures attempt rollback and
+include the rollback outcome. Commit failures still collapse to HTTP 500 while
+rollback maps typed outcomes, as tracked by the [server roadmap](../server/ROADMAP.md).
+The manager consumes borrowed storage and index collaborators that share the
+same RocksDB instance. The database and collaborators must remain valid for the
+transaction's lifetime. The single-entity HTTP handler checks its configured
+single-tenant boundary, then calls the no-tenant `beginTransaction()` overload;
+this does not add the manager's optional tenant key prefix. A local commit, a
+staged operation failure and replica durability are separate outcomes, as
+explained below.
 [`tests/transaction`](../../tests/transaction/) contains test sources; their
 presence does not establish an execution pass.
 
@@ -117,18 +125,33 @@ handles serialize operations with terminal decisions. Handle-level `commit()`
 and `rollbackOutcome()` delegate to the manager while its lifetime token is
 active; manager destruction waits for delegated calls and attempts cleanup of
 remaining sessions. Only a winning confirmed commit or RocksDB rollback
-increments the matching terminal counter and invokes the best-effort
-recovery-record helper. The bool rollback API remains
-source-compatible but is true only for confirmed cleanup. HTTP aggregate
-operation errors use manager finalization, and the standalone rollback route
+can finalize the manager session. When the optional helper is enabled, its
+confirmed COMMIT/ABORT publication gates terminal counters and session
+retirement. `CrashRecoveryManager` distinguishes a file-open failure before
+output (`RetryableFailure`) from failures after output begins or during
+flush/close/optional sync (`UncertainFailure`); a conflicting terminal record
+is also rejected as non-retryable `UncertainFailure`. On a retryable failure, the
+manager retains the winning intent and confirmed RocksDB outcome; retrying the
+same intent republishes only the recovery record, without repeating storage
+finalization or SAGA compensation. The opposite decision cannot win. An
+uncertain publication is not blindly retried and leaves manager terminal
+counters and session completion unpublished. The bool rollback API
+remains source-compatible but is true only for confirmed cleanup and
+publication when the helper is enabled. This in-memory retry path does not
+establish restart durability or replay. HTTP aggregate operation errors use
+manager finalization, and the standalone rollback route
 maps unknown, completed, competing, and unconfirmed-cleanup outcomes
 separately. An indeterminate commit remains distinct from cleanup: even a
 confirmed RocksDB rollback cannot establish that the commit did not persist, so
 the manager does not publish an abort or retire that session as rolled back.
 Focused live HTTP tests verify confirmed rollback, unknown/repeated IDs,
-aggregate rollback, and a WAL-append fault whose cleanup remains unconfirmed.
-They do not cover the confirmed-cleanup-after-unknown-commit outcome or
-deterministic RocksDB rollback-operation failure.
+aggregate rollback, a WAL-append fault whose cleanup remains unconfirmed, and a
+recovery-log open failure after confirmed rollback. The latter returns HTTP 500
+with `recovery_record_pending`; after restoring the log, retrying the same
+rollback returns 200 and publishes exactly one ABORT record. This is in-process
+TCP/HTTP evidence, not process-crash/restart evidence. The tests do not cover
+the confirmed-cleanup-after-unknown-commit outcome or deterministic RocksDB
+rollback-operation failure.
 
 The value-returning `TransactionManager::begin()` path remains unregistered:
 it does not publish manager terminal counters or recovery records and is not
@@ -234,7 +257,7 @@ restoring database records. It is not the same operation as
 - Distributed coordination paths are durability-aware and recovery-aware.
 - Compensation-based orchestration is a target; current SAGA journal and recovery behavior does not establish replay safety.
 
-## 3. Component Architecture
+## Komponenten
 
 ### 3.1 Key Components
 
@@ -249,24 +272,41 @@ restoring database records. It is not the same operation as
 | `transaction_auditor.cpp` | Transaction audit recording/query surface |
 | `deadlock_predictor.cpp` | Deadlock risk estimation helpers |
 
-### 3.2 Data Flow (Simplified)
+## Datenfluss
 
+```mermaid
+flowchart TD
+    HTTP["HttpServer / TransactionApiHandler"] --> TM["TransactionManager"]
+    ENTITY["EntityApiHandler"] --> TM
+    WIRE["WireProtocolServer"] --> TM
+    GRPC["ThemisDBGrpcService"] -. "optional existing transaction ID" .-> TM
+    TM --> TX["Transaction"]
+    TX --> ROCKS["RocksDB transaction"]
+    TX --> INDEX["SecondaryIndexManager"]
+    TX -. "when configured" .-> HISTORY["HistoryManager"]
+    DIST["DistributedTransactionManager"] --> PARTICIPANTS["Participant callbacks / RPC"]
+    SAGA["SagaOrchestrator"] --> STEPS["Steps and compensations"]
 ```
-Caller
-  -> TransactionManager::beginTransaction(...)
-  -> Transaction operations declared by `TransactionManager::Transaction`
-  -> commit/rollback
 
-Distributed path
-  -> DistributedTransactionManager::beginDistributed(...)
-  -> prepareDistributed(...)
-  -> commitDistributed(...) / abortDistributed(...)
-  -> separately declared recovery helpers (specific recovery guarantees depend on the coordinator)
+Kurzinterpretation: local manager sessions stage storage and index mutations
+through one RocksDB transaction; history is optional. The distributed
+coordinator and SAGA path have separate contracts and do not imply that every
+transport call is enlisted in the same local transaction.
 
-Compensation path
-  -> Saga/SagaOrchestrator executes steps
-  -> on failure: compensation in reverse-safe order
-```
+## Sequenz (kritischer Ablauf)
+
+1. The HTTP handler creates a manager-owned session and returns its numeric ID.
+   Optional initial PUT/DELETE operations are validated before begin and staged
+   in that same session before the response reports it as active.
+2. If a staged operation fails after begin, the handler attempts rollback and
+   reports the typed rollback outcome; malformed initial input is rejected
+   before a session is opened.
+3. The caller submits commit or rollback using the session ID. Rollback maps
+   typed outcomes to distinct HTTP statuses; commit failures still map to HTTP
+   500 and lose the manager's failure distinction, tracked in the
+   [server roadmap](../server/ROADMAP.md).
+4. The host stops ingress and quiesces borrowed-provider users before closing
+   RocksDB; see the [server shutdown contract](../server/ROADMAP.md#process-worker-and-storage-shutdown).
 
 ## 4. Integration Points
 
@@ -357,26 +397,31 @@ the other local levels select RocksDB read-committed behavior. Serializable
 predicate conflicts are an additional manager/`LockManager` check, not a
 storage-wide claim that every read path is predicate-locked.
 The optional `CrashRecoveryManager` writes a separate helper log, not the
-RocksDB WAL. Its lifecycle methods now return checked publication status;
-BEGIN/OPERATION/COMMIT/ABORT failure leaves metrics and in-memory terminal
-state unadvanced. Synchronized writes use `FlushFileBuffers()` on Windows and
-`fsync()` on POSIX. Recovery undo failures and ABORT/CHECKPOINT publication
-failures remain explicit rather than success-shaped. Session lifecycle methods
-write begin/terminal entries but the inspected `src` tree has no caller of its
-`logOperation` method; direct `begin()` is legacy, unregistered, and does not
-write those session records or managed counters. The in-flight scan also cannot
-yet distinguish reused manager IDs within a checkpoint epoch. These source
-observations do not establish that a particular deployment enables the helper
-or eliminates crash-loss; the [roadmap](ROADMAP.md) tracks safe recovery
+RocksDB WAL. Its BEGIN/OPERATION methods return checked bool status; COMMIT and
+ABORT also have result APIs that distinguish pre-output open failure from
+uncertain write/flush/close/optional-sync failure. Successful terminal
+publication gates manager terminal counters and session retirement, and helper
+metrics increment only after confirmed publication. Synchronized writes use
+`FlushFileBuffers()` on Windows and `fsync()` on POSIX. Recovery undo failures
+and ABORT/CHECKPOINT publication failures remain explicit rather than
+success-shaped. Session lifecycle methods write begin/terminal entries but the
+inspected `src` tree has no caller of `logOperation`; direct `begin()` is
+legacy, unregistered, and does not write those session records or managed
+counters. The in-flight scan also cannot yet distinguish reused manager IDs
+within a checkpoint epoch. This optional, in-memory retry behavior does not
+establish helper-log process-restart durability or replay, nor that a
+deployment enables the helper; the [roadmap](ROADMAP.md) tracks safe recovery
 ownership and validation.
-`putEntity` stages an entity before invoking secondary-index maintenance;
-if that maintenance fails, the method returns an error without explicitly
-rolling back the staged work or marking the transaction finished. Callers must
-not assume operation-level rollback on that result. `readEntityJson` uses the
-optional-returning transactional `get`, conflating absence and read failure.
-See [`transaction_manager.cpp`](transaction_manager.cpp) and the
-[storage architecture](../storage/ARCHITECTURE.md); the required contract and
-regressions are tracked in [ROADMAP.md](ROADMAP.md).
+When an error occurs after staging begins, `stageEntityPut` and
+`stageEntityErase` attempt manager-level rollback for storage, history, index,
+and outbox failures and attach a finalization outcome distinguishing confirmed
+rollback from uncertain cleanup. This aborts the whole transaction session,
+not only the current operation; callers must not continue and commit earlier
+staged work after such an error. The required failure-injection and reopen
+coverage is tracked in [ROADMAP.md](ROADMAP.md). `readEntityJson` still uses
+the optional-returning transactional `get`, conflating absence and read
+failure. See [`transaction_manager.cpp`](transaction_manager.cpp) and the
+[storage architecture](../storage/ARCHITECTURE.md).
 
 ### Critical Integration: Transaction ↔ Sharding (2PC Circular)
 **Files:** `src/transaction/distributed_transaction_manager.cpp` ↔ `include/sharding/truetime.h`; `src/sharding/cross_shard_transaction.cpp` ↔ `include/transaction/recoverable_two_phase_coordinator.h`
@@ -395,12 +440,35 @@ regressions are tracked in [ROADMAP.md](ROADMAP.md).
 - Distributed coordinator paths use internal synchronization for shared state.
 - Lock and deadlock helper paths are used to bound contention behavior.
 
-## 8. Security and Reliability Considerations
+## Fehlerpfade und Resilienz
 
 - Invalid transaction transitions are rejected via status/error paths.
 - Distributed coordination uses durability hooks and recovery paths to limit in-doubt exposure.
 - Compensation flows are expected to be idempotent and replay-safe.
 - Timeout and liveness checks are part of runtime guardrails for distributed coordination.
+- Post-staging storage, history, index, or outbox failures trigger an attempt
+  to roll back the entire manager session, with confirmed versus uncertain
+  cleanup reflected in the finalization outcome. This is not a per-operation
+  savepoint; the transaction failure path still requires fault-injection and
+  reopen evidence.
+- A local manager commit is not evidence of replica acknowledgment, and a
+  failed HTTP commit response does not distinguish confirmed rollback from an
+  unknown terminal outcome. See the transaction and server roadmaps.
+
+### Security boundary
+
+- A manager transaction ID identifies a session; it is not an authorization
+  proof. Authentication and operation authorization remain ingress contracts,
+  not guarantees supplied by the transaction manager.
+
+## Nicht-Ziele
+
+- A manager transaction ID is a process-local session handle, not a durable or
+  distributed transaction identifier.
+- A successful local commit does not establish replica durability, and a
+  SAGA compensation flow is not equivalent to an atomic distributed commit.
+- The presence of lifecycle methods in an API or test does not prove that the
+  corresponding remote service is constructed and registered by the host.
 
 ## 8.1 Memory Management & RAII Patterns
 
@@ -455,3 +523,11 @@ TODO: verify the current saga plugin implementation and public C ABI before docu
   - lifecycle and isolation entry points
   - distributed prepare/commit/abort and recovery paths
   - compensation/orchestration and operational utility surfaces
+
+## Verweise
+
+- [Transaction roadmap](ROADMAP.md)
+- [Server architecture](../server/ARCHITECTURE.md) and
+  [server roadmap](../server/ROADMAP.md)
+- [Transaction public headers](../../include/transaction/)
+- [Transaction tests](../../tests/transaction/)

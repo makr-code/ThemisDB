@@ -89,10 +89,26 @@ struct AutoMLQueryUsage {
     std::string immutable_version;
 };
 
+bool hasAstType(const nlohmann::json& node, const char* type) {
+    if (!node.is_object()) {
+        return false;
+    }
+    const auto it = node.find("type");
+    return it != node.end() && it->is_string() && *it == type;
+}
+
 void inspectAutoMLCalls(const nlohmann::json& node, AutoMLQueryUsage& usage) {
     if (node.is_object()) {
-        if (node.value("type", std::string{}) == "function_call") {
-            auto function_name = node.value("name", std::string{});
+        const auto duplicates = node.find("duplicate_keys");
+        if (hasAstType(node, "object_construct") &&
+            duplicates != node.end() && duplicates->is_boolean() &&
+            duplicates->get<bool>()) {
+            usage.valid = false;
+        }
+        if (hasAstType(node, "function_call")) {
+            const auto name = node.find("name");
+            auto function_name = name != node.end() && name->is_string()
+                ? name->get<std::string>() : std::string{};
             std::transform(function_name.begin(), function_name.end(),
                 function_name.begin(), [](unsigned char ch) {
                     return static_cast<char>(std::toupper(ch));
@@ -103,12 +119,10 @@ void inspectAutoMLCalls(const nlohmann::json& node, AutoMLQueryUsage& usage) {
                 const auto arguments = node.find("arguments");
                 if (arguments == node.end() || !arguments->is_array() ||
                     arguments->size() != 3 ||
-                    !(*arguments)[0].is_object() ||
-                    (*arguments)[0].value("type", std::string{}) != "literal" ||
+                    !hasAstType((*arguments)[0], "literal") ||
                     !(*arguments)[0].contains("value") ||
                     !(*arguments)[0]["value"].is_string() ||
-                    !(*arguments)[1].is_object() ||
-                    (*arguments)[1].value("type", std::string{}) != "literal" ||
+                    !hasAstType((*arguments)[1], "literal") ||
                     !(*arguments)[1].contains("value") ||
                     !(*arguments)[1]["value"].is_string()) {
                     usage.valid = false;
@@ -1193,7 +1207,7 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                 return makeErrorResponse(http::status::bad_request,
                     "AUTOML_PREDICT is supported only in LET expressions with literal "
                     "model_id and immutable_version values, and all calls must pin the "
-                    "same artifact", req);
+                    "same artifact; LET object literals must not have duplicate keys", req);
             }
             if ((*parse_result)->for_nodes.size() != 1) {
                 span.setStatus(false, "AQL AutoML inference requires one FOR collection");
@@ -1333,7 +1347,7 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                                 "AUTOML_PREDICT features must contain only numbers");
                         }
                     }
-                    return inference_model->predictOne(point);
+                    return inference_model->predictOneStrict(point);
                 };
         }
 

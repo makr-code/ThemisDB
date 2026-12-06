@@ -288,6 +288,25 @@ public:
     [[nodiscard]] std::vector<std::pair<std::string, std::string>>
         listAdapters() const;
 
+    /**
+     * @brief Load and validate every adapter for this tenant from one storage snapshot.
+     * @return Valid descriptors in ascending storage-key order. An empty
+     *         vector means that no adapter keys existed in the snapshot.
+     * @throws std::runtime_error if the backend cannot provide an atomic
+     *         prefix snapshot, a key is malformed, a listed record is empty,
+     *         or any record cannot be decoded and validated as a tensor train.
+     * @throws std::bad_alloc if snapshot or decoded adapter data cannot be
+     *         allocated.
+     * @note Both key enumeration and serialized record bytes are obtained
+     *       from one backend point-in-time view. The method does not use the
+     *       injectable per-record loader and does not fall back to separate
+     *       list/load calls. Tenant scoping is enforced by the repository's
+     *       fixed namespace. The returned view is not a backend revision
+     *       identifier and makes no claim about source_snapshot_id labels.
+     */
+    [[nodiscard]] std::vector<GgmlCoreDescriptor>
+        loadAdaptersSnapshot() const;
+
     // ─── Fingerprint Graph Integration (Phase 4 prep) ────────────────────────
 
     /**

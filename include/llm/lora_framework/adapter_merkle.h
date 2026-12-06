@@ -29,6 +29,8 @@ class AdapterMerkle final {
 public:
     using Digest = std::array<std::byte, 32>;
     static constexpr std::size_t kChunkBytes = 1024U * 1024U;
+    static constexpr std::size_t kMaxProofLeaves = 65536U;
+    static constexpr std::size_t kMaxProofRange = 256U;
 
     /**
      * @brief Inclusion proof with exact leaf identity and sibling path.
@@ -50,6 +52,28 @@ public:
         std::uint64_t leaf_count{0};
         std::optional<Proof> proof;
     };
+
+    /** @brief Root and ordered proofs for a contiguous leaf range. */
+    struct RangeResult final {
+        /** @brief Root of all input leaves. */
+        Digest root{};
+        /** @brief Inclusion proofs ordered by selected leaf index. */
+        std::vector<Proof> proofs;
+    };
+
+    /**
+     * @brief Build proofs from already domain-separated leaf hashes.
+     * @param leaves Ordered leaf hashes, consumed by value and reduced in place.
+     * @param first Zero-based first selected leaf.
+     * @param count Number of selected leaves, 1–256.
+     * @return Root and one ordered proof per selected leaf.
+     * @throws std::invalid_argument for empty/over 65536 leaves or invalid range.
+     * @throws std::runtime_error if the SHA-256 provider fails.
+     * @note Hashes alone do not authenticate their source; the caller must
+     *       bind the returned root to independently validated metadata.
+     */
+    [[nodiscard]] static RangeResult buildRangeProofs(
+        std::vector<Digest> leaves, std::uint64_t first, std::uint64_t count);
 
     /**
      * @brief Incrementally builds a root and optionally a proof for one leaf.

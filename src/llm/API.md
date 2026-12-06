@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-06"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -29,6 +29,22 @@ The canonical public interfaces are defined in:
 - `include/llm/model_router.h`
 - `include/llm/prompt_policy.h`
 - `include/llm/llm_plugin_manager.h`
+
+### Local adapter CAS range reads
+
+`AdapterBlobStore::fetchRangeToSink()` checks the exact expected blob size,
+SHA-256, chunk count and Merkle root before emitting an ordered range of 1–256
+chunks. It scans the complete file once per call, builds proofs from at most
+65,536 leaf hashes, and rereads and verifies each chunk before its callback.
+Callbacks receive borrowed data without store locks; later failures can leave a
+partially delivered range. A caller-supplied stop token and monotonic deadline
+are checked cooperatively between scan/delivery chunks and after proof
+construction and callbacks; lock waits, I/O, proof construction and callbacks
+cannot be interrupted. Callers must enforce hard RPC deadlines, discard
+incomplete streams and establish metadata authenticity and reader authorization
+separately. The file remains open during callbacks and concurrent GC may fail
+on Windows. External CAS mutation is unsupported. This local API does not
+implement or enable a blob RPC.
 
 ### Vision encoder construction
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-05-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-06"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -26,6 +26,11 @@ The format is based on Keep a Changelog.
 ## [Unreleased]
 
 ### Added
+- Added `ITensorStorageBackend::readPrefixSnapshot()` and
+  `AdapterRepository::loadAdaptersSnapshot()` for consistent tenant-scoped
+  adapter reads; the opt-in projection publisher uses this provider. The
+  current API materializes the complete tenant snapshot without byte/record
+  limits, so large tenants remain a tracked memory-bound risk.
 - Dream-Mode manifest finalization with canonical-schema validation, mandatory
   decision/rationale/approval references, stored-evidence consistency checks,
   and fail-closed audit rejection (#6850). This does not activate production

@@ -314,6 +314,13 @@ roadmap until executed host evidence exists.
   are reversed, yet completion can be reported. Timestamp lookup calls the
   feed's default list operation, which returns at most 100 events. These are
   source-derived risks, not evidence that a deployment ran a restore.
+  `previewRestore()` counts and estimates the entire event range before its
+  table filter and does not apply `max_events_to_replay`, so the preview can
+  overstate selected work and cannot describe capped replay. During replay, a
+  nonempty table filter skips keys only when they contain `:`; nonconforming
+  keys are still applied, while preview omits them from its affected-table/key
+  sample. Preserve this distinction in the acceptance cases rather than
+  treating preview fields as a validated execution plan.
   Define a supported set of captured mutations, exact before-images and key
   encoding, consistent backup/checkpoint, feed retention and fencing,
   transactional or recoverable replay including indexes, interruption and
@@ -327,7 +334,11 @@ roadmap until executed host evidence exists.
   writers and process interruption/reopen. Verify an actual recoverable
   backup, not merely a tag. Existing `tests/test_pitr_manager*.cpp` use
   fixed recursively removed temporary directories and include event-only
-  fixtures; establish isolated paths and registration before execution.
+  fixtures. They are root-level aggregate tests, which modular builds skip;
+  the dedicated comprehensive-test CMake block points to the absent
+  `tests/pitr/test_pitr_manager_comprehensive.cpp` path. Establish isolated
+  paths and profile-appropriate registration before execution; manager tests
+  do not prove the HTTP request/authorization boundary.
 - [ ] **P0: Preserve RocksDB failure identity across the storage boundary**
   (Target: v2.5.0). `RocksDBWrapper::get` returns no value for both NotFound
   and backend errors; `StorageEngine::get` turns either into not-found, and
@@ -461,15 +472,22 @@ roadmap until executed host evidence exists.
   storage outcome the manager releases its RocksDB transaction handle, while
   unresolved active sessions retain it for retry; `HttpServer::stop()` defers
   query-resource/RocksDB shutdown when such sessions remain. The focused
-  finalization and live-HTTP CTest targets passed (14 and four tests,
-  respectively). This does not define close ordering for arbitrary
+  finalization and live-HTTP CTest targets passed (14 transaction tests and
+  seven selected HTTP tests in the latest run). This does not define close ordering for arbitrary
   `TransactionWrapper` users or verify concurrent close/new-transaction,
   sanitizer, prepared-rollback fault, or process-crash scenarios; keep this
   P0 item open.
-  The process host currently calls `db->close()` before destroying its HTTP
-  server and manager, so an active transaction guard can block close before
-  manager cleanup is reached. Manager destruction alone also cannot guarantee
-  release of external or direct transaction handles. Establish bounded,
+  The process host now releases its HTTP server and manager before its explicit
+  `db->close()`, retaining the indexes through manager cleanup. An isolated
+  live-HTTP test passed for a normal active session, including an ABORT record
+  and absent data after reopen. The opt-in Windows process check
+  `benchmarks/core_http_restart.py --active-transaction-at-first-stop`
+  staged an entity through HTTP, verified its absence before shutdown and after
+  graceful restart, and read separately committed entities after reopening the
+  same database. It is not a registered process test and does not inspect
+  recovery records or failed cleanup.
+  Manager destruction alone cannot guarantee release of external or direct
+  transaction handles, and unconfirmed cleanup remains unresolved. Establish bounded,
   observable failure and ownership-safe cleanup before claiming process
   shutdown safety; see [SVR-LIFE-01](../server/ROADMAP.md#process-worker-and-storage-shutdown).
   Progress on 2026-12-05: `test_api_grpc_batch_transaction_api_FocusedTests`

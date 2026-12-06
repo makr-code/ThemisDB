@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-01"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-06"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -36,6 +36,15 @@ Human_Author: "ThemisDB Team"
   availability exceptions can escape its optional-return API. See
   [`META-CONTRACT-04`](../../src/metadata/ROADMAP.md#meta-contract-04-distributed-catalog-consumer-and-failure-contract)
   and [`SH-META-ROUTER-01`](../../src/sharding/ROADMAP.md#metadata-shard-router-registry-safety).
+- `HttpServer` loads `SchemaConstraints` and injects it into
+  `SchemaApiHandler` and `SchemaConsistencyChecker`. The batch-validation
+  endpoint calls `enforce()` on submitted rows but does not persist them;
+  `EntityApiHandler`'s write path does not call `enforce()`. Keep this explicit
+  validation API distinct from DML enforcement, which remains tracked by
+  [`META-CONTRACT-03`](../../src/metadata/ROADMAP.md#meta-contract-03-descriptor-authority-and-write-enforcement).
+- The `SchemaConstraints::applyDefaults` helper has no production caller in
+  the inspected `src/` tree; its existence does not imply defaults are applied
+  by the entity writer.
 
 ## Keyspace discovery
 

@@ -21,12 +21,15 @@
 #include "sharding/prometheus_metrics.h"
 #include "utils/logger.h"
 #include "utils/file_utils.h"
+#include <openssl/evp.h>
 #include <thread>
+#include <array>
 #include <chrono>
 #include <limits>
 #include <optional>
 #include <stdexcept>
 #include <algorithm>
+#include <string_view>
 #include "sharding/shard_transfer_store.h"
 
 // gRPC support for multi-node deployments
@@ -57,6 +60,30 @@ static constexpr int kMaxRetryDelayMs = 5000;
 
 #if THEMIS_HAS_SHARD_GRPC
 namespace {
+void configureShardRpcChannelArguments(
+    grpc::ChannelArguments& args,
+    const ShardRPCClient::Config& config,
+    bool manifest_state) {
+    if (!config.expected_peer_identity_value.empty()) {
+        if (config.expected_peer_identity_property !=
+            "x509_subject_alternative_name") {
+            throw std::runtime_error(
+                "Raft peer TLS identity must use the X.509 subject alternative name");
+        }
+        args.SetSslTargetNameOverride(config.expected_peer_identity_value);
+    }
+
+    args.SetInt(GRPC_ARG_KEEPALIVE_TIME_MS, 30000);
+    args.SetInt(GRPC_ARG_KEEPALIVE_TIMEOUT_MS, 10000);
+    args.SetInt(GRPC_ARG_KEEPALIVE_PERMIT_WITHOUT_CALLS, 1);
+    args.SetInt(GRPC_ARG_HTTP2_MAX_PINGS_WITHOUT_DATA, 0);
+    args.SetInt(GRPC_ARG_MAX_RECONNECT_BACKOFF_MS, 10000);
+    args.SetInt(GRPC_ARG_INITIAL_RECONNECT_BACKOFF_MS, 1000);
+    if (manifest_state) {
+        args.SetInt(GRPC_ARG_MAX_RECEIVE_MESSAGE_LENGTH, 17 * 1024 * 1024);
+    }
+}
+
 void setTransferDeadline(grpc::ClientContext& context, const ShardRPCClient::Config& config) {
     if (!config.enable_mtls || !config.tls_verify_server || config.allow_insecure ||
         config.timeout_ms <= 0) {
@@ -119,6 +146,69 @@ bool isLowercaseSha256(const std::string& digest) {
            });
 }
 
+bool isNonNegativeJsonInteger(const nlohmann::json& value) {
+    if (value.is_number_unsigned()) {
+        return true;
+    }
+    return value.is_number_integer() && value.get<int64_t>() >= 0;
+}
+
+std::string sha256Hex(std::string_view bytes) {
+    std::array<unsigned char, 32> digest{};
+    unsigned int digest_size = 0;
+    if (EVP_Digest(bytes.data(), bytes.size(), digest.data(), &digest_size,
+                   EVP_sha256(), nullptr) != 1 ||
+        digest_size != digest.size()) {
+        throw std::runtime_error("SHA-256 provider failed");
+    }
+    constexpr char hex[] = "0123456789abcdef";
+    std::string result;
+    result.reserve(digest.size() * 2);
+    for (const auto byte : digest) {
+        result.push_back(hex[byte >> 4]);
+        result.push_back(hex[byte & 0x0f]);
+    }
+    return result;
+}
+
+void validateLoRAManifestStateTransport(
+    const ShardRPCClient::Config& config,
+    const std::string& expected_peer_node_id,
+    const std::string& shard_id,
+    uint32_t timeout_ms) {
+    if (config.endpoint.empty() || expected_peer_node_id.empty() ||
+        config.expected_peer_node_id != expected_peer_node_id ||
+        config.local_node_id.empty() || shard_id.empty() ||
+        shard_id.size() > 256 || timeout_ms == 0 || timeout_ms > 5000) {
+        throw std::runtime_error(
+            "LoRA manifest-state RPC has invalid identity or deadline bounds");
+    }
+    if (!config.enable_mtls || !config.tls_verify_server ||
+        config.allow_insecure || config.timeout_ms <= 0 ||
+        config.expected_peer_identity_property !=
+            "x509_subject_alternative_name" ||
+        config.expected_peer_identity_value.empty()) {
+        throw std::runtime_error(
+            "LoRA manifest-state RPC requires verified mTLS and an explicit peer SAN");
+    }
+}
+
+void setLoRAManifestStateDeadline(grpc::ClientContext& context,
+                                  const ShardRPCClient::Config& config,
+                                  uint32_t timeout_ms) {
+    const auto effective_timeout =
+        std::min({timeout_ms, static_cast<uint32_t>(config.timeout_ms), 5000U});
+    context.set_deadline(std::chrono::system_clock::now() +
+                         std::chrono::milliseconds(effective_timeout));
+}
+
+void requireLoRAManifestStateStatus(const grpc::Status& status) {
+    if (!status.ok()) {
+        throw std::runtime_error("LoRA manifest-state RPC failed: " +
+                                 status.error_message());
+    }
+}
+
 void validateTensorFragmentTransport(
     const ShardRPCClient::Config& config,
     const std::string& expected_peer_node_id,
@@ -164,6 +254,37 @@ void requireTensorFragmentStatus(const grpc::Status& status) {
                                  status.error_message());
     }
 }
+
+void validateTensorArtifactCatalogTransport(
+    const ShardRPCClient::Config& config,
+    const std::string& expected_peer_node_id,
+    const std::string& shard_id,
+    const std::string& tenant_id,
+    uint64_t max_age_ms,
+    uint32_t page_size,
+    const std::string& after_artifact_id,
+    uint32_t timeout_ms,
+    const std::string& correlation_id) {
+    if (config.endpoint.empty() || config.local_node_id.empty() ||
+        expected_peer_node_id.empty() ||
+        config.expected_peer_node_id != expected_peer_node_id ||
+        shard_id.empty() || tenant_id.empty() ||
+        max_age_ms == 0 || max_age_ms > kMaxTensorArtifactCatalogAgeMs ||
+        page_size == 0 || page_size > kMaxTensorArtifactCatalogPageSize ||
+        after_artifact_id.size() > 1024 || timeout_ms == 0 ||
+        timeout_ms > 30000 || correlation_id.size() > 256) {
+        throw std::invalid_argument(
+            "Tensor artifact catalog RPC has invalid identity or resource bounds");
+    }
+    if (!config.enable_mtls || !config.tls_verify_server || config.allow_insecure ||
+        config.timeout_ms <= 0 ||
+        config.expected_peer_identity_property !=
+            "x509_subject_alternative_name" ||
+        config.expected_peer_identity_value.empty()) {
+        throw std::runtime_error(
+            "Tensor artifact catalog RPC requires verified mTLS and an explicit peer SAN");
+    }
+}
 } // namespace
 #endif
 
@@ -178,6 +299,9 @@ struct ShardRPCClient::Impl {
 #if THEMIS_HAS_SHARD_GRPC
     std::shared_ptr<grpc::Channel> channel;
     std::unique_ptr<themis::sharding::proto::ShardService::Stub> stub;
+    std::shared_ptr<grpc::Channel> manifest_state_channel;
+    std::unique_ptr<themis::sharding::proto::ShardService::Stub>
+        manifest_state_stub;
 #endif
 
     void recordMetrics(const std::string& method,
@@ -300,26 +424,9 @@ struct ShardRPCClient::Impl {
      * @details Calls: SetInt(), empty(), themis::utils::readFileContents(), THEMIS_INFO(), grpc::SslCredentials(), THEMIS_WARN(), what(), grpc::InsecureChannelCredentials().
      */
     void initializeGrpcChannel() {
-        // Configure channel arguments for keepalive and reliability
         grpc::ChannelArguments args;
-        if (!config.expected_peer_identity_value.empty()) {
-            if (config.expected_peer_identity_property != "x509_subject_alternative_name") {
-                throw std::runtime_error(
-                    "Raft peer TLS identity must use the X.509 subject alternative name");
-            }
-            args.SetSslTargetNameOverride(config.expected_peer_identity_value);
-        }
-        
-        // Keepalive settings
-        args.SetInt(GRPC_ARG_KEEPALIVE_TIME_MS, 30000);  // 30 seconds
-        args.SetInt(GRPC_ARG_KEEPALIVE_TIMEOUT_MS, 10000);  // 10 seconds
-        args.SetInt(GRPC_ARG_KEEPALIVE_PERMIT_WITHOUT_CALLS, 1);
-        args.SetInt(GRPC_ARG_HTTP2_MAX_PINGS_WITHOUT_DATA, 0);
-        
-        // Connection settings
-        args.SetInt(GRPC_ARG_MAX_RECONNECT_BACKOFF_MS, 10000);  // 10 seconds max
-        args.SetInt(GRPC_ARG_INITIAL_RECONNECT_BACKOFF_MS, 1000);  // 1 second initial
-        
+        configureShardRpcChannelArguments(args, config, false);
+
         // Create channel with appropriate credentials
         std::shared_ptr<grpc::ChannelCredentials> credentials;
         const bool production_mode = themis::core::ProductionMode::isEnabled();
@@ -327,18 +434,18 @@ struct ShardRPCClient::Impl {
             throw std::runtime_error(
                 "ShardRPCClient: production mode requires mTLS with server certificate verification");
         }
-        
+
         if (config.enable_mtls) {
             // Certificate failures may use an explicit insecure override only outside production.
             try {
                 grpc::SslCredentialsOptions ssl_opts;
-                
+
                 // Load CA certificate for server verification
                 if (!config.tls_ca_cert_path.empty()) {
                     ssl_opts.pem_root_certs = themis::utils::readFileContents(config.tls_ca_cert_path);
                     THEMIS_INFO("Loaded CA certificate from: {}", config.tls_ca_cert_path);
                 }
-                
+
                 // Load client certificate and private key for mutual authentication
                 if (!config.tls_cert_path.empty() && !config.tls_key_path.empty()) {
                     ssl_opts.pem_cert_chain = themis::utils::readFileContents(config.tls_cert_path);
@@ -358,19 +465,19 @@ struct ShardRPCClient::Impl {
                     throw std::runtime_error(
                         "ShardRPCClient: mTLS PEM data is invalid or mismatched");
                 }
-                
+
                 credentials = grpc::SslCredentials(ssl_opts);
                 if (!credentials) {
                     throw std::runtime_error(
                         "ShardRPCClient: gRPC rejected the configured TLS credentials");
                 }
-                THEMIS_INFO("mTLS enabled for shard RPC communication (server verification: {})", 
+                THEMIS_INFO("mTLS enabled for shard RPC communication (server verification: {})",
                            config.tls_verify_server);
-                
+
                 if (!config.tls_verify_server) {
                     THEMIS_WARN("Server certificate verification is disabled. This is insecure and should only be used in development/testing.");
                 }
-                
+
             } catch (const std::exception& e) {
                 if (config.allow_insecure && !production_mode) {
                     THEMIS_WARN("[SECURITY] ShardRPCClient: mTLS material is incomplete; using explicit local/test insecure override for {} ({})", config.endpoint, e.what());
@@ -387,19 +494,26 @@ struct ShardRPCClient::Impl {
                 throw std::runtime_error(
                     "ShardRPCClient: mTLS must be enabled in production mode");
             }
-
             THEMIS_WARN("ShardRPCClient: insecure transport enabled for {} outside production mode", config.endpoint);
             credentials = grpc::InsecureChannelCredentials();
         }
-        
+
         channel = grpc::CreateCustomChannel(
             config.endpoint,
             credentials,
             args
         );
-        
+
         stub = themis::sharding::proto::ShardService::NewStub(channel);
-        
+        grpc::ChannelArguments manifest_state_args;
+        configureShardRpcChannelArguments(
+            manifest_state_args, config, true);
+        manifest_state_channel = grpc::CreateCustomChannel(
+            config.endpoint, credentials, manifest_state_args);
+        manifest_state_stub =
+            themis::sharding::proto::ShardService::NewStub(
+                manifest_state_channel);
+
         THEMIS_INFO("gRPC channel initialized for endpoint: {}", config.endpoint);
     }
     
@@ -1120,6 +1234,247 @@ TensorFragmentPayload ShardRPCClient::fetchTensorFragment(
     (void)correlation_id;
     throw std::runtime_error(
         "Tensor fragment gRPC is not available in this build");
+#endif
+}
+
+TensorArtifactCatalogPage ShardRPCClient::listTensorArtifacts(
+    const std::string& expected_peer_node_id,
+    const std::string& shard_id,
+    const std::string& tenant_id,
+    uint64_t max_age_ms,
+    uint32_t page_size,
+    const std::string& after_artifact_id,
+    uint32_t timeout_ms,
+    const std::string& correlation_id) {
+#if THEMIS_HAS_SHARD_GRPC
+    validateTensorArtifactCatalogTransport(
+        impl_->config, expected_peer_node_id, shard_id, tenant_id, max_age_ms,
+        page_size, after_artifact_id, timeout_ms, correlation_id);
+    if (!impl_->stub) {
+        throw std::runtime_error(
+            "Tensor artifact catalog query requires a gRPC transport");
+    }
+    if (impl_->config.enable_circuit_breaker &&
+        !impl_->circuit_breaker.allowRequest()) {
+        impl_->recordMetrics("ListTensorArtifacts", "circuit_open", 0);
+        throw std::runtime_error(
+            "Tensor artifact catalog RPC circuit breaker is open");
+    }
+
+    const auto started = std::chrono::steady_clock::now();
+    try {
+        proto::ListTensorArtifactsRequest request;
+        request.set_shard_id(shard_id);
+        request.set_max_age_ms(max_age_ms);
+        request.set_page_size(page_size);
+        request.set_after_artifact_id(after_artifact_id);
+        request.set_correlation_id(correlation_id);
+
+        proto::ListTensorArtifactsResponse response;
+        grpc::ClientContext context;
+        setTensorFragmentDeadline(context, impl_->config, timeout_ms);
+        const auto status =
+            impl_->stub->ListTensorArtifacts(&context, request, &response);
+        requireTensorFragmentStatus(status);
+
+        const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        if (now_ms <= 0 || response.shard_id() != shard_id ||
+            response.correlation_id() != correlation_id ||
+            static_cast<uint32_t>(response.entries_size()) > page_size ||
+            response.next_after_artifact_id().size() > 1024 ||
+            (!response.next_after_artifact_id().empty() &&
+             response.next_after_artifact_id() <= after_artifact_id)) {
+            throw std::runtime_error(
+                "Tensor artifact catalog response metadata is invalid");
+        }
+
+        TensorArtifactCatalogPage page;
+        page.next_after_artifact_id = response.next_after_artifact_id();
+        std::string previous = after_artifact_id;
+        page.entries.reserve(static_cast<std::size_t>(response.entries_size()));
+        for (const auto& entry : response.entries()) {
+            if (entry.artifact_id().empty() || entry.artifact_id().size() > 1024 ||
+                entry.artifact_id() <= previous || entry.tenant_id() != tenant_id ||
+                entry.published_at_unix_ms() == 0 ||
+                entry.published_at_unix_ms() > static_cast<uint64_t>(now_ms) ||
+                static_cast<uint64_t>(now_ms) - entry.published_at_unix_ms() >
+                    max_age_ms) {
+                throw std::runtime_error(
+                    "Tensor artifact catalog response contains invalid or stale metadata");
+            }
+            page.entries.push_back({
+                entry.artifact_id(), entry.tenant_id(),
+                entry.published_at_unix_ms()});
+            previous = entry.artifact_id();
+        }
+        if (!page.next_after_artifact_id.empty() &&
+            !page.entries.empty() &&
+            page.next_after_artifact_id < page.entries.back().artifact_id) {
+            throw std::runtime_error(
+                "Tensor artifact catalog response cursor regressed");
+        }
+
+        if (impl_->config.enable_circuit_breaker) {
+            impl_->circuit_breaker.recordSuccess();
+        }
+        const auto latency_us = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - started)
+                .count());
+        impl_->recordMetrics("ListTensorArtifacts", "success", latency_us);
+        return page;
+    } catch (...) {
+        if (impl_->config.enable_circuit_breaker) {
+            impl_->circuit_breaker.recordFailure();
+        }
+        const auto latency_us = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - started)
+                .count());
+        impl_->recordMetrics("ListTensorArtifacts", "error", latency_us);
+        throw;
+    }
+#else
+    (void)expected_peer_node_id;
+    (void)shard_id;
+    (void)tenant_id;
+    (void)max_age_ms;
+    (void)page_size;
+    (void)after_artifact_id;
+    (void)timeout_ms;
+    (void)correlation_id;
+    throw std::runtime_error(
+        "Tensor artifact catalog gRPC is not available in this build");
+#endif
+}
+
+LoRAManifestState ShardRPCClient::getLoRAManifestState(
+    const std::string& expected_peer_node_id,
+    const std::string& shard_id,
+    uint32_t timeout_ms) {
+#if THEMIS_HAS_SHARD_GRPC
+    validateLoRAManifestStateTransport(
+        impl_->config, expected_peer_node_id, shard_id, timeout_ms);
+    if (!impl_->manifest_state_stub) {
+        throw std::runtime_error(
+            "LoRA manifest-state read requires a gRPC transport");
+    }
+    if (impl_->config.enable_circuit_breaker &&
+        !impl_->circuit_breaker.allowRequest()) {
+        impl_->recordMetrics("GetLoRAManifestState", "circuit_open", 0);
+        throw std::runtime_error(
+            "LoRA manifest-state RPC circuit breaker is open");
+    }
+
+    const auto started = std::chrono::steady_clock::now();
+    try {
+        proto::GetLoRAManifestStateRequest request;
+        request.set_shard_id(shard_id);
+        proto::GetLoRAManifestStateResponse response;
+        grpc::ClientContext context;
+        setLoRAManifestStateDeadline(context, impl_->config, timeout_ms);
+        const auto status =
+            impl_->manifest_state_stub->GetLoRAManifestState(
+                &context, request, &response);
+        requireLoRAManifestStateStatus(status);
+
+        constexpr std::size_t kMaxManifestProjectionBytes =
+            16U * 1024U * 1024U;
+        const auto& canonical_projection = response.canonical_projection();
+        if (response.shard_id() != shard_id ||
+            canonical_projection.empty() ||
+            canonical_projection.size() > kMaxManifestProjectionBytes ||
+            !isLowercaseSha256(response.projection_sha256()) ||
+            sha256Hex(canonical_projection) != response.projection_sha256()) {
+            throw std::runtime_error(
+                "LoRA manifest-state response identity, size, or digest is invalid");
+        }
+
+        nlohmann::json projection;
+        try {
+            projection = nlohmann::json::parse(canonical_projection);
+        } catch (const std::exception&) {
+            throw std::runtime_error(
+                "LoRA manifest-state response projection is not valid JSON");
+        }
+        if (!projection.is_object() ||
+            projection.dump() != canonical_projection ||
+            !projection.contains("schema") ||
+            !projection["schema"].is_string() ||
+            projection["schema"].get<std::string>() !=
+                "themisdb.lora.manifest-projection.v1" ||
+            !projection.contains("shard_id") ||
+            !projection["shard_id"].is_string() ||
+            projection["shard_id"].get<std::string>() != shard_id ||
+            !projection.contains("bootstrap_config_sha256") ||
+            !projection["bootstrap_config_sha256"].is_string() ||
+            !isLowercaseSha256(
+                projection["bootstrap_config_sha256"].get<std::string>()) ||
+            !projection.contains("cursor") ||
+            !projection["cursor"].is_object() ||
+            !projection["cursor"].contains("index") ||
+            !isNonNegativeJsonInteger(projection["cursor"]["index"]) ||
+            !projection["cursor"].contains("term") ||
+            !isNonNegativeJsonInteger(projection["cursor"]["term"]) ||
+            projection["cursor"]["index"].get<uint64_t>() !=
+                response.cursor_index() ||
+            projection["cursor"]["term"].get<uint64_t>() !=
+                response.cursor_term() ||
+            !projection["cursor"].contains("command_sha256") ||
+            !projection["cursor"]["command_sha256"].is_string() ||
+            (response.cursor_index() == 0
+                 ? !projection["cursor"]["command_sha256"]
+                        .get<std::string>()
+                        .empty()
+                 : !isLowercaseSha256(
+                       projection["cursor"]["command_sha256"]
+                           .get<std::string>())) ||
+            !projection.contains("aliases") ||
+            !projection["aliases"].is_object() ||
+            !projection.contains("dedup") ||
+            !projection["dedup"].is_object() ||
+            !projection.contains("outcomes") ||
+            !projection["outcomes"].is_array() ||
+            ((response.cursor_index() == 0) !=
+             (response.cursor_term() == 0))) {
+            throw std::runtime_error(
+                "LoRA manifest-state response projection shape or cursor is invalid");
+        }
+
+        LoRAManifestState result;
+        result.shard_id = response.shard_id();
+        result.cursor_index = response.cursor_index();
+        result.cursor_term = response.cursor_term();
+        result.canonical_projection = canonical_projection;
+        result.projection_sha256 = response.projection_sha256();
+
+        if (impl_->config.enable_circuit_breaker) {
+            impl_->circuit_breaker.recordSuccess();
+        }
+        const auto latency_us = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - started)
+                .count());
+        impl_->recordMetrics("GetLoRAManifestState", "success", latency_us);
+        return result;
+    } catch (...) {
+        if (impl_->config.enable_circuit_breaker) {
+            impl_->circuit_breaker.recordFailure();
+        }
+        const auto latency_us = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - started)
+                .count());
+        impl_->recordMetrics("GetLoRAManifestState", "error", latency_us);
+        throw;
+    }
+#else
+    (void)expected_peer_node_id;
+    (void)shard_id;
+    (void)timeout_ms;
+    throw std::runtime_error(
+        "LoRA manifest-state gRPC is not available in this build");
 #endif
 }
 

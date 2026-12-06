@@ -246,6 +246,143 @@ TEST_F(TransactionFinalizationTest, BeginRejectsUnpublishedRecoveryRecord) {
     EXPECT_EQ(manager_->getStats().total_begun, 0u);
 }
 
+TEST_F(TransactionFinalizationTest, RecoveryPublicationClassifiesOpenFailureAsRetryable) {
+    auto wal_directory = test_dir_ / "recovery-open-failure-is-directory";
+    ASSERT_TRUE(std::filesystem::create_directory(wal_directory));
+    transaction::CrashRecoveryManager recovery(
+        wal_directory.string(), false);
+
+    EXPECT_EQ(recovery.logCommitResult(17),
+              transaction::CrashRecoveryManager::PublicationResult::RetryableFailure);
+    EXPECT_EQ(recovery.logAbortResult(17),
+              transaction::CrashRecoveryManager::PublicationResult::RetryableFailure);
+    const auto metrics = recovery.getMetrics();
+    EXPECT_EQ(metrics.total_commits_logged, 0u);
+    EXPECT_EQ(metrics.total_aborts_logged, 0u);
+    EXPECT_TRUE(recovery.readAllEntries().empty());
+}
+
+TEST_F(TransactionFinalizationTest,
+       CommitPublicationOpenFailureRetriesOnlyTheWinningRecord) {
+    const auto wal_path = test_dir_ / "commit-publication-recovery.log";
+    const auto preserved_path =
+        test_dir_ / "commit-publication-recovery.log.begin";
+    manager_->enableCrashRecovery(wal_path.string(), false);
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    BaseEntity entity("commit-publication-retry");
+    entity.setField("value", std::string("persisted-once"));
+    ASSERT_TRUE(txn->putEntity("users", entity).ok);
+
+    std::filesystem::rename(wal_path, preserved_path);
+    ASSERT_TRUE(std::filesystem::create_directory(wal_path));
+
+    const auto first = manager_->commitTransaction(id);
+    EXPECT_FALSE(first.ok);
+    EXPECT_EQ(first.finalization_outcome,
+              TransactionManager::FinalizationOutcome::RecoveryRecordPending);
+    EXPECT_TRUE(db_->get("entity:users:commit-publication-retry"));
+    EXPECT_EQ(manager_->getTransaction(id), txn);
+    EXPECT_EQ(manager_->getStats().total_committed, 0u);
+    EXPECT_EQ(manager_->getStats().active_count, 1u);
+    EXPECT_EQ(manager_->getCrashRecoveryManager()->getMetrics().total_commits_logged,
+              0u);
+    EXPECT_EQ(manager_->rollbackTransactionOutcome(id),
+              TransactionManager::RollbackOutcome::CompetingDecision);
+
+    std::filesystem::remove(wal_path);
+    std::filesystem::rename(preserved_path, wal_path);
+
+    const auto retry = manager_->commitTransaction(id);
+    EXPECT_TRUE(retry.ok) << retry.message << " (outcome="
+                          << static_cast<int>(retry.finalization_outcome) << ")";
+    EXPECT_EQ(retry.finalization_outcome,
+              TransactionManager::FinalizationOutcome::Committed);
+    EXPECT_TRUE(db_->get("entity:users:commit-publication-retry"));
+    EXPECT_EQ(manager_->getTransaction(id), nullptr);
+    EXPECT_EQ(manager_->getStats().total_committed, 1u);
+    EXPECT_EQ(manager_->getStats().active_count, 0u);
+    EXPECT_EQ(manager_->getCrashRecoveryManager()->getMetrics().total_commits_logged,
+              1u);
+
+    const auto entries = manager_->getCrashRecoveryManager()->readAllEntries();
+    EXPECT_EQ(std::count_if(entries.begin(), entries.end(),
+                            [id](const auto& entry) {
+                                return entry.txn_id == id &&
+                                    entry.type ==
+                                        transaction::CrashRecoveryManager::
+                                            EntryType::COMMIT;
+                            }),
+              1);
+    EXPECT_EQ(manager_->rollbackTransactionOutcome(id),
+              TransactionManager::RollbackOutcome::AlreadyCompleted);
+    const auto duplicate = manager_->commitTransaction(id);
+    EXPECT_FALSE(duplicate.ok);
+    EXPECT_EQ(duplicate.finalization_outcome,
+              TransactionManager::FinalizationOutcome::LostDecision);
+}
+
+TEST_F(TransactionFinalizationTest,
+       RollbackPublicationOpenFailureRetriesOnlyTheWinningRecord) {
+    const auto wal_path = test_dir_ / "rollback-publication-recovery.log";
+    const auto preserved_path =
+        test_dir_ / "rollback-publication-recovery.log.begin";
+    manager_->enableCrashRecovery(wal_path.string(), false);
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    std::size_t compensation_count = 0;
+    txn->getSaga().addStep("publication-retry-once", [&] {
+        ++compensation_count;
+    });
+    BaseEntity entity("rollback-publication-retry");
+    entity.setField("value", std::string("must-not-persist"));
+    ASSERT_TRUE(txn->putEntity("users", entity).ok);
+
+    std::filesystem::rename(wal_path, preserved_path);
+    ASSERT_TRUE(std::filesystem::create_directory(wal_path));
+
+    EXPECT_EQ(manager_->rollbackTransactionOutcome(id),
+              TransactionManager::RollbackOutcome::RecoveryRecordPending);
+    EXPECT_FALSE(db_->get("entity:users:rollback-publication-retry"));
+    EXPECT_EQ(compensation_count, 1u);
+    EXPECT_EQ(manager_->getTransaction(id), txn);
+    EXPECT_EQ(manager_->getStats().total_aborted, 0u);
+    EXPECT_EQ(manager_->getStats().active_count, 1u);
+    EXPECT_EQ(manager_->getCrashRecoveryManager()->getMetrics().total_aborts_logged,
+              0u);
+    const auto opposite = manager_->commitTransaction(id);
+    EXPECT_FALSE(opposite.ok);
+    EXPECT_EQ(opposite.finalization_outcome,
+              TransactionManager::FinalizationOutcome::LostDecision);
+
+    std::filesystem::remove(wal_path);
+    std::filesystem::rename(preserved_path, wal_path);
+
+    EXPECT_EQ(manager_->rollbackTransactionOutcome(id),
+              TransactionManager::RollbackOutcome::RolledBack);
+    EXPECT_FALSE(db_->get("entity:users:rollback-publication-retry"));
+    EXPECT_EQ(compensation_count, 1u);
+    EXPECT_EQ(manager_->getTransaction(id), nullptr);
+    EXPECT_EQ(manager_->getStats().total_aborted, 1u);
+    EXPECT_EQ(manager_->getStats().active_count, 0u);
+    EXPECT_EQ(manager_->getCrashRecoveryManager()->getMetrics().total_aborts_logged,
+              1u);
+
+    const auto entries = manager_->getCrashRecoveryManager()->readAllEntries();
+    EXPECT_EQ(std::count_if(entries.begin(), entries.end(),
+                            [id](const auto& entry) {
+                                return entry.txn_id == id &&
+                                    entry.type ==
+                                        transaction::CrashRecoveryManager::
+                                            EntryType::ABORT;
+                            }),
+              1);
+    EXPECT_EQ(manager_->rollbackTransactionOutcome(id),
+              TransactionManager::RollbackOutcome::AlreadyCompleted);
+}
+
 TEST_F(TransactionWalFailureTest, CommitWalFailureIsNotReportedAsSuccess) {
     manager_->enableCrashRecovery((test_dir_ / "recovery.log").string(), false);
     const auto id = manager_->beginTransaction();

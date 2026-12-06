@@ -415,11 +415,13 @@ envelope or silently emulate unsupported provider capabilities.
     metadata. Grant persistence is not authorization; caller-side admission
     remains required. `AdapterBlobStore` now also supports checksummed,
     durable local resumable receive staging and verified CAS finalization;
-    this is not RPC wiring or peer authorization. WP-D1 remains open for
-    `TransferBlob` server/client integration, authorization and stream
-    correlation, reference tracking, and GC. Raft apply/state persistence and
-    activation are not implemented, so cross-shard publication remains
-    unavailable.
+    bounded range reads scan once per range and produce individual proofs.
+    Durable local version references and explicit-deadline GC are implemented,
+    but require authoritative caller reconciliation. These are not RPC wiring
+    or peer authorization. WP-D1 remains open for `TransferBlob` server/client
+    integration, authorization and stream correlation. Committed manifest apply
+    exists as an opt-in consumer; owner authority, runtime activation and
+    cross-shard publication remain unavailable.
   - Providers/consumers: training orchestrator, HTTP ingress, manifest/transport
     and Multi-LoRA runtime. Invariant: a tenant/domain/model has one fenced
     owner and consumers serve only a verified, committed compatible digest;

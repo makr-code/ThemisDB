@@ -108,13 +108,20 @@ passed 62 persistence, 28 adapter, 12 DB state-machine, and 94 two-phase
 commit cases, including both registered snapshot-transport tests.
 An earlier concurrent run failed one existing follower-ACK timing
 case; it passed five isolated repetitions and the subsequent full isolated
-run. The Linux mTLS integration regression and multi-process recovery remain
-unverified.
+run. That Windows run did not cover Linux mTLS integration or multi-process
+recovery.
 Focused Linux gRPC coverage now also includes a manager-driven lagging-follower
 path (`RaftPeerGrpc.LaggingFollowerInstallsBoundedSnapshotAndResumesAppendEntries`)
 that wires bounded snapshot streaming (`max_raft_snapshot_bytes`) through
 `RaftShardManager` and verifies resume of authenticated AppendEntries after the
-snapshot boundary is installed.
+snapshot boundary is installed. After a restart, a failed transport call only
+affects peer health; an actual AppendEntries rejection can move `next_index`
+behind compaction. Concurrent heartbeat and proposal paths share one in-flight
+snapshot install per peer and recheck progress before starting another stream.
+On 2026-12-06, the Linux Debug regression passed 5/5 isolated runs, and strict
+`ShardTransferGrpcTests` passed 1/1 (10/10 GoogleTest cases). The fixture
+verifies the durable Raft anchor and resumed quorum writes over mTLS, not
+production DB/2PC snapshot activation or its crash recovery.
 Snapshot transfer validation now also rejects decoded payloads above
 `RaftSnapshotManager::Config::max_uncompressed_snapshot_bytes` before accepting
 the snapshot for activation. The install RPC additionally treats a failing
@@ -1044,20 +1051,26 @@ open/in-progress work here.
 
 - [ ] **SH-REPAIR-01 — Keep repair workers and dependencies alive until quiescent**
   (Owner: sharding with server; Target: v2.5.0). `ShardRepairEngine::start()`
-  launches worker lambdas capturing `this`. `stop()` clears the run flag, then
-  calls `joinThreadWithin`; that helper can return after five seconds while a
-  detached watcher continues joining the worker. The caller can then destroy
-  the engine while the worker still accesses it. The current
-  [`main_server.cpp`](../main_server.cpp) shutdown also closes/resets database
-  owners before stopping the repair engine. Define a truthful stop contract:
-  no worker may outlive the state it uses, and timeout/failure must not be
-  reported as quiescence. Make blocked callbacks cancellable or retain shared
-  worker state/ownership until completion; coordinate the host ordering with
+  launches worker lambdas capturing `this`. `stop()` clears the run state,
+  wakes the scan and repair condition variables, then directly joins both
+  workers; it no longer returns after a bounded wait or detaches a worker.
+  `main_server.cpp` now stops HTTP intake, stops and joins repair before
+  releasing the server, transaction manager or RocksDB. This removes the
+  documented owner-ordering defect, but a callback already in progress is not
+  cancellable and the direct join can block indefinitely. Keep this item open
+  until the stop contract reports truthful outcomes and either supports safe
+  cancellation/deadlines or explicitly guarantees owner retention until every
+  callback completes. On Windows Debug, `RSRepairParallelisationFocusedTests`
+  passed with 73 registered tests, including a test that holds a repair callback
+  while `stop()` joins it and a test that checks prompt wakeup from a periodic
+  scan wait. These are in-process lifecycle checks; they do not prove process
+  teardown while callbacks are active or dependency destruction safety. Add
+  blocked scan-callback and destruction-order coverage before closing this
+  item. Coordinate host ordering with
   [SVR-LIFE-01](../server/ROADMAP.md#process-worker-and-storage-shutdown).
-  Test a blocked scan and repair callback across stop, timeout and destruction;
-  assert no access to destroyed engine/database state, no detached worker
-  after successful stop, and explicit failure when a deadline cannot safely
-  complete.
+  Test blocked scan and repair callbacks across stop and destruction; assert
+  that no worker accesses destroyed engine/database state, no worker is
+  detached, and an unbounded wait or deadline failure is reported truthfully.
 - [ ] **SH-REPAIR-02 — Make anti-entropy inventory complete, bounded and measurable**
   (Target: Q1 2027). The `main_server.cpp` document-list provider performs a
   full `scanAll()` and filters every key for each shard, materializing

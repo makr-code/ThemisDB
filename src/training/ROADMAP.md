@@ -68,7 +68,11 @@ The module implements labeling, enrichment, LoRA/AdaLoRA training, checkpoint ha
 - [ ] Qualify optional AdaLoRA-to-TT round-trip and serving bridges with
   measured scaled-update error and held-out task quality; compare native,
   RAG and adapter/tensor variants under shared resource budgets
-  (Target: Q2 2027 proposal).
+  (Target: Q2 2027 proposal). Keep `AdaLoraTTBridge` library-only unless a
+  production job/host consumer, authorization and provenance binding, and
+  resource/cancellation contract are defined. Any activated path must prove
+  configured-backend restart and host-level end-to-end operation, not just
+  unit-test behavior.
 
 Use the existing design/core/error/test/hardening/documentation phases for this
 work; historical completion labels do not close these new gates. See

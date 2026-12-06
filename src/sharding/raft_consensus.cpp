@@ -1092,11 +1092,19 @@ AppendEntriesResponse RaftConsensus::replicateToFollower(
 bool RaftConsensus::installSnapshotIfRequired(const std::string& node_id,
                                              uint64_t term) {
     const auto& log = raft_state_.getLog();
-    const uint64_t snapshot_index = log.getSnapshotIndex();
-    const uint64_t snapshot_term = log.getSnapshotTerm();
-    if (snapshot_index == 0) {
+    if (log.getSnapshotIndex() == 0) {
         return true;
     }
+
+    // Heartbeats and proposals may discover the same lagging peer. Wait for
+    // its ongoing transfer without holding replica_mutex_, then read the
+    // progress published by that transfer before deciding to start another.
+    std::lock_guard<std::mutex> install_lock(snapshot_install_mutexes_.at(node_id));
+    if (!raft_state_.isLeader() || raft_state_.getCurrentTerm() != term) {
+        return false;
+    }
+    const uint64_t snapshot_index = log.getSnapshotIndex();
+    const uint64_t snapshot_term = log.getSnapshotTerm();
 
     uint64_t next_index = 1;
     uint64_t match_index = 0;
@@ -1135,7 +1143,7 @@ bool RaftConsensus::installSnapshotIfRequired(const std::string& node_id,
         auto installed = response;
         installed.match_index = snapshot_index;
         receiveAppendEntriesResponse(node_id, installed);
-        return true;
+        return raft_state_.isLeader() && raft_state_.getCurrentTerm() == term;
     } catch (const std::exception& error) {
         THEMIS_WARN("[RaftConsensus] snapshot install to {} failed: {}",
                     node_id, error.what());
@@ -1333,6 +1341,7 @@ void RaftConsensus::initializeReplicaStates() {
         state.consecutive_failures = 0;
         
         replica_states_[member] = state;
+        snapshot_install_mutexes_.try_emplace(member);
     }
 }
 

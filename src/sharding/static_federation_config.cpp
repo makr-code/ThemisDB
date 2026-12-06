@@ -12,12 +12,12 @@
 #include <array>
 #include <cstdint>
 #include <initializer_list>
-#include <map>
 #include <set>
 #include <stdexcept>
 #include <string>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 namespace themis::sharding {
 namespace {
@@ -133,25 +133,28 @@ void requireExactFields(
 }
 
 [[nodiscard]] Json parseStrictJson(std::string_view text) {
-    std::map<int, std::set<std::string>> object_keys;
+    std::vector<std::set<std::string>> object_keys;
     bool duplicate_key = false;
     const auto callback = [&object_keys, &duplicate_key](
-                              const int depth,
+                              const int,
                               const Json::parse_event_t event,
                               Json& parsed) {
         switch (event) {
             case Json::parse_event_t::object_start:
-                object_keys[depth].clear();
+                object_keys.emplace_back();
                 break;
             case Json::parse_event_t::key: {
                 const auto key = parsed.get<std::string>();
-                if (!object_keys[depth].insert(key).second) {
+                if (object_keys.empty() ||
+                    !object_keys.back().insert(key).second) {
                     duplicate_key = true;
                 }
                 break;
             }
             case Json::parse_event_t::object_end:
-                object_keys.erase(depth);
+                if (!object_keys.empty()) {
+                    object_keys.pop_back();
+                }
                 break;
             default:
                 break;

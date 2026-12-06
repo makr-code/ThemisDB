@@ -53,6 +53,30 @@ struct TensorFragmentPayload {
 };
 
 /**
+ * @brief One tenant-scoped tensor artifact available from a shard catalog.
+ * @note The publication timestamp is local storage evidence, not proof of an
+ *       exact source-backend revision or producer authenticity.
+ */
+struct TensorArtifactCatalogEntry {
+    std::string artifact_id;
+    std::string tenant_id;
+    uint64_t published_at_unix_ms = 0;
+};
+
+/**
+ * @brief One bounded, deterministic page of tensor artifact catalog results.
+ * @note `next_after_artifact_id` is an exclusive cursor and is empty at end.
+ */
+struct TensorArtifactCatalogPage {
+    std::vector<TensorArtifactCatalogEntry> entries;
+    std::string next_after_artifact_id;
+};
+
+inline constexpr uint32_t kMaxTensorArtifactCatalogPageSize = 100;
+inline constexpr uint64_t kMaxTensorArtifactCatalogAgeMs =
+    365ULL * 24ULL * 60ULL * 60ULL * 1000ULL;
+
+/**
  * @brief Result of an authenticated Raft snapshot-install stream.
  * @note `installed` is true only after the follower reports its exact snapshot
  *       boundary; the follower's configured installer owns application restore.
@@ -62,6 +86,20 @@ struct RaftSnapshotInstallResult {
     uint64_t snapshot_index = 0;
     uint64_t snapshot_term = 0;
     bool installed = false;
+};
+
+/**
+ * @brief Verified durable manifest projection read from one logical shard.
+ * @note `canonical_projection` is the canonical JSON projection at the
+ *       returned durable cursor; the transport digest protects these bytes but
+ *       does not independently establish Raft membership or authorize blob reads.
+ */
+struct LoRAManifestState {
+    std::string shard_id;             ///< Logical Raft group whose projection was read.
+    uint64_t cursor_index = 0;         ///< Durable applied index at the read boundary.
+    uint64_t cursor_term = 0;          ///< Durable Raft term at the read boundary.
+    std::string canonical_projection; ///< Canonical UTF-8 JSON bytes of the projection.
+    std::string projection_sha256;     ///< Lowercase SHA-256 of canonical_projection.
 };
 
 /**
@@ -371,7 +409,53 @@ public:
         const std::string& artifact_id,
         uint64_t max_bytes,
         uint32_t timeout_ms,
+        const std::string& correlation_id);
+
+    /**
+     * @brief List fresh, non-revoked artifacts authorized for the mTLS identity.
+     * @param expected_peer_node_id Expected authenticated remote node.
+     * @param shard_id Exact shard served by that peer.
+     * @param tenant_id Expected tenant; every returned entry must match it.
+     * @param max_age_ms Consumer freshness window in [1, 365 days].
+     * @param page_size Number of catalog records to scan, in [1, 100].
+     * @param after_artifact_id Exclusive page cursor; empty starts enumeration.
+     * @param timeout_ms Positive RPC timeout, bounded by the fragment transport policy.
+     * @param correlation_id Optional identifier echoed by the server, at most 256 bytes.
+     * @return Deterministically ordered fresh entries and an exclusive continuation cursor.
+     * @throws std::invalid_argument for empty identities, invalid limits, or oversized cursors.
+     * @throws std::runtime_error for authentication, transport, framing, tenant, or freshness errors.
+     * @note Server-side authorization derives principal and tenant from the verified certificate;
+     *       consumer-supplied tenant is used only to reject a mismatched response.
+     */
+    [[nodiscard]] TensorArtifactCatalogPage listTensorArtifacts(
+        const std::string& expected_peer_node_id,
+        const std::string& shard_id,
+        const std::string& tenant_id,
+        uint64_t max_age_ms,
+        uint32_t page_size,
+        const std::string& after_artifact_id,
+        uint32_t timeout_ms,
         const std::string& correlation_id = {});
+
+    /**
+     * @brief Read an authenticated shard's current durable LoRA manifest projection.
+     * @param expected_peer_node_id Configured remote node; must match this
+     *        client's peer binding and verified TLS SAN configuration.
+     * @param shard_id Logical Raft group whose projection is requested; it
+     *        must be non-empty and match the response projection identity.
+     * @param timeout_ms Positive deadline in milliseconds, capped at five seconds.
+     * @return Canonical projection bytes, exact durable cursor and verified SHA-256.
+     * @throws std::runtime_error for unverified transport, invalid request or
+     *         response shape/digest, timeout, or RPC failure.
+     * @note The RPC is not retried. A returned digest detects transport or
+     *       response corruption; callers still evaluate the projection's
+     *       version, lifecycle, receipts and voter snapshot. This metadata read
+     *       does not authorize or perform blob transfer.
+     */
+    [[nodiscard]] LoRAManifestState getLoRAManifestState(
+        const std::string& expected_peer_node_id,
+        const std::string& shard_id,
+        uint32_t timeout_ms);
 
     /**
      * @brief Stage and verify an immutable logical range export over mTLS.

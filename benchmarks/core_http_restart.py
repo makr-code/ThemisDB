@@ -7,6 +7,7 @@ Not a benchmark, crash-recovery test, fsync test or ACID proof.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import ipaddress
 import json
@@ -18,6 +19,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
@@ -26,6 +28,15 @@ import psutil
 
 HANDLER_MESSAGE = "Received shutdown signal, initiating graceful shutdown..."
 COMPLETE_MESSAGE = "Shutdown complete. All data saved."
+RETENTION_WORKER_START_MESSAGE = "Retention worker started (interval: 1h)"
+
+
+def _retention_worker_start_evidence(stdout, stderr, generation):
+    if RETENTION_WORKER_START_MESSAGE not in stdout + stderr:
+        raise RuntimeError(
+            "Retention worker was not confirmed started for "
+            f"server generation {generation}")
+    return {"retention_worker_start_message": RETENTION_WORKER_START_MESSAGE}
 
 
 def _port():
@@ -50,7 +61,7 @@ def _read(client, key, expected):
     response = client.get(f"/entities/{key}")
     if expected is None:
         if response.status_code != 404:
-            raise RuntimeError(f"Expected HTTP 404 for owned key {key}")
+            raise RuntimeError(f"Expected HTTP 404 for owned key {key}; got {response.status_code}")
         return
     response.raise_for_status()
     try:
@@ -74,13 +85,128 @@ def _exit_proof(returncode, stdout, stderr):
             "completion_message": COMPLETE_MESSAGE}
 
 
+def _begin_open_transaction(client, operations=None):
+    request = {} if operations is None else {"operations": operations}
+    response = client.post("/transaction/begin", json=request)
+    response.raise_for_status()
+    payload = response.json()
+    if (response.status_code != 200 or not isinstance(payload, dict)
+            or payload.get("status") != "active"
+            or type(payload.get("transaction_id")) is not int
+            or payload["transaction_id"] <= 0):
+        raise RuntimeError("HTTP begin did not return an active transaction ID")
+    if operations is not None and payload.get("staged") != len(operations):
+        raise RuntimeError("HTTP begin did not report all initial operations as staged")
+    return payload["transaction_id"]
+
+
+def _transaction_stats(client):
+    response = client.get("/transaction/stats")
+    response.raise_for_status()
+    payload = response.json()
+    if (not isinstance(payload, dict) or
+            any(type(payload.get(key)) is not int or payload[key] < 0
+                for key in ("active_count", "total_aborted", "total_committed"))):
+        raise RuntimeError("HTTP transaction stats have an invalid shape")
+    return payload
+
+
+def _verify_http_rollback(client):
+    before = _transaction_stats(client)
+    transaction_id = _begin_open_transaction(client)
+    if transaction_id >= (1 << 64) - 1:
+        raise RuntimeError("Cannot safely form an unused transaction ID")
+    unknown = client.post("/transaction/rollback", json={"transaction_id": transaction_id + 1})
+    unknown_payload = unknown.json()
+    if (unknown.status_code != 404 or not isinstance(unknown_payload, dict)
+            or unknown_payload.get("rollback_outcome") != "not_found"):
+        raise RuntimeError(f"Unexpected unknown-transaction outcome: {unknown.status_code}")
+    after_unknown = _transaction_stats(client)
+    if (after_unknown["active_count"] != before["active_count"] + 1
+            or after_unknown["total_aborted"] != before["total_aborted"]):
+        raise RuntimeError("Unknown rollback changed the active session or abort count")
+    request = {"transaction_id": transaction_id}
+    for expected_status, expected_outcome in ((200, "rolled_back"), (409, "already_completed")):
+        response = client.post("/transaction/rollback", json=request)
+        payload = response.json()
+        if (response.status_code != expected_status or not isinstance(payload, dict)
+                or payload.get("status") != expected_outcome
+                or payload.get("rollback_outcome") != expected_outcome):
+            raise RuntimeError(f"Unexpected HTTP rollback outcome: {response.status_code}")
+    after = _transaction_stats(client)
+    if (after["active_count"] != before["active_count"]
+            or after["total_aborted"] != before["total_aborted"] + 1):
+        raise RuntimeError("HTTP rollback did not publish exactly one abort")
+    return {"transaction_id": transaction_id, "unknown_status": 404,
+            "first_status": 200, "repeat_status": 409,
+            "active_count_before": before["active_count"],
+            "active_count_after": after["active_count"],
+            "total_aborted_before": before["total_aborted"],
+            "total_aborted_after": after["total_aborted"]}
+
+
+def _verify_competing_http_decisions(client):
+    before = _transaction_stats(client)
+    transaction_id = _begin_open_transaction(client)
+    barrier = threading.Barrier(2, timeout=10)
+
+    def decide(operation):
+        barrier.wait()
+        return client.post(f"/transaction/{operation}", json={"transaction_id": transaction_id})
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        commit = executor.submit(decide, "commit")
+        rollback = executor.submit(decide, "rollback")
+        commit_response, rollback_response = commit.result(), rollback.result()
+    commit_body, rollback_body = commit_response.json(), rollback_response.json()
+    if not isinstance(commit_body, dict) or not isinstance(rollback_body, dict):
+        raise RuntimeError("Invalid competing-decision response")
+    committed = (commit_response.status_code == 200 and commit_body.get("status") == "committed"
+                 and rollback_response.status_code == 409
+                 and rollback_body.get("rollback_outcome") in
+                 ("competing_decision", "already_completed"))
+    rolled_back = (rollback_response.status_code == 200
+                   and rollback_body.get("rollback_outcome") == "rolled_back"
+                   and commit_response.status_code == 500 and commit_body.get("status") == "failed")
+    if committed == rolled_back:
+        raise RuntimeError("Competing HTTP decisions did not produce exactly one winner")
+    after = _transaction_stats(client)
+    if (after["active_count"] != before["active_count"]
+            or after["total_committed"] != before["total_committed"] + int(committed)
+            or after["total_aborted"] != before["total_aborted"] + int(rolled_back)):
+        raise RuntimeError("Competing HTTP decisions published inconsistent counters")
+    return {"transaction_id": transaction_id, "commit_status": commit_response.status_code,
+            "rollback_status": rollback_response.status_code,
+            "rollback_outcome": rollback_body.get("rollback_outcome"),
+            "winner": "commit" if committed else "rollback",
+            "committed_before": before["total_committed"],
+            "committed_after": after["total_committed"],
+            "aborted_before": before["total_aborted"],
+            "aborted_after": after["total_aborted"]}
+
+
+def _force_stop_owned(process, executable, created):
+    observed = psutil.Process(process.pid)
+    if (created is None or observed.create_time() != created
+            or observed.ppid() != os.getpid()
+            or Path(observed.exe()).resolve() != Path(executable).resolve()):
+        raise RuntimeError("Owned-process identity mismatch; refusing forced cleanup")
+    subprocess.run(
+        [str(Path(os.environ["SYSTEMROOT"]) / "System32" / "WindowsPowerShell" /
+             "v1.0" / "powershell.exe"), "-NoProfile", "-NonInteractive",
+         "-Command", f"Stop-Process -Id {process.pid} -ErrorAction Stop"],
+        check=True, stdin=subprocess.DEVNULL, capture_output=True)
+
+
 class _OwnedServer:
     def __init__(self, directory, executable, config, environment, ports, token,
-                 startup_timeout, shutdown_timeout):
+                 startup_timeout, shutdown_timeout, enable_retention_worker=False):
         self.directory, self.executable, self.config = directory, executable, config
         self.environment, self.ports, self.token = environment, ports, token
         self.startup_timeout, self.shutdown_timeout = startup_timeout, shutdown_timeout
+        self.enable_retention_worker = enable_retention_worker
         self.process = None
+        self.created = None
         self.streams = []
         self.index = 0
 
@@ -91,6 +217,7 @@ class _OwnedServer:
         self.stdout = self.directory / f"server-{self.index}.stdout.log"
         self.stderr = self.directory / f"server-{self.index}.stderr.log"
         self.streams = [self.stdout.open("wb"), self.stderr.open("wb")]
+        self.created = None
         self.process = subprocess.Popen(
             [str(self.executable), "--config", str(self.config),
              "--server-profile", "minimal", "--host", "127.0.0.1",
@@ -100,6 +227,7 @@ class _OwnedServer:
             creationflags=subprocess.CREATE_NEW_CONSOLE,
         )
         observed = psutil.Process(self.process.pid)
+        self.created = observed.create_time()
         deadline = time.monotonic() + self.startup_timeout
         with httpx.Client(base_url=f"http://127.0.0.1:{self.ports[0]}",
                           trust_env=False, timeout=2) as client:
@@ -115,9 +243,15 @@ class _OwnedServer:
                                         }).status_code]
                             if statuses != [401, 200]:
                                 raise RuntimeError("Temporary authentication preflight failed")
-                            return {"pid": self.process.pid,
-                                    "created": observed.create_time(),
-                                    "auth_http_statuses": statuses}
+                            proof = {"pid": self.process.pid,
+                                     "created": self.created,
+                                     "auth_http_statuses": statuses}
+                            if self.enable_retention_worker:
+                                proof.update(_retention_worker_start_evidence(
+                                    self.stdout.read_text(errors="replace"),
+                                    self.stderr.read_text(errors="replace"),
+                                    self.index))
+                            return proof
                     except httpx.TransportError:
                         pass
                 time.sleep(0.1)
@@ -134,9 +268,13 @@ class _OwnedServer:
             stderr=subprocess.PIPE, creationflags=subprocess.DETACHED_PROCESS,
         )
         try:
+            helper_created = psutil.Process(helper.pid).create_time()
+        except psutil.NoSuchProcess:
+            helper_created = None
+        try:
             output, error = helper.communicate(timeout=10)
         except subprocess.TimeoutExpired:
-            helper.kill()
+            _force_stop_owned(helper, sys.executable, helper_created)
             helper.communicate()
             raise RuntimeError("Owned console helper timed out; restart forbidden") from None
         if helper.returncode != 0:
@@ -166,13 +304,12 @@ class _OwnedServer:
         self.streams = []
 
     def dispose(self):
-        # Failure cleanup only, NEVER a restart boundary. Popen retains the
-        # handle of exactly the process created here, not a PID discovered later.
+        # Failure cleanup only, NEVER a restart boundary.
         forced = False
         try:
             if self.process is not None and self.process.poll() is None:
                 forced = True
-                self.process.terminate()
+                _force_stop_owned(self.process, self.executable, self.created)
                 self.process.wait(timeout=15)
         finally:
             self._close_streams()
@@ -180,7 +317,9 @@ class _OwnedServer:
 
 
 def run_check(source, scratch_parent, *, allow_private_windows_restart=False,
-              startup_timeout=60, shutdown_timeout=65):
+              startup_timeout=60, shutdown_timeout=65,
+              active_transaction_at_first_stop=False,
+              enable_retention_worker=False):
     if not allow_private_windows_restart:
         raise ValueError("Explicit --allow-private-windows-restart opt-in is required")
     if sys.platform != "win32":
@@ -218,6 +357,14 @@ def run_check(source, scratch_parent, *, allow_private_windows_restart=False,
             if candidate not in ports:
                 ports.append(candidate)
         token = secrets.token_urlsafe(32)
+        policy = directory / "policies.json"
+        policy.write_text(json.dumps([{
+            "id": "private-restart-admin",
+            "subjects": ["admin"],
+            "actions": ["read", "write", "delete"],
+            "resources": [f"collection:restart_{run_id}"],
+            "effect": "allow",
+        }]), encoding="utf-8")
         # Do not inherit caller Themis, proxy, auth, sharding, or path settings.
         environment = {name: value for name, value in os.environ.items()
                        if name.upper() in {"SYSTEMROOT", "WINDIR", "SYSTEMDRIVE",
@@ -231,13 +378,24 @@ def run_check(source, scratch_parent, *, allow_private_windows_restart=False,
             THEMIS_HEALTH_PORT=str(ports[1]), THEMIS_WAL_GRPC_HOST="127.0.0.1",
             THEMIS_WAL_GRPC_PORT=str(ports[2]), THEMIS_RATE_LIMIT_PER_MINUTE="100000",
             THEMIS_WAL_GRPC_ALLOW_INSECURE="false",
+            THEMIS_TOKEN_ADMIN_TENANT=run_id, THEMIS_ENTITY_TENANT_ID=run_id,
+            THEMIS_POLICIES_PATH=str(policy),
         )
         config = directory / "server.json"
-        config.write_text(json.dumps({
+        config_data = {
             "storage": {"rocksdb_path": str(runtime / "db"),
                         "memtable_size_mb": 64, "block_cache_size_mb": 64},
             "server": {"host": "127.0.0.1", "port": ports[0], "worker_threads": 2},
-        }), encoding="utf-8")
+        }
+        if enable_retention_worker:
+            retention_policies = directory / "retention-policies.yaml"
+            retention_policies.write_text("policies: []\n", encoding="utf-8")
+            config_data["features"] = {"retention": {
+                "enabled": True,
+                "interval_hours": 1,
+                "policies_path": str(retention_policies),
+            }}
+        config.write_text(json.dumps(config_data), encoding="utf-8")
         report = {
             "check": "core-http-private-windows-clean-restart",
             "run_id": run_id, "server_sha256": hashlib.sha256(executable.read_bytes()).hexdigest(),
@@ -248,12 +406,13 @@ def run_check(source, scratch_parent, *, allow_private_windows_restart=False,
             "http_port": ports[0], "health_port": ports[1],
             "startup_timeout_seconds": startup_timeout,
             "shutdown_timeout_seconds": shutdown_timeout,
+            "retention_worker_enabled": enable_retention_worker,
             "limits": "Clean process restart only; no crash, power-loss, fsync, ACID or performance claim",
             "console_isolation": "Private console with checked membership snapshots; "
                                  "not a security boundary against concurrent hostile AttachConsole",
         }
         owned = _OwnedServer(runtime, executable, config, environment, ports, token,
-                             startup_timeout, shutdown_timeout)
+                             startup_timeout, shutdown_timeout, enable_retention_worker)
         report["first_start"] = owned.start()
         values = {f"restart_{run_id}:record": {"run": run_id, "count": 17,
                                              "text": "Persistenz \u00fcber Neustart", "ok": True},
@@ -266,9 +425,29 @@ def run_check(source, scratch_parent, *, allow_private_windows_restart=False,
                 response = client.put(f"/entities/{key}", json={"blob": json.dumps(value)})
                 response.raise_for_status()
                 _read(client, key, value)
+            if active_transaction_at_first_stop:
+                report["http_rollback_probe"] = _verify_http_rollback(client)
+                report["http_competing_decisions"] = _verify_competing_http_decisions(client)
+                staged_key = f"restart_{run_id}:must_rollback"
+                report["active_staged_transaction_id"] = _begin_open_transaction(
+                    client, [{"type": "put", "table": "users", "key": staged_key,
+                              "data": {"run": run_id, "must_not_persist": True}}])
+                report["active_staged_key"] = staged_key
+                _read(client, staged_key, None)
+                report["active_count_before_stop"] = _transaction_stats(client)["active_count"]
+                if report["active_count_before_stop"] != 1:
+                    raise RuntimeError("Expected one active transaction before shutdown")
             report["first_stop"] = owned.stop()
+            if enable_retention_worker:
+                report["first_stop"]["retention_worker_clean_stop"] = True
             # No restart unless stop returned handler + completion + exit-0 proof.
             report["second_start"] = owned.start()
+            if active_transaction_at_first_stop:
+                report["active_count_after_restart"] = _transaction_stats(client)["active_count"]
+                if report["active_count_after_restart"] != 0:
+                    raise RuntimeError("Unexpected active transaction after restart")
+                _read(client, report["active_staged_key"], None)
+                report["staged_entity_absent_after_restart"] = True
             for key, value in values.items():
                 _read(client, key, value)
             report["restart_readback"] = True
@@ -280,6 +459,8 @@ def run_check(source, scratch_parent, *, allow_private_windows_restart=False,
             _read(client, sentinel, None)
             report["owned_keys_deleted_and_absent"] = list(values)
             report["second_stop"] = owned.stop()
+            if enable_retention_worker:
+                report["second_stop"]["retention_worker_clean_stop"] = True
         report["success"] = True
     finally:
         # Remove private data only after every owned process has exited.
@@ -299,6 +480,10 @@ def main(argv=None):
     parser.add_argument("--server-exe", required=True, type=Path)
     parser.add_argument("--scratch-parent", type=Path, default=Path.cwd())
     parser.add_argument("--output", required=True, type=Path, help="New success-report path")
+    parser.add_argument("--active-transaction-at-first-stop", action="store_true",
+                        help="Probe rollback/competing decisions and leave an empty HTTP transaction open")
+    parser.add_argument("--enable-retention-worker", action="store_true",
+                        help="Start the real retention worker with one-hour interval and no policies")
     arguments = parser.parse_args(argv)
     # Reserve the report before starting a process; never overwrite another run.
     try:
@@ -306,7 +491,9 @@ def main(argv=None):
             try:
                 report = run_check(
                     arguments.server_exe, arguments.scratch_parent,
-                    allow_private_windows_restart=arguments.allow_private_windows_restart)
+                    allow_private_windows_restart=arguments.allow_private_windows_restart,
+                    active_transaction_at_first_stop=arguments.active_transaction_at_first_stop,
+                    enable_retention_worker=arguments.enable_retention_worker)
                 json.dump(report, output, indent=2)
                 output.write("\n")
             except BaseException:

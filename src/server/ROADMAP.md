@@ -13,7 +13,7 @@ Human_Author: "ThemisDB Contributors"
 Exact model backend not verifiable from final document text alone.
 
 ---
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-06"
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
@@ -186,11 +186,14 @@ target proves production wiring.
   writes. Correct this schema/runtime mismatch, and do not let route scope alone
   authorize any actual GraphQL write path. Coordinate operation-aware
   authorization and execution limits with the [API Wave 2 tasks](../api/ROADMAP.md).
-  `QueryAqlPost` is also statically scoped to `data:read`; its AQL table names
-  must be authorized as read resources before query execution, not inferred
-  from route scope. This handler uses the query-only AQL parser; DML is not
-  dispatched by this endpoint. GraphQL's `aqlMutation` is separately named and
-  declared as DML in the schema, but currently uses the query-only resolver too.
+  `QueryPost` and `QueryAqlPost` are statically scoped to `data:read`; the
+  current handler separately checks the structured table and each parsed AQL
+  `FOR` collection through `requireTenantAndCollectionAccess()`. Preserve those
+  resource checks when replacing handler-level token reparsing with the shared
+  verified request context; route scope alone is insufficient. This handler
+  uses the query-only AQL parser; DML is not dispatched by this endpoint.
+  GraphQL's `aqlMutation` is separately named and declared as DML in the schema,
+  but currently uses the query-only resolver too.
   Header/body values may affect operation parameters only; they must not replace
   verified identity, tenant, provider or scopes. The immutable operation
   context must include the tenant derived from the successful
@@ -304,38 +307,80 @@ target proves production wiring.
 
 ### Process worker and storage shutdown
 
-- [ ] **P1: Quiesce process-owned database workers before storage teardown (SVR-LIFE-01)**
+- [~] **P1: Quiesce process-owned database workers before storage teardown (SVR-LIFE-01)**
   (Target: v2.5.0). `themis_server` starts retention and optional
   `ShardRepairEngine` workers outside `HttpServer`'s active-request/RAG-lease
-  accounting. `main_server.cpp` calls `g_server->stop()` before signaling and
-  joining retention, and resets the database before stopping the repair engine.
-  The retention worker captures the database; its one-minute polling loop can
-  delay observing shutdown by up to `max(1, retention_interval_hours)` minutes.
-  HTTP request-drain completion therefore does not establish process-wide
-  storage quiescence. `HttpServer::stop()` also defers storage shutdown when
-  manager sessions are active, but the process calls `db->close()` before
-  destroying the server and manager; a retained transaction guard can make that
-  close wait indefinitely. Deferred server shutdown is not automatically
-  retried after sessions finish, and external or direct transaction handles can
-  outlive manager destruction. This is a source-derived risk, not a reproduced
-  process-level test. The added isolated live-HTTP
+  accounting. `main_server.cpp` now stops HTTP intake first using the
+  server's host-owned-storage mode, so `HttpServer::stop()` cannot close RocksDB
+  early. It then signals retention, stops and joins the repair engine, and joins
+  retention before transaction manager/index destruction or the explicit
+  RocksDB close. A retention
+  condition-variable wait uses the configured monotonic deadline and is
+  interrupted promptly by shutdown without running an extra retention check.
+  `ShardRepairEngine::stop()` wakes scan/repair waits and performs direct joins;
+  timed-out workers are no longer detached. The direct join remains
+  intentionally unbounded when an active callback cannot complete, preserving
+  owner safety while leaving bounded shutdown and truthful timeout/failure
+  reporting open. `HttpServer::stop()` also defers storage
+  shutdown when manager sessions are active. The host releases the HTTP server
+  and manager before its explicit `db->close()`, with indexes still alive for
+  manager cleanup. Deferred server shutdown is not automatically retried after
+  sessions finish, and external or direct transaction handles can outlive
+  manager destruction; unconfirmed cleanup and bounded close remain open.
+  The added isolated live-HTTP
   `ServerStopDefersOwnedStorageCloseUntilActiveTransactionCleanup` test covers
-  the narrower server/owner sequence with a normal rollback; its execution
-  remains pending and it does not exercise the process shutdown order.
-  Define one host-owned shutdown order that stops new work,
-  drains HTTP requests and all database consumers, and only then closes
-  RocksDB and releases providers. Make periodic-worker waits interruptible;
-  timeout or failed drain must remain observable and must not destroy storage
-  or owners still used by a worker. Keep `main_server.cpp` as the composition
-  root, but split lifecycle/configuration phases into named functions or small
-  owners where that makes dependencies and failure cleanup explicit; do not
-  introduce a generic registry or wrapper layer. Coordinate repair-worker semantics with
+  the narrower server/owner sequence with a normal rollback. It passed in the
+  isolated Windows Debug build on 2026-12-06; it does not exercise the process
+  shutdown order or failed cleanup. The same build passed
+  `HostLikeShutdownRollsBackActiveManagerSessionBeforeStorageReopen`, which
+  releases the external handle before manager destruction and checks one ABORT
+  record and absent data after reopen. This fixture is not a process-level
+  shutdown or worker-quiescence test. The opt-in isolated Windows process
+  runner `benchmarks/core_http_restart.py --active-transaction-at-first-stop`
+  passed with a mutation staged through `/transaction/begin`; the entity was
+  absent before shutdown and after graceful restart, while separately committed
+  entities remained readable. It is not a registered regression test and does
+  not check recovery records, failed cleanup, or other workers. The process
+  does not enable the transaction crash-recovery manager, so its recovery-record
+  publication is not exercised.
+  Focused tests `ProcessWorkerStopTest.StopRequestInterruptsLongDeadlineWait`
+  and `ShardRepairEngineShutdownTest.StopWaitsForActiveDatabaseCallback` were
+  added with test-side synchronization. Initial Windows CTest discovery
+  exposed that this test target linked GMock despite using no GMock; the
+  separate GoogleTest DLL registries left the executable with zero registered
+  cases. The target now links GoogleTest directly. The refreshed
+  `RSRepairParallelisationFocusedTests` CTest passed with 73 registered tests,
+  including the callback-join and periodic-scan-wakeup cases; a direct filter
+  run passed all 3 worker-shutdown tests. These verify in-process stop behavior,
+  not process-level dependency destruction. The refreshed
+  `test_api_integration_server_FocusedTests` CTest passed in 21.28 seconds; a
+  direct rerun of its configured filter executed 8/8 selected GoogleTests,
+  including the active-session HTTP/server-owner ordering cases. It proves
+  those transaction/HTTP teardown cases, not retention or process-level
+  shard-repair worker stop behavior. The opt-in harness now
+  supports `--enable-retention-worker`: it creates a private one-hour
+  configuration and empty `policies: []` file, requires the actual
+  `Retention worker started (interval: 1h)` marker for each generation, and
+  retains the existing normal-exit/handler/completion deadline proof. Its
+  23 focused Python tests validate the option/config/CLI contract and existing
+  stop proof. A combined retention-and-transaction process E2E on 2026-12-06
+  used the freshly rebuilt binary from `F:\ThemisDB-ga-tx-build`, adding both
+  `--enable-retention-worker` and `--active-transaction-at-first-stop`. Both
+  generations logged the actual worker-start marker; both stops produced
+  handler/completion evidence plus exit 0. The staged entity remained absent
+  after restart, active count moved from 1 to 0, committed-entity readback and
+  private cleanup passed. This establishes the combined idle retention worker
+  plus active HTTP-transaction path, not an active retention callback or an
+  in-flight repair callback. Remaining
+  acceptance work is
+  an active retention callback, a process shutdown during an in-flight parallel
+  repair scan, concurrent HTTP requests, truthful failure/timeout reporting,
+  and a demonstrably bounded close policy. Keep
+  `main_server.cpp` as the composition root; do not introduce
+  a generic registry or wrapper layer. Coordinate repair-worker semantics with
   [SH-REPAIR-01](../sharding/ROADMAP.md#repair-worker-lifetime-and-inventory).
-  Add deterministic shutdown tests with an active retention callback, an
-  in-flight repair scan, and concurrent HTTP requests; assert no storage access
-  after close, no worker accesses a destroyed owner, bounded shutdown, and
-  truthful timeout/error reporting. P5-S02 remains evidence for HTTP-level
-  draining only; it does not close this process-level gate.
+  P5-S02 remains evidence for HTTP-level draining only; it does not close this
+  process-level gate.
 - [ ] **P1: Unwind server resources on partial startup failure**
 (Target: v2.5.0). After RocksDB/provider acquisition, later startup phases
 can fail after repair, retention, HSM, gRPC or handler resources have been
@@ -351,12 +396,16 @@ and storage closes exactly once.
 ### Host readiness and transport startup
 
 - [ ] **P0: Make host readiness aggregate transport and startup outcomes (SVR-HOST-READY-01)**
-  (Target: v2.5.0). `main_server.cpp` starts HTTP and optional gRPC separately,
-  constructs retention/repair/module/concerns components, and then prints a
-  process-wide ready banner regardless of which optional or degraded startup
-  domains returned errors. `startGrpcServer()` reports failure for listen,
-  credential/TLS/mTLS and port/start errors, but the caller ignores the result;
-  repair and ConcernsContext failures are logged while startup continues.
+  (Target: v2.5.0). `HttpServer::start()` logs a process-ready message after
+  listener startup even when its optional Health/Error service or enabled
+  HTTP/3 startup failed non-fatally. `main_server.cpp` also starts HTTP and
+  optional gRPC separately, constructs retention/repair/module/concerns
+  components, and prints a process-wide ready banner regardless of which
+  optional or degraded startup domains returned errors. The initial
+  `startGrpcServer()` result is discarded; `false` covers both absent service
+  stubs and listen, credential/TLS/mTLS or `BuildAndStart()` failures, while
+  the SIGHUP reload path does check the result. Repair and ConcernsContext
+  failures are logged while startup continues.
   Define a host-owned startup/readiness state with explicit required,
   optional/degraded and unavailable classifications. Required failures must
   block ready state and return a truthful startup failure; explicitly
@@ -365,62 +414,104 @@ and storage closes exactly once.
   must not be inferred from HTTP listener success alone or from endpoint
   registration; aggregate actual listener/service/worker/provider startup
   outcomes and expose a stable operator-visible status. Acceptance:
-  deterministic tests for HTTP-only, gRPC-only, both transports, gRPC TLS
-  failure, bind/listen failure, repair initialization failure,
+  deterministic tests for HTTP-only, gRPC-only, both transports, intentionally
+  absent gRPC services, gRPC TLS failure, bind/listen failure, HTTP/3 and
+  Health/Error service startup failure, repair initialization failure,
   ConcernsContext construction failure, HSM startup failure and explicit
-  degraded builds. Assert startup exit, ready banner/health status,
-  advertised capability inventory and no “all transports ready” claim when
-  a required transport is unavailable. Coordinate normal and partial teardown
-  with `SVR-LIFE-01`, `P1: Unwind server resources on partial startup failure`,
+  degraded builds. Assert startup exit, readiness/health status, advertised
+  capability inventory and no “all transports ready” claim when a required
+  transport is unavailable. Coordinate normal and partial teardown with
+  `SVR-LIFE-01`, `P1: Unwind server resources on partial startup failure`,
   and the HTTP/gRPC health and transport contracts.
 
 - [ ] **P0: Align PITR HTTP preview, selection and restore outcomes**
   (Target: v2.5.0). When CDC dependencies initialize, HTTP dispatches to
-  `PITRApiHandler`. Restore reads options from `body.options`, but preview
-  parses options from the top-level body; the same nested table selection can
-  thus preview a different scope. The option parser skips invalid table names;
-  if all supplied names are invalid, the resulting empty list means all
-  tables to the manager. The manager also applies events whose keys have no
-  colon despite a nonempty table filter. Its restore/backup safety limitations
-  are tracked in [storage](../storage/ROADMAP.md); snapshot-tag semantics
-  are tracked in [transaction](../transaction/ROADMAP.md). Restrict destructive
-  restore exposure until a verified domain and authorization contract exists;
-  do not infer missing upstream controls from the handler alone.
+  `PITRApiHandler` when storage, changefeed and snapshot-manager dependencies
+  are present. The route policy declares restore, preview and progress as
+  `admin`; this is not table-level authorization, and effective enforcement
+  depends on server authentication/policy configuration. Restore reads options
+  from `body.options`, but preview parses options from the top-level body; the
+  same nested table selection can thus preview a different scope. The option
+  parser silently ignores a non-array `tables` value and skips invalid table
+  names; an empty selection (including all-invalid input) means all tables to
+  the manager. `previewRestore()` counts and estimates the full event range
+  before table filtering and ignores the replay cap; replay applies a
+  nonempty-table filter only to keys containing `:`, so nonconforming keys can
+  be restored but omitted from preview's affected set. An explicit replay cap
+  bypasses the completeness check and can report success after only a partial
+  restore. The route classifier also accepts `/api/v1/pitr/preview` and
+  `/api/v1/pitr/progress`, while endpoint discovery advertises only the
+  `/api/v1/restore/...` paths.
+  The manager's restore/backup safety limitations are tracked in
+  [storage](../storage/ROADMAP.md); snapshot-tag semantics are tracked in
+  [transaction](../transaction/ROADMAP.md). Restrict destructive restore
+  exposure until a verified domain and authorization contract exists; do not
+  infer missing upstream controls from the handler alone.
   Define one validated request shape and fail closed on invalid or ambiguous
   selections; ensure preview and execution agree on target, scope, limits,
-  feasibility and failures. Test actual configured HTTP ingress with nested
-  options, invalid/mixed/empty selections, nonstandard keys, incomplete feed,
-  capped replay and injected write failures, asserting primary/index state
-  and the returned outcome. The inspected PITR gRPC bridge returns a null
-  service instance; do not claim a live gRPC endpoint from its source alone.
+  feasibility and failures, and make any intentionally partial capped restore
+  explicit rather than success-shaped. Reconcile accepted aliases with endpoint
+  discovery. `tests/test_pitr_manager.cpp` covers manager-only filter, capped
+  replay and incomplete-feed cases, but no `PITRApiHandler` or real HTTP
+  dispatch test was found; the trace-only PITR cases in
+  `tests/test_otel_api_tracing.cpp` do not invoke the handler. Root-level
+  manager tests are skipped in modular builds, and the dedicated comprehensive
+  CTest path currently does not exist. Test actual configured HTTP ingress with
+  nested and top-level options, invalid/wrong-type/mixed/empty selections,
+  nonstandard keys, incomplete feed, capped replay, route discovery, authorized
+  and denied access, and injected write failures; assert preview/execution
+  scope agreement, primary/index state and the returned outcome. The inspected
+  PITR gRPC bridge returns a null service instance; do not claim a live gRPC
+  endpoint from its source alone.
 - [ ] **P0: Align HTTP diff and merge outcomes with domain guarantees**
   (Target: v2.5.0). With CDC dependencies present, `HttpServer` constructs
-  diff, merge and branch components and dispatches their HTTP handlers.
-  `MergeApiHandler` serializes the engine result directly, while the current
-  engine's apply step only appends feed events, not primary/index mutations;
-  branch merge also has a success-shaped fast-forward path based on creation
-  sequences. Treat this as a source-derived risk, not evidence of deployment
-  or a bypass of upstream access controls. With [transaction](../transaction/ROADMAP.md)
-  and [analytics](../analytics/ROADMAP.md), define preview versus committed
-  outcomes, incomplete history and conflict/error responses; restrict unsafe
-  mutation claims until the domain contract is implemented. Test through the
-  actual configured HTTP ingress with authorization, feature disabled,
-  conflicts, invalid ranges, over-limit histories, injected failures and
-  restart; verify persisted data, indexes, branch state and CDC, not only
-  HTTP status or `success`.
+  diff, merge and branch components and dispatches their HTTP handlers, but
+  `BranchManager` can exist without an injected `MergeEngine`. Its no-engine
+  fallback reports success without conflict detection; the default
+  fast-forward path uses branch creation sequences and records a status marker
+  without mutating primary records, indexes or the target branch record.
+  `MergeEngine` also only appends individual changefeed events, so it does not
+  publish a primary/index merge atomically and an append failure can leave a
+  prefix published. `MergeApiHandler` returns HTTP 200 even when the serialized
+  merge or preview result has `success: false`; `/api/v1/branches/merge`
+  instead maps failure to 409. Preview uses default options and does not
+  reflect the commit request's selected strategy. The diff handler requires
+  `from` and `to` even when tag bounds are supplied. Route policy currently
+  grants `data:read` to diff/preview and `data:write` to merge/branch merge;
+  this does not prove table/resource-level authorization. These are source
+  findings, not evidence of deployment, exploitable access-control bypass, or
+  successful E2E behavior.
+
+  `src/server/API.md` does not document these versioned route contracts.
+  Coordinate with [transaction](../transaction/ROADMAP.md) on branch state,
+  atomic publication and failure outcomes, and [analytics](../analytics/ROADMAP.md)
+  on complete diff semantics. Define a single explicit preview/commit contract,
+  HTTP status mapping, authorization scope and invalid/incomplete-history
+  behavior before describing these routes as durable merge APIs. Add focused
+  handler and live-ingress tests for missing/invalid bounds, tag and sequence
+  forms, conflicts, false domain outcomes, engine-unavailable fallback,
+  permission denial, limits, partial append failure and restart. Assert
+  preview/commit agreement and persisted primary records, indexes, branch
+  metadata and CDC; do not treat a successful HTTP status or `success` field
+  alone as proof. Publish the route contract in `API.md` after the behavior is
+  validated.
 - [~] **P0: Report actual HTTP transaction terminal outcomes**
   (Target: v2.5.0). The initial audit found that
   `TransactionApiHandler::handleRollback` ignored the manager result. The
   current handler maps typed rollback outcomes to 200/404/409/500 and requires
   confirmed RocksDB cleanup for `rolled_back`. Coordinate the transport
   mapping with the [transaction finalization task](../transaction/ROADMAP.md).
-  `handleCommit` currently reduces typed `FinalizationOutcome` failures to
-  HTTP 500, losing distinctions preserved by rollback mapping. Define and
-  expose committed, commit-failed/rolled-back, cleanup-unknown, and
-  competing/lost-decision outcomes without falsely claiming success; preserve
-  or explicitly migrate the published response contract. Test direct handler
-  mapping and live HTTP ingress for each outcome, asserting stored data and
-  final manager state rather than only status codes. The current rollback
+  `handleCommit` now preserves the existing `status: failed` and `error`
+  fields while exposing `finalization_outcome` and `cleanup_status`. It returns
+  404 for `NotAttempted`, 409 for `LostDecision`, and 500 for other failed
+  finalizations; HTTP 200 is limited to confirmed `Committed`. Pending or
+  ambiguous recovery-record publication is explicitly distinguished from
+  unconfirmed RocksDB cleanup. Live HTTP tests cover record-pending commit and
+  same-intent retry, unknown ID, repeated commit, and a real RocksDB WAL-append
+  failure. Remaining acceptance: exercise every outcome through direct handler
+  and live ingress, including ambiguous record publication and confirmed
+  commit-failure rollback, while asserting stored data and final manager state,
+  not only status codes. The current rollback
   source maps unknown IDs to 404, already-completed/competing decisions to
   409, and unconfirmed RocksDB cleanup to 500; aggregate operation and
   caught-exception failures use manager finalization. Explicit rollback and
@@ -430,7 +521,13 @@ and storage closes exactly once.
   to a generic conflict. Preserve the distinction between an unknown commit
   outcome and a confirmed rollback: later storage cleanup alone must not turn
   the former into `rolled_back`. Focused tests cover direct rollback mapping
-  and aggregate operation failure. The isolated live
+  and aggregate operation failure. The current
+  `BeginRejectsInvalidInitialOperationsWithoutOpeningSession` test rejects
+  malformed initial input before creating a manager session; it does not cover
+  failure while applying a validated initial operation or an uncertain cleanup
+  outcome from `/transaction/begin`. Add deterministic real-RocksDB failure
+  cases through that route and assert no partial writes, manager terminal
+  counters, and truthful `status`/`rollback_outcome`. The isolated live
   `IsolatedTransactionApiIntegrationTest.TransactionBeginRollback_RoundTrip`
   sends begin and rollback requests through the actual TCP/HTTP server, stages
   a mutation in the matching manager session, and verifies unknown-ID 404,
@@ -445,18 +542,61 @@ and storage closes exactly once.
   unfiltered 63-test executable completed with 57 passes and six failures outside
   transaction rollback. It does not prove the unrelated query/index/graph cases.
   Updated verification on 2026-12-06: `test_api_integration_server_FocusedTests`
-  passed all four selected tests in 9.43 seconds, including the WAL-append fault
+  passed four selected tests in 9.43 seconds, including the WAL-append fault
   case. That case confirms the HTTP response remains
   `rollback_unknown`/`cleanup_failed_or_unknown`, the session remains active,
   and no abort counter or recovery record is published. It does not exercise
   confirmed cleanup after an indeterminate commit
   (`commit_outcome_unknown`) or deterministic failure of RocksDB `Rollback()`.
+  The isolated Windows Debug build subsequently passed the same registered
+  target with six selected tests in 20.02 seconds, including active transaction
+  server-stop and host-like manager-destruction cases.
+  A separate opt-in real-process run checked unknown-ID 404, rollback 200,
+  repeat 409 and one abort counter increment; one concurrently submitted
+  commit/rollback pair produced one rollback winner and one abort publication.
+  Both transactions were empty and the run does not force overlapping decisions.
   This does not complete P0
   or test every outcome at live ingress:
   confirmed cleanup after an indeterminate commit, deterministic storage
-  rollback-failure evidence, and commit outcome distinctions remain open. See
+  rollback-failure evidence, ambiguous record publication, and complete
+  commit-outcome coverage remain open. See
   the transaction task for the unregistered
   `begin()` path and recovery uncertainty.
+  When `CrashRecoveryManager` is explicitly enabled, confirmed RocksDB rollback
+  with a pre-output ABORT-record open failure maps to HTTP 500 with
+  `status: recovery_record_pending` and
+  `rollback_outcome: recovery_record_pending`; an ambiguous record publication
+  maps to HTTP 500 with both values `recovery_record_unknown`. These are
+  non-success responses: storage rollback is confirmed, but ABORT publication
+  is not. The transaction focused suite verifies the direct manager
+  pre-output retry path.
+  `RollbackRecoveryRecordOpenFailureRetriesOnlyOverHttpIngress` passed through
+  the registered server CTest and as a direct GTest filter. It verifies live
+  TCP/HTTP 500 `recovery_record_pending`, then HTTP 200 after restoring the log
+  and retrying the same decision, with no persisted entity and exactly one
+  ABORT record/counter. This is in-process ingress evidence, not process
+  crash/restart evidence. Default production server composition does not enable
+  the helper, so these mapped outcomes are not exercised by its default
+  configuration. Ambiguous write/flush/close/sync behavior also lacks
+  deterministic fault-injection coverage. The aggregate `/transaction`
+  operation-error path now maps pending/unknown ABORT publication to HTTP 500
+  with the explicit rollback outcome; aggregate commit errors expose
+  `finalization_outcome` and report `cleanup_status:
+  storage_finalization_confirmed` when storage finalized but helper publication
+  did not. This mapping is source/build verified but has no dedicated
+  fault-injected aggregate HTTP case.
+  `CommitRecoveryRecordOpenFailureRetriesOnlyOverHttpIngress` verifies the
+  explicit `/transaction/commit` result at live TCP/HTTP: HTTP 500 with
+  `finalization_outcome: recovery_record_pending` and
+  `cleanup_status: storage_finalization_confirmed` after the RocksDB mutation
+  persisted, then HTTP 200 after restoring the helper log and retrying the
+  same decision. It checks pending manager/counter/record state and exactly one
+  COMMIT record/counter after retry. The updated indeterminate-commit test also
+  asserts `cleanup_failed_or_unknown` / `failed_or_unknown`; unknown ID and
+  repeated commit responses are checked as 404 and 409. The registered server
+  CTest passed (1/1, 38.40 seconds) after these changes. The test explicitly
+  enables the helper and is in-process evidence, not production-default or
+  process-restart recovery evidence.
 - [ ] **P0: Correct cache-admin authentication before exposing routes**
   (Target: v2.5.0). The constructor passes `auth_` to `CacheAdminApiHandler`
   before creating the middleware; the handler retains the null pointer and
@@ -1203,36 +1343,49 @@ and storage closes exactly once.
   exhaustion, deadline/cancellation and backend errors through actual MCP
   dispatch; measure p95 latency and peak memory at the configured bounds.
 
-- [ ] **SVR-QUERY-AUTH-01: Bind query transports to collection authorization**
-  (Target: Q1 2027). `QueryPost`, `QueryAqlPost`, and the query SSE route
-  require route-level `data:read`; the dispatcher does not derive a collection
-  resource from the query body. `QueryApiHandler` creates local `QueryEngine`
-  instances without `setCollectionAccessChecker()`, and its local
-  `requireAccess()` ignores permission/resource arguments. HTTP-hosted MCP
-  authorizes ingress action `mcp.request` and passes the verified user ID,
-  but `attachDatabase()` likewise creates its engine without the checker.
-  A route-scope or MCP ingress allow is not evidence of access to the selected
-  collection. HTTP RAG is the distinct, collection-bound comparison path:
-  it authorizes the requested collection and installs a matching checker.
+- [ ] **SVR-QUERY-AUTH-01: Verify and complete collection authorization across query transports**
+  (Target: Q1 2027). Structured `QueryPost` checks the requested table and
+  `QueryAqlPost` checks each parsed `FOR` collection through
+  `requireTenantAndCollectionAccess()`, which validates the query scope,
+  configured tenant and explicit collection policy. These checks live in
+  `QueryApiHandler`; its local `QueryEngine` instances do not install
+  `setCollectionAccessChecker()`, so direct engine consumers do not inherit
+  them. The SSE handler forwards its query and Authorization header to
+  `handleQueryAql()` and is expected to inherit that check; keep this delegation
+  covered by registered-route tests. HTTP-hosted MCP authorizes ingress action
+  `mcp.request` and passes the verified user ID, but `attachDatabase()` creates
+  its engine without a collection checker. MCP `toolQuery` executes AQL and
+  SQL/Cypher-transpiled AQL directly through `executeAql()`, not through
+  `QueryApiHandler`. A route-scope or MCP ingress allow alone is not evidence
+  of collection access. HTTP RAG is a separate resource-bound path that
+  authorizes the requested collection and installs a matching checker.
   Acceptance: through configured ingress, test allowed and denied collections
   for structured HTTP, AQL, SSE, MCP AQL and translated SQL/Cypher; verify
   denied requests perform zero storage/index reads, missing policy fails
-  closed, admin/global behavior is explicit, and identity does not leak across
-  concurrent dispatches. Coordinate core coverage with
+  closed, trusted single-tenant behavior is explicit, and identity does not
+  leak across concurrent dispatches. Coordinate core coverage with
   [`QRY-AUTH-01`](../query/ROADMAP.md#implementation-phases).
 
 - [ ] **SVR-GRPC-AQL-01: Reconcile declared gRPC AQL with host wiring**
   (Target: Q1 2027). `proto/themisdb.proto` declares `ExecuteAQL` and
   `StreamAQL`, and `main_server` registers `ThemisDBGrpcService` when gRPC is
-  enabled, but the default host constructs it with only the database and
-  transaction manager. It does not inject `IQueryEngine`, so both AQL methods
-  return `UNIMPLEMENTED` when invoked. If gRPC AQL is supported, inject the
-  canonical engine and enforce principal/collection authorization. If it is
-  unsupported, align the published contract and availability reporting.
+  enabled. The host now injects a host-owned `MainServerQueryEngineAdapter`
+  and `AuthMiddleware` when HTTP is enabled, but passes an empty
+  `IVectorIndex`; vector and filtered-vector methods remain `UNIMPLEMENTED`,
+  while hybrid search can use only its sparse AQL path. AQL and search methods
+  do not call the document bearer-scope helper and have no
+  source-established principal/tenant/collection policy. If gRPC AQL/search is
+  supported, bind verified identity and collection policy before execution;
+  either inject the supported vector provider or report those methods
+  unavailable. If these operations are unsupported, align the published
+  contract and availability reporting.
   Acceptance: test through the configured host/listener against real RocksDB,
-  verifying rows, backend errors, deadlines, cancellation and denied requests
-  with zero storage/index reads. Proto declarations and direct service tests
-  alone do not prove host wiring.
+  verifying rows, provider-absent statuses, backend errors, deadlines,
+  cancellation and denied requests with zero storage/index reads. The focused
+  search test source currently expects a vector-provider argument absent from
+  `main_server`, and its Windows Debug CTest executable links no test cases;
+  reconcile and execute it before counting coverage. Proto declarations and
+  direct service tests alone do not prove host wiring.
 
 - [ ] **SVR-MCP-DML-01: Define transactional mutation behavior for MCP**
   (Target: v2.5.0). The production query tool supplies no mutation

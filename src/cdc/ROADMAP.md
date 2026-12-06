@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-06"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-06"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -47,6 +47,12 @@ The maturity gap is primarily consistency across process failure, source integra
   (Target: v2.5.0). The HTTP async SSE path registers an event subscription
   but does not replay the requested `from_seq` backlog; background polling
   and async callback delivery have separate cursor and buffer ownership.
+  In the server fallback path, `SseConnectionManager::registerConnection`
+  starts its own polling/buffering before `AsyncSSEStream` subscribes directly
+  to the feed. No `SseStreamWriterFn` registration was found under `src/`, so
+  the default path does not drain that manager buffer before unregistering the
+  connection. This is redundant feed I/O and discarded buffered work, not
+  duplicate client delivery; it is source-derived and not benchmarked.
   Queue overflow, disconnect, redelivery and acknowledged progress must produce
   explicit gap/drop/redelivery outcomes rather than appearing as a normal
   completed stream.
@@ -54,9 +60,11 @@ The maturity gap is primarily consistency across process failure, source integra
   and may redeliver duplicates explicitly; overflow at the configured bound
   returns fail-closed or a resumable cursor contract; disconnect/reconnect,
   ACK timeout, process restart and concurrent callbacks cannot expose an
-  unverified cursor as complete. Add real HTTP/TCP or focused transport tests
-  for backlog, live handoff, overflow, heartbeat and teardown; retain logs or
-  artifacts for the exact test profile.
+  unverified cursor as complete. Give each connection one authoritative
+  polling/delivery owner and verify cleanup leaves no unused poller or buffer.
+  Add real HTTP/TCP or focused transport tests for backlog, live handoff,
+  overflow, heartbeat and teardown; retain logs or artifacts for the exact
+  test profile.
 
 - [ ] **P0: Bind CDC HTTP/SSE/WebSocket identity to tenant and consumer**
   (Target: v2.5.0). Inspect `ChangefeedApiHandler`, `CdcWebSocketHandler`,
@@ -137,18 +145,33 @@ The maturity gap is primarily consistency across process failure, source integra
   never skip an unacknowledged event; duplicates remain possible and explicit.
   Extend `tests/cdc/test_cdc_consumer_group.cpp` and retain real-DB results.
 - [ ] **P0: Make outbox identity and relay outcome durable**
-  (Target: v2.5.0). `OutboxWriter::nextSequence` uses a per-instance mutex
-  and resets to 1 after malformed counter data or a failed non-NotFound read;
-  the counter write is separate from the caller transaction.
-  `OutboxRelay::updateRecord` only logs a failed state write, while
-  `relayOnce` scans all retained feed events for deduplication each batch.
+  (Target: v2.5.0). The raw `rocksdb::Transaction*` overload uses
+  `OutboxWriter::nextSequence`, which guards only per-writer calls and persists
+  the sequence separately from the caller transaction; malformed counter data
+  or a failed read can reset it to 1. The `TransactionWrapper` overload instead
+  locks and reads `cdc_outbox_sequence` and stages the increment with the record
+  in the caller's MVCC transaction. `TransactionManager` invokes that overload
+  unconditionally for entity puts/deletes, including when HTTP `feature_cdc` is
+  disabled. Its shared sequence-key lock is a potential cross-collection write
+  contention point; no representative overhead baseline is established.
+  `OutboxRelay::updateRecord` checks the RocksDB write status and returns it;
+  `relayOnce` does not count a record as published when the `PUBLISHED` state
+  write fails, then attempts to persist `PENDING` while ignoring that recovery
+  write's result. It still scans all retained feed events for deduplication
+  each batch, and an appended feed event plus failed state writes leave a
+  retry/duplicate window.
   Specify a database-wide, collision-safe identity and a durable relay
   checkpoint/deduplication contract that survives retention and concurrent
   relays; report failed state writes rather than counting them as completed.
   Test multiple writers/relays, corrupt counter, I/O failure, rollback,
   crash between publish and state update, retention and restart against real
   RocksDB. Record explicit at-least-once/duplicate semantics, not exactly-once
-  external effects.
+  external effects. Also test the HTTP entity/batch dual path: handler
+  `recordEvent` entries lack `_cdc_outbox_sequence`, so relay activation can
+  duplicate an event already appended after commit. Define feature-disabled
+  behavior and measure p50/p95/p99 latency and throughput at 1/8/32 writers
+  against a no-outbox baseline; set an approved regression budget before
+  release.
   Progress: `OutboxWriter` now provides a transaction-wrapper overload that
   reserves and stages `cdc_outbox_sequence` plus the outbox record in the
   caller's MVCC transaction. `TransactionManager::stageEntityPut/Erase`
@@ -157,6 +180,13 @@ The maturity gap is primarily consistency across process failure, source integra
   commit/reopen/published-outbox assertions on 2026-12-05. This proves
   atomic staging and reopen, not relay/state crash recovery, counter corruption
   handling, or exactly-once external delivery; those remain open.
+  A 2026-12-06 CMake Tools rebuild of
+  `module_api_test_api_grpc_batch_transaction_focused` returned `-1` with empty
+  output and no CMake diagnostics, so the test did not execute on this
+  worktree; the 2026-12-05 pass is historical evidence only.
+  The 2026-12-06 build of `module_cdc_test_cdc_outbox_focused` also returned
+  `-1` with empty output; CMake Tools reported no diagnostics, so
+  `test_cdc_outbox_cdc_FocusedTests` was not executed on this worktree.
   On 2026-12-05, `OutboxRelay::updateRecord()` was corrected to return checked
   RocksDB write status and `relayOnce()` no longer increments published/total
   relayed after a failed PUBLISHED-state write. Reopen/dedup remains source-

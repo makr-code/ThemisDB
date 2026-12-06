@@ -158,6 +158,22 @@ InMemoryTensorBackend::listKeys(const std::string& prefix) const {
     return result;
 }
 
+std::vector<std::pair<std::string, std::vector<uint8_t>>>
+InMemoryTensorBackend::readPrefixSnapshot(const std::string& prefix) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<std::pair<std::string, std::vector<uint8_t>>> result;
+    for (const auto& entry : store_) {
+        if (entry.first.compare(0, prefix.size(), prefix) == 0) {
+            result.emplace_back(entry.first, entry.second);
+        }
+    }
+    std::sort(result.begin(), result.end(),
+              [](const auto& lhs, const auto& rhs) {
+                  return lhs.first < rhs.first;
+              });
+    return result;
+}
+
 // ============================================================================
 // RocksDBTensorBackend — production implementation
 // ============================================================================
@@ -259,6 +275,45 @@ RocksDBTensorBackend::listKeys(const std::string& prefix) const
         throw std::runtime_error("RocksDBTensorBackend: prefix scan failed: " + status);
     }
     return keys;
+}
+
+std::vector<std::pair<std::string, std::vector<uint8_t>>>
+RocksDBTensorBackend::readPrefixSnapshot(const std::string& prefix) const {
+    auto snapshot_result = db_->createSnapshot();
+    if (!snapshot_result) {
+        throw std::runtime_error(
+            "RocksDBTensorBackend: unable to create prefix read snapshot: " +
+            snapshot_result.error().message());
+    }
+    auto snapshot = std::move(snapshot_result.value());
+
+    auto iterator_result = db_->newSafeIterator(snapshot);
+    if (!iterator_result) {
+        throw std::runtime_error(
+            "RocksDBTensorBackend: unable to create snapshot iterator: " +
+            iterator_result.error().message());
+    }
+    auto iterator = std::move(iterator_result.value());
+    iterator.Seek(prefix);
+
+    std::vector<std::pair<std::string, std::vector<uint8_t>>> entries;
+    while (iterator.Valid()) {
+        const auto key = iterator.key();
+        if (key.substr(0, prefix.size()) != prefix) {
+            break;
+        }
+        const auto value = iterator.value();
+        entries.emplace_back(
+            std::string(key),
+            std::vector<uint8_t>(value.begin(), value.end()));
+        iterator.Next();
+    }
+    const auto status = iterator.statusMessage();
+    if (!status.empty()) {
+        throw std::runtime_error(
+            "RocksDBTensorBackend: snapshot prefix scan failed: " + status);
+    }
+    return entries;
 }
 
 // ============================================================================

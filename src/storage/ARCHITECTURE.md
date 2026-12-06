@@ -57,6 +57,16 @@ collaborators. The database must outlive borrowed transactions; outcome and
 durability differences are detailed below. Focused test sources are under
 [`tests/storage`](../../tests/storage/), not evidence of a current test pass.
 
+**Tensor adapter snapshots:** `ITensorStorageBackend` is a specialized
+key/value provider for tensor artifacts, separate from `StorageEngine`.
+`RocksDBTensorBackend::readPrefixSnapshot()` obtains matching keys and bytes
+from one RocksDB point-in-time snapshot; `InMemoryTensorBackend` copies under
+its mutex. `AdapterRepository::loadAdaptersSnapshot()` consumes this contract
+in the opt-in projection-publisher path. Both operations currently
+materialize the full matching tenant prefix without a record/byte budget or
+cancellation; see the [tensor roadmap](../tensor/ROADMAP.md). The contract
+does not expose a RocksDB sequence as a source-revision identity.
+
 **Target:** Preserve meaningful lifetime and error contracts without inserting
 pass-through layers; see [ROADMAP.md](ROADMAP.md) and the
 [cross-module migration plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md).

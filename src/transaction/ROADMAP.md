@@ -128,8 +128,13 @@ proven host composition and durable audit recovery.
   strategy, append/commit failures and restart. Assert primary records,
   indexes, branch metadata, CDC and API results together. Existing
   `tests/test_merge_engine.cpp` predominantly exercises dry runs using
-  synthetic feed events and recursively removes a fixed directory; establish
-  safe isolated fixtures and registration before execution.
+  synthetic feed events and recursively removes a fixed directory;
+  `tests/test_branch_manager.cpp` also uses a fixed directory and skips
+  Windows. These root-level sources do not prove a modular CTest run, and the
+  synthetic feed tests do not assert primary/index mutation or a live HTTP
+  outcome. Establish isolated, platform-safe fixtures and explicit CTest
+  registration before relying on them; test HTTP transport behavior in the
+  server module.
 - [ ] **P0: Specify transaction-integrated CDC capture** (Target: v3.0.0).
   `TransactionManager::Transaction` does not itself call `Changefeed`; entity
   HTTP capture is a separate post-commit path. With
@@ -152,6 +157,13 @@ proven host composition and durable audit recovery.
   Acceptance: run unique-index conflict, history failure and injected
   index/storage failures followed by commit, rollback and reopen; verify the
   HTTP and gRPC callers and that no partial failed operation persists.
+  `UniqueIndexConflictRollsBackWholeBatchAndBlocksLaterCommit` in
+  `tests/api/test_api_grpc_batch_transaction.cpp` covers a conflicting unique
+  key and verifies entity/index absence after reopen, but does not inject a
+  secondary-index or history staging failure. The fault injector in
+  `tests/transaction/test_transaction_finalization.cpp` covers WAL appends,
+  not those staging calls. The focused gRPC batch target's current
+  build/execution limitation is recorded in the [index roadmap](../index/ROADMAP.md).
 - [~] **P0: Verify read-only state across every mutation path**
   (Target: v2.5.0). Normal, bulk and optimistic entity mutations now converge
   on staging helpers that call `trackWrite`, so `setReadOnly(true)` observes a
@@ -285,11 +297,19 @@ proven host composition and durable audit recovery.
   separate `IsolatedTransactionApiIntegrationTest.TransactionBeginRollback_RoundTrip`
   in `tests/server/test_api_integration.cpp` exercises `/transaction/begin`
   and `/transaction/rollback` over live TCP/HTTP with isolated RocksDB and an
-  ephemeral loopback port. It verifies unknown-ID 404 without a state change,
-  confirmed rollback 200 with no persisted staged entity, and repeated
-  rollback 409 without a second abort count. The entity is staged through the
-  same manager-owned handle; it is not staged through a separate HTTP entity
-  mutation operation. `TransactionWalFailureTest.CommitWalFailureIsNotReportedAsSuccess`
+  ephemeral loopback port. It verifies a mutation staged by optional
+  `/transaction/begin` `operations` input, unknown-ID 404 without a state
+  change, confirmed rollback 200 with no persisted staged entity, and repeated
+  rollback 409 without a second abort count. A private Windows process E2E
+  using that HTTP input staged an entity, confirmed absence before shutdown and
+  after graceful shutdown/reopen, and read separately committed entities after
+  restart. It also checked one HTTP rollback publication and submitted competing
+  commit/rollback requests, with one observed winner and one terminal counter.
+  These are clean-shutdown checks, not crash recovery. The production server
+  currently constructs its manager without calling `enableCrashRecovery()`,
+  unlike these explicitly enabled
+  fixtures; real server-process recovery-record publication is therefore not
+  established. `TransactionWalFailureTest.CommitWalFailureIsNotReportedAsSuccess`
   is intended to inject a real RocksDB WAL-append error during commit and
   assert a retained unknown decision with no success/abort publication; the
   current revision ran successfully in `TransactionFinalizationFocusedTests`
@@ -323,21 +343,31 @@ proven host composition and durable audit recovery.
   direct `begin()` remains unregistered; deterministic prepare-failure injection
   and race-detection evidence have not been established. Close/reopen verifies
   persisted data, not process-crash recovery or recovery-log durability.
-  The local CrashRecoveryManager now returns checked publication status for
-  BEGIN/OPERATION/COMMIT/ABORT and uses Windows FlushFileBuffers or POSIX fsync
-  for synchronized writes. Manager commit/abort publication gates terminal
-  counters and session completion on successful publication; failed publication
-  remains CleanupFailedOrUnknown. Direct `begin()` no longer increments
-  managed-session begun counters. Participant COMMIT-intent replay reconstructs
+  The local `CrashRecoveryManager` now returns checked bool status for
+  BEGIN/OPERATION and adds COMMIT/ABORT result APIs. Publication is
+  `RetryableFailure` only when opening the WAL file fails before output;
+  failures after output begins or during flush, close, or optional sync are
+  `UncertainFailure`; a conflicting already-published terminal decision is
+  also rejected as non-retryable `UncertainFailure`. The existing bool
+  terminal APIs remain compatible.
+  Manager commit/abort publication gates terminal counters and session
+  retirement on `Published`. A pre-write failure preserves the winning terminal
+  intent and confirmed RocksDB outcome as `RecoveryRecordPending`; retrying the
+  same intent republishes only the record, without repeating RocksDB
+  finalization or SAGA compensation, and the opposite terminal decision cannot
+  win. An ambiguous result is `RecoveryRecordUnknown` and is not blindly
+  retried. Helper metrics count confirmed publications. Direct `begin()` no
+  longer increments managed-session begun counters. Participant COMMIT-intent replay reconstructs
   a prepared/in-doubt state when the PREPARE record is not present in that
   replay view, and test inspection uses the PARTICIPANT_2PC WAL domain.
   Runtime evidence: `TransactionProcessCrashRecoveryTests` passed 7/7 after
   this correction, including participant restart and prepared/durable
   decision matrices. `TransactionFinalizationFocusedTests` and
   `TransactionManagerFocusedTests` also passed in the combined verification.
-  Remaining gaps are WAL open/stream fault injection, exact once durable
-  recovery of a failed undo, recovery metrics, and process-reopen verification
-  of the local helper WAL itself.
+  Recovery-log open failure before output is now injected and verified as
+  retryable; ambiguous write/flush/close/fsync fault injection, exact-once
+  durable recovery of a failed undo, and process-reopen verification of the
+  local helper WAL itself remain open.
   Verified on 2026-12-05: `TransactionProcessCrashRecoveryTests`,
   `TransactionFinalizationFocusedTests`, `TransactionManagerFocusedTests`, and
   the filtered live-HTTP `test_api_integration_server_FocusedTests` passed
@@ -345,20 +375,39 @@ proven host composition and durable audit recovery.
   terminal race/cleanup behavior, and live HTTP rollback; they do not replace
   WAL stream-fault, fsync-failure, recovery partial-undo, or independent
   process-reopen evidence for the helper log.
-  Updated verification on 2026-12-06: CTest targets
-  `TransactionFinalizationFocusedTests` and
-  `test_api_integration_server_FocusedTests` passed 2/2 (14 finalization tests
-  and four selected live HTTP tests). The HTTP WAL-append fault test confirms
-  unconfirmed cleanup remains unknown with the session active and no abort
-  counter/record; it does not prove confirmed cleanup after an indeterminate
-  commit or deterministic failure of the RocksDB rollback operation.
+  Updated verification on 2026-12-06: `TransactionFinalizationFocusedTests`
+  passed, including pre-output failure classification and same-intent
+  record-only retry for commit and rollback. The registered
+  `test_api_integration_server_FocusedTests` CTest passed after adding
+  `RollbackRecoveryRecordOpenFailureRetriesOnlyOverHttpIngress`: live TCP/HTTP
+  returned 500 with `recovery_record_pending`, then 200 after restoring the log
+  and retrying the same decision; the test verifies absent data, retained then
+  completed manager state, and exactly one ABORT record/counter. This is
+  in-process HTTP evidence, not process-crash/restart evidence. The HTTP
+  WAL-append fault test confirms unconfirmed cleanup remains unknown with the
+  session active and no abort counter/record; it does not prove confirmed
+  cleanup after an indeterminate commit or deterministic failure of the
+  RocksDB rollback operation. The live
+  `CommitRecoveryRecordOpenFailureRetriesOnlyOverHttpIngress` case now covers
+  confirmed RocksDB COMMIT followed by a pre-output helper-record failure:
+  HTTP returns `recovery_record_pending` without publishing terminal counters
+  or a COMMIT record, while the mutation is persisted and the manager retains
+  the winning decision. After restoring the log, retrying that same COMMIT
+  returns success, retires the session, and publishes exactly one COMMIT
+  record/counter. The updated indeterminate-commit ingress test asserts
+  `finalization_outcome: cleanup_failed_or_unknown` and
+  `cleanup_status: failed_or_unknown`; unknown-ID and repeated-COMMIT cases
+  assert 404 and 409 respectively. The registered server CTest passed 1/1 in
+  38.40 seconds, and the focused server integration target rebuilt successfully.
   Existing SAGA compensation still runs after an indeterminate commit, even
   though the commit may have persisted; its side-effect semantics need review.
-  Recovery-record publication is best effort: the helper warns and returns
-  when the file cannot be opened, does not check later stream failures, and
-  increments its metric regardless. Terminal success and that metric therefore
-  do not prove a record was persisted; exactly-once durable publication and
-  its failure reporting remain open.
+  The record-open-failure retry contract is in-memory only and does not
+  establish helper-log durability/replay across process restart. No
+  deterministic post-open recovery-record write/flush/close/fsync failure
+  injection or process-crash/restart test exists; the production server does not enable
+  `CrashRecoveryManager`. Recovery-log ownership/replay, ambiguous-publication
+  reconciliation, and the other single-owner P0 acceptance gaps above remain
+  open. Keep this P0 `[~]`; no full closure is supported.
   The mutable `getSaga()` reference also
   remains outside the operation mutex; callers must not access it concurrently
   with transaction operations or finalization. No full P0 closure is

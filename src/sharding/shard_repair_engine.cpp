@@ -21,7 +21,6 @@
 #include "sharding/shard_resource_manager.h"
 #include "utils/expected.h"
 #include "utils/logger.h"
-#include "utils/thread_join_utils.h"
 #include <spdlog/spdlog.h>
 #include <algorithm>
 #include <future>
@@ -62,6 +61,7 @@ ShardRepairEngine::~ShardRepairEngine() {
  * @details Calls: exchange(), std::thread(), scanLoop(), repairLoop(), spdlog::info(), count().
  */
 void ShardRepairEngine::start() {
+    std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
     if (running_.exchange(true)) {
         return;  // already running
     }
@@ -80,22 +80,25 @@ void ShardRepairEngine::start() {
 
 /**
  * @brief Stop.
- * @details Calls: exchange(), notify_all(), themis::utils::joinThreadWithin(), THEMIS_WARN(), spdlog::info().
+ * @details Calls: exchange(), notify_all(), join(), spdlog::info().
  */
 void ShardRepairEngine::stop() {
-    if (!running_.exchange(false)) {
-        return;
+    std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
+    {
+        std::scoped_lock wake_lock(scan_wait_mutex_, jobs_mutex_);
+        running_.store(false);
     }
 
-    // Wake up the repair worker so it can exit
+    // Wake every interruptible worker wait. Workers already executing callbacks
+    // are intentionally joined before storage dependencies can be released.
+    scan_cv_.notify_all();
     repair_cv_.notify_all();
 
-    // thread_join_no_timeout (W4): bounded join via joinThreadWithin
-    if (!themis::utils::joinThreadWithin(scan_thread_)) {
-        THEMIS_WARN("[ShardRepairEngine] scan thread did not finish within shutdown deadline; detaching.");
+    if (scan_thread_.joinable()) {
+        scan_thread_.join();
     }
-    if (!themis::utils::joinThreadWithin(repair_thread_)) {
-        THEMIS_WARN("[ShardRepairEngine] repair thread did not finish within shutdown deadline; detaching.");
+    if (repair_thread_.joinable()) {
+        repair_thread_.join();
     }
 
     spdlog::info("ShardRepairEngine stopped");
@@ -398,13 +401,10 @@ void ShardRepairEngine::scanLoop() {
             spdlog::error("ShardRepairEngine scanLoop exception: {}", e.what());
         }
 
-        // Sleep in small increments so we can react to stop() promptly
-        auto remaining = config_.scan_interval;
-        const auto step = std::chrono::seconds(1);
-        while (remaining > std::chrono::seconds(0) && running_.load()) {
-            std::this_thread::sleep_for(step);
-            remaining -= step;
-        }
+        std::unique_lock<std::mutex> lock(scan_wait_mutex_);
+        scan_cv_.wait_for(lock, config_.scan_interval, [this] {
+            return !running_.load();
+        });
     }
 }
 

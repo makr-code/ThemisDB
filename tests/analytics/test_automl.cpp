@@ -26,6 +26,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -448,6 +449,107 @@ TEST_F(RegressionTest, VersionedSnapshotPreservesPredictionsAndFeatureState) {
     EXPECT_EQ(restored.algorithm(), ModelAlgorithm::LINEAR_REGRESSION);
     EXPECT_EQ(restored.predict(data), expected_predictions);
     EXPECT_EQ(restored.featureImportance(), expected_importance);
+}
+
+TEST_F(RegressionTest, StrictPredictionIsOptInAndSurvivesSnapshot) {
+    const auto restored = AutoMLModel::deserialize(model.serialize());
+    DataPoint valid;
+    valid.set("x1", 0.25);
+    valid.set("x2", int64_t{1});
+    EXPECT_EQ(restored.predictOneStrict(valid), model.predictOne(valid));
+
+    DataPoint missing;
+    missing.set("x1", 0.25);
+    EXPECT_THROW(restored.predictOneStrict(missing), std::invalid_argument);
+    EXPECT_NO_THROW(restored.predictOne(missing));
+    auto extra = valid;
+    extra.set("other", 1.0);
+    EXPECT_THROW(restored.predictOneStrict(extra), std::invalid_argument);
+    EXPECT_EQ(restored.predictOne(extra), restored.predictOne(valid));
+    auto invalid = valid;
+    invalid.set("x2", true);
+    EXPECT_THROW(restored.predictOneStrict(invalid), std::invalid_argument);
+    invalid.set("x2", std::numeric_limits<double>::infinity());
+    EXPECT_THROW(restored.predictOneStrict(invalid), std::invalid_argument);
+    invalid.set("x2", std::numeric_limits<double>::quiet_NaN());
+    EXPECT_THROW(restored.predictOneStrict(invalid), std::invalid_argument);
+}
+
+TEST_F(RegressionTest, StrictPolynomialInputRejectsOverflow) {
+    cfg.feature_engineering = true;
+    const auto trained = automl.trainRegressor(data, cfg);
+    const auto restored = AutoMLModel::deserialize(trained.serialize());
+    DataPoint point;
+    point.set("x1", 0.25);
+    point.set("x2", 1.0);
+    EXPECT_EQ(restored.predictOneStrict(point), trained.predictOne(point));
+    point.set("x1", 1e200);
+    EXPECT_THROW(restored.predictOneStrict(point), std::invalid_argument);
+}
+
+TEST(AutoMLSnapshotTest, StrictRegressionRejectsNonFinitePredictionOnly) {
+    std::vector<DataPoint> training;
+    for (int i = 0; i < 12; ++i) {
+        DataPoint point;
+        point.set("x", static_cast<double>(i));
+        point.set("y", 1e6 * i);
+        training.push_back(std::move(point));
+    }
+    auto config = fastConfig("y", AutoMLTask::REGRESSION);
+    config.algorithms = {ModelAlgorithm::LINEAR_REGRESSION};
+    config.max_trials = 1;
+    AutoML automl;
+    const auto model = AutoMLModel::deserialize(
+        automl.trainRegressor(training, config).serialize());
+
+    DataPoint point;
+    point.set("x", 1e305); // finite after scaling, but the learned slope overflows
+    ASSERT_TRUE(std::isfinite((1e305 - 5.5) / std::sqrt(143.0 / 12.0)));
+    EXPECT_FALSE(std::isfinite(std::stod(model.predictOne(point))));
+    EXPECT_THROW(model.predictOneStrict(point), std::invalid_argument);
+    point.set("x", 2.0);
+    EXPECT_EQ(model.predictOneStrict(point), model.predictOne(point));
+}
+
+TEST(AutoMLSnapshotTest, StrictPolynomialInputAllowsRawNameMatchingGeneratedLabel) {
+    std::vector<DataPoint> training;
+    for (int i = 0; i < 80; ++i) {
+        const double x = static_cast<double>(i) / 20.0;
+        const double literal_x_squared = std::sin(i * 0.7);
+        DataPoint point;
+        point.set("x", x);
+        point.set("x^2", literal_x_squared);
+        point.set("y", 3.0 * x + 5.0 * literal_x_squared + 2.0 * x * x);
+        training.push_back(std::move(point));
+    }
+    auto config = fastConfig("y", AutoMLTask::REGRESSION);
+    config.algorithms = {ModelAlgorithm::LINEAR_REGRESSION};
+    config.max_trials = 1;
+    config.feature_engineering = true;
+    AutoML automl;
+    const auto trained = automl.trainRegressor(training, config);
+    const auto snapshot = trained.serialize();
+    ASSERT_NE(snapshot.find("\"feature_names\":[\"x\",\"x^2\",\"x^2\",\"x^2^2\"]"),
+              std::string::npos);
+    const auto restored = AutoMLModel::deserialize(snapshot);
+
+    DataPoint point;
+    point.set("x", 1.5);
+    point.set("x^2", 0.25);
+    // Independent target formula: 3*x + 5*literal_x_squared + 2*x*x.
+    // The bound permits ridge regularisation while detecting swapped columns.
+    EXPECT_NEAR(std::stod(restored.predictOneStrict(point)), 10.25, 0.4);
+    EXPECT_EQ(restored.predictOneStrict(point), trained.predictOne(point));
+    const auto first_prediction = restored.predictOneStrict(point);
+    point.set("x^2", 0.75);
+    EXPECT_NEAR(std::stod(restored.predictOneStrict(point)), 12.75, 0.4);
+    EXPECT_EQ(restored.predictOneStrict(point), trained.predictOne(point));
+    EXPECT_NE(restored.predictOneStrict(point), first_prediction);
+    point.fields.erase("x^2");
+    EXPECT_THROW(restored.predictOneStrict(point), std::invalid_argument);
+    point.set("x^2", 0.25);
+    point.set("extra", 1.0);
+    EXPECT_THROW(restored.predictOneStrict(point), std::invalid_argument);
 }
 
 TEST_F(RegressionTest, VersionedSnapshotRejectsInconsistentWeightDimensions) {

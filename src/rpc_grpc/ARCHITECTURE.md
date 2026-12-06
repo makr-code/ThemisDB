@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-06"
 Status: "review"
 Source_Level: "level1"
 SOT_Domain: "module-behavior"
@@ -26,9 +26,15 @@ It is separate from the built-in API gRPC server in `src/api`.
 
 ## Provider / consumer boundary
 
-**Current:** `GRPCPlugin` provides a `GRPCServer` to its embedding host; the
+**Current:** `GRPCPlugin` provides a `GRPCServer` to an embedding host; the
 server consumes externally owned service pointers and provides a gRPC listener
-to clients. The host serializes lifecycle calls and keeps services alive.
+to clients. The generic `PluginManager` can load the plugin artifact through
+its manifest/factory path, but it returns an `IThemisPlugin`; it does not
+create the RPC server or publish services. Semantic references to
+`IRPCPlugin::createServer()` resolve to its declaration, implementation and
+tests only; no in-tree production caller was found. A loadable artifact
+therefore does not establish an active RPC listener or published operation.
+The host serializes lifecycle calls and keeps services alive.
 `auth_required` is a client-certificate requirement, not application-level
 authorization. The optional admin listener reuses the main TLS/mTLS credential
 object; plaintext is limited to development loopback binds and fails closed in
@@ -72,7 +78,7 @@ The plugin runtime itself is implemented in `grpc_plugin.cpp` and declared in
 Lifecycle methods and registration are not synchronized as a group; serialize
 them at the host boundary.
 
-## Source-traced functional contracts (2026-11-30)
+## Source-traced functional contracts (API trace 2026-11-30; host reverified 2026-12-06)
 
 This bounded review follows two protobuf AQL operations at the adjacent API
 boundary, not network internals or document-key/version mutation semantics.
@@ -139,13 +145,22 @@ These are source-derived boundaries, not observed production failures.
 
 ### Host composition, ownership and helper completion
 
-- **Actual built-in host:** [`main_server.cpp:2753,2781–2789,2865–2876`](../main_server.cpp)
-  creates `ThemisDBGrpcService(db, tx_manager)` and registers its returned
-  service with a direct `grpc::ServerBuilder` alongside WAL. It does not use
-  `GRPCPlugin` or inject `IQueryEngine`/`IVectorIndex`; AQL is therefore
-  `UNIMPLEMENTED` in this inspected composition when generated stubs exist.
-  The existing [typed factory](../../include/api/themisdb_grpc_service_factory.h)
-  supports explicit providers; its existence is not host wiring.
+- **Actual built-in host:** [`main_server.cpp`](../main_server.cpp) builds a
+  `QueryEngine` and injects it through `MainServerQueryEngineAdapter`; it also
+  passes an empty `IVectorIndex` and conditionally injects the HTTP server's
+  `AuthMiddleware`. The returned API service is registered by the built-in
+  gRPC builder alongside WAL. Thus AQL has a provider in this composition,
+  vector-index operations do not, and query/search RPC authorization remains
+  distinct from document-operation bearer-scope checks. The host does not use
+  `GRPCPlugin`. The existing
+  [typed factory](../../include/api/themisdb_grpc_service_factory.h) is an
+  alternate construction API, not evidence that the plugin server is wired.
+- **Plugin admission versus publication:** [`PluginManager`](../plugins/plugin_manager.cpp)
+  loads a manifest-backed plugin object through its factory path. No production
+  in-tree consumer calls `IRPCPlugin::createServer()` or registers an RPC
+  service through this plugin; the integration test starts an empty listener.
+  An embedding host must explicitly create the server, register service
+  instances and retain their owners through shutdown.
 - **Generated versus callback implementation:**
   [`themisdb_grpc_service.cpp:25–42,2147–2207,2245–2251`](../api/themisdb_grpc_service.cpp)
   selects the built-in implementation by generated-header availability. Only

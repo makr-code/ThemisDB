@@ -388,6 +388,12 @@ no adapter-switch latency claim is supported. See [the detailed
 backlog](FUTURE_ENHANCEMENTS.md) and [native inference
 architecture](../llm/ARCHITECTURE.md).
 
+`AdaLoraTTBridge` remains a library capability rather than an established
+production job or serving path. Semantic call-hierarchy results locate
+`exportToTT()` callers in tests only; the focused hardening test does not prove
+host activation, authorization, or restart behavior with the configured
+RocksDB backend.
+
 | Contract | Behavior |
 |---|---|
 | dataset contract | deterministic sample extraction and enrichment behavior |

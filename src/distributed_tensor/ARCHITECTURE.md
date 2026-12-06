@@ -1,6 +1,6 @@
 # Distributed Tensor Module Architecture
 
-**Last Updated:** 2026-12-02
+**Last Updated:** 2026-12-06
 **Source level:** Level 1 — module implementation
 **SOT domain:** architecture-governance
 **Canonical references:** `src/distributed_tensor/CMakeLists.txt`, `include/distributed_tensor/*.h`, `include/sharding/shard_artifact_fragment_store.h`, `include/sharding/shard_rpc_server.h`, `src/sharding/shard_artifact_fragment_store.cpp`, `src/main_server.cpp`, `cmake/CMakeLists.txt`
@@ -155,14 +155,21 @@ The host-owned fragment store and opt-in server startup are implemented in
 source, but they are not a `TensorNetworkStorageEngine` field mapping. When the
 optional ShardRPC adapter is linked, `sharding.tensor_projection_publisher`
 can opt into one startup publication from the configured tenant's persisted
-adapter repository. Startup enumerates keys with `listAdapters()` and loads
-each record separately; this is not a single backend snapshot. It validates
-each loaded train, builds a tenant-scoped fingerprint graph, then publishes
-using explicit principal, source-snapshot label, node, and query settings. The
-source-snapshot ID is an explicit operator label, not proof of a source
-revision. `LocalProjectionPublisher` records `source_kind=operator_snapshot_label`
-and `source_revision=none`; exact source revision consistency requires a
-separate trusted revision contract. `LocalProjectionPublisher::publish()`
+adapter repository. Startup constructs a tenant-scoped `AdapterRepository`,
+calls `loadAdaptersSnapshot()` to read the key/value set from one RocksDB
+point-in-time snapshot, validates each train, builds a fingerprint graph, and
+publishes bounded output candidates. Snapshot loading still materializes all
+serialized tenant records and all decoded trains without a byte/record limit
+or cancellation; the configured `top_k` bounds publication output, not input
+memory. The repository test covers concurrent atomic updates and reopen, not
+configured host startup, identity binding or fragment publication.
+
+Publication uses explicit principal, source-snapshot label, node, and query
+settings. The source-snapshot ID is an explicit operator label, not proof of a
+source revision. `LocalProjectionPublisher` records
+`source_kind=operator_snapshot_label` and `source_revision=none`; exact source
+revision consistency requires a separate trusted revision contract.
+`LocalProjectionPublisher::publish()`
 commits the payload fragment, local manifest record and remote-readable
 manifest fragment as one synchronous RocksDB publication batch. Retry is
 idempotent for identical state and revocation is atomic across the two
@@ -171,9 +178,13 @@ remain unimplemented.
 The configured principal/tenant pair must match an explicit mTLS identity
 binding; the server rejects missing tenant assignments and any principal bound
 to multiple tenants. This is a one-time
-process-start snapshot; it does not track later adapter writes or provide
-discovery, freshness, revocation, or multi-shard coordination. Invalid
-configuration or publication failure aborts startup.
+process-start snapshot; it does not track later adapter writes or continuously
+refresh. Local catalog discovery, freshness filtering, and durable local
+revocation are implemented, but cluster-wide revocation and multi-shard
+coordination remain open. Invalid publisher configuration or publication
+failure aborts startup before the ShardRPC listener starts. Since publication
+commits before socket binding, a later listener-bind failure can leave the
+artifact durably stored; startup does not automatically roll it back.
 `TensorMidLayer::summarizeFederatedShards()` is a separate in-process loop over
 local repository/graph dependencies and does not call this transport.
 `ShardTransferStoreTests` built and passed 1/1 in the Linux WSL
@@ -237,8 +248,10 @@ server composition. A local publisher commits the fragment, local manifest and
 remote-readable manifest record in order. An opt-in startup producer builds
 its input graph from stored tenant adapters and publishes one projection. A
 consumer with a trusted artifact ID can fetch that record via mTLS, but trusted
-artifact discovery and freshness management remain unwired. There is no mapping
-to `TensorNetworkStorageEngine` field keys.
+bounded tenant-scoped discovery and local-publication freshness are now
+available over mTLS, but catalog time does not establish source freshness or
+producer authenticity. There is no mapping to `TensorNetworkStorageEngine`
+field keys.
 The graph projection codec and planner path were built and exercised by the
 focused Linux mTLS fixture test on 2026-11-24. The `themis_server` target also
 compiled and linked with the adapter in an HTTP-server-disabled configuration;

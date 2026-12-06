@@ -12,6 +12,7 @@
 #include <chrono>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -28,15 +29,20 @@ using themisdb::analytics::AutoMLModel;
 using themisdb::analytics::AutoMLTask;
 using themisdb::analytics::DataPoint;
 using themisdb::analytics::ModelAlgorithm;
+using themisdb::analytics::ModelArtifactAliasIdentity;
 using themisdb::analytics::ModelArtifactIdentity;
 using themisdb::analytics::ModelArtifactStore;
 
-AutoMLModel trainModel(double slope, double intercept) {
+AutoMLModel trainModel(double slope, double intercept, bool poly = false,
+                       const std::string& second_feature = {}) {
     std::vector<DataPoint> training;
     for (int i = 0; i < 12; ++i) {
         DataPoint point;
         point.id = "row-" + std::to_string(i);
         point.set("x", static_cast<double>(i));
+        if (!second_feature.empty()) {
+            point.set(second_feature, static_cast<double>((i * i) % 7));
+        }
         point.set("y", slope * static_cast<double>(i) + intercept);
         training.push_back(std::move(point));
     }
@@ -48,7 +54,7 @@ AutoMLModel trainModel(double slope, double intercept) {
     config.algorithms = {ModelAlgorithm::LINEAR_REGRESSION};
     config.max_trials = 1;
     config.cv_folds = 2;
-    config.feature_engineering = false;
+    config.feature_engineering = poly;
     config.ensemble = false;
     AutoML automl;
     return automl.trainRegressor(training, config);
@@ -75,12 +81,26 @@ protected:
         ModelArtifactStore store(db_, 10 * 1024 * 1024, 1);
         model_v1_ = trainModel(2.0, 1.0);
         model_v2_ = trainModel(4.0, 3.0);
+        model_poly_ = trainModel(2.0, 1.0, true, "z^2");
+        auto ambiguous = model_poly_.serialize();
+        const auto snapshot_start = ambiguous.find("snapshot_json=");
+        ASSERT_NE(snapshot_start, std::string::npos);
+        const auto payload_start = snapshot_start + std::string("snapshot_json=").size();
+        auto payload = nlohmann::json::parse(ambiguous.substr(payload_start));
+        payload["feature_names"] = {"x", "x", "x^2", "x^2"};
+        ambiguous.replace(payload_start, std::string::npos, payload.dump() + "\n");
         ASSERT_EQ(store.put(
             ModelArtifactIdentity{"tenant-a", "automl", "risk", "v1"},
             model_v1_.serialize()), ModelArtifactStore::PutStatus::Stored);
         ASSERT_EQ(store.put(
             ModelArtifactIdentity{"tenant-a", "automl", "risk", "v2"},
             model_v2_.serialize()), ModelArtifactStore::PutStatus::Stored);
+        ASSERT_EQ(store.put(
+            ModelArtifactIdentity{"tenant-a", "automl", "risk", "poly"},
+            model_poly_.serialize()), ModelArtifactStore::PutStatus::Stored);
+        ASSERT_EQ(store.put(
+            ModelArtifactIdentity{"tenant-a", "automl", "risk", "ambiguous"},
+            ambiguous), ModelArtifactStore::PutStatus::Stored);
 
         auth_ = std::make_shared<themis::AuthMiddleware>();
         addToken("reader-a", "reader-a", "tenant-a",
@@ -154,6 +174,7 @@ protected:
     std::unique_ptr<themis::server::QueryApiHandler> handler_;
     AutoMLModel model_v1_;
     AutoMLModel model_v2_;
+    AutoMLModel model_poly_;
 };
 
 TEST_F(AqlAutoMLInferenceTest, UsesOnlyTheRequestedImmutableVersion) {
@@ -184,6 +205,33 @@ TEST_F(AqlAutoMLInferenceTest, RequiresArtifactReadScopeAndMatchingTenant) {
     EXPECT_EQ(query("reader-b", "v1").result(), http::status::forbidden);
 }
 
+TEST_F(AqlAutoMLInferenceTest, OrdinaryQueryAcceptsTypeFieldsInOverwrittenNestedObject) {
+    http::request<http::string_body> request{http::verb::post, "/query/aql", 11};
+    request.set(http::field::authorization, "Bearer data-only-a");
+    request.body() = nlohmann::json{
+        {"query", "FOR d IN samples LET p = {nested: {\"type\": 7}, nested: {\"type\": 8}} "
+                  "RETURN {value: p}"}
+    }.dump();
+    request.prepare_payload();
+    const auto response = handler_->handleQueryAql(request);
+    ASSERT_EQ(response.result(), http::status::ok) << response.body();
+    const auto result = nlohmann::json::parse(response.body());
+    ASSERT_EQ(result.at("count"), 1U);
+    EXPECT_EQ(result.at("entities").at(0).at("value").at("nested").at("type"), 8);
+}
+
+TEST_F(AqlAutoMLInferenceTest, DoesNotResolveMutableAliases) {
+    ModelArtifactStore store(db_, 10 * 1024 * 1024, 1);
+    const ModelArtifactAliasIdentity alias{"tenant-a", "automl", "risk", "production"};
+    ASSERT_EQ(store.promoteAlias(alias, "v1", std::nullopt),
+              ModelArtifactStore::AliasPromoteStatus::Promoted);
+    EXPECT_EQ(query("reader-a", "production").result(), http::status::not_found);
+    ASSERT_EQ(store.promoteAlias(alias, "poly", std::string("v1")),
+              ModelArtifactStore::AliasPromoteStatus::Promoted);
+    EXPECT_EQ(query("reader-a", "production").result(), http::status::not_found);
+    EXPECT_EQ(query("reader-a", "v1").result(), http::status::ok);
+}
+
 TEST_F(AqlAutoMLInferenceTest, RejectsInferenceOutsideLetExpressions) {
     http::request<http::string_body> request{http::verb::post, "/query/aql", 11};
     request.set(http::field::authorization, "Bearer reader-a");
@@ -205,6 +253,112 @@ TEST_F(AqlAutoMLInferenceTest, InvalidFeatureFailsWithoutReturningPartialRows) {
     EXPECT_EQ(response.result(), http::status::bad_request);
     const auto error = nlohmann::json::parse(response.body());
     EXPECT_FALSE(error.contains("entities"));
+}
+
+TEST_F(AqlAutoMLInferenceTest, EnforcesThePinnedModelsRawFeatureSchema) {
+    for (const auto* features : {"{}", "{other: 2}", "{\"type\": 2}", "{x: 2, extra: 1}",
+                                 "{x: \"bad\"}", "{x: true}", "{x: null}",
+                                 "{x: 2, x: 3}"}) {
+        SCOPED_TRACE(features);
+        const auto response = query("reader-a", "v1", features);
+        EXPECT_EQ(response.result(), http::status::bad_request) << response.body();
+        EXPECT_FALSE(nlohmann::json::parse(response.body()).contains("entities"));
+    }
+
+    DataPoint point;
+    point.set("x", 2.0);
+    point.set("z^2", 3.0);
+    const auto response = query("reader-a", "poly", "{x: 2, \"z^2\": 3}");
+    ASSERT_EQ(response.result(), http::status::ok) << response.body();
+    EXPECT_EQ(nlohmann::json::parse(response.body()).at("entities").at(0).at("prediction"),
+              model_poly_.predictOne(point));
+    EXPECT_EQ(query("reader-a", "poly", "{x: 2}").result(), http::status::bad_request);
+    EXPECT_EQ(query("reader-a", "v1", "{x: 2, \"z^2\": 3}").result(),
+              http::status::bad_request);
+    EXPECT_EQ(query("reader-a", "ambiguous", "{x: 2, \"x^2\": 3}").result(),
+              http::status::bad_request);
+}
+
+TEST_F(AqlAutoMLInferenceTest, RejectsPolynomialOverflowWithoutPartialRows) {
+    themis::BaseEntity row("sample-large");
+    row.setField("x", 1e200);
+    ASSERT_TRUE(index_->put("samples", row).ok);
+    const auto response = query("reader-a", "poly", "{x: d.x, \"z^2\": 3}");
+    EXPECT_EQ(response.result(), http::status::bad_request) << response.body();
+    EXPECT_FALSE(nlohmann::json::parse(response.body()).contains("entities"));
+}
+
+TEST_F(AqlAutoMLInferenceTest, RejectsNonFiniteRegressionOutputWithoutPartialRows) {
+    const auto model = trainModel(1e6, 0.0);
+    ModelArtifactStore store(db_, 10 * 1024 * 1024, 1);
+    ASSERT_EQ(store.put(
+        ModelArtifactIdentity{"tenant-a", "automl", "risk", "steep"},
+        model.serialize()), ModelArtifactStore::PutStatus::Stored);
+    ASSERT_EQ(query("reader-a", "steep", "{x: d.x}").result(), http::status::ok);
+
+    themis::BaseEntity row("sample-large");
+    row.setField("x", 1e305);
+    ASSERT_TRUE(index_->put("samples", row).ok);
+    const auto response = query("reader-a", "steep", "{x: d.x}");
+    EXPECT_EQ(response.result(), http::status::bad_request) << response.body();
+    EXPECT_FALSE(nlohmann::json::parse(response.body()).contains("entities"));
+}
+
+TEST_F(AqlAutoMLInferenceTest, AcceptsRawFeatureMatchingGeneratedPolynomialLabel) {
+    const auto model = trainModel(2.0, 1.0, true, "x^2");
+    ModelArtifactStore store(db_, 10 * 1024 * 1024, 1);
+    ASSERT_EQ(store.put(
+        ModelArtifactIdentity{"tenant-a", "automl", "risk", "overlap"},
+        model.serialize()), ModelArtifactStore::PutStatus::Stored);
+    DataPoint point;
+    point.set("x", 2.0);
+    point.set("x^2", 3.0);
+    const auto response = query("reader-a", "overlap", "{x: 2, \"x^2\": 3}");
+    ASSERT_EQ(response.result(), http::status::ok) << response.body();
+    EXPECT_EQ(nlohmann::json::parse(response.body()).at("entities").at(0).at("prediction"),
+              model.predictOne(point));
+    EXPECT_EQ(query("reader-a", "overlap", "{x: 2}").result(),
+              http::status::bad_request);
+}
+
+TEST_F(AqlAutoMLInferenceTest, RejectsDuplicateKeysInLetBindingsBeforeTheyAreCollapsed) {
+    for (const auto* expression : {
+             "LET features = {x: 2, x: 3} LET p = AUTOML_PREDICT(\"risk\", \"v1\", features)",
+             "LET features = {x: AUTOML_PREDICT(\"risk\", \"v1\", {x: 2}), x: 3} "
+             "LET p = AUTOML_PREDICT(\"risk\", \"v1\", {x: 2})"}) {
+        http::request<http::string_body> request{http::verb::post, "/query/aql", 11};
+        request.set(http::field::authorization, "Bearer reader-a");
+        request.body() = nlohmann::json{
+            {"query", std::string("FOR d IN samples ") + expression + " RETURN p"}
+        }.dump();
+        request.prepare_payload();
+        const auto response = handler_->handleQueryAql(request);
+        EXPECT_EQ(response.result(), http::status::bad_request) << response.body();
+        EXPECT_FALSE(nlohmann::json::parse(response.body()).contains("entities"));
+    }
+}
+
+TEST_F(AqlAutoMLInferenceTest, SchemaAndPredictionSurviveDatabaseReopen) {
+    DataPoint point;
+    point.set("x", 2.0);
+    point.set("z^2", 3.0);
+    const auto expected = model_poly_.predictOne(point);
+    handler_.reset();
+    index_.reset();
+    db_.reset();
+    themis::RocksDBWrapper::Config config;
+    config.db_path = db_path_;
+    db_ = std::make_shared<themis::RocksDBWrapper>(config);
+    ASSERT_TRUE(db_->open());
+    index_ = std::make_shared<themis::SecondaryIndexManager>(*db_);
+    handler_ = std::make_unique<themis::server::QueryApiHandler>(
+        db_, index_, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+        auth_, false, false, 100, 0, 0, "tenant-a", false, &policy_);
+    const auto response = query("reader-a", "poly", "{x: 2, \"z^2\": 3}");
+    ASSERT_EQ(response.result(), http::status::ok) << response.body();
+    EXPECT_EQ(nlohmann::json::parse(response.body()).at("entities").at(0).at("prediction"),
+              expected);
+    EXPECT_EQ(query("reader-a", "poly", "{x: 2}").result(), http::status::bad_request);
 }
 
 TEST_F(AqlAutoMLInferenceTest, EnforcesConfiguredScanBudgetBeforeInference) {

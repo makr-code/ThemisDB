@@ -46,6 +46,15 @@ service ShardService {
     // The server streams bounded frames; clients must verify the returned digest
     // against a trusted artifact manifest before using the payload.
     rpc FetchTensorFragment(FetchTensorFragmentRequest) returns (stream FetchTensorFragmentChunk);
+    // Enumerate a bounded, tenant-scoped page of fresh, non-revoked tensor artifacts.
+    // The server derives principal and tenant from the verified mTLS identity.
+    rpc ListTensorArtifacts(ListTensorArtifactsRequest) returns (ListTensorArtifactsResponse);
+
+    // Read one locally applied durable LoRA manifest projection. The request
+    // selects a logical group, while the server independently resolves its
+    // manifest consumer and checks the applied cursor against local Raft commit.
+    rpc GetLoRAManifestState(GetLoRAManifestStateRequest)
+        returns (GetLoRAManifestStateResponse);
     
     // Status & Health
     rpc GetShardStatus(StatusRequest) returns (StatusResponse);
@@ -536,6 +545,44 @@ message FetchTensorFragmentChunk {
     uint64 total_size_bytes = 6;  // Must be constant across all frames.
     string content_sha256 = 7;    // Lowercase SHA-256, constant across all frames.
     bool is_final = 8;            // Exactly one final frame is required.
+}
+
+message ListTensorArtifactsRequest {
+    string shard_id = 1;              // Must equal the local shard served by this endpoint.
+    uint64 max_age_ms = 2;            // Consumer freshness window; bounded by the server.
+    uint32 page_size = 3;             // [1, 100]; counts scanned catalog records.
+    string after_artifact_id = 4;     // Exclusive opaque ID cursor; empty starts the scan.
+    string correlation_id = 5;        // Optional; echoed unchanged in the response.
+}
+
+message TensorArtifactCatalogEntry {
+    string artifact_id = 1;           // Opaque immutable artifact identifier.
+    string tenant_id = 2;             // Must match the authenticated tenant binding.
+    uint64 published_at_unix_ms = 3;   // Durable local publication time.
+}
+
+message ListTensorArtifactsResponse {
+    string shard_id = 1;                        // Repeated so clients can reject cross-shard results.
+    repeated TensorArtifactCatalogEntry entries = 2;
+    string next_after_artifact_id = 3;           // Empty when the page reaches the end.
+    string correlation_id = 4;                   // Repeated to reject response mixing.
+}
+
+message GetLoRAManifestStateRequest {
+    // Logical Raft group / manifest shard whose local projection is requested.
+    string shard_id = 1;
+}
+
+message GetLoRAManifestStateResponse {
+    // The resolved logical Raft group; must equal the request shard_id.
+    string shard_id = 1;
+    // Durable manifest consumer cursor at the response boundary.
+    uint64 cursor_index = 2;
+    uint64 cursor_term = 3;
+    // Canonical compact JSON bytes from AdapterManifestStateMachine::readProjection().
+    bytes canonical_projection = 4;
+    // Lowercase SHA-256 over canonical_projection.
+    string projection_sha256 = 5;
 }
 
 // Snapshot isolation levels

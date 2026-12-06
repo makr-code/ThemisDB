@@ -71,6 +71,20 @@ public:
         bool hadWorkToDo() const { return in_flight_found > 0; }
     };
 
+    /**
+     * @brief Result of publishing one recovery record.
+     *
+     * A retry is safe only for `RetryableFailure`: that result proves that the
+     * file could not be opened and therefore no bytes were attempted. Any
+     * failure after the write attempt began is `UncertainFailure` and must not
+     * be blindly re-appended.
+     */
+    enum class PublicationResult : uint8_t {
+        Published,        ///< Record write, flush, close and optional sync succeeded.
+        RetryableFailure, ///< The file open failed before any bytes were written.
+        UncertainFailure  ///< Write/flush/close/sync may have persisted bytes.
+    };
+
     struct RecoveryMetrics {
         uint64_t total_begins_logged{0};
         uint64_t total_operations_logged{0};
@@ -123,14 +137,35 @@ public:
      * @param[in] txn_id Identifier of the txn.
      */
     /// @return true only when the COMMIT record was written and synchronized.
-    bool logCommit(uint64_t txn_id);
+    [[nodiscard]] bool logCommit(uint64_t txn_id);
+
+    /**
+     * @brief Publish a COMMIT record and classify publication ambiguity.
+     * @param txn_id Transaction identifier.
+     * @return `Published` only after confirmed output and optional sync;
+     *         `RetryableFailure` only for failure before the first byte;
+     *         `UncertainFailure` after any write, flush, close or sync failure.
+     * @note Serialized by this manager. Successful terminal records are
+     *       idempotent within this manager's lifetime. No durability claim is
+     *       made for an uncertain result.
+     */
+    [[nodiscard]] PublicationResult logCommitResult(uint64_t txn_id);
 
     /**
      * @brief Log Abort.
      * @param[in] txn_id Identifier of the txn.
      */
     /// @return true only when the ABORT record was written and synchronized.
-    bool logAbort(uint64_t txn_id);
+    [[nodiscard]] bool logAbort(uint64_t txn_id);
+
+    /**
+     * @brief Publish an ABORT record and classify publication ambiguity.
+     * @param txn_id Transaction identifier.
+     * @return See `logCommitResult()`.
+     * @note Serialized by this manager. A retry is safe only for
+     *       `RetryableFailure`; callers must retain `UncertainFailure`.
+     */
+    [[nodiscard]] PublicationResult logAbortResult(uint64_t txn_id);
 
 
     /**
@@ -204,7 +239,7 @@ private:
      * @brief Append Line.
      * @param[in] json_line Input parameter.
      */
-    bool appendLine(const std::string& json_line);
+    [[nodiscard]] PublicationResult appendLine(const std::string& json_line);
 
     /**
      * @brief Scan In Flight.

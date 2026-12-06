@@ -21,7 +21,7 @@ Status: Active
 
 - Added: 0
 - Removed: 0
-- Changed: 1
+- Changed: 4
 
 ## Added
 
@@ -33,4 +33,7 @@ Status: Active
 
 ## Changed
 
-- src/training/ARCHITECTURE.md
+- ai_context/developer_llm_wiki/DISTRIBUTED_TENSOR.md
+- src/distributed_tensor/ROADMAP.md
+- src/distributed_tensor/TEST_EVIDENCE_COLLECTION.md
+- src/server/ARCHITECTURE.md

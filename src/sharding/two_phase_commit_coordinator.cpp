@@ -24,6 +24,7 @@
 // → Architecture reference: docs/architecture/transaction_coordinators.md
 
 #include "sharding/two_phase_commit_coordinator.h"
+#include "sharding/detail/two_phase_commit_coordinator_wal_codec.h"
 #include "sharding/detail/two_phase_commit_contract.h"
 #include "sharding/shard_rpc_client_adapter.h"
 #include "sharding/metrics_registry.h"
@@ -62,61 +63,6 @@ bool validEndpoint(const std::string& endpoint) {
     }
     const auto value = std::stoul(port);
     return value > 0 && value <= 65535;
-}
-
-void validateCoordinatorEntry(
-    const themis::transaction::TwoPhaseCommitWALRecovery::RecoveredTransactions& history,
-    const WALEntry& entry) {
-    if (entry.type == WALEntryType::CHECKPOINT) {
-        return;
-    }
-    if (entry.transaction_id.empty() || !entry.data.is_object()) {
-        throw std::runtime_error("invalid canonical coordinator WAL transaction metadata");
-    }
-    const auto previous = history.find(entry.transaction_id);
-    const bool has_decision = previous != history.end() && previous->second.has_decision;
-    const bool terminal = entry.type == WALEntryType::COMMIT_TX ||
-                          entry.type == WALEntryType::ABORT_TX;
-    const bool commit = entry.type == WALEntryType::COMMIT_TX;
-    if (has_decision &&
-        ((terminal && previous->second.decision_commit != commit) ||
-         entry.type == WALEntryType::PREPARE_TX ||
-         entry.type == WALEntryType::BEGIN_TX)) {
-        throw std::runtime_error("canonical coordinator WAL contradicts an immutable decision");
-    }
-    if (terminal && entry.data.contains("phase")) {
-        const auto& phase = entry.data.at("phase");
-        if (!phase.is_string() || (phase != "decision" && phase != "complete")) {
-            throw std::runtime_error("invalid canonical coordinator WAL phase");
-        }
-        if (phase == "complete" && !has_decision) {
-            throw std::runtime_error("canonical coordinator completion has no durable decision");
-        }
-    }
-    if (terminal && entry.data.contains("decision") &&
-        entry.data.at("decision") != (commit ? "commit" : "abort")) {
-        throw std::runtime_error("canonical coordinator WAL decision does not match record type");
-    }
-    if (terminal && entry.data.contains("commit_timestamp_ns")) {
-        if (!commit) {
-            throw std::runtime_error("invalid or contradictory canonical commit timestamp");
-        }
-        const auto timestamp = themis::transaction::detail::positive2PCCommitTimestamp(
-            entry.data.at("commit_timestamp_ns"));
-        if (has_decision && previous->second.commit_timestamp_ns &&
-            *previous->second.commit_timestamp_ns != timestamp) {
-            throw std::runtime_error("invalid or contradictory canonical commit timestamp");
-        }
-    } else if (commit && entry.data.contains("commit_time") &&
-               !entry.data.at("commit_time").is_null() &&
-               (!entry.data.contains("phase") || entry.data.at("phase") != "complete")) {
-        const auto timestamp = themis::transaction::detail::positive2PCCommitTimestamp(
-            entry.data.at("commit_time"));
-        if (has_decision && previous->second.commit_timestamp_ns &&
-            *previous->second.commit_timestamp_ns != timestamp) {
-            throw std::runtime_error("invalid or contradictory canonical commit timestamp");
-        }
-    }
 }
 
 class TimestampedEndpointParticipant final : public ShardRPCServer::RequestHandler {
@@ -286,11 +232,26 @@ TwoPhaseCommitCoordinator::TwoPhaseCommitCoordinator(
             "quorum-backed 2PC decision writer and lookup must be configured together");
     }
 
-    if (!config_.wal_directory.empty()) {
+    if (config_.shared_wal_owner &&
+        !config_.wal_directory.empty()) {
+        throw std::invalid_argument(
+            "coordinator WAL cannot configure both a dedicated directory and a shared owner");
+    }
+    if (!config_.shared_wal_owner &&
+        !config_.shared_wal_stream_id.empty()) {
+        throw std::invalid_argument(
+            "coordinator shared_wal_stream_id requires shared_wal_owner");
+    }
+    if (!config_.wal_directory.empty() || config_.shared_wal_owner) {
         WALManagerConfig wal_cfg;
         wal_cfg.wal_directory = config_.wal_directory;
         wal_cfg.sync_on_write = config_.sync_wal_writes;
         wal_cfg.reject_incomplete_tail = true;
+        wal_cfg.shared_owner = config_.shared_wal_owner;
+        wal_cfg.shared_stream_id = config_.shared_wal_stream_id;
+        wal_cfg.shared_codec_id =
+            std::string(kCoordinator2PCSharedWALCodec);
+        wal_cfg.shared_shard_id = coordinator_id_;
         wal_cfg.recovery_callback = [this](const WALEntry& entry) {
             switch (entry.type) {
             case WALEntryType::BEGIN_TX:
@@ -302,12 +263,17 @@ TwoPhaseCommitCoordinator::TwoPhaseCommitCoordinator(
             default:
                 return false;
             }
-            validateCoordinatorEntry(recovered_wal_transactions_, entry);
+            detail::validateTwoPhaseCommitCoordinatorWALEntry(
+                recovered_wal_transactions_, entry);
             themis::transaction::TwoPhaseCommitWALRecovery::applyEntry(
                 recovered_wal_transactions_, entry);
             return true;
         };
-        wal_ = std::make_unique<WALManager>(wal_cfg);
+        wal_ = std::make_unique<WALManager>(
+            wal_cfg,
+            config_.shared_wal_owner
+                ? WALTypeDomain::COORDINATOR_2PC
+                : WALTypeDomain::CANONICAL);
         for (const auto& [id, replay] : recovered_wal_transactions_) {
             CoordinatorTxnRecord rec;
             rec.transaction_id = id;
@@ -331,8 +297,11 @@ TwoPhaseCommitCoordinator::TwoPhaseCommitCoordinator(
             recovery_failed_ = true;
             recovery_status_ = "failed";
         }
-        THEMIS_INFO("2PC coordinator [{}] WAL initialised at {}",
-                    coordinator_id_, config_.wal_directory);
+        THEMIS_INFO("2PC coordinator [{}] WAL initialised for {}",
+                    coordinator_id_,
+                    config_.shared_wal_owner
+                        ? "shared stream " + config_.shared_wal_stream_id
+                        : config_.wal_directory);
     }
 }
 
@@ -2151,7 +2120,8 @@ bool TwoPhaseCommitCoordinator::logToWAL(
     entry.type = type;
     entry.transaction_id = txn_id;
     entry.data = data;
-    validateCoordinatorEntry(recovered_wal_transactions_, entry);
+    detail::validateTwoPhaseCommitCoordinatorWALEntry(
+        recovered_wal_transactions_, entry);
     const auto persisted = WALLoggingHelper::appendEntryWithResult(
         wal_.get(), type, txn_id, data,
         force_sync || config_.sync_wal_writes,

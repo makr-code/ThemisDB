@@ -63,12 +63,20 @@ This page is for callers and maintainers integrating the AQL parser and query ex
   `analytics:artifacts:read`, derives tenant solely from the verified token,
   reads artifact kind `automl` at the exact supplied immutable version through
   `ModelArtifactStore::get()`, and deserializes only its SHA-256-verified bytes.
-  The feature argument must be an object of finite numeric values; the HTTP
-  provider does not compare its names with the model's input schema. Missing
-  model features become zero before scaling, extra names are ignored, and even
-  an empty object can produce a prediction. Callers must establish input
-  compatibility separately; a successful prediction does not prove it. Its output
-  is `AutoMLModel::predictOne()`'s string result. There is no tenant argument,
+  The feature argument must match exactly the raw feature names in the
+  deserialized pinned model, with finite integer or floating values (no bool,
+  null or string; unsigned integers must fit int64). Polynomial square columns
+  are generated internally by position; a raw name may coincide with a generated
+  label and is still required as a raw input. Empty or duplicate raw names,
+  inconsistent polynomial names, non-finite expanded/scaled inputs and
+  non-finite regression predictions fail closed.
+  Duplicate keys in any LET object literal in an inference query are rejected
+  before JSON object construction collapses them, including in intermediate
+  LET bindings. For already materialized JSON objects, only their surviving
+  keys are observable. Feature meaning and provenance still require independent
+  verification. Its output is `AutoMLModel::predictOne()`'s string format.
+  Other AutoML prediction APIs retain their existing permissive behavior.
+  There is no tenant argument,
   latest-version lookup, upload, deletion, training, alias mutation, or MCP
   integration. The verified model is request-scoped; artifact bytes are capped
   at 10 MiB, and HTTP query input remains bounded by the server's configured

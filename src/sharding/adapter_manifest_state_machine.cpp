@@ -395,7 +395,7 @@ bool AdapterManifestStateMachine::validateProjection(
                     error = "manifest version key is not canonical";
                     return false;
                 }
-                max_version = std::max(max_version, version);
+                max_version = std::max(max_version, static_cast<uint64_t>(version));
                 const auto& record = version_it.value();
                 const auto state = jsonString(record, "state");
                 const auto version_role = jsonString(record, "role");
@@ -793,7 +793,8 @@ AdapterManifestStateMachine::applyCommittedEntry(
             if (rejection.empty() &&
                 (op == "publish" || op == "follow" ||
                  op == "erasure_hold")) {
-                const auto expected_role = op == "follow" ? "consumer" : "owner";
+                const std::string expected_role =
+                    op == "follow" ? "consumer" : "owner";
                 if (ownership == nullptr) {
                     reject("unknown_domain");
                 } else if ((expected_role == "owner" &&
@@ -1194,7 +1195,7 @@ AdapterManifestStateMachine::applyCommittedEntry(
                             const auto kind =
                                 alias_state.at("open_round").at("kind")
                                     .get<std::string>();
-                            const auto terminal_state =
+                            const std::string terminal_state =
                                 kind == "rollback" ? "SUPERSEDED" : "ABORTED";
                             (*record)["state"] = terminal_state;
                             (*record)["last_outcome"] =
@@ -1300,7 +1301,7 @@ AdapterManifestStateMachine::applyCommittedEntry(
                 }
                 recordOutcome("rejected:" + rejection, true);
                 if (alias != nullptr && alias->contains("versions")) {
-                    auto* version = nullptr;
+                    Json* version = nullptr;
                     if (payload.contains("version")) {
                         version = findVersion(
                             *alias, payload.at("version").get<uint64_t>());
@@ -1419,6 +1420,24 @@ AdapterManifestStateMachine::applyCommittedEntries(
     if (cursor.index > *commit_index) {
         return result(Status::REJECTED, cursor, {},
                       "manifest cursor is ahead of the committed Raft prefix");
+    }
+    if (cursor.index > snapshot_index) {
+        const auto cursor_entry = raft_log.getEntry(cursor.index);
+        if (!cursor_entry || cursor_entry->index != cursor.index ||
+            cursor_entry->term != cursor.term) {
+            return result(
+                Status::REJECTED, cursor, {},
+                "manifest cursor does not match its retained Raft entry");
+        }
+        try {
+            if (sha256Hex(cursor_entry->command) != cursor.command_sha256) {
+                return result(
+                    Status::REJECTED, cursor, {},
+                    "manifest cursor command digest differs from its retained Raft entry");
+            }
+        } catch (const std::exception& exception) {
+            return result(Status::STORAGE_ERROR, cursor, {}, exception.what());
+        }
     }
 
     if (cursor.index == *commit_index) {

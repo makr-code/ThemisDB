@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-29"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-06"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -17,7 +17,7 @@ Exact model backend not verifiable from final document text alone.
 Datum: 2026-10-29
 **Status:** Active  
 **Module:** transaction (Coordinator, 2PC/3PC/SAGA patterns)  
-**Primary:** include/transaction/transaction_coordinator.h, src/transaction/ROADMAP.md
+**Primary:** include/transaction/transaction_manager.h, include/transaction/crash_recovery_manager.h, src/transaction/transaction_manager.cpp, src/transaction/crash_recovery_manager.cpp, src/transaction/ROADMAP.md
 **SAGA sources:** include/transaction/saga.h, include/transaction/saga_orchestrator.h, include/transaction/distributed_saga.h, src/transaction/saga.cpp, src/transaction/saga_orchestrator.cpp, src/transaction/distributed_saga.cpp, tests/test_distributed_saga.cpp, tests/transaction/test_saga_orchestration_hardening.cpp
 
 ## Public API Surface
@@ -27,22 +27,38 @@ registered lifecycle. Transaction methods guarded by its operation mutex and
 terminal decisions are serialized; the mutable reference returned by
 `Transaction::getSaga()` is not guarded and must not be accessed concurrently
 with transaction operations or finalization. A successful manager rollback
-means RocksDB confirmed `Rollback()`. `rollbackTransactionOutcome()`
-distinguishes an unknown ID,
-already-completed session, competing decision and unconfirmed cleanup, while
-the compatibility bool API is true only for confirmed cleanup. Handle
-`commit()` and `rollbackOutcome()` delegate through a lifetime token while the
-manager is alive. Manager destruction rejects later handle terminal calls and
+means RocksDB confirmed `Rollback()` and, when the optional recovery helper is
+enabled, the ABORT record was also confirmed published.
+`rollbackTransactionOutcome()` distinguishes an unknown ID, already-completed
+session, competing decision, unconfirmed cleanup, unknown commit outcome,
+pending recovery-record publication and ambiguous recovery-record publication,
+while the compatibility bool API is true only for a fully confirmed rollback.
+Handle `commit()` and `rollbackOutcome()` delegate through a lifetime token
+while the manager is alive. Manager destruction rejects later handle terminal calls and
 attempts rollback of still-active registered sessions. The winning confirmed
-terminal decision increments its counter and invokes a best-effort recovery
-helper; this does not establish durable local recovery.
+terminal decision increments its counter and completes the session only after
+the optional `CrashRecoveryManager` confirms publication of its terminal
+record. `logCommitResult()` / `logAbortResult()` classify publication as
+`Published`, `RetryableFailure` only when the WAL file could not be opened
+before output, or `UncertainFailure` after output starts or a later write,
+flush, close, or optional-sync step fails. Existing bool
+`logCommit()` / `logAbort()` methods remain available and return true only for
+confirmed publication. A pre-output failure reports `RecoveryRecordPending`
+and retains the winning intent plus confirmed RocksDB outcome; a retry of the
+same intent republishes only the record, without repeating RocksDB
+finalization or SAGA compensation. The opposite terminal decision cannot win.
+An ambiguous publication reports `RecoveryRecordUnknown` and is not blindly
+retried. Terminal counters, helper metrics, and session retirement wait for
+confirmed publication. This is an in-memory retry contract only; it does not
+establish process-restart durability, replay, or exactly-once publication
+across restart.
 
 The separate value-returning `TransactionManager::begin()` remains
 unregistered and its direct finalization does not publish manager terminal
 counters or recovery records. The new outcome/status fields change public
-structure layout and dependent binaries must be rebuilt. This source contract
-does not establish durable local recovery: the transaction recovery helper is
-best-effort and distinct from RocksDB's internal WAL.
+structure layout and dependent binaries must be rebuilt. The transaction
+recovery helper is distinct from RocksDB's internal WAL and no process-restart
+replay or durability guarantee is established.
 
 | API | Namespace | Input Contract | Output Contract | Errors | Thread-Safety | Ownership/Lifetime | Notes |
 |---|---|---|---|---|---|---|---|

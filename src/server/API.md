@@ -28,6 +28,7 @@ Additional canonical references for index query consumers: `src/server/query_api
 Additional canonical references for SAGA audit batch routes: `include/server/saga_api_handler.h`, `include/utils/saga_logger.h`, `src/server/saga_api_handler.cpp`, `src/utils/saga_logger.cpp`, `tests/test_saga_logger.cpp`, and `tests/CMakeLists.txt`
 Related issues: #7093, #7167
 Related milestone: DOC-WEEKLY-2026-W49
+Additional canonical references for transaction rollback outcomes: `include/server/transaction_api_handler.h`, `src/server/transaction_api_handler.cpp`, `include/transaction/transaction_manager.h`, `include/transaction/crash_recovery_manager.h`, `src/transaction/transaction_manager.cpp`, `src/transaction/crash_recovery_manager.cpp`, `tests/transaction/test_transaction_finalization.cpp`, `tests/server/test_api_integration.cpp`
 
 # Server API contract
 
@@ -325,23 +326,71 @@ establish its registration or execution.
   500 with `rollback_unknown` and `cleanup_failed_or_unknown`. If cleanup is
   confirmed after an earlier indeterminate commit, the response instead returns
   500 with `commit_outcome_unknown`; this does not assert whether that commit
-  persisted. Confirmed aggregate `POST /transaction` rollback responses also
+  persisted. `POST /transaction/commit` returns HTTP 200 with
+  `status: committed` only when RocksDB finalization and terminal-record
+  publication are confirmed. Failure responses preserve `status: failed` and
+  `error`, and include `finalization_outcome` plus `cleanup_status`.
+  `NotAttempted` (unknown ID) maps to 404 with `cleanup_status:
+  not_attempted`; `LostDecision` maps to 409 with `decision_not_owned`.
+  Confirmed rollback outcomes map to `rollback_confirmed`, unresolved storage
+  outcomes to `failed_or_unknown`, and pending or ambiguous terminal-record
+  publication to HTTP 500 with `storage_finalization_confirmed`. The latter
+  means RocksDB finalized, not that the recovery record was published.
+  `CommitRecoveryRecordOpenFailureRetriesOnlyOverHttpIngress` verifies a
+  pending COMMIT record over live TCP/HTTP, then retries the same decision and
+  checks persisted data plus exactly one COMMIT record/counter. The updated
+  `IndeterminateCommitCleanupFailureStaysUnknownAtRollbackHttpIngress` checks
+  the explicit failure outcome fields after a real RocksDB WAL-append fault.
+  These tests explicitly enable the optional helper; production composition
+  does not. Confirmed aggregate `POST /transaction` rollback responses also
   include `rollback_outcome: rolled_back`; aggregate non-confirmed manager
   outcomes distinguish `not_found`, `already_completed`,
-  `competing_decision`, and `cleanup_failed_or_unknown`. Operation and
+  `competing_decision`, `cleanup_failed_or_unknown`,
+  `recovery_record_pending`, and `recovery_record_unknown`. The latter two
+  return HTTP 500 and preserve their outcome strings rather than appearing as a
+  competing decision. Aggregate `POST /transaction` commit failures include
+  `finalization_outcome`; a pending or ambiguous helper record returns HTTP 500
+  with `cleanup_status: storage_finalization_confirmed`, separating confirmed
+  storage finalization from unconfirmed record publication. There is no
+  dedicated fault-injected aggregate HTTP test for these aggregate mappings.
+  Operation and
   caught-exception cleanup continue to use manager finalization. An unknown
   commit outcome must not be relabeled as a confirmed rollback merely because
-  storage cleanup was subsequently attempted. The registered integration
+  storage cleanup was subsequently attempted. When the optional recovery helper
+  is enabled, a confirmed rollback whose ABORT record failed before output
+  returns HTTP 500 with `status` and `rollback_outcome` both
+  `recovery_record_pending`; an ambiguous ABORT publication returns HTTP 500
+  with both fields `recovery_record_unknown`. Neither response is success:
+  storage rollback is confirmed, but the ABORT record is not confirmed
+  published. The registered integration
   target selects isolated transaction cases plus an authenticated HTTP smoke
   case via
   `--gtest_filter=IsolatedTransactionApiIntegrationTest.*:AuthenticatedApiIntegrationTest.ModelArtifactTrainingRunListingUsesAuthenticatedHttpIngress`.
-  Verified on 2026-12-06: the server CTest target passed all four selected
-  tests, including begin/rollback, unknown and repeated IDs, aggregate rollback
-  mapping, and a real WAL-append fault at live HTTP ingress. The fault case confirms the
+  The 2026-12-06 registered server CTest passed after adding the
+  `RollbackRecoveryRecordOpenFailureRetriesOnlyOverHttpIngress` case. It uses
+  live TCP/HTTP with isolated RocksDB and an explicitly enabled recovery helper:
+  a pre-output ABORT-record open failure returns HTTP 500 with
+  `recovery_record_pending`; after restoring the log, the same rollback returns
+  HTTP 200 and leaves exactly one ABORT record/counter with no persisted entity.
+  This is in-process ingress coverage, not a process crash/restart test. Other
+  cases included
+  HTTP begin/rollback, unknown and repeated IDs, aggregate rollback mapping,
+  and a real WAL-append fault at live HTTP ingress. The fault case confirms the
   conservative `rollback_unknown` / `cleanup_failed_or_unknown` response,
   active manager session, and no abort counter or recovery record; it does not
   force RocksDB `Rollback()` to fail deterministically or cover confirmed
-  cleanup after an indeterminate commit (`commit_outcome_unknown`).
+  cleanup after an indeterminate commit (`commit_outcome_unknown`). Production
+  server composition does not enable `CrashRecoveryManager`, so
+  these helper-publication outcomes are not enabled on the default production
+  HTTP path.
+- `POST /transaction/begin` accepts optional `operations`, an array of
+  `{ "type": "put"|"delete", "table": "...", "key": "...", "data": {...} }`
+  entries. Only `put` and `delete` are accepted; `data` is an object for `put`.
+  Operations are staged on the returned active managed transaction and are not
+  committed by begin. Invalid input is rejected before a transaction starts.
+  A staging/storage failure triggers manager rollback and returns an explicit
+  error/outcome rather than an active success. Omitting `operations` preserves
+  the existing empty-begin response.
 
 `HttpServer::stop()` defers query-resource and RocksDB shutdown while the
 `TransactionManager` still reports active sessions. In that case the server
@@ -349,11 +398,34 @@ logs a warning and leaves final resource closure to the external storage owner
 after those sessions have been cleaned up or destroyed. The server does not
 automatically retry deferred shutdown when sessions later finish. This prevents
 `stop()` itself from closing storage beneath those sessions, but does not make
-the process shutdown bounded: `main_server.cpp` currently calls `db->close()`
-before destroying the server and transaction manager, and a live transaction
-guard can cause that close to wait indefinitely. Retained external handles and
-unconfirmed cleanup require explicit ownership and failure handling; see the
+the process shutdown bounded. For a deferred close, `main_server.cpp` now
+releases the HTTP server and transaction manager before its explicit
+`db->close()`, keeping the index owners alive during manager cleanup. Retained
+external handles, direct storage transactions and unconfirmed cleanup still
+require explicit ownership and failure handling; see the
 [shutdown roadmap](ROADMAP.md#process-worker-and-storage-shutdown).
+The explicit `stop(StorageShutdownPolicy::DeferToHost)` overload leaves
+server-owned query/storage teardown to the composition root even when there
+are no active manager sessions; the no-argument overload retains
+`CloseWhenIdle`. The host must quiesce other storage consumers before closing
+the database.
+The isolated Windows Debug HTTP target subsequently passed six selected tests,
+including stop with an active session, confirmed rollback, and a host-like
+server/manager destruction sequence with storage reopen. The opt-in Windows
+process check in `benchmarks/core_http_restart.py` also passed with an empty
+entity mutation staged in the active session at shutdown; the key remained
+absent after graceful restart, while separately committed entities read back
+exactly. It did not inspect recovery records, inject cleanup failures, or
+exercise other process workers; it is not a registered regression test.
+The opt-in `--enable-retention-worker` mode now generates a private
+positive-interval configuration plus an empty private policy list and requires
+the actual worker-start marker from both launched generations. Its Python
+contract is tested. A 2026-12-06 combined run used both
+`--enable-retention-worker` and `--active-transaction-at-first-stop`; both
+worker markers and clean normal stops passed, and the staged transaction
+remained absent after reopen. It is empty-policy worker plus managed-transaction
+evidence, and does not close active retention/repair callback or bounded-stop
+acceptance.
 
 - All dispatcher routes and early module routers now have explicit ingress
   scope registrations; unknown authorization policies fail closed. HTTP/1.1,
@@ -1006,7 +1078,15 @@ unconfirmed cleanup require explicit ownership and failure handling; see the
   Calls outside `LET` expressions are rejected. The handler reads only the exact
   `{tenant, "automl", model_id, immutable_version}` identity from the canonical
   BaseEntity-backed `ModelArtifactStore`; the store verifies payload size and
-  SHA-256 before `AutoMLModel::deserialize()` and `predictOne()`. One verified
+  SHA-256 before `AutoMLModel::deserialize()` and `predictOneStrict()`. The
+  input object must exactly match the deserialized version's raw feature names;
+  finite numeric values only, no extra or missing keys. Polynomial columns are
+  computed internally by position, even when their labels coincide with raw
+  names. Duplicate or empty raw names, inconsistent polynomial names, duplicate
+  LET object literal keys, non-finite expanded/scaled values and non-finite
+  regression predictions fail closed. Already materialized objects expose only
+  surviving keys; semantic feature compatibility remains
+  the caller's responsibility. One verified
   model is held for the request only. Artifact bytes are capped at 10 MiB, and
   HTTP query input remains bounded by the configured request-body limit. There
   is no latest-version fallback, alias mutation,

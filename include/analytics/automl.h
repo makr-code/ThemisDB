@@ -213,6 +213,20 @@ public:
     std::string predictOne(const DataPoint& point) const;
 
     /**
+     * @brief Predict only if the point exactly matches this model's raw numeric schema.
+     * @param[in] point Raw features (not polynomial expansion columns).
+     * @return The same prediction format as predictOne().
+     * @throws std::logic_error if the model is unavailable, its raw feature names
+     *         are empty or duplicated, or its polynomial name structure is invalid.
+     * @throws std::invalid_argument for missing, extra, non-numeric or non-finite
+     *         features, non-finite polynomial/scaled inputs, or a non-finite
+     *         regression prediction.
+     * @note A derived name may coincide with a raw name: columns are associated
+     *       by position. This opt-in check does not change predictOne() or other callers.
+     */
+    std::string predictOneStrict(const DataPoint& point) const;
+
+    /**
      * @brief Predict per-class probabilities for a batch.
      * @param[in] data Input points; an empty batch produces an empty result.
      * @return Per-point label-to-probability maps in input order.

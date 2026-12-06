@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-06"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -16,10 +16,14 @@ Canonical_References:
   - "include/themis/base/interfaces/storage_interface.h"
   - "include/storage/wal_storage.h"
   - "include/storage/rocksdb_wrapper.h"
+  - "include/storage/tensor_network_storage_engine.h"
   - "include/storage/mvcc_store.h"
   - "src/storage/storage_engine.cpp"
   - "src/storage/wal_storage.cpp"
+  - "src/storage/tensor_network_storage_engine.cpp"
   - "src/storage/mvcc_store.cpp"
+  - "src/tensor/adapter_repository.cpp"
+  - "tests/tensor/test_adapter_repository_snapshot.cpp"
   - "tests/storage/test_storage_contract_hardening_focused.cpp"
   - "tests/storage/test_storage_engine_prod.cpp"
   - "tests/storage/test_streaming_ingest_rocksdb_failure.cpp"
@@ -85,6 +89,16 @@ weaken the C++ contract.
   HLC-versioned store backed by a supplied, already-open `RocksDBWrapper`. It
   exposes version writes and timestamp-relative reads; this surface is not
   itself a general transaction manager.
+- `ITensorStorageBackend::readPrefixSnapshot()` returns all matching key/value
+  pairs from one point-in-time view. The RocksDB implementation reads through
+  a RocksDB snapshot, while the in-memory implementation copies under its
+  mutex; unsupported backends fail closed rather than composing `listKeys()`
+  and `get()` calls. The default method preserves source compatibility for
+  backends that do not override it, but the new virtual slot changes the
+  interface ABI, so binary consumers and custom backends must be rebuilt
+  together. `AdapterRepository::loadAdaptersSnapshot()` uses this operation to
+  validate and decode a tenant's complete adapter set without returning partial
+  results.
 - [`RocksDBWrapper::Config`](../../include/storage/rocksdb_wrapper.h) accepts an
   optional borrowed `rocksdb::Env*` for file I/O. Null selects RocksDB's default
   environment; a supplied environment must outlive the wrapper and its RocksDB

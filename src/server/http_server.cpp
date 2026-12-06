@@ -2932,6 +2932,14 @@ void HttpServer::start() {
  * @details Calls: THEMIS_INFO(), is_auto_adapt_enabled(), disable_auto_adapt(), THEMIS_ERROR(), what(), close(), reset(), shutdown_mgr().
  */
 void HttpServer::stop() {
+    stop(StorageShutdownPolicy::CloseWhenIdle);
+}
+
+/**
+ * @brief Stop with an explicit query/storage ownership policy.
+ * @param storage_policy Close storage when idle or leave it open for the host.
+ */
+void HttpServer::stop(StorageShutdownPolicy storage_policy) {
     if (!running_) {
         return;
     }
@@ -3092,7 +3100,9 @@ void HttpServer::stop() {
             active_transactions);
     }
     if (rag_resource_lifetime_state_) {
-        rag_resource_lifetime_state_->shutdownWhenIdle(active_transactions == 0);
+        rag_resource_lifetime_state_->shutdownWhenIdle(
+            storage_policy == StorageShutdownPolicy::CloseWhenIdle &&
+            active_transactions == 0);
     }
 
     // Stop io_context

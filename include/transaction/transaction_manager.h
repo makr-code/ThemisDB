@@ -85,6 +85,8 @@ public:
         RolledBack,               ///< The storage rollback was confirmed.
         CommitFailedRolledBack,   ///< Commit failed and rollback was confirmed.
         CleanupFailedOrUnknown,   ///< Commit decision or storage cleanup is unresolved.
+        RecoveryRecordPending,    ///< RocksDB finalization succeeded; pre-write record failure is retryable.
+        RecoveryRecordUnknown,    ///< RocksDB finalization succeeded; record publication may have written bytes.
         LostDecision              ///< Another terminal decision already won.
     };
 
@@ -99,7 +101,9 @@ public:
         AlreadyCompleted,         ///< The session has already been finalized.
         CompetingDecision,        ///< A concurrent terminal decision won.
         CleanupFailedOrUnknown,  ///< Storage cleanup remains unconfirmed.
-        CommitOutcomeUnknown      ///< Cleanup is confirmed; a prior commit decision remains unknown.
+        CommitOutcomeUnknown,     ///< Cleanup is confirmed; a prior commit decision remains unknown.
+        RecoveryRecordPending,    ///< Cleanup succeeded; pre-write ABORT publication is retryable.
+        RecoveryRecordUnknown     ///< Cleanup succeeded; ABORT publication may have written bytes.
     };
     
     struct Status {
@@ -505,6 +509,21 @@ public:
         ExplainResult explain() const;
 
     private:
+        friend class TransactionManager;
+
+        enum class TerminalDecision : uint8_t {
+            None,
+            Commit,
+            Rollback
+        };
+        enum class RecordPublicationState : uint8_t {
+            NotRequired,
+            AwaitingAttempt,
+            Retryable,
+            Ambiguous,
+            Published
+        };
+
         struct SavepointEntityState {
             std::optional<std::vector<uint8_t>> base_value;
             std::optional<std::vector<uint8_t>> our_value;
@@ -559,6 +578,9 @@ public:
         bool rollback_cleanup_pending_{false}; ///< rollback/cleanup remains retryable after a terminal decision or failed commit
         bool commit_outcome_unknown_{false}; ///< commit result is indeterminate; cleanup cannot decide it
         bool rollback_compensation_attempted_{false}; ///< SAGA compensation is one-shot across cleanup retries
+        TerminalDecision terminal_decision_{TerminalDecision::None}; ///< immutable winner
+        FinalizationOutcome confirmed_storage_outcome_{FinalizationOutcome::NotAttempted};
+        RecordPublicationState record_publication_state_{RecordPublicationState::NotRequired};
 
         LockManager* lock_manager_{nullptr};
 

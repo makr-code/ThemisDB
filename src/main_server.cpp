@@ -107,6 +107,7 @@
 #include "server/server_activation_profile.h"
 #include "server/server_listen_settings.h"
 #include "server/raid_config.h"
+#include "server/process_worker_stop.h"
 #include "config/config_path_resolver.h"
 #include "config/config_metrics_exporter.h"
 #include "sharding/wal_applier.h"
@@ -1823,6 +1824,7 @@ int main(int argc, char* argv[]) {
 #ifdef THEMIS_ENABLE_GRPC
     std::shared_ptr<themis::sharding::ShardArtifactFragmentStore> tensor_fragment_store;
     std::unique_ptr<themis::sharding::ShardRPCServer> tensor_fragment_rpc_server;
+    std::string tensor_fragment_rpc_listen_address;
 #endif
     if (cfg && cfg->contains("sharding") &&
         (*cfg)["sharding"].contains("tensor_fragment_rpc")) {
@@ -1872,6 +1874,7 @@ int main(int argc, char* argv[]) {
                 fragment_rpc_cfg.value("chunk_bytes", uint32_t{1024U * 1024U});
             fragment_server_cfg.tensor_fragment_max_deadline_ms =
                 fragment_rpc_cfg.value("max_deadline_ms", uint32_t{30000U});
+            tensor_fragment_rpc_listen_address = fragment_server_cfg.listen_address;
 
             for (const auto& binding : fragment_rpc_cfg["identity_bindings"]) {
                 if (!binding.is_object()) {
@@ -1917,16 +1920,22 @@ int main(int argc, char* argv[]) {
                     return tensor_fragment_store->read(
                         principal_id, shard_id, artifact_id, max_bytes);
                 };
+            fragment_server_cfg.tensor_artifact_catalog_reader =
+                [tensor_fragment_store](
+                    const std::string& principal_id,
+                    const std::string& tenant_id,
+                    const std::string& shard_id,
+                    uint64_t now_unix_ms,
+                    uint64_t max_age_ms,
+                    uint32_t page_size,
+                    const std::string& after_artifact_id) {
+                    return tensor_fragment_store->listTensorArtifacts(
+                        principal_id, tenant_id, shard_id, now_unix_ms,
+                        max_age_ms, page_size, after_artifact_id);
+                };
 
             tensor_fragment_rpc_server =
                 std::make_unique<themis::sharding::ShardRPCServer>(fragment_server_cfg);
-            if (!tensor_fragment_rpc_server->start()) {
-                THEMIS_CRITICAL("Tensor fragment ShardRPC server failed to start; startup aborted");
-                return 1;
-            }
-            THEMIS_INFO(
-                "Tensor fragment ShardRPC server listening on {} for shard {}",
-                fragment_server_cfg.listen_address, local_shard_id);
 #else
             THEMIS_CRITICAL(
                 "Tensor fragment RPC is enabled in configuration, but this binary lacks gRPC support");
@@ -1991,8 +2000,8 @@ int main(int argc, char* argv[]) {
                 auto backend =
                     std::make_shared<themis::storage::RocksDBTensorBackend>(db);
                 themis::tensor::AdapterRepository repository(backend, tenant_id);
-                for (const auto& [domain, base_model_id] : repository.listAdapters()) {
-                    auto adapter = repository.loadAdapter(domain, base_model_id);
+                const auto adapters = repository.loadAdaptersSnapshot();
+                for (const auto& adapter : adapters) {
                     if (!adapter.valid || adapter.tenant_id != tenant_id ||
                         !graph->addAdapter(adapter.adapter_key, adapter.train,
                                            adapter.domain, adapter.base_model_id,
@@ -2029,6 +2038,19 @@ int main(int argc, char* argv[]) {
 #endif
         }
     }
+
+#ifdef THEMIS_ENABLE_GRPC
+    // Keep the fragment endpoint unavailable until startup publication succeeds.
+    if (tensor_fragment_rpc_server) {
+        if (!tensor_fragment_rpc_server->start()) {
+            THEMIS_CRITICAL("Tensor fragment ShardRPC server failed to start; startup aborted");
+            return 1;
+        }
+        THEMIS_INFO(
+            "Tensor fragment ShardRPC server listening on {} for shard {}",
+            tensor_fragment_rpc_listen_address, local_shard_id);
+    }
+#endif
 
     // Create and start HTTP server
 #ifdef THEMIS_ENABLE_HTTP_SERVER
@@ -2833,7 +2855,11 @@ int main(int argc, char* argv[]) {
             std::make_unique<api::ThemisDBGrpcService>(
                 db, tx_manager, aql_engine,
                 std::shared_ptr<themis::IVectorIndex>{},
+#ifdef THEMIS_ENABLE_HTTP_SERVER
                 g_server ? g_server->getAuthMiddleware() : nullptr);
+#else
+                nullptr);
+#endif
 #ifdef THEMIS_HAS_PROMETHEUS
         if (g_themisdb_grpc_service && g_config_prom_registry) {
             g_themisdb_grpc_service->setPrometheusRegistry(g_config_prom_registry);
@@ -2983,7 +3009,7 @@ int main(int argc, char* argv[]) {
 #endif
         
         // Retention worker (optional, runs in background if enabled in config)
-        std::atomic<bool> retention_stop{false};
+        themis::server::detail::ProcessWorkerStop retention_stop;
         std::thread retention_thread = {};
         bool retention_enabled = false;
         int retention_interval_hours = 24;
@@ -3002,6 +3028,11 @@ int main(int argc, char* argv[]) {
                 auto resolved = themis::config::ConfigPathResolver::tryResolve(cfg_path);
                 retention_policies_path = resolved ? *resolved : cfg_path;
             }
+        }
+
+        if (retention_enabled && retention_interval_hours <= 0) {
+            throw std::invalid_argument(
+                "features.retention.interval_hours must be positive when retention is enabled");
         }
         
         if (retention_enabled) {
@@ -3068,11 +3099,11 @@ int main(int argc, char* argv[]) {
                 
                 retention_thread = std::thread([retention_mgr, &retention_stop, retention_interval_hours, db_ptr, sec_idx_ptr, audit_logger, main_audit_logger]() {
                     using namespace std::chrono;
-                    auto interval = hours(retention_interval_hours);
-                    auto next_run = system_clock::now();
+                    const auto interval = hours(retention_interval_hours);
+                    auto next_run = steady_clock::now();
                     
-                    while (!retention_stop.load(std::memory_order_relaxed)) {
-                        auto now_tp = system_clock::now();
+                    while (!retention_stop.requested()) {
+                        auto now_tp = steady_clock::now();
                         if (now_tp >= next_run) {
                             // Entity provider: enumerate entities per policy from DB
                             auto entity_provider = [db_ptr, sec_idx_ptr, main_audit_logger](const std::string& policy_name) 
@@ -3359,10 +3390,8 @@ int main(int argc, char* argv[]) {
                             next_run = now_tp + interval;
                         }
                         
-                        // Sleep in small chunks to react quickly on shutdown
-                        int sleep_minutes = std::max(1, retention_interval_hours * 60 / 60); // at least 1min chunks
-                        for (int i = 0; i < sleep_minutes && !retention_stop.load(std::memory_order_relaxed); ++i) {
-                            std::this_thread::sleep_for(std::chrono::minutes(1));
+                        if (!retention_stop.waitUntil(next_run)) {
+                            break;
                         }
                     }
                 });
@@ -3714,24 +3743,27 @@ int main(int argc, char* argv[]) {
     g_themisdb_grpc_service.reset();
 #endif
 #ifdef THEMIS_ENABLE_HTTP_SERVER
-        g_server->stop();
+        g_server->stop(server::HttpServer::StorageShutdownPolicy::DeferToHost);
 #endif
         
         THEMIS_INFO("=================================================");
         THEMIS_INFO("Initiating graceful shutdown sequence...");
         THEMIS_INFO("=================================================");
         
-        // Step 1: Stop retention worker
-        THEMIS_INFO("[1/5] Stopping retention worker...");
-        try {
-            retention_stop.store(true, std::memory_order_relaxed);
-            if (retention_thread.joinable()) {
-              retention_thread.join();
-            }
-            THEMIS_INFO("Retention worker stopped");
-        } catch (...) {
-            THEMIS_WARN("Error stopping retention worker (continuing shutdown)");
+        // Step 1: Stop all process-owned DB workers. HTTP intake is already
+        // stopped above. ShardRepairEngine::stop() joins its workers, and the
+        // retention join is deliberately not best-effort: storage teardown must
+        // never proceed while either worker remains alive.
+        THEMIS_INFO("[1/5] Stopping process-owned database workers...");
+        retention_stop.requestStop();
+        if (g_shard_repair_engine) {
+            THEMIS_INFO("Stopping ShardRepairEngine...");
+            g_shard_repair_engine->stop();
         }
+        if (retention_thread.joinable()) {
+            retention_thread.join();
+        }
+        THEMIS_INFO("Process-owned database workers stopped");
 
     // Step 2: Shutdown tracing (no more traces)
     THEMIS_INFO("[2/5] Shutting down distributed tracing...");
@@ -3750,8 +3782,14 @@ int main(int argc, char* argv[]) {
             THEMIS_INFO("[3/5] Tensor index flush complete ({} index(es) saved)", saved);
         }
         
-        // Step 4: Database is already closed by server->stop()
-        // but we ensure cleanup here
+        // Release manager-owned transaction sessions before waiting for
+        // RocksDB's active-operation guards during close.
+#ifdef THEMIS_ENABLE_HTTP_SERVER
+        g_server.reset();
+#endif
+        tx_manager.reset();
+
+        // Step 4: Close the database if server shutdown deferred it.
         THEMIS_INFO("[4/5] Database cleanup...");
         if (db && db->isOpen()) {
             db->close();
@@ -3780,10 +3818,6 @@ int main(int argc, char* argv[]) {
             g_hsm_provider.reset();
         }
         
-#ifdef THEMIS_ENABLE_HTTP_SERVER
-        g_server.reset();
-#endif
-        tx_manager.reset();
         vector_index.reset();
         graph_index.reset();
         secondary_index.reset();
@@ -3793,11 +3827,6 @@ int main(int argc, char* argv[]) {
         hot_reload_mgr.reset();
 #endif
 
-        // Stop ShardRepairEngine (if active) before releasing its resources
-        if (g_shard_repair_engine && g_shard_repair_engine->isRunning()) {
-            THEMIS_INFO("Stopping ShardRepairEngine...");
-            g_shard_repair_engine->stop();
-        }
         g_shard_repair_engine.reset();
         g_shard_repair_strategy.reset();
         

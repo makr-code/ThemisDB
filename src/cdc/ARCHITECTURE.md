@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-06"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -82,11 +82,14 @@ before exposing stronger transaction or delivery guarantees.
    support is guarded by `THEMIS_ENABLE_KAFKA`; `WsTransport` is guarded by
    `THEMIS_ENABLE_WEBSOCKET`. Neither a public header nor a compiled adapter
    proves that a production host constructs and starts it.
-4. `OutboxWriter` writes an outbox record through the caller-provided RocksDB
-   transaction. `OutboxRelay` later forwards pending records to the changefeed
-   and updates their state in separate operations. The relay therefore does not
-   make the feed append and outbox state update one atomic operation. See
-   [`outbox.h`](../../include/cdc/outbox.h) and [`outbox.cpp`](./outbox.cpp).
+4. `TransactionManager::Transaction::stageEntityPut/Erase` calls the
+   `OutboxWriter` `TransactionWrapper` overload, staging the sequence and
+   outbox record in the same MVCC transaction as the entity/index mutation.
+   `OutboxRelay` later forwards pending records to the changefeed and updates
+   their state in separate operations; it does not make feed append and outbox
+   state update atomic. See [`outbox.h`](../../include/cdc/outbox.h),
+   [`outbox.cpp`](./outbox.cpp), and the
+   [transaction roadmap](../transaction/ROADMAP.md).
 
 ## Sequenz (kritischer Ablauf)
 
@@ -97,12 +100,15 @@ storage-wide capture guarantee.
 sequenceDiagram
     participant Client
     participant Handler as EntityApiHandler
+    participant Txn as TransactionManager
     participant DB as RocksDB TransactionDB
     participant Feed as Changefeed
     participant Subscriber
     Client->>Handler: PUT or DELETE
-    Handler->>DB: Commit primary and index mutation
-    DB-->>Handler: Commit result
+    Handler->>Txn: putEntity or eraseEntity
+    Txn->>DB: Stage entity, index and outbox intent
+    Handler->>Txn: Commit
+    Txn-->>Handler: Commit result
     Handler->>Feed: recordEvent (best effort)
     Feed->>DB: Persist CDC event
     DB-->>Feed: Event write result
@@ -112,9 +118,11 @@ sequenceDiagram
     Handler-->>Client: HTTP response
 ```
 
-**Kurzinterpretation:** The primary mutation commits before CDC capture.
-`recordEvent` then persists the event and runs matching callbacks synchronously
-before returning, so slow subscribers can delay the HTTP response after commit.
+**Kurzinterpretation:** The transaction stages an outbox intent with the
+primary/index mutation. After commit, the handler separately attempts
+`recordEvent`, which persists a feed event and runs matching callbacks
+synchronously; slow subscribers can therefore delay the HTTP response after
+commit. This direct append is not the `OutboxRelay` publication path.
 
 ## Fehlerpfade und Resilienz
 
@@ -143,14 +151,28 @@ its value and after-snapshot. The [server roadmap](../server/ROADMAP.md) tracks
 status-bearing, mutation-consistent snapshots and a protected-field contract
 across capture, logical WAL, consumers and retained copies.
 
-`OutboxWriter` and `OutboxRelay` are implemented, but no production host call
-site that writes an outbox record or constructs/starts the relay was found in
-`src/`; current tests instantiate the APIs directly. The outbox is therefore
-not an active HTTP/transaction capture path. The target is to define supported
-capture boundaries per ingress, a durable event intent tied to the actual
-committed operation set, host ownership/lifecycle if the outbox is selected,
-and an explicit failure/retry contract. The transaction integration decision
-is tracked in the [transaction roadmap](../transaction/ROADMAP.md).
+The outbox is now a production transaction capture path: `stageEntityPut` and
+`stageEntityErase` stage records unconditionally through the caller's MVCC
+transaction, including when the HTTP `feature_cdc` flag is disabled. The
+`EntityApiHandler` single and batch paths also append a separate best-effort
+`Changefeed::recordEvent` after commit; those events carry table/key metadata
+but no `_cdc_outbox_sequence`. Other `TransactionManager` callers, including
+the transaction API, stage outbox records without a direct feed append.
+No production host construction/start call for `OutboxRelay` was found in
+`src/`, so these records have no host-owned relay lifecycle or confirmed
+downstream publication. If a relay is later enabled for the entity-handler
+path, its deduplication by `_cdc_outbox_sequence` will not recognize that
+handler's already-appended event, so duplicate feed events are possible.
+Define one capture/publication path per ingress, feature-off behavior, relay
+ownership, durable retry/checkpoint semantics, and duplicate handling before
+claiming end-to-end CDC delivery. The related transaction staging contract is
+tracked in the [transaction roadmap](../transaction/ROADMAP.md).
+
+The `TransactionWrapper` overload also locks the shared
+`cdc_outbox_sequence` key for each entity mutation. This is a source-derived
+write-contention and per-write overhead risk, not a measured performance
+regression; establish concurrency and latency evidence before treating the
+unconditional capture cost as release-ready.
 
 `recordEvent` assigns/persists a counter separately from the event write.
 Concurrent calls can therefore publish a higher sequence while a lower one
@@ -222,7 +244,8 @@ The HTTP/SSE surface has separate replay and subscription ownership.
 buffers at most 100 events per poll behind a configurable queue, while
 `AsyncSSEStream` additionally registers a future-only callback subscription.
 The async path does not first replay the requested `from_seq` backlog; the
-backlog is returned only through the separate buffered/SSE polling path.
+backlog is available only through the separate buffered/SSE polling path when
+a writer consumes that buffer; the default async path does not.
 Queue overflow may drop oldest events or reject a new event, and acknowledged
 delivery tracking may remain consumer-local. HTTP query parameters are parsed
 without a demonstrated shared limit for `limit` or `long_poll_ms`, and there
@@ -230,6 +253,18 @@ is no source-level check tying a client-selected `consumer_id` to an authorized
 tenant or consumer ownership. A SSE/WebSocket session must therefore not be
 described as tenant-isolated or gap-free replay until identity propagation,
 cursor ownership and overflow outcomes are specified and tested.
+
+With `THEMIS_ENABLE_SSE`, `keep_alive=true`, and an available manager,
+`handleStreamGet` registers a connection with `SseConnectionManager` before
+checking the optional `SseStreamWriterFn`. No writer registration call was
+found in the repository's `src/` host code, so the default path also starts
+`AsyncSSEStream`, which subscribes directly to `Changefeed` and does not drain
+the manager's buffer. The manager continues polling into its bounded buffer
+(dropping oldest entries under the default policy) until the connection is
+unregistered, when that unused buffer is discarded. This is redundant feed
+read work and per-connection memory, not duplicate client delivery; it is
+source-derived and has no measured workload impact. An embedding host that
+registers a writer can select a different path.
 
 Capture coverage is ingress-specific, not storage-wide. Entity HTTP PUT/DELETE
 and batch handlers call `Changefeed::recordEvent` after their mutation path;

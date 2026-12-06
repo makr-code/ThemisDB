@@ -29,6 +29,10 @@ namespace themis::distributed_tensor {
  */
 class LocalProjectionPublisher final {
  public:
+  /// Default maximum publication age required by loadRemote().
+  static constexpr uint64_t kDefaultMaxRemoteArtifactAgeMs =
+      24ULL * 60ULL * 60ULL * 1000ULL;
+
   /**
    * @brief Bind a publisher to one local fragment store and RocksDB database.
    * @param database Open database also used by fragments; retained by shared ownership.
@@ -125,23 +129,28 @@ class LocalProjectionPublisher final {
    * @param node_id Expected node associated with the verified TLS peer.
    * @param artifact_id Content-bound artifact ID obtained from a trusted source.
    * @param max_projection_bytes Maximum accepted projection payload size.
-   * @param timeout_ms Shared deadline budget for both RPCs, between 1 and 30000 ms.
+   * @param timeout_ms Shared deadline budget for catalog and fragment RPCs,
+   *        between 1 and 30000 ms.
    * @param correlation_id Optional RPC correlation ID, at most 256 bytes.
+   * @param max_age_ms Maximum accepted local publication age, between 1 and 365 days;
+   *        defaults to 24 hours.
    * @return Single-shard public manifest after fetching and verifying its projection.
    * @throws std::invalid_argument for invalid identities or resource limits.
-   * @throws std::runtime_error for RPC, authentication, integrity, or record errors.
-   * @note The caller supplies trustworthy peer-to-node and principal-to-tenant
-   *       bindings and a fresh artifact ID. TLS does not authenticate the
-   *       original producer or provide freshness or manifest discovery. The
-   *       planner may fetch the projection again; hashing and decoding are
-   *       synchronous and are not preempted by the RPC deadline.
+   * @throws std::runtime_error if the artifact is unknown, revoked, stale, or
+   *         any RPC, authentication, integrity, or record check fails.
+   * @note The method first requires the artifact to appear in the authenticated
+   *       peer's tenant-scoped, fresh catalog. TLS does not authenticate the
+   *       original producer or prove an exact source revision. The planner may
+   *       fetch the projection again; hashing and decoding are synchronous and
+   *       are not preempted by the RPC deadline.
    */
   [[nodiscard]] static ArtifactManifest loadRemote(
       sharding::ShardRPCClient& client, const std::string& principal_id,
       const std::string& tenant_id, const std::string& shard_id,
       const std::string& node_id, const std::string& artifact_id,
       uint64_t max_projection_bytes, uint32_t timeout_ms,
-      const std::string& correlation_id);
+      const std::string& correlation_id,
+      uint64_t max_age_ms = kDefaultMaxRemoteArtifactAgeMs);
 
  private:
   std::shared_ptr<RocksDBWrapper> database_;

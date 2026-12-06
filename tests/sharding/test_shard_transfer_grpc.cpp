@@ -15,9 +15,13 @@
 #include "sharding/raft_log.h"
 #include "sharding/raft_shard_manager.h"
 #include "sharding/raft_two_phase_commit_decision_store.h"
+#include "sharding/static_federation_config.h"
+#include "llm/lora_framework/adapter_manifest_command.h"
+#include "llm/lora_framework/adapter_manifest_state_machine.h"
 #include "index/secondary_index.h"
 #include "storage/base_entity.h"
 #include "storage/key_schema.h"
+#include "storage/rocksdb_wrapper.h"
 #include "storage/rocksdb_wrapper.h"
 #include "utils/zstd_codec.h"
 #include "shard_rpc.grpc.pb.h"
@@ -41,6 +45,7 @@
 #include <openssl/evp.h>
 
 #include <algorithm>
+#include <atomic>
 #include <arpa/inet.h>
 #include <spawn.h>
 #include <sys/prctl.h>
@@ -57,7 +62,9 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -1223,7 +1230,7 @@ TEST(ShardFragmentGrpc, StoredProjectionFlowsThroughMtlsAndManifestBoundPlanner)
     namespace dt = themis::distributed_tensor;
     namespace tensor = themis::tensor;
     const FixtureDirectory root;
-    writeRaftCertificates(root.path, {"node1", "node2", "node3"});
+    (void)writeRaftCertificates(root.path, {"node1", "node2", "node3"});
 
     themis::RocksDBWrapper::Config db_config;
     db_config.db_path = (root.path / "fragment-db").string();
@@ -1349,15 +1356,47 @@ TEST(ShardFragmentGrpc, StoredProjectionFlowsThroughMtlsAndManifestBoundPlanner)
                 const std::string& artifact, uint64_t max_bytes) {
             return store->read(principal, shard, artifact, max_bytes);
         };
+    config.tensor_artifact_catalog_reader =
+        [store](const std::string& principal, const std::string& tenant,
+                const std::string& shard, uint64_t now_unix_ms,
+                uint64_t max_age_ms, uint32_t page_size,
+                const std::string& after_artifact_id) {
+            return store->listTensorArtifacts(
+                principal, tenant, shard, now_unix_ms, max_age_ms,
+                page_size, after_artifact_id);
+        };
     ShardRPCServer server(config);
     ASSERT_TRUE(server.start());
     const auto client_config =
         raftClientConfig(root.path, config.listen_address, "node1", "node2");
     auto rpc_client = std::make_shared<ShardRPCClient>(client_config);
+    const auto catalog = rpc_client->listTensorArtifacts(
+        "node2", "shard-a", "tenant-a", 60000,
+        themis::sharding::kMaxTensorArtifactCatalogPageSize, {}, 1000, "catalog-a");
+    EXPECT_TRUE(std::any_of(
+        catalog.entries.begin(), catalog.entries.end(),
+        [&manifest](const auto& entry) {
+            return entry.artifact_id == manifest.artifact_id() &&
+                   entry.tenant_id == "tenant-a" &&
+                   entry.published_at_unix_ms != 0;
+        }));
+    EXPECT_TRUE(std::none_of(
+        catalog.entries.begin(), catalog.entries.end(),
+        [](const auto& entry) { return entry.artifact_id == "unknown-artifact"; }));
+    EXPECT_THROW((void)rpc_client->listTensorArtifacts(
+                     "node2", "shard-a", "tenant-b", 60000,
+                     themis::sharding::kMaxTensorArtifactCatalogPageSize, {},
+                     1000, "catalog-b"),
+                 std::runtime_error);
     auto remote_manifest = dt::LocalProjectionPublisher::loadRemote(
         *rpc_client, "principal-a", "tenant-a", "shard-a", "node2",
         manifest.artifact_id(), payload.size(), 1000, "manifest-a");
     EXPECT_EQ(remote_manifest.artifact_id(), manifest.artifact_id());
+    std::this_thread::sleep_for(10ms);
+    EXPECT_THROW((void)dt::LocalProjectionPublisher::loadRemote(
+                     *rpc_client, "principal-a", "tenant-a", "shard-a", "node2",
+                     manifest.artifact_id(), payload.size(), 1000, "manifest-stale", 1),
+                 std::runtime_error);
     EXPECT_THROW((void)dt::LocalProjectionPublisher::loadRemote(
         *rpc_client, "principal-a", "tenant-b", "shard-a", "node2",
         manifest.artifact_id(), payload.size(), 1000, "manifest-b"),
@@ -1477,6 +1516,15 @@ TEST(ShardFragmentGrpc, StoredProjectionFlowsThroughMtlsAndManifestBoundPlanner)
         std::runtime_error);
     ASSERT_TRUE(publisher->revoke("principal-a", manifest.artifact_id()));
     EXPECT_FALSE(publisher->load("principal-a", manifest.artifact_id()));
+    const auto after_revoke = rpc_client->listTensorArtifacts(
+        "node2", "shard-a", "tenant-a", 60000,
+        themis::sharding::kMaxTensorArtifactCatalogPageSize, {}, 1000,
+        "catalog-revoke");
+    EXPECT_TRUE(std::none_of(
+        after_revoke.entries.begin(), after_revoke.entries.end(),
+        [&manifest](const auto& entry) {
+            return entry.artifact_id == manifest.artifact_id();
+        }));
     EXPECT_THROW((void)dt::LocalProjectionPublisher::loadRemote(
                      *rpc_client, "principal-a", "tenant-a", "shard-a", "node2",
                      manifest.artifact_id(), payload.size(), 1000, "manifest-revoke"),
@@ -1910,8 +1958,7 @@ TEST(RaftPeerGrpc, AuthenticatedVoteAndDurableAppendEntries) {
 
 TEST(RaftPeerGrpc, LaggingFollowerInstallsBoundedSnapshotAndResumesAppendEntries) {
     const FixtureDirectory root;
-    const auto certificates = writeRaftCertificates(root.path, {"node1", "node2"});
-    (void)certificates;
+    (void)writeRaftCertificates(root.path, {"node1", "node2"});
 
     const auto endpoint = "127.0.0.1:" + std::to_string(loopbackPort());
     const auto follower_journal = root.path / "node2.journal";
@@ -1928,6 +1975,10 @@ TEST(RaftPeerGrpc, LaggingFollowerInstallsBoundedSnapshotAndResumesAppendEntries
         std::make_shared<themisdb::sharding::RaftSnapshotManager>(
             receiver_snapshot_config);
     std::atomic<int> installs{0};
+    std::promise<void> install_started;
+    auto started = install_started.get_future();
+    std::promise<void> release_install;
+    auto may_install = release_install.get_future();
 
     auto make_server = [&]() {
         ShardRPCServer::Config server_config;
@@ -1950,13 +2001,18 @@ TEST(RaftPeerGrpc, LaggingFollowerInstallsBoundedSnapshotAndResumesAppendEntries
                 return group_id == kRaftGroup ? receiver_snapshots : nullptr;
             };
         server_config.raft_snapshot_install_handler =
-            [&installs](
+            [&](
                 themisdb::sharding::RaftConsensus& raft,
                 themisdb::sharding::RaftSnapshotManager&,
                 const std::string& leader_id,
                 uint64_t leader_term,
                 const themisdb::sharding::RaftSnapshot& snapshot) {
-                ++installs;
+                if (++installs == 1) {
+                    install_started.set_value();
+                    if (may_install.wait_for(5s) != std::future_status::ready) {
+                        return false;
+                    }
+                }
                 return raft.getRaftState().installSnapshotFromLeader(
                     leader_id, leader_term,
                     snapshot.snapshot_index, snapshot.snapshot_term);
@@ -1985,6 +2041,9 @@ TEST(RaftPeerGrpc, LaggingFollowerInstallsBoundedSnapshotAndResumesAppendEntries
     manager_config.raft_config.raft_config.election_timeout_min_ms = 100;
     manager_config.raft_config.raft_config.election_timeout_max_ms = 150;
     manager_config.raft_config.raft_config.heartbeat_interval_ms = 25;
+    // Exercise durable proposal quorum while the snapshot is in flight,
+    // independently of the periodic partition-based admission policy.
+    manager_config.raft_config.read_only_on_partition = false;
     manager_config.replication_factor = 2;
     manager_config.enable_auto_start = false;
     manager_config.raft_peer_config_resolver =
@@ -2015,17 +2074,32 @@ TEST(RaftPeerGrpc, LaggingFollowerInstallsBoundedSnapshotAndResumesAppendEntries
     ASSERT_TRUE(manager.proposeWrite(kRaftGroup, "before-snapshot").get());
     const auto first_entry = leader->getRaftState().getLog().getEntry(1);
     ASSERT_TRUE(first_entry.has_value());
+    constexpr std::string_view application_state = "bounded";
     ASSERT_TRUE(source_snapshots->createAndInstall(
         leader->getRaftState(), first_entry->index, first_entry->term,
-        std::vector<uint8_t>{'b', 'o', 'u', 'n', 'd', 'e', 'd'}));
+        std::vector<uint8_t>(application_state.begin(), application_state.end())));
+    ASSERT_EQ(leader->getReplicaStates().size(), 1u);
+    const auto peer_progress = [&] { return leader->getReplicaStates().front(); };
+    ASSERT_EQ(peer_progress().match_index, 1u);
+    ASSERT_EQ(peer_progress().next_index, 2u);
 
     server.reset();
+    const auto outage_deadline = std::chrono::steady_clock::now() + 5s;
+    while (peer_progress().consecutive_failures == 0 &&
+           std::chrono::steady_clock::now() < outage_deadline) {
+        std::this_thread::sleep_for(10ms);
+    }
+    ASSERT_GT(peer_progress().consecutive_failures, 0u);
+    EXPECT_EQ(peer_progress().next_index, 2u) << "transport failure is not a log rejection";
+    EXPECT_EQ(peer_progress().match_index, 1u);
+
     follower.reset();
     receiver_snapshots.reset();
     std::error_code error;
-    std::filesystem::remove(follower_journal, error);
+    ASSERT_TRUE(std::filesystem::remove(follower_journal, error)) << error.message();
     ASSERT_FALSE(error);
     follower = std::make_shared<themisdb::sharding::RaftConsensus>(follower_config);
+    ASSERT_EQ(follower->getRaftState().getLog().getLastLogIndex(), 0u);
     themisdb::sharding::RaftSnapshotManager::Config fresh_receiver_snapshot_config;
     fresh_receiver_snapshot_config.snapshot_directory =
         (root.path / "receiver-snapshots-fresh").string();
@@ -2035,31 +2109,52 @@ TEST(RaftPeerGrpc, LaggingFollowerInstallsBoundedSnapshotAndResumesAppendEntries
     server = make_server();
     ASSERT_TRUE(server->start());
 
-    ASSERT_TRUE(waitForRaftPeer(endpoint, certificates, "node1", "node2"))
-        << "restarted follower mTLS endpoint not ready";
+    // A fresh mTLS channel cannot prove that the manager's existing channel has
+    // reconnected. Wait for its heartbeat to start an actual snapshot install.
+    ASSERT_EQ(started.wait_for(5s), std::future_status::ready)
+        << "manager heartbeat did not reach the follower snapshot installer";
+    ASSERT_TRUE(leader->isLeader());
+    ASSERT_FALSE(leader->isReadOnly());
+    EXPECT_EQ(peer_progress().next_index, 1u);
+    EXPECT_EQ(follower->getRaftState().getSnapshotIndex(), 0u);
 
-    auto snapshot_request = manager.proposeWrite(kRaftGroup, "requires-snapshot");
-    ASSERT_TRUE(snapshot_request.get())
-        << "snapshot catch-up proposal was rejected";
-
-    const auto snapshot_deadline =
-        std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while (installs.load() == 0 &&
-           std::chrono::steady_clock::now() < snapshot_deadline) {
+    auto proposal = std::async(std::launch::async, [&] {
+        return manager.proposeWrite(kRaftGroup, "requires-snapshot").get();
+    });
+    const auto proposal_deadline = std::chrono::steady_clock::now() + 2s;
+    while (leader->getRaftState().getLog().getLastLogIndex() < 2 &&
+           std::chrono::steady_clock::now() < proposal_deadline) {
         std::this_thread::sleep_for(10ms);
     }
-    ASSERT_GE(installs.load(), 1);
+    EXPECT_EQ(leader->getRaftState().getLog().getLastLogIndex(), 2u);
+    EXPECT_EQ(proposal.wait_for(250ms), std::future_status::timeout)
+        << "proposal must wait for the in-flight snapshot, not open a second stream";
+    EXPECT_EQ(leader->getRaftState().getLog().getCommitIndex(), 1u);
+    release_install.set_value();
+    ASSERT_TRUE(proposal.get()) << "snapshot catch-up proposal was rejected";
+
+    ASSERT_EQ(installs.load(), 1);
     ASSERT_EQ(follower->getRaftState().getSnapshotIndex(), first_entry->index);
     ASSERT_EQ(follower->getRaftState().getSnapshotTerm(), first_entry->term);
+    EXPECT_EQ(follower->getCurrentTerm(), leader->getCurrentTerm());
+    const auto received = receiver_snapshots->loadSnapshot(first_entry->index);
+    ASSERT_TRUE(received.has_value());
+    EXPECT_EQ(received->snapshot_term, first_entry->term);
+    EXPECT_EQ(received->checksum, sha256(application_state));
+    const auto recovered_entry = follower->getRaftState().getLog().getEntry(2);
+    ASSERT_TRUE(recovered_entry.has_value());
+    EXPECT_EQ(recovered_entry->command, "requires-snapshot");
+    EXPECT_EQ(leader->getRaftState().getLog().getCommitIndex(), 2u);
+    EXPECT_EQ(peer_progress().match_index, 2u);
+    EXPECT_EQ(peer_progress().next_index, 3u);
 
     ASSERT_TRUE(manager.proposeWrite(kRaftGroup, "after-snapshot").get());
 
-    EXPECT_GE(installs.load(), 1);
+    EXPECT_EQ(installs.load(), 1);
     EXPECT_EQ(follower->getRaftState().getSnapshotIndex(), first_entry->index);
     EXPECT_EQ(follower->getRaftState().getSnapshotTerm(), first_entry->term);
-    ASSERT_TRUE(receiver_snapshots->loadSnapshot(first_entry->index).has_value());
     const auto committed = leader->getRaftState().getLog().getCommitIndex();
-    ASSERT_GE(committed, 2u);
+    ASSERT_EQ(committed, 3u);
     const auto follower_entry = follower->getRaftState().getLog().getEntry(committed);
     ASSERT_TRUE(follower_entry.has_value());
     EXPECT_EQ(follower_entry->command, "after-snapshot");
@@ -2663,6 +2758,292 @@ TEST(RaftPeerGrpc, LeaderProcessCrashAndRestartPreservesJournalCommit) {
     EXPECT_EQ(term, restarted_leader_marker->first);
     EXPECT_EQ(commit_index, restarted_leader_marker->second);
     EXPECT_GE(commit_index, 1u);
+}
+
+[[nodiscard]] std::shared_ptr<const themis::sharding::StaticFederationConfig>
+manifestRpcFederation() {
+    constexpr char base_digest[] =
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const std::vector<themis::sharding::BaseModelCatalogEntry> models{
+        {"base", base_digest}};
+    const auto catalog_digest =
+        themis::sharding::StaticFederationConfig::computeCatalogDigest(models);
+    const nlohmann::json config{
+        {"schema_version", 2},
+        {"cluster_id", "manifest-rpc-cluster"},
+        {"authority_shard_id", "group-a"},
+        {"shards", nlohmann::json::array({
+            {{"shard_id", "group-a"},
+             {"voters", nlohmann::json::array({"node2"})}},
+        })},
+        {"base_model_catalog", {
+            {"digest", catalog_digest},
+            {"models", {{{"model_id", "base"}, {"sha256", base_digest}}}},
+        }},
+        {"domains", nlohmann::json::array({{
+            {"tenant_id", "tenant-a"},
+            {"domain", "domain-a"},
+            {"base_model_digest", base_digest},
+            {"catalog_digest", catalog_digest},
+            {"owner_shard", "group-a"},
+            {"consumer_shards", nlohmann::json::array()},
+        }})},
+    };
+    return std::make_shared<const themis::sharding::StaticFederationConfig>(
+        themis::sharding::StaticFederationConfig::fromJson(config.dump()));
+}
+
+class ManifestStateResponseService final : public rpc::ShardService::Service {
+public:
+    enum class ResponseMode {
+        InvalidShape,
+        InvalidDigest,
+        LargeValidProjection,
+        WaitForDeadline
+    };
+
+    explicit ManifestStateResponseService(ResponseMode mode) : mode_(mode) {}
+
+    grpc::Status GetLoRAManifestState(
+        grpc::ServerContext* context,
+        const rpc::GetLoRAManifestStateRequest*,
+        rpc::GetLoRAManifestStateResponse* response) override {
+        if (mode_ == ResponseMode::WaitForDeadline) {
+            while (!context->IsCancelled()) {
+                std::this_thread::sleep_for(1ms);
+            }
+            return {grpc::StatusCode::CANCELLED, "client deadline expired"};
+        }
+
+        response->set_shard_id("group-a");
+        response->set_cursor_index(0);
+        response->set_cursor_term(0);
+        std::string projection;
+        if (mode_ == ResponseMode::InvalidShape) {
+            projection = R"({"not_shard_id":"group-a"})";
+        } else if (mode_ == ResponseMode::LargeValidProjection) {
+            nlohmann::json state{
+                {"schema", "themisdb.lora.manifest-projection.v1"},
+                {"shard_id", "group-a"},
+                {"bootstrap_config_sha256", std::string(64, 'a')},
+                {"cursor", {{"index", 0}, {"term", 0}, {"command_sha256", ""}}},
+                {"aliases", nlohmann::json::object()},
+                {"dedup", nlohmann::json::object()},
+                {"outcomes", nlohmann::json::array()},
+                {"padding", std::string(5U * 1024U * 1024U, 'x')},
+            };
+            projection = state.dump();
+        } else {
+            projection = R"({"cursor":{"index":0,"term":0},"shard_id":"group-a"})";
+        }
+        response->set_canonical_projection(projection);
+        response->set_projection_sha256(
+            mode_ == ResponseMode::InvalidDigest ? std::string(64, '0')
+                                                  : sha256(projection));
+        return grpc::Status::OK;
+    }
+
+private:
+    ResponseMode mode_;
+};
+
+[[nodiscard]] std::string readTestFile(const fs::path& path) {
+    std::ifstream input(path, std::ios::binary);
+    if (!input) {
+        throw std::runtime_error("could not read TLS fixture: " + path.string());
+    }
+    return {std::istreambuf_iterator<char>(input),
+            std::istreambuf_iterator<char>()};
+}
+
+[[nodiscard]] std::unique_ptr<grpc::Server> startManifestResponseServer(
+    const fs::path& root, ManifestStateResponseService& service,
+    const std::string& address) {
+    grpc::SslServerCredentialsOptions tls;
+    tls.pem_root_certs = readTestFile(root / "trusted-clients.pem");
+    tls.pem_key_cert_pairs.push_back({
+        readTestFile(root / "node2-key.pem"),
+        readTestFile(root / "node2-cert.pem")});
+    tls.client_certificate_request =
+        GRPC_SSL_REQUEST_AND_REQUIRE_CLIENT_CERTIFICATE_AND_VERIFY;
+    grpc::ServerBuilder builder;
+    builder.SetMaxSendMessageSize(17 * 1024 * 1024);
+    builder.AddListeningPort(address, grpc::SslServerCredentials(tls));
+    builder.RegisterService(&service);
+    auto server = builder.BuildAndStart();
+    if (!server) {
+        throw std::runtime_error("could not start manifest response fixture");
+    }
+    return server;
+}
+
+TEST(LoRAManifestStateGrpc, ReadsFreshProjectionAndRejectsUnauthorizedOrStaleRequests) {
+    const FixtureDirectory root;
+    const std::vector<std::string> members{"node1", "node2", "node3"};
+    writeRaftCertificates(root.path, members);
+
+    themis::RocksDBWrapper::Config storage_config;
+    storage_config.db_path = (root.path / "manifest-db").string();
+    storage_config.memtable_size_mb = 16;
+    storage_config.block_cache_size_mb = 16;
+    auto storage = std::make_shared<themis::RocksDBWrapper>(storage_config);
+    ASSERT_TRUE(storage->open());
+
+    auto state_machine =
+        std::make_shared<themis::llm::lora::AdapterManifestStateMachine>(
+            themis::llm::lora::AdapterManifestStateMachine::Config{
+                "group-a", storage, manifestRpcFederation()});
+    const std::vector<std::string> raft_members{"node1", "node2"};
+    auto manager_config =
+        raftManagerConfig(root.path, raft_members, {}, "node2");
+    manager_config.raft_peer_config_resolver = {};
+    themisdb::sharding::RaftShardManager manager(manager_config);
+    ASSERT_TRUE(manager.initializeShard("group-a", raft_members));
+    const auto raft = manager.getRaftInstance("group-a");
+    ASSERT_NE(raft, nullptr);
+
+    ShardRPCServer::Config server_config;
+    server_config.listen_address =
+        "127.0.0.1:" + std::to_string(loopbackPort());
+    server_config.tls_cert_path = (root.path / "node2-cert.pem").string();
+    server_config.tls_key_path = (root.path / "node2-key.pem").string();
+    server_config.tls_ca_cert_path =
+        (root.path / "trusted-clients.pem").string();
+    for (const auto& member : members) {
+        server_config.raft_identity_bindings.push_back(
+            {"x509_subject_alternative_name", member + ".test", member});
+    }
+    server_config.raft_group_resolver =
+        [raft](const std::string& group) {
+            return group == "group-a" ? raft : nullptr;
+        };
+    server_config.lora_manifest_state_machine_resolver =
+        [state_machine](const std::string& group) {
+            return group == "group-a" ? state_machine : nullptr;
+        };
+    server_config.lora_manifest_read_identity_bindings = {
+        {"x509_subject_alternative_name", "node1.test", "group-a",
+         "trainer-a"},
+    };
+    ShardRPCServer server(server_config);
+    ASSERT_TRUE(server.start());
+
+    ShardRPCClient client(raftClientConfig(
+        root.path, server_config.listen_address, "node1", "node2"));
+    const auto state =
+        client.getLoRAManifestState("node2", "group-a", 1000);
+    EXPECT_EQ(state.shard_id, "group-a");
+    EXPECT_EQ(state.cursor_index, 0U);
+    EXPECT_EQ(state.cursor_term, 0U);
+    EXPECT_EQ(state.projection_sha256, sha256(state.canonical_projection));
+    const auto projection =
+        nlohmann::json::parse(state.canonical_projection);
+    EXPECT_EQ(projection.at("shard_id"), "group-a");
+    EXPECT_EQ(projection.at("cursor").at("index"), 0U);
+
+    EXPECT_THROW(
+        client.getLoRAManifestState("node2", "wrong-group", 1000),
+        std::runtime_error);
+    ShardRPCClient unmapped_client(raftClientConfig(
+        root.path, server_config.listen_address, "node3", "node2"));
+    EXPECT_THROW(
+        unmapped_client.getLoRAManifestState("node2", "group-a", 1000),
+        std::runtime_error);
+
+    auto missing_resolver_config = server_config;
+    missing_resolver_config.listen_address =
+        "127.0.0.1:" + std::to_string(loopbackPort());
+    missing_resolver_config.lora_manifest_state_machine_resolver = {};
+    ShardRPCServer missing_resolver_server(missing_resolver_config);
+    ASSERT_TRUE(missing_resolver_server.start());
+    ShardRPCClient missing_resolver_client(raftClientConfig(
+        root.path, missing_resolver_config.listen_address, "node1", "node2"));
+    EXPECT_THROW(
+        missing_resolver_client.getLoRAManifestState(
+            "node2", "group-a", 1000),
+        std::runtime_error);
+
+    auto unresolved_state_config = server_config;
+    unresolved_state_config.listen_address =
+        "127.0.0.1:" + std::to_string(loopbackPort());
+    unresolved_state_config.lora_manifest_state_machine_resolver =
+        [](const std::string&)
+            -> std::shared_ptr<
+                themis::llm::lora::AdapterManifestStateMachine> {
+            return {};
+        };
+    ShardRPCServer unresolved_state_server(unresolved_state_config);
+    ASSERT_TRUE(unresolved_state_server.start());
+    ShardRPCClient unresolved_state_client(raftClientConfig(
+        root.path, unresolved_state_config.listen_address, "node1", "node2"));
+    EXPECT_THROW(
+        unresolved_state_client.getLoRAManifestState(
+            "node2", "group-a", 1000),
+        std::runtime_error);
+
+    themisdb::sharding::AppendEntriesRequest unapplied_entry;
+    unapplied_entry.term = 1;
+    unapplied_entry.leader_id = "node1";
+    unapplied_entry.entries.emplace_back(1, 1, "unapplied");
+    unapplied_entry.leader_commit = 1;
+    ASSERT_TRUE(
+        raft->getRaftState().handleAppendEntries(unapplied_entry).success);
+    EXPECT_THROW(
+        client.getLoRAManifestState("node2", "group-a", 1000),
+        std::runtime_error);
+
+    unresolved_state_server.stop();
+    missing_resolver_server.stop();
+    server.stop();
+    manager.removeShard("group-a");
+    state_machine.reset();
+    storage->close();
+}
+
+TEST(LoRAManifestStateGrpc, ClientRejectsInvalidDigestShapeAndDeadlineFailure) {
+    const FixtureDirectory root;
+    writeRaftCertificates(root.path, {"node1", "node2"});
+    const auto make_client_config = [&](const std::string& endpoint) {
+        return raftClientConfig(root.path, endpoint, "node1", "node2");
+    };
+
+    for (const auto mode : {
+             ManifestStateResponseService::ResponseMode::InvalidShape,
+             ManifestStateResponseService::ResponseMode::InvalidDigest}) {
+        ManifestStateResponseService service(mode);
+        const auto address =
+            "127.0.0.1:" + std::to_string(loopbackPort());
+        auto raw_server =
+            startManifestResponseServer(root.path, service, address);
+        ShardRPCClient client(make_client_config(address));
+        EXPECT_THROW(
+            client.getLoRAManifestState("node2", "group-a", 1000),
+            std::runtime_error);
+        raw_server->Shutdown();
+    }
+
+    ManifestStateResponseService large_service(
+        ManifestStateResponseService::ResponseMode::LargeValidProjection);
+    const auto large_address =
+        "127.0.0.1:" + std::to_string(loopbackPort());
+    auto large_server =
+        startManifestResponseServer(root.path, large_service, large_address);
+    ShardRPCClient large_client(make_client_config(large_address));
+    const auto large_state =
+        large_client.getLoRAManifestState("node2", "group-a", 1000);
+    EXPECT_GT(large_state.canonical_projection.size(), 4U * 1024U * 1024U);
+    large_server->Shutdown();
+
+    ManifestStateResponseService slow_service(
+        ManifestStateResponseService::ResponseMode::WaitForDeadline);
+    const auto address = "127.0.0.1:" + std::to_string(loopbackPort());
+    auto raw_server =
+        startManifestResponseServer(root.path, slow_service, address);
+    ShardRPCClient timeout_client(make_client_config(address));
+    EXPECT_THROW(
+        timeout_client.getLoRAManifestState("node2", "group-a", 1),
+        std::runtime_error);
+    raw_server->Shutdown();
 }
 
 } // namespace

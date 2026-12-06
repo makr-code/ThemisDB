@@ -43,12 +43,11 @@ not register a query function or tool.
 
 ## Failure handling
 
-The current model fills missing input features with zero before scaling and
-ignores extra feature names. The HTTP provider checks supplied values are
-finite numbers, but does not check the supplied names against the model's
-feature schema. An empty or mismatched feature object can therefore produce
-a prediction instead of a schema error. This skill cannot enforce schema
-compatibility; the host and caller must establish it independently.
+The authenticated HTTP AQL provider rejects missing, extra or non-numeric
+features against the pinned model's raw schema. Polynomial columns are generated
+by the model. This does not establish feature meaning or provenance; verify
+those independently. Other AutoML prediction APIs can still fill missing
+features with zero and ignore extras. This skill itself enforces nothing.
 
 Stop and report the host's error if the inference contract is unavailable,
 authorization fails, the artifact is missing or tombstoned, incompatibility is

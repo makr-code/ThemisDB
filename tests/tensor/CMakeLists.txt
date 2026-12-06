@@ -179,6 +179,11 @@ foreach(_src IN LISTS TENSOR_MODULE_TEST_SOURCES)
             ${THEMIS_ROOT_DIR}/src/tensor/dream_promotion_controller.cpp
         )
     endif()
+    set(_tensor_test_libs ${TEST_LIBS})
+    if("${_stem}" STREQUAL "test_adapter_repository_snapshot" AND TEST_GMOCK_LIB)
+        # GMock is unused here and can shadow GTest's shared test registry.
+        list(REMOVE_ITEM _tensor_test_libs ${TEST_GMOCK_LIB})
+    endif()
     if("${_stem}" STREQUAL "test_tensor_recompress")
         _themis_tensor_add_test_sources(${_target}
             ${THEMIS_ROOT_DIR}/src/storage/tensor_compaction_filter.cpp
@@ -189,7 +194,7 @@ foreach(_src IN LISTS TENSOR_MODULE_TEST_SOURCES)
         ${THEMIS_ROOT_DIR}/src
     )
     target_link_libraries(${_target} PRIVATE
-        ${TEST_LIBS}
+        ${_tensor_test_libs}
         themis_core
         spdlog::spdlog
         Threads::Threads

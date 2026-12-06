@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-06"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -15,6 +15,7 @@ Exact model backend not verifiable from final document text alone.
 Source level: 1
 SOT domain: api-contract
 Canonical references: `include/storage/base_entity.h`, `src/storage/base_entity.cpp`, `include/storage/key_schema.h`, `src/storage/key_schema.cpp`, `include/storage/storage_engine.h`, `include/core/storage_initialization.h`, `include/storage/mvcc_store.h`, `include/storage/history_manager.h`, `include/storage/hlc.h`, `include/storage/wal_storage.h`, `include/storage/streaming_ingest_manager.h`, `include/storage/rocksdb_wrapper.h`, `include/transaction/transaction_manager.h`, `src/storage/storage_engine.cpp`, `src/storage/wal_storage.cpp`, `src/storage/streaming_ingest_manager.cpp`, `src/storage/mvcc_store.cpp`, `src/storage/history_manager.cpp`, `src/storage/hlc.cpp`, `src/transaction/transaction_manager.cpp`, `src/transaction/ROADMAP.md`, `src/server/http_server.cpp`, `src/server/mvcc_api_handler.cpp`, `src/replication/replication_manager.cpp`, `tests/test_key_schema.cpp`, `tests/metadata/test_schema_manager.cpp`, `tests/storage/test_mvcc_range_export.cpp`, `tests/test_time_travel_queries.cpp`, `tests/test_mvcc_history.cpp`
+Additional canonical references: `include/storage/tensor_network_storage_engine.h`, `src/storage/tensor_network_storage_engine.cpp`, `include/tensor/adapter_repository.h`, `src/tensor/adapter_repository.cpp`, `tests/tensor/test_adapter_repository_snapshot.cpp`
 Related issues: #7093, #7167
 Related milestone: DOC-WEEKLY-2026-W49
 
@@ -64,6 +65,13 @@ Related milestone: DOC-WEEKLY-2026-W49
   `serialize()` always returned binary must accept JSON-backed bytes as well.
 - `StorageEngine` implements `IStorageEngine` operations including `open`, `put`, `get`, `del`, and callback-based scans. CRUD forwards key/value bytes to `RocksDBWrapper`; it does not invoke the injected evaluator, encryption provider, key provider, or index manager. `scanPredicate()` uses its caller-supplied predicate. `apply_filter()`, `encrypt_field()`, and `decrypt_field()` are explicit standalone helpers, not an automatic CRUD or scan pipeline. The key provider is required by construction and the index manager is required in production mode, but neither currently participates in CRUD. `createDefault()` and `StorageEngineBuilder::standard()` share the same default factories; those default encryption/key/index implementations reject production mode.
 - `MVCCStore` writes timestamped versions, offers transaction-aware history writes, and exposes snapshot/version-read operations. Its constructor takes an already-open `RocksDBWrapper`; a null clock causes an internal HLC to be created.
+- `ITensorStorageBackend::readPrefixSnapshot()` returns all matching key/value
+  pairs from one point-in-time view in ascending key order. The RocksDB backend
+  uses a RocksDB snapshot and the in-memory backend copies under its mutex;
+  unsupported backends fail closed rather than emulating the operation with
+  separate key and value reads. The new virtual method has a fail-closed
+  default for source compatibility, but changes the interface vtable: binary
+  consumers and custom backend implementations must be rebuilt together.
 - `HistoryManager` writes immutable `hist:<base_key>\0<8-byte-HLC>` records only when called with an active transaction. It is not the same version store as `MVCCStore`, whose keys omit the `hist:` prefix; configuring one does not populate the other's reads. TransactionManager history is optional and currently has no production binding, as tracked in the [transaction roadmap](../transaction/ROADMAP.md). `getAtTimestamp()` currently collapses iterator-creation failure to `nullopt` and does not check iterator status after seeking; `listVersions()` ignores the log-only `scanPrefix()` outcome and silently omits records that fail deserialization. These APIs cannot yet distinguish absent history from backend or record-integrity failures; see the [storage roadmap](ROADMAP.md).
 - `ConflictManager` stores `conflict:` records and `conflictset:` groupings separately from version history. Its `storeConflict()` and `storeConflictSet()` currently ignore the boolean result from `RocksDBWrapper::put()` and return generated IDs even on write failure; getters and list methods also collapse or omit backend/deserialization failures. `listConflicts()` and `listConflictSets()` are O(N) full-prefix scans without pagination. Transaction commit currently treats a non-empty set ID as evidence that diagnostics were persisted. These error and partial-persistence contracts are tracked in the [transaction roadmap](../transaction/ROADMAP.md) and storage failure-identity task in the [storage roadmap](ROADMAP.md).
 - `MVCCStore::scanBaseKeysWithPrefix()` returns a checked result and delivers

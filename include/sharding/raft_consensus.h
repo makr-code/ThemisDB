@@ -91,7 +91,8 @@ public:
      * @note Successful responses must attest the request term and its complete
      *       matched prefix, and may be returned only after durable follower append.
      *       Consensus progress and quorum accounting never use a reported match
-     *       index beyond the prefix sent in this request.
+     *       index beyond the prefix sent in this request. Transport failures
+     *       should throw rather than return a follower's log rejection.
      */
     using ReplicationCallback = std::function<AppendEntriesResponse(
         const std::string& node_id, const AppendEntriesRequest& request)>;
@@ -501,6 +502,7 @@ private:
     // Replica tracking
     mutable std::mutex replica_mutex_;
     std::map<std::string, ReplicaState> replica_states_; ///< Per-replica replication and health state.
+    std::map<std::string, std::mutex> snapshot_install_mutexes_; ///< Fixed per configured voter at construction.
     
     // Partition detection
     mutable std::mutex partition_mutex_;
@@ -583,8 +585,10 @@ private:
 
     /**
      * @brief Install a compacted snapshot when tracked peer progress requires it.
+     * @details Serializes snapshot installation per peer and rechecks progress
+     *          after any in-flight transfer finishes.
      * @return True when no installation is needed or the exact snapshot boundary
-     *         was durably installed; false leaves peer progress unchanged.
+     *         was durably installed and this leader is still in the request term.
      */
     bool installSnapshotIfRequired(const std::string& node_id, uint64_t term);
 

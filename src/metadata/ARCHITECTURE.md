@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors  
 **Created:** 2026-10-31  
-**Last Updated:** 2026-12-04
+**Last Updated:** 2026-12-06
 **Status:** review  
 **AI_Used:** true  
 **AI_Models:** unknown  
@@ -33,6 +33,11 @@ operation for full schema reads; the two instances have independent caches.
 It consumes RocksDB and an optional index collaborator; the owner must retain
 those dependencies and respect each interface's synchronization contract.
 Sampled schema, absent data and backend errors are not interchangeable.
+`HttpServer` separately loads `SchemaConstraints` and injects it into
+`SchemaApiHandler` and `SchemaConsistencyChecker`. The metadata batch-validation
+route calls `enforce()` on submitted rows but does not persist them; the entity
+write path does not call `enforce()`. This validation endpoint is not a DML
+constraint guarantee.
 [`tests/metadata`](../../tests/metadata/) contains test sources, not a pass.
 
 **Target:** Expose only individually authorized metadata operations with
@@ -87,8 +92,11 @@ and the [sharding router task](../sharding/ROADMAP.md#metadata-shard-router-regi
 flowchart TD
     DB[RocksDBWrapper and stored entities] --> SM[SchemaManager]
     IX[SecondaryIndexManager, when supplied] --> SM
+    HTTP[HttpServer] --> API[SchemaApiHandler]
+    HTTP --> CN[SchemaConstraints]
+    API -->|explicit batch validation| CN
+    HTTP --> SC[SchemaConsistencyChecker]
     SM --> IS[InformationSchema]
-    SM --> SC[SchemaConsistencyChecker]
     SM --> VM[SchemaVersionManager]
     DB --> VM
     DB --> SC
@@ -100,7 +108,7 @@ flowchart TD
     ST --> SC
     DB --> AL[SchemaAuditLog]
     SM --> ER[ERDiagramExporter]
-    SM --> AQ[themis::aql::fromTableSchema]
+    SM -.->|available adapter; no production caller| AQ[themis::aql::fromTableSchema]
     CL[ColumnLineageTracker] -. in-memory lineage .-> OUT[JSON export]
 ```
 

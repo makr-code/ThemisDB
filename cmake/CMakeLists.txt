@@ -2154,6 +2154,7 @@ set(THEMIS_CORE_SOURCES
     ../src/index/graph_auto_buffer.cpp
     ../src/index/vector_index.cpp
     ../src/index/ann_index.cpp
+    ../src/index/ann_frontdoor.cpp
     ../src/index/advanced_vector_index.cpp
     ../src/index/approximate_radius_search.cpp
     ../src/index/hnsw_layer_optimizer.cpp
@@ -3728,6 +3729,8 @@ if(NOT THEMIS_ENABLE_LLM)
     ../src/llm/prompt_manager.cpp
     ../src/llm/embedded_llm_stub.cpp
     ../src/llm/ethical_guidelines_manager.cpp
+    # The sharding manifest state machine also uses this codec when inference is disabled.
+    ../src/llm/lora_framework/adapter_manifest_command.cpp
     # Citation highlighting has no LLM dependency; always include so non-LLM
     # builds can use and test the CitationHighlighter class.
     ../src/rag/citation_highlighter.cpp

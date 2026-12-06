@@ -66,3 +66,14 @@ TEST(AQLAutoMLPredictFunction, RejectsInvalidArgumentShapes) {
             {"risk", "v1", nlohmann::json::array({1, 2})}, context),
         std::runtime_error);
 }
+
+TEST(AQLAutoMLPredictParser, DuplicateObjectKeysPreserveOverwrittenAstForInspection) {
+    AQLParser parser;
+    const auto expr = parser.parseExpression(
+        "{x: AUTOML_PREDICT(\"risk\", \"v1\", {x: 2}), x: 3}");
+    ASSERT_NE(expr, nullptr);
+    const auto ast = expr->toJSON();
+    ASSERT_TRUE(ast.at("duplicate_keys").get<bool>());
+    ASSERT_EQ(ast.at("duplicate_values").size(), 1U);
+    EXPECT_EQ(ast.at("duplicate_values").at(0).at("name"), "AUTOML_PREDICT");
+}

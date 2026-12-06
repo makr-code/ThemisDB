@@ -9,6 +9,7 @@
  */
 
 #include "sharding/wal_manager.h"
+#include "sharding/detail/two_phase_commit_coordinator_wal_codec.h"
 #include "sharding/metadata_wal.h"
 #include "sharding/participant_wal_codec.h"
 #include "storage/wal_storage.h"
@@ -40,6 +41,15 @@ struct ParticipantWALSharedRecoveryState {
         : streams(stream_count) {}
 
     std::vector<StreamState> streams;
+};
+
+struct CoordinatorWALSharedRecoveryState {
+    explicit CoordinatorWALSharedRecoveryState(size_t stream_count)
+        : streams(stream_count) {}
+
+    std::vector<
+        themis::transaction::TwoPhaseCommitWALRecovery::RecoveredTransactions>
+        streams;
 };
 
 } // namespace detail
@@ -300,7 +310,8 @@ void appendLittleEndian64(std::string& out, uint64_t value) {
             return false;
         }
         if (stream.codec_id != kParticipant2PCSharedWALCodec &&
-            stream.codec_id != kMetadataSharedWALCodec) {
+            stream.codec_id != kMetadataSharedWALCodec &&
+            stream.codec_id != kCoordinator2PCSharedWALCodec) {
             error = "shared WAL manifest codec identity is unsupported";
             return false;
         }
@@ -340,6 +351,12 @@ void appendLittleEndian64(std::string& out, uint64_t value) {
                value == static_cast<uint8_t>(WALEntryType::COMMIT_TX) ||
                value == static_cast<uint8_t>(WALEntryType::ABORT_TX) ||
                value == static_cast<uint8_t>(WALEntryType::CHECKPOINT);
+    case WALTypeDomain::COORDINATOR_2PC:
+        return value == static_cast<uint8_t>(WALEntryType::BEGIN_TX) ||
+               value == static_cast<uint8_t>(WALEntryType::PREPARE_TX) ||
+               value == static_cast<uint8_t>(WALEntryType::COMMIT_TX) ||
+               value == static_cast<uint8_t>(WALEntryType::ABORT_TX) ||
+               value == static_cast<uint8_t>(WALEntryType::CHECKPOINT);
     }
     throw std::invalid_argument("Unknown WAL type domain");
 }
@@ -356,6 +373,8 @@ void appendLittleEndian64(std::string& out, uint64_t value) {
         return "transaction";
     case WALTypeDomain::PARTICIPANT_2PC:
         return "participant_2pc";
+    case WALTypeDomain::COORDINATOR_2PC:
+        return "coordinator_2pc";
     }
     throw std::invalid_argument("Unknown WAL type domain");
 }
@@ -374,6 +393,9 @@ void validateWALType(WALEntryType type, WALTypeDomain domain) {
     }
     if (codec_id == kMetadataSharedWALCodec) {
         return WALTypeDomain::METADATA;
+    }
+    if (codec_id == kCoordinator2PCSharedWALCodec) {
+        return WALTypeDomain::COORDINATOR_2PC;
     }
     throw std::invalid_argument(
         "shared WAL codec identity is unsupported: " + std::string(codec_id));
@@ -398,6 +420,9 @@ WALManagerSharedOwner::WALManagerSharedOwner(
     : config_(config),
       participant_recovery_(
           std::make_unique<detail::ParticipantWALSharedRecoveryState>(
+              config.streams.size())),
+      coordinator_recovery_(
+          std::make_unique<detail::CoordinatorWALSharedRecoveryState>(
               config.streams.size())) {
     if (config_.wal_directory.empty()) {
         throw std::invalid_argument(
@@ -440,7 +465,8 @@ WALManagerSharedOwner::WALManagerSharedOwner(
                 "shared WAL stream identity exceeds the supported range");
         }
         if (stream.codec_id != kParticipant2PCSharedWALCodec &&
-            stream.codec_id != kMetadataSharedWALCodec) {
+            stream.codec_id != kMetadataSharedWALCodec &&
+            stream.codec_id != kCoordinator2PCSharedWALCodec) {
             throw std::invalid_argument(
                 "shared WAL owner codec identity is unsupported: " +
                     stream.codec_id);
@@ -615,8 +641,7 @@ Result<std::shared_ptr<WALManagerSharedOwner>> WALManagerSharedOwner::open(
                     const auto decoded = WALEntry::deserialize(
                         payload,
                         sharedDomainForCodec(envelope.codec_id));
-                    if (envelope.codec_id ==
-                        kParticipant2PCSharedWALCodec) {
+                    if (envelope.codec_id == kParticipant2PCSharedWALCodec) {
                         auto& stream_state =
                             owner->participant_recovery_->streams.at(
                                 stream_index->second);
@@ -633,6 +658,15 @@ Result<std::shared_ptr<WALManagerSharedOwner>> WALManagerSharedOwner::open(
                                 decoded.transaction_id,
                                 *transition.state);
                         }
+                    } else if (envelope.codec_id ==
+                               kCoordinator2PCSharedWALCodec) {
+                        auto& stream_state =
+                            owner->coordinator_recovery_->streams.at(
+                                stream_index->second);
+                        detail::validateTwoPhaseCommitCoordinatorSharedWALEntry(
+                            stream_state, decoded, envelope.shard_id);
+                        themis::transaction::TwoPhaseCommitWALRecovery::
+                            applyEntry(stream_state, decoded);
                     } else {
                         validateSharedCodecPayload(
                             decoded, envelope.codec_id);
@@ -876,6 +910,10 @@ WALManagerSharedOwner::append(const std::string& stream_id,
     const uint64_t predicted_sequence = storage_->lastSequence() + 1;
     entry_copy.lsn = LSN(1, predicted_sequence);
     std::optional<ParticipantWALTransition> participant_transition;
+    std::optional<
+        themis::transaction::TwoPhaseCommitWALRecovery::
+            RecoveredTransactions>
+        coordinator_candidate;
     try {
         if (registered.codec_id ==
             kParticipant2PCSharedWALCodec) {
@@ -890,6 +928,21 @@ WALManagerSharedOwner::append(const std::string& stream_id,
                     existing == stream_state.end()
                         ? nullptr
                         : &existing->second);
+        } else if (registered.codec_id ==
+                   kCoordinator2PCSharedWALCodec) {
+            const auto& stream_state =
+                coordinator_recovery_->streams.at(
+                    registered_index->second);
+            coordinator_candidate.emplace();
+            const auto existing = stream_state.find(entry_copy.transaction_id);
+            if (existing != stream_state.end()) {
+                coordinator_candidate->emplace(
+                    existing->first, existing->second);
+            }
+            detail::validateTwoPhaseCommitCoordinatorSharedWALEntry(
+                *coordinator_candidate, entry_copy, registered.shard_id);
+            themis::transaction::TwoPhaseCommitWALRecovery::applyEntry(
+                *coordinator_candidate, entry_copy);
         } else {
             validateSharedCodecPayload(entry_copy, registered.codec_id);
         }
@@ -972,6 +1025,16 @@ WALManagerSharedOwner::append(const std::string& stream_id,
                 .insert_or_assign(
                     entry_copy.transaction_id,
                     *participant_transition->state);
+        } else if (registered.codec_id ==
+                       kCoordinator2PCSharedWALCodec &&
+                   coordinator_candidate.has_value() &&
+                   !entry_copy.transaction_id.empty()) {
+            auto& stream_state =
+                coordinator_recovery_->streams.at(
+                    registered_index->second);
+            stream_state.insert_or_assign(
+                entry_copy.transaction_id,
+                coordinator_candidate->at(entry_copy.transaction_id));
         }
         ++physical_record_count_;
         retained_payload_bytes_ += payload.size();
