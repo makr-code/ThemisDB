@@ -812,6 +812,12 @@ docker() {
             elif invalid_bootstrap:
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("builds vcpkg natively on ARM64", result.stderr)
+                self.assertNotIn("ValueError: substring not found", result.stderr)
+                if release_preflight:
+                    self.assertIn(
+                        "The selected Docker source must bootstrap vcpkg natively",
+                        result.stderr,
+                    )
                 self.assertIn("Publish a new release tag", result.stderr)
                 self.assertFalse(list(root.glob("docker-vcpkg-bootstrap-*.py")))
                 if release_preflight:

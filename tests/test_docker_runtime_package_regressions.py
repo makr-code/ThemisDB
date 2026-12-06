@@ -362,7 +362,15 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
 
     def test_base_installs_python_autoreconf_prerequisites(self) -> None:
         base = extract_stage(self._dockerfile_text(), "base")
-        bootstrap = base.index("${VCPKG_ROOT}/bootstrap-vcpkg.sh")
+        bootstrap_command = "${VCPKG_ROOT}/bootstrap-vcpkg.sh"
+        self.assertIn(
+            bootstrap_command,
+            base,
+            "The selected Docker source must bootstrap vcpkg natively before "
+            "the autoreconf prerequisites can be validated. Publish a new "
+            "release tag containing the corrected Dockerfile.",
+        )
+        bootstrap = base.index(bootstrap_command)
         packages = extract_installed_packages(
             base[:bootstrap], "base"
         )
@@ -382,7 +390,14 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
 
         dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
         base = extract_stage(dockerfile, "base")
-        bootstrap = base.index("./bootstrap-vcpkg.sh")
+        bootstrap_command = "./bootstrap-vcpkg.sh"
+        self.assertIn(
+            bootstrap_command,
+            base,
+            "The Compose Dockerfile must bootstrap vcpkg natively before "
+            "the autoreconf prerequisites can be validated.",
+        )
+        bootstrap = base.index(bootstrap_command)
         packages = extract_installed_packages(base[:bootstrap], "base")
         for package in ("autoconf", "automake", "autoconf-archive", "pkg-config"):
             with self.subTest(package=package):
