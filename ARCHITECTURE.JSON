@@ -38,8 +38,8 @@
     },
     {
       "name": "E2E_ADALORA_RAFT_SHARD_PLAN.md",
-      "sha256_prefix": "4ad4b8ef95736e33",
-      "size_bytes": "141856",
+      "sha256_prefix": "1d8bee6936148fb3",
+      "size_bytes": "155134",
       "type": "design"
     },
     {
@@ -870,20 +870,20 @@
   "developer_wiki": {
     "governance_summary_preview": "# Developer LLM Wiki — Governance and Roadmap\nDatum: 2026-12-06\nStatus: Active\n## AI_WIKI_INTEGRATION_PLAYBOOK.md\n- Kategorie: governance_and_docs\n- Hash: `a6450150f1ccc21a`\n- Titel: AI Wiki Integration Playbook fuer ThemisDB\n- Auszug:",
     "module_api_count": 80,
-    "source_count": 9625,
-    "wiki_generated_at": "2026-12-06T07:57:09+00:00",
-    "wiki_source_hash": "a56776e4a1462e1f713d6799aa2d86f61e9e403d0205d74119cb5e44a75cf729"
+    "source_count": 9627,
+    "wiki_generated_at": "2026-12-06T18:44:44+00:00",
+    "wiki_source_hash": "3c63c1253568d0257841a927e03fd3e83a46a9d183af675b329eab8219c0d3b4"
   },
   "documentation_sources": [
     {
       "category": "governance",
       "path": "ARCHITECTURE.md",
-      "sha256_prefix": "a9cf9e494a9da885"
+      "sha256_prefix": "3a33b7d3122d25ad"
     },
     {
       "category": "governance",
       "path": "ROADMAP.md",
-      "sha256_prefix": "3c51223fa390e5a9"
+      "sha256_prefix": "dccfc436ab22a579"
     },
     {
       "category": "governance",
@@ -2658,7 +2658,7 @@
     {
       "category": "docs",
       "path": "docs/code_maturity_report.md",
-      "sha256_prefix": "f1c740d26f0f9f74"
+      "sha256_prefix": "351bc7c0a091c57e"
     },
     {
       "category": "docs",
@@ -5123,7 +5123,7 @@
     {
       "category": "docs",
       "path": "docs/operability/RUNBOOK_DISTRIBUTED_TENSOR.md",
-      "sha256_prefix": "bc006fef97049dad"
+      "sha256_prefix": "d25c9026a26ef287"
     },
     {
       "category": "docs",
@@ -7176,7 +7176,7 @@
       "sha256_prefix": "25c1add109b01f99"
     }
   ],
-  "generated_at": "2026-12-06T09:37:37.282969+00:00",
+  "generated_at": "2026-12-06T19:12:11.750876+00:00",
   "generator": "tools/architecture-generator/generate_architecture.py",
   "modules": [
     {
@@ -9111,15 +9111,15 @@
   ],
   "schema_version": "2.0.0",
   "source_hashes": {
-    "ARCHITECTURE.md": "a9cf9e494a9da885",
+    "ARCHITECTURE.md": "3a33b7d3122d25ad",
     "FUTURE_ENHANCEMENTS.md": "04604948731bec24",
-    "ROADMAP.md": "3c51223fa390e5a9",
+    "ROADMAP.md": "dccfc436ab22a579",
     "ai_context/ARCHITECTURE_CLASSIFICATION.md": "57a7f2182a1193c8",
     "ai_context/MODULES_AND_NAMESPACES.md": "b76a31687665bacf",
-    "ai_context/api_contracts/": "52bae496e074cb23",
-    "ai_context/developer_llm_wiki/": "8671dcc21bb2e0d0",
-    "ai_working/": "86e3b0276c7fc6c2",
-    "docs/": "f9a4618519198936"
+    "ai_context/api_contracts/": "beac8848267fd5a0",
+    "ai_context/developer_llm_wiki/": "40c1f80fbb8de777",
+    "ai_working/": "093cdec2eb405c03",
+    "docs/": "3d59d56a54d816bb"
   },
   "statistics": {
     "ai_working_artifact_count": 49,
