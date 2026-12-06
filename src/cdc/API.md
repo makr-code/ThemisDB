@@ -59,6 +59,11 @@ Doxygen comments.
   preserves at-least-once delivery semantics. This overload was validated by
   `test_api_grpc_batch_transaction_api_FocusedTests` for commit/reopen and
   rollback/no-outbox behavior, not for relay/crash idempotence.
+- `OutboxRelay::relayOnce()` counts a record as published only after the
+  PUBLISHED state write succeeds. If the Changefeed event is already durable
+  but the state write fails, the record remains PENDING and can be reconciled
+  on retry by the `_cdc_outbox_sequence` metadata; retained-feed deduplication
+  is not a durable checkpoint after retention and requires crash-focused tests.
 
 ## Compatibility
 

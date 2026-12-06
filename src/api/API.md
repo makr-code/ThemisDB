@@ -69,6 +69,20 @@ Related issues: #7093, #7167
 - HTTP search routes and other gRPC search methods do not yet bind a request
   context; see the QRY-07 status in `src/search/ROADMAP.md`.
 
+## gRPC search document resolution
+
+- `VectorSearch`, `FilteredVectorSearch`, and the document-fetching stages of
+  `HybridSearch` distinguish an absent document from a failed storage read.
+  With `fetch_docs=true`, a genuinely missing document keeps its search hit and
+  leaves its document field unset. A storage read error or corrupt serialized
+  entity returns a non-OK `INTERNAL` status, `success=false`, and no hits.
+- Attribute-based `FilteredVectorSearch` continues to exclude a genuinely
+  missing document because it cannot satisfy the filter; a storage or entity
+  deserialization failure instead fails the RPC with `INTERNAL` and no hits.
+- This behavior does not reconcile the gRPC direct-key and entity keyspaces
+  with HTTP or transactional document paths; that remains owner-agreement work
+  in the [roadmap](ROADMAP.md#in-progress).
+
 ## Transactional gRPC `BatchWrite`
 
 - With a non-empty `transaction_id`, the batch is all-or-nothing: the service

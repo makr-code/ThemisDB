@@ -14,6 +14,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -26,10 +27,18 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX 1
+#endif
+#include <windows.h>
+#endif
 
 using namespace themis::sharding;
 
 namespace {
+
+std::string g_executable_path;
 
 class TemporaryWal {
 public:
@@ -103,6 +112,320 @@ private:
     std::string previous_;
     bool had_previous_{false};
 };
+
+#if defined(_WIN32)
+class SharedWalChildGuard {
+public:
+    SharedWalChildGuard(HANDLE process, HANDLE marker_pipe)
+        : process_(process), marker_pipe_(marker_pipe) {}
+    SharedWalChildGuard(const SharedWalChildGuard&) = delete;
+    SharedWalChildGuard& operator=(const SharedWalChildGuard&) = delete;
+    SharedWalChildGuard(SharedWalChildGuard&& other) noexcept
+        : process_(std::exchange(
+              other.process_, static_cast<HANDLE>(nullptr))),
+          marker_pipe_(std::exchange(
+              other.marker_pipe_, static_cast<HANDLE>(nullptr))) {}
+
+    ~SharedWalChildGuard() {
+        (void)terminateAndReap();
+        if (marker_pipe_) {
+            ::CloseHandle(marker_pipe_);
+            marker_pipe_ = nullptr;
+        }
+    }
+
+    bool readMarker(std::string& marker,
+                    std::chrono::seconds timeout =
+                        std::chrono::seconds(15)) {
+        marker.clear();
+        const auto deadline = std::chrono::steady_clock::now() + timeout;
+        while (std::chrono::steady_clock::now() < deadline) {
+            DWORD available = 0;
+            if (::PeekNamedPipe(
+                    marker_pipe_, nullptr, 0, nullptr, &available, nullptr) &&
+                available != 0) {
+                char byte = '\0';
+                DWORD read = 0;
+                if (!::ReadFile(
+                        marker_pipe_, &byte, 1, &read, nullptr) ||
+                    read != 1) {
+                    return false;
+                }
+                if (byte == '\n') {
+                    if (!marker.empty() && marker.back() == '\r') {
+                        marker.pop_back();
+                    }
+                    return true;
+                }
+                if (marker.size() >= 4096) {
+                    return false;
+                }
+                marker.push_back(byte);
+                continue;
+            }
+            DWORD exit_code = STILL_ACTIVE;
+            if (!process_ ||
+                !::GetExitCodeProcess(process_, &exit_code) ||
+                exit_code != STILL_ACTIVE) {
+                return false;
+            }
+            ::Sleep(10);
+        }
+        return false;
+    }
+
+    bool terminateAndReap() {
+        if (!process_) {
+            return true;
+        }
+        DWORD exit_code = STILL_ACTIVE;
+        if (!::GetExitCodeProcess(process_, &exit_code)) {
+            ::CloseHandle(process_);
+            process_ = nullptr;
+            return false;
+        }
+        if (exit_code == STILL_ACTIVE &&
+            !::TerminateProcess(process_, 0xDEADBEEF)) {
+            ::CloseHandle(process_);
+            process_ = nullptr;
+            return false;
+        }
+        const auto wait =
+            ::WaitForSingleObject(process_, 10000);
+        if (wait != WAIT_OBJECT_0) {
+            ::TerminateProcess(process_, 0xDEADBEEF);
+            (void)::WaitForSingleObject(process_, 1000);
+            ::CloseHandle(process_);
+            process_ = nullptr;
+            return false;
+        }
+        ::CloseHandle(process_);
+        process_ = nullptr;
+        return true;
+    }
+
+private:
+    HANDLE process_{nullptr};
+    HANDLE marker_pipe_{nullptr};
+};
+
+std::wstring wideArgument(const std::string& value) {
+    if (value.empty()) {
+        return {};
+    }
+    const int length = ::MultiByteToWideChar(
+        CP_UTF8, 0, value.data(), static_cast<int>(value.size()),
+        nullptr, 0);
+    if (length <= 0) {
+        throw std::runtime_error("cannot convert process argument");
+    }
+    std::wstring converted(static_cast<size_t>(length), L'\0');
+    if (::MultiByteToWideChar(
+            CP_UTF8, 0, value.data(), static_cast<int>(value.size()),
+            converted.data(), length) != length) {
+        throw std::runtime_error("cannot convert process argument");
+    }
+    return converted;
+}
+
+std::wstring quoteWindowsArgument(const std::string& value) {
+    const auto wide = wideArgument(value);
+    if (!wide.empty() &&
+        wide.find_first_of(L" \t\n\r\v\"") == std::wstring::npos) {
+        return wide;
+    }
+    std::wstring quoted = L"\"";
+    size_t slashes = 0;
+    for (const wchar_t ch : wide) {
+        if (ch == L'\\') {
+            ++slashes;
+        } else if (ch == L'"') {
+            quoted.append(slashes * 2 + 1, L'\\');
+            quoted.push_back(L'"');
+            slashes = 0;
+        } else {
+            quoted.append(slashes, L'\\');
+            quoted.push_back(ch);
+            slashes = 0;
+        }
+    }
+    quoted.append(slashes * 2, L'\\');
+    quoted.push_back(L'"');
+    return quoted;
+}
+
+SharedWalChildGuard startSharedWalWriter(const std::string& directory) {
+    SECURITY_ATTRIBUTES security{
+        sizeof(security), nullptr, TRUE};
+    HANDLE marker_read = nullptr;
+    HANDLE marker_write = nullptr;
+    if (!::CreatePipe(
+            &marker_read, &marker_write, &security, 0)) {
+        throw std::runtime_error("cannot create shared WAL marker pipe");
+    }
+    if (!::SetHandleInformation(
+            marker_read, HANDLE_FLAG_INHERIT, 0)) {
+        ::CloseHandle(marker_read);
+        ::CloseHandle(marker_write);
+        throw std::runtime_error(
+            "cannot make parent marker pipe non-inheritable");
+    }
+
+    SIZE_T attribute_size = 0;
+    ::InitializeProcThreadAttributeList(
+        nullptr, 1, 0, &attribute_size);
+    if (::GetLastError() != ERROR_INSUFFICIENT_BUFFER) {
+        ::CloseHandle(marker_read);
+        ::CloseHandle(marker_write);
+        throw std::runtime_error(
+            "cannot size child handle inheritance attributes");
+    }
+    std::vector<unsigned char> attribute_storage(attribute_size);
+    auto* attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(
+        attribute_storage.data());
+    if (!::InitializeProcThreadAttributeList(
+            attributes, 1, 0, &attribute_size)) {
+        ::CloseHandle(marker_read);
+        ::CloseHandle(marker_write);
+        throw std::runtime_error(
+            "cannot initialize child handle inheritance attributes");
+    }
+    HANDLE inherited[] = {marker_write};
+    if (!::UpdateProcThreadAttribute(
+            attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+            inherited, sizeof(inherited), nullptr, nullptr)) {
+        ::DeleteProcThreadAttributeList(attributes);
+        ::CloseHandle(marker_read);
+        ::CloseHandle(marker_write);
+        throw std::runtime_error(
+            "cannot restrict child inherited handles");
+    }
+
+    std::wstring command =
+        quoteWindowsArgument(g_executable_path) + L" " +
+        L"--shared-wal-process-writer " +
+        quoteWindowsArgument(directory) + L" " +
+        std::to_wstring(reinterpret_cast<uintptr_t>(marker_write));
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo.cb = sizeof(startup);
+    startup.lpAttributeList = attributes;
+    PROCESS_INFORMATION process{};
+    auto executable = wideArgument(g_executable_path);
+    const BOOL created = ::CreateProcessW(
+        executable.c_str(), command.data(), nullptr, nullptr, TRUE,
+        EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW, nullptr,
+        nullptr, &startup.StartupInfo, &process);
+    const DWORD create_error = created ? 0 : ::GetLastError();
+    ::DeleteProcThreadAttributeList(attributes);
+    ::CloseHandle(marker_write);
+    if (!created) {
+        ::CloseHandle(marker_read);
+        throw std::runtime_error(
+            "cannot create shared WAL child; error " +
+            std::to_string(create_error));
+    }
+    ::CloseHandle(process.hThread);
+    return SharedWalChildGuard(process.hProcess, marker_read);
+}
+
+HANDLE parseWindowsHandle(const char* text) {
+    const std::string value(text);
+    size_t consumed = 0;
+    const auto numeric = std::stoull(value, &consumed, 0);
+    if (consumed != value.size() ||
+        numeric > std::numeric_limits<uintptr_t>::max()) {
+        throw std::invalid_argument("invalid inherited process handle");
+    }
+    return reinterpret_cast<HANDLE>(
+        static_cast<uintptr_t>(numeric));
+}
+
+void writeSharedWalMarker(HANDLE pipe, const std::string& marker) {
+    const std::string line = marker + "\n";
+    DWORD written = 0;
+    if (!::WriteFile(
+            pipe, line.data(),
+            static_cast<DWORD>(line.size()), &written, nullptr) ||
+        written != line.size()) {
+        throw std::runtime_error("cannot publish child marker");
+    }
+}
+
+int runWindowsSharedWalWriter(
+    const std::string& directory, HANDLE marker_pipe) {
+    try {
+        WALManagerSharedConfig shared_config;
+        shared_config.wal_directory = directory;
+        shared_config.sync_on_write = true;
+        shared_config.streams = {
+            {"participant/a",
+             std::string(kParticipant2PCSharedWALCodec), "shard-a"},
+            {"participant/b",
+             std::string(kParticipant2PCSharedWALCodec), "shard-b"}
+        };
+        auto owner_result =
+            WALManagerSharedOwner::open(shared_config);
+        if (!owner_result) {
+            writeSharedWalMarker(
+                marker_pipe, "OPEN_FAILED " +
+                    owner_result.error().context());
+            return 10;
+        }
+        auto owner = std::move(*owner_result);
+
+        WALManagerConfig config;
+        config.shared_owner = owner;
+        config.shared_codec_id =
+            std::string(kParticipant2PCSharedWALCodec);
+        config.sync_on_write = true;
+        config.shared_stream_id = "participant/a";
+        config.shared_shard_id = "shard-a";
+        WALManager a(config, WALTypeDomain::PARTICIPANT_2PC);
+        config.shared_stream_id = "participant/b";
+        config.shared_shard_id = "shard-b";
+        WALManager b(config, WALTypeDomain::PARTICIPANT_2PC);
+
+        const auto append_ack = [&](WALManager& manager,
+                                    const std::string& stream,
+                                    const std::string& shard,
+                                    const std::string& transaction) {
+            WALEntry entry;
+            entry.type = WALEntryType::COMMIT_TX;
+            entry.transaction_id = transaction;
+            entry.data = nlohmann::json::object();
+            const auto lsn = manager.append(entry);
+            if (!manager.flushDurable()) {
+                throw std::runtime_error(
+                    "shared WAL append did not confirm durable flush");
+            }
+            writeSharedWalMarker(
+                marker_pipe, "ACK " + stream + " " + shard + " " +
+                    transaction + " " + std::to_string(lsn.offset));
+            return lsn;
+        };
+
+        const auto a1 = append_ack(
+            a, "participant/a", "shard-a", "process-txn-a-1");
+        const auto b1 = append_ack(
+            b, "participant/b", "shard-b", "process-txn-b-1");
+        const auto a2 = append_ack(
+            a, "participant/a", "shard-a", "process-txn-a-2");
+        if (a1.offset != 2 || b1.offset != 3 || a2.offset != 4) {
+            return 11;
+        }
+        if (!a.flushDurable() || !b.flushDurable()) {
+            return 12;
+        }
+        writeSharedWalMarker(marker_pipe, "READY 4");
+        ::Sleep(INFINITE);
+        return 0;
+    } catch (const std::exception& error) {
+        writeSharedWalMarker(
+            marker_pipe, "FAILED " + std::string(error.what()));
+        return 13;
+    }
+}
+#endif
 
 void persistCommit(const std::string& directory,
                    const std::optional<nlohmann::json>& timestamp) {
@@ -417,9 +740,10 @@ TEST(TwoPhaseCommitParticipantWalTimestampTest,
 
         EXPECT_EQ(owner->lastSequence(), 101u);
     }
-    std::sort(sequences.begin(), sequences.end());
-    for (size_t index = 0; index < sequences.size(); ++index) {
-        EXPECT_EQ(sequences[index], index + 2);
+    auto sorted_sequences = sequences;
+    std::sort(sorted_sequences.begin(), sorted_sequences.end());
+    for (size_t index = 0; index < sorted_sequences.size(); ++index) {
+        EXPECT_EQ(sorted_sequences[index], index + 2);
     }
 
     auto reopened_result =
@@ -609,6 +933,118 @@ TEST(TwoPhaseCommitParticipantWalTimestampTest,
 }
 
 TEST(TwoPhaseCommitParticipantWalTimestampTest,
+     ManifestMayExceedLargestPerStreamEnvelopeAllocation) {
+    TemporaryWal directory;
+    WALManagerSharedConfig config;
+    config.wal_directory = directory.path();
+    config.max_entry_bytes = 64;
+    config.max_manifest_bytes = 1024;
+    for (size_t index = 0; index < 8; ++index) {
+        config.streams.push_back({
+            "stream-" + std::to_string(index),
+            std::string(kParticipant2PCSharedWALCodec),
+            "shard-" + std::to_string(index)
+        });
+    }
+
+    {
+        auto owner = WALManagerSharedOwner::open(config);
+        ASSERT_TRUE(owner);
+        EXPECT_EQ((*owner)->lastSequence(), 1u);
+    }
+    auto reopened = WALManagerSharedOwner::open(config);
+    ASSERT_TRUE(reopened);
+    EXPECT_EQ((*reopened)->lastSequence(), 1u);
+}
+
+TEST(TwoPhaseCommitParticipantWalTimestampTest,
+     ReopenPreservesManifestByteCapacityWithoutPoisoningOwner) {
+    TemporaryWal directory;
+    WALManagerSharedConfig shared_config;
+    shared_config.wal_directory = directory.path();
+    shared_config.streams = {
+        {"participant/a", std::string(kParticipant2PCSharedWALCodec), "shard-a"}
+    };
+
+    WALEntry entry;
+    entry.type = WALEntryType::COMMIT_TX;
+    entry.transaction_id = "at-limit";
+    entry.data = nlohmann::json::object();
+
+    WALManagerConfig manager_config;
+    manager_config.shared_stream_id = "participant/a";
+    manager_config.shared_shard_id = "shard-a";
+    manager_config.shared_codec_id =
+        std::string(kParticipant2PCSharedWALCodec);
+
+    {
+        auto initial = WALManagerSharedOwner::open(shared_config);
+        ASSERT_TRUE(initial);
+        manager_config.shared_owner = std::move(*initial);
+        WALManager manager(manager_config,
+                           WALTypeDomain::PARTICIPANT_2PC);
+        const auto appended = manager.append(entry);
+        EXPECT_EQ(appended.offset, 2u);
+    }
+    manager_config.shared_owner.reset();
+
+    uint64_t persisted_payload_bytes = 0;
+    {
+        themis::WALStorage::Config raw_config;
+        raw_config.dir = shared_config.wal_directory;
+        raw_config.max_key_bytes = 4096;
+        raw_config.max_value_bytes =
+            std::numeric_limits<uint32_t>::max();
+        raw_config.reject_incomplete_tail = true;
+        auto raw = themis::WALStorage::open(
+            raw_config,
+            [&persisted_payload_bytes](
+                const themis::WALStorage::Entry& physical) {
+                if (physical.key == "themis.shared_wal.manifest.v1") {
+                    persisted_payload_bytes += physical.value.size();
+                } else if (physical.key ==
+                           "themis.shared_wal.entry.v2") {
+                    constexpr size_t envelope_identity_bytes =
+                        24 +
+                        sizeof("participant/a") - 1 +
+                        sizeof("themis.2pc-participant/v1") - 1 +
+                        sizeof("shard-a") - 1;
+                    if (physical.value.size() < envelope_identity_bytes) {
+                        return false;
+                    }
+                    persisted_payload_bytes +=
+                        physical.value.size() - envelope_identity_bytes;
+                } else {
+                    return false;
+                }
+                return true;
+            });
+        ASSERT_TRUE(raw) << raw.error().context();
+    }
+    ASSERT_GT(persisted_payload_bytes, entry.size());
+    shared_config.max_recovery_bytes = persisted_payload_bytes;
+
+    {
+        auto reopened = WALManagerSharedOwner::open(shared_config);
+        ASSERT_TRUE(reopened) << reopened.error().context();
+        auto owner = std::move(*reopened);
+        manager_config.shared_owner = owner;
+        WALManager manager(manager_config,
+                           WALTypeDomain::PARTICIPANT_2PC);
+        entry.transaction_id = "must-not-append";
+        EXPECT_THROW(manager.append(entry), std::runtime_error);
+        EXPECT_FALSE(manager.read(LSN(1, 3)).has_value());
+        EXPECT_TRUE(manager.hasCompleteRecoveryReplay());
+        EXPECT_EQ(owner->lastSequence(), 2u);
+    }
+    manager_config.shared_owner.reset();
+
+    auto reopened_again = WALManagerSharedOwner::open(shared_config);
+    ASSERT_TRUE(reopened_again) << reopened_again.error().context();
+    EXPECT_EQ((*reopened_again)->lastSequence(), 2u);
+}
+
+TEST(TwoPhaseCommitParticipantWalTimestampTest,
      SharedManifestRejectsMissingAdditionalOrReassignedStreams) {
     TemporaryWal directory;
     WALManagerSharedConfig config;
@@ -692,6 +1128,147 @@ TEST(TwoPhaseCommitParticipantWalTimestampTest,
     ASSERT_TRUE(appended);
     raw->reset();
     EXPECT_FALSE(WALManagerSharedOwner::open(config));
+}
+
+TEST(TwoPhaseCommitParticipantWalTimestampTest,
+     SharedManifestRejectsMalformedInitialManifest) {
+    TemporaryWal directory;
+    themis::WALStorage::Config storage_config;
+    storage_config.dir = directory.path();
+    storage_config.max_key_bytes = 4096;
+    storage_config.max_value_bytes = 1024;
+    auto raw = themis::WALStorage::open(storage_config);
+    ASSERT_TRUE(raw);
+    auto appended = (*raw)->appendPut(
+        "themis.shared_wal.manifest.v1", "not-a-versioned-manifest");
+    ASSERT_TRUE(appended);
+    raw->reset();
+
+    WALManagerSharedConfig config;
+    config.wal_directory = directory.path();
+    config.streams = {
+        {"participant/a", std::string(kParticipant2PCSharedWALCodec), "shard-a"}
+    };
+    EXPECT_FALSE(WALManagerSharedOwner::open(config));
+}
+
+namespace {
+
+std::vector<unsigned char> readFileBytes(
+    const std::filesystem::path& path) {
+    std::ifstream input(path, std::ios::binary);
+    if (!input) {
+        throw std::runtime_error("cannot open WAL fixture file");
+    }
+    return std::vector<unsigned char>(
+        std::istreambuf_iterator<char>(input),
+        std::istreambuf_iterator<char>());
+}
+
+void truncateLastCommitFooterPrefix(
+    const std::filesystem::path& segment) {
+    std::error_code error;
+    const auto file_size =
+        std::filesystem::file_size(segment, error);
+    if (error) {
+        throw std::filesystem::filesystem_error(
+            "cannot determine WAL fixture size", segment, error);
+    }
+    constexpr uintmax_t kRemovedFooterBytes = 1;
+    if (file_size <= kRemovedFooterBytes) {
+        throw std::runtime_error("WAL fixture is too small to truncate footer");
+    }
+    std::filesystem::resize_file(
+        segment, file_size - kRemovedFooterBytes, error);
+    if (error) {
+        throw std::filesystem::filesystem_error(
+            "cannot truncate WAL fixture footer", segment, error);
+    }
+}
+
+void expectStrictSharedReopenPreservesBytes(
+    const WALManagerSharedConfig& config,
+    const std::filesystem::path& segment,
+    const std::vector<unsigned char>& expected_bytes) {
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        SCOPED_TRACE(attempt);
+        auto reopened =
+            WALManagerSharedOwner::open(config);
+        if (reopened) {
+            ADD_FAILURE()
+                << "strict shared recovery unexpectedly accepted a partial footer";
+            reopened->reset();
+        } else {
+            EXPECT_FALSE(reopened.error().context().empty())
+                << "failed strict recovery must provide an error context";
+        }
+        EXPECT_EQ(readFileBytes(segment), expected_bytes);
+    }
+}
+
+}  // namespace
+
+TEST(TwoPhaseCommitParticipantWalTimestampTest,
+     StrictRecoveryPreservesTruncatedInitialManifestFrame) {
+    TemporaryWal directory;
+    WALManagerSharedConfig config;
+    config.wal_directory = directory.path();
+    config.streams = {
+        {"participant/a",
+         std::string(kParticipant2PCSharedWALCodec), "shard-a"}
+    };
+
+    auto owner = WALManagerSharedOwner::open(config);
+    ASSERT_TRUE(owner) << owner.error().context();
+    owner->reset();
+
+    const auto segment =
+        std::filesystem::path(directory.path()) / "wal_000001.log";
+    truncateLastCommitFooterPrefix(segment);
+    const auto damaged_bytes = readFileBytes(segment);
+
+    expectStrictSharedReopenPreservesBytes(
+        config, segment, damaged_bytes);
+}
+
+TEST(TwoPhaseCommitParticipantWalTimestampTest,
+     StrictRecoveryPreservesTruncatedDataFrameAfterManifest) {
+    TemporaryWal directory;
+    WALManagerSharedConfig config;
+    config.wal_directory = directory.path();
+    config.streams = {
+        {"participant/a",
+         std::string(kParticipant2PCSharedWALCodec), "shard-a"}
+    };
+
+    {
+        auto owner = WALManagerSharedOwner::open(config);
+        ASSERT_TRUE(owner) << owner.error().context();
+
+        WALManagerConfig manager_config;
+        manager_config.shared_owner = std::move(*owner);
+        manager_config.shared_stream_id = "participant/a";
+        manager_config.shared_codec_id =
+            std::string(kParticipant2PCSharedWALCodec);
+        manager_config.shared_shard_id = "shard-a";
+        WALManager manager(
+            manager_config, WALTypeDomain::PARTICIPANT_2PC);
+
+        WALEntry entry;
+        entry.type = WALEntryType::COMMIT_TX;
+        entry.transaction_id = "damaged-tail";
+        entry.data = nlohmann::json::object();
+        ASSERT_EQ(manager.append(entry).offset, 2u);
+        manager_config.shared_owner.reset();
+    }
+
+    const auto segment =
+        std::filesystem::path(directory.path()) / "wal_000001.log";
+    truncateLastCommitFooterPrefix(segment);
+    const auto damaged_bytes = readFileBytes(segment);
+
+    expectStrictSharedReopenPreservesBytes(
+        config, segment, damaged_bytes);
 }
 
 TEST(TwoPhaseCommitParticipantWalTimestampTest,
@@ -948,6 +1525,7 @@ TEST(TwoPhaseCommitParticipantWalTimestampTest,
     EXPECT_FALSE(manager.flushDurable());
     EXPECT_THROW(manager.append(entry), std::runtime_error);
 }
+#endif
 
 TEST(TwoPhaseCommitParticipantWalTimestampTest,
      InitialManifestFlushFailureBlocksPublicationWithAsyncPolicy) {
@@ -960,15 +1538,53 @@ TEST(TwoPhaseCommitParticipantWalTimestampTest,
     shared_config.streams = {
         {"participant/a", std::string(kParticipant2PCSharedWALCodec), "shard-a"}
     };
-    EXPECT_FALSE(WALManagerSharedOwner::open(shared_config));
+    auto rejected = WALManagerSharedOwner::open(shared_config);
+    ASSERT_FALSE(rejected);
+    EXPECT_NE(rejected.error().context().find(
+                  "cannot durably publish shared WAL manifest"),
+              std::string::npos);
+    EXPECT_TRUE(std::getenv("THEMIS_TEST_WAL_FSYNC_FAIL_ONCE") == nullptr ||
+                std::string(std::getenv(
+                    "THEMIS_TEST_WAL_FSYNC_FAIL_ONCE")).empty());
 
     // A later strict reopen may accept only if a complete valid manifest is
     // physically observable; it does not reinterpret or repair the failure.
     auto reopened = WALManagerSharedOwner::open(shared_config);
-    ASSERT_TRUE(reopened);
+    ASSERT_TRUE(reopened) << reopened.error().context();
     EXPECT_EQ((*reopened)->lastSequence(), 1u);
 }
 
+TEST(TwoPhaseCommitParticipantWalTimestampTest,
+     ReopenFlushFailureBlocksOwnerPublication) {
+    TemporaryWal directory;
+    WALManagerSharedConfig shared_config;
+    shared_config.wal_directory = directory.path();
+    shared_config.sync_on_write = false;
+    shared_config.streams = {
+        {"participant/a", std::string(kParticipant2PCSharedWALCodec), "shard-a"}
+    };
+    {
+        auto owner = WALManagerSharedOwner::open(shared_config);
+        ASSERT_TRUE(owner);
+    }
+
+    ScopedEnvironmentVariable fault(
+        "THEMIS_TEST_WAL_FSYNC_FAIL_ONCE", "1");
+    auto rejected = WALManagerSharedOwner::open(shared_config);
+    ASSERT_FALSE(rejected);
+    EXPECT_NE(rejected.error().context().find(
+                  "cannot durably publish shared WAL manifest"),
+              std::string::npos);
+    EXPECT_TRUE(std::getenv("THEMIS_TEST_WAL_FSYNC_FAIL_ONCE") == nullptr ||
+                std::string(std::getenv(
+                    "THEMIS_TEST_WAL_FSYNC_FAIL_ONCE")).empty());
+
+    auto reopened = WALManagerSharedOwner::open(shared_config);
+    ASSERT_TRUE(reopened) << reopened.error().context();
+    EXPECT_EQ((*reopened)->lastSequence(), 1u);
+}
+
+#if defined(__linux__)
 TEST(TwoPhaseCommitParticipantWalTimestampTest,
      SharedOwnerFailsClosedAfterPartialWriteFault) {
     TemporaryWal directory;
@@ -1155,6 +1771,89 @@ TEST(TwoPhaseCommitParticipantWalTimestampTest,
 }
 #endif
 
+#if defined(_WIN32)
+TEST(TwoPhaseCommitParticipantWalTimestampTest,
+     SharedWalRecoversTwoStreamsAfterWindowsProcessTermination) {
+    // Process-crash evidence only at ACK boundaries. This test does not cover
+    // interruption inside write/fsync, power loss, Raft quorum, network
+    // replication, or database apply.
+    TemporaryWal directory;
+    auto child = startSharedWalWriter(directory.path());
+
+    std::string marker;
+    ASSERT_TRUE(child.readMarker(marker)) << "first child marker timed out";
+    EXPECT_EQ(marker, "ACK participant/a shard-a process-txn-a-1 2");
+    ASSERT_TRUE(child.readMarker(marker)) << "second child marker timed out";
+    EXPECT_EQ(marker, "ACK participant/b shard-b process-txn-b-1 3");
+    ASSERT_TRUE(child.readMarker(marker)) << "third child marker timed out";
+    EXPECT_EQ(marker, "ACK participant/a shard-a process-txn-a-2 4");
+    ASSERT_TRUE(child.readMarker(marker)) << "ready child marker timed out";
+    EXPECT_EQ(marker, "READY 4");
+
+    WALManagerSharedConfig shared_config;
+    shared_config.wal_directory = directory.path();
+    shared_config.sync_on_write = true;
+    shared_config.streams = {
+        {"participant/a",
+         std::string(kParticipant2PCSharedWALCodec), "shard-a"},
+        {"participant/b",
+         std::string(kParticipant2PCSharedWALCodec), "shard-b"}
+    };
+    auto locked_reopen = WALManagerSharedOwner::open(shared_config);
+    EXPECT_FALSE(locked_reopen)
+        << "a live writer process must retain exclusive directory ownership";
+
+    ASSERT_TRUE(child.terminateAndReap())
+        << "failed to terminate and reap exactly the started child handle";
+
+    auto owner_result = WALManagerSharedOwner::open(shared_config);
+    ASSERT_TRUE(owner_result) << owner_result.error().context();
+    auto owner = std::move(*owner_result);
+    EXPECT_EQ(owner->lastSequence(), 4u);
+
+    {
+        WALManagerConfig a_config;
+        a_config.shared_owner = owner;
+        a_config.shared_stream_id = "participant/a";
+        a_config.shared_codec_id =
+            std::string(kParticipant2PCSharedWALCodec);
+        a_config.shared_shard_id = "shard-a";
+        WALManager a(a_config, WALTypeDomain::PARTICIPANT_2PC);
+
+        WALManagerConfig b_config = a_config;
+        b_config.shared_stream_id = "participant/b";
+        b_config.shared_shard_id = "shard-b";
+        WALManager b(b_config, WALTypeDomain::PARTICIPANT_2PC);
+
+        const auto a1 = a.read(LSN(1, 2));
+        const auto a2 = a.read(LSN(1, 4));
+        const auto b1 = b.read(LSN(1, 3));
+        ASSERT_TRUE(a1.has_value());
+        ASSERT_TRUE(a2.has_value());
+        ASSERT_TRUE(b1.has_value());
+        EXPECT_EQ(a1->transaction_id, "process-txn-a-1");
+        EXPECT_EQ(a2->transaction_id, "process-txn-a-2");
+        EXPECT_EQ(b1->transaction_id, "process-txn-b-1");
+        EXPECT_EQ(a1->lsn, LSN(1, 2));
+        EXPECT_EQ(a2->lsn, LSN(1, 4));
+        EXPECT_EQ(b1->lsn, LSN(1, 3));
+        EXPECT_FALSE(a.read(LSN(1, 3)).has_value());
+        EXPECT_FALSE(b.read(LSN(1, 2)).has_value());
+        EXPECT_FALSE(b.read(LSN(1, 4)).has_value());
+        EXPECT_TRUE(a.hasCompleteRecoveryReplay());
+        EXPECT_TRUE(b.hasCompleteRecoveryReplay());
+    }
+
+    owner.reset();
+    auto lock_released = WALManagerSharedOwner::open(shared_config);
+    ASSERT_TRUE(lock_released) << lock_released.error().context();
+
+    lock_released->reset();
+    auto repeated_reopen = WALManagerSharedOwner::open(shared_config);
+    EXPECT_TRUE(repeated_reopen) << repeated_reopen.error().context();
+}
+#endif
+
 #if defined(__linux__)
 int runFreshProcessWorker(const char* directory, bool valid) {
     TwoPhaseCommitParticipant::Config config;
@@ -1258,6 +1957,20 @@ TEST(TwoPhaseCommitParticipantWalTimestampTest, FreshProcessRejectsCorruptCommit
 } // namespace
 
 int main(int argc, char** argv) {
+    g_executable_path = std::filesystem::absolute(argv[0]).string();
+#if defined(_WIN32)
+    if (argc == 4 &&
+        std::string(argv[1]) == "--shared-wal-process-writer") {
+        try {
+            return runWindowsSharedWalWriter(
+                argv[2], parseWindowsHandle(argv[3]));
+        } catch (const std::exception& error) {
+            std::cerr << "shared WAL process writer: "
+                      << error.what() << '\n';
+            return 14;
+        }
+    }
+#endif
 #if defined(__linux__)
     if (argc == 3 &&
         std::string(argv[1]) == "--participant-shared-manifest-worker") {

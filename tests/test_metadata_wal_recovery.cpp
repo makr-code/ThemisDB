@@ -8,6 +8,7 @@
 #include "sharding/metadata_snapshot.h"
 #include "sharding/raft_consensus_adapter.h"
 #include "storage/wal_storage.h"
+#include <algorithm>
 #include <atomic>
 #include <fstream>
 #include <filesystem>
@@ -58,6 +59,337 @@ TEST_F(MetadataWALTest, WALInitialization) {
     // Verify directories created
     EXPECT_TRUE(std::filesystem::exists(config.wal_directory));
     EXPECT_TRUE(std::filesystem::exists(config.snapshot_directory));
+}
+
+TEST_F(MetadataWALTest,
+       DedicatedInvalidPartitionFailsBeforeIoAndAllowsValidReopen) {
+    MetadataWALConfig config;
+    config.wal_directory = test_dir_ + "/dedicated-invalid-partition";
+    config.snapshot_directory =
+        test_dir_ + "/dedicated-invalid-partition-snapshots";
+
+    {
+        MetadataWAL wal(config);
+        ASSERT_TRUE(wal.initialize());
+        EXPECT_THROW(
+            wal.logPut(
+                static_cast<MetadataPartitionKey>(99),
+                "must-not-ack",
+                nlohmann::json{{"value", 1}},
+                1),
+            std::invalid_argument);
+        EXPECT_TRUE(wal.readEntries(LSN(0, 0)).empty());
+
+        const auto valid_lsn = wal.logPut(
+            MetadataPartitionKey::SCHEMA,
+            "valid-after-rejection",
+            nlohmann::json{{"value", 2}},
+            1);
+        EXPECT_EQ(valid_lsn, LSN(1, 1));
+    }
+
+    MetadataWAL reopened(config);
+    ASSERT_TRUE(reopened.initialize());
+    const auto entries = reopened.readEntries(LSN(0, 0));
+    ASSERT_EQ(entries.size(), 1u);
+    EXPECT_EQ(entries.front().partition, MetadataPartitionKey::SCHEMA);
+    EXPECT_EQ(entries.front().key, "valid-after-rejection");
+    EXPECT_EQ(entries.front().version, 1u);
+}
+
+TEST_F(MetadataWALTest,
+       SharedMetadataShardUsesOwnerAndKeepsDedicatedWalAbsent) {
+    const auto base =
+        std::filesystem::path(test_dir_) / "shared-metadata-shard";
+    const auto physical_directory = base / "physical-owner";
+    const auto data_directory = base / "metadata-data";
+
+    themis::sharding::WALManagerSharedConfig shared;
+    shared.wal_directory = physical_directory.string();
+    shared.streams = {
+        {"metadata/shard-0",
+         std::string(themis::sharding::kMetadataSharedWALCodec),
+         "metadata-shard-0"}};
+
+    auto owner_result = themis::sharding::WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(owner_result);
+    auto owner = std::move(*owner_result);
+
+    MetadataShardConfig config;
+    config.shard_id = "metadata-shard-0";
+    config.partitions = {MetadataPartitionKey::SCHEMA};
+    config.enable_persistence = true;
+    config.enforce_strong_consistency = false;
+    config.data_dir = data_directory.string();
+    config.shared_wal_owner = owner;
+    config.shared_wal_stream_id = "metadata/shard-0";
+
+    {
+        MetadataShard shard(config, nullptr);
+        ASSERT_TRUE(shard.initialize());
+        ASSERT_TRUE(shard.start());
+        ASSERT_TRUE(shard.put(
+            MetadataPartitionKey::SCHEMA, "kept",
+            nlohmann::json{{"value", 1}}));
+        ASSERT_TRUE(shard.put(
+            MetadataPartitionKey::SCHEMA, "deleted",
+            nlohmann::json{{"value", 2}}));
+        ASSERT_TRUE(shard.remove(
+            MetadataPartitionKey::SCHEMA, "deleted"));
+        shard.stop();
+    }
+
+    EXPECT_FALSE(std::filesystem::exists(data_directory / "wal"));
+    EXPECT_TRUE(std::filesystem::exists(data_directory / "snapshots"));
+    EXPECT_EQ(owner->lastSequence(), 4u);
+
+    config.shared_wal_owner.reset();
+    owner.reset();
+    auto reopened_owner =
+        themis::sharding::WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(reopened_owner);
+    config.shared_wal_owner = std::move(*reopened_owner);
+    MetadataShard recovered(config, nullptr);
+    ASSERT_TRUE(recovered.initialize());
+    ASSERT_TRUE(recovered.start());
+    const auto kept =
+        recovered.get(MetadataPartitionKey::SCHEMA, "kept");
+    ASSERT_TRUE(kept.has_value());
+    EXPECT_EQ(kept->value.at("value"), 1);
+    EXPECT_FALSE(
+        recovered.get(MetadataPartitionKey::SCHEMA, "deleted").has_value());
+}
+
+TEST_F(MetadataWALTest, SharedMetadataConfigAndShardBindingFailClosed) {
+    const auto base =
+        std::filesystem::path(test_dir_) / "shared-metadata-config";
+    const auto data_directory = base / "data";
+
+    themis::sharding::WALManagerSharedConfig shared;
+    shared.wal_directory = (base / "physical-owner").string();
+    shared.streams = {
+        {"metadata/shard-0",
+         std::string(themis::sharding::kMetadataSharedWALCodec),
+         "metadata-shard-different"}};
+    auto owner_result = themis::sharding::WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(owner_result);
+
+    MetadataShardConfig missing_stream;
+    missing_stream.shard_id = "metadata-shard-0";
+    missing_stream.partitions = {MetadataPartitionKey::SCHEMA};
+    missing_stream.enable_persistence = true;
+    missing_stream.enforce_strong_consistency = false;
+    missing_stream.data_dir = data_directory.string();
+    missing_stream.shared_wal_owner = *owner_result;
+    MetadataShard without_stream(missing_stream, nullptr);
+    EXPECT_FALSE(without_stream.initialize());
+    EXPECT_FALSE(
+        std::filesystem::exists(data_directory / "wal"));
+
+    MetadataShardConfig disabled_persistence;
+    disabled_persistence.shard_id = "metadata-shard-0";
+    disabled_persistence.partitions = {MetadataPartitionKey::SCHEMA};
+    disabled_persistence.shared_wal_owner = *owner_result;
+    disabled_persistence.shared_wal_stream_id = "metadata/shard-0";
+    MetadataShard disabled_shared(disabled_persistence, nullptr);
+    EXPECT_FALSE(disabled_shared.initialize());
+
+    MetadataShardConfig wrong_shard = missing_stream;
+    wrong_shard.shared_wal_stream_id = "metadata/shard-0";
+    MetadataShard shard_mismatch(wrong_shard, nullptr);
+    EXPECT_FALSE(shard_mismatch.initialize());
+    EXPECT_FALSE(
+        std::filesystem::exists(data_directory / "wal"));
+
+    themisdb::sharding::MetadataWALConfig ambiguous;
+    ambiguous.wal_directory = (base / "dedicated").string();
+    ambiguous.snapshot_directory =
+        (data_directory / "snapshots-ambiguous").string();
+    ambiguous.shared_wal_owner = *owner_result;
+    ambiguous.shared_wal_stream_id = "metadata/shard-0";
+    ambiguous.shard_id = "metadata-shard-different";
+    themisdb::sharding::MetadataWAL wal(ambiguous);
+    EXPECT_FALSE(wal.initialize());
+    EXPECT_FALSE(std::filesystem::exists(ambiguous.wal_directory));
+}
+
+TEST_F(MetadataWALTest,
+       SharedMetadataCapacityRejectionIsNotAnAcknowledgedMutation) {
+    const auto base =
+        std::filesystem::path(test_dir_) / "shared-metadata-capacity";
+    themis::sharding::WALManagerSharedConfig shared;
+    shared.wal_directory = (base / "physical-owner").string();
+    shared.max_recovery_records = 2;
+    shared.streams = {
+        {"participant/a",
+         std::string(
+             themis::sharding::kParticipant2PCSharedWALCodec),
+         "replica-a"},
+        {"metadata/a",
+         std::string(themis::sharding::kMetadataSharedWALCodec),
+         "metadata-shard-a"}};
+    auto owner_result =
+        themis::sharding::WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(owner_result);
+    auto owner = std::move(*owner_result);
+
+    {
+        themis::sharding::WALManagerConfig participant_config;
+        participant_config.shared_owner = owner;
+        participant_config.shared_stream_id = "participant/a";
+        participant_config.shared_codec_id =
+            std::string(
+                themis::sharding::kParticipant2PCSharedWALCodec);
+        participant_config.shared_shard_id = "replica-a";
+        themis::sharding::WALManager participant(
+            participant_config,
+            themis::sharding::WALTypeDomain::PARTICIPANT_2PC);
+        WALEntry entry;
+        entry.type = WALEntryType::COMMIT_TX;
+        entry.data = nlohmann::json::object();
+        ASSERT_EQ(participant.append(entry), LSN(1, 2));
+    }
+
+    MetadataShardConfig config;
+    config.shard_id = "metadata-shard-a";
+    config.partitions = {MetadataPartitionKey::SCHEMA};
+    config.enable_persistence = true;
+    config.enforce_strong_consistency = false;
+    config.data_dir = (base / "metadata-data").string();
+    config.shared_wal_owner = owner;
+    config.shared_wal_stream_id = "metadata/a";
+    MetadataShard shard(config, nullptr);
+    ASSERT_TRUE(shard.initialize());
+    ASSERT_TRUE(shard.start());
+    EXPECT_FALSE(shard.put(
+        MetadataPartitionKey::SCHEMA, "not-durable",
+        nlohmann::json{{"value", 1}}));
+    EXPECT_EQ(owner->lastSequence(), 2u);
+    EXPECT_THROW(
+        shard.get(MetadataPartitionKey::SCHEMA, "not-durable"),
+        std::runtime_error);
+}
+
+TEST_F(MetadataWALTest,
+       SharedMetadataRejectsAsyncOwnerPolicyWithoutAcknowledging) {
+    const auto base =
+        std::filesystem::path(test_dir_) / "shared-metadata-sync";
+    themis::sharding::WALManagerSharedConfig shared;
+    shared.wal_directory = (base / "physical-owner").string();
+    shared.sync_on_write = false;
+    shared.streams = {
+        {"metadata/a",
+         std::string(themis::sharding::kMetadataSharedWALCodec),
+         "metadata-shard-a"}};
+    auto owner_result =
+        themis::sharding::WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(owner_result);
+
+    MetadataWALConfig config;
+    config.snapshot_directory = (base / "snapshots").string();
+    config.shared_wal_owner = std::move(*owner_result);
+    config.shared_wal_stream_id = "metadata/a";
+    config.shard_id = "metadata-shard-a";
+    config.sync_on_write = true;
+    MetadataWAL wal(config);
+    EXPECT_FALSE(wal.initialize());
+    EXPECT_THROW(
+        wal.logPut(MetadataPartitionKey::SCHEMA, "must-not-ack",
+                   nlohmann::json{{"value", 1}}, 1),
+        std::runtime_error);
+}
+
+TEST_F(MetadataWALTest,
+       SharedMetadataCallbackFailurePoisonsParticipantConsumer) {
+    const auto base =
+        std::filesystem::path(test_dir_) / "shared-metadata-callback-poison";
+    themis::sharding::WALManagerSharedConfig shared;
+    shared.wal_directory = (base / "physical-owner").string();
+    shared.streams = {
+        {"participant/a",
+         std::string(
+             themis::sharding::kParticipant2PCSharedWALCodec),
+         "replica-a"},
+        {"metadata/a",
+         std::string(themis::sharding::kMetadataSharedWALCodec),
+         "metadata-shard-a"}};
+    auto owner_result =
+        themis::sharding::WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(owner_result);
+    auto owner = std::move(*owner_result);
+
+    MetadataWALConfig metadata_config;
+    metadata_config.snapshot_directory = (base / "snapshots").string();
+    metadata_config.shared_wal_owner = owner;
+    metadata_config.shared_wal_stream_id = "metadata/a";
+    metadata_config.shard_id = "metadata-shard-a";
+    {
+        MetadataWAL metadata(metadata_config);
+        ASSERT_TRUE(metadata.initialize());
+        (void)metadata.logPut(
+            MetadataPartitionKey::SCHEMA, "replay-failure",
+            nlohmann::json{{"value", 1}}, 1);
+    }
+
+    themis::sharding::WALManagerConfig participant_config;
+    participant_config.shared_owner = owner;
+    participant_config.shared_stream_id = "participant/a";
+    participant_config.shared_codec_id =
+        std::string(
+            themis::sharding::kParticipant2PCSharedWALCodec);
+    participant_config.shared_shard_id = "replica-a";
+    themis::sharding::WALManager participant(
+        participant_config,
+        themis::sharding::WALTypeDomain::PARTICIPANT_2PC);
+
+    MetadataWAL rejected_metadata(metadata_config);
+    EXPECT_FALSE(rejected_metadata.initialize(
+        [](const MetadataWALEntry&) {
+            throw std::runtime_error("injected metadata replay failure");
+        }));
+
+    WALEntry entry;
+    entry.type = WALEntryType::COMMIT_TX;
+    entry.data = nlohmann::json::object();
+    EXPECT_THROW(participant.append(entry), std::runtime_error);
+    EXPECT_FALSE(participant.hasCompleteRecoveryReplay());
+}
+
+TEST_F(MetadataWALTest,
+       SharedMetadataSnapshotBoundaryStillBlocksStartupWithoutWalFallback) {
+    const auto base =
+        std::filesystem::path(test_dir_) / "shared-metadata-snapshot";
+    const auto data_directory = base / "data";
+    const auto snapshot_directory = data_directory / "snapshots";
+    std::filesystem::create_directories(snapshot_directory);
+
+    MetadataSnapshotManager snapshots(snapshot_directory.string(), 2);
+    std::map<MetadataPartitionKey, std::map<std::string, MetadataEntry>>
+        storage;
+    ASSERT_TRUE(snapshots.createSnapshot(
+        "metadata-shard-0", LSN(1, 1), storage).has_value());
+
+    themis::sharding::WALManagerSharedConfig shared;
+    shared.wal_directory = (base / "physical-owner").string();
+    shared.streams = {
+        {"metadata/shard-0",
+         std::string(themis::sharding::kMetadataSharedWALCodec),
+         "metadata-shard-0"}};
+    auto owner_result = themis::sharding::WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(owner_result);
+
+    MetadataShardConfig config;
+    config.shard_id = "metadata-shard-0";
+    config.partitions = {MetadataPartitionKey::SCHEMA};
+    config.enable_persistence = true;
+    config.enforce_strong_consistency = false;
+    config.data_dir = data_directory.string();
+    config.shared_wal_owner = std::move(*owner_result);
+    config.shared_wal_stream_id = "metadata/shard-0";
+    MetadataShard shard(config, nullptr);
+    EXPECT_FALSE(shard.initialize());
+    EXPECT_FALSE(std::filesystem::exists(data_directory / "wal"));
+    EXPECT_FALSE(snapshots.listSnapshots().empty());
 }
 
 TEST_F(MetadataWALTest, FailedReinitializationClosesOldWriterAndPreservesSequence) {
@@ -230,6 +562,12 @@ TEST_F(MetadataWALTest, BoundedReadsRejectEvictionWhileShardReplaysFullWAL) {
         ASSERT_TRUE(reopened.initialize());
         EXPECT_THROW(reopened.readEntries(LSN(0, 0)), std::runtime_error)
             << "the bounded read API must reject an evicted prefix";
+        EXPECT_THROW(reopened.readEntries(LSN(1, 3)), std::runtime_error)
+            << "the exact requested LSN is inclusive and was evicted";
+        const auto retained =
+            reopened.readEntries(LSN(1, 4));
+        ASSERT_FALSE(retained.empty());
+        EXPECT_EQ(retained.front().lsn, LSN(1, 4));
     }
 
     MetadataShardConfig shard_config;
@@ -251,6 +589,124 @@ TEST_F(MetadataWALTest, BoundedReadsRejectEvictionWhileShardReplaysFullWAL) {
     const auto newest = shard.get(MetadataPartitionKey::SCHEMA, "key-10000");
     ASSERT_TRUE(newest.has_value());
     EXPECT_EQ(newest->value["index"], 10000);
+}
+
+TEST_F(MetadataWALTest,
+       InclusiveReadRangeSurvivesPhysicalSegmentRotation) {
+    MetadataWALConfig config;
+    config.wal_directory = test_dir_ + "/rotated-wal";
+    config.snapshot_directory = test_dir_ + "/rotated-snapshots";
+    config.segment_size = 512;
+
+    std::vector<LSN> lsns;
+    {
+        MetadataWAL wal(config);
+        ASSERT_TRUE(wal.initialize());
+        for (size_t index = 0; index < 30; ++index) {
+            lsns.push_back(wal.logPut(
+                MetadataPartitionKey::SCHEMA,
+                "rotated-" + std::to_string(index),
+                nlohmann::json{{"index", index}, {"padding",
+                    std::string(128, static_cast<char>('a' + index % 10))}},
+                1));
+        }
+        wal.flush();
+    }
+
+    size_t physical_segments = 0;
+    for (const auto& entry :
+         std::filesystem::directory_iterator(config.wal_directory)) {
+        if (entry.is_regular_file() &&
+            entry.path().filename().string().starts_with("wal_")) {
+            ++physical_segments;
+        }
+    }
+    EXPECT_GT(physical_segments, 1u);
+
+    MetadataWAL reopened(config);
+    ASSERT_TRUE(reopened.initialize());
+    ASSERT_EQ(lsns.size(), 30u);
+    EXPECT_TRUE(std::all_of(
+        lsns.begin(), lsns.end(),
+        [](const LSN& lsn) { return lsn.segment == 1; }));
+    const auto from_anchor = reopened.readEntries(lsns[12]);
+    ASSERT_FALSE(from_anchor.empty());
+    EXPECT_EQ(from_anchor.front().lsn, lsns[12]);
+    EXPECT_EQ(from_anchor.front().key, "rotated-12");
+}
+
+TEST_F(MetadataWALTest,
+       SharedMetadataStartupCompletesBeforeCacheEvictionDespiteLsnGap) {
+    const auto base =
+        std::filesystem::path(test_dir_) / "shared-metadata-eviction";
+    themis::sharding::WALManagerSharedConfig shared;
+    shared.wal_directory = (base / "physical-owner").string();
+    shared.streams = {
+        {"participant/a",
+         std::string(
+             themis::sharding::kParticipant2PCSharedWALCodec),
+         "replica-a"},
+        {"metadata/a",
+         std::string(themis::sharding::kMetadataSharedWALCodec),
+         "metadata-shard-a"}};
+    auto owner_result = themis::sharding::WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(owner_result);
+    auto owner = std::move(*owner_result);
+
+    {
+        themis::sharding::WALManagerConfig participant_config;
+        participant_config.shared_owner = owner;
+        participant_config.shared_stream_id = "participant/a";
+        participant_config.shared_codec_id =
+            std::string(
+                themis::sharding::kParticipant2PCSharedWALCodec);
+        participant_config.shared_shard_id = "replica-a";
+        themis::sharding::WALManager participant(
+            participant_config,
+            themis::sharding::WALTypeDomain::PARTICIPANT_2PC);
+        WALEntry entry;
+        entry.type = themis::sharding::WALEntryType::COMMIT_TX;
+        entry.data = nlohmann::json::object();
+        EXPECT_EQ(participant.append(entry), LSN(1, 2));
+    }
+
+    MetadataWALConfig config;
+    config.snapshot_directory = (base / "snapshots").string();
+    config.shared_wal_owner = owner;
+    config.shared_wal_stream_id = "metadata/a";
+    config.shard_id = "metadata-shard-a";
+    {
+        MetadataWAL wal(config);
+        ASSERT_TRUE(wal.initialize());
+        for (size_t index = 0; index <= 10000; ++index) {
+            (void)wal.logPut(
+                MetadataPartitionKey::SCHEMA,
+                "key-" + std::to_string(index),
+                nlohmann::json{{"index", index}},
+                1);
+        }
+    }
+
+    config.shared_wal_owner.reset();
+    owner.reset();
+    auto reopened_owner =
+        themis::sharding::WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(reopened_owner);
+    config.shared_wal_owner = std::move(*reopened_owner);
+
+    size_t replayed = 0;
+    LSN first_replayed;
+    MetadataWAL reopened(config);
+    ASSERT_TRUE(reopened.initialize(
+        [&replayed, &first_replayed](const MetadataWALEntry& entry) {
+            if (replayed == 0) {
+                first_replayed = entry.lsn;
+            }
+            ++replayed;
+        }));
+    EXPECT_EQ(replayed, 10001u);
+    EXPECT_EQ(first_replayed, LSN(1, 3));
+    EXPECT_THROW(reopened.readEntries(LSN(0, 0)), std::runtime_error);
 }
 
 // Test 4: Snapshot Creation

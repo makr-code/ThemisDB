@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include "analytics/model_artifact_store.h"
 #include "server/model_artifact_api_handler.h"
 #include "storage/base_entity.h"
 
@@ -260,6 +261,59 @@ TEST_F(ModelArtifactApiHandlerTest, AcceptsEncodedCursorAndKeepsPaginationTenant
     auto foreign = makeRequest(http::verb::get,
         "/api/v1/ml/artifacts?cursor=" + encoded, "writer-b");
     EXPECT_EQ(handler_->handle(foreign).result(), http::status::bad_request);
+}
+
+TEST_F(ModelArtifactApiHandlerTest, ListsTrustedTrainingRunsWithTenantScopedCursors) {
+    themisdb::analytics::ModelArtifactStore store(storage_, 4096, 1);
+    using CreateStatus = themisdb::analytics::ModelArtifactStore::TrainingRunCreateStatus;
+    ASSERT_EQ(store.createTrainingRun(
+        {"tenant-a", "run-a"}, {"sales", "revision-a"}), CreateStatus::Created);
+    ASSERT_EQ(store.createTrainingRun(
+        {"tenant-a", "run-b"}, {"sales", "revision-b"}), CreateStatus::Created);
+    ASSERT_EQ(store.createTrainingRun(
+        {"tenant-b", "run-a"}, {"orders", "revision-other-tenant"}), CreateStatus::Created);
+
+    auto first = makeRequest(http::verb::get,
+        "/api/v1/ml/artifacts/training-runs?page_size=1", "reader-a");
+    const auto first_response = handler_->handle(first);
+    ASSERT_EQ(first_response.result(), http::status::ok);
+    const auto first_json = nlohmann::json::parse(first_response.body());
+    ASSERT_EQ(first_json.at("runs").size(), 1U);
+    EXPECT_EQ(first_json.at("runs")[0].at("run_id"), "run-a");
+    EXPECT_EQ(first_json.at("runs")[0].at("dataset_revision_ref"), "revision-a");
+    EXPECT_FALSE(first_json.at("runs")[0].at("dataset_revision_verified").get<bool>());
+    EXPECT_EQ(first_json.at("runs")[0].at("status"), "QUEUED");
+    const auto cursor = first_json.at("next_cursor").get<std::string>();
+    ASSERT_FALSE(cursor.empty());
+
+    std::string encoded_cursor;
+    constexpr char hex[] = "0123456789ABCDEF";
+    for (const unsigned char ch : cursor) {
+        encoded_cursor.push_back('%');
+        encoded_cursor.push_back(hex[ch >> 4]);
+        encoded_cursor.push_back(hex[ch & 0x0f]);
+    }
+    auto next = makeRequest(http::verb::get,
+        "/api/v1/ml/artifacts/training-runs?page_size=1&cursor=" + encoded_cursor,
+        "reader-a");
+    const auto next_response = handler_->handle(next);
+    ASSERT_EQ(next_response.result(), http::status::ok);
+    const auto next_json = nlohmann::json::parse(next_response.body());
+    ASSERT_EQ(next_json.at("runs").size(), 1U);
+    EXPECT_EQ(next_json.at("runs")[0].at("run_id"), "run-b");
+    EXPECT_TRUE(next_json.at("next_cursor").get<std::string>().empty());
+
+    auto other_tenant_cursor = makeRequest(http::verb::get,
+        "/api/v1/ml/artifacts/training-runs?cursor=" + encoded_cursor, "writer-b");
+    EXPECT_EQ(handler_->handle(other_tenant_cursor).result(), http::status::bad_request);
+
+    auto oversized_page = makeRequest(http::verb::get,
+        "/api/v1/ml/artifacts/training-runs?page_size=2", "reader-a");
+    EXPECT_EQ(handler_->handle(oversized_page).result(), http::status::bad_request);
+
+    auto unsupported_create = makeRequest(http::verb::post,
+        "/api/v1/ml/artifacts/training-runs", "writer-a");
+    EXPECT_EQ(handler_->handle(unsupported_create).result(), http::status::method_not_allowed);
 }
 
 TEST_F(ModelArtifactApiHandlerTest, RejectsMalformedAndDuplicateEncodedQueryParameters) {

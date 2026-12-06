@@ -46,6 +46,10 @@
 #include <cstdint>
 #include <optional>
 
+namespace rocksdb {
+class TransactionDB;
+}
+
 namespace themis {
 namespace cdc {
 
@@ -75,7 +79,17 @@ public:
                            const std::vector<Changefeed::ChangeEvent>& events)>;
 
     explicit DeliveryTracker(DeliveryTrackerConfig config = {},
-                             RedeliveryCallback callback = nullptr);
+                             RedeliveryCallback callback = nullptr,
+                             rocksdb::TransactionDB* storage_db = nullptr);
+
+    /**
+     * @brief Return the last durable cumulative ACK for a consumer.
+     * @param consumer_id Identifier of the consumer.
+     * @return Durable ACK sequence, or zero if no offset is recorded.
+     * @throws std::runtime_error if the storage backend cannot be read.
+     */
+    [[nodiscard]] uint64_t getAcknowledgedUpTo(
+        const std::string& consumer_id) const;
 
     ~DeliveryTracker();
 
@@ -156,6 +170,7 @@ private:
 
     struct ConsumerState {
         std::map<uint64_t, PendingEvent> pending;
+        uint64_t acknowledged_up_to{0};
         uint64_t total_delivered{0};
         uint64_t total_acknowledged{0};
         uint64_t total_redeliveries{0};
@@ -164,6 +179,7 @@ private:
 
     DeliveryTrackerConfig config_;
     RedeliveryCallback redelivery_callback_;
+    rocksdb::TransactionDB* storage_db_{nullptr};
 
     mutable std::mutex mutex_;
     std::map<std::string, ConsumerState> consumers_;
@@ -172,6 +188,11 @@ private:
     std::thread redelivery_thread_;
     std::condition_variable cv_;
     std::mutex cv_mutex_;
+
+    std::string ackKey(const std::string& consumer_id) const;
+    uint64_t loadAcknowledgedUpTo(const std::string& consumer_id) const;
+    bool persistAcknowledgedUpTo(const std::string& consumer_id,
+                                 uint64_t sequence);
 
     /**
      * @brief Redelivery Thread Func.

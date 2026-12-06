@@ -128,7 +128,8 @@ foreach(_src IN LISTS API_MODULE_TEST_SOURCES)
     if(_aql_windows_focus)
         list(APPEND _test_args --gtest_fail_if_no_test_linked)
     endif()
-    if(_stem STREQUAL "test_api_grpc_batch_transaction")
+    if(_stem STREQUAL "test_api_grpc_batch_transaction" OR
+       _stem STREQUAL "test_api_grpc_search_cancellation")
         list(APPEND _test_args --gtest_fail_if_no_test_linked)
     endif()
     themis_register_module_focused_test(

@@ -189,6 +189,16 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
   Any path advertised as CDC-captured must prove that only committed successful
   mutations publish events and that failed/rolled-back work publishes none;
   otherwise report CDC capture as unsupported for that operation.
+- [~] **P0: Propagate gRPC search document resolution failures**
+  (Target: v2.5.0). Vector, filtered-vector, and hybrid search must not treat a
+  failed storage read or corrupt serialized entity as an absent document.
+  Preserve current NotFound behavior: fetch-docs hits remain without an
+  attached body, while attribute filters exclude missing documents. On storage
+  or deserialization failure, return non-OK `INTERNAL`, `success=false`, and no
+  partial hits. `tests/api/test_api_grpc_search_cancellation.cpp` adds real
+  loopback coverage for closed storage, corrupt entities, and the missing-body
+  behavior. This is separate from the owner-agreement keyspace reconciliation
+  above; do not change document identity or fallback behavior here.
 - [~] **P0: Bind built-in gRPC document calls to verified application identity**
   (Target: v2.5.0). Document CRUD and batch now verify bearer static-token/JWT
   identity with injected `AuthMiddleware`, enforce `data:read`/`data:write`,
