@@ -25,6 +25,10 @@ The format is based on Keep a Changelog.
 ## [Unreleased]
 
 ### Added
+- Exposed authenticated, bounded, tenant-scoped listing of internally created
+  training-run metadata at `GET /api/v1/ml/artifacts/training-runs`. The route
+  uses the existing artifact-read scope and explicitly marks dataset revision
+  references unverified; it does not create or start training runs.
 - Added durable tenant-scoped training-run metadata to `ModelArtifactStore`.
   Each run is one BaseEntity, starts Queued, and uses compare-and-swap for
   permitted `JobStatus` transitions. Bounded key-ordered listing uses

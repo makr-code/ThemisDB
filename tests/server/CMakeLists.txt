@@ -121,6 +121,10 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
             target_link_libraries(${_target} PRIVATE themis_analytics)
         endif()
     endif()
+    if((_stem STREQUAL "test_api_integration" OR
+        _stem STREQUAL "test_model_artifact_api_handler") AND TARGET themis_analytics)
+        target_link_libraries(${_target} PRIVATE themis_analytics)
+    endif()
     if(_stem STREQUAL "test_mcp_graph_query" OR _stem STREQUAL "test_mcp_kg_tools" OR
        _stem STREQUAL "test_mcp_http_approval" OR _stem STREQUAL "test_mcp_network")
         target_compile_definitions(${_target} PRIVATE THEMIS_ENABLE_MCP=1)
@@ -158,7 +162,7 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
             TARGET ${_target}
             TIER unit
             TIMEOUT 120
-            ARGS --gtest_filter=IsolatedTransactionApiIntegrationTest.*
+            ARGS --gtest_filter=IsolatedTransactionApiIntegrationTest.*:AuthenticatedApiIntegrationTest.ModelArtifactTrainingRunListingUsesAuthenticatedHttpIngress
             LABELS release_critical server transaction http_ingress rollback
         )
     elseif(_stem STREQUAL "test_wave4a_server_hardening2")

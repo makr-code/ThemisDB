@@ -9,6 +9,7 @@
  */
 
 #include "sharding/wal_manager.h"
+#include "sharding/metadata_wal.h"
 #include "storage/wal_storage.h"
 #include "utils/logger.h"
 
@@ -254,7 +255,8 @@ void appendLittleEndian64(std::string& out, uint64_t value) {
             error = "shared WAL manifest streams are not unique and sorted";
             return false;
         }
-        if (stream.codec_id != kParticipant2PCSharedWALCodec) {
+        if (stream.codec_id != kParticipant2PCSharedWALCodec &&
+            stream.codec_id != kMetadataSharedWALCodec) {
             error = "shared WAL manifest codec identity is unsupported";
             return false;
         }
@@ -280,7 +282,6 @@ void appendLittleEndian64(std::string& out, uint64_t value) {
         throw std::invalid_argument(
             "shared WAL envelope identity or payload is outside the supported range");
     }
-
     std::string value;
     value.reserve(24 + stream_id.size() + codec_id.size() +
                   shard_id.size() + payload.size());
@@ -352,6 +353,25 @@ void validateWALType(WALEntryType type, WALTypeDomain domain) {
     }
 }
 
+[[nodiscard]] WALTypeDomain sharedDomainForCodec(std::string_view codec_id) {
+    if (codec_id == kParticipant2PCSharedWALCodec) {
+        return WALTypeDomain::PARTICIPANT_2PC;
+    }
+    if (codec_id == kMetadataSharedWALCodec) {
+        return WALTypeDomain::METADATA;
+    }
+    throw std::invalid_argument(
+        "shared WAL codec identity is unsupported: " + std::string(codec_id));
+}
+
+void validateSharedCodecPayload(
+    const WALEntry& entry, std::string_view codec_id) {
+    (void)sharedDomainForCodec(codec_id);
+    if (codec_id == kMetadataSharedWALCodec) {
+        (void)themisdb::sharding::MetadataWALEntry::fromWALEntry(entry);
+    }
+}
+
 } // namespace
 
 // ============================================================================
@@ -379,10 +399,9 @@ WALManagerSharedOwner::WALManagerSharedOwner(
         throw std::invalid_argument(
             "shared WAL max_entry_bytes is outside the supported range");
     }
-    if (config_.max_manifest_bytes == 0 ||
-        config_.max_manifest_bytes > config_.max_entry_bytes) {
+    if (config_.max_manifest_bytes == 0) {
         throw std::invalid_argument(
-            "shared WAL max_manifest_bytes must fit the physical entry limit");
+            "shared WAL max_manifest_bytes must be non-zero");
     }
 
     std::unordered_set<std::string> stream_ids;
@@ -402,10 +421,11 @@ WALManagerSharedOwner::WALManagerSharedOwner(
             throw std::invalid_argument(
                 "shared WAL stream identity exceeds the supported range");
         }
-        if (stream.codec_id != kParticipant2PCSharedWALCodec) {
+        if (stream.codec_id != kParticipant2PCSharedWALCodec &&
+            stream.codec_id != kMetadataSharedWALCodec) {
             throw std::invalid_argument(
-                "shared WAL owner currently supports only " +
-                std::string(kParticipant2PCSharedWALCodec));
+                "shared WAL owner codec identity is unsupported: " +
+                    stream.codec_id);
         }
         if (!stream_ids.insert(stream.stream_id).second) {
             throw std::invalid_argument(
@@ -471,12 +491,15 @@ Result<std::shared_ptr<WALManagerSharedOwner>> WALManagerSharedOwner::open(
                     stream.stream_id.size() + stream.codec_id.size() +
                     stream.shard_id.size());
         }
-        if (max_envelope_bytes > std::numeric_limits<uint32_t>::max()) {
+        const uint64_t max_physical_value =
+            std::max(max_envelope_bytes,
+                     static_cast<uint64_t>(owner->manifest_payload_.size()));
+        if (max_physical_value > std::numeric_limits<uint32_t>::max()) {
             throw std::invalid_argument(
-                "shared WAL envelope exceeds the physical replay limit");
+                "shared WAL record exceeds the physical replay limit");
         }
         storage_config.max_value_bytes =
-            static_cast<uint32_t>(max_envelope_bytes);
+            static_cast<uint32_t>(max_physical_value);
         if (owner->manifest_payload_.size() >
             owner->config_.max_recovery_bytes ||
             owner->config_.max_recovery_records < 1) {
@@ -533,6 +556,7 @@ Result<std::shared_ptr<WALManagerSharedOwner>> WALManagerSharedOwner::open(
                             "shared WAL manifest exceeds recovery byte limit";
                         return false;
                     }
+                    owner->retained_payload_bytes_ = recovered_bytes;
                     return true;
                 }
                 if (!saw_manifest || entry.sequence == 1) {
@@ -571,7 +595,10 @@ Result<std::shared_ptr<WALManagerSharedOwner>> WALManagerSharedOwner::open(
                     std::vector<uint8_t> payload(
                         envelope.payload.begin(), envelope.payload.end());
                     const auto decoded = WALEntry::deserialize(
-                        payload, WALTypeDomain::PARTICIPANT_2PC);
+                        payload,
+                        sharedDomainForCodec(envelope.codec_id));
+                    validateSharedCodecPayload(
+                        decoded, envelope.codec_id);
                     if (decoded.lsn.segment != 1 ||
                         decoded.lsn.offset != entry.sequence) {
                         recovery_error =
@@ -588,7 +615,7 @@ Result<std::shared_ptr<WALManagerSharedOwner>> WALManagerSharedOwner::open(
                     }
                 } catch (const std::exception& error) {
                     recovery_error =
-                        "shared WAL participant codec rejected record: " +
+                        "shared WAL codec rejected record: " +
                         std::string(error.what());
                     return false;
                 }
@@ -603,7 +630,7 @@ Result<std::shared_ptr<WALManagerSharedOwner>> WALManagerSharedOwner::open(
                 owner->records_.emplace_back(
                     owner->stream_indices_.at(envelope.stream_id),
                     entry.sequence, envelope.payload);
-                owner->retained_payload_bytes_ += envelope.payload.size();
+                owner->retained_payload_bytes_ = recovered_bytes;
                 return true;
             },
             &owner->recovery_result_);
@@ -634,13 +661,6 @@ Result<std::shared_ptr<WALManagerSharedOwner>> WALManagerSharedOwner::open(
                         : "cannot persist shared WAL manifest: " +
                             manifest_result.error().context());
             }
-            auto flush_result = owner->storage_->flush();
-            if (!flush_result) {
-                return Err<std::shared_ptr<WALManagerSharedOwner>>(
-                    flush_result.error().code(),
-                    "cannot durably publish shared WAL manifest: " +
-                        flush_result.error().context());
-            }
             owner->physical_record_count_ = 1;
             owner->retained_payload_bytes_ =
                 owner->manifest_payload_.size();
@@ -650,6 +670,13 @@ Result<std::shared_ptr<WALManagerSharedOwner>> WALManagerSharedOwner::open(
                     errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
                     "shared WAL is missing its required initial manifest");
             }
+        }
+        auto flush_result = owner->storage_->flush();
+        if (!flush_result) {
+            return Err<std::shared_ptr<WALManagerSharedOwner>>(
+                flush_result.error().code(),
+                "cannot durably publish shared WAL manifest: " +
+                    flush_result.error().context());
         }
         return Ok(owner);
     } catch (const std::invalid_argument&) {
@@ -810,6 +837,14 @@ WALManagerSharedOwner::append(const std::string& stream_id,
     entry_copy.timestamp = timestamp;
     const uint64_t predicted_sequence = storage_->lastSequence() + 1;
     entry_copy.lsn = LSN(1, predicted_sequence);
+    try {
+        validateSharedCodecPayload(entry_copy, registered.codec_id);
+    } catch (const std::exception& error) {
+        return Err<uint64_t>(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            "shared WAL codec rejected record before I/O: " +
+                std::string(error.what()));
+    }
     const auto payload = entry_copy.serialize();
     if (payload.size() > max_entry_bytes ||
         payload.size() > config_.max_entry_bytes) {
@@ -824,13 +859,17 @@ WALManagerSharedOwner::append(const std::string& stream_id,
             errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
             "shared WAL payload shard identity conflicts with stream assignment");
     }
-    if (physical_record_count_ >= config_.max_recovery_records ||
-        retained_payload_bytes_ > config_.max_recovery_bytes ||
+    if (physical_record_count_ >= config_.max_recovery_records) {
+        return Err<uint64_t>(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            "shared WAL live record capacity exhausted; reopen would fail recovery limits");
+    }
+    if (retained_payload_bytes_ > config_.max_recovery_bytes ||
         payload.size() >
             config_.max_recovery_bytes - retained_payload_bytes_) {
         return Err<uint64_t>(
             errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
-            "shared WAL live capacity exhausted; reopen would fail recovery limits");
+            "shared WAL live byte capacity exhausted; reopen would fail recovery limits");
     }
     const auto envelope =
         encodeSharedEnvelope(stream_id, registered.codec_id,
@@ -849,7 +888,7 @@ WALManagerSharedOwner::append(const std::string& stream_id,
         }
         if (*result != predicted_sequence) {
             throw std::runtime_error(
-                "shared WAL physical sequence diverged from serialized participant LSN");
+                "shared WAL physical sequence diverged from serialized logical LSN");
         }
 #if defined(THEMIS_TEST_BUILD)
         const char* throw_after_append =
@@ -1064,10 +1103,6 @@ WALManager::WALManager(const WALManagerConfig& config, WALTypeDomain domain)
         throw std::invalid_argument("WAL max_entry_bytes is outside the supported range");
     }
     if (config_.shared_owner) {
-        if (type_domain_ != WALTypeDomain::PARTICIPANT_2PC) {
-            throw std::invalid_argument(
-                "shared WALManager pilot supports only PARTICIPANT_2PC consumers");
-        }
         if (config_.shared_stream_id.empty()) {
             throw std::invalid_argument(
                 "shared WALManager requires an explicit shared_stream_id");
@@ -1076,13 +1111,16 @@ WALManager::WALManager(const WALManagerConfig& config, WALTypeDomain domain)
             throw std::invalid_argument(
                 "shared WALManager requires an explicit shared_shard_id");
         }
-        (void)config_.shared_owner->codecForStream(
-            config_.shared_stream_id);
+        const auto registered_codec =
+            config_.shared_owner->codecForStream(config_.shared_stream_id);
         if (config_.shared_codec_id.empty() ||
-            config_.shared_owner->codecForStream(
-                config_.shared_stream_id) != config_.shared_codec_id) {
+            registered_codec != config_.shared_codec_id) {
             throw std::invalid_argument(
                 "shared WALManager codec registration does not match the owner");
+        }
+        if (sharedDomainForCodec(registered_codec) != type_domain_) {
+            throw std::invalid_argument(
+                "shared WALManager type domain does not match the registered codec");
         }
         if (config_.sync_on_write !=
             config_.shared_owner->syncOnWrite()) {
@@ -1344,9 +1382,20 @@ LSN WALManager::append(const WALEntry& entry) {
         }
         return entry_copy.lsn;
     } catch (...) {
-        recovery_replay_complete_ = false;
-        if (shared_append_committed && config_.shared_owner) {
-            config_.shared_owner->failAppendPublication();
+        if (config_.shared_owner) {
+            // Pre-I/O admission rejection is recoverable and does not poison
+            // either the physical owner or this consumer. The owner marks
+            // itself unhealthy for uncertain write/flush outcomes.
+            if (shared_append_committed) {
+                config_.shared_owner->failAppendPublication();
+                recovery_replay_complete_ = false;
+            } else if (!config_.shared_owner->healthy()) {
+                recovery_replay_complete_ = false;
+            } else {
+                complete_history_ = history_was_complete;
+            }
+        } else {
+            recovery_replay_complete_ = false;
         }
         throw;
     }
@@ -1458,7 +1507,7 @@ bool WALManager::flushUnlocked() {
 LSN WALManager::checkpoint() {
     if (config_.shared_owner) {
         throw std::runtime_error(
-            "shared WAL retention/checkpoint is disabled for the participant pilot");
+            "shared WAL retention/checkpoint is disabled");
     }
     WALEntry checkpoint_entry;
     checkpoint_entry.type = WALEntryType::CHECKPOINT;

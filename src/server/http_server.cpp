@@ -17159,6 +17159,8 @@ std::vector<HttpServer::RegisteredEndpoint> HttpServer::getRegisteredEndpoints()
     endpoints.push_back({"GET",  "/vector/index/stats",       "Vector index statistics"});
     endpoints.push_back({"POST", "/vector/index/incremental-reindex", "Incremental vector reindex"});
     endpoints.push_back({"GET", "/api/v1/ml/artifacts", "List tenant-scoped ML artifacts"});
+    endpoints.push_back({"GET", "/api/v1/ml/artifacts/training-runs",
+                         "List tenant-scoped training-run metadata"});
     endpoints.push_back({"GET", "/api/v1/ml/artifacts/{kind}/{model_id}/{version}",
                          "Read a tenant-scoped ML artifact"});
     endpoints.push_back({"PUT", "/api/v1/ml/artifacts/{kind}/{model_id}/{version}",

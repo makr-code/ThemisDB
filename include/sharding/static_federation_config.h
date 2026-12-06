@@ -47,7 +47,7 @@ struct StaticDomainOwnership {
 };
 
 /**
- * @brief Validated, immutable static configuration for federation groundwork.
+ * @brief Validated, immutable bootstrap identity and configuration for federation.
  *
  * Create instances only through `fromJson`. Parsing is strict: all required
  * fields must be present, unknown fields and duplicate JSON object keys are
@@ -55,13 +55,14 @@ struct StaticDomainOwnership {
  * reference must resolve. Returned collections are read-only and normalized
  * into deterministic order.
  *
- * This is a static configuration value type. It does not prove cross-partition
- * authority, quorum ownership, runtime fencing, or startup enforcement.
+ * This is a static bootstrap contract. It does not authenticate the source of
+ * the configuration, prove cross-partition authority, establish committed
+ * membership, fence runtime side effects, or enforce server startup policy.
  */
 class StaticFederationConfig final {
 public:
     /**
-     * @brief Parse and validate the version-1 static federation JSON contract.
+     * @brief Parse and validate the version-2 static federation JSON contract.
      * @param json_text UTF-8 JSON object conforming to the documented schema.
      * @return Validated configuration with deterministic ordering.
      * @throws std::invalid_argument On malformed JSON, unknown/missing fields,
@@ -83,6 +84,45 @@ public:
      */
     [[nodiscard]] static std::string computeCatalogDigest(
         std::vector<BaseModelCatalogEntry> entries);
+
+    /**
+     * @brief Return the pinned cluster identity from the bootstrap contract.
+     * @return The validated cluster identifier, stable for this object's lifetime.
+     */
+    [[nodiscard]] const std::string& clusterId() const noexcept {
+        return cluster_id_;
+    }
+
+    /**
+     * @brief Return the single configured Raft group designated as authority.
+     * @return The configured authority shard ID, stable for this object's lifetime.
+     */
+    [[nodiscard]] const std::string& authorityShardId() const noexcept {
+        return authority_shard_id_;
+    }
+
+    /**
+     * @brief Return the normalized voter IDs pinned for the authority group.
+     * @return Sorted, duplicate-free voter IDs, stable for this object's lifetime.
+     */
+    [[nodiscard]] const std::vector<std::string>& authorityVoters() const noexcept {
+        return authority_voters_;
+    }
+
+    /**
+     * @brief Check whether an initial Raft voter set exactly matches static configuration.
+     * @param shard_id Configured logical group ID; invalid or unknown IDs fail the match.
+     * @param configured_voters Initial member IDs supplied to the Raft group;
+     *        the list must be non-empty, valid and duplicate-free.
+     * @return True only for a known group with a non-empty, duplicate-free voter
+     *         set exactly matching the normalized static voter IDs.
+     * @note This detects local configuration mismatch only; it does not prove
+     *       authenticated peer identity, committed membership, or uniqueness
+     *       of this bootstrap configuration across network partitions.
+     */
+    [[nodiscard]] bool matchesShardVoters(
+        std::string_view shard_id,
+        const std::vector<std::string>& configured_voters) const;
 
     /** @brief Return the normalized shard voter configurations. */
     [[nodiscard]] const std::vector<StaticShardVoters>& shards() const noexcept {
@@ -122,6 +162,9 @@ public:
 
 private:
     StaticFederationConfig(
+        std::string cluster_id,
+        std::string authority_shard_id,
+        std::vector<std::string> authority_voters,
         std::vector<StaticShardVoters> shards,
         std::vector<BaseModelCatalogEntry> base_models,
         std::string catalog_digest,
@@ -129,6 +172,9 @@ private:
         std::string canonical_serialization,
         std::string digest);
 
+    std::string cluster_id_;
+    std::string authority_shard_id_;
+    std::vector<std::string> authority_voters_;
     std::vector<StaticShardVoters> shards_;
     std::vector<BaseModelCatalogEntry> base_models_;
     std::string catalog_digest_;

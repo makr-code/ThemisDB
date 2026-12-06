@@ -30,6 +30,7 @@
 #include "server/entity_api_handler.h"
 #include "server/auth_middleware.h"
 #include "server/policy_engine.h"
+#include "analytics/model_artifact_store.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/key_schema.h"
 #include "index/secondary_index.h"
@@ -816,6 +817,29 @@ TEST_F(AuthenticatedApiIntegrationTest, ModelArtifactAliasUsesAuthenticatedHttpI
     const auto foreign_tenant = get(
         alias_path, "Bearer crud-readonly-token");
     EXPECT_EQ(foreign_tenant.result(), http::status::not_found);
+}
+
+TEST_F(AuthenticatedApiIntegrationTest, ModelArtifactTrainingRunListingUsesAuthenticatedHttpIngress) {
+    themisdb::analytics::ModelArtifactStore store(storage_, 1024, 4);
+    using CreateStatus = themisdb::analytics::ModelArtifactStore::TrainingRunCreateStatus;
+    ASSERT_EQ(store.createTrainingRun(
+        {"tenant-alpha", "run-live"}, {"sales", "opaque-revision"}), CreateStatus::Created);
+
+    const auto listed = get(
+        "/api/v1/ml/artifacts/training-runs?page_size=2", "Bearer crud-admin-token");
+    ASSERT_EQ(listed.result(), http::status::ok) << listed.body();
+    const auto body = json::parse(listed.body());
+    ASSERT_EQ(body.at("runs").size(), 1U);
+    EXPECT_EQ(body.at("runs")[0].at("run_id"), "run-live");
+    EXPECT_FALSE(body.at("runs")[0].at("dataset_revision_verified").get<bool>());
+
+    const auto foreign_tenant = get(
+        "/api/v1/ml/artifacts/training-runs", "Bearer crud-readonly-token");
+    ASSERT_EQ(foreign_tenant.result(), http::status::ok) << foreign_tenant.body();
+    EXPECT_TRUE(json::parse(foreign_tenant.body()).at("runs").empty());
+
+    const auto unauthenticated = get("/api/v1/ml/artifacts/training-runs");
+    EXPECT_EQ(unauthenticated.result(), http::status::unauthorized);
 }
 
 TEST_F(AuthenticatedApiIntegrationTest, MixedBatchDenialAndRawDocumentImportHaveNoMutation) {

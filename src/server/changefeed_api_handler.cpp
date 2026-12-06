@@ -342,6 +342,8 @@ ChangefeedApiHandler::ChangefeedApiHandler(
     , sse_manager_(std::move(sse_manager))
     , auth_(std::move(auth))
     , feature_cdc_(feature_cdc)
+    , delivery_tracker_(cdc::DeliveryTrackerConfig{}, nullptr,
+                       storage_ ? storage_->getRawDB() : nullptr)
 {
     // Start the at-least-once delivery tracker background thread.
     // The tracker accumulates per-consumer in-flight state across SSE requests.

@@ -2977,6 +2977,7 @@ set(THEMIS_CORE_SOURCES
     ../src/sharding/raft_consensus.cpp
     ../src/sharding/raft_db_state_machine.cpp
     ../src/sharding/raft_shard_manager.cpp
+    ../src/sharding/static_federation_config.cpp
     ../src/sharding/quorum_manager.cpp
     ../src/sharding/partition_detector.cpp
     ../src/sharding/replica_consistency.cpp
@@ -5287,6 +5288,9 @@ if(THEMIS_ENABLE_LLM)
         
         # LoRA Adapter Framework (Issue #319) - RE-ENABLED WITH FIXED APIs
         ../src/llm/lora_framework/lora_orchestrator.cpp       # LoRA CRUD orchestrator
+        ../src/llm/lora_framework/adapter_manifest_command.cpp # Strict Raft manifest command codec
+        ../src/llm/lora_framework/adapter_blob_store.cpp       # File-backed local adapter CAS
+        ../src/llm/lora_framework/adapter_merkle.cpp           # Streaming 1 MiB SHA-256 Merkle utility
         ../src/llm/lora_framework/training_snapshot.cpp       # MVCC training-data snapshot + Merkle fingerprint (WP H)
         ../src/llm/lora_framework/adapter_provenance.cpp      # Adapter metadata canonicalisation/signing/verification (WP H)
         ../src/llm/lora_framework/lora_safetensors_package.cpp # safetensors package validation (orchestrator dependency)

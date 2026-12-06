@@ -1,0 +1,303 @@
+/**
+ * @file adapter_blob_store.h
+ * @brief Durable file-backed content-addressed storage for adapter artifacts.
+ */
+
+#pragma once
+
+#include "llm/lora_framework/adapter_merkle.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <span>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace themis::llm::lora {
+
+/**
+ * @brief Local file-backed SHA-256 content-addressed adapter blob storage.
+ *
+ * Immutable blobs are stored at `<root>/sha256/<aa>/<digest>.<ext>`. Writes
+ * stream through temporary staging files and become visible only after a
+ * digest check, file flush, atomic no-replace placement, and directory
+ * durability flush. Publication grants are local retention metadata only;
+ * they do not authorize a caller or participate in Raft state. This class
+ * provides no network transfer, reference counting, or garbage collection.
+ * The caller owns root access controls and any at-rest filesystem encryption.
+ */
+class AdapterBlobStore final {
+public:
+    /**
+     * @brief Local retention metadata for seed blobs awaiting publication.
+     *
+     * This record is persisted beside the local CAS and is not Raft state.
+     * `created_at_unix_s` is caller-supplied retention metadata; it is never
+     * read from a clock or used as an apply-time input by this store.
+     */
+    struct PublicationGrant final {
+        /** @brief Safe local shard identifier. */
+        std::string shard_id;
+        /** @brief Sorted, unique lowercase SHA-256 digests retained by grant. */
+        std::vector<std::string> digests;
+        /** @brief UUIDv4 idempotency key for this grant. */
+        std::string request_id;
+        /** @brief Caller-supplied Unix timestamp through 9999-12-31 UTC. */
+        std::uint64_t created_at_unix_s{0};
+    };
+
+    /** @brief Resource limits; both limits must be positive. */
+    struct Limits final {
+        /** @brief Maximum individual file size accepted by put/fetch/receive. */
+        std::uint64_t max_blob_bytes{4ULL * 1024ULL * 1024ULL * 1024ULL};
+        /** @brief Maximum sum of immutable files under the CAS namespace. */
+        std::uint64_t max_store_bytes{32ULL * 1024ULL * 1024ULL * 1024ULL};
+    };
+
+    /** @brief Immutable identity and Merkle metadata for a stored blob. */
+    struct Blob final {
+        /** @brief Lowercase SHA-256 identity of the complete file bytes. */
+        std::string sha256;
+        /** @brief File size in bytes. */
+        std::uint64_t size_bytes{0};
+        /** @brief Number of 1 MiB chunks, including a possible short final chunk. */
+        std::uint64_t chunk_count{0};
+        /** @brief Domain-separated Merkle root over the ordered chunks. */
+        AdapterMerkle::Digest merkle_root{};
+    };
+
+    /** @brief Stable identity and expected integrity metadata for one receive. */
+    struct ReceiveMetadata final {
+        /** @brief Lowercase SHA-256 identity of the complete file bytes. */
+        std::string sha256;
+        /** @brief Safe filename extension for the finalized CAS path. */
+        std::string extension;
+        /** @brief Exact expected file size in bytes. */
+        std::uint64_t size_bytes{0};
+        /** @brief Exact expected number of 1 MiB chunks. */
+        std::uint64_t chunk_count{0};
+        /** @brief Expected domain-separated root over all chunks. */
+        AdapterMerkle::Digest merkle_root{};
+    };
+
+    /** @brief Metadata returned after a chunk is verified and sent to a sink. */
+    struct FetchedChunk final {
+        /** @brief Zero-based selected chunk position. */
+        std::uint64_t chunk_index{0};
+        /** @brief Total number of chunks in the file. */
+        std::uint64_t chunk_count{0};
+        /** @brief SHA-256 of raw chunk bytes (not the domain-separated leaf). */
+        AdapterMerkle::Digest chunk_sha256{};
+        /** @brief Domain-separated Merkle root verified against the chunk. */
+        AdapterMerkle::Digest merkle_root{};
+        /** @brief Inclusion proof bound to chunk_index and chunk_count. */
+        AdapterMerkle::Proof proof;
+    };
+
+    /** @brief Receives one complete chunk; the supplied memory is borrowed. */
+    using ChunkSink =
+        std::function<void(std::span<const std::byte> chunk_bytes)>;
+
+    /**
+     * @brief Opens or initializes an owned CAS root with default limits.
+     * @param root Storage root; created if absent. `sha256`, `staging`, and
+     *        `publication_grants` subdirectories are managed by this store.
+     * @throws std::invalid_argument for an empty root.
+     * @throws std::system_error if the root cannot be inspected, created, or
+     *         durably initialized.
+     * @throws std::runtime_error if persisted grants are malformed, corrupt,
+     *         or refer to missing/corrupt CAS content.
+     * @note Default limits are 4 GiB per blob and 32 GiB for CAS data. Existing
+     *       CAS files count toward the quota on construction. Concurrent
+     *       operations on one instance are thread-safe; external root mutation
+     *       while the store is live is unsupported. Files are not encrypted by
+     *       this class.
+     */
+    explicit AdapterBlobStore(std::filesystem::path root);
+
+    /**
+     * @brief Opens or initializes an owned CAS root with explicit limits.
+     * @param root Storage root; created if absent.
+     * @param limits Maximum accepted blob size and total on-disk CAS bytes.
+     * @throws std::invalid_argument for an empty root or non-positive limits.
+     * @throws std::system_error if the root cannot be inspected, created, or
+     *         durably initialized.
+     * @throws std::runtime_error if persisted grants are malformed, corrupt,
+     *         or refer to missing/corrupt CAS content.
+     */
+    AdapterBlobStore(std::filesystem::path root, Limits limits);
+
+    AdapterBlobStore(const AdapterBlobStore&) = delete;
+    AdapterBlobStore& operator=(const AdapterBlobStore&) = delete;
+
+    /**
+     * @brief Streams a file into immutable content-addressed storage.
+     * @param source_file Existing regular file to read; it is never modified.
+     * @param expected_sha256 Expected lowercase 64-character SHA-256 digest.
+     *        The stored path is derived from this value and content is checked
+     *        against it before publication.
+     * @param extension Safe filename extension (1-16 lowercase ASCII letters,
+     *        digits, `_` or `-`; first character must be alphanumeric).
+     * @return Verified blob identity, size, chunk count, and Merkle root.
+     * @throws std::invalid_argument for malformed digest/extension or an empty
+     *         source file.
+     * @throws std::length_error when the blob or store quota limit is exceeded.
+     * @throws std::runtime_error for content mismatch, I/O, durability, or
+     *         cryptographic-provider failures; std::system_error for
+     *         filesystem operations. Failed writes remove staging files; a
+     *         file already atomically placed remains accounted for.
+     * @note At most one 1 MiB chunk plus fixed I/O buffers and O(log(chunks))
+     *       Merkle digests are retained. Writes for the same digest serialize.
+     */
+    [[nodiscard]] Blob putFile(
+        const std::filesystem::path& source_file,
+        std::string_view expected_sha256,
+        std::string_view extension);
+
+    /**
+     * @brief Verifies and streams one stored 1 MiB chunk to a caller sink.
+     * @param sha256 Lowercase content digest identifying the blob.
+     * @param extension Safe extension used by the stored filename.
+     * @param chunk_index Zero-based index; must be below the blob chunk count.
+     * @param sink Required callback invoked once with borrowed chunk bytes.
+     *        The callback must consume/copy them before returning.
+     * @return Chunk digest, blob root/count, and Merkle inclusion proof.
+     * @throws std::invalid_argument for malformed identity, invalid index, or
+     *         an empty callback.
+     * @throws std::runtime_error if stored bytes are missing, corrupt, or
+     *         unreadable; exceptions thrown by the sink are propagated.
+     * @note The complete file is verified in bounded-memory streaming mode
+     *       before the sink receives bytes; the requested chunk is then read
+     *       and rechecked to avoid emitting data changed between passes.
+     */
+    [[nodiscard]] FetchedChunk fetchChunkToSink(
+        std::string_view sha256,
+        std::string_view extension,
+        std::uint64_t chunk_index,
+        const ChunkSink& sink) const;
+
+    /**
+     * @brief Return the next sequential chunk index for a durable local receive.
+     * @param metadata Stable digest, extension, size, count, and Merkle root;
+     *        later calls for this digest must provide identical values.
+     * @return Next zero-based chunk index, or chunk_count when all chunks are
+     *         present and ready for finalization.
+     * @throws std::invalid_argument for unsafe identity or inconsistent size
+     *         and chunk-count geometry.
+     * @throws std::runtime_error for conflicting metadata or corrupt progress.
+     * @throws std::system_error for staging or durability failures.
+     * @note Progress is checksummed at `<root>/staging/<digest>.progress`;
+     *       bytes are stored at `<root>/staging/<digest>.part`. A crash after
+     *       writing a chunk but before advancing progress causes at most that
+     *       one chunk to be requested again. This local primitive does not
+     *       authorize peers or validate stream correlation.
+     */
+    [[nodiscard]] std::uint64_t nextReceiveChunk(
+        const ReceiveMetadata& metadata);
+
+    /**
+     * @brief Verify and durably append the next chunk of a local receive.
+     * @param metadata Exact stable receive metadata previously requested.
+     * @param chunk_index Must be the next index; an identical, verified retry
+     *        of the immediately previous committed chunk is idempotent.
+     * @param chunk Non-empty chunk bytes with the exact expected chunk size.
+     * @param proof Merkle inclusion proof bound to this index and chunk count.
+     * @throws std::invalid_argument for unsafe identity, invalid index or
+     *         chunk geometry, or a Merkle proof that does not match the root.
+     * @throws std::runtime_error for conflicting/corrupt staging state.
+     * @throws std::system_error for write or durability failures.
+     * @note Chunk bytes are flushed before checksummed progress is atomically
+     *       advanced. Caller remains responsible for authorization and stream
+     *       correlation; this method is only a local storage primitive.
+     */
+    void receiveChunk(
+        const ReceiveMetadata& metadata,
+        std::uint64_t chunk_index,
+        std::span<const std::byte> chunk,
+        const AdapterMerkle::Proof& proof);
+
+    /**
+     * @brief Verify and atomically publish a complete staged receive to CAS.
+     * @param metadata Exact stable receive metadata used for all chunks.
+     * @return Verified immutable CAS blob.
+     * @throws std::invalid_argument for unsafe or inconsistent metadata.
+     * @throws std::length_error if the blob or store quota is exceeded; staged
+     *         bytes and progress remain resumable.
+     * @throws std::runtime_error if progress, full-file digest, size, chunk
+     *         count, Merkle root, or an existing CAS destination is invalid.
+     * @throws std::system_error for filesystem or durability failures.
+     * @note Successful finalization removes durable staging files. An
+     *       equivalent existing CAS object is idempotent. No peer
+     *       authorization, Raft state, references, or GC are provided.
+     */
+    [[nodiscard]] Blob finalizeReceive(const ReceiveMetadata& metadata);
+
+    /**
+     * @brief Persist a local retention grant for verified CAS blobs.
+     * @param grant Bounded grant record with a safe shard ID, UUIDv4 request
+     *        ID, 1-256 sorted unique digests already present as verified CAS
+     *        content, and a Unix timestamp no later than 9999-12-31 UTC.
+     * @return `true` when created; `false` for an exact existing duplicate.
+     * @throws std::invalid_argument for malformed fields or a request-ID
+     *         conflict with a different grant.
+     * @throws std::runtime_error if a digest is absent/corrupt or durable
+     *         persistence fails.
+     * @throws std::system_error for filesystem failures.
+     * @note Persistence is local retention metadata, not authorization.
+     *       Admission and authorization remain the caller's responsibility.
+     *       This method does not consult the clock and the timestamp must not
+     *       be consumed as an apply-time input.
+     */
+    [[nodiscard]] bool createPublicationGrant(const PublicationGrant& grant);
+
+    /**
+     * @brief Explicitly remove a persisted grant by its UUIDv4 request ID.
+     * @param request_id Grant idempotency key.
+     * @return `true` if a grant was durably released, otherwise `false`.
+     * @throws std::invalid_argument for a malformed request ID.
+     * @throws std::runtime_error if a persisted record is corrupt or its CAS
+     *         content is missing/corrupt.
+     * @throws std::system_error if removal or directory durability fails.
+     */
+    [[nodiscard]] bool releasePublicationGrant(std::string_view request_id);
+
+    /**
+     * @brief Return all currently persisted local retention grants.
+     * @return Grants sorted by request ID.
+     * @note This metadata does not authorize requests; callers must perform
+     *       admission and authorization independently.
+     */
+    [[nodiscard]] std::vector<PublicationGrant> publicationGrants() const;
+
+    /**
+     * @brief Returns currently accounted stored bytes.
+     * @return CAS file bytes counted at initialization and successful placement.
+     * @note Staging files are excluded; external root mutation is unsupported.
+     */
+    [[nodiscard]] std::uint64_t usedBytes() const;
+
+private:
+    [[nodiscard]] std::filesystem::path blobPath(
+        std::string_view digest,
+        std::string_view extension) const;
+    [[nodiscard]] std::shared_ptr<std::mutex> digestMutex(
+        std::string_view digest);
+    [[nodiscard]] bool hasVerifiedBlob(std::string_view digest) const;
+
+    std::filesystem::path root_;
+    Limits limits_;
+    mutable std::mutex quota_mutex_;
+    std::uint64_t used_bytes_{0};
+    std::mutex digest_locks_mutex_;
+    std::unordered_map<std::string, std::weak_ptr<std::mutex>> digest_locks_;
+    mutable std::mutex grants_mutex_;
+    std::unordered_map<std::string, PublicationGrant> grants_;
+};
+
+}  // namespace themis::llm::lora

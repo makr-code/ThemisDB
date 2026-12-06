@@ -355,6 +355,26 @@ TEST_F(LoRAAdapterTest, Loading_DefaultQuantizationUsesOneConcurrentConfigSnapsh
     EXPECT_EQ(failures, 0);
 }
 
+TEST_F(LoRAAdapterTest, Loading_RejectsReusedIdWithDifferentArtifactIdentity) {
+    auto manager = createManager();
+    const auto original_path = createMockAdapter("identity-original");
+    const auto duplicate_path = createMockAdapter("identity-duplicate");
+
+    ASSERT_TRUE(manager->loadLoRA("immutable-id", original_path, "base_model", 1.0f));
+    EXPECT_TRUE(manager->loadLoRA("immutable-id", original_path, "base_model", 1.0f));
+    EXPECT_FALSE(manager->loadLoRA("immutable-id", duplicate_path, "base_model", 1.0f));
+
+    {
+        std::ofstream changed_file(original_path, std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(changed_file);
+        changed_file << "different adapter bytes";
+        changed_file.close();
+        ASSERT_FALSE(changed_file.fail());
+    }
+
+    EXPECT_FALSE(manager->loadLoRA("immutable-id", original_path, "base_model", 1.0f));
+}
+
 TEST_F(LoRAAdapterTest, BatchInference_FailsClosedWhenAdapterApplicationFails) {
     const char* model_path = std::getenv("THEMIS_TEST_MODEL_PATH");
     if (model_path == nullptr || !fs::exists(model_path)) {

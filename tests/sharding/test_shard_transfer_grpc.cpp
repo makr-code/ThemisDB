@@ -2038,7 +2038,7 @@ TEST(RaftPeerGrpc, LaggingFollowerInstallsBoundedSnapshotAndResumesAppendEntries
     ASSERT_TRUE(waitForRaftPeer(endpoint, certificates, "node1", "node2"))
         << "restarted follower mTLS endpoint not ready";
 
-    const auto snapshot_request = manager.proposeWrite(kRaftGroup, "requires-snapshot");
+    auto snapshot_request = manager.proposeWrite(kRaftGroup, "requires-snapshot");
     ASSERT_TRUE(snapshot_request.get())
         << "snapshot catch-up proposal was rejected";
 

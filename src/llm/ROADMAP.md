@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-02-21"
-Last Updated: "2026-12-03"
+Last Updated: "2026-12-05"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -408,8 +408,18 @@ envelope or silently emulate unsupported provider capabilities.
   - Breaking change (2026-12): the removed HTTP push receiver's standalone
     `AdapterSyncManager` sender and the in-memory sharding distribution path
     are retired, with no shim or migration fallback. Generic secure transport,
-    local adapter storage and consistency checking remain. Raft-bound adapter
-    distribution is not implemented; cross-shard publication is unavailable.
+    local adapter storage and consistency checking remain. A strict canonical
+    manifest-command codec is implemented. The local file-backed
+    `AdapterBlobStore` and domain-separated 1 MiB SHA-256 Merkle primitives are
+    also implemented, including durable local `PublicationGrant` retention
+    metadata. Grant persistence is not authorization; caller-side admission
+    remains required. `AdapterBlobStore` now also supports checksummed,
+    durable local resumable receive staging and verified CAS finalization;
+    this is not RPC wiring or peer authorization. WP-D1 remains open for
+    `TransferBlob` server/client integration, authorization and stream
+    correlation, reference tracking, and GC. Raft apply/state persistence and
+    activation are not implemented, so cross-shard publication remains
+    unavailable.
   - Providers/consumers: training orchestrator, HTTP ingress, manifest/transport
     and Multi-LoRA runtime. Invariant: a tenant/domain/model has one fenced
     owner and consumers serve only a verified, committed compatible digest;

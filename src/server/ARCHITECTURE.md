@@ -998,6 +998,12 @@ and identifies the version in `X-Themis-Artifact-Version`. PUT requires
 be resolved, and no older-version fallback is performed. This route does not
 load the shared in-memory serving registry.
 
+The same authenticated adapter exposes
+`GET /api/v1/ml/artifacts/training-runs` for bounded, tenant-scoped listing of
+run metadata written by trusted internal callers. It shares the existing
+artifact-read route scope and reports dataset revision references as
+unverified; it cannot create, schedule, or start training.
+
 **GraphQL operation boundary:** `GraphQLPost` is statically authorized with
 `data:read`, but the GraphQL schema declares `Mutation.aqlMutation` as DML.
 Its resolver currently delegates to the query resolver, which uses the

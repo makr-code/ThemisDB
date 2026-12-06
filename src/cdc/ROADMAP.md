@@ -157,6 +157,10 @@ The maturity gap is primarily consistency across process failure, source integra
   commit/reopen/published-outbox assertions on 2026-12-05. This proves
   atomic staging and reopen, not relay/state crash recovery, counter corruption
   handling, or exactly-once external delivery; those remain open.
+  On 2026-12-05, `OutboxRelay::updateRecord()` was corrected to return checked
+  RocksDB write status and `relayOnce()` no longer increments published/total
+  relayed after a failed PUBLISHED-state write. Reopen/dedup remains source-
+  implemented but not separately rebuilt or CTest-verified after this correction.
 - [ ] **P0: Preserve buffered events and their ordering on failure**
   (Target: v2.5.0). `ChangefeedBuffer` groups entries by event type and flushes
   the ordered type map, rather than input order: a DELETE followed by a PUT

@@ -1239,6 +1239,10 @@ if(WIN32)
     else()
         set(CPACK_GENERATOR "ZIP;WIX")
     endif()
+    # Keep deployable Windows packages bounded to the runtime payload. Including
+    # development/evaluation components pulls several multi-hundred-MB static
+    # libraries into WiX's cabinet, which exceeds the MSI 2 GiB limit.
+    set(CPACK_COMPONENTS_ALL runtime tools models)
     set(CPACK_PACKAGE_FILE_NAME "ThemisDB-${THEMIS_VERSION_STRING}${_themis_package_channel_suffix}-Windows-x64")
     # WiX Product/@Version must be numeric (x.y.z.w); prerelease labels are invalid here.
     set(CPACK_PACKAGE_VERSION "${THEMIS_VERSION}")

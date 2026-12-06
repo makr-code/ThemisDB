@@ -25,7 +25,9 @@ nlohmann::json validConfig() {
     const std::vector<BaseModelCatalogEntry> models{{"base-8b", kBaseDigest}};
     const auto catalog_digest = StaticFederationConfig::computeCatalogDigest(models);
     return {
-        {"schema_version", 1},
+        {"schema_version", 2},
+        {"cluster_id", "cluster-a"},
+        {"authority_shard_id", "shard-a"},
         {"shards", nlohmann::json::array({
             {{"shard_id", "shard-a"}, {"voters", {"node-a", "node-b"}}},
             {{"shard_id", "shard-b"}, {"voters", {"node-c"}}},
@@ -71,7 +73,17 @@ TEST(StaticFederationConfigTests, NormalizesMembershipAndHasStableCanonicalIdent
               (std::vector<std::string>{"shard-b", "shard-c"}));
     EXPECT_EQ(config_a.canonicalSerialization(), config_b.canonicalSerialization());
     EXPECT_EQ(config_a.digest(), config_b.digest());
+    EXPECT_EQ(config_a.clusterId(), "cluster-a");
+    EXPECT_EQ(config_a.authorityShardId(), "shard-a");
+    EXPECT_EQ(config_a.authorityVoters(),
+              (std::vector<std::string>{"node-a", "node-b"}));
     EXPECT_EQ(config_a.catalogDigest(), config_a.domains()[0].catalog_digest);
+    EXPECT_TRUE(config_a.matchesShardVoters(
+        "shard-a", {"node-b", "node-a"}));
+    EXPECT_FALSE(config_a.matchesShardVoters("missing", {"node-a"}));
+    EXPECT_FALSE(config_a.matchesShardVoters(
+        "shard-a", {"node-a", "node-a"}));
+    EXPECT_FALSE(config_a.matchesShardVoters("shard-a", {"node-a"}));
 
     const auto round_trip =
         StaticFederationConfig::fromJson(config_a.canonicalSerialization());
@@ -89,6 +101,22 @@ TEST(StaticFederationConfigTests, CatalogDigestIsIndependentOfInputOrder) {
               StaticFederationConfig::computeCatalogDigest(reverse));
 }
 
+TEST(StaticFederationConfigTests, AuthorityBootstrapIdentityAffectsCanonicalDigest) {
+    const auto baseline = StaticFederationConfig::fromJson(validConfig().dump());
+
+    auto changed = validConfig();
+    changed["cluster_id"] = "cluster-b";
+    const auto other_cluster = StaticFederationConfig::fromJson(changed.dump());
+    EXPECT_NE(other_cluster.digest(), baseline.digest());
+
+    changed = validConfig();
+    changed["authority_shard_id"] = "shard-b";
+    const auto other_authority = StaticFederationConfig::fromJson(changed.dump());
+    EXPECT_NE(other_authority.digest(), baseline.digest());
+    EXPECT_EQ(other_authority.authorityVoters(),
+              (std::vector<std::string>{"node-c"}));
+}
+
 TEST(StaticFederationConfigTests, RejectsMalformedAndDuplicateJsonKeys) {
     auto json = validConfig();
     EXPECT_THROW((void)StaticFederationConfig::fromJson("{"),
@@ -96,7 +124,7 @@ TEST(StaticFederationConfigTests, RejectsMalformedAndDuplicateJsonKeys) {
     EXPECT_THROW((void)StaticFederationConfig::fromJson("[]"),
                  std::invalid_argument);
     EXPECT_THROW((void)StaticFederationConfig::fromJson(
-        R"({"schema_version":1,"schema_version":1})"), std::invalid_argument);
+        R"({"schema_version":2,"schema_version":2})"), std::invalid_argument);
     auto encoded = validConfig().dump();
     const std::string tenant_field = "\"tenant_id\":\"tenant-1\"";
     const auto tenant_position = encoded.find(tenant_field);
@@ -106,7 +134,7 @@ TEST(StaticFederationConfigTests, RejectsMalformedAndDuplicateJsonKeys) {
     EXPECT_THROW((void)StaticFederationConfig::fromJson(encoded),
                  std::invalid_argument);
     EXPECT_THROW((void)StaticFederationConfig::fromJson(
-        R"({"schema_version":1,"shards":[],"base_model_catalog":{},"domains":[],"extra":true})"),
+        R"({"schema_version":2,"cluster_id":"cluster-a","authority_shard_id":"shard-a","shards":[],"base_model_catalog":{},"domains":[],"extra":true})"),
         std::invalid_argument);
 
     json["unexpected"] = true;
@@ -128,6 +156,26 @@ TEST(StaticFederationConfigTests, RejectsMissingFieldsAndWrongFieldTypes) {
 
     json = validConfig();
     json["schema_version"] = "1";
+    expectInvalid(json);
+
+    json = validConfig();
+    json["schema_version"] = 1;
+    expectInvalid(json);
+
+    json = validConfig();
+    json.erase("cluster_id");
+    expectInvalid(json);
+
+    json = validConfig();
+    json.erase("authority_shard_id");
+    expectInvalid(json);
+
+    json = validConfig();
+    json["authority_shard_id"] = "not-configured";
+    expectInvalid(json);
+
+    json = validConfig();
+    json["cluster_id"] = "invalid cluster";
     expectInvalid(json);
 }
 

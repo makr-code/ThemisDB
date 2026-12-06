@@ -18,16 +18,18 @@ This page documents the standalone validated value type in
 [`include/sharding/static_federation_config.h`](../../include/sharding/static_federation_config.h)
 and its implementation in
 [`static_federation_config.cpp`](static_federation_config.cpp). It is a static
-configuration contract only; it is not wired into server startup or Raft
-membership admission.
+configuration contract, not a server-startup policy.
 
 ## Contract
 
-`StaticFederationConfig::fromJson()` accepts exactly this version-1 shape:
+`StaticFederationConfig::fromJson()` accepts exactly this version-2 shape.
+Version 1 is rejected; no migration or compatibility parser is provided.
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
+  "cluster_id": "cluster-a",
+  "authority_shard_id": "shard-a",
   "shards": [{"shard_id": "shard-a", "voters": ["node-a", "node-b"]}],
   "base_model_catalog": {
     "digest": "<catalog SHA-256>",
@@ -56,7 +58,18 @@ between one and four entries.
 Each domain key is `(tenant_id, domain, base_model_digest)` and has one required
 owner shard. Its consumer list must refer to configured shards, be unique, and
 exclude the owner; validated voter, shard, model, domain, and consumer lists are
-sorted for deterministic output. Consumers may be empty.
+sorted for deterministic output. Consumers may be empty. `authority_shard_id`
+must reference one configured shard, and its normalized voter list is exposed
+as the pinned authority voter set. `matchesShardVoters()` checks that a caller's
+initial Raft membership exactly matches the configured voter IDs.
+
+`RaftShardManager::Config::static_federation_config` can bind this parsed value
+to group initialization. When supplied, the manager rejects unknown groups or
+any initial voter list that does not match exactly. It also requires a verified
+mTLS peer-config resolver for multi-voter groups; that resolver must bind
+configured member IDs to authenticated TLS identities. This check is local
+configuration validation, not proof that all partitions use the same bootstrap
+identity.
 
 `computeCatalogDigest()` hashes a deterministic catalog identity encoding;
 it does not inspect model paths or verify model files. The overall
@@ -66,15 +79,19 @@ it does not inspect model paths or verify model files. The overall
 ## Limits and Integration Blocker
 
 The value is immutable through its public API and must be explicitly parsed by
-a caller. Existing `DistributedGateway::buildRaftConfig()` constructs a
-separate Raft configuration from gateway cluster nodes, while the production
-server's shard startup path does not currently consume this federation
-contract. There is therefore no safe production composition seam in this
-slice. In particular, successful parsing does **not** prove cross-partition
-authority, quorum ownership, runtime fencing, startup validation, or that a
-Raft group is the sole authority for a domain. Wiring requires a separately
-reviewed server/shard composition change that validates the configuration
-before accepting relevant operations and binds each static shard voter list to
-the actual Raft group configuration.
+a caller. `cluster_id` and `authority_shard_id` make the intended authority
+bootstrap identity explicit, while `matchesShardVoters()` detects only local
+configuration mismatch. Neither operation authenticates the configuration or
+proves that every partition uses the same identity. The production server
+startup path does not currently construct/configure `RaftShardManager` with
+this federation contract, so there is still no production authority wiring.
+Existing `DistributedGateway::buildRaftConfig()` constructs a separate Raft
+configuration from gateway cluster nodes and does not consume this contract.
+Successful parsing and local membership validation do **not** prove committed
+membership, cross-partition authority, quorum ownership, or runtime fencing.
+Server startup must pin the trusted bootstrap identity and bind authenticated
+peers and actual Raft membership to the exact authority voter set. Owner
+transitions, training reservations and manifest publication must then share
+the authority's single commit order.
 
 Focused source: [`test_static_federation_config.cpp`](../../tests/sharding/test_static_federation_config.cpp).

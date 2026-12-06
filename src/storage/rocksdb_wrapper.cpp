@@ -203,6 +203,8 @@ RocksDBWrapper::RocksDBWrapper(RocksDBWrapper&& other) noexcept
     #endif
     
     cf_handles_ = std::move(other.cf_handles_);
+    closing_.store(db_ ? false : true, std::memory_order_release);
+    other.closing_.store(true, std::memory_order_release);
     mvcc_pin_registry_ = std::move(other.mvcc_pin_registry_);
     mvcc_pin_configured_ = other.mvcc_pin_configured_;
     mvcc_pin_is_null_ = other.mvcc_pin_is_null_;
@@ -1839,8 +1841,11 @@ RocksDBWrapper::TransactionWrapper::TransactionWrapper(RocksDBWrapper* db, Trans
 
 RocksDBWrapper::TransactionWrapper::TransactionWrapper(
     RocksDBWrapper* db, TransactionIsolationLevel isolation, bool synchronous_wal)
-    : db_(db), isolation_(isolation), state_(State::NotStarted) {
-    if (!db_ || !db_->db_) {
+    : db_(db),
+      operation_guard_(db ? std::make_unique<OperationGuard>(db) : nullptr),
+      isolation_(isolation),
+      state_(State::NotStarted) {
+    if (!operation_guard_ || !*operation_guard_) {
         THEMIS_ERROR("MVCC Transaction: db_ is nullptr");
         state_ = State::NotStarted;
         return;
@@ -1851,7 +1856,8 @@ RocksDBWrapper::TransactionWrapper::TransactionWrapper(
         write_options.sync = true;
         write_options.disableWAL = false;
     }
-    txn_.reset(db_->db_->BeginTransaction(write_options, *db_->txn_options_));
+    txn_.reset(operation_guard_->get()->BeginTransaction(
+        write_options, *db_->txn_options_));
     if (!txn_) {
         THEMIS_ERROR("MVCC Transaction: BeginTransaction returned nullptr");
         state_ = State::CreationFailed;
@@ -1881,31 +1887,9 @@ RocksDBWrapper::TransactionWrapper::~TransactionWrapper() {
             THEMIS_ERROR("Unknown exception during transaction cleanup");
         }
         
-        // IMPORTANT: If the DB is closed (getRawDB() is null), we cannot safely destroy
-        // the transaction object because it may try to access the closed DB.
-        // Instead, release the pointer without calling its destructor.
-        // 
-        // This scenario occurs when:
-        // 1. Transaction is created
-        // 2. DB is closed (e.g., RocksDBWrapper::close() is called)
-        // 3. Transaction destructor runs (transaction still holds pointer to closed DB)
-        //
-        // Mitigation strategies:
-        // - Normal case: Application properly commits/rollbacks before closing DB (no leak)
-        // - Edge case: If DB closes first, we leak the transaction pointer to avoid crash
-        // - The leak is acceptable because it only happens at shutdown when DB is closing
-        // - Alternative: Implement weak_ptr tracking of all transactions in RocksDBWrapper
-        //   to invalidate them before DB close (would add complexity and overhead)
-        if (db_ && db_->getRawDB()) {
-            txn_.reset();  // Safe to destroy when DB is open
-        } else {
-            // DB is closed, just release without destroying to avoid crash
-            THEMIS_WARN("[RESOURCE] TransactionWrapper::~TransactionWrapper: leaking active transaction "
-                        "because DB is closed. This is expected during shutdown but should not "
-                        "accumulate under normal operation. "
-                        "Consider committing or rolling back transactions before closing the DB.");
-            txn_.release();  // Intentional leak in rare edge case (DB shutdown)
-        }
+        // The TransactionWrapper lifetime guard keeps close() from destroying
+        // RocksDB while this native transaction is alive.
+        txn_.reset();
     }
 }
 

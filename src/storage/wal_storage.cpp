@@ -268,7 +268,15 @@ static int themis_close_fd(int fd) { return _close(fd); }
  * @return Return value.
  * @details Calls: _commit().
  */
-static int themis_fsync_fd(int fd) { return _commit(fd); }
+static int themis_fsync_fd(int fd) {
+#if defined(THEMIS_TEST_BUILD)
+    if (themis_test_flag_once("THEMIS_TEST_WAL_FSYNC_FAIL_ONCE")) {
+        errno = EIO;
+        return -1;
+    }
+#endif
+    return _commit(fd);
+}
 /**
  * @brief Themis write fd.
  * @param[in] fd Input parameter.

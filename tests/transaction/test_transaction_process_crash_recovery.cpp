@@ -14,6 +14,7 @@
 #include <cerrno>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -403,9 +404,12 @@ public:
         }
     }
 
-    bool waitForMarker(char& marker) const {
+    bool waitForMarker(
+        char& marker,
+        std::chrono::seconds timeout = std::chrono::seconds(15)
+    ) const {
         const auto deadline = std::chrono::steady_clock::now() +
-            std::chrono::seconds(15);
+            timeout;
         for (;;) {
             DWORD available = 0;
             if (::PeekNamedPipe(read_handle_, nullptr, 0, nullptr, &available, nullptr) &&
@@ -613,9 +617,14 @@ public:
         }
     }
 
-    bool waitForMarker(char& marker) const {
+    bool waitForMarker(
+        char& marker,
+        std::chrono::seconds timeout = std::chrono::seconds(15)
+    ) const {
         pollfd descriptor{read_fd_, POLLIN, 0};
-        const int result = ::poll(&descriptor, 1, 15000);
+        const int timeout_ms = static_cast<int>(
+            std::chrono::milliseconds(timeout).count());
+        const int result = ::poll(&descriptor, 1, timeout_ms);
         return result > 0 && (descriptor.revents & POLLIN) != 0 &&
                ::read(read_fd_, &marker, sizeof(marker)) == sizeof(marker);
     }
@@ -1066,20 +1075,29 @@ private:
 class ParticipantProcess {
 public:
     ParticipantProcess(const std::string& root, const std::string& shard)
-        : process_(startCanonicalChild(
+        : startup_diagnostic_path_(
+              prepareStartupDiagnosticPath(root, shard)),
+          process_(startCanonicalChild(
               {"--canonical-participant", root, shard,
-               handleArgument(requests_.reader()), handleArgument(replies_.writer())},
+               handleArgument(requests_.reader()), handleArgument(replies_.writer()),
+               startup_diagnostic_path_},
               {requests_.reader(), replies_.writer()})),
           handler_(requests_.writer(), replies_.reader()) {
         requests_.closeRead();
         replies_.closeWrite();
         char marker = '\0';
-        if (!process_.waitForMarker(marker) || marker != 'S') {
+        if (!process_.waitForMarker(marker, std::chrono::seconds(60)) ||
+            marker != 'S') {
             const auto exit_code = process_.exitCode();
+            const auto diagnostic =
+                readStartupDiagnostic(startup_diagnostic_path_);
             throw std::runtime_error(
                 "canonical participant " + shard +
-                " did not become ready; exit_code=" +
-                (exit_code ? std::to_string(*exit_code) : "none/timeout"));
+                " did not become ready within 60s; exit_code=" +
+                (exit_code ? std::to_string(*exit_code) : "none/timeout") +
+                (diagnostic.empty()
+                    ? ""
+                    : "; startup_error=" + diagnostic));
         }
     }
     PipeRequestHandler& handler() { return handler_; }
@@ -1095,15 +1113,43 @@ public:
     void crash() { process_.terminateAndReap(); }
 
 private:
+    static std::string prepareStartupDiagnosticPath(
+        const std::string& root,
+        const std::string& shard
+    ) {
+        const auto path =
+            std::filesystem::path(root) / (shard + "-startup-error.txt");
+        std::error_code error;
+        std::filesystem::remove(path, error);
+        if (error) {
+            throw std::runtime_error(
+                "could not clear canonical participant startup diagnostic: " +
+                error.message());
+        }
+        return path.string();
+    }
+
+    static std::string readStartupDiagnostic(const std::string& path) {
+        std::ifstream input(path, std::ios::binary);
+        if (!input) {
+            return {};
+        }
+        return std::string(
+            std::istreambuf_iterator<char>(input),
+            std::istreambuf_iterator<char>());
+    }
+
     ProcessPipe requests_;
     ProcessPipe replies_;
+    std::string startup_diagnostic_path_;
     ChildProcessGuard process_;
     PipeRequestHandler handler_;
 };
 
 int runCanonicalParticipant(const std::string& root, const std::string& shard,
                             ProcessDescriptor request_fd, ProcessDescriptor reply_fd,
-                            ProcessDescriptor control_fd) {
+                            ProcessDescriptor control_fd,
+                            const std::string& startup_diagnostic_path) {
     using namespace themis::sharding;
     rocksdb::Options options;
     options.create_if_missing = true;
@@ -1132,8 +1178,15 @@ int runCanonicalParticipant(const std::string& root, const std::string& shard,
         std::this_thread::sleep_for(std::chrono::milliseconds(25));
     } while (true);
     if (!opened.ok()) {
-        std::cerr << "canonical participant DB open failed for " << shard
-                  << ": " << opened.ToString() << '\n';
+        const auto diagnostic =
+            "canonical participant DB open failed for " + shard +
+            ": " + opened.ToString();
+        std::cerr << diagnostic << '\n';
+        std::ofstream output(
+            startup_diagnostic_path,
+            std::ios::binary | std::ios::trunc);
+        output << diagnostic;
+        output.close();
         return 30;
     }
     themis::LockManager locks;
@@ -1360,6 +1413,29 @@ public:
     const std::string path;
 };
 } // namespace
+
+TEST(TransactionProcessCrashRecovery, ReportsCanonicalParticipantRocksDbStartupFailure) {
+    CrashDirectory directory("canonical_startup_diagnostic");
+    {
+        std::ofstream invalid_db_path(
+            std::filesystem::path(directory.path) / "a-db");
+        ASSERT_TRUE(invalid_db_path.good());
+        invalid_db_path << "not-a-directory";
+    }
+
+    std::string failure;
+    try {
+        ParticipantProcess participant(directory.path, "a");
+    } catch (const std::exception& error) {
+        failure = error.what();
+    }
+
+    ASSERT_FALSE(failure.empty());
+    EXPECT_NE(failure.find("exit_code=30"), std::string::npos) << failure;
+    EXPECT_NE(
+        failure.find("startup_error=canonical participant DB open failed for a:"),
+        std::string::npos) << failure;
+}
 
 TEST(TransactionProcessCrashRecovery, CanonicalDecisionsSurviveProcessCrashesAndLostAcknowledgements) {
     using namespace themis::sharding;
@@ -1919,11 +1995,12 @@ int main(int argc, char** argv) {
 #if !defined(_WIN32)
     ::signal(SIGPIPE, SIG_IGN);
 #endif
-    if (argc == 7 && std::string(argv[1]) == "--canonical-participant") {
+    if (argc == 8 && std::string(argv[1]) == "--canonical-participant") {
         try {
             return runCanonicalParticipant(
                 argv[2], argv[3], parseHandleArgument(argv[4]),
-                parseHandleArgument(argv[5]), parseHandleArgument(argv[6]));
+                parseHandleArgument(argv[5]), parseHandleArgument(argv[7]),
+                argv[6]);
         } catch (const std::exception& error) {
             std::cerr << "canonical participant: " << error.what() << '\n';
             return 33;

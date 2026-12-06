@@ -124,6 +124,34 @@ back into the same `MetadataWAL` instance or acquire locks that lead to such a
 call. Callback-built recovery state remains caller-staged until initialization
 reports success.
 
+Metadata may opt into an externally supplied `WALManagerSharedOwner`; this
+does not move owner construction into `MetadataShard` or establish a replica-wide
+service. Shared mode derives no `data_dir/wal`: `data_dir` continues to own
+snapshots while the caller-owned owner retains the physical WAL directory.
+The complete registration manifest maps
+`themis.metadata/v1` only to `WALTypeDomain::METADATA` and binds the registered
+stream to `MetadataShardConfig::shard_id`. Dedicated WAL files are unchanged
+and are never migrated or dual-read. Replay uses the filtered stream callback
+before cache eviction, so another stream's globally assigned LSN values are
+allowed gaps rather than missing metadata history.
+Before a Shared metadata append reaches physical I/O, and again during strict
+Owner reopen, the same `MetadataWALEntry::fromWALEntry()` decoder used by the
+facade validates required JSON fields, types and the defined partition range.
+Additional fields remain compatible. `MetadataWAL::initialize()` performs
+this validation even when no caller replay callback was supplied, and
+`MetadataWAL::writeEntry()` performs the same codec round-trip before every
+dedicated or shared physical append.
+
+Owner poisoning is physical-directory global for append/flush and recovery
+progress. A consumer-callback failure or append with a possible I/O outcome
+blocks every registered stream until strict reopen. Admission rejection before
+I/O does not count as a durable ACK and does not by itself poison the owner.
+Metadata raw-history reads use an inclusive LSN start and fail if that exact
+record was evicted; they must not silently return only the retained suffix.
+Installed metadata and cached WAL reads are not atomically revoked by this
+physical-owner transition; consumers must use `hasCompleteRecoveryReplay()` or
+the next mutation acknowledgement to observe the unavailable durability state.
+
 The router also holds its global `shards_mutex_` while calling shard methods
 for reads, writes, deletes, scatter-gather listing, and statistics. A write
 can include the shard's consensus wait while that registry lock is held, so

@@ -4,6 +4,8 @@
 
 #include <gtest/gtest.h>
 #include "cdc/delivery_tracker.h"
+#include "storage/rocksdb_wrapper.h"
+#include <filesystem>
 
 #include <atomic>
 #include <chrono>
@@ -343,4 +345,46 @@ TEST(DeliveryTrackerTest, ConcurrentDeliveryAndAck) {
     auto stats = tracker.getStats("c1");
     ASSERT_TRUE(stats.has_value());
     EXPECT_EQ(stats->total_delivered, static_cast<uint64_t>(N));
+}
+
+TEST(DeliveryTrackerTest, AckWatermarkSurvivesRocksDBReopen) {
+    const auto path = (std::filesystem::temp_directory_path() /
+        ("cdc_ack_reopen_" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count())))
+        .string();
+
+    {
+        themis::RocksDBWrapper::Config config;
+        config.db_path = path;
+        config.enable_wal = true;
+        themis::RocksDBWrapper db(config);
+        ASSERT_TRUE(db.open());
+
+        DeliveryTracker tracker({}, nullptr, db.getRawDB());
+        EXPECT_TRUE(tracker.trackDelivery("consumer-a",
+                                          makeEventRange(1, 5)));
+        EXPECT_EQ(tracker.acknowledgeUpTo("consumer-a", 3), 3u);
+        db.close();
+    }
+
+    {
+        themis::RocksDBWrapper::Config config;
+        config.db_path = path;
+        config.enable_wal = true;
+        themis::RocksDBWrapper db(config);
+        ASSERT_TRUE(db.open());
+
+        DeliveryTracker tracker({}, nullptr, db.getRawDB());
+        EXPECT_EQ(tracker.getAcknowledgedUpTo("consumer-a"), 3u);
+        EXPECT_TRUE(tracker.trackDelivery("consumer-a",
+                                          makeEventRange(1, 5)));
+        auto stats = tracker.getStats("consumer-a");
+        ASSERT_TRUE(stats.has_value());
+        EXPECT_EQ(stats->pending_count, 2u);
+        EXPECT_EQ(stats->total_delivered, 2u);
+        db.close();
+    }
+
+    std::error_code ec;
+    std::filesystem::remove_all(path, ec);
 }

@@ -199,8 +199,10 @@ cursors. Each page uses its own RocksDB snapshot; corrupt records or storage
 failures return no partial page. Run creation accepts only an internal dataset
 collection/revision reference; no authoritative dataset-revision provider
 exists, so the store does not validate the reference or claim authoritative
-dataset lineage. HTTP run creation remains unwired. Retention/purge and
-recovery remain unimplemented.
+dataset lineage. The authenticated server exposes a read-only list at
+`GET /api/v1/ml/artifacts/training-runs`; each returned revision reference is
+explicitly marked unverified. HTTP run creation remains unwired.
+Retention/purge and recovery remain unimplemented.
 The HTTP adapter now supports tenant-scoped compare-and-swap alias promotion and
 resolution to verified bytes; this does not automatically load the
 `ModelServingEngine` cache. Authenticated AQL provides pinned, read-only
@@ -218,7 +220,7 @@ evidence for this slice.
 | Create/import | Authenticate and derive tenant from request context; validate model format, schema and limits; accept an idempotency key; persist immutable payload and metadata; publish `READY` only after digest verification. |
 | Read/list | Authorize before payload access; scope every query by tenant; return metadata with stable pagination; verify SHA-256 before deserialization. Not-found is distinct from backend-unavailable and corrupt/incompatible data. |
 | Update | Never replace a published version. Create a new immutable version with explicit parent/source lineage. |
-| Train/run | Internal storage records a dataset collection plus an opaque trusted-caller revision reference and validates run-state CAS transitions. No authoritative revision provider or HTTP run-creation route exists; metadata is not proof that training ran or completed. Scheduling/training remains separate. |
+| Train/run | Internal storage records a dataset collection plus an opaque trusted-caller revision reference and validates run-state CAS transitions. Authenticated HTTP can list these records, with revisions marked unverified; no authoritative revision provider or HTTP run-creation route exists. Metadata is not proof that training ran or completed. Scheduling/training remains separate. |
 | Promote/serve | HTTP compare-and-swaps an alias to an exact active version and resolves it to verified bytes. It does not automatically activate the in-memory serving cache. AQL inference remains read-only, bounded, collection-authorized and pinned to an immutable version. |
 | Delete | Idempotently tombstone and prevent new loads; hard purge is deferred until retention and serving references/in-flight leases permit it. |
 

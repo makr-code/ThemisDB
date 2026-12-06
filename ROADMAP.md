@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-02-19"
-Last Updated: "2026-12-03"
+Last Updated: "2026-12-05"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -1258,9 +1258,11 @@ Decision: `audit/ADR_DIS-05_CANONICAL_2PC_COORDINATOR.md` selects `TwoPhaseCommi
     approved contract. Preserve 2PC, Raft and replication-specific validation.
     Do not place current independent managers in the same directory: current
     keys, sequences, replay assumptions and ownership are not multiplexed.
-    **2026-12-05 bounded pilot (source only):**
+    **2026-12-05 bounded participant/metadata pilot (source increment):**
     `WALManagerSharedOwner` supplies one `WALStorage` owner for explicitly
-    registered 2PC-participant streams. One durable manifest record binds
+    registered 2PC-participant or metadata streams. The exact codec/domain
+    mapping is closed at both manifest recovery and manager construction. One
+    durable manifest record binds
     every stream, including an empty stream, to one explicit shard identity.
     Every physical data record carries a versioned stream/codec/shard envelope;
     global physical sequence values are the
@@ -1270,12 +1272,26 @@ Decision: `audit/ADR_DIS-05_CANONICAL_2PC_COORDINATOR.md` selects `TwoPhaseCommi
     uncertain append/flush outcomes and incomplete tails fail closed. Shared
     checkpoint/retention/truncation is disabled, and no dual-write or
     automatic migration path exists. This is not a completion of WAL-U1: only
-    participant `WALManager`/`TwoPhaseCommitParticipant` wiring is opt-in; Raft,
+    participant and metadata facade wiring is opt-in through a caller-owned
+    owner; no production-wide owner/startup service is created. Raft,
     replication, coordinators, DB apply and quorum semantics remain separate.
     Live record/byte admission uses the same restart limits and the owner
     serializes authoritative LSN assignment with physical append. Consumer
     replay or post-append publication exceptions globally poison the owner.
-    Build/process-crash/rotation evidence for the pilot remains open.
+    Metadata keeps `data_dir` for snapshots, creates no separate shared-mode
+    `/wal`, requires synchronous acknowledgement, and applies replay callbacks
+    before bounded-cache eviction while accepting global LSN gaps. The same
+    metadata payload decoder now guards Shared append before physical I/O and
+    strict Owner reopen, while `MetadataWAL` validates even without a caller
+    callback. Inclusive raw-history requests reject an evicted exact start.
+    Existing
+    installed/cached reads are not atomically revoked on another consumer's
+    owner poison; writes and recovery-integrity queries fail closed.
+    Existing participant-focused Windows builds and tests pass, including a
+    two-stream process termination after acknowledged synchronous appends and
+    strict reopen. The new metadata increment has source-level focused tests
+    but no execution evidence in this change.
+    Crashes during append/flush, rotation and power-loss evidence remain open.
   - **Phase 3 — recovery and migration:** design explicit offline,
     crash-resumable migration with source/target identity and integrity checks,
     write fencing, durable cutover and operator-controlled rollback. Unknown

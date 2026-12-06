@@ -115,10 +115,31 @@ struct MetadataShardConfig {
     bool enforce_strong_consistency = true;
     
     // Phase 2.2: Persistence settings
-    /** @brief Enable metadata WAL persistence; snapshot creation is disabled. */
+    /**
+     * @brief Enable metadata WAL persistence; snapshot creation is disabled.
+     * @note Shared-WAL fields require this flag; setting them for a volatile
+     *       shard fails initialization rather than silently falling back.
+     */
     bool enable_persistence = false;
-    /** @brief Base directory for WAL/snapshot files. */
-    std::string data_dir;                      // Data directory for WAL and snapshots
+    /**
+     * @brief Base directory for persistence support files.
+     * @details Dedicated mode derives `data_dir/wal` and uses
+     *          `data_dir/snapshots`. Shared mode uses `data_dir/snapshots`
+     *          but creates no dedicated WAL directory.
+     */
+    std::string data_dir;
+    /**
+     * @brief Explicit opt-in shared owner for this metadata shard's stream.
+     * @note Null preserves the dedicated metadata WAL path. The caller owns
+     *       owner lifetime; MetadataShard never creates a physical owner and
+     *       never migrates an existing dedicated WAL.
+     */
+    std::shared_ptr<themis::sharding::WALManagerSharedOwner> shared_wal_owner;
+    /**
+     * @brief Stable registered stream identity used with shared_wal_owner.
+     * @note The persisted manifest must bind this stream to config.shard_id.
+     */
+    std::string shared_wal_stream_id;
     /** @brief PUT warning threshold while snapshots are disabled; zero disables it. */
     uint64_t snapshot_interval = 10000;
     /** @brief Maximum retained snapshot files. */

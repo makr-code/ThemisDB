@@ -1410,6 +1410,9 @@ set(THEMIS_LLM_SOURCES
     
     # LoRA framework (core subset)
     ../src/llm/lora_framework/lora_orchestrator.cpp
+    ../src/llm/lora_framework/adapter_manifest_command.cpp
+    ../src/llm/lora_framework/adapter_blob_store.cpp
+    ../src/llm/lora_framework/adapter_merkle.cpp
     ../src/llm/lora_framework/lora_feedback_storage.cpp
     ../src/llm/lora_framework/lora_training_config.cpp
     ../src/llm/lora_framework/adalora_strategy_config.cpp
