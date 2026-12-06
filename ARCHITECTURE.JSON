@@ -38,8 +38,8 @@
     },
     {
       "name": "E2E_ADALORA_RAFT_SHARD_PLAN.md",
-      "sha256_prefix": "de49cec39c18442d",
-      "size_bytes": "140648",
+      "sha256_prefix": "a2177ba805ae912f",
+      "size_bytes": "141529",
       "type": "design"
     },
     {
@@ -871,19 +871,19 @@
     "governance_summary_preview": "# Developer LLM Wiki — Governance and Roadmap\nDatum: 2026-12-05\nStatus: Active\n## AI_WIKI_INTEGRATION_PLAYBOOK.md\n- Kategorie: governance_and_docs\n- Hash: `a6450150f1ccc21a`\n- Titel: AI Wiki Integration Playbook fuer ThemisDB\n- Auszug:",
     "module_api_count": 80,
     "source_count": 9619,
-    "wiki_generated_at": "2026-12-05T06:32:01+00:00",
-    "wiki_source_hash": "292d14a7c3504adba10ba85ed77638fb107c34a6893c3205104c23665d1bc7d2"
+    "wiki_generated_at": "2026-12-05T10:05:57+00:00",
+    "wiki_source_hash": "85beb341c72119a42310cf98cd845118ac2e7463093949377c1636bea4a00859"
   },
   "documentation_sources": [
     {
       "category": "governance",
       "path": "ARCHITECTURE.md",
-      "sha256_prefix": "2fe16b0ca3d5152e"
+      "sha256_prefix": "f026c19c1b2dc09e"
     },
     {
       "category": "governance",
       "path": "ROADMAP.md",
-      "sha256_prefix": "d32e2975837ac1d0"
+      "sha256_prefix": "23ac464633a9fe8e"
     },
     {
       "category": "governance",
@@ -2028,7 +2028,7 @@
     {
       "category": "docs",
       "path": "docs/architecture/transaction_coordinators.md",
-      "sha256_prefix": "7aaf77ae858e7a6d"
+      "sha256_prefix": "fd707223a1776c58"
     },
     {
       "category": "docs",
@@ -2658,7 +2658,7 @@
     {
       "category": "docs",
       "path": "docs/code_maturity_report.md",
-      "sha256_prefix": "590f3ff97361ff7f"
+      "sha256_prefix": "9630e2b5c29e0c6e"
     },
     {
       "category": "docs",
@@ -7176,7 +7176,7 @@
       "sha256_prefix": "25c1add109b01f99"
     }
   ],
-  "generated_at": "2026-12-05T06:50:22.349008+00:00",
+  "generated_at": "2026-12-05T17:18:49.014748+00:00",
   "generator": "tools/architecture-generator/generate_architecture.py",
   "modules": [
     {
@@ -9111,15 +9111,15 @@
   ],
   "schema_version": "2.0.0",
   "source_hashes": {
-    "ARCHITECTURE.md": "2fe16b0ca3d5152e",
+    "ARCHITECTURE.md": "f026c19c1b2dc09e",
     "FUTURE_ENHANCEMENTS.md": "04604948731bec24",
-    "ROADMAP.md": "d32e2975837ac1d0",
+    "ROADMAP.md": "23ac464633a9fe8e",
     "ai_context/ARCHITECTURE_CLASSIFICATION.md": "57a7f2182a1193c8",
     "ai_context/MODULES_AND_NAMESPACES.md": "b76a31687665bacf",
     "ai_context/api_contracts/": "52bae496e074cb23",
-    "ai_context/developer_llm_wiki/": "f6e5faecd8649df2",
-    "ai_working/": "f36d715f38a52acb",
-    "docs/": "c13704599276dab1"
+    "ai_context/developer_llm_wiki/": "60f66064eafebbca",
+    "ai_working/": "b131a54230d51faf",
+    "docs/": "1f1f246b70276bc1"
   },
   "statistics": {
     "ai_working_artifact_count": 49,
