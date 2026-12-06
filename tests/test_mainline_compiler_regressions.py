@@ -274,6 +274,32 @@ class MainlineCompilerConfigurationTests(unittest.TestCase):
         self.assertEqual(report["monitoring_api_routes"], report["monitoring_api_handler"])
 
 
+class ShardingWalTranslationUnitTests(unittest.TestCase):
+    def test_shared_wal_helpers_are_defined_at_namespace_scope(self) -> None:
+        source = (
+            REPO_ROOT / "src" / "sharding" / "wal_manager.cpp"
+        ).read_text(encoding="utf-8")
+        definitions = [
+            "[[nodiscard]] uint64_t fnv1a64(",
+            "void appendLittleEndian64(",
+            "[[nodiscard]] uint64_t decodeLittleEndian64(",
+            "[[nodiscard]] std::string encodeSharedManifest(",
+            "[[nodiscard]] bool decodeSharedManifest(",
+            "[[nodiscard]] std::string encodeSharedEnvelope(",
+        ]
+        positions = [source.index(definition) for definition in definitions]
+        self.assertEqual(
+            positions,
+            sorted(positions),
+            "shared WAL manifest helpers must precede the envelope function at namespace scope",
+        )
+        self.assertLess(
+            positions[-1],
+            source.index("} // namespace\n", positions[-1]),
+            "shared WAL helpers must remain in the file-local namespace",
+        )
+
+
 class MonitoringRouteTranslationUnitTests(unittest.TestCase):
     def test_license_response_bounds_single_expression_initializer_complexity(self) -> None:
         source = (REPO_ROOT / "src/server/monitoring_api_routes.cpp").read_text(encoding="utf-8")

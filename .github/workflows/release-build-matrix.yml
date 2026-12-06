@@ -519,15 +519,13 @@ jobs:
                       "printf '%s\\n' nightly > RELEASE_TYPE\n"
                       + entry["configure_command"]
                   )
-              # windows-latest Git Bash exposes `python` (setup-python) but not `python3`.
-              python_cmd = "python" if entry["id"].startswith("windows") else "python3"
               payload_gate = (
                   f'cmake --build "{entry["build_directory"]}" --target docs_database --config {build_type}\n'
                   f'cmake --install "{entry["build_directory"]}" --config {build_type} '
                   f'--prefix "{entry["build_directory"]}/runtime-payload" --component documentation\n'
                   f'cmake --install "{entry["build_directory"]}" --config {build_type} '
                   f'--prefix "{entry["build_directory"]}/runtime-payload" --component models\n'
-                  f'{python_cmd} scripts/release/validate_runtime_payload.py "{entry["build_directory"]}/runtime-payload"\n'
+                  f'python3 scripts/release/validate_runtime_payload.py "{entry["build_directory"]}/runtime-payload"\n'
               )
               shard_grpc_release_gate = ""
               if edition != "minimal":
@@ -547,7 +545,7 @@ jobs:
                   + entry["validation_command"]
               )
               entry["validation_command"] = entry["validation_command"].replace("${PACKAGE_GENERATORS}", generators_for(lane_os))
-              entry["validation_command"] += f'\n{python_cmd} scripts/release/validate_runtime_payload.py "${{PACKAGES_DIR}}" --packages'
+              entry["validation_command"] += '\npython3 scripts/release/validate_runtime_payload.py "${PACKAGES_DIR}" --packages'
               if entry["id"] == "windows-amd64":
                   entry["validation_command"] = entry["validation_command"].replace(
                       "set -euo pipefail\n",

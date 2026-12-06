@@ -1203,13 +1203,12 @@ jobs:
         shell: bash
         env:
           RELEASE_BUILD_MANIFEST: ${{ inputs.release_manifest_json }}
-          PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
         run: |
           set -euo pipefail
           rm -rf packages/_CPack_Packages
           identity_path="${RUNNER_TEMP}/release-build-identity.json"
           printf '%s\n' "$RELEASE_BUILD_MANIFEST" > "$identity_path"
-          "$PYTHON" "${GITHUB_WORKSPACE}/${THEMIS_CACHE_TOOLS_PREFIX}scripts/ci/release_build_artifact.py" \
+          python3 "${GITHUB_WORKSPACE}/${THEMIS_CACHE_TOOLS_PREFIX}scripts/ci/release_build_artifact.py" \
             create --packages-dir packages --identity-json "$identity_path"
 
       - name: Validate and summarize full CTest evidence

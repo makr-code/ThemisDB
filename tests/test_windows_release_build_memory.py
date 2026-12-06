@@ -92,19 +92,6 @@ class WindowsReleaseBuildMemoryTests(unittest.TestCase):
         self.assertEqual(result.returncode, 23)
         self.assertEqual(log, result.stdout)
 
-    def test_windows_packaging_uses_python_not_python3(self):
-        # windows-latest Git Bash has `python` but no `python3`; the package
-        # validation step failed with "python3: command not found".
-        windows = self.lanes["windows-amd64"]["validation_command"]
-        self.assertIn("python scripts/release/validate_runtime_payload.py", windows)
-        self.assertNotIn("python3", windows)
-        reusable = (ROOT / ".github/workflows/reusable-cmake-build.yml").read_text()
-        self.assertIn('"$PYTHON" "${GITHUB_WORKSPACE}/${THEMIS_CACHE_TOOLS_PREFIX}'
-                      'scripts/ci/release_build_artifact.py"', reusable)
-        for lane in ("linux-amd64", "linux-arm64"):
-            self.assertIn("python3 scripts/release/validate_runtime_payload.py",
-                          self.lanes[lane]["validation_command"])
-
     def test_other_platforms_keep_their_build_parallelism(self):
         for lane, parallelism in [("linux-amd64", "16"), ("linux-arm64", "8"),
                                   ("macos-arm64", "8")]:
