@@ -1258,7 +1258,7 @@ Decision: `audit/ADR_DIS-05_CANONICAL_2PC_COORDINATOR.md` selects `TwoPhaseCommi
     approved contract. Preserve 2PC, Raft and replication-specific validation.
     Do not place current independent managers in the same directory: current
     keys, sequences, replay assumptions and ownership are not multiplexed.
-    **2026-12-05 bounded participant/metadata pilot (source increment):**
+    **2026-12-06 bounded participant/metadata pilot:**
     `WALManagerSharedOwner` supplies one `WALStorage` owner for explicitly
     registered 2PC-participant or metadata streams. The exact codec/domain
     mapping is closed at both manifest recovery and manager construction. One
@@ -1289,8 +1289,9 @@ Decision: `audit/ADR_DIS-05_CANONICAL_2PC_COORDINATOR.md` selects `TwoPhaseCommi
     owner poison; writes and recovery-integrity queries fail closed.
     Existing participant-focused Windows builds and tests pass, including a
     two-stream process termination after acknowledged synchronous appends and
-    strict reopen. The new metadata increment has source-level focused tests
-    but no execution evidence in this change.
+    strict reopen. Windows Release focused tests for metadata recovery,
+    WAL domains, participants, 2PC and transaction process recovery passed
+    on 2026-12-06; this does not establish production wiring.
     Crashes during append/flush, rotation and power-loss evidence remain open.
   - **Phase 3 — recovery and migration:** design explicit offline,
     crash-resumable migration with source/target identity and integrity checks,

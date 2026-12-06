@@ -92,6 +92,7 @@ bool MetadataWAL::initialize(
         wal_config.segment_size = config_.segment_size;
         wal_config.sync_on_write = config_.sync_on_write;
         wal_config.write_buffer_size = config_.write_buffer_size;
+        wal_config.max_in_memory_entries = config_.max_in_memory_entries;
         wal_config.reject_incomplete_tail = true;
         wal_config.shared_owner = config_.shared_wal_owner;
         wal_config.shared_stream_id = config_.shared_wal_stream_id;

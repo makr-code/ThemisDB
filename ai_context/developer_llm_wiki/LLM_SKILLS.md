@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-17"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-06"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -143,6 +143,16 @@ directory is `/usr/etc/themisdb/agent_skills`; a compatibility copy is also
 installed under `/usr/bin/config/agent_skills`. Windows installs and ZIP
 packages carry it under `config/agent_skills` at the install/package root.
 These paths describe current packaging behavior, not a default registry root.
+
+## AutoML artifact inference skill
+
+The `automl-artifact-inference` skill is guidance for authorized, version-pinned
+read-only AQL inference. It requires independently established model-input
+compatibility: the current HTTP provider validates supplied numeric values,
+not feature-name completeness, and `AutoMLModel` fills missing inputs with zero
+before scaling. A successful prediction is not schema validation. The skill
+does not enforce this check or grant access; see the
+[query API](../../src/query/API.md).
 
 ## Native time series tool
 

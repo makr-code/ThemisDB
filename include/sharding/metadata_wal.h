@@ -179,6 +179,15 @@ struct MetadataWALConfig {
     size_t write_buffer_size = 64 * 1024;    // 64 KB
     /** @brief Flush stream on each write for stronger durability. */
     bool sync_on_write = true;
+    /**
+     * @brief Decoded WAL-entry serving-cache limit.
+     * @details Defaults to 10,000. This only bounds `readEntries()` serving;
+     *          complete physical startup replay remains enabled. Evicted
+     *          prefixes make `readEntries()` fail closed instead of returning a
+     *          suffix. A value of zero retains no entries; it does not mean
+     *          unlimited retention.
+     */
+    size_t max_in_memory_entries = 10'000;
     
     // Snapshot settings
     /** @brief Operation count threshold triggering snapshot recommendation. */

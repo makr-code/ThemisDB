@@ -63,6 +63,9 @@ namespace themis::sharding {
 
 struct WALEntry;
 class WALManagerSharedOwner;
+namespace detail {
+struct ParticipantWALSharedRecoveryState;
+}
 
 /** Versioned codec identity for 2PC participant shared-WAL records. */
 inline constexpr std::string_view kParticipant2PCSharedWALCodec =
@@ -132,6 +135,14 @@ struct WALManagerSharedConfig {
  * @note The exact supported codec/domain matrix is
  *       `themis.2pc-participant/v1` → `PARTICIPANT_2PC` and
  *       `themis.metadata/v1` → `METADATA`.
+ *       Participant and metadata payload fields are decoded with their
+ *       canonical consumer codec before append acknowledgement and again
+ *       during strict owner recovery. Participant streams additionally retain
+ *       bounded per-transaction recovery state, and use the same physical-order
+ *       transition rules as consumer replay. Candidate state is not published
+ *       until the physical append succeeds; rejected pre-I/O records therefore
+ *       leave the owner healthy. State storage is bounded by the configured
+ *       recovery record and byte limits and adds no complete payload copy.
  * @note Consumer recovery errors poison the entire physical owner, not only
  *       the failing stream: another consumer must not continue acknowledging
  *       work after a registered stream has invalid history.
@@ -216,6 +227,8 @@ private:
     std::string manifest_payload_;
     std::unordered_set<std::string> active_stream_consumers_;
     std::vector<std::tuple<uint32_t, uint64_t, std::string>> records_;
+    std::unique_ptr<detail::ParticipantWALSharedRecoveryState>
+        participant_recovery_;
     uint64_t physical_record_count_ = 0;
     uint64_t retained_payload_bytes_ = 0;
     bool append_blocked_ = false;

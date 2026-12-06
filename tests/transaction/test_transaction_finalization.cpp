@@ -296,8 +296,8 @@ TEST_F(TransactionWalFailureTest, CommitWalFailureIsNotReportedAsSuccess) {
         manager_->getCrashRecoveryManager()->getMetrics().total_aborts_logged,
         0u);
 
-    // Once storage cleanup has succeeded, a repeated rollback request remains
-    // unknown without another Rollback() attempt or any terminal publication.
+    // RocksDB has not confirmed cleanup; retries remain unresolved and publish
+    // no terminal outcome.
     EXPECT_EQ(manager_->rollbackTransactionOutcome(id),
               TransactionManager::RollbackOutcome::CleanupFailedOrUnknown);
     const auto competing_commit = manager_->commitTransaction(id);

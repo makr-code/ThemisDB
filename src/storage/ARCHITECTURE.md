@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-06"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -268,9 +268,12 @@ power-loss durability.
 `TransactionWrapper::get` similarly collapses NotFound and read errors;
 `getChecked` distinguishes them. The transaction wrapper also borrows its
 database: its destructor intentionally releases the underlying transaction
-without destroying it if the database is already closed. Correct shutdown
-ordering and wrapper lifetime remain important; this is not evidence that
-closing a database with live transactions is safe.
+without destroying it if the database is already closed. Manager-owned
+transactions release the wrapper after a confirmed terminal storage outcome;
+unresolved sessions retain it for cleanup retry. `HttpServer::stop()` defers
+query-resource/RocksDB shutdown while those sessions remain active. This
+protects that manager/server path, not arbitrary `TransactionWrapper` users;
+general close ordering with live transactions remains unestablished.
 
 The transaction wrapper now exposes `rollbackWithStatus()` so callers can
 distinguish a confirmed RocksDB rollback from inactive state or cleanup error;
@@ -278,13 +281,14 @@ the compatibility `rollback()` method intentionally discards that outcome.
 Local manager sessions publish rollback as successful only after that status is
 confirmed. A non-OK RocksDB rollback status leaves the wrapper in
 `RollbackPending`: ordinary operations are disabled and callers may retry
-rollback. A prepared-transaction WAL fault fixture is not currently established
-in this build, so the low-level retry remains source-confirmed but not runtime
-verified. Manager-owned sessions retain the rollback decision and permit a
-later retry. For an indeterminate commit, confirmed storage cleanup alone does
-not establish a rollback decision or authorize an ABORT record. Rollback
-retries now ask RocksDB to resume writes first; this
-change has not yet been rerun against the injected WAL error. Direct-value
+rollback. A prepared-transaction WAL fault fixture and a confirmed retry after
+that fault are not established. The live HTTP WAL-append fault case confirms
+that unconfirmed cleanup remains unknown with no abort publication; it does not
+prove that a later `Resume()`/`Rollback()` retry succeeds. Manager-owned
+sessions retain the unresolved decision and permit another cleanup attempt.
+For an indeterminate commit, confirmed storage cleanup alone does not establish
+a rollback decision or authorize an ABORT record. Rollback retries now ask
+RocksDB to resume writes first. Direct-value
 transactions from `TransactionManager::begin()` remain outside manager
 counter/recovery publication; see the [transaction roadmap](../transaction/ROADMAP.md).
 

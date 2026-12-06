@@ -138,6 +138,8 @@ MetadataShard::MetadataShard(
             } else {
                 wal_config.wal_directory = config_.data_dir + "/wal";
             }
+            wal_config.max_in_memory_entries =
+                config_.max_wal_in_memory_entries;
             wal_config.snapshot_interval = config_.snapshot_interval;
             wal_config.max_snapshots = config_.max_snapshots;
             

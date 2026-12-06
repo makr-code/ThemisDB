@@ -340,11 +340,17 @@ public:
      * A COMMIT record without commit_timestamp retains the existing unspecified
      * value 0. If present, the timestamp must be an integer in [1, INT64_MAX];
      * malformed values cause recovery to fail rather than being converted.
+     * Duplicate PREPARE records preserve historical consumer behavior: after
+     * validating the phase discriminator, fields redundant with the already
+     * stored transaction are not decoded again. Dedicated consumer replay and
+     * shared-owner admission/reopen use the same canonical state transition
+     * evaluator, so this tolerance is identical in both paths.
      *
      * @return Number of in-doubt transactions found.
-     * @throws std::exception when WAL reading, replay, or prepared lock
-     *         restoration fails, including absent lock callbacks; callers must
-     *         keep the participant unavailable until recovery succeeds.
+     * @throws std::runtime_error for malformed participant fields, invalid
+     *         transitions, or prepared lock restoration failures.
+     * @throws std::exception when lower-level WAL I/O fails; callers must keep
+     *         the participant unavailable until recovery succeeds.
      */
     size_t recoverFromWAL();
 

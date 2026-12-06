@@ -3,7 +3,7 @@ name: automl-artifact-inference
 description: Run bounded, read-only inference against an authorized immutable AutoML artifact version through the host's documented AQL contract.
 Author: ThemisDB Team
 Created: 2026-12-05
-Last Updated: 2026-12-05
+Last Updated: 2026-12-06
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -26,9 +26,12 @@ not register a query function or tool.
 
 1. Confirm the model identifier and immutable version with the caller. Never
    substitute a mutable alias or select a "latest" version.
-2. Verify the input collection and feature schema from authorized schema
-   evidence. Do not infer access from the skill or from a tenant value supplied
-   by the caller.
+2. Verify the input collection and the exact model version's required input
+   feature names from authorized, trustworthy evidence. Check that the selected
+   rows supply those features with the expected meaning and numeric types.
+   If this cannot be established, stop rather than infer compatibility from
+   a successful prediction. Do not infer access from the skill or from a tenant
+   value supplied by the caller.
 3. Use only `AUTOML_PREDICT(model_id, immutable_version,
    numeric_features_object)` inside a single-`FOR` AQL `LET` expression. Pass
    the explicit model identifier and exact version as string literals. Keep
@@ -40,9 +43,16 @@ not register a query function or tool.
 
 ## Failure handling
 
+The current model fills missing input features with zero before scaling and
+ignores extra feature names. The HTTP provider checks supplied values are
+finite numbers, but does not check the supplied names against the model's
+feature schema. An empty or mismatched feature object can therefore produce
+a prediction instead of a schema error. This skill cannot enforce schema
+compatibility; the host and caller must establish it independently.
+
 Stop and report the host's error if the inference contract is unavailable,
-authorization fails, the artifact is missing or tombstoned, the model version
-is incompatible with the input schema, or the query exceeds its limits. Do not
+authorization fails, the artifact is missing or tombstoned, incompatibility is
+detected, or the query exceeds its limits. Do not
 fall back to raw artifact reads, arbitrary AQL, another model version, or a
 write-capable path. Never expose payload bytes, credentials, or data outside
 the authorized collection scope.

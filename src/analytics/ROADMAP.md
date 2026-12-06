@@ -238,7 +238,14 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   numeric_features)` AQL slice, inert Skill guidance, and BaseEntity-backed
   compare-and-swap alias promotion/resolution were added on 2026-12-05. These
   slices do not provide authoritative dataset lineage or automatic in-memory
-  serving activation; AQL remains read-only. A bounded HTTP adapter now
+  serving activation; AQL remains read-only. The Skill now warns that missing
+  input features become zero before scaling and requires independent
+  model-version schema evidence; this is guidance, not runtime schema
+  enforcement. The HTTP inference provider does not check feature-name
+  completeness against the model. Runtime schema enforcement remains open:
+  define a version-bound input contract and test missing, extra and invalid
+  features before treating a successful prediction as compatibility evidence.
+  A bounded HTTP adapter now
   exposes list/read/immutable-put/tombstone at `/api/v1/ml/artifacts`. It
   derives tenant identity from the authorized token result, requires
   `analytics:artifacts:read` / `analytics:artifacts:write`, ignores

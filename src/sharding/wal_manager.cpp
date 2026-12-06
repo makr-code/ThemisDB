@@ -10,6 +10,7 @@
 
 #include "sharding/wal_manager.h"
 #include "sharding/metadata_wal.h"
+#include "sharding/participant_wal_codec.h"
 #include "storage/wal_storage.h"
 #include "utils/logger.h"
 
@@ -28,6 +29,20 @@
 #endif
 
 namespace themis::sharding {
+
+namespace detail {
+
+struct ParticipantWALSharedRecoveryState {
+    using StreamState =
+        std::unordered_map<std::string, ParticipantWALRecoveryState>;
+
+    explicit ParticipantWALSharedRecoveryState(size_t stream_count)
+        : streams(stream_count) {}
+
+    std::vector<StreamState> streams;
+};
+
+} // namespace detail
 
 namespace {
 
@@ -380,7 +395,10 @@ void validateSharedCodecPayload(
 
 WALManagerSharedOwner::WALManagerSharedOwner(
     const WALManagerSharedConfig& config)
-    : config_(config) {
+    : config_(config),
+      participant_recovery_(
+          std::make_unique<detail::ParticipantWALSharedRecoveryState>(
+              config.streams.size())) {
     if (config_.wal_directory.empty()) {
         throw std::invalid_argument(
             "shared WAL owner requires a non-empty wal_directory");
@@ -597,8 +615,28 @@ Result<std::shared_ptr<WALManagerSharedOwner>> WALManagerSharedOwner::open(
                     const auto decoded = WALEntry::deserialize(
                         payload,
                         sharedDomainForCodec(envelope.codec_id));
-                    validateSharedCodecPayload(
-                        decoded, envelope.codec_id);
+                    if (envelope.codec_id ==
+                        kParticipant2PCSharedWALCodec) {
+                        auto& stream_state =
+                            owner->participant_recovery_->streams.at(
+                                stream_index->second);
+                        const auto existing =
+                            stream_state.find(decoded.transaction_id);
+                        const auto transition =
+                            evaluateParticipantWALTransition(
+                                decoded, envelope.shard_id,
+                                existing == stream_state.end()
+                                    ? nullptr
+                                    : &existing->second);
+                        if (!transition.ignored) {
+                            stream_state.insert_or_assign(
+                                decoded.transaction_id,
+                                *transition.state);
+                        }
+                    } else {
+                        validateSharedCodecPayload(
+                            decoded, envelope.codec_id);
+                    }
                     if (decoded.lsn.segment != 1 ||
                         decoded.lsn.offset != entry.sequence) {
                         recovery_error =
@@ -837,8 +875,24 @@ WALManagerSharedOwner::append(const std::string& stream_id,
     entry_copy.timestamp = timestamp;
     const uint64_t predicted_sequence = storage_->lastSequence() + 1;
     entry_copy.lsn = LSN(1, predicted_sequence);
+    std::optional<ParticipantWALTransition> participant_transition;
     try {
-        validateSharedCodecPayload(entry_copy, registered.codec_id);
+        if (registered.codec_id ==
+            kParticipant2PCSharedWALCodec) {
+            auto& stream_state =
+                participant_recovery_->streams.at(
+                    registered_index->second);
+            const auto existing =
+                stream_state.find(entry_copy.transaction_id);
+            participant_transition =
+                evaluateParticipantWALTransition(
+                    entry_copy, registered.shard_id,
+                    existing == stream_state.end()
+                        ? nullptr
+                        : &existing->second);
+        } else {
+            validateSharedCodecPayload(entry_copy, registered.codec_id);
+        }
     } catch (const std::exception& error) {
         return Err<uint64_t>(
             errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
@@ -909,6 +963,16 @@ WALManagerSharedOwner::append(const std::string& stream_id,
             stream_indices_.at(stream_id), *result,
             std::string(reinterpret_cast<const char*>(payload.data()),
                         payload.size()));
+        if (registered.codec_id ==
+                kParticipant2PCSharedWALCodec &&
+            participant_transition.has_value() &&
+            !participant_transition->ignored) {
+            participant_recovery_->streams.at(
+                registered_index->second)
+                .insert_or_assign(
+                    entry_copy.transaction_id,
+                    *participant_transition->state);
+        }
         ++physical_record_count_;
         retained_payload_bytes_ += payload.size();
         entry_copy.lsn = LSN(1, *result);

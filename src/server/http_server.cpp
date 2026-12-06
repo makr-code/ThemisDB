@@ -381,12 +381,15 @@ struct HttpServer::RagResourceLifetimeState
         shutdown_requested = true;
     }
 
-    void shutdownWhenIdle() {
+    void shutdownWhenIdle(bool allow_shutdown) {
         std::shared_ptr<VectorIndexManager> vector_index_to_shutdown;
         std::shared_ptr<RocksDBWrapper> storage_to_close;
         {
             std::lock_guard<std::mutex> lock(mutex);
             shutdown_requested = true;
+            if (!allow_shutdown) {
+                return;
+            }
             shutdown_ready = true;
             if (active_users != 0 || shutdown_started) {
                 return;
@@ -3078,8 +3081,18 @@ void HttpServer::stop() {
     }
 #endif
 
+    const uint64_t active_transactions = tx_manager_
+        ? tx_manager_->getStats().active_count
+        : 0;
+    if (active_transactions != 0) {
+        THEMIS_WARN(
+            "Deferring query-resource and RocksDB shutdown while {} transaction "
+            "session(s) remain active; the storage owner must close them after "
+            "transaction cleanup",
+            active_transactions);
+    }
     if (rag_resource_lifetime_state_) {
-        rag_resource_lifetime_state_->shutdownWhenIdle();
+        rag_resource_lifetime_state_->shutdownWhenIdle(active_transactions == 0);
     }
 
     // Stop io_context

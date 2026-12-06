@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-06"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -345,6 +345,13 @@ proven host composition and durable audit recovery.
   terminal race/cleanup behavior, and live HTTP rollback; they do not replace
   WAL stream-fault, fsync-failure, recovery partial-undo, or independent
   process-reopen evidence for the helper log.
+  Updated verification on 2026-12-06: CTest targets
+  `TransactionFinalizationFocusedTests` and
+  `test_api_integration_server_FocusedTests` passed 2/2 (14 finalization tests
+  and four selected live HTTP tests). The HTTP WAL-append fault test confirms
+  unconfirmed cleanup remains unknown with the session active and no abort
+  counter/record; it does not prove confirmed cleanup after an indeterminate
+  commit or deterministic failure of the RocksDB rollback operation.
   Existing SAGA compensation still runs after an indeterminate commit, even
   though the commit may have persisted; its side-effect semantics need review.
   Recovery-record publication is best effort: the helper warns and returns

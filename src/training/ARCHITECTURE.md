@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-05"
+Last Updated: "2026-12-06"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -53,11 +53,16 @@ The training module composes auto-labeling and enrichment behavior, LoRA/AdaLoRA
   caller authorization are separate integration responsibilities.
 - **Target:** preserve source adapters and typed composition, rather than a
   universal trainer base; [roadmap](ROADMAP.md) tracks source authorization,
-  artifact trust, recovery and representative model-backed measurements.
+  artifact trust, recovery and representative model-backed measurements. The
+  proposed LoRETTA/SuperLoRA/TRAC and GaLore work shares job identity,
+  provenance, admission and distribution contracts but keeps adapter-runtime
+  activation distinct from full-model promotion; none of those method paths is
+  currently implemented or validated.
 
-The 2026-11-30 developer-wiki inventory is an incremental snapshot and has not
-been verified against this dirty worktree. It is navigation context only; the
-source files and module contracts linked below determine the current behavior.
+The [developer-wiki status](../../ai_context/developer_llm_wiki/WIKI_STATUS.json)
+was full-synced on 2026-12-06 and includes this proposal. It remains navigation
+context only; source files and module contracts linked below determine current
+behavior.
 
 ## Komponenten
 

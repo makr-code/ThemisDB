@@ -539,11 +539,12 @@ TEST_F(MetadataWALTest, BoundedReadsRejectEvictionWhileShardReplaysFullWAL) {
     config.wal_directory = test_dir_ + "/wal";
     config.snapshot_directory = test_dir_ + "/snapshots";
 
-    constexpr size_t kDefaultServingCacheEntries = 10000;
+    constexpr size_t kServingCacheEntries = 4;
+    config.max_in_memory_entries = kServingCacheEntries;
     {
         MetadataWAL wal(config);
         ASSERT_TRUE(wal.initialize());
-        for (size_t index = 0; index <= kDefaultServingCacheEntries; ++index) {
+        for (size_t index = 0; index <= kServingCacheEntries; ++index) {
             const LSN lsn = wal.logPut(
                 MetadataPartitionKey::SCHEMA,
                 "key-" + std::to_string(index),
@@ -576,6 +577,7 @@ TEST_F(MetadataWALTest, BoundedReadsRejectEvictionWhileShardReplaysFullWAL) {
     shard_config.enable_persistence = true;
     shard_config.enforce_strong_consistency = false;
     shard_config.data_dir = test_dir_;
+    shard_config.max_wal_in_memory_entries = kServingCacheEntries;
     MetadataShard shard(shard_config, nullptr);
     ASSERT_TRUE(shard.initialize());
     ASSERT_TRUE(shard.start());
@@ -586,9 +588,10 @@ TEST_F(MetadataWALTest, BoundedReadsRejectEvictionWhileShardReplaysFullWAL) {
     ASSERT_TRUE(updated.has_value());
     EXPECT_EQ(updated->value["index"], 99999);
     EXPECT_FALSE(shard.get(MetadataPartitionKey::SCHEMA, "key-1").has_value());
-    const auto newest = shard.get(MetadataPartitionKey::SCHEMA, "key-10000");
+    const auto newest =
+        shard.get(MetadataPartitionKey::SCHEMA, "key-4");
     ASSERT_TRUE(newest.has_value());
-    EXPECT_EQ(newest->value["index"], 10000);
+    EXPECT_EQ(newest->value["index"], 4);
 }
 
 TEST_F(MetadataWALTest,
@@ -675,10 +678,11 @@ TEST_F(MetadataWALTest,
     config.shared_wal_owner = owner;
     config.shared_wal_stream_id = "metadata/a";
     config.shard_id = "metadata-shard-a";
+    config.max_in_memory_entries = 4;
     {
         MetadataWAL wal(config);
         ASSERT_TRUE(wal.initialize());
-        for (size_t index = 0; index <= 10000; ++index) {
+        for (size_t index = 0; index < 5; ++index) {
             (void)wal.logPut(
                 MetadataPartitionKey::SCHEMA,
                 "key-" + std::to_string(index),
@@ -704,7 +708,7 @@ TEST_F(MetadataWALTest,
             }
             ++replayed;
         }));
-    EXPECT_EQ(replayed, 10001u);
+    EXPECT_EQ(replayed, 5u);
     EXPECT_EQ(first_replayed, LSN(1, 3));
     EXPECT_THROW(reopened.readEntries(LSN(0, 0)), std::runtime_error);
 }
@@ -1386,14 +1390,27 @@ TEST_F(MetadataWALTest, PlausibleSnapshotCannotCoverEvictedWALPrefix) {
     MetadataWALConfig wal_config;
     wal_config.wal_directory = test_dir_ + "/wal";
     wal_config.snapshot_directory = test_dir_ + "/snapshots";
+    wal_config.max_in_memory_entries = 4;
     {
         MetadataWAL wal(wal_config);
         ASSERT_TRUE(wal.initialize());
-        for (size_t i = 0; i < 10001; ++i) {
+        for (size_t i = 0; i < 5; ++i) {
             wal.logPut(MetadataPartitionKey::SCHEMA, "key",
                        {{"value", i}}, 1);
         }
         wal.flush();
+    }
+
+    {
+        size_t replayed = 0;
+        MetadataWAL reopened(wal_config);
+        ASSERT_TRUE(reopened.initialize(
+            [&replayed](const MetadataWALEntry&) { ++replayed; }));
+        EXPECT_EQ(replayed, 5u);
+        EXPECT_THROW(reopened.readEntries(LSN(0, 0)), std::runtime_error);
+        const auto retained = reopened.readEntries(LSN(1, 2));
+        ASSERT_FALSE(retained.empty());
+        EXPECT_EQ(retained.front().lsn, LSN(1, 2));
     }
 
     MetadataEntry entry;
@@ -1406,9 +1423,11 @@ TEST_F(MetadataWALTest, PlausibleSnapshotCannotCoverEvictedWALPrefix) {
     std::map<MetadataPartitionKey, std::map<std::string, MetadataEntry>> state;
     state[MetadataPartitionKey::SCHEMA][entry.key] = entry;
     MetadataSnapshotManager snapshots(wal_config.snapshot_directory, 10);
-    ASSERT_TRUE(snapshots.createSnapshot("test_shard_0", LSN(1, 10000), state));
+    ASSERT_TRUE(snapshots.createSnapshot("test_shard_0", LSN(1, 4), state));
 
-    MetadataShard shard(persistentShardConfig(test_dir_), nullptr);
+    auto shard_config = persistentShardConfig(test_dir_);
+    shard_config.max_wal_in_memory_entries = 4;
+    MetadataShard shard(shard_config, nullptr);
     EXPECT_FALSE(shard.initialize());
     EXPECT_FALSE(shard.start());
     EXPECT_THROW(shard.get(MetadataPartitionKey::SCHEMA, "key"),

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-05"
+Last Updated: "2026-12-06"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -75,6 +75,20 @@ append/flush is not a 2PC quorum acknowledgement and does not imply DB apply.
 At most one `WALManager` consumer can lease a registered stream at a time;
 duplicate consumer construction fails closed. Arbitrary codecs are not
 interpreted.
+Participant records are decoded and state-validated in physical stream order
+before shared append acknowledgement and during strict owner reopen. The
+owner and dedicated consumer use the same canonical transition evaluator:
+`COMMIT_INTENT` requires matching PREPARE state, identity and immutable
+timestamp; terminal coordinator/timestamp conflicts fail closed; and terminal
+historical records without PREPARE remain accepted. Duplicate PREPARE retains
+the historical consumer contract: after the phase discriminator is checked,
+redundant fields are ignored. A shared-owner transition candidate is not
+published before I/O, so a semantic rejection leaves the owner healthy;
+failures after possible I/O still poison the whole owner until strict reopen.
+Per-stream state is bounded by the owner's configured physical recovery limits
+and stores only transaction identities/recovery fields, not another WAL-history
+copy. Legacy COMMIT records may omit a timestamp and CHECKPOINT remains
+payload-neutral.
 Changing the shard assignment of an existing or empty stream fails strict
 recovery; a consumer cannot adopt another shard's committed history.
 The manifest is a single frame, bounded by `max_manifest_bytes`, and counts as
@@ -124,6 +138,11 @@ bounded per-stream serving cache is evicted. Global LSN gaps assigned to other
 streams are valid. `hasCompleteRecoveryReplay()` reports physical replay and
 owner health; `readCompleteHistory()`/metadata raw-history reads additionally
 require complete retained serving history and fail after eviction.
+`MetadataWALConfig::max_in_memory_entries` and
+`MetadataShardConfig::max_wal_in_memory_entries` configure only this decoded
+serving cache; both default to 10,000. Zero retains no entries and does not
+mean unlimited retention. Full physical startup replay remains unchanged, but
+`MetadataWAL::readEntries()` fails closed when the requested prefix was evicted.
 `MetadataWAL::readEntries()` uses the inclusive start contract: a request for
 the oldest retained LSN succeeds, while any request preceding it fails rather
 than silently returning a suffix. Physical segment rotation does not change

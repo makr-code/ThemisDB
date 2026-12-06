@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include "sharding/two_phase_commit_participant.h"
+#include "sharding/participant_wal_codec.h"
 #include "sharding/wal_manager.h"
 
 #include <algorithm>
@@ -444,6 +445,44 @@ void persistCommit(const std::string& directory,
     ASSERT_TRUE(wal.flushDurable());
 }
 
+void appendLittleEndian16(std::string& output, uint16_t value) {
+    for (int shift = 0; shift < 16; shift += 8) {
+        output.push_back(static_cast<char>((value >> shift) & 0xff));
+    }
+}
+
+void appendLittleEndian32(std::string& output, uint32_t value) {
+    for (int shift = 0; shift < 32; shift += 8) {
+        output.push_back(static_cast<char>((value >> shift) & 0xff));
+    }
+}
+
+std::string encodeParticipantSharedEnvelope(
+    std::string_view stream_id,
+    std::string_view shard_id,
+    const std::vector<uint8_t>& payload) {
+    constexpr uint32_t kSharedEnvelopeMagic = 0x454c5754;
+    constexpr uint16_t kSharedEnvelopeVersion = 2;
+    const auto codec_id = kParticipant2PCSharedWALCodec;
+    std::string envelope;
+    appendLittleEndian32(envelope, kSharedEnvelopeMagic);
+    appendLittleEndian16(envelope, kSharedEnvelopeVersion);
+    appendLittleEndian16(envelope, 0);
+    appendLittleEndian32(
+        envelope, static_cast<uint32_t>(stream_id.size()));
+    appendLittleEndian32(
+        envelope, static_cast<uint32_t>(codec_id.size()));
+    appendLittleEndian32(
+        envelope, static_cast<uint32_t>(shard_id.size()));
+    appendLittleEndian32(
+        envelope, static_cast<uint32_t>(payload.size()));
+    envelope.append(stream_id);
+    envelope.append(codec_id);
+    envelope.append(shard_id);
+    envelope.append(payload.begin(), payload.end());
+    return envelope;
+}
+
 void persistPrepare(const std::string& directory) {
     WALManagerConfig config;
     config.wal_directory = directory;
@@ -520,6 +559,391 @@ TEST(TwoPhaseCommitParticipantWalTimestampTest,
                  std::runtime_error);
     EXPECT_NO_THROW(WALEntry::deserialize(
         serialized, WALTypeDomain::PARTICIPANT_2PC));
+}
+
+TEST(TwoPhaseCommitParticipantWalTimestampTest,
+     SharedParticipantRejectsMalformedCoordinatorBeforePhysicalAppend) {
+    TemporaryWal directory;
+    WALManagerSharedConfig shared_config;
+    shared_config.wal_directory = directory.path();
+    shared_config.streams = {
+        {"participant/a",
+         std::string(kParticipant2PCSharedWALCodec), "shard-a"}
+    };
+    auto owner_result = WALManagerSharedOwner::open(shared_config);
+    ASSERT_TRUE(owner_result) << owner_result.error().context();
+    auto owner = std::move(*owner_result);
+
+    WALManagerConfig manager_config;
+    manager_config.shared_owner = owner;
+    manager_config.shared_stream_id = "participant/a";
+    manager_config.shared_codec_id =
+        std::string(kParticipant2PCSharedWALCodec);
+    manager_config.shared_shard_id = "shard-a";
+    WALManager manager(
+        manager_config, WALTypeDomain::PARTICIPANT_2PC);
+
+    WALEntry malformed;
+    malformed.type = WALEntryType::PREPARE_TX;
+    malformed.transaction_id = "malformed-coordinator";
+    malformed.data = {
+        {"coordinator_shard", 17},
+        {"shard_id", "shard-a"},
+        {"vote", true},
+        {"operations", nlohmann::json::array()}
+    };
+    EXPECT_THROW(
+        (void)decodeParticipantWALEntry(malformed),
+        std::runtime_error);
+    EXPECT_THROW(manager.append(malformed), std::runtime_error);
+    EXPECT_EQ(owner->lastSequence(), 1u);
+    EXPECT_TRUE(manager.hasCompleteRecoveryReplay());
+
+    WALEntry compatible;
+    compatible.type = WALEntryType::COMMIT_TX;
+    compatible.transaction_id = "owner-still-healthy";
+    compatible.data = nlohmann::json::object();
+    EXPECT_EQ(manager.append(compatible), LSN(1, 2));
+    EXPECT_EQ(owner->lastSequence(), 2u);
+    EXPECT_TRUE(manager.flushDurable());
+}
+
+TEST(TwoPhaseCommitParticipantWalTimestampTest,
+     SharedParticipantStateRejectsInvalidTransitionsBeforePhysicalAppend) {
+    TemporaryWal directory;
+    WALManagerSharedConfig shared_config;
+    shared_config.wal_directory = directory.path();
+    shared_config.streams = {
+        {"participant/a",
+         std::string(kParticipant2PCSharedWALCodec), "shard-a"}
+    };
+    auto owner_result = WALManagerSharedOwner::open(shared_config);
+    ASSERT_TRUE(owner_result) << owner_result.error().context();
+    auto owner = std::move(*owner_result);
+
+    WALManagerConfig manager_config;
+    manager_config.shared_owner = owner;
+    manager_config.shared_stream_id = "participant/a";
+    manager_config.shared_codec_id =
+        std::string(kParticipant2PCSharedWALCodec);
+    manager_config.shared_shard_id = "shard-a";
+    WALManager manager(
+        manager_config, WALTypeDomain::PARTICIPANT_2PC);
+
+    WALEntry entry;
+    entry.transaction_id = "stateful";
+    entry.type = WALEntryType::COMMIT_INTENT;
+    entry.data = {
+        {"coordinator_shard", "coord-a"},
+        {"shard_id", "shard-a"},
+        {"commit_timestamp", 123}
+    };
+    EXPECT_THROW(manager.append(entry), std::runtime_error);
+    EXPECT_EQ(owner->lastSequence(), 1u);
+    EXPECT_TRUE(manager.hasCompleteRecoveryReplay());
+
+    entry.type = WALEntryType::PREPARE_TX;
+    entry.data = {
+        {"coordinator_shard", "coord-a"},
+        {"shard_id", "shard-a"},
+        {"vote", true},
+        {"operations", nlohmann::json::array()}
+    };
+    EXPECT_EQ(manager.append(entry), LSN(1, 2));
+
+    entry.type = WALEntryType::COMMIT_INTENT;
+    entry.data = {
+        {"coordinator_shard", "coord-a"},
+        {"shard_id", "shard-a"},
+        {"commit_timestamp", 123}
+    };
+    EXPECT_EQ(manager.append(entry), LSN(1, 3));
+
+    entry.data["commit_timestamp"] = 456;
+    EXPECT_THROW(manager.append(entry), std::runtime_error);
+    EXPECT_EQ(owner->lastSequence(), 3u);
+    EXPECT_TRUE(manager.hasCompleteRecoveryReplay());
+
+    entry.type = WALEntryType::COMMIT_TX;
+    entry.data = {
+        {"coordinator_shard", "coord-a"},
+        {"shard_id", "shard-a"},
+        {"commit_timestamp", 123}
+    };
+    EXPECT_EQ(manager.append(entry), LSN(1, 4));
+
+    entry.type = WALEntryType::ABORT_TX;
+    entry.data = {
+        {"coordinator_shard", "coord-a"},
+        {"shard_id", "shard-a"}
+    };
+    EXPECT_THROW(manager.append(entry), std::runtime_error);
+    EXPECT_EQ(owner->lastSequence(), 4u);
+    EXPECT_TRUE(manager.hasCompleteRecoveryReplay());
+    EXPECT_TRUE(manager.flushDurable());
+}
+
+TEST(TwoPhaseCommitParticipantWalTimestampTest,
+     ConsumerPreservesHistoricalMalformedDuplicatePrepareTolerance) {
+    TemporaryWal directory;
+    {
+        WALManagerConfig wal_config;
+        wal_config.wal_directory = directory.path();
+        wal_config.sync_on_write = true;
+        WALManager wal(
+            wal_config, WALTypeDomain::PARTICIPANT_2PC);
+
+        WALEntry prepare;
+        prepare.type = WALEntryType::PREPARE_TX;
+        prepare.transaction_id = "duplicate-prepare";
+        prepare.data = {{"vote", false}};
+        ASSERT_GT(wal.append(prepare).offset, 0u);
+
+        WALEntry malformed_duplicate = prepare;
+        malformed_duplicate.data = {
+            {"coordinator_shard", 17},
+            {"vote", 1},
+            {"operations", 42},
+            {"fencing_token", 5}
+        };
+        ASSERT_GT(wal.append(malformed_duplicate).offset, 0u);
+        ASSERT_TRUE(wal.flushDurable());
+    }
+
+    TwoPhaseCommitParticipant::Config participant_config;
+    participant_config.wal_directory = directory.path();
+    EXPECT_NO_THROW({
+        TwoPhaseCommitParticipant participant(
+            "shard-a", participant_config);
+        EXPECT_EQ(
+            participant.getTransactionState("duplicate-prepare"),
+            ParticipantTxnState::ABORTED);
+    });
+}
+
+TEST(TwoPhaseCommitParticipantWalTimestampTest,
+     SharedParticipantOwnerRejectsRawFramedMalformedCoordinatorOnReopen) {
+    TemporaryWal directory;
+    WALManagerSharedConfig shared_config;
+    shared_config.wal_directory = directory.path();
+    shared_config.streams = {
+        {"participant/a",
+         std::string(kParticipant2PCSharedWALCodec), "shard-a"}
+    };
+    {
+        auto owner = WALManagerSharedOwner::open(shared_config);
+        ASSERT_TRUE(owner) << owner.error().context();
+    }
+
+    WALEntry malformed;
+    malformed.type = WALEntryType::PREPARE_TX;
+    malformed.lsn = LSN(1, 2);
+    malformed.timestamp = 1;
+    malformed.transaction_id = "raw-malformed-coordinator";
+    malformed.data = {{"coordinator_shard", false}};
+    const auto payload = malformed.serialize();
+    const auto envelope = encodeParticipantSharedEnvelope(
+        "participant/a", "shard-a", payload);
+
+    themis::WALStorage::Config raw_config;
+    raw_config.dir = directory.path();
+    raw_config.fsync_on_write = true;
+    raw_config.reject_incomplete_tail = true;
+    raw_config.max_value_bytes = 1024 * 1024;
+    raw_config.max_key_bytes = 4096;
+    auto raw = themis::WALStorage::open(raw_config);
+    ASSERT_TRUE(raw) << raw.error().context();
+    const auto sequence = (*raw)->appendPut(
+        "themis.shared_wal.entry.v2", envelope);
+    ASSERT_TRUE(sequence);
+    EXPECT_EQ(*sequence, 2u);
+    ASSERT_TRUE((*raw)->flush());
+    raw->reset();
+
+    const auto reopened = WALManagerSharedOwner::open(shared_config);
+    EXPECT_FALSE(reopened);
+    if (!reopened) {
+        EXPECT_NE(
+            reopened.error().context().find("shared WAL codec rejected record"),
+            std::string::npos);
+    }
+}
+
+TEST(TwoPhaseCommitParticipantWalTimestampTest,
+     SharedParticipantOwnerRejectsOrphanCommitIntentOnReopen) {
+    TemporaryWal directory;
+    WALManagerSharedConfig shared_config;
+    shared_config.wal_directory = directory.path();
+    shared_config.streams = {
+        {"participant/a",
+         std::string(kParticipant2PCSharedWALCodec), "shard-a"}
+    };
+    {
+        auto owner = WALManagerSharedOwner::open(shared_config);
+        ASSERT_TRUE(owner) << owner.error().context();
+    }
+
+    WALEntry orphan_intent;
+    orphan_intent.type = WALEntryType::COMMIT_INTENT;
+    orphan_intent.lsn = LSN(1, 2);
+    orphan_intent.timestamp = 1;
+    orphan_intent.transaction_id = "raw-orphan-intent";
+    orphan_intent.data = {
+        {"coordinator_shard", "coord-a"},
+        {"shard_id", "shard-a"},
+        {"commit_timestamp", 123}
+    };
+    const auto envelope = encodeParticipantSharedEnvelope(
+        "participant/a", "shard-a", orphan_intent.serialize());
+
+    themis::WALStorage::Config raw_config;
+    raw_config.dir = directory.path();
+    raw_config.fsync_on_write = true;
+    raw_config.reject_incomplete_tail = true;
+    raw_config.max_value_bytes = 1024 * 1024;
+    raw_config.max_key_bytes = 4096;
+    auto raw = themis::WALStorage::open(raw_config);
+    ASSERT_TRUE(raw) << raw.error().context();
+    const auto sequence = (*raw)->appendPut(
+        "themis.shared_wal.entry.v2", envelope);
+    ASSERT_TRUE(sequence);
+    EXPECT_EQ(*sequence, 2u);
+    ASSERT_TRUE((*raw)->flush());
+    raw->reset();
+
+    const auto reopened = WALManagerSharedOwner::open(shared_config);
+    EXPECT_FALSE(reopened);
+    if (!reopened) {
+        EXPECT_NE(
+            reopened.error().context().find(
+                "COMMIT intent has no matching PREPARE"),
+            std::string::npos);
+    }
+}
+
+TEST(TwoPhaseCommitParticipantWalTimestampTest,
+     SharedParticipantOwnerRejectsConflictingIntentOnReopen) {
+    TemporaryWal directory;
+    WALManagerSharedConfig shared_config;
+    shared_config.wal_directory = directory.path();
+    shared_config.streams = {
+        {"participant/a",
+         std::string(kParticipant2PCSharedWALCodec), "shard-a"}
+    };
+    {
+        auto owner = WALManagerSharedOwner::open(shared_config);
+        ASSERT_TRUE(owner) << owner.error().context();
+    }
+
+    themis::WALStorage::Config raw_config;
+    raw_config.dir = directory.path();
+    raw_config.fsync_on_write = true;
+    raw_config.reject_incomplete_tail = true;
+    raw_config.max_value_bytes = 1024 * 1024;
+    raw_config.max_key_bytes = 4096;
+    auto raw = themis::WALStorage::open(raw_config);
+    ASSERT_TRUE(raw) << raw.error().context();
+
+    WALEntry entry;
+    entry.transaction_id = "raw-conflicting-intent";
+    entry.timestamp = 1;
+    entry.type = WALEntryType::PREPARE_TX;
+    entry.data = {
+        {"coordinator_shard", "coord-a"},
+        {"shard_id", "shard-a"},
+        {"vote", true},
+        {"operations", nlohmann::json::array()}
+    };
+    uint64_t expected_sequence = 1;
+    const auto append_raw = [&]() {
+        entry.lsn = LSN(1, ++expected_sequence);
+        const auto envelope = encodeParticipantSharedEnvelope(
+            "participant/a", "shard-a", entry.serialize());
+        const auto sequence = (*raw)->appendPut(
+            "themis.shared_wal.entry.v2", envelope);
+        ASSERT_TRUE(sequence);
+        EXPECT_EQ(*sequence, expected_sequence);
+    };
+    append_raw();
+    entry.type = WALEntryType::COMMIT_INTENT;
+    entry.data = {
+        {"coordinator_shard", "coord-a"},
+        {"shard_id", "shard-a"},
+        {"commit_timestamp", 123}
+    };
+    append_raw();
+    entry.data["commit_timestamp"] = 456;
+    append_raw();
+    ASSERT_TRUE((*raw)->flush());
+    raw->reset();
+
+    const auto reopened = WALManagerSharedOwner::open(shared_config);
+    EXPECT_FALSE(reopened);
+    if (!reopened) {
+        EXPECT_NE(
+            reopened.error().context().find(
+                "COMMIT intent conflicts for raw-conflicting-intent"),
+            std::string::npos);
+    }
+}
+
+TEST(TwoPhaseCommitParticipantWalTimestampTest,
+     SharedParticipantCodecPreservesCompatibleHistoricalRecordForms) {
+    TemporaryWal directory;
+    WALManagerSharedConfig shared_config;
+    shared_config.wal_directory = directory.path();
+    shared_config.streams = {
+        {"participant/a",
+         std::string(kParticipant2PCSharedWALCodec), "shard-a"}
+    };
+    {
+        auto owner_result = WALManagerSharedOwner::open(shared_config);
+        ASSERT_TRUE(owner_result) << owner_result.error().context();
+        WALManagerConfig manager_config;
+        manager_config.shared_owner = std::move(*owner_result);
+        manager_config.shared_stream_id = "participant/a";
+        manager_config.shared_codec_id =
+            std::string(kParticipant2PCSharedWALCodec);
+        manager_config.shared_shard_id = "shard-a";
+        WALManager manager(
+            manager_config, WALTypeDomain::PARTICIPANT_2PC);
+
+        WALEntry entry;
+        entry.type = WALEntryType::COMMIT_TX;
+        entry.transaction_id = "legacy-commit-without-timestamp";
+        entry.data = nlohmann::json::object();
+        EXPECT_EQ(manager.append(entry), LSN(1, 2));
+
+        entry.type = WALEntryType::ABORT_TX;
+        entry.transaction_id = "historical-orphan-terminal";
+        entry.data = nlohmann::json::object();
+        EXPECT_EQ(manager.append(entry), LSN(1, 3));
+
+        entry.type = WALEntryType::PREPARE_TX;
+        entry.transaction_id = "historical-negative-vote";
+        entry.data = {
+            {"vote", false},
+            {"fencing_token", "historical-non-object-is-ignored"}};
+        EXPECT_EQ(manager.append(entry), LSN(1, 4));
+
+        entry.data = {
+            {"coordinator_shard", 17},
+            {"vote", 1},
+            {"operations", 42},
+            {"fencing_token", 5}};
+        EXPECT_EQ(manager.append(entry), LSN(1, 5));
+
+        entry.type = WALEntryType::CHECKPOINT;
+        entry.transaction_id.clear();
+        entry.data = nlohmann::json::array({"payload-neutral"});
+        EXPECT_EQ(manager.append(entry), LSN(1, 6));
+
+        EXPECT_TRUE(manager.flushDurable());
+    }
+
+    auto reopened = WALManagerSharedOwner::open(shared_config);
+    ASSERT_TRUE(reopened) << reopened.error().context();
+    EXPECT_EQ((*reopened)->lastSequence(), 6u);
 }
 
 TEST(TwoPhaseCommitParticipantWalTimestampTest, OrphanedCommitIntentBlocksRestart) {

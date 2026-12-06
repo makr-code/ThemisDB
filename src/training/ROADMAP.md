@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-06"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -20,7 +20,7 @@ Exact model backend not verifiable from final document text alone.
 
 ## Current Status
 
-The module implements labeling, enrichment, LoRA/AdaLoRA training, checkpoint handling, provenance, data selection, and pipeline orchestration. Selected-ID DB training now filters before applying its row bound and rejects incomplete selections; the AdaLoRA-TT bridge preserves effective scaling, validates its orthogonality claim, and persists serialized exports through the configured tensor-storage backend. Deployment authorization/signing, representative performance evidence, backend-specific restart verification, and operational release gates remain incomplete. Treat this as a production-candidate subsystem, not an independently production-approved training service.
+The module implements labeling, enrichment, LoRA/AdaLoRA training, checkpoint handling, provenance, data selection, and pipeline orchestration. Selected-ID DB training now filters before applying its row bound and rejects incomplete selections; the AdaLoRA-TT bridge preserves effective scaling, validates its orthogonality claim, and persists serialized exports through the configured tensor-storage backend. That bridge is post-training conversion/compression, not LoRETTA, SuperLoRA, or TRAC training. GaLore and these named tensorized methods have no implementation or validated serving path in this module. Deployment authorization/signing, representative performance evidence, backend-specific restart verification, and operational release gates remain incomplete. Treat this as a production-candidate subsystem, not an independently production-approved training service.
 
 ## In Progress
 
@@ -93,6 +93,21 @@ Current evidence covers the fork's CPU native training only; GPU inference,
 GPU-labeled stress tests and successful GPU backend compilation do not establish GPU
 backpropagation or optimizer support. Detailed gates are in
 [FUTURE_ENHANCEMENTS.md](FUTURE_ENHANCEMENTS.md#native-gpu-loraadalora-training-target-q2-2027-proposal).
+
+### Unified Tensorized PEFT and Gradient-Projection Training (Proposal; Target: Q3 2027)
+
+- [ ] Define a shared, snapshot-bound training-job contract and typed artifact envelope for standard LoRA/AdaLoRA, tensorized adapters, and full-parameter training; bind method, model/tokenizer, dataset revision, owner epoch, optimizer, checkpoint, and artifact identity (Target: Q3 2027 proposal).
+- [ ] Evaluate LoRETTA-adp and SuperLoRA against the LoRA/AdaLoRA baseline on the same supported model, authorized snapshot, held-out split, fixed seeds, and resource budget; implement only variants with a verified export or native serving path (Target: Q3 2027 proposal).
+- [ ] Specify TRAC's shared tensor-core/per-layer-controller graph, content-addressed deduplication, and runtime capability contract before implementing training or shard publication (Target: Q3 2027 proposal).
+- [ ] Evaluate LoRETTA-rep and GaLore as model-weight/checkpoint paths unless an exact adapter conversion is demonstrated; do not activate them as ordinary Multi-LoRA aliases (Target: Q3 2027 proposal).
+- [ ] Reuse authorized providers, job/provenance, signing/admission, CAS and Raft reconciliation where applicable, while keeping adapter activation distinct from model-generation promotion; unsupported method/runtime combinations fail closed (Target: Q3 2027 proposal).
+- [ ] Require model-backed serialization/reload/inference parity, restart and multi-node reconciliation evidence, held-out quality, and measured resource/latency results before enabling any method (Target: Q3 2027 proposal).
+
+This capability track shares the trusted path and immutable artifact control
+plane, not one interchangeable runtime format. It must not delay the current
+AdaLoRA-to-Raft-to-Multi-LoRA E2E. Detailed method boundaries and acceptance
+gates are in
+[FUTURE_ENHANCEMENTS.md](FUTURE_ENHANCEMENTS.md#unified-tensorized-peft-and-gradient-projection-training-proposal-target-q3-2027).
 
 ### Short-term (3-6 months)
 - [ ] tighten deterministic behavior for adapter merge and rollback edge scenarios (Target: Q4 2026)

@@ -2976,6 +2976,7 @@ set(THEMIS_CORE_SOURCES
     ../src/sharding/raft_wal_integration.cpp
     ../src/sharding/raft_consensus.cpp
     ../src/sharding/raft_db_state_machine.cpp
+    ../src/sharding/adapter_manifest_state_machine.cpp
     ../src/sharding/raft_shard_manager.cpp
     ../src/sharding/static_federation_config.cpp
     ../src/sharding/quorum_manager.cpp
@@ -3016,6 +3017,7 @@ set(THEMIS_CORE_SOURCES
     ../src/sharding/predictive_detector.cpp
     ../src/sharding/shard_repair_engine.cpp
     ../src/sharding/shard_rpc_server.cpp
+    ../src/sharding/shard_artifact_fragment_store.cpp
     ../src/sharding/cloud_backup.cpp
     ../src/sharding/orphan_detector.cpp
     ../src/sharding/gpu_erasure_coder.cpp

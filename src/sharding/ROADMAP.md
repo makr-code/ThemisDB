@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-12-05
+Last Updated: 2026-12-06
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -994,8 +994,9 @@ open/in-progress work here.
   decoder before physical append and during strict Owner reopen, including
   empty replay callbacks; additional JSON fields remain compatible. Inclusive
   raw-history reads reject an exact evicted start instead of returning a
-  suffix. This source increment does not create a production replica-wide
-  owner and its new focused tests are not yet execution evidence.
+  suffix. Windows Release `MetadataWALRecoveryFocusedTests` and
+  `ShardingWALTypeDomainsFocusedTests` passed on 2026-12-06. This increment
+  does not create a production replica-wide owner.
 - [~] Restore domain-specific WAL replay without weakening fail-closed
   recovery (Target: WAL-U1 / v3.0.0). `PaxosWAL`, `MetadataWAL` and
   `TransactionWAL` write type values outside the generic
@@ -1020,11 +1021,9 @@ open/in-progress work here.
   state from the physical WAL replay before serving-cache eviction, subject to
   the manager's 100,000-record and 256 MiB recovery limits; the separate
   `recoverFromWAL()` method still fails if the cached prefix was evicted.
-  Windows MSVC Release `MetadataWALRecoveryFocusedTests` passed in 68.14 s
-  for the preceding guards; the new streaming replay requires execution.
-  Its timeout is 300 s for the two 10,001-or-more-record campaigns. The
-  preceding `TwoPhaseCommitFocusedTests` and `ShardingWALTypeDomainsFocusedTests`
-  passed (7.92 s and 1.43 s respectively).
+  Windows MSVC Release `MetadataWALRecoveryFocusedTests` passed on 2026-12-06,
+  including streaming replay and bounded-cache eviction with small configured
+  limits; the default-size cache is not exercised by those shortened cases.
   - Persistent metadata configured for strong consistency now fails
    initialization before opening its WAL, including when no consensus module
    is supplied. The previous order appended to the metadata WAL before a

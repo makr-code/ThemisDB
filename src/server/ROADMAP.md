@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-17"
-Last Updated: "2026-12-05"
+Last Updated: "2026-12-06"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -312,7 +312,17 @@ target proves production wiring.
   The retention worker captures the database; its one-minute polling loop can
   delay observing shutdown by up to `max(1, retention_interval_hours)` minutes.
   HTTP request-drain completion therefore does not establish process-wide
-  storage quiescence. Define one host-owned shutdown order that stops new work,
+  storage quiescence. `HttpServer::stop()` also defers storage shutdown when
+  manager sessions are active, but the process calls `db->close()` before
+  destroying the server and manager; a retained transaction guard can make that
+  close wait indefinitely. Deferred server shutdown is not automatically
+  retried after sessions finish, and external or direct transaction handles can
+  outlive manager destruction. This is a source-derived risk, not a reproduced
+  process-level test. The added isolated live-HTTP
+  `ServerStopDefersOwnedStorageCloseUntilActiveTransactionCleanup` test covers
+  the narrower server/owner sequence with a normal rollback; its execution
+  remains pending and it does not exercise the process shutdown order.
+  Define one host-owned shutdown order that stops new work,
   drains HTTP requests and all database consumers, and only then closes
   RocksDB and releases providers. Make periodic-worker waits interruptible;
   timeout or failed drain must remain observable and must not destroy storage
@@ -427,16 +437,25 @@ and storage closes exactly once.
   confirmed rollback 200 with absent persisted data and one abort count, and
   repeated rollback 409 without a duplicate count; the source is also extended
   to assert `rollback_outcome` and recovery-record exactly-once behavior.
-  The registered integration target is now scoped to the two isolated live
-  HTTP transaction cases via `--gtest_filter=IsolatedTransactionApiIntegrationTest.*`.
+  The registered integration target selects isolated live HTTP transaction
+  cases plus one authenticated HTTP smoke case via
+  `--gtest_filter=IsolatedTransactionApiIntegrationTest.*:AuthenticatedApiIntegrationTest.ModelArtifactTrainingRunListingUsesAuthenticatedHttpIngress`.
   It passed on 2026-12-05 in 8.64 seconds and proves live TCP/HTTP begin/rollback
   and aggregate rollback mapping for these cases. An earlier direct run of the
   unfiltered 63-test executable completed with 57 passes and six failures outside
   transaction rollback. It does not prove the unrelated query/index/graph cases.
+  Updated verification on 2026-12-06: `test_api_integration_server_FocusedTests`
+  passed all four selected tests in 9.43 seconds, including the WAL-append fault
+  case. That case confirms the HTTP response remains
+  `rollback_unknown`/`cleanup_failed_or_unknown`, the session remains active,
+  and no abort counter or recovery record is published. It does not exercise
+  confirmed cleanup after an indeterminate commit
+  (`commit_outcome_unknown`) or deterministic failure of RocksDB `Rollback()`.
   This does not complete P0
   or test every outcome at live ingress:
-  commit outcome distinctions and deterministic storage cleanup-failure
-  evidence remain open. See the transaction task for the unregistered
+  confirmed cleanup after an indeterminate commit, deterministic storage
+  rollback-failure evidence, and commit outcome distinctions remain open. See
+  the transaction task for the unregistered
   `begin()` path and recovery uncertainty.
 - [ ] **P0: Correct cache-admin authentication before exposing routes**
   (Target: v2.5.0). The constructor passes `auth_` to `CacheAdminApiHandler`

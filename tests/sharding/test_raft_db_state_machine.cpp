@@ -7,6 +7,8 @@
 #include "sharding/raft_shard_manager.h"
 #include "sharding/raft_two_phase_commit_decision_store.h"
 #include "sharding/static_federation_config.h"
+#include "llm/lora_framework/adapter_manifest_command.h"
+#include "llm/lora_framework/adapter_manifest_state_machine.h"
 #include "storage/key_schema.h"
 #include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
@@ -34,6 +36,8 @@ using themisdb::sharding::RaftConsensus;
 using themisdb::sharding::RaftDbStateMachine;
 using themisdb::sharding::RaftLog;
 using themisdb::sharding::RaftShardManager;
+using themis::llm::lora::AdapterManifestCommand;
+using themis::llm::lora::AdapterManifestStateMachine;
 
 std::shared_ptr<const themis::sharding::StaticFederationConfig>
 makeFederationConfig(
@@ -76,6 +80,171 @@ makeFederationConfig(
 std::vector<uint8_t> snapshotBoundaryBytes(uint64_t index, uint64_t term) {
     const auto text = std::to_string(index) + ":" + std::to_string(term);
     return std::vector<uint8_t>(text.begin(), text.end());
+}
+
+constexpr char kManifestBaseDigest[] =
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+constexpr char kManifestServingDigest[] =
+    "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+
+std::string manifestDigest(char byte) {
+    return std::string(64, byte);
+}
+
+std::shared_ptr<const themis::sharding::StaticFederationConfig>
+makeManifestFederation() {
+    return makeFederationConfig("group-a", {"node-a", "node-b"});
+}
+
+std::shared_ptr<const themis::sharding::StaticFederationConfig>
+makeManifestFederationWithConsumer() {
+    const auto catalog_digest =
+        themis::sharding::StaticFederationConfig::computeCatalogDigest({
+            {"base", kManifestBaseDigest},
+        });
+    const auto config = nlohmann::json{
+        {"schema_version", 2},
+        {"cluster_id", "cluster-a"},
+        {"authority_shard_id", "group-a"},
+        {"shards", nlohmann::json::array({
+            {{"shard_id", "group-a"},
+             {"voters", nlohmann::json::array({"node-a", "node-b"})}},
+            {{"shard_id", "group-b"},
+             {"voters", nlohmann::json::array({"node-c", "node-d"})}},
+        })},
+        {"base_model_catalog", {
+            {"digest", catalog_digest},
+            {"models", {{{"model_id", "base"},
+                         {"sha256", kManifestBaseDigest}}}},
+        }},
+        {"domains", nlohmann::json::array({{
+            {"tenant_id", "tenant-a"},
+            {"domain", "domain-a"},
+            {"base_model_digest", kManifestBaseDigest},
+            {"catalog_digest", catalog_digest},
+            {"owner_shard", "group-a"},
+            {"consumer_shards", nlohmann::json::array({"group-b"})},
+        }})},
+    };
+    return std::make_shared<const themis::sharding::StaticFederationConfig>(
+        themis::sharding::StaticFederationConfig::fromJson(config.dump()));
+}
+
+nlohmann::json makePublishPayload(
+    const themis::sharding::StaticFederationConfig& federation,
+    std::string request_id) {
+    const auto& ownership = federation.domains().front();
+    return {
+        {"schema", "themisdb.lora.manifest.v1"},
+        {"op", "publish"},
+        {"request_id", std::move(request_id)},
+        {"tenant_id", "tenant-a"},
+        {"shard_id", "group-a"},
+        {"adapter_id", "adapter-a"},
+        {"proposer_node_id", "node-a"},
+        {"expected_prev_version", 0},
+        {"domain", {
+            {"name", ownership.domain},
+            {"owner_epoch", AdapterManifestStateMachine::kBootstrapOwnerEpoch},
+            {"domain_config_sha256",
+             AdapterManifestStateMachine::computeDomainConfigDigest(ownership)},
+        }},
+        {"base_model", {
+            {"name", "base"},
+            {"gguf_sha256", kManifestBaseDigest},
+            {"architecture", "llama"},
+        }},
+        {"method", "adalora"},
+        {"engine", "native"},
+        {"scope", "attn+mlp"},
+        {"rank_pattern_sha256", manifestDigest('b')},
+        {"final_rank", 8},
+        {"metrics", {{"eval_loss", 0.25}, {"baseline_eval_loss", 0.5}}},
+        {"training_snapshot", {
+            {"merkle_root", manifestDigest('c')},
+            {"hlc_ts", "20261206T101500Z"},
+            {"record_count", 1},
+            {"classification", "internal"},
+        }},
+        {"voters", federation.authorityVoters()},
+        {"group_config_sha256",
+         AdapterManifestStateMachine::computeGroupConfigDigest(
+             "group-a", federation.authorityVoters())},
+        {"artifacts", nlohmann::json::array({
+            {
+                {"role", "serving"}, {"format", "gguf"},
+                {"sha256", kManifestServingDigest}, {"size", 1},
+                {"chunk_size", 1024U * 1024U}, {"chunk_count", 1},
+                {"chunk_merkle_root", manifestDigest('d')},
+            },
+            {
+                {"role", "portable"}, {"format", "safetensors"},
+                {"sha256", manifestDigest('f')}, {"size", 1},
+                {"chunk_size", 1024U * 1024U}, {"chunk_count", 1},
+                {"chunk_merkle_root", manifestDigest('1')},
+            },
+        })},
+        {"provenance", {
+            {"canonical_sha256", manifestDigest('2')},
+            {"signature", "verified-by-admission"},
+            {"key_id", "key-a"},
+            {"alg", "ed25519"},
+        }},
+        {"activation", {{"policy", "all_voters"}, {"deadline_ms", 5000}}},
+    };
+}
+
+nlohmann::json makeFollowPayload(
+    const themis::sharding::StaticFederationConfig& federation,
+    std::string request_id, uint64_t owner_version,
+    uint64_t owner_committed_index) {
+    auto payload = makePublishPayload(federation, std::move(request_id));
+    payload.erase("expected_prev_version");
+    payload.erase("voters");
+    payload.erase("group_config_sha256");
+    payload["op"] = "follow";
+    payload["shard_id"] = "group-b";
+    payload["proposer_node_id"] = "node-c";
+    payload["owner_shard"] = "group-a";
+    payload["owner_epoch"] = AdapterManifestStateMachine::kBootstrapOwnerEpoch;
+    payload["owner_version"] = owner_version;
+    payload["owner_committed_index"] = owner_committed_index;
+    payload["expected_alias_generation"] = 0;
+    return payload;
+}
+
+std::string manifestRequestId(uint32_t suffix) {
+    constexpr char kHex[] = "0123456789abcdef";
+    std::string id = "00000000-0000-4000-8000-000000000000";
+    id[34] = kHex[(suffix >> 4) & 0x0fU];
+    id[35] = kHex[suffix & 0x0fU];
+    return id;
+}
+
+nlohmann::json makeManifestControlPayload(
+    std::string operation, std::string request_id) {
+    return {
+        {"schema", "themisdb.lora.manifest.v1"},
+        {"op", std::move(operation)},
+        {"request_id", std::move(request_id)},
+        {"tenant_id", "tenant-a"},
+        {"shard_id", "group-a"},
+        {"adapter_id", "adapter-a"},
+        {"proposer_node_id", "node-a"},
+    };
+}
+
+std::string manifestRoundId(uint64_t index) {
+    return "r" + std::to_string(index);
+}
+
+AdapterManifestStateMachine::Result applyManifest(
+    AdapterManifestStateMachine& state_machine,
+    const nlohmann::json& payload,
+    uint64_t index,
+    uint64_t term = 1) {
+    return state_machine.applyCommittedEntry({
+        term, index, AdapterManifestCommand::encode(payload)});
 }
 
 RaftConsensus::CommittedEntriesConsumer makeTestConsumer(
@@ -121,6 +290,7 @@ protected:
     }
 
     void TearDown() override {
+        manifest_state_machine_.reset();
         machine_.reset();
         secondary_index_.reset();
         if (storage_) {
@@ -150,6 +320,16 @@ protected:
         return themis::KeySchema::makeRelationalKey(table, pk);
     }
 
+    std::shared_ptr<AdapterManifestStateMachine> makeManifestStateMachine(
+        std::shared_ptr<const themis::sharding::StaticFederationConfig> federation,
+        std::string shard_id = "group-a") {
+        manifest_state_machine_ =
+            std::make_shared<AdapterManifestStateMachine>(
+                AdapterManifestStateMachine::Config{
+                    std::move(shard_id), storage_, std::move(federation)});
+        return manifest_state_machine_;
+    }
+
     std::vector<std::pair<std::string, std::string>> contents(
         themis::RocksDBWrapper& db) {
         std::vector<std::pair<std::string, std::string>> result;
@@ -170,7 +350,312 @@ protected:
     std::shared_ptr<themis::RocksDBWrapper> storage_;
     std::shared_ptr<themis::SecondaryIndexManager> secondary_index_;
     std::shared_ptr<RaftDbStateMachine> machine_;
+    std::shared_ptr<AdapterManifestStateMachine> manifest_state_machine_;
 };
+
+TEST_F(RaftDbStateMachineTest, ManifestConsumerReplaysCommittedPrefixAndSurvivesRestart) {
+    const auto federation = makeManifestFederation();
+    auto state_machine = makeManifestStateMachine(federation);
+    auto payload = makePublishPayload(*federation, manifestRequestId(1));
+
+    RaftLog log;
+    ASSERT_TRUE(log.appendProposal(1, "ordinary command").has_value());
+    ASSERT_TRUE(log.appendProposal(
+        1, AdapterManifestCommand::encode(payload)).has_value());
+    log.setCommitIndex(2);
+
+    auto consumer =
+        AdapterManifestStateMachine::makeCommittedEntriesConsumer(state_machine);
+    EXPECT_EQ(consumer.name, AdapterManifestStateMachine::kConsumerName);
+    ASSERT_EQ(consumer.command_prefixes.size(), 1U);
+    EXPECT_EQ(consumer.command_prefixes.front(), AdapterManifestCommand::kPrefix);
+    EXPECT_EQ(consumer.snapshot_extension_name,
+              AdapterManifestStateMachine::kSnapshotExtensionName);
+
+    std::string error;
+    ASSERT_TRUE(consumer.callback(log, error)) << error;
+    auto applied = state_machine->readProjection();
+    ASSERT_EQ(applied.status, AdapterManifestStateMachine::Status::READY);
+    EXPECT_EQ(applied.cursor.index, 2U);
+    EXPECT_EQ(applied.cursor.term, 1U);
+    ASSERT_EQ(applied.projection.at("aliases").size(), 1U);
+    const auto& alias = applied.projection.at("aliases").begin().value();
+    EXPECT_EQ(alias.at("publication_high_water"), 1U);
+    EXPECT_EQ(alias.at("versions").at("1").at("state"), "PUBLISHED");
+    EXPECT_EQ(alias.at("open_round").at("round_id"), "r2");
+    ASSERT_TRUE(consumer.callback(log, error)) << error;
+    EXPECT_EQ(state_machine->readProjection().cursor.index, 2U);
+
+    state_machine.reset();
+    manifest_state_machine_.reset();
+    machine_.reset();
+    secondary_index_.reset();
+    storage_->close();
+    storage_.reset();
+    ASSERT_TRUE(openDatabase());
+    state_machine = makeManifestStateMachine(federation);
+    const auto restarted = state_machine->readProjection();
+    ASSERT_EQ(restarted.status, AdapterManifestStateMachine::Status::READY);
+    EXPECT_EQ(restarted.cursor.index, 2U);
+    EXPECT_EQ(restarted.cursor.command_sha256,
+              applied.cursor.command_sha256);
+    EXPECT_EQ(restarted.projection.at("aliases").begin().value()
+                  .at("publication_high_water"), 1U);
+    EXPECT_TRUE(consumer.callback(log, error)) << error;
+}
+
+TEST_F(RaftDbStateMachineTest, ManifestRecordsTransitionRejectionsWithoutMutatingAlias) {
+    const auto federation = makeManifestFederation();
+    auto state_machine = makeManifestStateMachine(federation);
+    auto payload = makePublishPayload(*federation, manifestRequestId(2));
+    payload["expected_prev_version"] = 7;
+
+    const auto applied = applyManifest(*state_machine, payload, 1);
+    EXPECT_EQ(applied.status,
+              AdapterManifestStateMachine::Status::RECORDED_REJECTION);
+    EXPECT_EQ(applied.outcome, "rejected:publication_high_water_conflict");
+    EXPECT_TRUE(applied.successful());
+
+    const auto state = state_machine->readProjection();
+    ASSERT_EQ(state.status, AdapterManifestStateMachine::Status::READY);
+    EXPECT_EQ(state.cursor.index, 1U);
+    EXPECT_TRUE(state.projection.at("aliases").empty());
+    ASSERT_EQ(state.projection.at("outcomes").size(), 1U);
+    EXPECT_EQ(state.projection.at("outcomes").front().at("result"),
+              "rejected:publication_high_water_conflict");
+}
+
+TEST_F(RaftDbStateMachineTest, ManifestRequestIdDuplicateAndConflictAreDeterministic) {
+    const auto federation = makeManifestFederation();
+    auto state_machine = makeManifestStateMachine(federation);
+    const auto payload = makePublishPayload(*federation, manifestRequestId(3));
+
+    const auto first = applyManifest(*state_machine, payload, 1);
+    ASSERT_EQ(first.status, AdapterManifestStateMachine::Status::APPLIED);
+    const auto duplicate = applyManifest(*state_machine, payload, 2);
+    EXPECT_EQ(duplicate.status, AdapterManifestStateMachine::Status::APPLIED);
+    EXPECT_EQ(duplicate.outcome, "duplicate:accepted:publish");
+    auto conflict_payload = payload;
+    conflict_payload["expected_prev_version"] = 1;
+    const auto conflict = applyManifest(*state_machine, conflict_payload, 3);
+    EXPECT_EQ(conflict.status,
+              AdapterManifestStateMachine::Status::RECORDED_REJECTION);
+    EXPECT_EQ(conflict.outcome, "rejected:request_id_conflict");
+
+    const auto state = state_machine->readProjection();
+    ASSERT_EQ(state.status, AdapterManifestStateMachine::Status::READY);
+    const auto& alias = state.projection.at("aliases").begin().value();
+    EXPECT_EQ(state.cursor.index, 3U);
+    EXPECT_EQ(alias.at("publication_high_water"), 1U);
+    EXPECT_EQ(state.projection.at("dedup").size(), 1U);
+}
+
+TEST_F(RaftDbStateMachineTest, ManifestReceiptSequenceAndActivationBarriersAreEnforced) {
+    const auto federation = makeManifestFederation();
+    auto state_machine = makeManifestStateMachine(federation);
+    const auto publish =
+        makePublishPayload(*federation, manifestRequestId(4));
+    ASSERT_EQ(applyManifest(*state_machine, publish, 1).status,
+              AdapterManifestStateMachine::Status::APPLIED);
+
+    const auto activation = [](uint32_t id) {
+        auto command = makeManifestControlPayload(
+            "activate", manifestRequestId(id));
+        command["version"] = 1;
+        command["round_id"] = manifestRoundId(1);
+        command["expected_alias_generation"] = 0;
+        return command;
+    };
+    const auto early_activation =
+        applyManifest(*state_machine, activation(5), 2);
+    EXPECT_EQ(early_activation.status,
+              AdapterManifestStateMachine::Status::RECORDED_REJECTION);
+    EXPECT_EQ(early_activation.outcome,
+              "rejected:activation_receipts_incomplete");
+
+    const auto receipt = [](uint32_t request, const std::string& node,
+                            const std::string& incarnation, uint64_t sequence) {
+        auto command = makeManifestControlPayload(
+            "receipt", manifestRequestId(request));
+        command["version"] = 1;
+        command["round_id"] = manifestRoundId(1);
+        command["node_id"] = node;
+        command["node_incarnation"] = incarnation;
+        command["seq"] = sequence;
+        command["node_state"] = "loaded";
+        command["serving_sha256"] = kManifestServingDigest;
+        return command;
+    };
+    ASSERT_EQ(applyManifest(
+                  *state_machine,
+                  receipt(6, "node-a", std::string(32, '1'), 0), 3).status,
+              AdapterManifestStateMachine::Status::APPLIED);
+    const auto stale_receipt = applyManifest(
+        *state_machine,
+        receipt(7, "node-a", std::string(32, '1'), 0), 4);
+    EXPECT_EQ(stale_receipt.status,
+              AdapterManifestStateMachine::Status::RECORDED_REJECTION);
+    EXPECT_EQ(stale_receipt.outcome, "rejected:receipt_sequence_stale");
+    ASSERT_EQ(applyManifest(
+                  *state_machine,
+                  receipt(8, "node-a", std::string(32, '1'), 1), 5).status,
+              AdapterManifestStateMachine::Status::APPLIED);
+    ASSERT_EQ(applyManifest(
+                  *state_machine,
+                  receipt(9, "node-b", std::string(32, '2'), 0), 6).status,
+              AdapterManifestStateMachine::Status::APPLIED);
+    const auto activated = applyManifest(*state_machine, activation(10), 7);
+    ASSERT_EQ(activated.status, AdapterManifestStateMachine::Status::APPLIED)
+        << activated.error << activated.outcome;
+    const auto state = state_machine->readProjection();
+    ASSERT_EQ(state.status, AdapterManifestStateMachine::Status::READY);
+    const auto& alias = state.projection.at("aliases").begin().value();
+    EXPECT_EQ(alias.at("active_version"), 1U);
+    EXPECT_EQ(alias.at("alias_generation"), 1U);
+    EXPECT_EQ(alias.at("versions").at("1").at("state"), "ACTIVE");
+    EXPECT_TRUE(alias.at("open_round").is_null());
+}
+
+TEST_F(RaftDbStateMachineTest, ManifestSnapshotRequiresExactBoundaryAndRestoresIdempotently) {
+    const auto federation = makeManifestFederation();
+    auto state_machine = makeManifestStateMachine(federation);
+    const auto publish =
+        makePublishPayload(*federation, manifestRequestId(11));
+    ASSERT_EQ(applyManifest(*state_machine, publish, 1, 3).status,
+              AdapterManifestStateMachine::Status::APPLIED);
+
+    const auto extension = state_machine->captureSnapshot(1, 3);
+    EXPECT_THROW((void)state_machine->captureSnapshot(2, 3),
+                 std::runtime_error);
+    themisdb::sharding::RaftSnapshot snapshot;
+    snapshot.snapshot_index = 1;
+    snapshot.snapshot_term = 3;
+    auto wrong_boundary = snapshot;
+    wrong_boundary.snapshot_index = 2;
+    EXPECT_THROW(state_machine->restoreSnapshot(wrong_boundary, extension),
+                 std::invalid_argument);
+
+    ASSERT_EQ(state_machine->applyCommittedEntry(
+                  LogEntry{3, 2, "ordinary after snapshot"}).status,
+              AdapterManifestStateMachine::Status::APPLIED);
+    state_machine->restoreSnapshot(snapshot, extension);
+    state_machine->restoreSnapshot(snapshot, extension);
+    const auto restored = state_machine->readProjection();
+    ASSERT_EQ(restored.status, AdapterManifestStateMachine::Status::READY);
+    EXPECT_EQ(restored.cursor.index, 1U);
+    EXPECT_EQ(restored.cursor.term, 3U);
+    EXPECT_EQ(restored.projection.at("aliases").begin().value()
+                  .at("publication_high_water"), 1U);
+}
+
+TEST_F(RaftDbStateMachineTest, ManifestFollowUsesPinnedConsumerVotersAndRejectsStaleOwnerVersion) {
+    const auto federation = makeManifestFederationWithConsumer();
+    auto state_machine = makeManifestStateMachine(federation, "group-b");
+    const auto follow = makeFollowPayload(
+        *federation, manifestRequestId(12), 4, 17);
+    const auto applied = applyManifest(*state_machine, follow, 1);
+    ASSERT_EQ(applied.status, AdapterManifestStateMachine::Status::APPLIED)
+        << applied.error << applied.outcome;
+
+    auto stale = makeFollowPayload(
+        *federation, manifestRequestId(13), 4, 18);
+    const auto rejected = applyManifest(*state_machine, stale, 2);
+    EXPECT_EQ(rejected.status,
+              AdapterManifestStateMachine::Status::RECORDED_REJECTION);
+    EXPECT_EQ(rejected.outcome, "rejected:follow_cursor_stale");
+    const auto state = state_machine->readProjection();
+    ASSERT_EQ(state.status, AdapterManifestStateMachine::Status::READY);
+    const auto& alias = state.projection.at("aliases").begin().value();
+    EXPECT_EQ(alias.at("role"), "consumer");
+    EXPECT_EQ(alias.at("last_followed").at("owner_version"), 4U);
+    EXPECT_EQ(alias.at("versions").at("4").at("voters"),
+              nlohmann::json::array({"node-c", "node-d"}));
+    EXPECT_EQ(alias.at("versions").at("4").at("group_config_sha256"),
+              AdapterManifestStateMachine::computeGroupConfigDigest(
+                  "group-b", {"node-c", "node-d"}));
+}
+
+TEST_F(RaftDbStateMachineTest, ManifestRejectsPersistedStateFromDifferentPinnedConfig) {
+    const auto federation = makeManifestFederation();
+    auto state_machine = makeManifestStateMachine(federation);
+    ASSERT_EQ(applyManifest(
+                  *state_machine,
+                  makePublishPayload(*federation, manifestRequestId(14)), 1)
+                  .status,
+              AdapterManifestStateMachine::Status::APPLIED);
+    state_machine.reset();
+    manifest_state_machine_.reset();
+
+    const auto different_config =
+        makeFederationConfig("group-a", {"node-a", "node-c"});
+    state_machine = makeManifestStateMachine(different_config);
+    EXPECT_EQ(state_machine->readProjection().status,
+              AdapterManifestStateMachine::Status::REJECTED);
+    const auto next = state_machine->applyCommittedEntry(
+        LogEntry{1, 2, "ordinary"});
+    EXPECT_EQ(next.status, AdapterManifestStateMachine::Status::REJECTED);
+}
+
+TEST_F(RaftDbStateMachineTest, ManifestRetirePurgeAndErasureHoldFollowStateTransitions) {
+    const auto federation = makeManifestFederation();
+    auto state_machine = makeManifestStateMachine(federation);
+    const auto publish =
+        makePublishPayload(*federation, manifestRequestId(15));
+    ASSERT_EQ(applyManifest(*state_machine, publish, 1).status,
+              AdapterManifestStateMachine::Status::APPLIED);
+    const auto receipt = [](uint32_t request, const std::string& node,
+                            char incarnation) {
+        auto command = makeManifestControlPayload(
+            "receipt", manifestRequestId(request));
+        command["version"] = 1;
+        command["round_id"] = manifestRoundId(1);
+        command["node_id"] = node;
+        command["node_incarnation"] = std::string(32, incarnation);
+        command["seq"] = 0;
+        command["node_state"] = "loaded";
+        command["serving_sha256"] = kManifestServingDigest;
+        return command;
+    };
+    ASSERT_EQ(applyManifest(
+                  *state_machine, receipt(16, "node-a", '1'), 2).status,
+              AdapterManifestStateMachine::Status::APPLIED);
+    ASSERT_EQ(applyManifest(
+                  *state_machine, receipt(17, "node-b", '2'), 3).status,
+              AdapterManifestStateMachine::Status::APPLIED);
+    auto activate = makeManifestControlPayload(
+        "activate", manifestRequestId(18));
+    activate["version"] = 1;
+    activate["round_id"] = manifestRoundId(1);
+    activate["expected_alias_generation"] = 0;
+    ASSERT_EQ(applyManifest(*state_machine, activate, 4).status,
+              AdapterManifestStateMachine::Status::APPLIED);
+
+    auto retire = makeManifestControlPayload(
+        "retire", manifestRequestId(19));
+    retire["version"] = 1;
+    retire["expected_alias_generation"] = 1;
+    ASSERT_EQ(applyManifest(*state_machine, retire, 5).status,
+              AdapterManifestStateMachine::Status::APPLIED);
+    auto hold = makeManifestControlPayload(
+        "erasure_hold", manifestRequestId(20));
+    hold["versions"] = nlohmann::json::array({1});
+    hold["erasure_ticket_sha256"] = manifestDigest('3');
+    hold["deadline_unix_s"] = 2000000000U;
+    ASSERT_EQ(applyManifest(*state_machine, hold, 6).status,
+              AdapterManifestStateMachine::Status::APPLIED);
+    auto purge = makeManifestControlPayload(
+        "purge", manifestRequestId(21));
+    purge["version"] = 1;
+    ASSERT_EQ(applyManifest(*state_machine, purge, 7).status,
+              AdapterManifestStateMachine::Status::APPLIED);
+    const auto state = state_machine->readProjection();
+    ASSERT_EQ(state.status, AdapterManifestStateMachine::Status::READY);
+    const auto& alias = state.projection.at("aliases").begin().value();
+    EXPECT_EQ(alias.at("active_version"), 0U);
+    EXPECT_EQ(alias.at("alias_generation"), 2U);
+    EXPECT_EQ(alias.at("versions").at("1").at("state"), "PURGED");
+    EXPECT_TRUE(alias.at("erasure_holds").empty());
+}
 
 TEST_F(RaftDbStateMachineTest, ConstructorRejectsForeignIndexBeforeDatabaseOperations) {
     themis::RocksDBWrapper::Config config;

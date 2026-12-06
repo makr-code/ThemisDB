@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-05"
+Last Updated: "2026-12-06"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -322,18 +322,38 @@ establish its registration or execution.
   `status`: confirmed cleanup returns 200 with `rolled_back`; an unknown ID
   returns 404 with `not_found`; an already-completed or competing decision
   returns 409 with the corresponding outcome; and unconfirmed cleanup returns
-  500 with `rollback_unknown` and `cleanup_failed_or_unknown`. Confirmed
-  aggregate `POST /transaction` rollback responses also include
-  `rollback_outcome: rolled_back`; aggregate non-confirmed manager outcomes
-  distinguish `not_found`, `already_completed`, `competing_decision`, and
-  `cleanup_failed_or_unknown`. Operation and caught-exception cleanup continue
-  to use manager finalization. An unknown commit outcome must not be relabeled
-  as a confirmed rollback merely because storage cleanup was subsequently
-  attempted. The registered integration target is now scoped to both isolated
-  live-HTTP transaction cases via `--gtest_filter=IsolatedTransactionApiIntegrationTest.*`;
-  it passed on 2026-12-05 in 8.64 seconds and covers begin/rollback and aggregate
-  rollback outcome mapping. It does not cover the complete HTTP target or
-  injected storage-cleanup failure; that evidence remains open.
+  500 with `rollback_unknown` and `cleanup_failed_or_unknown`. If cleanup is
+  confirmed after an earlier indeterminate commit, the response instead returns
+  500 with `commit_outcome_unknown`; this does not assert whether that commit
+  persisted. Confirmed aggregate `POST /transaction` rollback responses also
+  include `rollback_outcome: rolled_back`; aggregate non-confirmed manager
+  outcomes distinguish `not_found`, `already_completed`,
+  `competing_decision`, and `cleanup_failed_or_unknown`. Operation and
+  caught-exception cleanup continue to use manager finalization. An unknown
+  commit outcome must not be relabeled as a confirmed rollback merely because
+  storage cleanup was subsequently attempted. The registered integration
+  target selects isolated transaction cases plus an authenticated HTTP smoke
+  case via
+  `--gtest_filter=IsolatedTransactionApiIntegrationTest.*:AuthenticatedApiIntegrationTest.ModelArtifactTrainingRunListingUsesAuthenticatedHttpIngress`.
+  Verified on 2026-12-06: the server CTest target passed all four selected
+  tests, including begin/rollback, unknown and repeated IDs, aggregate rollback
+  mapping, and a real WAL-append fault at live HTTP ingress. The fault case confirms the
+  conservative `rollback_unknown` / `cleanup_failed_or_unknown` response,
+  active manager session, and no abort counter or recovery record; it does not
+  force RocksDB `Rollback()` to fail deterministically or cover confirmed
+  cleanup after an indeterminate commit (`commit_outcome_unknown`).
+
+`HttpServer::stop()` defers query-resource and RocksDB shutdown while the
+`TransactionManager` still reports active sessions. In that case the server
+logs a warning and leaves final resource closure to the external storage owner
+after those sessions have been cleaned up or destroyed. The server does not
+automatically retry deferred shutdown when sessions later finish. This prevents
+`stop()` itself from closing storage beneath those sessions, but does not make
+the process shutdown bounded: `main_server.cpp` currently calls `db->close()`
+before destroying the server and transaction manager, and a live transaction
+guard can cause that close to wait indefinitely. Retained external handles and
+unconfirmed cleanup require explicit ownership and failure handling; see the
+[shutdown roadmap](ROADMAP.md#process-worker-and-storage-shutdown).
 
 - All dispatcher routes and early module routers now have explicit ingress
   scope registrations; unknown authorization policies fail closed. HTTP/1.1,

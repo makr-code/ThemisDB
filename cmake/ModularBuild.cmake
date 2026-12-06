@@ -1162,6 +1162,7 @@ set(THEMIS_SHARDING_SOURCES
     ../src/sharding/raft_wal_integration.cpp
     ../src/sharding/raft_consensus.cpp
     ../src/sharding/raft_db_state_machine.cpp
+    ../src/sharding/adapter_manifest_state_machine.cpp
     ../src/sharding/raft_shard_manager.cpp
     ../src/sharding/quorum_manager.cpp
     ../src/sharding/partition_detector.cpp

@@ -13,11 +13,14 @@
 #include <nlohmann/json.hpp>
 #include <boost/asio.hpp>
 #include <boost/beast.hpp>
+#include <rocksdb/env.h>
 #include <algorithm>
+#include <atomic>
 #include <thread>
 #include <chrono>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <cstdlib>
 #include <fstream>
 #include <memory>
@@ -89,6 +92,88 @@ private:
     std::optional<std::string> previous_;
 };
 
+class TransactionWalAppendFailure {
+public:
+    void arm() noexcept {
+        triggered_.store(false, std::memory_order_relaxed);
+        armed_.store(true, std::memory_order_relaxed);
+    }
+
+    void disarm() noexcept {
+        armed_.store(false, std::memory_order_relaxed);
+    }
+
+    bool shouldFail() noexcept {
+        bool expected = true;
+        if (!armed_.compare_exchange_strong(
+                expected, false, std::memory_order_acq_rel)) {
+            return false;
+        }
+        triggered_.store(true, std::memory_order_relaxed);
+        return true;
+    }
+
+    bool triggered() const noexcept {
+        return triggered_.load(std::memory_order_relaxed);
+    }
+
+private:
+    std::atomic<bool> armed_{false};
+    std::atomic<bool> triggered_{false};
+};
+
+class TransactionFaultInjectingWalFile final
+    : public rocksdb::WritableFileWrapper {
+public:
+    TransactionFaultInjectingWalFile(
+        std::unique_ptr<rocksdb::WritableFile> target,
+        TransactionWalAppendFailure& failure)
+        : rocksdb::WritableFileWrapper(target.get())
+        , target_(std::move(target))
+        , failure_(failure) {}
+
+    rocksdb::Status Append(const rocksdb::Slice& data) override {
+        if (failure_.shouldFail()) {
+            return rocksdb::Status::IOError(
+                "injected transaction WAL append failure");
+        }
+        return rocksdb::WritableFileWrapper::Append(data);
+    }
+
+private:
+    std::unique_ptr<rocksdb::WritableFile> target_;
+    TransactionWalAppendFailure& failure_;
+};
+
+class TransactionFaultInjectingWalEnv final : public rocksdb::EnvWrapper {
+public:
+    explicit TransactionFaultInjectingWalEnv(
+        TransactionWalAppendFailure& failure)
+        : rocksdb::EnvWrapper(rocksdb::Env::Default())
+        , failure_(failure) {}
+
+    rocksdb::Status NewWritableFile(
+        const std::string& filename,
+        std::unique_ptr<rocksdb::WritableFile>* result,
+        const rocksdb::EnvOptions& options) override {
+        const auto status = rocksdb::EnvWrapper::NewWritableFile(
+            filename, result, options);
+        constexpr std::string_view wal_suffix = ".log";
+        if (!status.ok() || filename.size() < wal_suffix.size() ||
+            filename.compare(filename.size() - wal_suffix.size(),
+                             wal_suffix.size(), wal_suffix) != 0) {
+            return status;
+        }
+
+        *result = std::make_unique<TransactionFaultInjectingWalFile>(
+            std::move(*result), failure_);
+        return status;
+    }
+
+private:
+    TransactionWalAppendFailure& failure_;
+};
+
 // ---------------------------------------------------------------------------
 // Port reserved for this test suite (must not collide with other http tests)
 // ---------------------------------------------------------------------------
@@ -104,6 +189,7 @@ class ApiIntegrationTest : public ::testing::Test {
 protected:
     virtual bool enableWebSocket() const { return false; }
     virtual bool trustedSingleTenantCrud() const { return true; }
+    virtual rocksdb::Env* storageEnv() { return nullptr; }
     virtual std::string databasePath() const { return kDbPath; }
     virtual uint16_t serverPort() const { return kPort; }
 
@@ -124,6 +210,7 @@ protected:
         cfg.db_path            = db_path;
         cfg.memtable_size_mb   = 64;
         cfg.block_cache_size_mb = 128;
+        cfg.env = storageEnv();
         storage_ = std::make_shared<themis::RocksDBWrapper>(cfg);
         ASSERT_TRUE(storage_->open());
 
@@ -360,13 +447,26 @@ protected:
     std::string databasePath() const override { return db_path_; }
     uint16_t serverPort() const override { return port_; }
 
+    rocksdb::Env* storageEnv() override { return &wal_env_; }
+
+    void armWalAppendFailure() noexcept { wal_failure_.arm(); }
+    void disarmWalAppendFailure() noexcept { wal_failure_.disarm(); }
+    bool walAppendFailureTriggered() const noexcept {
+        return wal_failure_.triggered();
+    }
+
     void TearDown() override {
-        ApiIntegrationTest::TearDown();
+        if (server_) {
+            server_->stop();
+        }
         server_.reset();
         tx_manager_.reset();
         vector_index_.reset();
         graph_index_.reset();
         secondary_index_.reset();
+        if (storage_) {
+            storage_->close();
+        }
         storage_.reset();
         std::error_code ec;
         std::filesystem::remove_all(db_path_, ec);
@@ -388,6 +488,8 @@ private:
 
     std::string db_path_;
     uint16_t port_;
+    TransactionWalAppendFailure wal_failure_;
+    TransactionFaultInjectingWalEnv wal_env_{wal_failure_};
 };
 
 class ApiUnauthenticatedCrudDeniedTest : public ApiIntegrationTest {
@@ -1638,6 +1740,146 @@ TEST_F(IsolatedTransactionApiIntegrationTest, TransactionBeginRollback_RoundTrip
               1u);
     EXPECT_EQ(count_abort_records(), 1);
     EXPECT_FALSE(storage_->get("entity:users:network-rollback").has_value());
+}
+
+TEST_F(IsolatedTransactionApiIntegrationTest,
+       ServerStopDefersOwnedStorageCloseUntilActiveTransactionCleanup) {
+    tx_manager_->enableCrashRecovery(
+        (std::filesystem::path(databasePath()) / "shutdown-lifetime-recovery.log").string(),
+        false);
+
+    const auto begin = post("/transaction/begin", json::object());
+    ASSERT_EQ(begin.result(), http::status::ok) << begin.body();
+    const auto begin_body = json::parse(begin.body());
+    ASSERT_TRUE(begin_body.contains("transaction_id"));
+    const auto transaction_id_value = begin_body.at("transaction_id");
+    const auto transaction_id = transaction_id_value.is_string()
+        ? static_cast<themis::TransactionManager::TransactionId>(
+              std::stoull(transaction_id_value.get<std::string>()))
+        : transaction_id_value.get<themis::TransactionManager::TransactionId>();
+
+    auto transaction = tx_manager_->getTransaction(transaction_id);
+    ASSERT_NE(transaction, nullptr);
+    themis::BaseEntity staged_entity("server-stop-rollback");
+    staged_entity.setField("value", std::string("must-not-persist"));
+    ASSERT_TRUE(transaction->putEntity("users", staged_entity).ok);
+    EXPECT_FALSE(transaction->isFinished());
+    EXPECT_FALSE(storage_->get("entity:users:server-stop-rollback").has_value());
+    EXPECT_EQ(tx_manager_->getStats().active_count, 1u);
+
+    server_->stop();
+    server_.reset();
+
+    EXPECT_TRUE(storage_->isOpen());
+    EXPECT_EQ(tx_manager_->getTransaction(transaction_id), transaction);
+    EXPECT_FALSE(transaction->isFinished());
+    EXPECT_EQ(tx_manager_->getStats().active_count, 1u);
+    EXPECT_EQ(tx_manager_->getStats().total_aborted, 0u);
+
+    ASSERT_EQ(tx_manager_->rollbackTransactionOutcome(transaction_id),
+              themis::TransactionManager::RollbackOutcome::RolledBack);
+    EXPECT_TRUE(transaction->isFinished());
+    const auto stats_after_rollback = tx_manager_->getStats();
+    EXPECT_EQ(stats_after_rollback.active_count, 0u);
+    EXPECT_EQ(stats_after_rollback.total_committed, 0u);
+    EXPECT_EQ(stats_after_rollback.total_aborted, 1u);
+    EXPECT_EQ(tx_manager_->getCrashRecoveryManager()
+                  ->getMetrics().total_aborts_logged,
+              1u);
+    const auto recovery_entries =
+        tx_manager_->getCrashRecoveryManager()->readAllEntries();
+    EXPECT_EQ(std::count_if(
+                  recovery_entries.begin(), recovery_entries.end(),
+                  [transaction_id](const auto& entry) {
+                      return entry.txn_id == transaction_id &&
+                             entry.type ==
+                                 themis::transaction::CrashRecoveryManager::
+                                     EntryType::ABORT;
+                  }),
+              1);
+    EXPECT_FALSE(std::any_of(
+        recovery_entries.begin(), recovery_entries.end(),
+        [transaction_id](const auto& entry) {
+            return entry.txn_id == transaction_id &&
+                   entry.type ==
+                       themis::transaction::CrashRecoveryManager::EntryType::COMMIT;
+        }));
+    EXPECT_FALSE(storage_->get("entity:users:server-stop-rollback").has_value());
+
+    transaction.reset();
+    storage_->close();
+    EXPECT_FALSE(storage_->isOpen());
+}
+
+TEST_F(IsolatedTransactionApiIntegrationTest,
+       IndeterminateCommitCleanupFailureStaysUnknownAtRollbackHttpIngress) {
+    tx_manager_->enableCrashRecovery(
+        (std::filesystem::path(databasePath()) / "indeterminate-recovery.log").string(),
+        false);
+
+    const auto begin = post("/transaction/begin", json::object());
+    ASSERT_EQ(begin.result(), http::status::ok) << begin.body();
+    const auto begin_body = json::parse(begin.body());
+    const auto transaction_id =
+        begin_body.at("transaction_id").get<
+            themis::TransactionManager::TransactionId>();
+
+    auto txn = tx_manager_->getTransaction(transaction_id);
+    ASSERT_NE(txn, nullptr);
+    themis::BaseEntity entity("indeterminate-commit");
+    entity.setField("value", std::string("must-not-be-reported-as-rolled-back"));
+    ASSERT_TRUE(txn->putEntity("users", entity).ok);
+
+    armWalAppendFailure();
+    const auto commit = post(
+        "/transaction/commit", json{{"transaction_id", transaction_id}});
+    disarmWalAppendFailure();
+
+    ASSERT_TRUE(walAppendFailureTriggered())
+        << "the real RocksDB WAL append failure was not exercised";
+    ASSERT_EQ(commit.result(), http::status::internal_server_error)
+        << commit.body();
+    const auto commit_body = json::parse(commit.body());
+    EXPECT_EQ(commit_body.value("status", std::string{}), "failed");
+    EXPECT_TRUE(commit_body.contains("error"));
+
+    const auto after_commit = tx_manager_->getStats();
+    EXPECT_EQ(after_commit.total_committed, 0u);
+    EXPECT_EQ(after_commit.total_aborted, 0u);
+    EXPECT_EQ(after_commit.active_count, 1u);
+    EXPECT_EQ(tx_manager_->getCrashRecoveryManager()
+                  ->getMetrics().total_aborts_logged,
+              0u);
+
+    const auto rollback = post(
+        "/transaction/rollback", json{{"transaction_id", transaction_id}});
+    ASSERT_EQ(rollback.result(), http::status::internal_server_error)
+        << rollback.body();
+    const auto rollback_body = json::parse(rollback.body());
+    EXPECT_EQ(rollback_body.value("status", std::string{}),
+              "rollback_unknown");
+    EXPECT_EQ(rollback_body.value("rollback_outcome", std::string{}),
+              "cleanup_failed_or_unknown");
+    EXPECT_EQ(rollback_body.value("message", std::string{}),
+              "RocksDB did not confirm rollback cleanup");
+    EXPECT_NE(rollback_body.value("status", std::string{}), "rolled_back");
+
+    const auto after_rollback = tx_manager_->getStats();
+    EXPECT_EQ(after_rollback.total_committed, 0u);
+    EXPECT_EQ(after_rollback.total_aborted, 0u);
+    EXPECT_EQ(after_rollback.active_count, 1u);
+    EXPECT_EQ(tx_manager_->getCrashRecoveryManager()
+                  ->getMetrics().total_aborts_logged,
+              0u);
+    const auto entries =
+        tx_manager_->getCrashRecoveryManager()->readAllEntries();
+    EXPECT_EQ(std::count_if(entries.begin(), entries.end(),
+        [transaction_id](const auto& entry) {
+            return entry.txn_id == transaction_id &&
+                   entry.type ==
+                       themis::transaction::CrashRecoveryManager::EntryType::ABORT;
+        }), 0);
+    EXPECT_FALSE(storage_->get("entity:users:indeterminate-commit").has_value());
 }
 
 TEST_F(IsolatedTransactionApiIntegrationTest,

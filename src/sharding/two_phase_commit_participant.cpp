@@ -16,9 +16,9 @@
 
 #include "sharding/two_phase_commit_participant.h"
 #include "sharding/metrics_registry.h"
+#include "sharding/participant_wal_codec.h"
 #include "sharding/prometheus_metrics.h"
 #include "sharding/wal_logging_helper.h"
-#include "transaction/two_phase_commit_wal_recovery.h"
 #include "utils/logger.h"
 #include <algorithm>
 #include <chrono>
@@ -708,81 +708,70 @@ size_t TwoPhaseCommitParticipant::recoverFromWAL() {
 }
 
 void TwoPhaseCommitParticipant::applyRecoveredEntry(const WALEntry& entry) {
-    if (entry.transaction_id.empty()) {
-        return;
+    const auto& txn_id = entry.transaction_id;
+    const auto existing = transactions_.find(txn_id);
+    ParticipantWALRecoveryState existing_state;
+    ParticipantWALRecoveryState* existing_state_ptr = nullptr;
+    if (existing != transactions_.end()) {
+        switch (existing->second.state) {
+        case ParticipantTxnState::PREPARED:
+            existing_state.phase =
+                ParticipantWALRecoveryPhase::PREPARED;
+            break;
+        case ParticipantTxnState::COMMITTED:
+            existing_state.phase =
+                ParticipantWALRecoveryPhase::COMMITTED;
+            break;
+        case ParticipantTxnState::ABORTED:
+            existing_state.phase =
+                ParticipantWALRecoveryPhase::ABORTED;
+            break;
+        }
+        existing_state.coordinator_shard_id =
+            existing->second.coordinator_shard_id;
+        existing_state.commit_timestamp =
+            existing->second.commit_timestamp;
+        existing_state_ptr = &existing_state;
     }
 
-    const auto& txn_id = entry.transaction_id;
-    if (entry.type == WALEntryType::PREPARE_TX ||
-        entry.type == WALEntryType::COMMIT_INTENT) {
-        const auto existing = transactions_.find(txn_id);
-        if (entry.type == WALEntryType::PREPARE_TX &&
-            entry.data.value("phase", std::string{}) == "commit_intent") {
-            throw std::runtime_error(
-                "unsupported participant PREPARE_TX commit-intent encoding for " + txn_id);
-        }
-        if (entry.type == WALEntryType::COMMIT_INTENT) {
-            int64_t commit_timestamp = 0;
-            try {
-                commit_timestamp = themis::transaction::detail::positive2PCCommitTimestamp(
-                    entry.data.at("commit_timestamp"));
-            } catch (const std::runtime_error&) {
-                throw std::runtime_error(
-                    "invalid participant COMMIT intent WAL timestamp for " + txn_id);
-            }
-            const auto coordinator =
-                entry.data.value("coordinator_shard", std::string{});
-            const auto shard =
-                entry.data.value("shard_id", std::string{});
-            if (existing == transactions_.end()) {
-                throw std::runtime_error(
-                    "participant WAL COMMIT intent has no matching PREPARE for " + txn_id);
-            }
-            if (existing->second.state != ParticipantTxnState::PREPARED) {
-                throw std::runtime_error(
-                    "participant WAL COMMIT intent conflicts with state for " + txn_id);
-            }
-            if (coordinator.empty() ||
-                coordinator != existing->second.coordinator_shard_id ||
-                shard != shard_id_ ||
-                (existing->second.commit_timestamp != 0 &&
-                 existing->second.commit_timestamp != commit_timestamp)) {
-                throw std::runtime_error(
-                    "participant WAL COMMIT intent conflicts for " + txn_id);
-            }
-            existing->second.commit_timestamp = commit_timestamp;
-            existing->second.resolution_pending = true;
-            return;
-        }
-        if (existing != transactions_.end()) {
-            return;
-        }
+    const auto transition = evaluateParticipantWALTransition(
+        entry, shard_id_, existing_state_ptr);
+    if (transition.ignored) {
+        return;
+    }
+    const auto& decoded = transition.decoded;
 
+    if (entry.type == WALEntryType::PREPARE_TX) {
         ParticipantTransaction txn;
         txn.transaction_id = txn_id;
-        txn.coordinator_shard_id =
-            entry.data.value("coordinator_shard", std::string{});
-        txn.vote_committed = entry.data.value("vote", true);
-        txn.state = txn.vote_committed
-            ? ParticipantTxnState::PREPARED
-            : ParticipantTxnState::ABORTED;
+        txn.coordinator_shard_id = decoded.coordinator_shard_id;
+        txn.vote_committed = decoded.vote_committed;
+        txn.state = transition.state->phase ==
+                            ParticipantWALRecoveryPhase::PREPARED
+                        ? ParticipantTxnState::PREPARED
+                        : ParticipantTxnState::ABORTED;
         txn.resolution_pending = txn.vote_committed;
-        txn.operations = entry.data.value("operations", nlohmann::json::array());
-        if (entry.data.contains("fencing_token") &&
-            entry.data["fencing_token"].is_object()) {
-            const auto& token_json = entry.data["fencing_token"];
-            txn.fencing_token.epoch = token_json.value("epoch", EpochNumber{0});
-            txn.fencing_token.issuer = token_json.value("issuer", NodeId{});
-            txn.fencing_token.shard_id = token_json.value("shard_id", std::string{});
-            const auto issued_at_ms = token_json.value("issued_at_ms", int64_t{0});
+        txn.operations = decoded.operations;
+        if (decoded.has_fencing_token) {
+            txn.fencing_token.epoch = decoded.fencing_epoch;
+            txn.fencing_token.issuer = decoded.fencing_issuer;
+            txn.fencing_token.shard_id = decoded.fencing_shard_id;
             txn.fencing_token.issued_at = std::chrono::system_clock::time_point{
-                std::chrono::milliseconds{issued_at_ms}};
-            if (txn.coordinator_shard_id.empty()) {
-                txn.coordinator_shard_id = txn.fencing_token.issuer;
-            }
+                std::chrono::milliseconds{decoded.fencing_issued_at_ms}};
         }
         txn.prepared_at = std::chrono::steady_clock::now();
         transactions_[txn_id] = std::move(txn);
+        return;
+    }
+
+    if (entry.type == WALEntryType::COMMIT_INTENT) {
+        if (existing == transactions_.end()) {
+            throw std::logic_error(
+                "participant WAL transition published without intent predecessor");
+        }
+        existing->second.commit_timestamp =
+            transition.state->commit_timestamp;
+        existing->second.resolution_pending = true;
         return;
     }
 
@@ -791,58 +780,28 @@ void TwoPhaseCommitParticipant::applyRecoveredEntry(const WALEntry& entry) {
         return;
     }
 
-    auto it = transactions_.find(txn_id);
+    auto it = existing;
     if (it == transactions_.end()) {
         ParticipantTransaction txn;
         txn.transaction_id = txn_id;
-        txn.coordinator_shard_id =
-            entry.data.value("coordinator_shard", std::string{});
+        txn.coordinator_shard_id = transition.state->coordinator_shard_id;
         txn.prepared_at = std::chrono::steady_clock::now();
         txn.vote_committed = entry.type == WALEntryType::COMMIT_TX;
         it = transactions_.emplace(txn_id, std::move(txn)).first;
     }
-    const auto terminal_coordinator =
-        entry.data.value("coordinator_shard", std::string{});
-    if (!terminal_coordinator.empty() &&
-        !it->second.coordinator_shard_id.empty() &&
-        terminal_coordinator != it->second.coordinator_shard_id) {
-        throw std::runtime_error(
-            "participant WAL terminal coordinator mismatch for " + txn_id);
-    }
-
-    if (entry.type == WALEntryType::COMMIT_TX) {
-        if (it->second.state == ParticipantTxnState::ABORTED) {
-            throw std::runtime_error("participant WAL contains COMMIT after ABORT for " + txn_id);
-        }
-        int64_t commit_timestamp = 0;
-        if (entry.data.contains("commit_timestamp")) {
-            try {
-                commit_timestamp = themis::transaction::detail::positive2PCCommitTimestamp(
-                    entry.data.at("commit_timestamp"));
-            } catch (const std::runtime_error&) {
-                throw std::runtime_error(
-                    "invalid participant COMMIT WAL timestamp for " + txn_id);
-            }
-        }
-        if (it->second.commit_timestamp != 0 &&
-            (commit_timestamp == 0 ||
-             it->second.commit_timestamp != commit_timestamp)) {
-            throw std::runtime_error(
-                "participant WAL COMMIT timestamp conflicts with prior intent for " + txn_id);
-        }
+    it->second.coordinator_shard_id =
+        transition.state->coordinator_shard_id;
+    it->second.commit_timestamp =
+        transition.state->commit_timestamp;
+    if (transition.state->phase ==
+        ParticipantWALRecoveryPhase::COMMITTED) {
         it->second.state = ParticipantTxnState::COMMITTED;
-        if (commit_timestamp != 0) {
-            it->second.commit_timestamp = commit_timestamp;
-        }
+        it->second.resolution_pending = false;
     } else {
-        if (it->second.state == ParticipantTxnState::COMMITTED) {
-            throw std::runtime_error("participant WAL contains ABORT after COMMIT for " + txn_id);
-        }
-        if (it->second.commit_timestamp != 0) {
-            throw std::runtime_error(
-                "participant WAL contains ABORT after COMMIT intent for " + txn_id);
-        }
         it->second.state = ParticipantTxnState::ABORTED;
+        if (entry.type == WALEntryType::ABORT_TX) {
+            it->second.resolution_pending = false;
+        }
     }
 }
 

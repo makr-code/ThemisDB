@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-06"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -42,11 +42,11 @@ Related issues: #7093, #7167
   recovery records. Only a confirmed rollback decision publishes one abort and
   completes the session. An indeterminate RocksDB commit outcome is tracked
   separately from cleanup: confirmed `Rollback()` establishes storage cleanup
-  only, not that the attempted commit failed to persist. Direct rollback and
-  timeout retries may finish cleanup, but the decision remains
-  `CleanupFailedOrUnknown`; they must not publish an abort counter or ABORT
-  recovery record, retire the session as rolled back, or repeatedly invoke
-  `Rollback()` after cleanup succeeds. Durable reconciliation and
+  only, not that the attempted commit failed to persist. Until cleanup is
+  confirmed, rollback returns `CleanupFailedOrUnknown`; after cleanup is
+  confirmed, it returns `CommitOutcomeUnknown`. Neither outcome publishes an
+  abort counter or ABORT recovery record, retires the session as rolled back,
+  or repeats `Rollback()` after cleanup succeeds. Durable reconciliation and
   process-restart recovery for an unknown decision remain open. Repeated
   retries can therefore remain unresolved.
 - `stageEntityPut()` and `stageEntityErase()` now stage a transactional CDC
@@ -154,6 +154,18 @@ Related issues: #7093, #7167
 
 ## Validation references
 
-Use the closest focused suite: `tests/transaction/test_adaptive_deadlock_prevention.cpp`, `test_saga_orchestration_hardening.cpp`, and `test_transaction_distributed_2pc.cpp`. Targets are registered by `tests/transaction/CMakeLists.txt`.
+Use the closest focused suites: `tests/transaction/test_transaction_finalization.cpp`,
+`test_adaptive_deadlock_prevention.cpp`, `test_saga_orchestration_hardening.cpp`,
+and `test_transaction_distributed_2pc.cpp`. The live HTTP cases are in
+`tests/server/test_api_integration.cpp`; targets are registered by the module
+CMake files.
+
+Verification on 2026-12-06: `TransactionFinalizationFocusedTests` passed
+(14 tests), and `test_api_integration_server_FocusedTests` passed (4 selected
+live HTTP tests). The WAL-fault ingress case verifies an indeterminate commit
+followed by unconfirmed cleanup, including retained manager state and no abort
+counter or record. It does not exercise confirmed cleanup after an indeterminate
+commit (`CommitOutcomeUnknown`) or deterministically fail RocksDB's
+`Rollback()` operation; those cases remain unverified.
 
 See `IMPLEMENTATION.md` and `MODULE_GUIDE.md` for source and workflow guidance.

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-06"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -122,17 +122,21 @@ recovery-record helper. The bool rollback API remains
 source-compatible but is true only for confirmed cleanup. HTTP aggregate
 operation errors use manager finalization, and the standalone rollback route
 maps unknown, completed, competing, and unconfirmed-cleanup outcomes
-separately. These source changes and the focused direct-handler tests do not
-establish live ingress behavior or deterministic RocksDB rollback-failure
-handling.
+separately. An indeterminate commit remains distinct from cleanup: even a
+confirmed RocksDB rollback cannot establish that the commit did not persist, so
+the manager does not publish an abort or retire that session as rolled back.
+Focused live HTTP tests verify confirmed rollback, unknown/repeated IDs,
+aggregate rollback, and a WAL-append fault whose cleanup remains unconfirmed.
+They do not cover the confirmed-cleanup-after-unknown-commit outcome or
+deterministic RocksDB rollback-operation failure.
 
 The value-returning `TransactionManager::begin()` path remains unregistered:
 it does not publish manager terminal counters or recovery records and is not
 covered by this session contract. Managed transactions cannot be moved out of
 their registry; direct transactions can still be moved when storage/index
 owners match. Commit/prepare failure cleanup, rollback-failure injection,
-live HTTP ingress, and complete active-handle shutdown evidence remain open
-in the [roadmap](ROADMAP.md).
+the complete live-HTTP outcome matrix, and general active-handle shutdown
+evidence remain open in the [roadmap](ROADMAP.md).
 The public mutable `getSaga()` reference remains outside the operation mutex;
 callers must not access it concurrently with transaction operations or
 finalization.

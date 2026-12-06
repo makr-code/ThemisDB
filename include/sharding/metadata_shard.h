@@ -140,6 +140,15 @@ struct MetadataShardConfig {
      * @note The persisted manifest must bind this stream to config.shard_id.
      */
     std::string shared_wal_stream_id;
+    /**
+     * @brief Decoded metadata-WAL entry serving-cache limit.
+     * @details Defaults to 10,000. This only bounds serving through the
+     *          shard's metadata WAL; full physical startup replay is unchanged.
+     *          Evicted prefixes can make raw `readEntries()` access fail
+     *          closed. A value of zero retains no entries; it does not mean
+     *          unlimited retention.
+     */
+    size_t max_wal_in_memory_entries = 10'000;
     /** @brief PUT warning threshold while snapshots are disabled; zero disables it. */
     uint64_t snapshot_interval = 10000;
     /** @brief Maximum retained snapshot files. */

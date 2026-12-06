@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-07-19"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-06"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -457,6 +457,21 @@ roadmap until executed host evidence exists.
   retain unresolved rollback cleanup and allow another request to retry it, but
   cleanup following an indeterminate commit does not resolve its decision or
   authorize an ABORT record. The focused WAL-error retry remains unconfirmed;
+  Partial implementation verified on 2026-12-06: after a confirmed terminal
+  storage outcome the manager releases its RocksDB transaction handle, while
+  unresolved active sessions retain it for retry; `HttpServer::stop()` defers
+  query-resource/RocksDB shutdown when such sessions remain. The focused
+  finalization and live-HTTP CTest targets passed (14 and four tests,
+  respectively). This does not define close ordering for arbitrary
+  `TransactionWrapper` users or verify concurrent close/new-transaction,
+  sanitizer, prepared-rollback fault, or process-crash scenarios; keep this
+  P0 item open.
+  The process host currently calls `db->close()` before destroying its HTTP
+  server and manager, so an active transaction guard can block close before
+  manager cleanup is reached. Manager destruction alone also cannot guarantee
+  release of external or direct transaction handles. Establish bounded,
+  observable failure and ownership-safe cleanup before claiming process
+  shutdown safety; see [SVR-LIFE-01](../server/ROADMAP.md#process-worker-and-storage-shutdown).
   Progress on 2026-12-05: `test_api_grpc_batch_transaction_api_FocusedTests`
   passed real RocksDB commit, explicit rollback and close/reopen with entity
   plus secondary-index state. The same transaction now stages a CDC outbox

@@ -88,13 +88,18 @@ public:
         LostDecision              ///< Another terminal decision already won.
     };
 
-    /** @brief Outcome returned by a manager-owned rollback request. */
+    /**
+     * @brief Outcome returned by a manager-owned rollback request.
+     * @note `CommitOutcomeUnknown` confirms storage cleanup only; it does not
+     * establish whether a preceding indeterminate commit persisted.
+     */
     enum class RollbackOutcome {
         RolledBack,               ///< RocksDB confirmed rollback.
         NotFound,                 ///< No active or completed session has this ID.
         AlreadyCompleted,         ///< The session has already been finalized.
         CompetingDecision,        ///< A concurrent terminal decision won.
-        CleanupFailedOrUnknown    ///< Decision remains unresolved or cleanup is unconfirmed.
+        CleanupFailedOrUnknown,  ///< Storage cleanup remains unconfirmed.
+        CommitOutcomeUnknown      ///< Cleanup is confirmed; a prior commit decision remains unknown.
     };
     
     struct Status {

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-12-05"
+Last Updated: "2026-12-06"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -638,7 +638,19 @@ explicit dependencies, not a generic service registry or pass-through facade.
 
 On shutdown, `HttpServer::stop()` drains its tracked requests and RAG workers,
 then its resource-lifetime state shuts down the vector index and closes
-RocksDB when RAG leases are idle. `main_server.cpp` currently calls this before
+RocksDB only when RAG leases are idle and the `TransactionManager` has no
+active sessions. If sessions remain, the server logs a warning and defers
+query-resource/RocksDB shutdown; the external storage owner must close them
+after transaction cleanup or destruction. This avoids closing RocksDB beneath
+a retained transaction handle during `stop()`, but deferred resource shutdown
+is not automatically retried after sessions finish. The process currently
+calls `db->close()` before destroying `g_server` and its `TransactionManager`;
+an active transaction guard can therefore make close wait indefinitely before
+manager destruction can attempt cleanup. Retained external transaction handles
+or direct storage transactions can outlive a manager reset as well. This is a
+source-derived shutdown hazard, not a process-level reproduction or proof of
+safe ordering for arbitrary `TransactionWrapper` users.
+`main_server.cpp` currently calls this before
 signaling and joining the retention worker; the retention callback captures
 the database and can enumerate or delete records. The repair engine is stopped
 only after the database and other host pointers are reset. Its worker functions

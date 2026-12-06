@@ -1,6 +1,6 @@
 # Developer LLM Wiki — Governance and Roadmap
 
-Datum: 2026-12-05
+Datum: 2026-12-06
 Status: Active
 
 ## AI_WIKI_INTEGRATION_PLAYBOOK.md
@@ -68,7 +68,7 @@ Status: Active
 
 ## ROADMAP.md
 - Kategorie: governance_and_docs
-- Hash: `d32e2975837ac1d0`
+- Hash: `3c51223fa390e5a9`
 - Titel: ThemisDB Project Roadmap
 - Auszug:
   - ---
@@ -401,7 +401,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/DISTRIBUTED_TENSOR.md
 - Kategorie: governance_and_docs
-- Hash: `c4d6881876e0d659`
+- Hash: `3d4b603ea0b3adc6`
 - Titel: Distributed Tensor — Developer LLM Wiki
 - Auszug:
   - ---
@@ -644,7 +644,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/STORAGE.md
 - Kategorie: governance_and_docs
-- Hash: `7faead1527d1f534`
+- Hash: `cd84d839ac059701`
 - Titel: Storage — Developer LLM Wiki
 - Auszug:
   - ---

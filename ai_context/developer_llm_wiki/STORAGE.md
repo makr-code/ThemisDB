@@ -170,6 +170,16 @@ transaction or durability path:
   decoder validates required field types and partition values before Shared
   physical append and during strict Owner reopen; `MetadataWAL` invokes it even
   without a caller callback. Unknown JSON fields remain tolerated. Shared
+  participant records receive the same canonical stateful transition validation
+  as dedicated consumer recovery, both before append acknowledgement and
+  during owner reopen. This covers orphan/conflicting `COMMIT_INTENT`,
+  terminal conflicts, historical terminals without PREPARE, and the legacy
+  duplicate-PREPARE rule. Candidate state is published only after physical
+  append; pre-I/O rejection does not poison the owner, while uncertain I/O
+  still poisons it globally. Per-stream semantic state is bounded by the
+  owner's existing recovery limits and does not copy complete WAL history; see
+  the [sharding API](../../src/sharding/API.md).
+  Shared
   raw-history reads reject an evicted exact start instead of returning a
   suffix. Shared metadata acknowledgements
   remain synchronous. Cached/installed reads are not atomically revoked when a

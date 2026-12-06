@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-06"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -107,6 +107,146 @@ Exact model backend not verifiable from final document text alone.
 - preserve explicit failure signaling for labeling, adapter, and serving faults.
 - enforce predictable degradation under capability or runtime pressure.
 - keep diagnostics actionable for production training incidents.
+
+## Unified Tensorized PEFT and Gradient-Projection Training (Proposal; Target: Q3 2027)
+
+### Scope
+
+Evaluate and connect parameter-efficient adapter methods and
+gradient-projection training through one governed training-to-artifact
+lifecycle. Reuse existing source-neutral providers, snapshot-bound job
+identity, provenance, artifact admission, content-addressed storage and Raft
+reconciliation where their contracts fit. This proposal is not an
+implementation claim or a commitment to ship every method.
+
+- **LoRETTA-adp:** tensorized trainable adapters; candidate for a typed adapter
+  artifact and a dedicated runtime operator.
+- **LoRETTA-rep:** tensor-factor weight parameterization; treat as a
+  model/weight artifact until exact adapter conversion and runtime parity are
+  demonstrated.
+- **SuperLoRA:** grouped, folded, projected and tensor-factored multi-layer
+  adaptation; qualify target modules and graph operations before deciding
+  whether it fits the adapter runtime.
+- **TRAC:** tensor-train cores shared or frozen across layers with per-layer
+  controllers; preserve the cross-layer graph rather than assuming independent
+  adapter blobs.
+- **GaLore:** low-rank gradient projection for full-parameter optimization;
+  its result is a model-weight generation, not a per-request LoRA adapter.
+
+Research anchors: [LoRETTA](https://arxiv.org/abs/2402.11417),
+[SuperLoRA](https://arxiv.org/abs/2403.11887),
+[TRAC (ICLR 2026)](https://proceedings.iclr.cc/paper_files/paper/2026/hash/b9f4c86c2db3aed56dcc811260b944d0-Abstract-Conference.html),
+and [GaLore (ICML 2024)](https://arxiv.org/abs/2403.03507). Paper results
+motivate evaluation only; they are not ThemisDB quality or performance evidence.
+
+### Design Constraints
+
+- Keep one trusted job path: authorized, snapshot-bound input; immutable
+  base-model/tokenizer identity; explicit method/backend/device; bounded
+  resources, cancellation, checkpoint state, provenance and signer policy.
+  Training records remain on the authorized owner; only validated artifacts
+  are distributed.
+- Make artifact kind and runtime capability explicit. Multi-LoRA activation
+  is permitted only for adapter artifacts whose tensor operations are
+  implemented by the selected serving backend. Complete-model or
+  weight-parameterized artifacts require model-generation promotion and cannot
+  masquerade as adapter aliases.
+- Reuse CAS and Raft commit/reconciliation for immutable artifact identity
+  where applicable, but preserve method-specific object graphs. TRAC shared
+  cores may be deduplicated by digest with explicit layer references; validate
+  every referenced core and controller before staging or activation.
+- Do not silently flatten, approximate, merge or convert tensorized
+  representations to standard LoRA. Any conversion must declare its algorithm,
+  measured reconstruction error, supported dtype/layout and serving profile.
+  Unsupported methods fail closed.
+- Keep the present AdaLoRA Raft/Shard E2E independently deliverable. Add no
+  legacy path, dual-read behavior or migration shim; unsupported artifact
+  schema versions are rejected.
+
+### Required Interfaces
+
+- Extend the existing backend/job result with a closed method identifier,
+  capability profile, optimizer/checkpoint kind, model and tokenizer digests,
+  source snapshot identity and typed immutable artifact manifest.
+- Define artifact validation for standard LoRA adapters, tensorized adapters,
+  shared tensor-core graphs and complete model-weight generations. Bind tensor
+  names, shapes, ranks, scaling, dtype/layout, runtime requirements, signature
+  and content digests.
+- Reuse the owner-fenced snapshot/provenance and artifact-admission seams.
+  Negotiate runtime capability before load/activation; no match means an
+  explicit rejection, not a fallback.
+- Keep GaLore and non-adapter output on a separate model-generation
+  activation/rollback contract. It may share immutable storage, signatures,
+  transfer verification and Raft durability, but not Multi-LoRA alias
+  semantics.
+
+### Implementation Notes
+
+1. Establish matched LoRA/AdaLoRA baselines and a versioned method matrix
+   before implementing another optimizer or serving kernel.
+2. Prototype LoRETTA-adp and SuperLoRA as frozen-base adapter candidates.
+   Record whether each exports exactly to the current GGUF LoRA contract;
+   otherwise specify the smallest native serving operator and artifact schema.
+3. Design TRAC's shared-core graph, deduplication, digest references and
+   lifecycle before wiring its training output into CAS/Raft. Prevent partial
+   activation when any referenced core or controller is unavailable.
+4. Implement GaLore as a separately selected full-parameter backend with
+   model-level checkpoint, admission, replication and promotion. Never update
+   a frozen base model implicitly inside an adapter job.
+5. Promote a method only after the actual model-backed runtime, signed
+   artifact, restart and multi-node reconciliation path is proven. Preserve
+   explicit failure outcomes; no stubs, simulated gradients or success-shaped
+   fallback paths.
+
+### Test Strategy
+
+- Compare each candidate with LoRA/AdaLoRA using the same model/tokenizer,
+  authorized dataset snapshot, train/validation split, target quality,
+  parameter/resource budget and at least three fixed seeds.
+- Test checkpoint/resume identity, cancellation, OOM/device loss, stale-owner
+  fencing, invalid tensor shapes/ranks, malformed shared-core references,
+  non-finite updates, signature/digest tampering and retry after partial
+  artifact creation.
+- For each enabled adapter method, compare source representation with
+  serialized, reloaded and served outputs. The F32 reference profile must meet
+  `atol=1e-5`, `rtol=1e-4`; define and record separate tolerances before
+  accepting reduced precision or approximate conversion.
+- Exercise three-node commit, restart, pull/reconcile, capability rejection,
+  activation, rollback and deletion. An unavailable runtime must not report
+  `loaded` or `active`; source documents must never appear in transfer payloads.
+- For GaLore, separately verify model identity, checkpoint integrity,
+  full-weight reload parity and model-generation promotion; adapter-routing
+  tests do not qualify this path.
+
+### Performance Targets
+
+- Report held-out quality/forgetting, trainable/updated parameter count,
+  optimizer and peak RAM/VRAM, time-to-target-quality, tokens/s, checkpoint
+  and export cost, artifact bytes, transfer/reconcile time, inference
+  throughput and p95/p99 latency under concurrent database work.
+- Use same-host, same-model, same-data, same-device and same-quality
+  comparisons where applicable; publish repeated-run spread and method
+  configuration. Measure adapter and complete-model paths separately.
+- Select methods from the measured quality/resource/latency Pareto frontier.
+  Freeze workload-specific quality floors and regression limits before
+  qualification; paper-reported speedup or parameter savings are not
+  ThemisDB performance claims.
+
+### Security / Reliability
+
+- Authorize every training source and bind the complete snapshot, tenant,
+  domain, base-model digest and owner epoch into job and artifact provenance.
+  Owner changes, cancellation or failed verification fence checkpoint
+  finalization and publication.
+- Verify signatures, object digests, tensor graph references and runtime
+  requirements before staging. Replicas receive artifacts only, never training
+  samples, prompts or source documents.
+- Keep adapter activation and model-generation promotion distinct, auditable
+  and rollback-safe. No untrusted artifact may execute code or load an
+  undeclared operator.
+- Deny unsupported dtype, shape, method, backend, device, memory budget or
+  runtime capability explicitly; do not fall back to another method or CPU
+  execution.
 
 ## Native GPU LoRA/AdaLoRA Training (Target: Q2 2027 proposal)
 

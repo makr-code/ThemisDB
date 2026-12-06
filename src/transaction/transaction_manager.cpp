@@ -877,6 +877,12 @@ TransactionManager::rollbackTransactionOutcome(TransactionId id) {
         THEMIS_ERROR("Transaction {} rollback cleanup was not confirmed", id);
         return outcome;
     }
+    if (outcome == RollbackOutcome::CommitOutcomeUnknown) {
+        THEMIS_ERROR(
+            "Transaction {} cleanup was confirmed but the commit outcome remains unknown",
+            id);
+        return outcome;
+    }
 
     {
         std::lock_guard<std::mutex> session_lock(sessions_mutex_);
@@ -2483,6 +2489,7 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
         }
         if (cleanup_ok) {
             rollback_cleanup_pending_ = false;
+            mvcc_txn_.reset();
             if (lock_manager_) {
               lock_manager_->releasePredicateLocks(id_);
             }
@@ -2510,6 +2517,7 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
             return status;
         }
         rollback_cleanup_pending_ = false;
+        mvcc_txn_.reset();
         if (lock_manager_) {
           lock_manager_->releasePredicateLocks(id_);
         }
@@ -2580,6 +2588,7 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
         const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
         if (cleanup_ok) {
             rollback_cleanup_pending_ = false;
+            mvcc_txn_.reset();
             if (lock_manager_) {
               lock_manager_->releasePredicateLocks(id_);
             }
@@ -2612,6 +2621,9 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
     
     // Success - clear SAGA (no compensation needed)
     saga_->clear();
+    // Completed sessions remain queryable, but must not retain RocksDB's
+    // operation guard and block database shutdown.
+    mvcc_txn_.reset();
     if (lock_manager_) {
       lock_manager_->releasePredicateLocks(id_);
     }
@@ -2648,20 +2660,29 @@ TransactionManager::Transaction::rollbackOwned() {
         // Cleanup is retryable, but the successful return from RocksDB
         // Rollback() cannot resolve whether the preceding Commit() persisted.
         // Never convert this state into a terminal rollback or publish it.
-        if (rollback_cleanup_pending_ && mvcc_txn_) {
+        if (rollback_cleanup_pending_) {
+            if (!mvcc_txn_) {
+                return RollbackOutcome::CleanupFailedOrUnknown;
+            }
             const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
-            if (cleanup_ok) {
-                rollback_cleanup_pending_ = false;
-                if (lock_manager_) {
-                    lock_manager_->releasePredicateLocks(id_);
+            if (!cleanup_ok) {
+                if (!rollback_compensation_attempted_) {
+                    rollback_compensation_attempted_ = true;
+                    saga_->compensate();
                 }
+                return RollbackOutcome::CleanupFailedOrUnknown;
+            }
+            rollback_cleanup_pending_ = false;
+            mvcc_txn_.reset();
+            if (lock_manager_) {
+                lock_manager_->releasePredicateLocks(id_);
             }
         }
         if (!rollback_compensation_attempted_) {
             rollback_compensation_attempted_ = true;
             saga_->compensate();
         }
-        return RollbackOutcome::CleanupFailedOrUnknown;
+        return RollbackOutcome::CommitOutcomeUnknown;
     }
 
     // A rollback decision remains retryable until RocksDB confirms cleanup.
@@ -2691,6 +2712,7 @@ TransactionManager::Transaction::rollbackOwned() {
     
     if (cleanup_ok) {
         rollback_cleanup_pending_ = false;
+        mvcc_txn_.reset();
         if (lock_manager_) {
           lock_manager_->releasePredicateLocks(id_);
         }

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2025-02-21"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-06"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -174,7 +174,11 @@ runtime guarantee, approved provider matrix, or release commitment.
   execute the base model. Existing paths require verification against this target.
 - Validate tensor-layer artifact selection and actual backend application;
   neither TT storage nor a text-memory compatibility mode proves tensor/KV
-  injection into the generator.
+  injection into the generator. The training module's
+  [method-family proposal](../training/FUTURE_ENHANCEMENTS.md#unified-tensorized-peft-and-gradient-projection-training-proposal-target-q3-2027)
+  treats LoRETTA-adp, SuperLoRA and TRAC as runtime-qualified adapter
+  candidates, while LoRETTA-rep and GaLore require model-generation semantics
+  unless exact adapter compatibility is proven.
 - Target: v3.0.0 planning / Q2 2027; timing is provisional and not a release
   commitment.
 
