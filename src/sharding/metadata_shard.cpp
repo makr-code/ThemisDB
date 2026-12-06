@@ -99,16 +99,45 @@ MetadataShard::MetadataShard(
     // Persistence is explicitly opt-in. An enabled but invalid configuration
     // is an initialization error, never an implicit conversion to volatile
     // mode.
-    if (config_.enable_persistence && config_.data_dir.empty()) {
+    const bool requested_shared_mode =
+        static_cast<bool>(config_.shared_wal_owner) ||
+        !config_.shared_wal_stream_id.empty();
+    if (!config_.enable_persistence && requested_shared_mode) {
+        initialization_error_ =
+            "metadata shared WAL configuration requires persistence";
+        spdlog::error("Failed to configure MetadataShard persistence: {}",
+                      initialization_error_);
+    } else if (config_.enable_persistence && config_.data_dir.empty()) {
         initialization_error_ = "persistence enabled without a data_dir";
         spdlog::error("Failed to configure MetadataShard persistence: {}",
                       initialization_error_);
     } else if (config_.enable_persistence) {
         try {
+            const bool shared_mode = static_cast<bool>(config_.shared_wal_owner);
+            const bool has_shared_stream =
+                !config_.shared_wal_stream_id.empty();
+            if (shared_mode != has_shared_stream) {
+                throw std::invalid_argument(
+                    "metadata persistence shared owner and stream identity "
+                    "must be configured together");
+            }
+            if (shared_mode && config_.shard_id.empty()) {
+                throw std::invalid_argument(
+                    "metadata shared WAL mode requires a shard identity");
+            }
+
             // Initialize WAL
             MetadataWALConfig wal_config;
-            wal_config.wal_directory = config_.data_dir + "/wal";
             wal_config.snapshot_directory = config_.data_dir + "/snapshots";
+            if (shared_mode) {
+                wal_config.shared_wal_owner = config_.shared_wal_owner;
+                wal_config.shared_wal_stream_id =
+                    config_.shared_wal_stream_id;
+                wal_config.shard_id = config_.shard_id;
+                wal_config.sync_on_write = true;
+            } else {
+                wal_config.wal_directory = config_.data_dir + "/wal";
+            }
             wal_config.snapshot_interval = config_.snapshot_interval;
             wal_config.max_snapshots = config_.max_snapshots;
             
@@ -120,9 +149,11 @@ MetadataShard::MetadataShard(
                 config_.max_snapshots
             );
             
-            spdlog::info("MetadataShard {} initialized with persistence: wal_dir={}, snapshot_dir={}",
+            spdlog::info("MetadataShard {} initialized with persistence: wal_mode={}, snapshot_dir={}",
                         config_.shard_id,
-                        wal_config.wal_directory,
+                        shared_mode
+                            ? "shared stream " + config_.shared_wal_stream_id
+                            : "dedicated " + wal_config.wal_directory,
                         wal_config.snapshot_directory);
         } catch (const std::exception& e) {
             initialization_error_ = e.what();
@@ -146,6 +177,12 @@ bool MetadataShard::initialize() {
     std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     initialized_.store(false);
     spdlog::info("Initializing MetadataShard {}", config_.shard_id);
+
+    if (!config_.enable_persistence && !initialization_error_.empty()) {
+        spdlog::error("MetadataShard persistence configuration is invalid: {}",
+                      initialization_error_);
+        return false;
+    }
 
     if (config_.enable_persistence &&
         (!wal_ || !snapshot_manager_ || !initialization_error_.empty())) {

@@ -48,10 +48,13 @@ cross-shard consumers that otherwise intentionally ignore unrelated canonical
 records. The historical one-byte payload format, directory names, and LSN encoding are
 unchanged for dedicated stores. There is no migration fallback.
 
-An explicitly configured exception is the bounded 2PC-participant pilot:
-`WALManagerSharedOwner` opens one physical `WALStorage`, and one or more
-`PARTICIPANT_2PC` managers lease it through exact `shared_stream_id` and
-`shared_codec_id` plus `shared_shard_id` values. Physical sequence 1 is one
+An explicitly configured exception is the bounded shared-WAL pilot:
+`WALManagerSharedOwner` opens one physical `WALStorage`, and exact
+`shared_stream_id`, `shared_codec_id` and `shared_shard_id` values lease
+participant or metadata domains. The allowed matrix is deliberately closed:
+`themis.2pc-participant/v1` maps only to `PARTICIPANT_2PC`, and
+`themis.metadata/v1` maps only to `METADATA`. Other codecs and codec/domain
+crossings fail before a consumer lease is registered. Physical sequence 1 is one
 versioned, checksummed manifest containing the complete canonical stream,
 codec and shard registration, including streams with no user records.
 Every shared data record is a versioned envelope carrying stream, codec and
@@ -70,28 +73,76 @@ ACKing around invalid history. Shared checkpoint/retention/truncation is
 disabled. A successful local
 append/flush is not a 2PC quorum acknowledgement and does not imply DB apply.
 At most one `WALManager` consumer can lease a registered stream at a time;
-duplicate consumer construction fails closed. The pilot codec is
-`themis.2pc-participant/v1`; arbitrary codecs are not interpreted.
+duplicate consumer construction fails closed. Arbitrary codecs are not
+interpreted.
 Changing the shard assignment of an existing or empty stream fails strict
 recovery; a consumer cannot adopt another shard's committed history.
 The manifest is a single frame, bounded by `max_manifest_bytes`, and counts as
 one record and its exact payload size against recovery/live limits. Initial
-creation explicitly calls durable flush before owner publication regardless of
-`sync_on_write`. A duplicate/missing/corrupt manifest, unexpected old
+creation and strict reopen explicitly call durable flush before owner
+publication regardless of `sync_on_write`. Older segments rely on the
+successful rotation fsync, while this publication barrier synchronizes the
+active segment. A duplicate/missing/corrupt manifest, unexpected old
 per-stream registration, or incompatible version/set fails closed without
 repair, legacy interpretation, dual write or automatic migration. Current
-evidence is process-crash scoped; it is not a Windows power-loss assertion.
+Windows process-crash evidence covers termination after acknowledged
+synchronous appends to two streams and strict reopen, not interruption during
+write/flush, rotation or power loss.
 The post-append owner-exception and manager-publication exception cases run in
 the test-enabled Windows build and pass when guarded test hooks are active.
 They use RAII environment restoration. This source result must not be
-generalized into a separate production-build contract. Actual fsync/write
-fault injection remains Linux-only in the participant suite.
-Coordinators, Raft, replication and other domains must retain separate
-directories until their own reviewed integration exists.
+generalized into a separate production-build contract. Initial and reopened
+manifest publication also fail closed under an injected Windows `_commit`
+failure in the test-enabled build. Partial-write injection remains Linux-only
+and is not Windows runtime evidence.
+`MetadataShardConfig` exposes the owner and stream as explicit opt-in fields.
+`MetadataShardConfig::data_dir` remains the snapshot base; shared mode creates
+no `data_dir/wal` directory and never creates a central owner or migrates a
+dedicated metadata WAL. The manifest-bound `MetadataShardConfig::shard_id` is
+passed as `shared_shard_id`. Metadata operation JSON keeps its dedicated
+shape and does not add a redundant top-level `shard_id`; the authoritative
+binding is the checked stream envelope and manifest registration. Shared
+metadata payloads are validated with `MetadataWALEntry::fromWALEntry()` at
+Owner append before physical I/O and during strict Owner reopen before
+publication. Required fields `partition`, `key`, `value` and `version`, their
+recovery-relevant types, and the defined partition range are mandatory;
+additional fields remain tolerated for dedicated-history compatibility.
+`MetadataWAL::initialize()` invokes that decoder even with an empty caller
+callback. `MetadataWAL::writeEntry()` applies the same conversion and decoder
+before dedicated or shared physical append, so invalid producer-side enum
+values cannot be persisted and acknowledged. Invalid payloads therefore cannot
+receive a synchronous append ACK and cannot poison the Owner merely through a
+pre-I/O rejection.
+metadata writes remain synchronous:
+MetadataShard forces its WAL policy to `sync_on_write=true`, and an owner with a
+different policy prevents initialization. A capacity admission rejection
+returns failure without an asynchronous acknowledgement and does not poison
+an owner that remained free of uncertain I/O.
 
-The explicit domain overload changes `WALManager` C++ object layout by adding
-an immutable domain selector. Rebuild all `WALManager` consumers together; the
-old constructor remains source-compatible and selects the canonical domain.
+Metadata recovery callbacks receive all records in physical order before the
+bounded per-stream serving cache is evicted. Global LSN gaps assigned to other
+streams are valid. `hasCompleteRecoveryReplay()` reports physical replay and
+owner health; `readCompleteHistory()`/metadata raw-history reads additionally
+require complete retained serving history and fail after eviction.
+`MetadataWAL::readEntries()` uses the inclusive start contract: a request for
+the oldest retained LSN succeeds, while any request preceding it fails rather
+than silently returning a suffix. Physical segment rotation does not change
+the current logical `LSN(1, sequence)` mapping. After
+another consumer poisons the owner, existing `WALManager::read()`/metadata
+`get()` objects are not atomically invalidated: they may still return already
+cached or installed state. This is an acknowledged read-contract limit;
+all append/flush acknowledgements and `hasCompleteRecoveryReplay()` become
+fail-closed through owner health.
+
+Coordinators, Raft, replication and other domains must retain separate
+directories until their own reviewed integration exists. There is no
+production-wide owner constructor or replica startup wiring in this increment.
+
+The explicit domain overload and shared metadata configuration fields change
+public C++ layouts/constructors. Rebuild WALManager, metadata shard/WAL, owner,
+tests and their consumers together; the old constructor and null-owner path
+remain source-compatible and retain dedicated behavior. Relinking a subset
+against older binaries is unsupported.
 The shared-owner pilot adds fields to `WALManagerConfig` and participant
 `Config`; consumers using either public C++ header must be rebuilt together.
 Because canonical type 7 is the `WALManager::checkpoint()` record, Paxos,

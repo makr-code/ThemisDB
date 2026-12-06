@@ -115,6 +115,8 @@ StageResult stage(const StageOptions& options);
  *          or pin registries are using the wrapper.
  */
 class RocksDBWrapper {
+    class OperationGuard;
+
 public:
     struct Config {
         std::string db_path = "./data/rocksdb";
@@ -637,6 +639,7 @@ public:
 
     private:
         RocksDBWrapper* db_;
+        std::unique_ptr<OperationGuard> operation_guard_;
         std::unique_ptr<rocksdb::Transaction> txn_;
         TransactionIsolationLevel isolation_;
         State state_ = State::NotStarted;
@@ -665,9 +668,6 @@ public:
     // ===== Iteration / Scanning =====
 
 private:
-    // Forward declare OperationGuard for use in SafeIterator
-    class OperationGuard;
-
 public:
     /**
      * @brief RAII ownership of one RocksDB point-in-time snapshot.

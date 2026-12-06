@@ -70,31 +70,107 @@ struct MetadataWALEntry {
         return entry;
     }
     
-    /** @brief Reconstruct metadata entry from generic WAL entry payload. */
+    /**
+     * @brief Validate and reconstruct a metadata WAL payload.
+     * @details Required producer fields must have recovery-compatible types and
+     *          partition must be a defined MetadataPartitionKey. Unknown JSON
+     *          fields remain tolerated for compatible dedicated histories.
+     * @throws std::invalid_argument for a type, field or partition that cannot
+     *         be reconstructed safely.
+     */
     static MetadataWALEntry fromWALEntry(const WALEntry& entry) {
         const auto raw_type = static_cast<uint8_t>(entry.type);
         if (raw_type != 120 && raw_type != 121 && raw_type != 122) {
             throw std::invalid_argument("Not a metadata WAL entry");
         }
+        if (!entry.data.is_object()) {
+            throw std::invalid_argument("Metadata WAL payload must be an object");
+        }
+        if (!entry.data.contains("partition") ||
+            !entry.data.contains("key") ||
+            !entry.data.contains("value") ||
+            !entry.data.contains("version")) {
+            throw std::invalid_argument(
+                "Metadata WAL payload is missing a required field");
+        }
+
+        const auto& partition_value = entry.data["partition"];
+        if (!partition_value.is_number_integer() &&
+            !partition_value.is_number_unsigned()) {
+            throw std::invalid_argument(
+                "Metadata WAL partition must be an integer");
+        }
+        uint64_t partition_number = 0;
+        if (partition_value.is_number_unsigned()) {
+            partition_number = partition_value.get<uint64_t>();
+        } else {
+            const auto signed_partition = partition_value.get<int64_t>();
+            if (signed_partition < 0) {
+                throw std::invalid_argument(
+                    "Metadata WAL partition is outside the supported range");
+            }
+            partition_number = static_cast<uint64_t>(signed_partition);
+        }
+        if (partition_number >
+            static_cast<uint64_t>(
+                static_cast<int>(MetadataPartitionKey::CONFIGURATION))) {
+            throw std::invalid_argument(
+                "Metadata WAL partition is outside the supported range");
+        }
+        if (!entry.data["key"].is_string()) {
+            throw std::invalid_argument("Metadata WAL key must be a string");
+        }
+
+        const auto& version_value = entry.data["version"];
+        if (!version_value.is_number_integer() &&
+            !version_value.is_number_unsigned()) {
+            throw std::invalid_argument(
+                "Metadata WAL version must be an integer");
+        }
+        uint64_t version = 0;
+        if (version_value.is_number_unsigned()) {
+            version = version_value.get<uint64_t>();
+        } else {
+            const auto signed_version = version_value.get<int64_t>();
+            if (signed_version < 0) {
+                throw std::invalid_argument(
+                    "Metadata WAL version must be non-negative");
+            }
+            version = static_cast<uint64_t>(signed_version);
+        }
+
         MetadataWALEntry metadata_entry;
         metadata_entry.lsn = entry.lsn;
         metadata_entry.type = static_cast<MetadataWALEntryType>(entry.type);
         metadata_entry.timestamp = entry.timestamp;
         metadata_entry.partition = static_cast<MetadataPartitionKey>(
-            entry.data["partition"].get<int>());
+            static_cast<int>(partition_number));
         metadata_entry.key = entry.data["key"].get<std::string>();
         metadata_entry.value = entry.data["value"];
-        metadata_entry.version = entry.data["version"].get<uint64_t>();
+        metadata_entry.version = version;
         return metadata_entry;
     }
 };
 
 /** @brief Configuration for metadata WAL persistence and snapshot cadence. */
 struct MetadataWALConfig {
-    /** @brief Directory storing WAL segment files for metadata operations. */
+    /**
+     * @brief Directory storing dedicated WAL segment files.
+     * @note Must be empty in shared mode. It remains unchanged for dedicated
+     *       metadata WALs and is never migrated into a shared owner.
+     */
     std::string wal_directory;
     /** @brief Directory storing metadata snapshot files. */
     std::string snapshot_directory;
+    /**
+     * @brief Explicit opt-in physical owner for one registered metadata stream.
+     * @note The caller owns the lifetime and no shared owner is created here.
+     */
+    std::shared_ptr<themis::sharding::WALManagerSharedOwner> shared_wal_owner;
+    /** @brief Stable stream identity registered in shared_wal_owner. */
+    std::string shared_wal_stream_id;
+    /** @brief Metadata shard identity bound to the registered stream. */
+    std::string shard_id;
     
     // WAL settings
     /** @brief Maximum bytes per WAL segment before rotation. */
@@ -138,6 +214,11 @@ public:
      *       initialization.
      * @note Callback side effects are not rolled back; callers should stage
      *       state until initialization succeeds.
+     * @note In shared mode a callback exception or rejection globally poisons
+     *       the physical owner. Strict reopen recovery is required before any
+     *       registered stream can append again.
+     * @note The metadata payload decoder always runs, including when on_replay
+     *       is empty, so malformed records cannot publish as recovered state.
      * @warning The replay callback is invoked while wal_mutex_ is held and is
      *          not reentrant. It must not call any method of this MetadataWAL
      *          instance and must not acquire locks through a callback path
@@ -154,6 +235,9 @@ public:
      * @param value Metadata value
      * @param version Version number
      * @return LSN of the log entry
+     * @throws std::invalid_argument when the metadata record cannot be
+     *         decoded by the canonical recovery codec; validation occurs
+     *         before physical I/O.
      */
     LSN logPut(
         MetadataPartitionKey partition,
@@ -168,6 +252,9 @@ public:
      * @param key Metadata key
      * @param version Version number
      * @return LSN of the log entry
+     * @throws std::invalid_argument when the metadata record cannot be
+     *         decoded by the canonical recovery codec; validation occurs
+     *         before physical I/O.
      */
     LSN logDelete(
         MetadataPartitionKey partition,
@@ -182,6 +269,9 @@ public:
      * @param value New metadata value
      * @param version Version number
      * @return LSN of the log entry
+     * @throws std::invalid_argument when the metadata record cannot be
+     *         decoded by the canonical recovery codec; validation occurs
+     *         before physical I/O.
      */
     LSN logUpdate(
         MetadataPartitionKey partition,
@@ -193,7 +283,11 @@ public:
     /**
      * @brief Read WAL entries starting from a given LSN
      * @param start_lsn Starting LSN (inclusive)
-     * @return Vector of metadata WAL entries
+     * @return Vector of metadata WAL entries.
+     * @note Shared mode proves the complete retained stream serving history;
+     *       physical LSN gaps assigned to other registered streams are valid.
+     *       Cache eviction makes this API fail closed even though startup
+     *       callback recovery may already have completed.
      * @throws std::runtime_error if the WAL is unavailable or cannot be
      *         decoded as a complete metadata-domain replay from start_lsn.
      *         An evicted prefix is an error, including start_lsn (0, 0).

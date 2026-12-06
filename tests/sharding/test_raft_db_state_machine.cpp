@@ -6,11 +6,13 @@
 #include "sharding/raft_log.h"
 #include "sharding/raft_shard_manager.h"
 #include "sharding/raft_two_phase_commit_decision_store.h"
+#include "sharding/static_federation_config.h"
 #include "storage/key_schema.h"
 #include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -32,6 +34,44 @@ using themisdb::sharding::RaftConsensus;
 using themisdb::sharding::RaftDbStateMachine;
 using themisdb::sharding::RaftLog;
 using themisdb::sharding::RaftShardManager;
+
+std::shared_ptr<const themis::sharding::StaticFederationConfig>
+makeFederationConfig(
+    const std::string& shard_id,
+    const std::vector<std::string>& voters) {
+    constexpr char kBaseDigest[] =
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const std::vector<themis::sharding::BaseModelCatalogEntry> models{
+        {"base", kBaseDigest}};
+    const auto catalog_digest =
+        themis::sharding::StaticFederationConfig::computeCatalogDigest(models);
+    nlohmann::json voter_list = nlohmann::json::array();
+    for (const auto& voter : voters) {
+        voter_list.push_back(voter);
+    }
+    const auto config = nlohmann::json{
+        {"schema_version", 2},
+        {"cluster_id", "cluster-a"},
+        {"authority_shard_id", shard_id},
+        {"shards", nlohmann::json::array({
+            {{"shard_id", shard_id}, {"voters", voter_list}},
+        })},
+        {"base_model_catalog", {
+            {"digest", catalog_digest},
+            {"models", {{{"model_id", "base"}, {"sha256", kBaseDigest}}}},
+        }},
+        {"domains", nlohmann::json::array({{
+            {"tenant_id", "tenant-a"},
+            {"domain", "domain-a"},
+            {"base_model_digest", kBaseDigest},
+            {"catalog_digest", catalog_digest},
+            {"owner_shard", shard_id},
+            {"consumer_shards", nlohmann::json::array()},
+        }})},
+    };
+    return std::make_shared<const themis::sharding::StaticFederationConfig>(
+        themis::sharding::StaticFederationConfig::fromJson(config.dump()));
+}
 
 std::vector<uint8_t> snapshotBoundaryBytes(uint64_t index, uint64_t term) {
     const auto text = std::to_string(index) + ":" + std::to_string(term);
@@ -843,6 +883,34 @@ TEST_F(RaftDbStateMachineTest, ManagerRejectsVolatileJournalBeforePublishingGrou
     const auto watermark = machine_->getAppliedWatermark();
     ASSERT_TRUE(watermark.watermark.has_value());
     EXPECT_EQ(watermark.watermark->index, 0);
+}
+
+TEST(RaftDbStateMachineFederationTest, EnforcesPinnedMembershipBeforeInitialization) {
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.static_federation_config = makeFederationConfig(
+        "authority-a", {"node-a"});
+    RaftShardManager manager(config);
+
+    EXPECT_FALSE(manager.initializeShard("unconfigured", {"node-a"}));
+    EXPECT_FALSE(manager.initializeShard(
+        "authority-a", {"node-a", "node-b"}));
+    EXPECT_TRUE(manager.initializeShard("authority-a", {"node-a"}));
+}
+
+TEST(RaftDbStateMachineFederationTest, RequiresVerifiedPeerConfigurationForVoterGroups) {
+    RaftShardManager::Config config;
+    config.replication_factor = 2;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.static_federation_config = makeFederationConfig(
+        "authority-a", {"node-a", "node-b"});
+    RaftShardManager manager(config);
+
+    EXPECT_FALSE(manager.initializeShard(
+        "authority-a", {"node-a", "node-b"}));
 }
 
 TEST_F(RaftDbStateMachineTest, AppliesOnlyCommittedPrefixAndResumesWhenCommitAdvances) {

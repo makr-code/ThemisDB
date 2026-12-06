@@ -471,7 +471,8 @@ Common fields:
   - `training_snapshot{merkle_root, hlc_ts, record_count, classification}` (hashes and counts only;
     never record keys, subject ids or text, §18.3)
   - `voters[]` (sorted static voter ids) and `group_config_sha256`
-  - `artifacts[{role: serving|portable, format: gguf|safetensors, sha256, size, chunk_size, chunk_count, chunk_merkle_root}]`
+  - `artifacts[{role: serving|portable, format: gguf|safetensors, sha256, size, chunk_size, chunk_count, chunk_merkle_root}]`,
+    ordered as serving GGUF then portable safetensors
   - `provenance{canonical_sha256, signature, key_id, alg}`
   - `activation{policy: all_voters, deadline_ms}`
 - `follow` (consumer shard only; opens activation round 1 on the consumer): `owner_shard`,
@@ -486,11 +487,13 @@ Common fields:
 - `begin_activation`: `version`, `expected_alias_generation`, `deadline_ms`. Opens a new round
   for a SUPERSEDED version (rollback). Rejected while another round is open.
 - `receipt`: `version`, `round_id`, `node_id`, `node_incarnation` (random 128-bit id per
-  process start), `seq` (monotonic per incarnation), `node_state` (`stored` \| `loaded` \|
+  process start, encoded as 32 lowercase hex characters), `seq` (monotonic per incarnation),
+  `node_state` (`stored` \| `loaded` \|
   `failed`), `error_code`, `serving_sha256`
 - `activate`: `version`, `round_id`, `expected_alias_generation`
 - `abort_activation`: `version`, `round_id`, `reason` (`timeout` \| `fatal_receipt` \| `operator`)
-- `retire`: `version` \| `all`, `expected_alias_generation` when the active version is retired
+- `retire`: either a positive `version` or `all: true`; include
+  `expected_alias_generation` when the active version is retired
 - `purge`: `version`
 
 Deterministic apply rules (all checks use only replicated state and command bytes):
@@ -728,7 +731,11 @@ parallel where interfaces permit.
 
 **WP-R2: Manifest state machine** (`src/llm/lora_framework/adapter_manifest_*.cpp`)
 
-- [ ] Codec (Target: Q1 2027): canonical JSON (sorted keys), prefix `themisdb.lora.manifest.v1:`, 64 KiB cap, strict field validation, lowercase-hex digests, `request_id` UUIDv4.
+- [x] Codec (Target: Q1 2027): `AdapterManifestCommand` now enforces canonical
+  sorted-key JSON, prefix `themisdb.lora.manifest.v1:`, a 64 KiB command cap,
+  strict operation/nested-field validation, lowercase-hex digests, UUIDv4
+  request IDs and duplicate-key rejection. It does not authorize or apply
+  state; WP-R1, durable transitions, dedup and snapshots remain open.
 - [ ] Deterministic transition table from §3.2. Publish CAS against `publication_high_water`; alias CAS via `expected_alias_generation`; activation rounds. Persist the bounded, index-ordered dedup table as in §3.3 in the same state `WriteBatch` and snapshot (Target: Q1 2027)
 - [ ] Apply-time validation as in §3.3 (Target: Q1 2027):
   - receipts are checked for membership in the manifest's committed static voter snapshot, digest, round, and `(incarnation, seq)` ordering;

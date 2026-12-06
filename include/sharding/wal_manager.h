@@ -64,32 +64,40 @@ namespace themis::sharding {
 struct WALEntry;
 class WALManagerSharedOwner;
 
-/** Versioned codec identity for the participant shared-WAL pilot. */
+/** Versioned codec identity for 2PC participant shared-WAL records. */
 inline constexpr std::string_view kParticipant2PCSharedWALCodec =
     "themis.2pc-participant/v1";
+
+/** Versioned codec identity for metadata shared-WAL records. */
+inline constexpr std::string_view kMetadataSharedWALCodec =
+    "themis.metadata/v1";
 
 /**
  * @brief One explicitly registered logical stream in a shared physical WAL.
  *
  * The three identities are persisted with every record and matched byte-for-byte during
  * recovery. Shared mode never infers a stream identity from a directory,
- * participant identifier, or legacy record shape.
+ * shard identifier, or legacy record shape.
  */
 struct WALManagerStreamRegistration {
     std::string stream_id; ///< Non-empty stable logical stream identity.
     std::string codec_id;  ///< Non-empty versioned payload codec identity.
-    std::string shard_id;  ///< Immutable participant shard identity for this stream.
+    std::string shard_id;  ///< Immutable shard identity for this stream.
 };
 
 /**
- * @brief Durable-directory configuration for the bounded shared-WAL pilot.
+ * @brief Durable-directory configuration for bounded explicit shared WAL streams.
  *
  * The complete registration set is a startup authority: every physical record
  * is validated against it before any WALManager consumer is published. This
- * first pilot accepts only `kParticipant2PCSharedWALCodec`. A single
- * versioned, checksummed manifest at physical sequence 1 binds every
+ * supported pilot accepts the exact participant and metadata codec identities
+ * declared above. A single versioned, checksummed manifest at physical
+ * sequence 1 binds every
  * stream/codec/shard identity, including empty streams. The initial manifest
- * is flushed before the owner is published even when sync_on_write is false.
+ * is flushed before the owner is published even when sync_on_write is false;
+ * strict reopen repeats that barrier. Older segments rely on their
+ * successful rotation fsync; the publication flush synchronizes the active
+ * segment.
  */
 struct WALManagerSharedConfig {
     std::string wal_directory; ///< Exclusive physical directory owned by the returned object.
@@ -121,6 +129,9 @@ struct WALManagerSharedConfig {
  * The one-record manifest is record/byte capacity bearing and is never
  * migrated or repaired.
  *
+ * @note The exact supported codec/domain matrix is
+ *       `themis.2pc-participant/v1` → `PARTICIPANT_2PC` and
+ *       `themis.metadata/v1` → `METADATA`.
  * @note Consumer recovery errors poison the entire physical owner, not only
  *       the failing stream: another consumer must not continue acknowledging
  *       work after a registered stream has invalid history.
@@ -384,11 +395,12 @@ struct WALManagerConfig {
      */
     std::string shared_stream_id;
     /**
-     * @brief Required participant codec identity for shared-mode records.
+     * @brief Exact registered codec identity for shared-mode records.
      * @note It must exactly match the corresponding owner registration.
+     *       The manager type domain must also match that codec.
      */
     std::string shared_codec_id;
-    /** @brief Participant shard identity bound to shared_stream_id. */
+    /** @brief Shard identity bound to shared_stream_id in the owner manifest. */
     std::string shared_shard_id;
 };
 

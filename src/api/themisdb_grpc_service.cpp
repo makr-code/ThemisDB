@@ -626,29 +626,6 @@ private:
 #endif
         }
 
-        bool tryResolveDocumentBody(std::string_view collection,
-                                    std::string_view key,
-                                    std::string* out_body) const {
-            if (!out_body || !db_) {
-                return false;
-            }
-
-            const std::string direct_key = std::string(collection) + "/" + std::string(key);
-            if (db_->get(direct_key, *out_body)) {
-                return true;
-            }
-
-            std::string entity_blob = {};
-            const std::string entity_key = "entity:" + std::string(collection) + ":" + std::string(key);
-            if (!db_->get(entity_key, entity_blob)) {
-                return false;
-            }
-
-            const std::vector<uint8_t> blob(entity_blob.begin(), entity_blob.end());
-            *out_body = BaseEntity::deserialize(key, blob).toJson();
-            return true;
-        }
-
         [[nodiscard]] grpc::Status resolveDocumentBody(std::string_view collection,
                                                        std::string_view key,
                                                        std::string& body,
@@ -1444,6 +1421,14 @@ private:
             }
 
             resp->set_success(true);
+            const auto fail_document_read = [&](const grpc::Status& status) {
+                resp->set_success(false);
+                resp->clear_hits();
+                auto* error = resp->mutable_error();
+                error->set_code(static_cast<int>(status.error_code()));
+                error->set_message(status.error_message());
+                return status;
+            };
             for (const auto& hit : search.results) {
                 if (auto stop = stopGrpcSearch(request_context, resp); !stop.ok()) {
                     return stop;
@@ -1454,7 +1439,13 @@ private:
                 h->set_score(hit.distance);
                 if (req->fetch_docs()) {
                     std::string body = {};
-                    if (tryResolveDocumentBody(req->collection(), hit.primary_key, &body)) {
+                    bool found = false;
+                    const auto read_status =
+                        resolveDocumentBody(req->collection(), hit.primary_key, body, found);
+                    if (!read_status.ok()) {
+                        return fail_document_read(read_status);
+                    }
+                    if (found) {
                         h->set_document(body.data(),body.size());
                     }
                 }
@@ -1891,6 +1882,14 @@ private:
             }
 
             resp->set_success(true);
+            const auto fail_document_read = [&](const grpc::Status& status) {
+                resp->set_success(false);
+                resp->clear_hits();
+                auto* error = resp->mutable_error();
+                error->set_code(static_cast<int>(status.error_code()));
+                error->set_message(status.error_message());
+                return status;
+            };
             for (const auto& hit : search.results) {
                 if (auto stop = stopGrpcSearch(request_context, resp); !stop.ok()) {
                     return stop;
@@ -1912,7 +1911,13 @@ private:
                         candidate = req->collection() + "/" + hit.primary_key;
                     } else {
                         if (!has_doc_body) {
-                            has_doc_body = tryResolveDocumentBody(req->collection(), hit.primary_key, &doc_body);
+                            bool found = false;
+                            const auto read_status = resolveDocumentBody(
+                                req->collection(), hit.primary_key, doc_body, found);
+                            if (!read_status.ok()) {
+                                return fail_document_read(read_status);
+                            }
+                            has_doc_body = found;
                         }
                         if (!has_doc_body) {
                             include_hit = false;
@@ -2029,7 +2034,13 @@ private:
                 h->set_score(hit.distance);
                 if (req->fetch_docs()) {
                     std::string body = {};
-                    if (tryResolveDocumentBody(req->collection(), hit.primary_key, &body)) {
+                    bool found = false;
+                    const auto read_status =
+                        resolveDocumentBody(req->collection(), hit.primary_key, body, found);
+                    if (!read_status.ok()) {
+                        return fail_document_read(read_status);
+                    }
+                    if (found) {
                         h->set_document(body.data(),body.size());
                     }
                 }
@@ -2090,14 +2101,29 @@ private:
                                     "storage backend not wired into this service instance");
             }
 
-            auto maybeAttachDoc = [&](SearchHit* hit) {
+            const auto fail_document_read = [&](const grpc::Status& status) {
+                resp->set_success(false);
+                resp->clear_hits();
+                auto* error = resp->mutable_error();
+                error->set_code(static_cast<int>(status.error_code()));
+                error->set_message(status.error_message());
+                return status;
+            };
+            auto maybeAttachDoc = [&](SearchHit* hit) -> grpc::Status {
                 if (!req->fetch_docs() || !hit || !db_) {
-                    return;
+                    return grpc::Status::OK;
                 }
                 std::string body = {};
-                if (tryResolveDocumentBody(req->collection(), hit->key(), &body)) {
+                bool found = false;
+                const auto read_status =
+                    resolveDocumentBody(req->collection(), hit->key(), body, found);
+                if (!read_status.ok()) {
+                    return read_status;
+                }
+                if (found) {
                     hit->set_document(body.data(),body.size());
                 }
+                return grpc::Status::OK;
             };
 
             resp->set_success(true);
@@ -2124,7 +2150,10 @@ private:
                     h->set_collection(req->collection());
                     h->set_key(hit.primary_key);
                     h->set_score(hit.distance * alpha);
-                    maybeAttachDoc(h);
+                    const auto read_status = maybeAttachDoc(h);
+                    if (!read_status.ok()) {
+                        return fail_document_read(read_status);
+                    }
                 }
             }
 
@@ -2160,7 +2189,10 @@ private:
                                     h->set_key(element["_key"].get<std::string>());
                                 }
                                 h->set_score(sparse_weight);
-                                maybeAttachDoc(h);
+                                const auto read_status = maybeAttachDoc(h);
+                                if (!read_status.ok()) {
+                                    return fail_document_read(read_status);
+                                }
                             }
                         }
                     } catch (const nlohmann::json::parse_error& e) {

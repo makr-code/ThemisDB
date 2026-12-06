@@ -925,8 +925,15 @@ RaftSnapshotInstallResult ShardRPCClient::installRaftSnapshot(
         throw std::runtime_error("Raft snapshot source is missing or has invalid metadata");
     }
 
+    if (!impl_->waitForChannelReady(
+            std::min(impl_->config.timeout_ms,
+                     static_cast<int>(timeout_ms)))) {
+        throw std::runtime_error("Raft snapshot channel did not become ready");
+    }
+
     grpc::ClientContext context;
     setRaftSnapshotDeadline(context, impl_->config, timeout_ms);
+    context.set_wait_for_ready(true);
     proto::RaftSnapshotInstallResponseProto rpc_response;
     auto stream = impl_->stub->InstallRaftSnapshot(&context, &rpc_response);
     if (!stream) {

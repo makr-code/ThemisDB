@@ -19,6 +19,7 @@
 #include "sharding/shard_rpc_client.h"
 #include "sharding/shard_topology.h"
 #include "sharding/consistent_hash.h"
+#include "sharding/static_federation_config.h"
 #include <cstddef>
 #include <memory>
 #include <map>
@@ -88,6 +89,17 @@ public:
          */
         std::function<std::optional<themis::sharding::ShardRPCClient::Config>(
             const std::string& peer_node_id)> raft_peer_config_resolver;
+
+        /**
+         * @brief Optional pinned federation bootstrap contract for managed groups.
+         * @note When set, every initialized group must exist in the contract and
+         *       its initial voter IDs must match exactly. Multi-voter groups also
+         *       require the verified mTLS peer resolver. This is local
+         *       configuration consistency only; it does not prove that every
+         *       partition uses this contract or authenticate its source.
+         */
+        std::shared_ptr<const themis::sharding::StaticFederationConfig>
+            static_federation_config;
 
         /**
          * @brief Resolve the local durable snapshot source for startup and follower catch-up.

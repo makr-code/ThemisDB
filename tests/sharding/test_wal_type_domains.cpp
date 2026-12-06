@@ -30,6 +30,8 @@ namespace {
 using themis::sharding::LSN;
 using themis::sharding::WALManager;
 using themis::sharding::WALManagerConfig;
+using themis::sharding::WALManagerSharedConfig;
+using themis::sharding::WALManagerSharedOwner;
 using themis::sharding::WALEntry;
 using themis::sharding::WALEntryType;
 using themis::sharding::WALTypeDomain;
@@ -75,6 +77,42 @@ WALEntry rawEntry(uint8_t type) {
     entry.transaction_id = "raw-" + std::to_string(type);
     entry.data = nlohmann::json{{"raw_type", type}};
     return entry;
+}
+
+void appendLittleEndian16(std::string& output, uint16_t value) {
+    output.push_back(static_cast<char>(value & 0xff));
+    output.push_back(static_cast<char>((value >> 8) & 0xff));
+}
+
+void appendLittleEndian32(std::string& output, uint32_t value) {
+    for (int shift = 0; shift < 32; shift += 8) {
+        output.push_back(
+            static_cast<char>((value >> shift) & 0xff));
+    }
+}
+
+std::string encodeSharedEnvelope(
+    std::string_view stream_id,
+    std::string_view codec_id,
+    std::string_view shard_id,
+    const std::vector<uint8_t>& payload) {
+    std::string encoded;
+    appendLittleEndian32(encoded, 0x454c5754);
+    appendLittleEndian16(encoded, 2);
+    appendLittleEndian16(encoded, 0);
+    appendLittleEndian32(
+        encoded, static_cast<uint32_t>(stream_id.size()));
+    appendLittleEndian32(
+        encoded, static_cast<uint32_t>(codec_id.size()));
+    appendLittleEndian32(
+        encoded, static_cast<uint32_t>(shard_id.size()));
+    appendLittleEndian32(
+        encoded, static_cast<uint32_t>(payload.size()));
+    encoded.append(stream_id);
+    encoded.append(codec_id);
+    encoded.append(shard_id);
+    encoded.append(payload.begin(), payload.end());
+    return encoded;
 }
 
 class WALTypeDomainTest : public ::testing::Test {
@@ -627,6 +665,357 @@ TEST_F(WALTypeDomainTest, DomainFacadesFailClosedOnForeignRestart) {
         sharding::TransactionWAL wal(config);
         EXPECT_FALSE(wal.initialize());
     }
+}
+
+TEST_F(WALTypeDomainTest,
+       MetadataFacadeValidatesMalformedPayloadWithoutCallerCallback) {
+    const auto base = domainPath("facade-metadata-malformed-payload");
+    WALEntry malformed;
+    malformed.type = static_cast<WALEntryType>(120);
+    malformed.lsn = LSN(1, 1);
+    malformed.timestamp = 1;
+    malformed.data = {
+        {"partition", 0}, {"key", "missing-version"}, {"value", 1}};
+    writeRawEntry(base / "wal", malformed);
+
+    themisdb::sharding::MetadataWALConfig config;
+    config.wal_directory = (base / "wal").string();
+    config.snapshot_directory = (base / "snapshots").string();
+    themisdb::sharding::MetadataWAL wal(config);
+    EXPECT_FALSE(wal.initialize());
+}
+
+TEST_F(WALTypeDomainTest,
+       SharedOwnerReopensInterleavedParticipantAndMetadataStreams) {
+    const auto directory = domainPath("shared-mixed");
+    WALManagerSharedConfig shared;
+    shared.wal_directory = directory.string();
+    shared.streams = {
+        {"participant/a",
+         std::string(themis::sharding::kParticipant2PCSharedWALCodec),
+         "replica-a"},
+        {"metadata/a",
+         std::string(themis::sharding::kMetadataSharedWALCodec),
+         "metadata-shard-a"}};
+
+    {
+        auto owner_result = WALManagerSharedOwner::open(shared);
+        ASSERT_TRUE(owner_result);
+        auto owner = std::move(*owner_result);
+
+        WALManagerConfig participant_config;
+        participant_config.shared_owner = owner;
+        participant_config.shared_stream_id = "participant/a";
+        participant_config.shared_codec_id =
+            std::string(
+                themis::sharding::kParticipant2PCSharedWALCodec);
+        participant_config.shared_shard_id = "replica-a";
+        WALManager participant(
+            participant_config, WALTypeDomain::PARTICIPANT_2PC);
+
+        WALManagerConfig metadata_config;
+        metadata_config.shared_owner = owner;
+        metadata_config.shared_stream_id = "metadata/a";
+        metadata_config.shared_codec_id =
+            std::string(themis::sharding::kMetadataSharedWALCodec);
+        metadata_config.shared_shard_id = "metadata-shard-a";
+        WALManager metadata(
+            metadata_config, WALTypeDomain::METADATA);
+
+        WALEntry foreign_participant;
+        foreign_participant.type = WALEntryType::COMMIT_TX;
+        foreign_participant.data = nlohmann::json::object();
+        EXPECT_THROW(
+            metadata.append(foreign_participant), std::runtime_error);
+
+        WALEntry participant_entry;
+        participant_entry.type = WALEntryType::COMMIT_TX;
+        participant_entry.transaction_id = "participant-1";
+        participant_entry.data = nlohmann::json::object();
+        EXPECT_EQ(participant.append(participant_entry), LSN(1, 2));
+
+        WALEntry metadata_entry;
+        metadata_entry.type = static_cast<WALEntryType>(120);
+        metadata_entry.data = {
+            {"partition", 0}, {"key", "catalog"}, {"value", 7},
+            {"version", 1}};
+        EXPECT_EQ(metadata.append(metadata_entry), LSN(1, 3));
+        EXPECT_THROW(
+            participant.append(metadata_entry), std::runtime_error);
+
+        participant_entry.transaction_id = "participant-2";
+        EXPECT_EQ(participant.append(participant_entry), LSN(1, 4));
+    }
+
+    auto reopened_result = WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(reopened_result);
+    auto reopened = std::move(*reopened_result);
+    EXPECT_EQ(reopened->lastSequence(), 4u);
+
+    WALManagerConfig participant_config;
+    participant_config.shared_owner = reopened;
+    participant_config.shared_stream_id = "participant/a";
+    participant_config.shared_codec_id =
+        std::string(themis::sharding::kParticipant2PCSharedWALCodec);
+    participant_config.shared_shard_id = "replica-a";
+    WALManager participant(
+        participant_config, WALTypeDomain::PARTICIPANT_2PC);
+
+    WALManagerConfig metadata_config;
+    metadata_config.shared_owner = reopened;
+    metadata_config.shared_stream_id = "metadata/a";
+    metadata_config.shared_codec_id =
+        std::string(themis::sharding::kMetadataSharedWALCodec);
+    metadata_config.shared_shard_id = "metadata-shard-a";
+    WALManager metadata(metadata_config, WALTypeDomain::METADATA);
+
+    EXPECT_EQ(participant.read(LSN(1, 2))->transaction_id, "participant-1");
+    EXPECT_FALSE(participant.read(LSN(1, 3)).has_value());
+    EXPECT_EQ(participant.read(LSN(1, 4))->transaction_id, "participant-2");
+    EXPECT_FALSE(metadata.read(LSN(1, 2)).has_value());
+    ASSERT_TRUE(metadata.read(LSN(1, 3)).has_value());
+    EXPECT_EQ(metadata.read(LSN(1, 3))->data.at("key"), "catalog");
+    EXPECT_FALSE(
+        metadata.read(LSN(1, 3))->data.contains("shard_id"));
+    EXPECT_EQ(
+        metadata.readCompleteHistory().front().lsn, LSN(1, 3));
+}
+
+TEST_F(WALTypeDomainTest,
+       SharedManifestRejectsCodecDomainConfusionEvenForEmptyStreams) {
+    WALManagerSharedConfig shared;
+    shared.wal_directory = domainPath("shared-empty").string();
+    shared.streams = {
+        {"metadata/empty",
+         std::string(themis::sharding::kMetadataSharedWALCodec),
+         "metadata-shard-empty"}};
+    auto owner_result = WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(owner_result);
+    auto owner = std::move(*owner_result);
+
+    WALManagerConfig wrong;
+    wrong.shared_owner = owner;
+    wrong.shared_stream_id = "metadata/empty";
+    wrong.shared_codec_id =
+        std::string(themis::sharding::kMetadataSharedWALCodec);
+    wrong.shared_shard_id = "metadata-shard-empty";
+    EXPECT_THROW(
+        (void)WALManager(wrong, WALTypeDomain::PARTICIPANT_2PC),
+        std::invalid_argument);
+    EXPECT_NO_THROW(
+        (void)WALManager(wrong, WALTypeDomain::METADATA));
+
+    auto mismatched_codec = wrong;
+    mismatched_codec.shared_codec_id =
+        std::string(themis::sharding::kParticipant2PCSharedWALCodec);
+    EXPECT_THROW(
+        (void)WALManager(mismatched_codec, WALTypeDomain::METADATA),
+        std::invalid_argument);
+}
+
+TEST_F(WALTypeDomainTest,
+       SharedMetadataRejectsInvalidCodecPayloadBeforePhysicalAppend) {
+    WALManagerSharedConfig shared;
+    shared.wal_directory = domainPath("shared-invalid-metadata").string();
+    shared.streams = {
+        {"metadata/a",
+         std::string(themis::sharding::kMetadataSharedWALCodec),
+         "metadata-shard-a"}};
+    auto owner_result = WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(owner_result);
+    auto owner = std::move(*owner_result);
+
+    WALManagerConfig config;
+    config.shared_owner = owner;
+    config.shared_stream_id = "metadata/a";
+    config.shared_codec_id =
+        std::string(themis::sharding::kMetadataSharedWALCodec);
+    config.shared_shard_id = "metadata-shard-a";
+    WALManager metadata(config, WALTypeDomain::METADATA);
+
+    std::vector<nlohmann::json> invalid_payloads = {
+        nlohmann::json::array(),
+        {{"key", "k"}, {"value", 1}, {"version", 1}},
+        {{"partition", 0}, {"value", 1}, {"version", 1}},
+        {{"partition", 0}, {"key", "k"}, {"version", 1}},
+        {{"partition", 0}, {"key", "k"}, {"value", 1}},
+        {{"partition", -1}, {"key", "k"}, {"value", 1}, {"version", 1}},
+        {{"partition", 6}, {"key", "k"}, {"value", 1}, {"version", 1}},
+        {{"partition", 0.5}, {"key", "k"}, {"value", 1}, {"version", 1}},
+        {{"partition", 0}, {"key", 7}, {"value", 1}, {"version", 1}},
+        {{"partition", 0}, {"key", "k"}, {"value", 1}, {"version", -1}},
+        {{"partition", 0}, {"key", "k"}, {"value", 1}, {"version", 1.5}}};
+
+    for (const auto& payload : invalid_payloads) {
+        WALEntry entry;
+        entry.type = static_cast<WALEntryType>(120);
+        entry.data = payload;
+        EXPECT_THROW(metadata.append(entry), std::runtime_error);
+        EXPECT_EQ(owner->lastSequence(), 1u);
+        EXPECT_TRUE(metadata.hasCompleteRecoveryReplay());
+    }
+
+    WALEntry compatible;
+    compatible.type = static_cast<WALEntryType>(120);
+    compatible.data = {
+        {"partition", 0},
+        {"key", "valid"},
+        {"value", nlohmann::json{{"state", true}}},
+        {"version", 1},
+        {"historical_extra", "preserve-compatible"}};
+    EXPECT_EQ(metadata.append(compatible), LSN(1, 2));
+    EXPECT_TRUE(metadata.hasCompleteRecoveryReplay());
+    ASSERT_TRUE(metadata.read(LSN(1, 2)).has_value());
+    EXPECT_EQ(
+        metadata.read(LSN(1, 2))->data.at("historical_extra"),
+        "preserve-compatible");
+}
+
+TEST_F(WALTypeDomainTest,
+       SharedMetadataOwnerRejectsMalformedPayloadDuringStrictReopen) {
+    const auto directory = domainPath("shared-malformed-metadata-reopen");
+    WALManagerSharedConfig shared;
+    shared.wal_directory = directory.string();
+    shared.streams = {
+        {"metadata/a",
+         std::string(themis::sharding::kMetadataSharedWALCodec),
+         "metadata-shard-a"}};
+    {
+        auto owner_result = WALManagerSharedOwner::open(shared);
+        ASSERT_TRUE(owner_result);
+    }
+
+    WALEntry malformed;
+    malformed.type = static_cast<WALEntryType>(120);
+    malformed.lsn = LSN(1, 2);
+    malformed.timestamp = 1;
+    malformed.data = {
+        {"partition", 99}, {"key", "malformed"}, {"value", 1},
+        {"version", 1}};
+    const auto payload = malformed.serialize();
+    const auto envelope = encodeSharedEnvelope(
+        "metadata/a",
+        themis::sharding::kMetadataSharedWALCodec,
+        "metadata-shard-a",
+        payload);
+
+    themis::WALStorage::Config raw_config;
+    raw_config.dir = directory.string();
+    raw_config.fsync_on_write = true;
+    raw_config.reject_incomplete_tail = true;
+    raw_config.max_value_bytes = 1024 * 1024;
+    raw_config.max_key_bytes = 4096;
+    auto raw = themis::WALStorage::open(raw_config);
+    ASSERT_TRUE(raw);
+    const auto sequence = (*raw)->appendPut(
+        "themis.shared_wal.entry.v2", envelope);
+    ASSERT_TRUE(sequence);
+    EXPECT_EQ(*sequence, 2u);
+    ASSERT_TRUE((*raw)->flush());
+    raw->reset();
+
+    EXPECT_FALSE(WALManagerSharedOwner::open(shared));
+}
+
+TEST_F(WALTypeDomainTest,
+       MetadataConsumerRecoveryFailurePoisonsOtherDomainConsumer) {
+    WALManagerSharedConfig shared;
+    shared.wal_directory = domainPath("shared-poison").string();
+    shared.streams = {
+        {"participant/a",
+         std::string(themis::sharding::kParticipant2PCSharedWALCodec),
+         "replica-a"},
+        {"metadata/a",
+         std::string(themis::sharding::kMetadataSharedWALCodec),
+         "metadata-shard-a"}};
+
+    auto owner_result = WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(owner_result);
+    auto owner = std::move(*owner_result);
+
+    WALManagerConfig metadata_config;
+    metadata_config.shared_owner = owner;
+    metadata_config.shared_stream_id = "metadata/a";
+    metadata_config.shared_codec_id =
+        std::string(themis::sharding::kMetadataSharedWALCodec);
+    metadata_config.shared_shard_id = "metadata-shard-a";
+    {
+        WALManager metadata(metadata_config, WALTypeDomain::METADATA);
+        WALEntry entry;
+        entry.type = static_cast<WALEntryType>(120);
+        entry.data = {
+            {"partition", 0}, {"key", "recover"}, {"value", true},
+            {"version", 1}};
+        (void)metadata.append(entry);
+    }
+
+    WALManagerConfig participant_config;
+    participant_config.shared_owner = owner;
+    participant_config.shared_stream_id = "participant/a";
+    participant_config.shared_codec_id =
+        std::string(themis::sharding::kParticipant2PCSharedWALCodec);
+    participant_config.shared_shard_id = "replica-a";
+    WALManager participant(
+        participant_config, WALTypeDomain::PARTICIPANT_2PC);
+
+    metadata_config.recovery_callback =
+        [](const WALEntry&) { return false; };
+    EXPECT_THROW(
+        (void)WALManager(metadata_config, WALTypeDomain::METADATA),
+        std::runtime_error);
+
+    WALEntry participant_entry;
+    participant_entry.type = WALEntryType::COMMIT_TX;
+    participant_entry.data = nlohmann::json::object();
+    EXPECT_THROW(participant.append(participant_entry), std::runtime_error);
+    EXPECT_FALSE(participant.hasCompleteRecoveryReplay());
+}
+
+TEST_F(WALTypeDomainTest,
+       SharedCapacityRejectionDoesNotPoisonDurabilityState) {
+    WALManagerSharedConfig shared;
+    shared.wal_directory = domainPath("shared-capacity").string();
+    shared.max_recovery_records = 2;
+    shared.streams = {
+        {"participant/a",
+         std::string(themis::sharding::kParticipant2PCSharedWALCodec),
+         "replica-a"},
+        {"metadata/a",
+         std::string(themis::sharding::kMetadataSharedWALCodec),
+         "metadata-shard-a"}};
+    auto owner_result = WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(owner_result);
+    auto owner = std::move(*owner_result);
+
+    WALManagerConfig participant_config;
+    participant_config.shared_owner = owner;
+    participant_config.shared_stream_id = "participant/a";
+    participant_config.shared_codec_id =
+        std::string(themis::sharding::kParticipant2PCSharedWALCodec);
+    participant_config.shared_shard_id = "replica-a";
+    WALManager participant(
+        participant_config, WALTypeDomain::PARTICIPANT_2PC);
+    WALEntry participant_entry;
+    participant_entry.type = WALEntryType::COMMIT_TX;
+    participant_entry.data = nlohmann::json::object();
+    EXPECT_EQ(participant.append(participant_entry), LSN(1, 2));
+
+    WALManagerConfig metadata_config;
+    metadata_config.shared_owner = owner;
+    metadata_config.shared_stream_id = "metadata/a";
+    metadata_config.shared_codec_id =
+        std::string(themis::sharding::kMetadataSharedWALCodec);
+    metadata_config.shared_shard_id = "metadata-shard-a";
+    WALManager metadata(metadata_config, WALTypeDomain::METADATA);
+    WALEntry metadata_entry;
+    metadata_entry.type = static_cast<WALEntryType>(120);
+    metadata_entry.data = {
+        {"partition", 0}, {"key", "rejected"}, {"value", 1},
+        {"version", 1}};
+    EXPECT_THROW(metadata.append(metadata_entry), std::runtime_error);
+    EXPECT_TRUE(metadata.hasCompleteRecoveryReplay());
+    EXPECT_TRUE(participant.hasCompleteRecoveryReplay());
+    EXPECT_TRUE(participant.read(LSN(1, 2)).has_value());
 }
 
 TEST(WALTypeDomainSerialization, LegacyAndExplicitDeserializeStayDistinct) {

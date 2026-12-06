@@ -956,9 +956,10 @@ open/in-progress work here.
   [unified Themis WAL program](../../ROADMAP.md#unified-themis-wal-program-planned-2026-12-01)
   (Target: v3.0.0). Preserve each protocol's decision, truncation, replay and
   failure semantics; a shared storage backend alone is not a shared journal.
-- [~] **Bounded 2PC participant shared-WAL pilot (2026-12-05; execution open):**
+- [~] **Bounded participant/metadata shared-WAL pilot (2026-12-05):**
   `WALManagerSharedOwner` is the single `WALStorage` owner for an explicitly
-  registered directory and can feed two `PARTICIPANT_2PC` consumers. Durable
+  registered directory and can feed the exact `PARTICIPANT_2PC` and
+  `METADATA` codec/domain matrix. Durable
   one versioned manifest binds stream/codec/shard, including empty streams;
   data records persist the same versioned identity. Recovery validates every physical
   record and the complete registration before consumer construction. Stream
@@ -966,10 +967,14 @@ open/in-progress work here.
   Unknown/missing identities, old unmarked WALs, codec mismatch and uncertain
   append/flush outcomes fail closed. Shared checkpoint/retention/truncation,
   dual-write, automatic migration and coordinator/Raft/replication adoption
-  remain out of scope. Focused source covers consumer isolation, concurrent
-  append serialization, close/reopen and strict faults; execution and
-  post-append publication/callback-poison regressions; execution and
-  process-crash evidence remain open.
+  remain out of scope. Focused Windows tests cover consumer isolation,
+  concurrent append serialization, close/reopen, capacity and strict faults.
+  A Windows child-process test terminates a writer after three acknowledged
+  synchronous appends across two streams, then strictly reopens both streams;
+  that test, concurrent append and reopen-capacity tests each passed five
+  repeated iterations. Truncated initial-manifest and data frames are rejected
+  on repeated reopen without modifying the damaged segment. Crashes during
+  write/flush and rotation remain open.
   The single-manifest, live-capacity, shard-binding, concurrent-append,
   post-I/O exception, cache-publication exception and Reopen tests are
   platform-independent source cases. The 2026-12-05 Windows test-enabled
@@ -977,9 +982,20 @@ open/in-progress work here.
   linked build, and the two post-I/O/publication exception cases executed and
   passed in that run. This does not change or authorize the global production
   library compile-definition contract.
-  POSIX fsync and injected partial-write syscall cases
-  plus fresh-process recovery remain Linux-only; they must not be counted as
-  Windows execution evidence.
+  Windows test-enabled `_commit` fault injection verifies that failed initial
+  and reopened manifest flushes block owner publication. Injected partial-write
+  syscall cases and the POSIX fresh-process test remain Linux-only and must
+  not be counted as Windows execution evidence.
+  Metadata wiring is explicit DI only: `MetadataShardConfig::shard_id` must
+  match the manifest binding, `data_dir` remains the snapshot base, and no
+  separate shared-mode `/wal` directory is created. Callback recovery runs
+  before serving-cache eviction; raw cache history remains fail-closed after
+  eviction. Shared metadata payloads are decoded with the facade's canonical
+  decoder before physical append and during strict Owner reopen, including
+  empty replay callbacks; additional JSON fields remain compatible. Inclusive
+  raw-history reads reject an exact evicted start instead of returning a
+  suffix. This source increment does not create a production replica-wide
+  owner and its new focused tests are not yet execution evidence.
 - [~] Restore domain-specific WAL replay without weakening fail-closed
   recovery (Target: WAL-U1 / v3.0.0). `PaxosWAL`, `MetadataWAL` and
   `TransactionWAL` write type values outside the generic

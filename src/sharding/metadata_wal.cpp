@@ -45,6 +45,25 @@ bool MetadataWAL::initialize(
     std::lock_guard<std::mutex> lock(wal_mutex_);
 
     try {
+        const bool shared_mode = static_cast<bool>(config_.shared_wal_owner);
+        const bool has_shared_stream = !config_.shared_wal_stream_id.empty();
+        if (shared_mode != has_shared_stream) {
+            throw std::invalid_argument(
+                "metadata shared WAL owner and stream identity must be configured together");
+        }
+        if (shared_mode && !config_.wal_directory.empty()) {
+            throw std::invalid_argument(
+                "metadata shared WAL mode cannot also configure a dedicated WAL directory");
+        }
+        if (shared_mode && config_.shard_id.empty()) {
+            throw std::invalid_argument(
+                "metadata shared WAL mode requires a shard identity");
+        }
+        if (shared_mode && !config_.sync_on_write) {
+            throw std::invalid_argument(
+                "metadata shared WAL mode requires synchronous write acknowledgement");
+        }
+
         // Reinitialization is a replacement, not an additional open. Confirm
         // and close the old manager before a candidate touches the same WAL
         // directory. Once reinitialization starts, any failure leaves this
@@ -61,7 +80,9 @@ bool MetadataWAL::initialize(
         }
         wal_manager_.reset();
 
-        std::filesystem::create_directories(config_.wal_directory);
+        if (!shared_mode) {
+            std::filesystem::create_directories(config_.wal_directory);
+        }
         std::filesystem::create_directories(config_.snapshot_directory);
         
         // Build and validate a candidate off to the side. Publishing ownership
@@ -72,13 +93,22 @@ bool MetadataWAL::initialize(
         wal_config.sync_on_write = config_.sync_on_write;
         wal_config.write_buffer_size = config_.write_buffer_size;
         wal_config.reject_incomplete_tail = true;
-        if (on_replay) {
-            wal_config.recovery_callback =
-                [callback = std::move(on_replay)](const WALEntry& entry) {
-                    callback(MetadataWALEntry::fromWALEntry(entry));
-                    return true;
-                };
-        }
+        wal_config.shared_owner = config_.shared_wal_owner;
+        wal_config.shared_stream_id = config_.shared_wal_stream_id;
+        wal_config.shared_codec_id =
+            shared_mode
+                ? std::string(themis::sharding::kMetadataSharedWALCodec)
+                : std::string();
+        wal_config.shared_shard_id = config_.shard_id;
+        wal_config.recovery_callback =
+            [callback = std::move(on_replay)](const WALEntry& entry) {
+                const auto decoded =
+                    MetadataWALEntry::fromWALEntry(entry);
+                if (callback) {
+                    callback(decoded);
+                }
+                return true;
+            };
         
         auto candidate = std::make_unique<themis::sharding::WALManager>(
             wal_config, themis::sharding::WALTypeDomain::METADATA);
@@ -208,27 +238,36 @@ std::vector<MetadataWALEntry> MetadataWAL::readEntries(const LSN& start_lsn) {
                 "metadata WAL startup replay is not provably complete");
         }
 
-        const auto oldest_lsn = wal_manager_->getOldestLSN();
         const auto current_lsn = wal_manager_->getCurrentLSN();
         if (start_lsn > current_lsn) {
             throw std::runtime_error("metadata WAL replay start is past the current tail");
         }
 
-        // WALManager's serving cache is bounded. Recovery is complete only if
-        // the first required record is retained. LSN (0, 0) means "replay
-        // from sequence one" and is therefore not a special exemption.
-        // A snapshot at N requires N+1; replay remains inclusive so the
-        // already-snapshotted anchor may be applied idempotently when retained.
-        const auto first_required_lsn =
-            (start_lsn == LSN(0, 0))
-                ? LSN(1, 1)
-                : LSN(start_lsn.segment, start_lsn.offset + 1);
-        if (oldest_lsn > first_required_lsn) {
-            throw std::runtime_error(
-                "metadata WAL replay start precedes the retained in-memory history");
+        std::vector<WALEntry> wal_entries;
+        if (config_.shared_wal_owner) {
+            // Physical LSNs are global, so another registered stream can make
+            // the first metadata LSN greater than (1, 1). Completeness here is
+            // about retaining every record of this logical stream, not about
+            // an uninterrupted physical sequence.
+            const auto complete_history = wal_manager_->readCompleteHistory();
+            wal_entries.reserve(complete_history.size());
+            for (const auto& entry : complete_history) {
+                if (entry.lsn >= start_lsn) {
+                    wal_entries.push_back(entry);
+                }
+            }
+        } else {
+            const auto oldest_lsn = wal_manager_->getOldestLSN();
+            const auto first_required_lsn =
+                (start_lsn == LSN(0, 0))
+                    ? LSN(1, 1)
+                    : start_lsn;
+            if (oldest_lsn > first_required_lsn) {
+                throw std::runtime_error(
+                    "metadata WAL replay start precedes the retained in-memory history");
+            }
+            wal_entries = wal_manager_->readRange(start_lsn, std::nullopt);
         }
-
-        auto wal_entries = wal_manager_->readRange(start_lsn, std::nullopt);
         
         // Convert to MetadataWALEntry
         for (const auto& wal_entry : wal_entries) {
@@ -277,8 +316,11 @@ LSN MetadataWAL::writeEntry(const MetadataWALEntry& entry) {
     }
     
     try {
-        // Convert to WALEntry and write
+        // Convert through the canonical codec before physical I/O. This keeps
+        // dedicated and shared producers on the exact payload contract used by
+        // startup recovery, including enum-range validation.
         WALEntry wal_entry = entry.toWALEntry();
+        (void)MetadataWALEntry::fromWALEntry(wal_entry);
         LSN lsn = wal_manager_->append(wal_entry);
         
         spdlog::debug("Logged metadata {} to WAL: partition={}, key={}, version={}, LSN=({}, {})",
