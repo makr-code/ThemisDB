@@ -141,6 +141,22 @@ struct DecodedSharedManifest {
         throw std::invalid_argument(
             "shared WAL envelope identity or payload is outside the supported range");
     }
+    std::string value;
+    value.reserve(24 + stream_id.size() + codec_id.size() +
+                  shard_id.size() + payload.size());
+    appendLittleEndian32(value, kSharedEnvelopeMagic);
+    appendLittleEndian16(value, kSharedEnvelopeVersion);
+    appendLittleEndian16(value, 0);
+    appendLittleEndian32(value, static_cast<uint32_t>(stream_id.size()));
+    appendLittleEndian32(value, static_cast<uint32_t>(codec_id.size()));
+    appendLittleEndian32(value, static_cast<uint32_t>(shard_id.size()));
+    appendLittleEndian32(value, static_cast<uint32_t>(payload.size()));
+    value.append(stream_id);
+    value.append(codec_id);
+    value.append(shard_id);
+    value.append(payload);
+    return value;
+}
 
     [[nodiscard]] uint64_t fnv1a64(const std::string_view bytes) {
         uint64_t hash = 14695981039346656037ULL;
@@ -280,23 +296,6 @@ struct DecodedSharedManifest {
         }
         return true;
     }
-    std::string value;
-    value.reserve(24 + stream_id.size() + codec_id.size() +
-                  shard_id.size() + payload.size());
-    appendLittleEndian32(value, kSharedEnvelopeMagic);
-    appendLittleEndian16(value, kSharedEnvelopeVersion);
-    appendLittleEndian16(value, 0);
-    appendLittleEndian32(value, static_cast<uint32_t>(stream_id.size()));
-    appendLittleEndian32(value, static_cast<uint32_t>(codec_id.size()));
-    appendLittleEndian32(value, static_cast<uint32_t>(shard_id.size()));
-    appendLittleEndian32(value, static_cast<uint32_t>(payload.size()));
-    value.append(stream_id);
-    value.append(codec_id);
-    value.append(shard_id);
-    value.append(payload);
-    return value;
-}
-
 [[nodiscard]] bool isAllowedWALType(WALEntryType type, WALTypeDomain domain) {
     const auto value = static_cast<uint8_t>(type);
     switch (domain) {
