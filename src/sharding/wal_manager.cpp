@@ -141,145 +141,6 @@ struct DecodedSharedManifest {
         throw std::invalid_argument(
             "shared WAL envelope identity or payload is outside the supported range");
     }
-
-    [[nodiscard]] uint64_t fnv1a64(const std::string_view bytes) {
-        uint64_t hash = 14695981039346656037ULL;
-        for (const unsigned char byte : bytes) {
-            hash ^= byte;
-            hash *= 1099511628211ULL;
-        }
-        return hash;
-    }
-
-    void appendLittleEndian64(std::string& out, uint64_t value) {
-        for (int shift = 0; shift < 64; shift += 8) {
-            out.push_back(static_cast<char>((value >> shift) & 0xff));
-        }
-    }
-
-    [[nodiscard]] uint64_t decodeLittleEndian64(
-        const std::string_view bytes, size_t offset) {
-        uint64_t value = 0;
-        for (int index = 0; index < 8; ++index) {
-            value |= static_cast<uint64_t>(
-                         static_cast<unsigned char>(
-                             bytes[offset + static_cast<size_t>(index)]))
-                     << (index * 8);
-        }
-        return value;
-    }
-
-    [[nodiscard]] std::string encodeSharedManifest(
-        const std::vector<WALManagerStreamRegistration>& streams) {
-        std::string payload;
-        payload.reserve(64);
-        appendLittleEndian32(payload, kSharedManifestMagic);
-        appendLittleEndian16(payload, kSharedManifestVersion);
-        appendLittleEndian16(payload, 0);
-        appendLittleEndian32(payload,
-                             static_cast<uint32_t>(streams.size()));
-        for (const auto& stream : streams) {
-            appendLittleEndian32(
-                payload, static_cast<uint32_t>(stream.stream_id.size()));
-            appendLittleEndian32(
-                payload, static_cast<uint32_t>(stream.codec_id.size()));
-            appendLittleEndian32(
-                payload, static_cast<uint32_t>(stream.shard_id.size()));
-            payload.append(stream.stream_id);
-            payload.append(stream.codec_id);
-            payload.append(stream.shard_id);
-        }
-        appendLittleEndian64(payload, fnv1a64(payload));
-        return payload;
-    }
-
-    [[nodiscard]] bool decodeSharedManifest(
-        const std::string_view value, uint32_t max_manifest_bytes,
-        DecodedSharedManifest& manifest, std::string& error) {
-        constexpr size_t kFixedHeader = 12;
-        constexpr size_t kChecksumBytes = 8;
-        if (value.size() < kFixedHeader + kChecksumBytes ||
-            value.size() > max_manifest_bytes) {
-            error = "shared WAL manifest size is invalid";
-            return false;
-        }
-        const auto checksum_offset = value.size() - kChecksumBytes;
-        if (decodeLittleEndian64(value, checksum_offset) !=
-            fnv1a64(value.substr(0, checksum_offset))) {
-            error = "shared WAL manifest checksum mismatch";
-            return false;
-        }
-        if (decodeLittleEndian32(value, 0) != kSharedManifestMagic) {
-            error = "shared WAL manifest magic is invalid";
-            return false;
-        }
-        if (decodeLittleEndian16(value, 4) != kSharedManifestVersion) {
-            error = "shared WAL manifest version is unsupported";
-            return false;
-        }
-        if (decodeLittleEndian16(value, 6) != 0) {
-            error = "shared WAL manifest reserved field is non-zero";
-            return false;
-        }
-        const auto stream_count = decodeLittleEndian32(value, 8);
-        if (stream_count == 0) {
-            error = "shared WAL manifest has no streams";
-            return false;
-        }
-        if (stream_count >
-            (max_manifest_bytes - kFixedHeader - kChecksumBytes) / 12u) {
-            error = "shared WAL manifest stream count exceeds its byte bound";
-            return false;
-        }
-        manifest.streams.reserve(stream_count);
-        size_t cursor = kFixedHeader;
-        std::string previous_stream;
-        for (uint32_t index = 0; index < stream_count; ++index) {
-            if (cursor + 12 > checksum_offset) {
-                error = "shared WAL manifest stream lengths are truncated";
-                return false;
-            }
-            const auto stream_bytes = decodeLittleEndian32(value, cursor);
-            const auto codec_bytes = decodeLittleEndian32(value, cursor + 4);
-            const auto shard_bytes = decodeLittleEndian32(value, cursor + 8);
-            cursor += 12;
-            if (stream_bytes == 0 || codec_bytes == 0 || shard_bytes == 0 ||
-                stream_bytes > kMaximumIdentityBytes ||
-                codec_bytes > kMaximumIdentityBytes ||
-                shard_bytes > kMaximumIdentityBytes) {
-                error = "shared WAL manifest identity length is invalid";
-                return false;
-            }
-            const uint64_t required =
-                static_cast<uint64_t>(stream_bytes) + codec_bytes + shard_bytes;
-            if (required > checksum_offset - cursor) {
-                error = "shared WAL manifest identity is truncated";
-                return false;
-            }
-            WALManagerStreamRegistration stream;
-            stream.stream_id.assign(value.data() + cursor, stream_bytes);
-            cursor += stream_bytes;
-            stream.codec_id.assign(value.data() + cursor, codec_bytes);
-            cursor += codec_bytes;
-            stream.shard_id.assign(value.data() + cursor, shard_bytes);
-            cursor += shard_bytes;
-            if (previous_stream >= stream.stream_id) {
-                error = "shared WAL manifest streams are not unique and sorted";
-                return false;
-            }
-            if (stream.codec_id != kParticipant2PCSharedWALCodec) {
-                error = "shared WAL manifest codec identity is unsupported";
-                return false;
-            }
-            previous_stream = stream.stream_id;
-            manifest.streams.push_back(std::move(stream));
-        }
-        if (cursor != checksum_offset) {
-            error = "shared WAL manifest has trailing bytes";
-            return false;
-        }
-        return true;
-    }
     std::string value;
     value.reserve(24 + stream_id.size() + codec_id.size() +
                   shard_id.size() + payload.size());
@@ -295,6 +156,145 @@ struct DecodedSharedManifest {
     value.append(shard_id);
     value.append(payload);
     return value;
+}
+
+[[nodiscard]] uint64_t fnv1a64(const std::string_view bytes) {
+    uint64_t hash = 14695981039346656037ULL;
+    for (const unsigned char byte : bytes) {
+        hash ^= byte;
+        hash *= 1099511628211ULL;
+    }
+    return hash;
+}
+
+void appendLittleEndian64(std::string& out, uint64_t value) {
+    for (int shift = 0; shift < 64; shift += 8) {
+        out.push_back(static_cast<char>((value >> shift) & 0xff));
+    }
+}
+
+[[nodiscard]] uint64_t decodeLittleEndian64(
+    const std::string_view bytes, size_t offset) {
+    uint64_t value = 0;
+    for (int index = 0; index < 8; ++index) {
+        value |= static_cast<uint64_t>(
+                     static_cast<unsigned char>(
+                         bytes[offset + static_cast<size_t>(index)]))
+                 << (index * 8);
+    }
+    return value;
+}
+
+[[nodiscard]] std::string encodeSharedManifest(
+    const std::vector<WALManagerStreamRegistration>& streams) {
+    std::string payload;
+    payload.reserve(64);
+    appendLittleEndian32(payload, kSharedManifestMagic);
+    appendLittleEndian16(payload, kSharedManifestVersion);
+    appendLittleEndian16(payload, 0);
+    appendLittleEndian32(payload,
+                         static_cast<uint32_t>(streams.size()));
+    for (const auto& stream : streams) {
+        appendLittleEndian32(
+            payload, static_cast<uint32_t>(stream.stream_id.size()));
+        appendLittleEndian32(
+            payload, static_cast<uint32_t>(stream.codec_id.size()));
+        appendLittleEndian32(
+            payload, static_cast<uint32_t>(stream.shard_id.size()));
+        payload.append(stream.stream_id);
+        payload.append(stream.codec_id);
+        payload.append(stream.shard_id);
+    }
+    appendLittleEndian64(payload, fnv1a64(payload));
+    return payload;
+}
+
+[[nodiscard]] bool decodeSharedManifest(
+    const std::string_view value, uint32_t max_manifest_bytes,
+    DecodedSharedManifest& manifest, std::string& error) {
+    constexpr size_t kFixedHeader = 12;
+    constexpr size_t kChecksumBytes = 8;
+    if (value.size() < kFixedHeader + kChecksumBytes ||
+        value.size() > max_manifest_bytes) {
+        error = "shared WAL manifest size is invalid";
+        return false;
+    }
+    const auto checksum_offset = value.size() - kChecksumBytes;
+    if (decodeLittleEndian64(value, checksum_offset) !=
+        fnv1a64(value.substr(0, checksum_offset))) {
+        error = "shared WAL manifest checksum mismatch";
+        return false;
+    }
+    if (decodeLittleEndian32(value, 0) != kSharedManifestMagic) {
+        error = "shared WAL manifest magic is invalid";
+        return false;
+    }
+    if (decodeLittleEndian16(value, 4) != kSharedManifestVersion) {
+        error = "shared WAL manifest version is unsupported";
+        return false;
+    }
+    if (decodeLittleEndian16(value, 6) != 0) {
+        error = "shared WAL manifest reserved field is non-zero";
+        return false;
+    }
+    const auto stream_count = decodeLittleEndian32(value, 8);
+    if (stream_count == 0) {
+        error = "shared WAL manifest has no streams";
+        return false;
+    }
+    if (stream_count >
+        (max_manifest_bytes - kFixedHeader - kChecksumBytes) / 12u) {
+        error = "shared WAL manifest stream count exceeds its byte bound";
+        return false;
+    }
+    manifest.streams.reserve(stream_count);
+    size_t cursor = kFixedHeader;
+    std::string previous_stream;
+    for (uint32_t index = 0; index < stream_count; ++index) {
+        if (cursor + 12 > checksum_offset) {
+            error = "shared WAL manifest stream lengths are truncated";
+            return false;
+        }
+        const auto stream_bytes = decodeLittleEndian32(value, cursor);
+        const auto codec_bytes = decodeLittleEndian32(value, cursor + 4);
+        const auto shard_bytes = decodeLittleEndian32(value, cursor + 8);
+        cursor += 12;
+        if (stream_bytes == 0 || codec_bytes == 0 || shard_bytes == 0 ||
+            stream_bytes > kMaximumIdentityBytes ||
+            codec_bytes > kMaximumIdentityBytes ||
+            shard_bytes > kMaximumIdentityBytes) {
+            error = "shared WAL manifest identity length is invalid";
+            return false;
+        }
+        const uint64_t required =
+            static_cast<uint64_t>(stream_bytes) + codec_bytes + shard_bytes;
+        if (required > checksum_offset - cursor) {
+            error = "shared WAL manifest identity is truncated";
+            return false;
+        }
+        WALManagerStreamRegistration stream;
+        stream.stream_id.assign(value.data() + cursor, stream_bytes);
+        cursor += stream_bytes;
+        stream.codec_id.assign(value.data() + cursor, codec_bytes);
+        cursor += codec_bytes;
+        stream.shard_id.assign(value.data() + cursor, shard_bytes);
+        cursor += shard_bytes;
+        if (previous_stream >= stream.stream_id) {
+            error = "shared WAL manifest streams are not unique and sorted";
+            return false;
+        }
+        if (stream.codec_id != kParticipant2PCSharedWALCodec) {
+            error = "shared WAL manifest codec identity is unsupported";
+            return false;
+        }
+        previous_stream = stream.stream_id;
+        manifest.streams.push_back(std::move(stream));
+    }
+    if (cursor != checksum_offset) {
+        error = "shared WAL manifest has trailing bytes";
+        return false;
+    }
+    return true;
 }
 
 [[nodiscard]] bool isAllowedWALType(WALEntryType type, WALTypeDomain domain) {
