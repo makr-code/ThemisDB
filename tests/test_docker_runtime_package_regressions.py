@@ -42,6 +42,7 @@ LEGACY_UBUNTU_2204_RUNTIME_PACKAGE_TOKENS = frozenset(
 SELECTED_SOURCE_PREFLIGHT_TESTS = (
     "DockerRuntimePackageRegressionTests.test_vcpkg_bootstrap_supports_native_arm64",
     "DockerRuntimePackageRegressionTests.test_base_installs_python_autoreconf_prerequisites",
+    "DockerRuntimePackageRegressionTests.test_llama_stage_has_openssl_and_builds_libraries_only",
     "DockerRuntimePackageRegressionTests.test_community_logging_dependencies_use_system_packages",
     "DockerRuntimePackageRegressionTests.test_community_manifest_includes_boost_required_by_cmake",
     "DockerRuntimePackageRegressionTests.test_community_dependency_guard_rejects_mixed_logging_providers",
@@ -333,6 +334,19 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
             build.index("COPY --from=llama /opt/llama.cpp /src/llama.cpp"),
             build.index("cmake --preset"),
         )
+
+    def test_llama_stage_has_openssl_and_builds_libraries_only(self) -> None:
+        text = self._dockerfile_text()
+        base_packages = extract_installed_packages(
+            extract_stage(text, "base"), "base"
+        )
+        llama = extract_stage(text, "llama", base_image="base")
+
+        self.assertIn("libssl-dev", base_packages)
+        self.assertIn("-DLLAMA_BUILD_TOOLS=OFF", llama)
+        self.assertIn("-DLLAMA_BUILD_EXAMPLES=OFF", llama)
+        self.assertIn("-DLLAMA_BUILD_SERVER=OFF", llama)
+        self.assertIn("-DLLAMA_BUILD_SHARED_LIB=ON", llama)
 
     def test_selected_source_preflight_rejects_wrong_llama_destination(self) -> None:
         dockerfile = self._dockerfile_text()
