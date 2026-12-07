@@ -618,6 +618,16 @@ docker() {
             omit_optional_source_features=True,
         )
 
+    def test_release_preflight_ignores_newer_documentation_build_context_contract(
+        self,
+    ) -> None:
+        self._run_relocated_validator(
+            False,
+            execute_workflow=True,
+            release_preflight=True,
+            legacy_documentation_build_context=True,
+        )
+
     def test_release_source_preflight_covers_tagged_prereleases_without_publication(self) -> None:
         jobs = yaml.safe_load(RELEASE_WORKFLOW.read_text(encoding="utf-8"))["jobs"]
         steps = jobs["prepare-release-context"]["steps"]
@@ -698,6 +708,7 @@ docker() {
         invalid_preset: bool = False,
         autoreconf_gate: bool = False, invalid_autoreconf: bool = False,
         omit_optional_source_features: bool = False,
+        legacy_documentation_build_context: bool = False,
     ) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -725,6 +736,20 @@ docker() {
             for directory in ("docs", "ai_context"):
                 (source / directory).mkdir()
                 (source / directory / ".gitkeep").touch()
+            if legacy_documentation_build_context:
+                dockerfile = source / "docker" / "Dockerfile.unified"
+                dockerfile.write_text(
+                    dockerfile.read_text(encoding="utf-8").replace(
+                        "COPY docs ./docs\nCOPY ai_context ./ai_context\n", ""
+                    ),
+                    encoding="utf-8",
+                )
+                dockerignore = source / ".dockerignore"
+                rules = [
+                    rule for rule in dockerignore.read_text(encoding="utf-8").splitlines()
+                    if rule not in ("!docs/", "!docs/**", "!ai_context/", "!ai_context/**")
+                ]
+                dockerignore.write_text(".git\n" + "\n".join(rules) + "\n", encoding="utf-8")
             if invalid_autoreconf:
                 dockerfile = source / "docker" / "Dockerfile.unified"
                 dockerfile.write_text(
