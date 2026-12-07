@@ -112,8 +112,8 @@ library exports both names and matches the SDK ABI before deployment.
   on restart. See the [source-traced paths](ARCHITECTURE.md#source-traced-functional-paths).
 - The separate direct workspace query borrows an index reader and can write
   a result page. It also appends query text to `wiki/log.md` when page saving
-  is   disabled. The orchestrator checks `reader.isReady()` and rejects a page-open
-  failure, but the reader interface cannot distinguish every backend's silent
+  is disabled. The orchestrator checks `reader.isReady()` and rejects a
+  page-open failure, but the reader interface cannot distinguish every backend's silent
   empty/partial result from a genuine no-match result. This is not the core
   plugin's query path.
 

@@ -660,7 +660,11 @@ This execution contract is the active implementation sequence to close hardening
 - [~] Full 4-layer retrieval chain has stable p95/p99 and bounded memory on representative hardware (Target: Q4 2026) — historical Search Wave-B closure record; current review finds no production-hardware run, production-host execution, or verified release-threshold evidence. See `src/search/PERFORMANCE_EXPECTATIONS.md`.
 - [~] Access Model benchmark and observability gates require reproducible evidence (Target: Q4 2026) — GATE-ACM-01..06 pending revalidation; current benchmark source does not exercise or enforce all declared gate assertions. See [`benchmarks/access_model/bench_access_coordinator_gates.cpp`](benchmarks/access_model/bench_access_coordinator_gates.cpp) and [`src/access_model/PERFORMANCE_EXPECTATIONS.md`](src/access_model/PERFORMANCE_EXPECTATIONS.md)
 - [x] Wave B ML Enhancements (B1 Self-RAG, B2 RotatE KGC, B3 Multi-Task LoRA) exit-gate signed off — ALCE-01..05 + KGC-01..15 + MTL acceptance tests implemented and passing; CI evidence archival complete (2026-09-09, Issue #6286). For B2, this sign-off does not establish the higher MRR/Hits@10 targets stated as unverified in the item above. See `src/ai/ROADMAP.md`, `src/ai/FUTURE_ENHANCEMENTS.md`.
-- [~] Release decisions are based on representative hardware baselines, not module-local-only scaffolding benchmarks (Target: Q4 2026) — partial closure; remaining modules (LLM Wiki Phase B, GPU, Transaction, Voice) require representative-hardware CI validation
+- [~] Release decisions are based on representative hardware baselines, not
+  module-local-only scaffolding benchmarks (Target: Q4 2026) — partial
+  closure; LLM Wiki requires production-path indexed retrieval evidence before
+  representative Phase B validation, while GPU, Transaction, and Voice still
+  require representative-hardware CI validation.
 
 ### Wave C — Security Production Validation (Q4 2026)
 - **Current evidence snapshot:** `audit/evidence/waves/manifests/security_wave_c_closure_manifest.json` (generated 2026-10-01); its linked validation artifact expired 2026-10-30. This is the latest tracked snapshot, not fresh execution evidence.

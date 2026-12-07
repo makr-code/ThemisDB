@@ -32,10 +32,11 @@ that a configured CI lane has passed.
 | Governance and operations | Policy and knowledge-sphere artifacts exist, but not all declared behaviors are runtime-integrated (LW-GAP-05/08). Workspace persistence and recovery have limited guarantees. | Complete and test the supported contract before promoting lifecycle or compliance claims. |
 | Tests and benchmarks | Focused tests are present in `tests/llm_wiki/`; CMake discovers them as focused targets. Their presence does not establish that they were configured or passed. Benchmark registration exists, but current workloads are not production-path measurements. | Release evidence must include the exact build, discovered tests, run results, and reproducible benchmark artifacts. |
 
-Issue #8848's historical compliance snapshot does not establish current
-implementation or validation status. The six named governance files are
-present; the [audit](AUDIT.md) records the source findings, unavailable local
-validation evidence, and outstanding maintainer gate.
+Issue #8354's historical compliance snapshot does not establish current
+implementation or validation status. Issue #8848 completes the current
+alignment pass: the six named governance files are present, and the
+[audit](AUDIT.md) records the source findings, unavailable local validation
+evidence, and outstanding maintainer gate.
 
 ### Research basis and design implications
 

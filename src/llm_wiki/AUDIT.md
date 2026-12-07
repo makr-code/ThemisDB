@@ -40,8 +40,9 @@ This audit compares module documentation with the current source tree under `inc
 
 ## Validation results
 
-- 2026-12-07: all six governance documents named in issue #8848 are present in
-  `src/llm_wiki/`. The older Soll-Ist report combined a LOW/missing status
+- 2026-12-07: issue #8848 completes the current alignment pass for the six
+  governance documents in `src/llm_wiki/`. Issue #8354's older Soll-Ist report
+  combined a LOW/missing status
   with an inventory that already listed these files. Regenerated compliance
   evidence is tracked in
   [`SOLL_IST_GAP_REPORT.json`](../../ai_context/developer_llm_wiki/SOLL_IST_GAP_REPORT.json);
@@ -56,7 +57,7 @@ This audit compares module documentation with the current source tree under `inc
   status/degradation contract; mixed v0.1.0/v0.2.0 host-plugin binaries are
   explicitly unsupported.
 - The issue's `ai_working/sourcecode_graph.json` is not present in this checkout. The developer wiki [`WIKI_STATUS.json`](../../ai_context/developer_llm_wiki/WIKI_STATUS.json) describes a historical incremental snapshot, not a synchronization of this worktree.
-- The initial local `python scripts/check_module_direct_doxygen.py --module llm_wiki` invocation could not find XML under `build/module-doxygen`. The 2026-11-30 scheduled [module Doxygen workflow run 46345291191](https://github.com/makr-code/ThemisDB/actions/runs/46345291191) subsequently generated an artifact for `develop` at `6bb75800ff3da58a38858998ce0ec3cb7304a4b9`: `llm_wiki` status PASS, Doxygen exit code 0, 20 source files, 62 compounds. That artifact predates the 2026-12-01 public-contract and implementation edits in this branch.
+- The initial local `python scripts/check_module_direct_doxygen.py --module llm_wiki` invocation could not find XML under `build/module-doxygen`. The 2026-11-30 scheduled [module Doxygen workflow run 46345291191](https://github.com/makr-code/ThemisDB/actions/runs/46345291191) subsequently generated an artifact for `develop` at `6bb75800ff3da58a38858998ce0ec3cb7304a4b9`: `llm_wiki` status PASS, Doxygen exit code 0, 20 source files, 62 compounds. That artifact predates the 2026-12-01 public-contract and implementation edits in this branch; the 0.4776 ratio and missing-symbol counts below belong specifically to this older artifact and must not be attributed to the newer scheduled run.
 - Running `scripts/check_module_direct_doxygen.py` against that artifact and this checkout's source produced `source_mode=direct_doxygen_markers` because `ai_working/sourcecode_graph.json` is absent. It reported symbol presence ratio 0.4776, with 35 `missing_symbol`, 45 `missing_brief`, 26 `missing_param_docs`, and 29 `missing_return_docs`. This is actionable evidence, not a clean documentation gate: classify the findings against source and Doxygen output before closure. The scheduled workflow's aggregate gate had `enforce=false`.
 - The 2026-12-07 rerun of
   `ctest --preset windows-release -R 'llm_wiki' --output-on-failure`

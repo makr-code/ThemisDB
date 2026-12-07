@@ -5,6 +5,9 @@
 - Modules with docs gaps: 5
 - Modules with implementation gaps: 4
 - Modules with release-gate gaps (tests/benchmarks): 0
+- Documentation `OK` means the required module-file inventory and alignment are
+  present; test execution, Doxygen quality, and production readiness remain
+  separate evidence gates.
 
 | Module | Docs Status | Docs Score | Missing Docs | Impl Actionable | Critical | High | Medium | Tests | Bench | Failing Tests | Failing Bench |
 |---|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
