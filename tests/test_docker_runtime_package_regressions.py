@@ -42,20 +42,14 @@ LEGACY_UBUNTU_2204_RUNTIME_PACKAGE_TOKENS = frozenset(
 SELECTED_SOURCE_PREFLIGHT_TESTS = (
     "DockerRuntimePackageRegressionTests.test_vcpkg_bootstrap_supports_native_arm64",
     "DockerRuntimePackageRegressionTests.test_base_installs_python_autoreconf_prerequisites",
-    "DockerRuntimePackageRegressionTests.test_compose_base_installs_python_autoreconf_prerequisites",
-    "DockerRuntimePackageRegressionTests.test_base_configures_bounded_apt_retries_before_update",
-    "DockerRuntimePackageRegressionTests.test_runtime_apt_refresh_recovers_and_fails_closed",
     "DockerRuntimePackageRegressionTests.test_community_logging_dependencies_use_system_packages",
     "DockerRuntimePackageRegressionTests.test_community_manifest_includes_boost_required_by_cmake",
+    "DockerRuntimePackageRegressionTests.test_community_dependency_guard_rejects_mixed_logging_providers",
     "DockerRuntimePackageRegressionTests.test_runtime_stage_uses_ubuntu_2404_runtime_packages",
-    "DockerRuntimePackageRegressionTests.test_debug_stage_uses_ubuntu_2404_runtime_packages",
-    "DockerRuntimePackageRegressionTests.test_ubuntu_stages_are_pinned_to_2404",
-    "DockerRuntimePackageRegressionTests.test_build_configure_preset_exists",
-    "DockerRuntimePackageRegressionTests.test_build_uses_validated_llama_source_at_project_root",
-    "DockerRuntimePackageRegressionTests.test_build_directory_matches_preset_and_image_copies",
-    "DockerRuntimePackageRegressionTests.test_llama_libraries_come_from_server_build",
     "DockerRuntimePackageRegressionTests.test_runtime_checks_linker_and_rootless_loader_before_publishing",
     "DockerRuntimePackageRegressionTests.test_runtime_and_debug_include_modular_libraries_and_numa",
+    "DockerRuntimePackageRegressionTests.test_selected_source_preflight_rejects_missing_runtime_dependencies",
+    "DockerRuntimePackageRegressionTests.test_debug_stage_uses_ubuntu_2404_runtime_packages",
     "DockerRuntimePackageRegressionTests.test_runtime_and_debug_stages_do_not_reintroduce_legacy_runtime_packages",
 )
 
