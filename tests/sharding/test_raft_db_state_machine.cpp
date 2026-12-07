@@ -611,6 +611,11 @@ TEST_F(RaftDbStateMachineTest, ManifestReceiptSequenceAndActivationBarriersAreEn
               AdapterManifestStateMachine::Status::RECORDED_REJECTION);
     EXPECT_EQ(early_activation.outcome,
               "rejected:activation_receipts_incomplete");
+    const auto rejected_state = state_machine->readProjection();
+    ASSERT_EQ(rejected_state.status, AdapterManifestStateMachine::Status::READY);
+    EXPECT_EQ(rejected_state.projection.at("aliases").begin().value()
+                  .at("versions").at("1").at("last_outcome"),
+              "rejected:activation_receipts_incomplete");
 
     const auto receipt = [](uint32_t request, const std::string& node,
                             const std::string& incarnation, uint64_t sequence) {
