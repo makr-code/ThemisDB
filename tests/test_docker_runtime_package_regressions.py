@@ -43,6 +43,7 @@ SELECTED_SOURCE_PREFLIGHT_TESTS = (
     "DockerRuntimePackageRegressionTests.test_vcpkg_bootstrap_supports_native_arm64",
     "DockerRuntimePackageRegressionTests.test_base_installs_python_autoreconf_prerequisites",
     "DockerRuntimePackageRegressionTests.test_llama_stage_has_openssl_and_builds_libraries_only",
+    "DockerRuntimePackageRegressionTests.test_themis_build_uses_system_openssl_provider",
     "DockerRuntimePackageRegressionTests.test_community_logging_dependencies_use_system_packages",
     "DockerRuntimePackageRegressionTests.test_community_manifest_includes_boost_required_by_cmake",
     "DockerRuntimePackageRegressionTests.test_community_dependency_guard_rejects_mixed_logging_providers",
@@ -343,10 +344,17 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
         llama = extract_stage(text, "llama", base_image="base")
 
         self.assertIn("libssl-dev", base_packages)
+        self.assertIn("-DBUILD_SHARED_LIBS=ON", llama)
         self.assertIn("-DLLAMA_BUILD_TOOLS=OFF", llama)
         self.assertIn("-DLLAMA_BUILD_EXAMPLES=OFF", llama)
         self.assertIn("-DLLAMA_BUILD_SERVER=OFF", llama)
-        self.assertIn("-DLLAMA_BUILD_SHARED_LIB=ON", llama)
+        self.assertIn("-DLLAMA_BUILD_APP=OFF", llama)
+
+    def test_themis_build_uses_system_openssl_provider(self) -> None:
+        build = extract_stage(self._dockerfile_text(), "build", base_image="deps")
+
+        self.assertNotIn('-DOPENSSL_ROOT_DIR="/src/vcpkg_installed/', build)
+        self.assertNotIn('-DOpenSSL_DIR="/src/vcpkg_installed/', build)
 
     def test_selected_source_preflight_rejects_wrong_llama_destination(self) -> None:
         dockerfile = self._dockerfile_text()

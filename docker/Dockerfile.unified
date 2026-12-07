@@ -287,11 +287,12 @@ RUN if [ "$ENABLE_LLM" = "ON" ]; then \
         cd /opt/llama.cpp && \
         cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=ON \
             -DLLAMA_BUILD_TESTS=OFF \
             -DLLAMA_BUILD_TOOLS=OFF \
             -DLLAMA_BUILD_EXAMPLES=OFF \
             -DLLAMA_BUILD_SERVER=OFF \
-            -DLLAMA_BUILD_SHARED_LIB=ON && \
+            -DLLAMA_BUILD_APP=OFF && \
     ninja -C build -j"${CMAKE_BUILD_PARALLEL_LEVEL:-4}" && \
         echo "llama.cpp build completed"; \
     else \
@@ -481,8 +482,6 @@ RUN set -eux; \
         -DVCPKG_TARGET_TRIPLET="${TRIPLET}" \
         -DVCPKG_INSTALLED_DIR="/src/vcpkg_installed" \
         -DCMAKE_PREFIX_PATH="/src/vcpkg_installed/${TRIPLET};/src/vcpkg_installed/${TRIPLET}/share;/src/vcpkg_installed/${TRIPLET}/lib/cmake" \
-        -DOPENSSL_ROOT_DIR="/src/vcpkg_installed/${TRIPLET}" \
-        -DOpenSSL_DIR="/src/vcpkg_installed/${TRIPLET}/share/openssl" \
         ${EXTRA_ARGS} && \
     if [ "$(cat /src/RELEASE_TYPE)" = "nightly" ]; then \
         grep -Fxq 'THEMIS_VERSION_TYPE:STRING=nightly' "/src/${THEMIS_BUILD_DIR}/CMakeCache.txt" || \
