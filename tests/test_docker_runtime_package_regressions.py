@@ -334,6 +334,13 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
             build.index("cmake --preset"),
         )
 
+    def test_llama_stage_builds_only_required_libraries(self) -> None:
+        llama = extract_stage(self._dockerfile_text(), "llama", base_image="base")
+        self.assertIn("-DBUILD_SHARED_LIBS=ON", llama)
+        for option in ("TESTS", "COMMON", "TOOLS", "EXAMPLES", "SERVER", "APP"):
+            with self.subTest(option=option):
+                self.assertIn(f"-DLLAMA_BUILD_{option}=OFF", llama)
+
     def test_selected_source_preflight_rejects_wrong_llama_destination(self) -> None:
         dockerfile = self._dockerfile_text()
         expected = "COPY --from=llama /opt/llama.cpp /src/llama.cpp"
