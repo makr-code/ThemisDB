@@ -520,7 +520,11 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
             for dependency in manifest["dependencies"]
         }
 
-        self.assertIn("boost", vcpkg_dependencies)
+        self.assertTrue(
+            {"boost", "boost-filesystem"}.intersection(vcpkg_dependencies),
+            "CMake requires Boost filesystem; provide it through the Boost "
+            "meta-port or the explicit boost-filesystem port",
+        )
 
     @unittest.skipUnless(Path("/bin/sh").is_file(), "Requires the Docker build's POSIX shell")
     def test_community_dependency_guard_rejects_mixed_logging_providers(self) -> None:
