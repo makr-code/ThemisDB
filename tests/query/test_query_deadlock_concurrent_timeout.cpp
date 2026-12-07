@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 #include <atomic>
 #include <chrono>
+#include <filesystem>
 #include <future>
 #include <stdexcept>
 #include <thread>
@@ -27,7 +28,10 @@
 
 #include "query/parallel_executor.h"
 #include "query/query_canceller.h"
+#include "query/query_engine.h"
+#include "index/secondary_index.h"
 #include "storage/base_entity.h"
+#include "storage/rocksdb_wrapper.h"
 #include "utils/expected.h"
 
 using namespace themis;
@@ -411,4 +415,45 @@ TEST(QueryCancellerTimeoutTest, CancelledQueryDoesNotDeadlock) {
     for (const auto& token : tokens) {
         EXPECT_TRUE(token->isCancelled()) << "All tokens should be cancelled";
     }
+}
+
+TEST(QueryConfigurationDeadlockTest, AccessCheckerMayReconfigureEngine) {
+    const auto db_path =
+        std::filesystem::temp_directory_path() /
+        ("themis_query_lock_reentry_" +
+         std::to_string(std::chrono::steady_clock::now()
+                            .time_since_epoch().count()));
+    RocksDBWrapper::Config config;
+    config.db_path = db_path.string();
+    config.enable_blobdb = false;
+    RocksDBWrapper db(config);
+    ASSERT_TRUE(db.open());
+    SecondaryIndexManager index(db);
+    QueryEngine engine(db, index);
+
+    engine.setCollectionAccessChecker(
+        [&engine](const std::string&, const std::string&) {
+            engine.setCollectionAccessChecker(
+                [](const std::string&, const std::string&) { return false; },
+                "replacement");
+            return true;
+        },
+        "initial");
+
+    ConjunctiveQuery query;
+    query.table = "items";
+    query.pk_eq = "missing";
+
+    auto first = engine.executeAndKeys(query);
+    ASSERT_TRUE(first);
+    EXPECT_TRUE(first->empty());
+
+    auto reconfigured = engine.executeAndKeys(query);
+    EXPECT_FALSE(reconfigured);
+    EXPECT_EQ(reconfigured.error().code(),
+              errors::ErrorCode::ERR_QUERY_ACCESS_DENIED);
+
+    db.close();
+    std::error_code cleanup_error;
+    std::filesystem::remove_all(db_path, cleanup_error);
 }
