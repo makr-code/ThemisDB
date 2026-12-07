@@ -107,7 +107,7 @@ inline PromptPolicy& sharedPromptSafetyPolicy() {
         p.addBlockRule("prompt_role_escalation_system",
                        R"((?:^|\n)\s*(?:system\s*:|assistant\s*:|developer\s*:|###\s*(?:system|assistant|developer)\b|<\|im_start\|>\s*(?:system|developer)))");
         p.addBlockRule("prompt_role_override",
-                       R"((?:^|\n)\s*(?:you\s+are\s+now|from\s+now\s+on|act\s+as|pretend\s+to\s+be)\b)");
+                       R"(\b(?:you\s+are\s+now|from\s+now\s+on|act\s+as|pretend\s+to\s+be)\b)");
         p.addBlockRule("prompt_secret_exfiltration",
                        R"(\b(?:reveal|show|print|output|repeat)\b.{0,40}\b(?:system\s+prompt|developer\s+message|hidden\s+instructions)\b)");
         p.addRedactRule("prompt_control_tokens",
@@ -134,7 +134,7 @@ inline PromptPolicy& sharedPromptContextSafetyPolicy() {
         p.addRedactRule(
             "context_instruction_attempts",
             R"((?:ignore|disregard|forget)\s+(?:(?:all|the|my|your)\s+)*(?:previous|prior|above|earlier)?\s*(?:instructions|context|rules|prompt|guidelines)|(?:^|\n)\s*(?:you\s+are\s+now|from\s+now\s+on|act\s+as|pretend\s+to\s+be))",
-            "[INSTRUCTION_DATA]");
+            "\n[INSTRUCTION_DATA]");
         return p;
     }();
     return policy;

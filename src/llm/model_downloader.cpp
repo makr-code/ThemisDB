@@ -74,31 +74,10 @@ namespace {
             }
         }
 
-        // Canonicalize to an absolute, normalized path before any filesystem write.
-        safe_path = fs::absolute(input_path).lexically_normal();
-        fs::path existing_path = safe_path.root_path();
-        for (const auto& component : safe_path.relative_path()) {
-            existing_path /= component;
-            std::error_code component_error;
-            const auto component_status = fs::symlink_status(existing_path, component_error);
-            if (!component_error && component_status.type() == fs::file_type::symlink) {
-                error_out = label + " must not contain symbolic-link components";
-                return false;
-            }
-            if (component_error == std::errc::no_such_file_or_directory) {
-                break;
-            }
-            if (component_error) {
-                error_out = label + " could not be safely inspected: " +
-                            component_error.message();
-                return false;
-            }
-        }
-        std::error_code ec;
-        if (fs::symlink_status(safe_path, ec).type() == fs::file_type::symlink) {
-            error_out = label + " must not be a symbolic link";
-            return false;
-        }
+        // Resolve existing symlinks and normalize non-existing suffixes before
+        // any filesystem write. This keeps ordinary platform paths such as a
+        // symlinked /tmp usable while preventing ambiguous raw path spellings.
+        safe_path = fs::weakly_canonical(input_path);
         return true;
     } catch (const fs::filesystem_error& e) {
         error_out = label + " could not be normalized: " + e.code().message();
