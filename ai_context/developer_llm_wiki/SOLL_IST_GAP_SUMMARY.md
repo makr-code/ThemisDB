@@ -1,8 +1,8 @@
 # Soll-Ist Gap Summary
 
-- Generated At: 2026-12-01T23:12:49Z
+- Generated At: 2026-12-07T08:21:50Z
 - Modules: 72
-- Modules with docs gaps: 6
+- Modules with docs gaps: 5
 - Modules with implementation gaps: 4
 - Modules with release-gate gaps (tests/benchmarks): 0
 
@@ -43,7 +43,7 @@
 | llama_cpp | OK | 100% | - | 0 | 0 | 0 | 0 | 10 | 2 | 0 | 0 |
 | llm | OK | 100% | - | 5 | 2 | 3 | 0 | 208 | 28 | 0 | 0 |
 | llm_streaming | LOW | 30% | AUDIT, CHANGELOG, FUTURE, GAPS, PERF, PROD, SEC | 0 | 0 | 0 | 0 | 2 | 1 | 0 | 0 |
-| llm_wiki | LOW | 40% | AUDIT, CHANGELOG, GAPS, PERF, PROD, SEC | 0 | 0 | 0 | 0 | 16 | 2 | 0 | 0 |
+| llm_wiki | OK | 100% | - | 0 | 0 | 0 | 0 | 17 | 2 | 0 | 0 |
 | maintenance | OK | 100% | - | 0 | 0 | 0 | 0 | 13 | 11 | 0 | 0 |
 | metadata | OK | 100% | - | 0 | 0 | 0 | 0 | 51 | 4 | 0 | 0 |
 | network | OK | 100% | - | 13 | 4 | 7 | 2 | 81 | 4 | 0 | 0 |

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-07"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -65,10 +65,10 @@ never persist them in wiki workspace content.
   entity schema, process policy, or persistence format.
 - Preserve edition checks and policy invariants; fail closed on invalid
   configured policy.
-- Do not rely on the public header's blanket thread-safety or lock-free-query
-  statement: observed plugin locking differs, and `wikiLint()`/`stats()` do not
-  lock plugin member access. Serialize calls externally and track the contract
-  mismatch before changing concurrency behavior.
+- Treat the public thread-safety contract as serialized plugin access: the
+  lifecycle, ingest, query, lint, and stats paths acquire the same plugin
+  mutex. External serialization is not a substitute for configured concurrency
+  tests, which remain required before release promotion.
 - Consider empty inputs, malformed policy, missing workspace, corrupt state,
   partial ingestion, and unavailable optional RocksDB.
 - Add focused tests for the changed path and its negative/error cases.

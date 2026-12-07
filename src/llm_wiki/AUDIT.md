@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-07"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -40,7 +40,13 @@ This audit compares module documentation with the current source tree under `inc
 
 ## Validation results
 
-- 2026-11-30: all six governance documents named in issue #8354 are present in `src/llm_wiki/`. The [Soll-Ist report](../../ai_context/developer_llm_wiki/SOLL_IST_GAP_REPORT.json) was generated on 2026-09-28 and combines a LOW/missing status with an inventory that already lists these files. Its “no implementation findings” and zero failing tests are snapshot data, not proof of current behavior or executed tests. The live source findings above and the roadmap take precedence.
+- 2026-12-07: all six governance documents named in issue #8848 are present in
+  `src/llm_wiki/`. The older Soll-Ist report combined a LOW/missing status
+  with an inventory that already listed these files. Regenerated compliance
+  evidence is tracked in
+  [`SOLL_IST_GAP_REPORT.json`](../../ai_context/developer_llm_wiki/SOLL_IST_GAP_REPORT.json);
+  zero failing tests are still snapshot data, not proof that a local lane ran.
+  The live source findings above and the module roadmap take precedence.
 - 2026-12-01 hardening adds focused source-level coverage for invalid
   lifecycle/configuration, real content ingestion, `top_k`/`min_score`,
   fail-closed and explicit degraded guardrails, unsupported Wikipedia import,
@@ -52,18 +58,34 @@ This audit compares module documentation with the current source tree under `inc
 - The issue's `ai_working/sourcecode_graph.json` is not present in this checkout. The developer wiki [`WIKI_STATUS.json`](../../ai_context/developer_llm_wiki/WIKI_STATUS.json) describes a historical incremental snapshot, not a synchronization of this worktree.
 - The initial local `python scripts/check_module_direct_doxygen.py --module llm_wiki` invocation could not find XML under `build/module-doxygen`. The 2026-11-30 scheduled [module Doxygen workflow run 46345291191](https://github.com/makr-code/ThemisDB/actions/runs/46345291191) subsequently generated an artifact for `develop` at `6bb75800ff3da58a38858998ce0ec3cb7304a4b9`: `llm_wiki` status PASS, Doxygen exit code 0, 20 source files, 62 compounds. That artifact predates the 2026-12-01 public-contract and implementation edits in this branch.
 - Running `scripts/check_module_direct_doxygen.py` against that artifact and this checkout's source produced `source_mode=direct_doxygen_markers` because `ai_working/sourcecode_graph.json` is absent. It reported symbol presence ratio 0.4776, with 35 `missing_symbol`, 45 `missing_brief`, 26 `missing_param_docs`, and 29 `missing_return_docs`. This is actionable evidence, not a clean documentation gate: classify the findings against source and Doxygen output before closure. The scheduled workflow's aggregate gate had `enforce=false`.
-- `ctest --preset windows-release -R 'llm_wiki' --output-on-failure` reported `No tests were found`; this Linux checkout also lacks the Windows preset's configured build. A test-enabled `community-debug` configure failed because RocksDB is not installed. The diagnostic `community-release-allow-missing-rocksdb` configure with tests enabled then failed because fmt is not installed. No focused module tests were built or passed.
+- The 2026-12-07 rerun of
+  `ctest --preset windows-release -R 'llm_wiki' --output-on-failure`
+  exited successfully but reported `No tests were found`; it is inventory-zero
+  output, not a passing test run. This Linux checkout lacks a configured
+  `windows-release` test build. Earlier attempts recorded in this audit also
+  failed configuration because RocksDB or fmt were unavailable. No focused
+  module test executable was built or passed.
 - The Doxygen workflow succeeded on `develop`, not on this branch, and its direct coverage findings remain open. Neither workflow success nor artifact generation substitutes for a passing configured test run or maintainer review.
+- The latest scheduled module-Doxygen workflow run
+  [47740403611](https://github.com/makr-code/ThemisDB/actions/runs/47740403611)
+  completed successfully on `develop` on 2026-12-07. A local rerun of the
+  module-direct gate on this checkout still failed because
+  `build/module-doxygen` has no `llm_wiki` XML directory. The workflow result is
+  aggregate branch evidence, not a branch-local compliance pass.
+- `python -m unittest tests.test_doc_metadata_gate -q` passed all 13
+  documentation metadata gate tests. A focused inventory check also confirmed
+  all six required governance files and the regenerated 100%/OK Soll-Ist row.
 
 ## Documentation disposition and handoff
 
 The module-local Markdown inventory contains governance and topic-specific
-developer documents; this review identified no module-local file that can be
-shown to be obsolete and safely archived or removed. Retain the governance
-documents and reassess other pages against their source and inbound links before
-archiving. Attach the configured test results, direct Doxygen report and any
-remaining findings to the review; a maintainer must approve the merge and issue
-closure. Neither this audit nor file presence constitutes that approval.
+developer documents. No module-local page was shown to be obsolete or safely
+removable: each is either a required governance document or is referenced from
+the module navigation and describes a live source boundary. Historical reports
+and absent evidence bundles therefore remain absent rather than being recreated.
+Attach configured test results, the direct Doxygen report, and remaining
+findings to the review; a maintainer must approve the merge and issue closure.
+Neither this audit nor file presence constitutes that approval.
 
 ## Conclusion
 

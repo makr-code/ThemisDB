@@ -1,11 +1,11 @@
 {
   "tool": "sync_soll_ist_gaps.py",
-  "generated_at": "2026-12-01T23:12:49Z",
+  "generated_at": "2026-12-07T08:21:50Z",
   "totals": {
     "modules": 72,
-    "docs_gap_modules": 6,
-    "docs_gap_modules_by_status": 6,
-    "docs_gap_modules_by_alignment": 6,
+    "docs_gap_modules": 5,
+    "docs_gap_modules_by_status": 5,
+    "docs_gap_modules_by_alignment": 5,
     "impl_gap_modules": 4,
     "release_gate_gap_modules": 0
   },
@@ -5459,22 +5459,15 @@
     {
       "module": "llm_wiki",
       "docs": {
-        "status": "LOW",
-        "score_percent": 40,
-        "missing_doc_types": [
-          "AUDIT",
-          "CHANGELOG",
-          "GAPS",
-          "PERF",
-          "PROD",
-          "SEC"
-        ],
-        "gap_open": true,
-        "gap_open_by_status": true,
-        "gap_open_by_alignment": true
+        "status": "OK",
+        "score_percent": 100,
+        "missing_doc_types": [],
+        "gap_open": false,
+        "gap_open_by_status": false,
+        "gap_open_by_alignment": false
       },
       "developer_docs_alignment": {
-        "status": "stale",
+        "status": "ok",
         "required_core_docs": [
           "README.md",
           "ROADMAP.md",
@@ -5492,26 +5485,32 @@
         "missing_core_docs": [],
         "doc_files": {
           "src": [
+            "src/llm_wiki/API.md",
             "src/llm_wiki/ARCHITECTURE.md",
             "src/llm_wiki/AUDIT.md",
             "src/llm_wiki/CHANGELOG.md",
+            "src/llm_wiki/EMBEDDING.md",
+            "src/llm_wiki/FEATURES.md",
             "src/llm_wiki/FUTURE_ENHANCEMENTS.md",
-            "src/llm_wiki/KNOWLEDGE_SPHERES.md",
+            "src/llm_wiki/IMPLEMENTATION.md",
+            "src/llm_wiki/MODELING.md",
             "src/llm_wiki/MODULE_GAPS.md",
+            "src/llm_wiki/MODULE_GUIDE.md",
+            "src/llm_wiki/OPERATIONS.md",
             "src/llm_wiki/PERFORMANCE_EXPECTATIONS.md",
             "src/llm_wiki/PRODUCTION_REQUIREMENTS.md",
             "src/llm_wiki/README.md",
+            "src/llm_wiki/RESEARCH.md",
             "src/llm_wiki/ROADMAP.md",
-            "src/llm_wiki/SECURITY.md"
+            "src/llm_wiki/RUNBOOK.md",
+            "src/llm_wiki/SECURITY.md",
+            "src/llm_wiki/TRUST.md"
           ],
           "include": [
             "include/llm_wiki/README.md"
-          ],
-          "docs": [
-            "docs/llm_wiki/PHASE_3_4_IMPLEMENTATION_STRATEGY.md"
           ]
         },
-        "gap_open": true
+        "gap_open": false
       },
       "implementation": {
         "actionable_total": 0,
@@ -5525,7 +5524,7 @@
         "gap_open": false
       },
       "release_gates": {
-        "related_tests": 16,
+        "related_tests": 17,
         "related_benchmarks": 2,
         "failing_tests": 0,
         "failing_benchmarks": 0,
@@ -5550,7 +5549,8 @@
           "tests/llm_wiki/test_llm_wiki_core_focused.cpp",
           "tests/llm_wiki/test_llm_wiki_edge_cases_focused.cpp",
           "tests/llm_wiki/test_llm_wiki_highcardinality_stress.cpp",
-          "tests/llm_wiki/test_llm_wiki_llm_integration_focused.cpp"
+          "tests/llm_wiki/test_llm_wiki_llm_integration_focused.cpp",
+          "tests/llm_wiki/test_llm_wiki_runtime_hardening_focused.cpp"
         ],
         "benchmark_files": [
           "benchmarks/llm_wiki/bench_llm_wiki_dedicated_gates.cpp",

@@ -453,7 +453,7 @@ Earlier roadmap text reported approximately 72% as source-verified implementatio
 | Wave | Source-verified status | Notes |
 |---|---:|---|
 | **Wave A** | ~70% | Transaction and GPU remain the main blockers; sharding/replication/voice are materially advanced |
-| **Wave B** | ~80% | Search and LLM Wiki are substantially implemented; access_model implementation and test sources are present, but benchmark-gate revalidation is pending; representative-hardware evidence remains incomplete |
+| **Wave B** | ~80% | Search and access_model source is present but requires revalidation; `llm_wiki` remains prototype/pre-production with process-local retrieval, unsupported Wikipedia dump ingestion, and no representative configured-lane evidence |
 | **Wave C** | ~75% | Manifest reviewed 2026-11-09: C1/C2 success, C3 pending, C4 in progress, overall open. Latest develop validator run [41036260560](https://github.com/makr-code/ThemisDB/actions/runs/41036260560) and artifact `12967483854` confirm structural validation only, not gate evidence; see the integrated chain for the traceable artifact details. |
 | **Wave D** | ~10–20% | Mostly planning and operability work; implementation is still in early stage |
 
@@ -506,8 +506,8 @@ current module roadmaps supersede any older blanket completion claims.
 | query | Historical Phase B work; DML gate open | Implementation and evidence gaps | FTS work and its historical local benchmark are distinct from AQL mutation production readiness. DML storage/atomicity, read-result and end-to-end gates remain open; see `src/query/ROADMAP.md`. |
 | transaction | Finalization implementation present; acceptance open | Source and evidence reconciliation required | Outcome-aware finalization and focused tests exist in current source; reconcile stale module descriptions and verify the full failure, concurrency, recovery and ingress contract. Historical Wave A evidence is not current P0 closure. |
 | auth | Wave 4-B COMPLETE | REMEDIATED 2026-08-26 | All 14 audit/retry/crypto gaps closed per `src/auth/ROADMAP.md` lines 54-76; v1.3.0 distributed token blacklist complete; remaining: representative-hardware baselines and Wave C benchmark gate evidence |
-| LLM | Wiki Phase A+B COMPLETE | REMEDIATED 2026-08-26 | Wiki Phase A (BM25+HNSW+RRF) and Phase B (RocksDB) both delivered; all STUB removals (P5-L01, P5-L02) complete; remaining: distributed collectives, multi-tenant isolation, and final speculative/TARG cross-module wiring — see `src/llm/ROADMAP.md` line 87+ |
-| RAG / LLM Wiki | LLM Wiki closure unverified | Current source review (2026-11-19) | `src/llm_wiki/ROADMAP.md` describes prototype/pre-production behavior: placeholder ingestion, non-indexed queries, and fixed Wikipedia counts. The referenced `src/llm_wiki/WAVE_B_CLOSURE_EVIDENCE_BUNDLE.md` is absent, so no LLM Wiki Phase A+B closure is claimed. RAG/IndexStore targets remain tracked separately. |
+| LLM | IndexStore source delivered; plugin closure separate | Current source review | `WikiIndexStore` work belongs to the LLM/RAG source path; the root result must not be interpreted as end-to-end `llm_wiki` plugin wiring. See `src/llm/ROADMAP.md` for the owning module status. |
+| RAG / LLM Wiki | LLM Wiki closure unverified | Current source review (2026-12-07) | `src/llm_wiki/ROADMAP.md` describes prototype/pre-production behavior: bounded file ingestion, process-local lexical queries, explicit unsupported Wikipedia dump ingestion, and open durability/index/authorization evidence. The historical `WAVE_B_CLOSURE_EVIDENCE_BUNDLE.md` is absent, so no LLM Wiki Phase A+B closure is claimed. RAG/IndexStore targets remain tracked separately. |
 | GPU/CUDA | CUDA Audit COMPLETE | Source gaps ~70% resolved | CUDA-call audit complete 2026-08-24, RAII guards created (`include/gpu/cuda_raii.h`), 340→~100 unchecked calls remaining per `src/gpu/WAVE_A_CLOSURE_EVIDENCE_BUNDLE.md`; Phase C/D: representative-hardware baselines, break-even benchmarks, and resource exhaustion tests pending Q4 2026 |
 | storage | Historical phase work; recovery gates open | Implementation and evidence gaps | Staged, failure-safe checkpoint restore and recovery evidence remain open; source presence and historical phase claims are not a completed restore contract. See `src/storage/ROADMAP.md`. |
 | access_model | Implementation present; validation incomplete | Current source review 2026-11-06 | Phase 5-6 observability and focused test sources are present, but current source does not substantiate the historical GATE-ACM-01..06, p99/RSS, or end-to-end benchmark-pass assertions. Benchmark gate closure and runtime/build/hardware verification require revalidation; the historically referenced `PHASE_5_6_ACCEPTANCE_REPORT.md` is absent. See [`src/access_model/ROADMAP.md`](src/access_model/ROADMAP.md), [`src/access_model/PERFORMANCE_EXPECTATIONS.md`](src/access_model/PERFORMANCE_EXPECTATIONS.md), [`src/access_model/WAVE_B_BENCHMARK_EVIDENCE_BUNDLE.md`](src/access_model/WAVE_B_BENCHMARK_EVIDENCE_BUNDLE.md), [`benchmarks/access_model/bench_access_coordinator_gates.cpp`](benchmarks/access_model/bench_access_coordinator_gates.cpp), and [`tests/access_model/`](tests/access_model/) |
@@ -551,7 +551,7 @@ This month-end audit refresh is intentionally conservative: it treats source cod
 ### Current status (source-validated, 2026-09-30)
 
 - [x] Wave A/B execution is materially advanced on `develop`, with dedicated transaction and GPU lanes restored and the high-risk backlog materially reduced.
-- [x] At the 2026-09-30 review, Search, access model, LLM wiki, auth, process, and security hardening were reported as source-backed and materially complete; for access_model, that historical implementation summary did not establish current runtime or benchmark-gate validation.
+- [x] At the 2026-09-30 review, Search, access model, LLM wiki, auth, process, and security hardening were reported as source-backed; current module review limits `llm_wiki` to prototype/pre-production until durable retrieval and configured evidence are available.
 - [~] Final release readiness remains gated by representative-hardware evidence, audit integration proof, and human sign-off for GA/program promotion.
 - [x] The canonical ethics-AI plugin integration remains `makr-code/themisdb_ethic_ai` → `plugins/themisdb_ethic_ai/`; the parent `plugins/ethics_ai/` directory acts as a compatibility, manifest, and documentation layer only. Private or enterprise-only variants must not be treated as the public repository implementation path.
 
@@ -641,7 +641,11 @@ This execution contract is the active implementation sequence to close hardening
 ### Wave B — Performance Consolidation (Q3–Q4 2026)
 - [~] Search: historical Wave-B closure records layered component/in-process work, not production-host composition or a unified transport protocol; current test execution and production benchmark evidence are not established. Host/protocol reconciliation and representative production-path p95/p99 + memory evidence remain open. See `src/search/ROADMAP.md` and `src/search/PERFORMANCE_EXPECTATIONS.md`.
 - [~] Access Model: Phase 5–6 implementation and test sources are present; GATE-ACM-01..06 benchmark closure requires corrected coverage and reproducible evidence (Target: Q3–Q4 2026; revalidation pending). See [`src/access_model/ROADMAP.md`](src/access_model/ROADMAP.md) and [`src/access_model/WAVE_B_BENCHMARK_EVIDENCE_BUNDLE.md`](src/access_model/WAVE_B_BENCHMARK_EVIDENCE_BUNDLE.md)
-- [x] LLM Wiki Phase A+B: ✅ COMPLETE 2026-08-26 — Phase A (BM25+HNSW+RRF) and Phase B (RocksDB backend) both delivered; in-memory fallback retained for test environments; persistence round-trip verified; representative-hardware p95/p99 evidence pending Q4 2026. See `src/llm_wiki/WAVE_B_CLOSURE_EVIDENCE_BUNDLE.md`
+- [ ] LLM Wiki Phase A+B closure: current core source performs bounded file
+  ingestion and process-local lexical retrieval; RocksDB/IndexStore wiring and a
+  configured production-path validation run are not established. The referenced
+  historical closure bundle is absent. See `src/llm_wiki/ROADMAP.md` and
+  `src/llm_wiki/AUDIT.md`.
 - [x] Analytics: federated query coordinator per-shard retry (AN1, exponential backoff + jitter) + forecasting model CRC-32 integrity check (AN2) — ✅ COMPLETE 2026-08-26 (8 tests; see `src/analytics/ROADMAP.md`)
 
 ### Wave B ML Enhancements (Sub-waves B1–B3) — ✅ SIGNED OFF 2026-09-09 (Issue #6286)
@@ -699,19 +703,19 @@ This execution contract is the active implementation sequence to close hardening
 | **Query** | AQL phases 1-4 complete; FTS backend delivered | ✅ AQL integration tests PASS (validation SLA COMPLETE 2026-08-05); FTS lexer/parser/executor wiring delivered (2026-09-03) | ✅ Functional wiring delivered; ⚠️ performance gate ≤100ms on 100K docs pending | 🟡 HIGH | Close FTS benchmark gate and retain non-regression evidence |
 | **Auth** | Wave 4-B delivered; benchmarks pending | ✅ All 14 audit/retry/crypto gaps closed 2026-08-26; test_wave4b_auth_hardening.cpp + test_wave4b_auth_hardening2.cpp complete | ✅ Wave 4-B tests PASS; ⚠️ Benchmark CI run #40 execution status unclear (as of 2026-08-24) | 🟡 HIGH | Confirm CI run #40 completion; if not complete, re-run AUTH-GRG-01..06 benchmark gates before Q4 2026 end |
 | **Server** | P5 phases delivered; P2-3 in progress | ✅ P5 wire-protocol retry + HTTP timeout/shutdown tests PASS 2026-07-20; Wave 4-A server hardening tests delivered 2026-08-26 | ✅ P5 tests green on `develop` 2026-07-20; ⚠️ Wave 4-A gates (SH3-01..12, SGR-01..12, SOD-01..08, SCC-01..07) execution pending | 🟡 HIGH | Execute Wave 4-A test suites on `develop` by Q4 2026 end |
-| **LLM** | Wave A-8 delivered; Phase 2-5 follow-up | ✅ All distributed inference paths COMPLETE 2026-08-16; Wiki Phase A+B COMPLETE 2026-08-26 | ✅ Wave A-8 tests PASS; ✅ Wiki Phase 3-4 tests PASS (49 tests, 2026-08-24); ⚠️ Phase 2-5 integration tests (queue/load telemetry, error standardization, distributed orchestration) pending | 🟡 HIGH | Complete Phase 2-5 integration test suites by Q4 2026 end |
+| **LLM** | Wave A-8 delivered; Phase 2-5 follow-up | Distributed inference and module-owned test sources exist; `llm_wiki` plugin closure is tracked separately | ✅ Wave A-8 evidence remains subject to the owning module roadmap; ⚠️ Phase 2-5 integration tests (queue/load telemetry, error standardization, distributed orchestration) pending | 🟡 HIGH | Complete Phase 2-5 integration test suites by Q4 2026 end |
 | **Storage** | Phases 1-6 delivered | ✅ All phase code COMPLETE 2026-08-03; Phase 3 error handling + diagnostics focused tests (24 tests) implemented | ✅ All phases PASS on `develop` (2026-08-03); ⚠️ Representative-hardware p95/p99 benchmarks not yet executed (expected Q1 2027) | 🟢 GREEN | No action required; representative-hardware benchmarks deferred to Q1 2027 per plan |
 | **Base** | Phases 1-6 complete | ✅ All phase code delivered 2026-07-27; benchmark gates (GATE-BASE-07..12) implemented | ✅ All unit/focused tests PASS; ⚠️ CI benchmark comparison step not yet wired into workflow | 🟢 GREEN | Add benchmark comparison gate to CI (Q1 2027 work; non-blocking for GA) |
 | **Core** | Phases 1-6 complete | ✅ Adapter registry + plugin loading delivered | ✅ Focused tests implemented; ⚠️ CI green evidence not documented | 🟢 GREEN | Capture CI green evidence for documentation (non-blocking) |
-| **LLM Wiki** | Phases 3-4 complete; Wave D follow-up | ✅ RocksDB backend + persistent cache + query embedding caching COMPLETE 2026-08-26; 49 tests implemented | ✅ All Phase 3-4 tests PASS (2026-08-24); ⚠️ Security/routing phases (Wave D) not started | 🟢 GREEN | Phase 3-4 complete; Wave D (security/routing) deferred to Q1 2027 per plan (non-blocking for Wave B GA) |
+| **LLM Wiki** | Prototype/pre-production; source and tests present | Bounded file ingestion and process-local lexical query are implemented; Wikipedia dump ingestion remains explicitly unsupported; RocksDB/IndexStore wiring is not on the core plugin path | ⚠️ Focused test sources exist, but the requested configured lane has not produced a nonzero pass result in this remediation | 🟡 EVIDENCE INCOMPLETE | Execute a test-enabled lane, attach direct Doxygen evidence, and close the module roadmap gates before promotion |
 | **Access Model** | Runtime implementation present; validation incomplete; Wave B evidence pending | ✅ Implementation and focused test sources are present; this does not establish passing build/runtime or release-gate results | ⚠️ Current benchmark source does not support the historical gate/p99/RSS/end-to-end assertions; runtime, build, and representative-hardware verification require revalidation | 🟡 EVIDENCE INCOMPLETE | Revalidate test and benchmark paths with corrected policy/transfer coverage, percentile and RSS measurement, and reproducible threshold enforcement; not explicitly production-ready. See [`src/access_model/ROADMAP.md`](src/access_model/ROADMAP.md) and [`src/access_model/WAVE_B_BENCHMARK_EVIDENCE_BUNDLE.md`](src/access_model/WAVE_B_BENCHMARK_EVIDENCE_BUNDLE.md) |
 
 **Summary:** 
 - [x] **AI-08 / #8191:** Removed the unsupported “1024 concurrent requests on a single GPU” claim. `src/llm/THREADING.md` now states the enforced 8 process-wide / 4 per-model admission bounds and explicitly disclaims hardware throughput and TSan evidence; focused admission source tests cover success, rejection, boundary and cleanup paths.
 - **🔴 CRITICAL blockers (CI execution missing):** 3 (GPU Phase 2-3 tests, Transaction Phase 1-3 tests, Query FTS executor not started)
 - **🟡 HIGH-priority hardening (CI execution pending):** 3 (Auth benchmarks, Server Wave 4-A, LLM Phase 2-5)
-- **🟡 EVIDENCE INCOMPLETE (runtime/performance validation pending):** 1 (Access Model)
-- **🟢 GREEN (CI execution complete or N/A):** 4 (Storage, Base, Core, LLM Wiki)
+- **🟡 EVIDENCE INCOMPLETE (runtime/performance validation pending):** 2 (LLM Wiki, Access Model)
+- **🟢 GREEN (CI execution complete or N/A):** 3 (Storage, Base, Core)
 
 ### Program-Level Success Criteria
 - [ ] All distributed and acceleration paths fail closed (Target: Q1 2027)
@@ -945,114 +949,103 @@ production baselines.
 
 ### Current Status
 
-- [x] Core C++ building blocks delivered in the LLM module:
-  `WikiIndexStore`, `WikiChunkSplitter`, `WikiRagSource` (🟢 PRODUCTION-READY)
-- [x] Python MVP CLI (`scripts/llm_wiki_mvp.py`) — `index`, `query`, `wiki-init`, `wiki-ingest`,
-  `wiki-query`, `wiki-lint` (🟢 MVP-COMPLETE, tests in `tests/test_llm_wiki_mvp.py`)
-- [x] Wikipedia XML dump ingestion C++ pipeline (`src/importers/wikipedia_*.cpp`) (🟢 PRODUCTION-READY)
-- [x] Public C++ SDK interface `ILLMWikiPlugin` defined (`include/llm_wiki/llm_wiki_plugin_interface.h`)
-  — Phase 1 delivered (🟡 BETA)
-- [x] Plugin manifest `plugin.json` created with full edition/capability/sub-feature metadata
-- [x] Private plugin shared library (`themisdb_llm_wiki_cpp`) implemented in the private submodule and exported as `themisdb_llm_wiki_plugin` (Phase 2 baseline delivered)
+- [x] Public beta C++ SDK and core static `themis_llm_wiki` target exist in
+  this tree (`include/llm_wiki/`, `src/llm_wiki/`).
+- [x] Core ingestion reads matching regular files, applies heading-aware
+  chunking, and reports partial per-file failures.
+- [x] Core query performs bounded process-local lexical overlap ranking and
+  honors `top_k`/`min_score`; it does not use `WikiIndexStore` or RocksDB.
+- [x] Python MVP, LLM-owned `WikiIndexStore` sources, and Wikipedia importer
+  sources exist as separate supporting paths; they are not end-to-end proof for
+  the plugin.
+- [~] Workspace, policy, guardrail, and optional RocksDB wrapper sources are
+  implemented, but durable restart, authorization, provider wiring, and
+  production-path evidence remain open.
+- [ ] `ingestWikipediaDump()` is explicitly unsupported by the core
+  implementation after gate checks; successful dump ingestion is not claimed.
 
 ### In Progress
 
-- [~] Phase 1 — Design / API contract: `ILLMWikiPlugin` interface + manifest delivered (Target: Q3 2026)
-- [~] Phase 2 — Core implementation: private plugin `.so` wrapping existing C++ blocks
-  (Target: Q3–Q4 2026)
-  - [x] Submodule `plugins/themisdb_llm_wiki` provisioned and tracked in `.gitmodules`
-  - [x] Plugin library and factory exported from the private repo
-  - [ ] Phase B (RocksDB) activation and integration tests
+- [~] Reconcile the root/core plugin and separate tracked
+  `plugins/themisdb_llm_wiki/` build ownership before describing one
+  implementation as the shipped provider.
+- [~] Establish configured focused tests, direct Doxygen evidence, and
+  representative production-path benchmark results.
 
 ### Planned Features
 
-- [ ] WikiIndexStore Phase B activation (RocksDB-native BM25 + HNSW + RRF) (Target: Q4 2026)
-  - Perf target: ≥ 2× query throughput vs. Phase A at 50k chunks; p95 < 100 ms
-- [ ] Persistent embedding cache backed by RocksDB (Target: Q4 2026)
-  - Behavior: keyed on `(doc_id + sha256(content))`; cache miss triggers re-embedding; ≥ 99% hit rate on re-ingest
-- [ ] C++ workspace orchestrator (`WikiWorkspaceOrchestrator`), replacing Python MVP (Target: Q4 2026)
-  - State persistence: `state.json` with atomic write-replace; append-only log
-- [ ] `ingestWikipediaDump()` wired through `ILLMWikiPlugin` ABI (Target: Q4 2026)
-  - Sub-feature `"llm_wiki_wikipedia"` required; `Status::PermissionDenied` otherwise
-- [ ] RBAC-aware multi-tenant wiki namespaces (Target: Q2 2027)
-- [ ] Quality evaluation: Recall@k, MRR, p95 latency reporting in `stats()` (Target: Q1 2027)
+- [ ] Connect one named durable index/provider contract to the plugin without
+  conflating separate `WikiIndexStore`, private-plugin, or test-reader paths.
+  (Target: Q1 2027)
+- [ ] Implement or disable Wikipedia dump ingestion consistently across the
+  public API and shipped build variants. (Target: Q1 2027)
+- [ ] Define caller/workspace authorization, tenant isolation, durable commit
+  identity, recovery, and aggregate resource limits. (Target: Q1 2027)
+- [ ] Produce labeled retrieval quality and representative 50K-chunk
+  latency/throughput evidence. (Target: Q1 2027)
 
 ### Implementation Phases
 
 #### Phase 1 — Design / API Contract
-- [x] `ILLMWikiPlugin` public C++ SDK interface in `include/llm_wiki/llm_wiki_plugin_interface.h`
-  with typed request/response structs and C-linkage factory symbol
-- [x] `plugin.json` manifest with edition gating, sub-features, capabilities, and dependency metadata
-- [~] Advance the beta LLM Wiki ABI to v0.2.0 for status/degradation-bearing
-  results and document that mixed v0.1.0/v0.2.0 host-plugin binaries are
-  unsupported; freeze the v1.0.0 policy at promotion. (Target: Q4 2026)
-- [ ] Document `initialize()` JSON config schema fully (Target: Q3 2026)
+- [~] Keep the v0.2.0 beta contract aligned with failure, degradation,
+  ownership, persistence, and synchronization behavior. (Target: Q1 2027)
+- [ ] Select the authoritative core/private-plugin build and host lifecycle
+  contract. (Target: Q1 2027)
 
 #### Phase 2 — Core Implementation
-- [x] `LLMWikiPluginImpl : ILLMWikiPlugin` in private plugin repo (Target: Q3–Q4 2026)
-  - `ingest()`: `WikiChunkSplitter::split()` per file → `WikiIndexStore::writeBatch()`
-  - `query()`: guardrail filter → `WikiIndexStore::query()` (Phase A or Phase B)
-  - Workspace methods: delegate to `WikiWorkspaceOrchestrator`
-  - `ingestWikipediaDump()`: delegate to `WikipediaPipeline` with sub-feature check
-- [x] `WikiWorkspaceOrchestrator` C++ implementation (Target: Q4 2026)
-- [x] `themisdb_llm_wiki_create()` factory export with C linkage (Target: Q3 2026)
+- [~] Preserve the implemented bounded heading-aware ingest baseline while
+  closing idempotency, restart, collision, and multi-artifact commit gaps.
+  (Target: Q1 2027)
+- [ ] Connect plugin query to a durable, error-bearing provider and retain
+  source/revision attribution. (Target: Q1 2027)
 
 #### Phase 3 — Error Handling & Edge Cases
-- [ ] Partial-failure semantics for `ingest()`: log per-file errors, continue, populate `failed_files` (Target: Q4 2026)
-- [ ] Guardrail extension: add `"sudo"`, `"base64 decode"`, `"eval("`, `"exec("` patterns (Target: Q4 2026)
-- [ ] Workspace corruption detection and recovery for `state.json` (Target: Q4 2026)
-- [ ] Edition-gate enforcement: `Status::Error` in community/minimal runtimes (Target: Q4 2026)
+- [ ] Close aggregate input/resource limits, corruption recovery, restart
+  behavior, provider unavailability, and cancellation/deadline gaps. (Target:
+  Q1 2027)
 
 #### Phase 4 — Tests
-- [ ] `LWP-01..LWP-08` — ingest + query round-trip with hash provider; Recall@k ≥ 0.8 (Target: Q4 2026)
-- [ ] `LWP-09..LWP-16` — workspace lifecycle; log entries; page creation; orphan detection (Target: Q4 2026)
-- [ ] `LWP-17..LWP-20` — guardrail coverage (Target: Q4 2026)
-- [ ] `LWP-INT-01..LWP-INT-04` — live RocksDB fixture; Phase B write→query; concurrent safety (Target: Q1 2027)
-- [ ] `LWP-WIKI-01..02` — Wikipedia dump smoke test; sub-feature gate (Target: Q1 2027)
-- [ ] `LWP-GATE-01` — edition-gate negative test (Target: Q4 2026)
-- [ ] `LWP-PERF-01` — p95 query latency < 200 ms at 5k chunks (Target: Q1 2027)
+- [ ] Run the configured `llm_wiki` test set with a nonzero discovered test
+  count and retain the exact revision/build output. (Target: Q1 2027)
+- [ ] Add restart, collision, partial-commit, provider-failure, authorization,
+  Wikipedia, and concurrency coverage against the authoritative implementation.
+  (Target: Q1 2027)
 
 #### Phase 5 — Performance / Hardening
-- [ ] Phase B activation + Phase A→B migration path with automatic index rebuild (Target: Q1 2027)
-- [ ] Persistent embedding cache in RocksDB column family (Target: Q1 2027)
-- [ ] Batch embedding API (`embedBatch()`) during ingestion (Target: Q1 2027)
-- [ ] Wikipedia ingestion throughput ≥ 5k articles/s benchmarked (Target: Q2 2027)
-- [ ] Signed plugin SHA-256 verification active in production CI (Target: Q2 2027)
+- [ ] Establish production-path quality, p50/p95/p99 latency, throughput,
+  memory, and failure baselines on representative hardware. (Target: Q1 2027)
 
 #### Phase 6 — Documentation & Acceptance
-- [ ] Update `docs/architecture/llm_wiki_mvp_adr.md` with enterprise plugin architecture (Target: Q4 2026)
-- [ ] Operator runbook: install, configure, ingest, query, upgrade, rollback (Target: Q1 2027)
-- [ ] Developer guide: plugin wiring, workspace setup, Wikipedia dump ingestion (Target: Q1 2027)
-- [ ] Migration guide: Python MVP → C++ plugin (index format compat, workspace import) (Target: Q1 2027)
+- [ ] Attach configured tests, direct Doxygen, security/operations review, and
+  maintainer sign-off; keep the root status aligned with `src/llm_wiki/`.
+  (Target: Q1 2027)
 
 ### Production Readiness Checklist
 
-- [ ] `ILLMWikiPlugin` ABI frozen at v0.1; breaking changes require semver minor bump
-- [ ] Edition gate enforced: `Status::Error` in community/minimal runtimes
-- [ ] `LWP-01..LWP-20` focused tests pass with `TIMEOUT 120`
-- [ ] Integration tests `LWP-INT-01..LWP-INT-04` pass with live RocksDB fixture
-- [ ] p95 query latency < 200 ms at 5k chunks (Phase A) and < 100 ms at 50k chunks (Phase B)
-- [ ] Persistent embedding cache ≥ 99% hit rate on re-ingest of unchanged docs
-- [ ] Wikipedia sub-feature license gate verified
-- [ ] Signed plugin verification active in production CI
-- [ ] Operator runbook complete
+- [x] Six governance documents are present and source-aligned.
+- [ ] Public API, core, private-plugin, and host ownership are explicitly
+  assigned for each supported build.
+- [ ] A configured test run reports a nonzero llm_wiki test count and passes.
+- [ ] Direct Doxygen findings are resolved or explicitly accepted with evidence.
+- [ ] Durable/indexed retrieval, authorization, recovery, and resource limits
+  are tested.
+- [ ] Representative quality/performance evidence and maintainer sign-off are
+  attached.
 
 ### Known Issues & Limitations
 
-- Private plugin shared library is implemented and embedded as `plugins/themisdb_llm_wiki`; Phase B
-  remains the main follow-up backend hardening task.
-- `WikiWorkspaceOrchestrator` C++ port is present in the private plugin; remaining work is Phase B
-  hardening and larger-scale production validation.
-- Wikipedia dump ingestion is wired through the `ILLMWikiPlugin` ABI; remaining work is production hardening.
-- `llm_wiki_plugin_interface.h` is BETA (v0.2.0); result layout changes require
-  matched host/plugin builds, and ABI may change until v1.0.0.
+- Core retrieval is process-local and not restart durable.
+- Wikipedia dump ingestion is declared but explicitly unsupported by the core
+  implementation.
+- Edition gating does not provide runtime licensing or caller authorization.
+- Workspace checksums are non-cryptographic; tenant and filesystem authorization
+  remain integration responsibilities.
+- Existing module benchmarks use stubs or synthetic articles.
 
 ### Breaking Changes
 
-- `llm_wiki_plugin_interface.h` v0.2.0 is BETA; callers and plugins must be
-  built against the same beta version, and callers must re-link at v1.0.0.
-- `plugin.json` sub-feature key `"llm_wiki_wikipedia"` added; loaders that do not understand
-  sub-features must treat it as a no-op (backward-compatible).
+- The `llm_wiki` v0.2.0 beta ABI is incompatible with v0.1.0 result layouts;
+  host and plugin binaries must be rebuilt together.
 
 ---
 
@@ -2203,7 +2196,7 @@ Plan: `src/MODULE_GAP_ANALYSIS_WAVE2.md` (Wave 2 + Wave 3 konsolidiert).
 | **llama_cpp** | EXPERIMENTAL | LOC=1805, Stub/KLOC=41,55, Tests=68, TestRefs=2 |
 | **llm** | PRODUCTION_CANDIDATE | LOC=126274, Stub/KLOC=5,5, Tests=1172, TestRefs=258 |
 | **llm_streaming** | PRODUCTION_CANDIDATE *(docs-only module path)* | Phase 1-4 completion remains documented, but the local module directory currently contains only `.gitkeep` + docs; release evidence must map to canonical runtime files outside `src/llm_streaming/` before this row is used as source proof (`src/llm_streaming/ROADMAP.md`, `docs/architecture/DATA_FLOW_PATHS.md`) |
-| **llm_wiki** | HARDENING | Phase 3-4 complete, governance/routing hardening and Phase 5-6 follow-up tracked (`src/llm_wiki/ROADMAP.md`) |
+| **llm_wiki** | PRE-PRODUCTION | Bounded ingest and process-local lexical query implemented; durability, indexed retrieval, authorization, configured test evidence, and representative performance remain open (`src/llm_wiki/ROADMAP.md`) |
 | **maintenance** | HARDENING | LOC=2981, Stub/KLOC=3,69, Tests=0, TestRefs=6 |
 | **metadata** | HARDENING | LOC=8895, Stub/KLOC=6,63, Tests=443, TestRefs=80 |
 | **network** | PRODUCTION_CANDIDATE | LOC=20893, Stub/KLOC=4,98, Tests=1175, TestRefs=59 |

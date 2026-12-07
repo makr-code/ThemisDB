@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-07"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -34,7 +34,9 @@ maps these gaps to proposed migration work without closing or replacing them.
 
 ## Testing and performance evidence gaps
 
-- Issue #8354's historical report records no actionable implementation findings, but that is not a closure of LW-GAP-01 through LW-GAP-09. See the [audit](AUDIT.md) for the report's date and the current source review.
+- Issue #8848's historical report records no actionable implementation
+  findings, but that is not a closure of LW-GAP-01 through LW-GAP-09. See the
+  [audit](AUDIT.md) for the report's date and the current source review.
 - Tests are distributed across `tests/llm_wiki/`, `tests/llm/`, and `tests/integration/`. A discovered file is not evidence that the test was configured or passed.
 - The requested `windows-release` CTest preset found no tests in this checkout and its configure preset disables tests by default. A test-enabled supported build and a nonempty matching test run are still required; direct Doxygen also needs module XML evidence.
 - The latest available Doxygen artifact generated XML for 20 `llm_wiki` source files, but its direct-marker check reported 35 missing symbols, 45 missing briefs, 26 missing parameter descriptions, and 29 missing return descriptions (symbol-presence ratio 0.4776). The checker used its fallback because the issue's source graph is absent; these findings need source-level classification and closure evidence, not dismissal as a passing gate. See [`AUDIT.md`](AUDIT.md).

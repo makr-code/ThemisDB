@@ -2,7 +2,7 @@
 
 Author: ThemisDB Contributors
 Created: 2026-09-20
-Last Updated: 2026-12-01
+Last Updated: 2026-12-07
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -496,7 +496,7 @@ Legende: Y=vorhanden, N=fehlt. Score = Erfuellung des 10er Soll-Core-Sets in Pro
 | llama_cpp | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | llm | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | llm_streaming | Y | Y | Y | N | N | N | N | N | N | N | 30% | LOW |
-| llm_wiki | Y | Y | Y | N | N | Y | N | N | N | N | 40% | LOW |
+| llm_wiki | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | maintenance | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | metadata | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | network | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
