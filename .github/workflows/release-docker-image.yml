@@ -437,21 +437,11 @@ jobs:
           VALIDATOR="$(mktemp "${RUNNER_TEMP}/docker-release-source-XXXXXX.py")"
           trap 'rm -f "$VALIDATOR"' EXIT
           git show "${WORKFLOW_SHA}:tests/test_docker_runtime_package_regressions.py" > "$VALIDATOR"
-          TESTS=(
-            DockerRuntimePackageRegressionTests.test_vcpkg_bootstrap_supports_native_arm64
-            DockerRuntimePackageRegressionTests.test_base_installs_python_autoreconf_prerequisites
-          )
-          if [[ "${OVERRIDE_SOURCE_PREFLIGHT}" != "true" ]]; then
-            TESTS+=(
-              DockerRuntimePackageRegressionTests.test_community_logging_dependencies_use_system_packages
-              DockerRuntimePackageRegressionTests.test_community_manifest_includes_boost_required_by_cmake
-              DockerRuntimePackageRegressionTests.test_community_dependency_guard_rejects_mixed_logging_providers
-              DockerRuntimePackageRegressionTests.test_runtime_stage_uses_ubuntu_2404_runtime_packages
-              DockerRuntimePackageRegressionTests.test_runtime_checks_linker_and_rootless_loader_before_publishing
-              DockerRuntimePackageRegressionTests.test_runtime_and_debug_include_modular_libraries_and_numa
-              DockerRuntimePackageRegressionTests.test_selected_source_preflight_rejects_missing_runtime_dependencies
-              DockerRuntimePackageRegressionTests.test_debug_stage_uses_ubuntu_2404_runtime_packages
-              DockerRuntimePackageRegressionTests.test_runtime_and_debug_stages_do_not_reintroduce_legacy_runtime_packages
+          TESTS=(--selected-source-preflight)
+          if [[ "${OVERRIDE_SOURCE_PREFLIGHT}" == "true" ]]; then
+            TESTS=(
+              DockerRuntimePackageRegressionTests.test_vcpkg_bootstrap_supports_native_arm64
+              DockerRuntimePackageRegressionTests.test_base_installs_python_autoreconf_prerequisites
             )
           fi
           if ! python3 "$VALIDATOR" "${TESTS[@]}" -v; then

@@ -39,6 +39,20 @@ LEGACY_UBUNTU_2204_RUNTIME_PACKAGE_TOKENS = frozenset(
     }
 )
 
+SELECTED_SOURCE_PREFLIGHT_TESTS = (
+    "DockerRuntimePackageRegressionTests.test_vcpkg_bootstrap_supports_native_arm64",
+    "DockerRuntimePackageRegressionTests.test_base_installs_python_autoreconf_prerequisites",
+    "DockerRuntimePackageRegressionTests.test_community_logging_dependencies_use_system_packages",
+    "DockerRuntimePackageRegressionTests.test_community_manifest_includes_boost_required_by_cmake",
+    "DockerRuntimePackageRegressionTests.test_community_dependency_guard_rejects_mixed_logging_providers",
+    "DockerRuntimePackageRegressionTests.test_runtime_stage_uses_ubuntu_2404_runtime_packages",
+    "DockerRuntimePackageRegressionTests.test_runtime_checks_linker_and_rootless_loader_before_publishing",
+    "DockerRuntimePackageRegressionTests.test_runtime_and_debug_include_modular_libraries_and_numa",
+    "DockerRuntimePackageRegressionTests.test_selected_source_preflight_rejects_missing_runtime_dependencies",
+    "DockerRuntimePackageRegressionTests.test_debug_stage_uses_ubuntu_2404_runtime_packages",
+    "DockerRuntimePackageRegressionTests.test_runtime_and_debug_stages_do_not_reintroduce_legacy_runtime_packages",
+)
+
 
 def match_stage(
     text: str, stage_name: str, base_image: str | None = None
@@ -525,6 +539,25 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
     @unittest.skipUnless(Path("/bin/sh").is_file(), "Requires the Docker build's POSIX shell")
     def test_community_dependency_guard_rejects_mixed_logging_providers(self) -> None:
         deps_stage = extract_stage(self._dockerfile_text(), "deps", base_image="base")
+        deps_packages = extract_installed_packages(deps_stage, "deps")
+        manifest = json.loads(
+            (REPO_ROOT / "docker" / "vcpkg-community.json").read_text(encoding="utf-8")
+        )
+        vcpkg_dependencies = {
+            dependency if isinstance(dependency, str) else dependency["name"]
+            for dependency in manifest["dependencies"]
+        }
+        logging_packages = {"fmt", "spdlog"}
+        logging_system_packages = {f"lib{library}-dev" for library in logging_packages}
+        if (
+            logging_packages <= vcpkg_dependencies
+            and logging_system_packages.isdisjoint(deps_packages)
+        ):
+            self.skipTest(
+                "Historical Docker source uses vcpkg for both fmt and spdlog, "
+                "so no mixed-provider guard is required"
+            )
+
         match = re.search(
             r"^RUN set -eu; \\\n(?P<body>(?:[^\n]*\\\n)*[^\n]*)",
             deps_stage,
@@ -556,6 +589,36 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
                             self.assertEqual(result.returncode, int(rejected), result.stderr)
                             if rejected:
                                 self.assertIn(f"found vcpkg {library} for {triplet}", result.stdout)
+
+    def test_community_logging_guard_accepts_legacy_vcpkg_provider_layout(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "docker").mkdir()
+            (root / "docker" / "Dockerfile.unified").write_text(
+                "FROM ubuntu:24.04 AS base\n"
+                "RUN true\n"
+                "FROM base AS deps\n"
+                "RUN apt-get install -y curl\n",
+                encoding="utf-8",
+            )
+            (root / "docker" / "vcpkg-community.json").write_text(
+                json.dumps({"dependencies": ["fmt", "spdlog"]}),
+                encoding="utf-8",
+            )
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(Path(__file__).resolve()),
+                    "DockerRuntimePackageRegressionTests."
+                    "test_community_dependency_guard_rejects_mixed_logging_providers",
+                ],
+                env={**os.environ, "THEMIS_SOURCE_ROOT": temporary},
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("skipped", result.stderr.lower())
 
     def test_runtime_stage_uses_ubuntu_2404_runtime_packages(self) -> None:
         runtime_stage = extract_stage(
@@ -797,4 +860,7 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    if "--selected-source-preflight" in sys.argv:
+        sys.argv.remove("--selected-source-preflight")
+        sys.argv[1:1] = SELECTED_SOURCE_PREFLIGHT_TESTS
     unittest.main()

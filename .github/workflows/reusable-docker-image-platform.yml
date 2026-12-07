@@ -227,18 +227,9 @@ jobs:
           # The selected source may predate the workflow's regression validator.
           git fetch --no-tags origin "$WORKFLOW_SHA"
           VALIDATOR="$(mktemp "${RUNNER_TEMP}/docker-runtime-packages-XXXXXX.py")"
+          trap 'rm -f "$VALIDATOR"' EXIT
           git show "${WORKFLOW_SHA}:tests/test_docker_runtime_package_regressions.py" > "$VALIDATOR"
-          python3 "$VALIDATOR" \
-            DockerRuntimePackageRegressionTests.test_community_logging_dependencies_use_system_packages \
-            DockerRuntimePackageRegressionTests.test_community_manifest_includes_boost_required_by_cmake \
-            DockerRuntimePackageRegressionTests.test_community_dependency_guard_rejects_mixed_logging_providers \
-            DockerRuntimePackageRegressionTests.test_runtime_stage_uses_ubuntu_2404_runtime_packages \
-            DockerRuntimePackageRegressionTests.test_runtime_checks_linker_and_rootless_loader_before_publishing \
-            DockerRuntimePackageRegressionTests.test_runtime_and_debug_include_modular_libraries_and_numa \
-            DockerRuntimePackageRegressionTests.test_selected_source_preflight_rejects_missing_runtime_dependencies \
-            DockerRuntimePackageRegressionTests.test_debug_stage_uses_ubuntu_2404_runtime_packages \
-            DockerRuntimePackageRegressionTests.test_runtime_and_debug_stages_do_not_reintroduce_legacy_runtime_packages \
-            -v
+          python3 "$VALIDATOR" --selected-source-preflight -v
 
       - name: Validate Docker Python autoreconf prerequisites
         shell: bash
