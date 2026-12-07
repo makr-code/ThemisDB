@@ -440,6 +440,32 @@ docker() {
         self.assertEqual(validation["if"], "${{ !inputs.override_docker_source_preflight }}")
         self.assertEqual(warning["if"], "${{ inputs.override_docker_source_preflight }}")
 
+    def test_source_preflight_scopes_checks_to_dependency_and_runtime_contract(self) -> None:
+        release = yaml.safe_load(RELEASE_WORKFLOW.read_text(encoding="utf-8"))
+        release_step = next(
+            step
+            for step in release["jobs"]["prepare-release-context"]["steps"]
+            if step.get("id") == "docker-source-preflight"
+        )
+        platform = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        platform_step = next(
+            step
+            for step in platform["jobs"]["build"]["steps"]
+            if step.get("name") == "Validate Docker dependency providers and runtime packages"
+        )
+
+        for step in (release_step, platform_step):
+            with self.subTest(step=step["name"]):
+                self.assertIn(
+                    "test_runtime_stage_uses_ubuntu_2404_runtime_packages",
+                    step["run"],
+                )
+                self.assertNotIn(
+                    "test_build_uses_validated_llama_source_at_project_root",
+                    step["run"],
+                )
+                self.assertNotIn('python3 "$VALIDATOR" -v', step["run"])
+
     def test_platform_override_warning_uses_environment_for_source_and_platform(self) -> None:
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         warning = next(
@@ -514,7 +540,14 @@ docker() {
             'git show "${WORKFLOW_SHA}:tests/test_docker_runtime_package_regressions.py"',
             validation["run"],
         )
-        self.assertIn('python3 "$VALIDATOR" -v', validation["run"])
+        self.assertIn(
+            "test_runtime_stage_uses_ubuntu_2404_runtime_packages",
+            validation["run"],
+        )
+        self.assertNotIn(
+            "test_build_configure_preset_exists",
+            validation["run"],
+        )
         subprocess.run(["bash", "-n", "-c", validation["run"]], check=True)
 
     def test_relocated_validator_checks_source_without_test_file(self) -> None:
@@ -526,7 +559,7 @@ docker() {
     def test_relocated_validator_rejects_missing_docker_configure_preset(self) -> None:
         self._run_relocated_validator(False, invalid_preset=True)
 
-    def test_workflow_rejects_missing_docker_configure_preset(self) -> None:
+    def test_workflow_does_not_apply_source_layout_checks_to_package_preflight(self) -> None:
         self._run_relocated_validator(False, invalid_preset=True, execute_workflow=True)
 
     def test_bootstrap_gate_accepts_native_bootstrap_in_older_checkout(self) -> None:
@@ -807,8 +840,12 @@ docker() {
                 if release_preflight:
                     self.assertIn(source_sha, result.stdout)
             elif invalid_preset:
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("Docker configure preset 'docker-release' does not exist", result.stderr)
+                if execute_workflow:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("OK", result.stderr)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("Docker configure preset 'docker-release' does not exist", result.stderr)
             elif invalid_bootstrap:
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("builds vcpkg natively on ARM64", result.stderr)
