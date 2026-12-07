@@ -1,6 +1,6 @@
 # Developer LLM Wiki — Governance and Roadmap
 
-Datum: 2026-12-06
+Datum: 2026-12-07
 Status: Active
 
 ## AI_WIKI_INTEGRATION_PLAYBOOK.md
@@ -68,7 +68,7 @@ Status: Active
 
 ## ROADMAP.md
 - Kategorie: governance_and_docs
-- Hash: `3536587d90b06791`
+- Hash: `dccfc436ab22a579`
 - Titel: ThemisDB Project Roadmap
 - Auszug:
   - ---
@@ -518,7 +518,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/MODULE_DIRECT_DOXYGEN_CHECK.md
 - Kategorie: governance_and_docs
-- Hash: `fd6fe003b5d6310e`
+- Hash: `a4dd54fcc190fb5d`
 - Titel: Direct Doxygen Check: tensor
 - Auszug:
   - - Source mode: direct_doxygen_markers
@@ -545,7 +545,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/MODULE_DOXYGEN_COVERAGE_SUMMARY.md
 - Kategorie: governance_and_docs
-- Hash: `20c780ce4b468770`
+- Hash: `6a2978734889c425`
 - Titel: Module Doxygen Coverage Summary
 - Auszug:
   - - Module: tensor
@@ -644,7 +644,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/STORAGE.md
 - Kategorie: governance_and_docs
-- Hash: `2d09e60f51a6dc15`
+- Hash: `9005a3e7993f772b`
 - Titel: Storage — Developer LLM Wiki
 - Auszug:
   - ---
