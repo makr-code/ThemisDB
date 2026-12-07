@@ -188,6 +188,17 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
         )
         self.assertIn('add_subdirectory("${PROJECT_SOURCE_DIR}/llama.cpp"', dependencies)
 
+    def test_unified_llama_stage_builds_runtime_libraries_only(self) -> None:
+        llama = extract_stage(self._dockerfile_text(), "llama", base_image="base")
+        for option in (
+            "LLAMA_BUILD_APP",
+            "LLAMA_BUILD_TOOLS",
+            "LLAMA_BUILD_COMMON",
+            "LLAMA_BUILD_SERVER",
+        ):
+            with self.subTest(option=option):
+                self.assertIn(f"-D{option}=OFF", llama)
+
     def test_root_runtime_includes_built_llm_shared_libraries(self) -> None:
         root = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
         build = extract_stage(root, "build", base_image="deps")
