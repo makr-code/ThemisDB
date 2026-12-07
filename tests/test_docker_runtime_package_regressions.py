@@ -42,9 +42,11 @@ LEGACY_UBUNTU_2204_RUNTIME_PACKAGE_TOKENS = frozenset(
 SELECTED_SOURCE_PREFLIGHT_TESTS = (
     "DockerRuntimePackageRegressionTests.test_vcpkg_bootstrap_supports_native_arm64",
     "DockerRuntimePackageRegressionTests.test_base_installs_python_autoreconf_prerequisites",
+    "DockerRuntimePackageRegressionTests.test_docker_cmake_openssl_configuration",
     "DockerRuntimePackageRegressionTests.test_community_logging_dependencies_use_system_packages",
     "DockerRuntimePackageRegressionTests.test_community_manifest_includes_boost_required_by_cmake",
     "DockerRuntimePackageRegressionTests.test_community_dependency_guard_rejects_mixed_logging_providers",
+    "DockerRuntimePackageRegressionTests.test_llama_stage_builds_only_required_libraries",
     "DockerRuntimePackageRegressionTests.test_runtime_stage_uses_ubuntu_2404_runtime_packages",
     "DockerRuntimePackageRegressionTests.test_runtime_checks_linker_and_rootless_loader_before_publishing",
     "DockerRuntimePackageRegressionTests.test_runtime_and_debug_include_modular_libraries_and_numa",
@@ -187,6 +189,17 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
             dependencies,
         )
         self.assertIn('add_subdirectory("${PROJECT_SOURCE_DIR}/llama.cpp"', dependencies)
+
+    def test_unified_llama_stage_builds_runtime_libraries_only(self) -> None:
+        llama = extract_stage(self._dockerfile_text(), "llama", base_image="base")
+        for option in (
+            "LLAMA_BUILD_APP",
+            "LLAMA_BUILD_TOOLS",
+            "LLAMA_BUILD_COMMON",
+            "LLAMA_BUILD_SERVER",
+        ):
+            with self.subTest(option=option):
+                self.assertIn(f"-D{option}=OFF", llama)
 
     def test_root_runtime_includes_built_llm_shared_libraries(self) -> None:
         root = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
@@ -334,6 +347,13 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
             build.index("cmake --preset"),
         )
 
+    def test_llama_stage_builds_only_required_libraries(self) -> None:
+        llama = extract_stage(self._dockerfile_text(), "llama", base_image="base")
+        self.assertIn("-DBUILD_SHARED_LIBS=ON", llama)
+        for option in ("TESTS", "COMMON", "TOOLS", "EXAMPLES", "SERVER", "APP"):
+            with self.subTest(option=option):
+                self.assertIn(f"-DLLAMA_BUILD_{option}=OFF", llama)
+
     def test_selected_source_preflight_rejects_wrong_llama_destination(self) -> None:
         dockerfile = self._dockerfile_text()
         expected = "COPY --from=llama /opt/llama.cpp /src/llama.cpp"
@@ -378,18 +398,6 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
                     extract_stage(text, stage_name),
                 )
 
-    def test_llama_stage_builds_library_without_unified_app(self) -> None:
-        llama = extract_stage(self._dockerfile_text(), "llama", base_image="base")
-        for option in (
-            "LLAMA_BUILD_EXAMPLES=OFF",
-            "LLAMA_BUILD_TOOLS=OFF",
-            "LLAMA_BUILD_COMMON=OFF",
-            "LLAMA_BUILD_APP=OFF",
-            "LLAMA_BUILD_SERVER=OFF",
-        ):
-            with self.subTest(option=option):
-                self.assertIn(f"-D{option}", llama)
-
     def test_vcpkg_bootstrap_supports_native_arm64(self) -> None:
         dockerfile = self._dockerfile_text()
         for ubuntu_release in ("24.04", "26.04"):
@@ -429,6 +437,25 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
                     "AX_C_FLOAT_WORDS_BIGENDIAN and autoreconf exits with status 1. "
                     "Build a source revision containing this package fix.",
                 )
+
+    def test_docker_cmake_openssl_configuration(self) -> None:
+        dockerfile = self._dockerfile_text()
+        base = extract_stage(dockerfile, "base")
+        packages = extract_installed_packages(base, "base")
+        self.assertIn(
+            "libssl-dev",
+            packages,
+            "The llama stage inherits base, not deps, and CMake needs OpenSSL "
+            "headers and crypto libraries while configuring its bundled cpp-httplib.",
+        )
+        llama = extract_stage(dockerfile, "llama", base_image="base")
+        self.assertIn("-DLLAMA_BUILD_APP=OFF", llama)
+        self.assertIn("-DLLAMA_BUILD_TOOLS=OFF", llama)
+        self.assertIn("-DBUILD_SHARED_LIBS=ON", llama)
+        self.assertNotIn("-DLLAMA_BUILD_SHARED_LIB=", llama)
+        build = extract_stage(dockerfile, "build", base_image="deps")
+        self.assertNotIn("-DOPENSSL_ROOT_DIR=", build)
+        self.assertNotIn("-DOpenSSL_DIR=", build)
 
     def test_compose_base_installs_python_autoreconf_prerequisites(self) -> None:
         compose = (REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
