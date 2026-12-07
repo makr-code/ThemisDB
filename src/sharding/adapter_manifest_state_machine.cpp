@@ -1302,7 +1302,7 @@ AdapterManifestStateMachine::applyCommittedEntry(
                 recordOutcome("rejected:" + rejection, true);
                 if (alias != nullptr && alias->contains("versions")) {
                     if (payload.contains("version")) {
-                        auto* version = findVersion(
+                        Json* version = findVersion(
                             *alias, payload.at("version").get<uint64_t>());
                         if (version != nullptr) {
                             (*version)["last_outcome"] = outcome;
