@@ -188,6 +188,39 @@ TEST(Wave4CT2UpgradeDeadlock, ThreeConcurrentUpgraders_NoHang) {
     lm.releaseAllLocks(txC);
 }
 
+TEST(Wave4CT2UpgradeDeadlock, AcquireExclusiveUsesUpgradeDeadlockDetection) {
+    LockManager lm;
+    const std::string key = "row:acquire_upgrade";
+    constexpr LockManager::TransactionId txA = 351;
+    constexpr LockManager::TransactionId txB = 352;
+
+    ASSERT_EQ(lm.acquireLock(txA, key, LockType::SHARED).status,
+              LockStatus::GRANTED);
+    ASSERT_EQ(lm.acquireLock(txB, key, LockType::SHARED).status,
+              LockStatus::GRANTED);
+
+    auto first = std::async(std::launch::async, [&] {
+        return lm.acquireLock(
+            txA, key, LockType::EXCLUSIVE, std::chrono::seconds{5});
+    });
+    const auto first_waiting_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds{1};
+    while (lm.getWaiters(key).empty() &&
+           std::chrono::steady_clock::now() < first_waiting_deadline) {
+        std::this_thread::yield();
+    }
+    ASSERT_EQ(lm.getWaiters(key).size(), 1u);
+
+    const auto second =
+        lm.acquireLock(txB, key, LockType::EXCLUSIVE, ms{100});
+    EXPECT_EQ(second.status, LockStatus::DENIED);
+
+    lm.releaseAllLocks(txB);
+    ASSERT_EQ(first.wait_for(std::chrono::seconds{1}), std::future_status::ready);
+    EXPECT_EQ(first.get().status, LockStatus::GRANTED);
+    lm.releaseAllLocks(txA);
+}
+
 TEST(Wave4CT2UpgradeDeadlock, ReleaseCancelsPendingUpgradeWithoutRegainingLock) {
     LockManager lm;
     const std::string key = "row:cancelled_upgrade";

@@ -93,6 +93,10 @@ LockManager::LockResult LockManager::acquireLock(
                 return LockResult::Granted();
             }
             // Upgrade path (SHARED → EXCLUSIVE) handled via upgradeLock
+            if (held == LockType::SHARED && type == LockType::EXCLUSIVE) {
+                lk.unlock();
+                return upgradeLock(txn_id, key, timeout);
+            }
         }
     }
 
@@ -298,6 +302,11 @@ LockManager::LockResult LockManager::upgradeLock(
      * @return Return value.
      */
     std::unique_lock<std::mutex> lk(mutex_);
+
+    if (shrinking_txns_.count(txn_id)) {
+        return LockResult::Denied(
+            "2PL violation: transaction is in shrinking phase and cannot upgrade locks");
+    }
 
     auto txn_it = held_by_txn_.find(txn_id);
     if (txn_it == held_by_txn_.end()) {
@@ -652,8 +661,18 @@ void LockManager::processWaiters(const std::string& key) {
         }
 
         if (ok) {
-            entry.holders.push_back(
-                {req->txn_id, req->type, std::chrono::system_clock::now()});
+            auto existing_holder = std::find_if(
+                entry.holders.begin(), entry.holders.end(),
+                [&](const LockEntry& holder) {
+                    return holder.holder == req->txn_id;
+                });
+            if (existing_holder != entry.holders.end()) {
+                existing_holder->type = req->type;
+                existing_holder->acquired_at = std::chrono::system_clock::now();
+            } else {
+                entry.holders.push_back(
+                    {req->txn_id, req->type, std::chrono::system_clock::now()});
+            }
             held_by_txn_[req->txn_id][key] = req->type;
             {
                 std::lock_guard<std::mutex> req_lock(req->state_mutex);
