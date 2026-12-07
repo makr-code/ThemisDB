@@ -287,6 +287,7 @@ RUN if [ "$ENABLE_LLM" = "ON" ]; then \
         cd /opt/llama.cpp && \
         cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=ON \
             -DLLAMA_BUILD_TESTS=OFF \
             -DLLAMA_BUILD_COMMON=OFF \
             -DLLAMA_BUILD_TOOLS=OFF \
