@@ -2,7 +2,7 @@
 
 Author: ThemisDB Contributors
 Created: 2026-09-20
-Last Updated: 2026-12-01
+Last Updated: 2026-12-07
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -458,6 +458,9 @@ python scripts/validate_primary_doc_structure.py \
 
 ## Soll-Ist-Compliance je Modul (src/)
 Legende: Y=vorhanden, N=fehlt. Score = Erfuellung des 10er Soll-Core-Sets in Prozent.
+`OK` bewertet ausschliesslich Vorhandensein und Alignment der
+Modul-Dokumentation; es ist kein Test-, Doxygen-, Produktions- oder
+Release-Gate.
 
 | Modul | README | ROADMAP | ARCH | AUDIT | CHANGELOG | FUTURE | GAPS | PERF | PROD | SEC | Score | Status |
 |---|---|---|---|---|---|---|---|---|---|---|---:|---|
@@ -496,7 +499,7 @@ Legende: Y=vorhanden, N=fehlt. Score = Erfuellung des 10er Soll-Core-Sets in Pro
 | llama_cpp | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | llm | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | llm_streaming | Y | Y | Y | N | N | N | N | N | N | N | 30% | LOW |
-| llm_wiki | Y | Y | Y | N | N | Y | N | N | N | N | 40% | LOW |
+| llm_wiki | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | maintenance | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | metadata | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | network | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
@@ -566,7 +569,6 @@ Legende: Y=vorhanden, N=fehlt. Score = Erfuellung des 10er Soll-Core-Sets in Pro
 | failover | 3 | WAVE_A_CLOSURE_EVIDENCE_BUNDLE.md, WAVE_C_CLOSURE_EVIDENCE.md, WAVE_D_CLOSURE_EVIDENCE.md |
 | ethics_ai | 2 | DEVELOPMENT_STATUS_2026_07_28.md, RETROSPECTIVE_CLOSURE_2026_08_18.md |
 | llm | 1 | STATUS.md |
-| llm_wiki | 1 | WAVE_B_CLOSURE_EVIDENCE_BUNDLE.md |
 | network | 1 | WAVE_3D_CLOSURE_EVIDENCE.md |
 | process | 2 | PHASE_6_ACCEPTANCE_CHECKLIST.md, PHASE_6_COMPLETION_REPORT.md |
 | projects | 1 | DEVELOPMENT_STATUS_2026_08_06.md |

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-07"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -64,10 +64,9 @@ There is no `WikiContextManager`, result-cache component, runtime identity provi
   or failed policy reload yields ingest errors or an empty query; filesystem
   copy failures may be logged without aborting. Screening is heuristic and
   `fail_open` permits flagged queries; see [security](SECURITY.md).
-- **Contract — concurrency:** Core queries take an exclusive lock; `wikiLint()`
-  and `stats()` do not protect plugin members with that lock. Serialize all
-  plugin calls externally pending reconciliation; see the synchronization
-  section below. The [provenance test](../../tests/llm/test_llm_wiki_provenance_focused.cpp)
+- **Contract — concurrency:** Core lifecycle, ingest, query, lint, and stats
+  operations take the same exclusive plugin lock; callers do not need a second
+  lifecycle lock. The [provenance test](../../tests/llm/test_llm_wiki_provenance_focused.cpp)
   supplies a fake reader, while the
   [Phase B test](../../tests/llm/test_llm_wiki_phase_b_integration.cpp) uses an
   inline mock: neither establishes core plugin retrieval or thread safety.
@@ -310,8 +309,9 @@ The policy manager validates policy structure and selected invariants. Although 
 files, reads their contents, and uses `WikiChunkSplitter`. A configured
 workspace persists source copies, pages, revisions, and provenance. File errors
 are reported individually; no chunk is added for a file whose required
-workspace write fails. The chunk index is still process-local and there is no
-module-wide file/byte/count limit yet.
+workspace write fails. The request is bounded to 10,000 regular files and each
+file to 16 MiB. The accepted chunk index is still process-local and an
+enforceable aggregate corpus/memory limit remains open.
 
 ### Query
 
@@ -335,7 +335,14 @@ The workspace orchestrator stores human-readable pages and JSON workspace metada
 
 ## Nicht-Ziele
 
-The current source does not establish semantic embeddings, content parsing, production query ranking, multi-backend federation, a cache, background scheduling, adaptive ML updates, production audit telemetry, a knowledge-sphere registry/migration runtime, or a release performance guarantee. Future designs in [`FUTURE_ENHANCEMENTS.md`](FUTURE_ENHANCEMENTS.md) remain planned work until code and tests demonstrate them.
+The current source does not establish semantic embeddings, production indexed
+retrieval, multi-backend federation, a cache, background scheduling, adaptive
+ML updates, production audit telemetry, a knowledge-sphere
+registry/migration runtime, or a release performance guarantee. Heading-aware
+content parsing and bounded process-local lexical ranking are implemented, but
+their persistence and relevance evidence remain incomplete. Future designs in
+[`FUTURE_ENHANCEMENTS.md`](FUTURE_ENHANCEMENTS.md) remain planned work until
+code and configured tests demonstrate them.
 
 ## Verweise
 
