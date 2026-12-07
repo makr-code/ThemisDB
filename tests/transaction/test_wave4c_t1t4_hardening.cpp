@@ -17,6 +17,7 @@
 #include <atomic>
 #include <chrono>
 #include <fstream>
+#include <future>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -185,6 +186,40 @@ TEST(Wave4CT2UpgradeDeadlock, ThreeConcurrentUpgraders_NoHang) {
     lm.releaseAllLocks(txA);
     lm.releaseAllLocks(txB);
     lm.releaseAllLocks(txC);
+}
+
+TEST(Wave4CT2UpgradeDeadlock, ReleaseCancelsPendingUpgradeWithoutRegainingLock) {
+    LockManager lm;
+    const std::string key = "row:cancelled_upgrade";
+    constexpr LockManager::TransactionId upgrading_txn = 401;
+    constexpr LockManager::TransactionId blocking_txn = 402;
+
+    ASSERT_EQ(lm.acquireLock(upgrading_txn, key, LockType::SHARED).status,
+              LockStatus::GRANTED);
+    ASSERT_EQ(lm.acquireLock(blocking_txn, key, LockType::SHARED).status,
+              LockStatus::GRANTED);
+
+    auto upgrade = std::async(std::launch::async, [&] {
+        return lm.upgradeLock(upgrading_txn, key, std::chrono::seconds{5});
+    });
+
+    const auto enqueue_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds{1};
+    while (lm.getWaiters(key).empty() &&
+           std::chrono::steady_clock::now() < enqueue_deadline) {
+        std::this_thread::yield();
+    }
+    ASSERT_EQ(lm.getWaiters(key).size(), 1u);
+
+    lm.releaseAllLocks(upgrading_txn);
+
+    ASSERT_EQ(upgrade.wait_for(std::chrono::seconds{1}),
+              std::future_status::ready);
+    EXPECT_EQ(upgrade.get().status, LockStatus::DENIED);
+    EXPECT_FALSE(lm.holdsLock(upgrading_txn, key, LockType::SHARED));
+    EXPECT_FALSE(lm.holdsLock(upgrading_txn, key, LockType::EXCLUSIVE));
+
+    lm.releaseAllLocks(blocking_txn);
 }
 
 TEST(Wave4CLockWaiter, TimeoutRaceWithReleaseDoesNotLeakGrantedLock) {
