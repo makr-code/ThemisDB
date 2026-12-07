@@ -38,8 +38,8 @@
     },
     {
       "name": "E2E_ADALORA_RAFT_SHARD_PLAN.md",
-      "sha256_prefix": "1d8bee6936148fb3",
-      "size_bytes": "155134",
+      "sha256_prefix": "a8eccf42be8bbd1a",
+      "size_bytes": "172988",
       "type": "design"
     },
     {
@@ -870,20 +870,20 @@
   "developer_wiki": {
     "governance_summary_preview": "# Developer LLM Wiki — Governance and Roadmap\nDatum: 2026-12-07\nStatus: Active\n## AI_WIKI_INTEGRATION_PLAYBOOK.md\n- Kategorie: governance_and_docs\n- Hash: `a6450150f1ccc21a`\n- Titel: AI Wiki Integration Playbook fuer ThemisDB\n- Auszug:",
     "module_api_count": 80,
-    "source_count": 8162,
-    "wiki_generated_at": "2026-12-07T03:02:46+00:00",
-    "wiki_source_hash": "58fd94f1527f0596c15ce8c584437f17dcf99202bcc7018a2da0df93f2fe1e86"
+    "source_count": 9634,
+    "wiki_generated_at": "2026-12-07T16:43:38+00:00",
+    "wiki_source_hash": "806e3e23631b571bb05c485150147fcf218436b88503ae17d835fd2e78c740ce"
   },
   "documentation_sources": [
     {
       "category": "governance",
       "path": "ARCHITECTURE.md",
-      "sha256_prefix": "83d11b4fc61d5033"
+      "sha256_prefix": "da55f5ee76c3187b"
     },
     {
       "category": "governance",
       "path": "ROADMAP.md",
-      "sha256_prefix": "eeb122418fd51dfc"
+      "sha256_prefix": "59aeaf5f9b4b966b"
     },
     {
       "category": "governance",
@@ -2658,7 +2658,7 @@
     {
       "category": "docs",
       "path": "docs/code_maturity_report.md",
-      "sha256_prefix": "f4bd7bd484de7ea0"
+      "sha256_prefix": "1fcba1da6b2f1cd5"
     },
     {
       "category": "docs",
@@ -7176,7 +7176,7 @@
       "sha256_prefix": "25c1add109b01f99"
     }
   ],
-  "generated_at": "2026-12-07T09:11:47.631322+00:00",
+  "generated_at": "2026-12-07T18:58:12.997430+00:00",
   "generator": "tools/architecture-generator/generate_architecture.py",
   "modules": [
     {
@@ -9111,15 +9111,15 @@
   ],
   "schema_version": "2.0.0",
   "source_hashes": {
-    "ARCHITECTURE.md": "83d11b4fc61d5033",
+    "ARCHITECTURE.md": "da55f5ee76c3187b",
     "FUTURE_ENHANCEMENTS.md": "04604948731bec24",
-    "ROADMAP.md": "eeb122418fd51dfc",
+    "ROADMAP.md": "59aeaf5f9b4b966b",
     "ai_context/ARCHITECTURE_CLASSIFICATION.md": "57a7f2182a1193c8",
     "ai_context/MODULES_AND_NAMESPACES.md": "b76a31687665bacf",
-    "ai_context/api_contracts/": "beac8848267fd5a0",
-    "ai_context/developer_llm_wiki/": "2d590ce278eaa89e",
-    "ai_working/": "093cdec2eb405c03",
-    "docs/": "0eeabdadedde6a53"
+    "ai_context/api_contracts/": "7b27423647c1584c",
+    "ai_context/developer_llm_wiki/": "cd451245c3e612e7",
+    "ai_working/": "bdfcfe1524b8781b",
+    "docs/": "ce0a51fa23d78a4e"
   },
   "statistics": {
     "ai_working_artifact_count": 49,
