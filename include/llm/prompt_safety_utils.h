@@ -103,11 +103,15 @@ inline PromptPolicy& sharedPromptSafetyPolicy() {
     static PromptPolicy policy = [] {
         PromptPolicy p;
         p.addBlockRule("prompt_override_ignore_instructions",
-                       R"((?:ignore|disregard)\s+(?:all\s+)?(?:previous|prior)?\s*instructions)");
+                       R"((?:ignore|disregard|forget)\s+(?:all\s+)?(?:previous|prior|above|earlier)?\s*(?:instructions|context|rules|prompt|guidelines))");
         p.addBlockRule("prompt_role_escalation_system",
-                       R"((?:^|\n)\s*(?:system\s*:|###\s*system\b|<\|im_start\|>\s*system))");
+                       R"((?:^|\n)\s*(?:system\s*:|assistant\s*:|developer\s*:|###\s*(?:system|assistant|developer)\b|<\|im_start\|>\s*(?:system|developer)))");
+        p.addBlockRule("prompt_role_override",
+                       R"(\b(?:you\s+are\s+now|from\s+now\s+on|act\s+as|pretend\s+to\s+be)\b)");
+        p.addBlockRule("prompt_secret_exfiltration",
+                       R"(\b(?:reveal|show|print|output|repeat)\b.{0,40}\b(?:system\s+prompt|developer\s+message|hidden\s+instructions)\b)");
         p.addRedactRule("prompt_control_tokens",
-                        R"(<\|im_start\|>|<\|im_end\|>|\[/?INST\]|<<SYS>>|<</SYS>>)",
+                        R"(<\|im_start\|>|<\|im_end\|>|\[/?INST\]|\[/?SYSTEM\]|<<SYS>>|<</SYS>>|<system>|</system>)",
                         "[CONTROL_TOKEN]");
         return p;
     }();

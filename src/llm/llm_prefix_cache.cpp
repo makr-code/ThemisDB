@@ -16,10 +16,79 @@
 #include <algorithm>
 #include <regex>
 #include <cmath>
+#include <cstdlib>
+#include <filesystem>
 #include <spdlog/spdlog.h>
 
 namespace themis {
 namespace llm {
+
+namespace {
+
+namespace fs = std::filesystem;
+
+[[nodiscard]] std::optional<fs::path> resolvePrefixCacheDirectory(
+    const std::string& configured_path) {
+    std::string requested_path = configured_path;
+    if (requested_path.empty()) {
+        if (const char* env_path = std::getenv("THEMIS_LLM_PREFIX_CACHE_DIR");
+            env_path && *env_path != '\0') {
+            requested_path = env_path;
+        } else if (const char* xdg_home = std::getenv("XDG_CACHE_HOME");
+                   xdg_home && *xdg_home != '\0') {
+            requested_path = (fs::path(xdg_home) / "themisdb" / "llm_prefix_cache").string();
+        } else if (const char* home = std::getenv("HOME");
+                   home && *home != '\0') {
+            requested_path = (fs::path(home) / ".cache" / "themisdb" / "llm_prefix_cache").string();
+        } else if (const char* user_profile = std::getenv("LOCALAPPDATA");
+                   user_profile && *user_profile != '\0') {
+            requested_path = (fs::path(user_profile) / "ThemisDB" / "llm_prefix_cache").string();
+        }
+    }
+
+    if (requested_path.empty() || requested_path.find('\0') != std::string::npos) {
+        return std::nullopt;
+    }
+
+    const fs::path requested(requested_path);
+    if (requested.is_relative()) {
+        return std::nullopt;
+    }
+    for (const auto& component : requested) {
+        if (component == "..") {
+            return std::nullopt;
+        }
+    }
+
+    return requested.lexically_normal();
+}
+
+[[nodiscard]] bool preparePrefixCacheDirectory(const fs::path& path) {
+    std::error_code ec;
+    fs::create_directories(path, ec);
+    if (ec) {
+        return false;
+    }
+
+    const auto status = fs::symlink_status(path, ec);
+    if (ec || status.type() != fs::file_type::directory) {
+        return false;
+    }
+
+#ifndef _WIN32
+    fs::permissions(
+        path,
+        fs::perms::owner_read | fs::perms::owner_write | fs::perms::owner_exec,
+        fs::perms::replace,
+        ec);
+    if (ec) {
+        return false;
+    }
+#endif
+    return true;
+}
+
+} // namespace
 
 class LLMPrefixCache::Impl {
 public:
@@ -42,9 +111,14 @@ public:
                 embed_config.ttl_seconds = cfg.ttl_seconds;
                 embed_config.similarity_threshold = static_cast<float>(cfg.similarity_threshold);
                 embed_config.use_vector_index = true;  // Enable HNSW
-                embed_config.cache_dir = cfg.cache_dir.empty()
-                    ? "/tmp/themis_llm_prefix_cache"
-                    : cfg.cache_dir;  // [W3-SEC-05] Use configured dir; fallback to default only when unset.
+                const auto cache_dir = resolvePrefixCacheDirectory(cfg.cache_dir);
+                if (!cache_dir || !preparePrefixCacheDirectory(*cache_dir)) {
+                    spdlog::warn(
+                        "LLMPrefixCache: persistent prefix cache disabled because no safe cache directory is available");
+                    embedding_cache_.reset();
+                    return;
+                }
+                embed_config.cache_dir = cache_dir->string();
                 // Embedding dimension will be inferred from first embedding added
                 // Default to 1536 (OpenAI ada-002) but will auto-adjust
                 embed_config.embedding_dim = 1536;

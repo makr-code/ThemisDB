@@ -283,6 +283,7 @@ public:
         // loadLoRA). Those calls may re-enter currentAdapter() or other methods
         // that acquire mutex_, which would deadlock with a non-reentrant mutex.
         std::string prev_adapter = {};
+        AdapterPathResolverFn path_resolver;
         {
             /**
              * @brief Lock.
@@ -292,6 +293,7 @@ public:
             std::lock_guard<std::mutex> lock(mutex_);
             last_error_ = ErrorCode::None;
             prev_adapter = current_adapter_;
+            path_resolver = path_resolver_;
         }
 
         // Unload previously active adapter if different — called without lock.
@@ -313,8 +315,8 @@ public:
         // Optional path resolver can map logical adapter ids to artifact paths.
         // Called without lock — user-supplied callback has no re-entrancy contract.
         std::string lora_path = adapter_id;
-        if (path_resolver_) {
-            const auto resolved = path_resolver_(adapter_id, tenant);
+        if (path_resolver) {
+            const auto resolved = path_resolver(adapter_id, tenant);
             if (!resolved.has_value() || resolved->empty()) {
                 spdlog::warn("[AIOrchestrator] Adapter path resolver returned empty for '{}'", adapter_id);
                 /**
@@ -1620,9 +1622,11 @@ OrchestratorResult AIOrchestrator::runRag(const OrchestratorContext& ctx,
                 result.metadata.extra["adapter_apply_error_class"] = "none";
                 result.metadata.extra["adapter_apply_block_code"] = "none";
                 impl_->rag_adapter_switch_total.fetch_add(1, std::memory_order_relaxed);
-                std::lock_guard<std::mutex> lock(impl_->adapter_switch_mutex);
-                impl_->last_adapter_switch_ts = now;
-                ++impl_->request_switch_count[request_key];
+                {
+                    std::lock_guard<std::mutex> lock(impl_->adapter_switch_mutex);
+                    impl_->last_adapter_switch_ts = now;
+                    ++impl_->request_switch_count[request_key];
+                }
 
                 if (force_rollback && !current.empty() && current != *selected_adapter_id) {
                     const bool rollback_ok = apply_service->applyAdapter(current, tenant, 1.0f);
