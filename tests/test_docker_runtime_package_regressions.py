@@ -378,6 +378,18 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
                     extract_stage(text, stage_name),
                 )
 
+    def test_llama_stage_builds_library_without_unified_app(self) -> None:
+        llama = extract_stage(self._dockerfile_text(), "llama", base_image="base")
+        for option in (
+            "LLAMA_BUILD_EXAMPLES=OFF",
+            "LLAMA_BUILD_TOOLS=OFF",
+            "LLAMA_BUILD_COMMON=OFF",
+            "LLAMA_BUILD_APP=OFF",
+            "LLAMA_BUILD_SERVER=OFF",
+        ):
+            with self.subTest(option=option):
+                self.assertIn(f"-D{option}", llama)
+
     def test_vcpkg_bootstrap_supports_native_arm64(self) -> None:
         dockerfile = self._dockerfile_text()
         for ubuntu_release in ("24.04", "26.04"):
