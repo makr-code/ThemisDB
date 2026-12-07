@@ -545,6 +545,25 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
     @unittest.skipUnless(Path("/bin/sh").is_file(), "Requires the Docker build's POSIX shell")
     def test_community_dependency_guard_rejects_mixed_logging_providers(self) -> None:
         deps_stage = extract_stage(self._dockerfile_text(), "deps", base_image="base")
+        deps_packages = extract_installed_packages(deps_stage, "deps")
+        manifest = json.loads(
+            (REPO_ROOT / "docker" / "vcpkg-community.json").read_text(encoding="utf-8")
+        )
+        vcpkg_dependencies = {
+            dependency if isinstance(dependency, str) else dependency["name"]
+            for dependency in manifest["dependencies"]
+        }
+        logging_packages = {"fmt", "spdlog"}
+        logging_system_packages = {f"lib{library}-dev" for library in logging_packages}
+        if (
+            logging_packages <= vcpkg_dependencies
+            and logging_system_packages.isdisjoint(deps_packages)
+        ):
+            self.skipTest(
+                "Historical Docker source uses vcpkg for both fmt and spdlog, "
+                "so no mixed-provider guard is required"
+            )
+
         match = re.search(
             r"^RUN set -eu; \\\n(?P<body>(?:[^\n]*\\\n)*[^\n]*)",
             deps_stage,
@@ -576,6 +595,36 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
                             self.assertEqual(result.returncode, int(rejected), result.stderr)
                             if rejected:
                                 self.assertIn(f"found vcpkg {library} for {triplet}", result.stdout)
+
+    def test_community_logging_guard_accepts_legacy_vcpkg_provider_layout(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "docker").mkdir()
+            (root / "docker" / "Dockerfile.unified").write_text(
+                "FROM ubuntu:24.04 AS base\n"
+                "RUN true\n"
+                "FROM base AS deps\n"
+                "RUN apt-get install -y curl\n",
+                encoding="utf-8",
+            )
+            (root / "docker" / "vcpkg-community.json").write_text(
+                json.dumps({"dependencies": ["fmt", "spdlog"]}),
+                encoding="utf-8",
+            )
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(Path(__file__).resolve()),
+                    "DockerRuntimePackageRegressionTests."
+                    "test_community_dependency_guard_rejects_mixed_logging_providers",
+                ],
+                env={**os.environ, "THEMIS_SOURCE_ROOT": temporary},
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("skipped", result.stderr.lower())
 
     def test_runtime_stage_uses_ubuntu_2404_runtime_packages(self) -> None:
         runtime_stage = extract_stage(
