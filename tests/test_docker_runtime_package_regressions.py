@@ -42,6 +42,7 @@ LEGACY_UBUNTU_2204_RUNTIME_PACKAGE_TOKENS = frozenset(
 SELECTED_SOURCE_PREFLIGHT_TESTS = (
     "DockerRuntimePackageRegressionTests.test_vcpkg_bootstrap_supports_native_arm64",
     "DockerRuntimePackageRegressionTests.test_base_installs_python_autoreconf_prerequisites",
+    "DockerRuntimePackageRegressionTests.test_unified_llama_stage_disables_unused_tools",
     "DockerRuntimePackageRegressionTests.test_community_logging_dependencies_use_system_packages",
     "DockerRuntimePackageRegressionTests.test_community_manifest_includes_boost_required_by_cmake",
     "DockerRuntimePackageRegressionTests.test_community_dependency_guard_rejects_mixed_logging_providers",
@@ -198,6 +199,12 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
         self.assertIn("-name 'libggml*.so*'", build)
         self.assertIn("-exec cp -a -t /src/runtime-llm-libs -- {} +", build)
         self.assertIn("COPY --from=build /src/runtime-llm-libs/ /opt/themis/lib/", runtime)
+
+    def test_unified_llama_stage_disables_unused_tools(self) -> None:
+        llama = extract_stage(self._dockerfile_text(), "llama", base_image="base")
+        self.assertIn("-DLLAMA_BUILD_TOOLS=OFF", llama)
+        self.assertIn("-DLLAMA_BUILD_APP=OFF", llama)
+        self.assertIn("-DLLAMA_BUILD_SERVER=OFF", llama)
 
     def test_ubuntu_stages_are_pinned_to_2404(self) -> None:
         for dockerfile in (REPO_ROOT / "Dockerfile", REPO_ROOT / "docker" / "Dockerfile.unified"):

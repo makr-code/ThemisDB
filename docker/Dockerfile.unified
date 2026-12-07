@@ -289,6 +289,8 @@ RUN if [ "$ENABLE_LLM" = "ON" ]; then \
             -DCMAKE_BUILD_TYPE=Release \
             -DLLAMA_BUILD_TESTS=OFF \
             -DLLAMA_BUILD_EXAMPLES=OFF \
+            -DLLAMA_BUILD_TOOLS=OFF \
+            -DLLAMA_BUILD_APP=OFF \
             -DLLAMA_BUILD_SERVER=OFF \
             -DLLAMA_BUILD_SHARED_LIB=ON && \
     ninja -C build -j"${CMAKE_BUILD_PARALLEL_LEVEL:-4}" && \
