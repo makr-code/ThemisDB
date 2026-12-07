@@ -58,6 +58,8 @@ certification or maintainer sign-off.
   `build/module-doxygen`. This is a missing-artifact result, not a pass.
   Because the directory contains no C++ sources, a module-local Doxygen gate is
   of limited meaning; the helper's Doxygen coverage belongs to the `llm` module.
+  A local regeneration attempt also could not run because `doxygen` is not
+  installed in the checkout environment.
 - `ctest --preset windows-release -R 'llm_streaming' --output-on-failure`
   completed without discovering tests because no configured Windows build is
   present in this Linux checkout. This is not a passing CTest run.

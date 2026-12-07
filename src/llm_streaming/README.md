@@ -50,6 +50,21 @@ The OpenAI-compatible `POST /v1/chat/completions` path also supports
 SSE chunks to a string, then returns the complete `string_body` response with a
 final chunk and `[DONE]`. It likewise does not flush chunks incrementally.
 
+## Installation and build
+
+This directory is read for architecture, source ownership, and validation
+context; it has no independently buildable `llm_streaming` library or server.
+For a source-backed integration, start at `include/llm/streaming_handler.h`
+and `src/llm/streaming_handler.cpp`, then inspect the server-owned route in
+`src/server/llm_api_handler.cpp`. Build and test the owning `llm`/`server`
+targets with the repository's selected CMake preset.
+
+## Usage
+
+Use the module pages to choose the correct contract and evidence boundary.
+Do not link the stub stress, soak, or benchmark fixtures into production code,
+and do not infer incremental network delivery from SSE-formatted output.
+
 ## Evidence paths
 
 | Path | Verified role |
