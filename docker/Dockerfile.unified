@@ -292,10 +292,7 @@ RUN if [ "$ENABLE_LLM" = "ON" ]; then \
             -DLLAMA_BUILD_TOOLS=OFF \
             -DLLAMA_BUILD_EXAMPLES=OFF \
             -DLLAMA_BUILD_APP=OFF \
-            -DLLAMA_BUILD_TOOLS=OFF \
-            -DLLAMA_BUILD_COMMON=OFF \
             -DLLAMA_BUILD_SERVER=OFF \
-            -DLLAMA_BUILD_APP=OFF \
             -DBUILD_SHARED_LIBS=ON && \
     ninja -C build -j"${CMAKE_BUILD_PARALLEL_LEVEL:-4}" && \
         echo "llama.cpp build completed"; \
