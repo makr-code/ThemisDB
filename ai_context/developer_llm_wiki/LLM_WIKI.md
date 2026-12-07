@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-01"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-07"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -56,6 +56,12 @@ Performance evidence remains separate: existing module benchmarks are
 synthetic/stub workloads and cannot satisfy production-path p95/throughput
 gates. The configured CTest command and nonzero test count must be retained
 with revision and build configuration as release evidence.
+
+Issue #8848's required governance documents are present in `src/llm_wiki/`.
+The regenerated compliance evidence must be used for file inventory; historical
+reports that predate the files are not live status. No module-local Markdown
+file has been identified as obsolete: the retained pages either satisfy the
+governance contract or document a live source/test boundary.
 
 ## Operational stop/go gates
 

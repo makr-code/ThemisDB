@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-07"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -44,8 +44,9 @@ ctest --preset windows-debug -R 'llm_wiki' --output-on-failure
 
 Select the appropriate test-enabled preset for the host. The repository's `windows-release` configure preset sets `THEMIS_BUILD_TESTS=OFF` by default, so CTest must use a test-enabled configuration. A CTest invocation that reports “No tests were found” is not test-pass evidence.
 
-For issue #8354, the six governance documents already exist in this checkout;
-the older compliance snapshot is not the live inventory. See [`AUDIT.md`](AUDIT.md)
+Issue #8848 completes the current alignment pass for the six required
+governance documents. Issue #8354's older missing-document compliance snapshot
+remains historical evidence, not the live inventory. See [`AUDIT.md`](AUDIT.md)
 for the discrepancy, validation limitations, and maintainer handoff.
 
 ## API/CLI Einstieg

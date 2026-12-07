@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-07"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -105,16 +105,17 @@ library exports both names and matches the SDK ABI before deployment.
   through the edition gate. Do not interpret it as an empty successful result.
 - Workspace filesystem and policy path failures should be diagnosed with
   [`RUNBOOK.md`](RUNBOOK.md).
-- Core ingestion counts do not prove source copying or workspace persistence:
-  page/state/index/log errors can be omitted from the result, and the plugin
-  appends chunks to memory after the workspace call even on a reported error.
-  Core query reads that memory rather than the persisted workspace and does not
-  restore it on restart. See the [source-traced paths](ARCHITECTURE.md#source-traced-functional-paths).
+- Core ingestion does not append a file's chunks to memory when the configured
+  workspace reports an error. Accepted counts are still not a restart-durable
+  commit: copy/page/state/index/log operations do not share one transaction,
+  and core query reads the process-memory chunk vector rather than restoring it
+  on restart. See the [source-traced paths](ARCHITECTURE.md#source-traced-functional-paths).
 - The separate direct workspace query borrows an index reader and can write
   a result page. It also appends query text to `wiki/log.md` when page saving
-  is disabled; `saved_page_path` is not proof of a successful page write.
-  It does not check reader readiness or provide a status for silent empty
-  reader results. This is not the core plugin's query path.
+  is disabled. The orchestrator checks `reader.isReady()` and rejects a
+  page-open failure, but the reader interface cannot distinguish every backend's silent
+  empty/partial result from a genuine no-match result. This is not the core
+  plugin's query path.
 
 ## Related documents
 

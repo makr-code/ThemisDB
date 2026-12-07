@@ -440,6 +440,32 @@ docker() {
         self.assertEqual(validation["if"], "${{ !inputs.override_docker_source_preflight }}")
         self.assertEqual(warning["if"], "${{ inputs.override_docker_source_preflight }}")
 
+    def test_source_preflight_scopes_checks_to_dependency_and_runtime_contract(self) -> None:
+        release = yaml.safe_load(RELEASE_WORKFLOW.read_text(encoding="utf-8"))
+        release_step = next(
+            step
+            for step in release["jobs"]["prepare-release-context"]["steps"]
+            if step.get("id") == "docker-source-preflight"
+        )
+        platform = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        platform_step = next(
+            step
+            for step in platform["jobs"]["build"]["steps"]
+            if step.get("name") == "Validate Docker dependency providers and runtime packages"
+        )
+
+        for step in (release_step, platform_step):
+            with self.subTest(step=step["name"]):
+                self.assertIn(
+                    "--selected-source-preflight",
+                    step["run"],
+                )
+                self.assertNotIn(
+                    "test_build_uses_validated_llama_source_at_project_root",
+                    step["run"],
+                )
+                self.assertNotIn('python3 "$VALIDATOR" -v', step["run"])
+
     def test_platform_override_warning_uses_environment_for_source_and_platform(self) -> None:
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         warning = next(
@@ -514,7 +540,10 @@ docker() {
             'git show "${WORKFLOW_SHA}:tests/test_docker_runtime_package_regressions.py"',
             validation["run"],
         )
-        self.assertIn('python3 "$VALIDATOR" -v', validation["run"])
+        self.assertIn(
+            'python3 "$VALIDATOR" --selected-source-preflight -v',
+            validation["run"],
+        )
         subprocess.run(["bash", "-n", "-c", validation["run"]], check=True)
 
     def test_relocated_validator_checks_source_without_test_file(self) -> None:
@@ -526,7 +555,7 @@ docker() {
     def test_relocated_validator_rejects_missing_docker_configure_preset(self) -> None:
         self._run_relocated_validator(False, invalid_preset=True)
 
-    def test_workflow_rejects_missing_docker_configure_preset(self) -> None:
+    def test_workflow_does_not_apply_source_layout_checks_to_package_preflight(self) -> None:
         self._run_relocated_validator(False, invalid_preset=True, execute_workflow=True)
 
     def test_bootstrap_gate_accepts_native_bootstrap_in_older_checkout(self) -> None:
@@ -578,7 +607,26 @@ docker() {
         )
         self.assertEqual(preflight["env"]["WORKFLOW_SHA"], "${{ github.sha }}")
         self.assertEqual(preflight["env"]["THEMIS_SOURCE_ROOT"], "${{ github.workspace }}")
+        self.assertIn("TESTS=(--selected-source-preflight)", preflight["run"])
         subprocess.run(["bash", "-n", "-c", preflight["run"]], check=True)
+
+    def test_release_preflight_ignores_newer_optional_files_in_older_source(self) -> None:
+        self._run_relocated_validator(
+            False,
+            execute_workflow=True,
+            release_preflight=True,
+            omit_optional_source_features=True,
+        )
+
+    def test_release_preflight_ignores_newer_documentation_build_context_contract(
+        self,
+    ) -> None:
+        self._run_relocated_validator(
+            False,
+            execute_workflow=True,
+            release_preflight=True,
+            legacy_documentation_build_context=True,
+        )
 
     def test_release_source_preflight_covers_tagged_prereleases_without_publication(self) -> None:
         jobs = yaml.safe_load(RELEASE_WORKFLOW.read_text(encoding="utf-8"))["jobs"]
@@ -659,6 +707,8 @@ docker() {
         bootstrap_gate: bool = False, invalid_bootstrap: bool = False,
         invalid_preset: bool = False,
         autoreconf_gate: bool = False, invalid_autoreconf: bool = False,
+        omit_optional_source_features: bool = False,
+        legacy_documentation_build_context: bool = False,
     ) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -666,21 +716,40 @@ docker() {
             (source / "docker").mkdir(parents=True)
             for name in ("Dockerfile.unified", "vcpkg-community.json"):
                 shutil.copyfile(REPO_ROOT / "docker" / name, source / "docker" / name)
-            shutil.copyfile(
-                REPO_ROOT / "docker" / "docker-compose.devdb-gemma4.yml",
-                source / "docker" / "docker-compose.devdb-gemma4.yml",
-            )
+            if not omit_optional_source_features:
+                shutil.copyfile(
+                    REPO_ROOT / "docker" / "docker-compose.devdb-gemma4.yml",
+                    source / "docker" / "docker-compose.devdb-gemma4.yml",
+                )
             for name in ("Dockerfile", "docker-compose.yml"):
                 shutil.copyfile(REPO_ROOT / name, source / name)
             shutil.copyfile(REPO_ROOT / ".dockerignore", source / ".dockerignore")
             shutil.copyfile(REPO_ROOT / "CMakePresets.json", source / "CMakePresets.json")
-            for relative_path in ("cmake/Dependencies.cmake", "scripts/start-devdb-gemma4.ps1"):
+            optional_paths = (
+                () if omit_optional_source_features
+                else ("scripts/start-devdb-gemma4.ps1",)
+            )
+            for relative_path in ("cmake/Dependencies.cmake", *optional_paths):
                 destination = source / relative_path
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(REPO_ROOT / relative_path, destination)
             for directory in ("docs", "ai_context"):
                 (source / directory).mkdir()
                 (source / directory / ".gitkeep").touch()
+            if legacy_documentation_build_context:
+                dockerfile = source / "docker" / "Dockerfile.unified"
+                dockerfile.write_text(
+                    dockerfile.read_text(encoding="utf-8").replace(
+                        "COPY docs ./docs\nCOPY ai_context ./ai_context\n", ""
+                    ),
+                    encoding="utf-8",
+                )
+                dockerignore = source / ".dockerignore"
+                rules = [
+                    rule for rule in dockerignore.read_text(encoding="utf-8").splitlines()
+                    if rule not in ("!docs/", "!docs/**", "!ai_context/", "!ai_context/**")
+                ]
+                dockerignore.write_text(".git\n" + "\n".join(rules) + "\n", encoding="utf-8")
             if invalid_autoreconf:
                 dockerfile = source / "docker" / "Dockerfile.unified"
                 dockerfile.write_text(
@@ -807,8 +876,12 @@ docker() {
                 if release_preflight:
                     self.assertIn(source_sha, result.stdout)
             elif invalid_preset:
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("Docker configure preset 'docker-release' does not exist", result.stderr)
+                if execute_workflow:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("OK", result.stderr)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("Docker configure preset 'docker-release' does not exist", result.stderr)
             elif invalid_bootstrap:
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("builds vcpkg natively on ARM64", result.stderr)

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-07"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -18,7 +18,9 @@ Changes are recorded here when they are supported by repository evidence. The ro
 
 ### Changed
 
-- Reconciled issue #8354's historical missing-document report with the six governance files present in this checkout and recorded the remaining validation and maintainer handoff in [`AUDIT.md`](AUDIT.md).
+- Reconciled the six governance documents requested by issue #8848, and
+  recorded the remaining validation and maintainer handoff in [`AUDIT.md`](AUDIT.md).
+- Aligned the compliance table and generated Soll-Ist evidence with the live `src/llm_wiki/` inventory.
 - Added the available `llm_wiki` Doxygen artifact findings and the missing system-dependency blockers for a configured focused test run; neither is represented as a passing gate.
 - Synced module navigation and status evidence with the checked-in governance documents, current implementation limits, and available validation artifacts.
 - Replaced stale module descriptions with source-verified API, runtime, security, and performance behavior.

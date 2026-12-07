@@ -68,7 +68,7 @@ Status: Active
 
 ## ROADMAP.md
 - Kategorie: governance_and_docs
-- Hash: `d2119123b00f75f5`
+- Hash: `18bc566fe2f650b3`
 - Titel: ThemisDB Project Roadmap
 - Auszug:
   - ---
@@ -500,7 +500,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/LLM_WIKI.md
 - Kategorie: governance_and_docs
-- Hash: `f24acb7558ade520`
+- Hash: `d640e6eccacd31de`
 - Titel: LLM Wiki — Developer Context
 - Auszug:
   - ---
@@ -635,12 +635,12 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/SOLL_IST_GAP_SUMMARY.md
 - Kategorie: governance_and_docs
-- Hash: `4d88727d90244dcd`
+- Hash: `20bc2ec1bcd380c7`
 - Titel: Soll-Ist Gap Summary
 - Auszug:
-  - - Generated At: 2026-12-01T23:12:49Z
+  - - Generated At: 2026-12-07T08:21:50Z
   - - Modules: 72
-  - - Modules with docs gaps: 6
+  - - Modules with docs gaps: 5
 
 ## ai_context/developer_llm_wiki/STABLE_DIFFUSION.md
 - Kategorie: governance_and_docs

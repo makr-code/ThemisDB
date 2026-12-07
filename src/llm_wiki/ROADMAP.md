@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-07"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -33,9 +33,10 @@ that a configured CI lane has passed.
 | Tests and benchmarks | Focused tests are present in `tests/llm_wiki/`; CMake discovers them as focused targets. Their presence does not establish that they were configured or passed. Benchmark registration exists, but current workloads are not production-path measurements. | Release evidence must include the exact build, discovered tests, run results, and reproducible benchmark artifacts. |
 
 Issue #8354's historical compliance snapshot does not establish current
-implementation or validation status. The six named governance files are
-present; the [audit](AUDIT.md) records the source findings, unavailable local
-validation evidence, and outstanding maintainer gate.
+implementation or validation status. Issue #8848 completes the current
+alignment pass: the six named governance files are present, and the
+[audit](AUDIT.md) records the source findings, unavailable local validation
+evidence, and outstanding maintainer gate.
 
 ### Research basis and design implications
 
@@ -177,7 +178,7 @@ baseline with nonzero test counts remains necessary.
 
 ### v2.5.0 — Complete and verifiable module behavior
 
-- [~] Implement bounded source ingestion with accurate partial-failure results; implement Wikipedia processing or explicitly disable the unsupported operation. Content parsing and explicit Wikipedia failure are implemented; request/resource bounds and durability evidence remain. (Target: v2.5.0)
+- [~] Implement bounded source ingestion with accurate partial-failure results; implement Wikipedia processing or explicitly disable the unsupported operation. Content parsing, 10,000-file/16-MiB bounds, and explicit Wikipedia failure are implemented; aggregate corpus/resource bounds and durability evidence remain. (Target: v2.5.0)
 - [~] Connect queries to the intended retrieval index and honor top-k, minimum-score, workspace, and save-page options. Option-aware lexical baseline and save-page wiring are implemented; production/durable indexing remains. (Target: v2.5.0)
 - [ ] Add a fixed, versioned evaluation corpus with human relevance labels; report Recall@k/MRR separately from latency and automatic diagnostics. (Target: v2.5.0)
 - [ ] Close critical workspace integrity, policy failure, edition-gate, authorization-boundary, and resource-limit gaps, with explicit integration responsibilities. (Target: v2.5.0)
@@ -203,7 +204,7 @@ mask a failed earlier acceptance criterion.
 
 ### Phase 2 — Core Implementation
 
-- [~] Replace placeholder ingestion, define partial-write/idempotency behavior, and integrate or disable Wikipedia ingestion. Content chunking and explicit unsupported Wikipedia failure are implemented; idempotency and transaction recovery remain. (Wave 2). (Target: v2.5.0)
+- [~] Harden the implemented content ingestion path, define partial-write/idempotency behavior, and integrate or disable Wikipedia ingestion. Content chunking and explicit unsupported Wikipedia failure are implemented; idempotency and transaction recovery remain. (Wave 2). (Target: v2.5.0)
 - [~] Connect option-aware plugin queries to the supported retrieval index and preserve evidence attribution. The lexical baseline, options, status, and persisted provenance are covered; durable production-index wiring remains. (Wave 3). (Target: v2.5.0)
 
 ### Phase 3 — Error Handling & Edge Cases
@@ -235,7 +236,8 @@ closure claims. The suite below intentionally stops at four open packets.
 
 - [ ] Define source/revision identity separately from basename/title slug.
 - [ ] Add collision detection and a per-artifact/per-source acknowledgement contract.
-- [ ] Replace fixed placeholder chunking or explicitly disable unsupported ingest behavior.
+- [ ] Define aggregate corpus/memory bounds and restart behavior for the
+  implemented heading-aware chunking path.
 - [ ] Implement retry idempotency and interrupted-commit/restart outcomes.
 
 **Scope:** `include/llm_wiki/llm_wiki_plugin_interface.h` and
@@ -271,8 +273,9 @@ successful and failed artifact and contain no tenant/authorization claim.
 `src/llm_wiki/wikipedia/wiki_workspace_orchestrator.cpp`, and the direct reader
 owner in `src/llm/wiki_index_store.cpp`.
 
-**Source evidence:** core query filters `chunks_` and does not use options
-[`LLMWikiPluginImpl::query()`, lines 321-361]. The direct reader overload
+**Source evidence:** core query filters `chunks_`, honors `top_k` and
+`min_score`, and uses a process-local lexical scorer
+[`LLMWikiPluginImpl::query()`]. The direct reader overload
 calls `IWikiIndexReader::query()` but can save/write without a status-bearing
 backend result [`wiki_workspace_orchestrator.cpp`, lines 593-700;
 `wiki_index_store.h`, lines 136-151]. The separate `llm` reader logs failed
@@ -398,7 +401,10 @@ accepted result.
 - **Goal:** Ingest real source content, preserve provenance, and report
   deterministic outcomes.
 - **Tasks:**
-  - [~] Replace placeholder ingestion with parsing/chunking and validate invalid, missing, and unreadable inputs. Explicit request/file-size/resource bounds and oversized fixtures remain. (Target: v2.5.0)
+  - [~] Harden heading-aware parsing/chunking and validation for invalid,
+    missing, unreadable, and oversized inputs. File-count and per-file limits
+    are implemented; aggregate corpus/resource bounds and fixtures remain.
+    (Target: v2.5.0)
   - [~] Define idempotency and partial-write behavior; Wikipedia is now explicitly unsupported. Restart idempotency and commit acknowledgement remain. (Target: v2.5.0)
     - For core plugin → workspace ingestion, make counts and memory/index
       visibility reflect the documented commit boundary, not attempted
@@ -621,7 +627,7 @@ claimed here.
   Wave 1.
 - Product-owner confirmation is needed for the prioritized user groups and
   canonical use cases before the evaluation corpus is frozen.
-- Developer wiki health was generated on 2026-11-30 and reports 8,122
+- Developer wiki health was generated on 2026-12-07 and reports 8,162
   sources (`ai_context/developer_llm_wiki/WIKI_STATUS.json`); it explicitly
   describes a historical incremental snapshot, not the merged worktree.
   The curated Excerpt proposal links in `MODULES_AND_APIS.md` describe targets,

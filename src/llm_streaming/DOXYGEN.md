@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-20"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-07"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -16,7 +16,7 @@ Exact model backend not verifiable from final document text alone.
 
 ## Scoped module inventory (not generated Doxygen output)
 
-The current `src/llm_streaming/` scope contains 17 Markdown files and
+The current `src/llm_streaming/` scope contains 21 Markdown files and
 `.gitkeep`; it contains no C++ source or header. This page is a manually
 maintained scope/status note, not a Doxygen-generated API inventory.
 
@@ -57,3 +57,7 @@ The run covers `llm` source/header inputs, not `src/llm_streaming/` as a
 separate module; this directory has no C++ source or header. The generated
 `src/llm/DOXYGEN.md` summary is derived from that module-scoped run and should
 not be characterized as an inventory of this directory.
+
+On 2026-12-07, the local direct check lacked a module XML artifact, and local
+artifact generation could not run because `doxygen` is not installed in the
+checkout environment. This is an unavailable-gate result, not a pass.

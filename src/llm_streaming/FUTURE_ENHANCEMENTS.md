@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-07"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -18,7 +18,9 @@ All items below are proposals, not commitments or descriptions of delivered
 runtime behavior. The source-backed surface includes the helper in
 `include/llm/streaming_handler.h` and `src/llm/streaming_handler.cpp`, plus a
 separate buffered HTTP/SSE inference route at `GET /api/v1/llm/stream`.
-`src/llm_streaming/` contains no runtime implementation.
+`src/llm_streaming/` contains no runtime implementation. Verified open gaps
+are tracked in [`MODULE_GAPS.md`](MODULE_GAPS.md); measurement status is in
+[`PERFORMANCE_EXPECTATIONS.md`](PERFORMANCE_EXPECTATIONS.md).
 
 ## Scope
 
