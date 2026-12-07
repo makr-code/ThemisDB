@@ -36,6 +36,17 @@ test('no error evidence yields no actionable report', () => {
   assert.strictEqual(report.copilot_ready, false);
 });
 
+test('branch names containing wix-error are not package failures', () => {
+  const log = [
+    ' * [new branch] copilot/fix-cpack-wix-error -> origin/copilot/fix-cpack-wix-error',
+    'WiX Toolset: error CNDL0001: invalid XML',
+  ].join('\n');
+  const findings = extractFindings(log, 'checkout.txt');
+  assert.strictEqual(findings.length, 1);
+  assert.strictEqual(findings[0].category, 'package');
+  assert.match(findings[0].message, /WiX Toolset: error CNDL0001/);
+});
+
 test('successful CTest summaries are not failures, but nonzero failures are', () => {
   for (const log of [
     '100% tests passed, 0 tests failed out of 10',
