@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <iterator>
 #include <thread>
 
 namespace {
@@ -136,10 +137,18 @@ ContinuousQueryEngineImpl::ContinuousQueryEngineImpl(
 ContinuousQueryEngineImpl::~ContinuousQueryEngineImpl() {
     stopLoop();
 
-    for (auto& [name, entry] : registry_) {
-        for (auto& q : entry.subscribers) {
-            q->cancel();
+    std::vector<std::shared_ptr<ResultQueue>> subscribers;
+    {
+        std::lock_guard<std::mutex> lock(registry_mutex_);
+        for (auto& [name, entry] : registry_) {
+            subscribers.insert(subscribers.end(),
+                               std::make_move_iterator(entry.subscribers.begin()),
+                               std::make_move_iterator(entry.subscribers.end()));
         }
+        registry_.clear();
+    }
+    for (auto& queue : subscribers) {
+        queue->cancel();
     }
 }
 

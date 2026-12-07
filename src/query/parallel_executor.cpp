@@ -30,7 +30,6 @@
 #include <thread>
 #include <utility>
 #include <functional>
-#include <mutex>
 
 #if defined(__has_include)
 #if __has_include(<tbb/task_arena.h>)
@@ -64,12 +63,7 @@ public:
         if (cancelled_.load(std::memory_order_acquire)) {
             return;
         }
-        std::function<void()> task(std::forward<F>(f));
-        std::lock_guard<std::mutex> lock(tasks_mutex_);
-        if (cancelled_.load(std::memory_order_acquire)) {
-            return;
-        }
-        tasks_.emplace_back(std::move(task));
+        tasks_.emplace_back(std::forward<F>(f));
     }
 
     /**
@@ -77,12 +71,7 @@ public:
      * @details Calls: task(), clear().
      */
     void wait() {
-        std::vector<std::function<void()>> local_tasks;
-        {
-            std::lock_guard<std::mutex> lock(tasks_mutex_);
-            local_tasks.swap(tasks_);
-        }
-        for (auto& task : local_tasks) {
+        for (auto& task : tasks_) {
             if (isCancelled()) {
                 break;
             }
@@ -90,6 +79,7 @@ public:
                 task();
             }
         }
+        tasks_.clear();
     }
 
     /**
@@ -101,11 +91,6 @@ public:
      */
     void cancel_group_execution() noexcept {
         cancelled_.store(true, std::memory_order_release);
-        std::vector<std::function<void()>> cancelled_tasks;
-        {
-            std::lock_guard<std::mutex> lock(tasks_mutex_);
-            cancelled_tasks.swap(tasks_);
-        }
     }
 
     /**
@@ -126,7 +111,6 @@ private:
     }
 
     std::atomic<bool> cancelled_{false};
-    mutable std::mutex tasks_mutex_;
     std::vector<std::function<void()>> tasks_;
 };
 
