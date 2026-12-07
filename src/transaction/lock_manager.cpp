@@ -93,6 +93,10 @@ LockManager::LockResult LockManager::acquireLock(
                 return LockResult::Granted();
             }
             // Upgrade path (SHARED → EXCLUSIVE) handled via upgradeLock
+            if (held == LockType::SHARED && type == LockType::EXCLUSIVE) {
+                lk.unlock();
+                return upgradeLock(txn_id, key, timeout);
+            }
         }
     }
 
@@ -132,9 +136,11 @@ LockManager::LockResult LockManager::acquireLock(
 
     lk.unlock();
     bool granted = false;
+    bool cancelled = false;
     {
         std::unique_lock<std::mutex> req_lock(req->state_mutex);
-        granted = req->cv.wait_for(req_lock, timeout, [&req] { return req->granted; });
+        granted = req->cv.wait_for(
+            req_lock, timeout, [&req] { return req->granted || req->cancelled; });
     }
     lk.lock();
 
@@ -143,6 +149,7 @@ LockManager::LockResult LockManager::acquireLock(
     {
         std::lock_guard<std::mutex> req_lock(req->state_mutex);
         granted = req->granted;
+        cancelled = req->cancelled;
     }
 
     waiting_for_.erase(txn_id);
@@ -153,6 +160,10 @@ LockManager::LockResult LockManager::acquireLock(
         lt_it_waiter->second.waiters.remove(req);
     }
 
+    if (cancelled) {
+        return LockResult::Denied(
+            "lock request was cancelled because the transaction released its locks");
+    }
     if (!granted) {
         stats_timeouts_.fetch_add(1, std::memory_order_relaxed);
         THEMIS_WARN("LockManager: txn {} timed out waiting for lock on '{}'", txn_id, key);
@@ -177,6 +188,8 @@ LockManager::LockResult LockManager::acquireLock(
  */
 bool LockManager::releaseLock(TransactionId txn_id, const std::string& key) {
     std::lock_guard<std::mutex> lk(mutex_);
+
+    cancelWaitersLocked(txn_id, &key);
 
     auto txn_it = held_by_txn_.find(txn_id);
     if (txn_it == held_by_txn_.end()) {
@@ -224,6 +237,8 @@ bool LockManager::releaseLock(TransactionId txn_id, const std::string& key) {
  */
 void LockManager::releaseAllLocks(TransactionId txn_id) {
     std::lock_guard<std::mutex> lk(mutex_);
+
+    cancelWaitersLocked(txn_id);
 
     auto txn_it = held_by_txn_.find(txn_id);
     if (txn_it == held_by_txn_.end()) {
@@ -288,6 +303,11 @@ LockManager::LockResult LockManager::upgradeLock(
      */
     std::unique_lock<std::mutex> lk(mutex_);
 
+    if (shrinking_txns_.count(txn_id)) {
+        return LockResult::Denied(
+            "2PL violation: transaction is in shrinking phase and cannot upgrade locks");
+    }
+
     auto txn_it = held_by_txn_.find(txn_id);
     if (txn_it == held_by_txn_.end()) {
         return LockResult::Denied("upgradeLock: transaction holds no locks");
@@ -351,15 +371,18 @@ LockManager::LockResult LockManager::upgradeLock(
         lk.unlock();
 
         bool granted = false;
+        bool cancelled = false;
         {
             std::unique_lock<std::mutex> req_lock(req->state_mutex);
-            granted = req->cv.wait_for(req_lock, timeout, [&req] { return req->granted; });
+            granted = req->cv.wait_for(
+                req_lock, timeout, [&req] { return req->granted || req->cancelled; });
         }
 
         lk.lock();
         {
             std::lock_guard<std::mutex> req_lock(req->state_mutex);
             granted = req->granted;
+            cancelled = req->cancelled;
         }
         waiting_for_.erase(txn_id);
         stats_waiting_.fetch_sub(1, std::memory_order_relaxed);
@@ -369,15 +392,31 @@ LockManager::LockResult LockManager::upgradeLock(
             lt_it_waiter->second.waiters.remove(req);
         }
 
+        if (cancelled) {
+            return LockResult::Denied(
+                "lock upgrade was cancelled because the transaction released its locks");
+        }
         if (!granted) {
             stats_timeouts_.fetch_add(1, std::memory_order_relaxed);
             return LockResult::Timeout();
         }
+
+        const auto current_txn = held_by_txn_.find(txn_id);
+        if (current_txn == held_by_txn_.end()) {
+            return LockResult::Denied(
+                "lock upgrade was cancelled because the transaction released its locks");
+        }
+        const auto current_key = current_txn->second.find(key);
+        if (current_key == current_txn->second.end() ||
+            current_key->second != LockType::EXCLUSIVE) {
+            return LockResult::Denied(
+                "lock upgrade did not leave the transaction with an EXCLUSIVE lock");
+        }
     } else {
         entry.holders[0].type = LockType::EXCLUSIVE;
+        key_it->second = LockType::EXCLUSIVE;
     }
 
-    key_it->second = LockType::EXCLUSIVE;
     THEMIS_DEBUG("LockManager: txn {} upgraded lock on '{}' to EXCLUSIVE", txn_id, key);
     return LockResult::Granted();
 }
@@ -600,12 +639,12 @@ void LockManager::processWaiters(const std::string& key) {
     auto& entry = lt_it->second;
 
     for (auto& req : entry.waiters) {
-        bool already_granted = false;
+        bool request_finished = false;
         {
             std::lock_guard<std::mutex> req_lock(req->state_mutex);
-            already_granted = req->granted;
+            request_finished = req->granted || req->cancelled;
         }
-        if (already_granted) {
+        if (request_finished) {
             continue;
         }
 
@@ -622,14 +661,45 @@ void LockManager::processWaiters(const std::string& key) {
         }
 
         if (ok) {
-            entry.holders.push_back(
-                {req->txn_id, req->type, std::chrono::system_clock::now()});
+            auto existing_holder = std::find_if(
+                entry.holders.begin(), entry.holders.end(),
+                [&](const LockEntry& holder) {
+                    return holder.holder == req->txn_id;
+                });
+            if (existing_holder != entry.holders.end()) {
+                existing_holder->type = req->type;
+                existing_holder->acquired_at = std::chrono::system_clock::now();
+            } else {
+                entry.holders.push_back(
+                    {req->txn_id, req->type, std::chrono::system_clock::now()});
+            }
             held_by_txn_[req->txn_id][key] = req->type;
             {
                 std::lock_guard<std::mutex> req_lock(req->state_mutex);
                 req->granted = true;
             }
             req->cv.notify_one();
+        }
+    }
+}
+
+void LockManager::cancelWaitersLocked(
+    TransactionId txn_id,
+    const std::string* key)
+{
+    for (auto& [entry_key, entry] : lock_table_) {
+        if (key && entry_key != *key) {
+            continue;
+        }
+        for (auto& request : entry.waiters) {
+            if (request->txn_id != txn_id) {
+                continue;
+            }
+            {
+                std::lock_guard<std::mutex> request_lock(request->state_mutex);
+                request->cancelled = true;
+            }
+            request->cv.notify_one();
         }
     }
 }
