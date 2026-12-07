@@ -65,24 +65,41 @@ namespace fs = std::filesystem;
 
 [[nodiscard]] bool preparePrefixCacheDirectory(const fs::path& path) {
     std::error_code ec;
-    fs::create_directories(path, ec);
-    if (ec) {
+    auto status = fs::symlink_status(path, ec);
+    const bool existed = !ec;
+    if (!existed && ec != std::errc::no_such_file_or_directory) {
+        return false;
+    }
+    if (existed && status.type() != fs::file_type::directory) {
         return false;
     }
 
-    const auto status = fs::symlink_status(path, ec);
-    if (ec || status.type() != fs::file_type::directory) {
-        return false;
+    if (!existed) {
+        fs::create_directories(path, ec);
+        if (ec) {
+            return false;
+        }
+        status = fs::symlink_status(path, ec);
+        if (ec || status.type() != fs::file_type::directory) {
+            return false;
+        }
     }
 
 #ifndef _WIN32
-    fs::permissions(
-        path,
-        fs::perms::owner_read | fs::perms::owner_write | fs::perms::owner_exec,
-        fs::perms::replace,
-        ec);
-    if (ec) {
+    const auto permissions = status.permissions();
+    if (existed &&
+        (permissions & (fs::perms::group_write | fs::perms::others_write)) != fs::perms::none) {
         return false;
+    }
+    if (!existed) {
+        fs::permissions(
+            path,
+            fs::perms::owner_read | fs::perms::owner_write | fs::perms::owner_exec,
+            fs::perms::replace,
+            ec);
+        if (ec) {
+            return false;
+        }
     }
 #endif
     return true;

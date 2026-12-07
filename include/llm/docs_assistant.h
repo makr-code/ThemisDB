@@ -130,9 +130,13 @@ public:
     bool isReady() const;
     
     /**
-     * @brief Query.
-     * @param[in] query Input parameter.
-     * @return Return value.
+     * @brief Answer a documentation question after bounded prompt-safety checks.
+     * @param query Untrusted user text. Empty, overlong, role-override, secret
+     *        exfiltration and control-token inputs are rejected before search or
+     *        LLM dispatch.
+     * @return A documentation result with a zero confidence and policy message
+     *         when the input is rejected. Retrieved documentation is treated as
+     *         untrusted context and cannot add instructions to the model.
      */
     DocsQueryResult query(const std::string& query);
     

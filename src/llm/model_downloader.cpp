@@ -17,6 +17,7 @@
 #include <fstream>
 #include <chrono>
 #include <thread>
+#include <algorithm>
 #include <curl/curl.h>
 #include <openssl/sha.h>
 #include <yaml-cpp/yaml.h>
@@ -75,6 +76,24 @@ namespace {
 
         // Canonicalize to an absolute, normalized path before any filesystem write.
         safe_path = fs::absolute(input_path).lexically_normal();
+        fs::path existing_path = safe_path.root_path();
+        for (const auto& component : safe_path.relative_path()) {
+            existing_path /= component;
+            std::error_code component_error;
+            const auto component_status = fs::symlink_status(existing_path, component_error);
+            if (!component_error && component_status.type() == fs::file_type::symlink) {
+                error_out = label + " must not contain symbolic-link components";
+                return false;
+            }
+            if (component_error == std::errc::no_such_file_or_directory) {
+                break;
+            }
+            if (component_error) {
+                error_out = label + " could not be safely inspected: " +
+                            component_error.message();
+                return false;
+            }
+        }
         std::error_code ec;
         if (fs::symlink_status(safe_path, ec).type() == fs::file_type::symlink) {
             error_out = label + " must not be a symbolic link";
@@ -192,6 +211,7 @@ int progress_callback_wrapper(void* clientp, curl_off_t dltotal, curl_off_t dlno
 
     std::string_view host = authority;
     std::string_view port;
+    bool has_port = false;
     if (authority.front() == '[') {
         const auto closing_bracket = authority.find(']');
         if (closing_bracket == std::string_view::npos) {
@@ -205,6 +225,7 @@ int progress_callback_wrapper(void* clientp, curl_off_t dltotal, curl_off_t dlno
                 THEMIS_WARN("validateOllamaUrl: rejected URL with invalid IPv6 authority");
                 return false;
             }
+            has_port = true;
             port = suffix.substr(1);
         }
     } else {
@@ -215,10 +236,11 @@ int progress_callback_wrapper(void* clientp, curl_off_t dltotal, curl_off_t dlno
                 return false;
             }
             host = authority.substr(0, colon);
+            has_port = true;
             port = authority.substr(colon + 1);
         }
     }
-    if (host.empty() || (!port.empty() &&
+    if (host.empty() || (has_port && port.empty()) || (!port.empty() &&
                          std::find_if_not(port.begin(), port.end(),
                                           [](unsigned char ch) { return std::isdigit(ch); }) != port.end())) {
         THEMIS_WARN("validateOllamaUrl: rejected URL with empty host or invalid port");
@@ -463,7 +485,9 @@ ModelDownloadResult ModelDownloader::pullFromOllama(const ModelDownloadConfig& c
     
     // After pulling, export model to GGUF format
     const std::string output_path = (safe_download_dir / (config.model_name + ".gguf")).string();
-    bool export_success = exportOllamaModel(config.ollama_url, config.model_name, output_path);
+    bool export_success = exportOllamaModel(
+        config.ollama_url, config.model_name, output_path,
+        config.allow_insecure_http);
     
     if (!export_success) {
         result.success = false;
@@ -493,15 +517,18 @@ ModelDownloadResult ModelDownloader::pullFromOllama(const ModelDownloadConfig& c
  * @param[in] ollama_url Input parameter.
  * @param[in] model_name Name of the model.
  * @param[in] output_path Path to the output.
+ * @param[in] allow_insecure_http Whether an explicitly configured non-local
+ *            HTTP endpoint may be used for the manifest request.
  * @return True when the operation succeeds.
  * @details Calls: validateOllamaUrl(), THEMIS_WARN(), curl_easy_init(), dump(), curl_slist_append(), curl_easy_setopt(), c_str(), append().
  */
 bool ModelDownloader::exportOllamaModel(
     const std::string& ollama_url,
     const std::string& model_name,
-    const std::string& output_path
+    const std::string& output_path,
+    bool allow_insecure_http
 ) {
-    if (!validateOllamaUrl(ollama_url)) {
+    if (!validateOllamaUrl(ollama_url, allow_insecure_http)) {
         THEMIS_WARN("exportOllamaModel: invalid ollama_url — rejected");
         return false;
     }
@@ -581,6 +608,12 @@ bool ModelDownloader::exportOllamaModel(
 
         if (!fs::exists(blob_path)) {
             THEMIS_WARN("exportOllamaModel: blob not found at {}", blob_path.string());
+            return false;
+        }
+        std::error_code blob_status_error;
+        const auto blob_status = fs::symlink_status(blob_path, blob_status_error);
+        if (blob_status_error || blob_status.type() != fs::file_type::regular) {
+            THEMIS_WARN("exportOllamaModel: blob is not a regular non-symlink file");
             return false;
         }
 

@@ -519,24 +519,15 @@ std::string DocsAssistant::generateAnswer(const std::string& query,
     safe_context_docs.reserve(context_docs.size());
     for (const auto& doc : context_docs) {
         DocumentEntry safe_doc = doc;
-        std::string safe_source;
-        if (!prompt_safety::sanitizePromptWithSharedPolicy(
-                doc.file_name, safe_source, &blocked_rule, &blocked_reason)) {
-            safe_source = "[redacted-source]";
-        }
-        std::string safe_content;
+        std::string safe_source =
+            prompt_safety::sanitizeUntrustedPromptData(doc.file_name);
         auto preview = doc.text_content;
         if (preview.size() > static_cast<size_t>(impl_->config.context_preview_length)) {
             preview.resize(static_cast<size_t>(impl_->config.context_preview_length));
         }
-        if (!prompt_safety::sanitizePromptWithSharedPolicy(
-                preview, safe_content, &blocked_rule, &blocked_reason)) {
-            THEMIS_WARN("DocsAssistant::generateAnswer: skipped untrusted document instruction in '{}'",
-                        safe_source);
-            continue;
-        }
         safe_doc.file_name = std::move(safe_source);
-        safe_doc.text_content = std::move(safe_content);
+        safe_doc.text_content =
+            prompt_safety::sanitizeUntrustedPromptData(preview);
         safe_context_docs.push_back(std::move(safe_doc));
     }
 
