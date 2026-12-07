@@ -30,6 +30,8 @@ struct ModelDownloadConfig {
     bool use_cache = true;            // Use cached model if available
     int timeout_seconds = 300;        // Download timeout
     DownloadProgressCallback progress_callback;  // Optional progress tracking
+    /// @brief Opt in to non-local plain HTTP. Secure deployments should leave
+    /// this false; HTTPS and loopback HTTP are always preferred.
     bool allow_insecure_http = false;
 };
 
@@ -58,6 +60,14 @@ public:
      */
     ModelDownloadResult downloadFromOllama(const ModelDownloadConfig& config);
     
+    /**
+     * @brief Download one model artifact from a validated HTTP(S) URL.
+     * @param url Direct HTTPS URL, or a loopback-only HTTP URL.
+     * @param output_path Absolute normalized destination path without traversal.
+     * @param progress_callback Optional progress observer.
+     * @return A result describing success or the validation/network/filesystem
+     *         failure. Unsafe URLs, redirects, and paths are rejected before I/O.
+     */
     ModelDownloadResult downloadFromURL(
         const std::string& url,
         const std::string& output_path,
@@ -107,7 +117,8 @@ private:
     bool exportOllamaModel(
         const std::string& ollama_url,
         const std::string& model_name,
-        const std::string& output_path
+        const std::string& output_path,
+        bool allow_insecure_http = false
     );
 };
 

@@ -244,6 +244,7 @@ certs/hyperscaler/*.json
 .docker/
 docker/tmp/
 .docker-build-*/
+.build-*/
 .dockerignore.optimized
 .dockerignore.prebuilt
 .buildx-cache/
