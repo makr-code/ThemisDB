@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-07"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -64,7 +64,7 @@ Related milestone: DOC-WEEKLY-2026-W49
   nested fields cannot be recovered by this change. Consumers that assumed
   `serialize()` always returned binary must accept JSON-backed bytes as well.
 - `StorageEngine` implements `IStorageEngine` operations including `open`, `put`, `get`, `del`, and callback-based scans. CRUD forwards key/value bytes to `RocksDBWrapper`; it does not invoke the injected evaluator, encryption provider, key provider, or index manager. `scanPredicate()` uses its caller-supplied predicate. `apply_filter()`, `encrypt_field()`, and `decrypt_field()` are explicit standalone helpers, not an automatic CRUD or scan pipeline. The key provider is required by construction and the index manager is required in production mode, but neither currently participates in CRUD. `createDefault()` and `StorageEngineBuilder::standard()` share the same default factories; those default encryption/key/index implementations reject production mode.
-- `MVCCStore` writes timestamped versions, offers transaction-aware history writes, and exposes snapshot/version-read operations. Its constructor takes an already-open `RocksDBWrapper`; a null clock causes an internal HLC to be created.
+- `MVCCStore` writes timestamped versions, offers transaction-aware history writes, and exposes snapshot/version-read operations. Its constructor takes an already-open `RocksDBWrapper`; a null clock causes an internal HLC to be created. The additive `putVersionInTxn()` / `getVersionInTxn()` pair stores explicit-timestamp versions with stable identities in a reserved v2 namespace. Identical retries require the same identity, timestamp, and payload; identity or payload collisions fail closed. Empty values are tombstones, HLC advancement is not rolled back with the storage transaction, and visibility requires transaction commit. The v2 records are deliberately excluded from legacy reads, key discovery, GC discovery, and snapshot export. `RaftDbStateMachine` stages primary v2 versions/tombstones for its 2PC batch in the same transaction as the current entity/index projection, receipt, and watermark. This does not provide secondary-index history, timestamp-bounded reads, or Participant COMMIT wiring.
 - `ITensorStorageBackend::readPrefixSnapshot()` returns all matching key/value
   pairs from one point-in-time view in ascending key order. The RocksDB backend
   uses a RocksDB snapshot and the in-memory backend copies under its mutex;
@@ -144,6 +144,12 @@ Related milestone: DOC-WEEKLY-2026-W49
 - MVCC writes throw on failed RocksDB writes or failed transaction staging
   instead of returning a success timestamp. The HLC may advance on failure;
   callers must roll back any earlier writes staged in the same transaction.
+- Identity-bearing MVCC v2 writes use only their reserved namespace and do not
+  dual-read legacy MVCC records. Legacy full-keyspace discovery, prefix
+  discovery, and snapshot selection must exclude that namespace before testing
+  the legacy NUL-at-`size - 9` shape; otherwise short identity fields can make
+  a v2 record resemble a legacy version key. This isolation does not provide
+  v2 snapshot reads, GC, secondary-index history, migration, or cutover.
 - `MVCCStore::getLatest()` selects from committed versions, including writes
   by other stores and transactions, and returns no value for a tombstone.
   It no longer uses the per-store timestamp cache; object-layout changes

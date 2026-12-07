@@ -143,9 +143,16 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
        AND (_stem STREQUAL "test_gpu_lora_integration"
             OR _stem STREQUAL "test_lora_adapters"
             OR _stem STREQUAL "test_adapter_manifest_command"
+            OR _stem STREQUAL "test_adapter_signed_portable_preparation"
+            OR _stem STREQUAL "test_training_portable_binding"
             OR _stem STREQUAL "test_adapter_blob_store"
             OR _stem STREQUAL "test_llm_inference_admission"))
         message(STATUS "Not registering ${_stem}: THEMIS_ENABLE_LLM is OFF")
+        continue()
+    endif()
+    if(_stem STREQUAL "test_training_portable_binding"
+       AND THEMIS_BUILD_MODULAR AND NOT TARGET themis_llm)
+        message(STATUS "Not registering ${_stem}: themis_llm is unavailable")
         continue()
     endif()
     if(NOT THEMIS_ENABLE_VISION
@@ -599,11 +606,19 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
         OR _stem STREQUAL "test_training_data_iterator"
         OR _stem STREQUAL "test_lora_training_snapshot_provenance"
         OR _stem STREQUAL "test_adapter_manifest_command"
+        OR _stem STREQUAL "test_adapter_signed_portable_preparation"
+        OR _stem STREQUAL "test_training_portable_binding"
         OR _stem STREQUAL "test_adapter_blob_store"
         OR _stem STREQUAL "test_gpu_lora_integration")
        AND NOT _stem IN_LIST _llm_legacy_focused_stems
        AND TARGET themis_llm)
         target_link_libraries(${_target} PRIVATE themis_llm)
+    endif()
+    if(_stem STREQUAL "test_training_portable_binding")
+        target_link_libraries(${_target} PRIVATE OpenSSL::Crypto)
+        if(TARGET themis_llm_ext)
+            target_link_libraries(${_target} PRIVATE themis_llm_ext)
+        endif()
     endif()
     if(_stem STREQUAL "test_llm_federated_failure_envelopes")
         if(TARGET themis_llm_api)
@@ -767,6 +782,10 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
     if(_stem STREQUAL "test_lora_gradient_lifecycle")
         set_tests_properties(${_ctest} PROPERTIES
             FIXTURES_SETUP lora_gradient_validation)
+    endif()
+    if(_stem STREQUAL "test_peft_subprocess_backend" AND Python3_Interpreter_FOUND)
+        set_property(TEST ${_ctest} APPEND PROPERTY
+            ENVIRONMENT "THEMIS_TEST_PYTHON=${Python3_EXECUTABLE}")
     endif()
 endforeach()
 

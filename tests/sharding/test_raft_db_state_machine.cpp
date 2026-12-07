@@ -11,6 +11,8 @@
 #include "llm/lora_framework/adapter_manifest_state_machine.h"
 #include "storage/key_schema.h"
 #include "storage/base_entity.h"
+#include "storage/hlc.h"
+#include "storage/mvcc_store.h"
 #include "storage/rocksdb_wrapper.h"
 
 #include <gtest/gtest.h>
@@ -418,9 +420,15 @@ TEST_F(RaftDbStateMachineTest,
                 (database_directory_ / "manifest-startup-snapshots").string()});
     const auto first_payload =
         makePublishPayload(*federation, manifestRequestId(26));
-    auto second_payload =
-        makePublishPayload(*federation, manifestRequestId(27));
-    second_payload["expected_prev_version"] = 1;
+    auto suffix_payload =
+        makeManifestControlPayload("receipt", manifestRequestId(27));
+    suffix_payload["version"] = 1;
+    suffix_payload["round_id"] = manifestRoundId(1);
+    suffix_payload["node_id"] = "node-a";
+    suffix_payload["node_incarnation"] = std::string(32, '1');
+    suffix_payload["seq"] = 0;
+    suffix_payload["node_state"] = "loaded";
+    suffix_payload["serving_sha256"] = kManifestServingDigest;
     {
         RaftLog log(raft_path.string());
         log.persistHardState(1, {});
@@ -437,7 +445,7 @@ TEST_F(RaftDbStateMachineTest,
         ASSERT_TRUE(snapshots->createAndInstall(
             log, 1U, 1U, {'m'}, extensions));
         ASSERT_EQ(log.append(LogEntry{
-                      1, 2, AdapterManifestCommand::encode(second_payload)}),
+                      1, 2, AdapterManifestCommand::encode(suffix_payload)}),
                   2U);
         log.setCommitIndex(2U);
     }
@@ -473,7 +481,9 @@ TEST_F(RaftDbStateMachineTest,
     ASSERT_EQ(projection.projection.at("aliases").size(), 1U);
     const auto& alias =
         projection.projection.at("aliases").begin().value();
-    EXPECT_EQ(alias.at("publication_high_water"), 2U);
+    EXPECT_EQ(alias.at("publication_high_water"), 1U);
+    EXPECT_EQ(alias.at("versions").at("1").at("receipts")
+                  .at("node-a").at("seq"), 0U);
 }
 
 TEST_F(RaftDbStateMachineTest, MalformedManifestAndIndexGapDoNotAdvanceCursor) {
@@ -1228,6 +1238,40 @@ TEST_F(RaftDbStateMachineTest, TwoPhaseCommitBatchIsAtomicAndPersistentAcrossReo
     ASSERT_TRUE(storage_->get(entityKey("users", "bob")).has_value());
     EXPECT_FALSE(storage_->get(entityKey("users", "obsolete")).has_value());
 
+    const std::string alice_json =
+        R"({"email":"alice@example.test","name":"Alice"})";
+    const std::string bob_json =
+        R"({"email":"bob@example.test","name":"Bob"})";
+    const std::vector<uint8_t> alice_version(alice_json.begin(), alice_json.end());
+    const std::vector<uint8_t> bob_version(bob_json.begin(), bob_json.end());
+    EXPECT_EQ(
+        storage_->get(entityKey("users", "alice")),
+        std::optional<std::vector<uint8_t>>(alice_version));
+    EXPECT_EQ(
+        storage_->get(entityKey("users", "bob")),
+        std::optional<std::vector<uint8_t>>(bob_version));
+    themis::MVCCStore mvcc_store(storage_);
+    auto mvcc_read = storage_->beginTransaction();
+    ASSERT_TRUE(mvcc_read);
+    const auto commit_timestamp =
+        themis::HLCTimestamp::fromUnixNanoseconds(123);
+    const themis::MVCCStore::VersionIdentity identity{
+        "coordinator-a", "transaction-a"};
+    EXPECT_EQ(
+        mvcc_store.getVersionInTxn(
+            *mvcc_read, entityKey("users", "alice"), commit_timestamp, identity),
+        std::optional<std::vector<uint8_t>>(alice_version));
+    EXPECT_EQ(
+        mvcc_store.getVersionInTxn(
+            *mvcc_read, entityKey("users", "bob"), commit_timestamp, identity),
+        std::optional<std::vector<uint8_t>>(bob_version));
+    const auto deleted_version = mvcc_store.getVersionInTxn(
+        *mvcc_read, entityKey("users", "obsolete"), commit_timestamp, identity);
+    ASSERT_TRUE(deleted_version.has_value());
+    EXPECT_TRUE(deleted_version->empty());
+    mvcc_read->rollback();
+    mvcc_read.reset();
+
     const auto persisted_before = contents(*storage_);
     ASSERT_NE(std::find_if(
                   persisted_before.begin(), persisted_before.end(),
@@ -1255,6 +1299,28 @@ TEST_F(RaftDbStateMachineTest, TwoPhaseCommitBatchIsAtomicAndPersistentAcrossReo
               std::optional<std::vector<uint8_t>>(externally_changed));
     ASSERT_TRUE(storage_->get(entityKey("users", "bob")).has_value());
     EXPECT_FALSE(storage_->get(entityKey("users", "obsolete")).has_value());
+    themis::MVCCStore reopened_mvcc_store(storage_);
+    auto reopened_mvcc_read = storage_->beginTransaction();
+    ASSERT_TRUE(reopened_mvcc_read);
+    const auto reopened_commit_timestamp =
+        themis::HLCTimestamp::fromUnixNanoseconds(123);
+    const themis::MVCCStore::VersionIdentity reopened_identity{
+        "coordinator-a", "transaction-a"};
+    const std::string original_alice_json =
+        R"({"email":"alice@example.test","name":"Alice"})";
+    const std::vector<uint8_t> original_alice_version(
+        original_alice_json.begin(), original_alice_json.end());
+    EXPECT_EQ(
+        reopened_mvcc_store.getVersionInTxn(
+            *reopened_mvcc_read, entityKey("users", "alice"),
+            reopened_commit_timestamp, reopened_identity),
+        std::optional<std::vector<uint8_t>>(original_alice_version));
+    const auto reopened_tombstone = reopened_mvcc_store.getVersionInTxn(
+        *reopened_mvcc_read, entityKey("users", "obsolete"),
+        reopened_commit_timestamp, reopened_identity);
+    ASSERT_TRUE(reopened_tombstone.has_value());
+    EXPECT_TRUE(reopened_tombstone->empty());
+    reopened_mvcc_read->rollback();
 }
 
 TEST_F(RaftDbStateMachineTest, TwoPhaseCommitBatchRollsBackAllMutationsOnFailure) {
@@ -1281,6 +1347,17 @@ TEST_F(RaftDbStateMachineTest, TwoPhaseCommitBatchRollsBackAllMutationsOnFailure
     EXPECT_FALSE(storage_->get(entityKey("users", "alice")).has_value());
     EXPECT_FALSE(storage_->get(entityKey("users", "bob")).has_value());
     EXPECT_TRUE(storage_->get(entityKey("users", "existing")).has_value());
+    themis::MVCCStore mvcc_store(storage_);
+    auto mvcc_read = storage_->beginTransaction();
+    ASSERT_TRUE(mvcc_read);
+    const themis::MVCCStore::VersionIdentity identity{
+        "coordinator-a", "transaction-atomic"};
+    const auto timestamp = themis::HLCTimestamp::fromUnixNanoseconds(123);
+    EXPECT_FALSE(mvcc_store.getVersionInTxn(
+        *mvcc_read, entityKey("users", "alice"), timestamp, identity).has_value());
+    EXPECT_FALSE(mvcc_store.getVersionInTxn(
+        *mvcc_read, entityKey("users", "bob"), timestamp, identity).has_value());
+    mvcc_read->rollback();
     const auto persisted = contents(*storage_);
     EXPECT_EQ(std::find_if(
                   persisted.begin(), persisted.end(),
@@ -1338,6 +1415,50 @@ TEST_F(RaftDbStateMachineTest, TwoPhaseCommitBatchRejectsConflictingRetry) {
     EXPECT_EQ(retry.watermark->index, 2);
 }
 
+TEST_F(RaftDbStateMachineTest, TwoPhaseCommitBatchRollsBackOnMvccIdentityConflict) {
+    using Operation = RaftDbStateMachine::TwoPhaseCommitBatchOperation;
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    const auto first_command =
+        RaftDbStateMachine::encodeTwoPhaseCommitBatchCommand(
+            "coordinator-a", "transaction-a", 123,
+            {{Operation::Type::PUT, "users", "alice", R"({"name":"first"})"}});
+    const auto first =
+        machine_->applyCommittedEntry(LogEntry{1, 1, first_command});
+    ASSERT_EQ(first.status, RaftDbStateMachine::Status::APPLIED) << first.error;
+    const auto original_entity = storage_->get(entityKey("users", "alice"));
+    ASSERT_TRUE(original_entity.has_value());
+
+    const auto conflicting_command =
+        RaftDbStateMachine::encodeTwoPhaseCommitBatchCommand(
+            "coordinator-a", "transaction-b", 123,
+            {{Operation::Type::PUT, "users", "alice", R"({"name":"second"})"}});
+    const auto conflicting =
+        machine_->applyCommittedEntry(LogEntry{1, 2, conflicting_command});
+    EXPECT_EQ(conflicting.status, RaftDbStateMachine::Status::REJECTED);
+    EXPECT_EQ(storage_->get(entityKey("users", "alice")), original_entity);
+    const auto watermark = machine_->getAppliedWatermark();
+    ASSERT_TRUE(watermark.watermark.has_value());
+    EXPECT_EQ(watermark.watermark->index, 1);
+
+    themis::MVCCStore mvcc_store(storage_);
+    auto mvcc_read = storage_->beginTransaction();
+    ASSERT_TRUE(mvcc_read);
+    const auto timestamp = themis::HLCTimestamp::fromUnixNanoseconds(123);
+    const auto first_identity_version = std::string(R"({"name":"first"})");
+    const std::vector<uint8_t> expected_first(
+        first_identity_version.begin(), first_identity_version.end());
+    EXPECT_EQ(
+        mvcc_store.getVersionInTxn(
+            *mvcc_read, entityKey("users", "alice"), timestamp,
+            {"coordinator-a", "transaction-a"}),
+        std::optional<std::vector<uint8_t>>(expected_first));
+    EXPECT_FALSE(mvcc_store.getVersionInTxn(
+        *mvcc_read, entityKey("users", "alice"), timestamp,
+        {"coordinator-a", "transaction-b"}).has_value());
+    mvcc_read->rollback();
+}
+
 TEST_F(RaftDbStateMachineTest, TwoPhaseCommitBatchValidationIsStrict) {
     using Operation = RaftDbStateMachine::TwoPhaseCommitBatchOperation;
     ASSERT_EQ(machine_->initializeEmptyDatabase().status,
@@ -1352,6 +1473,16 @@ TEST_F(RaftDbStateMachineTest, TwoPhaseCommitBatchValidationIsStrict) {
             "coordinator-a", "transaction-a", 1,
             {{Operation::Type::ERASE, "users", "alice", {}},
              {Operation::Type::ERASE, "users", "alice", {}}}),
+        std::invalid_argument);
+    EXPECT_THROW(
+        (void)RaftDbStateMachine::encodeTwoPhaseCommitBatchCommand(
+            "coordinator-a", "transaction-a", 1,
+            {{Operation::Type::ERASE, "users:alias", "alice", {}}}),
+        std::invalid_argument);
+    EXPECT_THROW(
+        (void)RaftDbStateMachine::encodeTwoPhaseCommitBatchCommand(
+            "coordinator-a", "transaction-a", 1,
+            {{Operation::Type::ERASE, "users", "alice:alias", {}}}),
         std::invalid_argument);
     std::vector<Operation> too_many;
     too_many.reserve(
@@ -2682,6 +2813,68 @@ TEST_F(RaftDbStateMachineTest, ManagerRejectsStateMachineForDifferentGroupBefore
     ASSERT_EQ(watermark.status, RaftDbStateMachine::Status::READY);
     ASSERT_TRUE(watermark.watermark.has_value());
     EXPECT_EQ(watermark.watermark->index, 0);
+}
+
+TEST_F(RaftDbStateMachineTest, ManagerRejectsSharedRocksDbWrapperAcrossGroups) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+
+    themis::RocksDBWrapper::Config seed_config;
+    seed_config.db_path = (database_directory_ / "group-b-seed-db").string();
+    auto seed_storage =
+        std::make_shared<themis::RocksDBWrapper>(seed_config);
+    ASSERT_TRUE(seed_storage->open());
+    auto seed_index =
+        std::make_shared<themis::SecondaryIndexManager>(*seed_storage);
+    auto seed_machine = std::make_shared<RaftDbStateMachine>(
+        seed_storage, seed_index,
+        RaftDbStateMachine::Config{"group-b", "generation-b"});
+    ASSERT_EQ(seed_machine->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+
+    const auto seeded_contents = contents(*seed_storage);
+    const auto group_b_watermark = std::find_if(
+        seeded_contents.begin(), seeded_contents.end(),
+        [](const auto& entry) {
+            return entry.first.starts_with("themisdb.raft.db.applied.v1:");
+        });
+    ASSERT_NE(group_b_watermark, seeded_contents.end());
+    ASSERT_TRUE(storage_->put(group_b_watermark->first, group_b_watermark->second));
+
+    auto group_b_machine = std::make_shared<RaftDbStateMachine>(
+        storage_, secondary_index_,
+        RaftDbStateMachine::Config{"group-b", "generation-b"});
+    const auto group_b_state = group_b_machine->getAppliedWatermark();
+    ASSERT_EQ(group_b_state.status, RaftDbStateMachine::Status::READY)
+        << group_b_state.error;
+    ASSERT_TRUE(group_b_state.watermark.has_value());
+    EXPECT_EQ(group_b_state.watermark->index, 0);
+
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path =
+        (database_directory_ / "shared-wrapper-owner-guard.wal").string();
+    config.raft_db_state_machine_resolver =
+        [group_a = machine_, group_b_machine](const std::string& shard_id) {
+            if (shard_id == "group-a") {
+                return group_a;
+            }
+            if (shard_id == "group-b") {
+                return group_b_machine;
+            }
+            return std::shared_ptr<RaftDbStateMachine>{};
+        };
+    RaftShardManager manager(config);
+
+    ASSERT_TRUE(manager.initializeShard("group-a", {"node-a"}));
+    EXPECT_FALSE(manager.initializeShard("group-b", {"node-a"}));
+    EXPECT_EQ(manager.getRaftInstance("group-b"), nullptr);
+    const auto unchanged_group_b_state = group_b_machine->getAppliedWatermark();
+    ASSERT_EQ(unchanged_group_b_state.status, RaftDbStateMachine::Status::READY);
+    ASSERT_TRUE(unchanged_group_b_state.watermark.has_value());
+    EXPECT_EQ(unchanged_group_b_state.watermark->index, 0);
 }
 
 TEST_F(RaftDbStateMachineTest, FollowerApplyFailureRequiresStartupReplayBeforeAck) {

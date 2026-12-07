@@ -2281,6 +2281,83 @@ TEST(TwoPhaseCommitParticipantWalTimestampTest,
 }
 
 TEST(TwoPhaseCommitParticipantWalTimestampTest,
+     SharedOwnerPoisonBlocksCachedReadsAcrossConsumers) {
+#if !defined(THEMIS_TEST_BUILD)
+    GTEST_SKIP() << "requires a test-isolated WALManager fault-injection build";
+#endif
+    TemporaryWal directory;
+    WALManagerSharedConfig shared_config;
+    shared_config.wal_directory = directory.path();
+    shared_config.sync_on_write = true;
+    shared_config.streams = {
+        {"participant/a", std::string(kParticipant2PCSharedWALCodec), "shard-a"},
+        {"participant/b", std::string(kParticipant2PCSharedWALCodec), "shard-b"}
+    };
+
+    {
+        auto owner_result = WALManagerSharedOwner::open(shared_config);
+        ASSERT_TRUE(owner_result) << owner_result.error().context();
+        auto owner = std::move(*owner_result);
+
+        WALManagerConfig manager_a_config;
+        manager_a_config.shared_owner = owner;
+        manager_a_config.shared_stream_id = "participant/a";
+        manager_a_config.shared_shard_id = "shard-a";
+        manager_a_config.shared_codec_id =
+            std::string(kParticipant2PCSharedWALCodec);
+        WALManager manager_a(
+            manager_a_config, WALTypeDomain::PARTICIPANT_2PC);
+
+        WALManagerConfig manager_b_config;
+        manager_b_config.shared_owner = owner;
+        manager_b_config.shared_stream_id = "participant/b";
+        manager_b_config.shared_shard_id = "shard-b";
+        manager_b_config.shared_codec_id =
+            std::string(kParticipant2PCSharedWALCodec);
+        WALManager manager_b(
+            manager_b_config, WALTypeDomain::PARTICIPANT_2PC);
+
+        WALEntry cached_entry;
+        cached_entry.type = WALEntryType::COMMIT_TX;
+        cached_entry.transaction_id = "cached-before-owner-poison";
+        cached_entry.data = nlohmann::json::object();
+        ASSERT_EQ(manager_b.append(cached_entry), LSN(1, 2));
+        ASSERT_EQ(manager_b.readRange(LSN(1, 2)).size(), 1u);
+
+        WALEntry uncertain_entry;
+        uncertain_entry.type = WALEntryType::COMMIT_TX;
+        uncertain_entry.transaction_id = "owner-poison";
+        uncertain_entry.data = nlohmann::json::object();
+        {
+            ScopedEnvironmentVariable fault(
+                "THEMIS_TEST_WAL_THROW_AFTER_SHARED_APPEND_ONCE", "1");
+            EXPECT_THROW(manager_a.append(uncertain_entry), std::runtime_error);
+        }
+
+        EXPECT_EQ(owner->lastSequence(), 3u);
+        EXPECT_FALSE(manager_b.hasCompleteRecoveryReplay());
+        EXPECT_THROW(
+            manager_b.readRange(LSN(1, 2)), std::runtime_error);
+        EXPECT_THROW(manager_b.read(LSN(1, 2)), std::runtime_error);
+    }
+
+    auto reopened_result = WALManagerSharedOwner::open(shared_config);
+    ASSERT_TRUE(reopened_result) << reopened_result.error().context();
+    auto reopened_owner = std::move(*reopened_result);
+    WALManagerConfig recovered_config;
+    recovered_config.shared_owner = reopened_owner;
+    recovered_config.shared_stream_id = "participant/b";
+    recovered_config.shared_shard_id = "shard-b";
+    recovered_config.shared_codec_id =
+        std::string(kParticipant2PCSharedWALCodec);
+    WALManager recovered_manager(
+        recovered_config, WALTypeDomain::PARTICIPANT_2PC);
+    const auto recovered = recovered_manager.read(LSN(1, 2));
+    ASSERT_TRUE(recovered.has_value());
+    EXPECT_EQ(recovered->transaction_id, "cached-before-owner-poison");
+}
+
+TEST(TwoPhaseCommitParticipantWalTimestampTest,
      ManagerPublicationExceptionPoisonsSharedOwner) {
 #if !defined(THEMIS_TEST_BUILD)
     GTEST_SKIP() << "requires a test-isolated WALManager fault-injection build";
@@ -2315,7 +2392,7 @@ TEST(TwoPhaseCommitParticipantWalTimestampTest,
             "THEMIS_TEST_WAL_THROW_AFTER_SHARED_MANAGER_APPEND_ONCE", "1");
         EXPECT_THROW(manager.append(entry), std::runtime_error);
         EXPECT_EQ(owner->lastSequence(), 2u);
-        EXPECT_FALSE(manager.read(LSN(1, 2)).has_value());
+        EXPECT_THROW(manager.read(LSN(1, 2)), std::runtime_error);
         EXPECT_FALSE(manager.hasCompleteRecoveryReplay());
         EXPECT_THROW(manager.append(entry), std::runtime_error);
         entry.transaction_id = "other-must-not-ack";

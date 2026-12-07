@@ -13,8 +13,9 @@
  *      - `THEMIS_RESULT {success,error,gguf_adapter_path,safetensors_path,
  *         peft_adapter_dir,manifest_path,train_loss,eval_loss,eval_perplexity,
  *         baseline_eval_loss,train_samples,eval_samples,rank_pattern,...}`
- *    The input directory (it contains database-derived training text) is
- *    removed after the run.
+ *    An existing input entry is rejected, never removed. The newly created
+ *    input directory (containing database-derived text) is removed on scope
+ *    exit on a best-effort basis.
  *  - convertSafetensorsToGguf(): runs the same script with `--convert-only`
  *    to convert a safetensors adapter package into a standalone GGUF LoRA
  *    adapter (llama.cpp `convert_lora_to_gguf.py`) and embeds every given
@@ -32,7 +33,12 @@
  * Process handling (POSIX): fork + execvp with an argv vector, the child is
  * placed in its own process group so that cancellation/timeout reaches the
  * converter grandchild as well (SIGTERM, then SIGKILL after a grace period).
- * Windows: CreateProcessW inside a kill-on-close Job object.
+ * Windows: the child is created suspended and resumed only after assignment
+ * to a successfully configured kill-on-close Job object. Setup failure is a
+ * launch failure; there is no uncontained-process fallback. This does not
+ * establish artifact ownership or isolate the child from other host resources.
+ * The host must protect the job directory from other writers, including
+ * replacement during creation and cleanup; path checks are not isolation.
  *
  * Thread safety: the backend holds only immutable configuration; every call
  * is self-contained (own directories, pipes and child process), so
@@ -114,7 +120,7 @@ struct TrainEvalSplit {
  * @brief Outcome of one child-process run (exposed for diagnostics/tests).
  */
 struct SubprocessOutcome {
-    bool launched = false;             ///< false: spawn failed (see launch_error).
+    bool launched = false;             ///< false: launch or lifecycle failed (see launch_error).
     std::string launch_error;
     int exit_code = -1;                ///< Exit status if exited normally, else -1.
     int term_signal = 0;               ///< Terminating signal (POSIX), else 0.
@@ -148,9 +154,16 @@ public:
      *                    line; exceptions thrown by it are swallowed.
      * @param cancel      Polled every 200 ms; when set the child process
      *                    group gets SIGTERM, then SIGKILL after kill_grace.
-     * @return success=true only if the script exited 0, reported success and
-     *         the GGUF and safetensors artifacts exist. raw_report holds the
-     *         full THEMIS_RESULT object (incl. safetensors_path, manifest_path).
+     * @return success=true only if the script exited 0, reported success and the
+     *         GGUF, safetensors and its adapter_config.json sibling are regular
+     *         files resolving within the job output directory. raw_report holds
+     *         the full THEMIS_RESULT object (incl. safetensors_path, manifest_path).
+     * @note Path checks do not protect against concurrent file replacement, hard
+     *       links, or mutations after the check. The host must protect the job
+     *       directory and its files throughout subsequent validation and use.
+     *       This check is not package admission or authorization.
+     *       A pre-existing input entry is rejected. Cleanup is best-effort,
+     *       so the host must handle residual input after I/O errors or crashes.
      */
     [[nodiscard]] TrainingJobResult train(const TrainingJobRequest& request,
                                           const ProgressCallback& on_progress,
@@ -276,6 +289,14 @@ public:
     /**
      * @brief Spawn @p argv without a shell and run the protocol loop.
      * @param on_line Called for every decoded protocol message.
+     * @note Windows requires job-object setup and assignment before execution;
+     *       setup and lifecycle failures are reported in
+     *       SubprocessOutcome::launch_error with launched=false. Only the
+     *       three standard handles are inherited by this child.
+     *       Termination waits are bounded to five seconds; callbacks and OS
+     *       calls themselves are not preempted. Unexpected pipe I/O errors and
+     *       failure to close pipes within the drain window are failures.
+     *       This is process-tree lifecycle control, not a security sandbox.
      */
     [[nodiscard]] static SubprocessOutcome runProtocolProcess(
         const std::vector<std::string>& argv,

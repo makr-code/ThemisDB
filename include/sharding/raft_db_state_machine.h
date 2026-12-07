@@ -17,6 +17,7 @@
 namespace themis {
 class RocksDBWrapper;
 class SecondaryIndexManager;
+class HybridLogicalClock;
 }
 
 namespace themisdb::sharding {
@@ -35,6 +36,9 @@ class RaftShardManager;
  * Versioned entity, owner, and idempotent 2PC batch commands mutate DB state;
  * validated 2PC decision and DomainKey-bound owner read-barrier commands are
  * DB no-ops that advance the watermark. One shard group must own the database.
+ * A 2PC batch also stages identity-bearing primary MVCC versions atomically
+ * with its current entity/index projection, receipt, and watermark. Secondary
+ * index history and timestamp-bounded index reads are not provided.
  * Calls on one instance are serialized; other database writers are not.
  */
 class RaftDbStateMachine {
@@ -70,8 +74,8 @@ public:
         enum class Type { PUT, ERASE }; ///< Supported entity mutation.
 
         Type type = Type::PUT;
-        std::string table; ///< Non-empty relational table, at most 256 bytes.
-        std::string primary_key; ///< Non-empty entity key, at most 256 bytes.
+        std::string table; ///< Non-empty table, at most 256 bytes; excludes ':'.
+        std::string primary_key; ///< Non-empty key, at most 256 bytes; excludes ':'.
         std::string entity_json; ///< JSON object for PUT; must be empty for DELETE.
     };
 
@@ -176,7 +180,8 @@ public:
      *        be non-zero.
      * @return APPLIED on durable success, ALREADY_APPLIED for the exact latest
      *         replay, or a rejection/storage error. The mutation, index updates,
-     *         and watermark are committed in one synchronous-WAL transaction.
+     *         identity-bearing 2PC primary version, receipt, and watermark are
+     *         committed in one synchronous-WAL transaction.
      *         Invalid, foreign-group, and unsupported commands are rejected.
      *         Duplicate JSON fields, unexpected 2PC decision fields, and
      *         oversized 2PC commands fail the shared decision-store validation
@@ -305,14 +310,15 @@ public:
      * @param coordinator_id Non-empty bounded coordinator identity.
      * @param transaction_id Non-empty bounded transaction identity.
      * @param commit_timestamp_ns Positive authoritative COMMIT timestamp.
-     * @param operations Ordered, non-empty batch with distinct table/key targets.
+     * @param operations Ordered, non-empty batch with distinct table/key targets;
+     *        table and key components must not contain ':'.
      * @return Canonical versioned command bytes. The full coordinator,
      *         transaction, timestamp, and operation payload is the idempotency
      *         identity recorded durably on first application.
      * @throws std::invalid_argument for invalid identities, timestamp,
      *         operations, more than kMaxTwoPhaseCommitBatchOperations operations,
-     *         malformed PUT JSON, duplicate mutation targets, or an oversized
-     *         Raft command.
+     *         malformed PUT JSON, invalid key components, duplicate mutation
+     *         targets, or an oversized Raft command.
      * @note Identical canonical payloads at a later committed Raft index skip
      *       entity/index mutation but still advance the Raft DB watermark. A
      *       conflicting timestamp or payload for the same coordinator/transaction
@@ -342,6 +348,7 @@ private:
 
     std::shared_ptr<themis::RocksDBWrapper> storage_;
     std::shared_ptr<themis::SecondaryIndexManager> secondary_index_;
+    std::shared_ptr<themis::HybridLogicalClock> mvcc_clock_;
     Config config_;
     mutable std::mutex mutex_;
 };

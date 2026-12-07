@@ -1,9 +1,9 @@
 # Distributed Tensor Test Evidence Collection
 
-**Last Updated:** 2026-12-06
+**Last Updated:** 2026-12-07
 **Source level:** Level 1 — module implementation
 **SOT domain:** build-test
-**Canonical references:** `tests/CMakeLists.txt`, `tests/tensor/CMakeLists.txt`, `tests/tensor/test_adapter_repository_snapshot.cpp`, `tests/distributed_tensor/CMakeLists.txt`, `tests/epic3_distributed_tensor/CMakeLists.txt`, `tests/integration/CMakeLists.txt`, `tests/sharding/CMakeLists.txt`, `tests/sharding/test_shard_transfer_grpc.cpp`, `benchmarks/CMakeLists.txt`, `benchmarks/epic3_distributed_tensor/CMakeLists.txt`
+**Canonical references:** `tests/CMakeLists.txt`, `tests/tensor/CMakeLists.txt`, `tests/tensor/test_adapter_repository_snapshot.cpp`, `tests/distributed_tensor/CMakeLists.txt`, `tests/epic3_distributed_tensor/CMakeLists.txt`, `tests/integration/CMakeLists.txt`, `tests/sharding/CMakeLists.txt`, `tests/sharding/test_shard_transfer_store.cpp`, `tests/sharding/test_shard_transfer_grpc.cpp`, `benchmarks/CMakeLists.txt`, `benchmarks/epic3_distributed_tensor/CMakeLists.txt`
 **Related:** Issue #7341
 
 <!--
@@ -129,6 +129,55 @@ production-profile, graceful-shutdown, power-loss, or RPC-client evidence.
 Trusted discovery, freshness/invalidation, continuous updates, benchmarks, and
 soak coverage remain open.
 
+## Startup snapshot under source mutation (2026-12-07)
+
+The host now calls the same internal startup functions exercised by
+`ShardFragmentGrpc.StartupProjectionUsesAtomicTenantSnapshotDuringMutations`.
+The fixture runs a real RocksDB writer committing complete generations of a
+query and 32 peers while startup loads one tenant snapshot, builds the
+graph and publishes. Another 512 stable adapters lengthen the real snapshot
+read. The test checks the returned train markers and compares each persisted
+fragment byte-for-byte with
+independently constructed complete old/new projections; cross-generation
+query/peer combinations produce distinct reference bytes. It also checks all
+544 decoded candidate keys and a foreign tenant record. At least two writer
+counter advances must occur during one snapshot-loading call. This is a
+function-level startup fixture, not a configured host-process or RPC test.
+
+Linux/WSL, GCC 13.3, modular Debug/diagnostic, gRPC enabled, LLM and HTTP
+disabled, existing source/build mirrors:
+
+- `cmake --build /mnt/f/themis-e2e-tensor-modular-20261206 --target test_shard_transfer_grpc --parallel 2`:
+  CMake regeneration stalled on filesystem I/O and was stopped; no CMake
+  build or new CTest registration was verified.
+- `ctest --test-dir /mnt/f/themis-e2e-tensor-modular-20261206 -R '^TensorStartupSnapshotTests$' --no-tests=error --output-on-failure`:
+  failed before test selection with a maximum recursion-depth error in
+  `module_erasure_test_erasure_coding_backend_focused[1]_include.cmake`.
+  The interrupted build tree requires successful CMake regeneration before
+  further CTest use.
+- The existing Ninja compile and link rules were executed manually on an
+  in-memory translation unit containing the unchanged fixture and new test
+  from `test_shard_transfer_grpc.cpp`, with the real startup header and
+  previously built module libraries. This compile/link passed. A direct
+  compile of the entire current test source against the older mirror failed
+  because unrelated current MVCC APIs are absent from that mirror.
+- From `/mnt/f/themis-e2e-tensor-modular-20261206`:
+  `bin/tests_by_module/sharding/Debug/test_shard_transfer_grpc --gtest_filter=ShardFragmentGrpc.StartupProjectionUsesAtomicTenantSnapshotDuringMutations --gtest_repeat=5`
+  passed 5/5 iterations. The manually linked binary contains only this
+  excerpt, not the complete gRPC test suite; rebuild the normal target before
+  using that build tree for other tests.
+- Earlier 16- and 128-read versions with only 32 peers failed the overlap
+  assertion in 3/5 and 1/5 iterations respectively; the final fixture uses
+  the 512 additional real records to increase the overlap window. Scheduling
+  remains nondeterministic and can still fail if no overlap is observed.
+- The generated Ninja compile rule for `src/main_server.cpp` passed separately.
+  The host was not linked or launched for this change.
+
+The fixture does not test host configuration/authorization, listener startup,
+production-profile execution, continuous refresh, crash/power-loss recovery,
+or multi-node behavior. The source ID remains an operator label, not a revision
+guarantee.
+
 ## Focused Linux gRPC validation evidence (2026-12-06)
 
 - Environment: Linux/WSL Debug build tree
@@ -186,6 +235,58 @@ soak coverage remain open.
   snapshot regression in this modular Windows configuration. It does not
   validate the Linux gRPC target's CMake linkage, the monolithic core source
   list, the distributed-tensor/EPIC 3 suites, or production startup.
+
+## Startup snapshot and source-mutation validation (2026-12-07)
+
+- `src/main_server.cpp` now uses `detail::loadStartupAdaptersSnapshot()` and
+  `detail::publishStartupProjection()` to keep startup graph construction tied
+  to exactly one tenant snapshot.
+- The Linux gRPC fixture
+  `ShardFragmentGrpc.StartupProjectionUsesAtomicTenantSnapshotDuringMutations`
+  ran five repeated iterations. All 5/5 passed while 33 tenant adapter keys
+  were mutated concurrently; 512 stable adapters and one foreign-tenant adapter
+  covered tenant isolation and mixed-generation rejection.
+- A fresh Windows serial build of `themis_server --parallel 1` passed and linked
+  the startup helper. This is compile/link evidence for the configured host
+  path, not a running production-profile host process.
+- Remaining E2E gaps: live configured host startup under source mutation,
+  production profile startup, power-loss durability, multi-node recovery,
+  and release/benchmark sign-off.
+
+## Focused Windows write-policy and commit-fault validation (2026-12-07)
+
+- `RocksDBWrapper::Config::write_policy` now defaults to `WriteCommitted`.
+  This removes the default startup/publication path from the previously
+  observed `WriteUnprepared` debug `PreparedHeap` assertion case.
+- `ShardArtifactFragmentStore::putBatch()` now calls
+  `TransactionWrapper::rollbackWithStatus()` after a commit failure instead of
+  discarding the rollback result. The public `StorageError` contract remains
+  indeterminate and requires reconciliation by immutable artifact ID.
+- A default-policy WAL `Sync()` fault direct run passed:
+
+  ```powershell
+  test_shard_transfer_store.exe --gtest_filter=ShardArtifactFragmentStoreTest.CommitSyncFailureRecoversAtomicPublicationAndAllowsRetry
+  ```
+
+  Result: 1/1 GoogleTest passed. The injected fault reached the batch commit,
+  RocksDB was reopened, and the retry either found the complete batch unchanged
+  or stored the complete batch.
+- The snapshot CTest also passed 1/1:
+
+  ```powershell
+  ctest --test-dir build-msvc-windows-debug -C Debug -R '^test_adapter_repository_snapshot_tensor_FocusedTests$' --output-on-failure
+  ```
+
+  Result: passed, 1/1 CTest test.
+- The complete `ShardTransferStoreTests` CTest passed 12/15 cases. Three
+  teardown cases in Windows reported "The process cannot access the file
+  because it is being used by another process"; all seven fragment-store cases,
+  including the commit-sync fault, passed. This cleanup issue is not evidence
+  of a storage commit failure.
+- This verifies the default-policy fault path and snapshot components only.
+  Configured host startup during concurrent source mutation, production
+  profile startup, power-loss durability, multi-node recovery, and benchmark
+  acceptance remain open.
 
 ## Focused Windows mTLS host E2E validation (2026-12-06)
 
@@ -431,6 +532,123 @@ soak coverage remain open.
   validate the monolithic source list, production-profile behavior, or
   reproducible-build metadata.
 
+## Automated startup publication and listener-bind failure regression (2026-12-07)
+
+- The existing `ShardFragmentGrpc.StoredProjectionFlowsThroughMtlsAndManifestBoundPlanner`
+  fixture now holds an OS-assigned loopback port open while starting ShardRPC.
+  The test requires the listener start to fail with the address already in use
+  after a valid projection has been published.
+- It then releases the port, destroys the failed server/publisher/store,
+closes and reopens RocksDB, and verifies the committed manifest, exact
+payload bytes, and payload SHA-256 are retained before starting the listener
+successfully on the same endpoint. This proves clean-reopen retention after
+listener startup failure; it is not power-loss evidence or a production
+host-process run.
+- Build command:
+
+  ```sh
+  cmake --build /mnt/f/themis-e2e-tensor-modular-20261206 \
+    --target test_shard_transfer_grpc --parallel 12
+  ```
+
+  Result: passed in the existing modular Debug/diagnostic mirror.
+- Focused runtime command:
+
+  ```sh
+  ./bin/tests_by_module/sharding/Debug/test_shard_transfer_grpc \
+    --gtest_filter=ShardFragmentGrpc.StoredProjectionFlowsThroughMtlsAndManifestBoundPlanner
+  ```
+
+  Result: passed, 1/1 GoogleTest case; gRPC reported the expected `Address
+  already in use` while the test asserted the listener-start failure.
+- Registered CTest command:
+
+  ```sh
+  THEMIS_CTEST_STRICT_EVIDENCE=1 THEMIS_CTEST_EMIT_TEST_OUTPUT=1 \
+    ctest --test-dir /mnt/f/themis-e2e-tensor-modular-20261206 \
+    -R '^ShardTransferGrpcTests$' --output-on-failure --no-tests=error
+  ```
+
+  Result: passed, 1/1 CTest test in 37.17 seconds after the exact-byte and
+  digest assertions were added.
+
+## Durable publication commit-sync fault and retry recovery (2026-12-07)
+
+- The fragment-store test injects one `WritableFile::Sync()` error through the
+  existing RocksDB `Env` configuration seam while `putBatch()` commits payload,
+  manifest, and catalog records in one durable transaction.
+- `putBatch()` returns `StorageError`. After clean close/reopen, the test checks
+  that all three records are present or all are absent; retrying the same
+  immutable IDs returns `Unchanged` or `Stored` according to the recovered
+  state. This records commit-outcome ambiguity without accepting a partial
+  publication.
+- The test uses the supported `WriteCommitted` transaction policy. Injecting
+  the same sync failure with the default `WriteUnprepared` policy triggers a
+  RocksDB `PreparedHeap` debug assertion, so default-policy commit-error
+  recovery is still unverified.
+- Build command:
+
+  ```sh
+  cmake --build /mnt/f/themis-e2e-tensor-modular-20261206 \
+    --target test_shard_transfer_store --parallel 12
+  ```
+
+  Result: passed in the existing modular Debug/diagnostic mirror.
+- Focused runtime command:
+
+  ```sh
+  ./bin/tests_by_module/sharding/Debug/test_shard_transfer_store \
+    --gtest_filter=ShardArtifactFragmentStoreTest.CommitSyncFailureRecoversAtomicPublicationAndAllowsRetry
+  ```
+
+  Result: passed, 1/1 GoogleTest case.
+- Registered CTest command:
+
+  ```sh
+  THEMIS_CTEST_STRICT_EVIDENCE=1 THEMIS_CTEST_EMIT_TEST_OUTPUT=1 \
+    ctest --test-dir /mnt/f/themis-e2e-tensor-modular-20261206 \
+    -R '^ShardTransferStoreTests$' --output-on-failure --no-tests=error
+  ```
+
+  Result: passed, 1/1 CTest test in 10.16 seconds.
+
+## Post-commit process-exit recovery (2026-12-07)
+
+The Linux-only `TensorFragmentProcessRecoveryTests` registration selects
+`ShardArtifactFragmentProcessRecovery.CommittedBatchSurvivesImmediateExit`.
+A freshly exec'd child opens RocksDB with the configured default write policy,
+commits the payload, manifest fragment and catalog record in one `putBatch()`,
+then calls `_exit(77)` without closing or destructing the store or database.
+The parent checks that exit code, reopens RocksDB, compares all three records
+byte-for-byte, verifies catalog discovery and timestamp, and retries the same
+batch expecting `Unchanged`. This covers recovery after a successful commit,
+not crashes during commit.
+
+Linux WSL, GCC 13.3, modular Debug/diagnostic mirror
+`/mnt/f/themis-e2e-tensor-modular-20261206`:
+
+- `cmake --build . --target test_shard_transfer_store --parallel 2` was stopped
+  during CMake regeneration after over three minutes of filesystem I/O; no
+  regenerated CTest registration or completed CMake build is claimed.
+- The existing Ninja compile and link commands were executed directly against
+  the updated mirror; both passed:
+
+  ```sh
+  ninja -t commands test_shard_transfer_store | grep '^/usr/bin/c++ .* -c .*test_shard_transfer_store.cpp$' | sh
+  ninja -t commands test_shard_transfer_store | grep '^: && /usr/bin/c++ .*test_shard_transfer_store.cpp.o -o bin/tests_by_module/sharding/Debug/test_shard_transfer_store ' | sh
+  ```
+
+  The mirrored fragment-store and RocksDB wrapper sources and headers match
+  the workspace. This uses previously built module libraries.
+- `bin/tests_by_module/sharding/Debug/test_shard_transfer_store
+  --gtest_filter=ShardArtifactFragmentProcessRecovery.CommittedBatchSurvivesImmediateExit`
+  passed 1/1 in 887 ms from that build directory.
+
+This is process-exit recovery evidence on the test filesystem, not proof of
+production-profile behavior, storage-media power-loss durability, or
+multi-node recovery. The registration itself remains unverified until
+successful CMake regeneration and CTest execution.
+
 ## Validation attempt (2026-10-31)
 
 - Configure command: `cmake -S . -B /tmp/themis-distributed-tensor-build
@@ -459,16 +677,15 @@ soak coverage remain open.
   production sign-off are recorded here.
 - The configured sources do not, on their own, establish coverage adequacy for
   every production integration path.
-- The fragment store now rejects byte-different auxiliary records for both
-  `RequireIdentical` and `CreateIfAbsentWithNewFragment` modes. The
-  catalog-timestamp replay regression asserts `Conflict` and that an immediate
-  replay with the original bytes remains `Unchanged`. On 2026-12-06, the
-  modular Linux mirrored-source build of `test_shard_transfer_store` passed and
-  strict CTest selection passed `ShardTransferStoreTests` 1/1.
-- On 2026-12-06, the modular Linux mirror built
-  `module_tensor_test_adapter_repository_snapshot_focused` and strict CTest
-  passed `test_adapter_repository_snapshot_tensor_FocusedTests` 1/1. The
-  target exercises concurrent atomic adapter updates and snapshot reads,
+- The catalog timestamp replay regression confirms that
+  `CreateIfAbsentWithNewFragment` retains the first timestamp when the same
+  fragment is retried with a later timestamp, and the original timestamp is
+  still observable within its age bound. On 2026-12-06, the modular Linux
+  mirrored-source build of `test_shard_transfer_store` passed and strict CTest
+  selection passed `ShardTransferStoreTests` 1/1.
+- On 2026-12-07, the modular Linux mirror reran strict CTest and passed
+  `test_adapter_repository_snapshot_tensor_FocusedTests` 1/1 in 10.36 seconds.
+  The target exercises concurrent atomic adapter updates and snapshot reads,
   including tenant isolation and reopen/persisted snapshot behavior. It
   proves snapshot consistency, not configured host startup under concurrent
   mutation or power-loss durability.

@@ -1539,6 +1539,10 @@ std::optional<WALEntry> WALManager::read(const LSN& lsn) {
 std::vector<WALEntry> WALManager::readRange(const LSN& start_lsn,
                                             const std::optional<LSN>& end_lsn) {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (config_.shared_owner && !config_.shared_owner->healthy()) {
+        throw std::runtime_error(
+            "shared WAL owner is unhealthy; cached reads require strict reopen");
+    }
 
     std::vector<WALEntry> result = {};
     result.reserve(entries_.size());

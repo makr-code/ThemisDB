@@ -242,7 +242,7 @@ public:
             WritePrepared,
             WriteUnprepared
         };
-        WritePolicy write_policy = WritePolicy::WriteUnprepared;  // v1.3.0: Use WriteUnprepared for safe Snapshot Isolation + skip_prepare compatibility
+        WritePolicy write_policy = WritePolicy::WriteCommitted;  // Conservative default: commit/rollback behavior is verified under sync faults
         bool two_write_queues = true;           // Enable dual write queues (prepare/commit) - reduces lock contention
         uint64_t wp_commit_cache_bits = 23;     // 2^23 ~= 8M commit cache entries
 

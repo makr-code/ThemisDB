@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-06"
-Last Updated: "2026-12-05"
+Last Updated: "2026-12-07"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -15,7 +15,7 @@ Human_Author: "ThemisDB Team"
 # Analytics Module Roadmap
 
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] issue  [P] PR  [?] blocked  [!] unclear -->
-<!-- Status: current | validated: 2026-12-02 -->
+<!-- Status: current | validated: 2026-12-07 -->
 <!-- Links: README.md · ARCHITECTURE.md · FUTURE_ENHANCEMENTS.md -->
 
 ## Current Status
@@ -219,17 +219,23 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   `Running -> Completed|Failed|Cancelled`; terminal states cannot transition.
   Dataset revision references are accepted only from a trusted internal caller.
   No authoritative dataset-revision provider exists, so the reference is not
-  verified lineage, and HTTP run creation remains unwired. The focused source
+  verified lineage, and HTTP run creation remains unwired. The additive
+  MVCC-v2 identity primitive is not that provider: it records per-key versions,
+  while the training snapshot reader still selects from the legacy namespace;
+  ordinary write paths and collection-wide history completeness are not
+  covered. Its 2PC contract remains a proposal under review, not production
+  authority. See the [storage roadmap](../storage/ROADMAP.md#in-progress) and
+  [commit-version ADR](../../audit/ADR_2PC_MVCC_COMMIT_VERSION.md). The focused source
   tests cover allowed/denied transitions, stale-status CAS, tenant isolation,
   BaseEntity fields and RocksDB restart. The store now also provides bounded,
   key-ordered tenant-scoped run listing; focused tests cover pagination,
   cross-tenant cursor rejection and all-or-nothing corruption results. The
   authenticated server now exposes a bounded, read-only tenant-scoped list route;
-  HTTP run creation remains unwired. The focused target builds in the existing
-  `build-msvc-windows-debug` directory, but CMake Tools has not produced a
-  current CTest result.
-  The Developer LLM Wiki has no curated Analytics module page; this remains a
-  documentation-sync gap and is not evidence of runtime integration.
+  HTTP run creation remains unwired. Focused build/test evidence is recorded
+  below.
+  The curated [Analytics Developer LLM Wiki page](../../ai_context/developer_llm_wiki/ANALYTICS.md)
+  summarizes source-backed boundaries and evidence limits; it is operational
+  context, not evidence that the remaining runtime integrations are complete.
   Authoritative dataset lineage,
   model-format validation beyond the linear-regression, logistic-regression,
   decision-tree, random-forest, gradient-boosting and KNN serializers,
@@ -245,9 +251,23 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   generated labels may overlap raw names because polynomial columns are
   positional. Other AutoML callers remain unchanged. Focused source tests
   cover schema differences between versions, polynomial names, duplicates,
-  input/output overflow and database reopen. The focused CMake Tools build
-  returned `-1` without output and the CTest invocation stopped before
-  test execution; these source tests are not execution evidence. Feature
+  input/output overflow and database reopen. On 2026-12-07, the combined CMake
+  Tools build of `module_analytics_test_automl_focused`,
+  `module_aql_test_aql_automl_predict_focused`,
+  `module_server_test_aql_automl_inference_focused`,
+  `module_server_test_model_artifact_api_handler_focused` and
+  `module_server_test_api_integration_focused` completed with result code `0`
+  in the existing `build-msvc-windows-debug` directory. CTest did not reach
+  execution for `test_automl_AnalyticsFocusedTests`,
+  `test_aql_automl_predict_AqlFocusedTests`,
+  `test_aql_automl_inference_server_FocusedTests`,
+  `test_model_artifact_api_handler_server_FocusedTests` or
+  `test_api_integration_server_FocusedTests`: the first invocation failed to
+  read a CMake File API target reply for
+  `module_graph_test_entity_type_constraints_focused`; subsequent invocations
+  returned a build error. CMake Tools diagnostics were empty and no test
+  failure details were recorded. The source tests and live HTTP ingress
+  therefore remain unverified; build success is not test evidence. Feature
   meaning and provenance still require independent evidence.
   A bounded HTTP adapter now
   exposes list/read/immutable-put/tombstone at `/api/v1/ml/artifacts`. It
@@ -806,4 +826,4 @@ roadmap; compatibility shims or fallback behavior require explicit approval.
 - **Security boundary:** module operations documentation places Flight authentication at the owning server boundary; this roadmap requires evidence from that integration, not an assumption that the analytics module itself authenticates clients.
 - **Compatibility:** current distributed aggregate comments include approximations and response-order behavior. Exact behavior, error budgets, and any breaking change require product/API-owner review and v3 migration planning.
 - **Trust lifecycle:** checksums detect content changes but do not establish publisher identity. Signature verification requires a maintained trust root, revocation/rotation policy, and operational ownership.
-- **Wiki freshness:** the Developer LLM Wiki status is generated 2026-11-02 and its curated module list does not include analytics. Use this canonical module roadmap, code, tests, and manifests until a curated analytics context is added and refreshed.
+- **Wiki freshness:** the Developer LLM Wiki status is generated 2026-12-07 and now links the curated [Analytics context](../../ai_context/developer_llm_wiki/ANALYTICS.md). Treat that page as operational synthesis only; this roadmap, source, tests, and manifests remain canonical for module status and runtime evidence.

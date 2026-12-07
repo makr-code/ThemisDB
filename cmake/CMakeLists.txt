@@ -5293,8 +5293,10 @@ if(THEMIS_ENABLE_LLM)
         
         # LoRA Adapter Framework (Issue #319) - RE-ENABLED WITH FIXED APIs
         ../src/llm/lora_framework/lora_orchestrator.cpp       # LoRA CRUD orchestrator
+        ../src/llm/lora_framework/peft_subprocess_backend.cpp # PEFT subprocess training backend
         ../src/llm/lora_framework/adapter_manifest_command.cpp # Strict Raft manifest command codec
         ../src/llm/lora_framework/adapter_blob_store.cpp       # File-backed local adapter CAS
+        ../src/llm/lora_framework/adapter_artifact_preparation.cpp # Local CAS manifest descriptors
         ../src/llm/lora_framework/adapter_merkle.cpp           # Streaming 1 MiB SHA-256 Merkle utility
         ../src/llm/lora_framework/training_snapshot.cpp       # MVCC training-data snapshot + Merkle fingerprint (WP H)
         ../src/llm/lora_framework/adapter_provenance.cpp      # Adapter metadata canonicalisation/signing/verification (WP H)
@@ -6370,6 +6372,12 @@ if(THEMIS_BUILD_MODULAR AND TARGET test_shard_transfer_grpc AND
         themis_distributed_tensor_shard_rpc_adapter)
     target_compile_definitions(test_shard_transfer_grpc PRIVATE
         THEMIS_TEST_HAS_DISTRIBUTED_TENSOR_RPC_ADAPTER=1)
+    if(NOT TEST TensorStartupSnapshotTests)
+        themis_register_module_focused_test(MODULE sharding NAME TensorStartupSnapshotTests
+            TARGET test_shard_transfer_grpc TIER integration TIMEOUT 90
+            ARGS --gtest_filter=ShardFragmentGrpc.StartupProjectionUsesAtomicTenantSnapshotDuringMutations
+            LABELS distributed_tensor snapshot)
+    endif()
     if(TARGET themis_query AND TARGET themis_llm)
         target_link_libraries(test_shard_transfer_grpc PRIVATE themis_query themis_llm)
         if(TARGET themis_llm_ext)

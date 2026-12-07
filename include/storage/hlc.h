@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cstdint>
 #include <atomic>
+#include <stdexcept>
 #include <string>
 
 namespace themis {
@@ -47,6 +48,7 @@ struct HLCTimestamp {
     static constexpr uint32_t LOGICAL_BITS = 20;
     static constexpr uint64_t LOGICAL_MASK = (1ULL << LOGICAL_BITS) - 1;
     static constexpr uint64_t MAX_LOGICAL  = LOGICAL_MASK;
+    static constexpr uint64_t MAX_PHYSICAL_MS = (1ULL << 44) - 1;
 
     HLCTimestamp() = default;
     explicit HLCTimestamp(uint64_t v) : value(v) {
@@ -82,6 +84,30 @@ struct HLCTimestamp {
         t.wall_clock_ms = physical_ms;
         t.logical_clock = logical_counter;
         return t;
+    }
+
+    /**
+     * @brief Convert a positive Unix nanosecond timestamp to the exact HLC layout.
+     * @param unix_time_ns Positive signed nanoseconds since the Unix epoch.
+     * @return HLC with physical milliseconds equal to `ns / 1,000,000` and
+     *         logical counter equal to `ns % 1,000,000`.
+     * @throws std::invalid_argument if the value is non-positive or its
+     *         physical component cannot be represented by the 44-bit HLC field.
+     * @note This preserves the integer timestamp; it does not make it unique
+     *       or establish a stable source identity.
+     */
+    [[nodiscard]] static HLCTimestamp fromUnixNanoseconds(int64_t unix_time_ns) {
+        if (unix_time_ns <= 0) {
+            throw std::invalid_argument("HLC nanosecond timestamp must be positive");
+        }
+        constexpr uint64_t kNanosecondsPerMillisecond = 1'000'000;
+        const auto timestamp = static_cast<uint64_t>(unix_time_ns);
+        const auto physical_ms = timestamp / kNanosecondsPerMillisecond;
+        const auto logical = timestamp % kNanosecondsPerMillisecond;
+        if (physical_ms > MAX_PHYSICAL_MS || logical > MAX_LOGICAL) {
+            throw std::invalid_argument("HLC nanosecond timestamp is outside the representable range");
+        }
+        return from(physical_ms, static_cast<uint32_t>(logical));
     }
 
     bool operator<(const HLCTimestamp& o)  const { return value <  o.value; }

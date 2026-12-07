@@ -25,6 +25,14 @@ endif()
 themis_register_module_focused_test(MODULE sharding NAME ShardTransferStoreTests
     TARGET test_shard_transfer_store TIER unit TIMEOUT 60 LABELS DIS-03 transport)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    themis_register_module_focused_test(
+        MODULE sharding NAME TensorFragmentProcessRecoveryTests
+        TARGET test_shard_transfer_store TIER integration TIMEOUT 60
+        ARGS --gtest_filter=ShardArtifactFragmentProcessRecovery.CommittedBatchSurvivesImmediateExit
+        LABELS distributed_tensor process crash-recovery)
+endif()
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND THEMIS_ENABLE_GRPC
    AND TARGET themis_shard_proto AND TARGET gRPC::grpc++)
     add_executable(test_shard_transfer_grpc test_shard_transfer_grpc.cpp)
@@ -43,6 +51,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND THEMIS_ENABLE_GRPC
         TARGET test_shard_transfer_grpc TIER integration TIMEOUT 90
         ARGS --gtest_filter=-RaftDbPeerGrpc.*
         LABELS DIS-03 transport mtls)
+    if(TARGET themis_distributed_tensor_shard_rpc_adapter)
+        themis_register_module_focused_test(MODULE sharding NAME TensorStartupSnapshotTests
+            TARGET test_shard_transfer_grpc TIER integration TIMEOUT 90
+            ARGS --gtest_filter=ShardFragmentGrpc.StartupProjectionUsesAtomicTenantSnapshotDuringMutations
+            LABELS distributed_tensor snapshot)
+    endif()
     themis_register_module_focused_test(MODULE sharding NAME RaftDbPeerGrpcTests
         TARGET test_shard_transfer_grpc TIER integration TIMEOUT 90
         ARGS --gtest_filter=RaftDbPeerGrpc.ThreeProcessDbApplyQuorumLossAndStartupReplay

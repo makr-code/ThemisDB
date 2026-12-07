@@ -26,6 +26,7 @@ class CuratedModuleIndexTests(unittest.TestCase):
         modules = wiki_sync.render_modules_and_apis(Path(__file__).parent.parent, [])
 
         self.assertIn("[IMPORTERS.md](IMPORTERS.md)", index)
+        self.assertIn("[Analytics module context](ANALYTICS.md)", index)
         self.assertIn("[UPDATES.md](UPDATES.md)", index)
         self.assertIn("[PROCESS.md](PROCESS.md)", index)
         self.assertIn("[AQL module context](AQL.md)", index)
@@ -41,6 +42,7 @@ class CuratedModuleIndexTests(unittest.TestCase):
         self.assertIn("[Excerpt module context](EXCERPT.md)", index)
         self.assertIn("must not redefine project status", index)
         self.assertIn("[AQL module context](AQL.md)", modules)
+        self.assertIn("[Analytics module context](ANALYTICS.md)", modules)
         self.assertIn(
             "[Provider/Consumer Wiring Gaps](../../src/PROVIDER_CONSUMER_WIRING_GAPS.md)",
             modules,
@@ -263,6 +265,7 @@ class CuratedModuleIndexTests(unittest.TestCase):
                 "STORAGE.md",
                 "USER_STORAGE_ENCRYPTED.md",
                 "VECTOR_WRITE_VALIDATION.md",
+                "ANALYTICS.md",
                 ".tmp_issue_example.md",
             ):
                 (wiki_dir / name).write_text(f"# {name}\n", encoding="utf-8")
@@ -286,8 +289,41 @@ class CuratedModuleIndexTests(unittest.TestCase):
                 "ai_context/developer_llm_wiki/STORAGE.md",
                 "ai_context/developer_llm_wiki/USER_STORAGE_ENCRYPTED.md",
                 "ai_context/developer_llm_wiki/VECTOR_WRITE_VALIDATION.md",
+                "ai_context/developer_llm_wiki/ANALYTICS.md",
                 "ai_context/developer_llm_wiki/LLM_SKILLS.md",
                 "ai_context/developer_llm_wiki/LLM_L_WIKI.md",
+            },
+        )
+
+    def test_full_and_incremental_scans_use_the_same_source_set(self):
+        wiki_sync = _load_module()
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            repo_root = Path(temp_dir)
+            (repo_root / "src" / "module" / "nested").mkdir(parents=True)
+            (repo_root / "src" / "module" / "API.md").write_text(
+                "# API\n", encoding="utf-8"
+            )
+            (repo_root / "src" / "module" / "nested" / "ARCHITECTURE.md").write_text(
+                "# Architecture\n", encoding="utf-8"
+            )
+            (repo_root / "src" / "module" / "source.cpp").write_text(
+                "// Not a wiki source\n", encoding="utf-8"
+            )
+
+            full_sources = wiki_sync.collect_sources(repo_root, full_sync=True)
+            incremental_sources = wiki_sync.collect_sources(
+                repo_root, full_sync=False
+            )
+
+        full_paths = {source.path for source in full_sources}
+        incremental_paths = {source.path for source in incremental_sources}
+        self.assertEqual(full_paths, incremental_paths)
+        self.assertEqual(
+            full_paths,
+            {
+                "src/module/API.md",
+                "src/module/nested/ARCHITECTURE.md",
             },
         )
 

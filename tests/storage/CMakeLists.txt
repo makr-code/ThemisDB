@@ -84,7 +84,7 @@ else()
     message(WARNING "Python 3.10+ interpreter not found; WAL process-crash tests are not registered")
 endif()
 
-file(GLOB STORAGE_MODULE_TEST_SOURCES
+file(GLOB STORAGE_MODULE_TEST_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/test_*.cpp"
 )
 

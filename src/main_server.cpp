@@ -94,9 +94,7 @@
 #include "tensor/tensor_ingestion_bridge.h"
 #include "storage/tensor_network_storage_engine.h"
 #ifdef THEMIS_HAS_DISTRIBUTED_TENSOR_RPC_ADAPTER
-#include "distributed_tensor/local_projection_publisher.h"
-#include "tensor/adapter_repository.h"
-#include "tensor/tensor_fingerprint_graph.h"
+#include "distributed_tensor/startup_projection.h"
 #endif
 #include "toolbox/ingestion_toolbox.h"
 #include "toolbox/toolbox_registry.h"
@@ -1995,31 +1993,18 @@ int main(int argc, char* argv[]) {
             }
 
             try {
-                auto graph =
-                    std::make_shared<themis::tensor::TensorFingerprintGraph>();
-                auto backend =
-                    std::make_shared<themis::storage::RocksDBTensorBackend>(db);
-                themis::tensor::AdapterRepository repository(backend, tenant_id);
-                const auto adapters = repository.loadAdaptersSnapshot();
-                for (const auto& adapter : adapters) {
-                    if (!adapter.valid || adapter.tenant_id != tenant_id ||
-                        !graph->addAdapter(adapter.adapter_key, adapter.train,
-                                           adapter.domain, adapter.base_model_id,
-                                           adapter.tenant_id)) {
-                        throw std::runtime_error(
-                            "unable to construct a validated tenant adapter snapshot");
-                    }
-                }
-
+                const auto adapters =
+                    themis::distributed_tensor::detail::loadStartupAdaptersSnapshot(
+                        db, tenant_id);
                 const auto max_fragment_bytes =
                     sharding_cfg["tensor_fragment_rpc"].value(
                         "max_tensor_fragment_bytes",
                         uint64_t{64ULL * 1024ULL * 1024ULL});
-                themis::distributed_tensor::LocalProjectionPublisher publisher(
-                    db, local_shard_id, node_id, max_fragment_bytes);
-                const auto manifest = publisher.publishFromGraph(
-                    *graph, principal_id, tenant_id, source_snapshot_id,
-                    query_domain, query_model, static_cast<std::size_t>(top_k));
+                const auto manifest =
+                    themis::distributed_tensor::detail::publishStartupProjection(
+                        db, local_shard_id, node_id, max_fragment_bytes,
+                        principal_id, tenant_id, source_snapshot_id, query_domain,
+                        query_model, static_cast<std::size_t>(top_k), adapters);
                 THEMIS_INFO(
                     "Published startup tensor projection snapshot {} for tenant {} "
                     "on shard {}",

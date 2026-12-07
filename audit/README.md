@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-09-13
-**Last Updated:** 2026-11-27
+**Last Updated:** 2026-12-07
 **Status:** active
 **Repository Metadata:** `VERSION=2.4.0-alpha`
 **Canonical Rule:** `/audit/**` is the audit source of truth; `/docs/**` is downstream publication/legacy mirror unless explicitly marked otherwise.
@@ -38,6 +38,7 @@ Exact model backend not verifiable from final document text alone.
 | [`DELTA_AUDIT_2026-11-18.md`](DELTA_AUDIT_2026-11-18.md) · [Evidence index](DELTA_AUDIT_2026-11-18_EVIDENZINDEX.md) | Commit-pinned follow-up for all 79 historical findings; separates implementation, execution, and acceptance for DB core and the hybrid profile. No release sign-off. |
 | `BENCHMARK_MODULE_COVERAGE.json` | Source/CMake/CTest and evidence-status inventory for all 73 source modules |
 | `ROADMAP.md` | Audit-derived production-readiness roadmap (WS1–WS11, milestones M0–M4, traceability matrix); non-normative for release status |
+| [`ADR_2PC_MVCC_COMMIT_VERSION.md`](ADR_2PC_MVCC_COMMIT_VERSION.md) | Proposed, unratified contract for 2PC timestamp identity, MVCC application, index parity, and snapshot semantics |
 | `TEST_QUALITY_INVENTORY.md` | Baseline v1 test-quality inventory (snapshot 2026-11-09) for issue #7820; generated from `develop` at `c21f7bba0cb44d58e5ad49f64781a76703b3ee56`, with metrics sourced from `test_quality_baseline_v1.json` (4,258 test sources; all 1,018 C++ files under `tests/legacy/` pending per-file disposition) |
 | [`HYBRID_TEST_EVIDENCE_CATALOG_V1.md`](HYBRID_TEST_EVIDENCE_CATALOG_V1.md) | Draft profile-level test obligations for DB core + RAG/LLM/AdaLoRA/Multi-LoRA/Tensor; static source snapshot only, no execution claim |
 | [`hybrid_test_evidence_catalog_v1.json`](hybrid_test_evidence_catalog_v1.json) | Machine-readable criteria, current test mappings, gaps, and separate coverage/execution statuses for the hybrid profile draft |

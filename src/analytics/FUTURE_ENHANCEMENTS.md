@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-02-10"
-Last Updated: "2026-12-05"
+Last Updated: "2026-12-07"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Exact model backend not verifiable from final document text alone.
 
 # Analytics Module - Future Enhancements
 
-<!-- Status: current | validated: 2026-12-05 -->
+<!-- Status: current | validated: 2026-12-07 -->
 <!-- Links: README.md · ROADMAP.md · PERFORMANCE_EXPECTATIONS.md -->
 
 ## Scope
@@ -90,7 +90,7 @@ Exact model backend not verifiable from final document text alone.
 ### Implementation Notes
 - Model identity: `(authenticated tenant, artifact kind, opaque ID, immutable version)`; dataset identity includes collection and authoritative snapshot/revision.
 - State transitions: staged payload -> verified/published; training-run states change only through permitted transitions; deletion tombstones first and purges only after retention and references drain. The current internal run-record slice uses `training::JobStatus` and CAS transitions (`Queued -> Running|Cancelled`, `Running -> Completed|Failed|Cancelled`); terminal states do not transition.
-- Dataset revision authority is not currently provided by Analytics or its connected dataset owner. Until a provider is integrated, only an internal trusted caller may supply an opaque revision reference; this is not authoritative lineage and HTTP run creation stays unwired.
+- Dataset revision authority is not currently provided by Analytics or its connected dataset owner. The additive MVCC-v2 identity primitive is not a provider: it records per-key versions, while training snapshot reads still use the legacy namespace and ordinary write paths do not establish complete collection history. Its 2PC commit-version contract remains under review, not production authority. Until collection-level completeness, authorization binding and durability are established, an internal opaque revision remains unverified and HTTP run creation stays unwired. See the [storage roadmap](../storage/ROADMAP.md#in-progress) and [commit-version ADR](../../audit/ADR_2PC_MVCC_COMMIT_VERSION.md).
 - Create retries with the same idempotency key and canonical request digest return the original result; the same key with changed content conflicts.
 - Verify tenant namespace, encryption, production wiring, backend availability and cleanup before reusing `BlobStorageManager`; never use client-controlled filesystem paths as storage IDs.
 - Recovery must reconcile staged metadata, orphan blobs, missing payloads and failed purge work without reporting incomplete artifacts as ready.

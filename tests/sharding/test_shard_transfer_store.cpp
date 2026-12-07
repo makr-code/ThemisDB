@@ -4,17 +4,30 @@
 #include "storage/rocksdb_wrapper.h"
 #include "utils/rocksdb_open_compat.h"
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <memory>
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
+
+#if defined(__linux__)
+#include <cerrno>
+#include <cstdlib>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+extern char** environ;
+#endif
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 #include <rocksdb/db.h>
+#include <rocksdb/env.h>
 #include <rocksdb/statistics.h>
 #include <rocksdb/utilities/transaction_db.h>
 
@@ -59,6 +72,78 @@ std::vector<uint8_t> catalogRecord(std::string_view principal,
     const auto encoded = record.dump();
     return {encoded.begin(), encoded.end()};
 }
+
+class WalSyncFailure {
+public:
+    void arm() noexcept {
+        triggered_.store(false, std::memory_order_relaxed);
+        armed_.store(true, std::memory_order_release);
+    }
+
+    bool shouldFailSync() noexcept {
+        if (!armed_.exchange(false, std::memory_order_acq_rel)) {
+            return false;
+        }
+        triggered_.store(true, std::memory_order_release);
+        return true;
+    }
+
+    bool triggered() const noexcept {
+        return triggered_.load(std::memory_order_acquire);
+    }
+
+private:
+    std::atomic<bool> armed_{false};
+    std::atomic<bool> triggered_{false};
+};
+
+class FaultInjectingWalFile final : public rocksdb::WritableFileWrapper {
+public:
+    FaultInjectingWalFile(std::unique_ptr<rocksdb::WritableFile> target,
+                          WalSyncFailure& failure)
+        : rocksdb::WritableFileWrapper(target.get())
+        , target_(std::move(target))
+        , failure_(failure) {}
+
+    rocksdb::Status Sync() override {
+        if (failure_.shouldFailSync()) {
+            return rocksdb::Status::IOError("injected WAL sync failure");
+        }
+        return rocksdb::WritableFileWrapper::Sync();
+    }
+
+private:
+    std::unique_ptr<rocksdb::WritableFile> target_;
+    WalSyncFailure& failure_;
+};
+
+class FaultInjectingWalEnv final : public rocksdb::EnvWrapper {
+public:
+    explicit FaultInjectingWalEnv(WalSyncFailure& failure)
+        : rocksdb::EnvWrapper(rocksdb::Env::Default())
+        , failure_(failure) {}
+
+    rocksdb::Status NewWritableFile(
+        const std::string& filename,
+        std::unique_ptr<rocksdb::WritableFile>* result,
+        const rocksdb::EnvOptions& options) override {
+        auto status = rocksdb::EnvWrapper::NewWritableFile(
+            filename, result, options);
+        constexpr std::string_view wal_suffix = ".log";
+        if (!status.ok() || filename.size() < wal_suffix.size() ||
+            filename.compare(filename.size() - wal_suffix.size(),
+                             wal_suffix.size(), wal_suffix) != 0) {
+            return status;
+        }
+
+        *result = std::make_unique<FaultInjectingWalFile>(
+            std::move(*result), failure_);
+        return status;
+    }
+
+private:
+    WalSyncFailure& failure_;
+};
 
 TEST(ShardRangeSnapshot, UsesCanonicalRecordsAndRejectsRecordsOutsideTheAssignment) {
     const ShardTransferManifest assignment{"snapshot", "source", "target", "42", {}, 100, 200, 17};
@@ -310,10 +395,15 @@ protected:
         EXPECT_FALSE(error) << error.message();
     }
 
-    bool openDatabase(bool disable_wal_for_benchmark = false) {
+    bool openDatabase(bool disable_wal_for_benchmark = false,
+                      rocksdb::Env* env = nullptr,
+                      themis::RocksDBWrapper::Config::WritePolicy write_policy =
+                          themis::RocksDBWrapper::Config::WritePolicy::WriteUnprepared) {
         themis::RocksDBWrapper::Config config;
         config.db_path = path.string();
         config.disable_wal_for_benchmark = disable_wal_for_benchmark;
+        config.env = env;
+        config.write_policy = write_policy;
         database = std::make_shared<themis::RocksDBWrapper>(config);
         if (!database->open()) {
             return false;
@@ -327,6 +417,96 @@ protected:
     std::shared_ptr<themis::RocksDBWrapper> database;
     std::unique_ptr<ShardArtifactFragmentStore> fragment_store;
 };
+
+#if defined(__linux__)
+TEST(ShardArtifactFragmentProcessRecovery, CommittedBatchSurvivesImmediateExit) {
+    constexpr char child_path_env[] = "THEMIS_FRAGMENT_CRASH_TEST_DB=";
+    constexpr int committed_exit_code = 77;
+    const std::vector<uint8_t> payload{'p', 'r', 'o', 'j', 0, 'x'};
+    const std::vector<uint8_t> manifest{'m', 'a', 'n', 'i', 0, 'y'};
+    const std::vector<ShardArtifactFragmentStore::ImmutableFragmentWrite> fragments{
+        {"artifact-crash", payload}, {"tspjm1-artifact-crash", manifest}};
+    const auto key = catalogKey("principal-a", "tenant-a", "shard-1", "artifact-crash");
+    const auto record = catalogRecord(
+        "principal-a", "tenant-a", "shard-1", "artifact-crash", 100);
+    const std::vector<ShardArtifactFragmentStore::ImmutableExtraRecord> extra{
+        {key, record, ShardArtifactFragmentStore::ImmutableExtraRecord::WriteMode::
+                          CreateIfAbsentWithNewFragment}};
+
+    if (const char* child_path = std::getenv("THEMIS_FRAGMENT_CRASH_TEST_DB")) {
+        themis::RocksDBWrapper::Config config;
+        config.db_path = child_path;
+        auto database = std::make_shared<themis::RocksDBWrapper>(config);
+        if (!database->open()) {
+            ::_exit(2);
+        }
+        ShardArtifactFragmentStore store(database, 16);
+        const auto result = store.putBatch("principal-a", "shard-1", fragments, extra);
+        // Bypass both the store and RocksDB destructors immediately after commit.
+        ::_exit(result == ShardArtifactFragmentStore::PutResult::Stored
+                    ? committed_exit_code : 3);
+    }
+
+    const auto path = std::filesystem::path(".") /
+        (".shard-fragment-crash-" + std::to_string(::getpid()));
+    ASSERT_TRUE(std::filesystem::create_directory(path));
+    struct DirectoryCleanup {
+        std::filesystem::path path;
+        ~DirectoryCleanup() {
+            std::error_code error;
+            std::filesystem::remove_all(path, error);
+            EXPECT_FALSE(error) << error.message();
+        }
+    } cleanup{path};
+
+    std::string child_env = child_path_env + std::filesystem::absolute(path).string();
+    std::vector<char*> child_environment;
+    for (char** entry = environ; *entry != nullptr; ++entry) {
+        if (std::string_view(*entry).substr(0, sizeof(child_path_env) - 1) != child_path_env) {
+            child_environment.push_back(*entry);
+        }
+    }
+    child_environment.push_back(child_env.data());
+    child_environment.push_back(nullptr);
+    char executable[] = "/proc/self/exe";
+    char child_filter[] = "--gtest_filter=ShardArtifactFragmentProcessRecovery.CommittedBatchSurvivesImmediateExit";
+    char* args[] = {executable, child_filter, nullptr};
+    pid_t pid = -1;
+    ASSERT_EQ(::posix_spawn(&pid, executable, nullptr, nullptr, args,
+                            child_environment.data()), 0);
+    int status = 0;
+    pid_t waited;
+    do {
+        waited = ::waitpid(pid, &status, 0);
+    } while (waited < 0 && errno == EINTR);
+    ASSERT_EQ(waited, pid);
+    ASSERT_TRUE(WIFEXITED(status));
+    ASSERT_EQ(WEXITSTATUS(status), committed_exit_code);
+
+    themis::RocksDBWrapper::Config config;
+    config.db_path = path.string();
+    auto database = std::make_shared<themis::RocksDBWrapper>(config);
+    ASSERT_TRUE(database->open());
+    ShardArtifactFragmentStore store(database, 16);
+    const auto restored_payload = store.read("principal-a", "shard-1", "artifact-crash", 16);
+    const auto restored_manifest = store.read(
+        "principal-a", "shard-1", "tspjm1-artifact-crash", 16);
+    const auto restored_catalog = database->get(key);
+    ASSERT_TRUE(restored_payload);
+    ASSERT_TRUE(restored_manifest);
+    ASSERT_TRUE(restored_catalog);
+    EXPECT_EQ(restored_payload->bytes, payload);
+    EXPECT_EQ(restored_manifest->bytes, manifest);
+    EXPECT_EQ(*restored_catalog, record);
+    const auto page = store.listTensorArtifacts(
+        "principal-a", "tenant-a", "shard-1", 1000, 1000, 10, {});
+    ASSERT_EQ(page.entries.size(), 1u);
+    EXPECT_EQ(page.entries.front().artifact_id, "artifact-crash");
+    EXPECT_EQ(page.entries.front().published_at_unix_ms, 100u);
+    EXPECT_EQ(store.putBatch("principal-a", "shard-1", fragments, extra),
+              ShardArtifactFragmentStore::PutResult::Unchanged);
+}
+#endif
 
 TEST_F(ShardArtifactFragmentStoreTest, SyncsWalForNewAndRepeatedFragments) {
     fragment_store.reset();
@@ -355,6 +535,69 @@ TEST_F(ShardArtifactFragmentStoreTest, SyncsWalForNewAndRepeatedFragments) {
     const auto restored = fragment_store->read("tenant-a", "shard-1", "artifact", 3);
     ASSERT_TRUE(restored);
     EXPECT_EQ(restored->bytes, payload);
+}
+
+TEST_F(ShardArtifactFragmentStoreTest,
+       CommitSyncFailureRecoversAtomicPublicationAndAllowsRetry) {
+    fragment_store.reset();
+    database->close();
+    database.reset();
+
+    WalSyncFailure failure;
+    FaultInjectingWalEnv env(failure);
+    ASSERT_EQ(themis::RocksDBWrapper::Config{}.write_policy,
+              themis::RocksDBWrapper::Config::WritePolicy::WriteCommitted);
+    ASSERT_TRUE(openDatabase(false, &env));
+
+    const std::vector<uint8_t> payload{'p', 'r', 'o', 'j'};
+    const std::vector<uint8_t> manifest{'m', 'a', 'n', 'i'};
+    const std::vector<ShardArtifactFragmentStore::ImmutableFragmentWrite> fragments{
+        {"artifact-failed", payload},
+        {"tspjm1-artifact-failed", manifest}};
+    const std::vector<ShardArtifactFragmentStore::ImmutableExtraRecord> extra{
+        {catalogKey("principal-a", "tenant-a", "shard-1", "artifact-failed"),
+         catalogRecord("principal-a", "tenant-a", "shard-1",
+                       "artifact-failed", 100),
+         ShardArtifactFragmentStore::ImmutableExtraRecord::WriteMode::
+             CreateIfAbsentWithNewFragment}};
+
+    failure.arm();
+    EXPECT_EQ(fragment_store->putBatch(
+                  "principal-a", "shard-1", fragments, extra),
+              ShardArtifactFragmentStore::PutResult::StorageError);
+    ASSERT_TRUE(failure.triggered())
+        << "the injected RocksDB WAL sync failure was not reached";
+
+    fragment_store.reset();
+    database->close();
+    database.reset();
+    ASSERT_TRUE(openDatabase(false, &env));
+
+    const auto restored_payload = fragment_store->read(
+        "principal-a", "shard-1", "artifact-failed", 16);
+    const auto restored_manifest = fragment_store->read(
+        "principal-a", "shard-1", "tspjm1-artifact-failed", 16);
+    const auto catalog = fragment_store->listTensorArtifacts(
+        "principal-a", "tenant-a", "shard-1", 1000, 1000, 10, {});
+    ASSERT_EQ(restored_payload.has_value(), restored_manifest.has_value());
+    ASSERT_EQ(restored_payload.has_value(), !catalog.entries.empty());
+    if (restored_payload) {
+        EXPECT_EQ(restored_payload->bytes, payload);
+        EXPECT_EQ(restored_manifest->bytes, manifest);
+        ASSERT_EQ(catalog.entries.size(), 1u);
+        EXPECT_EQ(catalog.entries.front().artifact_id, "artifact-failed");
+    } else {
+        EXPECT_TRUE(catalog.entries.empty());
+    }
+    EXPECT_EQ(fragment_store->putBatch(
+                  "principal-a", "shard-1", fragments, extra),
+              restored_payload
+                  ? ShardArtifactFragmentStore::PutResult::Unchanged
+                  : ShardArtifactFragmentStore::PutResult::Stored);
+
+    fragment_store.reset();
+    database->close();
+    database.reset();
 }
 
 TEST_F(ShardArtifactFragmentStoreTest, CheckedTransactionReadDistinguishesAbsenceAndFailure) {
@@ -557,13 +800,17 @@ TEST_F(ShardArtifactFragmentStoreTest, CatalogTimestampCannotBeRefreshedByReplay
                             "artifact-old", 950), WriteMode::CreateIfAbsentWithNewFragment}};
     EXPECT_EQ(fragment_store->putBatch(
                   "principal-a", "shard-1", fragments, replay_extra),
-              ShardArtifactFragmentStore::PutResult::Conflict);
+              ShardArtifactFragmentStore::PutResult::Unchanged);
     EXPECT_EQ(fragment_store->putBatch(
                   "principal-a", "shard-1", fragments, first_extra),
               ShardArtifactFragmentStore::PutResult::Unchanged);
     const auto page = fragment_store->listTensorArtifacts(
         "principal-a", "tenant-a", "shard-1", 1000, 100, 10, {});
     EXPECT_TRUE(page.entries.empty());
+    const auto retained_catalog = fragment_store->listTensorArtifacts(
+        "principal-a", "tenant-a", "shard-1", 1000, 950, 10, {});
+    ASSERT_EQ(retained_catalog.entries.size(), 1u);
+    EXPECT_EQ(retained_catalog.entries.front().published_at_unix_ms, 100u);
 
     fragment_store.reset();
     database->close();

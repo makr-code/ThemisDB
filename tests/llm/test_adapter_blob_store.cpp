@@ -431,6 +431,7 @@ TEST(AdapterBlobStoreTests, RangeReadCancellationAndDeadlineDoNotReportCompletio
 
     std::stop_source interrupted;
     AdapterBlobStore receiver(temporary.path() / "receiver");
+    ASSERT_EQ(receiver.nextReceiveChunk(metadata), 0U);
     expect_error([&] {
         store.fetchRangeToSink(metadata, 0, 3, {interrupted.get_token()},
             [&](const std::span<const std::byte> bytes,

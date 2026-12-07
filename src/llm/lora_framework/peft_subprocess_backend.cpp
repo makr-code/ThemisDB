@@ -27,7 +27,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#include <mutex>
+#include "peft_windows_process_utils.h"
 #else
 #include <cerrno>
 #include <csignal>
@@ -141,15 +141,15 @@ bool writeTextFile(const fs::path& path, const std::string& text, std::string* e
     return true;
 }
 
-/// Create (if needed) a directory and restrict it to the owner (0700).
+/// Create (if needed) a directory and restrict newly created directories.
 bool makePrivateDir(const fs::path& dir, std::string* error) {
     std::error_code ec;
-    fs::create_directories(dir, ec);
+    const bool created = fs::create_directories(dir, ec);
     if (ec) {
         *error = "cannot create directory " + dir.string() + ": " + ec.message();
         return false;
     }
-    fs::permissions(dir, fs::perms::owner_all, fs::perm_options::replace, ec);
+    if (created) fs::permissions(dir, fs::perms::owner_all, fs::perm_options::replace, ec);
     if (ec) {
         *error = "cannot restrict permissions of " + dir.string() + ": " + ec.message();
         return false;
@@ -309,6 +309,7 @@ bool drainFd(int fd, const std::function<void(std::string_view)>& sink) {
         }
         return errno == EAGAIN || errno == EWOULDBLOCK;
     }
+    return true;  // Read budget reached; the descriptor remains open.
 }
 
 SubprocessOutcome runPosix(const std::vector<std::string>& args,
@@ -532,6 +533,51 @@ std::string lastErrorText(const char* what) {
     return std::string(what) + " failed (Win32 error " + std::to_string(::GetLastError()) + ")";
 }
 
+void appendError(std::string& destination, const std::string& error) {
+    if (error.empty()) return;
+    if (!destination.empty()) destination += "; ";
+    destination += error;
+}
+
+constexpr DWORD kTerminationWaitMs = 5000;
+
+class WinHandle {
+public:
+    explicit WinHandle(HANDLE value = nullptr) : value_(value) {}
+    ~WinHandle() { reset(); }
+    WinHandle(const WinHandle&) = delete;
+    WinHandle& operator=(const WinHandle&) = delete;
+    HANDLE get() const { return value_; }
+    void reset(HANDLE value = nullptr) {
+        if (value_ && value_ != INVALID_HANDLE_VALUE) ::CloseHandle(value_);
+        value_ = value;
+    }
+private:
+    HANDLE value_;
+};
+
+class ProcessAttributes {
+public:
+    ~ProcessAttributes() {
+        if (initialized_) ::DeleteProcThreadAttributeList(list_);
+    }
+    bool initialize(HANDLE* handles, std::size_t count) {
+        SIZE_T size = 0;
+        (void)::InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+        storage_.resize(size);
+        list_ = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage_.data());
+        if (!::InitializeProcThreadAttributeList(list_, 1, 0, &size)) return false;
+        initialized_ = true;
+        return ::UpdateProcThreadAttribute(list_, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                           handles, count * sizeof(HANDLE), nullptr, nullptr) != FALSE;
+    }
+    LPPROC_THREAD_ATTRIBUTE_LIST get() const { return list_; }
+private:
+    std::vector<unsigned char> storage_;
+    LPPROC_THREAD_ATTRIBUTE_LIST list_ = nullptr;
+    bool initialized_ = false;
+};
+
 SubprocessOutcome runWindows(const std::vector<std::string>& args,
                              const std::function<void(const ProtocolMessage&)>& on_line,
                              const std::atomic<bool>& cancel, std::chrono::seconds timeout,
@@ -546,85 +592,142 @@ SubprocessOutcome runWindows(const std::vector<std::string>& args,
     }
 
     SECURITY_ATTRIBUTES sa{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
-    HANDLE out_r = nullptr, out_w = nullptr, err_r = nullptr, err_w = nullptr;
-    if (!::CreatePipe(&out_r, &out_w, &sa, 0) || !::CreatePipe(&err_r, &err_w, &sa, 0)) {
+    HANDLE read = nullptr, write = nullptr;
+    if (!::CreatePipe(&read, &write, &sa, 0)) {
         outcome.launch_error = lastErrorText("CreatePipe");
-        for (HANDLE h : {out_r, out_w, err_r, err_w}) {
-            if (h) ::CloseHandle(h);
-        }
         return outcome;
     }
-    ::SetHandleInformation(out_r, HANDLE_FLAG_INHERIT, 0);
-    ::SetHandleInformation(err_r, HANDLE_FLAG_INHERIT, 0);
-    HANDLE nul = ::CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
-                               OPEN_EXISTING, 0, nullptr);
-
-    HANDLE job = ::CreateJobObjectW(nullptr, nullptr);
-    if (job) {
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        ::SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info, sizeof(info));
+    WinHandle out_r(read), out_w(write);
+    if (!::CreatePipe(&read, &write, &sa, 0)) {
+        outcome.launch_error = lastErrorText("CreatePipe");
+        return outcome;
+    }
+    WinHandle err_r(read), err_w(write);
+    if (!::SetHandleInformation(out_r.get(), HANDLE_FLAG_INHERIT, 0) ||
+        !::SetHandleInformation(err_r.get(), HANDLE_FLAG_INHERIT, 0)) {
+        outcome.launch_error = lastErrorText("SetHandleInformation");
+        return outcome;
+    }
+    WinHandle nul(::CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+                                OPEN_EXISTING, 0, nullptr));
+    if (nul.get() == INVALID_HANDLE_VALUE) {
+        outcome.launch_error = lastErrorText("opening NUL");
+        return outcome;
     }
 
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdInput = nul != INVALID_HANDLE_VALUE ? nul : nullptr;
-    si.hStdOutput = out_w;
-    si.hStdError = err_w;
+    WinHandle job(::CreateJobObjectW(nullptr, nullptr));
+    if (!job.get()) {
+        outcome.launch_error = lastErrorText("CreateJobObjectW");
+        return outcome;
+    }
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
+    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (!::SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &info, sizeof(info))) {
+        outcome.launch_error = lastErrorText("SetInformationJobObject");
+        return outcome;
+    }
+
+    HANDLE inherited[] = {nul.get(), out_w.get(), err_w.get()};
+    ProcessAttributes attributes;
+    if (!attributes.initialize(inherited, 3)) {
+        outcome.launch_error = lastErrorText("process handle list");
+        return outcome;
+    }
+    STARTUPINFOEXW si{};
+    si.StartupInfo.cb = sizeof(si);
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    si.StartupInfo.hStdInput = nul.get();
+    si.StartupInfo.hStdOutput = out_w.get();
+    si.StartupInfo.hStdError = err_w.get();
+    si.lpAttributeList = attributes.get();
     PROCESS_INFORMATION pi{};
     const BOOL ok = ::CreateProcessW(nullptr, cmdline.data(), nullptr, nullptr, TRUE,
-                                     CREATE_SUSPENDED | CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
-    ::CloseHandle(out_w);
-    ::CloseHandle(err_w);
-    if (nul != INVALID_HANDLE_VALUE) ::CloseHandle(nul);
+                                     CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
+                                     nullptr, nullptr, &si.StartupInfo, &pi);
     if (!ok) {
         outcome.launch_error = "cannot execute '" + args.front() + "': " + lastErrorText("CreateProcessW");
-        ::CloseHandle(out_r);
-        ::CloseHandle(err_r);
-        if (job) ::CloseHandle(job);
+    }
+    out_w.reset();
+    err_w.reset();
+    nul.reset();
+    if (!ok) {
         return outcome;
     }
-    if (job) {
-        ::AssignProcessToJobObject(job, pi.hProcess);
+    WinHandle process(pi.hProcess), thread(pi.hThread);
+    if (!::AssignProcessToJobObject(job.get(), process.get())) {
+        outcome.launch_error = lastErrorText("AssignProcessToJobObject");
+        if (!::TerminateProcess(process.get(), 1)) {
+            outcome.launch_error += "; " + lastErrorText("terminating suspended child");
+        } else {
+            appendError(outcome.launch_error, peft_windows_detail::waitForExit(
+                process.get(), kTerminationWaitMs, "waiting for suspended child termination"));
+        }
+        return outcome;
     }
-    ::ResumeThread(pi.hThread);
-    ::CloseHandle(pi.hThread);
+    if (::ResumeThread(thread.get()) == static_cast<DWORD>(-1)) {
+        outcome.launch_error = lastErrorText("ResumeThread");
+        if (!::TerminateJobObject(job.get(), 1)) {
+            outcome.launch_error += "; " + lastErrorText("terminating suspended job");
+        }
+        job.reset();
+        appendError(outcome.launch_error, peft_windows_detail::waitForExit(
+            process.get(), kTerminationWaitMs, "waiting for suspended job termination"));
+        return outcome;
+    }
+    thread.reset();
     outcome.launched = true;
 
-    std::mutex mu;
-    std::string out_bytes;
-    std::string err_bytes;
-    auto reader = [&mu](HANDLE h, std::string* sink) {
+    LineDispatcher dispatcher(outcome, on_line, tail_cap);
+    auto drain = [&](WinHandle& pipe, bool stdout_pipe) {
         char buf[65536];
-        DWORD n = 0;
-        while (::ReadFile(h, buf, sizeof(buf), &n, nullptr) && n > 0) {
-            std::lock_guard<std::mutex> lk(mu);
-            sink->append(buf, n);
+        for (int rounds = 0; pipe.get() && rounds < 64; ++rounds) {
+            DWORD available = 0;
+            if (!::PeekNamedPipe(pipe.get(), nullptr, 0, nullptr, &available, nullptr)) {
+                const DWORD error = ::GetLastError();
+                appendError(outcome.launch_error, peft_windows_detail::pipeFailure(
+                    stdout_pipe ? "PeekNamedPipe(stdout)" : "PeekNamedPipe(stderr)", error));
+                pipe.reset();
+                break;
+            }
+            if (!available) break;
+            DWORD n = 0;
+            if (!::ReadFile(pipe.get(), buf, std::min<DWORD>(available, sizeof(buf)), &n, nullptr)) {
+                const DWORD error = ::GetLastError();
+                appendError(outcome.launch_error, peft_windows_detail::pipeFailure(
+                    stdout_pipe ? "ReadFile(stdout)" : "ReadFile(stderr)", error));
+                pipe.reset();
+                break;
+            }
+            if (n == 0) break;
+            if (stdout_pipe) dispatcher.feed(std::string_view(buf, n));
+            else appendTail(outcome.stderr_tail, std::string_view(buf, n), tail_cap);
         }
     };
-    std::thread t_out(reader, out_r, &out_bytes);
-    std::thread t_err(reader, err_r, &err_bytes);
-
-    LineDispatcher dispatcher(outcome, on_line, tail_cap);
     auto pump = [&]() {
-        std::string o, e;
-        {
-            std::lock_guard<std::mutex> lk(mu);
-            o.swap(out_bytes);
-            e.swap(err_bytes);
-        }
-        if (!e.empty()) appendTail(outcome.stderr_tail, e, tail_cap);
-        if (!o.empty()) dispatcher.feed(o);
+        drain(out_r, true);
+        drain(err_r, false);
     };
 
     using clock = std::chrono::steady_clock;
     const auto deadline = clock::now() + timeout;
     bool terminated = false;
+    bool child_exited = false;
+    std::optional<clock::time_point> termination_deadline;
     for (;;) {
-        const DWORD w = ::WaitForSingleObject(pi.hProcess, static_cast<DWORD>(kTick.count()));
+        const DWORD w = ::WaitForSingleObject(process.get(), static_cast<DWORD>(kTick.count()));
+        const DWORD wait_error = w == WAIT_FAILED ? ::GetLastError() : ERROR_SUCCESS;
         pump();
         if (w == WAIT_OBJECT_0) {
+            child_exited = true;
+            break;
+        }
+        if (w != WAIT_TIMEOUT) {
+            appendError(outcome.launch_error, w == WAIT_FAILED
+                ? "waiting for child failed (Win32 error " + std::to_string(wait_error) + ")"
+                : "waiting for child returned unexpected wait status " + std::to_string(w));
+            break;
+        }
+        if (!outcome.launch_error.empty()) {
             break;
         }
         if (!terminated && (cancel.load(std::memory_order_relaxed) || clock::now() >= deadline)) {
@@ -634,30 +737,46 @@ SubprocessOutcome runWindows(const std::vector<std::string>& args,
                 outcome.timed_out = true;
             }
             // Windows has no SIGTERM equivalent for console-less children: terminate the job tree.
-            if (job) {
-                ::TerminateJobObject(job, 1);
-            } else {
-                ::TerminateProcess(pi.hProcess, 1);
+            if (!::TerminateJobObject(job.get(), 1)) {
+                appendError(outcome.launch_error, lastErrorText("TerminateJobObject"));
+                break;
             }
             terminated = true;
+            termination_deadline = clock::now() + std::chrono::milliseconds(kTerminationWaitMs);
+        } else if (termination_deadline && clock::now() >= *termination_deadline) {
+            appendError(outcome.launch_error, "waiting for job termination timed out");
+            break;
         }
     }
-    // Kill leftover descendants so the pipe readers see EOF.
-    if (job) {
-        ::TerminateJobObject(job, 1);
+    // Close the last job handle even on errors; kill-on-close is the fallback.
+    if (!::TerminateJobObject(job.get(), 1)) {
+        appendError(outcome.launch_error, lastErrorText("TerminateJobObject"));
     }
-    t_out.join();
-    t_err.join();
-    pump();
+    job.reset();
+    if (!child_exited) {
+        // Do not restart the termination budget if the first wait expired.
+        const auto until = termination_deadline.value_or(
+            clock::now() + std::chrono::milliseconds(kTerminationWaitMs));
+        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(until - clock::now());
+        const DWORD wait_ms = remaining.count() > 0 ? static_cast<DWORD>(remaining.count()) : 0;
+        appendError(outcome.launch_error, peft_windows_detail::waitForExit(
+            process.get(), wait_ms, "waiting for child after job close"));
+    }
+    const auto drain_deadline = clock::now() + kPostExitDrain;
+    do {
+        pump();
+        if (!out_r.get() && !err_r.get()) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    } while (clock::now() < drain_deadline);
+    if (out_r.get() || err_r.get()) {
+        appendError(outcome.launch_error, "waiting for subprocess pipes to close timed out");
+    }
     dispatcher.finish();
     DWORD code = 0;
-    if (::GetExitCodeProcess(pi.hProcess, &code)) {
+    if (::GetExitCodeProcess(process.get(), &code) && code != STILL_ACTIVE) {
         outcome.exit_code = static_cast<int>(code);
     }
-    ::CloseHandle(pi.hProcess);
-    ::CloseHandle(out_r);
-    ::CloseHandle(err_r);
-    if (job) ::CloseHandle(job);
+    if (!outcome.launch_error.empty()) outcome.launched = false;
     return outcome;
 }
 
@@ -1039,14 +1158,16 @@ TrainingJobResult PeftSubprocessTrainingBackend::trainImpl(const TrainingJobRequ
         return failure(err);
     }
     const fs::path input_dir = output_dir / "input";
-    {
-        std::error_code ec;
-        fs::remove_all(input_dir, ec);
-    }
-    if (!makePrivateDir(input_dir, &err)) {
-        return failure(err);
+    std::error_code input_ec;
+    if (!fs::create_directory(input_dir, input_ec)) {
+        return failure("cannot create exclusive input directory " + input_dir.string() +
+                       (input_ec ? ": " + input_ec.message() : ": entry already exists"));
     }
     ScopedDirRemoval cleanup{input_dir};
+    fs::permissions(input_dir, fs::perms::owner_all, fs::perm_options::replace, input_ec);
+    if (input_ec) {
+        return failure("cannot restrict permissions of " + input_dir.string() + ": " + input_ec.message());
+    }
 
     const TrainEvalSplit split =
         splitTrainEval(request.data.samples.size(), request.holdout_fraction, request.seed);
@@ -1124,6 +1245,14 @@ TrainingJobResult PeftSubprocessTrainingBackend::trainImpl(const TrainingJobRequ
         res.success = false;
         res.error = "trainer reported success but the safetensors package is missing or outside output_dir: '" +
                     st_path + "'";
+        return res;
+    }
+    // The orchestrator resolves this sibling from the reported safetensors
+    // path and reads/copies it as part of the package.
+    const fs::path adapter_config = fs::path(st_path).parent_path() / "adapter_config.json";
+    if (!fs::is_regular_file(adapter_config, ec) || !isWithinRoot(adapter_config, output_dir)) {
+        res.success = false;
+        res.error = "trainer reported success but adapter_config.json is missing or outside output_dir";
         return res;
     }
     res.error.clear();
@@ -1216,6 +1345,7 @@ TrainingJobResult PeftSubprocessTrainingBackend::convertImpl(const std::string& 
     }
     ScopedDirRemoval cleanup{scratch};
     fs::permissions(scratch, fs::perms::owner_all, fs::perm_options::replace, ec);
+    if (ec) return failure("cannot restrict permissions of " + scratch.string() + ": " + ec.message());
 
     const json cfg = {{"package_dir", pkg.string()},
                       {"base_model", base_model},

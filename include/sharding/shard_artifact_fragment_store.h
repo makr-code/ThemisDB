@@ -37,7 +37,7 @@ public:
         Unchanged,    ///< Identical content was synchronously committed again.
         Conflict,     ///< The key already names different immutable content.
         InvalidInput, ///< An identifier or payload violates configured bounds.
-        StorageError  ///< The database transaction or existing record was invalid.
+        StorageError  ///< Storage failure; a failed commit may have an indeterminate outcome.
     };
 
     /**
@@ -85,7 +85,9 @@ public:
      * @param artifact_id Opaque manifest artifact ID; at most 1024 bytes.
      * @param payload Complete fragment bytes, no larger than the configured maximum.
      *        Empty fragments are valid and use the SHA-256 digest of empty input.
-     * @return Stored or Unchanged on success; Conflict, InvalidInput, or StorageError otherwise.
+     * @return Stored or Unchanged on success; Conflict, InvalidInput, or
+     *         StorageError otherwise. A commit-time StorageError may have an
+     *         indeterminate outcome; reopen and read the artifact before retrying.
      * @throws std::runtime_error if SHA-256 computation fails.
      * @note Metadata and payload use one synchronous WAL transaction, independent of
      *       database default write options. Identical replays are committed again to
@@ -103,13 +105,18 @@ public:
      * @param shard_id Exact local shard placement shared by every fragment.
      * @param fragments Complete immutable fragment writes in the publication.
      * @param extra_records Additional immutable records committed in the same transaction.
-     * @return Stored or Unchanged only if all records and every fragment commit.
-     *         Conflict rejects mismatched immutable state; InvalidInput and
-     *         StorageError identify validation or durability failures.
+     * @return Stored or Unchanged when commit succeeds. Conflict rejects
+     *         mismatched immutable state; InvalidInput and StorageError identify
+     *         validation or storage failures. After a commit-time StorageError,
+     *         the caller must reconcile by reading the immutable artifact IDs
+     *         after storage recovery before deciding whether to retry.
      * @throws std::runtime_error if SHA-256 computation fails.
-     * @note The complete batch uses one synchronous WAL transaction. No fragment
-     *       or auxiliary record becomes visible if a later entry conflicts or
-     *       if commit fails. Revoked artifacts cannot be recreated through this API.
+     * @note The complete batch uses one synchronous WAL transaction, so readers
+     *       never observe a partial batch. A failed commit can have an
+     *       indeterminate outcome: the complete batch may be visible after
+     *       recovery, or none of it may be visible. Retrying with the same
+     *       immutable IDs is safe. Revoked artifacts cannot be recreated through
+     *       this API.
      */
     [[nodiscard]] PutResult putBatch(
         std::string_view principal_id,

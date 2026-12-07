@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Team
 **Created:** 2026-10-31
-**Last Updated:** 2026-12-02
+**Last Updated:** 2026-12-07
 **Status:** review
 **AI_Used:** true
 **AI_Models:** unknown
@@ -325,6 +325,7 @@ insbesondere sind Sekunden-Konfiguration, Readiness und fehlender Quarantänemod
 - [ ] **P0 · DIS-06 – Recovery-Vertrag** (Target: M2 · 2027-04-30)
   - Ein Dokument plus Code-Durchsetzung: Decision-Log durable **vor** COMMIT-ACK; In-Doubt-Auflösung beim Start
     (blockierend, mit Metrik); Participant-WAL und Replikations-WAL nutzen den fail-closed Recovery-Status aus STO-01.
+  - The proposed [2PC-to-MVCC commit-version contract](ADR_2PC_MVCC_COMMIT_VERSION.md) is an unratified sub-gate; it does not make the current receipt timestamp an MVCC version or close DIS-06.
   - Test: Matrix {Koordinator, Participant, Replica} × {Crash vor Prepare, nach Prepare, nach Decision, während Commit}.
   - [~] 2026-11-02: `DistributedTransactionManager` and `GlobalTransactionManager` check durable decisions before
     Phase-2 delivery; participant PREPARE votes and COMMIT acknowledgments require durable WAL records, participant

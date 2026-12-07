@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-12-06
+Last Updated: 2026-12-07
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -169,10 +169,13 @@ full payload, atomically with ordered PUT/DELETE index mutations and the DB
 watermark. An identical receipt at a later committed Raft index advances the
 watermark without repeating mutations; conflicting timestamp or payload fails
 closed. The batch is capped at 1,024 operations and the existing 1 MiB Raft
-command limit, rejects duplicate JSON fields and duplicate targets, and
-preserves existing command semantics. The timestamp is receipt/identity data
-only: this apply path does not write an MVCC/HLC entity version and does not
-prove global MVCC or end-to-end 2PC.
+command limit, rejects duplicate JSON fields and duplicate targets, and rejects
+table/key components containing the `:` key-schema separator. The timestamp is
+receipt/identity data and is converted exactly to HLC for an identity-bearing
+primary MVCC-v2 version or tombstone in the same transaction. This is only
+primary history:
+there are no v2 snapshot reads or versioned secondary-index mutations, and it
+does not prove global MVCC or end-to-end 2PC.
 This manager-level DB apply/replay capability is
 implemented and opt-in, but production resolver wiring is blocked by the
 missing durable ownership mapping between each shard group and its distinct
@@ -197,6 +200,14 @@ The Raft DB state-machine constructor rejects an index manager bound to a
 different wrapper before any DB operation. Secondary-index batch and transaction
 PUT/DELETE reject foreign handles before staging mutations. This object-identity
 check does not establish durable shard ownership or a database-generation mapping.
+`RaftShardManager` now also rejects the exact `RocksDBWrapper` object when it is
+already retained for another active group in that manager, before constructing
+the new Raft instance, watermark validation, or replay.
+`ManagerRejectsSharedRocksDbWrapperAcrossGroups` seeds a valid second-group
+watermark to verify that this rejection is the ownership guard, not a
+missing-watermark failure. This process-local pointer check does
+not detect separately opened wrappers for the same path/volume, other managers,
+or cross-process reuse; it does not satisfy Phase D ownership acceptance.
 Coordinated DB/Raft/2PC snapshot activation, crash-atomic recovery,
 multi-process recovery evidence, and RAID/Raft writes remain open; the
 `enable_raft_consensus` gate stays fail-closed.
@@ -214,10 +225,30 @@ The batch contract's additional open gates are:
 On 2026-12-05, Windows Release strict `RaftDbStateMachineTests` passed in
 43.23 seconds. The focused result covers local real-RocksDB apply, reopen,
 rollback, canonical retry and receipt conflicts, not the open gates above.
+The current source adds exact primary-version/tombstone persistence, replay,
+rollback and same-timestamp identity-conflict assertions; the current
+CMake-Tools build returned `-1` without output and the CMake diagnostics panel
+was empty, so these new assertions are not execution evidence.
+The Linux three-process `RaftDbPeerGrpc.ThreeProcessDbApplyQuorumLossAndStartupReplay`
+source now also applies one timestamped 2PC batch and checks its primary v2
+version after replica reopen and committed-prefix replay. This source has not
+been built or run in the current worktree and does not cover Participant COMMIT
+or a crash between quorum commit and RocksDB apply. The active CMake Tools
+configuration is Windows/MSVC, where the Linux-only target and CTest are absent;
+the build attempt returned `-1` without output and the diagnostics panel was
+empty. A Linux-host run remains required.
 The successful Participant apply bridge remains intentionally absent. Open
-contract work must define the nanosecond-to-HLC mapping, transactional
-explicit-timestamp writes for primary MVCC versions and secondary indexes, and
-one canonical operations schema accepted by Participant PREPARE producers.
+contract work remains blocked pending ratification of the
+[`2PC-to-MVCC commit-version proposal`](../../audit/ADR_2PC_MVCC_COMMIT_VERSION.md).
+The batch now stages primary MVCC-v2 versions, but versioned secondary-index
+membership and timestamp-bounded primary/index reads remain unimplemented.
+The proposal now also requires a durable history-completeness boundary: current
+entity commands are not versioned and existing databases may have no v2
+history, so bounded reads cannot fall back to current projections. Non-2PC
+mutation timestamps, index-schema transitions, and approved bootstrap/cutover
+and rollback behavior must be ratified before that read path is implemented.
+One canonical operations schema must also be accepted by Participant PREPARE
+producers before callback wiring.
 It must also prove callback lifetime and stale-registration fencing across
 `removeShard()`/reinitialization, and require independent quorum-commit plus a
 durable matching receipt/application proof rather than Raft proposal success.
@@ -245,16 +276,21 @@ there is not architecturally safe: local HLC counters and low Raft-index values
 already occupy the same packed range without a source/domain discriminator.
 For example, coordinator remainder 7, local HLC logical counter 7 and a
 Raft-derived logical counter 7 in the same physical millisecond produce the
-same packed `HLCTimestamp`. Transactional MVCC APIs allocate
-their own timestamps, direct explicit-timestamp MVCC write is outside the
-RocksDB transaction, same-timestamp conflict behavior is not specified, and
-secondary indexes have no timestamped version contract.
-Do not add an explicit timestamp API until an ADR-level contract defines source
-identity, collision resolution, exact HLC conversion, transaction staging and
-rollback, local-clock advancement, primary/index timestamp parity and snapshot
-read semantics. Tests must include cross-domain equal timestamps, logical
-overflow, duplicate version staging, rollback, reopen, and primary/index
-snapshot visibility.
+same packed `HLCTimestamp`. Legacy transactional MVCC APIs allocate their own
+timestamps. The additive v2 API now stages an explicit timestamp and detects
+same-key/timestamp identity conflicts in the caller transaction, and the 2PC
+batch uses it for primary history; however, the mapping is not ratified as a
+shared domain and secondary indexes have no timestamped version contract.
+The proposed contract is recorded in
+[`../../audit/ADR_2PC_MVCC_COMMIT_VERSION.md`](../../audit/ADR_2PC_MVCC_COMMIT_VERSION.md);
+it is not ratified. This partial implementation does not enable production
+Participant wiring or authorize a cutover. Do not connect a production
+consumer until maintainers ratify source identity, collision resolution, exact
+HLC conversion, transaction staging and rollback, local-clock advancement,
+primary/index timestamp parity, snapshot semantics and persisted-format
+migration. Tests must include cross-domain equal
+timestamps, logical overflow, duplicate version staging, rollback, reopen, and
+primary/index snapshot visibility.
 The CrossShard coordinator persists its configured commit timestamp, the shard
 gRPC `CommitRequest` carries it, and `TwoPhaseCommitParticipant` passes that
 exact value to its apply callback. Missing, nonpositive or conflicting
@@ -1008,6 +1044,14 @@ open/in-progress work here.
   initial-manifest and data frames are rejected on repeated reopen without
   modifying the damaged segment. Crashes during write/flush and rotation
   remain open.
+  Shared `WALManager::read()`/`readRange()` now check owner health before
+  returning cached history, and a cross-consumer poison/reopen regression is
+  registered. The Windows Debug CMake Tools runner returned a build error
+  without a test result, but the focused Windows Release target was rebuilt
+  and `TwoPhaseCommitParticipantWalTests` passed 1/1 CTest in 18.27 seconds
+  on 2026-12-07. This includes the poisoned-owner read regression and the
+  mixed-stream process recovery across multiple segments. This guard does not
+  revoke state already installed in higher-level consumers.
   The single-manifest, live-capacity, shard-binding, concurrent-append,
   post-I/O exception, cache-publication exception and Reopen tests are
   platform-independent source cases. The 2026-12-05 Windows test-enabled

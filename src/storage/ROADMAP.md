@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-07-19"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-07"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -189,6 +189,11 @@ roadmap until executed host evidence exists.
   outcomes and binary/harness hashes. This is not the separate POSIX
   checkpoint-boundary test above, a power-loss test, or evidence of
   2PC/Raft/replica application; the STO-07 and release gates remain open.
+  Windows Release rerun on 2026-12-07: the worker target rebuilt successfully;
+  both registered CTests passed (1/1 each; 50 iterations each), with 46 ACK-boundary
+  and 42 unobserved-append iterations crossing segment rotation. The reports
+  are in `build-msvc-windows-release/test-results/`. This still does not test
+  interruption inside an append/fsync syscall or the POSIX checkpoint case.
   The registered `WALStorageFocusedTests` timeout is 600 seconds because
   the suite includes two 10,000-case file-backed corruption campaigns.
   On Windows the registered CTest passed in 80.83 seconds after two earlier
@@ -422,6 +427,30 @@ roadmap until executed host evidence exists.
     timestamp allocation (or incompatible clock construction fails closed).
     Test concurrent writers and migration/rollback against existing encoded
     records; do not add an unapproved dual-format fallback.
+  - Incremental implementation: an additive, isolated MVCC-v2 primitive now
+    converts positive signed nanoseconds exactly to HLC and stages an
+    identity-bearing version in a separately reserved namespace. Its
+    transaction locks both the key/timestamp collision slot and the
+    logical-key/stable-identity slot; identical retries are no-ops, while
+    identity, timestamp, or payload collisions fail closed. Legacy full-key
+    discovery, prefix discovery, and snapshot selection explicitly exclude
+    this namespace so short identity fields cannot match the legacy
+    NUL-at-`size - 9` heuristic. This does not migrate, dual-read, or alter
+    legacy keys and does not close this roadmap item: current readers, GC,
+    snapshot export, legacy writers, and
+    secondary-index history do not consume the v2 namespace. The implementing
+    agent reported five direct real-RocksDB cases passing before the legacy
+    scan regression was added; this session could not independently rerun that
+    executable because it was unavailable at the expected temporary path.
+    CMake Tools focused build/test attempts also returned failure without
+    diagnostics, so the current six-case target remains unverified. The Raft
+    DB 2PC batch now stages identity-bearing primary MVCC-v2 versions and
+    tombstones in the same transaction as its current entity/index projection,
+    receipt, and watermark. This is a partial apply slice, not a production
+    Participant bridge: versioned secondary-index membership, timestamp-bounded
+    primary/index reads, a shared PREPARE schema, and end-to-end crash evidence
+    remain open. The new state-machine regressions are source-only until the
+    focused C++ target is successfully built and run.
 - [ ] **P1: Define the minimal owned backend boundary** (Target: v3.0.0).
   Inventory direct wrapper and raw-handle consumers, guarded lifetimes,
   transaction/batch and cache-publication invariants; decide which accesses

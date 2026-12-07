@@ -8,6 +8,9 @@
 #include "index/secondary_index.h"
 #include "sharding/raft_log.h"
 #include "storage/base_entity.h"
+#include "storage/hlc.h"
+#include "storage/key_schema.h"
+#include "storage/mvcc_store.h"
 #include "storage/rocksdb_wrapper.h"
 #include "raft_two_phase_commit_decision_internal.h"
 
@@ -448,6 +451,11 @@ bool validBatchIdentity(std::string_view value) {
     return validOwnerIdentity(value);
 }
 
+bool validBatchTargetIdentity(std::string_view value) {
+    return validBatchIdentity(value) &&
+           value.find(':') == std::string_view::npos;
+}
+
 std::string batchTargetKey(std::string_view table, std::string_view primary_key) {
     std::string key;
     key.reserve(table.size() + primary_key.size() + 32);
@@ -554,7 +562,8 @@ bool parseTwoPhaseCommitBatch(
             }
             const auto table = operation["table"].get<std::string>();
             const auto primary_key = operation["primary_key"].get<std::string>();
-            if (!validBatchIdentity(table) || !validBatchIdentity(primary_key)) {
+            if (!validBatchTargetIdentity(table) ||
+                !validBatchTargetIdentity(primary_key)) {
                 throw std::invalid_argument(
                     "Raft 2PC batch target identity is invalid");
             }
@@ -687,6 +696,7 @@ RaftDbStateMachine::RaftDbStateMachine(
     Config config)
     : storage_(std::move(storage)),
       secondary_index_(std::move(secondary_index)),
+      mvcc_clock_(std::make_shared<themis::HybridLogicalClock>()),
       config_(std::move(config)) {
     if (!storage_ || !secondary_index_ || config_.shard_id.empty() ||
         config_.shard_id.size() > kMaxIdentityBytes ||
@@ -1121,6 +1131,12 @@ RaftDbStateMachine::Result RaftDbStateMachine::applyCommittedEntryLocked(
         }
 
         if (!duplicate_receipt) {
+            themis::MVCCStore mvcc_store(storage_, mvcc_clock_);
+            const auto version_timestamp =
+                themis::HLCTimestamp::fromUnixNanoseconds(
+                    batch.commit_timestamp_ns);
+            const themis::MVCCStore::VersionIdentity version_identity{
+                batch.coordinator_id, batch.transaction_id};
             for (const auto& operation : batch.operations) {
                 const auto mutation_status = apply_entity_operation(operation);
                 if (!mutation_status.ok) {
@@ -1129,6 +1145,36 @@ RaftDbStateMachine::Result RaftDbStateMachine::applyCommittedEntryLocked(
                         Status::REJECTED,
                         "Raft 2PC batch entity/index mutation failed: " +
                             mutation_status.message,
+                        current.value);
+                }
+
+                const auto logical_key = themis::KeySchema::makeRelationalKey(
+                    operation.table, operation.primary_key);
+                const std::string version_value =
+                    operation.operation == ParsedCommand::Operation::PUT
+                        ? operation.entity_json
+                        : std::string{};
+                const std::vector<uint8_t> version_bytes(
+                    version_value.begin(), version_value.end());
+                themis::MVCCStore::VersionWriteOutcome version_outcome;
+                try {
+                    version_outcome = mvcc_store.putVersionInTxn(
+                        *transaction, logical_key, version_bytes,
+                        version_timestamp, version_identity);
+                } catch (const std::exception& error) {
+                    transaction->rollback();
+                    return makeResult(
+                        Status::STORAGE_ERROR,
+                        "Raft 2PC batch MVCC version staging failed: " +
+                            std::string(error.what()),
+                        current.value);
+                }
+                if (version_outcome ==
+                    themis::MVCCStore::VersionWriteOutcome::CONFLICT) {
+                    transaction->rollback();
+                    return makeResult(
+                        Status::REJECTED,
+                        "Raft 2PC batch conflicts with an existing MVCC version identity or payload",
                         current.value);
                 }
             }
@@ -1410,8 +1456,8 @@ std::string RaftDbStateMachine::encodeTwoPhaseCommitBatchCommand(
     Json encoded_operations = Json::array();
     std::set<std::string> targets;
     for (const auto& operation : operations) {
-        if (!validBatchIdentity(operation.table) ||
-            !validBatchIdentity(operation.primary_key)) {
+        if (!validBatchTargetIdentity(operation.table) ||
+            !validBatchTargetIdentity(operation.primary_key)) {
             throw std::invalid_argument(
                 "Raft 2PC batch requires valid table and primary-key identities");
         }

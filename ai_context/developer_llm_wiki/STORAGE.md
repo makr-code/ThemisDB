@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-01"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-07"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -229,11 +229,21 @@ transaction or durability path:
   Shared
   raw-history reads reject an evicted exact start instead of returning a
   suffix. Shared metadata acknowledgements
-  remain synchronous. Cached/installed reads are not atomically revoked when a
-  different consumer poisons the owner. Focused participant Windows
+  remain synchronous. Shared `WALManager::read()`/`readRange()` now check
+  owner health before returning cached history; reads that start after owner
+  poison fail until strict reopen. This guard does not revoke higher-level
+  consumer caches. Focused participant Windows
   tests pass, including termination after acknowledged synchronous appends in
   two streams and strict reopen. In-flight append/flush or mid-rotation
   crashes and power loss remain unverified.
+  The cross-consumer poison/reopen regression and the related publication-
+  exception test passed in the rebuilt Windows Release
+  `TwoPhaseCommitParticipantWalTests` CTest (1/1, 18.27 seconds) on
+  2026-12-07. The same suite includes mixed-stream process recovery across
+  multiple segments. The Windows Debug CMake Tools runner had returned a build
+  error without a test result; direct Release CTest now supplies runtime
+  evidence for this slice. This guard does not revoke state already installed
+  in higher-level consumer caches.
   Optional `RecoveryResult` output reports status, the valid replay prefix,
   byte/segment progress, elapsed time, and failure detail. The process-wide
   `MetricsCollector` records `storage_wal_recovery_entries_total`,
@@ -251,14 +261,25 @@ transaction or durability path:
   output and cancellation. It is process-local, not a durable transfer export,
   and does not provide range authorization or write quiescence. It is not, by
   itself, the transaction manager described by the broader contract header.
-  Versions use `<base_key>\0<8-byte-HLC>` without a dedicated namespace.
-  Full-keyspace discovery/export classify records by that suffix shape, so a
-  matching unrelated RocksDB record can be exposed as MVCC data or selected
-  for deletion by global GC. `put()` accepts an empty key although snapshot
-  export rejects it. A store creates an independent HLC when none is injected;
-  separate stores sharing a wrapper can assign the same timestamp and overwrite
-  the same version key. These identity and migration gaps are tracked in the
-  [storage roadmap](../../src/storage/ROADMAP.md). `getLatest()` and
+  Legacy versions use `<base_key>\0<8-byte-HLC>` without a dedicated namespace.
+  Legacy full-keyspace discovery/export still classify records by that suffix
+  shape, so a matching unrelated RocksDB record can be exposed as MVCC data or
+  selected for deletion by global GC. The additive `putVersionInTxn()` and
+  `getVersionInTxn()` APIs use a reserved identity-bearing v2 namespace;
+  legacy reads, discovery, GC discovery, and snapshot export explicitly ignore
+  those records, including when short identity fields match the legacy suffix
+  heuristic. V2 writes are visible only after caller commit, but HLC advancement
+  survives rollback; conflicting identity/timestamp/payload retries fail
+  closed. This isolated primitive has no v2 snapshot reader, GC, secondary
+  index history, migration, or production 2PC/Raft apply wiring. The
+  [2PC-to-MVCC commit-version ADR](../../audit/ADR_2PC_MVCC_COMMIT_VERSION.md)
+  is in implementation, not production-ratified. `put()` accepts an empty key
+  although snapshot export rejects it. A store creates an independent HLC when
+  none is injected; separate stores sharing a wrapper can assign the same
+  timestamp and overwrite the same legacy version key. These remaining
+  identity and migration gaps are tracked in the [storage
+  roadmap](../../src/storage/ROADMAP.md).
+  `getLatest()` and
   `getAtTimestamp()` also collapse storage-read failures into `nullopt`;
   `getAtTimestamp()` does not check iterator status after seeking, and the
   MVCC HTTP handler maps `nullopt` to 404. `getVersionAtTimestamp()` is the
@@ -521,6 +542,14 @@ ACK/segment counts, elapsed time, and running/passed/failed status. The standard
 directory. These are local results, not evidence of scheduled nightly execution
 or uploaded CI artifacts. The first iteration now deliberately reaches rotation
 so even a one-iteration smoke run exercises that boundary.
+
+On 2026-12-07, the Windows Release `test_wal_process_crash_worker` rebuilt
+successfully. `WALProcessCrashRecoveryTests` and
+`WALProcessUnobservedAppendTests` both passed CTest (1/1 each, 50 iterations
+each); 46 ACK-boundary and 42 unobserved-append iterations crossed segment
+rotation. Reports are in
+`build-msvc-windows-release/test-results/`. These runs do not prove a kill
+inside an append/fsync syscall or execute the separate POSIX checkpoint test.
 
 The current PR preflight checks report and registration contracts; the
 scheduled/manual sanitizer caller requests 1,000 iterations with secondary

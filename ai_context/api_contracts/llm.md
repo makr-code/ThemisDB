@@ -21,6 +21,16 @@ Datum: 2026-10-29
 
 ## Public API Surface
 
+`prepareAdapterArtifacts()` streams two expected-digest files to the local
+adapter CAS and returns byte-derived manifest descriptors only. It does not
+perform artifact admission, pin content, establish authority or publish.
+See [the module API](../../src/llm/API.md#local-adapter-artifact-preparation)
+for failure and retention limits.
+`prepareArtifactsWithSignedPortable()` requires the signed v1 tensor-descriptor,
+metadata and tensor-data binding before that preparation. The signing helper,
+bounded profile, source immutability and authority limits are in the same
+module API.
+
 ### RAG knowledge and generation boundary
 
 Knowledge retrieval is owned by `rag::RAGProvider`, not by an LLM backend.

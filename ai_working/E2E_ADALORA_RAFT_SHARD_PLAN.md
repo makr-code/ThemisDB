@@ -1826,3 +1826,204 @@ Critical path: 0.1 → 1.1 → 1.2 → 3.1 → 3.2 → 4.1 → 5.1 → 6.x → 7
 The training track (2.x) has slack as long as it lands before 4.1. The largest risks are 1.1
 (touches consensus) and 2.2 (AdaLoRA quality on llama.cpp; validate against the PEFT engine on the
 same snapshot before 4.1).
+
+### Bounded WP-T3 preparation block (2026-12-07)
+
+Stream the two finalized files through the existing CAS using caller-supplied
+expected digests and derive the ordered manifest artifact descriptors from the
+returned blob metadata. Test real CAS success, digest mismatch, missing files
+and command-codec integration. This is preparation only: no signature or
+converter-output verification, retention grant, membership, authorization,
+Raft proposal or activation. A failed second write may leave the first blob
+unreferenced; concurrent GC can remove prepared blobs.
+
+Implemented as `prepareAdapterArtifacts`, registered in both LLM build
+source lists and covered by real local CAS/codec tests. Isolated Windows MSVC
+Debug compilation of the helper, CAS, Merkle, codec and test sources succeeded;
+15/15 GoogleTests passed (four preparation, eleven codec). The first link
+attempt failed because the available GoogleTest import library did not supply
+`main`; linking the repository's `tests/test_gtest_main.cpp` succeeded.
+`vcvars64.bat` returned an environment-initialization error, so the successful
+compile used explicit MSVC/SDK paths. VS Code CMake Tools and C++ semantic
+tools were unavailable to this agent; the active shared Debug/Release builds
+were not disturbed, and no CMake/CTest or distributed qualification is claimed.
+The helper is not wired into the orchestrator and WP-T3 remains open.
+
+### Bounded WP-T3 signed-portable preparation plan (2026-12-07)
+
+- [x] Before calling the existing two-file CAS helper, require the existing
+  safetensors provenance verifier to validate its supported structural subset,
+  signature and signed tensor-data digest; return its verified fields alongside
+  the CAS-derived descriptors. Require callers to keep both source files stable
+  throughout verification and CAS writes, and configure their own trusted keys.
+- [x] Exercise real Ed25519 signatures, unsigned/untrusted/tampered input,
+  malformed tensors, expected whole-file digest mismatch and successful CAS
+  preparation. Do not equate signed metadata with a signed whole file or a
+  GGUF payload, valid LoRA pairing, authorization, retention or publication.
+- [x] Build and run focused tests without disturbing shared builds; record
+  exact evidence and any unavailable CMake/semantic tools.
+
+At that earlier stage, the existing parser permitted duplicate JSON object keys and the signature covered
+`themis.*` metadata and tensor data, not the complete header, names or shapes.
+This block is therefore not a complete safetensors or LoRA admission validator.
+The GGUF reader does not verify tensor payload bytes. No claim is made that
+the two files represent equivalent weights or share a verified conversion.
+
+Implementation adds `prepareArtifactsWithSignedPortable` and real-Ed25519
+focused test source registered with the LLM test target. Isolated Windows MSVC
+Debug compilation of the helper, verifier, safetensors parser, CAS, Merkle,
+snapshot and test sources passed. The isolated executable did not link:
+`training_snapshot.cpp`, needed by the verifier's SHA-256 helper, also
+references dataset and MVCC/RocksDB symbols not present in the isolated link.
+An optimized snapshot/LLVM-link retry also failed on those dependencies. No
+test execution or CMake/CTest pass is claimed. Shared Debug and Release builds
+were already running and were not touched. CMake Tools and C++ semantic
+service tools were not available to this agent; use the registered focused
+target and CTest when an independent configured build is available.
+
+Follow-up isolated Windows run: compiled the real
+`lora_dataset_loader.cpp` and linked it and the existing Debug
+`themis_storage.lib` with the previously compiled production sources,
+OpenSSL and GoogleTest using `lld-link`. Six of six focused tests passed,
+including an explicit valid-header rewrite demonstrating that changed tensor
+name and shape still verify; an independently trusted original whole-file
+digest detects that rewrite. The existing storage DLL/import library were
+unchanged during this run. Link-time dead-section elimination removed the
+unused storage imports; the resulting executable does not load the storage DLL.
+Snapshot was compiled optimized with `/MDd`, the other local objects with Debug
+`/MDd`; this is an isolated component run, not
+a CMake/CTest or full current-worktree build. Shared builds were not touched.
+That earlier signature did not bind tensor names, shapes, dtypes, offsets or
+the entire header; the structural subset checks did not change that scope.
+
+### WP-T3 portable binding v1 plan (2026-12-07)
+
+- [x] Specify and implement a domain-separated canonical manifest digest
+  covering validated tensor descriptors, complete tensor data and non-signature
+  metadata, signed via the existing provenance signer. Require v1 in the
+  preparation path; do not alter existing signer/verifier consumers or permit
+  an unbound fallback.
+- [x] Reject duplicate keys, unknown tensor fields and out-of-bounds inputs;
+  test actual signing, header/data mutations, invalid bounds and untrusted keys.
+- [x] Document exact scope, source immutability and remaining admission gates;
+  run isolated focused tests with real dependencies without touching shared builds.
+
+The v1 helper signs the canonical tensor descriptions, complete data-region
+SHA-256 and all non-provenance metadata through the existing provenance signer.
+The preparation path independently recomputes the binding and requires it
+without fallback. Existing general provenance consumers remain unchanged.
+JSON formatting and provenance fields themselves are not bound by the v1
+manifest. GGUF bytes, converter equivalence, LoRA semantics, authority and
+retention remain separate gates. The caller must preserve source immutability
+through verification and CAS writes.
+
+Isolated Windows MSVC/LLVM-link run passed 28/28 GoogleTests: 13 v1 cases,
+four existing CAS preparation cases and eleven manifest-codec cases. The v1
+suite includes a separately computed canonical SHA-256 vector, real Ed25519
+sign/rewrite/verify, valid semantic rewrites, malformed/duplicate headers,
+unbound signatures, key rejection, shape overflow, header/rank bounds and
+the 4,097-tensor rejection. The initial proposed 65,536-tensor limit made its
+Debug negative test exceed five minutes; only that agent-owned test was
+stopped. The v1 profile now caps at 4,096 tensors and rejects excess while
+parsing. This is a deliberate supported-profile limit, not qualification of
+all model architectures. The 4 GiB file-size boundary was not exercised.
+The existing isolated setup links real production sources and the existing
+storage import library; the unused storage DLL is eliminated at link time.
+The run is not CMake/CTest, distributed admission or full-model evidence.
+Shared builds were not stopped; CMake Tools and C++ semantic services were
+unavailable through this agent's tools.
+
+### WP-T3 job-private portable handoff (2026-12-07)
+
+`finalizeTrainingPortableBindingV1()` is an attachable helper for a successful
+PEFT `TrainingJobResult`, not an orchestrator or native AdaLoRA integration.
+It stages the portable file in a caller-protected job directory, signs and
+self-verifies binding v1, and returns its whole-file digest. Its signer runs
+twice; the host must establish signer, tenant and snapshot authority and
+protect the source, stage and temporary sibling against concurrent access.
+The native AdaLoRA export remains GGUF-only. Conversion equivalence,
+retention, publication and activation remain open WP-T3 gates.
+
+The flat module test is registered as
+`module_llm_test_training_portable_binding_focused` with OpenSSL and the
+existing LLM implementation dependencies; the helper is header-only. The
+underlying preparation, CAS, provenance, safetensors, dataset and snapshot
+sources are present in both existing LLM build source lists. An isolated
+MSVC/LLVM-link run using real production sources and OpenSSL passed 6/6
+component tests with constructed job results; it did not run PEFT training
+or establish production host wiring.
+
+A separate Windows Debug CMake configure succeeded with the flat test source;
+`ctest -N` lists `test_training_portable_binding_LlmFocusedTests`, and the
+production preparation object compiled via that build tree. The test source
+also compiled using its generated CMake compiler command, without the cache
+wrapper. The full focused target and CTest execution were not run: a fresh
+build requires 1,464 commands, while another shared build is active. The
+isolated 6/6 run is not evidence that the CMake target linked or that the
+model-backed path ran.
+
+### WP-T3 PEFT package-sidecar containment (2026-12-07)
+
+Do not wire v1 signing into the host yet: the snapshot reader's tenant is not
+an authorization, backend metadata is not an authoritative tenant/snapshot
+claim, and current job-directory handling does not establish exclusive control
+over reopened files. The existing orchestrator also registers GGUF without the
+planned owner/publication authority. These gaps cannot be solved by an opt-in
+flag or a trusted-looking signature.
+
+As a bounded, actually consumed preparation step, require the PEFT backend's
+reported package sidecar `adapter_config.json` to be a regular file whose
+resolved path remains inside that job's output directory, like the reported
+weights and GGUF. The orchestrator resolves and reads that sidecar. Reject a
+missing or escaping sidecar before reporting backend success; do not claim
+this path check prevents concurrent mutation, establishes authority, validates
+the package or signs it. Exercise the real backend subprocess path with the
+existing protocol fixture, including missing and escaping sidecars.
+
+The backend source was only listed in its focused test, not either production
+LLM source list, and no server construction/injection call was found. Add the
+real backend to both production lists without enabling it or changing server
+wiring. Fix its existing POSIX bounded-drain fallthrough so this newly built
+implementation has a defined result after hitting its per-poll read limit.
+Host injection and tenant authority remain open.
+
+The existing focused CTest registration includes the new cases. An isolated
+Windows MSVC/LLVM-link run passed 17 tests and skipped the escaping-symlink
+case because Windows did not grant symlink creation. A separate WSL g++ run
+passed all 25 cases, including the escaping symlink, cancellation and chatty
+subprocess tests. Both use the real backend and a protocol-only test
+subprocess, not PEFT model training. An independent Windows CMake build
+compiled the newly listed production backend object and `ctest -N` confirmed
+the existing focused registration. CTest execution and a full production
+build were not run.
+
+### WP-T3 PEFT process-containment prerequisite (2026-12-07)
+
+Do not treat canonical paths, CAS staging files or the portable signing
+helper as an ownership-safe transfer. Existing operations reopen pathnames,
+may remove staging entries by pathname, and cannot rule out existing hard
+links, writers, replacement or cross-file mutation. A portable transfer needs
+an explicitly protected directory/handle and lifetime contract on each OS,
+including race-safe cleanup; no such integration is established here.
+The existing trainer also calls `remove_all` on the `input` path before
+creating it, so a pre-existing unowned entry is an additional unresolved
+ownership risk. This block does not change or rely on that behavior.
+
+Harden the existing Windows PEFT subprocess prerequisite instead: create and
+configure a kill-on-close Job, assign the still-suspended child, and resume it
+only after assignment succeeds. Any failure must abort without executing an
+uncontained trainer; never fall back to killing just the parent. Test real
+child/grandchild cancellation and natural-exit cleanup, plus an actual Windows
+process-limit failure where the OS permits creating a restricted parent job.
+This is process-lifecycle hardening, not immutable staging or admission.
+
+An isolated MSVC/LLVM-link run passed 22 tests; the Windows file-symlink case
+was skipped for lack of privilege and the child-only harness case is skipped
+when run directly (it runs under the process-limit parent test). The real
+Windows tests cover descendant exit after cancellation, timeout and parent
+exit, a missing executable, and a process-limit rejection without executing
+the child. Direct fault injection for job creation/configuration/assignment
+and resume errors was not performed. The POSIX regression run passed 25/25.
+An independent Windows CMake build compiled the production backend object;
+`ctest -N -V` confirmed the focused test and its Python environment. Full
+target linking, CTest execution and model-backed PEFT training remain open.

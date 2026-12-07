@@ -460,6 +460,8 @@ public:
      * @param lsn Target LSN.
      * @return Cached entry when found, otherwise std::nullopt (including
      *         when it has been evicted from memory).
+     * @throws std::runtime_error when a shared owner is unhealthy and requires
+     *         strict reopen before cached history can be read.
      */
     std::optional<WALEntry> read(const LSN& lsn);
     
@@ -469,6 +471,8 @@ public:
      * @param end_lsn Optional exclusive end LSN; nullopt reads to current tail.
      * @return Ordered cached entries in the requested range; older entries
      *         may have been evicted even when still present on disk.
+     * @throws std::runtime_error when a shared owner is unhealthy and requires
+     *         strict reopen before cached history can be read.
      */
     std::vector<WALEntry> readRange(const LSN& start_lsn, 
                                     const std::optional<LSN>& end_lsn = std::nullopt);

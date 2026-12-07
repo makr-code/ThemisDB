@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-07"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -88,7 +88,16 @@ weaken the C++ contract.
 - [`MVCCStore`](../../include/storage/mvcc_store.h) is a separate
   HLC-versioned store backed by a supplied, already-open `RocksDBWrapper`. It
   exposes version writes and timestamp-relative reads; this surface is not
-  itself a general transaction manager.
+  itself a general transaction manager. The additive
+  `putVersionInTxn()`/`getVersionInTxn()` pair uses a reserved identity-bearing
+  v2 namespace, requires an active caller transaction, treats empty values as
+  tombstones, and fails closed on identity/timestamp/payload conflicts. Clock
+  advancement is not rolled back with storage. These records are excluded from
+  legacy MVCC reads and discovery/export and do not yet provide v2 snapshot
+  reads, GC, secondary-index history, or migration. The Raft DB 2PC batch
+  stages identity-bearing primary versions/tombstones in its shared apply
+  transaction, but Participant COMMIT wiring and timestamp-bounded index
+  parity remain open.
 - `ITensorStorageBackend::readPrefixSnapshot()` returns all matching key/value
   pairs from one point-in-time view. The RocksDB implementation reads through
   a RocksDB snapshot, while the in-memory implementation copies under its

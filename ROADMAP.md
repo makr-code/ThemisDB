@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-02-19"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-07"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -15,7 +15,7 @@ Human_Author: "ThemisDB Contributors"
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] Issue  [P] PR  [?] blocked  [!] unclear -->
 
 **Version:** 2.4.0-alpha  
-**Last Updated:** 2026-12-06 (provider/consumer and lifecycle trace covers schema/DDL authority, transaction outcomes, startup unwind, MCP/themisctl, observability, scheduler, execution boundaries, search host/performance evidence, and WAL-U1 pilot status)
+**Last Updated:** 2026-12-07 (provider/consumer and lifecycle trace covers schema/DDL authority, transaction outcomes, startup unwind, MCP/themisctl, observability, scheduler, execution boundaries, search host/performance evidence, WAL-U1 pilot status, and the unratified 2PC/MVCC commit-version proposal)
 **Distributed knowledge evidence update (2026-11-19):** 110 test declarations exist in 9 module test sources, but execution remains unverified; graph synchronization, durable recovery, and representative-hardware p95/p99 evidence are not implemented or established. See `src/distributed_knowledge/ROADMAP.md`.
 **Scope:** Aggregated roadmap across tracked modules in `src/` (improved scanner pipeline Phase 1–6 complete; Phase 1–6 execution contract evidence closure COMPLETE). Wave C (Security Production Validation) remains open: the 2026-10-01 manifest records C1/C2 as successful, C3 sustained-load evidence as pending, C4 compliance sign-off as in progress, and `overall_status` as open. The latest `gate-wave-closure.yml` develop run [41036260560](https://github.com/makr-code/ThemisDB/actions/runs/41036260560) succeeded structural manifest validation only; artifact `12967483854` (digest `sha256:159a15db1d236c2b6992b5ca8ede4c6f01289752bc0f76bb3d93746822f8b33e`, expires 2026-11-29) is not C3/C4 evidence. See `audit/evidence/waves/manifests/security_wave_c_integrated_evidence_chain_2026-10-01.md`. GA promotion also remains gated by unresolved Wave-A/B evidence and final human sign-off at `docs/governance/GA_PROMOTION_SIGN_OFF.md` §9. **The Q3 quarterly pentest workflow run 36261285860 produced simulated results only, not an executed pentest/vendor assessment; PENTEST-Q3-001 remains HIGH OPEN and PENTEST-Q3-002/003/004 remain OPEN without verified dispositions. See `security/pentest/GA_PENTEST_EVIDENCE_BUNDLE.md`.**
 **Documentation reconciliation:** 2026-12-02; prior inventory counts are historical and require refresh against the merged build.
@@ -405,7 +405,7 @@ from wrapper count alone.
 
 ### Storage recovery and streaming-ingest follow-up (2026-11-02)
 
-- STO-01 and STO-10 are **partially implemented** in current committed source; their test and performance evidence gates remain open. STO-07 remains open: a focused POSIX WAL subprocess test now kills the worker after acknowledged appends, a rotation boundary, and a checkpoint boundary, then checks exact replay. The test has not been executed; kills inside syscalls, backup/restore and index consistency, required PR/nightly iteration artifacts, and the replay baseline remain open. No tests or benchmarks were executed for this follow-up; see [audit/ROADMAP.md](audit/ROADMAP.md) for the diagnostic configure and Actions observations.
+- STO-01 and STO-10 are **partially implemented** in current committed source; their test and performance evidence gates remain open. STO-07 remains open: a focused POSIX WAL subprocess test kills the worker after acknowledged appends, a rotation boundary, and a checkpoint boundary, then checks exact replay. That POSIX test remains unexecuted; kills inside syscalls, backup/restore and index consistency, required PR/nightly iteration artifacts, and the replay baseline remain open. Separately, the Windows Release `WALProcessCrashRecoveryTests` and `WALProcessUnobservedAppendTests` CTests passed 50 iterations each on 2026-12-07, with 46 and 42 iterations respectively crossing segment rotation. These portable harness runs do not execute the POSIX checkpoint test or prove in-syscall termination. The 2026-11-02 follow-up itself recorded no test or benchmark results; see [audit/ROADMAP.md](audit/ROADMAP.md) for diagnostic configure and Actions observations.
 
 ## Current Roadmap Progress Metric (2026-12-01)
 
@@ -1218,7 +1218,7 @@ Decision: `audit/ADR_DIS-05_CANONICAL_2PC_COORDINATOR.md` selects `TwoPhaseCommi
 
 - DIS-05/DIS-06 named-pair implementation: `TwoPhaseCommitCoordinator` is the canonical durable 2PC decision authority; `CrossShardTransactionCoordinator` delegates its 2PC prepare/commit/abort and decision replay to it while retaining its broader lifecycle and non-2PC protocols. Coordinator, participant, and replication WAL formats remain separate. A third public 2PC-capable surface, `DistributedTransactionCoordinator`, is outside this consolidation.
 - CrossShard now constructs its internal canonical coordinator; public entry points remain available. No wider external-caller/API removal is included.
-- DIS-06 recovery contract: sync BEGIN before PREPARE, sync immutable COMMIT/ABORT before phase two, and sync completion only after all acknowledgements. Prepared participants retain locks across local timeouts and restart; unresolved startup decisions or missing participant endpoints block readiness. No automatic migration of unresolved older CrossShard decision records is provided; these fail closed.
+- DIS-06 recovery contract: sync BEGIN before PREPARE, sync immutable COMMIT/ABORT before phase two, and sync completion only after all acknowledgements. Prepared participants retain locks across local timeouts and restart; unresolved startup decisions or missing participant endpoints block readiness. No automatic migration of unresolved older CrossShard decision records is provided; these fail closed. The separate [2PC-to-MVCC commit-version proposal](audit/ADR_2PC_MVCC_COMMIT_VERSION.md) is not ratified. The local Raft DB batch now stages an identity-bearing primary MVCC-v2 version/tombstone from the positive nanosecond timestamp in its atomic apply transaction, but this partial bridge does not add versioned secondary indexes or connect Participant COMMIT; it is not an end-to-end MVCC claim.
 - DIS-05 selection is recorded in the accepted ADR; the public CrossShard lifecycle, SSI validation, and non-2PC persistence remain in its facade. Canonical BEGIN records retain participant endpoints for restart replay, while unresolved legacy CrossShard-only 2PC records fail startup rather than using a second decision authority.
 - The source review found no direct production instantiations of the two DIS-05 classes in `src/` or `include/`; their public APIs remain used/referenced by tests and documentation.
 - Replication centers on **WAL streaming, quorum commit-index, and slot/membership state replay**, not on 2PC-style prepare/abort transaction protocols.
@@ -1283,15 +1283,24 @@ Decision: `audit/ADR_DIS-05_CANONICAL_2PC_COORDINATOR.md` selects `TwoPhaseCommi
     Live record/byte admission uses the same restart limits and the owner
     serializes authoritative LSN assignment with physical append. Consumer
     replay or post-append publication exceptions globally poison the owner.
+    Shared `WALManager::read()`/`readRange()` now check owner health before
+    returning cached history. The cross-consumer poison/reopen regression is
+    registered. The Windows Debug CMake Tools runner returned a build error
+    without a test result, but the focused Windows Release target was rebuilt
+    and `TwoPhaseCommitParticipantWalTests` passed 1/1 CTest in 18.27 seconds
+    on 2026-12-07. This includes the poisoned-owner read regression and the
+    mixed-stream process recovery across multiple segments. This guard does
+    not revoke state already installed in higher-level consumers.
     Metadata keeps `data_dir` for snapshots, creates no separate shared-mode
     `/wal`, requires synchronous acknowledgement, and applies replay callbacks
     before bounded-cache eviction while accepting global LSN gaps. The same
     metadata payload decoder now guards Shared append before physical I/O and
     strict Owner reopen, while `MetadataWAL` validates even without a caller
     callback. Inclusive raw-history requests reject an evicted exact start.
-    Existing
-    installed/cached reads are not atomically revoked on another consumer's
-    owner poison; writes and recovery-integrity queries fail closed.
+    Reads through `WALManager` fail closed when they begin after another
+    consumer poisons the owner; state already installed in higher-level
+    consumer caches is not atomically revoked. Writes and recovery-integrity
+    queries also fail closed.
     Existing participant-focused Windows builds and tests pass, including a
     two-stream process termination after acknowledged synchronous appends and
     strict reopen. Windows Release focused tests for metadata recovery,

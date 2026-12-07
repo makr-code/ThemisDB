@@ -20,7 +20,9 @@
 #include "llm/lora_framework/adapter_manifest_state_machine.h"
 #include "index/secondary_index.h"
 #include "storage/base_entity.h"
+#include "storage/hlc.h"
 #include "storage/key_schema.h"
+#include "storage/mvcc_store.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/rocksdb_wrapper.h"
 #include "utils/zstd_codec.h"
@@ -32,6 +34,7 @@
 #include "distributed_tensor/local_projection_publisher.h"
 #include "sharding/shard_artifact_fragment_store.h"
 #include "tensor/adapter_repository.h"
+#include "../../src/distributed_tensor/startup_projection.h"
 #endif
 
 #if defined(THEMIS_TEST_HAS_DISTRIBUTED_TENSOR_GRAPH)
@@ -720,7 +723,8 @@ public:
         }
     }
     for (const auto* email : {"first@example.test", "updated@example.test",
-                              "recreated@example.test"}) {
+                              "recreated@example.test",
+                              "committed@example.test"}) {
         const auto matches = db.index->scanKeysEqual("users", "email", email);
         if (!matches.first.ok) {
             throw std::runtime_error("cannot scan test index: " + matches.first.message);
@@ -1226,6 +1230,189 @@ TEST(ShardFragmentGrpc, FetchesBoundedManifestVerifiedPayloadOverMtls) {
 }
 
 #if defined(THEMIS_TEST_HAS_DISTRIBUTED_TENSOR_RPC_ADAPTER)
+TEST(ShardFragmentGrpc, StartupProjectionUsesAtomicTenantSnapshotDuringMutations) {
+    namespace dt = themis::distributed_tensor;
+    namespace tensor = themis::tensor;
+    constexpr std::size_t kPeers = 32;
+    constexpr std::size_t kStableAdapters = 512;
+    constexpr std::size_t kCandidates = kPeers + kStableAdapters;
+    constexpr std::size_t kRuns = 16;
+    constexpr auto kMaxBytes =
+        themis::sharding::ShardArtifactFragmentStore::kDefaultMaxFragmentBytes;
+    const std::string tenant = "tenant-a";
+    const std::string query = "__adapters__:tenant-a:alpha:query";
+    const FixtureDirectory root;
+    themis::RocksDBWrapper::Config config;
+    config.db_path = (root.path / "startup-snapshot-db").string();
+    auto db = std::make_shared<themis::RocksDBWrapper>(config);
+    ASSERT_TRUE(db->open());
+
+    const auto train = [](float first, float second) {
+        themis::storage::TTTrain result;
+        themis::storage::TTCore core;
+        core.r_left = 1;
+        core.n = 2;
+        core.r_right = 1;
+        core.data = {first, second};
+        result.cores.push_back(std::move(core));
+        result.mode_sizes = {2};
+        return result;
+    };
+    const auto query_old = train(1, 0);
+    const auto query_new = train(0, 1);
+    const auto peer_old = train(1, 0);
+    const auto peer_new = train(-1, 1);
+    std::vector<std::string> keys{query};
+    for (std::size_t i = 0; i < kPeers; ++i) {
+        keys.push_back("__adapters__:tenant-a:alpha:peer-" + std::to_string(i));
+    }
+
+    auto backend = std::make_shared<themis::storage::RocksDBTensorBackend>(db);
+    tensor::AdapterRepository foreign(backend, "tenant-b");
+    ASSERT_TRUE(foreign.store("alpha", "foreign", peer_old));
+    const auto write_generation = [&](bool next) {
+        auto transaction = db->beginTransaction();
+        if (!transaction || !transaction->isActive()) {
+            throw std::runtime_error("could not start source mutation");
+        }
+        const auto query_bytes = (next ? query_new : query_old).serialize();
+        const auto peer_bytes = (next ? peer_new : peer_old).serialize();
+        for (std::size_t i = 0; i < keys.size(); ++i) {
+            if (!transaction->put(keys[i], i == 0 ? query_bytes : peer_bytes)) {
+                throw std::runtime_error("could not stage source mutation");
+            }
+        }
+        if (!transaction->commit()) {
+            throw std::runtime_error("could not commit source mutation");
+        }
+    };
+    write_generation(false);
+    auto seed_stable = db->beginTransaction();
+    ASSERT_TRUE(seed_stable && seed_stable->isActive());
+    const auto stable_bytes = peer_old.serialize();
+    for (std::size_t i = 0; i < kStableAdapters; ++i) {
+        ASSERT_TRUE(seed_stable->put(
+            "__adapters__:tenant-a:alpha:stable-" + std::to_string(i),
+            stable_bytes));
+    }
+    ASSERT_TRUE(seed_stable->commit());
+
+    const auto expected = [&](const auto& query_train, const auto& peer_train) {
+        tensor::TensorFingerprintGraph graph;
+        if (!graph.addAdapter(query, query_train, "alpha", "query", tenant)) {
+            throw std::runtime_error("invalid reference query");
+        }
+        for (std::size_t i = 0; i < kPeers; ++i) {
+            if (!graph.addAdapter(keys[i + 1], peer_train, "alpha",
+                                  "peer-" + std::to_string(i), tenant)) {
+                throw std::runtime_error("invalid reference peer");
+            }
+        }
+        for (std::size_t i = 0; i < kStableAdapters; ++i) {
+            const auto model = "stable-" + std::to_string(i);
+            if (!graph.addAdapter("__adapters__:tenant-a:alpha:" + model,
+                                  peer_old, "alpha", model, tenant)) {
+                throw std::runtime_error("invalid stable reference adapter");
+            }
+        }
+        auto candidates = graph.snapshotSimilarForTenant(query, tenant, kCandidates);
+        if (!candidates || candidates->candidates.size() != kCandidates) {
+            throw std::runtime_error("incomplete reference projection");
+        }
+        tensor::TensorLayerSummary summary;
+        summary.scope_key = query;
+        summary.layer_kind = tensor::TensorLayerKind::FingerprintSummary;
+        summary.similar_adapters = std::move(candidates->candidates);
+        summary.candidate_count = summary.similar_adapters.size();
+        return dt::GraphSummaryProjectionCodec::encode(summary);
+    };
+    const auto old_payload = expected(query_old, peer_old);
+    const auto new_payload = expected(query_new, peer_new);
+    const auto mixed_query_old = expected(query_old, peer_new);
+    const auto mixed_query_new = expected(query_new, peer_old);
+    ASSERT_NE(old_payload, new_payload);
+    ASSERT_NE(mixed_query_old, old_payload);
+    ASSERT_NE(mixed_query_old, new_payload);
+    ASSERT_NE(mixed_query_new, old_payload);
+    ASSERT_NE(mixed_query_new, new_payload);
+
+    std::atomic<std::size_t> commits{0};
+    std::atomic<bool> writer_ready{false};
+    std::exception_ptr writer_error;
+    std::jthread writer([&](std::stop_token stop) {
+        try {
+            bool next = true;
+            while (!stop.stop_requested()) {
+                write_generation(next);
+                next = !next;
+                commits.fetch_add(1, std::memory_order_release);
+                writer_ready.store(true, std::memory_order_release);
+            }
+        } catch (...) {
+            writer_error = std::current_exception();
+            writer_ready.store(true, std::memory_order_release);
+        }
+    });
+    while (!writer_ready.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+    }
+    ASSERT_GT(commits.load(std::memory_order_acquire), 0u);
+
+    themis::sharding::ShardArtifactFragmentStore store(db);
+    std::size_t overlapping_reads = 0;
+    for (std::size_t run = 0; run < kRuns; ++run) {
+        const auto before = commits.load(std::memory_order_acquire);
+        const auto adapters = dt::detail::loadStartupAdaptersSnapshot(db, tenant);
+        const auto after = commits.load(std::memory_order_acquire);
+        // Two counter advances exclude a pre-call commit whose counter update
+        // happened after the initial read.
+        overlapping_reads += after - before >= 2;
+        ASSERT_EQ(adapters.size(), kCandidates + 1);
+        const auto query_adapter = std::find_if(
+            adapters.begin(), adapters.end(), [&](const auto& adapter) {
+                return adapter.adapter_key == query;
+            });
+        ASSERT_NE(query_adapter, adapters.end());
+        const auto query_data = query_adapter->train.cores.at(0).data;
+        const bool old_generation = query_data == query_old.cores[0].data;
+        ASSERT_TRUE(old_generation || query_data == query_new.cores[0].data);
+        for (const auto& adapter : adapters) {
+            ASSERT_TRUE(adapter.valid);
+            ASSERT_EQ(adapter.tenant_id, tenant);
+            ASSERT_EQ(adapter.train.cores.size(), 1u);
+            if (adapter.adapter_key.rfind("__adapters__:tenant-a:alpha:peer-", 0) == 0) {
+                EXPECT_EQ(adapter.train.cores[0].data,
+                          (old_generation ? peer_old : peer_new).cores[0].data);
+            } else if (adapter.adapter_key != query) {
+                EXPECT_EQ(adapter.adapter_key.rfind(
+                              "__adapters__:tenant-a:alpha:stable-", 0), 0u);
+                EXPECT_EQ(adapter.train.cores[0].data, peer_old.cores[0].data);
+            }
+        }
+        const auto manifest = dt::detail::publishStartupProjection(
+            db, "shard-a", "node2", kMaxBytes, "principal-a", tenant,
+            "source-" + std::to_string(run), "alpha", "query", kCandidates, adapters);
+        const auto fragment = store.read(
+            "principal-a", "shard-a", manifest.artifact_id(), kMaxBytes);
+        ASSERT_TRUE(fragment);
+        EXPECT_EQ(fragment->bytes, old_generation ? old_payload : new_payload)
+            << "publication differs from the returned source snapshot";
+        const auto decoded = dt::GraphSummaryProjectionCodec::decode(fragment->bytes);
+        ASSERT_TRUE(decoded.ok());
+        EXPECT_EQ(decoded.summary->scope_key, query);
+        EXPECT_EQ(decoded.summary->similar_adapters.size(), kCandidates);
+        for (const auto& candidate : decoded.summary->similar_adapters) {
+            EXPECT_EQ(candidate.adapter_key.rfind("__adapters__:tenant-a:alpha:", 0), 0u);
+        }
+    }
+    writer.request_stop();
+    writer.join();
+    if (writer_error) {
+        std::rethrow_exception(writer_error);
+    }
+    EXPECT_GT(overlapping_reads, 0u) << "no source commit completed during snapshot loading";
+}
+
 TEST(ShardFragmentGrpc, StoredProjectionFlowsThroughMtlsAndManifestBoundPlanner) {
     namespace dt = themis::distributed_tensor;
     namespace tensor = themis::tensor;
@@ -1343,8 +1530,35 @@ TEST(ShardFragmentGrpc, StoredProjectionFlowsThroughMtlsAndManifestBoundPlanner)
                  std::runtime_error);
     manifest = std::move(*restored_manifest);
 
+    struct SocketGuard {
+        int fd;
+        ~SocketGuard() {
+            if (fd >= 0) {
+                ::close(fd);
+            }
+        }
+    };
+    const int occupied_fd = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    ASSERT_GE(occupied_fd, 0);
+    SocketGuard occupied_socket{occupied_fd};
+    sockaddr_in occupied_addr{};
+    occupied_addr.sin_family = AF_INET;
+    occupied_addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    occupied_addr.sin_port = 0;
+    ASSERT_EQ(::bind(occupied_fd,
+                     reinterpret_cast<const sockaddr*>(&occupied_addr),
+                     sizeof(occupied_addr)),
+              0);
+    socklen_t occupied_addr_size = sizeof(occupied_addr);
+    ASSERT_EQ(::getsockname(occupied_fd,
+                            reinterpret_cast<sockaddr*>(&occupied_addr),
+                            &occupied_addr_size),
+              0);
+    ASSERT_EQ(::listen(occupied_fd, 1), 0);
+
     ShardRPCServer::Config config;
-    config.listen_address = "127.0.0.1:" + std::to_string(loopbackPort());
+    config.listen_address = "127.0.0.1:" +
+        std::to_string(ntohs(occupied_addr.sin_port));
     config.tls_cert_path = (root.path / "node2-cert.pem").string();
     config.tls_key_path = (root.path / "node2-key.pem").string();
     config.tls_ca_cert_path = (root.path / "trusted-clients.pem").string();
@@ -1365,22 +1579,22 @@ TEST(ShardFragmentGrpc, StoredProjectionFlowsThroughMtlsAndManifestBoundPlanner)
                 principal, tenant, shard, now_unix_ms, max_age_ms,
                 page_size, after_artifact_id);
         };
-    const int occupied_fd = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    ASSERT_GE(occupied_fd, 0);
-    sockaddr_in occupied_addr{};
-    occupied_addr.sin_family = AF_INET;
-    occupied_addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    occupied_addr.sin_port =
-        htons(static_cast<uint16_t>(std::stoi(config.listen_address.substr(
-            config.listen_address.rfind(':') + 1))));
-    ASSERT_EQ(::bind(occupied_fd,
-                     reinterpret_cast<const sockaddr*>(&occupied_addr),
-                     sizeof(occupied_addr)),
-              0);
-    ASSERT_EQ(::listen(occupied_fd, 1), 0);
-    ShardRPCServer bind_failure_server(config);
-    EXPECT_FALSE(bind_failure_server.start());
-    EXPECT_EQ(::close(occupied_fd), 0);
+    {
+        ShardRPCServer bind_failure_server(config);
+        EXPECT_FALSE(bind_failure_server.start());
+    }
+    EXPECT_EQ(::close(occupied_socket.fd), 0);
+    occupied_socket.fd = -1;
+    config.tensor_fragment_reader = {};
+    config.tensor_artifact_catalog_reader = {};
+    publisher.reset();
+    store.reset();
+    db->close();
+    ASSERT_TRUE(db->open());
+    store = std::make_shared<themis::sharding::ShardArtifactFragmentStore>(db);
+    publisher = std::make_unique<dt::LocalProjectionPublisher>(
+        db, "shard-a", "node2",
+        themis::sharding::ShardArtifactFragmentStore::kDefaultMaxFragmentBytes);
     const auto retained_manifest =
         publisher->load("principal-a", manifest.artifact_id());
     ASSERT_TRUE(retained_manifest);
@@ -1389,7 +1603,22 @@ TEST(ShardFragmentGrpc, StoredProjectionFlowsThroughMtlsAndManifestBoundPlanner)
         "principal-a", "shard-a", manifest.artifact_id(),
         themis::sharding::ShardArtifactFragmentStore::kDefaultMaxFragmentBytes);
     ASSERT_TRUE(retained_payload);
-    EXPECT_FALSE(retained_payload->bytes.empty());
+    EXPECT_EQ(retained_payload->bytes, payload);
+    EXPECT_EQ(retained_payload->sha256, digest);
+    config.tensor_fragment_reader =
+        [store](const std::string& principal, const std::string& shard,
+                const std::string& artifact, uint64_t max_bytes) {
+            return store->read(principal, shard, artifact, max_bytes);
+        };
+    config.tensor_artifact_catalog_reader =
+        [store](const std::string& principal, const std::string& tenant,
+                const std::string& shard, uint64_t now_unix_ms,
+                uint64_t max_age_ms, uint32_t page_size,
+                const std::string& after_artifact_id) {
+            return store->listTensorArtifacts(
+                principal, tenant, shard, now_unix_ms, max_age_ms,
+                page_size, after_artifact_id);
+        };
     ShardRPCServer server(config);
     ASSERT_TRUE(server.start());
     const auto client_config =
@@ -2521,7 +2750,8 @@ void checkRaftDb(
     EXPECT_FALSE(db.storage->get(
         themis::KeySchema::makeRelationalKey("users", "bob")).has_value());
     for (const auto* email : {"first@example.test", "updated@example.test",
-                              "recreated@example.test"}) {
+                              "recreated@example.test",
+                              "committed@example.test"}) {
         const auto matches = db.index->scanKeysEqual("users", "email", email);
         ASSERT_TRUE(matches.first.ok) << matches.first.message;
         const std::vector<std::string> expected =
@@ -2529,6 +2759,28 @@ void checkRaftDb(
                 ? std::vector<std::string>{"alice"} : std::vector<std::string>{};
         EXPECT_EQ(matches.second, expected) << email;
     }
+}
+
+void checkCommitted2pcVersion(
+    LocalRaftDb& db,
+    std::int64_t commit_timestamp_ns,
+    const std::string& coordinator_id,
+    const std::string& transaction_id,
+    const std::string& expected_json) {
+    auto transaction = db.storage->beginTransaction();
+    ASSERT_TRUE(transaction);
+    themis::MVCCStore mvcc_store(db.storage);
+    const themis::MVCCStore::VersionIdentity identity{
+        coordinator_id, transaction_id};
+    const std::vector<std::uint8_t> expected(
+        expected_json.begin(), expected_json.end());
+    EXPECT_EQ(
+        mvcc_store.getVersionInTxn(
+            *transaction, themis::KeySchema::makeRelationalKey("users", "alice"),
+            themis::HLCTimestamp::fromUnixNanoseconds(commit_timestamp_ns),
+            identity),
+        std::optional<std::vector<std::uint8_t>>(expected));
+    transaction->rollback();
 }
 
 [[nodiscard]] ::testing::AssertionResult waitForDbWatermarks(
@@ -2602,6 +2854,12 @@ TEST(RaftDbPeerGrpc, ThreeProcessDbApplyQuorumLossAndStartupReplay) {
 
     std::uint64_t committed_index = 0;
     std::uint64_t committed_term = 0;
+    using BatchOperation =
+        themisdb::sharding::RaftDbStateMachine::TwoPhaseCommitBatchOperation;
+    constexpr std::int64_t batch_commit_timestamp_ns =
+        1'700'000'000'123'456'789LL;
+    const std::string batch_entity_json =
+        R"({"email":"committed@example.test","name":"Alice"})";
     const std::vector<std::string> commands{
         themisdb::sharding::RaftDbStateMachine::encodeEntityPutCommand(
             "users", "alice", R"({"name":"Alice","email":"first@example.test"})"),
@@ -2609,10 +2867,14 @@ TEST(RaftDbPeerGrpc, ThreeProcessDbApplyQuorumLossAndStartupReplay) {
             "users", "alice", R"({"name":"Alice","email":"updated@example.test"})"),
         themisdb::sharding::RaftDbStateMachine::encodeEntityDeleteCommand("users", "alice"),
         themisdb::sharding::RaftDbStateMachine::encodeEntityPutCommand(
-            "users", "alice", R"({"name":"Alice","email":"recreated@example.test"})")};
+            "users", "alice", R"({"name":"Alice","email":"recreated@example.test"})"),
+        themisdb::sharding::RaftDbStateMachine::encodeTwoPhaseCommitBatchCommand(
+            "coordinator-a", "transaction-multiprocess",
+            batch_commit_timestamp_ns,
+            {{BatchOperation::Type::PUT, "users", "alice", batch_entity_json}})};
     const std::vector<std::optional<std::string>> emails{
         "first@example.test", "updated@example.test", std::nullopt,
-        "recreated@example.test"};
+        "recreated@example.test", "committed@example.test"};
     std::optional<std::vector<std::uint8_t>> committed_entity;
     {
         LocalRaftDb db(root.path / "node1.db", false);
@@ -2651,6 +2913,11 @@ TEST(RaftDbPeerGrpc, ThreeProcessDbApplyQuorumLossAndStartupReplay) {
             ASSERT_EQ(committed_entity.has_value(), emails[i].has_value());
             ASSERT_NO_FATAL_FAILURE(
                 checkRaftDb(db, committed_index, committed_term, committed_entity, emails[i]));
+            if (i + 1 == commands.size()) {
+                ASSERT_NO_FATAL_FAILURE(checkCommitted2pcVersion(
+                    db, batch_commit_timestamp_ns, "coordinator-a",
+                    "transaction-multiprocess", batch_entity_json));
+            }
 
             // No test-issued commit RPC or next proposal: the normal heartbeat
             // must propagate this committed index and DB state to both peers.
@@ -2678,6 +2945,9 @@ TEST(RaftDbPeerGrpc, ThreeProcessDbApplyQuorumLossAndStartupReplay) {
         LocalRaftDb db(root.path / (std::string(node) + ".db"), false);
         ASSERT_NO_FATAL_FAILURE(
             checkRaftDb(db, committed_index, committed_term, committed_entity, emails.back()));
+        ASSERT_NO_FATAL_FAILURE(checkCommitted2pcVersion(
+            db, batch_commit_timestamp_ns, "coordinator-a",
+            "transaction-multiprocess", batch_entity_json));
         themisdb::sharding::RaftLog journal(
             (root.path / (std::string(node) + ".journal")).string());
         EXPECT_EQ(journal.getCommitIndex(), committed_index) << node;
@@ -2705,6 +2975,9 @@ TEST(RaftDbPeerGrpc, ThreeProcessDbApplyQuorumLossAndStartupReplay) {
         LocalRaftDb db(root.path / "node2.db", false);
         ASSERT_NO_FATAL_FAILURE(
             checkRaftDb(db, committed_index, committed_term, committed_entity, emails.back()));
+        ASSERT_NO_FATAL_FAILURE(checkCommitted2pcVersion(
+            db, batch_commit_timestamp_ns, "coordinator-a",
+            "transaction-multiprocess", batch_entity_json));
     }
 }
 

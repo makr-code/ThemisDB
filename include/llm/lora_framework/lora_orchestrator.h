@@ -128,9 +128,10 @@ public:
      * @brief Converts a safetensors PEFT package directory into a GGUF adapter
      *        and embeds the given `themis.*` metadata in the GGUF KV store.
      *
-     * Server wiring binds this to
+     * A host may bind this to
      * PeftSubprocessTrainingBackend::convertSafetensorsToGguf. On success the
-     * result has success=true and gguf_adapter_path set.
+     * result has success=true and gguf_adapter_path set. No server wiring is
+     * provided by this interface.
      */
     using AdapterConverter = std::function<TrainingJobResult(const std::string& peft_dir,
                                                              const json& themis_metadata,

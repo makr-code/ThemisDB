@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-07"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -78,6 +78,11 @@ append/flush is not a 2PC quorum acknowledgement and does not imply DB apply.
 At most one `WALManager` consumer can lease a registered stream at a time;
 duplicate consumer construction fails closed. Arbitrary codecs are not
 interpreted.
+In shared-owner mode, `WALManager::read()` and `readRange()` check owner health
+before returning their bounded cached history. Calls beginning after owner
+poison fail with `std::runtime_error` until strict reopen; a read that observed
+the healthy owner before a concurrent poison may complete before that
+invalidation takes effect. Dedicated-store reads are unchanged.
 Participant records are decoded and state-validated in physical stream order
 before shared append acknowledgement and during strict owner reopen. The
 owner and dedicated consumer use the same canonical transition evaluator:
@@ -476,8 +481,9 @@ watermark; lag or a watermark-read failure makes shard health false. This is a
 C++ source and ABI change: consumers must rebuild and handle an empty value,
 including at index zero, rather than substituting the commit index or using it
 for snapshots.
-The new callback setters and optional manager resolver also change the C++ class
-and configuration layouts; consumers must rebuild against these headers.
+The new callback setters, optional manager resolver, and per-instance MVCC-v2
+clock also change C++ class and configuration layouts; consumers must rebuild
+against these headers.
 `RaftDbStateMachine` provides a local apply primitive for versioned entity
 PUT/DELETE and owner commands and validated `themisdb.2pc.decision.v1` entries. Entity
 commands mutate entity/index state; a valid decision for the configured shard
@@ -533,7 +539,13 @@ publishing the new instance; direct callback replacement is not recovery.
 configured logical group ID; this identity does not prove database ownership or
 generation identity. During `initializeShard()`, a resolver result for a
 different group is rejected with an explicit logged mismatch before watermark
-validation or committed-prefix replay.
+validation or committed-prefix replay. The manager also rejects the exact same
+`RocksDBWrapper` object when it is already retained for another active group,
+before constructing the new Raft instance, watermark validation, or replay.
+This is only an in-process identity
+guard within one `RaftShardManager`: it does not detect separate wrapper objects
+opened on the same path/volume, another manager or process, or establish durable
+shard-to-database ownership.
 This manager-level DB apply/replay wiring is implemented but opt-in. Production
 server resolver wiring is blocked specifically by the absence of durable,
 distinct shard-to-database ownership and a stable database-generation lifecycle.
@@ -555,9 +567,13 @@ one synchronous-WAL RocksDB transaction. An identical receipt at a later
 committed Raft index skips mutation and only advances the watermark. A changed
 timestamp or payload for the same identity fails closed. Commands are bounded
 by the Raft 1 MiB command limit and 1,024 ordered operations, reject duplicate
-JSON fields and duplicate mutation targets, and add no legacy fallback. The
-commit timestamp is currently part of receipt identity and conflict detection;
-batch apply does **not** enforce it as an `MVCCStore`/HLC entity version.
+JSON fields and duplicate mutation targets, and reject table or primary-key
+components containing the `:` key-schema separator. No legacy fallback is
+added. The commit timestamp remains part of receipt identity and conflict
+detection and is converted exactly to HLC for an identity-bearing primary MVCC-v2
+version/tombstone in the same transaction as the current entity/index
+projection, receipt, and watermark. The batch still does not write versioned
+secondary-index membership or provide timestamp-bounded primary/index reads.
 Therefore this contract is not a global MVCC, coordinator/participant or
 end-to-end 2PC proof. Participant/server wiring, multi-process Raft/RocksDB
 crash evidence, coordinated receipt/watermark snapshot activation, and
@@ -571,19 +587,21 @@ participant supplies the coordinator identity restored from the transaction's
 authenticated, durable PREPARE state, not from mutable COMMIT request fields.
 This binds later batch-receipt construction to the same identity that issued
 the fencing token and voted YES. It is an input-contract change only: the
-callback migration does not itself wire a production Raft DB applier, and the
-timestamp is not yet an enforced `MVCCStore` entity version. Consumers must
+callback migration does not itself wire a production Raft DB applier; its
+timestamp does not yet reach the 2PC batch applier through Participant COMMIT.
+Consumers must
 rebuild against the new C++ ABI and implement the full four-argument callback;
 there is no legacy overload or fallback.
 
 The local batch/receipt contract is not exposed as the Participant's successful
 four-argument `ApplyOperationsCallback`. That callback documents `commit_ts` as
-the MVCC commit timestamp, but no safe mapping from the coordinator's nanosecond
-decision timestamp to the storage HLC timestamp domain is established. The
-current batch apply does not write explicit-timestamped MVCC primary versions,
-does not define timestamped secondary-index behavior, and has no canonical
-operation schema shared with all Participant PREPARE producers. Participant
-wiring therefore remains blocked. A future adapter must additionally prove
+the MVCC commit timestamp. The local batch path now maps the coordinator's
+positive nanosecond timestamp exactly into HLC and stages primary MVCC-v2
+history, but the mapping is not a ratified cross-system timestamp contract and
+the participant callback does not yet invoke that path. The batch does not
+define timestamped secondary-index behavior and has no canonical operation
+schema shared with all Participant PREPARE producers. Participant wiring
+therefore remains blocked. A future adapter must additionally prove
 external quorum commit, durable local receipt/application, consistent MVCC
 primary/index timestamps, and callback registration lifetime across shard
 removal/reinitialization; proposal success alone is insufficient. No always-false
@@ -623,15 +641,14 @@ source. Even if coordinator timestamps are globally increasing, reinterpreting
 the remainder as a logical HLC counter and then advancing the HLC clock must
 define how it relates to pre-existing local and remote HLC values.
 
-`MVCCStore` currently supplies `putWithTimestamp` as a separate direct write and
-`putInTxn`/`delInTxn` as transactional APIs that allocate their own HLC
-timestamp. There is no transaction API that accepts an authoritative explicit
-timestamp, no per-key same-timestamp existence/conflict check before staging,
-and no secondary-index versioning contract tied to that timestamp. Calling
-`clock_->update(ts)` after or around an explicit write also advances local clock
-state past the received timestamp; this does not make the persisted version use
-that advanced value. Consequently a timestamped Participant apply cannot yet
-be implemented as one atomic live-entity/index/MVCC/receipt/watermark transaction.
+In addition to legacy `putWithTimestamp`, `putInTxn`, and `delInTxn`,
+`MVCCStore::putVersionInTxn` now stages an explicit-timestamp primary version
+with a stable identity and same-slot conflict detection. `RaftDbStateMachine`
+uses it for each 2PC batch operation inside the transaction that stages current
+entity/index mutations, receipt, and watermark. It does not yet stage
+versioned secondary-index membership or provide timestamp-bounded primary/index
+reads. Consequently a timestamped Participant apply cannot yet be implemented
+as the complete atomic live-entity/index/MVCC/receipt/watermark contract.
 
 The next architecture contract must define, before any API is added:
 
@@ -639,7 +656,8 @@ The next architecture contract must define, before any API is added:
    timestamp identity to `HLCTimestamp` within the shared HLC namespace,
 2. a source domain and tie-break order shared by all producers,
 3. transaction-local explicit-timestamp staging for PUT/tombstone, with
-   same-key/version conflict detection and clock recovery semantics,
+   same-key/version conflict detection and clock recovery semantics (primary
+   MVCC-v2 staging now exists in the batch apply path),
 4. the timestamped secondary-index write/delete/read contract, and
 5. authoritative operation fields shared by Participant PREPARE and Raft DB
    batch validation.
@@ -731,9 +749,17 @@ that fix later built the Raft target: its DB CTest passed twice; the transport
 CTest passed once and failed once during leader election. The failure is under
 investigation; this snapshot predates the CRUD test changes.
 The later three-process test exercises create, update, delete and recreate,
-checking entity, unique-index and watermark convergence on both followers.
-These are test-only observations, not a linearizable read API or replicated
-schema provisioning. Direct-source repetitions were intermittent (8/10 and
+then commits one `themisdb.db.2pc-batch.v1` command. Its source checks the
+identity-bearing primary MVCC-v2 value on the leader, all three local DBs after
+close/reopen, and the lagging follower after committed-prefix replay. This
+extends the test source only: it is not current execution evidence and does
+not exercise Participant COMMIT or a crash between quorum commit and DB apply.
+The current CMake Tools Windows/MSVC configuration lists neither its
+Linux-only build target nor test; the attempted target build returned `-1` with
+empty output and no CMake diagnostics. A Linux-host run remains required.
+Entity, unique-index and watermark observations remain test-only, not a
+linearizable read API or replicated schema provisioning. Direct-source
+repetitions were intermittent (8/10 and
 19/20, then 15/15). An isolated Linux root-CMake Debug build of the current
 test target succeeded with system packages and diagnostic dependency mode; both
 registered CTests passed twice. This is not a strict production dependency
@@ -930,15 +956,26 @@ CMake target built successfully and passed CTest 1/1, including the stale
 6/6. These fixture results do not establish production startup, automatic
 publishing, or production-profile lifecycle behavior.
 
+The same Linux gRPC fixture now holds an OS-assigned loopback port open, verifies
+that listener startup fails after publication, then closes and reopens RocksDB
+and reads the committed manifest and payload before successfully starting the
+listener. The focused GoogleTest and registered `ShardTransferGrpcTests` CTest
+passed 1/1 on 2026-12-07. This verifies clean-reopen retention after bind
+failure, not power-loss durability or production host startup.
+
 Fragment publication is atomic across payload, metadata, and caller-owned
-auxiliary records. Existing auxiliary records are immutable: a byte-different
-value rejects the complete batch with `Conflict`, regardless of whether the
-record uses `RequireIdentical` or `CreateIfAbsentWithNewFragment`. This prevents
-a replay from changing a catalog timestamp or introducing a conflicting
-manifest record. The focused store suite includes the stale-catalog replay
-regression, and `ShardTransferStoreTests` passed 1/1 in the modular Linux
-mirror build on 2026-12-06. Remaining write/commit fault injection and
-power-loss evidence are not established.
+auxiliary records. `RequireIdentical` rejects a byte-different existing value;
+`CreateIfAbsentWithNewFragment` leaves any existing value untouched and allows
+an identical fragment replay to remain idempotent. This prevents a retry from
+refreshing the original catalog timestamp while preserving publisher retry
+behavior. The focused store suite verifies the retained timestamp and
+`ShardTransferStoreTests` passed 1/1 in the modular Linux mirror build on
+2026-12-07. A WAL `Sync()` failure test under the `WriteCommitted` policy
+returns `StorageError`; after clean reopen it verifies the publication is
+either fully present or absent and that retry returns `Unchanged` or `Stored`
+accordingly. This does not establish the default `WriteUnprepared` error path:
+the same injected failure reaches a RocksDB `PreparedHeap` debug assertion.
+Other write/rollback faults and power-loss durability remain unverified.
 
 Compatibility: the protobuf additions are additive and leave existing RPCs
 unchanged. The new `ShardRPCClient::Config` and `ShardRPCServer::Config`
@@ -1072,9 +1109,12 @@ offline fencing/reconciliation gate. Shared coordinator recovery treats an
 accepted `CHECKPOINT` record as an explicit no-op and continues to reject all
 other non-2PC types. CrossShard's timestamp is in
 nanoseconds, whereas `MVCCStore` uses an HLC encoding with milliseconds and a
-logical counter (`include/storage/hlc.h`). A correct mapping and atomic,
-crash-idempotent storage apply have not been established; the two values must
-not be treated as interchangeable. `getTransactionRecord()` exposes a
+logical counter (`include/storage/hlc.h`). The local 2PC batch now uses the
+exact integer conversion and transactional identity checks for primary history,
+but this does not ratify a shared timestamp domain or establish a
+crash-idempotent Participant apply with versioned indexes. The values must not
+be treated as interchangeable outside that explicitly bounded path.
+`getTransactionRecord()` exposes a
 value snapshot for lifecycle/participant status synchronization; it does not
 transfer ownership of internal state.
 

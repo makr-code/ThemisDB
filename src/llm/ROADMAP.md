@@ -418,7 +418,13 @@ envelope or silently emulate unsupported provider capabilities.
     bounded range reads scan once per range and produce individual proofs.
     Durable local version references and explicit-deadline GC are implemented,
     but require authoritative caller reconciliation. These are not RPC wiring
-    or peer authorization. WP-D1 remains open for `TransferBlob` server/client
+    or peer authorization. WP-T3 also has a local two-file CAS preparation
+    helper that produces manifest artifact descriptors from stored byte
+    metadata; it is not wired to publication and does not verify admission,
+    retain blobs or establish authority. A separate bounded preparation entry
+    point requires signed portable binding v1 for tensor descriptors, metadata
+    and data first; it does not bind the GGUF or validate LoRA semantics.
+    WP-D1 remains open for `TransferBlob` server/client
     integration, authorization and stream correlation. Committed manifest apply
     exists as an opt-in consumer; owner authority, runtime activation and
     cross-shard publication remain unavailable.

@@ -187,6 +187,11 @@ public:
      *         succeed; false leaves the shard unregistered and not started.
      * @note Empty IDs, duplicate members, or a membership that omits the configured
      *       local node are rejected; the group ID is not treated as a node ID.
+     * @note With a DB state-machine resolver, reusing the exact same
+     *       RocksDBWrapper object for another active group in this manager is
+     *       rejected before Raft construction, watermark validation, or replay.
+     *       This process-local identity check does not prove distinct paths,
+     *       volumes, or durable shard-to-database ownership.
      */
     bool initializeShard(const std::string& shard_id,
                         const std::vector<std::string>& replica_ids);

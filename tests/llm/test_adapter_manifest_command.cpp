@@ -1,14 +1,25 @@
 #include "llm/lora_framework/adapter_manifest_command.h"
+#include "llm/lora_framework/adapter_artifact_preparation.h"
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <span>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <utility>
 
 namespace {
 
 using themis::llm::lora::AdapterManifestCommand;
+using themis::llm::lora::AdapterArtifactInput;
+using themis::llm::lora::AdapterBlobStore;
+using themis::llm::lora::AdapterMerkle;
+using themis::llm::lora::prepareAdapterArtifacts;
 using Json = AdapterManifestCommand::Json;
 
 constexpr char kRequestId[] = "123e4567-e89b-42d3-a456-426614174000";
@@ -70,6 +81,115 @@ Json validPublish() {
             {"alg", "ed25519"}}},
         {"activation", {{"policy", "all_voters"}, {"deadline_ms", 300000}}}
     };
+}
+
+class ArtifactPreparationTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        static std::atomic<unsigned> next{0};
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        root = std::filesystem::temp_directory_path() /
+            ("themis-artifact-prep-" + std::to_string(stamp) + "-" +
+             std::to_string(next.fetch_add(1)));
+        std::filesystem::create_directories(root);
+    }
+
+    void TearDown() override {
+        std::error_code ignored;
+        std::filesystem::remove_all(root, ignored);
+    }
+
+    AdapterArtifactInput writeInput(const char* name, const std::string& content) {
+        const auto path = root / name;
+        std::ofstream out(path, std::ios::binary);
+        out.write(content.data(), static_cast<std::streamsize>(content.size()));
+        out.close();
+        if (!out) {
+            throw std::runtime_error("could not write test file");
+        }
+        const auto bytes = std::as_bytes(std::span(content.data(), content.size()));
+        return {path, AdapterMerkle::toHex(AdapterMerkle::sha256(bytes))};
+    }
+
+    std::filesystem::path root;
+};
+
+TEST_F(ArtifactPreparationTest, DerivesCanonicalDescriptorsFromRealCas) {
+    const std::string serving_bytes(AdapterMerkle::kChunkBytes + 7, 's');
+    const std::string portable_bytes = "portable artifact";
+    const auto serving = writeInput("adapter.gguf", serving_bytes);
+    const auto portable = writeInput("adapter.safetensors", portable_bytes);
+    AdapterBlobStore store(root / "cas");
+
+    const auto artifacts = prepareAdapterArtifacts(store, serving, portable);
+    ASSERT_EQ(artifacts.size(), 2U);
+    EXPECT_EQ(artifacts[0]["sha256"], serving.expected_sha256);
+    EXPECT_EQ(artifacts[0]["size"], serving_bytes.size());
+    EXPECT_EQ(artifacts[0]["chunk_count"], 2);
+    EXPECT_EQ(artifacts[1]["sha256"], portable.expected_sha256);
+    EXPECT_EQ(artifacts[1]["size"], portable_bytes.size());
+    EXPECT_EQ(artifacts[1]["chunk_count"], 1);
+    EXPECT_TRUE(store.publicationGrants().empty());
+
+    std::string received;
+    const auto chunk = store.fetchChunkToSink(
+        serving.expected_sha256, "gguf", 1,
+        [&received](std::span<const std::byte> bytes) {
+            received.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        });
+    EXPECT_EQ(received, serving_bytes.substr(AdapterMerkle::kChunkBytes));
+    EXPECT_EQ(artifacts[0]["chunk_merkle_root"], AdapterMerkle::toHex(chunk.merkle_root));
+
+    auto publish = validPublish();
+    publish["artifacts"] = artifacts;
+    const auto encoded = AdapterManifestCommand::encode(publish);
+    const auto decoded = AdapterManifestCommand::decode(encoded);
+    ASSERT_TRUE(decoded.has_value());
+    EXPECT_EQ(decoded->payload()["artifacts"], artifacts);
+    EXPECT_EQ(prepareAdapterArtifacts(store, serving, portable), artifacts);
+}
+
+TEST_F(ArtifactPreparationTest, RejectsDigestMismatchAndLeavesEarlierBlobUnpinned) {
+    const auto serving = writeInput("adapter.gguf", "serving");
+    auto portable = writeInput("adapter.safetensors", "portable");
+    portable.expected_sha256 = std::string(64, '0');
+    AdapterBlobStore store(root / "cas");
+    EXPECT_THROW((void)prepareAdapterArtifacts(store, serving, portable), std::runtime_error);
+    EXPECT_TRUE(store.publicationGrants().empty());
+    std::string received;
+    (void)store.fetchChunkToSink(
+        serving.expected_sha256, "gguf", 0,
+        [&received](std::span<const std::byte> bytes) {
+            received.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        });
+    EXPECT_EQ(received, "serving");
+}
+
+TEST_F(ArtifactPreparationTest, RejectsMissingAndEmptyInputs) {
+    const auto serving = writeInput("adapter.gguf", "serving");
+    const auto empty = writeInput("empty.safetensors", "");
+    AdapterBlobStore store(root / "cas");
+    EXPECT_THROW((void)prepareAdapterArtifacts(store, serving, empty), std::invalid_argument);
+    auto missing = serving;
+    missing.file = root / "missing.gguf";
+    EXPECT_THROW((void)prepareAdapterArtifacts(store, missing, empty), std::exception);
+    EXPECT_TRUE(store.publicationGrants().empty());
+}
+
+TEST_F(ArtifactPreparationTest, RejectsFirstDigestMismatchAndSecondFileQuota) {
+    auto serving = writeInput("adapter.gguf", "serving");
+    const auto portable = writeInput("adapter.safetensors", "portable");
+    AdapterBlobStore store(root / "cas", {7, 100});
+    const auto valid_digest = serving.expected_sha256;
+    serving.expected_sha256 = std::string(64, '0');
+    EXPECT_THROW((void)prepareAdapterArtifacts(store, serving, portable), std::runtime_error);
+    EXPECT_THROW(
+        (void)store.fetchChunkToSink(valid_digest, "gguf", 0,
+                                     [](std::span<const std::byte>) {}),
+        std::exception);
+    serving.expected_sha256 = valid_digest;
+    EXPECT_THROW((void)prepareAdapterArtifacts(store, serving, portable), std::length_error);
+    EXPECT_TRUE(store.publicationGrants().empty());
 }
 
 TEST(AdapterManifestCommandTests, EncodesAndDecodesCanonicalPublish) {

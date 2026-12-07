@@ -1,6 +1,6 @@
 # Developer LLM Wiki — Governance and Roadmap
 
-Datum: 2026-12-06
+Datum: 2026-12-07
 Status: Active
 
 ## AI_WIKI_INTEGRATION_PLAYBOOK.md
@@ -68,7 +68,7 @@ Status: Active
 
 ## ROADMAP.md
 - Kategorie: governance_and_docs
-- Hash: `3536587d90b06791`
+- Hash: `d2119123b00f75f5`
 - Titel: ThemisDB Project Roadmap
 - Auszug:
   - ---
@@ -347,7 +347,7 @@ Status: Active
 
 ## ai_context/api_contracts/llm.md
 - Kategorie: governance_and_docs
-- Hash: `995d22daf5d83523`
+- Hash: `99dff4a2efd3e980`
 - Titel: LLM Module Contract
 - Auszug:
   - ---
@@ -356,7 +356,7 @@ Status: Active
 
 ## ai_context/api_contracts/storage.md
 - Kategorie: governance_and_docs
-- Hash: `633fadf7f6af87d7`
+- Hash: `dc18960cb92b0cc4`
 - Titel: Storage API contract and conformance evidence
 - Auszug:
   - ---
@@ -389,6 +389,15 @@ Status: Active
   - ---
   - Author: "ThemisDB Team"
   - Created: "2026-11-18"
+
+## ai_context/developer_llm_wiki/ANALYTICS.md
+- Kategorie: governance_and_docs
+- Hash: `9b45b2c41fea4e97`
+- Titel: Analytics — Developer LLM Wiki
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-07"
 
 ## ai_context/developer_llm_wiki/AQL.md
 - Kategorie: governance_and_docs
@@ -644,7 +653,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/STORAGE.md
 - Kategorie: governance_and_docs
-- Hash: `2d09e60f51a6dc15`
+- Hash: `ae70f5b03b93f4d3`
 - Titel: Storage — Developer LLM Wiki
 - Auszug:
   - ---
@@ -713,12 +722,3 @@ Status: Active
   - ---
   - Author: "ThemisDB Contributors"
   - Created: "2026-11-01"
-
-## ai_context/developer_llm_wiki/VECTOR_WRITE_VALIDATION.md
-- Kategorie: governance_and_docs
-- Hash: `ba728be00d35605a`
-- Titel: Vector index write validation
-- Auszug:
-  - ---
-  - Author: "ThemisDB Team"
-  - Created: "2026-11-24"

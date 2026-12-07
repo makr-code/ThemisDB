@@ -75,6 +75,23 @@ public:
         std::vector<uint8_t> value;
     };
 
+    /**
+     * @brief Stable source identity for an explicitly timestamped version.
+     * @note 2PC callers use the coordinator ID and transaction ID shared by
+     *       every participant. Both fields are compared as exact byte strings.
+     */
+    struct VersionIdentity {
+        std::string coordinator_id; ///< Non-empty coordinator identity, at most 256 bytes.
+        std::string transaction_id; ///< Non-empty stable transaction identity, at most 256 bytes.
+    };
+
+    /** @brief Outcome of staging a version in the isolated identity-aware keyspace. */
+    enum class VersionWriteOutcome {
+        APPLIED, ///< New version and identity indexes were staged.
+        ALREADY_PRESENT, ///< Exact identity, timestamp, and payload already exist.
+        CONFLICT ///< Identity/timestamp or payload differs; no new version was staged.
+    };
+
     /** @brief Logical mutation type in an immutable MVCC export. */
     enum class SnapshotRecordKind : uint8_t {
         Put = 1,
@@ -256,6 +273,63 @@ public:
         RocksDBWrapper::TransactionWrapper& txn,
         std::string_view key
     );
+
+    /**
+     * @brief Stage an explicitly timestamped, identity-bearing version.
+     *
+     * Uses a reserved v2 namespace and does not reinterpret or read legacy
+     * MVCC keys. A per-key/timestamp lock serializes contenders. A different
+     * identity at the same logical key and timestamp, or a retry with a
+     * different timestamp or value for an already-used logical key/identity
+     * returns CONFLICT without staging this version. Empty values represent
+     * tombstones, matching the existing MVCC convention.
+     *
+     * @param txn Active RocksDB transaction; caller controls commit/rollback.
+     * @param key Non-empty logical key.
+     * @param value Version payload; empty means tombstone.
+     * @param timestamp Non-zero explicit HLC timestamp.
+     * @param identity Non-empty coordinator and transaction IDs, each at most
+     *        256 bytes; IDs are compared exactly and encoded unambiguously.
+     * @return APPLIED when staged, ALREADY_PRESENT for an identical retry,
+     *         or CONFLICT for an identity/payload collision.
+     * @throws std::invalid_argument for empty keys, zero timestamps, or
+     *         invalid identity fields.
+     * @throws std::runtime_error for transaction, read, or staging failures.
+     * @note The HLC clock advances before any storage staging and is not rolled
+     *       back if the caller aborts. The version is visible only after the
+     *       caller successfully commits @p txn.
+     * @note On CONFLICT the transaction remains active and any earlier caller
+     *       writes remain staged. The caller must roll back when the overall
+     *       operation is rejected; exceptions during staging also require
+     *       rollback before the transaction may be reused or committed.
+     */
+    [[nodiscard]] VersionWriteOutcome putVersionInTxn(
+        RocksDBWrapper::TransactionWrapper& txn,
+        std::string_view key,
+        const std::vector<uint8_t>& value,
+        HLCTimestamp timestamp,
+        const VersionIdentity& identity
+    );
+
+    /**
+     * @brief Read one identity-bearing v2 version through an active transaction.
+     * @param txn Active RocksDB transaction providing the read boundary.
+     * @param key Non-empty logical key.
+     * @param timestamp Non-zero HLC timestamp.
+     * @param identity Exact stable source identity used when writing the version.
+     * @return Stored payload, including an empty tombstone, or std::nullopt if
+     *         no version exists for this identity.
+     * @throws std::invalid_argument for invalid key, timestamp, or identity.
+     * @throws std::runtime_error if the transaction or storage read fails.
+     * @note This reads only the reserved v2 namespace; it does not dual-read
+     *       legacy MVCC keys and does not provide secondary-index snapshot parity.
+     */
+    [[nodiscard]] std::optional<std::vector<uint8_t>> getVersionInTxn(
+        RocksDBWrapper::TransactionWrapper& txn,
+        std::string_view key,
+        HLCTimestamp timestamp,
+        const VersionIdentity& identity
+    ) const;
 
     /**
      * @brief Write a new version of @p key with an explicit timestamp.

@@ -44,15 +44,12 @@ STANDARD_SOURCE_GLOBS = [
     "ai_context/**/*.md",
     ".github/workflows/*.yml",
     "scripts/*.py",
+    "src/**/*.md",
     "src/**/README.md",
     "src/**/ROADMAP.md",
     "src/**/FUTURE_ENHANCEMENTS.md",
     "include/**/*.h",
     "include/**/*.hpp",
-]
-
-FULL_SYNC_EXTRA_GLOBS = [
-    "src/**/*.md",
 ]
 
 EXCLUDE_PREFIXES = (
@@ -138,8 +135,6 @@ def classify_source(path_rel: str) -> str:
 
 def collect_sources(repo_root: Path, full_sync: bool) -> List[SourceEntry]:
     patterns = list(STANDARD_SOURCE_GLOBS)
-    if full_sync:
-        patterns.extend(FULL_SYNC_EXTRA_GLOBS)
 
     files: List[Path] = []
     for root_doc in ROOT_DOCS:
@@ -306,6 +301,7 @@ def render_index(entries: Sequence[SourceEntry], generated_at: str, full_sync: b
             "- [Provider/Consumer Wiring Gaps](../../src/PROVIDER_CONSUMER_WIRING_GAPS.md) — 16 source-backed cross-module wiring gaps with issue-ready acceptance packets",
             "- [BUILD_TEST_CI_AND_OPERATIONS.md](BUILD_TEST_CI_AND_OPERATIONS.md)",
             "- [GOVERNANCE_AND_ROADMAP.md](GOVERNANCE_AND_ROADMAP.md)",
+            "- [Analytics module context](ANALYTICS.md) — runtime capabilities, AutoML artifact boundaries, lineage limits, and test evidence.",
             "- [VECTOR_WRITE_VALIDATION.md](VECTOR_WRITE_VALIDATION.md) — vector write/cache publication boundaries",
             "- [METADATA.md](METADATA.md) — schema override lifecycle, failure outcomes, and evidence limits",
             "- [AQL module context](AQL.md) — assistance API boundaries, validation behavior, and test/benchmark registration.",
@@ -419,6 +415,7 @@ def render_modules_and_apis(repo_root: Path, entries: Sequence[SourceEntry]) -> 
             "## Curated module contexts",
             "",
             "- [Provider/Consumer Wiring Gaps](../../src/PROVIDER_CONSUMER_WIRING_GAPS.md) — 16 source-backed cross-module wiring gaps with issue-ready acceptance packets.",
+            "- [Analytics module context](ANALYTICS.md) — runtime capabilities, AutoML artifact boundaries, lineage limits, and test evidence.",
             "- [AQL module context](AQL.md) — assistance API boundaries, validation behavior, and test/benchmark registration.",
             "- [Graph module context](GRAPH.md) — graph execution boundaries, RotatE evidence, focused tests, and archived artifacts.",
             "- [Ethics AI module context](ETHICS_AI.md) — in-tree API/runtime boundaries, LDM helper limits, test/benchmark registration, and canonical plugin source boundary.",
@@ -652,7 +649,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         description="Build and validate ThemisDB developer LLM wiki artifacts in ai_context/.",
     )
     parser.add_argument("--repo-root", metavar="DIR", help="Repository root (auto-detected if omitted).")
-    parser.add_argument("--full-sync", action="store_true", help="Enable broad source scan for initial global migration runs.")
+    parser.add_argument(
+        "--full-sync",
+        action="store_true",
+        help="Label this run as a full sync; both modes scan the same eligible sources.",
+    )
     parser.add_argument("--apply-updates", action="store_true", help="Write or update wiki artifacts under ai_context/developer_llm_wiki/.")
     parser.add_argument("--output-text", metavar="PATH", help="Write text summary to file.")
     parser.add_argument("--output-json", metavar="PATH", help="Write JSON summary to file.")

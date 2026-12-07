@@ -16,9 +16,92 @@
 #include "storage/mvcc_snapshot_pins.h"
 #include <algorithm>
 #include <map>
+#include <limits>
 #include <stdexcept>
 
 namespace themis {
+namespace {
+
+constexpr std::string_view kIdentityMvccNamespace = "\x01themis.mvcc.v2:";
+constexpr std::size_t kMaxVersionIdentityFieldBytes = 256;
+
+void appendLengthPrefixed(std::string& output, std::string_view field) {
+    const auto length = static_cast<uint32_t>(field.size());
+    output.push_back(static_cast<char>((length >> 24) & 0xff));
+    output.push_back(static_cast<char>((length >> 16) & 0xff));
+    output.push_back(static_cast<char>((length >> 8) & 0xff));
+    output.push_back(static_cast<char>(length & 0xff));
+    output.append(field.data(), field.size());
+}
+
+void validateIdentityVersionInput(
+    std::string_view key,
+    HLCTimestamp timestamp,
+    const MVCCStore::VersionIdentity& identity) {
+    if (key.empty() || key.size() > std::numeric_limits<uint32_t>::max()) {
+        throw std::invalid_argument("MVCC v2 logical key must be non-empty and fit the key encoding");
+    }
+    if (timestamp.value == 0) {
+        throw std::invalid_argument("MVCC v2 timestamp must be non-zero");
+    }
+    if (identity.coordinator_id.empty() || identity.transaction_id.empty() ||
+        identity.coordinator_id.size() > kMaxVersionIdentityFieldBytes ||
+        identity.transaction_id.size() > kMaxVersionIdentityFieldBytes) {
+        throw std::invalid_argument("MVCC v2 identity fields must be non-empty and at most 256 bytes");
+    }
+}
+
+std::string encodeIdentity(const MVCCStore::VersionIdentity& identity) {
+    std::string encoded;
+    encoded.reserve(8 + identity.coordinator_id.size() +
+                    identity.transaction_id.size());
+    appendLengthPrefixed(encoded, identity.coordinator_id);
+    appendLengthPrefixed(encoded, identity.transaction_id);
+    return encoded;
+}
+
+std::string identitySlotKey(std::string_view key, HLCTimestamp timestamp) {
+    std::string encoded(kIdentityMvccNamespace);
+    encoded.push_back('S');
+    appendLengthPrefixed(encoded, key);
+    encoded.append(timestamp.encodeToString());
+    return encoded;
+}
+
+std::string identityOwnerKey(
+    std::string_view key,
+    const MVCCStore::VersionIdentity& identity) {
+    std::string encoded(kIdentityMvccNamespace);
+    encoded.push_back('I');
+    appendLengthPrefixed(encoded, key);
+    encoded.append(encodeIdentity(identity));
+    return encoded;
+}
+
+std::string identityVersionKey(
+    std::string_view key,
+    HLCTimestamp timestamp,
+    const MVCCStore::VersionIdentity& identity) {
+    std::string encoded(kIdentityMvccNamespace);
+    encoded.push_back('V');
+    appendLengthPrefixed(encoded, key);
+    encoded.append(timestamp.encodeToString());
+    encoded.append(encodeIdentity(identity));
+    return encoded;
+}
+
+bool isIdentityMvccNamespaceKey(std::string_view key) noexcept {
+    return key.starts_with(kIdentityMvccNamespace);
+}
+
+std::string_view bytesView(const std::vector<uint8_t>& bytes) {
+    if (bytes.empty()) {
+        return {};
+    }
+    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+}
+
+} // namespace
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Constructor
@@ -170,6 +253,152 @@ HLCTimestamp MVCCStore::delInTxn(
         throw std::runtime_error("MVCCStore: failed to stage tombstone in transaction");
     }
     return ts;
+}
+
+MVCCStore::VersionWriteOutcome MVCCStore::putVersionInTxn(
+    RocksDBWrapper::TransactionWrapper& txn,
+    std::string_view key,
+    const std::vector<uint8_t>& value,
+    HLCTimestamp timestamp,
+    const VersionIdentity& identity) {
+    validateIdentityVersionInput(key, timestamp, identity);
+    if (!txn.isActive()) {
+        throw std::runtime_error("MVCC v2 write requires an active transaction");
+    }
+
+    // Clock advancement is process state and intentionally survives a storage
+    // transaction rollback, matching the explicit remote-timestamp contract.
+    clock_->update(timestamp);
+    const auto slot_key = identitySlotKey(key, timestamp);
+    const auto identity_key = identityOwnerKey(key, identity);
+    const auto version_key = identityVersionKey(key, timestamp, identity);
+    const auto encoded_identity = encodeIdentity(identity);
+    const auto encoded_timestamp = timestamp.encodeToString();
+
+    if (!txn.getForUpdate(slot_key)) {
+        throw std::runtime_error("MVCC v2 could not lock the logical key/timestamp slot");
+    }
+    const auto existing_slot = txn.getChecked(slot_key);
+    if (!existing_slot) {
+        throw std::runtime_error(
+            "MVCC v2 failed to read the locked slot: " +
+            existing_slot.error().message());
+    }
+
+    if (existing_slot.value()) {
+        if (bytesView(*existing_slot.value()) != encoded_identity) {
+            return VersionWriteOutcome::CONFLICT;
+        }
+        if (!txn.getForUpdate(identity_key)) {
+            throw std::runtime_error("MVCC v2 could not lock the stable identity");
+        }
+        const auto stored_timestamp = txn.getChecked(identity_key);
+        if (!stored_timestamp) {
+            throw std::runtime_error(
+                "MVCC v2 failed to read the stable identity: " +
+                stored_timestamp.error().message());
+        }
+        if (!stored_timestamp.value() ||
+            bytesView(*stored_timestamp.value()) != encoded_timestamp) {
+            throw std::runtime_error("MVCC v2 identity slot has no matching timestamp index");
+        }
+        const auto existing_version = txn.getChecked(version_key);
+        if (!existing_version) {
+            throw std::runtime_error(
+                "MVCC v2 failed to read the existing version: " +
+                existing_version.error().message());
+        }
+        if (!existing_version.value()) {
+            throw std::runtime_error("MVCC v2 identity slot has no matching version");
+        }
+        if (*existing_version.value() != value) {
+            return VersionWriteOutcome::CONFLICT;
+        }
+        return VersionWriteOutcome::ALREADY_PRESENT;
+    }
+
+    if (!txn.getForUpdate(identity_key)) {
+        throw std::runtime_error("MVCC v2 could not lock the stable identity");
+    }
+    const auto stored_timestamp = txn.getChecked(identity_key);
+    if (!stored_timestamp) {
+        throw std::runtime_error(
+            "MVCC v2 failed to read the stable identity: " +
+            stored_timestamp.error().message());
+    }
+    if (stored_timestamp.value()) {
+        if (bytesView(*stored_timestamp.value()) != encoded_timestamp) {
+            return VersionWriteOutcome::CONFLICT;
+        }
+        throw std::runtime_error("MVCC v2 stable identity has no matching timestamp slot");
+    }
+
+    // An unindexed version row indicates corruption or an incomplete external
+    // write. Never adopt it as a valid retry.
+    const auto orphan_version = txn.getChecked(version_key);
+    if (!orphan_version) {
+        throw std::runtime_error(
+            "MVCC v2 failed to check for an existing version: " +
+            orphan_version.error().message());
+    }
+    if (orphan_version.value()) {
+        throw std::runtime_error("MVCC v2 found a version without its identity slot");
+    }
+    if (!txn.put(version_key, value)) {
+        throw std::runtime_error("MVCC v2 failed to stage the version value");
+    }
+    const std::vector<uint8_t> slot_value(
+        encoded_identity.begin(), encoded_identity.end());
+    if (!txn.put(slot_key, slot_value)) {
+        throw std::runtime_error("MVCC v2 failed to stage the identity slot");
+    }
+    const std::vector<uint8_t> timestamp_value(
+        encoded_timestamp.begin(), encoded_timestamp.end());
+    if (!txn.put(identity_key, timestamp_value)) {
+        throw std::runtime_error("MVCC v2 failed to stage the stable identity index");
+    }
+    return VersionWriteOutcome::APPLIED;
+}
+
+std::optional<std::vector<uint8_t>> MVCCStore::getVersionInTxn(
+    RocksDBWrapper::TransactionWrapper& txn,
+    std::string_view key,
+    HLCTimestamp timestamp,
+    const VersionIdentity& identity) const {
+    validateIdentityVersionInput(key, timestamp, identity);
+    if (!txn.isActive()) {
+        throw std::runtime_error("MVCC v2 read requires an active transaction");
+    }
+    const auto slot = txn.getChecked(identitySlotKey(key, timestamp));
+    if (!slot) {
+        throw std::runtime_error(
+            "MVCC v2 failed to read the identity slot: " +
+            slot.error().message());
+    }
+    if (!slot.value() || bytesView(*slot.value()) != encodeIdentity(identity)) {
+        return std::nullopt;
+    }
+    const auto stored_timestamp = txn.getChecked(identityOwnerKey(key, identity));
+    if (!stored_timestamp) {
+        throw std::runtime_error(
+            "MVCC v2 failed to read the stable identity index: " +
+            stored_timestamp.error().message());
+    }
+    if (!stored_timestamp.value() ||
+        bytesView(*stored_timestamp.value()) != timestamp.encodeToString()) {
+        throw std::runtime_error("MVCC v2 identity slot has no matching timestamp index");
+    }
+    const auto version = txn.getChecked(
+        identityVersionKey(key, timestamp, identity));
+    if (!version) {
+        throw std::runtime_error(
+            "MVCC v2 failed to read the version value: " +
+            version.error().message());
+    }
+    if (!version.value()) {
+        throw std::runtime_error("MVCC v2 identity slot has no matching version");
+    }
+    return version.value();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -471,7 +700,7 @@ void MVCCStore::scanBaseKeys(std::function<bool(std::string_view base_key)> call
         auto& it = iter_result.value();
         for (it.SeekToFirst(); it.Valid(); it.Next()) {
             const auto vkey = it.key();
-            if (vkey.size() >= 9 &&
+            if (!isIdentityMvccNamespaceKey(vkey) && vkey.size() >= 9 &&
                 static_cast<unsigned char>(vkey[vkey.size() - 9]) == '\x00') {
                 base_keys.emplace_back(vkey.data(), vkey.size() - 9);
             }
@@ -500,7 +729,8 @@ Result<void> MVCCStore::scanBaseKeysWithPrefix(
 ) {
     std::vector<std::string> base_keys;
     auto scan = db_->scanPrefixChecked(prefix, [&](std::string_view vkey, std::string_view) -> bool {
-        if (vkey.size() >= prefix.size() + 9 &&
+        if (!isIdentityMvccNamespaceKey(vkey) &&
+            vkey.size() >= prefix.size() + 9 &&
             static_cast<unsigned char>(vkey[vkey.size() - 9]) == '\x00') {
             std::string_view bk(vkey.data(), vkey.size() - 9);
             if (base_keys.empty() || base_keys.back() != bk) {
@@ -589,7 +819,8 @@ MVCCStore::SnapshotReader::selectVisiblePrefix(
             );
         }
         ++scanned_entries;
-        if (key.size() >= prefix.size() + 9 && key[key.size() - 9] == '\0') {
+        if (!isIdentityMvccNamespaceKey(key) &&
+            key.size() >= prefix.size() + 9 && key[key.size() - 9] == '\0') {
             const std::string_view base_key(key.data(), key.size() - 9);
             if (keys.empty() || keys.back() != base_key) {
                 if (max_key_scan_bytes < sizeof(std::string) ||

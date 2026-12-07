@@ -56,7 +56,10 @@ RaftShardManager::~RaftShardManager() {
  * @param[in] shard_id Identifier of the shard.
  * @param[in] replica_ids Input parameter.
  * @return True when the operation succeeds.
- * @details Calls: lock(), find(), end(), spdlog::warn(), size(), spdlog::error(), createRaftConfig(), spdlog::info().
+ * @details With a DB state-machine resolver, rejects a RocksDBWrapper object
+ *          already retained for another active group before Raft construction,
+ *          watermark validation, or committed-prefix replay. This does not
+ *          validate storage paths.
  */
 bool RaftShardManager::initializeShard(const std::string& shard_id,
                                       const std::vector<std::string>& replica_ids) {
@@ -115,6 +118,34 @@ bool RaftShardManager::initializeShard(const std::string& shard_id,
     
     // Create Raft instance
     try {
+        std::shared_ptr<RaftDbStateMachine> db_state_machine;
+        if (config_.raft_db_state_machine_resolver) {
+            db_state_machine =
+                config_.raft_db_state_machine_resolver(shard_id);
+            if (!db_state_machine) {
+                throw std::runtime_error(
+                    "Raft DB state-machine resolver returned no instance");
+            }
+            if (db_state_machine->getShardId() != shard_id) {
+                throw std::runtime_error(
+                    "Raft DB state-machine group mismatch: resolver returned "
+                    "group '" + db_state_machine->getShardId() +
+                    "' for requested group '" + shard_id + "'");
+            }
+            for (const auto& [registered_group, registered_machine] :
+                 db_state_machines_) {
+                if (registered_group != shard_id && registered_machine &&
+                    registered_machine->storage_.get() ==
+                        db_state_machine->storage_.get()) {
+                    throw std::runtime_error(
+                        "Raft DB storage wrapper is already registered for "
+                        "active group '" + registered_group +
+                        "'; one RocksDBWrapper instance cannot serve multiple "
+                        "Raft groups");
+                }
+            }
+        }
+
         auto raft = std::make_shared<RaftConsensus>(raft_config);
         std::set<std::string> registered_prefixes;
         for (const auto& consumer : config_.committed_entry_consumers) {
@@ -156,20 +187,7 @@ bool RaftShardManager::initializeShard(const std::string& shard_id,
                                installed_snapshot->snapshot_term);
         }
 
-        std::shared_ptr<RaftDbStateMachine> db_state_machine;
-        if (config_.raft_db_state_machine_resolver) {
-            db_state_machine =
-                config_.raft_db_state_machine_resolver(shard_id);
-            if (!db_state_machine) {
-                throw std::runtime_error(
-                    "Raft DB state-machine resolver returned no instance");
-            }
-            if (db_state_machine->getShardId() != shard_id) {
-                throw std::runtime_error(
-                    "Raft DB state-machine group mismatch: resolver returned "
-                    "group '" + db_state_machine->getShardId() +
-                    "' for requested group '" + shard_id + "'");
-            }
+        if (db_state_machine) {
             const auto watermark = db_state_machine->getAppliedWatermark();
             if (!watermark.successful() || !watermark.watermark.has_value()) {
                 throw std::runtime_error(

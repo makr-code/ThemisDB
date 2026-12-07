@@ -30,6 +30,123 @@ The canonical public interfaces are defined in:
 - `include/llm/prompt_policy.h`
 - `include/llm/llm_plugin_manager.h`
 
+### Local adapter artifact preparation
+
+`prepareAdapterArtifacts()` streams a GGUF input and a safetensors input into
+`AdapterBlobStore` using expected file digests, then returns ordered manifest
+artifact descriptors derived from the verified CAS byte identities and Merkle
+metadata. This is not artifact admission: the caller must separately verify
+formats, provenance, base compatibility and converter-output integrity. No
+retention, authorization, proposal or activation is performed. A failed
+second write may leave the first blob in CAS; concurrent GC can remove either
+blob. Callers must coordinate retention before depending on their availability.
+
+`signPortableTensorBindingV1()` validates a stable safetensors file and returns
+signed replacement metadata; the caller explicitly writes it with
+`rewriteSafetensorsMetadata()` and checks the result. The binding is SHA-256
+of compact sorted-key strict UTF-8 JSON with `format` set to
+`themisdb.safetensors.binding.v1`, `metadata` containing all string metadata
+except `themis.provenance.*` and the binding key itself, `tensors` containing
+each tensor name and its exact `dtype`, `shape` and `data_offsets`, and
+`tensor_data_sha256` containing the lowercase SHA-256 of the entire data
+region. The digest is stored in
+`themis.adapter.safetensors_binding.v1.sha256`, which the existing provenance
+signer includes in its signed fields. Serialization is nlohmann JSON
+`dump(-1, ' ', false, strict)`; JSON ordering, escapes and padding in the file
+itself are not signed.
+
+`prepareArtifactsWithSignedPortable()` requires that v1 digest, a valid
+provenance signature and matching tensor bytes before the existing CAS helper.
+It rejects duplicate JSON keys, unknown tensor fields and provenance keys,
+more than 4 GiB per file, 8 MiB per header, 4,096 tensors, rank 16 or nesting
+depth 7; the structural subset supports F16/BF16/F32 and requires bounded,
+non-overlapping contiguous data covering the entire region. Unbound signatures
+are rejected, without fallback. The caller must protect both paths and bytes
+through verification and CAS reads and configure trustworthy keys. This does
+not bind GGUF bytes or prove LoRA semantics, converter equivalence, authority,
+retention or publication. It is not complete admission.
+
+`finalizeTrainingPortableBindingV1()` accepts a successful
+`TrainingJobResult` containing `raw_report.safetensors_path` and copies it
+within a caller-protected job directory to a new staging path with an existing
+explicit parent. It signs the v1 binding, rewrites and verifies metadata,
+recomputes the binding and returns the staged path, whole-file SHA-256 and
+verified provenance. The source is not rewritten; an existing destination or
+`.tmp` sibling is rejected. It invokes the injected signer twice. Cancellation
+is checked between operations, not during blocking I/O, hashing or signing;
+created files are removed on failure where possible, with cleanup errors
+reported. The caller must exclusively protect the root, source, destination
+and temporary sibling against external access and mutation; canonical path
+checks do not provide this protection.
+
+This helper is **not wired into the production training or export path**.
+The PEFT backend supplies a portable path; native AdaLoRA currently exports
+only GGUF. The caller must establish trusted signer, tenant and snapshot
+authority before signing backend-provided metadata. GGUF conversion/equality,
+CAS retention, Raft publication and serving activation remain separate gates;
+the signed file must still pass `prepareArtifactsWithSignedPortable()` when
+the independently finalized serving artifact is available.
+
+#### Portable training integration blockers
+
+The callable finalizer above remains a preparation primitive, not a production
+handoff. In the inspected C++ tree its only callers are focused tests; no
+production construction/injection of `PeftSubprocessTrainingBackend`,
+snapshot reader or adapter signer was found. The HTTP handler rejects
+tenant-bound and inline training rather than providing a verified tenant
+([`lora_api_handler.cpp`](../server/lora_api_handler.cpp)).
+
+`createAdapterFromSnapshot()` checks the requested tenant against its injected
+reader and requires a durable pin, but its contract requires the caller to
+authorize the tenant and adapter operation; the registry is not tenant-scoped
+([orchestrator header](../../include/llm/lora_framework/lora_orchestrator.h)).
+The pin does not fence delayed commits, so re-reading the fingerprint before
+signing does not prove a stable snapshot
+([snapshot contract](../../include/llm/lora_framework/training_snapshot.h)).
+The signer takes an injected signing service and key id, not a tenant/domain
+authorization; an empty verifier key-id set imposes no key-id allowlist
+([provenance implementation](lora_framework/adapter_provenance.cpp)).
+
+The actual snapshot route converts rows into training data without copying the
+fingerprint into dataset metadata
+([dataset loader](lora_framework/lora_dataset_loader.cpp)); the orchestrator
+holds the fingerprint separately and adds it later in `finalizeProvenance()`
+([orchestrator](lora_framework/lora_orchestrator.cpp)). Calling the portable
+finalizer directly on the backend result would therefore not bind that
+fingerprint, and it would sign whatever metadata the backend supplied. The
+orchestrator's current package copy/rewrite/conversion flow is path-based and
+does not establish the finalizer's exclusive root/source/stage lifetime.
+Exclusive input-directory creation and Windows process-tree termination do not
+establish that ownership. An authorized host must first bind the principal,
+tenant, snapshot and signer to the job and protect artifact bytes through
+signing, conversion and admission; no pathname-only check supplies this.
+
+The PEFT subprocess backend reports a successful training result only when its
+GGUF, safetensors and the safetensors sibling `adapter_config.json` are regular
+files resolving within that job's output directory. This prevents a reported
+sidecar path from resolving outside the job at check time; it does not prevent
+hard links, concurrent replacement or subsequent mutation. The host must
+protect job files through downstream use. Package validation and authorization
+remain separate. The backend is available in the LLM build but is not
+constructed or injected by the current server path.
+
+On Windows the PEFT subprocess starts suspended and is resumed only after a
+kill-on-close Job has been configured and the child assigned. Job setup or
+assignment failure rejects launch; there is no uncontained fallback. The child
+inherits only its standard handles. Wait or job-termination failures are
+reported as backend failures; job close is a termination fallback. A five-second
+termination wait and a two-second post-exit pipe-drain window are bounded;
+unexpected pipe I/O errors and drain timeouts are failures. Callback execution
+and operating-system calls are not preempted by those limits. This
+controls the process tree, not file ownership or a security sandbox.
+
+Training rejects an existing `output_dir/input` entry without deleting it.
+Only the directory created by this invocation is cleaned up, best-effort;
+crashes and cleanup errors can leave database-derived inputs behind. The host
+must protect the output directory from other writers and replacements throughout
+creation, training and cleanup. Existing output-directory permissions are not
+changed. These pathname operations do not provide race-safe ownership.
+
 ### Local adapter CAS range reads
 
 `AdapterBlobStore::fetchRangeToSink()` checks the exact expected blob size,
