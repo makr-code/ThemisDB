@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-07"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -66,6 +66,10 @@ behavior. `tests/llm/test_llm_aql_explain_stream_api.cpp` checks unauthenticated
 route behavior but not successful authenticated delivery or transport security.
 The stress/soak fixtures and benchmark use local stubs and provide no production
 security validation.
+
+The current source audit and unresolved security-adjacent gaps are tracked in
+[`AUDIT.md`](AUDIT.md) and [`MODULE_GAPS.md`](MODULE_GAPS.md). File presence
+or a documentation-only update does not constitute security sign-off.
 
 ## Sources
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-07"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -39,7 +39,9 @@ Exact model backend not verifiable from final document text alone.
 - **Target:** keep transport in the server and inference in `llm`; decide and
   test buffering versus incremental delivery, cancellation and ownership in the
   existing [roadmap](ROADMAP.md), using real-route measurements alongside
-  explicitly labelled fixtures.
+  explicitly labelled fixtures. Governance and evidence status is tracked in
+  [MODULE_GAPS.md](MODULE_GAPS.md), [AUDIT.md](AUDIT.md), and
+  [PERFORMANCE_EXPECTATIONS.md](PERFORMANCE_EXPECTATIONS.md).
 
 ## Current source reality
 

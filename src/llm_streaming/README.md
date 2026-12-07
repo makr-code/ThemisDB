@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-07"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -93,8 +93,10 @@ implementation. The benchmark CMake is opt-in via `THEMIS_BUILD_BENCHMARKS`,
 globs `bench_*.cpp`, and calls `themis_add_standard_benchmark`; benchmark source
 labels are not enforced thresholds or gates. The helper is included in the LLM source list in
 `cmake/ModularBuild.cmake`. See the corresponding CMake files for the
-repository's normal build procedure. No tests or benchmarks were run for this
-documentation update.
+repository's normal build procedure. On 2026-12-07,
+`ctest --preset windows-release -R 'llm_streaming' --output-on-failure`
+completed without discovering tests in this Linux checkout; it is not a
+passing configured test run. The dedicated benchmark was not run.
 
 ## Reading next
 
@@ -102,6 +104,8 @@ documentation update.
 - `ARCHITECTURE.md` — implementation boundary and design topics
 - `ROADMAP.md` — planned work and current limitations
 - `PRODUCTION_REQUIREMENTS.md` — proposed acceptance evidence
+- `AUDIT.md`, `MODULE_GAPS.md`, `PERFORMANCE_EXPECTATIONS.md`, `CHANGELOG.md` —
+  source audit, tracked gaps, measurement status, and change record
 
 **Remaining release gate:** add transport-level tests and establish whether true
 incremental network delivery and client-disconnect cancellation are required.

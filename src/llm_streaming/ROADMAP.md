@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-07"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -103,6 +103,11 @@ baseline before adopting numeric SLOs.
 - [ ] Deliver route-level correctness and security evidence in the v2.5.0 plan.
 - [ ] Treat v3.0.0 serving scale-out and any incompatible contract as strategic,
       contingent work; it is not approved by this roadmap.
+
+The concise source audit and actionable gap register are maintained in
+[AUDIT.md](AUDIT.md) and [MODULE_GAPS.md](MODULE_GAPS.md); measurement
+posture is maintained in [PERFORMANCE_EXPECTATIONS.md](PERFORMANCE_EXPECTATIONS.md).
+This cross-linking does not close any production-readiness gate.
 
 ## Bounded functional contract packets
 

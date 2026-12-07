@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-07"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -91,3 +91,8 @@ runtime.
 
 **TODO / assumption:** product owner, deployment profile, incremental-delivery
 requirement, and release milestone are not established by the sources reviewed.
+
+Current evidence and remaining work are summarized in
+[`AUDIT.md`](AUDIT.md), [`MODULE_GAPS.md`](MODULE_GAPS.md), and
+[`PERFORMANCE_EXPECTATIONS.md`](PERFORMANCE_EXPECTATIONS.md). Closing this
+documentation issue does not mark the unchecked acceptance items above as met.
