@@ -346,6 +346,12 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
             build.index("cmake --preset"),
         )
 
+    def test_llama_stage_builds_libraries_without_unused_executables(self) -> None:
+        llama = extract_stage(self._dockerfile_text(), "llama", base_image="base")
+        self.assertIn("-DLLAMA_BUILD_TOOLS=OFF", llama)
+        self.assertIn("-DLLAMA_BUILD_APP=OFF", llama)
+        self.assertIn("-DLLAMA_BUILD_SERVER=OFF", llama)
+
     def test_selected_source_preflight_rejects_wrong_llama_destination(self) -> None:
         dockerfile = self._dockerfile_text()
         expected = "COPY --from=llama /opt/llama.cpp /src/llama.cpp"
