@@ -514,7 +514,10 @@ docker() {
             'git show "${WORKFLOW_SHA}:tests/test_docker_runtime_package_regressions.py"',
             validation["run"],
         )
-        self.assertIn('python3 "$VALIDATOR" -v', validation["run"])
+        self.assertIn(
+            'python3 "$VALIDATOR" --selected-source-preflight -v',
+            validation["run"],
+        )
         subprocess.run(["bash", "-n", "-c", validation["run"]], check=True)
 
     def test_relocated_validator_checks_source_without_test_file(self) -> None:
@@ -578,7 +581,16 @@ docker() {
         )
         self.assertEqual(preflight["env"]["WORKFLOW_SHA"], "${{ github.sha }}")
         self.assertEqual(preflight["env"]["THEMIS_SOURCE_ROOT"], "${{ github.workspace }}")
+        self.assertIn("TESTS=(--selected-source-preflight)", preflight["run"])
         subprocess.run(["bash", "-n", "-c", preflight["run"]], check=True)
+
+    def test_release_preflight_ignores_newer_optional_files_in_older_source(self) -> None:
+        self._run_relocated_validator(
+            False,
+            execute_workflow=True,
+            release_preflight=True,
+            omit_optional_source_features=True,
+        )
 
     def test_release_source_preflight_covers_tagged_prereleases_without_publication(self) -> None:
         jobs = yaml.safe_load(RELEASE_WORKFLOW.read_text(encoding="utf-8"))["jobs"]
@@ -659,6 +671,7 @@ docker() {
         bootstrap_gate: bool = False, invalid_bootstrap: bool = False,
         invalid_preset: bool = False,
         autoreconf_gate: bool = False, invalid_autoreconf: bool = False,
+        omit_optional_source_features: bool = False,
     ) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -666,15 +679,20 @@ docker() {
             (source / "docker").mkdir(parents=True)
             for name in ("Dockerfile.unified", "vcpkg-community.json"):
                 shutil.copyfile(REPO_ROOT / "docker" / name, source / "docker" / name)
-            shutil.copyfile(
-                REPO_ROOT / "docker" / "docker-compose.devdb-gemma4.yml",
-                source / "docker" / "docker-compose.devdb-gemma4.yml",
-            )
+            if not omit_optional_source_features:
+                shutil.copyfile(
+                    REPO_ROOT / "docker" / "docker-compose.devdb-gemma4.yml",
+                    source / "docker" / "docker-compose.devdb-gemma4.yml",
+                )
             for name in ("Dockerfile", "docker-compose.yml"):
                 shutil.copyfile(REPO_ROOT / name, source / name)
             shutil.copyfile(REPO_ROOT / ".dockerignore", source / ".dockerignore")
             shutil.copyfile(REPO_ROOT / "CMakePresets.json", source / "CMakePresets.json")
-            for relative_path in ("cmake/Dependencies.cmake", "scripts/start-devdb-gemma4.ps1"):
+            optional_paths = (
+                () if omit_optional_source_features
+                else ("scripts/start-devdb-gemma4.ps1",)
+            )
+            for relative_path in ("cmake/Dependencies.cmake", *optional_paths):
                 destination = source / relative_path
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(REPO_ROOT / relative_path, destination)
