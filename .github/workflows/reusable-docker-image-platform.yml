@@ -227,8 +227,9 @@ jobs:
           # The selected source may predate the workflow's regression validator.
           git fetch --no-tags origin "$WORKFLOW_SHA"
           VALIDATOR="$(mktemp "${RUNNER_TEMP}/docker-runtime-packages-XXXXXX.py")"
+          trap 'rm -f "$VALIDATOR"' EXIT
           git show "${WORKFLOW_SHA}:tests/test_docker_runtime_package_regressions.py" > "$VALIDATOR"
-          python3 "$VALIDATOR" -v
+          python3 "$VALIDATOR" --selected-source-preflight -v
 
       - name: Validate Docker Python autoreconf prerequisites
         shell: bash

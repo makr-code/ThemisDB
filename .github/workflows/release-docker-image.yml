@@ -437,7 +437,7 @@ jobs:
           VALIDATOR="$(mktemp "${RUNNER_TEMP}/docker-release-source-XXXXXX.py")"
           trap 'rm -f "$VALIDATOR"' EXIT
           git show "${WORKFLOW_SHA}:tests/test_docker_runtime_package_regressions.py" > "$VALIDATOR"
-          TESTS=()
+          TESTS=(--selected-source-preflight)
           if [[ "${OVERRIDE_SOURCE_PREFLIGHT}" == "true" ]]; then
             TESTS=(
               DockerRuntimePackageRegressionTests.test_vcpkg_bootstrap_supports_native_arm64
