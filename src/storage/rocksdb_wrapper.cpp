@@ -77,10 +77,157 @@
 #include <future>   // std::async / std::future (blob streaming, PERF-D5)
 #include <sstream>  // std::ostringstream (blob chunk key formatting)
 #include <utility>
+#include <cerrno>
+#include <cstddef>
+#include <fcntl.h>
+#include <sys/stat.h>
+#if defined(_WIN32)
+#include <io.h>
+#include <windows.h>
+#ifndef O_CLOEXEC
+#define O_CLOEXEC 0
+#endif
+#else
+#include <sys/file.h>
+#include <unistd.h>
+#ifndef O_NOFOLLOW
+#error "RocksDB ownership locking requires POSIX O_NOFOLLOW support"
+#endif
+#endif
 
 namespace themis {
 
 using json = nlohmann::json;
+
+namespace {
+constexpr std::string_view kRocksDbOwnershipLockFile =
+    ".themis-rocksdb.lock";
+}
+
+class RocksDBDatabaseLock {
+public:
+    RocksDBDatabaseLock(const RocksDBDatabaseLock&) = delete;
+    RocksDBDatabaseLock& operator=(const RocksDBDatabaseLock&) = delete;
+    RocksDBDatabaseLock() = default;
+    ~RocksDBDatabaseLock();
+
+    static std::unique_ptr<RocksDBDatabaseLock> acquire(
+        const std::string& directory, std::string& error);
+
+private:
+#if defined(_WIN32)
+    void close() noexcept;
+    HANDLE handle_{INVALID_HANDLE_VALUE};
+#else
+    void close() noexcept;
+    int fd_{-1};
+#endif
+};
+
+RocksDBDatabaseLock::~RocksDBDatabaseLock() {
+    close();
+}
+
+#if defined(_WIN32)
+void RocksDBDatabaseLock::close() noexcept {
+    if (handle_ != INVALID_HANDLE_VALUE) {
+        ::CloseHandle(handle_);
+        handle_ = INVALID_HANDLE_VALUE;
+    }
+}
+
+std::unique_ptr<RocksDBDatabaseLock> RocksDBDatabaseLock::acquire(
+    const std::string& directory, std::string& error) {
+    auto owner = std::make_unique<RocksDBDatabaseLock>();
+    const auto lock_path =
+        std::filesystem::path(directory) /
+        std::filesystem::path(std::string(kRocksDbOwnershipLockFile));
+    const auto path = lock_path.string();
+    owner->handle_ = ::CreateFileW(
+        lock_path.native().c_str(),
+        GENERIC_READ | GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        nullptr,
+        OPEN_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
+        nullptr);
+    if (owner->handle_ == INVALID_HANDLE_VALUE) {
+        error = "cannot open RocksDB ownership lock '" + path +
+                "': " + std::system_category().message(
+                    static_cast<int>(::GetLastError()));
+        return nullptr;
+    }
+    BY_HANDLE_FILE_INFORMATION information{};
+    if (!::GetFileInformationByHandle(owner->handle_, &information)) {
+        error = "cannot inspect RocksDB ownership lock '" + path +
+                "': " + std::system_category().message(
+                    static_cast<int>(::GetLastError()));
+        return nullptr;
+    }
+    if (::GetFileType(owner->handle_) != FILE_TYPE_DISK ||
+        (information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ||
+        (information.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+        error = "RocksDB ownership lock is not a regular non-reparse file: " +
+                path;
+        return nullptr;
+    }
+    OVERLAPPED region{};
+    if (!::LockFileEx(owner->handle_,
+                      LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+                      0, 1, 0, &region)) {
+        error = "cannot exclusively lock RocksDB directory '" + directory +
+                "': " + std::system_category().message(
+                    static_cast<int>(::GetLastError()));
+        return nullptr;
+    }
+    return owner;
+}
+#else
+void RocksDBDatabaseLock::close() noexcept {
+    if (fd_ >= 0) {
+        (void)::close(fd_);
+        fd_ = -1;
+    }
+}
+
+std::unique_ptr<RocksDBDatabaseLock> RocksDBDatabaseLock::acquire(
+    const std::string& directory, std::string& error) {
+    auto owner = std::make_unique<RocksDBDatabaseLock>();
+    const auto path =
+        (std::filesystem::path(directory) /
+         std::filesystem::path(std::string(kRocksDbOwnershipLockFile))).string();
+    do {
+        owner->fd_ = ::open(path.c_str(),
+                            O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW,
+                            0600);
+    } while (owner->fd_ < 0 && errno == EINTR);
+    if (owner->fd_ < 0) {
+        error = "cannot open RocksDB ownership lock '" + path +
+                "': " + std::system_category().message(errno);
+        return nullptr;
+    }
+    struct stat info{};
+    if (::fstat(owner->fd_, &info) != 0) {
+        error = "cannot inspect RocksDB ownership lock '" + path +
+                "': " + std::system_category().message(errno);
+        return nullptr;
+    }
+    if (!S_ISREG(info.st_mode)) {
+        error = "RocksDB ownership lock is not a regular file: " + path;
+        return nullptr;
+    }
+    int lock_result = -1;
+    do {
+        lock_result = ::flock(owner->fd_, LOCK_EX | LOCK_NB);
+    } while (lock_result != 0 && errno == EINTR);
+    if (lock_result != 0) {
+        error = "cannot exclusively lock RocksDB directory '" + directory +
+                "': " + std::system_category().message(errno);
+        return nullptr;
+    }
+    return owner;
+}
+#endif
 
 namespace {
 
@@ -180,6 +327,7 @@ RocksDBWrapper::~RocksDBWrapper() {
 
 RocksDBWrapper::RocksDBWrapper(RocksDBWrapper&& other) noexcept
     : config_(std::move(other.config_))
+    , ownership_lock_(std::move(other.ownership_lock_))
     , db_(std::move(other.db_))
     , options_(std::move(other.options_))
     , txn_db_options_(std::move(other.txn_db_options_))
@@ -251,6 +399,7 @@ RocksDBWrapper& RocksDBWrapper::operator=(RocksDBWrapper&& other) noexcept {
         
         // Move ownership from other
         config_ = std::move(other.config_);
+        ownership_lock_ = std::move(other.ownership_lock_);
         db_ = std::move(other.db_);
         options_ = std::move(other.options_);
         txn_db_options_ = std::move(other.txn_db_options_);
@@ -518,9 +667,6 @@ void RocksDBWrapper::configureOptions() {
     // performance (throughput limited by disk IOPS when sync=true). Set
     // THEMIS_ROCKSDB_SYNC=1 or config 'force_sync_on_write: true' for full durability.
     // Only appropriate for non-critical data or testing environments.
-    THEMIS_WARN("[DURABILITY] write_options_->sync=false: power loss between Write() and OS fsync "
-                "may cause acknowledged-write loss. Set THEMIS_ROCKSDB_SYNC=1 or "
-                "'force_sync_on_write: true' for power-loss durability.");
     write_options_->disableWAL = config_.disable_wal_for_benchmark;  // Phase 2F: Benchmark optimization
     if (!config_.wal_dir.empty()) {
         options_->wal_dir = config_.wal_dir;
@@ -643,6 +789,11 @@ void RocksDBWrapper::configureOptions() {
     // Recommended for financial data or critical writes
     if (config_.force_sync_on_write) {
         write_options_->sync = true;
+        THEMIS_INFO("[DURABILITY] write_options_->sync=true: each acknowledged write requests WAL fsync");
+    } else {
+        write_options_->sync = false;
+        THEMIS_WARN("[DURABILITY] write_options_->sync=false: acknowledged writes may be lost on power loss "
+                    "before OS fsync; set THEMIS_ROCKSDB_SYNC=1 or force_sync_on_write=true");
     }
 
     // Periodic background WAL flush (wal_bytes_per_sync > 0)
@@ -718,6 +869,13 @@ bool RocksDBWrapper::open() {
     } catch (const std::exception& e) {
         auto msg = std::string("Exception while ensuring DB directories: ") + e.what();
         THEMIS_ERROR("{}", msg);
+        return false;
+    }
+
+    std::string lock_error;
+    ownership_lock_ = RocksDBDatabaseLock::acquire(config_.db_path, lock_error);
+    if (!ownership_lock_) {
+        THEMIS_ERROR("{}", lock_error);
         return false;
     }
 
@@ -810,6 +968,7 @@ bool RocksDBWrapper::open() {
         // Ensure error is visible even if logger wasn't initialized yet
         auto msg = std::string("Failed to open RocksDB TransactionDB: ") + status.ToString();
         THEMIS_ERROR("{}", msg);
+        ownership_lock_.reset();
         return false;
     }
     
@@ -915,6 +1074,7 @@ void RocksDBWrapper::close() {
         cf_handles_.clear();
         db_.reset();
     }
+    ownership_lock_.reset();
 }
 
 SecondaryIndexMetadataCache& RocksDBWrapper::secondaryIndexMetadataCache() {

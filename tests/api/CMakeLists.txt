@@ -70,9 +70,11 @@ foreach(_src IN LISTS API_MODULE_TEST_SOURCES)
     )
     set(_aql_windows_focus FALSE)
     if(WIN32 AND _stem STREQUAL "test_api_aql_fulltext_deadline" AND
-       TARGET themis_query AND TARGET themis_graph AND TARGET themis_timeseries)
+       TARGET themis_query AND TARGET themis_graph AND TARGET themis_timeseries AND
+       TARGET themis_llm)
         set(_aql_windows_focus TRUE)
-        # Use one GTest registry and only the modules needed by the handler.
+        # The query module's concrete LoRA fallback requires the full LLM module.
+        # Keep one GTest registry while linking the handler's required modules.
         target_sources(${_target} PRIVATE
             ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp
             ${THEMIS_ROOT_DIR}/src/server/query_api_handler.cpp
@@ -90,6 +92,7 @@ foreach(_src IN LISTS API_MODULE_TEST_SOURCES)
             themis_query
             themis_graph
             themis_timeseries
+            themis_llm
             spdlog::spdlog
             Threads::Threads
         )

@@ -293,6 +293,36 @@ TEST_F(LoRAFunctionsTest, LoraStatsResultFormat) {
     }
 }
 
+TEST_F(LoRAFunctionsTest, LoraStatsDoesNotReturnFabricatedValues) {
+    std::vector<json> args;
+    args.push_back("test_adapter");
+    json metrics = json::array();
+    metrics.push_back("validation_accuracy");
+    metrics.push_back("inference_count");
+    metrics.push_back("avg_latency");
+    metrics.push_back("cache_hit_rate");
+    metrics.push_back("last_used");
+    args.push_back(metrics);
+
+    auto result = registry_->call("LORA_STATS", args, context_);
+    ASSERT_TRUE(result.is_object());
+
+    if (!result.contains("error")) {
+        if (!result["validation_accuracy"].is_null()) {
+            EXPECT_NE(result["validation_accuracy"].get<double>(), 0.92);
+        }
+        if (!result["inference_count"].is_null()) {
+            EXPECT_NE(result["inference_count"].get<uint64_t>(), 12345u);
+        }
+        if (!result["avg_latency_ms"].is_null()) {
+            EXPECT_NE(result["avg_latency_ms"].get<double>(), 45.0);
+        }
+        if (!result["cache_hit_rate"].is_null()) {
+            EXPECT_NE(result["cache_hit_rate"].get<double>(), 0.84);
+        }
+    }
+}
+
 // ============================================================================
 // LORA_RECOMMEND Tests
 // ============================================================================

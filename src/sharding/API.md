@@ -328,6 +328,43 @@ unavailable there until application wiring supplies the actual consumer.
 
 ### AdaLoRA CAS blob transfer status
 
+`RaftShardManager::Config::genesis_signature_check` is an explicit opt-in
+startup signature check, not group authorization. The operator provisions a
+raw Ed25519 public key independently from peer CA/mTLS and a group-keyed
+`GenesisManifest`. Version 1 signs the domain-separated, length-prefixed bytes
+specified by `GenesisManifest::signingBytes()`: group ID and the complete,
+strictly sorted initial voter set. IDs are bounded ASCII tokens and duplicate
+or unsorted manifest voters are invalid. Caller voter order is immaterial.
+Missing manifests, keys or signatures, mismatches and invalid signatures reject
+initialization before Raft construction or peer resolution. Provisioning and
+private-key custody are the operator's responsibility. The opt-in also requires
+`raft_journal_path_resolver` to return a non-empty, distinct durable journal path
+for each group. Its first record pins a SHA-256 digest of the verification key,
+signed manifest bytes and signature. An absent journal can be created only
+after `consume_genesis_bootstrap_permission` atomically consumes a durable,
+group-and-member-specific one-shot authorization from an external authority.
+Each initial voter requires its own permission for its own journal. The callback
+is invoked only when the resolved local journal path is absent; existing empty,
+unbound, corrupt or mismatched journals fail closed without invoking it. A
+missing callback, denied authorization or path-inspection error rejects
+initialization. The external authority must retain consumption independently
+of this manager and the journal file; there is no recovery fallback or
+migration. Permission consumption precedes the remaining startup steps and is
+not refunded if a later resolver or Raft initialization fails before creating
+the journal. After reviewing the failure, an operator must obtain a new
+one-shot authorization from the external authority before retrying. This
+removes the `bootstrap_groups` configuration field and is a source/ABI break:
+callers must provide the durable one-shot callback; no static-list compatibility
+path remains.
+
+Journal compaction and snapshot installation preserve the binding. The record
+is a configuration-consistency pin protected by the journal's existing
+checksum, not an authenticated journal, and it does not prove committed
+membership, prevent rollback, establish storage ownership or confer a
+cross-shard grant. The generic server does not configure this opt-in. The
+Phase A trust and recovery gates remain open, and the blob-transfer restrictions
+below are unchanged.
+
 The generic `TransferBlob(BlobTransferRequest) -> stream BlobChunk` and
 `VerifyBlob` declarations are not implemented by `ShardService`; calls currently
 receive gRPC `UNIMPLEMENTED`. They are not an AdaLoRA transport contract and
@@ -470,6 +507,20 @@ After extending the latch to direct Raft-state entry points, the same Release
 targets and strict CTest passed 57 persistence, 28 adapter, 12 DB state-machine,
 and 93 two-phase commit cases. This includes a concurrent leader-failure and
 follower-apply acknowledgement regression.
+On 2026-12-07, the Windows Debug preset configured successfully and built
+`test_raft_db_state_machine` successfully. The direct GTest executable passed
+88/88 tests across Raft DB state-machine, MVCC, and membership/fencing suites.
+This run verifies the snapshot-before-suffix startup replay, MVCC identity
+conflict rollback, and rejection of shared wrapper objects, normalized DB paths,
+and reused database generations across Raft groups. These ownership checks are
+process-local composition guards; `RocksDBWrapper::open()` additionally acquires
+a permanent `.themis-rocksdb.lock` RAII lease before RocksDB enumeration/open,
+which rejects a second wrapper for the same directory in the same process.
+Windows Debug process evidence proves cross-process probe rejection and release
+after graceful close or hard termination. Volume-alias, network-mount and
+cluster-wide fencing remain outside this claim. The run is direct GTest evidence,
+not CTest, process-crash, distributed, or RAID evidence. The CMake Tools CTest wrapper remained unable
+to retain an active configure preset and could not produce CTest evidence.
 
 `ShardRaftInfo::last_applied` is an optional database applied index and is
 unavailable until a durable DB state machine supplies it. It no longer reports
@@ -558,6 +609,11 @@ per-shard DB mapping with stable generation identity, startup committed-prefix
 replay, and readiness gating until recovery completes. Coordinated DB/Raft/2PC
 snapshot activation and crash-atomic recovery, multi-process recovery evidence,
 and RAID/Raft writes remain open; `enable_raft_consensus` stays fail-closed.
+The repository source contains no normal-server construction of
+`RaftDbStateMachine` and no production wiring of a
+`TwoPhaseCommitParticipant` ApplyOperationsCallback to its committed Raft batch.
+The resolver/callback APIs are opt-in composition seams, not an established
+production server bridge.
 
 `themisdb.db.2pc-batch.v1` adds a structured `PUT`/`DELETE` batch contract for a
 single coordinator/transaction identity. A positive commit timestamp, the

@@ -20,6 +20,7 @@
 #include "llm/lora_framework/adapter_consistency_checker.h"
 #include "llm/multi_lora_manager.h"
 #include "llm/decision_record_yaml_processor.h"
+#include "themis/llm/lora_orchestrator_interface.h"
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -676,6 +677,39 @@ public:
 private:
     class Impl;
     std::unique_ptr<Impl> impl_;
+};
+
+/**
+ * @brief JSON-facing adapter for the lightweight LLM factory interface.
+ *
+ * Keeps heavy LoRA types out of query/server callers while preserving the
+ * concrete orchestrator's typed implementation.
+ */
+class LoRAOrchestratorAdapter final : public ILoRAOrchestrator {
+public:
+    explicit LoRAOrchestratorAdapter(std::shared_ptr<LoRAOrchestrator> orchestrator);
+
+    std::string createAdapter(
+        const std::string& adapter_id,
+        const TrainingData& data,
+        const LoRAHyperparameters& params,
+        bool async) override;
+    std::optional<LoRAJobInfo> getJob(const std::string& job_id) override;
+    bool isLoaded(const std::string& adapter_id) const override;
+    void loadAdapter(const std::string& adapter_id, bool async) override;
+    bool verifyAuditChain(const std::string& adapter_id) const override;
+    std::optional<json> getAdapter(const std::string& adapter_id) const override;
+    std::vector<json> searchAdapters(const json& criteria) const override;
+    std::vector<std::string> getVersions(const std::string& adapter_id) const override;
+    std::optional<json> getProvenanceRecord(
+        const std::string& adapter_id) const override;
+    std::vector<json> getInferenceAuditLog(
+        const std::string& adapter_id) const override;
+    std::vector<json> listAdapterSnapshots(
+        const std::string& adapter_id) const override;
+
+private:
+    std::shared_ptr<LoRAOrchestrator> orchestrator_;
 };
 
 } // namespace lora

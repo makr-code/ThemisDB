@@ -115,6 +115,98 @@ TEST_F(RaftPersistenceTest, LogAndCommitIndexRecoverAfterReopen) {
     EXPECT_EQ(second->command, "second|with-delimiter");
 }
 
+TEST_F(RaftPersistenceTest, GenesisBindingRequiresExplicitBootstrapAndRejectsLegacyJournal) {
+    const std::string binding(64, 'a');
+    const auto missing_path = (directory_ / "missing-genesis.wal").string();
+    EXPECT_THROW(
+        (void)RaftLog(std::string{}, binding),
+        std::invalid_argument);
+    EXPECT_THROW(
+        (void)RaftLog(missing_path, std::nullopt, true),
+        std::invalid_argument);
+    EXPECT_THROW(
+        (void)RaftLog(missing_path, std::string("not-a-digest"), true),
+        std::invalid_argument);
+    EXPECT_THROW((void)RaftLog(missing_path, binding), std::runtime_error);
+    EXPECT_FALSE(std::filesystem::exists(missing_path));
+
+    const auto empty_path = (directory_ / "empty-genesis.wal").string();
+    {
+        std::ofstream empty_journal(empty_path, std::ios::binary);
+        ASSERT_TRUE(empty_journal);
+    }
+    EXPECT_THROW(
+        (void)RaftLog(empty_path, binding, true),
+        std::runtime_error);
+    EXPECT_EQ(std::filesystem::file_size(empty_path), 0u);
+
+    {
+        RaftLog legacy(journal_path_.string());
+        legacy.append(LogEntry{1, 1, "legacy"});
+    }
+    EXPECT_THROW(
+        (void)RaftLog(journal_path_.string(), binding, true),
+        std::runtime_error);
+
+    const auto bootstrap_path = (directory_ / "bootstrapped.wal").string();
+    {
+        RaftLog bootstrapped(bootstrap_path, binding, true);
+        EXPECT_TRUE(bootstrapped.isPersistenceHealthy());
+    }
+
+    std::ifstream journal(bootstrap_path, std::ios::binary);
+    ASSERT_TRUE(journal);
+    std::string first_record;
+    ASSERT_TRUE(std::getline(journal, first_record));
+    EXPECT_TRUE(first_record.starts_with("G|" + binding + "|"));
+
+    EXPECT_THROW((void)RaftLog(bootstrap_path), std::runtime_error);
+    EXPECT_THROW(
+        (void)RaftLog(bootstrap_path, std::string(64, 'b')),
+        std::runtime_error);
+    EXPECT_NO_THROW((void)RaftLog(bootstrap_path, binding));
+}
+
+TEST_F(RaftPersistenceTest, GenesisBindingSurvivesCompactionAndSnapshotInstall) {
+    const std::string binding(64, 'c');
+    const auto compacted_path = (directory_ / "compacted-genesis.wal").string();
+    {
+        RaftLog log(compacted_path, binding, true);
+        log.persistHardState(1, {});
+        ASSERT_EQ(log.append(LogEntry{1, 1, "committed"}), 1u);
+        log.setCommitIndex(1);
+        log.compactUpTo(1, 1);
+    }
+    {
+        RaftLog recovered(compacted_path, binding);
+        EXPECT_EQ(recovered.getSnapshotIndex(), 1u);
+    }
+
+    RaftConfig snapshot_config;
+    snapshot_config.node_id = "node2";
+    snapshot_config.cluster_members = {"node1", "node2", "node3"};
+    snapshot_config.persistence_path =
+        (directory_ / "snapshot-genesis.wal").string();
+    snapshot_config.journal_genesis_binding = binding;
+    snapshot_config.allow_journal_genesis_bootstrap = true;
+    {
+        RaftState state(snapshot_config);
+        AppendEntriesRequest request;
+        request.term = 1;
+        request.leader_id = "node1";
+        request.entries.push_back(LogEntry{1, 1, "committed"});
+        request.leader_commit = 1;
+        ASSERT_TRUE(state.handleAppendEntries(request).success);
+        ASSERT_TRUE(state.installSnapshotFromLeader("node1", 1, 1, 1));
+    }
+    {
+        snapshot_config.allow_journal_genesis_bootstrap = false;
+        RaftState recovered(snapshot_config);
+        EXPECT_EQ(recovered.getSnapshotIndex(), 1u);
+        EXPECT_EQ(recovered.getLog().getHardState().first, 1u);
+    }
+}
+
 TEST_F(RaftPersistenceTest, HardStateRecoversBeforeVoteDecisions) {
     RaftConfig config;
     config.node_id = "node1";

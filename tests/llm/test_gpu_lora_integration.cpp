@@ -5,8 +5,7 @@
  * Tests the wiring of GPU/VRAM handling and Multi-LoRA runtime support
  * to llama.cpp, verifying:
  * - GPU configuration is properly set in llama.cpp model parameters
- * - LoRA adapter initialization API is available and called correctly
- * - CPU fallback works when GPU is unavailable
+ * - Multi-LoRA manager and wrapper configuration can be initialized
  * - Logging and validation of GPU/LoRA configuration
  * 
  * @author ThemisDB Team
@@ -15,21 +14,12 @@
 
 #include <gtest/gtest.h>
 #include <filesystem>
-#include <fstream>
-#include <iostream>
 
 // Conditional compilation for LLM support
 #ifdef THEMIS_ENABLE_LLM
 #include "llm/multi_lora_manager.h"
 #include "llm/model_loader.h"
 #include "llm/llama_wrapper.h"
-
-// Forward declarations for C API
-extern "C" {
-    bool themis_llama_lora_available();
-    void themis_lora_inject_api_functions(void*, void*, void*, void*, void*);
-    void* llama_lora_adapter_init(struct llama_model* model, const char* path_lora);
-}
 #endif
 
 using namespace themis;
@@ -133,30 +123,6 @@ TEST_F(GPULoRAIntegrationTest, VRAMLimitConfiguration) {
 // ═══════════════════════════════════════════════════════════
 // LoRA Runtime Integration Tests
 // ═══════════════════════════════════════════════════════════
-
-/**
- * Test LoRA API availability check
- * Acceptance Criteria:
- * - themis_llama_lora_available() can be called
- * - Returns boolean indicating API availability
- * - Does not crash when LoRA API is missing
- */
-TEST_F(GPULoRAIntegrationTest, LoRAAPIAvailability) {
-#ifdef THEMIS_ENABLE_LLM
-    
-    // Should not crash regardless of API availability
-    EXPECT_NO_THROW({
-        bool available = themis_llama_lora_available();
-        // Log the result but don't fail if unavailable
-        // (LoRA support is optional based on llama.cpp build)
-        if (available) {
-            std::cout << "LoRA API is available" << std::endl;
-        } else {
-            std::cout << "LoRA API is not available (expected if llama.cpp built without LLAMA_LORA=ON)" << std::endl;
-        }
-    });
-#endif
-}
 
 /**
  * Test MultiLoRAManager initialization with GPU config
@@ -300,9 +266,6 @@ TEST_F(GPULoRAIntegrationTest, CompleteGPULoRAConfiguration) {
         auto caps = wrapper.getCapabilities();
         EXPECT_TRUE(caps.gpu_accelerated);
         
-        // LoRA support depends on whether llama.cpp was built with LLAMA_LORA=ON
-        // Check actual runtime availability rather than assuming it's always true
-        EXPECT_EQ(caps.supports_lora, themis_llama_lora_available());
     });
 #endif
 }
@@ -332,76 +295,3 @@ TEST_F(GPULoRAIntegrationTest, ConfigurationLogging) {
 
 // Note: This test file is auto-discovered by CMake via GLOB_RECURSE in tests/CMakeLists.txt
 // and linked with GTest::gtest_main, so no explicit main() function is needed here.
-
-// ─────────────────────────────────────────────────────────────────────────────
-// LoRA API injection tests (LORA-INJ-01..03)
-// Tests for themis_lora_inject_api_functions()
-// ─────────────────────────────────────────────────────────────────────────────
-// These tests exercise the override path introduced for stub #75.  They require
-// the LoRA adapter TU to be compiled (THEMIS_ENABLE_LLM) but do NOT need a
-// real llama.cpp LoRA build — mock functions are injected instead.
-
-#ifdef THEMIS_ENABLE_LLM
-namespace {
-    static bool g_mock_lora_init_called = false;
-    static int  g_mock_set_count = 0;
-
-    static void* mock_lora_init_fn(struct llama_model* /*model*/, const char* /*path*/) {
-        g_mock_lora_init_called = true;
-        return reinterpret_cast<void*>(static_cast<uintptr_t>(0xDEAD));
-    }
-    static int mock_lora_set_fn(struct llama_context* /*ctx*/, void* /*adapter*/, float /*scale*/) {
-        ++g_mock_set_count;
-        return 0;
-    }
-    static int  mock_lora_remove_fn(struct llama_context* /*ctx*/, void* /*adapter*/) { return 0; }
-    static void mock_lora_clear_fn(struct llama_context* /*ctx*/) {}
-    static void mock_lora_free_fn(void* /*adapter*/) {}
-} // namespace
-
-// LORA-INJ-01: After injecting mock functions, themis_llama_lora_available() == true
-TEST(LoraApiInjectionTest, InjectedApiReportsAvailable) {
-    themis_lora_inject_api_functions(
-        reinterpret_cast<void*>(mock_lora_init_fn),
-        reinterpret_cast<void*>(mock_lora_set_fn),
-        reinterpret_cast<void*>(mock_lora_remove_fn),
-        reinterpret_cast<void*>(mock_lora_clear_fn),
-        reinterpret_cast<void*>(mock_lora_free_fn));
-    EXPECT_TRUE(themis_llama_lora_available());
-    // Clean up — clear the override so other tests use the real dlsym path.
-    themis_lora_inject_api_functions(nullptr, nullptr, nullptr, nullptr, nullptr);
-}
-
-// LORA-INJ-02: Injected init mock is actually called and returns the mock handle
-TEST(LoraApiInjectionTest, InjectedInitIsInvoked) {
-    g_mock_lora_init_called = false;
-    themis_lora_inject_api_functions(
-        reinterpret_cast<void*>(mock_lora_init_fn),
-        reinterpret_cast<void*>(mock_lora_set_fn),
-        reinterpret_cast<void*>(mock_lora_remove_fn),
-        reinterpret_cast<void*>(mock_lora_clear_fn),
-        reinterpret_cast<void*>(mock_lora_free_fn));
-    // Provide a non-null sentinel as fake model pointer — mock ignores it.
-    struct llama_model* fake_model = reinterpret_cast<struct llama_model*>(static_cast<uintptr_t>(1));
-    void* handle = llama_lora_adapter_init(fake_model, "/fake/path.bin");
-    EXPECT_TRUE(g_mock_lora_init_called);
-    EXPECT_EQ(handle, reinterpret_cast<void*>(static_cast<uintptr_t>(0xDEAD)));
-    themis_lora_inject_api_functions(nullptr, nullptr, nullptr, nullptr, nullptr);
-}
-
-// LORA-INJ-03: Clearing injection reverts availability; no crash on subsequent availability check
-TEST(LoraApiInjectionTest, ClearInjectionRevertsOverride) {
-    // Inject first so we have a known state.
-    themis_lora_inject_api_functions(
-        reinterpret_cast<void*>(mock_lora_init_fn),
-        reinterpret_cast<void*>(mock_lora_set_fn),
-        reinterpret_cast<void*>(mock_lora_remove_fn),
-        reinterpret_cast<void*>(mock_lora_clear_fn),
-        reinterpret_cast<void*>(mock_lora_free_fn));
-    ASSERT_TRUE(themis_llama_lora_available());
-    // Clear override — availability now reflects actual dlsym detection.
-    themis_lora_inject_api_functions(nullptr, nullptr, nullptr, nullptr, nullptr);
-    // Calling available() after clearing must not crash.
-    EXPECT_NO_THROW(themis_llama_lora_available());
-}
-#endif  // THEMIS_ENABLE_LLM

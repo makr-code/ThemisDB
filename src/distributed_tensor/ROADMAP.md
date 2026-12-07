@@ -204,6 +204,25 @@ pending.
 - [x] startup snapshot helper: configured-host startup loads and publishes one tenant-filtered
   RocksDB point-in-time snapshot without re-reading adapters during graph construction
   (Target: Q4 2026)
+- [x] three-node Raft leader-crash and restart recovery: after SIGKILL, a follower
+  elects, the committed journal prefix is preserved, and the restarted leader
+  restores durable term/index state (Target: Q4 2026)
+- [x] standard-profile Windows host health startup smoke: one Debug build
+  started on loopback with `--server-profile standard` and returned `/health`
+  HTTP 200 (Target: Q4 2026)
+- [x] Windows Release host health startup smoke: a strict Release build returned
+  `/health` HTTP 200 on loopback without stub-HSM/degraded overrides
+  (Target: Q4 2026)
+- [x] configured Windows Release tensor-publisher smoke: startup published a
+  tenant projection, served an mTLS catalog and fetched the 129-byte payload
+  with a verified SHA-256 (Target: Q4 2026)
+- [x] host RocksDB WAL sync configuration: `storage.force_sync_on_write`,
+  `storage.wal_bytes_per_sync`, and `THEMIS_ROCKSDB_SYNC` are mapped into the
+  production wrapper; focused force-sync and store CTests pass
+  (Target: Q4 2026)
+- [x] sync-enabled Windows Release tensor host: the main database startup log
+  reported `write_options_->sync=true`, then mTLS publication/fetch remained
+  healthy with the same 129-byte verified payload (Target: Q4 2026)
 - [~] tensor artifact manifest schema: ArtifactManifest + ManifestStore wiring (Target: Q3 2026)
 - [x] derived-artifact lifecycle and staleness management: LifecycleState FSM, ArtifactClassifier, manifest fields, invalidation manager (issue #5442, Target: Q3 2026)
 - [x] phase-4 distributed contract and fault-path coverage expansion beyond the focused regression suite (Target: Q4 2026)

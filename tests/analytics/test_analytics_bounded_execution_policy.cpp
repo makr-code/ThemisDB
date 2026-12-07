@@ -50,9 +50,11 @@
 #include "analytics/ml_serving.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <string>
 #include <thread>
 #include <vector>
@@ -117,6 +119,46 @@ public:
 
     std::string getExporterInfo() const override {
         return "StubExporter v1.0";
+    }
+};
+
+class SlowServingBackend final
+    : public ::themisdb::analytics::IMLServingBackend {
+public:
+    mutable std::atomic<int> entered{0};
+    mutable std::atomic<int> finished{0};
+    mutable std::atomic<int> calls{0};
+    mutable std::atomic<int> fail_before_success{0};
+    std::chrono::milliseconds delay{100};
+
+    std::string backendName() const override { return "slow-test-backend"; }
+    bool isAvailable() const override { return true; }
+
+    ::themisdb::analytics::MLServingResponse infer(
+        const ::themisdb::analytics::MLServingRequest &req) override {
+        ++entered;
+        const int call = ++calls;
+        if (call <= fail_before_success.load()) {
+            return {
+                .status = ::themisdb::analytics::MLServingStatus::BACKEND_ERROR,
+                .error_message = "transient test backend failure"
+            };
+        }
+        for (int i = 0; i < 20; ++i) {
+            if (req.cancellation_token &&
+                req.cancellation_token->load(std::memory_order_acquire)) {
+                return {
+                    .status = ::themisdb::analytics::MLServingStatus::TIMEOUT,
+                    .error_message = "cooperatively cancelled"
+                };
+            }
+            std::this_thread::sleep_for(delay / 20);
+        }
+        ++finished;
+        return {
+            .status = ::themisdb::analytics::MLServingStatus::OK,
+            .latency_ms = static_cast<double>(delay.count())
+        };
     }
 };
 
@@ -254,6 +296,87 @@ TEST(MLServingConfigDefaultPolicy, BEP08_ExplicitPolicyOverridesDefault) {
     // still return UNAVAILABLE (not TIMEOUT from the default 1ms policy).
     auto resp = client.infer(req, explicit_policy);
     EXPECT_NE(resp.status, ::themisdb::analytics::MLServingStatus::TIMEOUT);
+}
+
+TEST(MLServingPolicyRuntime, QueueDepthAndTimeoutAreEnforced) {
+    auto backend = std::make_unique<SlowServingBackend>();
+    backend->delay = std::chrono::milliseconds(120);
+    auto *backend_ptr = backend.get();
+    ::themisdb::analytics::MLServingClient client(std::move(backend));
+
+    ::themis::analytics::BoundedExecutionPolicy policy;
+    policy.max_concurrent_requests = 1;
+    policy.queue_depth = 1;
+    policy.max_latency_ms = 2000;
+
+    ::themisdb::analytics::MLServingRequest req;
+    req.model_name = "queue-model";
+
+    auto first = std::async(std::launch::async, [&]() {
+        return client.infer(req, policy);
+    });
+    for (int i = 0; i < 100 && backend_ptr->entered.load() == 0; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    ASSERT_EQ(backend_ptr->entered.load(), 1);
+
+    auto second = std::async(std::launch::async, [&]() {
+        return client.infer(req, policy);
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+
+    auto third = client.infer(req, policy);
+    EXPECT_EQ(third.status, ::themisdb::analytics::MLServingStatus::POLICY_REJECTED);
+
+    EXPECT_EQ(first.get().status, ::themisdb::analytics::MLServingStatus::OK);
+    EXPECT_EQ(second.get().status, ::themisdb::analytics::MLServingStatus::OK);
+}
+
+TEST(MLServingPolicyRuntime, TimeoutCancelsTokenAndReleasesInflight) {
+    auto backend = std::make_unique<SlowServingBackend>();
+    backend->delay = std::chrono::milliseconds(500);
+    ::themisdb::analytics::MLServingClient client(std::move(backend));
+
+    ::themis::analytics::BoundedExecutionPolicy policy;
+    policy.max_concurrent_requests = 1;
+    policy.queue_depth = 0;
+    policy.max_latency_ms = 20;
+
+    ::themisdb::analytics::MLServingRequest req;
+    req.model_name = "timeout-model";
+    req.cancellation_token =
+        std::make_shared<std::atomic<bool>>(false);
+
+    auto first = client.infer(req, policy);
+    EXPECT_EQ(first.status, ::themisdb::analytics::MLServingStatus::TIMEOUT);
+    EXPECT_TRUE(req.cancellation_token->load(std::memory_order_acquire));
+
+    req.cancellation_token =
+        std::make_shared<std::atomic<bool>>(false);
+    auto second = client.infer(req, policy);
+    EXPECT_EQ(second.status, ::themisdb::analytics::MLServingStatus::TIMEOUT);
+}
+
+TEST(MLServingPolicyRuntime, RetryUsesSameBackendAndPreservesCorrelation) {
+    auto backend = std::make_unique<SlowServingBackend>();
+    backend->fail_before_success.store(1);
+    backend->delay = std::chrono::milliseconds(1);
+    auto *backend_ptr = backend.get();
+
+    ::themisdb::analytics::MLServingConfig cfg;
+    cfg.max_retries = 2;
+    cfg.retry_backoff_ms = 1;
+    ::themisdb::analytics::MLServingClient client(std::move(backend), cfg);
+
+    ::themisdb::analytics::MLServingRequest req;
+    req.model_name = "retry-model";
+    req.correlation_id = "caller-correlation-123";
+
+    auto response = client.infer(req);
+    EXPECT_EQ(response.status, ::themisdb::analytics::MLServingStatus::OK);
+    EXPECT_GE(response.retry_count, 1u);
+    EXPECT_EQ(response.correlation_id, "caller-correlation-123");
+    EXPECT_GE(backend_ptr->calls.load(), 2);
 }
 
 // =============================================================================

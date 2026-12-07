@@ -339,6 +339,12 @@ LORA_STATS(
 }
 ```
 
+`validation_accuracy` comes from adapter metadata. `inference_count` comes
+from the adapter inference audit log. `avg_latency_ms` and `cache_hit_rate`
+are derived only from matching audit-entry metadata when that data exists.
+Unavailable metrics are returned as JSON `null`; they are never replaced with
+fixed example or placeholder values.
+
 **Examples:**
 
 Get all metrics:
@@ -479,11 +485,15 @@ LORA_LINEAGE(
 **Returns:**
 ```json
 [
-  {"version": "v1.0", "parent": null, "created": "2026-01-01T00:00:00Z"},
-  {"version": "v1.1", "parent": "v1.0", "created": "2026-01-05T00:00:00Z"},
-  {"version": "v2.0", "parent": "v1.1", "created": "2026-01-10T00:00:00Z"}
+  {"version": "v1.0", "parent": null, "created": "2026-01-01T00:00:00Z", "snapshot_id": "snap-1", "parent_snapshot_id": null},
+  {"version": "v1.1", "parent": "v1.0", "created": "2026-01-05T00:00:00Z", "snapshot_id": "snap-2", "parent_snapshot_id": "snap-1"},
+  {"version": "v2.0", "parent": "v1.1", "created": "2026-01-10T00:00:00Z", "snapshot_id": "snap-3", "parent_snapshot_id": "snap-2"}
 ]
 ```
+
+Snapshot-backed timestamps and snapshot identifiers are returned when present.
+For versions without a matching snapshot, `created` is JSON `null`; synthetic
+timestamps are not generated.
 
 **Examples:**
 

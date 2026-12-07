@@ -416,7 +416,7 @@ public:
      * llama_adapter_lora_init(model, path).  Idempotent per (adapter, model instance):
      * returns true without re-loading when the slot is already bound to the same
      * @p model pointer and @p identity.generation.  When the model instance changed
-     * (base-model reload) the stale handle is dropped and the adapter is re-initialised.
+     * the adapter is re-initialised only after all tracked contexts are detached.
      * Handles for the same (model instance, canonical path, SHA-256) are reused across
      * unload/reload of the adapter because llama.cpp releases adapter memory only with
      * the model.
@@ -426,11 +426,13 @@ public:
      * @param[in] identity Known identity of the base model (file name, sha256, generation).
      * @return true when the adapter is bound to @p model; false when the id is unknown,
      *         @p model is null, the GGUF metadata is missing/incompatible, llama.cpp
-     *         rejects the adapter, or the file differs from its registration digest.
+     *         rejects the adapter, the file differs from its registration digest, or
+     *         a different binding is requested while tracked contexts still use it.
      *         Errors are logged with the rejection reason.
      * @note Thread-safe (internal mutex).  Must be called before applyLoRA() on every
      *       inference path. The file and its parents must remain trusted and immutable
      *       throughout registration, binding and use; hashing does not prevent replacement.
+     *       Model teardown requires quiescence and explicit invalidateModelBindings().
      */
     [[nodiscard]] bool initializeLoRAWithModel(const std::string& lora_id,
                                                llama_model* model,
@@ -467,10 +469,11 @@ public:
      * @brief Unload a registered adapter after removing it from its tracked contexts.
      * @param[in] lora_id Registered adapter identifier.
      * @param[in] force Permit unloading an adapter pinned with keep_loaded.
-     * @return true when unloaded; false when the id is unknown, the adapter is pinned
-     *         without force, or llama.cpp rejects a context adapter-set update.
-     * @note Thread-safe. On a failed context update, the binding remains available so
-     *       callers can retry; some earlier contexts may already have been updated.
+     * @return true when unloaded; false when the id is unknown, pinned without force,
+     *         or still applied to a native context (even with force).
+     * @note Thread-safe. Detach from all contexts with removeLoRA() before unloading.
+     *       Explicit detach and model/context teardown must be externally serialized
+     *       with inference.
      */
     [[nodiscard]] bool unloadLoRA(const std::string& lora_id, bool force = false);
     
@@ -510,13 +513,15 @@ public:
      *
      * @param[in] lora_id Registered adapter id.
      * @param[in,out] context Target llama context (nullptr = bridge mode).
-     * @return true when the adapter is attached; false when unknown, not bound to a
-     *         model, or llama.cpp rejected it.  Callers must fail the request on false
-     *         (no silent fallback to the base model).
+     * @return true when the adapter is attached; false when unknown, not bound to
+     *         the context's model, or llama.cpp rejected it. Callers must fail the
+     *         request on false (no silent fallback to the base model).
      * @note Thread-safe.  Callers must call removeLoRA() for the same context when the
      *       request finishes so the next request does not inherit the adapter. The
      *       manager owns the complete adapter set for this context; direct adapter-set
-     *       changes outside the manager are not tracked and may be replaced.
+     *       changes outside the manager are not tracked and may be replaced. Until
+     *       detached, the adapter cannot be unloaded, evicted or migrated, even with
+     *       force. This does not own or pin the context or model.
      */
     bool applyLoRA(const std::string& lora_id, llama_context* context);
     
@@ -541,6 +546,10 @@ public:
      *         produce failed responses with no generated text and no `lora_used` value.
      * @note Adapter-application failures are fail-closed: that adapter group is skipped rather
      *       than generated with base-model weights. Other groups are processed independently.
+     *       Prompts exceeding the context or llama batch token limit fail before decode.
+     *       Cancellation and deadlines are checked cooperatively between backend calls;
+     *       a running decode is not interrupted. Normal and exception exits attempt
+     *       to synchronize and detach the adapter. A failed normal detach throws.
      *       Each present adapter group records a lookup and an application attempt; after
      *       successful application it also records the number of requests in the group,
      *       including requests whose generation fails.
@@ -746,8 +755,7 @@ public:
      * @param[in] target_vram_mb Reserved target amount; the current implementation evicts
      *            at most one adapter regardless of this value.
      * @return Whole MiB released; zero also covers adapters smaller than one MiB.
-     * @note Tracked contexts are updated before the slot is removed. If an update fails,
-     *       the adapter remains registered so the caller can retry.
+     * @note Thread-safe. Adapters applied to native contexts are not candidates.
      */
     size_t evictLRU(size_t target_vram_mb = 0);
     
@@ -855,6 +863,8 @@ private:
     ///         retry, although prior contexts may already have been updated.
     /// @note Caller holds mutex_.
     [[nodiscard]] bool releaseAdapterBinding(LoRASlot& slot);
+    /// Caller holds mutex_.
+    size_t evictLRULocked(size_t target_vram_mb);
 
     Config config_;
     

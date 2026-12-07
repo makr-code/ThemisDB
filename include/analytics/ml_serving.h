@@ -47,6 +47,7 @@
 #pragma once
 
 #include <cstdint>
+#include <atomic>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -96,6 +97,11 @@ struct MLServingRequest {
     std::string              model_name;    ///< Model identifier
     std::string              model_version; ///< Version tag ("" = latest)
     std::vector<MLTensor>    inputs;        ///< Named input tensors
+    std::string              correlation_id; ///< Caller correlation ID; generated if empty.
+    /// Optional cooperative cancellation signal.  Backends check this token
+    /// before and after work; timeout handling remains bounded even if a
+    /// backend cannot interrupt an operation in progress.
+    std::shared_ptr<std::atomic<bool>> cancellation_token;
 };
 
 enum class MLServingStatus {
@@ -112,6 +118,7 @@ struct MLServingResponse {
     std::string           error_message;
     std::vector<MLTensor> outputs;      ///< Named output tensors
     double                latency_ms   = 0.0; ///< End-to-end call latency
+    std::uint32_t         retry_count  = 0u;  ///< Retry attempts completed before this response
     std::string           operation_id;
     std::string           correlation_id;
     std::string           failure_class = "none";
@@ -206,6 +213,8 @@ struct MLServingConfig {
     MLBackendType     backend      = MLBackendType::AUTO;
     ONNXBackendConfig onnx_config;
     TFServingConfig   tf_config;
+    std::uint32_t     max_retries  = 0u; ///< Retry same backend on retryable failures; no automatic fallback.
+    std::uint32_t     retry_backoff_ms = 0u; ///< Fixed delay between retry attempts.
 
     ::themis::analytics::BoundedExecutionPolicy default_policy;
 };
@@ -213,6 +222,16 @@ struct MLServingConfig {
 class MLServingClient {
 public:
     explicit MLServingClient(const MLServingConfig& config = {});
+    /**
+     * @brief Constructs a client with an explicitly supplied backend.
+     * @param backend Production or test backend implementing IMLServingBackend.
+     * @param config Policy and backend configuration metadata.
+     *
+     * Ownership transfers to the client.  The supplied backend is never
+     * replaced or supplemented by automatic fallback.
+     */
+    MLServingClient(std::unique_ptr<IMLServingBackend> backend,
+                    const MLServingConfig& config = {});
     ~MLServingClient();
 
 

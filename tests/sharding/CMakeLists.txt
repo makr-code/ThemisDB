@@ -62,6 +62,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND THEMIS_ENABLE_GRPC
         ARGS --gtest_filter=RaftDbPeerGrpc.ThreeProcessDbApplyQuorumLossAndStartupReplay
         ENVIRONMENT THEMIS_CTEST_STRICT_EVIDENCE=1 THEMIS_CTEST_DISABLE_ON_DEMAND_BUILD=1
         LABELS raft db-apply transport mtls process recovery)
+    themis_register_module_focused_test(MODULE sharding NAME RaftLeaderCrashRecoveryTests
+        TARGET test_shard_transfer_grpc TIER integration TIMEOUT 90
+        ARGS --gtest_filter=RaftPeerGrpc.LeaderProcessCrashAndRestartPreservesJournalCommit
+        ENVIRONMENT THEMIS_CTEST_STRICT_EVIDENCE=1
+        LABELS raft leader-crash transport mtls process recovery)
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND THEMIS_ENABLE_GRPC

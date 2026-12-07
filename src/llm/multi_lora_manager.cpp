@@ -575,6 +575,10 @@ bool MultiLoRAManager::unloadLoRA(const std::string& lora_id, bool force) {
         spdlog::warn("LoRA {} is pinned, cannot unload (use force=true)", lora_id);
         return false;
     }
+    if (!slot->applied_contexts.empty()) {
+        spdlog::warn("LoRA {} is applied to a context, cannot unload", lora_id);
+        return false;
+    }
     
     spdlog::info("Unloading LoRA: {}", lora_id);
     
@@ -630,6 +634,10 @@ bool MultiLoRAManager::replaceContextAdaptersLocked(
 
     const llama_model* expected_model = include ? include->bound_model
                                                 : (exclude ? exclude->bound_model : nullptr);
+    if (expected_model && llama_get_model(context) != expected_model) {
+        spdlog::error("Cannot update LoRA adapters on a context belonging to a different model");
+        return false;
+    }
     std::vector<const LoRASlot*> active_slots;
     for (const auto& entry : loras_) {
         const auto* const slot = entry.second.get();
@@ -775,10 +783,13 @@ bool MultiLoRAManager::initializeLoRAWithModel(const std::string& lora_id,
         return true;
     }
     if (lora->adapter_handle) {
-        // Base model was reloaded: the old handle belonged to the previous model instance
-        // (and was freed with it).  Contexts of that instance are gone as well.
+        // A live context must be detached before switching model generations.
+        // Model teardown must explicitly invalidate bindings after quiescence.
+        if (!lora->applied_contexts.empty()) {
+            spdlog::error("Cannot rebind LoRA {} while it is applied to a context", lora_id);
+            return false;
+        }
         spdlog::info("LoRA {} bound to a previous model instance; re-initialising", lora_id);
-        lora->applied_contexts.clear();
         lora->adapter_handle = nullptr;
         lora->bound_model = nullptr;
         lora->is_active = false;
@@ -914,11 +925,17 @@ bool MultiLoRAManager::applyLoRA(const std::string& lora_id, llama_context* cont
                 spdlog::error("LoRA adapter handle not initialized for {}", lora_id);
                 return false;
             }
+            const bool already_applied =
+                std::find(slot->applied_contexts.begin(), slot->applied_contexts.end(), context) !=
+                slot->applied_contexts.end();
+            if (!already_applied) {
+                // Allocate before changing llama.cpp so tracking cannot fail afterwards.
+                slot->applied_contexts.reserve(slot->applied_contexts.size() + 1);
+            }
             if (!replaceContextAdaptersLocked(context, slot, nullptr)) {
                 return false;
             }
-            if (std::find(slot->applied_contexts.begin(), slot->applied_contexts.end(), context) ==
-                slot->applied_contexts.end()) {
+            if (!already_applied) {
                 slot->applied_contexts.push_back(context);
             }
             slot->is_active = true;
@@ -1126,6 +1143,30 @@ std::vector<InferenceResponse> MultiLoRAManager::batchInferenceMultiLoRA(
 
     spdlog::debug("Batch has {} unique LoRAs",lora_to_requests.size());
 
+    struct BatchAttachment {
+        MultiLoRAManager& manager;
+        const std::string& id;
+        llama_context* context;
+        bool attached = true;
+
+        [[nodiscard]] bool detach() noexcept {
+            if (!attached) return true;
+            try {
+                llama_synchronize(context);
+                if (!manager.removeLoRA(id, context)) return false;
+                attached = false;
+                return true;
+            } catch (...) {
+                return false;
+            }
+        }
+        ~BatchAttachment() noexcept {
+            if (!detach()) {
+                try { spdlog::error("Failed to detach batch LoRA {}", id); } catch (...) {}
+            }
+        }
+    };
+
     // Process each LoRA group sequentially: apply adapter → generate → remove adapter
     for (const auto& [lora_id, indices] : lora_to_requests) {
         spdlog::debug("Processing {} requests with LoRA {}",indices.size(), lora_id);
@@ -1176,6 +1217,7 @@ std::vector<InferenceResponse> MultiLoRAManager::batchInferenceMultiLoRA(
             }
             continue;
         }
+        BatchAttachment attachment{*this, lora_id, model_context};
 
         // Run inference for each request in this LoRA group
         for (size_t idx : indices) {
@@ -1188,6 +1230,22 @@ std::vector<InferenceResponse> MultiLoRAManager::batchInferenceMultiLoRA(
             response.request_id  = request.request_id;
             response.trace_id    = request.trace_id;
             response.span_id     = request.span_id;
+
+            const auto interrupted = [&]() {
+                if (request.isCancellationRequested()) {
+                    response.error_message = "Request cancelled";
+                } else if (request.isDeadlineExceeded()) {
+                    response.error_message = "Request deadline exceeded";
+                } else {
+                    return false;
+                }
+                response.success = false;
+                return true;
+            };
+            if (interrupted()) {
+                responses[idx] = response;
+                continue;
+            }
 
             // --- Tokenise prompt ---
             const int32_t max_prompt_tokens = ctx_size / 2;
@@ -1218,6 +1276,13 @@ std::vector<InferenceResponse> MultiLoRAManager::batchInferenceMultiLoRA(
                 responses[idx] = response;
                 continue;
             }
+            if (static_cast<uint32_t>(n_prompt) > llama_n_ctx(model_context) ||
+                static_cast<uint32_t>(n_prompt) > llama_n_batch(model_context)) {
+                response.success = false;
+                response.error_message = "Prompt token count exceeds context or batch limit";
+                responses[idx] = response;
+                continue;
+            }
             prompt_tokens.resize(static_cast<size_t>(n_prompt));
             response.tokens_prompt = n_prompt;
 
@@ -1237,19 +1302,28 @@ std::vector<InferenceResponse> MultiLoRAManager::batchInferenceMultiLoRA(
                 responses[idx] = response;
                 continue;
             }
+            if (interrupted()) {
+                responses[idx] = response;
+                continue;
+            }
 
             // --- Greedy token generation loop ---
             const int max_new_tokens = std::max(1, request.max_tokens);
             std::vector<int32_t> generated;
             generated.reserve(static_cast<size_t>(max_new_tokens));
+            bool generation_failed = false;
 
             for (int tok_idx = 0; tok_idx < max_new_tokens; ++tok_idx) {
+                if (interrupted()) {
+                    generation_failed = true;
+                    break;
+                }
                 // Greedy sampling: argmax over vocabulary logits
                 float* logits = llama_get_logits_ith(model_context, -1);
                 if (!logits) {
                     response.success = false;
                     response.error_message = "llama_get_logits_ith returned null";
-                    responses[idx] = response;
+                    generation_failed = true;
                     break;
                 }
                 int32_t next_token = 0;
@@ -1272,8 +1346,16 @@ std::vector<InferenceResponse> MultiLoRAManager::batchInferenceMultiLoRA(
                 if (llama_decode(model_context, next_batch) != 0) {
                     spdlog::warn("llama_decode failed at token {} of request idx {}",
                                  tok_idx, idx);
+                    response.success = false;
+                    response.error_message = "llama_decode failed during generation";
+                    generation_failed = true;
                     break;
                 }
+            }
+            if (!generation_failed && interrupted()) generation_failed = true;
+            if (generation_failed) {
+                responses[idx] = response;
+                continue;
             }
 
             // --- Detokenise generated tokens ---
@@ -1305,8 +1387,9 @@ std::vector<InferenceResponse> MultiLoRAManager::batchInferenceMultiLoRA(
         }
 
         // Remove this LoRA adapter from the context before applying the next one
-        if (lora_applied)
-            removeLoRA(lora_id, model_context);
+        if (!attachment.detach()) {
+            throw std::runtime_error("Failed to detach batch LoRA adapter: " + lora_id);
+        }
 
         // Lifecycle must be externally serialized as documented; do not retain
         // a slot pointer across inference or the manager mutex.
@@ -1449,7 +1532,7 @@ bool MultiLoRAManager::fuseLoRAs(
         while (loras_.size() > 0 &&
                total_vram_bytes_ + fused_lora->vram_bytes > config_.max_lora_vram_mb * BYTES_PER_MB) {
             const size_t slots_before = loras_.size();
-            evictLRU();
+            evictLRULocked(0);
             if (loras_.size() >= slots_before) {
                 spdlog::error("Cannot free enough VRAM to store fused LoRA {}", fused_id);
                 return false;
@@ -1580,8 +1663,13 @@ std::optional<LoRAInfo> MultiLoRAManager::getLoRAInfo(const std::string& lora_id
     return makeLoRAInfo(it->first, *it->second);
 }
 
-size_t MultiLoRAManager::evictLRU([[maybe_unused]] size_t /*target_vram_mb*/) {
-    // Already locked by caller
+size_t MultiLoRAManager::evictLRU(size_t target_vram_mb) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return evictLRULocked(target_vram_mb);
+}
+
+size_t MultiLoRAManager::evictLRULocked([[maybe_unused]] size_t /*target_vram_mb*/) {
+    // Caller holds mutex_.
     
     if (loras_.empty()) {
         return 0;
@@ -1596,7 +1684,7 @@ size_t MultiLoRAManager::evictLRU([[maybe_unused]] size_t /*target_vram_mb*/) {
         if (!lora) {
             continue;
         }
-        if (lora->keep_loaded) {
+        if (lora->keep_loaded || !lora->applied_contexts.empty()) {
             continue;  // Skip pinned LoRAs
         }
         
@@ -1645,7 +1733,7 @@ size_t MultiLoRAManager::evictExpired() {
             if (!lora) {
                 continue;
             }
-            if (lora->keep_loaded) {
+            if (lora->keep_loaded || !lora->applied_contexts.empty()) {
                 continue;  // Skip pinned LoRAs
             }
 
@@ -1895,7 +1983,7 @@ bool MultiLoRAManager::importLoRA(
         return false;
     }
     if (loras_.size() >= config_.max_lora_slots) {
-        evictLRU();
+        evictLRULocked(0);
         if (loras_.size() >= config_.max_lora_slots) {
             spdlog::error("importLoRA: no LoRA slot could be evicted");
             return false;
@@ -2408,7 +2496,7 @@ bool MultiLoRAManager::loadLoRALocked(
             cache_misses_++;
             if (loras_.size() >= config_.max_lora_slots) {
                 spdlog::info("LoRA cache full, evicting LRU");
-                evictLRU();
+                evictLRULocked(0);
                 if (loras_.size() >= config_.max_lora_slots) {
                     spdlog::error("Cannot reload {}: no LoRA slot could be evicted", lora_id);
                     return false;
@@ -2455,7 +2543,7 @@ bool MultiLoRAManager::loadLoRALocked(
     // Check if we need to evict
     if (loras_.size() >= config_.max_lora_slots) {
         spdlog::info("LoRA cache full, evicting LRU");
-        evictLRU();
+        evictLRULocked(0);
         if (loras_.size() >= config_.max_lora_slots) {
             spdlog::error("Cannot load {}: no LoRA slot could be evicted", lora_id);
             return false;
@@ -2581,6 +2669,7 @@ size_t MultiLoRAManager::balanceGPULoad() {
             }
             if (lora->primary_gpu == overloaded_gpu && 
                 !lora->keep_loaded &&
+                lora->applied_contexts.empty() &&
                 lora->gpu_placement == GPUPlacement::SINGLE_GPU) {
                 
                 // Try to move to underloaded GPU
@@ -3258,7 +3347,7 @@ void MultiLoRAManager::evictionWorker() {
             // If VRAM usage is above 80%, proactively evict some LRU adapters
             if (vram_usage_pct > 80) {
                 spdlog::info("Memory pressure detected ({}% VRAM usage), evicting LRU adapters", vram_usage_pct);
-                size_t freed = evictLRU();
+                size_t freed = evictLRULocked(0);
                 if (freed > 0) {
                     spdlog::info("Proactive eviction: freed {} MB VRAM", freed);
                 }
@@ -3353,7 +3442,7 @@ size_t MultiLoRAManager::evictResourceAware(int gpu_id, size_t target_vram_mb) {
             continue;
         }
         // Skip pinned LoRAs
-        if (lora->keep_loaded) {
+        if (lora->keep_loaded || !lora->applied_contexts.empty()) {
             continue;
         }
         
@@ -3576,6 +3665,10 @@ bool MultiLoRAManager::migrateLoRAToGPU(const std::string& lora_id, int target_g
         spdlog::warn("Cannot migrate pinned LoRA: {}", lora_id);
         return false;
     }
+    if (!lora->applied_contexts.empty()) {
+        spdlog::warn("Cannot migrate LoRA {} while applied to a context", lora_id);
+        return false;
+    }
     
     // Check target GPU health
     if (!isGPUHealthy(target_gpu)) {
@@ -3699,7 +3792,8 @@ size_t MultiLoRAManager::checkGPUHealthAndMigrate() {
             if (!lora) {
                 continue;
             }
-            if (lora->primary_gpu == unhealthy_gpu) {
+            if (lora->primary_gpu == unhealthy_gpu &&
+                lora->applied_contexts.empty()) {
                 loras_to_migrate.push_back(id);
             }
         }
@@ -4072,7 +4166,7 @@ bool MultiLoRAManager::fuseLoRAsInternal(
         while (loras_.size() > 0 && 
                total_vram_bytes_ + fused_lora->vram_bytes > config_.max_lora_vram_mb * 1024 * 1024) {
             const size_t slots_before = loras_.size();
-            evictLRU();
+            evictLRULocked(0);
             if (loras_.size() >= slots_before) {
                 spdlog::error("Cannot free enough VRAM to store fused LoRA {}", fused_id);
                 return false;

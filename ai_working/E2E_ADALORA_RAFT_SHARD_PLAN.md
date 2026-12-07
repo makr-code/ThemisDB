@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-26"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-07"
 Status: "draft"
 AI_Used: true
 AI_Models: "unknown"
@@ -13,6 +13,86 @@ Human_Author: "ThemisDB Team"
 # E2E plan: AdaLoRA training → Raft-committed shard distribution → Multi-LoRA serving
 
 Exact model backend not verifiable from final document text alone.
+
+## Execution update (2026-12-07 — legacy LoRA C-API shim removal)
+
+Removed `src/llm/llama_lora_adapter.cpp` and its build-list entries. Semantic
+references and call-hierarchy inspection found no production callers; remaining
+uses were confined to the shim and its injection/availability tests. Removed
+those shim-only assertions while retaining the GPU and `MultiLoRAManager`
+configuration tests. `llama_lora_adapter.h` remains because it declares the
+GGUF metadata and base-model compatibility contract used by
+`MultiLoRAManager`; it is not the removed legacy C API.
+
+Verification:
+
+- `cmake --build build-msvc-windows-debug-copilot-11bf8a43 --parallel 4 --target module_llm_test_gpu_lora_integration_focused` — passed.
+- `module_llm_test_gpu_lora_integration_focused.exe` — passed, 9/9 tests.
+- `module_llm_test_adapter_blob_store_focused.exe` — passed, 32/32 tests.
+- `git diff --check` on the changed implementation files — passed.
+
+The focused target's first build exposed a stale anonymous receipt type that
+conflicted with the newly declared `RaftDbStateMachine::TwoPhaseCommitReceipt`.
+The helper now uses the public nested receipt type; the subsequent build and
+tests passed. These checks cover local storage and configuration behavior only,
+not Raft blob RPC, reconciliation or multi-node serving.
+
+## Execution update (2026-12-07 — one-shot bootstrap recovery boundary)
+
+Genesis bootstrap permission is consumed before DB-state-machine resolution and
+Raft construction. If a later startup step fails before the journal is created,
+the manager does not refund the permission and a retry remains denied. An
+operator must review the failure and obtain a new one-shot authorization from
+the external authority. `FailedStartupRequiresExternalReauthorization` proves
+that a resolver failure burns the initial grant, a retry without new
+authorization fails, and initialization succeeds only after explicit external
+reauthorization. `RaftDbStateMachineTests` passed (1/1 CTest) after building
+`test_raft_db_state_machine` in the isolated Windows Debug tree.
+
+The source roadmap's prior Wiki status note was stale. The current generated
+status is a 2026-12-07 full sync with 9,634 sources and four changed sources,
+including the Sharding roadmap. No curated Sharding page exists; generated
+`WIKI_STATUS.json` remains unedited.
+
+## Execution update (2026-12-07 — persistent Raft genesis journal binding)
+
+The opt-in manager genesis check now derives a SHA-256 identity from the
+operator-provisioned public key, signed manifest bytes and signature, and
+passes it to the group's Raft journal. A `G` record must be the first record
+and is preserved by journal compaction and snapshot installation. Manager
+startup requires a per-group journal-path resolver; an absent journal can be
+created only after an external callback atomically consumes durable,
+group-and-member-specific one-shot bootstrap authorization. Each initial voter
+has independent permission for its own journal. Existing empty, unbound,
+corrupt or mismatched journals fail closed without recovery fallback or
+migration. The callback is not invoked for an existing journal, and its
+consumption survives manager reconstruction and journal-file loss when backed
+by the required independent external authority. The old in-memory
+`bootstrap_groups` list was removed rather than retained as a fallback; this
+is a source/ABI break for callers configuring signed genesis.
+
+This is a journal/configuration consistency pin, not authenticated journal
+integrity or anti-rollback. It does not establish committed membership, storage
+ownership, cross-shard authorization, or production server wiring. The generic
+server still does not configure the opt-in genesis check.
+
+Focused Raft persistence tests cover explicit bootstrap, rejection of
+unbound and mismatched journals, and binding preservation through compaction
+and snapshot installation. Manager tests cover required per-group path
+resolution, independent bootstrap authorization per voter, recovery without
+re-consumption, and refusal to rebootstrap after journal loss. The shared CMake
+Tools build tree was concurrently used by an unrelated storage build, so
+validation used the isolated tree.
+`cmake --build build-msvc-windows-debug-copilot-11bf8a43 --parallel 4 --target
+test_raft_persistence_focused test_raft_db_state_machine` passed, and
+`ctest --test-dir build-msvc-windows-debug-copilot-11bf8a43 --output-on-failure
+-R '^(RaftPersistenceFocusedTests|RaftDbStateMachineTests)$'` passed both tests
+(2/2). This is focused local Windows Debug evidence, not multi-process, network
+or crash-atomicity qualification. The Developer Wiki currently has no curated
+Sharding contract page; the canonical
+[Sharding API](../src/sharding/API.md) and
+[Sharding roadmap](../src/sharding/ROADMAP.md) were updated, and the wiki-page
+gap remains explicit.
 
 ## Execution update (2026-12-06 — snapshot term guard)
 
@@ -38,9 +118,10 @@ separate requirements.
 Focused source tests cover cancellation before reading, expiration before
 reading, interruption followed by verified receive resume, and expiration
 during the final callback. CMake Tools returned build code `-1` with empty
-output and no diagnostics for the focused target. These latest changes have
-not yet been built or executed; the preceding range-reader test pass below
-does not validate them.
+output and no diagnostics for the focused target. An isolated Windows Debug
+build of the current test, blob-store and Merkle sources with the existing
+GoogleTest and OpenSSL dependencies passed all 32 tests on 2026-12-07,
+including cancellation and resume. This is not a full CMake or network test.
 
 ## Execution update (2026-12-06 — bounded local CAS ranges)
 
@@ -500,7 +581,7 @@ Non-goals (explicitly deferred, not stubbed):
 | Raft | `RaftShardManager` has one group per shard with gRPC mTLS peers and a 2PC decision store as the command-prefix template | `src/sharding/raft_shard_manager.cpp:100-158`, `src/sharding/raft_two_phase_commit_decision_store.cpp:25,88-100` |
 | Snapshot | Named, checksummed state-machine extensions (≤ 64) are supported | `include/sharding/raft_log.h:356-359,438-491` |
 | Blob RPC | `TransferBlob`/`VerifyBlob` are declared in proto but **not implemented**. `FetchTensorFragment` is implemented (bounded, streaming, mTLS) | `proto/sharding/shard_rpc.proto:40-41,452-515`, `src/sharding/shard_rpc_server.cpp:298-360`, `src/sharding/shard_rpc_client.cpp:1010-1097` |
-| Legacy shim | `src/llm/llama_lora_adapter.cpp` still exports pre-b7974 `llama_lora_adapter_*` symbols | `src/llm/llama_lora_adapter.cpp:50-275` |
+| Legacy shim | Retired; the pre-b7974 `llama_lora_adapter_*` C API and test injection seam are absent from source and build lists | `MultiLoRAManager` remains the canonical runtime API |
 | Signing | `AdapterSignaturePolicy` defaults fail-closed; signer/verifier not wired in the server | `include/llm/lora_framework/adapter_provenance.h:73-76,123,149` |
 | Raft membership | `RaftShardManager` groups take `cluster_members` from the **local** replica list (`raft_shard_manager.cpp:539`). There is no replicated configuration in those groups. Joint consensus exists only in `RaftConsensusAdapter`, where `CONFIG_JOINT`/`CONFIG_NEW` are proposed but `applyConfiguration` and `setClusterMembers` run leader-locally. `proposeWithIndex` states it "does not provide safe membership changes" | `src/sharding/raft_shard_manager.cpp:539`, `src/sharding/raft_consensus_adapter.cpp:354-430,469-552`, `include/sharding/raft_consensus.h:155-158`, `include/sharding/raft_state.h:62,263-270` |
 | Raft time | Proposals append `LogEntry(term, index, command)` with the default `timestamp_ns = 0`, so log entries carry no replicated time | `src/sharding/raft_log.cpp:837`, `include/sharding/raft_log.h:45-49` |
@@ -836,7 +917,7 @@ stays fail-closed.
 | `AdapterRegistrar` callback | `include/llm/lora_framework/lora_orchestrator.h:122,229` | `IAdapterPublisher` |
 | `AdaLoRATrainingConfig::load_for_inference` and direct `model.loadLoRA` side effect | Removed in #8652 on 2026-12-02 | Finalized training artifacts flow to the separate orchestrator admission/publish path; provider-based and AQL/docs.db source contracts remain |
 | Checkpoint v2 reader | `src/training/ada_lora_adapter.cpp:899,1104-1225` | v3 only |
-| Legacy `llama_lora_adapter_*` shim + shim tests | `src/llm/llama_lora_adapter.cpp`, `tests/llm/test_gpu_lora_integration.cpp` (~31, ~305, ~386) | b7974 API in `MultiLoRAManager` |
+| Legacy `llama_lora_adapter_*` shim + shim tests (retired 2026-12-07) | `src/llm/llama_lora_adapter.cpp`, shim-only cases in `tests/llm/test_gpu_lora_integration.cpp` | `MultiLoRAManager` is the canonical runtime API; no fallback or migration shim |
 | `RaftConsensusAdapter::onCommit` no-op storage | `src/sharding/raft_consensus_adapter.cpp:743-753` | Wired to the apply dispatcher (or deleted if there is no caller; decided in Phase 1) |
 | `LLMPluginManager` gossip announce on node-local load/unload | `src/llm/llm_plugin_manager.cpp:688-762,884` | Announce on applied `activate`/`retire` |
 | Docs describing push sync | `docs/en/lora/LORA_CROSS_SHARD_SYNC.md`, `docs/en/lora/LORA_CROSS_SHARD_TRANSFER.md`, `docs/de/implementation/IMPLEMENTATION_SUMMARY_LORA_TRANSFER.md` | One rewritten `docs/en/lora/LORA_RAFT_DISTRIBUTION.md`; the old files are deleted (no semantic duplicates) |

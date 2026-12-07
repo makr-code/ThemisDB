@@ -2029,6 +2029,127 @@ bool LoRAOrchestrator::verifyAuditChain(const std::string& adapter_id) const {
     return impl_->provenance_mgr.verifyAuditChain(adapter_id);
 }
 
+LoRAOrchestratorAdapter::LoRAOrchestratorAdapter(
+    std::shared_ptr<LoRAOrchestrator> orchestrator)
+    : orchestrator_(std::move(orchestrator)) {}
+
+std::string LoRAOrchestratorAdapter::createAdapter(
+    const std::string& adapter_id,
+    const TrainingData& data,
+    const LoRAHyperparameters& params,
+    bool async) {
+    if (!orchestrator_) {
+        return {};
+    }
+    return orchestrator_->createAdapter(adapter_id, data, params, async);
+}
+
+std::optional<LoRAJobInfo> LoRAOrchestratorAdapter::getJob(
+    const std::string& job_id) {
+    if (!orchestrator_) {
+        return std::nullopt;
+    }
+    const auto job = orchestrator_->getJob(job_id);
+    if (!job) {
+        return std::nullopt;
+    }
+    return LoRAJobInfo{job->job_id, job->started_at};
+}
+
+bool LoRAOrchestratorAdapter::isLoaded(const std::string& adapter_id) const {
+    return orchestrator_ && orchestrator_->isLoaded(adapter_id);
+}
+
+void LoRAOrchestratorAdapter::loadAdapter(
+    const std::string& adapter_id,
+    bool async) {
+    if (orchestrator_) {
+        (void)orchestrator_->loadAdapter(adapter_id, async);
+    }
+}
+
+bool LoRAOrchestratorAdapter::verifyAuditChain(
+    const std::string& adapter_id) const {
+    return orchestrator_ && orchestrator_->verifyAuditChain(adapter_id);
+}
+
+std::optional<json> LoRAOrchestratorAdapter::getAdapter(
+    const std::string& adapter_id) const {
+    if (!orchestrator_) {
+        return std::nullopt;
+    }
+    const auto adapter = orchestrator_->getAdapter(adapter_id);
+    if (!adapter) {
+        return std::nullopt;
+    }
+    return adapter->toJSON();
+}
+
+std::vector<json> LoRAOrchestratorAdapter::searchAdapters(
+    const json& criteria) const {
+    if (!orchestrator_) {
+        return {};
+    }
+    std::optional<std::string> base_model;
+    if (criteria.is_object() && criteria.contains("base_model") &&
+        criteria["base_model"].is_string()) {
+        base_model = criteria["base_model"].get<std::string>();
+    }
+    const auto adapters = orchestrator_->listAdapters(base_model);
+    std::vector<json> result;
+    result.reserve(adapters.size());
+    for (const auto& adapter : adapters) {
+        result.push_back(adapter.toJSON());
+    }
+    return result;
+}
+
+std::vector<std::string> LoRAOrchestratorAdapter::getVersions(
+    const std::string& adapter_id) const {
+    return orchestrator_ ? orchestrator_->getVersions(adapter_id)
+                         : std::vector<std::string>{};
+}
+
+std::optional<json> LoRAOrchestratorAdapter::getProvenanceRecord(
+    const std::string& adapter_id) const {
+    if (!orchestrator_) {
+        return std::nullopt;
+    }
+    const auto record = orchestrator_->getProvenanceRecord(adapter_id);
+    if (!record) {
+        return std::nullopt;
+    }
+    return record->toJSON();
+}
+
+std::vector<json> LoRAOrchestratorAdapter::getInferenceAuditLog(
+    const std::string& adapter_id) const {
+    if (!orchestrator_) {
+        return {};
+    }
+    const auto entries = orchestrator_->getInferenceAuditLog(adapter_id);
+    std::vector<json> result;
+    result.reserve(entries.size());
+    for (const auto& entry : entries) {
+        result.push_back(entry.toJSON());
+    }
+    return result;
+}
+
+std::vector<json> LoRAOrchestratorAdapter::listAdapterSnapshots(
+    const std::string& adapter_id) const {
+    if (!orchestrator_) {
+        return {};
+    }
+    const auto snapshots = orchestrator_->listAdapterSnapshots(adapter_id);
+    std::vector<json> result;
+    result.reserve(snapshots.size());
+    for (const auto& snapshot : snapshots) {
+        result.push_back(snapshot.toJSON());
+    }
+    return result;
+}
+
 /**
  * @brief Set Decision Record Processor.
  * @param[in] processor Input parameter.

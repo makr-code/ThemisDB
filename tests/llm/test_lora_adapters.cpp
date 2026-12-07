@@ -40,8 +40,10 @@
 #include "llm/multi_lora_manager.h"
 #include "llm/model_loader.h"
 #include "llm/gguf_loader.h"
+#include "llm/llama_wrapper.h"
 #include <ggml.h>
 #include <gguf.h>
+#include <llama.h>
 using themis::llm::InferenceRequest;
 using themis::llm::MultiLoRAManager;
 using themis::llm::LoRASlot;
@@ -375,6 +377,197 @@ TEST_F(LoRAAdapterTest, Loading_RejectsReusedIdWithDifferentArtifactIdentity) {
     EXPECT_FALSE(manager->loadLoRA("immutable-id", original_path, "base_model", 1.0f));
 }
 
+TEST_F(LoRAAdapterTest, Binding_RejectsWrongModelContextAndActiveRebind) {
+    const char* model_path = std::getenv("THEMIS_TEST_MODEL_PATH");
+    if (!model_path || !fs::exists(model_path)) {
+        GTEST_SKIP() << "Set THEMIS_TEST_MODEL_PATH to a llama GGUF model";
+    }
+    const auto adapter_path = (test_dir_ / "binding.gguf").string();
+    ASSERT_TRUE(createCompatibleAdapter(model_path, adapter_path));
+
+    themis::llm::LazyModelLoader::Config model_config;
+    model_config.max_models = 1;
+    model_config.default_n_gpu_layers = 0;
+    model_config.default_n_ctx = 512;
+    model_config.prefer_custom_gguf_loader = false;
+    themis::llm::LazyModelLoader loader_a(model_config);
+    themis::llm::LazyModelLoader loader_b(model_config);
+    const auto options = nlohmann::json{
+        {"n_ctx", 512}, {"n_batch", 512}, {"n_threads", 1}, {"n_gpu_layers", 0}};
+    const auto a = loader_a.getOrLoadModelShared("model-a", model_path, options);
+    const auto b = loader_b.getOrLoadModelShared("model-b", model_path, options);
+    ASSERT_NE(a, nullptr);
+    ASSERT_NE(b, nullptr);
+    auto* model_a = reinterpret_cast<llama_model*>(a->model_handle);
+    auto* model_b = reinterpret_cast<llama_model*>(b->model_handle);
+    auto* context_a = reinterpret_cast<llama_context*>(a->context_handle);
+    auto* context_b = reinterpret_cast<llama_context*>(b->context_handle);
+    ASSERT_NE(model_a, nullptr);
+    ASSERT_NE(model_b, nullptr);
+    ASSERT_NE(model_a, model_b);
+    ASSERT_NE(context_a, nullptr);
+    ASSERT_NE(context_b, nullptr);
+
+    auto manager = createManager();
+    ASSERT_TRUE(manager->loadLoRA("adapter", adapter_path, "base", 1.0f));
+    ASSERT_TRUE(manager->initializeLoRAWithModel("adapter", model_a));
+    EXPECT_FALSE(manager->applyLoRA("adapter", context_b));
+    ASSERT_TRUE(manager->applyLoRA("adapter", context_a));
+    EXPECT_FALSE(manager->applyLoRA("adapter", context_b));
+    EXPECT_FALSE(manager->initializeLoRAWithModel("adapter", model_b));
+    themis::llm::lora_gguf::BaseModelIdentity next_generation;
+    next_generation.generation = 1;
+    EXPECT_FALSE(manager->initializeLoRAWithModel("adapter", model_a, next_generation));
+    const auto* slot = manager->getLoRA("adapter");
+    ASSERT_NE(slot, nullptr);
+    EXPECT_EQ(slot->bound_model, model_a);
+    ASSERT_EQ(slot->applied_contexts.size(), 1u);
+    EXPECT_EQ(slot->applied_contexts.front(), context_a);
+    ASSERT_TRUE(manager->removeLoRA("adapter", context_a));
+    ASSERT_TRUE(manager->initializeLoRAWithModel("adapter", model_b));
+    ASSERT_TRUE(manager->applyLoRA("adapter", context_b));
+    ASSERT_TRUE(manager->removeLoRA("adapter", context_b));
+}
+
+TEST_F(LoRAAdapterTest, Binding_ProtectsAppliedAdapterDuringRealDecode) {
+    const char* model_path = std::getenv("THEMIS_TEST_MODEL_PATH");
+    if (!model_path || !fs::exists(model_path)) {
+        GTEST_SKIP() << "Set THEMIS_TEST_MODEL_PATH to a llama GGUF model";
+    }
+    const auto adapter_path = (test_dir_ / "active.gguf").string();
+    ASSERT_TRUE(createCompatibleAdapter(model_path, adapter_path));
+    const auto other_path = createMockAdapter("other-capacity");
+
+    themis::llm::LazyModelLoader::Config model_config;
+    model_config.max_models = 1;
+    model_config.default_n_gpu_layers = 0;
+    model_config.default_n_ctx = 512;
+    model_config.prefer_custom_gguf_loader = false;
+    themis::llm::LazyModelLoader loader(model_config);
+    auto cached = loader.getOrLoadModelShared(
+        "active-model", model_path,
+        {{"n_ctx", 512}, {"n_batch", 512}, {"n_threads", 1}, {"n_gpu_layers", 0}});
+    ASSERT_NE(cached, nullptr);
+    auto* model = reinterpret_cast<llama_model*>(cached->model_handle);
+    auto* context = reinterpret_cast<llama_context*>(cached->context_handle);
+    ASSERT_NE(model, nullptr);
+    ASSERT_NE(context, nullptr);
+    const auto* vocab = llama_model_get_vocab(model);
+    ASSERT_NE(vocab, nullptr);
+    const llama_token bos = llama_vocab_bos(vocab);
+    ASSERT_GE(bos, 0);
+
+    auto manager = createManager(1);
+    ASSERT_TRUE(manager->loadLoRA("active", adapter_path, "base", 1.0f));
+    ASSERT_TRUE(manager->initializeLoRAWithModel("active", model));
+    ASSERT_TRUE(manager->applyLoRA("active", context));
+
+    std::atomic<bool> started{false};
+    std::atomic<bool> finish{false};
+    std::atomic<int> decode_error{0};
+    std::thread inference([&] {
+        int iterations = 0;
+        do {
+            llama_token token = bos;
+            auto batch = llama_batch_get_one(&token, 1);
+            if (llama_decode(context, batch) != 0) {
+                ++decode_error;
+                started.store(true);
+                break;
+            }
+            started.store(true);
+            ++iterations;
+        } while (!finish.load() && iterations < 256);
+        llama_synchronize(context);
+    });
+    while (!started.load()) std::this_thread::yield();
+    for (int i = 0; i < 8; ++i) {
+        EXPECT_FALSE(manager->unloadLoRA("active", true));
+        EXPECT_EQ(manager->evictLRU(), 0u);
+        EXPECT_EQ(manager->evictResourceAware(), 0u);
+        EXPECT_EQ(manager->evictExpired(), 0u);
+        EXPECT_FALSE(manager->loadLoRA("other", other_path, "base", 1.0f));
+        EXPECT_FALSE(manager->migrateLoRAToGPU("active", 1));
+    }
+    // The loader may drop its cache entry, but this request still owns the model/context.
+    EXPECT_TRUE(loader.unloadModel("active-model", true));
+    finish.store(true);
+    inference.join();
+    EXPECT_EQ(decode_error.load(), 0);
+    EXPECT_TRUE(manager->isLoRALoaded("active"));
+    ASSERT_TRUE(manager->removeLoRA("active", context));
+    EXPECT_TRUE(manager->unloadLoRA("active", true));
+    EXPECT_TRUE(manager->loadLoRA("other", other_path, "base", 1.0f));
+}
+
+TEST_F(LoRAAdapterTest, Wrapper_CancelledRequestReleasesNativeAttachment) {
+    const char* model_path = std::getenv("THEMIS_TEST_MODEL_PATH");
+    if (!model_path || !fs::exists(model_path)) {
+        GTEST_SKIP() << "Set THEMIS_TEST_MODEL_PATH to a llama GGUF model";
+    }
+    const auto adapter_path = (test_dir_ / "wrapper.gguf").string();
+    ASSERT_TRUE(createCompatibleAdapter(model_path, adapter_path));
+    themis::llm::LlamaWrapper::Config config;
+    config.n_gpu_layers = 0;
+    config.n_ctx = 512;
+    config.n_batch = 512;
+    config.n_threads = 1;
+    config.use_kv_cache_reuse = false;
+    config.enable_output_validation = false;
+    config.lazy_loader_config.default_n_gpu_layers = 0;
+    config.lazy_loader_config.default_n_ctx = 512;
+    config.lazy_loader_config.prefer_custom_gguf_loader = false;
+    config.multi_lora_config.lora_base_dir = test_dir_.string();
+    config.multi_lora_config.lora_ttl = std::chrono::seconds(0);
+    themis::llm::LlamaWrapper wrapper(config);
+    ASSERT_TRUE(wrapper.loadModel(model_path));
+    ASSERT_TRUE(wrapper.loadLoRA("adapter", adapter_path));
+
+    auto stop = std::make_shared<std::atomic<bool>>(false);
+    std::atomic<bool> in_callback{false};
+    std::atomic<bool> release_callback{false};
+    std::atomic<bool> done{false};
+    InferenceRequest request;
+    request.prompt = "Hello";
+    request.max_tokens = 32;
+    request.lora_adapter_id = "adapter";
+    request.cancellation_token = stop;
+    request.stream_callback = [&](const std::string&) {
+        in_callback.store(true);
+        while (!release_callback.load()) std::this_thread::yield();
+    };
+    themis::llm::InferenceResponse response;
+    std::exception_ptr error;
+    std::thread worker([&] {
+        try {
+            response = wrapper.generate(request);
+        } catch (...) {
+            error = std::current_exception();
+        }
+        done.store(true);
+    });
+    const auto wait_until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (!in_callback.load() && !done.load() &&
+           std::chrono::steady_clock::now() < wait_until) {
+        std::this_thread::yield();
+    }
+    const bool observed_callback = in_callback.load();
+    bool unloaded_during_request = false;
+    if (observed_callback) {
+        unloaded_during_request = wrapper.unloadLoRA("adapter");
+        EXPECT_EQ(wrapper.loraManager()->evictResourceAware(), 0u);
+    }
+    stop->store(true);
+    release_callback.store(true);
+    worker.join();
+    ASSERT_EQ(error, nullptr);
+    ASSERT_TRUE(observed_callback);
+    EXPECT_FALSE(unloaded_during_request);
+    EXPECT_FALSE(response.success);
+    EXPECT_EQ(response.error_message, "Request cancelled");
+    EXPECT_TRUE(wrapper.unloadLoRA("adapter"));
+}
+
 TEST_F(LoRAAdapterTest, BatchInference_FailsClosedWhenAdapterApplicationFails) {
     const char* model_path = std::getenv("THEMIS_TEST_MODEL_PATH");
     if (model_path == nullptr || !fs::exists(model_path)) {
@@ -493,6 +686,55 @@ TEST_F(LoRAAdapterTest, BatchInference_AccountsForAppliedGroupAndRequests) {
     EXPECT_TRUE(responses[1].success);
     // One lookup, one application and two requests.
     EXPECT_EQ(manager.getUsageHeatmap()[0]["use_count"].get<size_t>(), initial_count + 4);
+
+    InferenceRequest oversized;
+    for (int i = 0; i < 2048; ++i) oversized.prompt += "hello ";
+    oversized.max_tokens = 1;
+    InferenceRequest cancelled;
+    cancelled.prompt = "cancelled";
+    cancelled.cancellation_token = std::make_shared<std::atomic<bool>>(true);
+    InferenceRequest expired;
+    expired.prompt = "expired";
+    expired.deadline = std::chrono::steady_clock::now() - std::chrono::seconds(1);
+    const auto failed = manager.batchInferenceMultiLoRA(
+        {{oversized, "adapter"}, {cancelled, "adapter"}, {expired, "adapter"}}, context);
+    ASSERT_EQ(failed.size(), 3u);
+    EXPECT_FALSE(failed[0].success);
+    EXPECT_EQ(failed[0].error_message, "Prompt token count exceeds context or batch limit");
+    EXPECT_FALSE(failed[1].success);
+    EXPECT_EQ(failed[1].error_message, "Request cancelled");
+    EXPECT_FALSE(failed[2].success);
+    EXPECT_EQ(failed[2].error_message, "Request deadline exceeded");
+
+    auto stop = std::make_shared<std::atomic<bool>>(false);
+    InferenceRequest running;
+    running.prompt = "Hello";
+    running.max_tokens = 128;
+    running.cancellation_token = stop;
+    std::vector<themis::llm::InferenceResponse> interrupted;
+    std::atomic<bool> done{false};
+    std::thread worker([&] {
+        interrupted = manager.batchInferenceMultiLoRA({{running, "adapter"}}, context);
+        done.store(true);
+    });
+    bool saw_attachment = false;
+    const auto wait_until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!done.load() && std::chrono::steady_clock::now() < wait_until) {
+        const auto heatmap = manager.getUsageHeatmap();
+        if (!heatmap.empty() && heatmap[0]["is_active"].get<bool>()) {
+            saw_attachment = true;
+            break;
+        }
+        std::this_thread::yield();
+    }
+    stop->store(true);
+    worker.join();
+    EXPECT_TRUE(saw_attachment);
+    ASSERT_EQ(interrupted.size(), 1u);
+    EXPECT_FALSE(interrupted[0].success);
+    EXPECT_EQ(interrupted[0].error_message, "Request cancelled");
+    // Success, failure and cancellation must leave no active native attachment.
+    EXPECT_TRUE(manager.unloadLoRA("adapter", true));
 }
 #endif
 

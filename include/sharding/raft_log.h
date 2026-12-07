@@ -111,9 +111,23 @@ public:
     /**
      * @brief Construct an empty or recovered Raft log.
      * @param persistence_path Optional journal path; empty selects volatile mode.
-     * @throws std::runtime_error If the journal is corrupt, inaccessible, or already owned.
+     * @param genesis_binding Optional 64-character lowercase SHA-256 identity of
+     *        a verified genesis manifest. When set, the first durable journal
+     *        record must contain this identity.
+     * @param allow_genesis_bootstrap Allow creation of the genesis record only
+     *        when the journal path does not yet exist; this is not recovery or
+     *        migration for an existing journal.
+     * @throws std::invalid_argument If the binding is malformed, bootstrap is
+     *         requested without a binding, or a binding is used without a durable path.
+     * @throws std::runtime_error If the journal is corrupt, inaccessible, already
+     *         owned, missing a required binding, or bound to a different identity.
+     * @note The binding enforces configuration consistency, not journal
+     *       authenticity, anti-rollback, or committed Raft membership.
      */
-    explicit RaftLog(const std::string& persistence_path = {});
+    explicit RaftLog(
+        const std::string& persistence_path = {},
+        std::optional<std::string> genesis_binding = std::nullopt,
+        bool allow_genesis_bootstrap = false);
     ~RaftLog();
     
     // Prevent copying
@@ -336,6 +350,7 @@ private:
     uint64_t snapshot_index_{0};    ///< Index of the last installed snapshot.
     uint64_t snapshot_term_{0};     ///< Term of the last installed snapshot.
     std::string persistence_path_;
+    std::optional<std::string> genesis_binding_;
     bool persistence_healthy_{true};
     uint64_t persisted_term_{0};
     std::string persisted_vote_;

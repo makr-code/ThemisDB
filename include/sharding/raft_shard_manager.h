@@ -20,13 +20,16 @@
 #include "sharding/shard_topology.h"
 #include "sharding/consistent_hash.h"
 #include "sharding/static_federation_config.h"
+#include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <map>
 #include <string>
 #include <mutex>
 #include <optional>
 #include <functional>
+#include <set>
 #include <vector>
 
 namespace themis::sharding {
@@ -70,6 +73,64 @@ struct ShardRaftInfo {
 class RaftShardManager {
 public:
     /**
+     * @brief Signed initial-voter statement, not a group authorization.
+     * @note IDs contain 1–256 ASCII letters, digits, '.', '_', ':' or '-'.
+     *       Voters contain 1–256 unique IDs in strictly increasing ASCII order.
+     */
+    struct GenesisManifest {
+        uint32_t version{1};                  ///< Only version 1 is supported.
+        std::string group_id;                 ///< Exact logical group ID.
+        std::vector<std::string> voters;      ///< Complete canonical initial voters.
+        std::vector<uint8_t> signature;       ///< Detached 64-byte Ed25519 signature.
+
+        /**
+         * @brief Produce the versioned bytes to sign, excluding the signature.
+         * @return Bytes or nullopt for unsupported or noncanonical input.
+         * @note Format: ASCII "THEMISDB-RAFT-GENESIS", then big-endian uint32
+         *       version, group byte length, group bytes, voter count, and for
+         *       each voter its uint32 byte length and bytes. No NUL terminator.
+         *       This is a signature format, not a durable journal record.
+         */
+        [[nodiscard]] std::optional<std::string> signingBytes() const;
+    };
+
+    /**
+     * @brief Opt-in signed genesis validation and durable journal binding.
+     * @note Provision this key independently of peer mTLS/CA credentials.
+     *       Manager startup also requires a per-group journal path resolver.
+     *       A missing journal can be bootstrapped only through the durable
+     *       one-shot permission consumer below; existing unbound or mismatched
+     *       journals are rejected without migration. This does not establish
+     *       committed membership, journal authenticity, anti-rollback, storage
+     *       ownership, or cross-shard authorization.
+     */
+    struct GenesisSignatureCheck {
+        std::vector<uint8_t> public_key; ///< Raw 32-byte Ed25519 public key.
+        std::map<std::string, GenesisManifest> manifests; ///< Group-keyed statements.
+
+        /**
+         * @brief Atomically consume external bootstrap authorization for one member journal.
+         * @param shard_id Group whose journal path was confirmed absent.
+         * @param node_id Local Raft member whose journal is being created.
+         * @return True only when a durable, group-and-member-specific one-shot
+         *         permission was consumed; false denies journal creation.
+         * @note Called only when the resolved journal path is absent, before
+         *       Raft construction. Each initial voter must have separate
+         *       authorization for its own journal. Existing journals do not
+         *       invoke it. The callback must persist consumption outside this
+         *       manager, be thread-safe and bounded, and must not re-enter this
+         *       manager. Consumption is not refunded if a later startup step
+         *       fails before the journal is created; after reviewing the cause,
+         *       an operator must obtain new authorization externally. Missing
+         *       callbacks and false returns fail closed.
+         */
+        std::function<bool(
+            const std::string& shard_id,
+            const std::string& node_id)>
+            consume_genesis_bootstrap_permission;
+    };
+
+    /**
      * @brief Configuration for Raft per shard
      */
     struct Config {
@@ -100,6 +161,19 @@ public:
          */
         std::shared_ptr<const themis::sharding::StaticFederationConfig>
             static_federation_config;
+
+        /// When present, fail startup unless the group's genesis signature matches.
+        std::optional<GenesisSignatureCheck> genesis_signature_check;
+
+        /**
+         * @brief Resolve a distinct durable Raft journal path for a logical group.
+         * @param shard_id Group ID whose journal path is required.
+         * @return A non-empty per-group path, or `std::nullopt` to reject startup.
+         * @note Required when `genesis_signature_check` is configured. The
+         *       manager never derives paths or reuses a shared path implicitly.
+         */
+        std::function<std::optional<std::string>(const std::string& shard_id)>
+            raft_journal_path_resolver;
 
         /**
          * @brief Resolve the local durable snapshot source for startup and follower catch-up.
@@ -187,6 +261,9 @@ public:
      *         succeed; false leaves the shard unregistered and not started.
      * @note Empty IDs, duplicate members, or a membership that omits the configured
      *       local node are rejected; the group ID is not treated as a node ID.
+     * @note If genesis_signature_check is present, validate the signed group and
+     *       complete initial voter set before constructing Raft or resolving peers.
+     *       This check is not an authorization or evidence of durable membership.
      * @note With a DB state-machine resolver, reusing the exact same
      *       RocksDBWrapper object for another active group in this manager is
      *       rejected before Raft construction, watermark validation, or replay.
@@ -237,6 +314,39 @@ public:
      */
     std::future<bool> proposeWrite(const std::string& shard_id,
                                    const std::string& command);
+
+    /**
+     * @brief Propose and verify one atomic Raft 2PC batch application.
+     * @param shard_id Managed Raft group that owns the database.
+     * @param coordinator_id Stable coordinator identity.
+     * @param transaction_id Stable transaction identity.
+     * @param commit_timestamp_ns Positive authoritative 2PC COMMIT timestamp.
+     * @param operations Ordered non-empty entity mutations.
+     * @return Proof containing committed index/term, durable receipt and watermark,
+     *         or an explicit error. No success value is returned until DB apply
+     *         and receipt publication agree.
+     * @throws std::invalid_argument only for argument construction before proposal.
+     * @note Quorum commit is required and the local DB state-machine callback must
+     *       apply the batch. This method does not acknowledge a Participant COMMIT;
+     *       callers must only do so after a successful proof.
+     */
+    struct TwoPhaseCommitApplyProof {
+        bool applied = false;
+        uint64_t raft_index = 0;
+        uint64_t raft_term = 0;
+        std::optional<RaftDbStateMachine::AppliedWatermark> watermark;
+        std::optional<RaftDbStateMachine::TwoPhaseCommitReceipt> receipt;
+        std::string error;
+    };
+    [[nodiscard]] TwoPhaseCommitApplyProof
+    proposeAndVerifyTwoPhaseCommitBatch(
+        const std::string& shard_id,
+        std::string_view coordinator_id,
+        std::string_view transaction_id,
+        int64_t commit_timestamp_ns,
+        const std::vector<RaftDbStateMachine::TwoPhaseCommitBatchOperation>&
+            operations,
+        std::chrono::milliseconds timeout = std::chrono::milliseconds{5000});
     
     /**
      * @brief Get Raft info for a shard

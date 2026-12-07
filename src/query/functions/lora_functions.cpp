@@ -16,6 +16,7 @@
 #include <sstream>
 #include <unordered_set>
 #include <cmath>
+#include <ctime>
 #include "themis/llm/llm_plugin_manager.h"
 #include "themis/llm/llm_factory.h"
 #include "utils/logger.h"
@@ -36,6 +37,7 @@ using json = nlohmann::json;
 
 namespace {
     std::mutex g_orchestrator_mutex = {};
+    std::shared_ptr<themis::llm::lora::ILoRAOrchestrator> g_fallback_orchestrator;
 }
 
 /**
@@ -46,7 +48,15 @@ namespace {
 std::shared_ptr<themis::llm::lora::ILoRAOrchestrator> getLoRAOrchestrator() {
     std::lock_guard<std::mutex> lock(g_orchestrator_mutex);
     auto orchestrator = themis::llm::createLoRAOrchestrator();
-    return orchestrator;
+    if (orchestrator) {
+        return orchestrator;
+    }
+    if (!g_fallback_orchestrator) {
+        g_fallback_orchestrator =
+            std::make_shared<themis::llm::lora::LoRAOrchestratorAdapter>(
+                std::make_shared<themis::llm::lora::LoRAOrchestrator>());
+    }
+    return g_fallback_orchestrator;
 }
 
 // ============================================================================
@@ -614,22 +624,118 @@ nlohmann::json LoraStatsFunction::execute(
             }
         }
         
-        // Add metrics (placeholder values - would come from actual metrics system)
+        const auto audit_entries = orchestrator->getInferenceAuditLog(adapter_id);
+
+        // Validation accuracy is adapter metadata; absence is reported, never substituted.
         if (all_metrics || requested_metrics.count("validation_accuracy")) {
-            stats["validation_accuracy"] = 0.92;
+            bool found = false;
+            const json* metadata = adapter_info_opt->contains("metadata")
+                                       ? &(*adapter_info_opt)["metadata"]
+                                       : adapter_info_opt.operator->();
+            if (metadata && metadata->is_object()) {
+                if (metadata->contains("validation_accuracy") &&
+                    (*metadata)["validation_accuracy"].is_number()) {
+                    stats["validation_accuracy"] =
+                        (*metadata)["validation_accuracy"].get<double>();
+                    found = true;
+                } else if (metadata->contains("custom_metadata") &&
+                           (*metadata)["custom_metadata"].is_object() &&
+                           (*metadata)["custom_metadata"].contains("validation_accuracy") &&
+                           (*metadata)["custom_metadata"]["validation_accuracy"].is_number()) {
+                    stats["validation_accuracy"] =
+                        (*metadata)["custom_metadata"]["validation_accuracy"].get<double>();
+                    found = true;
+                }
+            }
+            if (!found) {
+                stats["validation_accuracy"] = nullptr;
+            }
         }
+
         if (all_metrics || requested_metrics.count("inference_count")) {
-            stats["inference_count"] = 12345;
+            stats["inference_count"] = audit_entries.size();
         }
+
+        // Latency and cache metrics are taken only from request metadata in the audit log.
         if (all_metrics || requested_metrics.count("avg_latency")) {
-            stats["avg_latency_ms"] = 45;
+            double total_latency = 0.0;
+            std::size_t latency_samples = 0;
+            for (const auto& entry : audit_entries) {
+                if (!entry.is_object() || !entry.contains("metadata") ||
+                    !entry["metadata"].is_object()) {
+                    continue;
+                }
+                const auto& metadata = entry["metadata"];
+                for (const char* key : {"avg_latency_ms", "latency_ms", "duration_ms"}) {
+                    if (metadata.contains(key) && metadata[key].is_number()) {
+                        total_latency += metadata[key].get<double>();
+                        ++latency_samples;
+                        break;
+                    }
+                }
+            }
+            if (latency_samples > 0) {
+                stats["avg_latency_ms"] = total_latency / static_cast<double>(latency_samples);
+            } else {
+                stats["avg_latency_ms"] = nullptr;
+            }
         }
+
         if (all_metrics || requested_metrics.count("cache_hit_rate")) {
-            stats["cache_hit_rate"] = 0.84;
+            std::size_t cache_hits = 0;
+            std::size_t cache_decisions = 0;
+            double reported_hit_rate = 0.0;
+            bool has_reported_hit_rate = false;
+            for (const auto& entry : audit_entries) {
+                if (!entry.is_object() || !entry.contains("metadata") ||
+                    !entry["metadata"].is_object()) {
+                    continue;
+                }
+                const auto& metadata = entry["metadata"];
+                if (metadata.contains("cache_hit")) {
+                    if (metadata["cache_hit"].is_boolean()) {
+                        ++cache_decisions;
+                        if (metadata["cache_hit"].get<bool>()) {
+                            ++cache_hits;
+                        }
+                    }
+                } else if (metadata.contains("cache_hit_rate") &&
+                           metadata["cache_hit_rate"].is_number()) {
+                    reported_hit_rate = metadata["cache_hit_rate"].get<double>();
+                    has_reported_hit_rate = true;
+                }
+            }
+            if (cache_decisions > 0) {
+                stats["cache_hit_rate"] =
+                    static_cast<double>(cache_hits) / static_cast<double>(cache_decisions);
+            } else if (has_reported_hit_rate) {
+                stats["cache_hit_rate"] = reported_hit_rate;
+            } else {
+                stats["cache_hit_rate"] = nullptr;
+            }
         }
+
         if (all_metrics || requested_metrics.count("last_used")) {
-            auto now = std::chrono::system_clock::now();
-            stats["last_used"] = timePointToString(now);
+            std::string last_timestamp;
+            for (const auto& entry : audit_entries) {
+                if (entry.is_object() && entry.contains("timestamp") &&
+                    entry["timestamp"].is_string()) {
+                    const std::string timestamp = entry["timestamp"].get<std::string>();
+                    if (last_timestamp.empty() || timestamp > last_timestamp) {
+                        last_timestamp = timestamp;
+                    }
+                }
+            }
+            if (last_timestamp.empty() && adapter_info_opt->contains("metadata") &&
+                (*adapter_info_opt)["metadata"].is_object()) {
+                const auto& metadata = (*adapter_info_opt)["metadata"];
+                if (metadata.contains("updated_at") && metadata["updated_at"].is_number()) {
+                    const auto time = std::chrono::system_clock::from_time_t(
+                        metadata["updated_at"].get<std::time_t>());
+                    last_timestamp = timePointToString(time);
+                }
+            }
+            stats["last_used"] = last_timestamp.empty() ? json(nullptr) : json(last_timestamp);
         }
         
         return stats;
@@ -708,6 +814,8 @@ nlohmann::json LoraRecommendFunction::execute(
         // Find best adapter based on criteria
         std::string best_adapter_id = {};
         double best_score = 0.0;
+        double best_accuracy = 0.0;
+        int best_latency = 0;
         
         for (const auto& adapter : adapters) {
             // Retrieve actual validation_accuracy from adapter metadata.
@@ -726,6 +834,8 @@ nlohmann::json LoraRecommendFunction::execute(
                 if (score > best_score) {
                     best_score = score;
                     best_adapter_id = adapter.value("adapter_id", std::string());
+                    best_accuracy = accuracy;
+                    best_latency = latency;
                 }
             }
         }
@@ -737,8 +847,8 @@ nlohmann::json LoraRecommendFunction::execute(
             recommendation["confidence"] = 0.95;
             recommendation["reason"] = "High accuracy on documentation queries";
             recommendation["metrics"] = {
-                {"validation_accuracy", 0.92},
-                {"avg_latency_ms", 45}
+                {"validation_accuracy", best_accuracy},
+                {"avg_latency_ms", best_latency}
             };
         } else {
             recommendation["adapter_id"] = nullptr;
@@ -808,22 +918,36 @@ nlohmann::json LoraLineageFunction::execute(
             return lineage;
         }
         
-        // Get adapter versions
-        auto versions = orchestrator->getVersions(adapter_id);
-        
-        // Build lineage array
+        const auto versions = orchestrator->getVersions(adapter_id);
+        const auto snapshots = orchestrator->listAdapterSnapshots(adapter_id);
+
         json lineage = json::array();
-        
-        for (size_t i = 0; i < versions.size() && i < static_cast<size_t>(depth); ++i) {
+        for (size_t i = 0; i < versions.size() &&
+                           i < static_cast<size_t>(std::max(depth, 0)); ++i) {
             json version;
             version["version"] = versions[i];
-            version["parent"] = (i > 0) ? json(versions[static_cast<int>(i - 1)]) : json(nullptr);
-            
-            // Add timestamp (placeholder)
-            auto now = std::chrono::system_clock::now();
-            auto created = now - std::chrono::days(static_cast<int>(versions.size() - i));
-            version["created"] = timePointToString(created);
-            
+            version["parent"] = (i > 0) ? json(versions[i - 1]) : json(nullptr);
+            version["created"] = nullptr;
+
+            for (const auto& snapshot : snapshots) {
+                if (!snapshot.is_object()) {
+                    continue;
+                }
+                if (snapshot.value("version", "") == versions[i]) {
+                    if (snapshot.contains("timestamp") &&
+                        snapshot["timestamp"].is_string()) {
+                        version["created"] = snapshot["timestamp"];
+                    }
+                    if (snapshot.contains("parent_snapshot_id")) {
+                        version["parent_snapshot_id"] =
+                            snapshot["parent_snapshot_id"];
+                    }
+                    if (snapshot.contains("snapshot_id")) {
+                        version["snapshot_id"] = snapshot["snapshot_id"];
+                    }
+                    break;
+                }
+            }
             lineage.push_back(version);
         }
         

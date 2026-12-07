@@ -1,4 +1,5 @@
 #include "storage/wal_storage.h"
+#include "storage/rocksdb_wrapper.h"
 
 #include <charconv>
 #include <iostream>
@@ -123,6 +124,38 @@ int runOwnershipProbe(const std::string& directory) {
     return 0;
 }
 
+int runRocksDbOwnershipHolder(const std::string& directory) {
+    themis::RocksDBWrapper::Config config;
+    config.db_path = directory;
+    themis::RocksDBWrapper db(config);
+    if (!db.open()) {
+        std::cerr << "RocksDB ownership holder open failed\n";
+        return 2;
+    }
+
+    std::cout << "OWNED" << std::endl;
+    std::string command;
+    if (!std::getline(std::cin, command) || command != "close") {
+        return 3;
+    }
+    db.close();
+    std::cout << "CLOSED" << std::endl;
+    return 0;
+}
+
+int runRocksDbOwnershipProbe(const std::string& directory) {
+    themis::RocksDBWrapper::Config config;
+    config.db_path = directory;
+    themis::RocksDBWrapper db(config);
+    if (!db.open()) {
+        std::cout << "OPEN_FAILED RocksDB ownership lock\n";
+        return 10;
+    }
+    db.close();
+    std::cout << "OPEN_OK" << '\n';
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -151,6 +184,12 @@ int main(int argc, char* argv[]) {
     }
     if (mode == "ownership-probe") {
         return runOwnershipProbe(argv[2]);
+    }
+    if (mode == "rocksdb-ownership-hold") {
+        return runRocksDbOwnershipHolder(argv[2]);
+    }
+    if (mode == "rocksdb-ownership-probe") {
+        return runRocksDbOwnershipProbe(argv[2]);
     }
 
     std::cerr << "Unknown mode: " << mode << '\n';

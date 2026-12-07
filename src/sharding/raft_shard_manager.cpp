@@ -15,14 +15,113 @@
 #include "sharding/raft_db_state_machine.h"
 #include "sharding/raft_shard_manager.h"
 #include "sharding/raft_two_phase_commit_decision_store.h"
+#include "plugins/pinned_ed25519_verifier.h"
 #include <spdlog/spdlog.h>
 #include <algorithm>
+#include <array>
+#include <cctype>
+#include <filesystem>
+#include <iomanip>
+#include <openssl/sha.h>
 #include <set>
+#include <sstream>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 
 namespace themisdb {
 namespace sharding {
+
+namespace {
+std::string normalizedDatabasePath(std::string_view path) {
+    if (path.empty()) {
+        return {};
+    }
+    std::filesystem::path native(path);
+    std::error_code ec;
+    const auto weak = std::filesystem::weakly_canonical(native, ec);
+    const auto absolute = ec
+        ? std::filesystem::absolute(native, ec)
+        : weak;
+    if (ec || absolute.empty()) {
+        return std::string(path);
+    }
+    auto normalized = absolute.lexically_normal().string();
+#ifdef _WIN32
+    std::transform(normalized.begin(), normalized.end(), normalized.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+#endif
+    return normalized;
+}
+
+bool validGenesisId(const std::string& id) {
+    if (id.empty() || id.size() > 256) return false;
+    return std::all_of(id.begin(), id.end(), [](unsigned char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+               (c >= '0' && c <= '9') || c == '.' || c == '_' ||
+               c == ':' || c == '-';
+    });
+}
+
+void appendU32(std::string& bytes, uint32_t value) {
+    for (int shift = 24; shift >= 0; shift -= 8) {
+        bytes.push_back(static_cast<char>((value >> shift) & 0xff));
+    }
+}
+
+std::string genesisJournalBinding(
+    const std::vector<uint8_t>& public_key,
+    const RaftShardManager::GenesisManifest& manifest) {
+    const auto signing_bytes = manifest.signingBytes();
+    if (public_key.size() != 32 || !signing_bytes || manifest.signature.size() != 64) {
+        throw std::invalid_argument("cannot bind an invalid signed Raft genesis manifest");
+    }
+
+    constexpr std::string_view domain = "THEMISDB-RAFT-JOURNAL-BINDING";
+    std::string material(domain);
+    material.push_back('\0');
+    material.append(
+        reinterpret_cast<const char*>(public_key.data()), public_key.size());
+    material.append(*signing_bytes);
+    material.append(
+        reinterpret_cast<const char*>(manifest.signature.data()),
+        manifest.signature.size());
+
+    std::array<unsigned char, SHA256_DIGEST_LENGTH> digest{};
+    SHA256(
+        reinterpret_cast<const unsigned char*>(material.data()),
+        material.size(),
+        digest.data());
+    std::ostringstream encoded;
+    encoded << std::hex << std::setfill('0');
+    for (const auto byte : digest) {
+        encoded << std::setw(2) << static_cast<unsigned int>(byte);
+    }
+    return encoded.str();
+}
+}
+
+std::optional<std::string> RaftShardManager::GenesisManifest::signingBytes() const {
+    if (version != 1 || !validGenesisId(group_id) ||
+        voters.empty() || voters.size() > 256) {
+        return std::nullopt;
+    }
+    for (size_t i = 0; i < voters.size(); ++i) {
+        if (!validGenesisId(voters[i]) || (i != 0 && voters[i - 1] >= voters[i])) {
+            return std::nullopt;
+        }
+    }
+    std::string bytes = "THEMISDB-RAFT-GENESIS";
+    appendU32(bytes, version);
+    appendU32(bytes, static_cast<uint32_t>(group_id.size()));
+    bytes += group_id;
+    appendU32(bytes, static_cast<uint32_t>(voters.size()));
+    for (const auto& voter : voters) {
+        appendU32(bytes, static_cast<uint32_t>(voter.size()));
+        bytes += voter;
+    }
+    return bytes;
+}
 
 RaftShardManager::RaftShardManager(const Config& config)
     : config_(config) {
@@ -71,6 +170,10 @@ bool RaftShardManager::initializeShard(const std::string& shard_id,
         return false;
     }
 
+    if (config_.genesis_signature_check && replica_ids.size() > 256) {
+        spdlog::error("Raft group {} exceeds genesis voter limit", shard_id);
+        return false;
+    }
     std::set<std::string> unique_members;
     for (const auto& replica_id : replica_ids) {
         if (replica_id.empty() || !unique_members.insert(replica_id).second) {
@@ -82,6 +185,26 @@ bool RaftShardManager::initializeShard(const std::string& shard_id,
         spdlog::error("Local node {} is not a member of Raft group {}",
                       local_node_id, shard_id);
         return false;
+    }
+
+    if (config_.genesis_signature_check) {
+        const auto& check = *config_.genesis_signature_check;
+        const auto it = check.manifests.find(shard_id);
+        if (it == check.manifests.end()) {
+            spdlog::error("Raft group {} has no genesis signature", shard_id);
+            return false;
+        }
+        const auto& manifest = it->second;
+        const auto bytes = manifest.signingBytes();
+        if (!bytes || manifest.group_id != shard_id ||
+            manifest.voters.size() != unique_members.size() ||
+            !std::equal(manifest.voters.begin(), manifest.voters.end(),
+                        unique_members.begin()) ||
+            !themis::plugins::pinned_ed25519::verifyRaw(
+                check.public_key, *bytes, manifest.signature)) {
+            spdlog::error("Raft group {} failed genesis signature check", shard_id);
+            return false;
+        }
     }
 
     if (config_.static_federation_config) {
@@ -115,9 +238,56 @@ bool RaftShardManager::initializeShard(const std::string& shard_id,
     
     // Create Raft configuration
     auto raft_config = createRaftConfig(shard_id, replica_ids);
-    
-    // Create Raft instance
     try {
+        if (config_.genesis_signature_check) {
+            if (!config_.raft_journal_path_resolver) {
+                spdlog::error(
+                    "Raft group {} requires a per-group durable journal path with genesis validation",
+                    shard_id);
+                return false;
+            }
+
+            const auto journal_path = config_.raft_journal_path_resolver(shard_id);
+            if (!journal_path || journal_path->empty()) {
+                spdlog::error(
+                    "Raft group {} has no resolved durable journal path", shard_id);
+                return false;
+            }
+            std::error_code journal_status_error;
+            const bool journal_exists =
+                std::filesystem::exists(*journal_path, journal_status_error);
+            if (journal_status_error) {
+                throw std::runtime_error(
+                    "could not inspect the Raft journal path: " +
+                    journal_status_error.message());
+            }
+            const auto manifest =
+                config_.genesis_signature_check->manifests.find(shard_id);
+            if (manifest == config_.genesis_signature_check->manifests.end()) {
+                spdlog::error(
+                    "Raft group {} lost its validated genesis manifest", shard_id);
+                return false;
+            }
+            raft_config.raft_config.persistence_path = *journal_path;
+            raft_config.raft_config.journal_genesis_binding =
+                genesisJournalBinding(
+                    config_.genesis_signature_check->public_key, manifest->second);
+            if (!journal_exists) {
+                const auto& consume_permission =
+                    config_.genesis_signature_check
+                        ->consume_genesis_bootstrap_permission;
+                if (!consume_permission ||
+                    !consume_permission(shard_id, local_node_id)) {
+                    spdlog::error(
+                        "Raft group {} has no consumable one-shot genesis bootstrap permission",
+                        shard_id);
+                    return false;
+                }
+                raft_config.raft_config.allow_journal_genesis_bootstrap = true;
+            }
+        }
+
+        // Create Raft instance
         std::shared_ptr<RaftDbStateMachine> db_state_machine;
         if (config_.raft_db_state_machine_resolver) {
             db_state_machine =
@@ -132,16 +302,38 @@ bool RaftShardManager::initializeShard(const std::string& shard_id,
                     "group '" + db_state_machine->getShardId() +
                     "' for requested group '" + shard_id + "'");
             }
+            const auto db_path =
+                normalizedDatabasePath(db_state_machine->getDatabasePath());
+            if (db_path.empty()) {
+                throw std::runtime_error(
+                    "Raft DB state machine has an empty database data root");
+            }
             for (const auto& [registered_group, registered_machine] :
                  db_state_machines_) {
-                if (registered_group != shard_id && registered_machine &&
-                    registered_machine->storage_.get() ==
-                        db_state_machine->storage_.get()) {
-                    throw std::runtime_error(
-                        "Raft DB storage wrapper is already registered for "
-                        "active group '" + registered_group +
-                        "'; one RocksDBWrapper instance cannot serve multiple "
-                        "Raft groups");
+                if (registered_group != shard_id && registered_machine) {
+                    if (registered_machine->storage_.get() ==
+                            db_state_machine->storage_.get()) {
+                        throw std::runtime_error(
+                            "Raft DB storage wrapper is already registered for "
+                            "active group '" + registered_group +
+                            "'; one RocksDBWrapper instance cannot serve multiple "
+                            "Raft groups");
+                    }
+                    const auto registered_path = normalizedDatabasePath(
+                        registered_machine->getDatabasePath());
+                    if (!registered_path.empty() && registered_path == db_path) {
+                        throw std::runtime_error(
+                            "Raft DB data root is already registered for "
+                            "active group '" + registered_group +
+                            "'; one database path cannot serve multiple Raft groups");
+                    }
+                    if (registered_machine->getDatabaseGeneration() ==
+                        db_state_machine->getDatabaseGeneration()) {
+                        throw std::runtime_error(
+                            "Raft DB database generation is already registered for "
+                            "active group '" + registered_group +
+                            "'; one database generation cannot serve multiple Raft groups");
+                    }
                 }
             }
         }
@@ -459,6 +651,123 @@ std::future<bool> RaftShardManager::proposeWrite(const std::string& shard_id,
     }
     
     return it->second->propose(command);
+}
+
+RaftShardManager::TwoPhaseCommitApplyProof
+RaftShardManager::proposeAndVerifyTwoPhaseCommitBatch(
+    const std::string& shard_id,
+    std::string_view coordinator_id,
+    std::string_view transaction_id,
+    int64_t commit_timestamp_ns,
+    const std::vector<RaftDbStateMachine::TwoPhaseCommitBatchOperation>&
+        operations,
+    std::chrono::milliseconds timeout) {
+    TwoPhaseCommitApplyProof proof;
+    if (timeout <= std::chrono::milliseconds::zero()) {
+        proof.error = "2PC Raft apply proof timeout must be positive";
+        return proof;
+    }
+
+    std::shared_ptr<RaftConsensus> raft;
+    std::shared_ptr<RaftDbStateMachine> state_machine;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto raft_it = raft_instances_.find(shard_id);
+        const auto state_machine_it = db_state_machines_.find(shard_id);
+        if (raft_it == raft_instances_.end() || !raft_it->second) {
+            proof.error = "2PC Raft batch requires an initialized Raft group";
+            return proof;
+        }
+        if (state_machine_it == db_state_machines_.end() ||
+            !state_machine_it->second) {
+            proof.error = "2PC Raft batch requires a registered DB state machine";
+            return proof;
+        }
+        raft = raft_it->second;
+        state_machine = state_machine_it->second;
+    }
+
+    if (state_machine->getShardId() != shard_id) {
+        proof.error = "2PC Raft batch DB state machine belongs to a different group";
+        return proof;
+    }
+    if (!raft->isLeader()) {
+        proof.error = "2PC Raft batch may only be proposed by the local leader";
+        return proof;
+    }
+    if (!raft->hasQuorum()) {
+        proof.error = "2PC Raft batch requires quorum";
+        return proof;
+    }
+
+    std::string command;
+    try {
+        command = RaftDbStateMachine::encodeTwoPhaseCommitBatchCommand(
+            coordinator_id, transaction_id, commit_timestamp_ns, operations);
+    } catch (const std::exception& error) {
+        proof.error = std::string("Invalid 2PC Raft batch: ") + error.what();
+        return proof;
+    }
+
+    const auto proposed = raft->proposeWithIndex(command);
+    if (!proposed.has_value()) {
+        proof.error = "2PC Raft batch did not reach quorum or was rejected";
+        return proof;
+    }
+    proof.raft_index = *proposed;
+
+    const auto entry = raft->getRaftState().getLog().getEntry(*proposed);
+    if (!entry.has_value()) {
+        proof.error = "2PC Raft batch committed entry is unavailable";
+        return proof;
+    }
+    proof.raft_term = entry->term;
+
+    const auto deadline =
+        std::chrono::steady_clock::now() + timeout;
+    while (std::chrono::steady_clock::now() < deadline) {
+        const auto watermark = state_machine->getAppliedWatermark();
+        if (watermark.successful() && watermark.watermark.has_value() &&
+            watermark.watermark->index >= proof.raft_index) {
+            proof.watermark = watermark.watermark;
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{5});
+    }
+
+    if (!proof.watermark.has_value()) {
+        proof.error = "2PC Raft batch quorum commit has no matching DB watermark";
+        return proof;
+    }
+    if (proof.watermark->index != proof.raft_index ||
+        proof.watermark->term != proof.raft_term) {
+        proof.error =
+            "2PC Raft batch DB watermark does not match the committed Raft index/term";
+        return proof;
+    }
+
+    const auto receipt = state_machine->getTwoPhaseCommitReceipt(
+        coordinator_id, transaction_id);
+    if (receipt.status != RaftDbStateMachine::Status::READY ||
+        !receipt.receipt.has_value()) {
+        proof.error = receipt.error.empty()
+            ? "2PC Raft batch receipt is missing"
+            : receipt.error;
+        return proof;
+    }
+    if (receipt.receipt->commit_timestamp_ns != commit_timestamp_ns ||
+        receipt.receipt->first_index == 0 ||
+        receipt.receipt->first_term == 0 ||
+        receipt.receipt->first_index > proof.raft_index ||
+        receipt.receipt->first_term > proof.raft_term) {
+        proof.error =
+            "2PC Raft batch receipt conflicts with committed Raft or timestamp state";
+        return proof;
+    }
+
+    proof.receipt = receipt.receipt;
+    proof.applied = true;
+    return proof;
 }
 
 std::optional<ShardRaftInfo> RaftShardManager::getShardRaftInfo(const std::string& shard_id) const {

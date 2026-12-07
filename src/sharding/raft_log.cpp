@@ -105,6 +105,14 @@ namespace {
         return decoded;
     }
 
+    bool validGenesisBinding(std::string_view binding) {
+        return binding.size() == 64 &&
+            std::all_of(binding.begin(), binding.end(), [](char value) {
+                return (value >= '0' && value <= '9') ||
+                       (value >= 'a' && value <= 'f');
+            });
+    }
+
     std::vector<std::string_view> splitJournalFields(std::string_view record) {
         std::vector<std::string_view> fields;
         std::size_t begin = 0;
@@ -535,11 +543,44 @@ namespace {
     }
 }
 
-RaftLog::RaftLog(const std::string& persistence_path)
-    : commit_index_(0), persistence_path_(persistence_path) {
+RaftLog::RaftLog(const std::string& persistence_path,
+                 std::optional<std::string> genesis_binding,
+                 bool allow_genesis_bootstrap)
+    : commit_index_(0),
+      persistence_path_(persistence_path),
+      genesis_binding_(std::move(genesis_binding)) {
+    if (genesis_binding_ && !validGenesisBinding(*genesis_binding_)) {
+        throw std::invalid_argument(
+            "Raft genesis binding must be a 64-character lowercase SHA-256 digest");
+    }
+    if (genesis_binding_ && persistence_path_.empty()) {
+        throw std::invalid_argument(
+            "Raft genesis binding requires a durable journal path");
+    }
+    if (allow_genesis_bootstrap && !genesis_binding_) {
+        throw std::invalid_argument(
+            "Raft genesis bootstrap requires a configured genesis binding");
+    }
     if (!persistence_path_.empty()) {
         try {
             acquirePersistenceLock();
+            std::error_code exists_error;
+            const bool journal_exists =
+                std::filesystem::exists(persistence_path_, exists_error);
+            if (exists_error) {
+                throw std::runtime_error(
+                    "cannot inspect Raft journal before recovery: " +
+                    exists_error.message());
+            }
+            if (genesis_binding_ && !journal_exists) {
+                if (!allow_genesis_bootstrap) {
+                    throw std::runtime_error(
+                        "Raft journal is missing; explicit genesis bootstrap is required");
+                }
+                persistJournalState(
+                    log_, commit_index_, snapshot_index_, snapshot_term_,
+                    persisted_hard_state_present_, persisted_term_, persisted_vote_);
+            }
             replayJournal();
         } catch (...) {
             releasePersistenceLock();
@@ -628,6 +669,8 @@ void RaftLog::replayJournal() {
     }
 
     std::string line;
+    bool first_record = true;
+    bool genesis_record_seen = false;
     while (std::getline(input, line)) {
         if (input.eof()) {
             persistence_healthy_ = false;
@@ -647,7 +690,29 @@ void RaftLog::replayJournal() {
             throw std::runtime_error("Raft journal contains an empty record");
         }
 
-        if (fields[0] == "B" && fields.size() == 3) {
+        if (first_record) {
+            if (genesis_binding_) {
+                if (fields.size() != 2 || fields[0] != "G" ||
+                    fields[1] != *genesis_binding_) {
+                    persistence_healthy_ = false;
+                    throw std::runtime_error(
+                        "Raft journal genesis binding is missing or does not match");
+                }
+                genesis_record_seen = true;
+            } else if (fields[0] == "G") {
+                persistence_healthy_ = false;
+                throw std::runtime_error(
+                    "Raft journal requires a configured genesis binding");
+            }
+            first_record = false;
+        } else if (fields[0] == "G") {
+            persistence_healthy_ = false;
+            throw std::runtime_error("Raft journal genesis record is out of order");
+        }
+
+        if (fields[0] == "G" && fields.size() == 2) {
+            continue;
+        } else if (fields[0] == "B" && fields.size() == 3) {
             const uint64_t index = parseJournalInteger(fields[1]);
             const uint64_t term = parseJournalInteger(fields[2]);
             if (!log_.empty() || snapshot_index_ != 0 || commit_index_ != 0 ||
@@ -726,6 +791,10 @@ void RaftLog::replayJournal() {
         persistence_healthy_ = false;
         throw std::runtime_error("failed while reading Raft journal");
     }
+    if (genesis_binding_ && !genesis_record_seen) {
+        persistence_healthy_ = false;
+        throw std::runtime_error("Raft journal is missing its genesis binding");
+    }
 }
 
 bool RaftLog::isPersistenceHealthy() const {
@@ -794,6 +863,9 @@ void RaftLog::persistJournalState(
     }
 
     std::string contents;
+    if (genesis_binding_) {
+        contents += formatRaftJournalRecord("G|" + *genesis_binding_);
+    }
     if (snapshot_index > 0) {
         contents += formatRaftJournalRecord(
             "B|" + std::to_string(snapshot_index) + "|" + std::to_string(snapshot_term));

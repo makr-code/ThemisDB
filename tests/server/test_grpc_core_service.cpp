@@ -69,6 +69,19 @@
 // Service under test
 #include "server/themis_core_grpc_service.h"
 
+#if !__has_include("themis_core.grpc.pb.h") || \
+    !__has_include("themis_core.pb.h")
+#  error "GrpcCoreServiceTests must be built with its isolated generated themis_core proto headers"
+#endif
+#include <grpcpp/grpcpp.h>
+#include "themis_core.grpc.pb.h"
+#include "themis_core.pb.h"
+#include "storage/rocksdb_wrapper.h"
+#include "index/secondary_index.h"
+#include "index/graph_index.h"
+#include "index/vector_index.h"
+#include "transaction/transaction_manager.h"
+
 #ifndef THEMIS_ROOT_DIR
 #  define THEMIS_COMPUTE_ROOT_DIR() \
      (std::filesystem::path(__FILE__).parent_path().parent_path().parent_path())
@@ -282,19 +295,6 @@ TEST(GrpcCoreService, AQLEngineAlias_CompilesAsIQueryEngine) {
 // ─────────────────────────────────────────────────────────────────────────────
 // GCS-17..GCS-33 — Full RPC tests (only when gRPC stubs present)
 // ─────────────────────────────────────────────────────────────────────────────
-#if !__has_include("themis_core.grpc.pb.h") || \
-    !__has_include("themis_core.pb.h")
-#  error "GrpcCoreServiceTests must be built with its isolated generated themis_core proto headers"
-#endif
-#include <grpcpp/grpcpp.h>
-#include "themis_core.grpc.pb.h"
-#include "themis_core.pb.h"
-#include "storage/rocksdb_wrapper.h"
-#include "index/secondary_index.h"
-#include "index/graph_index.h"
-#include "index/vector_index.h"
-#include "transaction/transaction_manager.h"
-
 /// Minimal in-memory mock for AQLEngine (IQueryEngine).
 class MockAQLEngine : public themis::IQueryEngine {
 public:
@@ -309,7 +309,7 @@ public:
         return themis::OkVoid();
     }
     themis::Result<std::unique_ptr<themis::IExpressionEvaluator>>
-        createExpressionEvaluator() const override { return themis::Err<std::unique_ptr<themis::IExpressionEvaluator>>(themis::errors::ErrorCode::NOT_IMPLEMENTED, ""); }
+        createExpressionEvaluator() const override { return themis::Err<std::unique_ptr<themis::IExpressionEvaluator>>(themis::errors::ErrorCode::ERR_UTIL_UNSUPPORTED_OPERATION, ""); }
     themis::Result<std::string> explainQuery(const std::string&) const override {
         return std::string("EXPLAIN OK");
     }
@@ -354,7 +354,7 @@ public:
     [[nodiscard]] themis::Result<std::unique_ptr<themis::IExpressionEvaluator>>
     createExpressionEvaluator() const override {
         return themis::Err<std::unique_ptr<themis::IExpressionEvaluator>>(
-            themis::errors::ErrorCode::NOT_IMPLEMENTED, "unused");
+            themis::errors::ErrorCode::ERR_UTIL_UNSUPPORTED_OPERATION, "unused");
     }
     [[nodiscard]] themis::Result<std::string> explainQuery(const std::string&) const override {
         return std::string("{}");
@@ -387,7 +387,7 @@ public:
     [[nodiscard]] themis::Result<std::unique_ptr<themis::IExpressionEvaluator>>
     createExpressionEvaluator() const override {
         return themis::Err<std::unique_ptr<themis::IExpressionEvaluator>>(
-            themis::errors::ErrorCode::NOT_IMPLEMENTED, "unused");
+            themis::errors::ErrorCode::ERR_UTIL_UNSUPPORTED_OPERATION, "unused");
     }
     [[nodiscard]] themis::Result<std::string> explainQuery(const std::string&) const override {
         return std::string("{}");
@@ -459,7 +459,7 @@ protected:
         std::filesystem::create_directories(tmp_dir_);
 
         themis::RocksDBWrapper::Config cfg;
-        cfg.path = tmp_dir_.string();
+        cfg.db_path = tmp_dir_.string();
         db_ = std::make_shared<themis::RocksDBWrapper>(cfg);
         ASSERT_TRUE(db_->open()) << "RocksDB open failed";
 
@@ -691,23 +691,25 @@ TEST_F(GrpcCoreServiceRPCTest, ScanCollection_StreamsAllDocs) {
     ASSERT_TRUE(create("scan_col", "b", "vb").success());
     ASSERT_TRUE(create("scan_col", "c", "vc").success());
 
-    grpc::ServerContext ctx;
     ScanRequest req;
     req.set_collection("scan_col");
 
-    struct Writer : grpc::ServerWriter<ScanResult> {
-        using grpc::ServerWriter<ScanResult>::ServerWriter;
-        bool Write(const ScanResult& sr, grpc::WriteOptions) override {
-            docs.push_back(sr.document().key());
-            return true;
-        }
-        std::vector<std::string> docs;
-    };
+    RunningCoreGrpcServer server(db_, nullptr, aql_);
+    ASSERT_TRUE(server.ready());
 
-    grpc::internal::Call call;
-    Writer writer(&call);
-    svc_->ScanCollection(&ctx, &req, &writer);
-    EXPECT_EQ(writer.docs.size(), 3u);
+    grpc::ClientContext client_context;
+    auto reader = server.stub().ScanCollection(&client_context, req);
+    ASSERT_NE(reader, nullptr);
+
+    std::vector<std::string> docs;
+    ScanResult result;
+    while (reader->Read(&result)) {
+        docs.push_back(result.document().key());
+    }
+
+    const auto status = reader->Finish();
+    ASSERT_TRUE(status.ok()) << status.error_message();
+    EXPECT_EQ(docs.size(), 3u);
 }
 
 // GCS-25 — BatchCreate inserts multiple documents

@@ -46,6 +46,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <future>
 #include <mutex>
 #include <shared_mutex>
@@ -156,12 +157,16 @@ std::string classifyServingFailure(const MLServingResponse& response) {
  * @return Return value.
  * @details Calls: empty(), nextMlServingOperationId(), classifyServingFailure(), clear(), push_back().
  */
-MLServingResponse finalizeServingResponse(MLServingResponse response, const std::string& model_name) {
+MLServingResponse finalizeServingResponse(
+    MLServingResponse response,
+    const std::string& model_name,
+    const std::string& correlation_id = {}) {
     if (response.operation_id.empty()) {
         response.operation_id = nextMlServingOperationId();
     }
     if (response.correlation_id.empty()) {
-        response.correlation_id = response.operation_id;
+        response.correlation_id =
+            correlation_id.empty() ? response.operation_id : correlation_id;
     }
 
     response.failure_class = classifyServingFailure(response);
@@ -331,6 +336,13 @@ MLServingResponse ONNXServingBackend::infer([[maybe_unused]] const MLServingRequ
     Stopwatch sw;
     MLServingResponse resp = {};
 
+    if (req.cancellation_token && req.cancellation_token->load(std::memory_order_acquire)) {
+        resp.status = MLServingStatus::TIMEOUT;
+        resp.error_message = "Inference cancelled";
+        resp.latency_ms = sw.elapsedMs();
+        return resp;
+    }
+
     if (req.inputs.empty()) {
         resp.status        = MLServingStatus::INVALID_INPUT;
         resp.error_message = "No input tensors provided";
@@ -396,6 +408,13 @@ MLServingResponse ONNXServingBackend::infer([[maybe_unused]] const MLServingRequ
         // Run inference
         auto output_tensors = session.Run(Ort::RunOptions{nullptr}, input_names.data(), input_tensors.data(),
                                           input_names.size(), output_names.data(),output_names.size());
+
+        if (req.cancellation_token && req.cancellation_token->load(std::memory_order_acquire)) {
+            resp.status = MLServingStatus::TIMEOUT;
+            resp.error_message = "Inference cancelled";
+            resp.latency_ms = sw.elapsedMs();
+            return resp;
+        }
 
         // Convert outputs
         resp.outputs.reserve(output_tensors.size());
@@ -516,6 +535,13 @@ MLServingResponse TFServingBackend::infer([[maybe_unused]] const MLServingReques
     Stopwatch sw;
     MLServingResponse resp = {};
 
+    if (req.cancellation_token && req.cancellation_token->load(std::memory_order_acquire)) {
+        resp.status = MLServingStatus::TIMEOUT;
+        resp.error_message = "Inference cancelled";
+        resp.latency_ms = sw.elapsedMs();
+        return resp;
+    }
+
     if (req.inputs.empty()) {
         resp.status        = MLServingStatus::INVALID_INPUT;
         resp.error_message = "No input tensors provided";
@@ -589,6 +615,15 @@ MLServingResponse TFServingBackend::infer([[maybe_unused]] const MLServingReques
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, impl_->config.verify_ssl ? 2L : 0L);
 
     CURLcode res = curl_easy_perform(curl);
+
+    if (req.cancellation_token && req.cancellation_token->load(std::memory_order_acquire)) {
+        curl_slist_free_all(headers);
+        curl_easy_cleanup(curl);
+        resp.status = MLServingStatus::TIMEOUT;
+        resp.error_message = "Inference cancelled";
+        resp.latency_ms = sw.elapsedMs();
+        return resp;
+    }
 
     long http_code = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http_code);
@@ -716,6 +751,9 @@ struct MLServingClient::Impl {
     MLBackendType requested_type;
     MLServingConfig config;
     std::atomic<uint32_t> inflight_count{0};
+    std::mutex policy_mutex;
+    std::condition_variable policy_cv;
+    std::uint32_t queued_count{0};
 
     Impl(const MLServingConfig &cfg) : requested_type(cfg.backend), config(cfg) {
         switch (cfg.backend) {
@@ -741,9 +779,21 @@ struct MLServingClient::Impl {
         }
         spdlog::info("MLServingClient: active backend = '{}'", backend->backendName());
     }
+
+    Impl(std::unique_ptr<IMLServingBackend> supplied_backend,
+         const MLServingConfig &cfg)
+        : backend(std::move(supplied_backend)),
+          requested_type(cfg.backend),
+          config(cfg) {
+        spdlog::info("MLServingClient: active backend = '{}'",
+                     backend ? backend->backendName() : "(none)");
+    }
 };
 
 MLServingClient::MLServingClient(const MLServingConfig &config) : impl_(std::make_unique<Impl>(config)) {}
+MLServingClient::MLServingClient(std::unique_ptr<IMLServingBackend> backend,
+                                 const MLServingConfig &config)
+    : impl_(std::make_unique<Impl>(std::move(backend), config)) {}
 
 MLServingClient::~MLServingClient() = default;
 
@@ -771,17 +821,49 @@ std::string MLServingClient::activeBackendName() const {
  * @details Calls: finalizeServingResponse(), std::move(), isConstrained().
  */
 MLServingResponse MLServingClient::infer(const MLServingRequest &req) {
+    MLServingRequest correlated_req = req;
+    if (correlated_req.correlation_id.empty()) {
+        correlated_req.correlation_id = nextMlServingOperationId();
+    }
+
     if (!impl_->backend) {
         MLServingResponse resp;
         resp.status        = MLServingStatus::UNAVAILABLE;
         resp.error_message = "No backend configured";
-        return finalizeServingResponse(std::move(resp), req.model_name);
+        return finalizeServingResponse(
+            std::move(resp), correlated_req.model_name,
+            correlated_req.correlation_id);
     }
+
     // Apply the per-client default policy when configured (non-zero limits).
     if (impl_->config.default_policy.isConstrained()) {
-        return infer(req, impl_->config.default_policy);
+        return infer(correlated_req, impl_->config.default_policy);
     }
-    return finalizeServingResponse(impl_->backend->infer(req), req.model_name);
+
+    for (std::uint32_t attempt = 0;
+         attempt <= impl_->config.max_retries;
+         ++attempt) {
+        MLServingResponse resp = impl_->backend->infer(correlated_req);
+        resp.retry_count = attempt;
+        resp.correlation_id = correlated_req.correlation_id;
+        const bool retryable =
+            resp.status == MLServingStatus::UNAVAILABLE ||
+            resp.status == MLServingStatus::BACKEND_ERROR ||
+            resp.status == MLServingStatus::TIMEOUT;
+        if (!retryable || attempt >= impl_->config.max_retries) {
+            return finalizeServingResponse(
+                std::move(resp), correlated_req.model_name,
+                correlated_req.correlation_id);
+        }
+        if (impl_->config.retry_backoff_ms > 0) {
+            std::this_thread::sleep_for(
+                std::chrono::milliseconds(impl_->config.retry_backoff_ms));
+        }
+    }
+    MLServingResponse unreachable;
+    return finalizeServingResponse(
+        std::move(unreachable), correlated_req.model_name,
+        correlated_req.correlation_id);
 }
 
 /**
@@ -793,68 +875,191 @@ MLServingResponse MLServingClient::infer(const MLServingRequest &req) {
  */
 MLServingResponse MLServingClient::infer(const MLServingRequest &req,
                                          const ::themis::analytics::BoundedExecutionPolicy &policy) {
+    MLServingRequest correlated_req = req;
+    if (correlated_req.correlation_id.empty()) {
+        correlated_req.correlation_id = nextMlServingOperationId();
+    }
+
     if (!impl_->backend) {
         MLServingResponse resp;
         resp.status        = MLServingStatus::UNAVAILABLE;
         resp.error_message = "No backend configured";
-        return finalizeServingResponse(std::move(resp), req.model_name);
+        return finalizeServingResponse(
+            std::move(resp), req.model_name, correlated_req.correlation_id);
     }
 
     // Fast path: no limits declared.
     if (!policy.isConstrained()) {
-        return impl_->backend->infer(req);
-    }
-
-    // ── Concurrency enforcement ──────────────────────────────────────────────
-    if (policy.max_concurrent_requests > 0) {
-        uint32_t concurrent_snapshot = impl_->inflight_count.load(std::memory_order_relaxed);
-        while (true) {
-            if (concurrent_snapshot >= policy.max_concurrent_requests) {
-                MLServingResponse resp;
-                resp.status        = MLServingStatus::POLICY_REJECTED;
-                resp.error_message = "BoundedExecutionPolicy: max_concurrent_requests ("
-                                     + std::to_string(policy.max_concurrent_requests)
-                                     + ") exceeded (current=" + std::to_string(concurrent_snapshot) + ")";
-                spdlog::warn("MLServingClient::infer: request rejected by BoundedExecutionPolicy "
-                             "(max_concurrent_requests={}, current={})",
-                             policy.max_concurrent_requests, concurrent_snapshot);
-                return finalizeServingResponse(std::move(resp), req.model_name);
+        for (std::uint32_t attempt = 0;
+             attempt <= impl_->config.max_retries;
+             ++attempt) {
+            MLServingResponse resp = impl_->backend->infer(correlated_req);
+            resp.retry_count = attempt;
+            resp.correlation_id = correlated_req.correlation_id;
+            const bool retryable =
+                resp.status == MLServingStatus::UNAVAILABLE ||
+                resp.status == MLServingStatus::BACKEND_ERROR ||
+                resp.status == MLServingStatus::TIMEOUT;
+            if (!retryable || attempt >= impl_->config.max_retries) {
+                return finalizeServingResponse(
+                    std::move(resp), correlated_req.model_name,
+                    correlated_req.correlation_id);
             }
-            if (impl_->inflight_count.compare_exchange_weak(
-                    concurrent_snapshot, concurrent_snapshot + 1, std::memory_order_acq_rel,
-                    std::memory_order_relaxed)) {
-                break;
+            if (impl_->config.retry_backoff_ms > 0) {
+                std::this_thread::sleep_for(
+                    std::chrono::milliseconds(impl_->config.retry_backoff_ms));
             }
         }
-    } else {
-        impl_->inflight_count.fetch_add(1, std::memory_order_acq_rel);
+        MLServingResponse unreachable;
+        return finalizeServingResponse(
+            std::move(unreachable), correlated_req.model_name,
+            correlated_req.correlation_id);
     }
 
-    // Track in-flight count with RAII guard.
+    MLServingRequest cancellable_req = correlated_req;
+    if (!cancellable_req.cancellation_token) {
+        cancellable_req.cancellation_token = std::make_shared<std::atomic<bool>>(false);
+    }
+
+    const auto call_start = std::chrono::steady_clock::now();
+    const std::optional<std::chrono::steady_clock::time_point> deadline =
+        policy.max_latency_ms > 0
+            ? std::optional<std::chrono::steady_clock::time_point>(
+                  call_start + std::chrono::milliseconds(policy.max_latency_ms))
+            : std::nullopt;
+
+    // ── Concurrency + bounded queue enforcement ──────────────────────────────
+    {
+        std::unique_lock<std::mutex> policy_lock(impl_->policy_mutex);
+        if (policy.max_concurrent_requests > 0) {
+            while (impl_->inflight_count.load(std::memory_order_acquire) >=
+                   policy.max_concurrent_requests) {
+                if (policy.queue_depth == 0 ||
+                    impl_->queued_count >= policy.queue_depth) {
+                    MLServingResponse resp;
+                    resp.status = MLServingStatus::POLICY_REJECTED;
+                    resp.error_message =
+                        "BoundedExecutionPolicy: concurrency and waiting queue are saturated "
+                        "(max_concurrent_requests=" +
+                        std::to_string(policy.max_concurrent_requests) +
+                        ", queue_depth=" + std::to_string(policy.queue_depth) +
+                        ", current=" +
+                        std::to_string(impl_->inflight_count.load(std::memory_order_acquire)) + ")";
+                    spdlog::warn("MLServingClient::infer: policy saturation "
+                                 "(max_concurrent_requests={}, queue_depth={}, current={})",
+                                 policy.max_concurrent_requests, policy.queue_depth,
+                                 impl_->inflight_count.load(std::memory_order_acquire));
+                    return finalizeServingResponse(
+                        std::move(resp), req.model_name, correlated_req.correlation_id);
+                }
+
+                ++impl_->queued_count;
+                bool acquired = false;
+                if (deadline) {
+                    const auto remaining = *deadline - std::chrono::steady_clock::now();
+                    if (remaining <= std::chrono::steady_clock::duration::zero()) {
+                        --impl_->queued_count;
+                        impl_->policy_cv.notify_all();
+                        MLServingResponse resp;
+                        resp.status = MLServingStatus::TIMEOUT;
+                        resp.error_message =
+                            "BoundedExecutionPolicy: inference timed out while waiting in queue";
+                        return finalizeServingResponse(
+                            std::move(resp), req.model_name, correlated_req.correlation_id);
+                    }
+                    acquired = impl_->policy_cv.wait_for(
+                        policy_lock, remaining,
+                        [&]() {
+                            return impl_->inflight_count.load(std::memory_order_acquire) <
+                                   policy.max_concurrent_requests;
+                        });
+                } else {
+                    impl_->policy_cv.wait(policy_lock, [&]() {
+                        return impl_->inflight_count.load(std::memory_order_acquire) <
+                               policy.max_concurrent_requests;
+                    });
+                    acquired = true;
+                }
+
+                --impl_->queued_count;
+                if (!acquired) {
+                    impl_->policy_cv.notify_all();
+                    MLServingResponse resp;
+                    resp.status = MLServingStatus::TIMEOUT;
+                    resp.error_message =
+                        "BoundedExecutionPolicy: inference timed out while waiting in queue";
+                    return finalizeServingResponse(
+                        std::move(resp), req.model_name, correlated_req.correlation_id);
+                }
+                impl_->inflight_count.fetch_add(1, std::memory_order_acq_rel);
+                break;
+            }
+
+            if (impl_->inflight_count.load(std::memory_order_acquire) <
+                policy.max_concurrent_requests) {
+                impl_->inflight_count.fetch_add(1, std::memory_order_acq_rel);
+            }
+        } else {
+            impl_->inflight_count.fetch_add(1, std::memory_order_acq_rel);
+        }
+    }
+
+    // Track in-flight count with RAII guard and release queue waiters.
     struct Guard {
-        std::atomic<uint32_t> &counter;
-        ~Guard() { counter.fetch_sub(1, std::memory_order_acq_rel); }
-    } guard{impl_->inflight_count};
+        Impl *impl;
+        ~Guard() {
+            impl->inflight_count.fetch_sub(1, std::memory_order_acq_rel);
+            impl->policy_cv.notify_all();
+        }
+    } guard{impl_.get()};
 
     // ── Timeout enforcement ──────────────────────────────────────────────────
     if (policy.max_latency_ms > 0) {
-        auto fut = std::async(std::launch::async, [this, req]() {
-            return impl_->backend->infer(req);
-        });
-        const auto deadline = std::chrono::milliseconds(policy.max_latency_ms);
-        if (fut.wait_for(deadline) == std::future_status::timeout) {
+        std::shared_future<MLServingResponse> fut =
+            std::async(std::launch::async, [this, cancellable_req]() {
+                return impl_->backend->infer(cancellable_req);
+            }).share();
+        if (fut.wait_until(deadline.value()) == std::future_status::timeout) {
+            if (cancellable_req.cancellation_token) {
+                cancellable_req.cancellation_token->store(true, std::memory_order_release);
+            }
             MLServingResponse resp;
             resp.status        = MLServingStatus::TIMEOUT;
             resp.error_message = "BoundedExecutionPolicy: inference did not complete within "
                                  + std::to_string(policy.max_latency_ms) + " ms";
             spdlog::warn("MLServingClient::infer: request timed out after {} ms (policy deadline)",
                          policy.max_latency_ms);
-            return finalizeServingResponse(std::move(resp), req.model_name);
+            return finalizeServingResponse(
+                std::move(resp), req.model_name, correlated_req.correlation_id);
         }
-        return finalizeServingResponse(fut.get(), req.model_name);
+        MLServingResponse resp = fut.get();
+        resp.correlation_id = correlated_req.correlation_id;
+        return finalizeServingResponse(
+            std::move(resp), req.model_name, correlated_req.correlation_id);
+    } else {
+        for (std::uint32_t attempt = 0;
+             attempt <= impl_->config.max_retries;
+             ++attempt) {
+            MLServingResponse resp = impl_->backend->infer(cancellable_req);
+            resp.retry_count = attempt;
+            resp.correlation_id = correlated_req.correlation_id;
+            const bool retryable =
+                resp.status == MLServingStatus::UNAVAILABLE ||
+                resp.status == MLServingStatus::BACKEND_ERROR ||
+                resp.status == MLServingStatus::TIMEOUT;
+            if (!retryable || attempt >= impl_->config.max_retries) {
+                return finalizeServingResponse(
+                    std::move(resp), req.model_name, correlated_req.correlation_id);
+            }
+            if (impl_->config.retry_backoff_ms > 0) {
+                std::this_thread::sleep_for(
+                    std::chrono::milliseconds(impl_->config.retry_backoff_ms));
+            }
+        }
+        MLServingResponse unreachable;
+        return finalizeServingResponse(
+            std::move(unreachable), req.model_name, correlated_req.correlation_id);
     }
-
-    return finalizeServingResponse(impl_->backend->infer(req), req.model_name);
 }
 
 /**

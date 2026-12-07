@@ -3614,7 +3614,6 @@ if(THEMIS_ENABLE_LLM)
     ../src/llm/lora_framework/model_compatibility.cpp
     ../src/llm/lora_framework/embedding_provider.cpp
     ../src/llm/llm_model_audit_logger.cpp
-    ../src/llm/llama_lora_adapter.cpp
     ../src/llm/llama_grammar_adapter.cpp
     ../src/llm/subagent_factory_impl.cpp
     ../src/llm/subagent_coordinator_impl.cpp

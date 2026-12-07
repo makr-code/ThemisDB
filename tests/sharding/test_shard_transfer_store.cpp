@@ -398,12 +398,14 @@ protected:
     bool openDatabase(bool disable_wal_for_benchmark = false,
                       rocksdb::Env* env = nullptr,
                       themis::RocksDBWrapper::Config::WritePolicy write_policy =
-                          themis::RocksDBWrapper::Config::WritePolicy::WriteUnprepared) {
+                          themis::RocksDBWrapper::Config::WritePolicy::WriteUnprepared,
+                      bool force_sync_on_write = false) {
         themis::RocksDBWrapper::Config config;
         config.db_path = path.string();
         config.disable_wal_for_benchmark = disable_wal_for_benchmark;
         config.env = env;
         config.write_policy = write_policy;
+        config.force_sync_on_write = force_sync_on_write;
         database = std::make_shared<themis::RocksDBWrapper>(config);
         if (!database->open()) {
             return false;
@@ -507,6 +509,31 @@ TEST(ShardArtifactFragmentProcessRecovery, CommittedBatchSurvivesImmediateExit) 
               ShardArtifactFragmentStore::PutResult::Unchanged);
 }
 #endif
+
+TEST_F(ShardArtifactFragmentStoreTest, ForceSyncOnWriteRequestsWalFsync) {
+    fragment_store.reset();
+    database->close();
+    database.reset();
+    ASSERT_TRUE(openDatabase(false, nullptr,
+                             themis::RocksDBWrapper::Config::WritePolicy::WriteCommitted,
+                             true));
+
+    EXPECT_TRUE(database->getConfig().force_sync_on_write);
+    auto statistics = database->getRawDB()->GetOptions().statistics;
+    ASSERT_TRUE(statistics);
+    const auto sync_count = statistics->getTickerCount(rocksdb::WAL_FILE_SYNCED);
+
+    const std::vector<uint8_t> payload{'s', 'y', 'n', 'c'};
+    ASSERT_EQ(fragment_store->put(
+                  "tenant-a", "shard-1", "artifact-force-sync", payload),
+              ShardArtifactFragmentStore::PutResult::Stored);
+
+    EXPECT_GT(statistics->getTickerCount(rocksdb::WAL_FILE_SYNCED),
+              sync_count);
+    fragment_store.reset();
+    database->close();
+    database.reset();
+}
 
 TEST_F(ShardArtifactFragmentStoreTest, SyncsWalForNewAndRepeatedFragments) {
     fragment_store.reset();

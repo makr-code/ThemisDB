@@ -21,7 +21,7 @@ Status: Active
 
 - Added: 0
 - Removed: 0
-- Changed: 0
+- Changed: 4
 
 ## Added
 
@@ -33,4 +33,7 @@ Status: Active
 
 ## Changed
 
-- none
+- src/analytics/ROADMAP.md
+- src/distributed_tensor/ROADMAP.md
+- src/distributed_tensor/TEST_EVIDENCE_COLLECTION.md
+- src/sharding/ROADMAP.md

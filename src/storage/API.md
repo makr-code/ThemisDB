@@ -42,6 +42,14 @@ Related milestone: DOC-WEEKLY-2026-W49
   maintenance methods such as `restoreFromCheckpoint()` with this config.
   Optional NVMe capability detection during construction may create a temporary
   probe file independently of `open()`.
+- `RocksDBWrapper::open()` acquires a permanent
+  `.themis-rocksdb.lock` lease before column-family enumeration or
+  `TransactionDB::Open()`. A lease is retained for the wrapper lifetime and
+  released after close or failed open. A second wrapper for the same directory
+  is rejected in the same process. Windows Debug process evidence proves that
+  a child holder blocks a probe and that graceful close or hard termination
+  releases the lease; network/alias volume behavior and cluster-wide ownership
+  remain open.
 - `BaseEntity::getFieldAsVector()` returns a copy without first copying its
   variant-valued field. Allocation failure while making that copy propagates;
   malformed non-empty blobs cause lazy field access to throw

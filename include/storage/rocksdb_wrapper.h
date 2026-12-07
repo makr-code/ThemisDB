@@ -92,6 +92,7 @@ namespace rocksdb {
 namespace themis {
 
 class BaseEntity;
+class RocksDBDatabaseLock;
 class SecondaryIndexMetadataCache;
 class SecondaryIndexManager;
 class MVCCStore;
@@ -1054,6 +1055,7 @@ private:
         const graph_migration::StageOptions& options);
 
     Config config_;
+    std::unique_ptr<RocksDBDatabaseLock> ownership_lock_;
     std::unique_ptr<rocksdb::TransactionDB> db_;
     std::unique_ptr<rocksdb::Options> options_;
     std::unique_ptr<rocksdb::TransactionDBOptions> txn_db_options_;

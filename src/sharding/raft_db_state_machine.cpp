@@ -97,15 +97,6 @@ struct ParsedTwoPhaseCommitBatch {
     std::string payload_sha256;
 };
 
-struct TwoPhaseCommitReceipt {
-    std::string coordinator_id;
-    std::string transaction_id;
-    int64_t commit_timestamp_ns = 0;
-    std::string payload_sha256;
-    uint64_t first_index = 0;
-    uint64_t first_term = 0;
-};
-
 struct OwnerCommand {
     std::string group_id;
     RaftDbStateMachine::OwnerKey key;
@@ -636,7 +627,7 @@ bool decodeTwoPhaseCommitReceipt(
     std::string_view bytes,
     const ParsedTwoPhaseCommitBatch& batch,
     const RaftDbStateMachine::AppliedWatermark& watermark,
-    TwoPhaseCommitReceipt& out) {
+    RaftDbStateMachine::TwoPhaseCommitReceipt& out) {
     try {
         const auto json = parseStrictObject(bytes);
         if (!json.is_object() || json.size() != 7 ||
@@ -1266,6 +1257,119 @@ RaftDbStateMachine::Result RaftDbStateMachine::applyCommittedEntryLocked(
 RaftDbStateMachine::Result RaftDbStateMachine::getAppliedWatermark() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return getAppliedWatermarkLocked();
+}
+
+RaftDbStateMachine::TwoPhaseCommitReceiptReadResult
+RaftDbStateMachine::getTwoPhaseCommitReceipt(
+    std::string_view coordinator_id,
+    std::string_view transaction_id) const {
+    if (!validBatchIdentity(coordinator_id) ||
+        !validBatchIdentity(transaction_id)) {
+        throw std::invalid_argument(
+            "Raft 2PC receipt requires valid coordinator and transaction identities");
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!storage_->isOpen()) {
+        return {Status::STORAGE_ERROR, std::nullopt, std::nullopt,
+                "RocksDB is not open"};
+    }
+
+    auto transaction = storage_->beginDurableTransaction(
+        themis::RocksDBWrapper::TransactionIsolationLevel::Snapshot);
+    if (!transaction || !transaction->isActive()) {
+        return {Status::STORAGE_ERROR, std::nullopt, std::nullopt,
+                "Unable to begin 2PC receipt read transaction"};
+    }
+
+    const auto marker = transaction->getChecked(watermarkKey());
+    if (!marker) {
+        transaction->rollback();
+        return {Status::STORAGE_ERROR, std::nullopt, std::nullopt,
+                "Unable to read Raft DB applied watermark: " +
+                    marker.error().message()};
+    }
+    if (!marker.value()) {
+        transaction->rollback();
+        return {Status::REJECTED, std::nullopt, std::nullopt,
+                "Raft DB genesis watermark is missing"};
+    }
+
+    WatermarkData watermark;
+    std::string watermark_error;
+    if (!decodeWatermark(byteStringView(*marker.value()), watermark,
+                         watermark_error)) {
+        transaction->rollback();
+        return {Status::STORAGE_ERROR, std::nullopt, std::nullopt,
+                watermark_error};
+    }
+
+    const auto receipt_key = twoPhaseCommitReceiptKey(
+        config_.shard_id, coordinator_id, transaction_id);
+    const auto stored_receipt = transaction->getChecked(receipt_key);
+    if (!stored_receipt) {
+        transaction->rollback();
+        return {Status::STORAGE_ERROR, std::nullopt, watermark.value,
+                "Unable to read Raft 2PC batch receipt: " +
+                    stored_receipt.error().message()};
+    }
+    if (!stored_receipt.value()) {
+        transaction->rollback();
+        return {Status::REJECTED, std::nullopt, watermark.value,
+                "Raft 2PC batch receipt is missing"};
+    }
+
+    try {
+        const auto json = parseStrictObject(
+            byteStringView(*stored_receipt.value()));
+        if (!json.is_object() || json.size() != 7 ||
+            json.value("schema_version", 0) != 1 ||
+            !json.contains("coordinator_id") ||
+            !json["coordinator_id"].is_string() ||
+            !json.contains("transaction_id") ||
+            !json["transaction_id"].is_string() ||
+            !json.contains("commit_timestamp_ns") ||
+            !json["commit_timestamp_ns"].is_number_integer() ||
+            !json.contains("payload_sha256") ||
+            !json["payload_sha256"].is_string() ||
+            !json.contains("first_index") ||
+            !json["first_index"].is_number_unsigned() ||
+            !json.contains("first_term") ||
+            !json["first_term"].is_number_unsigned()) {
+            transaction->rollback();
+            return {Status::STORAGE_ERROR, std::nullopt, watermark.value,
+                    "Raft 2PC batch receipt is malformed"};
+        }
+
+        TwoPhaseCommitReceipt receipt;
+        receipt.coordinator_id = json["coordinator_id"].get<std::string>();
+        receipt.transaction_id = json["transaction_id"].get<std::string>();
+        receipt.commit_timestamp_ns =
+            json["commit_timestamp_ns"].get<int64_t>();
+        receipt.payload_sha256 = json["payload_sha256"].get<std::string>();
+        receipt.first_index = json["first_index"].get<uint64_t>();
+        receipt.first_term = json["first_term"].get<uint64_t>();
+
+        if (receipt.coordinator_id != coordinator_id ||
+            receipt.transaction_id != transaction_id ||
+            receipt.commit_timestamp_ns <= 0 ||
+            !isSha256Hex(receipt.payload_sha256) ||
+            receipt.first_index == 0 || receipt.first_term == 0 ||
+            receipt.first_index > watermark.value.index ||
+            receipt.first_term > watermark.value.term) {
+            transaction->rollback();
+            return {Status::STORAGE_ERROR, std::nullopt, watermark.value,
+                    "Raft 2PC batch receipt is inconsistent with the DB watermark"};
+        }
+
+        transaction->rollback();
+        return {Status::READY, receipt, watermark.value, {}};
+    } catch (const Json::exception& error) {
+        transaction->rollback();
+        return {Status::STORAGE_ERROR, std::nullopt, watermark.value,
+                std::string("Unable to decode Raft 2PC batch receipt: ") +
+                    error.what()};
+    }
 }
 
 RaftDbStateMachine::OwnerReadResult RaftDbStateMachine::getOwnerState(

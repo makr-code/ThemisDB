@@ -18,6 +18,7 @@
 #include <memory>
 #include <mutex>
 #include <random>
+#include <optional>
 #include <string>
 #include <vector>
 #include "sharding/raft_log.h"
@@ -63,6 +64,19 @@ struct RaftConfig {
     std::vector<std::string> cluster_members;   ///< Current cluster member IDs.
     std::string persistence_path;                ///< Optional journal file path; empty selects volatile mode.
                                                     ///< A configured corrupt or unavailable journal rejects initialization.
+    /**
+     * @brief Expected SHA-256 identity of a prevalidated genesis statement.
+     * @note This pins journal configuration; it does not authenticate journal
+     *       contents or establish committed membership. Direct callers are
+     *       responsible for validating the statement before setting this value.
+     */
+    std::optional<std::string> journal_genesis_binding;
+    /**
+     * @brief Permit creation of the first genesis record for an absent journal.
+     * @note Existing empty, unbound, corrupt, or mismatched journals are never
+     *       initialized, repaired, or migrated by this option.
+     */
+    bool allow_journal_genesis_bootstrap = false;
     uint32_t election_timeout_min_ms = 150;     ///< Lower bound for randomized election timeout.
     uint32_t election_timeout_max_ms = 300;     ///< Upper bound for randomized election timeout.
     uint32_t heartbeat_interval_ms = 50;        ///< Leader heartbeat interval.
@@ -100,10 +114,16 @@ public:
      * @throws std::runtime_error if the configured journal cannot be opened or
      *         replayed, a nonempty log or snapshot has a zero term or term above
      *         the recovered hard-state term, retained log terms regress or
-     *         conflict with the snapshot anchor, or term zero contains a vote.
+     *         conflict with the snapshot anchor, term zero contains a vote, or
+     *         the configured genesis journal binding is missing or mismatched.
+     * @throws std::invalid_argument if genesis binding is malformed, bootstrap
+     *         is requested without a binding, or a binding is used without a
+     *         durable journal path.
      * @note This input validation does not authenticate members or verify the
      *       supplied list against durable committed membership. Recovery scans
      *       the retained log after journal replay; truncated entries are excluded.
+     *       Genesis bootstrap is permitted only for an absent journal; existing
+     *       journals are never migrated or repaired.
      */
     explicit RaftState(const RaftConfig& config);
 

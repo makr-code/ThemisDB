@@ -17,12 +17,14 @@
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
+#include <openssl/evp.h>
 
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -2820,6 +2822,139 @@ TEST_F(RaftDbStateMachineTest, ManagerRejectsStateMachineForDifferentGroupBefore
     EXPECT_EQ(watermark.watermark->index, 0);
 }
 
+TEST_F(RaftDbStateMachineTest, ManagerProvesTwoPhaseCommitBatchApplyAndReceipt) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path =
+        (database_directory_ / "2pc-apply-proof.wal").string();
+    config.raft_db_state_machine_resolver =
+        [group_a = machine_](const std::string& shard_id) {
+            return shard_id == "group-a" ? group_a :
+                   std::shared_ptr<RaftDbStateMachine>{};
+        };
+    RaftShardManager manager(config);
+
+    ASSERT_TRUE(manager.initializeShard("group-a", {"node-a"}));
+    ASSERT_TRUE(manager.startShard("group-a"));
+    ASSERT_TRUE(manager.isShardLeader("group-a"));
+
+    using Operation = RaftDbStateMachine::TwoPhaseCommitBatchOperation;
+    const std::vector<Operation> operations{
+        {Operation::Type::PUT, "users", "alice",
+         R"({"email":"alice@example.test","name":"Alice"})"}};
+    const auto proof = manager.proposeAndVerifyTwoPhaseCommitBatch(
+        "group-a", "coordinator-a", "transaction-proof",
+        424242, operations);
+
+    ASSERT_TRUE(proof.applied) << proof.error;
+    ASSERT_TRUE(proof.watermark.has_value());
+    ASSERT_TRUE(proof.receipt.has_value());
+    EXPECT_GT(proof.raft_index, 0U);
+    EXPECT_GT(proof.raft_term, 0U);
+    EXPECT_EQ(proof.watermark->database_generation, "generation-a");
+    EXPECT_EQ(proof.watermark->index, proof.raft_index);
+    EXPECT_EQ(proof.watermark->term, proof.raft_term);
+    EXPECT_EQ(proof.receipt->coordinator_id, "coordinator-a");
+    EXPECT_EQ(proof.receipt->transaction_id, "transaction-proof");
+    EXPECT_EQ(proof.receipt->commit_timestamp_ns, 424242);
+    EXPECT_EQ(proof.receipt->first_index, proof.raft_index);
+    EXPECT_EQ(proof.receipt->first_term, proof.raft_term);
+
+    const auto entity = storage_->get(entityKey("users", "alice"));
+    ASSERT_TRUE(entity.has_value());
+    EXPECT_EQ(
+        std::string(entity->begin(), entity->end()),
+        R"({"email":"alice@example.test","name":"Alice"})");
+}
+
+TEST_F(RaftDbStateMachineTest, RocksDbDirectoryLockRejectsSecondWrapperInSameProcess) {
+    themis::RocksDBWrapper::Config second_config;
+    second_config.db_path = storage_->getConfig().db_path;
+    auto second_storage =
+        std::make_shared<themis::RocksDBWrapper>(second_config);
+
+    EXPECT_FALSE(second_storage->open());
+}
+
+TEST_F(RaftDbStateMachineTest, ManagerRejectsSeparateWrappersSharingDatabasePath) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+
+    themis::RocksDBWrapper::Config other_config;
+    other_config.db_path = machine_->getDatabasePath();
+    auto other_storage =
+        std::make_shared<themis::RocksDBWrapper>(other_config);
+    auto other_index =
+        std::make_shared<themis::SecondaryIndexManager>(*other_storage);
+    auto group_b_machine = std::make_shared<RaftDbStateMachine>(
+        other_storage, other_index,
+        RaftDbStateMachine::Config{"group-b", "generation-b"});
+
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path =
+        (database_directory_ / "shared-path-owner-guard.wal").string();
+    config.raft_db_state_machine_resolver =
+        [group_a = machine_, group_b_machine](const std::string& shard_id) {
+            if (shard_id == "group-a") {
+                return group_a;
+            }
+            if (shard_id == "group-b") {
+                return group_b_machine;
+            }
+            return std::shared_ptr<RaftDbStateMachine>{};
+        };
+    RaftShardManager manager(config);
+
+    ASSERT_TRUE(manager.initializeShard("group-a", {"node-a"}));
+    EXPECT_FALSE(manager.initializeShard("group-b", {"node-a"}));
+    EXPECT_EQ(manager.getRaftInstance("group-b"), nullptr);
+}
+
+TEST_F(RaftDbStateMachineTest, ManagerRejectsDatabaseGenerationReuseAcrossGroups) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+
+    themis::RocksDBWrapper::Config other_config;
+    other_config.db_path = (database_directory_ / "group-b-different-db").string();
+    auto other_storage =
+        std::make_shared<themis::RocksDBWrapper>(other_config);
+    auto other_index =
+        std::make_shared<themis::SecondaryIndexManager>(*other_storage);
+    auto group_b_machine = std::make_shared<RaftDbStateMachine>(
+        other_storage, other_index,
+        RaftDbStateMachine::Config{"group-b", "generation-a"});
+
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path =
+        (database_directory_ / "generation-owner-guard.wal").string();
+    config.raft_db_state_machine_resolver =
+        [group_a = machine_, group_b_machine](const std::string& shard_id) {
+            if (shard_id == "group-a") {
+                return group_a;
+            }
+            if (shard_id == "group-b") {
+                return group_b_machine;
+            }
+            return std::shared_ptr<RaftDbStateMachine>{};
+        };
+    RaftShardManager manager(config);
+
+    ASSERT_TRUE(manager.initializeShard("group-a", {"node-a"}));
+    EXPECT_FALSE(manager.initializeShard("group-b", {"node-a"}));
+    EXPECT_EQ(manager.getRaftInstance("group-b"), nullptr);
+}
+
 TEST_F(RaftDbStateMachineTest, ManagerRejectsSharedRocksDbWrapperAcrossGroups) {
     ASSERT_EQ(machine_->initializeEmptyDatabase().status,
               RaftDbStateMachine::Status::READY);
@@ -3785,6 +3920,271 @@ TEST_F(RaftDbStateMachineTest, DelegatedCommandPrefixesRejectOverlap) {
     EXPECT_THROW(
         (void)themisdb::sharding::RaftConsensus(config),
         std::invalid_argument);
+}
+
+// Independent encoding and real Ed25519 signing exercise the public wire
+// contract as well as the actual manager startup path.
+std::string genesisTestBytes(const RaftShardManager::GenesisManifest& manifest) {
+    std::string bytes = "THEMISDB-RAFT-GENESIS";
+    const auto put32 = [&bytes](uint32_t value) {
+        for (int shift = 24; shift >= 0; shift -= 8) {
+            bytes.push_back(static_cast<char>((value >> shift) & 255));
+        }
+    };
+    put32(manifest.version);
+    put32(static_cast<uint32_t>(manifest.group_id.size()));
+    bytes += manifest.group_id;
+    put32(static_cast<uint32_t>(manifest.voters.size()));
+    for (const auto& voter : manifest.voters) {
+        put32(static_cast<uint32_t>(voter.size()));
+        bytes += voter;
+    }
+    return bytes;
+}
+
+class GenesisSignatureTest : public ::testing::Test {
+protected:
+    using Key = std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)>;
+    using Context = std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)>;
+
+    void SetUp() override {
+        const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+        journal_directory_ = std::filesystem::temp_directory_path() /
+            ("themis_genesis_journals_" + std::to_string(nonce));
+        std::vector<uint8_t> seed(32, 0x31);
+        key_.reset(EVP_PKEY_new_raw_private_key(
+            EVP_PKEY_ED25519, nullptr, seed.data(), seed.size()));
+        ASSERT_TRUE(key_);
+        config_.enable_auto_start = false;
+        config_.replication_factor = 1;
+        config_.raft_config.raft_config.node_id = "node-a";
+        config_.genesis_signature_check.emplace();
+        auto& key = config_.genesis_signature_check->public_key;
+        key.resize(32);
+        size_t size = key.size();
+        ASSERT_EQ(EVP_PKEY_get_raw_public_key(key_.get(), key.data(), &size), 1);
+        ASSERT_EQ(size, 32u);
+        bootstrap_permissions_ =
+            std::make_shared<std::map<std::string, bool>>();
+        (*bootstrap_permissions_)["node-a"] = true;
+        (*bootstrap_permissions_)["node-b"] = true;
+        config_.genesis_signature_check->consume_genesis_bootstrap_permission =
+            [permissions = bootstrap_permissions_](
+                const std::string& group_id, const std::string& node_id) {
+                const auto it = permissions->find(node_id);
+                if (group_id != "group-a" || it == permissions->end() ||
+                    !it->second) {
+                    return false;
+                }
+                it->second = false;
+                return true;
+            };
+        config_.raft_journal_path_resolver =
+            [journal_directory = journal_directory_](const std::string& group_id)
+                -> std::optional<std::string> {
+                return (journal_directory / (group_id + ".wal")).string();
+            };
+        manifest_.group_id = "group-a";
+        manifest_.voters = {"node-a", "node-b"};
+        sign();
+    }
+
+    void TearDown() override {
+        std::error_code error;
+        std::filesystem::remove_all(journal_directory_, error);
+    }
+
+    void sign() {
+        const auto bytes = genesisTestBytes(manifest_);
+        Context context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+        ASSERT_TRUE(context);
+        ASSERT_EQ(EVP_DigestSignInit(context.get(), nullptr, nullptr, nullptr,
+                                     key_.get()), 1);
+        manifest_.signature.resize(64);
+        size_t size = manifest_.signature.size();
+        ASSERT_EQ(EVP_DigestSign(
+            context.get(), manifest_.signature.data(), &size,
+            reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size()), 1);
+        ASSERT_EQ(size, 64u);
+        config_.genesis_signature_check->manifests["group-a"] = manifest_;
+    }
+
+    void rejected(const std::string& group, const std::vector<std::string>& voters) {
+        bool db_resolved = false;
+        bool peer_resolved = false;
+        config_.raft_db_state_machine_resolver = [&](const std::string&) {
+            db_resolved = true;
+            return std::shared_ptr<RaftDbStateMachine>{};
+        };
+        config_.raft_peer_config_resolver = [&](const std::string&)
+            -> std::optional<themis::sharding::ShardRPCClient::Config> {
+            peer_resolved = true;
+            return std::nullopt;
+        };
+        RaftShardManager manager(config_);
+        EXPECT_FALSE(manager.initializeShard(group, voters));
+        EXPECT_EQ(manager.getRaftInstance(group), nullptr);
+        EXPECT_FALSE(db_resolved);
+        EXPECT_FALSE(peer_resolved);
+    }
+
+    Key key_{nullptr, EVP_PKEY_free};
+    std::shared_ptr<std::map<std::string, bool>> bootstrap_permissions_;
+    RaftShardManager::Config config_;
+    RaftShardManager::GenesisManifest manifest_;
+    std::filesystem::path journal_directory_;
+};
+
+TEST_F(GenesisSignatureTest, ValidSignatureAndUnorderedCallerVoters) {
+    ASSERT_TRUE(manifest_.signingBytes());
+    EXPECT_EQ(*manifest_.signingBytes(), genesisTestBytes(manifest_));
+    RaftShardManager::GenesisManifest known;
+    known.group_id = "g";
+    known.voters = {"n"};
+    const char expected[] = "THEMISDB-RAFT-GENESIS"
+        "\x00\x00\x00\x01" "\x00\x00\x00\x01" "g"
+        "\x00\x00\x00\x01" "\x00\x00\x00\x01" "n";
+    ASSERT_TRUE(known.signingBytes());
+    EXPECT_EQ(*known.signingBytes(), std::string(expected, sizeof(expected) - 1));
+    {
+        RaftShardManager manager(config_);
+        EXPECT_TRUE(manager.initializeShard("group-a", {"node-b", "node-a"}));
+        EXPECT_NE(manager.getRaftInstance("group-a"), nullptr);
+    }
+    EXPECT_FALSE(bootstrap_permissions_->at("node-a"));
+
+    RaftShardManager recovered(config_);
+    EXPECT_TRUE(recovered.initializeShard("group-a", {"node-a", "node-b"}));
+    EXPECT_NE(recovered.getRaftInstance("group-a"), nullptr);
+}
+
+TEST_F(GenesisSignatureTest, EachVoterConsumesIndependentJournalPermission) {
+    auto peer_config = config_;
+    peer_config.raft_config.raft_config.node_id = "node-b";
+    peer_config.raft_journal_path_resolver =
+        [journal_directory = journal_directory_](const std::string& group_id)
+            -> std::optional<std::string> {
+            return (journal_directory / (group_id + "-node-b.wal")).string();
+        };
+    RaftShardManager peer(peer_config);
+    EXPECT_TRUE(peer.initializeShard("group-a", {"node-a", "node-b"}));
+    EXPECT_TRUE(peer.getRaftInstance("group-a") != nullptr);
+    EXPECT_FALSE(bootstrap_permissions_->at("node-b"));
+    EXPECT_TRUE(bootstrap_permissions_->at("node-a"));
+}
+
+TEST_F(GenesisSignatureTest, ConsumedPermissionCannotRebootstrapAfterJournalLoss) {
+    {
+        RaftShardManager manager(config_);
+        ASSERT_TRUE(manager.initializeShard("group-a", {"node-a", "node-b"}));
+    }
+
+    ASSERT_FALSE(bootstrap_permissions_->at("node-a"));
+    const auto journal_path = journal_directory_ / "group-a.wal";
+    ASSERT_TRUE(std::filesystem::exists(journal_path));
+    ASSERT_TRUE(std::filesystem::remove(journal_path));
+
+    RaftShardManager restarted(config_);
+    EXPECT_FALSE(restarted.initializeShard("group-a", {"node-a", "node-b"}));
+    EXPECT_EQ(restarted.getRaftInstance("group-a"), nullptr);
+}
+
+TEST_F(GenesisSignatureTest, FailedStartupRequiresExternalReauthorization) {
+    config_.raft_db_state_machine_resolver = [](const std::string&) {
+        return std::shared_ptr<RaftDbStateMachine>{};
+    };
+    {
+        RaftShardManager manager(config_);
+        EXPECT_FALSE(manager.initializeShard("group-a", {"node-a", "node-b"}));
+        EXPECT_EQ(manager.getRaftInstance("group-a"), nullptr);
+    }
+
+    EXPECT_FALSE(bootstrap_permissions_->at("node-a"));
+    EXPECT_FALSE(std::filesystem::exists(journal_directory_ / "group-a.wal"));
+
+    config_.raft_db_state_machine_resolver = {};
+    {
+        RaftShardManager retry(config_);
+        EXPECT_FALSE(retry.initializeShard("group-a", {"node-a", "node-b"}));
+        EXPECT_EQ(retry.getRaftInstance("group-a"), nullptr);
+    }
+
+    (*bootstrap_permissions_)["node-a"] = true;
+    RaftShardManager reauthorized(config_);
+    EXPECT_TRUE(reauthorized.initializeShard("group-a", {"node-a", "node-b"}));
+    EXPECT_NE(reauthorized.getRaftInstance("group-a"), nullptr);
+}
+
+TEST_F(GenesisSignatureTest, RequiresPerGroupJournalResolver) {
+    config_.raft_journal_path_resolver = {};
+    RaftShardManager manager(config_);
+    EXPECT_FALSE(manager.initializeShard("group-a", {"node-a", "node-b"}));
+    EXPECT_EQ(manager.getRaftInstance("group-a"), nullptr);
+}
+
+TEST_F(GenesisSignatureTest, RequiresOneShotPermissionForAbsentJournal) {
+    config_.genesis_signature_check
+        ->consume_genesis_bootstrap_permission = {};
+    RaftShardManager manager(config_);
+    EXPECT_FALSE(manager.initializeShard("group-a", {"node-a", "node-b"}));
+    EXPECT_EQ(manager.getRaftInstance("group-a"), nullptr);
+}
+
+TEST_F(GenesisSignatureTest, RejectsMissingChangedOrWrongKey) {
+    config_.genesis_signature_check->manifests.clear();
+    rejected("group-a", {"node-a", "node-b"});
+    sign();
+    rejected("group-b", {"node-a", "node-b"});
+    rejected("group-a", {"node-a", "node-c"});
+    std::vector<uint8_t> other_seed(32, 0x32);
+    Key other(EVP_PKEY_new_raw_private_key(
+        EVP_PKEY_ED25519, nullptr, other_seed.data(), other_seed.size()),
+        EVP_PKEY_free);
+    ASSERT_TRUE(other);
+    const auto original_key = config_.genesis_signature_check->public_key;
+    size_t size = 32;
+    ASSERT_EQ(EVP_PKEY_get_raw_public_key(
+        other.get(), config_.genesis_signature_check->public_key.data(), &size), 1);
+    rejected("group-a", {"node-a", "node-b"});
+    config_.genesis_signature_check->public_key = original_key;
+    config_.genesis_signature_check->manifests["group-a"].signature[0] ^= 1;
+    rejected("group-a", {"node-a", "node-b"});
+    config_.genesis_signature_check->manifests["group-a"].signature.clear();
+    rejected("group-a", {"node-a", "node-b"});
+    config_.genesis_signature_check->public_key.clear();
+    rejected("group-a", {"node-a", "node-b"});
+}
+
+TEST_F(GenesisSignatureTest, RejectsSignedNoncanonicalAndDuplicateVoters) {
+    manifest_.voters = {"node-b", "node-a"};
+    sign();
+    EXPECT_FALSE(manifest_.signingBytes());
+    rejected("group-a", {"node-a", "node-b"});
+    manifest_.voters = {"node-a", "node-a"};
+    sign();
+    EXPECT_FALSE(manifest_.signingBytes());
+    rejected("group-a", {"node-a", "node-b"});
+    rejected("group-a", {"node-a", "node-a"});
+}
+
+TEST_F(GenesisSignatureTest, RejectsSignedWrongGroupVersionAndOversizedIds) {
+    manifest_.group_id = "group-b";
+    sign();
+    rejected("group-a", {"node-a", "node-b"});
+    manifest_.group_id = "group-a";
+    manifest_.version = 2;
+    sign();
+    rejected("group-a", {"node-a", "node-b"});
+    manifest_.version = 1;
+    manifest_.voters = {"node-a", std::string(257, 'x')};
+    sign();
+    rejected("group-a", manifest_.voters);
+    manifest_.voters = {"node-a", "node/b"};
+    sign();
+    rejected("group-a", manifest_.voters);
+    manifest_.voters.assign(257, "node-a");
+    sign();
+    rejected("group-a", manifest_.voters);
 }
 
 } // namespace

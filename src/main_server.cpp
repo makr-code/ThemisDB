@@ -1337,6 +1337,18 @@ int main(int argc, char* argv[]) {
                 if (s.contains("enable_blobdb")) {
                   db_config.enable_blobdb = s["enable_blobdb"].get<bool>();
                 }
+                if (s.contains("force_sync_on_write")) {
+                  db_config.force_sync_on_write =
+                      s["force_sync_on_write"].get<bool>();
+                }
+                if (s.contains("wal_bytes_per_sync")) {
+                  const auto& value = s["wal_bytes_per_sync"];
+                  if (!value.is_number_unsigned()) {
+                    THEMIS_ERROR("storage.wal_bytes_per_sync must be a non-negative integer");
+                    return 1;
+                  }
+                  db_config.wal_bytes_per_sync = value.get<uint64_t>();
+                }
                 if (s.contains("enable_high_parallel_tuning")) {
                   db_config.enable_high_parallel_tuning = s["enable_high_parallel_tuning"].get<bool>();
                 }
@@ -1356,6 +1368,21 @@ int main(int argc, char* argv[]) {
             // features (beta)
             if (cfg->contains("features")) {
                 // values read later into server_config
+            }
+        }
+
+        if (const auto sync_env =
+                themis::server::processEnvLookup("THEMIS_ROCKSDB_SYNC")) {
+            const std::string value = *sync_env;
+            if (value == "1" || value == "true" || value == "TRUE" ||
+                value == "yes" || value == "YES" || value == "on" || value == "ON") {
+                db_config.force_sync_on_write = true;
+            } else if (value == "0" || value == "false" || value == "FALSE" ||
+                       value == "no" || value == "NO" || value == "off" || value == "OFF") {
+                db_config.force_sync_on_write = false;
+            } else {
+                THEMIS_ERROR("THEMIS_ROCKSDB_SYNC must be 1/0, true/false, yes/no, or on/off");
+                return 1;
             }
         }
 

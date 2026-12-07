@@ -90,6 +90,15 @@ roadmap until executed host evidence exists.
     Same-process and cross-process conflicts, lock-path I/O errors and
     lock-system errors fail closed without replay or segment creation. The file
     is never truncated, renamed or unlinked.
+  - **RocksDB directory ownership (2026-12-07):** `RocksDBWrapper::open()`
+    now acquires a permanent `.themis-rocksdb.lock` lease before RocksDB column
+    family enumeration or `TransactionDB::Open()`. The lease is retained by RAII
+    for the wrapper lifetime and released on close or failed open. A same-process
+    second wrapper and cross-process child/probe pairs for the same directory
+    failed closed in direct Windows Debug regressions. The Python process
+    harness also proved lock release after graceful close and hard process
+    termination, with `.themis-rocksdb.lock` retained. Network mount and
+    filesystem-alias behavior, cluster-wide ownership and migration remain open.
   - **Ownership boundary:** this is cooperative writer fencing for one
     configured directory, not a defense against writers that bypass
     `WALStorage`. It carries no persistent logical stream identity, does not

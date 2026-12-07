@@ -106,6 +106,14 @@ compiled with the new gRPC test definition explicitly. The subsequent modular
 Windows MSVC Release build and strict CTest verified CMake registration and
 passed 62 persistence, 28 adapter, 12 DB state-machine, and 94 two-phase
 commit cases, including both registered snapshot-transport tests.
+On 2026-12-07, the Windows Debug preset configured successfully and the
+`test_raft_db_state_machine` target built successfully. The direct executable
+run passed all 88 tests from 3 suites, including the snapshot-before-suffix
+startup replay, MVCC identity-conflict rollback, and shared-RocksDB-wrapper
+ownership rejection regressions. The CMake Tools CTest wrapper could not set
+or retain an active configure preset and reported a generic build error; this
+88/88 result is direct GTest evidence, not CTest evidence or a distributed
+process-crash result.
 An earlier concurrent run failed one existing follower-ACK timing
 case; it passed five isolated repetitions and the subsequent full isolated
 run. That Windows run did not cover Linux mTLS integration or multi-process
@@ -205,12 +213,29 @@ already retained for another active group in that manager, before constructing
 the new Raft instance, watermark validation, or replay.
 `ManagerRejectsSharedRocksDbWrapperAcrossGroups` seeds a valid second-group
 watermark to verify that this rejection is the ownership guard, not a
-missing-watermark failure. This process-local pointer check does
-not detect separately opened wrappers for the same path/volume, other managers,
-or cross-process reuse; it does not satisfy Phase D ownership acceptance.
+missing-watermark failure. The manager also rejects separate wrapper objects
+with the same normalized DB path and reuse of one database generation across
+different active Raft groups. These process-local composition guards do not
+detect cross-process reuse or volume aliases outside their manager; they do
+not satisfy Phase D ownership acceptance.
+`RocksDBWrapper::open()` now acquires a permanent,
+`.themis-rocksdb.lock` file lease before listing or opening RocksDB column
+families. The RAII lease is retained for the complete wrapper lifetime and
+released on close, failed open or process death. On 2026-12-07 Windows Debug,
+the direct ownership regressions passed 4/4, including same-process second
+wrapper rejection. A separate Windows process harness proved cross-process
+second-holder rejection and lease release after both graceful close and
+hard termination. The complete `test_raft_db_state_machine` executable passed
+88/88 tests. This does not establish volume aliases, network mounts or
+cluster-wide assignment authority.
 Coordinated DB/Raft/2PC snapshot activation, crash-atomic recovery,
 multi-process recovery evidence, and RAID/Raft writes remain open; the
 `enable_raft_consensus` gate stays fail-closed.
+A source scan found no production `RaftDbStateMachine` construction or
+`TwoPhaseCommitParticipant` Apply-Callback wiring in `src/main_server.cpp`
+or normal server modules. The Raft DB resolver and Participant callback remain
+opt-in composition seams; they do not become a production bridge by source
+presence alone.
 The batch contract's additional open gates are:
 
 - [ ] Wire Participant/server COMMIT data to the batch command without changing
@@ -226,9 +251,12 @@ On 2026-12-05, Windows Release strict `RaftDbStateMachineTests` passed in
 43.23 seconds. The focused result covers local real-RocksDB apply, reopen,
 rollback, canonical retry and receipt conflicts, not the open gates above.
 The current source adds exact primary-version/tombstone persistence, replay,
-rollback and same-timestamp identity-conflict assertions; the current
-CMake-Tools build returned `-1` without output and the CMake diagnostics panel
-was empty, so these new assertions are not execution evidence.
+rollback and same-timestamp identity-conflict assertions. On 2026-12-07 the
+Windows Debug target built successfully and the direct executable passed 88/88
+tests across 3 suites, including these MVCC assertions and the ownership guards.
+This is direct GTest evidence, not CTest or distributed process-crash evidence.
+The CMake Tools CTest wrapper still could not retain an active configure preset
+and did not provide CTest evidence.
 The Linux three-process `RaftDbPeerGrpc.ThreeProcessDbApplyQuorumLossAndStartupReplay`
 source now also applies one timestamped 2PC batch and checks its primary v2
 version after replica reopen and committed-prefix replay. This source has not
@@ -279,16 +307,14 @@ Raft-derived logical counter 7 in the same physical millisecond produce the
 same packed `HLCTimestamp`. Legacy transactional MVCC APIs allocate their own
 timestamps. The additive v2 API now stages an explicit timestamp and detects
 same-key/timestamp identity conflicts in the caller transaction, and the 2PC
-batch uses it for primary history; however, the mapping is not ratified as a
-shared domain and secondary indexes have no timestamped version contract.
-The proposed contract is recorded in
-[`../../audit/ADR_2PC_MVCC_COMMIT_VERSION.md`](../../audit/ADR_2PC_MVCC_COMMIT_VERSION.md);
-it is not ratified. This partial implementation does not enable production
-Participant wiring or authorize a cutover. Do not connect a production
-consumer until maintainers ratify source identity, collision resolution, exact
-HLC conversion, transaction staging and rollback, local-clock advancement,
-primary/index timestamp parity, snapshot semantics and persisted-format
-migration. Tests must include cross-domain equal
+batch uses it for primary history; however, the secondary indexes have no
+timestamped version contract yet. The confirmed contract is recorded in
+[`../../audit/ADR_2PC_MVCC_COMMIT_VERSION.md`](../../audit/ADR_2PC_MVCC_COMMIT_VERSION.md).
+This partial implementation does not yet enable production Participant wiring
+or authorize a cutover. Before activation, implementation must complete source
+identity, collision resolution, exact HLC conversion, transaction staging and
+rollback, local-clock advancement, primary/index timestamp parity, snapshot
+semantics and persisted-format migration. Tests must include cross-domain equal
 timestamps, logical overflow, duplicate version staging, rollback, reopen, and
 primary/index snapshot visibility.
 The CrossShard coordinator persists its configured commit timestamp, the shard
@@ -1492,6 +1518,24 @@ pending deterministic parity commands and separately specified recovery. Keep
   ambiguity fail before readiness or serving. Add
   `PeerIdentityConfigTests` for missing/aliased IDs, generation mismatch,
   trust-root mismatch, key rotation, and non-empty database behavior.
+  The opt-in manager check verifies a versioned group and canonical
+  initial-voter manifest with an independently provisioned key before Raft
+  construction, then pins that signed identity in the group's first journal
+  record. It requires a per-group journal resolver and a callback that
+  atomically consumes durable external bootstrap permission per
+  `(group_id, node_id)` only when that member's journal is absent. The former
+  `bootstrap_groups` field is removed; callers must implement the durable
+  one-shot callback, with no static-list fallback.
+  Consumption occurs before the remaining manager startup steps and is not
+  refunded if a later resolver or Raft initialization fails before a journal is
+  created. Recovery requires operator review and a new authorization from the
+  external authority; automatic retry or permission recreation is forbidden.
+  Existing unbound or mismatched journals fail without migration, and loss of
+  a journal does not recreate permission in the manager. This local consistency
+  pin is not an authenticated
+  journal or anti-rollback mechanism and does not establish committed
+  membership, ownership, or cross-shard authorization.
+  Phase A and AdaLoRA blob-transfer authorization remain open.
 - [ ] **Phase B — authenticated discovery and registration.** Add signed,
   versioned candidate descriptors with bounded validity, identity, and
   endpoint data; seeds, gossip, and optional DHT remain hints. Registration
@@ -1511,6 +1555,13 @@ pending deterministic parity commands and separately specified recovery. Keep
   configurations; and prove a new node cannot vote before verified catch-up
   and committed configuration.
 - [ ] **Phase D — per-group/member shared-nothing DB and index ownership.**
+  - [~] In-process ownership guards now reject the same `RocksDBWrapper`
+    instance, the same normalized database path, and reuse of one database
+    generation across different active Raft groups. Direct Windows Debug
+    `test_raft_db_state_machine` evidence passed 3/3 focused ownership cases
+    and 88/88 tests overall on 2026-12-07. These guards do not reserve roots
+    across processes or hosts, do not bind a cluster-wide topology owner, and
+    do not establish coordinated snapshot/readiness/2PC activation.
   Compose distinct local DB/index handles and non-overlapping data roots with
   durable generation and coordinated snapshot/replay/readiness; route CRUD and
   index mutations through Raft without direct bypasses or shared writable
@@ -1542,11 +1593,12 @@ pending deterministic parity commands and separately specified recovery. Keep
   catch-up, reconfiguration, and transaction latency under injected faults.
   Parity/striping is not part of this acceptance and remains fail-closed.
 
-**Documentation/work-note gap:** Developer LLM Wiki status is 2026-11-26,
-with 8,128 sources and a delta of one unrelated change; there is no curated
-sharding page. Record this as missing coverage only: do not hand-edit generated
-`WIKI_STATUS.json` or claim wiki synchronization. A curated sharding page is
-future work after source docs stabilize.
+**Documentation/work-note gap:** The 2026-12-07 full-sync
+`WIKI_STATUS.json` reports 9,634 sources and four changed sources, including
+this roadmap; there is still no curated sharding page. Treat the absent page as
+missing coverage only: do not hand-edit generated `WIKI_STATUS.json` or claim
+curated wiki synchronization. A sharding page remains future work after source
+docs stabilize.
 
 ### Phase 1: Design / API Contract
 - [x] freeze routing/coordination/transaction contracts for current major line — `include/sharding/sharding_api_contract.h` (§1 Routing, §2 2PC Transaction, §3 WAL Durability, §4 Migration/Rebalance, §6 Threading) (Target: Q3 2026)

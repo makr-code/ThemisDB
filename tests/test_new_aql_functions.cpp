@@ -5,7 +5,12 @@
 
 #include <gtest/gtest.h>
 #include "query/functions/function_registry.h"
+#include "analytics/process_mining.h"
+#include "storage/base_entity.h"
+#include "storage/rocksdb_wrapper.h"
+#include <chrono>
 #include <memory>
+#include <filesystem>
 #include <unordered_map>
 
 using namespace themis::query::functions;
@@ -730,6 +735,52 @@ TEST_F(PmFunctionEngineTest, MiningFunctionsWithoutEngineReturnErrors) {
 }
 
 #endif // !_WIN32
+
+TEST(NewProcessMiningCompletenessTest, ExtractLogReportsMalformedAndFilteredDocuments) {
+    using FM = themis::BaseEntity::FieldMap;
+
+    const auto db_path = std::filesystem::temp_directory_path() /
+                         ("pm_completeness_" + std::to_string(
+                              std::chrono::steady_clock::now().time_since_epoch().count()));
+    themis::RocksDBWrapper::Config cfg;
+    cfg.db_path = db_path.string();
+    themis::RocksDBWrapper db(cfg);
+    ASSERT_TRUE(db.open());
+
+    themis::BaseEntity valid("evt-valid", FM{
+        {"case_id", "case-1"},
+        {"activity", "A"},
+        {"timestamp", int64_t(1000)}
+    });
+    themis::BaseEntity malformed("evt-malformed", FM{
+        {"case_id", "case-1"},
+        {"activity", "B"}
+    });
+    for (const auto& entity : {valid, malformed}) {
+        const auto blob = entity.serialize();
+        ASSERT_TRUE(db.put(
+            "events:" + entity.getPrimaryKey(),
+            {blob.begin(), blob.end()}));
+    }
+
+    themis::ProcessMining mining(db);
+    themis::EventLogConfig config;
+    config.case_id_field = "case_id";
+    config.activity_field = "activity";
+    config.timestamp_field = "timestamp";
+
+    auto [status, log] = mining.extractEventLog("events", config);
+    ASSERT_TRUE(status.ok) << status.message;
+    EXPECT_EQ(log.scanned_documents, 2u);
+    EXPECT_EQ(log.total_events, 1u);
+    EXPECT_EQ(log.skipped_documents, 1u);
+    EXPECT_EQ(log.malformed_documents, 1u);
+    EXPECT_EQ(log.filtered_documents, 0u);
+
+    db.close();
+    std::error_code ec;
+    std::filesystem::remove_all(db_path, ec);
+}
 
 // ====================================================
 // REL-09: NGRAM_MATCH totalSz size-safety (issue #5177)

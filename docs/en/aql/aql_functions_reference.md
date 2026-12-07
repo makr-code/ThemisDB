@@ -7784,6 +7784,12 @@ Extract event log from a collection for process mining
 | `collection` | `string` | ✅ | Collection name |
 | `config` | `object` | ✅ | Configuration with case_id_field, activity_field, timestamp_field |
 
+The result includes a `completeness` object with
+`scanned_documents`, `skipped_documents`, `malformed_documents`,
+`filtered_documents`, and `complete`. `complete=true` means that no document
+was skipped. A nonzero skipped count must be treated as partial extraction
+metadata, not as silent success.
+
 **Examples:**
 
 ```aql

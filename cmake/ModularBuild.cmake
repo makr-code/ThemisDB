@@ -1318,7 +1318,6 @@ set(THEMIS_LLM_SOURCES
     ../src/llm/llama_wrapper.cpp
     ../src/llm/rag_helpers.cpp
     ../src/llama_cpp/llama_cpp_plugin.cpp
-    ../src/llm/llama_lora_adapter.cpp
     ../src/llm/llama_grammar_adapter.cpp
     ../src/llm/llamacpp_inference_engine.cpp
     ../src/llm/shared_worker_pool.cpp
@@ -1624,7 +1623,6 @@ if(NOT THEMIS_ENABLE_LLM)
         ../src/llm/llama_wrapper.cpp
         ../src/llama_cpp/llama_cpp_plugin.cpp
         ../src/llm/llm_plugin_manager.cpp
-        ../src/llm/llama_lora_adapter.cpp
         ../src/llm/llama_grammar_adapter.cpp
         ../src/llm/llamacpp_inference_engine.cpp
         ../src/llm/multi_lora_manager.cpp

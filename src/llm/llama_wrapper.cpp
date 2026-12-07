@@ -75,6 +75,8 @@ public:
 
     ~ScopedRequestLoRA() {
         if (manager_ && ctx_ && !adapter_id_.empty()) {
+            // A cancelled or failed request may leave backend work in flight.
+            llama_synchronize(ctx_);
             if (!manager_->removeLoRA(adapter_id_, ctx_)) {
                 spdlog::warn("LoRA {} could not be detached after request", adapter_id_);
             }

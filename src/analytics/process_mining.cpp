@@ -491,6 +491,7 @@ std::pair<ProcessMining::Status, EventLog> ProcessMining::extractEventLog(std::s
 
     std::string prefix = std::string(collection) + ":";
     db_.scanPrefix(prefix, [&](std::string_view key, std::string_view value) -> bool {
+        ++log.scanned_documents;
         try {
             // Parse document
             /**
@@ -510,12 +511,16 @@ std::pair<ProcessMining::Status, EventLog> ProcessMining::extractEventLog(std::s
 
             auto caseId = entity.getFieldAsString(config.case_id_field);
             if (!caseId) {
+                ++log.skipped_documents;
+                ++log.malformed_documents;
                 return true; // Skip if no case ID
             }
             event.case_id = *caseId;
 
             auto activity = entity.getFieldAsString(config.activity_field);
             if (!activity) {
+                ++log.skipped_documents;
+                ++log.malformed_documents;
                 return true;
             }
             event.activity = *activity;
@@ -523,6 +528,8 @@ std::pair<ProcessMining::Status, EventLog> ProcessMining::extractEventLog(std::s
 
             auto timestamp = entity.getFieldAsInt(config.timestamp_field);
             if (!timestamp) {
+                ++log.skipped_documents;
+                ++log.malformed_documents;
                 return true;
             }
             event.timestamp_ms = *timestamp;
@@ -537,9 +544,13 @@ std::pair<ProcessMining::Status, EventLog> ProcessMining::extractEventLog(std::s
 
             // Time filter
             if (config.start_time && event.timestamp_ms < *config.start_time) {
+                ++log.skipped_documents;
+                ++log.filtered_documents;
                 return true;
             }
             if (config.end_time && event.timestamp_ms > *config.end_time) {
+                ++log.skipped_documents;
+                ++log.filtered_documents;
                 return true;
             }
 
@@ -547,12 +558,16 @@ std::pair<ProcessMining::Status, EventLog> ProcessMining::extractEventLog(std::s
             if (!config.include_activities.empty()) {
                 if (std::find(config.include_activities.begin(), config.include_activities.end(), event.activity)
                     == config.include_activities.end()) {
+                    ++log.skipped_documents;
+                    ++log.filtered_documents;
                     return true;
                 }
             }
             if (!config.exclude_activities.empty()) {
                 if (std::find(config.exclude_activities.begin(), config.exclude_activities.end(), event.activity)
                     != config.exclude_activities.end()) {
+                    ++log.skipped_documents;
+                    ++log.filtered_documents;
                     return true;
                 }
             }
@@ -570,6 +585,8 @@ std::pair<ProcessMining::Status, EventLog> ProcessMining::extractEventLog(std::s
              
         } catch (const std::exception& e) {
             // Skip malformed documents
+            ++log.skipped_documents;
+            ++log.malformed_documents;
             THEMIS_WARN("Failed to parse event document: {}", e.what());
         }
         return true;

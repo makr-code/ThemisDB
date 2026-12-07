@@ -446,6 +446,28 @@ requirement.
 conflicts using canonical path, SHA-256, base, scale and load options. It hashes
 the file under its mutex, including at model binding; the files and parent
 directories must remain immutable and trusted, and latency impact is unmeasured.
+Native context updates reject an adapter bound to a different model instance;
+rebinding to another model or generation fails while tracked contexts still use
+the old binding. Callers must detach those contexts or invalidate bindings only
+after model teardown and backend quiescence. This is not a request lifetime pin.
+While a native attachment is tracked, explicit unload (including forced unload),
+TTL/LRU/resource-aware eviction and GPU migration reject or skip that adapter.
+The regular and speculative wrapper paths and the batch method use native
+attach/detach. Explicit `removeLoRA()`, direct context operations and
+`invalidateModelBindings()` are not fenced by this protection. The batch API
+borrows its context. It cooperatively checks cancellation/deadlines between
+backend calls and attempts to synchronize and detach on normal and exception
+exits; backend decode is not preempted and a failed detach cannot be repaired
+automatically. Callers must serialize teardown and context use, including on failure. This
+partial adapter-residency guard does not own the manager, model or context and
+does not establish request-lifetime pinning.
+On 2026-12-07, an independently linked Windows Debug focused executable using
+the current manager and test objects plus existing build libraries passed all
+30 `LoRAAdapterTest` cases with `models/default.gguf`. The model-dependent
+binding case loaded two model instances and a generated compatible GGUF LoRA,
+checked wrong-model and active-rebind rejection, then detached and rebound.
+This is not a clean CMake rebuild, concurrency/lifetime qualification, or
+distributed serving evidence.
 Batch inference now copies adapter information instead of retaining a raw slot,
 but does not pin the adapter or model while inference runs. Callers must
 serialize lifecycle and context operations through backend quiescence. Safe

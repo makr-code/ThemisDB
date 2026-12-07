@@ -85,10 +85,11 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
 - [ ] **P0: Complete and prove process-mining AQL/provider integration**
   (Target: v2.5.0, proposed). `QueryEngine` constructs a query-local
   `ProcessMining`, and `LetEvaluator` forwards it with collection authorization,
-  but `ProcessMiningFunctions::registerFunctions()` only logs planned names
-  instead of registering parser-callable functions. `extractEventLog()` scans
-  collection keys and skips malformed records without exposing skip/completeness
-  counts; the `_WIN32`/stub build rejects every operation. Define the supported
+  while `registerProcessMiningFunctions()` registers the parser-callable PM
+  function classes. The separate analytics namespace `registerFunctions()` still
+  only logs names and is not the parser registry. Native and scanner-backed
+  `extractEventLog()` paths now expose scanned/skipped/malformed/filtered counts;
+  the `_WIN32`/stub build rejects every operation. Define the supported
   AQL function surface and exact input/result/partial-error types, require
   collection authorization, and preserve tenant/collection/revision scope.
   **Acceptance:** in configured core and Windows-stub builds, one real AQL
@@ -96,13 +97,27 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   discoverable and registered; malformed/missing documents produce explicit
   completeness metadata; no stub is reported as a normal implementation.
   A restart test and configured CTest result are required before closing.
-- [ ] **P0: Make ML-serving policy limits truthful and cancellable**
+  On 2026-12-07, CMake Tools could discover the module targets after activating
+  `vscode-windows-debug`; the focused `themis_query`,
+  `module_process_test_process_mining_extended_focused`, and
+  `module_process_test_process_mining_v2_focused` build attempt and the two
+  focused CTest invocations returned only a generic build error with no
+  compiler or test diagnostics. This is not build-pass or CTest-pass evidence.
+- [~] **P0: Make ML-serving policy limits truthful and cancellable**
   (Target: v2.5.0, proposed). `BoundedExecutionPolicy::queue_depth` is declared
-  but not implemented by `MLServingClient`; max-concurrency and timeout are
-  enforced, but timeout uses `std::async` and returns while the backend future
-  continues. Repeated timed-out calls can retain work and affect in-flight load
-  until the future/underlying call returns. Define queue, cancellation,
-  timeout, retry and correlation semantics across ONNX and TF Serving.
+  and is now enforced by `MLServingClient` as a bounded waiting queue.
+  Max-concurrency, queue saturation, wall-clock timeout and in-flight release
+  are implemented. Timeout uses a detached shared future and marks an optional
+  cooperative cancellation token; ONNX and TF Serving check the token where
+  their execution path exposes it. `MLServingConfig` now exposes bounded retry
+  count/backoff for retryable backend failures, requests carry a correlation ID,
+  and responses report retry count and preserve the correlation ID. Retries stay
+  on the active backend and do not provide automatic fallback after backend
+  errors. On 2026-12-07, the isolated Windows build linked
+  `module_analytics_test_analytics_bounded_execution_policy_focused`, and direct
+  execution passed all 3 `MLServingPolicyRuntime` tests (queue/saturation,
+  timeout/cancellation, retry/correlation). CMake Tools CTest wrapper still
+  returned a generic build error for the registered test name.
   **Acceptance:** tests cover saturation, queued/waiting, timeout, backend
   cancellation where available, repeated timeout, max-concurrent release,
   ONNX/TF mismatch and no automatic fallback after a backend error.
@@ -236,6 +251,12 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   The curated [Analytics Developer LLM Wiki page](../../ai_context/developer_llm_wiki/ANALYTICS.md)
   summarizes source-backed boundaries and evidence limits; it is operational
   context, not evidence that the remaining runtime integrations are complete.
+  On 2026-12-07, the LoRA AQL metrics path was changed to remove fixed sample
+  values: `LORA_STATS` uses adapter metadata and inference-audit records,
+  and unavailable latency/cache/accuracy values are returned as JSON `null`.
+  `LORA_LINEAGE` uses persisted MVCC snapshot timestamps and identifiers;
+  versions without a snapshot keep `created` as `null` instead of receiving a
+  synthetic timestamp. This source change has no CTest-pass evidence yet.
   Authoritative dataset lineage,
   model-format validation beyond the linear-regression, logistic-regression,
   decision-tree, random-forest, gradient-boosting and KNN serializers,

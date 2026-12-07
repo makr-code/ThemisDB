@@ -20221,6 +20221,18 @@ if(TARGET module_process_test_process_mining_v2_focused)
     )
 endif()
 
+if(TARGET themis_tests)
+    add_test(
+        NAME ProcessMiningCompletenessFocusedTests
+        COMMAND $<TARGET_FILE:themis_tests>
+            --gtest_filter=NewProcessMiningCompletenessTest.ExtractLogReportsMalformedAndFilteredDocuments
+    )
+    set_tests_properties(ProcessMiningCompletenessFocusedTests PROPERTIES
+        LABELS "process;mining;completeness;focused;unit"
+        TIMEOUT 60
+    )
+endif()
+
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/process/test_process_module.cpp")
     if(NOT TARGET module_process_test_process_module_focused)
     message(STATUS "Adding Process Module focused tests")

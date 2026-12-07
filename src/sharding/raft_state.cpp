@@ -42,7 +42,10 @@ RaftConfig validateInitialConfig(const RaftConfig& config) {
 }  // namespace
 
 RaftState::RaftState(const RaftConfig& config)
-    : config_(validateInitialConfig(config)), log_(config_.persistence_path) {
+    : config_(validateInitialConfig(config)),
+      log_(config_.persistence_path,
+           config_.journal_genesis_binding,
+           config_.allow_journal_genesis_bootstrap) {
     const auto [term, vote] = log_.getHardState();
     const auto last_log_index = log_.getLastLogIndex();
     const auto last_log_term = log_.getLastLogTerm();

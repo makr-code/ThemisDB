@@ -612,6 +612,130 @@ host-process run.
 
   Result: passed, 1/1 CTest test in 10.16 seconds.
 
+## Standard-profile Windows host smoke (2026-12-07)
+
+- A Debug build of `themis_server.exe` was started with
+  `--server-profile standard`, loopback host `127.0.0.1`, port `18765`, and a
+  fresh temporary data directory. The process was started without
+  `--allow-stub-hsm` or `--allow-degraded-build`.
+- `GET http://127.0.0.1:18765/health` returned HTTP 200 with
+  `status: "healthy"` and database edition/license metadata. The process held
+  the expected listener on port `18765`.
+- The server process was terminated specifically through the attached PowerShell
+  session and the port was released. This verifies one standard-profile startup
+  and health response in this Debug build; it does not verify graceful signal
+  handling, production compiler/profile packaging, configured tensor
+  publication, live source mutation, or release sign-off.
+
+## Windows Release host smoke (2026-12-07)
+
+- A focused build of `themis_server` in
+  `C:\Projects\ThemisDB\build-msvc-windows-release` completed successfully.
+- The Release binary started with `--server-profile standard`, loopback host
+  `127.0.0.1`, port `18766`, and a fresh temporary data directory. It was
+  started without `--allow-stub-hsm` or `--allow-degraded-build`.
+- `GET http://127.0.0.1:18766/health` returned HTTP 200 with
+  `status: "healthy"` and Community edition/license metadata. The listener was
+  owned by the Release server process and port `18766` was released after the
+  targeted process stop.
+- Two earlier attempts on ports `28765` and `28766` exited with Windows socket
+  bind error 10013 in this environment. They are not evidence of an application
+  protocol or database failure.
+- Startup logged a release build with gRPC build capability but inactive
+  runtime gRPC feature request, an existing audit-chain integrity warning, and
+  a provenance-store corruption warning tied to shared local state. These
+  warnings do not block the health smoke but prevent a clean production
+  startup/release claim.
+
+## Windows Release configured tensor-publisher smoke (2026-12-07)
+
+- The focused Windows Release `themis_server` binary started against the
+  existing `server-e2e.json` configuration and
+  `adapter-db-e2e2` data directory. The configuration enabled
+  `tensor_fragment_rpc` with mTLS and
+  `tensor_projection_publisher` for `tenant-live`.
+- Startup logged publication of
+  `tspj1-5c75fcc53e276ff8345f939897be4306b4a99345745de291d5f86e7421e9e161`
+  for `tenant-live` on `shard-live`, before the `gRPC ShardService` listener
+  started. The mTLS listener then reported
+  `127.0.0.1:61923` and remained reachable.
+- The HTTP listener at `127.0.0.1:18767` returned `/health` HTTP 200 while the
+  tensor host was running.
+- A descriptor-set-based Python gRPC client authenticated with the fixture CA,
+  client certificate, and client key. `ListTensorArtifacts` returned entries
+  for `tenant-live`, and a direct `FetchTensorFragment` request for the live
+  startup artifact returned 129 bytes with SHA-256
+  `cbcdcd2dfec08ac3a537c58d569dd7faeee954273be0b3082cbb742c1fe643e6`.
+- The host process was targeted and stopped; TCP checks confirmed ports `61923`
+  and `18767` were released.
+- This proves configured Release startup, startup publication, mTLS catalog
+  discovery, and payload fetch with the persisted adapter DB. It does not prove
+  live source mutation during startup, multi-node replication, power-loss
+  durability, or release sign-off.
+
+## RocksDB host durability configuration (2026-12-07)
+
+- `src/main_server.cpp` now maps `storage.force_sync_on_write` and
+  `storage.wal_bytes_per_sync` into `RocksDBWrapper::Config`.
+- `THEMIS_ROCKSDB_SYNC=1|0` now overrides the host database sync setting.
+  Invalid environment values fail startup with an explicit configuration error.
+- `RocksDBWrapper` now reports the effective per-write sync state instead of
+  always warning that sync is disabled before applying `force_sync_on_write`.
+- A focused Windows test
+  `ShardArtifactFragmentStoreTest.ForceSyncOnWriteRequestsWalFsync` passed 1/1.
+- Registered `ShardTransferStoreTests` CTest passed 1/1 in 9.06 seconds with
+  the complete shard-artifact store suite.
+- Build targets `test_shard_transfer_store` and `themis_server` passed in the
+  Windows Debug CMake build.
+- This proves effective configuration and WAL sync-ticker activity under a
+  process test. It does not prove storage-media power-loss behavior, hardware
+  fsync semantics, or that every host write path uses the wrapper options.
+- This verifies a Windows Release standard-profile health response only. It
+  does not verify TensorProjectionPublisher publication, live source mutation,
+  gRPC/Tensor transport, TLS, graceful signal handling, power-loss durability,
+  sustained load, or release sign-off.
+
+## Sync-enabled Windows Release tensor host (2026-12-07)
+
+- The rebuilt Windows Release `themis_server` was started with
+  `THEMIS_ROCKSDB_SYNC=1`, the configured tensor mTLS publisher, and the
+  persisted `adapter-db-e2e2`.
+- The startup log reported
+  `[DURABILITY] write_options_->sync=true` for the main database before
+  publication, then recorded startup publication of
+  `tspj1-5c75fcc53e276ff8345f939897be4306b4a99345745de291d5f86e7421e9e161`.
+- The mTLS ShardRPC listener on `127.0.0.1:61923`, the HTTP health listener on
+  `127.0.0.1:18768`, and `/health` HTTP 200 were all verified.
+- The mTLS fetch returned 129 bytes with SHA-256
+  `cbcdcd2dfec08ac3a537c58d569dd7faeee954273be0b3082cbb742c1fe643e6`.
+- Targeted process stop released both listener ports.
+- Separate cache wrapper instances (`.test-artifacts/themis_admin_cache` and
+  the async-jobs cache) independently reported `sync=false`. This run proves
+  the main database and tensor publication path applied the environment override;
+  it does not claim that every internal cache DB also inherited it.
+- This remains process/runtime evidence, not a hardware power-loss or media
+  durability test.
+
+## Three-node Raft leader-crash recovery (2026-12-07)
+
+The Linux gRPC executable in the complete mirror
+`/mnt/f/themis-e2e-tensor-20261205` ran
+`RaftPeerGrpc.LeaderProcessCrashAndRestartPreservesJournalCommit`
+with `--gtest_repeat=3`.
+
+- Result: 3/3 passed.
+- The 3-node fixture replicated a committed Raft prefix to both followers,
+  SIGKILL-terminated the leader, elected a follower, and verified that the
+  elected term and commit index advanced without losing the committed prefix.
+- Restarting the old leader preserved its durable term and committed index and
+  restored the mTLS Raft peer endpoint.
+- This test was manually executed from the complete mirror executable.
+  CMake regeneration and CTest execution of the newly registered
+  `RaftLeaderCrashRecoveryTests` target remain open.
+- This proves 3-node Raft transport/crash recovery, not distributed-tensor
+  manifest replication, real production topology, storage-media power loss,
+  or release sign-off.
+
 ## Post-commit process-exit recovery (2026-12-07)
 
 The Linux-only `TensorFragmentProcessRecoveryTests` registration selects

@@ -888,7 +888,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/release-docker-image.yml
 - Kategorie: build_test_ci
-- Hash: `49b02a18e277dfab`
+- Hash: `3965e4b9d01123ac`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-evidence-chain.yml

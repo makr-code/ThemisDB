@@ -14,6 +14,8 @@
 #include <utility>
 #include <vector>
 
+#include "storage/rocksdb_wrapper.h"
+
 namespace themis {
 class RocksDBWrapper;
 class SecondaryIndexManager;
@@ -103,6 +105,24 @@ public:
         [[nodiscard]] bool successful() const noexcept;
     };
 
+    /** @brief Persisted 2PC batch apply receipt. */
+    struct TwoPhaseCommitReceipt {
+        std::string coordinator_id;
+        std::string transaction_id;
+        int64_t commit_timestamp_ns = 0;
+        std::string payload_sha256;
+        uint64_t first_index = 0;
+        uint64_t first_term = 0;
+    };
+
+    /** @brief Receipt read result from the same database snapshot as the watermark. */
+    struct TwoPhaseCommitReceiptReadResult {
+        Status status = Status::REJECTED;
+        std::optional<TwoPhaseCommitReceipt> receipt;
+        std::optional<AppliedWatermark> watermark;
+        std::string error;
+    };
+
     /** @brief Mandatory scope for a local owner projection. */
     struct OwnerKey {
         std::string tenant_id; ///< Nonempty UTF-8 identity, at most 256 bytes.
@@ -162,6 +182,26 @@ public:
      */
     [[nodiscard]] const std::string& getShardId() const noexcept {
         return config_.shard_id;
+    }
+
+    /**
+     * @brief Read the database generation configured for this Raft group.
+     * @return Stable generation identity persisted with the DB watermark.
+     * @note The generation identifies this database generation; it does not
+     *       by itself prove a cluster-unique ownership grant.
+     */
+    [[nodiscard]] const std::string& getDatabaseGeneration() const noexcept {
+        return config_.database_generation;
+    }
+
+    /**
+     * @brief Read the configured local RocksDB data-root path.
+     * @return The wrapper's configured primary DB path.
+     * @note This is an ownership precondition for manager composition, not a
+     *       substitute for process-/host-wide reservation or cross-process fencing.
+     */
+    [[nodiscard]] const std::string& getDatabasePath() const noexcept {
+        return storage_->getConfig().db_path;
     }
 
     /**
@@ -232,6 +272,18 @@ public:
      *         unreadable persisted state.
      */
     [[nodiscard]] Result getAppliedWatermark() const;
+
+    /**
+     * @brief Read the persisted receipt for one 2PC batch.
+     * @param coordinator_id Stable coordinator identity used at first apply.
+     * @param transaction_id Stable transaction identity.
+     * @return Receipt and watermark from one durable database snapshot.
+     * @throws std::invalid_argument if either identity is invalid.
+     * @note Absence is returned as REJECTED. No local/current-state fallback is used.
+     */
+    [[nodiscard]] TwoPhaseCommitReceiptReadResult
+    getTwoPhaseCommitReceipt(std::string_view coordinator_id,
+                             std::string_view transaction_id) const;
 
     /**
      * @brief Read a local owner projection and DB watermark from one snapshot.

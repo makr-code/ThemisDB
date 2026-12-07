@@ -73,6 +73,10 @@ struct EventLog {
     size_t unique_activities = 0;
     size_t unique_cases = 0;
     size_t unique_variants = 0;
+    size_t scanned_documents = 0;
+    size_t skipped_documents = 0;
+    size_t malformed_documents = 0;
+    size_t filtered_documents = 0;
     
     // Aktivitäts-Mapping
     std::map<std::string, int> activity_to_id;

@@ -366,20 +366,42 @@ EventLog buildEventLogFromScanner(const FunctionContext& ctx,
     std::unordered_map<std::string, std::vector<ProcessEvent>> events_by_case;
 
     const auto docs = ctx.scanCollection(collection, [&](const json& doc) {
+        ++log.scanned_documents;
         const auto case_id_it = doc.find(config.case_id_field);
         const auto activity_it = doc.find(config.activity_field);
         const auto ts_it = doc.find(config.timestamp_field);
         if (case_id_it == doc.end() || !case_id_it->is_string() ||
             activity_it == doc.end() || !activity_it->is_string() ||
             ts_it == doc.end() || !ts_it->is_number_integer()) {
+            ++log.skipped_documents;
+            ++log.malformed_documents;
             return false;
         }
 
         const auto timestamp = ts_it->get<int64_t>();
         if (config.start_time && timestamp < *config.start_time) {
+            ++log.skipped_documents;
+            ++log.filtered_documents;
             return false;
         }
         if (config.end_time && timestamp > *config.end_time) {
+            ++log.skipped_documents;
+            ++log.filtered_documents;
+            return false;
+        }
+        const std::string activity = activity_it->get<std::string>();
+        if (!config.include_activities.empty() &&
+            std::find(config.include_activities.begin(), config.include_activities.end(), activity) ==
+                config.include_activities.end()) {
+            ++log.skipped_documents;
+            ++log.filtered_documents;
+            return false;
+        }
+        if (!config.exclude_activities.empty() &&
+            std::find(config.exclude_activities.begin(), config.exclude_activities.end(), activity) !=
+                config.exclude_activities.end()) {
+            ++log.skipped_documents;
+            ++log.filtered_documents;
             return false;
         }
         return true;
@@ -1154,6 +1176,13 @@ json PmExtractLogFunction::execute(
     result["unique_variants"]  = log.unique_variants;
     result["min_timestamp"]    = log.min_timestamp;
     result["max_timestamp"]    = log.max_timestamp;
+    result["completeness"] = {
+        {"scanned_documents", log.scanned_documents},
+        {"skipped_documents", log.skipped_documents},
+        {"malformed_documents", log.malformed_documents},
+        {"filtered_documents", log.filtered_documents},
+        {"complete", log.skipped_documents == 0}
+    };
 
     json traces_arr = json::array();
     for (const auto& trace : log.traces) {

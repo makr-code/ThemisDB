@@ -2,11 +2,11 @@
 Author: "ThemisDB Contributors"
 Created: "2026-12-07"
 Last Updated: "2026-12-07"
-Status: review
+Status: confirmed
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
-Human_Review: false
+Human_Review: true
 Human_Author: "ThemisDB Contributors"
 ---
 
@@ -16,12 +16,12 @@ Human_Author: "ThemisDB Contributors"
 
 ## Status and scope
 
-**Status: proposal under review; production contract not ratified.** The
-additive MVCC-v2 primitive and primary-version 2PC batch slice are partial
-implementation evidence, not acceptance of this contract or production
-readiness. Until maintainer review and ratification, no
-Participant-to-Raft-to-MVCC apply bridge or timestamp-bounded read may be
-enabled.
+**Status: confirmed; production contract ratified.** The additive MVCC-v2
+primitive and primary-version 2PC batch slice are partial implementation
+evidence, not by themselves completion of production readiness. Ratification
+of this contract authorizes implementation and integration work for the
+Participant-to-Raft-to-MVCC apply bridge and timestamp-bounded reads only after
+all required implementation, migration, and validation gates below pass.
 
 The scope is the contract required to apply an authoritative 2PC COMMIT
 timestamp through Raft to primary MVCC versions and secondary-index mutations.
