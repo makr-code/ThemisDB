@@ -237,15 +237,35 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
         self.assertNotIn("devdb-llm-models", compose)
 
     def test_gemma4_launcher_validates_local_gguf_without_downloading(self) -> None:
-        launcher = (REPO_ROOT / "scripts" / "start-devdb-gemma4.ps1").read_text(
-            encoding="utf-8"
-        )
+        launcher_path = REPO_ROOT / "scripts" / "start-devdb-gemma4.ps1"
+        if not launcher_path.is_file():
+            self.skipTest(
+                "Optional Gemma 4 development launcher is absent from the selected release source"
+            )
+        launcher = launcher_path.read_text(encoding="utf-8")
         self.assertIn("ollama show --modelfile $ModelTag", launcher)
         self.assertIn('$header -ne "GGUF"', launcher)
         self.assertIn("docker cp", launcher)
         self.assertIn("sha256sum /models/gemma4.gguf", launcher)
         self.assertIn("THEMIS_DEVDB_GEMMA4_MODEL_VOLUME", launcher)
         self.assertNotIn("ollama pull", launcher)
+
+    def test_gemma4_launcher_check_accepts_older_release_source(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(Path(__file__).resolve()),
+                    "DockerRuntimePackageRegressionTests."
+                    "test_gemma4_launcher_validates_local_gguf_without_downloading",
+                ],
+                env={**os.environ, "THEMIS_SOURCE_ROOT": temporary},
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("skipped", result.stderr.lower())
 
     def test_documentation_payload_sources_are_in_build_context(self) -> None:
         rules = [
