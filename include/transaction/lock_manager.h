@@ -271,6 +271,7 @@ private:
         TransactionId txn_id;
         LockType      type;
         bool          granted{false};
+        bool          cancelled{false};
         /**
          * @brief Guards the per-waiter `granted` flag and condition-variable wakeups.
          * @note Used only by the waiter thread and the lock manager when granting or
@@ -320,6 +321,16 @@ private:
      * @param[in] key Input parameter.
      */
     void checkEscalation(TransactionId txn_id, const std::string& key);
+
+    /**
+     * @brief Cancel queued requests owned by a released transaction.
+     * @param[in] txn_id Transaction whose pending requests must be invalidated.
+     * @param[in] key Optional key restriction; nullptr cancels requests on every key.
+     * @note `mutex_` must be held. Each waiter is notified after its cancelled
+     *       state is published, preventing a released transaction from being
+     *       granted a replacement lock by `processWaiters()`.
+     */
+    void cancelWaitersLocked(TransactionId txn_id, const std::string* key = nullptr);
 
     mutable std::mutex mutex_;
 

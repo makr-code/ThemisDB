@@ -1805,6 +1805,19 @@ TEST_F(DistributedTxnManagerTest, DTM1_RemoteParticipantWithoutTransportsIsRejec
         std::invalid_argument);
 }
 
+TEST_F(DistributedTxnManagerTest, DTM1_Phase1BridgeWithoutPhase2FailsAtConstruction) {
+    DistributedTxnManagerConfig cfg;
+    cfg.phase1_rpc_fn = [](
+        const std::string&, const std::string&,
+        const std::set<std::string>&) {
+        return true;
+    };
+
+    EXPECT_THROW(
+        (void)DistributedTransactionManager("incomplete-bridge", cfg),
+        std::invalid_argument);
+}
+
 TEST_F(DistributedTxnManagerTest, DTM1_RemoteParticipantWithoutEndpointIsRejected) {
     Participant remote;
     remote.node_id = "remote-node-without-endpoint";

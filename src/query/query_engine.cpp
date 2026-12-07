@@ -474,7 +474,9 @@ QueryEngine::executeAndKeys(const ConjunctiveQuery& q) const {
 		);
 	}
 	// QE-2: enforce collection-level access control before any I/O
-	if (collection_access_checker_ && !collection_access_checker_(q.table, collection_access_caller_id_)) {
+	const auto access_config = snapshotCollectionAccessConfig();
+	if (access_config.checker &&
+		!access_config.checker(q.table, access_config.caller_id)) {
 		return Err<std::vector<std::string>>(
 			errors::ErrorCode::ERR_QUERY_ACCESS_DENIED,
 			"Access denied for collection: " + q.table
@@ -999,7 +1001,9 @@ QueryEngine::executeAndEntities(const ConjunctiveQuery& q) const {
 	}
 
 	// QE-2: enforce collection-level access control before any I/O
-	if (collection_access_checker_ && !collection_access_checker_(q.table, collection_access_caller_id_)) {
+	const auto access_config = snapshotCollectionAccessConfig();
+	if (access_config.checker &&
+		!access_config.checker(q.table, access_config.caller_id)) {
 		return Err<std::vector<BaseEntity>>(
 			errors::ErrorCode::ERR_QUERY_ACCESS_DENIED,
 			"Access denied for collection: " + q.table
@@ -1169,8 +1173,9 @@ QueryEngine::executeAndKeys(
 			errors::ErrorCode::ERR_QUERY_INVALID_INPUT,
 			"Table name cannot be empty");
 	}
-	if (collection_access_checker_ &&
-		!collection_access_checker_(q.table, collection_access_caller_id_)) {
+	const auto access_config = snapshotCollectionAccessConfig();
+	if (access_config.checker &&
+		!access_config.checker(q.table, access_config.caller_id)) {
 		return Err<std::vector<std::string>>(
 			errors::ErrorCode::ERR_QUERY_ACCESS_DENIED,
 			"Access denied for collection: " + q.table);
@@ -1290,8 +1295,9 @@ QueryEngine::executeAndEntities(
 					errors::ErrorCode::ERR_QUERY_INVALID_INPUT,
 					"Table name cannot be empty");
 			}
-			if (collection_access_checker_ &&
-				!collection_access_checker_(q.table, collection_access_caller_id_)) {
+			const auto access_config = snapshotCollectionAccessConfig();
+			if (access_config.checker &&
+				!access_config.checker(q.table, access_config.caller_id)) {
 				return Err<std::vector<BaseEntity>>(
 					errors::ErrorCode::ERR_QUERY_ACCESS_DENIED,
 					"Access denied for collection: " + q.table);
@@ -1408,7 +1414,9 @@ QueryEngine::executeOrKeys(const DisjunctiveQuery& q) const {
 		);
 	}
 	// QE-2: enforce collection-level access control before any I/O
-	if (collection_access_checker_ && !collection_access_checker_(q.table, collection_access_caller_id_)) {
+	const auto access_config = snapshotCollectionAccessConfig();
+	if (access_config.checker &&
+		!access_config.checker(q.table, access_config.caller_id)) {
 		return Err<std::vector<std::string>>(
 			ErrorCode::ERR_QUERY_ACCESS_DENIED,
 			"Access denied for collection: " + q.table
@@ -1497,7 +1505,9 @@ QueryEngine::executeOrKeysWithFallback(const DisjunctiveQuery& q, bool optimize)
 		return Err<std::vector<std::string>>(errors::ErrorCode::ERR_QUERY_INVALID_INPUT, "executeOrKeysWithFallback: keine Disjunkte");
 	}
 	// QE-2: enforce collection-level access control before any I/O
-	if (collection_access_checker_ && !collection_access_checker_(q.table, collection_access_caller_id_)) {
+	const auto access_config = snapshotCollectionAccessConfig();
+	if (access_config.checker &&
+		!access_config.checker(q.table, access_config.caller_id)) {
 		return Err<std::vector<std::string>>(
 			errors::ErrorCode::ERR_QUERY_ACCESS_DENIED,
 			"Access denied for collection: " + q.table
@@ -1766,7 +1776,9 @@ QueryEngine::executeAndKeysSequential(const std::string& table,
 			"executeAndKeysSequential: no predicates provided");
 	}
 	// QE-2: enforce collection-level access control before any I/O
-	if (collection_access_checker_ && !collection_access_checker_(table, collection_access_caller_id_)) {
+	const auto access_config = snapshotCollectionAccessConfig();
+	if (access_config.checker &&
+		!access_config.checker(table, access_config.caller_id)) {
 		return Err<std::vector<std::string>>(
 			ErrorCode::ERR_QUERY_ACCESS_DENIED,
 			"Access denied for collection: " + table
@@ -1876,8 +1888,9 @@ QueryEngine::executeAndKeysSequential(
 			errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
 			"executeAndKeysSequential: no predicates provided");
 	}
-	if (collection_access_checker_ &&
-		!collection_access_checker_(table, collection_access_caller_id_)) {
+	const auto access_config = snapshotCollectionAccessConfig();
+	if (access_config.checker &&
+		!access_config.checker(table, access_config.caller_id)) {
 		return Err<std::vector<std::string>>(
 			errors::ErrorCode::ERR_QUERY_ACCESS_DENIED,
 			"Access denied for collection: " + table);
@@ -3842,7 +3855,9 @@ QueryEngine::executeAndKeysWithFallbackImpl_(
 	span.setAttribute("query.eq_count", static_cast<int64_t>(q.predicates.size()));
 	span.setAttribute("query.range_count", static_cast<int64_t>(q.rangePredicates.size()));
 	// QE-2: enforce collection-level access control before any I/O
-	if (collection_access_checker_ && !collection_access_checker_(q.table, collection_access_caller_id_)) {
+	const auto access_config = snapshotCollectionAccessConfig();
+	if (access_config.checker &&
+		!access_config.checker(q.table, access_config.caller_id)) {
 		return Err<std::vector<std::string>>(
 			errors::ErrorCode::ERR_QUERY_ACCESS_DENIED,
 			"Access denied for collection: " + q.table
@@ -4292,8 +4307,13 @@ QueryEngine::executeAndKeysRangeAware_(
 	// sort equality predicates by ascending selectivity (most selective first)
 	// so that early intersection cuts down the candidate set as fast as possible.
 	std::vector<PredicateEq> ordered_predicates = q.predicates;
-	if (stats_collector_ && !ordered_predicates.empty()) {
-		auto stats_result = stats_collector_->getStats(q.table);
+	StatisticsCollector* stats_collector = nullptr;
+	{
+		std::lock_guard<std::mutex> lock(config_mutex_);
+		stats_collector = stats_collector_;
+	}
+	if (stats_collector && !ordered_predicates.empty()) {
+		auto stats_result = stats_collector->getStats(q.table);
 		if (stats_result.ok) {
 			const auto& tbl_stats = stats_result.value;
 			std::stable_sort(ordered_predicates.begin(), ordered_predicates.end(),
@@ -4923,11 +4943,9 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 
 	std::function<bool(const std::string&, const std::string&)> access_checker;
 	std::string access_caller_id;
-	{
-		std::lock_guard<std::mutex> lock(config_mutex_);
-		access_checker = collection_access_checker_;
-		access_caller_id = collection_access_caller_id_;
-	}
+	const auto access_config = snapshotCollectionAccessConfig();
+	access_checker = access_config.checker;
+	access_caller_id = access_config.caller_id;
 	const auto configureLetEvaluator = [&](query::LetEvaluator& evaluator) {
 		if (secIdx_) {
 			evaluator.setSecondaryIndexManager(secIdx_);
@@ -6270,8 +6288,9 @@ QueryEngine::executeGeneralTraversal(
 		const auto slashPos = current.vertex.find('/');
 		const std::string table = slashPos == std::string::npos
 			? "vertices" : current.vertex.substr(0, slashPos);
-		if (collection_access_checker_ &&
-		    !collection_access_checker_(table, collection_access_caller_id_)) {
+		const auto access_config = snapshotCollectionAccessConfig();
+		if (access_config.checker &&
+		    !access_config.checker(table, access_config.caller_id)) {
 			return Err<std::vector<TraversalResult>>(
 				errors::ErrorCode::ERR_QUERY_ACCESS_DENIED,
 				"Access denied for collection: " + table);
@@ -6682,7 +6701,9 @@ QueryEngine::executeVectorGeoQuery(const VectorGeoQuery& q) const {
 	span.setAttribute("query.k", static_cast<int64_t>(q.k));
 
 	// QE-2: enforce collection-level access control before any I/O
-	if (collection_access_checker_ && !collection_access_checker_(q.table, collection_access_caller_id_)) {
+	const auto access_config = snapshotCollectionAccessConfig();
+	if (access_config.checker &&
+		!access_config.checker(q.table, access_config.caller_id)) {
 		return Err<std::vector<VectorGeoResult>>(
 			errors::ErrorCode::ERR_QUERY_ACCESS_DENIED,
 			"Access denied for collection: " + q.table
@@ -7282,7 +7303,9 @@ QueryEngine::executeContentGeoQuery(const ContentGeoQuery& q) const {
 	span.setAttribute("query.fulltext", q.fulltext_query);
 
 	// QE-2: enforce collection-level access control before any I/O
-	if (collection_access_checker_ && !collection_access_checker_(q.table, collection_access_caller_id_)) {
+	const auto access_config = snapshotCollectionAccessConfig();
+	if (access_config.checker &&
+		!access_config.checker(q.table, access_config.caller_id)) {
 		return Err<std::vector<ContentGeoResult>>(
 			errors::ErrorCode::ERR_QUERY_ACCESS_DENIED,
 			"Access denied for collection: " + q.table
@@ -7334,8 +7357,9 @@ QueryEngine::executeContentGeoQuery(const ContentGeoQuery& q) const {
 		// [WAVE3B-FIX: blocking_no_timeout — query_engine.cpp inline tg.wait()]
 		// Replace inline tg.wait() (advisory post-fact) with tbbWaitWithTimeout()
 		// so stalled content-geo morsels are cancelled within the query timeout.
-		tbbWaitWithTimeout(tg, audit_logger_,
-		                   query_timeout_ms_,
+		const auto audit_config = snapshotAuditConfig();
+		tbbWaitWithTimeout(tg, audit_config.audit_logger,
+		                   audit_config.query_timeout_ms,
 		                   "content_geo_spatial_filter");
 		for(auto &b : buckets){ results.insert(results.end(), std::make_move_iterator(b.begin()), std::make_move_iterator(b.end())); }
 		child2.setAttribute("spatial_results", static_cast<int64_t>(results.size())); child2.setStatus(true);

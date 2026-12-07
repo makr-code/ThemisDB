@@ -254,6 +254,7 @@ GlobalTxnOutcome GlobalTransactionManager::commit(const std::string& txn_id) {
 
     bool all_prepared = false;
     int64_t commit_ts = 0;
+    GlobalTxnRecord prepare_snapshot;
 
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -298,9 +299,23 @@ GlobalTxnOutcome GlobalTransactionManager::commit(const std::string& txn_id) {
         rec.lifecycle_in_flight = true;
         owner.record = &rec;
         rec.abort_phase2_needed = true;
-        rec.state    = GlobalTxnState::PREPARING;
-        all_prepared = runPhase1(rec);
+        rec.state = GlobalTxnState::PREPARING;
+        prepare_snapshot = rec;
+    }
 
+    // Phase-1 participant callbacks may perform storage or network I/O and
+    // must not hold the coordinator's admission/state mutex while doing so.
+    all_prepared = runPhase1(prepare_snapshot);
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto& rec = transactions_.at(txn_id);
+        for (auto& [region_id, snapshot_region] : prepare_snapshot.region_records) {
+            if (auto it = rec.region_records.find(region_id);
+                it != rec.region_records.end()) {
+                it->second.voted = snapshot_region.voted;
+            }
+        }
         rec.state = all_prepared
             ? GlobalTxnState::COMMIT_DECIDED
             : GlobalTxnState::ABORT_DECIDED;
@@ -795,7 +810,7 @@ nlohmann::json GlobalTransactionManager::getStatistics() const {
 }
 
 /**
- * @brief ───────────────────────────────────────────────────────────────────────────── Internal helpers (may be called with mutex_ held) ─────────────────────────────────────────────────────────────────────────────
+ * @brief Run PREPARE against a snapshot without holding the manager mutex.
  * @param[in,out] rec Input/output parameter.
  * @return True when the operation succeeds.
  * @details Calls: find(), end(), THEMIS_ERROR(), count(), at(), nlohmann::json::array(), prepare(), what().
@@ -803,10 +818,15 @@ nlohmann::json GlobalTransactionManager::getStatistics() const {
 
 bool GlobalTransactionManager::runPhase1(GlobalTxnRecord& rec) {
     bool all_voted_commit = true;
+    decltype(regions_) region_snapshot;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        region_snapshot = regions_;
+    }
 
     for (auto& [region_id, rrec] : rec.region_records) {
-        auto pit = regions_.find(region_id);
-        if (pit == regions_.end()) {
+        auto pit = region_snapshot.find(region_id);
+        if (pit == region_snapshot.end()) {
             THEMIS_ERROR("GlobalTransactionManager [{}] Phase 1 – region {} not found for txn {}",
                          coordinator_id_, region_id, rec.transaction_id);
             rrec.voted = false;

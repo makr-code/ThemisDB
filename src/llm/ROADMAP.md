@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-02-21"
-Last Updated: "2026-12-05"
+Last Updated: "2026-12-07"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -914,14 +914,14 @@ automatically delegated or authorized.
 
 | ID | Severity | Pattern | Location | Fix |
 |---|---|---|---|---|
-| W3-SEC-01 | HIGH | `insecure_model_url` | `model_downloader.cpp` `validateOllamaUrl` | Non-local HTTP rejected by default; `ModelDownloadConfig::allow_insecure_http` for explicit opt-in |
-| W3-SEC-02 | HIGH | `path_traversal` | `model_downloader.cpp` lines 150, 239 | `sanitizeModelName()` rejects `..`, `/`, `\`, null bytes in `downloadFromOllama`/`pullFromOllama` |
-| W3-SEC-03 | CRITICAL | `deadlock_risk` | `ai_orchestrator.cpp` `PluginAdapterApplyService::applyAdapter` | Capture state under lock; release `mutex_` before `unloadLoRA`, `path_resolver_`, `loadLoRA`; re-lock to write |
-| W3-SEC-04 | CRITICAL | `prompt_injection` | `docs_assistant.cpp` lines 678, 683 | `getConfigHelp`/`getTroubleshootingHelp` now apply `sanitizePromptWithSharedPolicy` with length caps (128 / 512 chars) |
-| W3-SEC-05 | HIGH | `hardcoded_path` | `llm_prefix_cache.cpp` line 46 | `LLMPrefixCache::Config::cache_dir` field added; impl uses configured path with `/tmp/themis_llm_prefix_cache` as fallback |
+| W3-SEC-01 | HIGH | `insecure_model_url` | `model_downloader.cpp` `validateOllamaUrl` / `downloadFromURL` | Exact host validation, local-only plain HTTP by default, HTTP(S)-only redirect protocols and redirect limits |
+| W3-SEC-02 | HIGH | `path_traversal` | `model_downloader.cpp` downloader/export entry points | Model names, output paths and Ollama blob digests are validated before path construction or file access |
+| W3-SEC-03 | CRITICAL | `deadlock_risk` | `ai_orchestrator.cpp` adapter apply and rollback paths | External plugin/resolver/rollback calls run without internal mutexes; resolver callbacks are snapshotted under lock |
+| W3-SEC-04 | CRITICAL | `prompt_injection` | `docs_assistant.cpp` prompt boundary | Direct and retrieved instructions are policy-checked, context is explicitly untrusted, and question/context delimiters are length-bounded |
+| W3-SEC-05 | HIGH | `hardcoded_path` | `llm_prefix_cache.cpp` cache initialization | Config/env/XDG/user-home path resolution, traversal/symlink checks and owner-only Unix permissions; persistence is disabled when no safe path exists |
 
 ### Tests Added
-- `tests/llm/test_llm_wave3_gap_fixes.cpp` — 15 regression tests (W3_01..W3_15)
+- `tests/llm/test_llm_wave3_gap_fixes.cpp` — focused prompt, path, URL and lock regression coverage
 - `tests/llm/test_model_downloader_url_validation.cpp` — URL_VAL_05 updated; URL_VAL_10 added
 
 ### Wave 3 Status

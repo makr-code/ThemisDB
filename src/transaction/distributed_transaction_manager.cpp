@@ -353,22 +353,23 @@ DistributedTransactionManager::DistributedTransactionManager(
                     coordinator_id_, config_.wal_directory);
     }
 
-    // CRITICAL FIX for stub #279: Validate Phase-2 transport configuration
-    // Ensures no remote participants are left in PREPARED state without Phase-2 delivery capability.
-    // When remote_phase1_dispatch is set, we MUST have a way to deliver Phase-2 messages.
-    if (config_.remote_phase1_dispatch) {
-        const bool has_phase2_transport =
-            (config_.phase2_rpc_fn && static_cast<bool>(*config_.phase2_rpc_fn)) ||
-            static_cast<bool>(config_.remote_phase2_dispatch) ||
-            getExplicitRpcPhase2Fn().has_value();
-        if (!has_phase2_transport) {
-            throw std::invalid_argument(
-                "DistributedTransactionManager [" + coordinator_id_ + "]: "
-                "remote_phase1_dispatch is configured but no Phase-2 transport bridge is available "
-                "(set phase2_rpc_fn, remote_phase2_dispatch, or setRpcPhase2Fn). "
-                "This would cause remote participants to remain PREPARED indefinitely. "
-                "stub #279 fix: fail-fast on misconfiguration.");
-        }
+    // A configured PREPARE path is unsafe unless the matching decision path is
+    // available. Validate every injection mechanism, including the config-level
+    // adapter and the process-level compatibility hook, before starting workers.
+    const bool has_phase1_transport =
+        (config_.phase1_rpc_fn && static_cast<bool>(*config_.phase1_rpc_fn)) ||
+        static_cast<bool>(config_.remote_phase1_dispatch) ||
+        getExplicitRpcPhase1Fn().has_value();
+    const bool has_phase2_transport =
+        (config_.phase2_rpc_fn && static_cast<bool>(*config_.phase2_rpc_fn)) ||
+        static_cast<bool>(config_.remote_phase2_dispatch) ||
+        getExplicitRpcPhase2Fn().has_value();
+    if (has_phase1_transport && !has_phase2_transport) {
+        throw std::invalid_argument(
+            "DistributedTransactionManager [" + coordinator_id_ + "]: "
+            "a Phase-1 transport bridge is configured but no Phase-2 transport bridge is available "
+            "(set phase2_rpc_fn, remote_phase2_dispatch, or setRpcPhase2Fn). "
+            "A remote participant could otherwise remain PREPARED indefinitely.");
     }
 
     // Start thread pool (PERF-D4).

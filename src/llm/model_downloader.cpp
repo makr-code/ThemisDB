@@ -17,9 +17,11 @@
 #include <fstream>
 #include <chrono>
 #include <thread>
+#include <algorithm>
 #include <curl/curl.h>
 #include <openssl/sha.h>
 #include <yaml-cpp/yaml.h>
+#include <cctype>
 #include <stdexcept>
 
 namespace fs = std::filesystem;
@@ -58,22 +60,29 @@ namespace {
         return false;
     }
 
-    fs::path input_path(requested_path);
-    if (input_path.is_relative()) {
-        error_out = label + " must be an absolute path; relative paths are rejected";
-        return false;
-    }
-
-    for (const auto& component : input_path) {
-        if (component == "..") {
-            error_out = label + " must not contain parent-directory traversal segments";
+    try {
+        fs::path input_path(requested_path);
+        if (input_path.is_relative()) {
+            error_out = label + " must be an absolute path; relative paths are rejected";
             return false;
         }
-    }
 
-    // Canonicalize to an absolute, normalized path before any filesystem write.
-    safe_path = fs::absolute(input_path).lexically_normal();
-    return true;
+        for (const auto& component : input_path) {
+            if (component == "..") {
+                error_out = label + " must not contain parent-directory traversal segments";
+                return false;
+            }
+        }
+
+        // Resolve existing symlinks and normalize non-existing suffixes before
+        // any filesystem write. This keeps ordinary platform paths such as a
+        // symlinked /tmp usable while preventing ambiguous raw path spellings.
+        safe_path = fs::weakly_canonical(input_path);
+        return true;
+    } catch (const fs::filesystem_error& e) {
+        error_out = label + " could not be normalized: " + e.code().message();
+        return false;
+    }
 }
 
 /**
@@ -153,6 +162,13 @@ int progress_callback_wrapper(void* clientp, curl_off_t dltotal, curl_off_t dlno
         return false;
     }
 
+    for (const unsigned char ch : url) {
+        if (std::isspace(ch) || std::iscntrl(ch)) {
+            THEMIS_WARN("validateOllamaUrl: rejected URL containing whitespace or control bytes");
+            return false;
+        }
+    }
+
     // Reject credential injection: "******host/..."
     // The '@' character in the authority component signals embedded credentials.
     const std::string_view url_view{url};
@@ -165,13 +181,61 @@ int progress_callback_wrapper(void* clientp, curl_off_t dltotal, curl_off_t dlno
         return false;
     }
 
+    const auto authority_end = authority_start.find_first_of("/?#");
+    std::string_view authority = authority_start.substr(0, authority_end);
+    if (authority.empty() || authority.find('\\') != std::string_view::npos) {
+        THEMIS_WARN("validateOllamaUrl: rejected URL with invalid authority");
+        return false;
+    }
+
+    std::string_view host = authority;
+    std::string_view port;
+    bool has_port = false;
+    if (authority.front() == '[') {
+        const auto closing_bracket = authority.find(']');
+        if (closing_bracket == std::string_view::npos) {
+            THEMIS_WARN("validateOllamaUrl: rejected URL with unterminated IPv6 host");
+            return false;
+        }
+        host = authority.substr(1, closing_bracket - 1);
+        const auto suffix = authority.substr(closing_bracket + 1);
+        if (!suffix.empty()) {
+            if (suffix.front() != ':') {
+                THEMIS_WARN("validateOllamaUrl: rejected URL with invalid IPv6 authority");
+                return false;
+            }
+            has_port = true;
+            port = suffix.substr(1);
+        }
+    } else {
+        const auto colon = authority.rfind(':');
+        if (colon != std::string_view::npos) {
+            if (authority.substr(0, colon).find(':') != std::string_view::npos) {
+                THEMIS_WARN("validateOllamaUrl: IPv6 hosts must use brackets");
+                return false;
+            }
+            host = authority.substr(0, colon);
+            has_port = true;
+            port = authority.substr(colon + 1);
+        }
+    }
+    if (host.empty() || (has_port && port.empty()) || (!port.empty() &&
+                         std::find_if_not(port.begin(), port.end(),
+                                          [](unsigned char ch) { return std::isdigit(ch); }) != port.end())) {
+        THEMIS_WARN("validateOllamaUrl: rejected URL with empty host or invalid port");
+        return false;
+    }
+
     // [W3-SEC-01] Reject plain-HTTP connections to non-localhost targets unless
     // ModelDownloadConfig::allow_insecure_http is explicitly set to true.
     // Rationale: unencrypted model weight transfers are trivially MITM-attacked.
     if (is_http) {
-        const bool is_local = (authority_start.rfind("localhost", 0) == 0) ||
-                              (authority_start.rfind("127.", 0) == 0)      ||
-                              (authority_start.rfind("[::1]", 0) == 0);
+        const bool is_local = host == "localhost" || host == "::1" ||
+                              (host.rfind("127.", 0) == 0 &&
+                               std::find_if_not(host.begin() + 4, host.end(),
+                                                [](unsigned char ch) {
+                                                    return std::isdigit(ch) || ch == '.';
+                                                }) == host.end());
         if (!is_local) {
             if (!allow_insecure_http) {
                 THEMIS_WARN("validateOllamaUrl: plain HTTP rejected for non-local endpoint '{}' "
@@ -400,7 +464,9 @@ ModelDownloadResult ModelDownloader::pullFromOllama(const ModelDownloadConfig& c
     
     // After pulling, export model to GGUF format
     const std::string output_path = (safe_download_dir / (config.model_name + ".gguf")).string();
-    bool export_success = exportOllamaModel(config.ollama_url, config.model_name, output_path);
+    bool export_success = exportOllamaModel(
+        config.ollama_url, config.model_name, output_path,
+        config.allow_insecure_http);
     
     if (!export_success) {
         result.success = false;
@@ -430,15 +496,18 @@ ModelDownloadResult ModelDownloader::pullFromOllama(const ModelDownloadConfig& c
  * @param[in] ollama_url Input parameter.
  * @param[in] model_name Name of the model.
  * @param[in] output_path Path to the output.
+ * @param[in] allow_insecure_http Whether an explicitly configured non-local
+ *            HTTP endpoint may be used for the manifest request.
  * @return True when the operation succeeds.
  * @details Calls: validateOllamaUrl(), THEMIS_WARN(), curl_easy_init(), dump(), curl_slist_append(), curl_easy_setopt(), c_str(), append().
  */
 bool ModelDownloader::exportOllamaModel(
     const std::string& ollama_url,
     const std::string& model_name,
-    const std::string& output_path
+    const std::string& output_path,
+    bool allow_insecure_http
 ) {
-    if (!validateOllamaUrl(ollama_url)) {
+    if (!validateOllamaUrl(ollama_url, allow_insecure_http)) {
         THEMIS_WARN("exportOllamaModel: invalid ollama_url — rejected");
         return false;
     }
@@ -497,11 +566,16 @@ bool ModelDownloader::exportOllamaModel(
         }
 
         // Convert "sha256:<hex>" → file name "sha256-<hex>"
-        std::string filename = digest;
-        const auto colon_pos = filename.find(':');
-        if (colon_pos != std::string::npos) {
-            filename[colon_pos] = '-';
+        constexpr std::string_view kDigestPrefix = "sha256:";
+        constexpr std::size_t kSha256HexLength = 64;
+        if (digest.rfind(kDigestPrefix, 0) != 0 ||
+            digest.size() != kDigestPrefix.size() + kSha256HexLength ||
+            std::find_if_not(digest.begin() + kDigestPrefix.size(), digest.end(),
+                             [](unsigned char ch) { return std::isxdigit(ch); }) != digest.end()) {
+            THEMIS_WARN("exportOllamaModel: rejected malformed or traversal-bearing digest");
+            return false;
         }
+        std::string filename = "sha256-" + digest.substr(kDigestPrefix.size());
 
         // Resolve blob path: ~/.ollama/models/blobs/<filename>
         const char* home = std::getenv("HOME");
@@ -515,9 +589,20 @@ bool ModelDownloader::exportOllamaModel(
             THEMIS_WARN("exportOllamaModel: blob not found at {}", blob_path.string());
             return false;
         }
+        std::error_code blob_status_error;
+        const auto blob_status = fs::symlink_status(blob_path, blob_status_error);
+        if (blob_status_error || blob_status.type() != fs::file_type::regular) {
+            THEMIS_WARN("exportOllamaModel: blob is not a regular non-symlink file");
+            return false;
+        }
 
         // Create parent directory for output
-        fs::path out(output_path);
+        fs::path out;
+        std::string output_error;
+        if (!validateAndNormalizeOutputPath(output_path, out, output_error, "output_path")) {
+            THEMIS_WARN("exportOllamaModel: rejected output_path — {}", output_error);
+            return false;
+        }
         if (out.has_parent_path()) {
             fs::create_directories(out.parent_path());
         }
@@ -559,6 +644,13 @@ ModelDownloadResult ModelDownloader::downloadFromURL(
     ModelDownloadResult result;
     auto start_time = std::chrono::steady_clock::now();
 
+    if (!validateOllamaUrl(url)) {
+        result.success = false;
+        result.error_message =
+            "Invalid download URL: use localhost HTTP or HTTPS without embedded credentials";
+        return result;
+    }
+
     fs::path safe_path;
     std::string output_error;
     if (!validateAndNormalizeOutputPath(output_path, safe_path, output_error, "output_path")) {
@@ -570,7 +662,7 @@ ModelDownloadResult ModelDownloader::downloadFromURL(
     
     try {
         // Create parent directory if needed
-        fs::path path(output_path);
+        const fs::path& path = safe_path;
         if (path.has_parent_path()) {
             fs::create_directories(path.parent_path());
         }
@@ -584,17 +676,20 @@ ModelDownloadResult ModelDownloader::downloadFromURL(
         }
         
         // Open output file
-        std::ofstream output_file(output_path, std::ios::binary);
+        std::ofstream output_file(safe_path, std::ios::binary);
         if (!output_file.is_open()) {
             curl_easy_cleanup(curl);
             result.success = false;
-            result.error_message = "Failed to open output file: " + output_path;
+            result.error_message = "Failed to open output file: " + safe_path.string();
             return result;
         }
         
         // Set CURL options
         curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
         curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+        curl_easy_setopt(curl, CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
+        curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTPS);
+        curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_callback);
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, &output_file);
         
@@ -613,7 +708,7 @@ ModelDownloadResult ModelDownloader::downloadFromURL(
         
         if (res != CURLE_OK) {
             curl_easy_cleanup(curl);
-            fs::remove(output_path);  // Clean up partial download
+            fs::remove(safe_path);  // Clean up partial download
             result.success = false;
             result.error_message = std::string("Download failed: ") + curl_easy_strerror(res);
             return result;
@@ -625,7 +720,7 @@ ModelDownloadResult ModelDownloader::downloadFromURL(
         curl_easy_cleanup(curl);
         
         if (response_code != 200) {
-            fs::remove(output_path);
+            fs::remove(safe_path);
             result.success = false;
             result.error_message = "HTTP error: " + std::to_string(response_code);
             return result;
@@ -633,14 +728,14 @@ ModelDownloadResult ModelDownloader::downloadFromURL(
         
         // Success
         result.success = true;
-        result.model_path = output_path;
-        result.file_size_bytes = fs::file_size(output_path);
+        result.model_path = safe_path.string();
+        result.file_size_bytes = fs::file_size(safe_path);
         
         auto end_time = std::chrono::steady_clock::now();
         result.download_time_seconds = std::chrono::duration<double>(end_time - start_time).count();
         
         THEMIS_INFO("Download completed: {} ({} MB, {:.1f}s)",
-            output_path,
+            result.model_path,
             result.file_size_bytes / (1024 * 1024),
             result.download_time_seconds);
         
@@ -652,8 +747,8 @@ ModelDownloadResult ModelDownloader::downloadFromURL(
         THEMIS_ERROR("Download failed: {}", e.what());
         
         // Clean up partial download
-        if (fs::exists(output_path)) {
-            fs::remove(output_path);
+        if (fs::exists(safe_path)) {
+            fs::remove(safe_path);
         }
         
         return result;
@@ -880,4 +975,3 @@ std::optional<ModelDownloadConfig> loadModelConfigFromYAML(
 
 } // namespace llm
 } // namespace themis
-

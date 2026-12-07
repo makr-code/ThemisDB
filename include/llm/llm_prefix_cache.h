@@ -72,6 +72,9 @@ public:
         int ttl_seconds = 7200;              // 2 hours TTL
         bool enable_kv_caching = true;       // Precompute KV cache
         std::shared_ptr<utils::Clock> clock = nullptr;  // Injectable clock (uses SystemClock if null)
+        /// @brief Persistent HNSW cache directory. Empty uses
+        /// THEMIS_LLM_PREFIX_CACHE_DIR, XDG/LOCALAPPDATA, or the user's home
+        /// cache directory; unsafe or unavailable paths disable persistence.
         std::string cache_dir;
     };
     
@@ -138,4 +141,3 @@ private:
 
 } // namespace llm
 } // namespace themis
-

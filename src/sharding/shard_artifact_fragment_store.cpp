@@ -259,6 +259,8 @@ ShardArtifactFragmentStore::PutResult ShardArtifactFragmentStore::putBatch(
         }
         if (*revoked_read) {
             transaction->rollback();
+            std::fprintf(stderr, "SHARD_FRAGMENT_CONFLICT revoked key=%.*s\n",
+                         static_cast<int>(revoked_key.size()), revoked_key.data());
             return PutResult::Conflict;
         }
 
@@ -305,6 +307,8 @@ ShardArtifactFragmentStore::PutResult ShardArtifactFragmentStore::putBatch(
             record.write_mode == ImmutableExtraRecord::WriteMode::RequireIdentical &&
             **existing != record.value) {
             transaction->rollback();
+            std::fprintf(stderr, "SHARD_FRAGMENT_CONFLICT extra key=%.*s\n",
+                         static_cast<int>(key.size()), key.data());
             return PutResult::Conflict;
         }
         if (!*existing &&

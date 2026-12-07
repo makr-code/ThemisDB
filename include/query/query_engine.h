@@ -1000,6 +1000,11 @@ private:
         std::chrono::milliseconds query_timeout_ms;
     };
 
+    struct CollectionAccessConfigSnapshot {
+        std::function<bool(const std::string&, const std::string&)> checker;
+        std::string caller_id;
+    };
+
     // ── Concurrency protection (Q4) ─────────────────────────────────────────
     mutable std::mutex config_mutex_;
 
@@ -1011,6 +1016,17 @@ private:
          */
         std::lock_guard<std::mutex> lk(config_mutex_);
         return AuditConfigSnapshot{audit_logger_, query_timeout_ms_};
+    }
+
+    /**
+     * @brief Copies the collection access configuration for one query operation.
+     * @return An owned checker and caller identity valid after the configuration lock is released.
+     * @note Callers must invoke the copied checker without holding `config_mutex_`.
+     */
+    [[nodiscard]] CollectionAccessConfigSnapshot snapshotCollectionAccessConfig() const {
+        std::lock_guard<std::mutex> lock(config_mutex_);
+        return CollectionAccessConfigSnapshot{
+            collection_access_checker_, collection_access_caller_id_};
     }
 
     std::chrono::milliseconds query_timeout_ms_{30000};

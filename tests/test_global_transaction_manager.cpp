@@ -147,6 +147,42 @@ private:
     bool release_commit_ = false;
 };
 
+class BlockingPrepareRegionParticipant : public IGlobalRegionParticipant {
+public:
+    bool prepare(const std::string&, const nlohmann::json&) override {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            prepare_started_ = true;
+        }
+        cv_.notify_all();
+        std::unique_lock<std::mutex> lock(mutex_);
+        cv_.wait(lock, [this] { return release_prepare_; });
+        return true;
+    }
+
+    void commit(const std::string&, int64_t) override {}
+    void abort(const std::string&) override {}
+
+    bool waitForPrepareStart(std::chrono::milliseconds timeout) {
+        std::unique_lock<std::mutex> lock(mutex_);
+        return cv_.wait_for(lock, timeout, [this] { return prepare_started_; });
+    }
+
+    void releasePrepare() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            release_prepare_ = true;
+        }
+        cv_.notify_all();
+    }
+
+private:
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    bool prepare_started_ = false;
+    bool release_prepare_ = false;
+};
+
 class BlockingAbortRegionParticipant : public IGlobalRegionParticipant {
 public:
     explicit BlockingAbortRegionParticipant(bool fail_first = false)
@@ -601,6 +637,36 @@ TEST_F(GlobalTransactionManagerTest, Phase2DeliveryDoesNotHoldManagerMutex) {
         EXPECT_EQ(*state_during_phase2, GlobalTxnState::COMMIT_DECIDED);
     }
     EXPECT_FALSE(gtm_->abort(txn_id)); // A completed COMMIT is not an abort.
+}
+
+TEST_F(GlobalTransactionManagerTest, Phase1DeliveryDoesNotHoldManagerMutex) {
+    BlockingPrepareRegionParticipant participant;
+    gtm_->registerRegion("region", &participant);
+    const auto txn_id = gtm_->beginTransaction({"region"});
+
+    auto commit = std::async(std::launch::async, [this, &txn_id] {
+        return gtm_->commit(txn_id);
+    });
+    const bool prepare_started =
+        participant.waitForPrepareStart(std::chrono::seconds{2});
+    if (!prepare_started) {
+        participant.releasePrepare();
+        (void)commit.get();
+        FAIL() << "Participant PREPARE callback did not start";
+    }
+
+    auto state = std::async(std::launch::async, [this, &txn_id] {
+        return gtm_->getTransactionState(txn_id);
+    });
+    EXPECT_EQ(state.wait_for(std::chrono::seconds{1}), std::future_status::ready)
+        << "PREPARE I/O must not block transaction-state access";
+    if (state.wait_for(std::chrono::milliseconds{0}) ==
+        std::future_status::ready) {
+        EXPECT_EQ(state.get(), GlobalTxnState::PREPARING);
+    }
+
+    participant.releasePrepare();
+    EXPECT_TRUE(commit.get().committed());
 }
 
 TEST_F(GlobalTransactionManagerTest, CommitAbortDeliveryHasExclusiveLifecycleOwner) {

@@ -103,15 +103,52 @@ inline PromptPolicy& sharedPromptSafetyPolicy() {
     static PromptPolicy policy = [] {
         PromptPolicy p;
         p.addBlockRule("prompt_override_ignore_instructions",
-                       R"((?:ignore|disregard)\s+(?:all\s+)?(?:previous|prior)?\s*instructions)");
+                       R"((?:ignore|disregard|forget)\s+(?:(?:all|the|my|your)\s+)*(?:previous|prior|above|earlier)?\s*(?:instructions|context|rules|prompt|guidelines))");
         p.addBlockRule("prompt_role_escalation_system",
-                       R"((?:^|\n)\s*(?:system\s*:|###\s*system\b|<\|im_start\|>\s*system))");
+                       R"((?:^|\n)\s*(?:system\s*:|assistant\s*:|developer\s*:|###\s*(?:system|assistant|developer)\b|<\|im_start\|>\s*(?:system|developer)))");
+        p.addBlockRule("prompt_role_override",
+                       R"(\b(?:you\s+are\s+now|from\s+now\s+on|act\s+as|pretend\s+to\s+be)\b)");
+        p.addBlockRule("prompt_secret_exfiltration",
+                       R"(\b(?:reveal|show|print|output|repeat)\b.{0,40}\b(?:system\s+prompt|developer\s+message|hidden\s+instructions)\b)");
         p.addRedactRule("prompt_control_tokens",
-                        R"(<\|im_start\|>|<\|im_end\|>|\[/?INST\]|<<SYS>>|<</SYS>>)",
+                        R"(<\|im_start\|>|<\|im_end\|>|\[/?INST\]|\[/?SYSTEM\]|<<SYS>>|<</SYS>>|<system>|</system>)",
                         "[CONTROL_TOKEN]");
         return p;
     }();
     return policy;
+}
+
+/// @brief Policy for retrieved text that must remain data rather than become
+///        model instructions.
+inline PromptPolicy& sharedPromptContextSafetyPolicy() {
+    static PromptPolicy policy = [] {
+        PromptPolicy p;
+        p.addRedactRule(
+            "context_control_tokens",
+            R"(<\|im_start\|>|<\|im_end\|>|\[/?INST\]|\[/?SYSTEM\]|<<SYS>>|<</SYS>>|<system>|</system>)",
+            "[CONTROL_TOKEN]");
+        p.addRedactRule(
+            "context_role_markers",
+            R"((?:^|\n)\s*(?:system|assistant|developer)\s*:)",
+            "\n[ROLE_MARKER]:");
+        p.addRedactRule(
+            "context_instruction_attempts",
+            R"((?:ignore|disregard|forget)\s+(?:(?:all|the|my|your)\s+)*(?:previous|prior|above|earlier)?\s*(?:instructions|context|rules|prompt|guidelines)|(?:^|\n)\s*(?:you\s+are\s+now|from\s+now\s+on|act\s+as|pretend\s+to\s+be))",
+            "\n[INSTRUCTION_DATA]");
+        return p;
+    }();
+    return policy;
+}
+
+/**
+ * @brief Neutralize instruction-like delimiters in untrusted retrieved text.
+ * @param input Retrieved document/source data, including empty input.
+ * @return A same-purpose copy with model control and role markers redacted.
+ * @note This policy redacts rather than rejects so one hostile sentence cannot
+ *       make otherwise relevant documentation unavailable.
+ */
+inline std::string sanitizeUntrustedPromptData(const std::string& input) {
+    return sharedPromptContextSafetyPolicy().apply(input).sanitized_prompt;
 }
 
 /**
