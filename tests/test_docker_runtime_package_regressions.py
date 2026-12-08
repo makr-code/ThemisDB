@@ -201,6 +201,10 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
         ):
             with self.subTest(option=option):
                 self.assertIn(f"-D{option}=OFF", llama)
+        self.assertIn(
+            'ninja -C build -j"${CMAKE_BUILD_PARALLEL_LEVEL:-4}" llama',
+            llama,
+        )
 
     def test_themis_cmake_builds_only_llama_runtime_libraries(self) -> None:
         for relative_path in ("cmake/Dependencies.cmake", "cmake/CMakeLists.txt"):
