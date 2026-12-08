@@ -15,6 +15,7 @@
 #include "storage/rocksdb_wrapper.h"
 #include "storage/history_manager.h"
 #include "storage/base_entity.h"
+#include "storage/key_schema.h"
 #include "cdc/outbox.h"
 #include "index/secondary_index.h"
 #include "index/graph_index.h"
@@ -32,6 +33,21 @@ namespace themis {
 static std::vector<uint8_t> encodeVersion(uint64_t version);
 static std::optional<uint64_t> decodeVersion(const std::vector<uint8_t>& bytes);
 static std::string versionKey(std::string_view table, std::string_view pk);
+
+static bool validEntityKeyComponents(std::string_view tenant,
+                                     std::string_view table,
+                                     std::string_view pk) {
+    if (tenant.find(':') != std::string_view::npos ||
+        table.empty() || table.find(':') != std::string_view::npos ||
+        pk.empty() || pk.find(':') != std::string_view::npos) {
+        return false;
+    }
+    if (tenant.empty() &&
+        (table.starts_with("tenant:") || table.starts_with("tenant_"))) {
+        return false;
+    }
+    return true;
+}
 
 static TransactionManager::Status rollbackOperationError(
     std::string message, TransactionManager::RollbackOutcome cleanup) {
@@ -684,6 +700,13 @@ std::shared_ptr<TransactionManager::Transaction> TransactionManager::getTransact
  * @details Calls: lock(), find(), end(), Status::Error(), commit(), updateStatsWithSeqLock(), fetch_add(), empty().
  */
 TransactionManager::Status TransactionManager::commitTransaction(TransactionId id) {
+    return commitTransactionImpl(id, [](Transaction& txn) {
+        return txn.commitOwned();
+    });
+}
+
+TransactionManager::Status TransactionManager::commitTransactionImpl(
+    TransactionId id, const std::function<Status(Transaction&)>& finalize) {
     std::shared_ptr<Transaction> txn;
     {
         std::lock_guard<std::mutex> session_lock(sessions_mutex_);
@@ -701,7 +724,7 @@ TransactionManager::Status TransactionManager::commitTransaction(TransactionId i
     }
     Status status;
     try {
-        status = txn->commitOwned();
+        status = finalize(*txn);
     } catch (const std::exception& e) {
         status = Status::Error(
             "commit: finalization threw; cleanup outcome is unknown: " +
@@ -723,11 +746,16 @@ TransactionManager::Status TransactionManager::commitTransaction(TransactionId i
             return status;
         }
 
+        const auto recovery_error = [&status](const char* message) {
+            return Status::Error(status.ok
+                ? std::string(message)
+                : status.message + "; " + message);
+        };
         if (status.finalization_outcome == FinalizationOutcome::Committed) {
             if (crash_recovery_mgr_) {
                 auto& publication_state = txn->record_publication_state_;
                 if (publication_state == Transaction::RecordPublicationState::Ambiguous) {
-                    status = Status::Error(
+                    status = recovery_error(
                         "commit: RocksDB committed, recovery record publication outcome is unknown");
                     status.finalization_outcome =
                         FinalizationOutcome::RecoveryRecordUnknown;
@@ -755,7 +783,7 @@ TransactionManager::Status TransactionManager::commitTransaction(TransactionId i
                         publication_state = retryable
                             ? Transaction::RecordPublicationState::Retryable
                             : Transaction::RecordPublicationState::Ambiguous;
-                        status = Status::Error(retryable
+                        status = recovery_error(retryable
                             ? "commit: RocksDB committed, recovery record not yet published"
                             : "commit: RocksDB committed, recovery record publication outcome is unknown");
                         status.finalization_outcome = retryable
@@ -781,7 +809,7 @@ TransactionManager::Status TransactionManager::commitTransaction(TransactionId i
             if (crash_recovery_mgr_) {
                 auto& publication_state = txn->record_publication_state_;
                 if (publication_state == Transaction::RecordPublicationState::Ambiguous) {
-                    status = Status::Error(
+                    status = recovery_error(
                         "abort: rollback confirmed, recovery record publication outcome is unknown");
                     status.finalization_outcome =
                         FinalizationOutcome::RecoveryRecordUnknown;
@@ -809,7 +837,7 @@ TransactionManager::Status TransactionManager::commitTransaction(TransactionId i
                         publication_state = retryable
                             ? Transaction::RecordPublicationState::Retryable
                             : Transaction::RecordPublicationState::Ambiguous;
-                        status = Status::Error(retryable
+                        status = recovery_error(retryable
                             ? "abort: rollback confirmed, recovery record not yet published"
                             : "abort: rollback confirmed, recovery record publication outcome is unknown");
                         status.finalization_outcome = retryable
@@ -1411,6 +1439,14 @@ TransactionManager::Transaction::Transaction(
     if (!mvcc_txn_) {
         throw std::runtime_error("Failed to create MVCC transaction");
     }
+    if (const auto ddl_generation = db_.get("idxddl:generation")) {
+        const std::string raw(ddl_generation->begin(), ddl_generation->end());
+        try {
+            ddl_generation_snapshot_ = std::stoull(raw);
+        } catch (...) {
+            ddl_generation_snapshot_ = 0;
+        }
+    }
     saga_ = std::make_unique<Saga>();
     THEMIS_INFO("Transaction {} initialized with MVCC and SAGA support (isolation: {})",
                id_,
@@ -1618,11 +1654,27 @@ TransactionManager::Status TransactionManager::Transaction::putEntity(std::strin
     }
 
     const std::string pk = entity.getPrimaryKey();
-    if (pk.empty()) {
-        return Status::Error("putEntity: entity primary key is empty");
+    if (!validEntityKeyComponents(tenant_id_, table, pk)) {
+        return Status::Error("putEntity: invalid tenant, table, or primary key");
     }
     const std::string key = makeNamespacedKey(
         std::string("entity:") + std::string(table) + ":" + pk);
+
+    if (const auto ddl_generation = db_.get("idxddl:generation")) {
+        const std::string raw(ddl_generation->begin(), ddl_generation->end());
+        try {
+            const uint64_t current = std::stoull(raw);
+            if (current != ddl_generation_snapshot_) {
+                return Status::Error("putEntity: DDL fence blocks stale snapshot (snapshot=" +
+                                     std::to_string(ddl_generation_snapshot_) +
+                                     ", current=" + std::to_string(current) + ")");
+            }
+        } catch (...) {
+            return Status::Error("putEntity: malformed DDL generation fence");
+        }
+    } else if (ddl_generation_snapshot_ != 0) {
+        return Status::Error("putEntity: DDL fence blocks stale snapshot");
+    }
 
     // SSI: check for predicate conflict before writing
     auto conflict_msg = checkSerializableWriteConflict(key);
@@ -1684,8 +1736,8 @@ TransactionManager::Status TransactionManager::Transaction::eraseEntity(std::str
     if (read_only_) {
         return Status::Error("eraseEntity: transaction is read-only");
     }
-    if (pk.empty()) {
-        return Status::Error("eraseEntity: entity primary key is empty");
+    if (!validEntityKeyComponents(tenant_id_, table, pk)) {
+        return Status::Error("eraseEntity: invalid tenant, table, or primary key");
     }
 
     const std::string key = makeNamespacedKey(
@@ -1748,11 +1800,14 @@ std::optional<std::string> TransactionManager::Transaction::readEntityJson(
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
         return std::nullopt;
     }
+    if (!validEntityKeyComponents(tenant_id_, table, pk)) {
+        THEMIS_WARN("readEntityJson: invalid tenant, table, or primary key");
+        return std::nullopt;
+    }
 
-    const std::string key = makeNamespacedKey(
-        std::string("entity:") + std::string(table) + ":" + std::string(pk));
-
-    auto value = mvcc_txn_->get(key);
+    const std::string relational_key = KeySchema::makeRelationalKey(
+        makeNamespacedTable(table), pk);
+    auto value = mvcc_txn_->get(relational_key);
     if (!value) {
         return std::nullopt;
     }
@@ -1762,10 +1817,9 @@ std::optional<std::string> TransactionManager::Transaction::readEntityJson(
 }
 
 /**
- * @brief Add Edge.
- * @param[in] edgeEntity Input parameter.
- * @return Return value.
- * @details Calls: isActive(), Status::Error(), isTimedOut(), makeNamespacedKey(), getPrimaryKey(), checkSerializableWriteConflict(), empty(), serialize().
+ * @brief Rejects graph writes without a graph-manager-owned transaction.
+ * @param[in] edgeEntity Edge that cannot be staged in this transaction.
+ * @return Error without modifying the transaction's staged writes.
  */
 TransactionManager::Status TransactionManager::Transaction::addEdge(const BaseEntity& edgeEntity) {
     std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
@@ -1779,36 +1833,14 @@ TransactionManager::Status TransactionManager::Transaction::addEdge(const BaseEn
       return Status::Error("addEdge: transaction is read-only");
     }
     
-    // Graph edges stored with MVCC
-    std::string edge_key = makeNamespacedKey("graph:edge:" + edgeEntity.getPrimaryKey());
-
-    // SSI: check for predicate conflict before writing
-    auto conflict_msg = checkSerializableWriteConflict(edge_key);
-    if (!conflict_msg.empty()) {
-      return Status::Error(conflict_msg);
-    }
-
-    auto serialized = edgeEntity.serialize();
-    
-    if (!mvcc_txn_->put(edge_key, serialized)) {
-        return Status::Error("addEdge: MVCC conflict detected");
-    }
-    
-    // Update graph index using MVCC transaction
-    auto st = graphIdx_.addEdge(edgeEntity, *mvcc_txn_);
-    if (!st.ok) {
-        return Status::Error(st.message);
-    }
-    
-    trackWrite(edge_key, "put");
-    return Status::OK();
+    (void)edgeEntity;
+    return Status::Error("addEdge: graph writes require a graph-manager-owned transaction");
 }
 
 /**
- * @brief Delete Edge.
- * @param[in] edgeId Input parameter.
- * @return Return value.
- * @details Calls: isActive(), Status::Error(), isTimedOut(), makeNamespacedKey(), std::string(), checkSerializableWriteConflict(), empty(), del().
+ * @brief Rejects graph deletes without a graph-manager-owned transaction.
+ * @param[in] edgeId Edge identifier that cannot be staged in this transaction.
+ * @return Error without modifying the transaction's staged writes.
  */
 TransactionManager::Status TransactionManager::Transaction::deleteEdge(std::string_view edgeId) {
     std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
@@ -1822,26 +1854,8 @@ TransactionManager::Status TransactionManager::Transaction::deleteEdge(std::stri
       return Status::Error("deleteEdge: transaction is read-only");
     }
     
-    std::string edge_key = makeNamespacedKey("graph:edge:" + std::string(edgeId));
-
-    // SSI: check for predicate conflict before writing
-    auto conflict_msg = checkSerializableWriteConflict(edge_key);
-    if (!conflict_msg.empty()) {
-      return Status::Error(conflict_msg);
-    }
-    
-    if (!mvcc_txn_->del(edge_key)) {
-        return Status::Error("deleteEdge: MVCC conflict detected");
-    }
-    
-    // Update graph index using MVCC transaction
-    auto st = graphIdx_.deleteEdge(edgeId, *mvcc_txn_);
-    if (!st.ok) {
-        return Status::Error(st.message);
-    }
-    
-    trackWrite(edge_key, "delete");
-    return Status::OK();
+    (void)edgeId;
+    return Status::Error("deleteEdge: graph writes require a graph-manager-owned transaction");
 }
 
 /**
@@ -1967,18 +1981,30 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
     std::string_view table, const BaseEntity& entity, uint64_t new_version)
 {
     const std::string pk = entity.getPrimaryKey();
+    const auto relational_key = KeySchema::makeRelationalKey(
+        makeNamespacedTable(table), pk);
+    const auto preimage = mvcc_txn_->getChecked(relational_key);
+    if (!preimage) {
+        return Status::Error("putEntity: failed to read entity preimage: " +
+                             preimage.error().message());
+    }
+    if (preimage.value() &&
+        !BaseEntity::deserialize(pk, *preimage.value()).isParseSuccessful()) {
+        return Status::Error("putEntity: malformed entity preimage");
+    }
     const std::string key = makeNamespacedKey(
         std::string("entity:") + std::string(table) + ":" + pk);
     const std::string ver_key = makeNamespacedKey(versionKey(table, pk));
     const auto serialized = entity.serialize();
 
     if (history_mgr_ || conflict_mgr_) {
-        captureSavepointEntityState(key);
-        if (base_values_.count(key) == 0) {
-            auto base = mvcc_txn_->get(key);
-            base_values_[key] = base ? std::move(*base) : std::vector<uint8_t>{};
+        captureSavepointEntityState(relational_key);
+        if (base_values_.count(relational_key) == 0) {
+            auto base = mvcc_txn_->get(relational_key);
+            base_values_[relational_key] =
+                base ? std::move(*base) : std::vector<uint8_t>{};
         }
-        our_values_[key] = serialized;
+        our_values_[relational_key] = serialized;
     }
 
     if (!mvcc_txn_->put(ver_key, encodeVersion(new_version))) {
@@ -1988,12 +2014,14 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
             : "putEntity: MVCC conflict on version marker; rollback failed, unknown, or superseded",
             cleanup);
     }
-    if (!mvcc_txn_->put(key, serialized)) {
-        const auto cleanup = rollbackOutcome();
-        return rollbackOperationError(cleanup == RollbackOutcome::RolledBack
-            ? "putEntity: MVCC conflict detected; rollback confirmed"
-            : "putEntity: MVCC conflict detected; rollback failed, unknown, or superseded",
-            cleanup);
+    if (!tenant_id_.empty()) {
+        if (!mvcc_txn_->put(key, serialized)) {
+            const auto cleanup = rollbackOutcome();
+            return rollbackOperationError(cleanup == RollbackOutcome::RolledBack
+                ? "putEntity: MVCC conflict detected; rollback confirmed"
+                : "putEntity: MVCC conflict detected; rollback failed, unknown, or superseded",
+                cleanup);
+        }
     }
     if (history_mgr_ && !history_mgr_->recordPut(*mvcc_txn_, key, serialized, id_)) {
         const auto cleanup = rollbackOutcome();
@@ -2034,13 +2062,25 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
             cleanup);
     }
 
-    trackWrite(key, "put");
+    trackWrite(relational_key, "put");
     return Status::OK();
 }
 
 TransactionManager::Status TransactionManager::Transaction::stageEntityErase(
     std::string_view table, std::string_view pk, uint64_t new_version)
 {
+    const auto relational_key = KeySchema::makeRelationalKey(
+        makeNamespacedTable(table), pk);
+    const auto preimage = mvcc_txn_->getChecked(relational_key);
+    if (!preimage) {
+        return Status::Error("eraseEntity: failed to read entity preimage: " +
+                             preimage.error().message());
+    }
+    if (preimage.value() &&
+        !BaseEntity::deserialize(pk, *preimage.value()).isParseSuccessful()) {
+        return Status::Error("eraseEntity: malformed entity preimage");
+    }
+
     const std::string key = makeNamespacedKey(
         std::string("entity:") + std::string(table) + ":" + std::string(pk));
     const std::string ver_key = makeNamespacedKey(versionKey(table, pk));
@@ -2108,7 +2148,7 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityErase(
             cleanup);
     }
 
-    trackWrite(key, "delete");
+    trackWrite(relational_key, "delete");
     return Status::OK();
 }
 
@@ -2129,6 +2169,10 @@ std::optional<uint64_t> TransactionManager::Transaction::getEntityVersion(
 {
     std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
+        return std::nullopt;
+    }
+    if (!validEntityKeyComponents(tenant_id_, table, pk)) {
+        THEMIS_WARN("getEntityVersion: invalid tenant, table, or primary key");
         return std::nullopt;
     }
 
@@ -2169,8 +2213,8 @@ TransactionManager::Status TransactionManager::Transaction::optimisticPut(
         return Status::Error("optimisticPut: transaction is read-only");
 
     const std::string pk = entity.getPrimaryKey();
-    if (pk.empty()) {
-        return Status::Error("optimisticPut: entity primary key is empty");
+    if (!validEntityKeyComponents(tenant_id_, table, pk)) {
+        return Status::Error("optimisticPut: invalid tenant, table, or primary key");
     }
     const std::string verKey = makeNamespacedKey(versionKey(table, pk));
     const std::string entKey = makeNamespacedKey(
@@ -2258,8 +2302,8 @@ TransactionManager::Status TransactionManager::Transaction::optimisticErase(
     if (read_only_)
         return Status::Error("optimisticErase: transaction is read-only");
 
-    if (pk.empty()) {
-        return Status::Error("optimisticErase: entity primary key is empty");
+    if (!validEntityKeyComponents(tenant_id_, table, pk)) {
+        return Status::Error("optimisticErase: invalid tenant, table, or primary key");
     }
     const std::string verKey = makeNamespacedKey(versionKey(table, pk));
     const std::string entKey = makeNamespacedKey(
@@ -2354,9 +2398,9 @@ TransactionManager::Status TransactionManager::Transaction::bulkPutEntities(
     version_keys.reserve(entities.size());
     for (size_t i = 0; i < entities.size(); ++i) {
         const std::string pk = entities[i].getPrimaryKey();
-        if (pk.empty()) {
+        if (!validEntityKeyComponents(tenant_id_, table, pk)) {
             return Status::Error("bulkPutEntities: entity[" + std::to_string(i) +
-                                 "] has empty primary key");
+                                 "] has invalid tenant, table, or primary key");
         }
         version_keys.push_back(makeNamespacedKey(versionKey(table, pk)));
     }
@@ -2411,8 +2455,9 @@ TransactionManager::Status TransactionManager::Transaction::bulkEraseEntities(
     version_keys.reserve(pks.size());
     for (size_t i = 0; i < pks.size(); ++i) {
         const auto& pk = pks[i];
-        if (pk.empty()) {
-            return Status::Error("bulkEraseEntities: pk[" + std::to_string(i) + "] is empty");
+        if (!validEntityKeyComponents(tenant_id_, table, pk)) {
+            return Status::Error("bulkEraseEntities: pk[" + std::to_string(i) +
+                                 "] has invalid tenant, table, or primary key");
         }
         version_keys.push_back(makeNamespacedKey(versionKey(table, pk)));
     }
@@ -2506,6 +2551,22 @@ TransactionManager::Status TransactionManager::Transaction::commit() {
         return status;
     }
     return commitOwned();
+}
+
+void TransactionManager::Transaction::reportFenceAcquisitionFailure() const noexcept {
+    try {
+        THEMIS_ERROR("Transaction {} authorization fence acquisition threw", id_);
+    } catch (...) {
+        // Logging is best-effort; the returned status still reports the failure.
+    }
+}
+
+void TransactionManager::Transaction::reportFenceRollbackFailure() const noexcept {
+    try {
+        THEMIS_ERROR("Transaction {} rollback after fence rejection threw", id_);
+    } catch (...) {
+        // Logging is best-effort; the returned status still reports unknown cleanup.
+    }
 }
 
 TransactionManager::Status TransactionManager::Transaction::commitOwned() {

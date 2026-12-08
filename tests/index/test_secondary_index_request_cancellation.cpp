@@ -25,6 +25,12 @@ bool stopAfterPolls(const void* opaque) noexcept {
     return state->stop_after != 0 && poll >= state->stop_after;
 }
 
+bool stopOnceAtPoll(const void* opaque) noexcept {
+    auto* state = const_cast<PollState*>(static_cast<const PollState*>(opaque));
+    const auto poll = state->polls.fetch_add(1, std::memory_order_relaxed) + 1;
+    return state->stop_after != 0 && poll == state->stop_after;
+}
+
 class SecondaryIndexRequestCancellationTest : public ::testing::Test {
 protected:
     void SetUp() override {
@@ -175,6 +181,60 @@ TEST_F(SecondaryIndexRequestCancellationTest,
         false,
         request,
         &stop_reason);
+
+    EXPECT_FALSE(status.ok);
+    EXPECT_TRUE(keys.empty());
+    EXPECT_EQ(stop_reason, themis::query::StopReason::Cancelled);
+    EXPECT_EQ(state.polls.load(std::memory_order_relaxed), 3u);
+}
+
+TEST_F(SecondaryIndexRequestCancellationTest,
+       RangeScanRetainsCancellationObservedDuringIteration) {
+    PollState state;
+    state.stop_after = 3;
+    const themis::query::RequestContext request(
+        nullptr, std::nullopt, &stopOnceAtPoll, &state);
+    auto stop_reason = themis::query::StopReason::None;
+
+    auto [status, keys] = index_->scanKeysRange(
+        "records", "rank", std::nullopt, std::nullopt, true, true, 1000,
+        false, request, &stop_reason);
+
+    EXPECT_FALSE(status.ok);
+    EXPECT_TRUE(keys.empty());
+    EXPECT_EQ(stop_reason, themis::query::StopReason::Cancelled);
+    EXPECT_EQ(state.polls.load(std::memory_order_relaxed), 3u);
+
+    PollState without_reason;
+    without_reason.stop_after = 3;
+    const themis::query::RequestContext request_without_reason(
+        nullptr, std::nullopt, &stopOnceAtPoll, &without_reason);
+    auto [status_without_reason, keys_without_reason] = index_->scanKeysRange(
+        "records", "rank", std::nullopt, std::nullopt, true, true, 1000,
+        false, request_without_reason);
+    EXPECT_FALSE(status_without_reason.ok);
+    EXPECT_TRUE(keys_without_reason.empty());
+    EXPECT_EQ(without_reason.polls.load(std::memory_order_relaxed), 3u);
+}
+
+TEST_F(SecondaryIndexRequestCancellationTest,
+       ReversedExistingRangeIndexRetainsCancellationDuringIteration) {
+    ASSERT_TRUE(db_->put("ridxmeta:records:rank", {'1'}));
+    for (int i = 0; i < 128; ++i) {
+        const auto pk = "record-" + std::to_string(i);
+        ASSERT_TRUE(db_->put("ridx:records:rank:" + std::to_string(i) + ":" + pk,
+                             {'1'}));
+    }
+
+    PollState state;
+    state.stop_after = 3;
+    const themis::query::RequestContext request(
+        nullptr, std::nullopt, &stopOnceAtPoll, &state);
+    auto stop_reason = themis::query::StopReason::None;
+
+    auto [status, keys] = index_->scanKeysRange(
+        "records", "rank", std::nullopt, std::nullopt, true, true, 1000,
+        true, request, &stop_reason);
 
     EXPECT_FALSE(status.ok);
     EXPECT_TRUE(keys.empty());

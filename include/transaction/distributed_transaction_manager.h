@@ -261,6 +261,8 @@ struct DistributedTxnManagerConfig {
         bool               do_commit,
         std::optional<int64_t> commit_timestamp_ns
     )>;
+    /// An absent or empty function is unavailable; dispatch falls through to
+    /// remote_phase2_dispatch, then the explicit static Phase-2 bridge.
     std::optional<Phase2RpcFn> phase2_rpc_fn;
 
     using Phase1RpcFn = std::function<bool(

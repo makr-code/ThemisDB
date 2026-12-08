@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-29"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-07"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -251,6 +251,36 @@ acceptance criteria.
 | **Consistency** | Isolation + validation rules prevent inconsistent state | Schema + foreign key checks (if enabled) |
 | **Isolation** | MVCC + locking per isolation level | See table above |
 | **Durability** | Committed writes survive crashes (fsync on commit) | SyncWrite default for txns |
+
+### Authorization commit fence
+
+`Transaction::commitWithFence` and `TransactionManager::commitTransactionWithFence`
+take a synchronous callback returning an optional RAII lease, including a
+move-only tuple of leases. Under the transaction operation mutex, a new terminal
+attempt acquires the lease and holds it through storage finalization. Empty
+results and acquisition exceptions reject and attempt rollback; only confirmed
+cleanup is reported as rolled back. Managed handles use the manager's recovery
+publication and counters; direct handles do not. Callbacks and lease destructors
+must not reenter the transaction or manager. Callers must respect the global
+lock order (operation mutex before policy, credential, tenant leases); acquisition
+has no built-in deadline.
+
+An acquisition exception is logged without exception details and reported as
+an acquisition failure, including when ABORT publication is pending or unknown.
+An already-decided commit skips acquisition and never repeats RocksDB commit.
+A fenced retry reports an error with outcome `Committed` after confirmed storage
+commit, including after successful recovery publication: this invocation did not
+acquire a lease, whether the winning commit was fenced or unfenced. This does
+not reclassify the committed storage decision as a rollback. RecoveryRecordPending
+retries only the winning record; RecoveryRecordUnknown is not blindly
+republished. For a rejected commit whose ABORT publication or cleanup remains
+pending, retry the rollback operation. A rollback competitor cannot overturn a
+confirmed commit; rejection cannot relabel that commit.
+
+Entity encryption, Geo, CDC, replication and RAID behavior also require
+integration; the partial service does not establish parity for those paths.
+Do not treat earlier snapshot tests as validation of this target. MCP network
+mutations and REST approval remain disabled.
 
 ## Error Categories
 

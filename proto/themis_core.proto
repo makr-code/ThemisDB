@@ -25,7 +25,16 @@ service ThemisCoreService {
   rpc BatchUpdate(BatchUpdateRequest) returns (BatchUpdateResponse);
   rpc BatchDelete(BatchDeleteRequest) returns (BatchDeleteResponse);
   
-  // Transaction operations
+  // Transaction operations. The current Core implementation does not bind
+  // caller identity or authorization to transaction ownership. These RPCs are
+  // still used for Phase-2 replay by a distributed adapter; its Phase 1 is
+  // disabled because BeginTransaction is not a 2PC prepare. See
+  // docs/api/grpc_mutations.md.
+  // Do not expose this service assuming its transaction IDs provide authorization.
+  // When the transaction manager is not wired, each handler returns gRPC
+  // FAILED_PRECONDITION; clients must inspect transport status.
+  // Commit and rollback require an unsigned decimal transaction_id in full;
+  // malformed or out-of-range IDs return success=false with error code 400.
   rpc BeginTransaction(BeginTransactionRequest) returns (BeginTransactionResponse);
   rpc CommitTransaction(CommitTransactionRequest) returns (CommitTransactionResponse);
   rpc RollbackTransaction(RollbackTransactionRequest) returns (RollbackTransactionResponse);

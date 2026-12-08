@@ -118,24 +118,39 @@ public:
     bool initialize();
     
     /**
-     * @brief Check if USB with valid admin license is present Returns true if admin operations are allowed
-     * @return True on success.
+     * @brief Report whether a license is present in the cached USB status.
+     * @return False before the first refresh or after a failed refresh; otherwise
+     *         true when a license was cached, even if its status is now stale.
+     * @note Does not refresh the cache or check expiry, scope, or lockout.
+     *       Use validateAdminOperation() to make an authorization decision.
      */
     bool isAdminUSBPresent() const;
     
     /**
-     * @brief Validate admin operation is allowed @param scope Admin scope being requested (e.
-     * @param[in] scope Input parameter.
-     * @param[in] user_id Input parameter.
-     * @return True on success.
-     * @details g., "admin", "config:write") @param user_id User attempting operation (for audit) @return true if operation is allowed
+     * @brief Validate a scope against the current USB license and lockout state.
+     * @param[in] scope Scope requested by the operation, such as "admin".
+     * @param[in] user_id Requesting principal used for audit attribution.
+     * @return True if USB enforcement is disabled or a valid, unexpired license
+     *         grants the scope and the authenticator is not locked out; false otherwise.
+     * @note With USB enforcement enabled and no lockout, status is refreshed
+     *       when never checked or when the cached check is more than five whole
+     *       seconds old. Refresh and validation are serialized with other
+     *       operations on this authenticator. The injected license verifier
+     *       must not re-enter this authenticator.
      */
     bool validateAdminOperation(const std::string& scope, const std::string& user_id);
     
     /// Get current USB license (if present)
     std::optional<USBAdminLicense> getCurrentLicense() const;
     
-    /// Manually refresh USB status (automatically done periodically)
+    /**
+     * @brief Refresh and replace the cached USB license status.
+     * @return True when a license passes all configured checks; false if missing
+     *         or invalid, in which case any previously cached license is cleared.
+     * @note Serialized with validation and other refreshes. The injected license
+     *       verifier runs under the authenticator mutex and must not re-enter it.
+     *       License expiry and scope are checked by validateAdminOperation().
+     */
     bool refreshUSBStatus();
     
     /// Check if currently in lockout mode due to failed attempts
@@ -238,6 +253,9 @@ private:
     // Challenges are one-time-use; used ones are erased after validation.
     // Expired entries (older than challenge_ttl) are purged lazily.
     mutable std::unordered_map<std::string, std::chrono::system_clock::time_point> issued_challenges_;
+
+    /// Refresh the cached state; the caller must hold mutex_.
+    bool refreshUSBStatusLocked();
     
     /// Internal: Check if USB device is mounted at expected path
     bool checkUSBMounted() const;

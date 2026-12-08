@@ -48,10 +48,12 @@ TenantManager::TenantManager() {
  * @details Calls: lock(), ensureDefaultTenant(), rebuildDomainIndex(), THEMIS_INFO().
  */
 void TenantManager::configure(const Config& config) {
+    std::unique_lock<std::shared_mutex> directory_lock(tenant_directory_mutex_);
     std::lock_guard<std::mutex> lock(mutex_);
     config_ = config;
     ensureDefaultTenant();
     rebuildDomainIndex();
+    advanceAllTenantGenerations();
     THEMIS_INFO("TenantManager configured: tenant_header='{}', default_tenant='{}'",
                 config_.tenant_header, config_.default_tenant_id);
 }
@@ -71,6 +73,24 @@ void TenantManager::ensureDefaultTenant() {
         tenants_[config_.default_tenant_id] = defaultTenant;
         usage_[config_.default_tenant_id] = std::make_unique<TenantUsage>();
         usage_[config_.default_tenant_id]->tenant_id = config_.default_tenant_id;
+        advanceTenantGeneration(config_.default_tenant_id);
+    }
+}
+
+void TenantManager::advanceTenantGeneration(std::string_view tenant_id) {
+    ++tenant_generation_sequence_;
+    const std::string id(tenant_id);
+    if (tenants_.find(id) != tenants_.end()) {
+        tenant_generations_[id] = tenant_generation_sequence_;
+    } else {
+        tenant_generations_.erase(id);
+    }
+}
+
+void TenantManager::advanceAllTenantGenerations() {
+    for (const auto& [tenant_id, config] : tenants_) {
+        (void)config;
+        advanceTenantGeneration(tenant_id);
     }
 }
 
@@ -126,6 +146,7 @@ void TenantManager::rebuildDomainIndex() {
  * @details Calls: lock(), empty(), THEMIS_WARN(), find(), end(), size(), count(), at().
  */
 TenantManager::CreateResult TenantManager::createTenant(const TenantConfig& config) {
+    std::unique_lock<std::shared_mutex> directory_lock(tenant_directory_mutex_);
     std::lock_guard<std::mutex> lock(mutex_);
     
     // Validate tenant ID
@@ -173,6 +194,8 @@ TenantManager::CreateResult TenantManager::createTenant(const TenantConfig& conf
                         key, config.tenant_id);
         }
     }
+
+    advanceTenantGeneration(config.tenant_id);
     
     THEMIS_INFO("TenantManager: Created tenant '{}' ({})", config.tenant_id, config.display_name);
     return CreateResult::Success;
@@ -185,6 +208,7 @@ TenantManager::CreateResult TenantManager::createTenant(const TenantConfig& conf
  * @details Calls: lock(), find(), end(), THEMIS_WARN(), empty(), erase(), THEMIS_INFO(), std::chrono::system_clock::now().
  */
 bool TenantManager::updateTenant(const TenantConfig& config) {
+    std::unique_lock<std::shared_mutex> directory_lock(tenant_directory_mutex_);
     std::lock_guard<std::mutex> lock(mutex_);
     
     auto it = tenants_.find(config.tenant_id);
@@ -227,6 +251,7 @@ bool TenantManager::updateTenant(const TenantConfig& config) {
                     updated.custom_domain, updated.tenant_id);
     }
 
+    advanceTenantGeneration(config.tenant_id);
     THEMIS_INFO("TenantManager: Updated tenant '{}'", config.tenant_id);
     return true;
 }
@@ -238,6 +263,7 @@ bool TenantManager::updateTenant(const TenantConfig& config) {
  * @details Calls: lock(), tid(), THEMIS_WARN(), find(), end(), erase(), normaliseDomain(), empty().
  */
 bool TenantManager::deleteTenant(std::string_view tenant_id) {
+    std::unique_lock<std::shared_mutex> directory_lock(tenant_directory_mutex_);
     std::lock_guard<std::mutex> lock(mutex_);
     
     std::string tid(tenant_id);
@@ -267,6 +293,7 @@ bool TenantManager::deleteTenant(std::string_view tenant_id) {
     
     tenants_.erase(it);
     usage_.erase(tid);
+    advanceTenantGeneration(tid);
     
     THEMIS_INFO("TenantManager: Deleted tenant '{}'", tenant_id);
     return true;
@@ -280,6 +307,7 @@ bool TenantManager::deleteTenant(std::string_view tenant_id) {
  * @details Calls: lock(), find(), std::string(), end(), std::chrono::system_clock::now(), THEMIS_INFO().
  */
 bool TenantManager::setTenantEnabled(std::string_view tenant_id, bool enabled) {
+    std::unique_lock<std::shared_mutex> directory_lock(tenant_directory_mutex_);
     std::lock_guard<std::mutex> lock(mutex_);
     
     auto it = tenants_.find(std::string(tenant_id));
@@ -289,9 +317,47 @@ bool TenantManager::setTenantEnabled(std::string_view tenant_id, bool enabled) {
     
     it->second.enabled = enabled;
     it->second.updated_at = std::chrono::system_clock::now();
+    advanceTenantGeneration(tenant_id);
     
     THEMIS_INFO("TenantManager: Tenant '{}' {}", tenant_id, enabled ? "enabled" : "disabled");
     return true;
+}
+
+std::optional<TenantDirectorySnapshot> TenantManager::getTenantSnapshot(
+    std::string_view tenant_id) const {
+    std::shared_lock<std::shared_mutex> directory_lock(tenant_directory_mutex_);
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    const std::string id(tenant_id);
+    const auto tenant_it = tenants_.find(id);
+    const auto generation_it = tenant_generations_.find(id);
+    if (tenant_it == tenants_.end() || generation_it == tenant_generations_.end()) {
+        return std::nullopt;
+    }
+    return TenantDirectorySnapshot{tenant_it->second, generation_it->second};
+}
+
+std::optional<TenantDirectoryCommitFence>
+TenantManager::acquireTenantDirectoryCommitFence(
+    const TenantDirectorySnapshot& snapshot) const {
+    const std::string& tenant_id = snapshot.config.tenant_id;
+    if (tenant_id.empty()) {
+        return std::nullopt;
+    }
+
+    std::shared_lock<std::shared_mutex> directory_lock(tenant_directory_mutex_);
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto tenant_it = tenants_.find(tenant_id);
+        const auto generation_it = tenant_generations_.find(tenant_id);
+        if (tenant_it == tenants_.end() || !tenant_it->second.enabled ||
+            generation_it == tenant_generations_.end() ||
+            generation_it->second != snapshot.generation) {
+            return std::nullopt;
+        }
+    }
+
+    return TenantDirectoryCommitFence(std::move(directory_lock));
 }
 
 std::optional<TenantConfig> TenantManager::getTenant(std::string_view tenant_id) const {
@@ -762,6 +828,7 @@ std::string TenantManager::getTenantKeyId(std::string_view tenant_id) const {
  * @details Calls: lock(), tid(), find(), end(), THEMIS_WARN(), normaliseDomain(), empty(), rawDomain().
  */
 bool TenantManager::registerCustomDomain(std::string_view tenant_id, std::string_view domain) {
+    std::unique_lock<std::shared_mutex> directory_lock(tenant_directory_mutex_);
     std::lock_guard<std::mutex> lock(mutex_);
 
     const std::string tid(tenant_id);
@@ -794,6 +861,7 @@ bool TenantManager::registerCustomDomain(std::string_view tenant_id, std::string
         cfg.custom_domains.push_back(rawDomain);
         cfg.updated_at = std::chrono::system_clock::now();
     }
+    advanceTenantGeneration(tid);
 
     THEMIS_INFO("TenantManager: Registered custom domain '{}' for tenant '{}'", domain, tenant_id);
     return true;
@@ -806,6 +874,7 @@ bool TenantManager::registerCustomDomain(std::string_view tenant_id, std::string
  * @details Calls: lock(), normaliseDomain(), find(), end(), erase(), rawDomain(), std::remove(), begin().
  */
 bool TenantManager::unregisterCustomDomain(std::string_view domain) {
+    std::unique_lock<std::shared_mutex> directory_lock(tenant_directory_mutex_);
     std::lock_guard<std::mutex> lock(mutex_);
 
     const std::string key = normaliseDomain(domain);
@@ -824,6 +893,7 @@ bool TenantManager::unregisterCustomDomain(std::string_view domain) {
         auto& domains = tenantIt->second.custom_domains;
         domains.erase(std::remove(domains.begin(), domains.end(), rawDomain), domains.end());
         tenantIt->second.updated_at = std::chrono::system_clock::now();
+        advanceTenantGeneration(tid);
     }
 
     THEMIS_INFO("TenantManager: Unregistered custom domain '{}' (was tenant '{}')", domain, tid);

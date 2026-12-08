@@ -17,10 +17,12 @@
 #include <unordered_map>
 #include <vector>
 #include <mutex>
+#include <shared_mutex>
 #include <memory>
 #include <chrono>
 #include <atomic>
 #include <cstdint>
+#include <utility>
 
 namespace themis {
 
@@ -121,6 +123,37 @@ struct TenantUsage {
     std::atomic<int64_t> last_activity_epoch{0};  // Unix timestamp
 };
 
+/**
+ * @brief Value snapshot of tenant configuration with its directory generation.
+ * @note The generation is a revalidation token, not an authorization decision.
+ */
+struct TenantDirectorySnapshot {
+    TenantConfig config;
+    uint64_t generation = 0;
+};
+
+/**
+ * @brief Move-only lease that prevents tenant-directory changes until released.
+ * @note Keep the lease alive through the operation whose tenant state it protects.
+ *       Destroying or moving from the lease releases its shared lock. The lease
+ *       must not outlive its TenantManager.
+ */
+class TenantDirectoryCommitFence {
+public:
+    TenantDirectoryCommitFence(TenantDirectoryCommitFence&&) noexcept = default;
+    TenantDirectoryCommitFence& operator=(TenantDirectoryCommitFence&&) noexcept = default;
+    TenantDirectoryCommitFence(const TenantDirectoryCommitFence&) = delete;
+    TenantDirectoryCommitFence& operator=(const TenantDirectoryCommitFence&) = delete;
+    ~TenantDirectoryCommitFence() = default;
+
+private:
+    friend class TenantManager;
+    explicit TenantDirectoryCommitFence(std::shared_lock<std::shared_mutex>&& lock)
+        : lock_(std::move(lock)) {}
+
+    std::shared_lock<std::shared_mutex> lock_;
+};
+
 class TenantManager {
 public:
     /**
@@ -153,6 +186,8 @@ public:
     /**
      * @brief Configure.
      * @param[in] config Input parameter.
+     * @note Configuration changes take the exclusive tenant-directory lock and
+     *       invalidate every previously issued tenant snapshot.
      */
     void configure(const Config& config);
 
@@ -171,6 +206,8 @@ public:
      * @brief Create Tenant.
      * @param[in] config Input parameter.
      * @return Return value.
+     * @note A successful create assigns a fresh directory generation so stale
+     *       snapshots cannot become valid if the tenant identifier is reused.
      */
     CreateResult createTenant(const TenantConfig& config);
 
@@ -178,6 +215,8 @@ public:
      * @brief Update Tenant.
      * @param[in] config Input parameter.
      * @return True when the operation succeeds.
+     * @note A successful update waits for outstanding directory commit fences
+     *       and advances the tenant generation.
      */
     bool updateTenant(const TenantConfig& config);
 
@@ -185,6 +224,8 @@ public:
      * @brief Delete Tenant.
      * @param[in] tenant_id Identifier of the tenant.
      * @return True when the operation succeeds.
+     * @note A successful deletion waits for outstanding directory commit fences.
+     *       A later tenant reusing this ID receives a fresh generation.
      */
     bool deleteTenant(std::string_view tenant_id);
 
@@ -193,10 +234,34 @@ public:
      * @param[in] tenant_id Identifier of the tenant.
      * @param[in] enabled Input parameter.
      * @return True when the operation succeeds.
+     * @note A successful change waits for outstanding directory commit fences
+     *       and advances the tenant generation.
      */
     bool setTenantEnabled(std::string_view tenant_id, bool enabled);
     
     // Tenant lookup
+    /**
+     * @brief Returns a point-in-time tenant configuration and generation token.
+     * @param[in] tenant_id Non-empty identifier of the tenant to snapshot.
+     * @return The configuration and current generation, or std::nullopt if the
+     *         tenant does not exist.
+     * @note Disabled tenants can be snapshotted, but cannot acquire a commit
+     *       fence. The generation is only a revalidation token, not permission.
+     */
+    [[nodiscard]] std::optional<TenantDirectorySnapshot> getTenantSnapshot(
+        std::string_view tenant_id) const;
+
+    /**
+     * @brief Revalidates a tenant snapshot and acquires its directory commit fence.
+     * @param[in] snapshot Snapshot previously obtained from getTenantSnapshot().
+     * @return A move-only lease if the tenant still exists, is enabled, and its
+     *         generation exactly matches; otherwise std::nullopt.
+     * @note Tenant configuration changes block until the returned lease is
+     *       destroyed or moved from. Hold it through the protected commit.
+     */
+    [[nodiscard]] std::optional<TenantDirectoryCommitFence>
+    acquireTenantDirectoryCommitFence(const TenantDirectorySnapshot& snapshot) const;
+
     /**
      * @brief Get Tenant.
      * @param[in] tenant_id Identifier of the tenant.
@@ -242,6 +307,8 @@ public:
      * @param[in] tenant_id Identifier of the tenant.
      * @param[in] domain Input parameter.
      * @return True when the operation succeeds.
+     * @note A successful registration waits for outstanding directory commit
+     *       fences and advances the tenant generation.
      */
     bool registerCustomDomain(std::string_view tenant_id, std::string_view domain);
 
@@ -249,6 +316,8 @@ public:
      * @brief Unregister Custom Domain.
      * @param[in] domain Input parameter.
      * @return True when the operation succeeds.
+     * @note A successful removal waits for outstanding directory commit
+     *       fences and advances the owning tenant's generation.
      */
     bool unregisterCustomDomain(std::string_view domain);
 
@@ -416,8 +485,13 @@ private:
     TenantManager& operator=(const TenantManager&) = delete;
     
     mutable std::mutex mutex_;
+    // Mutators acquire this directory lock before mutex_; a held shared fence
+    // therefore orders configuration revocation against the protected commit.
+    mutable std::shared_mutex tenant_directory_mutex_;
     Config config_;
     std::unordered_map<std::string, TenantConfig> tenants_;
+    std::unordered_map<std::string, uint64_t> tenant_generations_;
+    uint64_t tenant_generation_sequence_ = 0;
     std::unordered_map<std::string, std::unique_ptr<TenantUsage>> usage_;
     // Reverse index: lower-case domain -> tenant_id
     // Reverse map: custom_domain -> tenant_id for O(1) Host-header lookups
@@ -427,6 +501,9 @@ private:
      * @brief Ensure Default Tenant.
      */
     void ensureDefaultTenant();
+
+    void advanceTenantGeneration(std::string_view tenant_id);
+    void advanceAllTenantGenerations();
 
     /**
      * @brief Rebuild Domain Index.

@@ -146,11 +146,29 @@ inline std::string_view RouteVersionRouter::stripVersionPrefix(
 inline bool RouteVersionRouter::isExemptFromRedirect(
     std::string_view path) noexcept
 {
+    if (const auto query_pos = path.find('?'); query_pos != std::string_view::npos) {
+        path = path.substr(0, query_pos);
+    }
+
     // Already versioned
     if (isVersioned(path)) {
       return true;
     }
 
+    // This legacy endpoint is registered without a version prefix.
+    if (path == "/api/plugins/metrics") {
+      return true;
+    }
+    if (path == "/reports/compliance") {
+      return true;
+    }
+    if (path == "/content/config") {
+      return true;
+    }
+    if (path == "/api/updates" || path == "/api/updates/check" ||
+        path == "/api/updates/config") {
+      return true;
+    }
     // Well-known paths that must NOT be redirected
     static constexpr std::string_view exempt[] = {
         "/health",

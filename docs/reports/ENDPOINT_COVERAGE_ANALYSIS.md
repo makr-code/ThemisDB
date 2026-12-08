@@ -1,8 +1,30 @@
+---
+Author: "GitHub Copilot Workspace Agent"
+Created: "2026-02-09"
+Last Updated: "2026-12-07"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "unknown"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # REST/HTTP API Endpoint Coverage Analysis
 
 **Date:** 2026-02-09  
-**Status:** Analysis Complete  
+**Status:** Historical analysis; metrics access revalidated 2026-12-07
 **Author:** GitHub Copilot Workspace Agent
+
+> The endpoint count and non-metrics classifications below are the original
+> 2026-02-09 snapshot, not a complete current route audit. Metrics access was
+> revalidated on 2026-12-07: `/metrics`, `/metrics/html`, and
+> `/api/plugins/metrics` require a verified loopback socket peer or a bearer
+> matching `THEMIS_METRICS_TOKEN`. The two metrics rows below reflect this
+> current gate; `/metrics/html` was not separately enumerated in the original
+> inventory.
 
 ## Executive Summary
 
@@ -32,8 +54,8 @@ This document provides a comprehensive analysis of the REST/HTTP API endpoint co
 | `/version` | GET | MonitoringApiHandler | No | Version information |
 | `/stats` | GET | MonitoringApiHandler | No | Server statistics |
 | `/capabilities` or `/api/capabilities` | GET | MonitoringApiHandler | No | Server capabilities |
-| `/metrics` | GET | MonitoringApiHandler | No | Prometheus metrics |
-| `/api/plugins/metrics` | GET | MonitoringApiHandler | No | Plugin metrics |
+| `/metrics` | GET | MonitoringApiHandler | Verified loopback peer or `THEMIS_METRICS_TOKEN` | Prometheus metrics |
+| `/api/plugins/metrics` | GET | MonitoringApiHandler | Verified loopback peer or `THEMIS_METRICS_TOKEN` | Plugin metrics |
 
 ### 1.2 Configuration & Administration (5)
 

@@ -272,7 +272,9 @@ void WebSocketSession::processMessage(const std::string& message) {
                 return;
             }
             const json response = server_->mcp_server_->handleProtocolRequest(
-                msg, authenticated_identity.user_id);
+                msg, authenticated_identity.user_id, authenticated_identity.tenant_id,
+                authenticated_identity.groups,
+                authenticated_identity.credential_revision_handle);
             if (!response.is_null()) {
                 send(response.dump());
             }

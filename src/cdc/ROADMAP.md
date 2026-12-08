@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-06"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-07"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -159,9 +159,14 @@ The maturity gap is primarily consistency across process failure, source integra
   Extend `tests/cdc/test_cdc_consumer_group.cpp` and retain real-DB results.
 - [ ] **P0: Make outbox identity and relay outcome durable**
   (Target: v2.5.0). The raw `rocksdb::Transaction*` overload uses
-  `OutboxWriter::nextSequence`, which guards only per-writer calls and persists
-  the sequence separately from the caller transaction; malformed counter data
-  or a failed read can reset it to 1. The `TransactionWrapper` overload instead
+  `OutboxWriter::nextSequence`, which reserves under a RocksDB counter lock
+  shared by writers in the same database and column family, separately from
+  the caller transaction. Both overloads reject
+  malformed or exhausted counters, and the raw overload reports read errors.
+  Windows Debug tests on 2026-12-07 exercised eight raw writer instances and
+  160 committed records, as well as a raw writer concurrent with a wrapped
+  reservation. This is not a crash, retention, or cross-column-family proof.
+  The `TransactionWrapper` overload instead
   locks and reads `cdc_outbox_sequence` and stages the increment with the record
   in the caller's MVCC transaction. `TransactionManager` invokes that overload
   unconditionally for entity puts/deletes, including when HTTP `feature_cdc` is
@@ -191,8 +196,11 @@ The maturity gap is primarily consistency across process failure, source integra
   stages outbox records together with entity, OCC/history and secondary-index
   mutations. `test_api_grpc_batch_transaction_api_FocusedTests` passed
   commit/reopen/published-outbox assertions on 2026-12-05. This proves
-  atomic staging and reopen, not relay/state crash recovery, counter corruption
-  handling, or exactly-once external delivery; those remain open.
+  atomic staging and reopen, not relay/state crash recovery or exactly-once
+  external delivery; those remain open. On 2026-12-07 the focused outbox suite
+  ran real registered tests in a Windows Debug build, including malformed and
+  exhausted counters in both writer overloads. Read-error injection and
+  cross-writer sequence uniqueness remain unverified.
   A 2026-12-06 CMake Tools rebuild of
   `module_api_test_api_grpc_batch_transaction_focused` returned `-1` with empty
   output and no CMake diagnostics, so the test did not execute on this

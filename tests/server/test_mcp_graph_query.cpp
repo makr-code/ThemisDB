@@ -5,6 +5,7 @@
 #include "server/mcp_server.h"
 #include "mcp_test_access.h"
 #include "storage/base_entity.h"
+#include "storage/key_schema.h"
 #include "storage/rocksdb_wrapper.h"
 #include "utils/audit_logger.h"
 #ifdef THEMIS_ENABLE_LLM
@@ -37,6 +38,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include "server/mcp_windows_stdout_cancel.h"
 #endif
 
 namespace themis::server {
@@ -51,6 +53,13 @@ struct StdioTransportTestAccess {
     static std::weak_ptr<void> stdinState(StdioTransport& transport) {
         std::lock_guard lock(transport.stdin_mutex_);
         return transport.stdin_state_;
+    }
+    static std::uint64_t outputGeneration(const StdioTransport& transport) {
+        return transport.output_generation_.load(std::memory_order_acquire);
+    }
+    static void sendFrame(StdioTransport& transport, std::uint64_t generation,
+                          const std::string& frame) {
+        transport.writeStdout(frame, generation);
     }
 #endif
 };
@@ -171,6 +180,37 @@ TEST(McpRequestDispatchTest, UnavailableSchemaAndQueryAreNotReportedAsSuccess) {
 #endif
 }
 
+TEST(McpRequestDispatchTest, MetadataDoesNotAdvertiseUnregisteredEntityTools) {
+    boost::asio::io_context io_context;
+    themis::server::McpServer::Config config;
+    config.enable_stdio = false;
+    config.enable_sse = false;
+    config.enable_websocket = false;
+    themis::server::McpServer server(io_context, config);
+    server.start();
+
+    const auto readMetadata = [&]() {
+        const auto response = server.handleRequest({
+            {"jsonrpc", "2.0"}, {"id", 1}, {"method", "resources/read"},
+            {"params", {{"uri", "metadata://database"}}}
+        });
+        return json::parse(response.at("result").at("contents").at(0).at("text").get<std::string>());
+    };
+    const auto hasOperation = [](const json& metadata, const std::string& name) {
+        const auto& operations = metadata.at("supported_operations");
+        return std::find(operations.begin(), operations.end(), json(name)) != operations.end();
+    };
+
+    for (const auto* name : {"put_entity", "get_entity", "delete_entity", "create_index"}) {
+        EXPECT_TRUE(hasOperation(readMetadata(), name)) << name;
+        server.unregisterTool(name);
+        EXPECT_FALSE(hasOperation(readMetadata(), name)) << name;
+    }
+    server.registerTool("get_entity", "test", json::object(),
+                        [](const json&) { return json::object(); });
+    EXPECT_TRUE(hasOperation(readMetadata(), "get_entity"));
+}
+
 TEST(McpRequestDispatchTest, SearchAndBoundQueriesDoNotReportUnavailableBackendsAsEmptyResults) {
     boost::asio::io_context io_context;
     themis::server::McpServer::Config config;
@@ -187,9 +227,11 @@ TEST(McpRequestDispatchTest, SearchAndBoundQueriesDoNotReportUnavailableBackends
         EXPECT_FALSE(result.contains("results")) << name;
         EXPECT_FALSE(result.contains("context_chunks")) << name;
     }
-    const auto indexes = invokeTool(server, "vector_index_list", json::object());
-    EXPECT_EQ(indexes["status"], "error");
-    EXPECT_EQ(indexes["message"], "Database not attached or not open");
+    for (const auto* name : {"list_indexes", "vector_index_list"}) {
+        const auto indexes = invokeTool(server, name, json::object());
+        EXPECT_EQ(indexes["status"], "error") << name;
+        EXPECT_EQ(indexes["message"], "Database not attached or not open") << name;
+    }
 
     for (const auto& bindings : {json{{"value", 1}}, json::array({1})}) {
         const auto result = invokeTool(server, "query", {
@@ -273,6 +315,44 @@ TEST(McpRequestDispatchTest, InitializeDoesNotReusePreviousClientInformation) {
         EXPECT_EQ(response["id"], id);
         EXPECT_TRUE(response.contains("result"));
     }
+}
+
+TEST(McpProtocolDispatchTest, DiscoveryAndInitializeVersionSelectionAreExplicit) {
+    boost::asio::io_context io_context;
+    themis::server::McpServer server(io_context);
+    const json metadata = {
+        {"io.modelcontextprotocol/protocolVersion",
+         themis::server::McpServer::kProtocolVersion},
+        {"io.modelcontextprotocol/clientCapabilities", json::object()}
+    };
+    const auto request = [](std::string method, json params) {
+        return json{{"jsonrpc", "2.0"}, {"id", "protocol-probe"},
+                    {"method", std::move(method)}, {"params", std::move(params)}};
+    };
+
+    const auto discovery = server.handleProtocolRequest(
+        request("server/discover", {{"_meta", metadata}}));
+    ASSERT_TRUE(discovery.contains("result")) << discovery.dump();
+    ASSERT_EQ(discovery["result"]["supportedVersions"].size(), 1);
+    EXPECT_EQ(discovery["result"]["supportedVersions"][0],
+              themis::server::McpServer::kProtocolVersion);
+
+    auto unsupported_metadata = metadata;
+    unsupported_metadata["io.modelcontextprotocol/protocolVersion"] = "2025-11-25";
+    const auto unsupported = server.handleProtocolRequest(
+        request("ping", {{"_meta", unsupported_metadata}}));
+    ASSERT_TRUE(unsupported.contains("error")) << unsupported.dump();
+    EXPECT_EQ(unsupported["error"]["code"], -32022);
+    EXPECT_EQ(unsupported["error"]["data"]["supported"],
+              json::array({themis::server::McpServer::kProtocolVersion}));
+    EXPECT_EQ(unsupported["error"]["data"]["requested"], "2025-11-25");
+
+    const auto initialize = server.handleProtocolRequest(
+        request("initialize", {{"clientInfo", {{"name", "legacy-client"}}}}));
+    ASSERT_TRUE(initialize.contains("error")) << initialize.dump();
+    EXPECT_EQ(initialize["error"]["code"], -32601);
+    EXPECT_EQ(initialize["error"]["data"]["supported"],
+              json::array({themis::server::McpServer::kProtocolVersion}));
 }
 
 TEST(McpRequestDispatchTest, ValidatesToolArgumentsBeforeInvokingHandler) {
@@ -441,7 +521,7 @@ TEST(McpRequestDispatchTest, TransportStartRequiresSharedServerOwnership) {
     EXPECT_EQ(server.getWebSocketTransport(), nullptr);
 }
 
-TEST(McpRequestDispatchTest, TransportDispatchRetainsServerWhileHandlerRuns) {
+TEST(McpRequestDispatchTest, OwnedWebSocketDoesNotInvokeRegisteredHandlers) {
     boost::asio::io_context io_context;
     themis::server::McpServer::Config config;
     config.enable_stdio = false;
@@ -449,33 +529,163 @@ TEST(McpRequestDispatchTest, TransportDispatchRetainsServerWhileHandlerRuns) {
     config.enable_websocket = true;
     auto server = std::make_shared<themis::server::McpServer>(io_context, config);
     server->start();
-    std::promise<void> entered;
-    std::promise<void> release;
-    const auto released = release.get_future().share();
+    int calls = 0;
     server->registerTool("slow", "test", json::object(),
-        [&entered, released](const json&) -> json {
-            entered.set_value();
-            released.wait();
+        [&calls](const json&) -> json {
+            ++calls;
             return {{"status", "success"}};
         });
     auto transport = std::static_pointer_cast<themis::server::WebSocketTransport>(
         server->getWebSocketTransport());
     transport->addSession("test");
-    std::weak_ptr<themis::server::McpServer> weak_server = server;
-    auto call = std::async(std::launch::async, [transport] {
-        transport->handleMessage("test",
-            R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow"}})");
-    });
-    const auto entered_status = entered.get_future().wait_for(std::chrono::seconds(3));
-    if (entered_status == std::future_status::ready) {
-        server.reset();
-        EXPECT_FALSE(weak_server.expired());
-    }
-    release.set_value();
-    call.get();
-    EXPECT_EQ(entered_status, std::future_status::ready);
-    server.reset();
-    EXPECT_TRUE(weak_server.expired());
+    transport->handleMessage("test",
+        R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow"}})");
+    const auto messages = transport->getPendingMessages("test");
+    ASSERT_EQ(messages.size(), 1);
+    EXPECT_EQ(json::parse(messages[0])["error"]["code"], -32602);
+    EXPECT_EQ(calls, 0);
+}
+
+TEST(McpRequestDispatchTest, OwnedStdioStillInvokesRegisteredHandlers) {
+    struct LoggerRestore {
+        std::shared_ptr<spdlog::logger> logger = spdlog::default_logger();
+        ~LoggerRestore() { spdlog::set_default_logger(std::move(logger)); }
+    } restore;
+    boost::asio::io_context io_context;
+    themis::server::McpServer::Config config;
+    config.enable_stdio = true;
+    config.enable_sse = false;
+    config.enable_websocket = false;
+    auto server = std::make_shared<themis::server::McpServer>(io_context, config);
+    server->start();
+    int calls = 0;
+    server->registerTool("stdio-probe", "test", json::object(),
+        [&calls](const json&) -> json {
+            ++calls;
+            return {{"status", "success"}};
+        });
+    auto transport = std::static_pointer_cast<themis::server::StdioTransport>(
+        server->getStdioTransport());
+    ASSERT_NE(transport, nullptr);
+    const json metadata = {
+        {"io.modelcontextprotocol/protocolVersion",
+         themis::server::McpServer::kProtocolVersion},
+        {"io.modelcontextprotocol/clientCapabilities", json::object()}
+    };
+    const auto discovery = themis::server::StdioTransportTestAccess::responseForLine(
+        *transport, json{
+            {"jsonrpc", "2.0"}, {"id", "stdio-discovery"},
+            {"method", "server/discover"}, {"params", {{"_meta", metadata}}}
+        }.dump());
+    ASSERT_TRUE(discovery.contains("result")) << discovery.dump();
+    EXPECT_EQ(discovery["result"]["supportedVersions"],
+              json::array({themis::server::McpServer::kProtocolVersion}));
+
+    const auto initialize = themis::server::StdioTransportTestAccess::responseForLine(
+        *transport, R"({"jsonrpc":"2.0","id":"stdio-initialize","method":"initialize"})");
+    ASSERT_TRUE(initialize.contains("error")) << initialize.dump();
+    EXPECT_EQ(initialize["error"]["code"], -32601);
+    EXPECT_EQ(initialize["error"]["data"]["supported"],
+              json::array({themis::server::McpServer::kProtocolVersion}));
+
+    auto unsupported_metadata = metadata;
+    unsupported_metadata["io.modelcontextprotocol/protocolVersion"] = "2025-11-25";
+    const auto unsupported = themis::server::StdioTransportTestAccess::responseForLine(
+        *transport, json{
+            {"jsonrpc", "2.0"}, {"id", "stdio-version"},
+            {"method", "ping"}, {"params", {{"_meta", unsupported_metadata}}}
+        }.dump());
+    ASSERT_TRUE(unsupported.contains("error")) << unsupported.dump();
+    EXPECT_EQ(unsupported["error"]["code"], -32022);
+    EXPECT_EQ(unsupported["error"]["data"]["supported"],
+              json::array({themis::server::McpServer::kProtocolVersion}));
+    EXPECT_EQ(unsupported["error"]["data"]["requested"], "2025-11-25");
+
+    const auto response = themis::server::StdioTransportTestAccess::responseForLine(
+        *transport,
+        json{
+            {"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"},
+            {"params", {{"_meta", metadata}, {"name", "stdio-probe"}}}
+        }.dump());
+    EXPECT_EQ(response["result"]["isError"], false) << response.dump();
+    EXPECT_EQ(calls, 1);
+    server->stop();
+}
+
+TEST(McpRequestDispatchTest, StdioNodePropertiesUsesCanonicalGraphLookup) {
+    struct LoggerRestore {
+        std::shared_ptr<spdlog::logger> logger = spdlog::default_logger();
+        ~LoggerRestore() { spdlog::set_default_logger(std::move(logger)); }
+    } restore;
+
+    boost::asio::io_context io_context;
+    themis::server::McpServer::Config config;
+    config.enable_stdio = true;
+    config.enable_sse = false;
+    config.enable_websocket = false;
+    auto server = std::make_shared<themis::server::McpServer>(io_context, config);
+    auto database_path = std::filesystem::temp_directory_path() /
+        ("themis_mcp_stdio_kg_" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    themis::RocksDBWrapper::Config db_config;
+    db_config.db_path = database_path.string();
+    auto database = std::make_shared<themis::RocksDBWrapper>(db_config);
+    struct Cleanup {
+        std::shared_ptr<themis::server::McpServer>& server;
+        std::shared_ptr<themis::RocksDBWrapper>& database;
+        std::filesystem::path& path;
+        ~Cleanup() {
+            if (server) server->stop();
+            if (database) database->close();
+            std::error_code error;
+            std::filesystem::remove_all(path, error);
+        }
+    } cleanup{server, database, database_path};
+
+    ASSERT_TRUE(database->open());
+    const auto node = themis::BaseEntity::fromFields(
+        "stdio/vertex", {{"label", std::string("stdio graph vertex")}});
+    ASSERT_TRUE(database->put(
+        themis::KeySchema::makeGraphNodeKey("stdio/vertex"), node.serialize()));
+    server->start();
+    server->attachDatabase(database);
+
+    auto transport = std::static_pointer_cast<themis::server::StdioTransport>(
+        server->getStdioTransport());
+    ASSERT_NE(transport, nullptr);
+    const json metadata = {
+        {"io.modelcontextprotocol/protocolVersion",
+         themis::server::McpServer::kProtocolVersion},
+        {"io.modelcontextprotocol/clientCapabilities", json::object()}
+    };
+    const auto response = themis::server::StdioTransportTestAccess::responseForLine(
+        *transport,
+        json{
+            {"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"},
+            {"params", {{"_meta", metadata}, {"name", "kg_node_properties"},
+                        {"arguments", {{"node_id", "stdio/vertex"}}}}}
+        }.dump());
+    ASSERT_TRUE(response.contains("result")) << response.dump();
+    const auto properties = json::parse(
+        response["result"]["content"][0]["text"].get<std::string>());
+    EXPECT_EQ(properties["status"], "success");
+    EXPECT_EQ(properties["properties"]["label"], "stdio graph vertex");
+
+    const auto unsupported_collection =
+        themis::server::StdioTransportTestAccess::responseForLine(
+            *transport,
+            json{
+                {"jsonrpc", "2.0"}, {"id", 2}, {"method", "tools/call"},
+                {"params", {{"_meta", metadata}, {"name", "kg_node_properties"},
+                            {"arguments", {
+                                {"node_id", "stdio/vertex"},
+                                {"collection", "users"}}}}}
+            }.dump());
+    ASSERT_TRUE(unsupported_collection.contains("result"))
+        << unsupported_collection.dump();
+    const auto collection_error = json::parse(
+        unsupported_collection["result"]["content"][0]["text"].get<std::string>());
+    EXPECT_EQ(collection_error["error_code"], "COLLECTION_SCOPE_UNSUPPORTED");
 }
 
 TEST(McpRequestDispatchTest, WebSocketDistinguishesParseAndHandlerErrors) {
@@ -641,6 +851,121 @@ TEST(McpStdioBackpressureProbe, DISABLED_NormalFramesAndEof) {
     EXPECT_EQ(signaled, WAIT_OBJECT_0);
 }
 
+TEST(McpStdioBackpressureProbe, DISABLED_UnsupportedStdoutHandleFailsStart) {
+    const auto notify = [](const char* text) {
+        DWORD written = 0;
+        WriteFile(GetStdHandle(STD_ERROR_HANDLE), text, static_cast<DWORD>(std::strlen(text)),
+                  &written, nullptr);
+    };
+    const HANDLE original_output = GetStdHandle(STD_OUTPUT_HANDLE);
+    ASSERT_NE(original_output, nullptr);
+    ASSERT_NE(original_output, INVALID_HANDLE_VALUE);
+    const HANDLE unsupported_output = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    ASSERT_NE(unsupported_output, nullptr);
+    struct OutputRestore {
+        HANDLE original;
+        HANDLE unsupported;
+        ~OutputRestore() {
+            SetStdHandle(STD_OUTPUT_HANDLE, original);
+            if (unsupported) CloseHandle(unsupported);
+        }
+    } restore{original_output, unsupported_output};
+
+    notify("READY\n");
+    ASSERT_TRUE(SetStdHandle(STD_OUTPUT_HANDLE, unsupported_output));
+    boost::asio::io_context io;
+    auto invalid_transport = std::make_shared<themis::server::StdioTransport>(io);
+    EXPECT_THROW(invalid_transport->start(), std::ios_base::failure);
+    EXPECT_FALSE(invalid_transport->isRunning());
+
+    ASSERT_TRUE(SetStdHandle(STD_OUTPUT_HANDLE, original_output));
+    auto valid_transport = std::make_shared<themis::server::StdioTransport>(io);
+    EXPECT_NO_THROW(valid_transport->start());
+    EXPECT_TRUE(valid_transport->isRunning());
+    valid_transport->stop();
+    notify("UNSUPPORTED_REJECTED\n");
+}
+
+TEST(McpStdioBackpressureProbe, DISABLED_ConsoleStdoutHandleStarts) {
+    const auto notify = [](const char* text) {
+        DWORD written = 0;
+        WriteFile(GetStdHandle(STD_ERROR_HANDLE), text, static_cast<DWORD>(std::strlen(text)),
+                  &written, nullptr);
+    };
+    const HANDLE original_output = GetStdHandle(STD_OUTPUT_HANDLE);
+    ASSERT_NE(original_output, nullptr);
+    ASSERT_NE(original_output, INVALID_HANDLE_VALUE);
+    notify("READY\n");
+
+    const HANDLE console_output = CreateFileW(
+        L"CONOUT$", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (console_output == INVALID_HANDLE_VALUE) {
+        notify("CONSOLE_UNAVAILABLE\n");
+        GTEST_SKIP() << "CONOUT$ is unavailable in this process";
+    }
+    struct OutputRestore {
+        HANDLE original;
+        HANDLE replacement;
+        ~OutputRestore() {
+            SetStdHandle(STD_OUTPUT_HANDLE, original);
+            if (replacement != INVALID_HANDLE_VALUE) CloseHandle(replacement);
+        }
+    } restore{original_output, console_output};
+
+    ASSERT_EQ(GetFileType(console_output), FILE_TYPE_CHAR);
+    ASSERT_TRUE(SetStdHandle(STD_OUTPUT_HANDLE, console_output));
+    boost::asio::io_context io;
+    auto transport = std::make_shared<themis::server::StdioTransport>(io);
+    EXPECT_NO_THROW(transport->start());
+    EXPECT_TRUE(transport->isRunning());
+    transport->stop();
+    EXPECT_FALSE(transport->isRunning());
+    notify("CONSOLE_ACCEPTED\n");
+}
+
+TEST(McpStdioBackpressureProbe, DISABLED_DiskStdoutHandleStarts) {
+    const auto notify = [](const char* text) {
+        DWORD written = 0;
+        WriteFile(GetStdHandle(STD_ERROR_HANDLE), text, static_cast<DWORD>(std::strlen(text)),
+                  &written, nullptr);
+    };
+    const HANDLE original_output = GetStdHandle(STD_OUTPUT_HANDLE);
+    ASSERT_NE(original_output, nullptr);
+    ASSERT_NE(original_output, INVALID_HANDLE_VALUE);
+    wchar_t temporary_directory[MAX_PATH] = {};
+    const DWORD directory_length = GetTempPathW(MAX_PATH, temporary_directory);
+    ASSERT_GT(directory_length, 0u);
+    ASSERT_LT(directory_length, static_cast<DWORD>(MAX_PATH));
+    wchar_t temporary_file[MAX_PATH] = {};
+    ASSERT_NE(GetTempFileNameW(temporary_directory, L"mcp", 0, temporary_file), 0u);
+    struct OutputRestore {
+        HANDLE original;
+        HANDLE replacement = INVALID_HANDLE_VALUE;
+        const wchar_t* temporary_file;
+        ~OutputRestore() {
+            SetStdHandle(STD_OUTPUT_HANDLE, original);
+            if (replacement != INVALID_HANDLE_VALUE) CloseHandle(replacement);
+            if (temporary_file && temporary_file[0] != L'\0') DeleteFileW(temporary_file);
+        }
+    } restore{original_output, INVALID_HANDLE_VALUE, temporary_file};
+    notify("READY\n");
+
+    restore.replacement = CreateFileW(
+        temporary_file, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    ASSERT_NE(restore.replacement, INVALID_HANDLE_VALUE);
+    ASSERT_EQ(GetFileType(restore.replacement), FILE_TYPE_DISK);
+    ASSERT_TRUE(SetStdHandle(STD_OUTPUT_HANDLE, restore.replacement));
+    boost::asio::io_context io;
+    auto transport = std::make_shared<themis::server::StdioTransport>(io);
+    EXPECT_NO_THROW(transport->start());
+    EXPECT_TRUE(transport->isRunning());
+    transport->stop();
+    EXPECT_FALSE(transport->isRunning());
+    notify("DISK_ACCEPTED\n");
+}
+
 // Subprocess-only: the parent closes a real, partially written stdout pipe.
 TEST(McpStdioBackpressureProbe, DISABLED_FailedFramePoisonsOutput) {
     char name[256] = {};
@@ -671,9 +996,8 @@ TEST(McpStdioBackpressureProbe, DISABLED_FailedFramePoisonsOutput) {
     first->stop();
     ASSERT_EQ(stop_signaled, WAIT_OBJECT_0);
     notify("WRITE_FAILED\n");
-    second->start();
-    ASSERT_TRUE(second->isRunning());
-    EXPECT_THROW(second->send({{"id", 3}}), std::ios_base::failure);
+    EXPECT_THROW(second->start(), std::ios_base::failure);
+    EXPECT_FALSE(second->isRunning());
     second->stop();
     notify("POISON_CHECKED\n");
     CloseHandle(stop_event);
@@ -720,6 +1044,42 @@ TEST(McpStdioBackpressureProbe, DISABLED_ConcurrentFrames) {
     CloseHandle(stop_event);
     transport->stop();
     EXPECT_EQ(stop_signaled, WAIT_OBJECT_0);
+}
+
+// Subprocess-only: submit an old generation after a nonterminal restart.
+TEST(McpStdioBackpressureProbe, DISABLED_StaleGenerationIsDiscarded) {
+    char name[256] = {};
+    char stop_name[256] = {};
+    ASSERT_GT(GetEnvironmentVariableA("THEMIS_MCP_WRITE_EVENT", name, sizeof(name)), 0u);
+    ASSERT_GT(GetEnvironmentVariableA("THEMIS_MCP_STOP_EVENT", stop_name, sizeof(stop_name)), 0u);
+    const HANDLE event = OpenEventA(SYNCHRONIZE, FALSE, name);
+    const HANDLE stop_event = OpenEventA(SYNCHRONIZE, FALSE, stop_name);
+    ASSERT_NE(event, nullptr);
+    ASSERT_NE(stop_event, nullptr);
+    const auto notify = [](const char* text) {
+        DWORD written = 0;
+        WriteFile(GetStdHandle(STD_ERROR_HANDLE), text, static_cast<DWORD>(std::strlen(text)),
+                  &written, nullptr);
+    };
+    boost::asio::io_context io;
+    auto transport = std::make_shared<themis::server::StdioTransport>(io);
+    transport->start();
+    const auto old_generation = themis::server::StdioTransportTestAccess::outputGeneration(*transport);
+    ASSERT_NE(old_generation, 0u);
+    transport->stop();
+    transport->start();
+    ASSERT_TRUE(transport->isRunning());
+    ASSERT_NE(old_generation, themis::server::StdioTransportTestAccess::outputGeneration(*transport));
+    notify("READY\n");
+    ASSERT_EQ(WaitForSingleObject(event, 15000), WAIT_OBJECT_0);
+    themis::server::StdioTransportTestAccess::sendFrame(
+        *transport, old_generation, "{\"id\":1}\n");
+    transport->send({{"id", 2}});
+    notify("GENERATION_QUEUED\n");
+    EXPECT_EQ(WaitForSingleObject(stop_event, 15000), WAIT_OBJECT_0);
+    transport->stop();
+    CloseHandle(event);
+    CloseHandle(stop_event);
 }
 
 TEST(McpStdioBackpressureProbe, DISABLED_QueueOverflowPoisonsOutput) {
@@ -770,7 +1130,7 @@ TEST(McpStdioBackpressureProbe, DISABLED_BlockedStdout) {
     struct Event {
         HANDLE handle;
         ~Event() { if (handle) CloseHandle(handle); }
-    } write_event{OpenEventA(SYNCHRONIZE, FALSE, write_event_name)},
+    } write_event{OpenEventA(SYNCHRONIZE | EVENT_MODIFY_STATE, FALSE, write_event_name)},
       stop_event{OpenEventA(SYNCHRONIZE, FALSE, stop_event_name)};
     ASSERT_NE(write_event.handle, nullptr);
     ASSERT_NE(stop_event.handle, nullptr);
@@ -804,19 +1164,70 @@ TEST(McpStdioBackpressureProbe, DISABLED_BlockedStdout) {
     if (stop_signal == WAIT_OBJECT_0) {
         notify("START_BEGIN\n");
         starter = std::thread([&] {
-            transport->start();
-            notify("START_RETURN\n");
+            try {
+                transport->start();
+                notify("START_RETURN\n");
+            } catch (const std::ios_base::failure&) {
+                notify("START_REJECTED\n");
+            }
         });
         notify("STOP_BEGIN\n");
     } else {
         notify("STOP_EVENT_TIMEOUT\n");
     }
+    const auto stop_started = std::chrono::steady_clock::now();
     transport->stop();
+    const auto stop_duration = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - stop_started);
+    EXPECT_LE(stop_duration.count(), 500);
     notify("STOP_RETURN\n");
     if (starter.joinable()) starter.join();
+    auto later = std::make_shared<themis::server::StdioTransport>(io);
+    EXPECT_THROW(later->start(), std::ios_base::failure);
+    EXPECT_FALSE(later->isRunning());
+    EXPECT_THROW(themis::server::StdioTransportTestAccess::sendFrame(
+                     *later, 0, "{\"id\":2}\n"), std::ios_base::failure);
+    ASSERT_TRUE(ResetEvent(write_event.handle));
+    notify("DRAIN_READY\n");
+    EXPECT_EQ(WaitForSingleObject(write_event.handle, 15000), WAIT_OBJECT_0);
     transport->stop();
+    EXPECT_FALSE(transport->isRunning());
     reader.join();
     EXPECT_EQ(stop_signal, WAIT_OBJECT_0);
+}
+
+TEST(McpRequestDispatchTest, WindowsStdoutCancellationWaitTimesOut) {
+    // Keep cancellation syscalls off this test thread; only the bounded
+    // completion wait is exercised here.
+    const HANDLE completion = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    ASSERT_NE(completion, nullptr);
+    const auto started = std::chrono::steady_clock::now();
+    const DWORD result =
+        themis::server::detail::waitForStdoutCompletion(completion, 250);
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - started);
+    CloseHandle(completion);
+    EXPECT_EQ(result, WAIT_TIMEOUT);
+    EXPECT_GE(elapsed.count(), 200);
+    EXPECT_LE(elapsed.count(), 500);
+}
+
+TEST(McpRequestDispatchTest, WindowsStdoutCompletionWaitReturnsWhenSignaled) {
+    const HANDLE completion = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    ASSERT_NE(completion, nullptr);
+    std::atomic<bool> signal_succeeded{false};
+    std::thread signaler([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        signal_succeeded.store(SetEvent(completion) != FALSE, std::memory_order_release);
+    });
+
+    const DWORD result =
+        themis::server::detail::waitForStdoutCompletion(completion, 250);
+    signaler.join();
+    CloseHandle(completion);
+
+    EXPECT_EQ(result, WAIT_OBJECT_0);
+    EXPECT_TRUE(signal_succeeded.load(std::memory_order_acquire));
 }
 
 struct WindowsStdinPipe {
@@ -1384,8 +1795,8 @@ TEST_F(McpApprovalTest, BridgedPendingOperationIsNotReportedAsExecuted) {
     EXPECT_TRUE(resources.database->get("approval-key").has_value());
     const auto approved = themis::server::McpServerTestAccess::approve(
         *resources.server, pending["operation_id"].get<std::string>(), "admin");
-    EXPECT_EQ(approved["status"], "executed") << approved.dump();
-    EXPECT_FALSE(resources.database->get("approval-key").has_value());
+    EXPECT_EQ(approved["error_code"], "EXECUTION_FAILED") << approved.dump();
+    EXPECT_TRUE(resources.database->get("approval-key").has_value());
 }
 #endif
 
@@ -1643,7 +2054,7 @@ TEST_F(McpApprovalTest, AqlGuardRecognizesMutationKeywordsAcrossWhitespace) {
     }
 }
 
-TEST_F(McpApprovalTest, WriteSafeToolsHonorApprovalAndCollectionBlocks) {
+TEST_F(McpApprovalTest, EntityToolsNeverFallBackToRawKeys) {
     themis::security::AiOperationGuard::Config config;
     config.approval_threshold = themis::security::OperationClass::WRITE_SAFE;
     config.auto_snapshot = false;
@@ -1651,7 +2062,8 @@ TEST_F(McpApprovalTest, WriteSafeToolsHonorApprovalAndCollectionBlocks) {
     themis::server::McpServerTestAccess::setGuard(*resources.server, config);
 
     const auto blocked_put = invokeTool(*resources.server, "put_entity", {
-        {"key", "protected:record"}, {"value", {{"name", "blocked"}}}
+        {"collection", "protected"}, {"key", "record"},
+        {"value", {{"name", "blocked"}}}
     });
     EXPECT_EQ(blocked_put["status"], "blocked") << blocked_put.dump();
     std::string value;
@@ -1662,15 +2074,24 @@ TEST_F(McpApprovalTest, WriteSafeToolsHonorApprovalAndCollectionBlocks) {
     EXPECT_EQ(blocked_index["status"], "blocked") << blocked_index.dump();
 
     const auto pending_put = invokeTool(*resources.server, "put_entity", {
-        {"key", "users:record"}, {"value", {{"name", "approved"}}}
+        {"collection", "users"}, {"key", "record"},
+        {"value", {{"name", "approved"}}}
     });
     ASSERT_EQ(pending_put["status"], "requires_approval") << pending_put.dump();
     EXPECT_FALSE(resources.database->get("users:record", value));
     const auto approved_put = themis::server::McpServerTestAccess::approve(
         *resources.server, pending_put["operation_id"].get<std::string>());
-    EXPECT_EQ(approved_put["status"], "executed") << approved_put.dump();
+    EXPECT_EQ(approved_put["error_code"], "EXECUTION_FAILED") << approved_put.dump();
+    EXPECT_FALSE(resources.database->get("users:record", value));
+
+    ASSERT_TRUE(resources.database->put("users:record", R"({"name":"raw"})"));
+    const auto raw_read = invokeTool(*resources.server, "get_entity", {
+        {"collection", "users"}, {"key", "record"}
+    });
+    EXPECT_EQ(raw_read["status"], "error") << raw_read.dump();
     ASSERT_TRUE(resources.database->get("users:record", value));
-    EXPECT_EQ(json::parse(value)["name"], "approved");
+    EXPECT_EQ(value, R"({"name":"raw"})");
+    EXPECT_TRUE(resources.database->del("users:record"));
 
     const auto pending_index = invokeTool(*resources.server, "create_index", {
         {"table", "users"}, {"column", "name"}
@@ -1684,7 +2105,8 @@ TEST_F(McpApprovalTest, WriteSafeToolsHonorApprovalAndCollectionBlocks) {
 TEST_F(McpApprovalTest, MissingGuardPreventsWrites) {
     themis::server::McpServerTestAccess::clearGuard(*resources.server);
     const auto result = invokeTool(*resources.server, "put_entity", {
-        {"key", "users:record"}, {"value", {{"name", "blocked"}}}
+        {"collection", "users"}, {"key", "record"},
+        {"value", {{"name", "blocked"}}}
     });
     EXPECT_EQ(result["error_code"], "OPERATION_GUARD_UNAVAILABLE");
     std::string value;
@@ -1737,7 +2159,7 @@ TEST_F(McpApprovalTest, CypherUsesGuardForTranspiledCollection) {
     EXPECT_EQ(result["status"], "blocked") << result.dump();
 }
 
-TEST_F(McpApprovalTest, ConcurrentApprovalExecutesOriginalOperationAtMostOnce) {
+TEST_F(McpApprovalTest, ConcurrentApprovalConsumesUnconfiguredEntityOperationOnce) {
     ASSERT_TRUE(resources.database->put("approval-key", "{}"));
     const auto pending = queueDelete();
     ASSERT_EQ(pending["status"], "requires_approval");
@@ -1752,10 +2174,42 @@ TEST_F(McpApprovalTest, ConcurrentApprovalExecutesOriginalOperationAtMostOnce) {
     start.arrive_and_wait();
     const auto a = first.get();
     const auto b = second.get();
-    EXPECT_EQ((a["status"] == "executed") + (b["status"] == "executed"), 1);
-    EXPECT_EQ((a["status"] == "error") + (b["status"] == "error"), 1);
+    EXPECT_EQ((a["error_code"] == "ALREADY_EXECUTED") +
+                  (b["error_code"] == "ALREADY_EXECUTED"),
+              1);
+    EXPECT_EQ((a["error_code"] == "EXECUTION_FAILED") +
+                  (b["error_code"] == "EXECUTION_FAILED"),
+              1);
     std::string value;
-    EXPECT_FALSE(resources.database->get("approval-key", value));
+    EXPECT_TRUE(resources.database->get("approval-key", value));
+}
+
+TEST_F(McpApprovalTest, PartialAuthorizationContextCannotExecuteApproval) {
+    ASSERT_TRUE(resources.database->put("approval-key", "{}"));
+    const json request = {
+        {"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"},
+        {"params", {
+            {"_meta", {
+                {"io.modelcontextprotocol/protocolVersion",
+                 themis::server::McpServer::kProtocolVersion},
+                {"io.modelcontextprotocol/clientCapabilities", json::object()}}},
+            {"name", "delete_entity"},
+            {"arguments", {{"key", "approval-key"}, {"collection", "protected"}}}
+        }}
+    };
+
+    for (const bool groups_only : {true, false}) {
+        SCOPED_TRACE(groups_only ? "groups only" : "credential revision only");
+        const auto response = themis::server::McpServerTestAccess::dispatchAuthenticated(
+            *resources.server, request, "", "",
+            groups_only ? std::vector<std::string>{"group-a"} : std::vector<std::string>{},
+            groups_only ? "" : "opaque-revision");
+        EXPECT_EQ(response["error"]["code"], -32602) << response.dump();
+        EXPECT_EQ(themis::server::McpServerTestAccess::pending(
+                      *resources.server)["count"], 0);
+        std::string value;
+        EXPECT_TRUE(resources.database->get("approval-key", value));
+    }
 }
 
 TEST_F(McpApprovalTest, ApprovalPreservesDryRun) {
@@ -1811,9 +2265,11 @@ TEST_F(McpApprovalTest, ApprovalAndDenialRequireAnOperatorIdentity) {
     EXPECT_TRUE(resources.database->get("approval-key", value));
     const auto approved = themis::server::McpServerTestAccess::approve(
         *resources.server, operation_id, "operator-42");
-    EXPECT_EQ(approved["status"], "executed");
-    EXPECT_EQ(approved["approved_by"], "operator-42");
-    EXPECT_FALSE(resources.database->get("approval-key", value));
+    EXPECT_EQ(approved["error_code"], "EXECUTION_FAILED");
+    EXPECT_TRUE(resources.database->get("approval-key", value));
+    EXPECT_EQ(themis::server::McpServerTestAccess::approve(
+                  *resources.server, operation_id, "operator-42")["error_code"],
+              "OPERATION_NOT_FOUND");
 
     const auto next = queueDelete();
     ASSERT_EQ(next["status"], "requires_approval");
@@ -1837,10 +2293,80 @@ TEST_F(McpApprovalTest, ApprovalUsesHandlerBoundAtRequestTime) {
         });
     const auto result = themis::server::McpServerTestAccess::approve(
         *resources.server, pending["operation_id"].get<std::string>());
-    EXPECT_EQ(result["status"], "executed");
+    EXPECT_EQ(result["error_code"], "EXECUTION_FAILED");
     EXPECT_FALSE(replacement_called);
     std::string value;
-    EXPECT_FALSE(resources.database->get("approval-key", value));
+    EXPECT_TRUE(resources.database->get("approval-key", value));
+}
+
+TEST_F(McpApprovalTest, DatabaseReattachmentInvalidatesPendingApprovals) {
+    TestResources replacement;
+    replacement.database_path = resources.database_path.string() + "_replacement";
+    themis::RocksDBWrapper::Config config;
+    config.db_path = replacement.database_path.string();
+    replacement.database = std::make_shared<themis::RocksDBWrapper>(config);
+    ASSERT_TRUE(replacement.database->open());
+    ASSERT_TRUE(resources.database->put("approval-key", "original"));
+    ASSERT_TRUE(replacement.database->put("approval-key", "replacement"));
+
+    auto audit = std::make_shared<RecordingAuditLogger>();
+    resources.server->setAuditLogger(audit);
+    const auto pending = queueDelete();
+    ASSERT_EQ(pending["status"], "requires_approval");
+    const auto id = pending["operation_id"].get<std::string>();
+    resources.server->attachDatabase(replacement.database);
+    const auto result = themis::server::McpServerTestAccess::approve(*resources.server, id);
+    EXPECT_EQ(result.value("error_code", ""), "OPERATION_NOT_FOUND") << result.dump();
+    const auto events = audit->events();
+    EXPECT_NE(std::find_if(events.begin(), events.end(), [&](const json& event) {
+        return event.value("resource", "") == "mcp://delete_entity" &&
+               event["details"].value("operation_id", "") == id &&
+               event["details"].value("outcome", "") == "DATABASE_REATTACHED";
+    }), events.end());
+    std::string value;
+    ASSERT_TRUE(resources.database->get("approval-key", value));
+    EXPECT_EQ(value, "original");
+    ASSERT_TRUE(replacement.database->get("approval-key", value));
+    EXPECT_EQ(value, "replacement");
+
+    const auto second = queueDelete();
+    ASSERT_EQ(second["status"], "requires_approval");
+    resources.server->attachDatabase(replacement.database);
+    const auto same_db_result = themis::server::McpServerTestAccess::approve(
+        *resources.server, second["operation_id"].get<std::string>());
+    EXPECT_EQ(same_db_result.value("error_code", ""), "OPERATION_NOT_FOUND")
+        << same_db_result.dump();
+    EXPECT_TRUE(replacement.database->get("approval-key", value));
+}
+
+TEST_F(McpApprovalTest, DatabaseReattachmentRejectsClaimedApproval) {
+    std::promise<void> entered;
+    std::promise<void> resume;
+    const auto continuation = resume.get_future().share();
+    resources.server->registerTool("delete_entity", "blocking handler", json::object(),
+        [this, &entered, continuation](const json& args) {
+            if (const auto blocked = themis::server::McpServerTestAccess::guard(
+                    *resources.server, "delete_entity", args)) {
+                return *blocked;
+            }
+            entered.set_value();
+            continuation.wait();
+            return json{{"status", "success"}};
+        });
+    const auto pending = queueDelete();
+    ASSERT_EQ(pending["status"], "requires_approval");
+    const auto id = pending["operation_id"].get<std::string>();
+    auto approval = std::async(std::launch::async, [&] {
+        return themis::server::McpServerTestAccess::approve(*resources.server, id);
+    });
+    if (entered.get_future().wait_for(std::chrono::seconds(10)) != std::future_status::ready) {
+        resume.set_value();
+        const auto result = approval.get();
+        FAIL() << "Approved handler did not start: " << result.dump();
+    }
+    EXPECT_THROW(resources.server->attachDatabase(resources.database), std::logic_error);
+    resume.set_value();
+    EXPECT_EQ(approval.get()["status"], "executed");
 }
 
 TEST_F(McpApprovalTest, ConcurrentReplacementCannotChangeDispatchedApprovalHandler) {
@@ -1918,7 +2444,12 @@ TEST_F(McpApprovalTest, RequiredSnapshotFailurePreventsExecution) {
               "error");
 }
 
-TEST_F(McpApprovalTest, RequiredSnapshotIsCreatedBeforeExecution) {
+TEST_F(McpApprovalTest, RequiredSnapshotDoesNotEnableRawEntityMutation) {
+#ifdef _WIN32
+    ASSERT_LT(resources.database_path.native().size() + 80,
+              static_cast<std::size_t>(MAX_PATH))
+        << "Checkpoint tests need room for RocksDB checkpoint file names";
+#endif
     ASSERT_TRUE(resources.database->put("approval-key", "{}"));
     themis::security::AiOperationGuard::Config config;
     config.auto_snapshot = true;
@@ -1928,15 +2459,9 @@ TEST_F(McpApprovalTest, RequiredSnapshotIsCreatedBeforeExecution) {
     ASSERT_EQ(pending["status"], "requires_approval");
     const auto result = themis::server::McpServerTestAccess::approve(
         *resources.server, pending["operation_id"].get<std::string>());
-    ASSERT_EQ(result["status"], "executed") << result.dump();
-    themis::RocksDBWrapper::Config snapshot_config;
-    snapshot_config.db_path = result["pre_operation_snapshot"].get<std::string>();
-    themis::RocksDBWrapper snapshot(snapshot_config);
-    ASSERT_TRUE(snapshot.open());
+    EXPECT_EQ(result["error_code"], "EXECUTION_FAILED") << result.dump();
     std::string value;
-    EXPECT_TRUE(snapshot.get("approval-key", value));
-    snapshot.close();
-    EXPECT_FALSE(resources.database->get("approval-key", value));
+    EXPECT_TRUE(resources.database->get("approval-key", value));
 }
 
 TEST_F(McpApprovalTest, ApprovalDoesNotBypassNewHardBlock) {
@@ -1951,6 +2476,101 @@ TEST_F(McpApprovalTest, ApprovalDoesNotBypassNewHardBlock) {
         *resources.server, pending["operation_id"].get<std::string>());
     EXPECT_EQ(result["status"], "error");
     EXPECT_EQ(result["error_code"], "EXECUTION_FAILED");
+    std::string value;
+    EXPECT_TRUE(resources.database->get("approval-key", value));
+}
+
+TEST_F(McpApprovalTest, GuardRecheckPrecedesBoundCustomHandler) {
+    std::atomic<int> calls{0};
+    resources.server->registerTool("delete_entity", "custom", json::object(),
+        [&](const json& args) -> json {
+            if (++calls == 1) {
+                if (const auto decision = themis::server::McpServerTestAccess::guard(
+                        *resources.server, "delete_entity", args)) {
+                    return *decision;
+                }
+            }
+            return {{"status", "success"}};
+        });
+    const auto pending = queueDelete();
+    ASSERT_EQ(pending["status"], "requires_approval");
+    const auto id = pending["operation_id"].get<std::string>();
+    themis::security::AiOperationGuard::Config config;
+    config.auto_snapshot = false;
+    config.denied_collections = {"protected"};
+    themis::server::McpServerTestAccess::setGuard(*resources.server, config);
+    const auto result = themis::server::McpServerTestAccess::approve(*resources.server, id);
+    EXPECT_EQ(result["error_code"], "EXECUTION_FAILED") << result.dump();
+    EXPECT_EQ(calls.load(), 1);
+    EXPECT_EQ(themis::server::McpServerTestAccess::approve(*resources.server, id)["error_code"],
+              "OPERATION_NOT_FOUND");
+}
+
+TEST_F(McpApprovalTest, MissingGuardDoesNotInvokeBoundHandler) {
+    std::atomic<int> calls{0};
+    resources.server->registerTool("delete_entity", "custom", json::object(),
+        [&](const json& args) -> json {
+            ++calls;
+            if (const auto decision = themis::server::McpServerTestAccess::guard(
+                    *resources.server, "delete_entity", args)) {
+                return *decision;
+            }
+            return {{"status", "success"}};
+        });
+    const auto pending = queueDelete();
+    ASSERT_EQ(pending["status"], "requires_approval");
+    themis::server::McpServerTestAccess::clearGuard(*resources.server);
+    const auto result = themis::server::McpServerTestAccess::approve(
+        *resources.server, pending["operation_id"].get<std::string>());
+    EXPECT_EQ(result["error_code"], "OPERATION_GUARD_UNAVAILABLE") << result.dump();
+    EXPECT_EQ(calls.load(), 1);
+}
+
+TEST_F(McpApprovalTest, ExpiryDuringSnapshotAuditPreventsExecution) {
+#ifdef _WIN32
+    ASSERT_LT(resources.database_path.native().size() + 80,
+              static_cast<std::size_t>(MAX_PATH))
+        << "Checkpoint tests need room for RocksDB checkpoint file names";
+#endif
+    class BlockingSnapshotAudit final : public themis::utils::AuditLogger {
+    public:
+        std::promise<void> entered;
+        std::shared_future<void> resume;
+        void logEvent(const json& event) override {
+            if (event.value("event_type", "") == "AI_SNAPSHOT_CREATED") {
+                entered.set_value();
+                resume.wait();
+            }
+        }
+    };
+    ASSERT_TRUE(resources.database->put("approval-key", "{}"));
+    themis::security::AiOperationGuard::Config config;
+    config.auto_snapshot = true;
+    config.snapshot_dir = resources.database_path.string();
+    config.approval_timeout_s = 5;
+    themis::server::McpServerTestAccess::setGuard(*resources.server, config);
+    auto audit = std::make_shared<BlockingSnapshotAudit>();
+    std::promise<void> resume;
+    audit->resume = resume.get_future().share();
+    auto entered = audit->entered.get_future();
+    resources.server->setAuditLogger(audit);
+    const auto pending = queueDelete();
+    ASSERT_EQ(pending["status"], "requires_approval");
+    const auto id = pending["operation_id"].get<std::string>();
+    auto approved = std::async(std::launch::async, [&] {
+        return themis::server::McpServerTestAccess::approve(*resources.server, id);
+    });
+    if (entered.wait_for(std::chrono::seconds(10)) != std::future_status::ready) {
+        resume.set_value();
+        const auto result = approved.get();
+        FAIL() << "Snapshot audit did not start: " << result.dump();
+    }
+    std::this_thread::sleep_for(std::chrono::seconds(6));
+    resume.set_value();
+    const auto result = approved.get();
+    EXPECT_EQ(result["error_code"], "OPERATION_EXPIRED") << result.dump();
+    EXPECT_EQ(themis::server::McpServerTestAccess::approve(*resources.server, id)["error_code"],
+              "OPERATION_NOT_FOUND");
     std::string value;
     EXPECT_TRUE(resources.database->get("approval-key", value));
 }

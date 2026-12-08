@@ -138,6 +138,27 @@ TEST(BaseEntityDecodeTest, RejectsTrailingBinaryData) {
     EXPECT_THROW(entity.getAllFields(), std::runtime_error);
 }
 
+TEST(BaseEntityDecodeTest, ParseStatusPreservesFailureAndResetsWithBlob) {
+    auto entity = BaseEntity::fromJson("malformed", R"({"score":)");
+    EXPECT_FALSE(entity.isParseSuccessful());
+    EXPECT_FALSE(entity.isParseSuccessful());
+    EXPECT_THROW(entity.getAllFields(), std::runtime_error);
+
+    entity.setBlob({}, BaseEntity::Format::JSON);
+    EXPECT_TRUE(entity.isParseSuccessful());
+    EXPECT_TRUE(entity.getAllFields().empty());
+
+    entity.setBlob({0xFF}, BaseEntity::Format::BINARY);
+    EXPECT_FALSE(entity.isParseSuccessful());
+    EXPECT_THROW(entity.getAllFields(), std::runtime_error);
+}
+
+TEST(BaseEntityDecodeTest, ParseStatusAcceptsValidJson) {
+    auto entity = BaseEntity::fromJson("valid", R"({"name":"ThemisDB"})");
+    EXPECT_TRUE(entity.isParseSuccessful());
+    EXPECT_EQ(entity.getFieldAsString("name"), "ThemisDB");
+}
+
 TEST(BaseEntityDecodeTest, ValidEmptyBlobJsonAndBinaryRemainEmpty) {
     BaseEntity empty_blob("empty-blob");
     EXPECT_TRUE(empty_blob.getAllFields().empty());

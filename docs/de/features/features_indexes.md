@@ -70,7 +70,12 @@ idx.put("users", e);
 auto [st, keys] = idx.scanKeysEqual("users", "email", "u42@example.com");
 ```
 
-- Unique-Constraint: `createIndex(table, column, /*unique=*/true)` verhindert doppelte Values.
+- Unique-Create für Regular-, Composite-, Sparse- und Partial-Indizes schlägt
+  bei vorhandenen Tabellenzeilen oder Einträgen des Zielindex fehl; ein
+  Backfill erfolgt nicht. Nach erfolgreichem Create prüfen die MVCC- und
+  Einzel-Entity-Manager-Writes die Unique-Constraint. Raw-Storage- und
+  gewöhnliche Batch-Writes teilen die DDL-Fence nicht; globale Eindeutigkeit
+  ist deshalb nicht garantiert. Details: [Index-API](../../../src/index/API.md#secondary-index-unique-writes-and-ordinary-batches).
 
 ### Composite-Index
 

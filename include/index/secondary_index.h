@@ -96,8 +96,25 @@ public:
     // Get spatial index manager
     index::SpatialIndexManager* getSpatialIndexManager() const;
 
-    // Index-Lifecycle
+    /**
+     * @brief Build and publish a single-column index from existing entities.
+     * @param table Nonempty table name without ':'.
+     * @param column Nonempty column name without ':'.
+     * @param unique Reject duplicate indexed values when true.
+     * @return Error on invalid input, malformed entity, duplicate value,
+     *         scan or write failure. Pre-commit errors discard the staged batch.
+     * @note Concurrent entity writes are not fenced during backfill.
+     */
     Status createIndex(std::string_view table, std::string_view column, bool unique = false);
+    /**
+     * @brief Build and publish a composite index from existing entities.
+     * @param table Nonempty table name.
+     * @param columns At least two valid, nonempty column names.
+     * @param unique Reject duplicate indexed tuples when true.
+     * @return Error on invalid input, malformed entity, duplicate tuple,
+     *         scan or write failure. Pre-commit errors discard the staged batch.
+     * @note Concurrent entity writes are not fenced during backfill.
+     */
     Status createCompositeIndex(std::string_view table, const std::vector<std::string>& columns, bool unique = false);
     Status dropIndex(std::string_view table, std::string_view column);
     Status dropCompositeIndex(std::string_view table, const std::vector<std::string>& columns);
@@ -122,12 +139,27 @@ public:
         std::string_view column,
         std::string_view value) const;
 
-    // Range-/Sort-Index (lexikografisch über String-Encoding)
+    /**
+     * @brief Build a lexicographic range index from existing entities.
+     * @param table Nonempty table name without ':'.
+     * @param column Nonempty column name without ':'.
+     * @return Error on invalid input, malformed entity, scan or write failure.
+     *         Pre-commit errors discard the staged batch.
+     * @note Concurrent entity writes are not fenced during backfill.
+     */
     Status createRangeIndex(std::string_view table, std::string_view column);
     Status dropRangeIndex(std::string_view table, std::string_view column);
     bool hasRangeIndex(std::string_view table, std::string_view column) const;
 
-    // Sparse-Index: überspringt NULL/fehlende Werte (reduziert Index-Größe)
+    /**
+     * @brief Build a sparse index, omitting null or missing values.
+     * @param table Nonempty table name without ':'.
+     * @param column Nonempty column name without ':'.
+     * @param unique Reject duplicate indexed values when true.
+     * @return Error on invalid input, malformed entity, duplicate value,
+     *         scan or write failure. Pre-commit errors discard the staged batch.
+     * @note Concurrent entity writes are not fenced during backfill.
+     */
     Status createSparseIndex(std::string_view table, std::string_view column, bool unique = false);
     Status dropSparseIndex(std::string_view table, std::string_view column);
     bool hasSparseIndex(std::string_view table, std::string_view column) const;
@@ -354,6 +386,7 @@ public:
      * @param txn Transaction that receives the data and index mutations; the caller
      *        controls commit or rollback. It must belong to this manager's DB.
      * @return Success status, or an error when the entity or its indexes cannot be written.
+     *         A structurally malformed preimage is rejected before the entity write.
      *         A foreign transaction is rejected before this call stages any mutation.
      * @note Other errors may follow earlier staged writes; roll back rather than commit.
      */
@@ -366,6 +399,7 @@ public:
      * @param txn Transaction that receives the data and index mutations; the caller
      *        controls commit or rollback. It must belong to this manager's DB.
      * @return Success status, or an error when the entity or its indexes cannot be removed.
+     *         A structurally malformed preimage is rejected before deletion.
      *         A foreign transaction is rejected before this call stages any mutation.
      * @note Other errors may follow earlier staged writes; roll back rather than commit.
      */

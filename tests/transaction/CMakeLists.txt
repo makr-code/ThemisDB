@@ -157,6 +157,13 @@ else()
     message(STATUS "Transaction Batcher focused tests not found at ${CMAKE_CURRENT_LIST_DIR}/test_transaction_batcher.cpp")
 endif()
 
+# These suites do not use Google Mock; including it caused zero tests to be
+# registered in the Windows Debug build.
+set(_transaction_namespace_test_libs ${TEST_LIBS})
+if(TEST_GMOCK_LIB)
+    list(REMOVE_ITEM _transaction_namespace_test_libs ${TEST_GMOCK_LIB})
+endif()
+
 # Transaction Manager Focused Tests
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_transaction_manager.cpp")
     message(STATUS "Adding Transaction Manager focused tests")
@@ -171,7 +178,7 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_transaction_manager.cpp")
     )
 
     target_link_libraries(test_transaction_manager_focused PRIVATE
-        ${TEST_LIBS}
+        ${_transaction_namespace_test_libs}
         GTest::gtest
         GTest::gtest_main
         themis_core
@@ -193,10 +200,65 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_transaction_manager.cpp")
         TIMEOUT 120
         LABELS mvcc acid occ explain
     )
+    themis_register_module_test(
+        MODULE transaction
+        NAME TransactionIndexMalformedBackfill
+        TARGET test_transaction_manager_focused
+        TIER unit
+        KIND focused
+        TIMEOUT 120
+        LABELS index
+        ARGS --gtest_filter=TransactionManagerTest.IndexBackfillRejectsMalformedEntities*
+    )
+    themis_register_module_test(
+        MODULE transaction
+        NAME TransactionMalformedPreimagePut
+        TARGET test_transaction_manager_focused
+        TIER unit
+        KIND focused
+        TIMEOUT 120
+        LABELS index
+        ARGS --gtest_filter=TransactionManagerTest.SecondaryIndexPutRejectsMalformedPreimageWithoutStaging:TransactionManagerTest.FailedPutPreservesEarlierWritesOnMalformedPreimage
+    )
 
     message(STATUS "  TransactionManager: ACID commit/rollback, graph/vector ops, isolation, statistics, explain")
 else()
     message(STATUS "Transaction Manager focused tests not found at ${CMAKE_CURRENT_LIST_DIR}/test_transaction_manager.cpp")
+endif()
+
+if(THEMIS_BUILD_MODULAR AND EXISTS "${THEMIS_ROOT_DIR}/tests/test_tenant_transaction_namespace.cpp")
+    add_executable(test_tenant_transaction_namespace_focused
+        ${THEMIS_ROOT_DIR}/tests/test_tenant_transaction_namespace.cpp
+    )
+
+    target_include_directories(test_tenant_transaction_namespace_focused PRIVATE
+        ${THEMIS_ROOT_DIR}/include
+        ${THEMIS_ROOT_DIR}/src
+    )
+
+    target_link_libraries(test_tenant_transaction_namespace_focused PRIVATE
+        ${_transaction_namespace_test_libs}
+        GTest::gtest
+        GTest::gtest_main
+        themis_core
+        RocksDB::rocksdb
+        spdlog::spdlog
+        Threads::Threads
+    )
+
+    target_compile_definitions(test_tenant_transaction_namespace_focused PRIVATE
+        THEMIS_TEST_BUILD=1
+    )
+
+    themis_register_module_test(
+        MODULE transaction
+        NAME TenantTransactionNamespaceFocusedTests
+        TARGET test_tenant_transaction_namespace_focused
+        TIER unit
+        KIND focused
+        TIMEOUT 60
+        LABELS transaction tenant namespace
+    )
 endif()
 
 add_executable(test_transaction_finalization_focused

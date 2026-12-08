@@ -172,7 +172,15 @@ The `TransactionWrapper` overload also locks the shared
 `cdc_outbox_sequence` key for each entity mutation. This is a source-derived
 write-contention and per-write overhead risk, not a measured performance
 regression; establish concurrency and latency evidence before treating the
-unconditional capture cost as release-ready.
+unconditional capture cost as release-ready. Both writer overloads reject
+malformed or exhausted counters instead of resetting or wrapping them. The
+raw-transaction overload reserves with a separate RocksDB transaction and
+counter lock shared by raw writers using the same database and column family.
+The wrapper overload rejects a configured non-default column family.
+Its reservation can leave gaps, and its application transactions can commit
+out of reservation order. Column families have separate counters; mixing
+families, non-cooperating writers and relay identity remains unresolved.
+The `OutboxWriter` object layout changed; dependent C++ binaries must rebuild.
 
 `recordEvent` assigns/persists a counter separately from the event write.
 Concurrent calls can therefore publish a higher sequence while a lower one

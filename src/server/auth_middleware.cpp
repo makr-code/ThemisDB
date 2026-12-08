@@ -21,9 +21,35 @@
 #include <algorithm>
 #include <yaml-cpp/yaml.h>
 #include <openssl/crypto.h>  // CRYPTO_memcmp
+#include <openssl/rand.h>
+#include <array>
 #include <stdexcept>
 
 namespace themis {
+
+namespace {
+
+std::string generateStaticTokenRevisionHandle() {
+    std::array<unsigned char, 32> bytes{};
+    if (RAND_bytes(bytes.data(), static_cast<int>(bytes.size())) != 1) {
+        throw std::runtime_error("AuthMiddleware: credential revision generation failed");
+    }
+    constexpr char digits[] = "0123456789abcdef";
+    std::string handle = "sb1.";
+    handle.reserve(4 + bytes.size() * 2);
+    for (const auto byte : bytes) {
+        handle.push_back(digits[byte >> 4]);
+        handle.push_back(digits[byte & 0x0f]);
+    }
+    return handle;
+}
+
+bool constantTimeRevisionEqual(std::string_view left, std::string_view right) {
+    return left.size() == right.size() &&
+           CRYPTO_memcmp(left.data(), right.data(), left.size()) == 0;
+}
+
+} // namespace
 
 AuthMiddleware::AuthMiddleware() = default;
 AuthMiddleware::~AuthMiddleware() = default;
@@ -49,6 +75,7 @@ void AuthMiddleware::enableJWT(const JWTConfig& config) {
     jwt_cfg.cache_ttl = config.jwks_cache_ttl;
     jwt_cfg.clock_skew = config.clock_skew;
     jwt_cfg.tenant_claim = config.tenant_claim;
+    jwt_cfg.scope_claim = config.scope_claim;
     
     jwt_validator_ = std::make_unique<auth::JWTValidator>(jwt_cfg);
     jwt_config_ = config;
@@ -180,11 +207,14 @@ void AuthMiddleware::enableUSBAdminAuth(const std::string& mount_path, const std
 /**
  * @brief Add Token.
  * @param[in] config Input parameter.
+ * @throws std::runtime_error if secure revision generation fails; no token is installed.
  * @details Calls: lock(), THEMIS_INFO(), size().
  */
 void AuthMiddleware::addToken(const TokenConfig& config) {
+    auto revision = generateStaticTokenRevisionHandle();
     std::lock_guard<std::mutex> lock(mutex_);
-    tokens_[config.token] = config;
+    tokens_.insert_or_assign(
+        config.token, StaticTokenRecord{config, std::move(revision)});
     THEMIS_INFO("Added API token for user '{}' with {} scopes", config.user_id,config.scopes.size());
 }
 
@@ -245,7 +275,31 @@ AuthMiddleware::AuthResult AuthMiddleware::authorize(std::string_view token, std
      */
     std::lock_guard<std::mutex> lock(mutex_);
     THEMIS_INFO("AuthMiddleware::authorize called");
-    
+
+    // Apply USB only after provider authentication and scope authorization.
+    // The mutex protects the USB configuration for the whole decision.
+    const auto finishAuthorization = [this, required_scope](AuthResult result) {
+        if (!result.authorized) {
+            return result;
+        }
+        if (usb_admin_enabled_ && isAdminScope(required_scope)) {
+            try {
+                if (!usb_admin_auth_ ||
+                    !usb_admin_auth_->validateAdminOperation(
+                        std::string(required_scope), result.user_id)) {
+                    metrics_.authz_denied_total++;
+                    return AuthResult::Denied("Insufficient privileges");
+                }
+            } catch (...) {
+                metrics_.authz_denied_total++;
+                THEMIS_WARN("USB admin authorization error (details redacted)");
+                return AuthResult::Denied("Insufficient privileges");
+            }
+        }
+        metrics_.authz_success_total++;
+        return result;
+    };
+
     /**
      * @brief First try API token lookup.
      * @param[in] token Input parameter.
@@ -271,7 +325,7 @@ AuthMiddleware::AuthResult AuthMiddleware::authorize(std::string_view token, std
           continue;
         }
 
-        const auto& config = kv.second;
+        const auto& config = kv.second.config;
         THEMIS_INFO("Auth token matched for user='{}' tenant='{}' (scope_count={})",
                     config.user_id, config.tenant_id, config.scopes.size());
         
@@ -283,39 +337,31 @@ AuthMiddleware::AuthResult AuthMiddleware::authorize(std::string_view token, std
             return AuthResult::Denied("Missing required scope");
         }
         
-        // If USB admin authentication is enabled and this is an admin scope, check USB
-        if (usb_admin_enabled_ && isAdminScope(required_scope)) {
-            if (!usb_admin_auth_->validateAdminOperation(std::string(required_scope), config.user_id)) {
-                metrics_.authz_denied_total++;
-                // Silent failure mode - return generic denial without revealing USB requirement
-                return AuthResult::Denied("Insufficient privileges");
-            }
-        }
-
-        metrics_.authz_success_total++;
-        return AuthResult::OK(config.user_id, config.tenant_id);
+        auto result = AuthResult::OK(config.user_id, config.tenant_id);
+        result.credential_revision_handle = kv.second.credential_revision_handle;
+        return finishAuthorization(std::move(result));
     }
 
     // If API key authentication is enabled, try combined "key_id.secret" format.
     // API key tokens contain exactly one dot separator; skip tokens that have
     // no dot to avoid unnecessary work (plain bearer tokens and JWTs fall through).
     if (api_key_enabled_ && token.find('.') != std::string_view::npos) {
-        return authorizeViaApiKey(token, required_scope);
+        return finishAuthorization(authorizeViaApiKey(token, required_scope));
     }
 
     // If JWT is enabled, try JWT validation as fallback
     if (jwt_enabled_) {
-        return authorizeViaJWT(token, required_scope);
+        return finishAuthorization(authorizeViaJWT(token, required_scope));
     }
     
     // If Kerberos is enabled, try Kerberos authentication
     if (kerberos_enabled_) {
-        return authorizeViaKerberos(token, required_scope);
+        return finishAuthorization(authorizeViaKerberos(token, required_scope));
     }
 
     // If mTLS is enabled, try certificate-based authentication
     if (mtls_enabled_) {
-        return authorizeViaMTLS(token, required_scope);
+        return finishAuthorization(authorizeViaMTLS(token, required_scope));
     }
 
     // No match found — GAP-013: log at WARN for audit trail (CWE-778).
@@ -327,11 +373,84 @@ AuthMiddleware::AuthResult AuthMiddleware::authorize(std::string_view token, std
     return AuthResult::InvalidToken();
 }
 
+bool AuthMiddleware::validateCredentialRevision(
+    std::string_view credential_revision_handle,
+    std::string_view required_scope) const {
+    constexpr std::size_t kHandleLength = 4 + 32 * 2;
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (credential_revision_handle.size() != kHandleLength) {
+        return false;
+    }
+    if (!required_scope.empty() && usb_admin_enabled_ && isAdminScope(required_scope)) {
+        return false;
+    }
+    if (credential_revision_handle.substr(0, 4) == "sb1.") {
+        for (const auto& entry : tokens_) {
+            const auto& record = entry.second;
+            if (constantTimeRevisionEqual(
+                    record.credential_revision_handle, credential_revision_handle)) {
+                return required_scope.empty() ||
+                    record.config.scopes.count(std::string(required_scope)) != 0;
+            }
+        }
+        return false;
+    }
+    if (credential_revision_handle.substr(0, 4) == "ak1." && api_key_auth_) {
+        return api_key_auth_->validateCredentialRevision(
+            std::string(credential_revision_handle), std::string(required_scope));
+    }
+    return false;
+}
+
+std::optional<AuthMiddleware::CredentialCommitFence>
+AuthMiddleware::acquireCredentialCommitFence(
+    const std::vector<CredentialFenceRequirement>& requirements) const {
+    if (requirements.empty()) {
+        return std::nullopt;
+    }
+    std::unique_lock<std::mutex> lock(mutex_);
+    for (const auto& requirement : requirements) {
+        if (requirement.credential_revision_handle.size() != 68 ||
+            requirement.principal.empty() || requirement.tenant_id.empty() ||
+            requirement.required_scope.empty() ||
+            (usb_admin_enabled_ && isAdminScope(requirement.required_scope))) {
+            return std::nullopt;
+        }
+        if (requirement.credential_revision_handle.compare(0, 4, "sb1.") == 0) {
+            bool found = false;
+            for (const auto& entry : tokens_) {
+                const auto& record = entry.second;
+                if (constantTimeRevisionEqual(
+                        record.credential_revision_handle,
+                        requirement.credential_revision_handle)) {
+                    found = record.config.user_id == requirement.principal &&
+                        record.config.tenant_id == requirement.tenant_id &&
+                        record.config.scopes.count(requirement.required_scope) != 0;
+                    break;
+                }
+            }
+            if (!found) {
+                return std::nullopt;
+            }
+        } else if (requirement.credential_revision_handle.compare(0, 4, "ak1.") == 0) {
+            if (!api_key_auth_ ||
+                !api_key_auth_->validateCredentialCommitRequirement(
+                    requirement.credential_revision_handle, requirement.principal,
+                    requirement.tenant_id, requirement.required_scope)) {
+                return std::nullopt;
+            }
+        } else {
+            return std::nullopt;
+        }
+    }
+    return CredentialCommitFence(std::move(lock));
+}
+
 AuthMiddleware::AuthResult AuthMiddleware::validatorUnavailable() const {
     metrics_.auth_validator_unavailable_total++;
     THEMIS_WARN("[SECURITY] event=auth_validator_unavailable decision=fail_closed");
     return {false, "", "", {}, "Token validator unavailable",
-            AuthResult::Failure::ValidatorUnavailable};
+            AuthResult::Failure::ValidatorUnavailable, {}};
 }
 
 AuthMiddleware::AuthResult AuthMiddleware::authorizeViaJWT(std::string_view token, std::string_view required_scope) const {
@@ -395,13 +514,12 @@ AuthMiddleware::AuthResult AuthMiddleware::authorizeViaJWT(std::string_view toke
             }
         }
 
-        metrics_.authz_success_total++;
         return AuthResult::OK(claims.sub, claims.tenant_id, claims.groups);
 
         // Build the complete set of scopes granted by this token.
         // Priority order:
         //  1. OAuth2 `scope`/`scp` claims parsed from the JWT payload (populated by JWTClaims::scopes)
-        //  2. The claim named by jwt_config_.scope_claim (defaults to "roles")
+        //  2. The claim named by jwt_config_.scope_claim, when configured,
         //     which maps to claims.roles, claims.groups, etc.
         std::unordered_set<std::string> granted_scopes(claims.scopes.begin(),
                                                        claims.scopes.end());
@@ -448,7 +566,6 @@ AuthMiddleware::AuthResult AuthMiddleware::authorizeViaJWT(std::string_view toke
             }
         }
         
-        metrics_.authz_success_total++;
         return AuthResult::OK(claims.sub, claims.tenant_id, claims.groups);
         
     } catch (const auth::AuthException& ex) {
@@ -477,7 +594,9 @@ AuthMiddleware::AuthResult AuthMiddleware::validateToken(std::string_view token)
     // Try static bearer token first
     auto it = tokens_.find(std::string(token));
     if (it != tokens_.end()) {
-        return AuthResult::OK(it->second.user_id, it->second.tenant_id);
+        auto result = AuthResult::OK(it->second.config.user_id, it->second.config.tenant_id);
+        result.credential_revision_handle = it->second.credential_revision_handle;
+        return result;
     }
 
     // Try API key (combined "key_id.secret" format)
@@ -485,7 +604,9 @@ AuthMiddleware::AuthResult AuthMiddleware::validateToken(std::string_view token)
         try {
             auto claims = api_key_auth_->authenticateCombined(std::string(token));
             metrics_.authz_success_total++;
-            return AuthResult::OK(claims.principal, claims.tenant_id, claims.roles);
+            auto result = AuthResult::OK(claims.principal, claims.tenant_id, claims.roles);
+            result.credential_revision_handle = claims.credential_revision_handle;
+            return result;
         } catch (const auth::AuthException&) {
             // Fall through to JWT
         }
@@ -542,10 +663,10 @@ AuthMiddleware::VerifiedIdentity AuthMiddleware::authenticateCredential(
         const auto token = tokens_.find(std::string(credential));
         if (token != tokens_.end()) {
             identity.valid = true;
-            identity.subject = token->second.user_id;
-            identity.tenant_id = token->second.tenant_id;
+            identity.subject = token->second.config.user_id;
+            identity.tenant_id = token->second.config.tenant_id;
             identity.scopes.assign(
-                token->second.scopes.begin(), token->second.scopes.end());
+                token->second.config.scopes.begin(), token->second.config.scopes.end());
             identity.credential_id = identity.subject;
             return identity;
         }
@@ -721,7 +842,6 @@ AuthMiddleware::AuthResult AuthMiddleware::authorizeViaKerberos(
             return decision;
         }
 
-        metrics_.authz_success_total++;
         return decision;
         
     } catch (const std::exception&) {
@@ -733,8 +853,6 @@ AuthMiddleware::AuthResult AuthMiddleware::authorizeViaKerberos(
 AuthMiddleware::AuthResult AuthMiddleware::authorizeViaMTLS(
     std::string_view cert_pem,
     std::string_view required_scope) const {
-
-    // Scope is role-based via subject_mappings; checked by caller chain
 
     // Note: mutex is already locked by caller (authorize)
 
@@ -749,7 +867,12 @@ AuthMiddleware::AuthResult AuthMiddleware::authorizeViaMTLS(
         THEMIS_INFO("mTLS authentication successful for principal '{}' roles={}",
                 claims.principal,claims.roles.size());
 
-        metrics_.authz_success_total++;
+        // Certificate identity does not establish trusted scope grants.
+        if (!required_scope.empty()) {
+            metrics_.authz_denied_total++;
+            THEMIS_WARN("mTLS authorization denied: no trusted scope grants");
+            return AuthResult::Denied("mTLS principal missing required scope");
+        }
         return AuthResult::OK(claims.principal, "", claims.roles);
 
     } catch (const auth::AuthException&) {
@@ -786,8 +909,9 @@ AuthMiddleware::AuthResult AuthMiddleware::authorizeViaApiKey(
             return AuthResult::Denied("API key missing required scope");
         }
 
-        metrics_.authz_success_total++;
-        return AuthResult::OK(claims.principal, claims.tenant_id, claims.roles);
+        auto result = AuthResult::OK(claims.principal, claims.tenant_id, claims.roles);
+        result.credential_revision_handle = claims.credential_revision_handle;
+        return result;
 
     } catch (const auth::AuthException&) {
         THEMIS_WARN("API key authentication failed (details redacted)");

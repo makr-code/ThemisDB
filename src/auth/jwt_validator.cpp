@@ -915,6 +915,31 @@ JWTClaims JWTValidator::parseAndValidate(const std::string &token) {
             }
         }
     }
+    if (!cfg_.scope_claim.empty() && payload.contains(cfg_.scope_claim)) {
+        const auto& configured_scope_claim = payload[cfg_.scope_claim];
+        if (configured_scope_claim.is_array()) {
+            for (const auto& value : configured_scope_claim) {
+                if (!value.is_string()) {
+                    throw std::runtime_error(
+                        "Configured JWT scope claim must contain only strings");
+                }
+                auto scope = value.get<std::string>();
+                if (!scope.empty()) {
+                    claims.scopes.push_back(std::move(scope));
+                }
+            }
+        } else if (configured_scope_claim.is_string()) {
+            std::istringstream scope_stream(
+                configured_scope_claim.get<std::string>());
+            std::string scope;
+            while (scope_stream >> scope) {
+                claims.scopes.push_back(std::move(scope));
+            }
+        } else {
+            throw std::runtime_error(
+                "Configured JWT scope claim must be a string or array of strings");
+        }
+    }
     auto now = std::chrono::system_clock::now();
     if (payload.contains("exp")) {
         int64_t exp       = payload["exp"].get<int64_t>();

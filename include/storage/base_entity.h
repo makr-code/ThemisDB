@@ -117,6 +117,16 @@ public:
     Format getFormat() const { return format_; }
     
     // ===== Field Access (lazy parsing) =====
+
+    /**
+     * @brief Ensure lazy parsing and report whether structural decoding succeeded.
+     * @return True for an empty blob or a blob parsed without a JSON/binary
+     *         parser error; false when parsing failed.
+     * @note This may trigger parsing and its normal error logging. Syntactically
+     *       valid but unsupported field values may still be omitted by the
+     *       existing field-conversion rules.
+     */
+    [[nodiscard]] bool isParseSuccessful() const;
     
     /// @brief Check whether the named field exists.
     /// @param field_name Field name to search for.

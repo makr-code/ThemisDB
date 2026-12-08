@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-21
-Last Updated: 2026-11-13
+Last Updated: 2026-12-07
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -34,7 +34,8 @@ Key behavior and constraints:
 - with the `JWTValidatorConfig` constructor, required issuer/audience values are checked during construction; the URL-only constructor disables those two requirements unless configured through another path
 - `JWTValidatorConfig::tenant_claim` selects the verified JWT payload key copied into `JWTClaims::tenant_id`; the default is `tenant_id`. A missing claim produces an empty tenant, and a claim whose value is not a string fails validation.
 - `AuthMiddleware::JWTConfig::tenant_claim` is propagated into `JWTValidatorConfig`. This maps identity only; it does not grant collection access or require a tenant claim.
-- `JWTValidatorConfig` layout changed when `tenant_claim` was added; binary consumers must rebuild.
+- `AuthMiddleware::JWTConfig::scope_claim` is propagated into `JWTValidatorConfig`; it defaults to empty, so direct scopes from another claim require explicit configuration. A configured string claim is split on whitespace and an array claim must contain only strings. Its values are exact scopes; `scope` is preferred over `scp` when both standard claims are present. A malformed configured claim rejects the token.
+- `JWTValidatorConfig` layout changes require binary consumers to rebuild.
 - JWKS refresh is single-flight and cache-aware to avoid concurrent fetch races
 
 ### Session lifecycle
@@ -138,7 +139,78 @@ or metrics object is configured.
 
 The public API is designed to be explicit and fail-closed. That means compatibility is generally additive and predictable, not permissive. An auth change that broadens trust or suppresses a typed failure should be treated as a release-impacting change.
 
-## 7. Usage guidance
+## 7. Credential revision revalidation
+
+`AuthMiddleware::authorize()` and `validateToken()` return an opaque
+`credential_revision_handle` only for successfully authenticated static bearer
+tokens and API keys. `AuthMiddleware::validateCredentialRevision(handle, scope)`
+checks the handle against the current provider state and verifies that the
+requested scope is still granted. API-key claims also expose the handle from
+`ApiKeyAuthenticator::authenticate()`; the authenticator provides the same
+live check for callers that use it directly.
+
+Each credential installation receives a CSPRNG-generated 256-bit revision.
+Removing or replacing a credential rotates or removes that revision even when
+the visible token, API-key ID, principal, secret, or scopes are unchanged.
+Reinstalling a credential with altered scopes also invalidates the prior
+revision. Expired and inactive API keys fail revalidation even if initial
+authentication was configured to ignore API-key expiry. Handles contain no
+credential material, but must be treated as sensitive: do not log them or use
+them as bearer credentials. Revision state is in-memory and a restart causes
+previous handles to fail validation; failure to obtain secure randomness aborts
+credential installation rather than installing a revisionless credential.
+
+Adding the handle field changes the layout of `AuthMiddleware::AuthResult` and
+`ApiKeyClaims`; binary consumers must rebuild.
+
+JWT, Kerberos, and mTLS decisions do not issue revalidation handles; validation
+of an empty, malformed, stale, or unsupported-provider handle returns false.
+An empty required scope checks only that the supported credential revision
+remains active; a non-empty scope is checked by exact match. State lookup is
+thread-safe and linearized while the provider state is locked. A later
+credential mutation may race after the check returns; this API does not make
+the subsequent operation atomic with credential changes and is not, by itself,
+approval-execution authorization.
+
+When USB admin authentication is enabled, `AuthMiddleware::authorize()` applies
+the configured USB-protected scope gate to successful static-token, API-key,
+JWT, Kerberos and mTLS provider decisions. The gate uses the authenticated
+provider principal and the server-selected required scope; it denies if the USB
+license is missing, expired, does not allow the scope, or validation fails.
+Kerberos grants a nonempty scope when an authenticated principal's role exactly
+matches that scope or has an exact grant in the server-side role-to-scope
+mapping. An empty mapping does not disable direct role-name matches.
+The current Kerberos provider assigns `readonly` when no principal mapping
+matches; operators must review any grants for that role. The current mTLS
+provider does not populate trusted roles, so the middleware denies every
+nonempty mTLS scope, regardless of certificate fields or configured role
+mapping. Both providers retain empty-scope authentication; that is not
+operation authorization. This is a restrictive behavior change for callers
+that previously relied on the missing checks. Positive Kerberos integration
+requires a real Kerberos service and tickets; positive mTLS scope authorization
+requires a future trusted role-grant implementation and integration tests.
+The middleware PEM-path test uses the existing client certificate with chain
+verification disabled because the fixture CA fails OpenSSL strict validation;
+it does not establish trusted identity or prove TLS private-key possession.
+
+A caller must select the scope from trusted server-side operation policy, not from client
+input, and must not treat an empty scope or `validateToken()` as authorization
+for an operation. The USB authenticator checks expiration on each protected
+operation but caches USB status for up to approximately five seconds. Its
+built-in signature verifier currently uses a placeholder public key; the
+middleware does not expose the verifier-injection hook, so deployments must
+resolve that existing verification limitation before relying on successful
+USB-protected authorization.
+
+This changes API-key behavior: a configured USB-protected scope no longer
+authorizes without a valid USB license. In addition, middleware revision
+validation now returns false for nonempty USB-protected scopes on API keys as
+well as static tokens, even if a license is present: a revision check cannot
+establish current USB authorization. Empty-scope revision checks still test
+credential activity only. Direct `ApiKeyAuthenticator` revision checks do not
+apply middleware USB policy.
+
+## 8. Usage guidance
 
 When using this API surface, callers should keep the following in mind:
 

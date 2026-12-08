@@ -2,6 +2,8 @@
 #include "server/auth_middleware.h"
 #include "auth/api_key_authenticator.h"
 #include "auth/jwt_validator.h"
+#include "auth/token_blacklist.h"
+#include "security/usb_admin_authenticator.h"
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
 #include <openssl/ec.h>
@@ -11,6 +13,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <memory>
 #include <spdlog/spdlog.h>
@@ -550,6 +553,58 @@ TEST_F(AuthMiddlewareTest, mTLSCertificateValidation) {
     EXPECT_FALSE(result.authorized);
 }
 
+TEST(AuthMiddlewareProviderScopeTest, MtlsRejectsScopesWithoutTrustedRoles) {
+    // The existing fixture CA is rejected by OpenSSL's strict chain policy.
+    // This exercises the real PEM provider path with verification disabled;
+    // it is not evidence of trusted client identity or TLS possession.
+    const auto cert_path = std::filesystem::path(__FILE__).parent_path()
+        .parent_path().parent_path() / "certs/test/wire_protocol/client-cert.pem";
+    std::ifstream cert_file(cert_path, std::ios::binary);
+    ASSERT_TRUE(cert_file.is_open()) << cert_path.string();
+    const std::string cert((std::istreambuf_iterator<char>(cert_file)),
+                           std::istreambuf_iterator<char>());
+    ASSERT_FALSE(cert.empty());
+
+    AuthMiddleware auth;
+    themis::auth::MTLSAuthenticator::Config config;
+    config.verify_chain = false;
+    auth.enableMTLS(config);
+
+    const auto authenticated = auth.authorize(cert, "");
+    ASSERT_TRUE(authenticated.authorized) << authenticated.reason;
+    EXPECT_EQ(authenticated.user_id, "test-client");
+    EXPECT_TRUE(authenticated.credential_revision_handle.empty());
+    EXPECT_FALSE(auth.acquireCredentialCommitFence({
+        {authenticated.credential_revision_handle, "test-client", "tenant-a", "data:read"}}));
+    EXPECT_EQ(auth.getMetrics().authz_success_total.load(), 1u);
+
+    auto denied = auth.authorize(cert, "data:read");
+    EXPECT_FALSE(denied.authorized);
+    EXPECT_EQ(denied.reason, "mTLS principal missing required scope");
+    EXPECT_EQ(denied.failure, AuthMiddleware::AuthResult::Failure::PermissionDenied);
+    EXPECT_TRUE(denied.user_id.empty());
+    EXPECT_EQ(auth.getMetrics().authz_denied_total.load(), 1u);
+    EXPECT_EQ(auth.getMetrics().authz_success_total.load(), 1u);
+
+    // A client certificate's principal must not be interpreted as a role.
+    auth.setRoleScopeMapping({{"test-client", {"data:read", "admin:write"}}});
+    denied = auth.authorize(cert, "data:read");
+    EXPECT_FALSE(denied.authorized);
+    EXPECT_EQ(denied.reason, "mTLS principal missing required scope");
+    EXPECT_FALSE(auth.authorize(cert, "admin:write").authorized);
+    EXPECT_FALSE(auth.authorize(cert, "test-client").authorized);
+    EXPECT_TRUE(auth.authorize(cert, "").authorized);
+    EXPECT_EQ(auth.getMetrics().authz_denied_total.load(), 4u);
+    EXPECT_EQ(auth.getMetrics().authz_success_total.load(), 2u);
+
+    const auto invalid = auth.authorize("not a certificate", "data:read");
+    EXPECT_FALSE(invalid.authorized);
+    EXPECT_EQ(invalid.reason, "mTLS authentication failed");
+    EXPECT_EQ(invalid.failure, AuthMiddleware::AuthResult::Failure::PermissionDenied);
+    EXPECT_EQ(auth.getMetrics().authz_invalid_token_total.load(), 1u);
+    EXPECT_EQ(auth.getMetrics().authz_denied_total.load(), 4u);
+}
+
 // ============================================================================
 // Integration Tests (New)
 // ============================================================================
@@ -981,6 +1036,61 @@ protected:
     AuthMiddleware auth_;
 };
 
+TEST_F(JWTScopeEnforcementTest, UsbGateFollowsVerifiedJwtScopeDecision) {
+    const auto token = jwt_makeES256Token(
+        key_, {{"scope", "admin:write config:write data:read"}});
+    ASSERT_TRUE(auth_.authorize(token, "admin:write").authorized);
+    const auto missing_mount = std::filesystem::temp_directory_path() /
+        "themis-missing-usb-revision-test-mount";
+    ASSERT_FALSE(std::filesystem::exists(missing_mount));
+    auth_.enableUSBAdminAuth(missing_mount.string(), {"admin:*", "config:write"});
+
+    const auto success_before = auth_.getMetrics().authz_success_total.load();
+    const auto denied_before = auth_.getMetrics().authz_denied_total.load();
+    const auto denied = auth_.authorize(token, "admin:write");
+    EXPECT_FALSE(denied.authorized);
+    EXPECT_EQ(denied.reason, "Insufficient privileges");
+    EXPECT_EQ(denied.failure, AuthMiddleware::AuthResult::Failure::PermissionDenied);
+    EXPECT_TRUE(denied.user_id.empty());
+    EXPECT_EQ(auth_.getMetrics().authz_success_total.load(), success_before);
+    EXPECT_EQ(auth_.getMetrics().authz_denied_total.load(), denied_before + 1);
+    EXPECT_FALSE(auth_.authorize(token, "config:write").authorized);
+    const auto missing_scope = auth_.authorize(token, "admin:other");
+    EXPECT_EQ(missing_scope.reason, "JWT missing required scope");
+    EXPECT_EQ(missing_scope.failure, AuthMiddleware::AuthResult::Failure::PermissionDenied);
+    const auto invalid = auth_.authorize(token + "tampered", "admin:write");
+    EXPECT_FALSE(invalid.authorized);
+    EXPECT_EQ(invalid.failure, AuthMiddleware::AuthResult::Failure::InvalidCredentials);
+    const auto read = auth_.authorize(token, "data:read");
+    ASSERT_TRUE(read.authorized);
+    EXPECT_EQ(read.user_id, "testuser");
+    EXPECT_TRUE(auth_.authorize(token, "").authorized);
+    EXPECT_TRUE(auth_.validateToken(token).authorized);
+}
+
+TEST_F(JWTScopeEnforcementTest, UsbGatePreservesJwtValidatorUnavailable) {
+    AuthMiddleware auth;
+    AuthMiddleware::JWTConfig config;
+    config.jwks_url = "http://127.0.0.1:1/jwks";
+    config.expected_issuer = "test-issuer";
+    config.expected_audience = "test-audience";
+    auth.enableJWT(config);
+    const auto missing_mount = std::filesystem::temp_directory_path() /
+        "themis-missing-usb-revision-test-mount";
+    ASSERT_FALSE(std::filesystem::exists(missing_mount));
+    auth.enableUSBAdminAuth(missing_mount.string(), {"admin:*"});
+    const auto token = jwt_makeES256Token(key_, {{"scope", "admin:write"}});
+
+    const auto result = auth.authorize(token, "admin:write");
+    EXPECT_FALSE(result.authorized);
+    EXPECT_EQ(result.failure, AuthMiddleware::AuthResult::Failure::ValidatorUnavailable);
+    EXPECT_EQ(result.httpStatus(), 503u);
+    EXPECT_TRUE(result.credential_revision_handle.empty());
+    EXPECT_EQ(auth.getMetrics().auth_validator_unavailable_total.load(), 1u);
+    EXPECT_EQ(auth.getMetrics().authz_success_total.load(), 0u);
+    EXPECT_EQ(auth.getMetrics().authz_denied_total.load(), 0u);
+}
+
 // ── JWTClaims scopes field unit tests ─────────────────────────────────────
 
 TEST(JWTClaimsScopesTest, ScopesFieldExistsAndDefaultsEmpty) {
@@ -1004,6 +1114,92 @@ TEST_F(JWTScopeEnforcementTest, ScpArrayClaimParsed) {
         key_, {{"scp", nlohmann::json::array({"cache:read", "metrics:read"})}});
     auto result = auth_.authorize(token, "cache:read");
     EXPECT_TRUE(result.authorized) << result.reason;
+}
+
+TEST_F(JWTScopeEnforcementTest, RolesRequireExplicitClaimOrRoleMapping) {
+    const auto token = jwt_makeES256Token(
+        key_, {{"roles", nlohmann::json::array({"data:write"})}});
+
+    auth_.setRoleScopeMapping({});
+    const auto denied = auth_.authorize(token, "data:write");
+    EXPECT_FALSE(denied.authorized);
+    EXPECT_EQ(denied.failure, AuthMiddleware::AuthResult::Failure::PermissionDenied);
+
+    AuthMiddleware::JWTConfig config;
+    config.require_issuer_validation = false;
+    config.require_audience_validation = false;
+    config.scope_claim = "roles";
+    AuthMiddleware explicit_roles;
+    explicit_roles.enableJWT(config);
+    explicit_roles.setJWKSForTesting(jwt_makeECJwks(key_));
+    explicit_roles.setRoleScopeMapping({});
+    EXPECT_TRUE(explicit_roles.authorize(token, "data:write").authorized);
+    EXPECT_FALSE(explicit_roles.authorize(token, "data:read").authorized);
+
+    auth_.setRoleScopeMapping({{"data:write", {"data:write"}}});
+    EXPECT_TRUE(auth_.authorize(token, "data:write").authorized);
+}
+
+TEST_F(JWTScopeEnforcementTest, ConfiguredCustomScopeClaimSupportsStringsAndArrays) {
+    AuthMiddleware::JWTConfig jwt_cfg;
+    jwt_cfg.require_issuer_validation = false;
+    jwt_cfg.require_audience_validation = false;
+    jwt_cfg.scope_claim = "permissions";
+
+    AuthMiddleware configured_auth;
+    configured_auth.enableJWT(jwt_cfg);
+    configured_auth.setJWKSForTesting(jwt_makeECJwks(key_));
+
+    const auto string_claim_token = jwt_makeES256Token(
+        key_, {{"permissions", "cache:read cache:write"}});
+    EXPECT_TRUE(configured_auth.authorize(
+        string_claim_token, "cache:read").authorized);
+    EXPECT_FALSE(configured_auth.authorize(
+        string_claim_token, "admin").authorized);
+
+    const auto array_claim_token = jwt_makeES256Token(
+        key_, {{"permissions", nlohmann::json::array({"cache:read"})}});
+    EXPECT_TRUE(configured_auth.authorize(
+        array_claim_token, "cache:read").authorized);
+    EXPECT_FALSE(configured_auth.authorize(
+        array_claim_token, "cache:write").authorized);
+
+    const auto invalid_claim_token = jwt_makeES256Token(
+        key_, {{"permissions", 42}});
+    EXPECT_FALSE(configured_auth.authorize(
+        invalid_claim_token, "").authorized);
+}
+
+TEST_F(JWTScopeEnforcementTest, CustomScopeClaimKeepsStandardClaimsAndFailureClasses) {
+    AuthMiddleware::JWTConfig config;
+    config.require_issuer_validation = false;
+    config.require_audience_validation = false;
+    config.scope_claim = "permissions";
+    AuthMiddleware auth;
+    auth.enableJWT(config);
+    auth.setJWKSForTesting(jwt_makeECJwks(key_));
+
+    const auto scope_token = jwt_makeES256Token(
+        key_, {{"permissions", nlohmann::json::array({"custom:write"})},
+               {"scope", "standard:read"}});
+    EXPECT_TRUE(auth.authorize(scope_token, "custom:write").authorized);
+    EXPECT_TRUE(auth.authorize(scope_token, "standard:read").authorized);
+    const auto denied = auth.authorize(scope_token, "other:write");
+    EXPECT_FALSE(denied.authorized);
+    EXPECT_EQ(denied.failure, AuthMiddleware::AuthResult::Failure::PermissionDenied);
+
+    const auto scp_token = jwt_makeES256Token(
+        key_, {{"permissions", "custom:write"},
+               {"scp", nlohmann::json::array({"standard:read"})}});
+    EXPECT_TRUE(auth.authorize(scp_token, "custom:write").authorized);
+    EXPECT_TRUE(auth.authorize(scp_token, "standard:read").authorized);
+
+    const auto malformed = jwt_makeES256Token(
+        key_, {{"permissions", nlohmann::json::array({"custom:write", 42})},
+               {"scope", "standard:read"}});
+    const auto invalid = auth.authorize(malformed, "standard:read");
+    EXPECT_FALSE(invalid.authorized);
+    EXPECT_EQ(invalid.failure, AuthMiddleware::AuthResult::Failure::InvalidCredentials);
 }
 
 TEST_F(JWTScopeEnforcementTest, MissingScopeDenied) {
@@ -1354,4 +1550,543 @@ TEST(AuthMiddlewareGap013Test, ConcurrentDenyRequests_NoCrossContamination) {
         EXPECT_FALSE(results[i].authorized) << "Thread " << i << " should be denied";
         EXPECT_TRUE(results[i].user_id.empty()) << "user_id must be empty for unknown token";
     }
+}
+
+TEST(AuthMiddlewareCredentialRevisionTest, StaticTokenRemovalAndReplacementInvalidateHandle) {
+    AuthMiddleware auth;
+    AuthMiddleware::TokenConfig token;
+    token.token = "revision-bearing-token";
+    token.user_id = "same-principal";
+    token.scopes = {"data:read"};
+    auth.addToken(token);
+
+    const auto first = auth.authorize(token.token, "data:read");
+    ASSERT_TRUE(first.authorized);
+    ASSERT_FALSE(first.credential_revision_handle.empty());
+    EXPECT_EQ(first.credential_revision_handle.find(token.token), std::string::npos);
+    EXPECT_TRUE(auth.validateCredentialRevision(
+        first.credential_revision_handle, "data:read"));
+    EXPECT_FALSE(auth.validateCredentialRevision(
+        first.credential_revision_handle, "data:write"));
+
+    auth.removeToken(token.token);
+    EXPECT_FALSE(auth.validateCredentialRevision(
+        first.credential_revision_handle, "data:read"));
+
+    // Reinstalling the same visible bearer token and principal is a new revision.
+    auth.addToken(token);
+    const auto second = auth.authorize(token.token, "data:read");
+    ASSERT_TRUE(second.authorized);
+    EXPECT_NE(first.credential_revision_handle,
+              second.credential_revision_handle);
+    EXPECT_FALSE(auth.validateCredentialRevision(
+        first.credential_revision_handle, "data:read"));
+    EXPECT_TRUE(auth.validateCredentialRevision(
+        second.credential_revision_handle, "data:read"));
+
+    // A replacement with changed scopes invalidates the previous revision too.
+    token.scopes = {"data:write"};
+    auth.addToken(token);
+    const auto third = auth.authorize(token.token, "data:write");
+    ASSERT_TRUE(third.authorized);
+    EXPECT_NE(second.credential_revision_handle,
+              third.credential_revision_handle);
+    EXPECT_FALSE(auth.validateCredentialRevision(
+        second.credential_revision_handle, "data:read"));
+    EXPECT_TRUE(auth.validateCredentialRevision(
+        third.credential_revision_handle, "data:write"));
+    EXPECT_FALSE(auth.validateCredentialRevision(
+        third.credential_revision_handle, "data:read"));
+}
+
+TEST(AuthMiddlewareCredentialRevisionTest, CommitFenceBindsAllStaticIdentitiesAndRevisions) {
+    AuthMiddleware auth;
+    AuthMiddleware::TokenConfig requester{"requester-token", "alice", "tenant-a", {"data:write"}};
+    AuthMiddleware::TokenConfig approver{"approver-token", "bob", "tenant-a", {"approve"}};
+    auth.addToken(requester);
+    auth.addToken(approver);
+    const auto request = auth.authorize(requester.token, "data:write");
+    const auto approval = auth.authorize(approver.token, "approve");
+    ASSERT_TRUE(request.authorized);
+    ASSERT_TRUE(approval.authorized);
+    std::vector<AuthMiddleware::CredentialFenceRequirement> requirements{
+        {request.credential_revision_handle, "alice", "tenant-a", "data:write"},
+        {approval.credential_revision_handle, "bob", "tenant-a", "approve"}};
+    EXPECT_TRUE(auth.acquireCredentialCommitFence(requirements));
+    EXPECT_FALSE(auth.acquireCredentialCommitFence({}));
+    auto invalid = requirements;
+    invalid[0].tenant_id = "tenant-b";
+    EXPECT_FALSE(auth.acquireCredentialCommitFence(invalid));
+    invalid = requirements;
+    invalid[0].principal = "bob";
+    EXPECT_FALSE(auth.acquireCredentialCommitFence(invalid));
+    invalid = requirements;
+    invalid[0].required_scope.clear();
+    EXPECT_FALSE(auth.acquireCredentialCommitFence(invalid));
+    invalid = requirements;
+    invalid[0].credential_revision_handle = "ak1.unsupported";
+    EXPECT_FALSE(auth.acquireCredentialCommitFence(invalid));
+    auth.addToken(approver);
+    EXPECT_FALSE(auth.acquireCredentialCommitFence(requirements));
+}
+
+TEST(AuthMiddlewareCredentialRevisionTest, StaticTokenReplacementWaitsForCommitFence) {
+    AuthMiddleware auth;
+    AuthMiddleware::TokenConfig token{
+        "fenced-static-token", "alice", "tenant-a", {"data:write"}};
+    auth.addToken(token);
+    const auto identity = auth.authorize(token.token, "data:write");
+    ASSERT_TRUE(identity.authorized);
+
+    auto fence = auth.acquireCredentialCommitFence({
+        {identity.credential_revision_handle, "alice", "tenant-a", "data:write"}});
+    ASSERT_TRUE(fence);
+
+    std::promise<void> replacement_started;
+    auto started = replacement_started.get_future();
+    auto replacement = std::async(std::launch::async, [&] {
+        replacement_started.set_value();
+        auth.addToken(token);
+    });
+    ASSERT_EQ(started.wait_for(std::chrono::seconds(2)),
+              std::future_status::ready);
+    EXPECT_EQ(replacement.wait_for(std::chrono::milliseconds(50)),
+              std::future_status::timeout);
+
+    fence.reset();
+    ASSERT_EQ(replacement.wait_for(std::chrono::seconds(2)),
+              std::future_status::ready);
+    replacement.get();
+    EXPECT_FALSE(auth.acquireCredentialCommitFence({
+        {identity.credential_revision_handle, "alice", "tenant-a", "data:write"}}));
+}
+
+TEST(AuthMiddlewareCredentialRevisionTest, MixedCredentialFenceOrdersStaticRevocation) {
+    AuthMiddleware auth;
+    AuthMiddleware::TokenConfig token{
+        "mixed-static-token", "alice", "tenant-a", {"data:write"}};
+    auth.addToken(token);
+    auth.enableApiKeyAuth();
+    auth.addApiKeyCredential(themis::auth::ApiKeyAuthenticator::createCredential(
+        "mixed-api-key", "secret", "bob", {"approve"}, {}, "tenant-a"));
+
+    const auto requester = auth.authorize(token.token, "data:write");
+    const auto approver = auth.authorize("mixed-api-key.secret", "approve");
+    ASSERT_TRUE(requester.authorized);
+    ASSERT_TRUE(approver.authorized);
+    const std::vector<AuthMiddleware::CredentialFenceRequirement> requirements{
+        {requester.credential_revision_handle, "alice", "tenant-a", "data:write"},
+        {approver.credential_revision_handle, "bob", "tenant-a", "approve"}};
+    auto fence = auth.acquireCredentialCommitFence(requirements);
+    ASSERT_TRUE(fence);
+
+    std::promise<void> started;
+    auto started_future = started.get_future();
+    auto revocation = std::async(std::launch::async, [&] {
+        started.set_value();
+        auth.removeToken(token.token);
+    });
+    EXPECT_EQ(started_future.wait_for(std::chrono::seconds(2)), std::future_status::ready);
+    EXPECT_EQ(revocation.wait_for(std::chrono::milliseconds(50)), std::future_status::timeout);
+    fence.reset();
+    EXPECT_EQ(revocation.wait_for(std::chrono::seconds(2)), std::future_status::ready);
+    revocation.get();
+    EXPECT_FALSE(auth.acquireCredentialCommitFence(requirements));
+    EXPECT_TRUE(auth.acquireCredentialCommitFence({requirements[1]}));
+}
+
+TEST(AuthMiddlewareCredentialRevisionTest, RevisionPreservesFailureAndVerifiedIdentity) {
+    AuthMiddleware auth;
+    AuthMiddleware::TokenConfig token{
+        "identity-revision-token", "alice", "tenant-a", {"data:read"}};
+    auth.addToken(token);
+    const auto authorized = auth.authorize(token.token, "data:read");
+    const auto validated = auth.validateToken(token.token);
+    ASSERT_TRUE(authorized.authorized);
+    EXPECT_EQ(authorized.failure, AuthMiddleware::AuthResult::Failure::None);
+    EXPECT_FALSE(authorized.credential_revision_handle.empty());
+    EXPECT_EQ(validated.credential_revision_handle, authorized.credential_revision_handle);
+    const auto verified = auth.authenticateCredential("bearer", token.token);
+    EXPECT_TRUE(verified.valid);
+    EXPECT_EQ(verified.subject, "alice");
+    EXPECT_EQ(verified.tenant_id, "tenant-a");
+    const auto denied = auth.authorize(token.token, "data:write");
+    EXPECT_EQ(denied.failure, AuthMiddleware::AuthResult::Failure::PermissionDenied);
+    EXPECT_TRUE(denied.credential_revision_handle.empty());
+    const auto invalid = auth.authorize("unknown-token", "data:read");
+    EXPECT_EQ(invalid.failure, AuthMiddleware::AuthResult::Failure::InvalidCredentials);
+    EXPECT_TRUE(invalid.credential_revision_handle.empty());
+}
+
+TEST(AuthMiddlewareCredentialRevisionTest, UsbProtectedStaticScopeCannotBeRevalidated) {
+    AuthMiddleware auth;
+    AuthMiddleware::TokenConfig token;
+    token.token = "usb-revision-test-token";
+    token.user_id = "admin";
+    token.tenant_id = "tenant-a";
+    token.scopes = {"admin:write", "config:write", "data:read"};
+    auth.addToken(token);
+
+    const auto result = auth.authorize(token.token, "admin:write");
+    ASSERT_TRUE(result.authorized);
+    ASSERT_FALSE(result.credential_revision_handle.empty());
+    EXPECT_TRUE(auth.validateCredentialRevision(result.credential_revision_handle, "admin:write"));
+
+    const auto missing_mount = std::filesystem::temp_directory_path() /
+        "themis-missing-usb-revision-test-mount";
+    ASSERT_FALSE(std::filesystem::exists(missing_mount));
+    auth.enableUSBAdminAuth(missing_mount.string(), {"admin:*", "config:write"});
+    EXPECT_FALSE(auth.acquireCredentialCommitFence({
+        {result.credential_revision_handle, "admin", "tenant-a", "admin:write"}}));
+    EXPECT_TRUE(auth.acquireCredentialCommitFence({
+        {result.credential_revision_handle, "admin", "tenant-a", "data:read"}}));
+    EXPECT_FALSE(auth.authorize(token.token, "admin:write").authorized);
+    EXPECT_EQ(auth.authorize(token.token, "").reason, "Missing required scope");
+    EXPECT_FALSE(auth.validateCredentialRevision(result.credential_revision_handle, "admin:write"));
+    EXPECT_FALSE(auth.validateCredentialRevision(result.credential_revision_handle, "config:write"));
+    EXPECT_TRUE(auth.validateCredentialRevision(result.credential_revision_handle, "data:read"));
+    EXPECT_TRUE(auth.validateCredentialRevision(result.credential_revision_handle, ""));
+}
+
+TEST(AuthMiddlewareCredentialRevisionTest, ApiKeyUsbGateAndRevisionFailClosed) {
+    AuthMiddleware auth;
+    auth.enableApiKeyAuth();
+    const auto credential = themis::auth::ApiKeyAuthenticator::createCredential(
+        "usb-revision-key", "usb-revision-secret", "admin",
+        {"admin:write", "config:write", "data:read"}, {}, "tenant-a");
+    auth.addApiKeyCredential(credential);
+    const auto result = auth.authorize("usb-revision-key.usb-revision-secret", "admin:write");
+    ASSERT_TRUE(result.authorized);
+    ASSERT_FALSE(result.credential_revision_handle.empty());
+    EXPECT_TRUE(auth.acquireCredentialCommitFence({
+        {result.credential_revision_handle, "admin", "tenant-a", "admin:write"}}));
+
+    const auto missing_mount = std::filesystem::temp_directory_path() /
+        "themis-missing-usb-revision-test-mount";
+    ASSERT_FALSE(std::filesystem::exists(missing_mount));
+    auth.enableUSBAdminAuth(missing_mount.string(), {"admin:*", "config:write"});
+    const auto success_before = auth.getMetrics().authz_success_total.load();
+    const auto denied_before = auth.getMetrics().authz_denied_total.load();
+    const auto denied = auth.authorize("usb-revision-key.usb-revision-secret", "admin:write");
+    EXPECT_FALSE(denied.authorized);
+    EXPECT_EQ(denied.reason, "Insufficient privileges");
+    EXPECT_EQ(denied.failure, AuthMiddleware::AuthResult::Failure::PermissionDenied);
+    EXPECT_TRUE(denied.user_id.empty());
+    EXPECT_TRUE(denied.credential_revision_handle.empty());
+    EXPECT_EQ(auth.getMetrics().authz_success_total.load(), success_before);
+    EXPECT_EQ(auth.getMetrics().authz_denied_total.load(), denied_before + 1);
+    EXPECT_FALSE(auth.acquireCredentialCommitFence({
+        {result.credential_revision_handle, "admin", "tenant-a", "admin:write"}}));
+    EXPECT_FALSE(auth.authorize("usb-revision-key.usb-revision-secret", "config:write").authorized);
+    EXPECT_EQ(auth.authorize("usb-revision-key.usb-revision-secret", "admin:other").reason,
+              "API key missing required scope");
+    const auto invalid = auth.authorize("usb-revision-key.wrong-secret", "admin:write");
+    EXPECT_FALSE(invalid.authorized);
+    EXPECT_EQ(invalid.failure, AuthMiddleware::AuthResult::Failure::InvalidCredentials);
+    EXPECT_TRUE(auth.authorize("usb-revision-key.usb-revision-secret", "data:read").authorized);
+    EXPECT_TRUE(auth.authorize("usb-revision-key.usb-revision-secret", "").authorized);
+    EXPECT_TRUE(auth.validateToken("usb-revision-key.usb-revision-secret").authorized);
+    EXPECT_FALSE(auth.validateCredentialRevision(result.credential_revision_handle, "admin:write"));
+    EXPECT_FALSE(auth.validateCredentialRevision(result.credential_revision_handle, "config:write"));
+    EXPECT_TRUE(auth.validateCredentialRevision(result.credential_revision_handle, "data:read"));
+    EXPECT_TRUE(auth.validateCredentialRevision(result.credential_revision_handle, ""));
+}
+
+TEST(AuthMiddlewareCredentialRevisionTest, ExpiredUsbLicenseDeniesStaticAndApiKey) {
+    const auto directory = std::filesystem::temp_directory_path() /
+        ("themis-usb-expired-" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    ASSERT_TRUE(std::filesystem::create_directory(directory));
+    struct Cleanup {
+        std::filesystem::path directory;
+        ~Cleanup() {
+            std::error_code ec;
+            std::filesystem::remove(directory / "themis_admin.lic", ec);
+            std::filesystem::remove(directory, ec);
+        }
+    } cleanup{directory};
+    {
+        std::ofstream file(directory / "themis_admin.lic");
+        ASSERT_TRUE(file.is_open());
+        // This fixture is expired and unsigned, not a trusted production license.
+        file << R"({"license_key":"expired","organization":"test","hardware_id":"test",)"
+                R"("issued_date":"2020-01-01","expiry_date":"2021-01-01",)"
+                R"("admin_scopes":["admin:write"],"signature":"untrusted"})";
+        ASSERT_TRUE(file.good());
+    }
+
+    // Exercise the real expiry branch through the existing verifier injection
+    // hook: the on-disk fixture cannot carry a trusted production signature.
+    themis::security::USBAdminConfig usb_config;
+    usb_config.mount_path = directory.string();
+    themis::security::USBAdminAuthenticator usb(usb_config);
+    usb.setLicenseVerifierFn([](const auto&, const auto&) { return true; });
+    ASSERT_TRUE(usb.initialize());
+    ASSERT_TRUE(usb.isAdminUSBPresent());
+    ASSERT_FALSE(usb.validateAdminOperation("admin:write", "test-user"));
+    EXPECT_EQ(usb.getMetrics().admin_ops_denied_expired, 1);
+
+    // Middleware has no verifier injection; its normal verification also rejects
+    // this untrusted expired license.
+    AuthMiddleware auth;
+    AuthMiddleware::TokenConfig token;
+    token.token = "expired-usb-static";
+    token.user_id = "static-user";
+    token.scopes = {"admin:write", "data:read"};
+    auth.addToken(token);
+    auth.enableApiKeyAuth();
+    auth.addApiKeyCredential(themis::auth::ApiKeyAuthenticator::createCredential(
+        "expired-usb-key", "secret", "api-user", {"admin:write", "data:read"}));
+    ASSERT_TRUE(auth.authorize(token.token, "admin:write").authorized);
+    ASSERT_TRUE(auth.authorize("expired-usb-key.secret", "admin:write").authorized);
+    auth.enableUSBAdminAuth(directory.string(), {"admin:*"});
+    EXPECT_FALSE(auth.authorize(token.token, "admin:write").authorized);
+    EXPECT_FALSE(auth.authorize("expired-usb-key.secret", "admin:write").authorized);
+    EXPECT_TRUE(auth.authorize(token.token, "data:read").authorized);
+    EXPECT_TRUE(auth.authorize("expired-usb-key.secret", "data:read").authorized);
+}
+
+TEST(USBAdminRefreshTest, ValidationRefreshesAfterLicenseRemoval) {
+    const auto directory = std::filesystem::temp_directory_path() /
+        ("themis-usb-refresh-" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    ASSERT_TRUE(std::filesystem::create_directory(directory));
+    struct Cleanup {
+        std::filesystem::path directory;
+        ~Cleanup() {
+            std::error_code ec;
+            std::filesystem::remove(directory / "themis_admin.lic", ec);
+            std::filesystem::remove(directory, ec);
+        }
+    } cleanup{directory};
+
+    const auto license_path = directory / "themis_admin.lic";
+    {
+        std::ofstream file(license_path);
+        ASSERT_TRUE(file.is_open());
+        file << R"({"license_key":"test-key","organization":"test","hardware_id":"test",)"
+                R"("issued_date":"2026-01-01","expiry_date":"2099-12-31",)"
+                R"("admin_scopes":["admin"],"signature":"test-signature"})";
+        ASSERT_TRUE(file.good());
+    }
+
+    themis::security::USBAdminConfig config;
+    config.mount_path = directory.string();
+    themis::security::USBAdminAuthenticator auth(config);
+    auth.setLicenseVerifierFn([](const auto&, const auto&) { return true; });
+    ASSERT_TRUE(auth.initialize());
+    ASSERT_TRUE(auth.validateAdminOperation("admin", "test-user"));
+    ASSERT_TRUE(std::filesystem::remove(license_path));
+    const auto before = auth.getMetrics().usb_mount_checks;
+    std::this_thread::sleep_for(std::chrono::milliseconds(6100));
+    EXPECT_FALSE(auth.validateAdminOperation("admin", "test-user"));
+    EXPECT_EQ(auth.getMetrics().usb_mount_checks, before + 1);
+    EXPECT_FALSE(auth.isAdminUSBPresent());
+}
+
+TEST(USBAdminRefreshTest, ValidationBeforeInitializeRefreshesMissingUsb) {
+    themis::security::USBAdminConfig config;
+    config.mount_path = (std::filesystem::temp_directory_path() /
+                         "themis-missing-usb-revision-test-mount").string();
+    ASSERT_FALSE(std::filesystem::exists(config.mount_path));
+    themis::security::USBAdminAuthenticator auth(config);
+    EXPECT_FALSE(auth.isAdminUSBPresent());
+    EXPECT_FALSE(auth.validateAdminOperation("admin", "test-user"));
+    EXPECT_EQ(auth.getMetrics().usb_mount_checks, 1);
+}
+
+TEST(USBAdminRefreshTest, ValidationRefreshesMissingUsbAfterCacheExpires) {
+    themis::security::USBAdminConfig config;
+    config.mount_path = (std::filesystem::temp_directory_path() /
+                         "themis-missing-usb-revision-test-mount").string();
+    ASSERT_FALSE(std::filesystem::exists(config.mount_path));
+    themis::security::USBAdminAuthenticator auth(config);
+    ASSERT_TRUE(auth.initialize());
+    const auto before = auth.getMetrics().usb_mount_checks;
+    std::this_thread::sleep_for(std::chrono::milliseconds(6100));
+    EXPECT_FALSE(auth.validateAdminOperation("admin", "test-user"));
+    EXPECT_EQ(auth.getMetrics().usb_mount_checks, before + 1);
+}
+
+TEST(AuthMiddlewareCredentialRevisionTest, ApiKeyRemovalReplacementAndScopeChangeInvalidateHandle) {
+    AuthMiddleware auth;
+    auth.enableApiKeyAuth();
+
+    auto credential = themis::auth::ApiKeyAuthenticator::createCredential(
+        "revision-key-id", "revision-secret", "same-principal", {"data:read"});
+    auth.addApiKeyCredential(credential);
+
+    const auto first = auth.authorize(
+        "revision-key-id.revision-secret", "data:read");
+    ASSERT_TRUE(first.authorized);
+    ASSERT_FALSE(first.credential_revision_handle.empty());
+    EXPECT_EQ(first.credential_revision_handle.find("revision-secret"),
+              std::string::npos);
+    EXPECT_TRUE(auth.validateCredentialRevision(
+        first.credential_revision_handle, "data:read"));
+
+    auth.removeApiKeyCredential("revision-key-id");
+    EXPECT_FALSE(auth.validateCredentialRevision(
+        first.credential_revision_handle, "data:read"));
+
+    // Reuse of the same key ID, secret and principal still gets a fresh revision.
+    auth.addApiKeyCredential(credential);
+    const auto second = auth.authorize(
+        "revision-key-id.revision-secret", "data:read");
+    ASSERT_TRUE(second.authorized);
+    EXPECT_NE(first.credential_revision_handle,
+              second.credential_revision_handle);
+    EXPECT_FALSE(auth.validateCredentialRevision(
+        first.credential_revision_handle, "data:read"));
+
+    // Replacing a key in place, even with the same ID/principal, rotates it.
+    auto replacement = themis::auth::ApiKeyAuthenticator::createCredential(
+        "revision-key-id", "replacement-secret", "same-principal", {"data:write"});
+    auth.addApiKeyCredential(replacement);
+    const auto third = auth.authorize(
+        "revision-key-id.replacement-secret", "data:write");
+    ASSERT_TRUE(third.authorized);
+    EXPECT_NE(second.credential_revision_handle,
+              third.credential_revision_handle);
+    EXPECT_FALSE(auth.validateCredentialRevision(
+        second.credential_revision_handle, "data:read"));
+    EXPECT_TRUE(auth.validateCredentialRevision(
+        third.credential_revision_handle, "data:write"));
+    EXPECT_FALSE(auth.validateCredentialRevision(
+        third.credential_revision_handle, "data:read"));
+}
+
+TEST(AuthMiddlewareCredentialRevisionTest, NonExpiringApiKeyCommitFenceBindsLiveIdentity) {
+    AuthMiddleware auth;
+    auth.enableApiKeyAuth();
+    const auto credential = themis::auth::ApiKeyAuthenticator::createCredential(
+        "fenced-key-id", "fenced-key-secret", "api-user",
+        {"data:write"}, {}, "tenant-a");
+    auth.addApiKeyCredential(credential);
+
+    const auto result = auth.authorize(
+        "fenced-key-id.fenced-key-secret", "data:write");
+    ASSERT_TRUE(result.authorized) << result.reason;
+    const std::vector<AuthMiddleware::CredentialFenceRequirement> requirement{
+        {result.credential_revision_handle, "api-user", "tenant-a", "data:write"}};
+    EXPECT_TRUE(auth.acquireCredentialCommitFence(requirement));
+
+    auto invalid = requirement;
+    invalid[0].principal = "other-user";
+    EXPECT_FALSE(auth.acquireCredentialCommitFence(invalid));
+    invalid = requirement;
+    invalid[0].tenant_id = "tenant-b";
+    EXPECT_FALSE(auth.acquireCredentialCommitFence(invalid));
+    invalid = requirement;
+    invalid[0].required_scope = "data:delete";
+    EXPECT_FALSE(auth.acquireCredentialCommitFence(invalid));
+}
+
+TEST(AuthMiddlewareCredentialRevisionTest, ApiKeyFenceFailsClosedForExpiryOrMissingProvider) {
+    AuthMiddleware auth;
+    auth.enableApiKeyAuth();
+    const auto future_expiry = std::chrono::system_clock::now() +
+        std::chrono::hours(1);
+    auto expiring = themis::auth::ApiKeyAuthenticator::createCredential(
+        "expiring-fence-key", "expiring-fence-secret", "api-user",
+        {"data:write"}, {}, "tenant-a", future_expiry);
+    auth.addApiKeyCredential(expiring);
+
+    const auto live = auth.authorize(
+        "expiring-fence-key.expiring-fence-secret", "data:write");
+    ASSERT_TRUE(live.authorized) << live.reason;
+    EXPECT_FALSE(auth.acquireCredentialCommitFence({
+        {live.credential_revision_handle, "api-user", "tenant-a", "data:write"}}));
+
+    expiring.expires_at = std::chrono::system_clock::now() -
+        std::chrono::seconds(1);
+    auth.addApiKeyCredential(expiring);
+    const auto expired = auth.authorize(
+        "expiring-fence-key.expiring-fence-secret", "data:write");
+    EXPECT_FALSE(expired.authorized);
+    EXPECT_TRUE(expired.credential_revision_handle.empty());
+
+    AuthMiddleware unavailable;
+    EXPECT_FALSE(unavailable.acquireCredentialCommitFence({
+        {"ak1.0000000000000000000000000000000000000000000000000000000000000000",
+         "api-user", "tenant-a", "data:write"}}));
+}
+
+TEST(AuthMiddlewareCredentialRevisionTest, ApiKeyCommitFenceOrdersRevocationAfterLease) {
+    AuthMiddleware auth;
+    auth.enableApiKeyAuth();
+    auto credential = themis::auth::ApiKeyAuthenticator::createCredential(
+        "race-key-id", "race-key-secret", "api-user",
+        {"data:write"}, {}, "tenant-a");
+    auth.addApiKeyCredential(credential);
+    const auto result = auth.authorize(
+        "race-key-id.race-key-secret", "data:write");
+    ASSERT_TRUE(result.authorized);
+
+    auto fence = auth.acquireCredentialCommitFence({
+        {result.credential_revision_handle, "api-user", "tenant-a", "data:write"}});
+    ASSERT_TRUE(fence);
+    std::promise<void> revocation_started;
+    auto started = revocation_started.get_future();
+    auto revocation = std::async(std::launch::async, [&] {
+        revocation_started.set_value();
+        auth.removeApiKeyCredential("race-key-id");
+    });
+    EXPECT_EQ(started.wait_for(std::chrono::seconds(2)),
+              std::future_status::ready);
+    EXPECT_EQ(revocation.wait_for(std::chrono::milliseconds(50)),
+              std::future_status::timeout);
+
+    fence.reset();
+    EXPECT_EQ(revocation.wait_for(std::chrono::seconds(2)),
+              std::future_status::ready);
+    revocation.get();
+    EXPECT_FALSE(auth.acquireCredentialCommitFence({
+        {result.credential_revision_handle, "api-user", "tenant-a", "data:write"}}));
+}
+
+TEST_F(JWTScopeEnforcementTest, SuccessfulJwtAuthorizationHasNoRevisionHandle) {
+    const auto token = jwt_makeES256Token(key_, {{"scope", "data:read"}});
+    const auto result = auth_.authorize(token, "data:read");
+
+    ASSERT_TRUE(result.authorized) << result.reason;
+    EXPECT_TRUE(result.credential_revision_handle.empty());
+    EXPECT_FALSE(auth_.validateCredentialRevision(
+        result.credential_revision_handle, "data:read"));
+    EXPECT_FALSE(auth_.acquireCredentialCommitFence({
+        {result.credential_revision_handle, result.user_id, "tenant-a", "data:read"}}));
+}
+
+TEST_F(JWTScopeEnforcementTest, JtiBlacklistRevokesSignedTokenOnNextValidation) {
+    themis::auth::JWTValidator validator(
+        "https://keycloak.local/realms/test/protocol/openid-connect/certs");
+    validator.setJWKSForTesting(jwt_makeECJwks(key_));
+    themis::auth::TokenBlacklist blacklist;
+    validator.setTokenBlacklist(&blacklist);
+
+    const auto token = jwt_makeES256Token(
+        key_, {{"jti", "approval-revocation-jti"}, {"scope", "data:read"}});
+    const auto claims = validator.parseAndValidate(token);
+    ASSERT_EQ(claims.jti, "approval-revocation-jti");
+    EXPECT_FALSE(blacklist.isRevoked(claims.jti));
+
+    blacklist.add(claims.jti, claims.expiration);
+    EXPECT_TRUE(blacklist.isRevoked(claims.jti));
+    EXPECT_THROW(validator.parseAndValidate(token), std::runtime_error);
+}
+
+TEST_F(JWTScopeEnforcementTest, RoleScopeChangesAffectNewRequestsButRemainUnfenceable) {
+    auth_.setRoleScopeMapping({{"writer", {"data:write"}}});
+    const auto token = jwt_makeES256Token(
+        key_, {{"roles", nlohmann::json::array({"writer"})}});
+    const auto before_change = auth_.authorize(token, "data:write");
+    ASSERT_TRUE(before_change.authorized) << before_change.reason;
+    EXPECT_TRUE(before_change.credential_revision_handle.empty());
+
+    auth_.setRoleScopeMapping({{"writer", {"data:read"}}});
+    const auto after_change = auth_.authorize(token, "data:write");
+    EXPECT_FALSE(after_change.authorized);
+    EXPECT_FALSE(auth_.acquireCredentialCommitFence({
+        {before_change.credential_revision_handle, before_change.user_id,
+         "tenant-a", "data:write"}}));
 }

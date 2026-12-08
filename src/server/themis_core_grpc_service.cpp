@@ -15,11 +15,13 @@
 #include "transaction/transaction_manager.h"
 #include "utils/logger.h"
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <exception>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <nlohmann/json.hpp>
 
@@ -54,6 +56,15 @@ inline std::string storageKey(const std::string& collection, const std::string& 
 }
 
 #if THEMIS_HAS_CORE_GRPC
+std::optional<TransactionManager::TransactionId> parseTransactionId(const std::string& value) {
+    TransactionManager::TransactionId id{};
+    const auto result = std::from_chars(value.data(), value.data() + value.size(), id);
+    if (value.empty() || result.ec != std::errc{} || result.ptr != value.data() + value.size()) {
+        return std::nullopt;
+    }
+    return id;
+}
+
 bool grpcRequestIsCancelled(const void* state) noexcept {
     const auto* context = static_cast<const grpc::ServerContext*>(state);
     if (!context) {
@@ -464,10 +475,8 @@ private:
             }
 
             if (!txn_mgr_) {
-                resp->set_success(false);
-                resp->mutable_error()->set_code(501);
-                resp->mutable_error()->set_message("transaction manager not available");
-                return grpc::Status::OK;
+                return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
+                                    "transaction manager not available");
             }
             try {
                 // Map proto IsolationLevel → themis IsolationLevel
@@ -507,14 +516,18 @@ private:
             CommitTransactionResponse*        resp
         ) override {
             if (!txn_mgr_) {
+                return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
+                                    "transaction manager not available");
+            }
+            const auto tid = parseTransactionId(req->transaction_id());
+            if (!tid) {
                 resp->set_success(false);
-                resp->mutable_error()->set_code(501);
-                resp->mutable_error()->set_message("transaction manager not available");
+                resp->mutable_error()->set_code(400);
+                resp->mutable_error()->set_message("invalid transaction_id");
                 return grpc::Status::OK;
             }
             try {
-                const auto tid = std::stoull(req->transaction_id());
-                auto status = txn_mgr_->commitTransaction(tid);
+                auto status = txn_mgr_->commitTransaction(*tid);
                 resp->set_success(status.ok);
                 if (!status.ok) {
                     resp->mutable_error()->set_code(409);
@@ -524,10 +537,6 @@ private:
                         std::chrono::duration_cast<std::chrono::milliseconds>(
                             std::chrono::system_clock::now().time_since_epoch()).count());
                 }
-            } catch (const std::invalid_argument&) {
-                resp->set_success(false);
-                resp->mutable_error()->set_code(400);
-                resp->mutable_error()->set_message("invalid transaction_id");
             } catch (const std::exception& ex) {
                 resp->set_success(false);
                 resp->mutable_error()->set_code(500);
@@ -542,23 +551,23 @@ private:
             RollbackTransactionResponse*        resp
         ) override {
             if (!txn_mgr_) {
+                return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
+                                    "transaction manager not available");
+            }
+            const auto tid = parseTransactionId(req->transaction_id());
+            if (!tid) {
                 resp->set_success(false);
-                resp->mutable_error()->set_code(501);
-                resp->mutable_error()->set_message("transaction manager not available");
+                resp->mutable_error()->set_code(400);
+                resp->mutable_error()->set_message("invalid transaction_id");
                 return grpc::Status::OK;
             }
             try {
-                const auto tid = std::stoull(req->transaction_id());
-                const bool ok = txn_mgr_->rollbackTransaction(tid);
+                const bool ok = txn_mgr_->rollbackTransaction(*tid);
                 resp->set_success(ok);
                 if (!ok) {
                     resp->mutable_error()->set_code(404);
                     resp->mutable_error()->set_message("transaction not found or already completed");
                 }
-            } catch (const std::invalid_argument&) {
-                resp->set_success(false);
-                resp->mutable_error()->set_code(400);
-                resp->mutable_error()->set_message("invalid transaction_id");
             } catch (const std::exception& ex) {
                 resp->set_success(false);
                 resp->mutable_error()->set_code(500);

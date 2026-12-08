@@ -72,6 +72,13 @@ struct JWTValidatorConfig {
     std::chrono::milliseconds refresh_wait_timeout{15'000};
     /// @brief JWT payload claim mapped to JWTClaims::tenant_id; defaults to "tenant_id".
     std::string tenant_claim = "tenant_id";
+    /**
+     * @brief Optional JWT payload claim normalized into JWTClaims::scopes.
+     * @details A string is split on ASCII whitespace; an array must contain
+     *          only strings. An invalid configured claim type rejects the token.
+     *          Standard "scope" and "scp" claims remain supported independently.
+     */
+    std::string scope_claim;
 };
 
 class JWTValidator {

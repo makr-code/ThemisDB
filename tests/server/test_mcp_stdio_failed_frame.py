@@ -21,7 +21,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True)
     parser.add_argument(
-        "--case", choices=("partial", "normal", "concurrent", "overflow"), default="partial"
+        "--case",
+        choices=(
+            "partial", "normal", "concurrent", "overflow", "unsupported",
+            "console", "disk", "generation",
+        ),
+        default="partial",
     )
     args = parser.parse_args()
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -62,6 +67,10 @@ def main():
             "normal": "DISABLED_NormalFramesAndEof",
             "concurrent": "DISABLED_ConcurrentFrames",
             "overflow": "DISABLED_QueueOverflowPoisonsOutput",
+            "unsupported": "DISABLED_UnsupportedStdoutHandleFailsStart",
+            "console": "DISABLED_ConsoleStdoutHandleStarts",
+            "disk": "DISABLED_DiskStdoutHandleStarts",
+            "generation": "DISABLED_StaleGenerationIsDiscarded",
         }[args.case]
         child = subprocess.Popen(
             [os.path.abspath(args.binary), "--gtest_also_run_disabled_tests",
@@ -94,7 +103,38 @@ def main():
                 if line == marker:
                     return
 
+        def wait_any_marker(markers):
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(f"waiting for any of {markers!r}")
+                try:
+                    line = messages.get(timeout=remaining)
+                except queue.Empty as exc:
+                    raise TimeoutError(f"waiting for any of {markers!r}") from exc
+                if line is None:
+                    raise RuntimeError(f"child exited before any of {markers!r}")
+                if line in markers:
+                    return line
+                if b"TIMEOUT" in line:
+                    raise RuntimeError(line.decode(errors="replace"))
+
         wait_marker(b"READY")
+        if args.case in ("console", "disk"):
+            if args.case == "console":
+                marker = wait_any_marker({b"CONSOLE_ACCEPTED", b"CONSOLE_UNAVAILABLE"})
+            else:
+                wait_marker(b"DISK_ACCEPTED")
+                marker = b"DISK_ACCEPTED"
+            result = child.wait(timeout=max(0.1, deadline - time.monotonic()))
+            if result:
+                raise RuntimeError(f"child exited with {result}")
+            if marker == b"CONSOLE_UNAVAILABLE":
+                print("SKIP: CONOUT$ is unavailable in this process")
+            else:
+                print(f"PASS: {args.case} stdout handle is accepted")
+            return
+
         handle = wintypes.HANDLE(msvcrt.get_osfhandle(child.stdout.fileno()))
         capacity = wintypes.DWORD()
         checked(kernel.GetNamedPipeInfo(handle, None, ctypes.byref(capacity), None, None))
@@ -108,6 +148,13 @@ def main():
 
         while available():
             os.read(child.stdout.fileno(), available())
+        if args.case == "unsupported":
+            wait_marker(b"UNSUPPORTED_REJECTED")
+            result = child.wait(timeout=max(0.1, deadline - time.monotonic()))
+            if result:
+                raise RuntimeError(f"child exited with {result}")
+            print("PASS: unsupported stdout handle is rejected and valid pipe output recovers")
+            return
         if args.case == "overflow":
             checked(kernel.SetEvent(event))
             wait_marker(b"QUEUE_OVERFLOW_REJECTED")
@@ -119,23 +166,46 @@ def main():
                 raise RuntimeError(f"child exited with {result}")
             print("PASS: queue overflow rejects output and permanently poisons the stream")
             return
-        if args.case == "concurrent":
+        if args.case == "generation":
             checked(kernel.SetEvent(event))
+            wait_marker(b"GENERATION_QUEUED")
             output = bytearray()
-            expected_frames = 8 * 40
-            while len(output.splitlines()) < expected_frames:
+            while b"\n" not in output:
                 count = available()
                 if count:
                     output.extend(os.read(child.stdout.fileno(), count))
                 elif time.monotonic() >= deadline or child.poll() is not None:
+                    raise TimeoutError("current generation frame was not written")
+                else:
+                    time.sleep(0.01)
+            if output != b'{"id":2}\n' or available():
+                raise AssertionError(f"stale or corrupted generation frame: {output!r}")
+            checked(kernel.SetEvent(stop_event))
+            result = child.wait(timeout=max(0.1, deadline - time.monotonic()))
+            if result:
+                raise RuntimeError(f"child exited with {result}")
+            print("PASS: stale generation frame discarded after restart")
+            return
+        if args.case == "concurrent":
+            checked(kernel.SetEvent(event))
+            output = bytearray()
+            expected_frames = 8 * 40
+            while output.count(b"\n") < expected_frames:
+                count = available()
+                if count:
+                    output.extend(os.read(child.stdout.fileno(), count))
+                elif time.monotonic() >= deadline or child.poll() is not None:
+                    complete_frames = output.count(b"\n")
                     raise TimeoutError(
-                        f"only {len(output.splitlines())} concurrent frames were received")
+                        f"only {complete_frames} concurrent frames were received")
                 else:
                     time.sleep(0.01)
             responses = [json.loads(line) for line in output.splitlines()]
             ids = [response["id"] for response in responses]
             if len(responses) != expected_frames or set(ids) != set(range(expected_frames)):
                 raise AssertionError(f"unexpected concurrent frame IDs: {ids!r}")
+            if any(response.get("payload") != "x" * 4096 for response in responses):
+                raise AssertionError("concurrent frame payload was corrupted")
             checked(kernel.SetEvent(stop_event))
             result = child.wait(timeout=max(0.1, deadline - time.monotonic()))
             if result:
@@ -148,7 +218,7 @@ def main():
             child.stdin = None
             wait_marker(b"EOF")
             output = bytearray()
-            while len(output.splitlines()) < 2:
+            while output.count(b"\n") < 2:
                 count = available()
                 if count:
                     output.extend(os.read(child.stdout.fileno(), count))

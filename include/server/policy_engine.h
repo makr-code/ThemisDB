@@ -17,6 +17,7 @@
 #include <unordered_set>
 #include <optional>
 #include <mutex>
+#include <shared_mutex>
 #include <atomic>
 #include <chrono>
 #include <memory>
@@ -64,6 +65,47 @@ public:
         bool allowed = true;            // default allow when no policies configured
         std::string policy_id;          // matched policy id
         std::string reason;             // explanation
+    };
+
+    /**
+     * @brief Snapshot of an explicit tenant/collection grant.
+     * @note The resource is a canonical, byte-exact encoding of both tenant and
+     *       collection. It contains no wildcard or administrator shortcut.
+     */
+    struct TenantCollectionGrant {
+        std::string principal;          ///< Exact authenticated principal.
+        std::string tenant_id;          ///< Trusted tenant identity.
+        std::string collection;         ///< Logical collection addressed by the operation.
+        std::string action;             ///< Server-selected read, write or delete action.
+        std::string resource;           ///< Canonical byte-exact policy resource.
+        uint64_t policy_generation = 0; ///< Generation at the successful grant decision.
+    };
+
+    /**
+     * @brief Shared policy lease that orders a synchronous mutation before revocation.
+     * @note Keep the lease alive through the storage transaction's commit. Policy
+     *       changes wait for outstanding leases; credential/provider revocation
+     *       is not covered by this policy-only fence.
+     */
+    class AuthorizationCommitFence {
+    public:
+        AuthorizationCommitFence(AuthorizationCommitFence&&) noexcept = default;
+        AuthorizationCommitFence& operator=(AuthorizationCommitFence&&) noexcept = default;
+        AuthorizationCommitFence(const AuthorizationCommitFence&) = delete;
+        AuthorizationCommitFence& operator=(const AuthorizationCommitFence&) = delete;
+        ~AuthorizationCommitFence() = default;
+
+    private:
+        friend class PolicyEngine;
+        explicit AuthorizationCommitFence(std::shared_lock<std::shared_mutex>&& lock)
+            : lock_(std::move(lock)) {}
+        std::shared_lock<std::shared_mutex> lock_;
+    };
+
+    struct TenantCollectionGrantDecision {
+        bool allowed = false; ///< True only for an explicit exact local policy grant.
+        std::string reason;   ///< Sanitized allow/deny reason.
+        std::optional<TenantCollectionGrant> grant; ///< Present only when allowed.
     };
 
     struct IPolicyEvaluator {
@@ -132,6 +174,57 @@ public:
      */
     std::vector<Policy> listPolicies() const;
 
+    /**
+     * @brief Evaluates an explicit grant for one exact tenant, collection and action.
+     * @param[in] principal Authenticated principal; empty values are rejected.
+     * @param[in] tenant_id Trusted tenant identifier; caller-provided identity is not accepted.
+     * @param[in] collection Logical collection name; empty names, control bytes and ':' are rejected.
+     * @param[in] action Server-selected action, restricted to read, write or delete.
+     * @return An allowed decision with its policy generation, or a fail-closed denial.
+     * @note Subject and resource matching are exact. Wildcard subjects/resources,
+     *       empty policy sets, and configured external evaluators are denied.
+     */
+    [[nodiscard]] TenantCollectionGrantDecision authorizeTenantCollection(
+        std::string_view principal,
+        std::string_view tenant_id,
+        std::string_view collection,
+        std::string_view action) const;
+
+    /**
+     * @brief Revalidates a grant and acquires its policy commit fence.
+     * @param[in] grant Grant snapshot returned by authorizeTenantCollection().
+     * @return A lease held through commit, or std::nullopt if the grant is stale,
+     *         revoked, malformed, or no longer allowed.
+     * @note Policy mutation/reload blocks until the returned lease is destroyed.
+     *       This does not fence credential, tenant-directory, or external-policy state.
+     */
+    [[nodiscard]] std::optional<AuthorizationCommitFence>
+    acquireTenantCollectionCommitFence(const TenantCollectionGrant& grant) const;
+
+    /**
+     * @brief Revalidates multiple exact grants under one policy commit fence.
+     * @param grants Non-empty, same-generation exact tenant/collection grants.
+     * @return One lease covering every grant, or std::nullopt if any grant is
+     *         stale, malformed, revoked, or unavailable.
+     * @note Use this when one transaction needs authority from both a requester
+     *       and an approver. A single shared lock avoids recursive acquisition
+     *       of the policy fence mutex.
+     */
+    [[nodiscard]] std::optional<AuthorizationCommitFence>
+    acquireTenantCollectionCommitFence(
+        const std::vector<TenantCollectionGrant>& grants) const;
+
+    /**
+     * @brief Encodes the tenant and collection as one unambiguous exact policy resource.
+     * @param[in] tenant_id Non-empty tenant identifier without control bytes.
+     * @param[in] collection Non-empty collection name without control bytes or ':'.
+     * @return Canonical `tenant-collection:v1:<tenant-hex>:<collection-hex>` resource,
+     *         or std::nullopt for invalid components.
+     */
+    [[nodiscard]] static std::optional<std::string> canonicalTenantCollectionResource(
+        std::string_view tenant_id,
+        std::string_view collection);
+
     // Evaluate
     /**
      * @brief Authorizes a request using the existing empty-policy default.
@@ -159,7 +252,8 @@ public:
      * @param[in] allow_when_empty When false, an unavailable OPA evaluator and
      *        empty local policy set produce a denial.
      * @param[in] exact_resource_match When true, a local rule must list the
-     *        resource exactly or use "*" instead of relying on prefix matching.
+     *        principal and resource exactly; wildcard subjects/resources are
+     *        not accepted.
      * @return The external or local policy decision. OPA decisions take
      *         precedence; unavailable OPA falls back to local rules and then
      *         applies the requested empty-policy behavior.
@@ -183,11 +277,12 @@ public:
     void setAuditLogger(utils::AuditLogger* logger) { audit_logger_ = logger; }
 
     /**
-     * @brief Set Opa Evaluator.
-     * @param[in,out] evaluator Input/output parameter.
-     * @details Implements setOpaEvaluator without additional internal calls.
+     * @brief Installs or removes the borrowed external policy evaluator.
+     * @param[in,out] evaluator Evaluator whose lifetime must exceed its installation.
+     * @note Changing the evaluator advances the authorization generation and waits
+     *       for active tenant/collection commit fences to drain.
      */
-    void setOpaEvaluator(IPolicyEvaluator* evaluator) { opa_evaluator_ = evaluator; }
+    void setOpaEvaluator(IPolicyEvaluator* evaluator);
 
     // JSON helpers
     /**
@@ -235,10 +330,18 @@ private:
     bool matchConditions(const Policy& p,
                          const std::optional<std::string>& client_ip,
                          const std::optional<std::string>& user_agent) const;
+    [[nodiscard]] TenantCollectionGrantDecision authorizeTenantCollectionLocked(
+        std::string_view principal,
+        std::string_view tenant_id,
+        std::string_view collection,
+        std::string_view action,
+        const std::string& resource) const;
 
+    mutable std::shared_mutex authorization_fence_mutex_;
     mutable std::mutex mutex_;
     Config config_;
     std::vector<Policy> policies_;
+    uint64_t policy_generation_ = 0;  // Protected by authorization_fence_mutex_.
     mutable Metrics metrics_;
     utils::AuditLogger* audit_logger_ = nullptr;  // optional; non-owning
     IPolicyEvaluator*   opa_evaluator_ = nullptr;  // optional OPA evaluator; non-owning

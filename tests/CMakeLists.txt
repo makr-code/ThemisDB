@@ -6059,11 +6059,11 @@ else()
 endif()
 
 # Per-tenant Transaction Namespace Tests
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tenant/test_tenant_transaction_namespace.cpp")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test_tenant_transaction_namespace.cpp")
     message(STATUS "Adding Per-tenant Transaction Namespace tests")
 
     add_executable(test_tenant_transaction_namespace
-        tenant/test_tenant_transaction_namespace.cpp
+        test_tenant_transaction_namespace.cpp
     )
 
     target_link_libraries(test_tenant_transaction_namespace PRIVATE
@@ -6087,7 +6087,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tenant/test_tenant_transaction_namespace.
 
     message(STATUS "  Tenant Transaction Namespace: per-tenant isolation, namespace resolution")
 else()
-    message(STATUS "Tenant Transaction Namespace tests not found at ${CMAKE_CURRENT_SOURCE_DIR}/tenant/test_tenant_transaction_namespace.cpp")
+    message(STATUS "Tenant Transaction Namespace tests not found at ${CMAKE_CURRENT_SOURCE_DIR}/test_tenant_transaction_namespace.cpp")
 endif()
 
 # Transaction Timeout Tests

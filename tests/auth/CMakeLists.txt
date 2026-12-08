@@ -29,6 +29,11 @@ foreach(_src IN LISTS AUTH_MODULE_TEST_SOURCES)
         ${THEMIS_ROOT_DIR}/include
         ${THEMIS_ROOT_DIR}/src
     )
+    set(_auth_test_libs ${TEST_LIBS})
+    if(_stem STREQUAL "test_auth_middleware" AND TEST_GMOCK_LIB)
+        # This target does not use GMock; avoid a second GoogleTest registry.
+        list(REMOVE_ITEM _auth_test_libs ${TEST_GMOCK_LIB})
+    endif()
     target_link_libraries(${_target} PRIVATE
         ${_auth_test_libs}
         themis_core
@@ -94,6 +99,16 @@ foreach(_src IN LISTS AUTH_MODULE_TEST_SOURCES)
             KIND unit
             TIMEOUT 120
             LABELS auth llm security release_critical
+        )
+    elseif(_stem STREQUAL "test_auth_middleware")
+        themis_register_module_focused_test(
+            MODULE auth
+            NAME ${_ctest}
+            TARGET ${_target}
+            TIER unit
+            TIMEOUT 120
+            LABELS auth
+            ARGS --gtest_fail_if_no_test_linked
         )
     else()
         themis_register_module_focused_test(

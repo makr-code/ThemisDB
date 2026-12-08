@@ -508,6 +508,11 @@ TEST(RouteVersionRouter, NoRedirect_MetricsEndpoint) {
     EXPECT_FALSE(vr.getRedirectTarget("/metrics").has_value());
 }
 
+TEST(RouteVersionRouter, NoRedirect_PluginMetricsEndpoint) {
+    RouteVersionRouter vr;
+    EXPECT_FALSE(vr.getRedirectTarget("/api/plugins/metrics").has_value());
+}
+
 TEST(RouteVersionRouter, NoRedirect_GraphQLWebSocket) {
     RouteVersionRouter vr;
     EXPECT_FALSE(vr.getRedirectTarget("/graphql").has_value());

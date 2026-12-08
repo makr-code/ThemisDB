@@ -1,9 +1,19 @@
 ---
+Author: "ThemisDB Contributors"
+Created: "2025-12-22"
+Last Updated: "2026-12-07"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "unknown"
 category: "⚙️ Operations/Admin"
 version: "v1.3.0"
-status: "✅"
-date: "22.12.2025"
+date: "07.12.2026"
 ---
+
+Exact model backend not verifiable from final document text alone.
 
 # ⚙️ Benutzerverwaltung für Administratoren
 
@@ -31,7 +41,7 @@ Comprehensive user management guide using external authentication systems.
 - **Active Directory / LDAP** (über JWT-Integration)
 - **OpenID Connect (OIDC)** Provider
 
-**Stand:** 6. April 2026  
+**Stand:** 7. Dezember 2026
 **Version:** 1.3.0  
 **Kategorie:** ⚙️ Operations/Admin
 
@@ -144,6 +154,15 @@ export THEMIS_JWT_CLOCK_SKEW="60"       # 60 Sekunden Toleranz
 # Scope-Claim (welches JWT-Feld enthält die Rollen/Scopes?)
 export THEMIS_JWT_SCOPE_CLAIM="roles"   # oder "groups" oder "scopes"
 ```
+
+`THEMIS_JWT_SCOPE_CLAIM` wird derzeit nur vom `VoiceApiHandler` ausgewertet.
+Der allgemeine `HttpServer`-Bootstrap liest diese Variable nicht; dort ist
+`roles` der Default, sofern die Anwendung `AuthMiddleware::JWTConfig` nicht
+programmgesteuert konfiguriert. Die `config/auth.yaml`-Beispiele in diesem
+Dokument sind illustrative Werte und werden vom eingebauten HttpServer nicht
+automatisch geladen. Eine Anwendung muss sie selbst einlesen und in
+`AuthMiddleware::JWTConfig` übergeben; für `VoiceApiHandler` kann der
+Scope-Claim über `THEMIS_JWT_SCOPE_CLAIM` gesetzt werden.
 
 #### Konfigurationsdatei (config/auth.yaml)
 
@@ -865,7 +884,7 @@ echo $TOKEN | cut -d. -f2 | base64 -d | jq .roles
 **Lösung:**
 - Benutzer-Rolle im IdP korrigieren
 - Mapper im IdP prüfen (claim name: `roles` vs. `scopes`)
-- `scope_claim` in config/auth.yaml korrigieren
+- `AuthMiddleware::JWTConfig::scope_claim` in der Anwendung korrigieren; für `VoiceApiHandler` `THEMIS_JWT_SCOPE_CLAIM` prüfen
 
 ### Problem: Policy Engine verweigert Zugriff
 

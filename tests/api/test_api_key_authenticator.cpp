@@ -156,6 +156,50 @@ TEST(ApiKeyAuthenticatorTest, Authenticate_SuccessReturnsCorrectClaims) {
     EXPECT_EQ(claims.roles,     (std::vector<std::string>{"user"}));
 }
 
+TEST(ApiKeyAuthenticatorTest, CredentialRevisionTracksLiveCredentialAndScopeState) {
+    ApiKeyAuthenticator auth;
+    auth.addCredential(makeCredential(
+        "revision-key", "revision-secret", "principal",
+        {"data:read"}));
+
+    const auto first = auth.authenticate("revision-key", "revision-secret");
+    ASSERT_FALSE(first.credential_revision_handle.empty());
+    EXPECT_EQ(first.credential_revision_handle.find("revision-secret"),
+              std::string::npos);
+    EXPECT_TRUE(auth.validateCredentialRevision(
+        first.credential_revision_handle, "data:read"));
+    EXPECT_FALSE(auth.validateCredentialRevision(
+        first.credential_revision_handle, "data:write"));
+
+    auth.removeCredential("revision-key");
+    EXPECT_FALSE(auth.validateCredentialRevision(
+        first.credential_revision_handle, "data:read"));
+
+    // Same visible key ID, secret and principal is a distinct installation.
+    auth.addCredential(makeCredential(
+        "revision-key", "revision-secret", "principal",
+        {"data:read"}));
+    const auto second = auth.authenticate("revision-key", "revision-secret");
+    EXPECT_NE(first.credential_revision_handle,
+              second.credential_revision_handle);
+    EXPECT_FALSE(auth.validateCredentialRevision(
+        first.credential_revision_handle, "data:read"));
+
+    // In-place replacement with changed scopes invalidates the second handle.
+    auth.addCredential(makeCredential(
+        "revision-key", "replacement-secret", "principal",
+        {"data:write"}));
+    const auto third = auth.authenticate("revision-key", "replacement-secret");
+    EXPECT_NE(second.credential_revision_handle,
+              third.credential_revision_handle);
+    EXPECT_FALSE(auth.validateCredentialRevision(
+        second.credential_revision_handle, "data:read"));
+    EXPECT_TRUE(auth.validateCredentialRevision(
+        third.credential_revision_handle, "data:write"));
+    EXPECT_FALSE(auth.validateCredentialRevision(
+        third.credential_revision_handle, "data:read"));
+}
+
 TEST(ApiKeyAuthenticatorTest, Authenticate_NoScopesOrRoles) {
     ApiKeyAuthenticator auth;
     auto cred = ApiKeyAuthenticator::createCredential("k", "s", "p");
@@ -246,6 +290,23 @@ TEST(ApiKeyAuthenticatorTest, Authenticate_ExpiryCheckDisabled_ExpiredKeySucceed
     auth.addCredential(cred);
     // Should not throw even though the key is expired
     EXPECT_NO_THROW(auth.authenticate("sk_live_test123", "super-secret"));
+}
+
+TEST(ApiKeyAuthenticatorTest, CredentialRevisionRejectsExpiredKeyEvenWhenAuthExpiryCheckDisabled) {
+    ApiKeyAuthenticator::Config cfg;
+    cfg.check_expiry = false;
+    ApiKeyAuthenticator auth(cfg);
+
+    auto credential = makeCredential(
+        "expired-revision-key", "secret", "principal", {"data:read"});
+    credential.expires_at =
+        std::chrono::system_clock::now() - std::chrono::seconds(1);
+    auth.addCredential(credential);
+
+    const auto claims = auth.authenticate("expired-revision-key", "secret");
+    ASSERT_FALSE(claims.credential_revision_handle.empty());
+    EXPECT_FALSE(auth.validateCredentialRevision(
+        claims.credential_revision_handle, "data:read"));
 }
 
 TEST(ApiKeyAuthenticatorTest, Authenticate_KeyIdTooLongThrows) {

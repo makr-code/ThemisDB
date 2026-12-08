@@ -31,6 +31,7 @@ def main():
     from mcp.client.session import ClientSession
     from mcp.client.streamable_http import streamable_http_client
     from mcp.client.subscriptions import PromptsListChanged, listen
+    from mcp import MCPError
 
     fixture = "McpTlsNetworkTest.DISABLED_SdkProbeTls" if args.tls else "McpNetworkTest.DISABLED_SdkProbe"
     child = subprocess.Popen(
@@ -82,14 +83,21 @@ def main():
                 async with ClientSession(read, write, read_timeout_seconds=60) as session:
                     discovery = await session.discover()
                     assert "2026-07-28" in discovery.supported_versions
-                    assert (await session.list_tools()).tools
-                    assert (await session.list_resources()).resources
-                    assert (await session.list_prompts()).prompts
+                    assert not (await session.list_tools()).tools
+                    assert not (await session.list_resources()).resources
+                    assert not (await session.list_prompts()).prompts
                     await session.send_ping()
-                    result = await session.call_tool("get_stats", {})
-                    assert result.content and not result.is_error
-                    assert (await session.get_prompt("simple_query", {"node_type": "User"})).messages
-                    assert (await session.read_resource("examples://queries")).contents
+                    for call in (
+                        session.call_tool("get_stats", {}),
+                        session.get_prompt("simple_query", {"node_type": "User"}),
+                        session.read_resource("examples://queries"),
+                    ):
+                        try:
+                            await call
+                        except MCPError as exc:
+                            assert exc.code == -32602
+                        else:
+                            raise AssertionError("network handler unexpectedly available")
                     async with listen(
                         session, prompts_list_changed=True,
                         resource_subscriptions=["file:///unsupported"],
@@ -114,7 +122,7 @@ def main():
         child.stdin.flush()
         if child.wait(timeout=45) != 0:
             raise RuntimeError(f"SDK test server exited with {child.returncode}")
-        print("MCP SDK discovery, calls, subscription and cancellation passed")
+        print("MCP SDK discovery, handler gates, subscription and cancellation passed")
         return 0
     except Exception:
         print("\n".join(logs), file=sys.stderr)

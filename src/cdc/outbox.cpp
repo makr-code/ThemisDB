@@ -12,9 +12,11 @@
 #include "cdc/outbox.h"
 #include "storage/rocksdb_wrapper.h"
 
+#include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <limits>
+#include <memory>
 #include <rocksdb/utilities/transaction.h>
 #include <rocksdb/utilities/transaction_db.h>
 #include <stdexcept>
@@ -28,6 +30,28 @@
 
 namespace themis {
 namespace cdc {
+
+namespace {
+
+uint64_t nextOutboxSequence(std::string_view value) {
+    if (value.empty()) {
+        throw CDCException(ErrorCode::DB_OPERATION_FAILED, ErrorSeverity::FAILURE,
+                           "OutboxWriter: corrupt outbox sequence", "empty counter");
+    }
+    uint64_t current = 0;
+    const auto result = std::from_chars(value.data(), value.data() + value.size(), current);
+    if (result.ec != std::errc{} || result.ptr != value.data() + value.size()) {
+        throw CDCException(ErrorCode::DB_OPERATION_FAILED, ErrorSeverity::FAILURE,
+                           "OutboxWriter: corrupt outbox sequence", "invalid counter encoding");
+    }
+    if (current == std::numeric_limits<uint64_t>::max()) {
+        throw CDCException(ErrorCode::DB_OPERATION_FAILED, ErrorSeverity::FAILURE,
+                           "OutboxWriter: outbox sequence exhausted", "counter overflow");
+    }
+    return current + 1;
+}
+
+} // namespace
 
 // ============================================================
 // OutboxRecord JSON serialisation
@@ -172,45 +196,50 @@ std::string OutboxWriter::makeKey(uint64_t seq) const {
  * @brief Next Sequence.
  * @return Return value.
  * @throws CDCException if an error occurs.
- * @details Calls: lock(), Get(), ok(), std::stoull(), std::to_string(), Put(), ToString().
+ * @details Reserves the counter in a separate RocksDB transaction.
  */
 uint64_t OutboxWriter::nextSequence() {
-    std::lock_guard<std::mutex> lock(sequence_mutex_);
+    std::unique_ptr<rocksdb::Transaction> reservation(
+        db_->BeginTransaction(rocksdb::WriteOptions{}));
+    if (!reservation) {
+        throw CDCException(ErrorCode::DB_OPERATION_FAILED, ErrorSeverity::FAILURE,
+                           "OutboxWriter: failed to create sequence reservation", "BeginTransaction failed");
+    }
 
     rocksdb::ReadOptions read_opts;
     std::string seq_value = {};
     rocksdb::Status s;
 
     if (cf_) {
-        s = db_->Get(read_opts, cf_, SEQUENCE_KEY, &seq_value);
+        s = reservation->GetForUpdate(read_opts, cf_, SEQUENCE_KEY, &seq_value);
     } else {
-        s = db_->Get(read_opts, SEQUENCE_KEY, &seq_value);
+        s = reservation->GetForUpdate(read_opts, SEQUENCE_KEY, &seq_value);
     }
 
     uint64_t next = 1;
     if (s.ok()) {
-        try {
-            next = std::stoull(seq_value) + 1;
-        } catch (const std::string&) {
-            next = 1;
-        } catch (const char*) {
-            next = 1;
-        } catch (...) {
-            next = 1;
-        }
+        next = nextOutboxSequence(seq_value);
+    } else if (!s.IsNotFound()) {
+        throw CDCException(ErrorCode::DB_READ_FAILED, ErrorSeverity::FAILURE,
+                           "OutboxWriter: failed to read outbox sequence", s.ToString());
     }
 
-    rocksdb::WriteOptions write_opts;
     std::string next_str = std::to_string(next);
     rocksdb::Status ws;
     if (cf_) {
-        ws = db_->Put(write_opts, cf_, SEQUENCE_KEY, next_str);
+        ws = reservation->Put(cf_, SEQUENCE_KEY, next_str);
     } else {
-        ws = db_->Put(write_opts, SEQUENCE_KEY, next_str);
+        ws = reservation->Put(SEQUENCE_KEY, next_str);
     }
     if (!ws.ok()) {
         throw CDCException(ErrorCode::DB_WRITE_FAILED, ErrorSeverity::CRITICAL,
                            "OutboxWriter: failed to persist sequence counter", ws.ToString());
+    }
+    const auto commit_status = reservation->Commit();
+    if (!commit_status.ok()) {
+        throw CDCException(ErrorCode::DB_WRITE_FAILED, ErrorSeverity::CRITICAL,
+                           "OutboxWriter: sequence reservation commit unconfirmed",
+                           commit_status.ToString());
     }
     return next;
 }
@@ -261,38 +290,12 @@ OutboxRecord &OutboxWriter::writeToOutbox(
         throw error::invalidArgument(
             "OutboxWriter::writeToOutbox: record key cannot be empty");
     }
-
-    if (!txn.getForUpdate(SEQUENCE_KEY)) {
-        throw CDCException(
-            ErrorCode::DB_WRITE_FAILED,
-            ErrorSeverity::FAILURE,
-            "OutboxWriter: failed to reserve outbox sequence",
-            "version marker lock failed");
+    if (cf_ && cf_ != db_->DefaultColumnFamily()) {
+        throw error::invalidArgument(
+            "OutboxWriter::writeToOutbox: transaction wrapper supports only the default column family");
     }
 
-    const auto current = txn.getChecked(SEQUENCE_KEY);
-    if (!current) {
-        throw CDCException(
-            ErrorCode::DB_READ_FAILED,
-            ErrorSeverity::FAILURE,
-            "OutboxWriter: failed to read outbox sequence",
-            current.error().message());
-    }
-
-    uint64_t next = 1;
-    if (current.value().has_value()) {
-        const auto& raw = *current.value();
-        std::string value(raw.begin(), raw.end());
-        try {
-            next = std::stoull(value) + 1;
-        } catch (...) {
-            throw CDCException(
-                ErrorCode::DB_OPERATION_FAILED,
-                ErrorSeverity::FAILURE,
-                "OutboxWriter: corrupt outbox sequence",
-                value);
-        }
-    }
+    const uint64_t next = nextSequence();
 
     rec.outbox_sequence = next;
     rec.state = OutboxState::PENDING;
@@ -303,15 +306,6 @@ OutboxRecord &OutboxWriter::writeToOutbox(
         std::chrono::duration_cast<std::chrono::milliseconds>(
             now.time_since_epoch()).count());
 
-    const std::string next_value = std::to_string(next);
-    std::vector<uint8_t> next_bytes(next_value.begin(), next_value.end());
-    if (!txn.put(SEQUENCE_KEY, next_bytes)) {
-        throw CDCException(
-            ErrorCode::DB_WRITE_FAILED,
-            ErrorSeverity::FAILURE,
-            "OutboxWriter: failed to persist outbox sequence",
-            "TransactionWrapper put failed");
-    }
 
     const std::string serialized = rec.toJson().dump();
     std::vector<uint8_t> outbox_bytes(serialized.begin(), serialized.end());

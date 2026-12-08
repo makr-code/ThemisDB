@@ -4,8 +4,8 @@
 /// Verifies that:
 ///   1. beginTransaction(tenant_id, isolation) creates a tenant-scoped transaction.
 ///   2. getTenantId() returns the correct tenant ID.
-///   3. Entity keys are stored under a tenant-specific prefix, so data written
-///      by tenant-A is invisible to tenant-B (and vice versa).
+///   3. Entity and relational rows use the transaction's tenant namespace,
+///      so data written by tenant-A is invisible to tenant-B (and vice versa).
 ///   4. Per-tenant statistics are tracked (total_begun / committed / aborted).
 ///   5. getActiveTenantTransactionCount() and listTenantTransactionIds() report
 ///      only the transactions belonging to the queried tenant.
@@ -20,6 +20,9 @@
 #include "index/secondary_index.h"
 #include "index/graph_index.h"
 #include "index/vector_index.h"
+#include <atomic>
+#include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <string>
 
@@ -30,8 +33,14 @@ using namespace themis;
 class TenantTxnTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        db_path_ = (std::filesystem::temp_directory_path() / "themis_tenant_txn_test_db").string();
-        std::filesystem::remove_all(db_path_);
+        static std::atomic<uint64_t> sequence{0};
+        const auto suffix = std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()) +
+            "-" + std::to_string(sequence.fetch_add(1));
+        db_path_ = (std::filesystem::temp_directory_path() /
+                    ("themis_tenant_txn_test_db-" + suffix)).string();
+        ASSERT_TRUE(std::filesystem::create_directory(db_path_));
+        owns_db_path_ = true;
         RocksDBWrapper::Config cfg;
         cfg.db_path = db_path_;
         cfg.enable_statistics = false;
@@ -49,9 +58,13 @@ protected:
         vec_idx_.reset();
         graph_idx_.reset();
         sec_idx_.reset();
-        db_->close();
+        if (db_) {
+            db_->close();
+        }
         db_.reset();
-        std::filesystem::remove_all(db_path_);
+        if (owns_db_path_) {
+            std::filesystem::remove_all(db_path_);
+        }
     }
 
     static BaseEntity makeEntity(const std::string& pk,
@@ -63,6 +76,7 @@ protected:
     }
 
     std::string                            db_path_;
+    bool                                   owns_db_path_{false};
     std::unique_ptr<RocksDBWrapper>        db_;
     std::unique_ptr<SecondaryIndexManager> sec_idx_;
     std::unique_ptr<GraphIndexManager>     graph_idx_;
@@ -109,11 +123,22 @@ TEST_F(TenantTxnTest, TenantADataNotVisibleToTenantB) {
         ASSERT_TRUE(mgr_->commitTransaction(id).ok);
     }
 
-    // A raw (global-namespace) read under the un-prefixed key must not find it.
-    auto raw_key_no_prefix = std::string("entity:users:user1");
+    // Neither global entity nor relational keys may contain the tenant's entity.
+    auto raw_key_no_prefix = std::string("rel:users:user1");
     auto raw = db_->get(raw_key_no_prefix);
     EXPECT_FALSE(raw.has_value())
         << "Tenant-A entity must not be visible under the global key prefix";
+    EXPECT_FALSE(db_->get("entity:users:user1").has_value());
+    EXPECT_TRUE(db_->get("tenant:tenant-a:entity:users:user1").has_value());
+    EXPECT_TRUE(db_->get("rel:tenant:tenant-a:users:user1").has_value());
+
+    {
+        auto id = mgr_->beginTransaction("tenant-a");
+        auto txn = mgr_->getTransaction(id);
+        ASSERT_NE(txn, nullptr);
+        EXPECT_TRUE(txn->readEntityJson("users", "user1").has_value());
+        mgr_->rollbackTransaction(id);
+    }
 
     // A different tenant must not see the entity through its own transaction.
     {
@@ -121,19 +146,17 @@ TEST_F(TenantTxnTest, TenantADataNotVisibleToTenantB) {
         auto txn = mgr_->getTransaction(id);
         ASSERT_NE(txn, nullptr);
 
-        // The tenant-B transaction looks up the same logical key but under the
-        // "tenant:tenant-b:" prefix, which was never written → not found.
-        auto tenant_b_key = std::string("tenant:tenant-b:entity:users:user1");
-        auto found = db_->get(tenant_b_key);
-        EXPECT_FALSE(found.has_value())
+        EXPECT_FALSE(txn->readEntityJson("users", "user1").has_value())
             << "Tenant-B must not see Tenant-A's entity";
+        EXPECT_FALSE(db_->get("tenant:tenant-b:entity:users:user1").has_value());
+        EXPECT_FALSE(db_->get("rel:tenant:tenant-b:users:user1").has_value());
 
         mgr_->rollbackTransaction(id);
     }
 }
 
 TEST_F(TenantTxnTest, TwoTenantsCanStoreIndependentEntitiesForSameKey) {
-    // Both tenant-A and tenant-B write "record:1" – they should not conflict.
+    // Both tenants write the same logical key under distinct transaction namespaces.
     auto id_a = mgr_->beginTransaction("tenant-a");
     auto id_b = mgr_->beginTransaction("tenant-b");
 
@@ -142,23 +165,25 @@ TEST_F(TenantTxnTest, TwoTenantsCanStoreIndependentEntitiesForSameKey) {
     ASSERT_NE(txn_a, nullptr);
     ASSERT_NE(txn_b, nullptr);
 
-    EXPECT_TRUE(txn_a->putEntity("records", makeEntity("record:1", "from-a")).ok);
-    EXPECT_TRUE(txn_b->putEntity("records", makeEntity("record:1", "from-b")).ok);
+    const auto put_a = txn_a->putEntity("records", makeEntity("record-1", "from-a"));
+    const auto put_b = txn_b->putEntity("records", makeEntity("record-1", "from-b"));
+    EXPECT_TRUE(put_a.ok) << put_a.message;
+    EXPECT_TRUE(put_b.ok) << put_b.message;
 
-    // Both commits must succeed (no write-write conflict because the namespaced
-    // keys are distinct: "tenant:tenant-a:entity:records:record:1" vs
-    // "tenant:tenant-b:entity:records:record:1").
+    // Both commits must succeed because the tenant-mapped relational keys differ.
     EXPECT_TRUE(mgr_->commitTransaction(id_a).ok);
     EXPECT_TRUE(mgr_->commitTransaction(id_b).ok);
 
-    // Verify that the tenant-A key was physically written with the correct prefix.
-    auto key_a = std::string("tenant:tenant-a:entity:records:record:1");
+    auto key_a = std::string("rel:tenant:tenant-a:records:record-1");
     EXPECT_TRUE(db_->get(key_a).has_value())
-        << "Tenant-A entity should be stored under the tenant-A prefix";
+        << "Tenant-A entity should use its tenant-specific relational table";
 
-    auto key_b = std::string("tenant:tenant-b:entity:records:record:1");
+    auto key_b = std::string("rel:tenant:tenant-b:records:record-1");
     EXPECT_TRUE(db_->get(key_b).has_value())
-        << "Tenant-B entity should be stored under the tenant-B prefix";
+        << "Tenant-B entity should use its tenant-specific relational table";
+    EXPECT_FALSE(db_->get("entity:records:record-1").has_value());
+    EXPECT_TRUE(db_->get("tenant:tenant-a:entity:records:record-1").has_value());
+    EXPECT_TRUE(db_->get("tenant:tenant-b:entity:records:record-1").has_value());
 }
 
 // ── Per-tenant statistics ─────────────────────────────────────────────────────

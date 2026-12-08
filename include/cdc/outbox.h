@@ -112,10 +112,18 @@ public:
     OutboxWriter& operator=(const OutboxWriter&) = delete;
 
     /**
-     * @brief Write To Outbox.
-     * @param[in,out] txn Input/output parameter.
-     * @param[in,out] rec Input/output parameter.
-     * @return Return value.
+     * @brief Reserve a sequence and stage an outbox record in a raw transaction.
+     * @param[in,out] txn Active transaction, owned by the caller; must not be null.
+     * @param[in,out] rec Record with a nonempty key; updated with the reserved sequence.
+     * @return The updated record.
+     * @throws cdc::CDCException for invalid input, read/write failure, malformed
+     *         or exhausted counter, lock timeout, an unconfirmed reservation
+     *         commit, or failed record staging.
+     * @note Reservation is committed separately and can leave gaps after
+     *       rollback or an unconfirmed commit. Raw writers using the same
+     *       database and column family coordinate through the counter lock.
+     *       The wrapper overload uses the default column family.
+     *       Reservation order is not application-transaction commit order.
      */
     OutboxRecord& writeToOutbox(rocksdb::Transaction* txn, OutboxRecord& rec);
     /**
@@ -124,7 +132,13 @@ public:
      *                   include the application mutation and outbox record.
      * @param[in,out] rec Outbox record; sequence and pending state are assigned.
      * @return The updated pending outbox record.
-     * @throws cdc::CDCException if sequence reservation or record staging fails.
+     * @throws cdc::CDCException if the key is empty, a non-default column
+     *         family was configured, the counter is malformed or exhausted,
+     *         or sequence reservation or record staging fails.
+     * @note This overload supports only the default column family. It reserves
+     *       the shared sequence in a separate RocksDB transaction, then stages
+     *       only the record in the application transaction. A rolled-back
+     *       application transaction can leave a sequence gap.
      */
     OutboxRecord& writeToOutbox(RocksDBWrapper::TransactionWrapper& txn,
                                 OutboxRecord& rec);
@@ -132,7 +146,6 @@ public:
 private:
     rocksdb::TransactionDB*      db_;
     rocksdb::ColumnFamilyHandle* cf_;
-    mutable std::mutex           sequence_mutex_;
 
     static constexpr const char* KEY_PREFIX    = "cdc_outbox:";
     static constexpr const char* SEQUENCE_KEY  = "cdc_outbox_sequence";

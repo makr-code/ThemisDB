@@ -1967,6 +1967,7 @@ set(THEMIS_NETWORK_SOURCES
     ../src/server/index_api_handler.cpp
     ../src/server/timeseries_api_handler.cpp
     ../src/server/entity_api_handler.cpp
+    ../src/server/tenant_entity_operation_service.cpp
     $<$<AND:$<BOOL:${THEMIS_ENABLE_CONTENT}>,$<BOOL:${THEMIS_MODULE_CONTENT}>>:../src/server/content_api_handler.cpp>
     ../src/server/changefeed_api_handler.cpp
     ../src/server/wal_api_handler.cpp
@@ -2909,7 +2910,6 @@ function(themis_build_modular)
                         if(TARGET protobuf::libupb)
                             list(APPEND _sharding_absl_links protobuf::libupb)
                         endif()
-                        list(APPEND _sharding_absl_links "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/lib/abseil_dll.lib")
                         target_link_libraries(themis_sharding PRIVATE ${_sharding_absl_links})
                     endif()
                 endif()

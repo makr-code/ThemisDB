@@ -181,7 +181,15 @@ public:
 
     // ===== Insert/Update/Delete =====
     
-    /// Insert entity into spatial index
+    /**
+     * @brief Insert an entity into the spatial index.
+     * @param table Indexed table.
+     * @param primary_key Entity primary key.
+     * @param sidecar Geometry summary to insert.
+     * @return Error on missing/invalid config, invalid sidecar, failed checked
+     *         reads, invalid/inconsistent bucket, cold-load or write failure.
+     * @note Read-modify-write is not isolated from concurrent mutations.
+     */
     Status insert(
         std::string_view table,
         std::string_view primary_key,
@@ -205,7 +213,15 @@ public:
         const geo::GeoSidecar& sidecar
     );
     
-    /// Update entity location
+    /**
+     * @brief Replace an indexed entity location.
+     * @param table Indexed table.
+     * @param primary_key Entity primary key.
+     * @param old_sidecar Previously indexed geometry summary.
+     * @param new_sidecar Replacement geometry summary.
+     * @return The first removal or insertion error, otherwise success. The
+     *         removal and insertion are not atomic together.
+     */
     Status update(
         std::string_view table,
         std::string_view primary_key,
@@ -213,7 +229,16 @@ public:
         const geo::GeoSidecar& new_sidecar
     );
     
-    /// Remove entity from spatial index
+    /**
+     * @brief Remove an entity from the spatial index.
+     * @param table Indexed table.
+     * @param primary_key Entity primary key.
+     * @param sidecar Previously indexed geometry summary.
+     * @return Error on invalid input/config/bucket, failed checked reads,
+     *         inconsistent missing bucket, cold-load or write failure. An
+     *         absent config or absent bucket and per-key entry is a no-op.
+     * @note Read-modify-write is not isolated from concurrent mutations.
+     */
     Status remove(
         std::string_view table,
         std::string_view primary_key,
@@ -223,12 +248,14 @@ public:
     // ===== Query Operations (Model-Agnostic) =====
     
     /// Find all entities intersecting with query MBR
+    /// @throws std::runtime_error if cold R-tree initialization fails; later calls may retry.
     std::vector<SpatialResult> searchIntersects(
         std::string_view table,
         const geo::MBR& query_bbox
     ) const;
     
     /// Find all entities within query MBR
+    /// @throws std::runtime_error if cold R-tree initialization fails; later calls may retry.
     std::vector<SpatialResult> searchWithin(
         std::string_view table,
         const geo::MBR& query_bbox,
@@ -237,6 +264,7 @@ public:
     ) const;
     
     /// Find all entities containing a point
+    /// @throws std::runtime_error if cold R-tree initialization fails; later calls may retry.
     std::vector<SpatialResult> searchContains(
         std::string_view table,
         double x,
@@ -245,6 +273,7 @@ public:
     ) const;
     
     /// Find all entities within distance from point (2D Haversine or 3D Euclidean)
+    /// @throws std::runtime_error if cold R-tree initialization fails; later calls may retry.
     std::vector<SpatialResult> searchNearby(
         std::string_view table,
         double x,
@@ -255,6 +284,7 @@ public:
     ) const;
     
     /// K-Nearest Neighbors search (spatial only, no exact geometry check)
+    /// @throws std::runtime_error if cold R-tree initialization fails; later calls may retry.
     std::vector<SpatialResult> searchKNN(
         std::string_view table,
         double x,
@@ -266,6 +296,7 @@ public:
     // ===== 3D Z-Range Queries =====
     
     /// Find entities within Z-range (elevation filtering)
+    /// @throws std::runtime_error if cold R-tree initialization fails; later calls may retry.
     std::vector<SpatialResult> searchZRange(
         std::string_view table,
         double z_min,
@@ -273,6 +304,7 @@ public:
     ) const;
     
     /// Combine spatial + Z-range filter
+    /// @throws std::runtime_error if cold R-tree initialization fails; later calls may retry.
     std::vector<SpatialResult> searchIntersectsWithZ(
         std::string_view table,
         const geo::MBR& query_bbox,
@@ -315,8 +347,8 @@ private:
     mutable std::shared_mutex rtree_mutex_;  // Tier 1: Global R-tree lock
 
     // Lazily build the R-tree for `table` by scanning per-PK RocksDB keys.
-    // No-op if already built.  Called automatically inside searchIntersects.
-    void ensureRTree(std::string_view table) const;
+    // No-op if already built. Failure leaves the table unbuilt for retry.
+    Status ensureRTree(std::string_view table) const;
 
     // Convert an MBR to a GeometryInfo (polygon) suitable for GeoRTree.
     static geo::GeometryInfo mbrToGeometryInfo(const geo::MBR& mbr);

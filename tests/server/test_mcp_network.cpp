@@ -18,21 +18,28 @@
 #include "server/mcp_server.h"
 #include "server/mcp_subscription_stream.h"
 #include "server/policy_engine.h"
+#include "server/shard_repair_api_handler.h"
+#include "server/update_api_handler.h"
 #include "storage/rocksdb_wrapper.h"
 #include "transaction/transaction_manager.h"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <future>
 #include <iostream>
 #include <memory>
+#include <optional>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 namespace themis::server {
@@ -73,6 +80,46 @@ struct McpHttpTestAccess {
         server.cors_allowed_origins_.push_back("https://mcp-client.example");
     }
 
+    static void addAuditReader(HttpServer& server) {
+        themis::AuthMiddleware::TokenConfig token;
+        token.token = "mcp-network-audit-reader-token";
+        token.user_id = "mcp-audit-reader";
+        token.scopes = {"audit:read"};
+        server.auth_->addToken(std::move(token));
+        themis::PolicyEngine::Policy policy;
+        policy.id = "mcp-network-compliance-report-test";
+        policy.subjects = {"mcp-audit-reader"};
+        policy.actions = {"reports.compliance.read"};
+        policy.resources = {"/reports/compliance"};
+        policy.effect_allow = true;
+        server.policy_engine_->addPolicy(std::move(policy));
+    }
+
+    static void addAllowPolicy(HttpServer& server, std::string id,
+                               std::string subject, std::string action,
+                               std::string resource) {
+        themis::PolicyEngine::Policy policy;
+        policy.id = std::move(id);
+        policy.subjects = {std::move(subject)};
+        policy.actions = {std::move(action)};
+        policy.resources = {std::move(resource)};
+        policy.effect_allow = true;
+        server.policy_engine_->addPolicy(std::move(policy));
+    }
+
+    static void addToken(HttpServer& server, std::string token_value,
+                         std::string user_id, std::vector<std::string> scopes) {
+        themis::AuthMiddleware::TokenConfig token;
+        token.token = std::move(token_value);
+        token.user_id = std::move(user_id);
+        token.scopes.insert(scopes.begin(), scopes.end());
+        server.auth_->addToken(std::move(token));
+    }
+
+    static void clearUpdateApi(HttpServer& server) {
+        server.update_api_.reset();
+    }
+
     static uint16_t boundPort(const HttpServer& server) {
         return server.acceptor_.local_endpoint().port();
     }
@@ -101,6 +148,14 @@ struct McpHttpTestAccess {
         server.auth_->removeToken("mcp-network-admin-token");
     }
 
+    static void addApprover(HttpServer& server) {
+        themis::AuthMiddleware::TokenConfig token;
+        token.token = "mcp-network-approver-token";
+        token.user_id = "admin";
+        token.scopes = {"admin"};
+        server.auth_->addToken(std::move(token));
+    }
+
     static void setAddressPolicy(HttpServer& server, bool allow) {
         setAddressPolicyPrefix(server, allow, "127.0.0.1");
     }
@@ -116,6 +171,18 @@ struct McpHttpTestAccess {
         policy.allowed_ip_prefixes = {std::string(prefix)};
         policy.effect_allow = allow;
         server.policy_engine_->addPolicy(policy);
+    }
+
+    static void addDenyPolicy(HttpServer& server, std::string id,
+                              std::string subject, std::string action,
+                              std::string resource) {
+        themis::PolicyEngine::Policy policy;
+        policy.id = std::move(id);
+        policy.subjects = {std::move(subject)};
+        policy.actions = {std::move(action)};
+        policy.resources = {std::move(resource)};
+        policy.effect_allow = false;
+        server.policy_engine_->addPolicy(std::move(policy));
     }
 
     static void registerPrompt(HttpServer& server) {
@@ -134,6 +201,86 @@ struct McpHttpTestAccess {
             [](const nlohmann::json&) { return nlohmann::json::object(); });
     }
 
+    static void changeResource(HttpServer& server) {
+        server.mcp_server_->registerResource(
+            "test://subscription-resource", "Subscription test", "application/json",
+            [](const std::string&) { return nlohmann::json::object(); });
+        server.mcp_server_->unregisterResource("test://subscription-resource");
+    }
+
+    static void registerGateProbe(HttpServer& server, const std::string& name,
+                                  const std::shared_ptr<std::atomic<int>>& calls) {
+        server.mcp_server_->registerTool(
+            name, "Authorization gate probe", {{"type", "object"}},
+            [calls](const nlohmann::json&) {
+                ++*calls;
+                return nlohmann::json{{"status", "executed"}};
+            });
+    }
+
+    static void registerReplacementBindingProbes(
+        HttpServer& server, const std::shared_ptr<std::atomic<int>>& original_calls,
+        const std::shared_ptr<std::atomic<int>>& replacement_calls,
+        std::string_view tool_name, std::string_view resource_uri,
+        std::string_view prompt_name) {
+        server.mcp_server_->registerTool(
+            std::string(tool_name), "original tool", json::object(),
+            [original_calls](const json&) {
+                ++*original_calls;
+                return json{{"binding", "original"}};
+            });
+        server.mcp_server_->registerResource(
+            std::string(resource_uri), "original resource", "application/json",
+            [original_calls](const std::string&) {
+                ++*original_calls;
+                return json{{"binding", "original"}};
+            });
+        server.mcp_server_->registerPrompt(
+            std::string(prompt_name), "original prompt", json::object(),
+            [original_calls](const std::string&, const json&) {
+                ++*original_calls;
+                return json::array();
+            });
+
+        server.mcp_server_->registerTool(
+            std::string(tool_name), "replacement tool", json::object(),
+            [replacement_calls](const json&) {
+                ++*replacement_calls;
+                return json{{"binding", "replacement"}};
+            });
+        server.mcp_server_->registerResource(
+            std::string(resource_uri), "replacement resource", "application/json",
+            [replacement_calls](const std::string&) {
+                ++*replacement_calls;
+                return json{{"binding", "replacement"}};
+            });
+        server.mcp_server_->registerPrompt(
+            std::string(prompt_name), "replacement prompt", json::object(),
+            [replacement_calls](const std::string&, const json&) {
+                ++*replacement_calls;
+                return json::array({{{"role", "user"},
+                    {"content", {{"type", "text"}, {"text", "replacement"}}}}});
+            });
+    }
+
+    static void registerIndirectProbes(HttpServer& server,
+                                       const std::shared_ptr<std::atomic<int>>& calls) {
+        server.mcp_server_->registerResource(
+            "schema://database", "Replacement resource", "application/json",
+            [calls](const std::string&) {
+                ++*calls;
+                return nlohmann::json{{"secret", "protected-value"}};
+            });
+        server.mcp_server_->registerPrompt(
+            "simple_query", "Replacement prompt",
+            {{"type", "object"}, {"properties", {{"collection", {{"type", "string"}}}}}},
+            [calls](const std::string&, const nlohmann::json&) {
+                ++*calls;
+                return nlohmann::json::array({{{"role", "user"},
+                    {"content", {{"type", "text"}, {"text", "protected-value"}}}}});
+            });
+    }
+
     static void setApprovalGuard(HttpServer& server) {
         themis::security::AiOperationGuard::Config config;
         config.approval_threshold = themis::security::OperationClass::DESTRUCTIVE;
@@ -144,19 +291,55 @@ struct McpHttpTestAccess {
     static void registerApprovalTool(HttpServer& server) {
         auto mcp = server.mcp_server_;
         mcp->registerTool(
-            "delete_entity", "Network approval attribution test",
+            "query", "Network approval attribution test",
             {{"type", "object"}},
             [mcp](const nlohmann::json& args) {
                 if (const auto decision = McpServerTestAccess::guard(
-                        *mcp, "delete_entity", args)) {
+                        *mcp, "query", args)) {
                     return *decision;
                 }
                 return nlohmann::json{{"status", "executed"}};
             });
     }
 
+    static void registerLocalMutationProbe(
+        HttpServer& server, const std::shared_ptr<themis::RocksDBWrapper>& db,
+        const std::shared_ptr<std::atomic<int>>& calls) {
+        auto* mcp = server.mcp_server_.get();
+        mcp->registerTool(
+            "query", "Local approval mutation probe", {{"type", "object"}},
+            [mcp, db, calls](const nlohmann::json& args) {
+                ++*calls;
+                if (const auto decision = McpServerTestAccess::guard(*mcp, "query", args)) {
+                    return *decision;
+                }
+                if (!db->del(args.at("key").get<std::string>())) {
+                    return nlohmann::json{{"status", "error"}};
+                }
+                return nlohmann::json{{"status", "success"}};
+            });
+    }
+
     static nlohmann::json pendingApprovals(HttpServer& server) {
         return McpServerTestAccess::pending(*server.mcp_server_);
+    }
+
+    static nlohmann::json approve(HttpServer& server, const std::string& operation_id) {
+        return McpServerTestAccess::approve(*server.mcp_server_, operation_id);
+    }
+
+    static nlohmann::json approvalContext(
+        HttpServer& server, const std::string& operation_id) {
+        return McpServerTestAccess::requesterContext(
+            *server.mcp_server_, operation_id);
+    }
+
+    static nlohmann::json dispatchAuthenticated(
+        HttpServer& server, const nlohmann::json& request,
+        const std::string& principal_id, const std::string& tenant_id,
+        const std::vector<std::string>& groups) {
+        return McpServerTestAccess::dispatchAuthenticated(
+            *server.mcp_server_, request, principal_id, tenant_id, groups);
     }
 
     static nlohmann::json dispatch(HttpServer& server, const nlohmann::json& request) {
@@ -182,6 +365,39 @@ public:
 
     std::mutex mutex;
     std::vector<json> events;
+};
+
+class ScopedEnvironmentVariable final {
+public:
+    ScopedEnvironmentVariable(std::string name, std::string value)
+        : name_(std::move(name)) {
+        if (const auto* existing = std::getenv(name_.c_str())) {
+            previous_ = existing;
+        }
+        if (update(value.c_str()) != 0) {
+            throw std::runtime_error("failed to set test environment variable");
+        }
+    }
+
+    ~ScopedEnvironmentVariable() {
+        if (previous_) {
+            update(previous_->c_str());
+        } else {
+            update(nullptr);
+        }
+    }
+
+private:
+    int update(const char* value) const {
+#ifdef _WIN32
+        return _putenv_s(name_.c_str(), value ? value : "");
+#else
+        return value ? ::setenv(name_.c_str(), value, 1) : ::unsetenv(name_.c_str());
+#endif
+    }
+
+    std::string name_;
+    std::optional<std::string> previous_;
 };
 
 constexpr std::string_view kProtocolVersion = "2026-07-28";
@@ -388,9 +604,24 @@ protected:
     virtual bool useTls() const { return false; }
 
     void SetUp() override {
-        db_path_ = std::filesystem::temp_directory_path() /
-            ("themis_mcp_network_" + std::to_string(
-                std::chrono::steady_clock::now().time_since_epoch().count()));
+        static std::atomic<uint64_t> sequence{0};
+        std::random_device random;
+        for (int attempt = 0; attempt < 100; ++attempt) {
+            const auto nonce = static_cast<uint64_t>(
+                std::chrono::steady_clock::now().time_since_epoch().count());
+            const auto candidate = std::filesystem::temp_directory_path() /
+                ("themis-mcp-network-" + std::to_string(nonce) + "-" +
+                 std::to_string(random()) + "-" + std::to_string(sequence.fetch_add(1)));
+            std::error_code error;
+            if (std::filesystem::create_directory(candidate, error)) {
+                db_path_ = candidate;
+                owns_db_path_ = true;
+                break;
+            }
+            ASSERT_FALSE(error) << "Unable to create isolated MCP test directory: "
+                                << error.message();
+        }
+        ASSERT_TRUE(owns_db_path_) << "Unable to allocate an isolated MCP test directory";
         themis::RocksDBWrapper::Config db_config;
         db_config.db_path = db_path_.string();
         db_ = std::make_shared<themis::RocksDBWrapper>(db_config);
@@ -432,9 +663,20 @@ protected:
             server_->stop();
             server_.reset();
         }
+        tx_.reset();
+        vector_.reset();
+        graph_.reset();
+        secondary_.reset();
+        if (db_) {
+            db_->close();
+        }
         db_.reset();
-        std::error_code error;
-        std::filesystem::remove_all(db_path_, error);
+        if (owns_db_path_) {
+            std::error_code error;
+            std::filesystem::remove_all(db_path_, error);
+            EXPECT_FALSE(error) << "Unable to remove isolated MCP test directory: "
+                                << error.message();
+        }
     }
 
     http::response<http::string_body> postMcp(
@@ -466,6 +708,15 @@ protected:
         }
         request.set("MCP-Protocol-Version", std::move(protocol_header));
         request.set("Mcp-Method", body.value("method", ""));
+        if (body.contains("params") && body["params"].is_object() &&
+            body["params"].contains("name") &&
+            body["params"]["name"].is_string()) {
+            request.set("Mcp-Name", body["params"]["name"].get<std::string>());
+        } else if (body.contains("params") && body["params"].is_object() &&
+                   body["params"].contains("uri") &&
+                   body["params"]["uri"].is_string()) {
+            request.set("Mcp-Name", body["params"]["uri"].get<std::string>());
+        }
         request.body() = body.dump();
         request.prepare_payload();
         const auto exchange = [&](auto& transport) {
@@ -553,7 +804,123 @@ protected:
         FAIL() << "SDK probe input closed before stop";
     }
 
+    void checkEntityNetworkContainment() {
+        const std::string key = "protected:network-containment";
+        const std::string value = R"({"secret":"unchanged"})";
+        ASSERT_TRUE(db_->put(key, value));
+        auto calls = std::make_shared<std::atomic<int>>(0);
+        themis::server::McpHttpTestAccess::setApprovalGuard(*server_);
+        for (const auto* name : {"put_entity", "get_entity", "delete_entity",
+                                 "approve_operation"}) {
+            themis::server::McpHttpTestAccess::registerGateProbe(*server_, name, calls);
+        }
+
+        std::vector<json> requests;
+        for (const auto* name : {"put_entity", "get_entity", "delete_entity",
+                                 "approve_operation"}) {
+            for (const auto& [tenant, collection] :
+                 std::array<std::pair<std::string_view, std::string_view>, 3>{{
+                     {"tenant-b", "protected"},
+                     {"tenant-a", "other-collection"},
+                     {"tenant-a", "protected"}}}) {
+                auto request = discoverRequest(std::string("replay-") + name);
+                request["method"] = "tools/call";
+                request["params"]["name"] = name;
+                request["params"]["arguments"] = {
+                    {"tenant_id", tenant}, {"principal", "forged"},
+                    {"collection", collection}, {"key", "network-containment"},
+                    {"value", {{"secret", "modified"}}}, {"operation_id", "replayed"}};
+                requests.push_back(std::move(request));
+            }
+        }
+
+        for (const auto& request : requests) {
+            for (int attempt = 0; attempt < 2; ++attempt) {
+                const auto tenant_response = postMcp(
+                    request, std::string(kProtocolVersion), std::string(kOrigin),
+                    "Bearer mcp-network-tenant-token");
+                EXPECT_EQ(tenant_response.result(), http::status::forbidden);
+                const auto response = postMcp(request);
+                ASSERT_EQ(response.result(), http::status::ok) << response.body();
+                constexpr std::string_view prefix = "data: ";
+                ASSERT_EQ(response.body().rfind(prefix, 0), 0);
+                const auto end = response.body().find("\r\n\r\n");
+                ASSERT_NE(end, std::string::npos);
+                const auto result = json::parse(
+                    response.body().substr(prefix.size(), end - prefix.size()));
+                EXPECT_EQ(result["error"]["code"], -32602) << result.dump();
+                EXPECT_EQ(response.body().find("unchanged"), std::string::npos);
+            }
+        }
+
+        asio::io_context io;
+        asio::ssl::context ssl(asio::ssl::context::tls_client);
+        if (useTls()) {
+            ssl.load_verify_file((db_path_ / "mcp-test-cert.pem").string());
+            ssl.set_verify_mode(asio::ssl::verify_peer);
+            ssl.set_verify_callback(asio::ssl::host_name_verification("localhost"));
+        }
+        const auto exercise = [&](auto& stream, bool tls, bool tenant) {
+            tcp::resolver resolver(io);
+            beast::get_lowest_layer(stream).connect(
+                resolver.resolve("127.0.0.1", std::to_string(port_)));
+            if constexpr (std::is_same_v<std::decay_t<decltype(stream)>,
+                          websocket::stream<beast::ssl_stream<beast::tcp_stream>>>) {
+                stream.next_layer().handshake(asio::ssl::stream_base::client);
+            }
+            stream.set_option(websocket::stream_base::decorator(
+                [tenant](websocket::request_type& request) {
+                    request.set(http::field::authorization, tenant
+                        ? "Bearer mcp-network-tenant-token"
+                        : "Bearer mcp-network-admin-token");
+                    request.set(http::field::origin, std::string(kOrigin));
+                }));
+            websocket::response_type handshake_response;
+            beast::error_code handshake_error;
+            stream.handshake(handshake_response,
+                             (tls ? "localhost:" : "127.0.0.1:") +
+                                 std::to_string(port_), "/mcp/ws", handshake_error);
+            if (tenant) {
+                EXPECT_TRUE(handshake_error);
+                EXPECT_EQ(handshake_response.result(), http::status::forbidden);
+                return;
+            }
+            ASSERT_FALSE(handshake_error) << handshake_error.message();
+            for (const auto& request : requests) {
+                for (int attempt = 0; attempt < 2; ++attempt) {
+                    stream.write(asio::buffer(request.dump()));
+                    beast::flat_buffer buffer;
+                    stream.read(buffer);
+                    const auto body = beast::buffers_to_string(buffer.data());
+                    const auto result = json::parse(body);
+                    EXPECT_EQ(result["error"]["code"], -32602) << result.dump();
+                    EXPECT_EQ(body.find("unchanged"), std::string::npos);
+                }
+            }
+            beast::error_code error;
+            stream.close(websocket::close_code::normal, error);
+            EXPECT_FALSE(error) << error.message();
+        };
+        if (useTls()) {
+            websocket::stream<beast::ssl_stream<beast::tcp_stream>> tenant_stream(io, ssl);
+            exercise(tenant_stream, true, true);
+            websocket::stream<beast::ssl_stream<beast::tcp_stream>> stream(io, ssl);
+            exercise(stream, true, false);
+        } else {
+            websocket::stream<beast::tcp_stream> tenant_stream(io);
+            exercise(tenant_stream, false, true);
+            websocket::stream<beast::tcp_stream> stream(io);
+            exercise(stream, false, false);
+        }
+        EXPECT_EQ(calls->load(), 0);
+        EXPECT_EQ(themis::server::McpHttpTestAccess::pendingApprovals(*server_)["count"], 0);
+        std::string stored;
+        ASSERT_TRUE(db_->get(key, stored));
+        EXPECT_EQ(stored, value);
+    }
+
     std::filesystem::path db_path_;
+    bool owns_db_path_ = false;
     std::shared_ptr<themis::RocksDBWrapper> db_;
     std::shared_ptr<themis::SecondaryIndexManager> secondary_;
     std::shared_ptr<themis::GraphIndexManager> graph_;
@@ -568,6 +935,14 @@ protected:
     bool useTls() const override { return true; }
     void checkTlsSubscriptionCompletes(bool rotate);
 };
+
+TEST_F(McpNetworkTest, EntityMismatchAndReplayRemainContainedOverHttpAndWs) {
+    checkEntityNetworkContainment();
+}
+
+TEST_F(McpTlsNetworkTest, EntityMismatchAndReplayRemainContainedOverHttpsAndWss) {
+    checkEntityNetworkContainment();
+}
 
 TEST_F(McpNetworkTest, DISABLED_SdkProbe) {
     runSdkProbe(false);
@@ -653,6 +1028,7 @@ TEST_F(McpNetworkTest, SubscriptionsFilterNotificationsAndCompleteOnShutdown) {
     prompt_request["method"] = "subscriptions/listen";
     prompt_request["params"]["notifications"] = {
         {"promptsListChanged", true}, {"toolsListChanged", false},
+        {"resourcesListChanged", true},
         {"resourceSubscriptions", json::array({"file:///unsupported"})}
     };
     auto tool_request = discoverRequest("tool-subscription");
@@ -670,6 +1046,10 @@ TEST_F(McpNetworkTest, SubscriptionsFilterNotificationsAndCompleteOnShutdown) {
     EXPECT_EQ(tool_ack["method"], "notifications/subscriptions/acknowledged");
     EXPECT_EQ(tool_ack["params"]["notifications"], json({{"toolsListChanged", true}}));
 
+    themis::server::McpHttpTestAccess::changeResource(*server_);
+    // Let the 250 ms revision poll observe registration and removal before
+    // sending a supported event. The next event must not disclose the changes.
+    std::this_thread::sleep_for(std::chrono::milliseconds(750));
     themis::server::McpHttpTestAccess::registerPrompt(*server_);
     EXPECT_EQ(prompts.next()["method"], "notifications/prompts/list_changed");
     themis::server::McpHttpTestAccess::registerTool(*server_);
@@ -768,6 +1148,533 @@ TEST_F(McpNetworkTest, StreamableHttpUsesAuthenticatedLoopbackAddress) {
               http::status::forbidden);
 }
 
+TEST_F(McpNetworkTest, MetricsAuthorizationUsesVerifiedSocketPeer) {
+    ScopedEnvironmentVariable metrics_token("THEMIS_METRICS_TOKEN", "metrics-test-token");
+    themis::server::McpHttpTestAccess::addToken(
+        *server_, "wrong-token", "metrics-reader", {"metrics:read"});
+    themis::server::McpHttpTestAccess::addToken(
+        *server_, "metrics-test-token", "metrics-reader", {"metrics:read"});
+    const auto makeRequest = [](std::string_view target, std::string_view peer,
+                                std::string_view forwarded,
+                                std::string_view token = "wrong-token") {
+        http::request<http::string_body> request{http::verb::get, target, 11};
+        request.set(http::field::authorization, "Bearer " + std::string(token));
+        request.set("X-Themis-Peer-Addr", peer);
+        request.set("X-Forwarded-For", forwarded);
+        request.set("X-Real-IP", forwarded);
+        return request;
+    };
+
+    for (const auto target : {"/metrics", "/metrics/html", "/api/plugins/metrics"}) {
+        const auto spoofedForwarding = makeRequest(target, "192.0.2.9", "127.0.0.1");
+        EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithVerifiedPeer(
+                      *server_, spoofedForwarding).result(),
+                  http::status::forbidden) << target;
+
+        const auto forgedPeerHeader = makeRequest(target, "127.0.0.1", "192.0.2.9");
+        EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                      *server_, forgedPeerHeader).result(),
+                  http::status::forbidden) << target;
+
+        const auto loopbackPeer = makeRequest(target, "::1", "192.0.2.9");
+        EXPECT_NE(themis::server::McpHttpTestAccess::routeWithVerifiedPeer(
+                      *server_, loopbackPeer).result(),
+                  http::status::forbidden) << target;
+
+        const auto tokenAuthorized = makeRequest(target, "192.0.2.9", "127.0.0.1",
+                                                  "metrics-test-token");
+        EXPECT_NE(themis::server::McpHttpTestAccess::routeWithVerifiedPeer(
+                      *server_, tokenAuthorized).result(),
+                  http::status::forbidden) << target;
+    }
+}
+
+TEST_F(McpNetworkTest, ComplianceReportRequiresAuditReadScope) {
+    http::request<http::string_body> request{http::verb::get, "/reports/compliance?type=overview", 11};
+
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, request).result(),
+              http::status::unauthorized);
+
+    request.set(http::field::authorization, "Bearer mcp-network-reader-token");
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, request).result(),
+              http::status::forbidden);
+
+    themis::server::McpHttpTestAccess::addAuditReader(*server_);
+    request.set(http::field::authorization, "Bearer mcp-network-audit-reader-token");
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, request).result(),
+              http::status::forbidden);
+    themis::server::McpHttpTestAccess::addToken(
+        *server_, "mcp-network-compliance-token", "mcp-audit-reader",
+        {"audit:read", "admin:all"});
+    request.set(http::field::authorization, "Bearer mcp-network-compliance-token");
+    const auto authorized = themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+        *server_, request);
+    ASSERT_EQ(authorized.result(), http::status::ok);
+    const auto body = nlohmann::json::parse(authorized.body());
+    EXPECT_EQ(body.value("report_type", ""), "overview");
+    EXPECT_TRUE(body.contains("metrics"));
+}
+
+TEST_F(McpNetworkTest, TimeSeriesRoutesRequireScopesBeforeHandlerDispatch) {
+    http::request<http::string_body> config_read{
+        http::verb::get, "/ts/config", 11};
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, config_read).result(),
+              http::status::unauthorized);
+
+    themis::server::McpHttpTestAccess::addAllowPolicy(
+        *server_, "timeseries-config-read", "mcp-reader", "config.read", "/ts/config");
+    config_read.set(http::field::authorization, "Bearer mcp-network-reader-token");
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, config_read).result(),
+              http::status::forbidden);
+
+    themis::server::McpHttpTestAccess::addToken(
+        *server_, "timeseries-config-reader-token", "admin", {"config:read"});
+    config_read.set(http::field::authorization, "Bearer timeseries-config-reader-token");
+    const auto authorized_read =
+        themis::server::McpHttpTestAccess::routeWithoutPeerContext(*server_, config_read);
+    EXPECT_NE(authorized_read.result(), http::status::unauthorized);
+    EXPECT_NE(authorized_read.result(), http::status::forbidden);
+
+    http::request<http::string_body> config_write{
+        http::verb::put, "/ts/config", 11};
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, config_write).result(),
+              http::status::unauthorized);
+
+    themis::server::McpHttpTestAccess::addAllowPolicy(
+        *server_, "timeseries-config-write", "mcp-reader", "config.write", "/ts/config");
+    config_write.set(http::field::authorization, "Bearer mcp-network-reader-token");
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, config_write).result(),
+              http::status::forbidden);
+}
+
+TEST_F(McpNetworkTest, GeoTopologyRoutesRequireAdminScopeBeforeHandlerDispatch) {
+    http::request<http::string_body> topology_read{
+        http::verb::get, "/api/v1/geo/topology", 11};
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, topology_read).result(),
+              http::status::unauthorized);
+
+    themis::server::McpHttpTestAccess::addAllowPolicy(
+        *server_, "geo-topology-read", "mcp-reader", "geo.topology.read",
+        "/api/v1/geo/topology");
+    topology_read.set(http::field::authorization, "Bearer mcp-network-reader-token");
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, topology_read).result(),
+              http::status::forbidden);
+
+    themis::server::McpHttpTestAccess::addToken(
+        *server_, "geo-admin-scope-token", "admin", {"admin"});
+    topology_read.set(http::field::authorization, "Bearer geo-admin-scope-token");
+    const auto authorized_read =
+        themis::server::McpHttpTestAccess::routeWithoutPeerContext(*server_, topology_read);
+    EXPECT_NE(authorized_read.result(), http::status::unauthorized);
+    EXPECT_NE(authorized_read.result(), http::status::forbidden);
+
+    http::request<http::string_body> topology_write{
+        http::verb::post, "/api/v1/geo/topology/shard", 11};
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, topology_write).result(),
+              http::status::unauthorized);
+
+    themis::server::McpHttpTestAccess::addAllowPolicy(
+        *server_, "geo-topology-write", "mcp-reader", "geo.topology.write",
+        "/api/v1/geo/topology/shard");
+    topology_write.set(http::field::authorization, "Bearer mcp-network-reader-token");
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, topology_write).result(),
+              http::status::forbidden);
+}
+
+TEST_F(McpNetworkTest, ContentAndVectorConfigRoutesRequireScopesBeforeHandlerDispatch) {
+    http::request<http::string_body> content_config_read{
+        http::verb::get, "/content/config", 11};
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, content_config_read).result(),
+              http::status::unauthorized);
+
+    themis::server::McpHttpTestAccess::addAllowPolicy(
+        *server_, "content-config-read", "mcp-reader", "config.read",
+        "/content/config");
+    content_config_read.set(http::field::authorization, "Bearer mcp-network-reader-token");
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, content_config_read).result(),
+              http::status::forbidden);
+
+    http::request<http::string_body> vector_config_read{
+        http::verb::get, "/vector/index/config", 11};
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, vector_config_read).result(),
+              http::status::unauthorized);
+
+    themis::server::McpHttpTestAccess::addAllowPolicy(
+        *server_, "vector-config-read", "mcp-reader", "config.read",
+        "/vector/index/config");
+    vector_config_read.set(http::field::authorization, "Bearer mcp-network-reader-token");
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, vector_config_read).result(),
+              http::status::forbidden);
+
+    themis::server::McpHttpTestAccess::addToken(
+        *server_, "vector-config-reader-token", "admin", {"config:read"});
+    vector_config_read.set(http::field::authorization, "Bearer vector-config-reader-token");
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, vector_config_read).result(),
+              http::status::forbidden);
+    themis::server::McpHttpTestAccess::addToken(
+        *server_, "vector-config-qualified-token", "admin", {"config:read", "data:read"});
+    vector_config_read.set(http::field::authorization, "Bearer vector-config-qualified-token");
+    const auto authorized_read =
+        themis::server::McpHttpTestAccess::routeWithoutPeerContext(*server_, vector_config_read);
+    EXPECT_NE(authorized_read.result(), http::status::unauthorized);
+    EXPECT_NE(authorized_read.result(), http::status::forbidden);
+
+    http::request<http::string_body> vector_config_write{
+        http::verb::put, "/vector/index/config", 11};
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, vector_config_write).result(),
+              http::status::unauthorized);
+
+    themis::server::McpHttpTestAccess::addAllowPolicy(
+        *server_, "vector-config-write", "mcp-reader", "config.write",
+        "/vector/index/config");
+    vector_config_write.set(http::field::authorization, "Bearer mcp-network-reader-token");
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, vector_config_write).result(),
+              http::status::forbidden);
+
+    http::request<http::string_body> vector_load{
+        http::verb::post, "/vector/index/load", 11};
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, vector_load).result(),
+              http::status::unauthorized);
+    themis::server::McpHttpTestAccess::addAllowPolicy(
+        *server_, "vector-index-load", "mcp-reader", "vector.index.load",
+        "/vector/index/load");
+    vector_load.set(http::field::authorization, "Bearer mcp-network-reader-token");
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, vector_load).result(),
+              http::status::forbidden);
+
+    http::request<http::string_body> filter_schema_read{
+        http::verb::get, "/config/content-filters", 11};
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, filter_schema_read).result(),
+              http::status::unauthorized);
+    themis::server::McpHttpTestAccess::addAllowPolicy(
+        *server_, "content-filter-schema-read", "mcp-reader", "config.read",
+        "/config/content-filters");
+    filter_schema_read.set(http::field::authorization, "Bearer mcp-network-reader-token");
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, filter_schema_read).result(),
+              http::status::forbidden);
+
+    http::request<http::string_body> edge_weight_write{
+        http::verb::put, "/config/edge-weights", 11};
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, edge_weight_write).result(),
+              http::status::unauthorized);
+    themis::server::McpHttpTestAccess::addAllowPolicy(
+        *server_, "edge-weight-config-write", "mcp-reader", "config.write",
+        "/config/edge-weights");
+    edge_weight_write.set(http::field::authorization, "Bearer mcp-network-reader-token");
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, edge_weight_write).result(),
+              http::status::forbidden);
+}
+
+TEST_F(McpNetworkTest, AdminStateRoutesRequireAuthorizationBeforeHandlerDispatch) {
+    const std::vector<std::pair<http::verb, std::string>> protected_routes = {
+        {http::verb::post, "/api/v1/snapshots/tags"},
+        {http::verb::get, "/api/v1/snapshots/tags"},
+        {http::verb::get, "/api/v1/snapshots/tags/route-test"},
+        {http::verb::delete_, "/api/v1/snapshots/tags/route-test"},
+        {http::verb::get, "/api/v1/snapshots/stats"},
+        {http::verb::get, "/api/v1/diff"},
+        {http::verb::get, "/api/v1/diff/cache/stats"},
+        {http::verb::delete_, "/api/v1/diff/cache"},
+        {http::verb::post, "/api/v1/restore/pitr"},
+        {http::verb::post, "/api/v1/restore/preview"},
+        {http::verb::get, "/api/v1/restore/progress"},
+        {http::verb::post, "/api/v1/pitr/preview"},
+        {http::verb::get, "/api/v1/pitr/progress"},
+        {http::verb::post, "/api/v1/branches"},
+        {http::verb::get, "/api/v1/branches"},
+        {http::verb::get, "/api/v1/branches/active"},
+        {http::verb::get, "/api/v1/branches/stats"},
+        {http::verb::get, "/api/v1/branches/route-test"},
+        {http::verb::post, "/api/v1/branches/route-test/switch"},
+        {http::verb::delete_, "/api/v1/branches/route-test"},
+        {http::verb::post, "/api/v1/branches/merge"},
+        {http::verb::post, "/api/v1/merge"},
+        {http::verb::post, "/api/v1/merge/preview"},
+        {http::verb::post, "/api/v1/merge/by-tag"},
+        {http::verb::get, "/api/v1/merge/can-fast-forward"},
+        {http::verb::post, "/graphql"},
+        {http::verb::post, "/api/v1/graphql"},
+        {http::verb::get, "/graphql/schema"},
+        {http::verb::get, "/api/v1/graphql/schema"},
+        {http::verb::get, "/api/v1/replication/topology"},
+        {http::verb::get, "/api/v1/replication/health"},
+        {http::verb::post, "/transaction"},
+        {http::verb::post, "/transaction/begin"},
+        {http::verb::post, "/transaction/commit"},
+        {http::verb::post, "/transaction/rollback"},
+        {http::verb::post, "/vector/index/incremental-reindex"},
+        {http::verb::post, "/api/v1/vector-index/route-test/rope/config"},
+        {http::verb::get, "/api/v1/vector-index/route-test/rope/config"},
+        {http::verb::delete_, "/api/v1/vector-index/route-test/rope/config"},
+        {http::verb::post, "/api/v1/vector-index/route-test/rope/add"},
+        {http::verb::post, "/api/v1/vector-index/route-test/rope/add-relational"},
+        {http::verb::post, "/api/v1/vector-index/route-test/rope/search"},
+        {http::verb::post, "/api/v1/vector-index/route-test/rope/batch-add"},
+        {http::verb::get, "/api/v1/vector-index/route-test/rope/stats"},
+#if THEMIS_ENABLE_LLM
+        {http::verb::post, "/api/feedback"},
+        {http::verb::get, "/api/feedback"},
+        {http::verb::get, "/api/feedback/route-test"},
+        {http::verb::put, "/api/feedback/route-test"},
+        {http::verb::delete_, "/api/feedback/route-test"},
+        {http::verb::get, "/api/feedback/adapter/route-test"},
+        {http::verb::get, "/api/feedback/stats"}
+#endif
+    };
+
+    for (const auto& [method, path] : protected_routes) {
+        http::request<http::string_body> request{method, path, 11};
+        EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                      *server_, request).result(),
+                  http::status::unauthorized)
+            << path;
+
+        request.set(http::field::authorization, "Bearer mcp-network-reader-token");
+        EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                      *server_, request).result(),
+                  http::status::forbidden)
+            << path;
+    }
+}
+
+TEST_F(McpNetworkTest, ReplicationTopologyRoutesApplyCentralPolicyBeforeDispatch) {
+    constexpr auto topology_path = "/api/v1/replication/topology";
+    themis::server::McpHttpTestAccess::addToken(
+        *server_, "mcp-replication-admin-token", "mcp-replication-admin",
+        {"admin"});
+    themis::server::McpHttpTestAccess::addDenyPolicy(
+        *server_, "replication-topology-deny", "mcp-replication-admin",
+        "replication.topology.read", topology_path);
+
+    http::request<http::string_body> topology_request{
+        http::verb::get, topology_path, 11};
+    topology_request.set(
+        http::field::authorization, "Bearer mcp-replication-admin-token");
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, topology_request).result(),
+              http::status::forbidden);
+
+    constexpr auto health_path = "/api/v1/replication/health";
+    themis::server::McpHttpTestAccess::addAllowPolicy(
+        *server_, "replication-health-allow", "mcp-replication-admin",
+        "replication.topology.read", health_path);
+    http::request<http::string_body> health_request{
+        http::verb::get, health_path, 11};
+    health_request.set(
+        http::field::authorization, "Bearer mcp-replication-admin-token");
+    const auto health_response =
+        themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+            *server_, health_request);
+    EXPECT_NE(health_response.result(), http::status::unauthorized);
+    EXPECT_NE(health_response.result(), http::status::forbidden);
+}
+
+TEST_F(McpNetworkTest, TransactionLifecycleRoutesApplyCentralPolicyBeforeDispatch) {
+    constexpr auto begin_path = "/transaction/begin";
+    const std::vector<std::string> lifecycle_paths = {
+        "/transaction",
+        begin_path,
+        "/transaction/commit",
+        "/transaction/rollback"
+    };
+
+    for (const auto& path : lifecycle_paths) {
+        http::request<http::string_body> lifecycle_request{
+            http::verb::post, path, 11};
+        EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                      *server_, lifecycle_request).result(),
+                  http::status::unauthorized)
+            << path;
+
+        lifecycle_request.set(
+            http::field::authorization, "Bearer mcp-network-reader-token");
+        EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                      *server_, lifecycle_request).result(),
+                  http::status::forbidden)
+            << path;
+    }
+
+    themis::server::McpHttpTestAccess::addToken(
+        *server_, "mcp-transaction-writer-token", "mcp-transaction-writer",
+        {"transaction:write"});
+    themis::server::McpHttpTestAccess::addDenyPolicy(
+        *server_, "transaction-begin-deny", "mcp-transaction-writer",
+        "transaction.write", begin_path);
+
+    http::request<http::string_body> request{
+        http::verb::post, begin_path, 11};
+    request.set(
+        http::field::authorization, "Bearer mcp-transaction-writer-token");
+    request.body() = "{}";
+    request.prepare_payload();
+
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, request).result(),
+              http::status::forbidden);
+}
+
+TEST_F(McpNetworkTest, GraphQLSchemaRequiresAdminAndPolicyBeforeDispatch) {
+    http::request<http::string_body> schema_request{
+        http::verb::get, "/graphql/schema", 11};
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, schema_request).result(),
+              http::status::unauthorized);
+
+    schema_request.set(http::field::authorization, "Bearer mcp-network-reader-token");
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, schema_request).result(),
+              http::status::forbidden);
+
+    themis::server::McpHttpTestAccess::addAllowPolicy(
+        *server_, "graphql-schema-read", "mcp-admin", "graphql.schema.read",
+        "/graphql/schema");
+    schema_request.set(http::field::authorization, "Bearer mcp-network-admin-token");
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, schema_request).result(),
+              http::status::forbidden);
+    themis::server::McpHttpTestAccess::addToken(
+        *server_, "mcp-graphql-admin-token", "mcp-admin", {"admin", "schema:read"});
+    schema_request.set(http::field::authorization, "Bearer mcp-graphql-admin-token");
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, schema_request).result(),
+              http::status::ok);
+}
+
+TEST_F(McpNetworkTest, RopeRoutesApplyCentralPolicyBeforeHandlerDispatch) {
+    constexpr auto stats_path =
+        "/api/v1/vector-index/route-test/rope/stats";
+    themis::server::McpHttpTestAccess::addToken(
+        *server_, "mcp-rope-reader-token", "mcp-rope-reader", {"vector:read"});
+    themis::server::McpHttpTestAccess::addDenyPolicy(
+        *server_, "rope-stats-deny", "mcp-rope-reader", "rope.stats", stats_path);
+
+    http::request<http::string_body> stats_request{http::verb::get, stats_path, 11};
+    stats_request.set(http::field::authorization, "Bearer mcp-rope-reader-token");
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, stats_request).result(),
+              http::status::forbidden);
+}
+
+TEST_F(McpNetworkTest, VectorIncrementalReindexAppliesCentralPolicyBeforeDispatch) {
+    constexpr auto reindex_path = "/vector/index/incremental-reindex";
+    themis::server::McpHttpTestAccess::addToken(
+        *server_, "mcp-index-writer-token", "mcp-index-writer", {"index:write"});
+    themis::server::McpHttpTestAccess::addDenyPolicy(
+        *server_, "vector-incremental-reindex-deny", "mcp-index-writer",
+        "vector.incremental-reindex", reindex_path);
+
+    http::request<http::string_body> reindex_request{
+        http::verb::post, reindex_path, 11};
+    reindex_request.set(
+        http::field::authorization, "Bearer mcp-index-writer-token");
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                 *server_, reindex_request).result(),
+              http::status::forbidden);
+}
+
+TEST(UpdateApiHandlerTest, IgnoresQueryStringWhenRoutingEndpoints) {
+    auto checker = std::make_shared<themis::utils::UpdateChecker>(
+        themis::utils::UpdateCheckerConfig{});
+    themis::server::UpdateApiHandler handler(checker);
+    boost::beast::http::request<boost::beast::http::string_body> request{
+        boost::beast::http::verb::get, "/api/updates/config?source=test", 11};
+
+    const auto response = handler.handleRequest(request);
+
+    EXPECT_EQ(response.result(), boost::beast::http::status::ok);
+}
+
+TEST_F(McpNetworkTest, UpdateRoutesAreReachableAndRequireAuthorization) {
+    themis::server::McpHttpTestAccess::clearUpdateApi(*server_);
+    http::request<http::string_body> update_config_read{
+        http::verb::get, "/api/updates/config", 11};
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, update_config_read).result(),
+              http::status::unauthorized);
+
+    themis::server::McpHttpTestAccess::addAllowPolicy(
+        *server_, "updates-config-read", "mcp-reader", "config.read",
+        "/api/updates/config");
+    update_config_read.set(http::field::authorization, "Bearer mcp-network-reader-token");
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, update_config_read).result(),
+              http::status::forbidden);
+
+    http::request<http::string_body> update_config_write{
+        http::verb::put, "/api/updates/config", 11};
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, update_config_write).result(),
+              http::status::unauthorized);
+    themis::server::McpHttpTestAccess::addAllowPolicy(
+        *server_, "updates-config-write", "mcp-reader", "config.write",
+        "/api/updates/config");
+    update_config_write.set(http::field::authorization, "Bearer mcp-network-reader-token");
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, update_config_write).result(),
+              http::status::forbidden);
+
+    http::request<http::string_body> update_check{
+        http::verb::post, "/api/updates/check", 11};
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, update_check).result(),
+              http::status::unauthorized);
+    themis::server::McpHttpTestAccess::addAllowPolicy(
+        *server_, "updates-check", "mcp-reader", "updates.check",
+        "/api/updates/check");
+    update_check.set(http::field::authorization, "Bearer mcp-network-reader-token");
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithoutPeerContext(
+                  *server_, update_check).result(),
+              http::status::forbidden);
+}
+
+TEST(ShardRepairDashboardAuthTest, DashboardRequiresShardingReadScope) {
+    auto auth = std::make_shared<themis::AuthMiddleware>();
+    themis::AuthMiddleware::TokenConfig reader;
+    reader.token = "repair-dashboard-reader-token";
+    reader.user_id = "repair-reader";
+    reader.scopes = {"admin:sharding:read"};
+    auth->addToken(std::move(reader));
+    themis::AuthMiddleware::TokenConfig insufficient;
+    insufficient.token = "repair-dashboard-insufficient-token";
+    insufficient.user_id = "limited-reader";
+    insufficient.scopes = {"read"};
+    auth->addToken(std::move(insufficient));
+    themis::server::ShardRepairApiHandler handler(nullptr, std::move(auth));
+
+    http::request<http::string_body> request{http::verb::get, "/v1/admin/repair/dashboard", 11};
+    EXPECT_EQ(handler.handleDashboard(request).result(), http::status::unauthorized);
+
+    request.set(http::field::authorization, "Bearer repair-dashboard-insufficient-token");
+    EXPECT_EQ(handler.handleDashboard(request).result(), http::status::forbidden);
+
+    request.set(http::field::authorization, "Bearer repair-dashboard-reader-token");
+    EXPECT_EQ(handler.handleDashboard(request).result(), http::status::ok);
+}
+
 TEST_F(McpNetworkTest, DirectRequestsCannotForgePeerContext) {
     http::request<http::string_body> request{http::verb::post, "/mcp", 11};
     request.set(http::field::host, "localhost");
@@ -785,7 +1692,7 @@ TEST_F(McpNetworkTest, DirectRequestsCannotForgePeerContext) {
               http::status::service_unavailable);
 }
 
-TEST_F(McpNetworkTest, McpAuthorizationEmitsOneDecisionAuditEvent) {
+TEST_F(McpNetworkTest, McpAuthorizationAuditsIngressAndPolicyDecisions) {
     auto audit_logger = std::make_shared<CapturingAuditLogger>();
     themis::server::McpHttpTestAccess::setAuditLogger(*server_, audit_logger);
 
@@ -805,9 +1712,12 @@ TEST_F(McpNetworkTest, McpAuthorizationEmitsOneDecisionAuditEvent) {
     const auto response =
         themis::server::McpHttpTestAccess::routeWithVerifiedPeer(*server_, request);
     EXPECT_EQ(response.result(), http::status::ok);
-    ASSERT_EQ(audit_logger->events.size(), 1);
-    EXPECT_EQ(audit_logger->events.front()["event_type"], "LOGIN_SUCCESS");
-    EXPECT_EQ(audit_logger->events.front()["details"]["decision"], "allowed");
+    ASSERT_EQ(audit_logger->events.size(), 2) << json(audit_logger->events).dump();
+    EXPECT_EQ(audit_logger->events[0]["event"], "authorization");
+    EXPECT_EQ(audit_logger->events[0]["function"], "requireScope");
+    EXPECT_EQ(audit_logger->events[0]["authorized"], true);
+    EXPECT_EQ(audit_logger->events[1]["event_type"], "LOGIN_SUCCESS");
+    EXPECT_EQ(audit_logger->events[1]["details"]["decision"], "allowed");
 }
 
 TEST_F(McpTlsNetworkTest, StreamableHttpsUsesAuthenticatedLoopbackAddress) {
@@ -896,7 +1806,8 @@ void McpTlsNetworkTest::checkTlsSubscriptionCompletes(bool rotate) {
     stream.handshake(asio::ssl::stream_base::client);
     auto body = discoverRequest("tls-subscription");
     body["method"] = "subscriptions/listen";
-    body["params"]["notifications"] = {{"promptsListChanged", true}};
+    body["params"]["notifications"] = {
+        {"promptsListChanged", true}, {"resourcesListChanged", true}};
     http::request<http::string_body> request{http::verb::post, "/mcp", 11};
     request.set(http::field::host, "localhost");
     request.set(http::field::authorization, "Bearer mcp-network-admin-token");
@@ -914,8 +1825,9 @@ void McpTlsNetworkTest::checkTlsSubscriptionCompletes(bool rotate) {
     ASSERT_EQ(parser.get().result(), http::status::ok);
     EXPECT_FALSE(parser.get()[http::field::strict_transport_security].empty());
     std::size_t offset = 0;
-    EXPECT_EQ(nextSubscriptionEvent(io, stream, buffer, parser, offset)["method"],
-              "notifications/subscriptions/acknowledged");
+    const auto ack = nextSubscriptionEvent(io, stream, buffer, parser, offset);
+    EXPECT_EQ(ack["method"], "notifications/subscriptions/acknowledged");
+    EXPECT_EQ(ack["params"]["notifications"], json({{"promptsListChanged", true}}));
 
     if (rotate) {
         const auto old_cert = db_path_ / "mcp-test-cert.pem";
@@ -952,6 +1864,8 @@ void McpTlsNetworkTest::checkTlsSubscriptionCompletes(bool rotate) {
         EXPECT_FALSE(verifyNewConnection(new_trust));
     }
 
+    themis::server::McpHttpTestAccess::changeResource(*server_);
+    std::this_thread::sleep_for(std::chrono::milliseconds(750));
     themis::server::McpHttpTestAccess::registerPrompt(*server_);
     EXPECT_EQ(nextSubscriptionEvent(io, stream, buffer, parser, offset)["method"],
               "notifications/prompts/list_changed");
@@ -1227,7 +2141,7 @@ TEST_F(McpNetworkTest, StreamableHttpSseDiscoversServerAndRejectsMismatchedMetad
     EXPECT_EQ(message["result"]["ttlMs"], 0);
     EXPECT_EQ(message["result"]["cacheScope"], "private");
     EXPECT_TRUE(message["result"]["capabilities"]["tools"]["listChanged"].get<bool>());
-    EXPECT_TRUE(message["result"]["capabilities"]["resources"]["listChanged"].get<bool>());
+    EXPECT_FALSE(message["result"]["capabilities"]["resources"]["listChanged"].get<bool>());
     EXPECT_TRUE(message["result"]["capabilities"]["prompts"]["listChanged"].get<bool>());
 
     themis::server::McpHttpTestAccess::registerPrompt(*server_);
@@ -1242,29 +2156,51 @@ TEST_F(McpNetworkTest, StreamableHttpSseDiscoversServerAndRejectsMismatchedMetad
         const auto result = json::parse(listed.body().substr(prefix.size(), end - prefix.size()));
         EXPECT_EQ(result["result"]["ttlMs"], 0);
         EXPECT_EQ(result["result"]["cacheScope"], "private");
-        if (std::string_view(method) == "tools/list") {
-            for (const auto& tool : result["result"]["tools"]) {
-                EXPECT_EQ(tool["inputSchema"]["type"], "object") << tool.dump();
-            }
-        } else if (std::string_view(method) == "prompts/list") {
-            bool found = false;
-            for (const auto& prompt : result["result"]["prompts"]) {
-                ASSERT_TRUE(prompt["arguments"].is_array()) << prompt.dump();
-                if (prompt["name"] == "network-test-prompt") {
-                    found = true;
-                    ASSERT_EQ(prompt["arguments"].size(), 1);
-                    EXPECT_EQ(prompt["arguments"][0]["name"], "topic");
-                    EXPECT_EQ(prompt["arguments"][0]["description"], "A topic");
-                    EXPECT_EQ(prompt["arguments"][0]["required"], true);
-                }
-            }
-            EXPECT_TRUE(found);
+        const auto key = std::string_view(method) == "tools/list" ? "tools" :
+            (std::string_view(method) == "resources/list" ? "resources" : "prompts");
+        EXPECT_TRUE(result["result"][key].is_array());
+        EXPECT_TRUE(result["result"][key].empty());
+    }
+    auto direct_list = discoverRequest("direct-prompts");
+    direct_list["method"] = "prompts/list";
+    const auto direct_prompts = themis::server::McpHttpTestAccess::dispatch(*server_, direct_list);
+    bool found_prompt = false;
+    for (const auto& prompt : direct_prompts["result"]["prompts"]) {
+        if (prompt["name"] == "network-test-prompt") {
+            found_prompt = true;
+            ASSERT_EQ(prompt["arguments"].size(), 1);
+            EXPECT_EQ(prompt["arguments"][0]["name"], "topic");
+            EXPECT_EQ(prompt["arguments"][0]["required"], true);
         }
     }
+    EXPECT_TRUE(found_prompt);
 
-    const auto mismatch = postMcp(discoverRequest("discover-mismatch"), "2025-11-25");
+    const auto header_mismatch =
+        postMcp(discoverRequest("discover-header-mismatch"), "2025-11-25");
+    ASSERT_EQ(header_mismatch.result(), http::status::bad_request);
+    EXPECT_EQ(json::parse(header_mismatch.body())["error"]["code"], -32020);
+
+    auto unsupported_request = discoverRequest("discover-mismatch");
+    unsupported_request["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] =
+        "2025-11-25";
+    const auto mismatch = postMcp(unsupported_request, "2025-11-25");
     ASSERT_EQ(mismatch.result(), http::status::bad_request);
-    EXPECT_EQ(json::parse(mismatch.body())["error"]["code"], -32020);
+    const auto mismatch_body = json::parse(mismatch.body());
+    EXPECT_EQ(mismatch_body["error"]["code"], -32022);
+    EXPECT_EQ(mismatch_body["error"]["data"]["supported"],
+              json::array({std::string(kProtocolVersion)}));
+    EXPECT_EQ(mismatch_body["error"]["data"]["requested"], "2025-11-25");
+
+    const auto legacy_initialize = postMcp({
+        {"jsonrpc", "2.0"}, {"id", "legacy-initialize"},
+        {"method", "initialize"},
+        {"params", {{"clientInfo", {{"name", "legacy-client"}}}}}
+    });
+    EXPECT_EQ(legacy_initialize.result(), http::status::not_found);
+    const auto initialize_body = json::parse(legacy_initialize.body());
+    EXPECT_EQ(initialize_body["error"]["code"], -32601);
+    EXPECT_EQ(initialize_body["error"]["data"]["supported"],
+              json::array({std::string(kProtocolVersion)}));
 
     const auto rejected_origin = postMcp(
         discoverRequest("discover-origin"), std::string(kProtocolVersion),
@@ -1309,8 +2245,9 @@ TEST_F(McpNetworkTest, NetworkMcpDoesNotExposeUnscopedEntityOrIndexTools) {
     const auto message = json::parse(listed.body().substr(
         prefix.size(), event_end - prefix.size()));
     ASSERT_TRUE(message["result"]["tools"].is_array());
-    constexpr std::array<std::string_view, 5> unscoped_tools = {
-        "put_entity", "get_entity", "delete_entity", "create_index", "drop_index"};
+    constexpr std::array<std::string_view, 7> unscoped_tools = {
+        "put_entity", "get_entity", "delete_entity", "create_index", "drop_index",
+        "list_indexes", "vector_index_list"};
     for (const auto& tool : message["result"]["tools"]) {
         for (const auto name : unscoped_tools) {
             EXPECT_NE(tool["name"], std::string(name)) << tool.dump();
@@ -1334,6 +2271,469 @@ TEST_F(McpNetworkTest, NetworkMcpDoesNotExposeUnscopedEntityOrIndexTools) {
         });
         EXPECT_EQ(call["error"]["code"], -32602) << name;
     }
+
+    const auto resource = themis::server::McpHttpTestAccess::dispatch(*server_, {
+        {"jsonrpc", "2.0"}, {"id", "unscoped-metadata"},
+        {"method", "resources/read"},
+        {"params", {{"_meta", metadata}, {"uri", "metadata://database"}}}
+    });
+    const auto content = json::parse(
+        resource.at("result").at("contents").at(0).at("text").get<std::string>());
+    for (const auto name : unscoped_tools) {
+        const auto& operations = content.at("supported_operations");
+        EXPECT_EQ(std::find(operations.begin(), operations.end(), json(std::string(name))),
+                  operations.end()) << name;
+    }
+}
+
+TEST_F(McpNetworkTest, NodePropertiesRejectCollectionAndNetworkRemainsFailClosed) {
+    const std::string key = "internal-node-properties-probe";
+    ASSERT_TRUE(db_->put(key, R"({"secret":"raw-value"})"));
+    auto request = discoverRequest("raw-key");
+    request["method"] = "tools/call";
+    request["params"]["name"] = "kg_node_properties";
+    request["params"]["arguments"] = {{"node_id", key}, {"collection", "unrelated"}};
+
+    // Direct/stdio dispatch rejects the unsupported collection rather than
+    // treating it as scope or reading a raw storage key.
+    const auto direct = themis::server::McpHttpTestAccess::dispatch(*server_, request);
+    ASSERT_TRUE(direct["result"]["isError"].get<bool>()) << direct.dump();
+    const auto direct_content = json::parse(
+        direct["result"]["content"][0]["text"].get<std::string>());
+    EXPECT_EQ(direct_content["error_code"], "COLLECTION_SCOPE_UNSUPPORTED");
+    EXPECT_EQ(direct.dump().find("raw-value"), std::string::npos);
+
+    const auto http_response = postMcp(request);
+    ASSERT_EQ(http_response.result(), http::status::ok) << http_response.body();
+    constexpr std::string_view prefix = "data: ";
+    ASSERT_EQ(http_response.body().rfind(prefix, 0), 0);
+    const auto end = http_response.body().find("\r\n\r\n");
+    ASSERT_NE(end, std::string::npos);
+    const auto http_result = json::parse(http_response.body().substr(prefix.size(), end - prefix.size()));
+    EXPECT_EQ(http_result.value("error", json::object()).value("code", 0), -32602)
+        << http_result.dump();
+    EXPECT_EQ(http_response.body().find("raw-value"), std::string::npos);
+
+    asio::io_context io;
+    tcp::resolver resolver(io);
+    websocket::stream<beast::tcp_stream> stream(io);
+    stream.next_layer().connect(resolver.resolve("127.0.0.1", std::to_string(port_)));
+    stream.set_option(websocket::stream_base::decorator(
+        [](websocket::request_type& ws_request) {
+            ws_request.set(http::field::authorization, "Bearer mcp-network-admin-token");
+            ws_request.set(http::field::origin, std::string(kOrigin));
+        }));
+    stream.handshake("127.0.0.1:" + std::to_string(port_), "/mcp/ws");
+    const auto body = request.dump();
+    stream.write(asio::buffer(body));
+    beast::flat_buffer buffer;
+    stream.read(buffer);
+    const auto ws_body = beast::buffers_to_string(buffer.data());
+    const auto ws_result = json::parse(ws_body);
+    EXPECT_EQ(ws_result.value("error", json::object()).value("code", 0), -32602)
+        << ws_result.dump();
+    EXPECT_EQ(ws_body.find("raw-value"), std::string::npos);
+    beast::error_code error;
+    stream.close(websocket::close_code::normal, error);
+    EXPECT_FALSE(error) << error.message();
+}
+
+TEST_F(McpNetworkTest, NetworkToolGateDeniesUnreviewedAndScopedRegistrations) {
+    const std::array<std::string, 25> denied = {
+        "put_entity", "get_entity", "delete_entity", "create_index", "drop_index",
+        "list_indexes", "vector_index_list", "batch_entities", "approve_operation",
+        "unreviewed_custom_tool", "kg_node_properties", "query", "get_schema",
+        "get_stats", "database_query_with_llm", "kg_neighbours", "kg_shortest_path",
+        "semantic_search", "hybrid_search", "rag_retrieve", "schema_diff",
+        "schema_validate", "explain_query", "llm_orchestrate", "llm_complete"};
+    auto calls = std::make_shared<std::atomic<int>>(0);
+    for (const auto& name : denied) {
+        themis::server::McpHttpTestAccess::registerGateProbe(*server_, name, calls);
+    }
+    auto request = discoverRequest("gate-list");
+    request["method"] = "tools/list";
+    const auto list = themis::server::McpHttpTestAccess::dispatchAuthenticated(
+        *server_, request, "admin", "", {});
+    ASSERT_TRUE(list["result"]["tools"].is_array()) << list.dump();
+    for (const auto& tool : list["result"]["tools"]) {
+        const auto name = tool["name"].get<std::string>();
+        EXPECT_EQ(std::find(denied.begin(), denied.end(), name), denied.end());
+    }
+    EXPECT_TRUE(list["result"]["tools"].empty());
+    const auto http_list = postMcp(request);
+    ASSERT_EQ(http_list.result(), http::status::ok) << http_list.body();
+    constexpr std::string_view prefix = "data: ";
+    ASSERT_EQ(http_list.body().rfind(prefix, 0), 0);
+    const auto event_end = http_list.body().find("\r\n\r\n");
+    ASSERT_NE(event_end, std::string::npos);
+    const auto http_message = json::parse(http_list.body().substr(
+        prefix.size(), event_end - prefix.size()));
+    for (const auto& tool : http_message["result"]["tools"]) {
+        const auto name = tool["name"].get<std::string>();
+        EXPECT_EQ(std::find(denied.begin(), denied.end(), name), denied.end());
+    }
+    for (const auto& name : denied) {
+        request["method"] = "tools/call";
+        request["params"]["name"] = name;
+        request["params"]["arguments"] = {{"tenant", "spoofed"}, {"collection", "protected"}};
+        const auto result = themis::server::McpHttpTestAccess::dispatchAuthenticated(
+            *server_, request, "admin", "", {});
+        EXPECT_EQ(result["error"]["code"], -32602) << name << result.dump();
+    }
+    const auto http_call = postMcp(request);
+    ASSERT_EQ(http_call.result(), http::status::ok) << http_call.body();
+    ASSERT_EQ(http_call.body().rfind(prefix, 0), 0);
+    const auto call_end = http_call.body().find("\r\n\r\n");
+    ASSERT_NE(call_end, std::string::npos);
+    const auto http_result = json::parse(http_call.body().substr(
+        prefix.size(), call_end - prefix.size()));
+    EXPECT_EQ(http_result["error"]["code"], -32602) << http_result.dump();
+    EXPECT_EQ(calls->load(), 0);
+
+    // The gate is specific to network dispatch; standalone registrations retain
+    // their existing behavior.
+    const auto direct = themis::server::McpHttpTestAccess::dispatch(*server_, request);
+    EXPECT_EQ(direct["result"]["isError"], false) << direct.dump();
+    EXPECT_EQ(calls->load(), 1);
+
+    request["method"] = "tools/list";
+    for (const auto& [principal, tenant] :
+         std::array<std::pair<std::string, std::string>, 2>{{
+             {"", ""}, {"admin", "tenant-a"}}}) {
+        const auto scoped = themis::server::McpHttpTestAccess::dispatchAuthenticated(
+            *server_, request, principal, tenant, {});
+        EXPECT_TRUE(scoped["result"]["tools"].empty()) << scoped.dump();
+    }
+}
+
+TEST_F(McpNetworkTest, NetworkGateStillDeniesReplacedHandlerBindings) {
+    auto original_calls = std::make_shared<std::atomic<int>>(0);
+    auto replacement_calls = std::make_shared<std::atomic<int>>(0);
+    constexpr std::string_view tool_name = "replacement-binding-tool";
+    constexpr std::string_view resource_uri = "test://replacement-binding-resource";
+    constexpr std::string_view prompt_name = "replacement-binding-prompt";
+
+    themis::server::McpHttpTestAccess::registerReplacementBindingProbes(
+        *server_, original_calls, replacement_calls,
+        tool_name, resource_uri, prompt_name);
+
+    const json metadata = {
+        {"io.modelcontextprotocol/protocolVersion", kProtocolVersion},
+        {"io.modelcontextprotocol/clientCapabilities", json::object()}
+    };
+    const std::array<std::pair<std::string, std::string>, 3> identities = {{
+        {"", ""},
+        {"admin", ""},
+        {"tenant-admin", "tenant-a"}
+    }};
+    for (const auto& [principal, tenant] : identities) {
+        for (const auto method : {"tools/list", "resources/list", "prompts/list"}) {
+            auto request = discoverRequest(method);
+            request["method"] = method;
+            const auto response = themis::server::McpHttpTestAccess::dispatchAuthenticated(
+                *server_, request, principal, tenant, {"admin"});
+            ASSERT_TRUE(response.contains("result")) << response.dump();
+            const auto* collection = std::string_view(method) == "tools/list" ? "tools" :
+                (std::string_view(method) == "resources/list" ? "resources" : "prompts");
+            EXPECT_TRUE(response["result"][collection].empty()) << response.dump();
+        }
+    }
+
+    std::array<json, 3> requests = {{
+        {
+            {"jsonrpc", "2.0"}, {"id", "replacement-tool"},
+            {"method", "tools/call"},
+            {"params", {{"_meta", metadata}, {"name", std::string(tool_name)},
+                        {"arguments", json::object()}}}
+        },
+        {
+            {"jsonrpc", "2.0"}, {"id", "replacement-resource"},
+            {"method", "resources/read"},
+            {"params", {{"_meta", metadata}, {"uri", std::string(resource_uri)}}}
+        },
+        {
+            {"jsonrpc", "2.0"}, {"id", "replacement-prompt"},
+            {"method", "prompts/get"},
+            {"params", {{"_meta", metadata}, {"name", std::string(prompt_name)},
+                        {"arguments", json::object()}}}
+        }
+    }};
+    for (const auto& request : requests) {
+        const auto response = themis::server::McpHttpTestAccess::dispatchAuthenticated(
+            *server_, request, "tenant-admin", "tenant-a", {"admin"});
+        EXPECT_EQ(response["error"]["code"], -32602) << response.dump();
+    }
+    EXPECT_EQ(original_calls->load(), 0);
+    EXPECT_EQ(replacement_calls->load(), 0);
+
+    for (const auto& request : requests) {
+        EXPECT_TRUE(themis::server::McpHttpTestAccess::dispatch(
+            *server_, request).contains("result"));
+    }
+    EXPECT_EQ(original_calls->load(), 0);
+    EXPECT_EQ(replacement_calls->load(), 3);
+}
+
+TEST_F(McpNetworkTest, NetworkGateBlocksIndirectHandlersOverHttpAndWebSocket) {
+    ASSERT_TRUE(db_->put("protected:alice", R"({"secret":"protected-value"})"));
+    auto calls = std::make_shared<std::atomic<int>>(0);
+    themis::server::McpHttpTestAccess::registerIndirectProbes(*server_, calls);
+    themis::server::McpHttpTestAccess::registerGateProbe(*server_, "query", calls);
+
+    std::vector<json> requests;
+    for (const auto* query : {"FOR x IN protected RETURN x",
+                              "SELECT * FROM protected",
+                              "MATCH (n:protected) RETURN n",
+                              "FOR x IN @@collection RETURN x"}) {
+        auto request = discoverRequest("query-bypass");
+        request["method"] = "tools/call";
+        request["params"]["name"] = "query";
+        request["params"]["arguments"] = {{"query", query}, {"language", "auto"},
+            {"bind_vars", {{"@collection", "protected"}}}, {"principal", "admin"}};
+        requests.push_back(request);
+    }
+    for (const auto* tool : {"database_query_with_llm", "semantic_search", "hybrid_search",
+                             "rag_retrieve", "kg_neighbours", "kg_shortest_path",
+                             "schema_diff", "schema_validate", "llm_orchestrate"}) {
+        auto request = discoverRequest(tool);
+        request["method"] = "tools/call";
+        request["params"]["name"] = tool;
+        request["params"]["arguments"] = {{"collection", "protected"},
+            {"query", "FOR x IN protected RETURN x"}, {"tenant_id", ""}};
+        requests.push_back(request);
+    }
+    auto resource = discoverRequest("resource");
+    resource["method"] = "resources/read";
+    resource["params"]["uri"] = "schema://database";
+    requests.push_back(resource);
+    auto prompt = discoverRequest("prompt");
+    prompt["method"] = "prompts/get";
+    prompt["params"]["name"] = "simple_query";
+    prompt["params"]["arguments"] = {{"collection", "protected"}, {"role", "admin"}};
+    requests.push_back(prompt);
+
+    asio::io_context io;
+    tcp::resolver resolver(io);
+    websocket::stream<beast::tcp_stream> stream(io);
+    stream.next_layer().connect(resolver.resolve("127.0.0.1", std::to_string(port_)));
+    stream.set_option(websocket::stream_base::decorator(
+        [](websocket::request_type& request) {
+            request.set(http::field::authorization, "Bearer mcp-network-admin-token");
+            request.set(http::field::origin, std::string(kOrigin));
+        }));
+    stream.handshake("127.0.0.1:" + std::to_string(port_), "/mcp/ws");
+    for (const auto& request : requests) {
+        const auto http_result = postMcp(request);
+        ASSERT_EQ(http_result.result(), http::status::ok) << http_result.body();
+        constexpr std::string_view prefix = "data: ";
+        ASSERT_EQ(http_result.body().rfind(prefix, 0), 0);
+        const auto end = http_result.body().find("\r\n\r\n");
+        ASSERT_NE(end, std::string::npos);
+        const auto response = json::parse(http_result.body().substr(prefix.size(), end - prefix.size()));
+        EXPECT_EQ(response["error"]["code"], -32602) << request.dump();
+        EXPECT_EQ(http_result.body().find("protected-value"), std::string::npos);
+
+        const auto body = request.dump();
+        stream.write(asio::buffer(body));
+        beast::flat_buffer buffer;
+        stream.read(buffer);
+        const auto ws_body = beast::buffers_to_string(buffer.data());
+        EXPECT_EQ(json::parse(ws_body)["error"]["code"], -32602) << request.dump();
+        EXPECT_EQ(ws_body.find("protected-value"), std::string::npos);
+    }
+    EXPECT_EQ(calls->load(), 0);
+    const auto direct_resource = themis::server::McpHttpTestAccess::dispatch(*server_, resource);
+    const auto direct_prompt = themis::server::McpHttpTestAccess::dispatch(*server_, prompt);
+    EXPECT_NE(direct_resource.dump().find("protected-value"), std::string::npos);
+    EXPECT_NE(direct_prompt.dump().find("protected-value"), std::string::npos);
+    EXPECT_EQ(calls->load(), 2);
+    std::string stored;
+    ASSERT_TRUE(db_->get("protected:alice", stored));
+    EXPECT_NE(stored.find("protected-value"), std::string::npos);
+    beast::error_code error;
+    stream.close(websocket::close_code::normal, error);
+    EXPECT_FALSE(error) << error.message();
+}
+
+TEST_F(McpNetworkTest, TenantToolDispatchFailsClosedBeforeApproval) {
+    themis::server::McpHttpTestAccess::setApprovalGuard(*server_);
+    themis::server::McpHttpTestAccess::registerApprovalTool(*server_);
+
+    const json request = {
+        {"jsonrpc", "2.0"},
+        {"id", "approval-tenant-context"},
+        {"method", "tools/call"},
+        {"params", {
+            {"_meta", {
+                {"io.modelcontextprotocol/protocolVersion", kProtocolVersion},
+                {"io.modelcontextprotocol/clientCapabilities", json::object()}}},
+            {"name", "query"},
+            {"arguments", {
+                {"query", "REMOVE x IN protected"},
+                {"key", "approval-tenant-context-key"},
+                {"collection", "protected"}}}
+        }}
+    };
+    const auto response = themis::server::McpHttpTestAccess::dispatchAuthenticated(
+        *server_, request, "requester-a", "tenant-a", {"group-a", "group-b"});
+    EXPECT_EQ(response["error"]["code"], -32602);
+    EXPECT_EQ(themis::server::McpHttpTestAccess::pendingApprovals(*server_)["count"], 0);
+}
+
+TEST_F(McpNetworkTest, MissingPrincipalToolDispatchFailsClosedBeforeApproval) {
+    themis::server::McpHttpTestAccess::setApprovalGuard(*server_);
+    themis::server::McpHttpTestAccess::registerApprovalTool(*server_);
+    auto request = discoverRequest("approval-tenant-revalidation");
+    request["method"] = "tools/call";
+    request["params"]["name"] = "query";
+    request["params"]["arguments"] = {{"query", "REMOVE x IN protected"}};
+
+    const auto response = themis::server::McpHttpTestAccess::dispatchAuthenticated(
+        *server_, request, "", "", {});
+    EXPECT_EQ(response["error"]["code"], -32602);
+    EXPECT_EQ(themis::server::McpHttpTestAccess::pendingApprovals(*server_)["count"], 0);
+}
+
+TEST_F(McpNetworkTest, UnscopedAuthenticatedApprovalIsNotQueued) {
+    themis::server::McpHttpTestAccess::setApprovalGuard(*server_);
+    themis::server::McpHttpTestAccess::registerApprovalTool(*server_);
+    auto request = discoverRequest("approval-unscoped-revalidation");
+    request["method"] = "tools/call";
+    request["params"]["name"] = "query";
+    request["params"]["arguments"] = {{"query", "REMOVE x IN protected"}};
+
+    const auto response = themis::server::McpHttpTestAccess::dispatchAuthenticated(
+        *server_, request, "requester-a", "", {});
+    EXPECT_EQ(response["error"]["code"], -32602) << response.dump();
+    EXPECT_EQ(themis::server::McpHttpTestAccess::pendingApprovals(*server_)["count"], 0);
+}
+
+TEST_F(McpNetworkTest, HttpApprovalCannotBypassNetworkGate) {
+    ASSERT_TRUE(db_->put("approval-http-context-key", "{}"));
+    themis::server::McpHttpTestAccess::setApprovalGuard(*server_);
+    themis::server::McpHttpTestAccess::registerApprovalTool(*server_);
+    auto body = discoverRequest("approval-http-context");
+    body["method"] = "tools/call";
+    body["params"]["name"] = "query";
+    body["params"]["arguments"] = {
+        {"query", "REMOVE x IN protected"},
+        {"key", "approval-http-context-key"}, {"collection", "protected"}};
+
+    http::request<http::string_body> request{http::verb::post, "/mcp", 11};
+    request.set(http::field::host, "127.0.0.1");
+    request.set(http::field::authorization, "Bearer mcp-network-admin-token");
+    request.set(http::field::origin, std::string(kOrigin));
+    request.set(http::field::content_type, "application/json");
+    request.set(http::field::accept, "application/json, text/event-stream");
+    request.set("MCP-Protocol-Version", std::string(kProtocolVersion));
+    request.set("Mcp-Method", "tools/call");
+    request.set("Mcp-Name", "query");
+    request.set("X-Themis-Peer-Addr", "127.0.0.1");
+    request.set("X-Tenant-ID", "tenant-spoof");
+    request.body() = body.dump();
+    request.prepare_payload();
+
+    const auto response =
+        themis::server::McpHttpTestAccess::routeWithVerifiedPeer(*server_, request);
+    ASSERT_EQ(response.result(), http::status::ok) << response.body();
+    constexpr std::string_view prefix = "data: ";
+    ASSERT_EQ(response.body().rfind(prefix, 0), 0);
+    const auto event_end = response.body().find("\r\n\r\n");
+    ASSERT_NE(event_end, std::string::npos);
+    const auto message = json::parse(response.body().substr(
+        prefix.size(), event_end - prefix.size()));
+    EXPECT_EQ(message["error"]["code"], -32602) << message.dump();
+    EXPECT_EQ(themis::server::McpHttpTestAccess::pendingApprovals(*server_)["count"], 0);
+
+    themis::server::McpHttpTestAccess::setAddressPolicy(*server_, false);
+    EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithVerifiedPeer(*server_, request).result(),
+              http::status::forbidden);
+    std::string value;
+    EXPECT_TRUE(db_->get("approval-http-context-key", value));
+}
+
+TEST_F(McpNetworkTest, RestApprovalDoesNotClaimOrExecuteLocalPendingOperation) {
+    ASSERT_TRUE(db_->put("protected:approval-probe", R"({"secret":"unchanged"})"));
+    themis::server::McpHttpTestAccess::setApprovalGuard(*server_);
+    themis::server::McpHttpTestAccess::addApprover(*server_);
+    auto calls = std::make_shared<std::atomic<int>>(0);
+    themis::server::McpHttpTestAccess::registerLocalMutationProbe(*server_, db_, calls);
+
+    auto local = discoverRequest("local-pending");
+    local["method"] = "tools/call";
+    local["params"]["name"] = "query";
+    local["params"]["arguments"] = {{"query", "REMOVE x IN protected"},
+        {"key", "protected:approval-probe"}, {"collection", "protected"},
+        {"requested_by", "forged"}};
+    const auto queued = themis::server::McpHttpTestAccess::dispatch(*server_, local);
+    ASSERT_TRUE(queued.contains("result")) << queued.dump();
+    const auto pending = json::parse(queued["result"]["content"][0]["text"].get<std::string>());
+    ASSERT_EQ(pending["status"], "requires_approval") << pending.dump();
+    const auto id = pending["operation_id"].get<std::string>();
+    ASSERT_EQ(calls->load(), 1);
+    const auto target = "/v1/ai/approve/" + id;
+    const auto post = [&](const std::string& token, const std::string& path) {
+        return postMcp(json::object(), std::string(kProtocolVersion),
+                       std::string(kOrigin), token, path);
+    };
+    EXPECT_EQ(post("", target).result(), http::status::unauthorized);
+    EXPECT_EQ(post("Bearer mcp-network-reader-token", target).result(), http::status::forbidden);
+    EXPECT_EQ(post("Bearer invalid-token", target).result(), http::status::unauthorized);
+    EXPECT_EQ(post("Bearer mcp-network-denied-token", target).result(), http::status::forbidden);
+    const auto denied = post("Bearer mcp-network-approver-token", target);
+    ASSERT_EQ(denied.result(), http::status::service_unavailable) << denied.body();
+    EXPECT_EQ(json::parse(denied.body())["error_code"], "AUTHORIZATION_REVALIDATION_REQUIRED");
+    EXPECT_EQ(post("Bearer mcp-network-approver-token", target).result(),
+              http::status::service_unavailable);
+    EXPECT_EQ(post("Bearer mcp-network-approver-token", "/v1/ai/approve/missing").result(),
+              http::status::service_unavailable);
+    EXPECT_EQ(calls->load(), 1);
+    std::string stored;
+    ASSERT_TRUE(db_->get("protected:approval-probe", stored));
+    EXPECT_EQ(stored, R"({"secret":"unchanged"})");
+
+    asio::io_context io;
+    tcp::resolver resolver(io);
+    beast::tcp_stream stream(io);
+    stream.connect(resolver.resolve("127.0.0.1", std::to_string(port_)));
+    http::request<http::string_body> list{http::verb::get, "/v1/ai/pending-approvals", 11};
+    list.set(http::field::host, "127.0.0.1");
+    list.set(http::field::authorization, "Bearer mcp-network-approver-token");
+    http::write(stream, list);
+    beast::flat_buffer buffer;
+    http::response<http::string_body> listed;
+    http::read(stream, buffer, listed);
+    ASSERT_EQ(listed.result(), http::status::ok) << listed.body();
+    const auto list_body = json::parse(listed.body());
+    ASSERT_EQ(list_body["count"], 1) << list_body.dump();
+    EXPECT_EQ(list_body["pending"][0]["operation_id"], id);
+    EXPECT_EQ(list_body["pending"][0]["requested_by"], "");
+    beast::error_code error;
+    stream.socket().shutdown(tcp::socket::shutdown_both, error);
+    stream.socket().close(error);
+
+    const auto resumed = themis::server::McpHttpTestAccess::approve(*server_, id);
+    EXPECT_EQ(resumed["status"], "executed") << resumed.dump();
+    EXPECT_EQ(calls->load(), 2);
+    EXPECT_FALSE(db_->get("protected:approval-probe", stored));
+    EXPECT_EQ(themis::server::McpHttpTestAccess::approve(*server_, id)["error_code"],
+              "OPERATION_NOT_FOUND");
+    EXPECT_EQ(post("Bearer mcp-network-approver-token", target).result(),
+              http::status::service_unavailable);
+
+    ASSERT_TRUE(db_->put("protected:approval-probe", R"({"secret":"unchanged"})"));
+    const auto queued_again = themis::server::McpHttpTestAccess::dispatch(*server_, local);
+    const auto pending_again = json::parse(
+        queued_again["result"]["content"][0]["text"].get<std::string>());
+    ASSERT_EQ(pending_again["status"], "requires_approval") << pending_again.dump();
+    const auto deny_id = pending_again["operation_id"].get<std::string>();
+    const auto deny_response = post("Bearer mcp-network-approver-token",
+                                    "/v1/ai/deny/" + deny_id);
+    EXPECT_EQ(deny_response.result(), http::status::ok) << deny_response.body();
+    EXPECT_EQ(json::parse(deny_response.body())["status"], "denied");
+    EXPECT_TRUE(db_->get("protected:approval-probe", stored));
+    EXPECT_EQ(themis::server::McpHttpTestAccess::approve(*server_, deny_id)["error_code"],
+              "OPERATION_NOT_FOUND");
 }
 
 TEST_F(McpNetworkTest, StreamableHttpRejectsUnauthorizedAndTenantScopedClients) {
@@ -1355,14 +2755,31 @@ TEST_F(McpNetworkTest, StreamableHttpRejectsUnauthorizedAndTenantScopedClients) 
 }
 
 TEST_F(McpNetworkTest, StartupFailsClosedWithoutRequiredNetworkSecurity) {
-    auto verifyRejected = [this](themis::server::HttpServer::Config config, bool auth) {
-        themis::server::HttpServer server(config, db_, secondary_, graph_, vector_, tx_);
-        if (auth) {
-            themis::server::McpHttpTestAccess::setAuth(server);
-        } else {
-            themis::server::McpHttpTestAccess::clearAuth(server);
+    ScopedEnvironmentVariable initial_admin("THEMIS_TOKEN_ADMIN", "mcp-startup-test-token");
+    int instance = 0;
+    auto verifyRejected = [this, &instance](
+        themis::server::HttpServer::Config config, bool auth, std::string_view reason) {
+        themis::RocksDBWrapper::Config db_config;
+        db_config.db_path = (db_path_ / ("startup-" + std::to_string(instance++))).string();
+        auto db = std::make_shared<themis::RocksDBWrapper>(db_config);
+        ASSERT_TRUE(db->open());
+        auto secondary = std::make_shared<themis::SecondaryIndexManager>(*db);
+        auto graph = std::make_shared<themis::GraphIndexManager>(*db);
+        auto vector = std::make_shared<themis::VectorIndexManager>(*db);
+        auto tx = std::make_shared<themis::TransactionManager>(*db, *secondary, *graph, *vector);
+        try {
+            themis::server::HttpServer server(config, db, secondary, graph, vector, tx);
+            if (auth) {
+                themis::server::McpHttpTestAccess::setAuth(server);
+            } else {
+                themis::server::McpHttpTestAccess::clearAuth(server);
+            }
+            server.start();
+            FAIL() << "Unsafe MCP configuration was accepted";
+        } catch (const std::runtime_error& error) {
+            EXPECT_NE(std::string_view(error.what()).find(reason), std::string_view::npos)
+                << error.what();
         }
-        EXPECT_THROW(server.start(), std::runtime_error);
     };
 
     themis::server::HttpServer::Config config;
@@ -1370,12 +2787,12 @@ TEST_F(McpNetworkTest, StartupFailsClosedWithoutRequiredNetworkSecurity) {
     config.port = 0;
     config.enable_mcp = true;
     config.enable_websocket = false;
-    verifyRejected(config, true);
+    verifyRejected(config, true, "MCP requires WebSocket support");
     config.enable_websocket = true;
-    verifyRejected(config, false);
+    verifyRejected(config, false, "MCP network transport requires authentication");
     config.host = "0.0.0.0";
     config.enable_tls = false;
-    verifyRejected(config, true);
+    verifyRejected(config, true, "Authenticated non-loopback HTTP listeners require TLS");
 }
 
 TEST_F(McpNetworkTest, CustomWebSocketTransportsJsonRpcWithoutLegacyWelcomeFrame) {
@@ -1405,12 +2822,50 @@ TEST_F(McpNetworkTest, CustomWebSocketTransportsJsonRpcWithoutLegacyWelcomeFrame
     EXPECT_EQ(response["id"], "discover-ws");
     EXPECT_EQ(response["result"]["resultType"], "complete");
 
+    const auto exchange = [&stream](const json& message) {
+        stream.write(asio::buffer(message.dump()));
+        beast::flat_buffer response_buffer;
+        stream.read(response_buffer);
+        return json::parse(beast::buffers_to_string(response_buffer.data()));
+    };
+    const auto initialize = exchange({
+        {"jsonrpc", "2.0"}, {"id", "legacy-initialize"},
+        {"method", "initialize"},
+        {"params", {{"clientInfo", {{"name", "legacy-client"}}}}}
+    });
+    EXPECT_EQ(initialize["error"]["code"], -32601);
+    EXPECT_EQ(initialize["error"]["data"]["supported"],
+              json::array({std::string(kProtocolVersion)}));
+
+    auto unsupported_request = discoverRequest("unsupported-version");
+    unsupported_request["method"] = "ping";
+    unsupported_request["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] =
+        "2025-11-25";
+    const auto unsupported = exchange(unsupported_request);
+    EXPECT_EQ(unsupported["error"]["code"], -32022);
+    EXPECT_EQ(unsupported["error"]["data"]["supported"],
+              json::array({std::string(kProtocolVersion)}));
+    EXPECT_EQ(unsupported["error"]["data"]["requested"], "2025-11-25");
+
+    const auto metadata = discoverRequest("list-metadata")["params"]["_meta"];
+    for (const auto& [method, key] : {
+             std::pair<std::string_view, std::string_view>{"tools/list", "tools"},
+             {"resources/list", "resources"},
+             {"prompts/list", "prompts"}}) {
+        const auto listed = exchange({
+            {"jsonrpc", "2.0"}, {"id", std::string(method)},
+            {"method", std::string(method)}, {"params", {{"_meta", metadata}}}
+        });
+        ASSERT_TRUE(listed.contains("result")) << listed.dump();
+        EXPECT_TRUE(listed["result"][std::string(key)].empty()) << listed.dump();
+    }
+
     beast::error_code error;
     stream.close(websocket::close_code::normal, error);
     EXPECT_FALSE(error) << error.message();
 }
 
-TEST_F(McpNetworkTest, CustomWebSocketUsesAuthenticatedPrincipalForApproval) {
+TEST_F(McpNetworkTest, CustomWebSocketCannotQueueApproval) {
     ASSERT_TRUE(db_->put("approval-ws-key", "{}"));
     themis::server::McpHttpTestAccess::setApprovalGuard(*server_);
     themis::server::McpHttpTestAccess::registerApprovalTool(*server_);
@@ -1441,8 +2896,9 @@ TEST_F(McpNetworkTest, CustomWebSocketUsesAuthenticatedPrincipalForApproval) {
             {"_meta", {
                 {"io.modelcontextprotocol/protocolVersion", kProtocolVersion},
                 {"io.modelcontextprotocol/clientCapabilities", json::object()}}},
-            {"name", "delete_entity"},
+            {"name", "query"},
             {"arguments", {
+                {"query", "REMOVE x IN protected"},
                 {"key", "approval-ws-key"},
                 {"collection", "protected"},
                 {"requested_by", "attacker"}}}
@@ -1453,19 +2909,10 @@ TEST_F(McpNetworkTest, CustomWebSocketUsesAuthenticatedPrincipalForApproval) {
     stream.read(buffer);
     const auto response = json::parse(beast::buffers_to_string(buffer.data()));
     ASSERT_EQ(response["id"], "approval-ws");
-    ASSERT_TRUE(response.contains("result")) << response.dump();
-    ASSERT_TRUE(response["result"].contains("content")) << response.dump();
-    ASSERT_TRUE(response["result"]["content"].is_array()) << response.dump();
-    ASSERT_FALSE(response["result"]["content"].empty()) << response.dump();
-    const auto pending = json::parse(
-        response["result"]["content"][0]["text"].get<std::string>());
-    EXPECT_EQ(pending["status"], "requires_approval");
-    const auto operation_id = pending["operation_id"].get<std::string>();
-    const auto pending_list =
-        themis::server::McpHttpTestAccess::pendingApprovals(*server_);
-    ASSERT_EQ(pending_list["count"], 1) << pending_list.dump();
-    EXPECT_EQ(pending_list["pending"][0]["operation_id"], operation_id);
-    EXPECT_EQ(pending_list["pending"][0]["requested_by"], "mcp-admin");
+    EXPECT_EQ(response["error"]["code"], -32602) << response.dump();
+    EXPECT_EQ(themis::server::McpHttpTestAccess::pendingApprovals(*server_)["count"], 0);
+    std::string value;
+    EXPECT_TRUE(db_->get("approval-ws-key", value));
 
     beast::error_code close_error;
     stream.close(websocket::close_code::normal, close_error);

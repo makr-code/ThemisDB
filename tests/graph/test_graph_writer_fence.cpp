@@ -1,6 +1,7 @@
 #include "index/graph_index.h"
 #include "index/property_graph.h"
 #include "storage/base_entity.h"
+#include "storage/key_schema.h"
 #include "storage/rocksdb_wrapper.h"
 
 #include <gtest/gtest.h>
@@ -243,6 +244,30 @@ TEST_F(GraphWriterFenceTest, KnownLimitationRawMutableHandleCanWriteGraphPrefix)
         rocksdb::WriteOptions{}, "edge:raw:escape", rocksdb::Slice("value"));
     ASSERT_TRUE(status.ok()) << status.ToString();
     EXPECT_TRUE(db_->get("edge:raw:escape"));
+}
+
+TEST_F(GraphWriterFenceTest, NodePropertiesDistinguishesMissingUnavailableAndDecodeFailure) {
+    using Status = themis::GraphIndexManager::NodePropertiesStatus;
+    EXPECT_EQ(graph_->getNodeProperties("missing").status, Status::NotFound);
+    EXPECT_EQ(graph_->getNodeProperties("bad:id").status, Status::InvalidInput);
+
+    // Inject persisted bytes directly: normal graph writers reject raw node writes.
+    auto* raw = db_->getRawDB();
+    ASSERT_NE(raw, nullptr);
+    const auto key = themis::KeySchema::makeGraphNodeKey("vertex");
+    ASSERT_TRUE(raw->Put(rocksdb::WriteOptions{}, key, R"({"name":"Ada"})").ok());
+    auto found = graph_->getNodeProperties("vertex");
+    ASSERT_EQ(found.status, Status::Found);
+    EXPECT_EQ(found.properties.getFieldAsString("name"), "Ada");
+
+    ASSERT_TRUE(raw->Put(rocksdb::WriteOptions{}, key, "").ok());
+    EXPECT_EQ(graph_->getNodeProperties("vertex").status, Status::Found);
+    ASSERT_TRUE(raw->Put(rocksdb::WriteOptions{}, key, R"({"broken":)").ok());
+    EXPECT_EQ(graph_->getNodeProperties("vertex").status, Status::DeserializationError);
+
+    db_->close();
+    EXPECT_EQ(graph_->getNodeProperties("missing").status, Status::DatabaseUnavailable);
+    EXPECT_EQ(graph_->getNodeProperties("vertex").status, Status::DatabaseUnavailable);
 }
 
 } // namespace

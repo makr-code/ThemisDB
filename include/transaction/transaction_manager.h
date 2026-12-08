@@ -24,6 +24,9 @@
 #include <thread>
 #include <condition_variable>
 #include <deque>
+#include <functional>
+#include <type_traits>
+#include <utility>
 #include "storage/rocksdb_wrapper.h"
 #include "storage/history_manager.h"
 #include "transaction/lock_manager.h"
@@ -237,43 +240,58 @@ public:
         // Relational
         /**
          * @brief Stores an entity and advances its shared OCC version atomically.
-         * @param table Entity table name.
-         * @param entity Entity to store; its primary key must be non-empty.
+         * @param table Non-empty entity table name without ':'.
+         * @param entity Entity to store; its primary key must be non-empty and
+         *               must not contain ':'.
          * @return OK after the entity, indexes, history and version marker are
          *         staged; an error if validation, storage, history or indexing
-         *         fails. A failure after staging aborts the transaction.
+         *         fails. A malformed relational preimage detected before staging
+         *         leaves earlier writes intact. A failure after staging aborts
+         *         the transaction.
+         * @note Under read-committed isolation, the index update rechecks the
+         *       preimage; a later failure can abort the entire transaction.
+         * @note A non-empty transaction tenant ID must not contain ':'.
          */
         Status putEntity(std::string_view table, const BaseEntity& entity);
         /**
          * @brief Deletes an entity and retains a monotonic OCC tombstone.
-         * @param table Entity table name.
-         * @param pk Non-empty entity primary key.
+         * @param table Non-empty entity table name without ':'.
+         * @param pk Non-empty entity primary key without ':'.
          * @return OK after the entity, indexes, history and version marker are
          *         staged; an error if storage, history or indexing fails. A
-         *         failure after staging aborts the transaction.
+         *         malformed relational preimage detected before staging leaves
+         *         earlier writes intact. A failure after staging aborts the
+         *         transaction.
+         * @note Under read-committed isolation, the index update rechecks the
+         *       preimage; a later failure can abort the entire transaction.
+         * @note A non-empty transaction tenant ID must not contain ':'.
          */
         Status eraseEntity(std::string_view table, std::string_view pk);
 
         /**
-         * @brief Read Entity Json.
-         * @param[in] table Input parameter.
-         * @param[in] pk Input parameter.
-         * @return Return value.
+         * @brief Reads an entity as JSON from this transaction.
+         * @param[in] table Non-empty table name without ':'.
+         * @param[in] pk Non-empty primary key without ':'.
+         * @return JSON when found; nullopt for invalid keys, an inactive
+         *         transaction, a missing entity, or a storage read failure.
+         * @note A non-empty transaction tenant ID must not contain ':'.
          */
         std::optional<std::string> readEntityJson(std::string_view table,
                               std::string_view pk);
 
         // Graph
         /**
-         * @brief Add Edge.
-         * @param[in] edgeEntity Input parameter.
-         * @return Return value.
+         * @brief Rejects a graph edge add before staging.
+         * @param[in] edgeEntity Edge to add; not retained.
+         * @return Error because graph writes require a graph-manager-owned
+         *         transaction. Prior staged writes remain unchanged.
          */
         Status addEdge(const BaseEntity& edgeEntity);
         /**
-         * @brief Delete Edge.
-         * @param[in] edgeId Input parameter.
-         * @return Return value.
+         * @brief Rejects a graph edge delete before staging.
+         * @param[in] edgeId Edge identifier; not retained.
+         * @return Error because graph writes require a graph-manager-owned
+         *         transaction. Prior staged writes remain unchanged.
          */
         Status deleteEdge(std::string_view edgeId);
         
@@ -303,6 +321,32 @@ public:
          */
         Status commit();
         /**
+         * @brief Commit while holding the lease returned by an authorization callback.
+         * @param acquire Callable returning an optional, move-constructible RAII lease.
+         * @return The terminal outcome; rejection or an exception triggers rollback,
+         *         which is reported as such only when storage confirms it.
+         * @note Runs under the operation mutex. The callback and lease destructor must
+         *       not reenter this transaction or manager, and their locks must follow
+         *       the application's global lock order. No timeout is imposed on acquisition.
+         *       Managed handles use manager recovery publication and accounting.
+         *       An already-confirmed commit returns an error with outcome Committed:
+         *       this call did not acquire a lease, even if an earlier call did.
+         */
+        template <typename Acquire>
+        [[nodiscard]] Status commitWithFence(Acquire&& acquire) {
+            if (owner_lifetime_) {
+                auto owner_call = owner_lifetime_->acquireCall();
+                if (auto* owner = owner_call.get()) {
+                    return owner->commitTransactionWithFence(id_, acquire);
+                }
+                auto status = Status::Error(
+                    "commit: owning TransactionManager is no longer active");
+                status.finalization_outcome = FinalizationOutcome::LostDecision;
+                return status;
+            }
+            return commitWithFenceOwned(acquire);
+        }
+        /**
          * @brief Roll back this transaction.
          * @note The compatibility API discards the outcome. Use
          *       rollbackOutcome() when cleanup confirmation matters.
@@ -319,22 +363,25 @@ public:
 
         /**
          * @brief Reads an entity's shared OCC version from this transaction snapshot.
-         * @param table Entity table name.
-         * @param pk Entity primary key.
+         * @param table Non-empty entity table name without ':'.
+         * @param pk Non-empty entity primary key without ':'.
          * @return The live or tombstone version, or zero when neither entity nor
          *         marker exists. Returns nullopt on read/decode failure or when
          *         a legacy entity exists without a version marker; callers must
-         *         not treat nullopt as a create version.
+         *         not treat nullopt as a create version. Invalid key components
+         *         and tenant IDs containing ':' also return nullopt.
          */
         [[nodiscard]] std::optional<uint64_t> getEntityVersion(
             std::string_view table, std::string_view pk);
 
         /**
          * @brief Stores an entity only when its shared live/tombstone version matches.
-         * @param table Entity table name.
-         * @param entity Entity to store; its primary key must be non-empty.
+         * @param table Non-empty entity table name without ':'.
+         * @param entity Entity to store; its primary key must be non-empty and
+         *               must not contain ':'.
          * @param expected_version Version previously observed in this transaction.
          * @return OK after atomically advancing the version; an error for stale
+         *         invalid key components, tenant IDs containing ':', stale
          *         versions, unversioned legacy entities, malformed markers,
          *         overflow, or storage/index failures. A failure after staging
          *         aborts the transaction.
@@ -345,11 +392,12 @@ public:
 
         /**
          * @brief Deletes an entity only when its shared version matches.
-         * @param table Entity table name.
-         * @param pk Non-empty entity primary key.
+         * @param table Non-empty entity table name without ':'.
+         * @param pk Non-empty entity primary key without ':'.
          * @param expected_version Version previously observed in this transaction.
          * @return OK after storing a higher tombstone version; an error for
-         *         stale versions, missing/unversioned entities, malformed
+         *         invalid key components, tenant IDs containing ':', stale
+         *         versions, missing/unversioned entities, malformed
          *         markers, overflow, or storage/index failures. A failure after
          *         staging aborts the transaction.
          */
@@ -444,20 +492,22 @@ public:
 
         /**
          * @brief Stores entities through the same versioned path as putEntity.
-         * @param table Entity table name.
-         * @param entities Entities with non-empty primary keys.
+         * @param table Non-empty entity table name without ':' for a non-empty batch.
+         * @param entities Entities with non-empty primary keys without ':'.
          * @return OK when all entities are staged; an error on the first failure.
          *         A partially staged batch is rolled back with its transaction.
+         * @note A non-empty transaction tenant ID must not contain ':'.
          */
         Status bulkPutEntities(std::string_view table,
                                const std::vector<BaseEntity>& entities);
 
         /**
          * @brief Deletes entities through the same tombstone path as eraseEntity.
-         * @param table Entity table name.
-         * @param pks Non-empty entity primary keys.
+         * @param table Non-empty entity table name without ':' for a non-empty batch.
+         * @param pks Non-empty entity primary keys without ':'.
          * @return OK when all deletions are staged; an error on the first failure.
          *         A partially staged batch is rolled back with its transaction.
+         * @note A non-empty transaction tenant ID must not contain ':'.
          */
         Status bulkEraseEntities(std::string_view table,
                                  const std::vector<std::string>& pks);
@@ -599,6 +649,54 @@ public:
         void assertMovable() const;
         Status commitOwned();
         RollbackOutcome rollbackOwned();
+        void reportFenceAcquisitionFailure() const noexcept;
+        void reportFenceRollbackFailure() const noexcept;
+        template <typename Acquire>
+        Status commitWithFenceOwned(Acquire& acquire) {
+            std::lock_guard<std::recursive_mutex> lock(operation_mutex_);
+            // A decided transaction needs only the existing finalization/recovery
+            // path; revocation cannot undo a confirmed commit.
+            if (finished_.load(std::memory_order_acquire)) {
+                auto status = commitOwned();
+                if (status.finalization_outcome == FinalizationOutcome::Committed) {
+                    status.ok = false;
+                    status.message =
+                        "commit: storage already committed; this call did not acquire an authorization fence";
+                }
+                return status;
+            }
+            using Lease = std::decay_t<std::invoke_result_t<Acquire&>>;
+            bool acquisition_failed = false;
+            auto lease = [&]() -> Lease {
+                try {
+                    return acquire();
+                } catch (...) {
+                    acquisition_failed = true;
+                    reportFenceAcquisitionFailure();
+                    return {};
+                }
+            }();
+            if (lease) {
+                return commitOwned();
+            }
+            auto outcome = RollbackOutcome::CleanupFailedOrUnknown;
+            try {
+                outcome = rollbackOwned();
+            } catch (...) {
+                reportFenceRollbackFailure();
+            }
+            auto status = Status::Error(acquisition_failed
+                ? (outcome == RollbackOutcome::RolledBack
+                    ? "commit: authorization fence acquisition failed with an exception; rollback confirmed"
+                    : "commit: authorization fence acquisition failed with an exception; rollback cleanup unconfirmed")
+                : (outcome == RollbackOutcome::RolledBack
+                    ? "commit: authorization revalidation failed; rollback confirmed"
+                    : "commit: authorization revalidation failed; rollback cleanup unconfirmed"));
+            status.finalization_outcome = outcome == RollbackOutcome::RolledBack
+                ? FinalizationOutcome::RolledBack
+                : FinalizationOutcome::CleanupFailedOrUnknown;
+            return status;
+        }
 
         std::vector<SavepointEntry> savepoints_; ///< named and anonymous savepoints in stack order
 
@@ -607,6 +705,7 @@ public:
         bool read_only_{false};
 
         std::string tenant_id_;
+        uint64_t ddl_generation_snapshot_{0};
 
         std::string makeNamespacedTable(std::string_view table) const {
             if (tenant_id_.empty()) {
@@ -643,6 +742,28 @@ public:
      * @return Return value.
      */
     Status commitTransaction(TransactionId id);
+    /**
+     * @brief Commit a managed transaction with an optional RAII authorization lease.
+     * @param id Managed transaction ID.
+     * @param acquire Callable returning an optional, move-constructible lease.
+     * @return Storage and recovery outcome; rejection rolls back only if confirmed.
+     * @note Acquisition and storage finalization are serialized by the transaction
+     *       operation mutex; the lease lives through storage finalization. A decided
+     *       retry does not acquire a lease or repeat storage finalization. An
+     *       already-confirmed commit returns an error with outcome Committed:
+     *       no lease was acquired for this call, regardless of the winning path.
+     *       Recovery publication and accounting still run. After
+     *       rejected rollback with pending recovery publication retry rollback, not
+     *       commit. The callback and lease destructor must not reenter this manager
+     *       or transaction; caller locks must respect the global lock order.
+     *       Acquisition exceptions reject the commit; no acquisition timeout is set.
+     */
+    template <typename Acquire>
+    [[nodiscard]] Status commitTransactionWithFence(TransactionId id, Acquire&& acquire) {
+        return commitTransactionImpl(id, [&acquire](Transaction& txn) {
+            return txn.commitWithFenceOwned(acquire);
+        });
+    }
     /**
      * @brief Rollback Transaction.
      * @param[in] id Input parameter.
@@ -1049,6 +1170,8 @@ private:
     std::unique_ptr<transaction::CrashRecoveryManager> crash_recovery_mgr_;
 
     // Session management
+    Status commitTransactionImpl(
+        TransactionId id, const std::function<Status(Transaction&)>& finalize);
     mutable std::mutex sessions_mutex_;
     std::unordered_map<TransactionId, std::shared_ptr<Transaction>> active_transactions_;
     std::unordered_map<TransactionId, std::shared_ptr<Transaction>> completed_transactions_;

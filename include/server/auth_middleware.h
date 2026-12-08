@@ -25,6 +25,7 @@
 #include <mutex>
 #include <memory>
 #include <chrono>
+#include <utility>
 
 namespace themis {
 namespace auth {
@@ -75,8 +76,13 @@ public:
          */
         std::string reason;
         Failure failure = Failure::None;
+        /**
+         * @brief Opaque credential revision for supported providers.
+         * @note Empty on denial and for unsupported providers. Do not log or persist.
+         */
+        std::string credential_revision_handle;
         static AuthResult OK(std::string_view uid, std::string_view tid = "", std::vector<std::string> grps = {}) { 
-            return {true, std::string(uid), std::string(tid), std::move(grps), ""}; 
+            return {true, std::string(uid), std::string(tid), std::move(grps), "", Failure::None, {}};
         }
         /**
          * @brief Denied.
@@ -85,14 +91,14 @@ public:
          * @details Calls: std::move().
          */
         static AuthResult Denied(std::string msg) {
-            return {false, "", "", {}, std::move(msg), Failure::PermissionDenied};
+            return {false, "", "", {}, std::move(msg), Failure::PermissionDenied, {}};
         }
         /**
          * @brief Reject invalid credentials without exposing validator details.
          * @return Denied decision classified as InvalidCredentials (HTTP 401).
          */
         static AuthResult InvalidToken() {
-            return {false, "", "", {}, "Invalid token", Failure::InvalidCredentials};
+            return {false, "", "", {}, "Invalid token", Failure::InvalidCredentials, {}};
         }
         /**
          * @brief HTTP status for the decision, including retryable fail-closed outages.
@@ -123,8 +129,13 @@ public:
         bool require_issuer_validation = true;   // Require expected_issuer to be configured
         bool require_audience_validation = true; // Require expected_audience to be configured
         
-        // Mapping of JWT claims to scopes and tenant
-        std::string scope_claim = "roles";  // Which JWT claim contains scopes (e.g., "roles", "groups", "scopes")
+        /**
+         * @brief Optional additional JWT claim interpreted as direct scopes.
+         * @note Empty by default. Standard scope/scp claims and server-side
+         *       role-to-scope mappings remain independent. Explicitly choosing
+         *       "roles" treats role values as direct scopes.
+         */
+        std::string scope_claim;
         std::string tenant_claim = "tenant_id";  // Which JWT claim contains tenant ID
     };
 
@@ -184,6 +195,8 @@ public:
     /**
      * @brief Add Token.
      * @param[in] config Input parameter.
+     * @throws std::runtime_error if secure revision generation fails; an existing
+     *         token is unchanged.
      */
     void addToken(const TokenConfig& config);
     /**
@@ -202,10 +215,65 @@ public:
     /**
      * @brief Authorize an access control context.
      * @param[in] token Input parameter.
-     * @param[in] required_scope Input parameter.
-     * @return True when the context is authorized.
+     * @param[in] required_scope Server-selected scope; empty is authentication only.
+     * @return Provider decision, additionally gated by USB for protected scopes.
+     * @note mTLS denies nonempty scopes until trusted scope grants are available.
+     *       USB validation failures are denied without exposing provider details.
      */
     AuthResult authorize(std::string_view token, std::string_view required_scope) const;
+
+    /**
+     * @brief Revalidate an opaque static bearer or API-key revision.
+     * @param credential_revision_handle Revision issued by this middleware.
+     * @param required_scope Scope to recheck; empty checks activity only.
+     * @return True only for a live matching revision and scope. USB-protected
+     *         nonempty scopes and unsupported providers fail closed.
+     * @note This point-in-time check does not protect a subsequent commit.
+     */
+    [[nodiscard]] bool validateCredentialRevision(
+        std::string_view credential_revision_handle,
+        std::string_view required_scope) const;
+
+    /** @brief Trusted credential identity and nonempty scope required at commit. */
+    struct CredentialFenceRequirement {
+        std::string credential_revision_handle;
+        std::string principal;
+        std::string tenant_id;
+        std::string required_scope;
+    };
+
+    /**
+     * @brief Move-only lease serializing credential changes through commit.
+     * @note Destroy on the acquiring thread before destroying the middleware.
+     *       Do not call this middleware while its lease is held.
+     */
+    class CredentialCommitFence {
+    public:
+        CredentialCommitFence(CredentialCommitFence&&) noexcept = default;
+        CredentialCommitFence& operator=(CredentialCommitFence&&) noexcept = default;
+        CredentialCommitFence(const CredentialCommitFence&) = delete;
+        CredentialCommitFence& operator=(const CredentialCommitFence&) = delete;
+    private:
+        friend class AuthMiddleware;
+        explicit CredentialCommitFence(std::unique_lock<std::mutex>&& lock)
+            : lock_(std::move(lock)) {}
+        std::unique_lock<std::mutex> lock_;
+    };
+
+    /**
+     * @brief Revalidate all identities and retain their credential-state lease.
+     * @param requirements Nonempty trusted principal, tenant, revision and scope tuples.
+     * @return A lease, or nullopt for any invalid, stale, unsupported, expiring,
+     *         mismatched or USB-protected credential.
+     * @throws std::system_error on lock failure; allocation may also throw.
+     * @note Waits without timeout. Acquire the policy fence before this lease;
+     *       keep it through synchronous commit or abort. Only changes through
+     *       this middleware instance are serialized; tenant and external policy
+     *       state require separate fences. API keys with any expiry, JWT,
+     *       Kerberos and mTLS are unsupported.
+     */
+    [[nodiscard]] std::optional<CredentialCommitFence> acquireCredentialCommitFence(
+        const std::vector<CredentialFenceRequirement>& requirements) const;
 
     /**
      * @brief Validate Token.
@@ -271,7 +339,11 @@ private:
     /** @brief Record a sanitized outage event and return a fail-closed decision. */
     [[nodiscard]] AuthResult validatorUnavailable() const;
     mutable std::mutex mutex_;
-    std::unordered_map<std::string, TokenConfig> tokens_; // token -> config
+    struct StaticTokenRecord {
+        TokenConfig config;
+        std::string credential_revision_handle;
+    };
+    std::unordered_map<std::string, StaticTokenRecord> tokens_;
     mutable Metrics metrics_;
     
     // JWT validation
