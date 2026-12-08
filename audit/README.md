@@ -2,11 +2,11 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-09-13
-**Last Updated:** 2026-12-07
+**Last Updated:** 2026-12-08
 **Status:** active
 **Repository Metadata:** `VERSION=2.4.0-alpha`
 **Canonical Rule:** `/audit/**` is the audit source of truth; `/docs/**` is downstream publication/legacy mirror unless explicitly marked otherwise.
-**Source-verified status:** The production audit logger exists in source, but design-level Wave-C pass claims remain provisional until validated against the real production sink and persistence path. `HttpServer` explicitly selects plaintext mode when field encryption is not compiled in; its settings are hardcoded and `config/audit.yaml` is not currently consumed.
+**Current snapshot:** [Delta audit 2026-12-08](DELTA_AUDIT_2026-12-08.md), against the [2026-12-01 reference](IMPLEMENTATION_AUDIT_2026-12-01.md). Use the dated report for commit pins, F-01–F-06, live evidence and limitations; older inventories below are historical unless explicitly revalidated.
 
 <!--
 AI_Used: true
@@ -34,6 +34,8 @@ Exact model backend not verifiable from final document text alone.
 
 | Document | Purpose |
 |---|---|
+| [`DELTA_AUDIT_2026-12-08.md`](DELTA_AUDIT_2026-12-08.md) | Current commit-pinned delta, change classification, F-01–F-06 reconciliation and live evidence boundaries; human review pending, no release sign-off |
+| [`IMPLEMENTATION_AUDIT_2026-12-01.md`](IMPLEMENTATION_AUDIT_2026-12-01.md) | Reference audit for the current delta; retained unchanged |
 | `FULL_DEEP_DIVE_AUDIT_2026-10-31.md` | Full deep-dive audit of source and docs (73 modules, 79 calibrated findings, doc-vs-code drift matrix) |
 | [`DELTA_AUDIT_2026-11-18.md`](DELTA_AUDIT_2026-11-18.md) · [Evidence index](DELTA_AUDIT_2026-11-18_EVIDENZINDEX.md) | Commit-pinned follow-up for all 79 historical findings; separates implementation, execution, and acceptance for DB core and the hybrid profile. No release sign-off. |
 | `BENCHMARK_MODULE_COVERAGE.json` | Source/CMake/CTest and evidence-status inventory for all 73 source modules |
@@ -45,9 +47,9 @@ Exact model backend not verifiable from final document text alone.
 | `THEMISDB_AUDIT_MATURITY_SECURITY_MONETARY_REPORT_2026-08-31.md` | Consolidated source-verified audit, maturity, security, and monetary update |
 | `AUDIT.md` | Central security/compliance/release audit summary |
 | `MATURITY_REPORT_2026-08.md` | Monthly maturity and gate posture |
-| `IMPLEMENTATION_AUDIT_2026-09-30.md` | Current implementation sync report |
-| `MARKER_LOCATIONS_2026-11-09.md` | Current commit-pinned raw marker inventory (`src/`, reproducible Git scan) |
-| `MARKER_GAP_CLASSIFICATION_2026-11-09.md` | Current source-triage checkpoint; candidate-by-candidate review remains open |
+| `IMPLEMENTATION_AUDIT_2026-09-30.md` | Historical implementation sync report |
+| `MARKER_LOCATIONS_2026-11-09.md` | Historical commit-pinned raw marker inventory; not a current gap count |
+| `MARKER_GAP_CLASSIFICATION_2026-11-09.md` | Historical source-triage checkpoint; candidate-by-candidate review remains open |
 | `ACTIONABLE_TODOS_2026-10-01.md` | Historical TODO reality-check; refresh before using its counts |
 | `MARKER_LOCATIONS_2026-10-01.md` | Historical raw marker snapshot |
 | `MARKER_GAP_CLASSIFICATION_2026-10-01.md` | Historical marker classification and non-TODO split |
@@ -159,7 +161,7 @@ The audit implementation in source is real and present, but a number of high-lev
 - `tests/audit/test_audit_wavec_integrity_export_focused.cpp` is a focused production-backed regression harness; it validates Wave-C audit behavior against the real `themis::utils::AuditLogger` persistence path rather than an in-memory mock logger.
 - Current source-backed state: the audit subsystem is implemented and operational at the core-logger layer, but the strongest Wave-C certification claims should be treated as design-level validation until an end-to-end run against the real production sink and storage path is executed.
 
-### Compliance Snapshot
+### Historical Compliance Snapshot (not revalidated)
 
 | Framework | Status | Primary Evidence |
 |---|---|---|
