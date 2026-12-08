@@ -463,6 +463,8 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
         self.assertIn("-DLLAMA_BUILD_TOOLS=OFF", llama)
         self.assertIn("-DBUILD_SHARED_LIBS=ON", llama)
         self.assertNotIn("-DLLAMA_BUILD_SHARED_LIB=", llama)
+        self.assertNotIn("-DOPENSSL_ROOT_DIR=", llama)
+        self.assertNotIn("-DOpenSSL_DIR=", llama)
         build = extract_stage(dockerfile, "build", base_image="deps")
         self.assertNotIn("-DOPENSSL_ROOT_DIR=", build)
         self.assertNotIn("-DOpenSSL_DIR=", build)

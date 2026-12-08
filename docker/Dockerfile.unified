@@ -41,6 +41,7 @@ ENV VCPKG_KEEP_ENV_VARS=HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,NO_PROXY,VCPKG_ENABLE_O
 ENV CMAKE_POLICY_VERSION_MINIMUM=3.5
 
 # Install build essentials and fetch the pinned vcpkg snapshot with retries.
+# libssl-dev must stay in base because the llama stage does not inherit deps.
 # A synthetic commit lets vcpkg resolve the baseline without remote git history.
 RUN --mount=type=cache,id=apt-cache-base-${TARGETARCH},target=/var/cache/apt,sharing=locked \
     --mount=type=cache,id=apt-lib-base-${TARGETARCH},target=/var/lib/apt,sharing=locked \
