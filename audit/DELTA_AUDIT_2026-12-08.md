@@ -500,6 +500,10 @@ nicht außerhalb des Scopes repariert.
 | `python3 "$R/tests/test_doc_metadata_gate.py"` | 13 Tests bestanden; Tests des Dokumentationsparsers, keine Produkttests. |
 | `python3 "$R/scripts/link-check.py" "$R/AUDIT.md" "$R/audit/AUDIT.md" "$R/audit/README.md" "$R/audit/DELTA_AUDIT_2026-12-08.md" --internal-only --format text` | Keine defekten internen Links. Eine unveränderte, schon im Referenzaudit bekannte Ankerwarnung in `audit/AUDIT.md` zum Ziel `../ARCHITECTURE.md#acceleration-module-roadmap-audit`; keine pauschale externe Linkvalidierung behauptet. |
 | `git -C "$R" diff --check` | Keine Whitespacefehler. |
+| Identifierabgleich der drei Matrixabschnitte gegen die per `git log "$B..$T" --format='%H %s' --grep='Merge pull request'` ermittelten IDs; zusätzlich SHA-Präfixabgleich gegen First-Parent-Liste | 64/84/49 IDs, jeweils keine fehlende oder zusätzliche ID; alle 53 direkten/Synchronisations-SHA-Präfixe enthalten. Ein Standardbibliotheks-Mengenvergleich, kein zusätzlicher Produkt- oder Laufzeittest. |
+| Secret-Scan der vier geänderten Dateien | Keine Secrets gemeldet; keine temporären Download-URLs oder privaten Pentestdetails übernommen. |
+| CodeQL-Anfrage für diesen Dokumentationsdiff | Vom Prüftool als ausschließlich triviale Markdownänderung **übersprungen**. Kein „CodeQL clean“-Ergebnis für diesen oder den untersuchten Runtime-Stand behauptet. |
+| Unabhängiger Dokumentationsreview | Zwei widersprüchliche Altzeilen im Index korrigiert: Wave-C-Test ist produktionsloggerbasiert statt mockbasiert; aktuelle Drift-Navigation verweist auf Dezember statt September. Dies ist AI-Review, kein menschlicher Sign-off. |
 
 Namens-/Struktur-/SOT-Abgleich: ein datierter neuer Audit, keine semantische
 Dateidublette; Referenzaudit unverändert, drei Pointer synchron, Root-Datei

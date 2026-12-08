@@ -122,12 +122,11 @@ Exact model backend not verifiable from final document text alone.
 
 ## Current Status Snapshot
 
-- **2026-10-31 deep-dive verdict:** ThemisDB 2.4.0-alpha is **not production-ready** (unweighted ≈ 2.4/5; 2 Critical, 22 High). Critical: fail-open recovery in `WALStorage` (cross-shard transaction and replication WAL) and failover/DR handlers reporting success without action. See `FULL_DEEP_DIVE_AUDIT_2026-10-31.md` and the remediation plan in `ROADMAP.md`.
+- For current status and implementation drift, use the [2026-12-08 delta](DELTA_AUDIT_2026-12-08.md) and its [2026-12-01 reference](IMPLEMENTATION_AUDIT_2026-12-01.md), not older maturity scores or finding counts.
+- The [2026-10-31 deep dive](FULL_DEEP_DIVE_AUDIT_2026-10-31.md) and its verdict remain historical; the [audit roadmap](ROADMAP.md) tracks follow-up work, not release approval.
 - The real production audit implementation is present in source: `include/utils/audit_logger.h` and `src/utils/audit_logger.cpp`.
-- The current source-backed status is: implemented and substantively present, but not fully end-to-end GA-/production-certified without a live run against the actual sink and persistence path.
-- The Wave-C proof file `tests/audit/test_audit_wavec_integrity_export_focused.cpp` is a mock-based design validation harness, not a direct proof of the real production backend.
-- For current implementation drift handling, use `IMPLEMENTATION_AUDIT_2026-09-30.md` first.
-- The dated marker artifacts `MARKER_LOCATIONS_2026-08-31.md` and `MARKER_GAP_CLASSIFICATION_2026-08-31.md` are historical snapshots; use `ACTIONABLE_TODOS_2026-10-01.md`, `MARKER_LOCATIONS_2026-10-01.md`, `MARKER_GAP_CLASSIFICATION_2026-10-01.md`, and `IMPLEMENTATION_AUDIT_2026-09-30.md` for current-state assessment.
+- `tests/audit/test_audit_wavec_integrity_export_focused.cpp` is production-backed test source using the real `AuditLogger`, a JSONL file sink and persisted chain state. Source presence and registration do not establish successful execution, deployment-sink acceptance or C3/C4 closure.
+- Dated marker inventories and classifications remain historical, including the 2026-11-09 checkpoint; use F-05 in the current delta for their evidence limits, not historical raw counts as current gaps.
 
 ### Benchmark density and release-claim evidence (2026-11-09)
 
