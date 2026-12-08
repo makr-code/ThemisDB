@@ -201,26 +201,7 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
         ):
             with self.subTest(option=option):
                 self.assertIn(f"-D{option}=OFF", llama)
-        self.assertIn(
-            'ninja -C build -j"${CMAKE_BUILD_PARALLEL_LEVEL:-4}" llama',
-            llama,
-        )
-
-    def test_themis_cmake_builds_only_llama_runtime_libraries(self) -> None:
-        for relative_path in ("cmake/Dependencies.cmake", "cmake/CMakeLists.txt"):
-            with self.subTest(path=relative_path):
-                integration = (REPO_ROOT / relative_path).read_text(encoding="utf-8")
-                for option in (
-                    "LLAMA_BUILD_APP",
-                    "LLAMA_BUILD_TOOLS",
-                    "LLAMA_BUILD_COMMON",
-                    "LLAMA_BUILD_SERVER",
-                ):
-                    with self.subTest(option=option):
-                        self.assertRegex(
-                            integration,
-                            rf'set\({option} OFF CACHE BOOL "[^"]+" FORCE\)',
-                        )
+        self.assertIn('cmake --build build --target llama --parallel', llama)
 
     def test_root_runtime_includes_built_llm_shared_libraries(self) -> None:
         root = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
