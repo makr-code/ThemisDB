@@ -2,8 +2,9 @@
 
 Run with --binary pointing to a GTest executable containing
 McpStdioBackpressureProbe.DISABLED_BlockedStdout. This is a manual regression
-probe runs in a child process with real pipes. On timeout, the parent terminates
-only that child.
+probe that runs in a child process with real pipes. A concurrent start may be
+idempotent or rejected if the broker becomes terminal. On timeout, the parent
+terminates only that child.
 """
 
 import argparse
@@ -78,23 +79,63 @@ def main():
         stderr_thread = threading.Thread(target=read_stderr, daemon=True)
         stderr_thread.start()
         deadline = time.monotonic() + 30
+        pending_messages = set()
+
+        def child_failure(expected):
+            child.wait(timeout=2)
+            output = child.stdout.read().decode(errors="replace") if child.stdout else ""
+            return RuntimeError(
+                f"child exited with {child.returncode} before {expected!r}; "
+                f"stderr={pending_messages!r}; stdout={output}")
 
         def wait_markers(markers, timeout):
             pending = set(markers)
             end = min(deadline, time.monotonic() + timeout)
             while pending:
+                pending -= pending_messages
+                pending_messages.difference_update(markers)
+                if not pending:
+                    return
                 remaining = end - time.monotonic()
                 if remaining <= 0:
                     raise TimeoutError(f"waiting for {pending!r}")
                 try:
                     line = messages.get(timeout=remaining)
                 except queue.Empty as exc:
-                    raise TimeoutError(f"waiting for {pending!r}") from exc
+                    raise TimeoutError(
+                        f"waiting for {pending!r}; observed {pending_messages!r}"
+                    ) from exc
                 if line is None:
-                    raise RuntimeError(f"child exited before {pending!r}")
-                pending.discard(line)
+                    raise child_failure(pending)
                 if b"TIMEOUT" in line:
                     raise RuntimeError(line.decode(errors="replace"))
+                if line in pending:
+                    pending.remove(line)
+                else:
+                    pending_messages.add(line)
+
+        def wait_any_marker(markers, timeout):
+            end = min(deadline, time.monotonic() + timeout)
+            while True:
+                ready = pending_messages.intersection(markers)
+                if ready:
+                    marker = ready.pop()
+                    pending_messages.remove(marker)
+                    return marker
+                remaining = end - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(f"waiting for any of {markers!r}")
+                try:
+                    line = messages.get(timeout=remaining)
+                except queue.Empty as exc:
+                    raise TimeoutError(f"waiting for any of {markers!r}") from exc
+                if line is None:
+                    raise child_failure(markers)
+                if line in markers:
+                    return line
+                if b"TIMEOUT" in line:
+                    raise RuntimeError(line.decode(errors="replace"))
+                pending_messages.add(line)
 
         child.stdin.write(b'{"id":1}\n')
         child.stdin.flush()
@@ -119,17 +160,34 @@ def main():
                 raise TimeoutError("child did not fill stdout")
             time.sleep(0.01)
 
+        frame_start = b'{"id":1,"payload":"'
+        prefix = os.read(child.stdout.fileno(), min(capacity.value, 256))
+        if not prefix.startswith(frame_start) or any(
+            byte != ord("x") for byte in prefix[len(frame_start):]
+        ):
+            raise AssertionError(f"unexpected partial frame: {prefix[:100]!r}")
+        while available() < capacity.value:
+            if time.monotonic() >= deadline or child.poll() is not None:
+                raise TimeoutError("child did not refill stdout")
+            time.sleep(0.01)
+
         checked(kernel.SetEvent(events[1]))
         wait_markers({b"START_BEGIN", b"STOP_BEGIN"}, 5)
-        wait_markers({b"STOP_RETURN", b"START_RETURN"}, 2)
+        wait_markers({b"STOP_RETURN"}, 2)
+        wait_any_marker({b"START_RETURN", b"START_REJECTED"}, 2)
+        wait_markers({b"DRAIN_READY"}, 2)
         # The lifecycle calls must finish before the parent drains stdout.
+        remaining = os.read(child.stdout.fileno(), available())
+        if any(byte != ord("x") for byte in remaining):
+            raise AssertionError(f"interleaved or concatenated frame: {remaining[:100]!r}")
+        checked(kernel.SetEvent(events[0]))
         child.stdout.close()
         child.stdout = None
         child.stdin.close()
         result = child.wait(timeout=5)
         if result:
             raise RuntimeError(f"child exited with {result}")
-        print(f"PASS: stop and restart completed with stdout full "
+        print(f"PASS: stop and concurrent start completed with stdout full "
               f"({capacity.value} bytes)")
     finally:
         if child is not None:

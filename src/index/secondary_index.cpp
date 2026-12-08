@@ -991,6 +991,10 @@ SecondaryIndexManager::Status SecondaryIndexManager::createIndex(std::string_vie
 			malformed = true;
 			return false;
 		}
+		if (!entity.isParseSuccessful()) {
+			malformed = true;
+			return false;
+		}
 		const auto field = entity.extractField(column);
 		if (!field) return true;
 		const std::string encoded = encodeKeyComponent(*field);
@@ -1010,6 +1014,18 @@ SecondaryIndexManager::Status SecondaryIndexManager::createIndex(std::string_vie
 		batch->rollback();
 		return Status::Error("createIndex: Unique-Index würde bestehende Duplikate enthalten");
 	}
+	uint64_t ddl_generation = 1;
+	if (const auto current = db_.get("idxddl:generation")) {
+		try {
+			ddl_generation = std::stoull(
+				std::string(current->begin(), current->end())) + 1;
+		} catch (...) {
+			batch->rollback();
+			return Status::Error("createIndex: malformed DDL generation fence");
+		}
+	}
+	batch->put("idxddl:generation",
+			   toBytes(std::to_string(ddl_generation)));
 	batch->put(metaKey, marker);
 	batch->put(makeSecondaryIndexStateKey("regular", table, column), toBytes("active"));
 	if (!batch->commit()) {
@@ -1083,6 +1099,10 @@ SecondaryIndexManager::Status SecondaryIndexManager::createCompositeIndex(std::s
 		try {
 			entity = BaseEntity::deserialize(pk, BaseEntity::Blob(value.begin(), value.end()));
 		} catch (...) {
+			malformed = true;
+			return false;
+		}
+		if (!entity.isParseSuccessful()) {
 			malformed = true;
 			return false;
 		}
@@ -1271,6 +1291,10 @@ SecondaryIndexManager::Status SecondaryIndexManager::createRangeIndex(std::strin
 			malformed = true;
 			return false;
 		}
+		if (!entity.isParseSuccessful()) {
+			malformed = true;
+			return false;
+		}
 		const auto maybe = entity.extractField(column);
 		if (!maybe) {
 			return true;
@@ -1389,6 +1413,10 @@ SecondaryIndexManager::Status SecondaryIndexManager::createSparseIndex(std::stri
 			entity = BaseEntity::deserialize(
 				pk, BaseEntity::Blob(value.begin(), value.end()));
 		} catch (...) {
+			malformed = true;
+			return false;
+		}
+		if (!entity.isParseSuccessful()) {
 			malformed = true;
 			return false;
 		}
@@ -5787,6 +5815,9 @@ SecondaryIndexManager::Status SecondaryIndexManager::put(
 			return Status::Error("put(mvcc): existing entity is corrupt: " +
 			                     std::string(error.what()));
 		}
+		if (!oldEntity->isParseSuccessful()) {
+			return Status::Error("put(mvcc): existing entity is corrupt");
+		}
 	}
 
 	// Neue Entity schreiben
@@ -5850,6 +5881,9 @@ SecondaryIndexManager::Status SecondaryIndexManager::erase(
 		catch (const std::exception& error) {
 			return Status::Error("erase(mvcc): existing entity is corrupt: " +
 			                     std::string(error.what()));
+		}
+		if (!oldEntity->isParseSuccessful()) {
+			return Status::Error("erase(mvcc): existing entity is corrupt");
 		}
 	}
 

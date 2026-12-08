@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-10-29"
+Last Updated: "2026-12-07"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Auth Module Contract
 
 Datum: 2026-10-29
@@ -110,10 +124,81 @@ Authorization: DENY (data_analyst role grants READ only on datasets)
 
 | Feature | Contract | Notes |
 |---|---|---|
-| Tenant ID | Part of principal context | Principals bound to single tenant |
-| Cross-tenant access | Denied by default (all actions checked with tenant context) | Explicit admin override via special admin role |
-| Session isolation | Sessions store tenant_id; verified on each op | Prevents token reuse across tenants |
+| Tenant ID | Copied from the successful provider result | The server must not accept client-supplied tenant overrides |
+| Tenant collection access | Exact tenant/collection/action grant interface exists | Shared fenced entity service integration is incomplete; HTTP enforcement is not established by this interface |
+| Cross-tenant access | Denied unless the exact other-tenant grant is present | The new server grant interface has no administrator bypass |
+| Credential revision | Revalidates supported static bearer/API-key revisions | Commit fences support static bearer and non-expiring API keys in one middleware instance; expiring API keys and other providers fail closed |
 
 ---
 
 **Zuletzt geprueft (Auth contracts):** 2026-08-03
+
+## JWT scope claim configuration (2026-12-07)
+
+`AuthMiddleware::JWTConfig::scope_claim` is propagated to `JWTValidatorConfig`
+and normalized into the verified `JWTClaims::scopes` result. A configured
+string claim is split on whitespace; an array claim must contain only strings.
+The additional claim defaults to empty and must be explicitly configured.
+The standard JWT `scope` and `scp` claims are supported; `scope` takes
+precedence when both are present.
+Required scopes are matched exactly, and malformed configured claim types
+reject authentication. This maps claims to request scopes only; it does not
+grant tenant/collection access or provide a credential revision/commit fence.
+The auth contract remains in review, and this note does not approve any MCP
+network or REST approval activation.
+
+## Server tenant/collection grant boundary (2026-12-05)
+
+`PolicyEngine::authorizeTenantCollection()` accepts only a trusted non-empty
+principal and tenant, a validated logical collection, and the server-selected
+`read`, `write`, `delete`, or `approve` action. `approve` is a distinct exact
+tenant/collection grant; it is not implied by the HTTP `admin` scope. Its exact resource representation is
+`tenant-collection:v1:<tenant-bytes-hex>:<collection-bytes-hex>`. Local policy
+subject and resource matches are exact; wildcard subjects/resources, empty
+policy state, and external evaluators without a participating generation deny.
+Policy replacement, add/remove, and evaluator replacement advance the live
+policy generation.
+
+The resulting `TenantCollectionGrant` is only a local policy snapshot.
+`acquireTenantCollectionCommitFence()` revalidates it while holding a shared
+policy lease, so policy revocation waits for a mutation that already acquired
+the lease. This lease does not independently cover `AuthMiddleware` credential
+revocation, tenant-directory state, or an external OPA provider. It does not
+authorize an administrator shortcut. The partially transferred
+`TenantEntityOperationService` is not wired into the entity handler and depends
+on a missing transaction commit-fence API. Its policy, credential and directory
+lease composition is therefore not an established HTTP or MCP mutation contract.
+MCP network dispatch and REST approval remain fail-closed.
+
+`AuthMiddleware::acquireCredentialCommitFence()` separately revalidates one or
+more trusted requester/approver revisions, exact principal and tenant bindings,
+and nonempty required scopes while holding the middleware mutex. Static-token
+removal, replacement and clearing cannot finish until that lease is released.
+API-key fences additionally verify the exact active key revision and reject
+every credential with an expiry, because a wall-clock expiration cannot be
+serialized by a mutex. API-key changes through this middleware cannot finish
+until the lease is released. Relevant source regressions require execution in
+the target worktree; earlier snapshot results do not validate this integration.
+Acquire the policy lease first, then the
+credential lease, and keep both on the same thread through synchronous commit
+or abort; do not reenter the middleware while holding the lease. The middleware
+must outlive the lease. Lock waits are unbounded and block other middleware
+authentication. The ordering is local to this middleware instance; other
+instances, processes and external revocation systems do not participate.
+The intended entity path binds grants to the trusted principal and tenant and
+acquires leases in policy/credential/directory order. Its transaction and
+side-effect contracts are not yet integrated or validated. The standalone
+`JWTValidator` can check a JTI
+blacklist and revoked-KID state during validation when directly configured, but
+`AuthMiddleware` exposes no blacklist wiring, issues no JWT revision handle,
+and does not fence these changes through commit. Kerberos evaluates direct
+role-name matches and the server role-to-scope mapping per request, but
+ticket/role state has no supported stable revision or commit fence. mTLS checks certificate expiry
+during authentication; the standalone `MTLSAuthenticator` supports runtime
+revocation, but `AuthMiddleware` exposes no revocation mutation or trusted role
+grants, and has no commit fence. These providers, expiring API keys,
+USB-protected scopes, and external providers fail closed for the commit lease.
+It does not fence external policy, token-independent identity changes, or side
+effects outside the transaction. REST approval remains HTTP 503 and network MCP
+handlers remain disabled. End-to-end and production-profile validation remain
+open.

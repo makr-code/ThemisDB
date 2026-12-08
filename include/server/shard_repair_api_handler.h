@@ -65,9 +65,13 @@ public:
      */
     http::response<http::string_body> handleJobStatus(const http::request<http::string_body>& req);
     /**
-     * @brief Handle Dashboard.
-     * @param[in] req Input parameter.
-     * @return Return value.
+     * @brief Serves the shard-repair dashboard to authorized readers.
+     * @param[in] req Request; when authentication is enabled it must carry a
+     *            bearer credential with the `admin:sharding:read` scope.
+     * @return HTML response on success, HTTP 401 for a missing/invalid credential,
+     *         or HTTP 403 when the credential lacks the required scope.
+     * @note When authentication is disabled, access follows the server's configured
+     *       unauthenticated development/test mode.
      */
     http::response<http::string_body> handleDashboard(const http::request<http::string_body>& req);
 

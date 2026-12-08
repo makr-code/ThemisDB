@@ -22,6 +22,7 @@
 #include <mutex>
 #include <atomic>
 #include <cstdint>
+#include <vector>
 #include <nlohmann/json.hpp>
 #include <boost/asio.hpp>
 
@@ -64,6 +65,7 @@ namespace asio = boost::asio;
 class McpTransport;
 class HttpServer;
 class WebSocketSession;
+class TenantEntityOperationService;
 using RocksDBWrapper = ::themis::RocksDBWrapper;
 using SecondaryIndexManager = ::themis::SecondaryIndexManager;
 using SchemaManager = ::themis::SchemaManager;
@@ -145,6 +147,9 @@ public:
      *        as a tool error. Exceptions are reported as tool errors as well.
      * @note Registration and removal are synchronized with tool lookup. A call
      *       already dispatched retains its handler even if the name is replaced.
+     *       Registration does not grant network access. Network listing and
+     *       execution of handlers are disabled pending resource authorization.
+     *       Direct and stdio dispatch are unaffected.
      */
     void registerTool(const std::string& name, const std::string& description,
                       const json& input_schema, ToolHandler handler);
@@ -161,7 +166,8 @@ public:
      * @param[in] mime_type Input parameter.
      * @param[in] handler Input parameter.
      * @note Registration and removal are synchronized with lookup. In-flight
-     *       reads retain the selected handler and MIME type.
+     *       reads retain the selected handler and MIME type. Network listing
+     *       and reads are disabled pending resource authorization.
      */
     void registerResource(const std::string& uri, const std::string& description,
                           const std::string& mime_type, ResourceHandler handler);
@@ -178,7 +184,8 @@ public:
      * @param[in] arguments_schema Input parameter.
      * @param[in] handler Input parameter.
      * @note Registration and removal are synchronized with lookup. In-flight
-     *       requests retain the selected handler.
+     *       requests retain the selected handler. Network listing and execution
+     *       are disabled pending resource authorization.
      */
     void registerPrompt(const std::string& name, const std::string& description,
                         const json& arguments_schema, PromptHandler handler);
@@ -194,10 +201,24 @@ public:
      */
     void attachHttpServer(std::shared_ptr<HttpServer> http_server);
     /**
-     * @brief Attach Database.
-     * @param[in] db Input parameter.
+     * @brief Attach a database and rebuild its dependent managers.
+     * @param[in] db Shared database; null or a closed database leaves managers unavailable.
+     * @throws std::logic_error if an approval is already claimed.
+     * @note Every attachment invalidates unclaimed approvals, including when
+     *       reattaching the same database. Callers must serialize this operation
+     *       with request dispatch, approval execution and lifecycle changes.
      */
     void attachDatabase(std::shared_ptr<RocksDBWrapper> db);
+
+    /**
+     * @brief Attaches the shared tenant-aware entity mutation service.
+     * @param service Shared service whose dependencies must outlive this server.
+     * @note Call before starting transports. Attachment does not enable network
+     *       handler exposure; the network gate and REST approval gate remain
+     *       independently fail-closed.
+     */
+    void attachTenantEntityOperationService(
+        std::shared_ptr<TenantEntityOperationService> service);
 
     /**
      * @brief Set Audit Logger.
@@ -242,10 +263,21 @@ public:
     [[nodiscard]] json handleProtocolRequest(const json& request);
 
 private:
-    // Called only after HttpServer has authorized the network request. The
-    // principal is used for approval attribution and is never read from MCP args.
+    // Called only after HttpServer has authorized the network request. Identity
+    // fields and the credential revision are transport-supplied and are never
+    // read from MCP arguments.
     [[nodiscard]] json handleProtocolRequest(
         const json& request, const std::string& authenticated_principal);
+    [[nodiscard]] json handleProtocolRequest(
+        const json& request, const std::string& authenticated_principal,
+        const std::string& authenticated_tenant,
+        const std::vector<std::string>& authenticated_groups,
+        const std::string& credential_revision_handle = {});
+    [[nodiscard]] json handleProtocolRequestImpl(
+        const json& request, const std::string& authenticated_principal,
+        const std::string& authenticated_tenant,
+        const std::vector<std::string>& authenticated_groups,
+        const std::string& credential_revision_handle, bool network_request);
 
     // Request handlers
     /**
@@ -296,6 +328,11 @@ private:
      * @brief Register Default Tools.
      */
     void registerDefaultTools();
+    void registerApprovalBoundTool(
+        const std::string& name,
+        const std::string& description,
+        const json& input_schema,
+        ToolHandler handler);
     /**
      * @brief Tool Query.
      * @param[in] args Input parameter.
@@ -562,12 +599,15 @@ private:
         std::string description;
         json input_schema;
         ToolHandler handler;
+        std::uint64_t handler_identity = 0;
+        bool approval_bound = false;
     };
     mutable std::mutex registry_mutex_;
     std::atomic<uint64_t> tools_revision_{0};
     std::atomic<uint64_t> resources_revision_{0};
     std::atomic<uint64_t> prompts_revision_{0};
     std::unordered_map<std::string, ToolInfo> tools_;
+    std::unordered_map<std::string, std::uint64_t> approval_handler_identities_;
 
     // Resource registry
     struct ResourceInfo {
@@ -595,6 +635,7 @@ private:
 
     // Database reference
     std::shared_ptr<RocksDBWrapper> db_;
+    std::shared_ptr<TenantEntityOperationService> tenant_entity_service_;
     
     // Schema management
     std::shared_ptr<SecondaryIndexManager> index_mgr_;
@@ -627,6 +668,16 @@ private:
         std::string operation_id;       ///< UUID (matches GuardDecision::operation_id)
         std::string ai_session_id;      ///< AI session that triggered the operation
         std::string requester_id;       ///< Verified network principal, if available
+        // Request-time claims only; approval execution must revalidate them
+        // before any tenant-scoped operation is enabled.
+        std::string requester_tenant_id;
+        std::vector<std::string> requester_groups;
+        std::string requester_credential_revision_handle;
+        std::string operation;          ///< Canonical entity operation: write or delete.
+        std::string resource;           ///< Exact tenant/collection resource at request time.
+        std::uint64_t handler_identity = 0; ///< Immutable registered handler binding.
+        bool approval_bound_handler = false;
+        bool        network_request = false;
         std::string tool_name;          ///< MCP tool name
         json        operation_args;     ///< Original, unmodified args
         ToolHandler handler;            ///< Handler bound when approval is requested
@@ -634,13 +685,24 @@ private:
         json        approval_response;  ///< Pre-built requires_approval JSON
         std::chrono::system_clock::time_point created_at;
         std::chrono::system_clock::time_point expires_at;
-        bool        is_executed = false;
+    };
+
+    struct PendingApprovalState {
+        // Request-time binding is immutable; only the one-shot claim state mutates.
+        std::shared_ptr<const PendingApproval> binding;
+        bool claimed = false;
     };
 
     static constexpr std::size_t kMaxPendingApprovals = 1024;
     static constexpr std::size_t kMaxApprovalArgumentsBytes = 65536;
-    std::unordered_map<std::string, PendingApproval> pending_approvals_;
+    std::unordered_map<std::string, PendingApprovalState> pending_approvals_;
     mutable std::mutex pending_approvals_mutex_;
+
+    struct ApprovalIdentity {
+        std::string principal;
+        std::string tenant_id;
+        std::string credential_revision_handle;
+    };
 
     std::unique_ptr<themis::security::AiOperationGuard> operation_guard_;
 
@@ -662,6 +724,22 @@ private:
      * @return Return value.
      */
     json handleAiApprove(const std::string& operation_id, const std::string& approved_by);
+    /**
+     * @brief Executes a tenant-bound approval using a trusted approver identity.
+     * @param operation_id Existing pending approval identifier.
+     * @param approver Middleware-issued principal, tenant, and credential revision.
+     * @return Execution result; invalid, stale, cross-tenant, or replayed approvals
+     *         fail closed and never invoke the entity service.
+     * @note This internal path does not enable REST or network MCP execution.
+     */
+    json handleAiApprove(
+        const std::string& operation_id,
+        const ApprovalIdentity& approver);
+
+    json handleAiApproveImpl(
+        const std::string& operation_id,
+        const std::string& approved_by,
+        const ApprovalIdentity* approver);
 
     /**
      * @brief Handle Ai Deny.
@@ -758,6 +836,7 @@ public:
      * message handler before starting and keep the io_context alive longer
      * than the transport. Console/file and POSIX behavior is separate.
      * @throws std::logic_error On Windows, if the transport is not shared-owned.
+     * @throws std::ios_base::failure On Windows, if stdout is unsupported or terminal.
      */
     void start() override;
     /**
@@ -767,8 +846,9 @@ public:
      * poll runs after the old callback on the strand; its response and any
      * remaining bytes already read by the old callback are discarded.
      * On Windows, response frames are written by a bounded process-wide broker.
-     * stop invalidates queued frames and cancels a pending synchronous write within
-     * a bounded interval. A terminal write failure permanently closes this output.
+     * stop invalidates queued frames and waits up to 250 ms for cancellation;
+     * this does not bound the duration of a Windows cancellation syscall.
+     * A terminal write failure permanently closes this output.
      */
     void stop() override;
     /**
@@ -782,7 +862,8 @@ public:
      *       write failure is reported through diagnostics and makes subsequent
      *       sends fail. Stopping during an active write permanently closes
      *       broker output to prevent appending to a partial frame. Other stdout
-     *       writers are not isolated.
+     *       writers are not isolated. A concurrent stop/restart discards a
+     *       send that captured the previous output generation.
      */
     void send(const json& message) override;
     [[nodiscard]] bool isRunning() const noexcept { return is_running_.load(std::memory_order_acquire); }
@@ -815,9 +896,10 @@ private:
     /**
      * @brief Write one response without interleaving other StdioTransport writes.
      * @param[in] data Serialized response and its newline.
+     * @param[in] generation Output generation captured before serialization.
      * @note Other stdout writers are not synchronized by this transport.
      */
-    void writeStdout(const std::string& data);
+    void writeStdout(const std::string& data, std::uint64_t generation);
 
 private:
     static constexpr std::size_t kMaxPipeLineBytes = 1024 * 1024;

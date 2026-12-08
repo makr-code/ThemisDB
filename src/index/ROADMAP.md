@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-02"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-07"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -221,7 +221,13 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   (Target: v2.5.0). Regular, composite, sparse and range `create*Index`
   currently backfill existing relational entities and publish entries,
   metadata and active state in one RocksDB `WriteBatch`; unique builds check
-  for duplicate values. This is not an isolated generation because no shared
+  for duplicate values. These four creation paths now reject structurally
+  malformed entities before publishing the batch. The Windows Debug
+  `TransactionIndexMalformedBackfill` tests verify rejection of new activation
+  and preservation of an existing active index and its entries for each
+  type; structural parsing is not a checksum or proof of arbitrary data
+  integrity. Rebuild paths have
+  not received this check. This is not an isolated generation because no shared
   writer fence covers the scan-to-commit interval. Geo, partial and full-text
   creation reject populated tables instead of backfilling. Drop remains
   inconsistent: regular, composite, sparse and partial drops can remove

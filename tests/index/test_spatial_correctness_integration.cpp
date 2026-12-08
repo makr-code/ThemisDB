@@ -25,6 +25,7 @@
 #include <filesystem>
 #include <memory>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -126,6 +127,82 @@ TEST_F(SpatialCorrectnessTest, Intersects_SinglePoint_Outside) {
 
     auto res = mgr_->searchIntersects(kTable, MBR(0.0, 0.0, 5.0, 5.0));
     EXPECT_TRUE(res.empty());
+}
+
+TEST_F(SpatialCorrectnessTest, ColdLoadRejectsMalformedKeyAndRetriesAfterRepair) {
+    ASSERT_TRUE(mgr_->insert(kTable, "kept", pointSidecar(1.0, 1.0)));
+    const std::string bad_key = std::string("spatial:") + kTable + ":pk:zzzzzzzzzzzzzzzz:bad";
+    ASSERT_TRUE(db_->put(bad_key, std::vector<uint8_t>{'x'}));
+    mgr_ = std::make_unique<SpatialIndexManager>(*db_);
+
+    const MBR bounds(-10.0, -10.0, 10.0, 10.0);
+    EXPECT_THROW(mgr_->searchIntersects(kTable, bounds), std::runtime_error);
+    EXPECT_THROW(mgr_->searchContains(kTable, 1.0, 1.0), std::runtime_error);
+    EXPECT_THROW(mgr_->searchKNN(kTable, 1.0, 1.0, 1), std::runtime_error);
+    EXPECT_THROW(mgr_->searchZRange(kTable, 0.0, 1.0), std::runtime_error);
+    EXPECT_THROW(mgr_->searchWithin(kTable, bounds), std::runtime_error);
+    EXPECT_THROW(mgr_->searchNearby(kTable, 1.0, 1.0, 1000.0), std::runtime_error);
+    EXPECT_THROW(mgr_->searchIntersectsWithZ(kTable, bounds, 0.0, 1.0), std::runtime_error);
+
+    ASSERT_TRUE(db_->del(bad_key));
+    EXPECT_TRUE(hasKey(mgr_->searchIntersects(kTable, bounds), "kept"));
+}
+
+TEST_F(SpatialCorrectnessTest, ColdLoadRejectsBadSidecarAndBulkLoadFailure) {
+    ASSERT_TRUE(mgr_->insert(kTable, "kept", pointSidecar(1.0, 1.0)));
+    const std::string bad_key = std::string("spatial:") + kTable + ":pk:0000000000000000:bad";
+    auto put = [&](const std::string& value) {
+        return db_->put(bad_key, std::vector<uint8_t>(value.begin(), value.end()));
+    };
+    ASSERT_TRUE(put("{"));
+    mgr_ = std::make_unique<SpatialIndexManager>(*db_);
+    const MBR bounds(-10.0, -10.0, 10.0, 10.0);
+    EXPECT_THROW(mgr_->searchIntersects(kTable, bounds), std::runtime_error);
+
+    ASSERT_TRUE(put(R"({"mbr":{"minx":2,"miny":0,"maxx":1,"maxy":1}})"));
+    EXPECT_THROW(mgr_->searchIntersects(kTable, bounds), std::runtime_error);
+
+    // Finite ordered bounds pass the parser but exceed the R-tree's SRID range.
+    ASSERT_TRUE(put(R"({"mbr":{"minx":181,"miny":0,"maxx":182,"maxy":1}})"));
+    EXPECT_THROW(mgr_->searchIntersects(kTable, bounds), std::runtime_error);
+    ASSERT_TRUE(db_->del(bad_key));
+    EXPECT_TRUE(hasKey(mgr_->searchIntersects(kTable, bounds), "kept"));
+}
+
+TEST_F(SpatialCorrectnessTest, ColdMutationsRejectInvalidIndexWithoutWritesThenRetry) {
+    const auto kept = pointSidecar(1.0, 1.0);
+    ASSERT_TRUE(mgr_->insert(kTable, "kept", kept));
+    const std::string bad_key = std::string("spatial:") + kTable + ":pk:bad";
+    ASSERT_TRUE(db_->put(bad_key, std::vector<uint8_t>{'x'}));
+    mgr_ = std::make_unique<SpatialIndexManager>(*db_);
+
+    auto snapshot = [&] {
+        std::vector<std::pair<std::string, std::string>> values;
+        const auto status = db_->scanPrefixChecked(std::string("spatial:") + kTable + ":",
+            [&](std::string_view key, std::string_view value) {
+                values.emplace_back(key, value);
+                return true;
+            });
+        EXPECT_TRUE(status);
+        return values;
+    };
+    const auto before = snapshot();
+    EXPECT_FALSE(mgr_->insert(kTable, "new", pointSidecar(2.0, 2.0)));
+    EXPECT_FALSE(mgr_->remove(kTable, "kept", kept));
+    EXPECT_EQ(snapshot(), before);
+
+    ASSERT_TRUE(db_->del(bad_key));
+    ASSERT_TRUE(mgr_->insert(kTable, "new", pointSidecar(2.0, 2.0)));
+    const MBR bounds(-10.0, -10.0, 10.0, 10.0);
+    auto results = mgr_->searchIntersects(kTable, bounds);
+    EXPECT_TRUE(hasKey(results, "kept"));
+    EXPECT_TRUE(hasKey(results, "new"));
+
+    mgr_ = std::make_unique<SpatialIndexManager>(*db_);
+    ASSERT_TRUE(mgr_->remove(kTable, "kept", kept));
+    results = mgr_->searchIntersects(kTable, bounds);
+    EXPECT_FALSE(hasKey(results, "kept"));
+    EXPECT_TRUE(hasKey(results, "new"));
 }
 
 TEST_F(SpatialCorrectnessTest, Intersects_MultiplePoints_CorrectSubset) {

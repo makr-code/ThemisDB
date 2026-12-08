@@ -15,12 +15,14 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <filesystem>
 #include <memory>
 #include <random>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 
 namespace themis {
 namespace {
@@ -221,7 +223,324 @@ TEST_F(TransactionFinalizationTest, ConcurrentCommitAndRollbackHaveOnePublisher)
 
     const auto persisted = db_->get("entity:users:single-owner");
     EXPECT_EQ(persisted.has_value(), commit_status.ok);
+    EXPECT_EQ(db_->get("rel:users:single-owner").has_value(), commit_status.ok);
     EXPECT_FALSE(manager_->rollbackTransaction(id));
+}
+
+TEST_F(TransactionFinalizationTest, FenceSerializesCommitRollbackAndRevocation) {
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    ASSERT_TRUE(txn->putEntity("users", BaseEntity("fenced-race")).ok);
+
+    std::mutex policy_mutex;
+    std::mutex coordination_mutex;
+    std::condition_variable cv;
+    bool acquired = false;
+    bool proceed = false;
+    bool revoked = false;
+    bool visible_at_revocation = false;
+    std::atomic<bool> revoker_started{false};
+    std::atomic<bool> aborter_started{false};
+    TransactionManager::Status commit;
+    TransactionManager::RollbackOutcome rollback;
+    std::thread committer([&] {
+        commit = manager_->commitTransactionWithFence(id, [&] {
+            std::unique_lock<std::mutex> lease(policy_mutex);
+            {
+                std::unique_lock<std::mutex> lock(coordination_mutex);
+                acquired = true;
+                cv.notify_all();
+                cv.wait(lock, [&] { return proceed; });
+            }
+            return std::optional<std::tuple<std::unique_lock<std::mutex>>>(
+                std::in_place, std::move(lease));
+        });
+    });
+    {
+        std::unique_lock<std::mutex> lock(coordination_mutex);
+        cv.wait(lock, [&] { return acquired; });
+    }
+    std::thread revoker([&] {
+        revoker_started.store(true, std::memory_order_release);
+        std::lock_guard<std::mutex> lock(policy_mutex);
+        visible_at_revocation = db_->get("entity:users:fenced-race").has_value();
+        revoked = true;
+    });
+    std::thread aborter([&] {
+        aborter_started.store(true, std::memory_order_release);
+        rollback = txn->rollbackOutcome();
+    });
+    while (!revoker_started.load(std::memory_order_acquire) ||
+           !aborter_started.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+    }
+    {
+        std::lock_guard<std::mutex> lock(coordination_mutex);
+        proceed = true;
+    }
+    cv.notify_all();
+    committer.join();
+    aborter.join();
+    revoker.join();
+    EXPECT_TRUE(commit.ok) << commit.message;
+    EXPECT_TRUE(revoked);
+    EXPECT_TRUE(visible_at_revocation);
+    EXPECT_TRUE(rollback == TransactionManager::RollbackOutcome::CompetingDecision ||
+                rollback == TransactionManager::RollbackOutcome::AlreadyCompleted);
+    EXPECT_TRUE(db_->get("entity:users:fenced-race"));
+    EXPECT_EQ(manager_->getStats().total_committed, 1u);
+    EXPECT_EQ(manager_->getStats().total_aborted, 0u);
+}
+
+TEST_F(TransactionFinalizationTest, FenceRejectionAndExceptionConfirmRollback) {
+    manager_->enableCrashRecovery((test_dir_ / "fence-aborts.log").string(), false);
+    for (bool throws : {false, true}) {
+        const auto id = manager_->beginTransaction();
+        auto txn = manager_->getTransaction(id);
+        ASSERT_NE(txn, nullptr);
+        const auto key = throws ? "fence-throws" : "fence-denied";
+        ASSERT_TRUE(txn->putEntity("users", BaseEntity(key)).ok);
+        const auto status = txn->commitWithFence([&]() -> std::optional<int> {
+            if (throws) {
+                throw std::runtime_error("provider unavailable");
+            }
+            return std::nullopt;
+        });
+        EXPECT_FALSE(status.ok);
+        EXPECT_EQ(status.finalization_outcome,
+                  TransactionManager::FinalizationOutcome::RolledBack);
+        if (throws) {
+            EXPECT_NE(status.message.find("fence acquisition failed with an exception"),
+                      std::string::npos);
+            EXPECT_EQ(status.message.find("provider unavailable"), std::string::npos);
+        }
+        EXPECT_FALSE(db_->get(std::string("entity:users:") + key));
+    }
+    EXPECT_EQ(manager_->getStats().total_aborted, 2u);
+    EXPECT_EQ(manager_->getCrashRecoveryManager()->getMetrics().total_aborts_logged, 2u);
+}
+
+TEST_F(TransactionFinalizationTest, FenceRejectionWinsAgainstConcurrentCommit) {
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    ASSERT_TRUE(txn->putEntity("users", BaseEntity("fenced-denied-race")).ok);
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool entered = false;
+    bool proceed = false;
+    std::atomic<bool> competitor_started{false};
+    TransactionManager::Status rejected;
+    TransactionManager::Status competing;
+    std::thread fenced([&] {
+        rejected = txn->commitWithFence([&]() -> std::optional<int> {
+            std::unique_lock<std::mutex> lock(mutex);
+            entered = true;
+            cv.notify_all();
+            cv.wait(lock, [&] { return proceed; });
+            return std::nullopt;
+        });
+    });
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        cv.wait(lock, [&] { return entered; });
+    }
+    std::thread plain([&] {
+        competitor_started.store(true, std::memory_order_release);
+        competing = manager_->commitTransaction(id);
+    });
+    while (!competitor_started.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+    }
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        proceed = true;
+    }
+    cv.notify_all();
+    fenced.join();
+    plain.join();
+    EXPECT_EQ(rejected.finalization_outcome,
+              TransactionManager::FinalizationOutcome::RolledBack);
+    EXPECT_FALSE(competing.ok);
+    EXPECT_EQ(competing.finalization_outcome,
+              TransactionManager::FinalizationOutcome::LostDecision);
+    EXPECT_FALSE(db_->get("entity:users:fenced-denied-race"));
+    EXPECT_EQ(manager_->getStats().total_committed, 0u);
+    EXPECT_EQ(manager_->getStats().total_aborted, 1u);
+}
+
+TEST_F(TransactionFinalizationTest, DirectFenceAndRollbackWinner) {
+    auto direct = manager_->begin();
+    ASSERT_TRUE(direct.putEntity("users", BaseEntity("direct-fence")).ok);
+    auto result = direct.commitWithFence([] { return std::optional<int>(1); });
+    EXPECT_TRUE(result.ok);
+    EXPECT_TRUE(db_->get("entity:users:direct-fence"));
+
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    ASSERT_EQ(txn->rollbackOutcome(), TransactionManager::RollbackOutcome::RolledBack);
+    bool called = false;
+    result = manager_->commitTransactionWithFence(id, [&] {
+        called = true;
+        return std::optional<int>(1);
+    });
+    EXPECT_FALSE(result.ok);
+    EXPECT_FALSE(called);
+}
+
+TEST_F(TransactionFinalizationTest, FencedCommitRecoveryRetryDoesNotReauthorize) {
+    const auto wal = test_dir_ / "fenced-pending.log";
+    const auto saved = test_dir_ / "fenced-pending.begin";
+    manager_->enableCrashRecovery(wal.string(), false);
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    ASSERT_TRUE(txn->putEntity("users", BaseEntity("fenced-pending")).ok);
+    std::filesystem::rename(wal, saved);
+    ASSERT_TRUE(std::filesystem::create_directory(wal));
+    int calls = 0;
+    const auto acquire = [&]() -> std::optional<int> {
+        return ++calls == 1 ? std::optional<int>(1) : std::nullopt;
+    };
+    auto first = manager_->commitTransactionWithFence(id, acquire);
+    EXPECT_EQ(first.finalization_outcome,
+              TransactionManager::FinalizationOutcome::RecoveryRecordPending);
+    EXPECT_TRUE(db_->get("entity:users:fenced-pending"));
+    std::filesystem::remove(wal);
+    std::filesystem::rename(saved, wal);
+    auto retry = txn->commitWithFence(acquire);
+    EXPECT_FALSE(retry.ok);
+    EXPECT_EQ(retry.finalization_outcome,
+              TransactionManager::FinalizationOutcome::Committed);
+    EXPECT_NE(retry.message.find("did not acquire an authorization fence"),
+              std::string::npos);
+    EXPECT_EQ(calls, 1);
+    EXPECT_EQ(manager_->getCrashRecoveryManager()->getMetrics().total_commits_logged, 1u);
+    EXPECT_EQ(manager_->getStats().total_committed, 1u);
+}
+
+TEST_F(TransactionFinalizationTest, FenceRejectionPendingAbortRetriesRollbackOnly) {
+    const auto wal = test_dir_ / "fenced-abort-pending.log";
+    const auto saved = test_dir_ / "fenced-abort-pending.begin";
+    manager_->enableCrashRecovery(wal.string(), false);
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    ASSERT_TRUE(txn->putEntity("users", BaseEntity("fenced-abort")).ok);
+    std::filesystem::rename(wal, saved);
+    ASSERT_TRUE(std::filesystem::create_directory(wal));
+    const auto rejected = manager_->commitTransactionWithFence(
+        id, []() -> std::optional<int> { throw 42; });
+    EXPECT_EQ(rejected.finalization_outcome,
+              TransactionManager::FinalizationOutcome::RecoveryRecordPending);
+    EXPECT_FALSE(rejected.ok);
+    EXPECT_NE(rejected.message.find("fence acquisition failed with an exception"),
+              std::string::npos);
+    EXPECT_FALSE(db_->get("entity:users:fenced-abort"));
+    std::filesystem::remove(wal);
+    std::filesystem::rename(saved, wal);
+    EXPECT_EQ(manager_->rollbackTransactionOutcome(id),
+              TransactionManager::RollbackOutcome::RolledBack);
+    EXPECT_EQ(manager_->getCrashRecoveryManager()->getMetrics().total_aborts_logged, 1u);
+    EXPECT_EQ(manager_->getStats().total_aborted, 1u);
+    const auto retry = txn->commitWithFence([] { return std::optional<int>(1); });
+    EXPECT_FALSE(retry.ok);
+    EXPECT_EQ(retry.finalization_outcome,
+              TransactionManager::FinalizationOutcome::LostDecision);
+}
+
+TEST_F(TransactionFinalizationTest, FencedRetryCannotAuthorizeUnfencedCommit) {
+    const auto wal = test_dir_ / "unfenced-commit-pending.log";
+    const auto saved = test_dir_ / "unfenced-commit-pending.begin";
+    manager_->enableCrashRecovery(wal.string(), false);
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    ASSERT_TRUE(txn->putEntity("users", BaseEntity("unfenced-commit")).ok);
+    std::filesystem::rename(wal, saved);
+    ASSERT_TRUE(std::filesystem::create_directory(wal));
+    const auto first = manager_->commitTransaction(id);
+    ASSERT_FALSE(first.ok);
+    ASSERT_EQ(first.finalization_outcome,
+              TransactionManager::FinalizationOutcome::RecoveryRecordPending);
+    EXPECT_TRUE(db_->get("entity:users:unfenced-commit"));
+    std::filesystem::remove(wal);
+    std::filesystem::rename(saved, wal);
+
+    int calls = 0;
+    const auto retry = txn->commitWithFence([&]() -> std::optional<int> {
+        ++calls;
+        return std::nullopt;
+    });
+    EXPECT_FALSE(retry.ok);
+    EXPECT_EQ(retry.finalization_outcome,
+              TransactionManager::FinalizationOutcome::Committed);
+    EXPECT_NE(retry.message.find("did not acquire an authorization fence"),
+              std::string::npos);
+    EXPECT_EQ(calls, 0);
+    EXPECT_EQ(manager_->getStats().total_committed, 1u);
+    EXPECT_EQ(manager_->getCrashRecoveryManager()->getMetrics().total_commits_logged, 1u);
+
+    auto direct = manager_->begin();
+    ASSERT_TRUE(direct.putEntity("users", BaseEntity("unfenced-direct")).ok);
+    ASSERT_TRUE(direct.commit().ok);
+    const auto direct_retry = direct.commitWithFence([&]() -> std::optional<int> {
+        ++calls;
+        return 1;
+    });
+    EXPECT_FALSE(direct_retry.ok);
+    EXPECT_EQ(direct_retry.finalization_outcome,
+              TransactionManager::FinalizationOutcome::Committed);
+    EXPECT_EQ(calls, 0);
+}
+
+TEST_F(TransactionFinalizationTest, FenceAcquisitionExceptionSurvivesUnknownAbortRecord) {
+    manager_->enableCrashRecovery((test_dir_ / "fence-abort-unknown.log").string(), false);
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    ASSERT_TRUE(txn->putEntity("users", BaseEntity("fence-abort-unknown")).ok);
+    auto* recovery = manager_->getCrashRecoveryManager();
+    ASSERT_EQ(recovery->logCommitResult(id),
+              transaction::CrashRecoveryManager::PublicationResult::Published);
+    const auto rejected = txn->commitWithFence([]() -> std::optional<int> {
+        throw std::runtime_error("private provider detail");
+    });
+    EXPECT_FALSE(rejected.ok);
+    EXPECT_EQ(rejected.finalization_outcome,
+              TransactionManager::FinalizationOutcome::RecoveryRecordUnknown);
+    EXPECT_NE(rejected.message.find("fence acquisition failed with an exception"),
+              std::string::npos);
+    EXPECT_EQ(rejected.message.find("private provider detail"), std::string::npos);
+    EXPECT_EQ(manager_->rollbackTransactionOutcome(id),
+              TransactionManager::RollbackOutcome::RecoveryRecordUnknown);
+    EXPECT_EQ(recovery->getMetrics().total_aborts_logged, 0u);
+    EXPECT_FALSE(db_->get("entity:users:fence-abort-unknown"));
+}
+
+TEST_F(TransactionFinalizationTest, FencedCommitUnknownRecordIsNotRepublished) {
+    manager_->enableCrashRecovery((test_dir_ / "fenced-unknown.log").string(), false);
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    ASSERT_TRUE(txn->putEntity("users", BaseEntity("fenced-unknown")).ok);
+    auto* recovery = manager_->getCrashRecoveryManager();
+    ASSERT_EQ(recovery->logAbortResult(id),
+              transaction::CrashRecoveryManager::PublicationResult::Published);
+    int calls = 0;
+    const auto acquire = [&]() -> std::optional<int> { ++calls; return 1; };
+    const auto first = manager_->commitTransactionWithFence(id, acquire);
+    EXPECT_EQ(first.finalization_outcome,
+              TransactionManager::FinalizationOutcome::RecoveryRecordUnknown);
+    const auto retry = manager_->commitTransactionWithFence(id, acquire);
+    EXPECT_EQ(retry.finalization_outcome,
+              TransactionManager::FinalizationOutcome::RecoveryRecordUnknown);
+    EXPECT_EQ(calls, 1);
+    EXPECT_EQ(recovery->getMetrics().total_commits_logged, 0u);
+    EXPECT_TRUE(db_->get("entity:users:fenced-unknown"));
+    EXPECT_EQ(manager_->getStats().active_count, 1u);
 }
 
 TEST_F(TransactionFinalizationTest, RocksDbRollbackStatusRejectsInactiveTransaction) {
@@ -283,6 +602,7 @@ TEST_F(TransactionFinalizationTest,
     EXPECT_EQ(first.finalization_outcome,
               TransactionManager::FinalizationOutcome::RecoveryRecordPending);
     EXPECT_TRUE(db_->get("entity:users:commit-publication-retry"));
+    EXPECT_TRUE(db_->get("rel:users:commit-publication-retry"));
     EXPECT_EQ(manager_->getTransaction(id), txn);
     EXPECT_EQ(manager_->getStats().total_committed, 0u);
     EXPECT_EQ(manager_->getStats().active_count, 1u);
@@ -346,6 +666,7 @@ TEST_F(TransactionFinalizationTest,
     EXPECT_EQ(manager_->rollbackTransactionOutcome(id),
               TransactionManager::RollbackOutcome::RecoveryRecordPending);
     EXPECT_FALSE(db_->get("entity:users:rollback-publication-retry"));
+    EXPECT_FALSE(db_->get("rel:users:rollback-publication-retry"));
     EXPECT_EQ(compensation_count, 1u);
     EXPECT_EQ(manager_->getTransaction(id), txn);
     EXPECT_EQ(manager_->getStats().total_aborted, 0u);

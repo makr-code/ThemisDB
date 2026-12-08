@@ -12,6 +12,7 @@
 #ifdef THEMIS_ENABLE_MCP
 
 #include "server/mcp_server.h"
+#include "server/tenant_entity_operation_service.h"
 #include <stdexcept>
 #include "server/http_server.h"
 #include "storage/rocksdb_wrapper.h"
@@ -38,8 +39,11 @@
 #include <spdlog/spdlog.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <spdlog/sinks/stdout_sinks.h>
+#include <algorithm>
 #include <filesystem>
 #include <iostream>
+#include <iterator>
+#include <string_view>
 #include <thread>
 #include <chrono>
 #include <condition_variable>
@@ -54,6 +58,7 @@
 #if defined(_WIN32)
 #include <windows.h>
 #include <conio.h>  // For _kbhit() if needed
+#include "server/mcp_windows_stdout_cancel.h"
 #elif defined(__unix__) || defined(__APPLE__)
 #include <unistd.h>
 #include <sys/select.h>
@@ -78,7 +83,32 @@ public:
                                     std::system_category(),
                                     "Failed to create MCP stdout completion event");
         }
-        worker_ = std::thread([this] { workerLoop(); });
+        cancellation_event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (cancellation_event_ == nullptr) {
+            const auto error = GetLastError();
+            CloseHandle(write_done_event_);
+            write_done_event_ = nullptr;
+            throw std::system_error(static_cast<int>(error), std::system_category(),
+                                    "Failed to create MCP stdout cancellation event");
+        }
+        try {
+            worker_ = std::thread([this] { workerLoop(); });
+            cancellation_worker_ = std::thread([this] { cancellationLoop(); });
+        } catch (...) {
+            {
+                std::lock_guard lock(mutex_);
+                running_ = false;
+            }
+            cv_.notify_all();
+            SetEvent(cancellation_event_);
+            if (worker_.joinable()) worker_.join();
+            if (cancellation_worker_.joinable()) cancellation_worker_.join();
+            CloseHandle(cancellation_event_);
+            CloseHandle(write_done_event_);
+            cancellation_event_ = nullptr;
+            write_done_event_ = nullptr;
+            throw;
+        }
     }
 
     [[nodiscard]] static std::uint64_t createOwner() {
@@ -87,11 +117,20 @@ public:
 
     [[nodiscard]] std::uint64_t activate(std::uint64_t owner) {
         std::lock_guard lock(mutex_);
+        if (terminal_) {
+            throw std::ios_base::failure("MCP stdout stream is permanently failed");
+        }
         if (output_handle_ == nullptr || output_handle_ == INVALID_HANDLE_VALUE) {
-            output_handle_ = GetStdHandle(STD_OUTPUT_HANDLE);
-            if (output_handle_ == nullptr || output_handle_ == INVALID_HANDLE_VALUE) {
+            const HANDLE candidate = GetStdHandle(STD_OUTPUT_HANDLE);
+            if (candidate == nullptr || candidate == INVALID_HANDLE_VALUE) {
                 throw std::ios_base::failure("MCP stdout handle is unavailable");
             }
+            const DWORD type = GetFileType(candidate);
+            if (type != FILE_TYPE_PIPE && type != FILE_TYPE_CHAR &&
+                type != FILE_TYPE_DISK) {
+                throw std::ios_base::failure("MCP stdout handle type is unsupported");
+            }
+            output_handle_ = candidate;
         }
         const auto generation = next_generation_.fetch_add(1, std::memory_order_relaxed);
         active_generations_[owner] = generation;
@@ -157,40 +196,11 @@ public:
         if (cancel_active_write) {
             OutputDebugStringA(
                 "MCP stdout: stopping during an active write; stream permanently closed\n");
-            const HANDLE thread = workerThreadHandle();
-            DWORD result = WAIT_FAILED;
-            if (thread != nullptr) {
-                const auto deadline = std::chrono::steady_clock::now() +
-                                      std::chrono::milliseconds{kCancelWaitMs};
-                bool cancellation_error_reported = false;
-                do {
-                    result = WaitForSingleObject(write_done_event_, 0);
-                    if (result != WAIT_TIMEOUT) break;
-
-                    // The worker marks the write active just before entering
-                    // WriteFile. Retry cancellation because the first call can
-                    // race ahead of the actual synchronous I/O request.
-                    if (!CancelSynchronousIo(thread)) {
-                        const DWORD error = GetLastError();
-                        if (error != ERROR_NOT_FOUND && !cancellation_error_reported) {
-                            OutputDebugStringA(
-                                "MCP stdout: synchronous write cancellation failed\n");
-                            cancellation_error_reported = true;
-                        }
-                    }
-
-                    const auto remaining = deadline - std::chrono::steady_clock::now();
-                    if (remaining <= std::chrono::steady_clock::duration::zero()) {
-                        result = WAIT_TIMEOUT;
-                        break;
-                    }
-                    const auto remaining_ms =
-                        std::chrono::duration_cast<std::chrono::milliseconds>(remaining).count();
-                    const DWORD wait_ms = static_cast<DWORD>(
-                        std::max<std::int64_t>(1, std::min<std::int64_t>(10, remaining_ms)));
-                    result = WaitForSingleObject(write_done_event_, wait_ms);
-                } while (result == WAIT_TIMEOUT);
+            if (!SetEvent(cancellation_event_)) {
+                OutputDebugStringA("MCP stdout: failed to signal cancellation worker\n");
             }
+            const DWORD result =
+                detail::waitForStdoutCompletion(write_done_event_, kCancelWaitMs);
             {
                 std::lock_guard lock(mutex_);
                 if (result != WAIT_OBJECT_0) terminal_ = true;
@@ -215,6 +225,38 @@ private:
 
     HANDLE workerThreadHandle() {
         return reinterpret_cast<HANDLE>(worker_.native_handle());
+    }
+
+    void cancellationLoop() {
+        for (;;) {
+            const DWORD request = WaitForSingleObject(cancellation_event_, INFINITE);
+            if (request == WAIT_FAILED) {
+                OutputDebugStringA("MCP stdout: cancellation worker event wait failed\n");
+                return;
+            }
+            if (request != WAIT_OBJECT_0) {
+                continue;
+            }
+            {
+                std::lock_guard lock(mutex_);
+                if (!running_) return;
+            }
+
+            // CancelSynchronousIo can stall too; keep it off the stop caller.
+            bool cancellation_error_reported = false;
+            while (WaitForSingleObject(write_done_event_, 0) == WAIT_TIMEOUT) {
+                const HANDLE thread = workerThreadHandle();
+                if (thread != nullptr && !CancelSynchronousIo(thread)) {
+                    const DWORD error = GetLastError();
+                    if (error != ERROR_NOT_FOUND && !cancellation_error_reported) {
+                        OutputDebugStringA(
+                            "MCP stdout: synchronous write cancellation failed\n");
+                        cancellation_error_reported = true;
+                    }
+                }
+                if (WaitForSingleObject(write_done_event_, 10) != WAIT_TIMEOUT) break;
+            }
+        }
     }
 
     void workerLoop() {
@@ -288,51 +330,74 @@ private:
     bool terminal_{false};
     bool running_{true};
     std::thread worker_;
+    std::thread cancellation_worker_;
     HANDLE write_done_event_{nullptr};
+    HANDLE cancellation_event_{nullptr};
     HANDLE output_handle_{nullptr};
     inline static std::atomic<std::uint64_t> next_owner_id_{1};
     inline static std::atomic<std::uint64_t> next_generation_{1};
 };
 
 WindowsStdoutBroker& windowsStdoutBroker() {
-    // Keep the single worker alive through process teardown: joining it could
-    // wait forever if the borrowed stdout handle is no longer being drained.
+    // Keep both workers and pending frame storage alive through process
+    // teardown: joining either worker could wait forever on borrowed handles.
     static WindowsStdoutBroker* broker = new WindowsStdoutBroker();
     return *broker;
 }
 #endif
 
+struct RequestIdentity {
+    std::string principal_id;
+    std::string tenant_id;
+    std::vector<std::string> groups;
+    std::string credential_revision_handle;
+    const McpServer* network_server = nullptr;
+};
+
+bool networkHandlerDispatch(const McpServer* server, const RequestIdentity* identity) {
+    // Names and schemas do not establish the resources accessed by a handler,
+    // including handlers registered or replaced after startup. No network
+    // handler is safe until that contract and policy enforcement exist.
+    return identity && identity->network_server == server;
+}
+
 struct ApprovedOperation {
     const McpServer* server;
     const std::string& tool;
     const json& args;
-    std::string requester_id;
+    RequestIdentity identity;
+    RequestIdentity approver_identity;
+    std::string operation;
+    std::string resource;
+    std::uint64_t handler_identity = 0;
     bool consumed = false;
 };
 
 thread_local ApprovedOperation* current_approval = nullptr;
-thread_local const std::string* current_request_principal = nullptr;
+thread_local const RequestIdentity* current_request_identity = nullptr;
 
-class RequestPrincipalScope {
+class RequestIdentityScope {
 public:
-    explicit RequestPrincipalScope(const std::string& principal)
-        : previous_(current_request_principal) {
-        current_request_principal = &principal;
+    explicit RequestIdentityScope(const RequestIdentity& identity)
+        : previous_(current_request_identity) {
+        current_request_identity = &identity;
     }
 
-    ~RequestPrincipalScope() { current_request_principal = previous_; }
-    RequestPrincipalScope(const RequestPrincipalScope&) = delete;
-    RequestPrincipalScope& operator=(const RequestPrincipalScope&) = delete;
+    ~RequestIdentityScope() { current_request_identity = previous_; }
+    RequestIdentityScope(const RequestIdentityScope&) = delete;
+    RequestIdentityScope& operator=(const RequestIdentityScope&) = delete;
 
 private:
-    const std::string* previous_;
+    const RequestIdentity* previous_;
 };
 
 struct ToolDispatch {
     const McpServer* server;
     const std::string& tool;
     const McpServer::ToolHandler& handler;
-    std::string requester_id;
+    RequestIdentity identity;
+    std::uint64_t handler_identity = 0;
+    bool approval_bound = false;
 };
 
 thread_local const ToolDispatch* current_tool_dispatch = nullptr;
@@ -372,6 +437,81 @@ bool validGraphLiteral(const std::string& value) {
         std::none_of(value.begin(), value.end(), [](unsigned char ch) {
             return ch < 0x20 || ch == 0x7f;
         });
+}
+
+bool validGraphNodeId(const std::string& value) {
+    if (value.empty() || !validGraphLiteral(value) ||
+        value.find(':') != std::string::npos) {
+        return false;
+    }
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        const auto ch = static_cast<unsigned char>(value[i]);
+        if (ch == 0xc2 && i + 1 < value.size()) {
+            const auto next = static_cast<unsigned char>(value[i + 1]);
+            if (next >= 0x80 && next <= 0x9f) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+struct ApprovalOperationBinding {
+    std::string operation;
+    std::string resource;
+};
+
+std::optional<ApprovalOperationBinding> approvalOperationBinding(
+    std::string_view tool,
+    const json& args,
+    std::string_view tenant_id) {
+    if (!args.is_object()) {
+        return std::nullopt;
+    }
+
+    std::string operation;
+    if (tool == "put_entity") {
+        operation = "write";
+        if (args.size() != 3 || !args.contains("value") ||
+            !args["value"].is_object()) {
+            return std::nullopt;
+        }
+    } else if (tool == "delete_entity") {
+        operation = "delete";
+        if (args.size() > 3 ||
+            (args.contains("dry_run") &&
+             (!args["dry_run"].is_boolean() || args["dry_run"].get<bool>()))) {
+            return std::nullopt;
+        }
+    } else {
+        return std::nullopt;
+    }
+
+    if (!args.contains("collection") || !args["collection"].is_string() ||
+        !args.contains("key") || !args["key"].is_string()) {
+        return std::nullopt;
+    }
+    for (const auto& [name, unused] : args.items()) {
+        (void)unused;
+        if (name != "collection" && name != "key" && name != "value" &&
+            name != "dry_run") {
+            return std::nullopt;
+        }
+    }
+
+    const auto& key = args["key"].get_ref<const std::string&>();
+    if (key.empty() || key.size() > 1024 ||
+        std::any_of(key.begin(), key.end(), [](unsigned char ch) {
+            return ch < 0x20 || ch == 0x7f || ch == ':';
+        })) {
+        return std::nullopt;
+    }
+    const auto resource = PolicyEngine::canonicalTenantCollectionResource(
+        tenant_id, args["collection"].get_ref<const std::string&>());
+    if (!resource) {
+        return std::nullopt;
+    }
+    return ApprovalOperationBinding{std::move(operation), *resource};
 }
 
 void logTransportError(const char* context, const std::exception& error) {
@@ -632,7 +772,7 @@ McpServer::~McpServer() {
 
 /**
  * @brief Start.
- * @details Calls: compare_exchange_strong(), spdlog::warn(), spdlog::info(), registerDefaultTools(), registerDefaultResources(), registerDefaultPrompts(), setMessageHandler(), handleRequest().
+ * @details Calls: compare_exchange_strong(), spdlog::warn(), spdlog::info(), registerDefaultTools(), registerDefaultResources(), registerDefaultPrompts(), setMessageHandler(), handleProtocolRequest(), handleRequest().
  */
 void McpServer::start() {
     const auto weak_server = weak_from_this();
@@ -655,6 +795,14 @@ void McpServer::start() {
 
     const auto dispatch = [weak_server](const json& req) -> json {
         if (const auto server = weak_server.lock()) {
+            return server->handleProtocolRequest(req);
+        }
+        return nullptr;
+    };
+    const auto network_dispatch = [weak_server](const json& req) -> json {
+        if (const auto server = weak_server.lock()) {
+            const RequestIdentity identity{{}, {}, {}, {}, server.get()};
+            const RequestIdentityScope scope(identity);
             return server->handleRequest(req);
         }
         return nullptr;
@@ -683,7 +831,7 @@ void McpServer::start() {
     if (config_.enable_sse) {
         sse_transport_ = std::make_shared<SseTransport>(io_context_, config_.sse_keepalive_ms);
         if (sse_transport_) {
-            sse_transport_->setMessageHandler(dispatch);
+            sse_transport_->setMessageHandler(network_dispatch);
             sse_transport_->start();
             spdlog::info("MCP SSE transport started");
         } else {
@@ -694,7 +842,7 @@ void McpServer::start() {
     if (config_.enable_websocket) {
         ws_transport_ = std::make_shared<WebSocketTransport>(io_context_, config_.websocket_ping_interval_ms);
         if (ws_transport_) {
-            ws_transport_->setMessageHandler(dispatch);
+            ws_transport_->setMessageHandler(network_dispatch);
             ws_transport_->start();
             spdlog::info("MCP WebSocket transport started");
         } else {
@@ -745,6 +893,23 @@ void McpServer::attachHttpServer(std::shared_ptr<HttpServer> http_server) {
  * @details Calls: isOpen(), get(), themis::config::ConfigPathResolver::mapLegacyToNew(), std::filesystem::exists(), loadFromYAML(), spdlog::info(), spdlog::warn().
  */
 void McpServer::attachDatabase(std::shared_ptr<RocksDBWrapper> db) {
+    std::unordered_map<std::string, PendingApprovalState> invalidated;
+    {
+        std::lock_guard<std::mutex> lock(pending_approvals_mutex_);
+        const auto claimed = std::any_of(
+            pending_approvals_.begin(), pending_approvals_.end(),
+            [](const auto& entry) { return entry.second.claimed; });
+        if (claimed) {
+            throw std::logic_error("Cannot attach database while an approval is executing");
+        }
+
+        invalidated.swap(pending_approvals_);
+    }
+    if (!invalidated.empty()) {
+        spdlog::warn("AI Safety HILG: {} approvals invalidated by database attachment",
+                     invalidated.size());
+    }
+
     // Drop borrowers before replacing their backing database and indexes.
     query_engine_.reset();
     graph_mgr_.reset();
@@ -787,6 +952,23 @@ void McpServer::attachDatabase(std::shared_ptr<RocksDBWrapper> db) {
     } else {
         spdlog::info("MCP Server attached to RocksDB database (not open yet)");
     }
+    for (const auto& [id, approval] : invalidated) {
+        const auto& binding = *approval.binding;
+        logAiEvent(themis::utils::SecurityEventType::AI_OPERATION_DENIED,
+                   binding.tool_name, binding.ai_session_id,
+                   {{"operation_id", id}, {"requested_by", binding.requester_id},
+                    {"outcome", "DATABASE_REATTACHED"}});
+    }
+}
+
+void McpServer::attachTenantEntityOperationService(
+    std::shared_ptr<TenantEntityOperationService> service) {
+    if (isRunning()) {
+        throw std::logic_error(
+            "Tenant entity service must be attached before MCP transports start");
+    }
+    std::lock_guard<std::mutex> lock(registry_mutex_);
+    tenant_entity_service_ = std::move(service);
 }
 
 /**
@@ -895,10 +1077,29 @@ void McpServer::registerTool(const std::string& name, const std::string& descrip
                               const json& input_schema, ToolHandler handler) {
     {
         std::lock_guard<std::mutex> lock(registry_mutex_);
-        tools_[name] = {description, input_schema, std::move(handler)};
-        tools_revision_.fetch_add(1, std::memory_order_release);
+        const auto handler_identity =
+            tools_revision_.fetch_add(1, std::memory_order_release) + 1;
+        tools_[name] = {
+            description, input_schema, std::move(handler), handler_identity, false};
+        approval_handler_identities_.erase(name);
     }
     spdlog::debug("Registered MCP tool: {}", name);
+}
+
+void McpServer::registerApprovalBoundTool(
+    const std::string& name,
+    const std::string& description,
+    const json& input_schema,
+    ToolHandler handler) {
+    {
+        std::lock_guard<std::mutex> lock(registry_mutex_);
+        const auto handler_identity =
+            tools_revision_.fetch_add(1, std::memory_order_release) + 1;
+        tools_[name] = {
+            description, input_schema, std::move(handler), handler_identity, true};
+        approval_handler_identities_[name] = handler_identity;
+    }
+    spdlog::debug("Registered approval-bound MCP tool: {}", name);
 }
 
 /**
@@ -910,6 +1111,7 @@ void McpServer::unregisterTool(const std::string& name) {
     {
         std::lock_guard<std::mutex> lock(registry_mutex_);
         if (tools_.erase(name) != 0) {
+            approval_handler_identities_.erase(name);
             tools_revision_.fetch_add(1, std::memory_order_release);
         }
     }
@@ -1072,12 +1274,32 @@ json McpServer::handleRequest(const json& request) {
 }
 
 json McpServer::handleProtocolRequest(const json& request) {
-    return handleProtocolRequest(request, std::string{});
+    return handleProtocolRequestImpl(request, {}, {}, {}, {}, false);
 }
 
 json McpServer::handleProtocolRequest(
     const json& request, const std::string& authenticated_principal) {
-    const RequestPrincipalScope principal_scope(authenticated_principal);
+    return handleProtocolRequest(request, authenticated_principal, std::string{}, {});
+}
+
+json McpServer::handleProtocolRequest(
+    const json& request, const std::string& authenticated_principal,
+    const std::string& authenticated_tenant,
+    const std::vector<std::string>& authenticated_groups,
+    const std::string& credential_revision_handle) {
+    return handleProtocolRequestImpl(request, authenticated_principal,
+        authenticated_tenant, authenticated_groups, credential_revision_handle, true);
+}
+
+json McpServer::handleProtocolRequestImpl(
+    const json& request, const std::string& authenticated_principal,
+    const std::string& authenticated_tenant,
+    const std::vector<std::string>& authenticated_groups,
+    const std::string& credential_revision_handle, bool network_request) {
+    const RequestIdentity request_identity{
+        authenticated_principal, authenticated_tenant, authenticated_groups,
+        credential_revision_handle, network_request ? this : nullptr};
+    const RequestIdentityScope identity_scope(request_identity);
     json id = nullptr;
     const bool has_id = request.is_object() && request.contains("id");
     if (has_id && (request["id"].is_string() || request["id"].is_number_integer())) {
@@ -1110,6 +1332,11 @@ json McpServer::handleProtocolRequest(
     if (has_id && id.is_null()) {
         return error_response(-32600, "Invalid Request: invalid 'id' field");
     }
+    if (request["method"] == "initialize") {
+        return error_response(
+            -32601, "Method not found: initialize",
+            {{"supported", {kProtocolVersion}}});
+    }
 
     const json params = request.value("params", json::object());
     if (!params.is_object() || !params.contains("_meta") ||
@@ -1128,16 +1355,12 @@ json McpServer::handleProtocolRequest(
     if (requested_version != kProtocolVersion) {
         return error_response(
             -32022, "Unsupported protocol version",
-            {{"supportedVersions", {kProtocolVersion}}});
+            {{"supported", {kProtocolVersion}}, {"requested", requested_version}});
     }
     if (!meta.contains(kClientCapabilitiesKey) ||
         !meta[kClientCapabilitiesKey].is_object() ||
         (meta.contains(kClientInfoKey) && !meta[kClientInfoKey].is_object())) {
         return error_response(-32600, "Invalid Request: invalid client metadata");
-    }
-
-    if (request["method"] == "initialize") {
-        return error_response(-32601, "Method not found: initialize");
     }
 
     json response = handleRequest(request);
@@ -1227,6 +1450,9 @@ json McpServer::handleInitialize(const json& params) {
  */
 json McpServer::handleToolsList(const json& params) {
     json tools_list = json::array();
+    if (networkHandlerDispatch(this, current_request_identity)) {
+        return createSuccessResponse({{"tools", tools_list}});
+    }
     std::lock_guard<std::mutex> lock(registry_mutex_);
     for (const auto& [name, info] : tools_) {
         tools_list.push_back({
@@ -1251,7 +1477,12 @@ json McpServer::handleToolsCall(const json& params) {
     }
 
     std::string name = params["name"];
+    if (networkHandlerDispatch(this, current_request_identity)) {
+        return createError(-32602, "Tool not found: " + name);
+    }
     ToolHandler handler;
+    std::uint64_t handler_identity = 0;
+    bool approval_bound = false;
     {
         std::lock_guard<std::mutex> lock(registry_mutex_);
         const auto it = tools_.find(name);
@@ -1259,6 +1490,8 @@ json McpServer::handleToolsCall(const json& params) {
             return createError(-32602, "Tool not found: " + name);
         }
         handler = it->second.handler;
+        handler_identity = it->second.handler_identity;
+        approval_bound = it->second.approval_bound;
     }
 
     json args = params.contains("arguments") ? params["arguments"] : json::object();
@@ -1274,9 +1507,12 @@ json McpServer::handleToolsCall(const json& params) {
         return createError(-32601, "Tool handler not available: " + name);
     }
     try {
+        const RequestIdentity request_identity = current_request_identity
+            ? *current_request_identity
+            : RequestIdentity{};
         const ToolDispatch dispatch{
-            this, name, handler,
-            current_request_principal ? *current_request_principal : std::string{}};
+            this, name, handler, request_identity,
+            handler_identity, approval_bound};
         const ToolDispatchScope scope(dispatch);
         json result = handler(args);
         const bool is_error = result.is_object() &&
@@ -1305,6 +1541,9 @@ json McpServer::handleToolsCall(const json& params) {
  */
 json McpServer::handleResourcesList(const json& params) {
     json resources_list = json::array();
+    if (networkHandlerDispatch(this, current_request_identity)) {
+        return createSuccessResponse({{"resources", resources_list}});
+    }
     std::lock_guard<std::mutex> lock(registry_mutex_);
     for (const auto& [uri, info] : resources_) {
         resources_list.push_back({
@@ -1330,6 +1569,9 @@ json McpServer::handleResourcesRead(const json& params) {
     }
 
     std::string uri = params["uri"];
+    if (networkHandlerDispatch(this, current_request_identity)) {
+        return createError(-32602, "Resource not found: " + uri);
+    }
     ResourceInfo resource;
     {
         std::lock_guard<std::mutex> lock(registry_mutex_);
@@ -1367,6 +1609,9 @@ json McpServer::handleResourcesRead(const json& params) {
  */
 json McpServer::handlePromptsList(const json& params) {
     json prompts_list = json::array();
+    if (networkHandlerDispatch(this, current_request_identity)) {
+        return createSuccessResponse({{"prompts", prompts_list}});
+    }
     std::lock_guard<std::mutex> lock(registry_mutex_);
     for (const auto& [name, info] : prompts_) {
         prompts_list.push_back({
@@ -1391,6 +1636,9 @@ json McpServer::handlePromptsGet(const json& params) {
     }
 
     std::string name = params["name"];
+    if (networkHandlerDispatch(this, current_request_identity)) {
+        return createError(-32602, "Prompt not found: " + name);
+    }
     PromptHandler handler;
     {
         std::lock_guard<std::mutex> lock(registry_mutex_);
@@ -1440,14 +1688,17 @@ void McpServer::registerDefaultTools() {
         [this](const json& args) { return toolQuery(args); });
 
     // Entity operations
-    registerTool("put_entity", "Create or update an entity",
+    registerApprovalBoundTool("put_entity", "Create or update an entity",
         {
             {"type", "object"},
             {"properties", {
-                {"key", {{"type", "string"}}},
+                {"collection", {{"type", "string"},
+                                {"description", "Logical tenant collection"}}},
+                {"key", {{"type", "string"},
+                         {"description", "Unqualified entity primary key"}}},
                 {"value", {{"type", "object"}}}
             }},
-            {"required", {"key", "value"}}
+            {"required", {"collection", "key", "value"}}
         },
         [this](const json& args) { return toolPutEntity(args); });
 
@@ -1455,21 +1706,25 @@ void McpServer::registerDefaultTools() {
         {
             {"type", "object"},
             {"properties", {
-                {"key", {{"type", "string"}}}
+                {"collection", {{"type", "string"}}},
+                {"key", {{"type", "string"},
+                         {"description", "Unqualified entity primary key"}}}
             }},
-            {"required", {"key"}}
+            {"required", {"collection", "key"}}
         },
         [this](const json& args) { return toolGetEntity(args); });
 
-    registerTool("delete_entity", "Delete an entity by key",
+    registerApprovalBoundTool("delete_entity", "Delete an entity by key",
         {
             {"type", "object"},
             {"properties", {
-                {"key", {{"type", "string"}}},
+                {"collection", {{"type", "string"}}},
+                {"key", {{"type", "string"},
+                         {"description", "Unqualified entity primary key"}}},
                 {"dry_run", {{"type", "boolean"}, {"default", false},
                              {"description", "AI Safety: preview the delete without executing it (Phase 1 guard)"}}}
             }},
-            {"required", {"key"}}
+            {"required", {"collection", "key"}}
         },
         [this](const json& args) { return toolDeleteEntity(args); });
 
@@ -1664,12 +1919,14 @@ void McpServer::registerDefaultTools() {
         [this](const json& args) { return toolKgShortestPath(args); });
 
     registerTool("kg_node_properties",
-        "Get all properties of a graph node",
+        "Get all properties of a graph node by unqualified vertex ID (contract v2)",
         {
             {"type", "object"},
             {"properties", {
-                {"node_id",    {{"type", "string"}, {"description", "Node ID"}}},
-                {"collection", {{"type", "string"}, {"description", "Graph/collection name (optional)"}}}
+                {"node_id",    {{"type", "string"}, {"minLength", 1}, {"maxLength", 1024},
+                                {"description", "Unqualified graph vertex primary key; no control characters or ':'"}}},
+                {"collection", {{"type", "string"},
+                                {"description", "Must be omitted or empty; non-empty values are unsupported"}}}
             }},
             {"required", {"node_id"}}
         },
@@ -1999,133 +2256,80 @@ json McpServer::toolQuery(const json& args) {
 }
 
 /**
- * @brief Tool Put Entity.
- * @param[in] args Input parameter.
- * @return Return value.
- * @details Calls: spdlog::info(), isOpen(), dump(), put(), std::string(), what().
+ * @brief Routes an MCP upsert through the shared tenant-aware operation service.
+ * @param[in] args Must contain collection, unqualified key, and JSON value.
+ * @return Tool result; missing trusted identity or any authorization/storage
+ *         failure is reported as an error without a raw-key fallback.
  */
 json McpServer::toolPutEntity(const json& args) {
-    std::string key = args["key"];
-    json value = args["value"];
-    
-    spdlog::info("MCP Tool 'put_entity' called: key={}", key);
-    
-    if (!db_ || !db_->isOpen()) {
-        return {
-            {"status", "error"},
-            {"message", "Database not attached or not open"},
-            {"key", key}
-        };
-    }
-
     if (const auto guard_resp = checkOperationGuard(
             "put_entity", args, /*ai_session_id=*/"", /*caller_role=*/"")) {
         return *guard_resp;
     }
-
     try {
-        // Serialize JSON value to string for storage
-        std::string value_str = value.dump();
-        
-        // Store in RocksDB
-        bool success = db_->put(key, value_str);
-        
-        if (success) {
-            return {
-                {"status", "success"},
-                {"message", "Entity stored successfully"},
-                {"key", key}
-            };
-        } else {
-            return {
-                {"status", "error"},
-                {"message", "Failed to store entity"},
-                {"key", key}
-            };
+        const bool approved_execution = current_approval &&
+            current_approval->server == this &&
+            current_approval->operation == "write" &&
+            current_approval->handler_identity != 0;
+        if (!tenant_entity_service_ || current_request_identity == nullptr ||
+            (!approved_execution &&
+             current_request_identity->network_server != this)) {
+            return {{"status", "error"},
+                    {"message", "Verified tenant identity is unavailable"}};
         }
+        const auto collection = args.at("collection").get<std::string>();
+        const auto key = args.at("key").get<std::string>();
+        const auto value = args.at("value");
+        const TenantEntityOperationService::Identity identity{
+            current_request_identity->principal_id,
+            current_request_identity->tenant_id,
+            current_request_identity->credential_revision_handle};
+        const auto result = approved_execution
+            ? tenant_entity_service_->putApproved(
+                  identity,
+                  TenantEntityOperationService::Identity{
+                      current_approval->approver_identity.principal_id,
+                      current_approval->approver_identity.tenant_id,
+                      current_approval->approver_identity.credential_revision_handle},
+                  collection, key, value.dump())
+            : tenant_entity_service_->put(
+                  identity, collection, key, value.dump());
+        if (!result.ok()) {
+            return {{"status", "error"}, {"message", result.message}};
+        }
+        return {{"status", "success"},
+                {"message", "Entity stored successfully"},
+                {"collection", collection},
+                {"key", key}};
     } catch (const std::exception& e) {
-        return {
-            {"status", "error"},
-            {"message", std::string("Put operation failed: ") + e.what()},
-            {"key", key}
-        };
+        return {{"status", "error"},
+                {"message", std::string("Put operation failed: ") + e.what()}};
     }
 }
 
 /**
- * @brief Tool Get Entity.
- * @param[in] args Input parameter.
- * @return Return value.
- * @details Calls: spdlog::info(), isOpen(), get(), json::parse(), std::string(), what().
+ * @brief Keeps MCP entity reads fail-closed until a fenced read service exists.
+ * @param[in] args Unused; caller-provided keys are never sent to raw storage.
+ * @return A fixed error result; this handler never reads a raw or global key.
  */
 json McpServer::toolGetEntity(const json& args) {
-    std::string key = args["key"];
-    
-    spdlog::info("MCP Tool 'get_entity' called: key={}", key);
-    
-    if (!db_ || !db_->isOpen()) {
-        return {
-            {"status", "error"},
-            {"message", "Database not attached or not open"},
-            {"key", key},
-            {"value", nullptr}
-        };
-    }
-
-    try {
-        // Retrieve from RocksDB
-        std::string value_str = {};
-        bool found = db_->get(key, value_str);
-        
-        if (found) {
-            // Parse JSON value
-            json value = json::parse(value_str);
-            
-            return {
-                {"status", "success"},
-                {"message", "Entity retrieved successfully"},
-                {"key", key},
-                {"value", value}
-            };
-        } else {
-            return {
-                {"status", "success"},
-                {"message", "Entity not found"},
-                {"key", key},
-                {"value", nullptr}
-            };
-        }
-    } catch (const std::exception& e) {
-        return {
-            {"status", "error"},
-            {"message", std::string("Get operation failed: ") + e.what()},
-            {"key", key},
-            {"value", nullptr}
-        };
-    }
+    (void)args;
+    return {{"status", "error"},
+            {"message", "Tenant-aware entity reads are not enabled"}};
 }
 
 /**
- * @brief Tool Delete Entity.
- * @param[in] args Input parameter.
- * @return Return value.
- * @details Calls: value(), spdlog::info(), isOpen(), checkOperationGuard(), del(), std::string(), what().
+ * @brief Routes an MCP delete through the shared tenant-aware operation service.
+ * @param[in] args Must contain collection and an unqualified key.
+ * @return Tool result; missing trusted identity or any authorization/storage
+ *         failure is reported as an error without a raw-key fallback.
  */
 json McpServer::toolDeleteEntity(const json& args) {
-    std::string key = args["key"];
+    const auto key = args.value("key", std::string{});
+    const auto collection = args.value("collection", std::string{});
     // AI Safety Layer (Phase 1): dry_run flag — preview the operation without
     // executing it. Phase 2 will replace this with the full HILG Approval-Flow.
     const bool dry_run = args.value("dry_run", false);
-
-    spdlog::info("MCP Tool 'delete_entity' called: key={} dry_run={}", key, dry_run);
-
-    if (!db_ || !db_->isOpen()) {
-        return {
-            {"status", "error"},
-            {"message", "Database not attached or not open"},
-            {"key", key}
-        };
-    }
 
     // AI Safety Layer — Schichten 1 & 2: DOG + HILG (ASL-4/5)
     // Guard intercept for DESTRUCTIVE operations.
@@ -2137,10 +2341,10 @@ json McpServer::toolDeleteEntity(const json& args) {
 
     // Dry-run mode: return a preview without touching the database.
     if (dry_run) {
-        spdlog::info("AI Safety dry_run: delete_entity key={} — preview only", key);
         return {
             {"status", "dry_run"},
             {"message", "Dry-run preview: entity would be deleted (not executed)"},
+            {"collection", collection},
             {"key", key},
             {"dry_run", true},
             {"classification", "DESTRUCTIVE"},
@@ -2149,28 +2353,39 @@ json McpServer::toolDeleteEntity(const json& args) {
     }
 
     try {
-        // Delete from RocksDB
-        bool success = db_->del(key);
-        
-        if (success) {
-            return {
-                {"status", "success"},
-                {"message", "Entity deleted successfully"},
-                {"key", key}
-            };
-        } else {
-            return {
-                {"status", "error"},
-                {"message", "Failed to delete entity"},
-                {"key", key}
-            };
+        const bool approved_execution = current_approval &&
+            current_approval->server == this &&
+            current_approval->operation == "delete" &&
+            current_approval->handler_identity != 0;
+        if (!tenant_entity_service_ || current_request_identity == nullptr ||
+            (!approved_execution &&
+             current_request_identity->network_server != this)) {
+            return {{"status", "error"},
+                    {"message", "Verified tenant identity is unavailable"}};
         }
+        const TenantEntityOperationService::Identity identity{
+            current_request_identity->principal_id,
+            current_request_identity->tenant_id,
+            current_request_identity->credential_revision_handle};
+        const auto result = approved_execution
+            ? tenant_entity_service_->eraseApproved(
+                  identity,
+                  TenantEntityOperationService::Identity{
+                      current_approval->approver_identity.principal_id,
+                      current_approval->approver_identity.tenant_id,
+                      current_approval->approver_identity.credential_revision_handle},
+                  collection, key)
+            : tenant_entity_service_->erase(identity, collection, key);
+        if (!result.ok()) {
+            return {{"status", "error"}, {"message", result.message}};
+        }
+        return {{"status", "success"},
+                {"message", "Entity deleted successfully"},
+                {"collection", collection},
+                {"key", key}};
     } catch (const std::exception& e) {
-        return {
-            {"status", "error"},
-            {"message", std::string("Delete operation failed: ") + e.what()},
-            {"key", key}
-        };
+        return {{"status", "error"},
+                {"message", std::string("Delete operation failed: ") + e.what()}};
     }
 }
 
@@ -3270,11 +3485,21 @@ json McpServer::resourceMetadata(const std::string& uri) {
     // Determine integration level based on SchemaManager availability
     std::string integration_level = schema_mgr_ ? "full" : "minimal";
     
-    json supported_ops = {"put_entity", "get_entity", "delete_entity", "create_index"};
+    json supported_ops = json::array();
     json pending_ops = json::array();
-    
+    {
+        std::lock_guard<std::mutex> lock(registry_mutex_);
+        for (const auto* name : {"put_entity", "get_entity", "delete_entity", "create_index"}) {
+            if (tools_.find(name) != tools_.end()) {
+                supported_ops.push_back(name);
+            }
+        }
+        if (schema_mgr_ && tools_.find("get_schema") != tools_.end()) {
+            supported_ops.push_back("get_schema");
+        }
+    }
+
     if (schema_mgr_) {
-        supported_ops.push_back("get_schema");
         supported_ops.push_back("schema_discovery");
         supported_ops.push_back("full_query");
     } else {
@@ -3458,12 +3683,13 @@ std::optional<json> McpServer::checkOperationGuard(
     const std::string& ai_session_id,
     const std::string& caller_role
 ) {
-    std::string requester_id;
+    RequestIdentity request_identity;
     if (current_tool_dispatch && current_tool_dispatch->server == this) {
-        requester_id = current_tool_dispatch->requester_id;
+        request_identity = current_tool_dispatch->identity;
     } else if (current_approval && current_approval->server == this) {
-        requester_id = current_approval->requester_id;
+        request_identity = current_approval->identity;
     }
+    const std::string& requester_id = request_identity.principal_id;
 
     if (!operation_guard_) {
         spdlog::error("AI Safety DOG: operation guard unavailable for tool='{}'", tool_name);
@@ -3505,8 +3731,28 @@ std::optional<json> McpServer::checkOperationGuard(
     if (current_approval && !current_approval->consumed &&
         current_approval->server == this && current_approval->tool == tool_name &&
         current_approval->args == args) {
-        current_approval->consumed = true;
-        return std::nullopt;
+        const auto binding = approvalOperationBinding(
+            tool_name, args, current_approval->identity.tenant_id);
+        const bool same_handler = current_tool_dispatch &&
+            current_tool_dispatch->server == this &&
+            current_tool_dispatch->tool == tool_name &&
+            (current_approval->operation.empty()
+                 ? current_tool_dispatch->handler_identity ==
+                       current_approval->handler_identity
+                 : current_tool_dispatch->approval_bound &&
+                       current_tool_dispatch->handler_identity ==
+                           current_approval->handler_identity);
+        const bool same_operation =
+            current_approval->operation.empty() ||
+            (binding && binding->operation == current_approval->operation &&
+             binding->resource == current_approval->resource);
+        if (same_handler && same_operation) {
+            current_approval->consumed = true;
+            return std::nullopt;
+        }
+        return json{{"status", "error"},
+                    {"error_code", "APPROVAL_BINDING_MISMATCH"},
+                    {"message", "The approved operation binding changed"}};
     }
 
     // DESTRUCTIVE / CRITICAL: enter HILG queue
@@ -3525,9 +3771,13 @@ std::optional<json> McpServer::checkOperationGuard(
     const auto created_at = std::chrono::system_clock::now();
     const json approval_resp = operation_guard.buildRequiresApprovalResponse(decision, created_at);
     ToolHandler handler;
+    std::uint64_t handler_identity = 0;
+    bool approval_bound = false;
     if (current_tool_dispatch && current_tool_dispatch->server == this &&
         current_tool_dispatch->tool == tool_name) {
         handler = current_tool_dispatch->handler;
+        handler_identity = current_tool_dispatch->handler_identity;
+        approval_bound = current_tool_dispatch->approval_bound;
     } else if (tool_name == "query" && current_tool_dispatch &&
                current_tool_dispatch->server == this) {
         handler = [this](const json& query_args) { return toolQuery(query_args); };
@@ -3536,12 +3786,22 @@ std::optional<json> McpServer::checkOperationGuard(
         const auto tool_it = tools_.find(tool_name);
         if (tool_it != tools_.end()) {
             handler = tool_it->second.handler;
+            handler_identity = tool_it->second.handler_identity;
+            approval_bound = tool_it->second.approval_bound;
         }
     }
     if (!handler) {
         spdlog::error("AI Safety HILG: no handler for queued tool '{}'", tool_name);
         return json{{"status", "error"}, {"message", "Approval handler unavailable"}};
     }
+    if (approval_bound) {
+        std::lock_guard<std::mutex> lock(registry_mutex_);
+        const auto bound_it = approval_handler_identities_.find(tool_name);
+        approval_bound = bound_it != approval_handler_identities_.end() &&
+                         bound_it->second == handler_identity;
+    }
+    const auto operation_binding = approvalOperationBinding(
+        tool_name, args, request_identity.tenant_id);
 
     std::vector<ExpiredApproval> expired;
     std::optional<json> queue_error;
@@ -3559,6 +3819,17 @@ std::optional<json> McpServer::checkOperationGuard(
             pa.operation_id      = decision.operation_id;
             pa.ai_session_id     = ai_session_id;
             pa.requester_id      = requester_id;
+            pa.requester_tenant_id = request_identity.tenant_id;
+            pa.requester_groups  = request_identity.groups;
+            pa.requester_credential_revision_handle =
+                request_identity.credential_revision_handle;
+            if (operation_binding) {
+                pa.operation = operation_binding->operation;
+                pa.resource = operation_binding->resource;
+            }
+            pa.handler_identity = handler_identity;
+            pa.approval_bound_handler = approval_bound;
+            pa.network_request = request_identity.network_server == this;
             pa.tool_name         = tool_name;
             pa.operation_args    = args;
             pa.handler           = std::move(handler);
@@ -3568,9 +3839,10 @@ std::optional<json> McpServer::checkOperationGuard(
             pa.created_at        = created_at;
             pa.expires_at        = pa.created_at +
                 std::chrono::seconds(operation_guard.config().approval_timeout_s);
-            pa.is_executed       = false;
-
-            if (!pending_approvals_.emplace(decision.operation_id, std::move(pa)).second) {
+            auto binding = std::make_shared<const PendingApproval>(std::move(pa));
+            if (!pending_approvals_.emplace(
+                    decision.operation_id,
+                    PendingApprovalState{std::move(binding), false}).second) {
                 spdlog::error("AI Safety HILG: duplicate operation id '{}'", decision.operation_id);
                 queue_error = json{{"status", "error"}, {"message", "Could not queue approval"}};
             }
@@ -3601,6 +3873,19 @@ std::optional<json> McpServer::checkOperationGuard(
  * @details Calls: lock(), purgeExpiredApprovals(), find(), end(), fmt::format(), spdlog::info(), config(), createCheckpoint().
  */
 json McpServer::handleAiApprove(const std::string& operation_id, const std::string& approved_by) {
+    return handleAiApproveImpl(operation_id, approved_by, nullptr);
+}
+
+json McpServer::handleAiApprove(
+    const std::string& operation_id,
+    const ApprovalIdentity& approver) {
+    return handleAiApproveImpl(operation_id, approver.principal, &approver);
+}
+
+json McpServer::handleAiApproveImpl(
+    const std::string& operation_id,
+    const std::string& approved_by,
+    const ApprovalIdentity* approver) {
     std::string requester_id;
     const auto auditFailure = [&](const char* error_code) {
         json details{{"operation_id", operation_id}, {"operator_id", approved_by},
@@ -3615,7 +3900,9 @@ json McpServer::handleAiApprove(const std::string& operation_id, const std::stri
         return {{"status", "error"}, {"error_code", "IDENTITY_REQUIRED"},
                 {"message", "An authenticated approver identity is required"}};
     }
-    PendingApproval approval;
+    const std::optional<ApprovalIdentity> approver_claim =
+        approver ? std::optional<ApprovalIdentity>(*approver) : std::nullopt;
+    std::shared_ptr<const PendingApproval> binding;
     const char* rejection = nullptr;
     std::vector<ExpiredApproval> expired;
     {
@@ -3624,12 +3911,12 @@ json McpServer::handleAiApprove(const std::string& operation_id, const std::stri
         auto it = pending_approvals_.find(operation_id);
         if (it == pending_approvals_.end()) {
             rejection = "OPERATION_NOT_FOUND";
-        } else if (it->second.is_executed) {
+        } else if (it->second.claimed) {
             rejection = "ALREADY_EXECUTED";
         } else {
-            approval = it->second;
-            requester_id = approval.requester_id;
-            it->second.is_executed = true;
+            binding = it->second.binding;
+            requester_id = binding->requester_id;
+            it->second.claimed = true;
         }
     }
     if (rejection) {
@@ -3651,6 +3938,56 @@ json McpServer::handleAiApprove(const std::string& operation_id, const std::stri
         ~ClaimCleanup() { callback(); }
     } cleanup{finish};
     logExpiredApprovals(expired);
+    const PendingApproval& approval = *binding;
+
+    if (approver_claim) {
+        const auto operation_binding = approvalOperationBinding(
+            approval.tool_name, approval.operation_args,
+            approval.requester_tenant_id);
+        if (approval.requester_id.empty() ||
+            approval.requester_tenant_id.empty() ||
+            approval.requester_credential_revision_handle.empty() ||
+            approver_claim->principal.empty() ||
+            approver_claim->tenant_id.empty() ||
+            approver_claim->credential_revision_handle.empty()) {
+            auditFailure("AUTHORIZATION_REVALIDATION_REQUIRED");
+            return {{"status", "error"},
+                    {"error_code", "AUTHORIZATION_REVALIDATION_REQUIRED"},
+                    {"message", "Verified requester and approver identities are required"}};
+        }
+        if (approver_claim->tenant_id != approval.requester_tenant_id) {
+            auditFailure("APPROVER_TENANT_MISMATCH");
+            return {{"status", "error"},
+                    {"error_code", "APPROVER_TENANT_MISMATCH"},
+                    {"message", "Approver must belong to the requester's tenant"}};
+        }
+        if (!operation_binding || !approval.approval_bound_handler ||
+            approval.handler_identity == 0 ||
+            operation_binding->operation != approval.operation ||
+            operation_binding->resource != approval.resource) {
+            auditFailure("APPROVAL_BINDING_MISMATCH");
+            return {{"status", "error"},
+                    {"error_code", "APPROVAL_BINDING_MISMATCH"},
+                    {"message", "The approved operation binding is invalid"}};
+        }
+    }
+
+    // Any request-time authorization claim requires revalidation, including
+    // incomplete contexts without a principal or tenant. None of these claims
+    // proves that authorization remains valid at execution time.
+    if (!approver_claim && (approval.network_request ||
+        !approval.requester_id.empty() || !approval.requester_tenant_id.empty() ||
+        !approval.requester_groups.empty() ||
+        !approval.requester_credential_revision_handle.empty())) {
+        auditFailure("AUTHORIZATION_REVALIDATION_REQUIRED");
+        return {
+            {"status", "error"},
+            {"error_code", "AUTHORIZATION_REVALIDATION_REQUIRED"},
+            {"message",
+             "Authenticated approval execution is unavailable until authorization is revalidated"}
+        };
+    }
+
     const std::string& tool = approval.tool_name;
 
     spdlog::info("AI Safety HILG: APPROVED tool='{}' op_id='{}'", tool, operation_id);
@@ -3680,15 +4017,76 @@ json McpServer::handleAiApprove(const std::string& operation_id, const std::stri
                    {{"operation_id", operation_id}, {"snapshot_path", pre_snapshot_path}});
     }
 
+    // A snapshot or audit sink may take longer than the approval's lifetime.
+    // Recheck before invoking even a custom handler; the claim remains consumed.
+    if (std::chrono::system_clock::now() >= approval.expires_at) {
+        auditFailure("OPERATION_EXPIRED");
+        return {{"status", "error"}, {"error_code", "OPERATION_EXPIRED"},
+                {"message", "Approval expired before execution"}};
+    }
+
+    // A registered handler is not required to call checkOperationGuard again.
+    // Recheck the bound operation here, without treating this as an auth fence.
+    try {
+        if (!operation_guard_) {
+            auditFailure("OPERATION_GUARD_UNAVAILABLE");
+            return {{"status", "error"}, {"error_code", "OPERATION_GUARD_UNAVAILABLE"},
+                    {"message", "Operation guard is unavailable"}};
+        }
+        const auto decision = operation_guard_->evaluate(
+            tool, approval.operation_args, approval.ai_session_id, "");
+        if (!decision.block_reason.empty() ||
+            (approver_claim && !decision.requires_approval)) {
+            auditFailure("EXECUTION_FAILED");
+            return {{"status", "error"}, {"error_code", "EXECUTION_FAILED"},
+                    {"operation_id", operation_id},
+                    {"result", operation_guard_->buildBlockedResponse(decision)}};
+        }
+    } catch (const std::exception& ex) {
+        spdlog::error("AI Safety HILG: guard recheck failed for op_id='{}': {}", operation_id, ex.what());
+        auditFailure("OPERATION_GUARD_REVALIDATION_FAILED");
+        return {{"status", "error"}, {"error_code", "OPERATION_GUARD_REVALIDATION_FAILED"},
+                {"message", "Operation guard recheck failed"}};
+    } catch (...) {
+        auditFailure("OPERATION_GUARD_REVALIDATION_FAILED");
+        return {{"status", "error"}, {"error_code", "OPERATION_GUARD_REVALIDATION_FAILED"},
+                {"message", "Operation guard recheck failed"}};
+    }
+
+    if (std::chrono::system_clock::now() >= approval.expires_at) {
+        auditFailure("OPERATION_EXPIRED");
+        return {{"status", "error"}, {"error_code", "OPERATION_EXPIRED"},
+                {"message", "Approval expired before execution"}};
+    }
+
     json exec_result;
     try {
         if (!approval.handler) {
             exec_result = {{"status","error"},{"message","Approval handler unavailable"}};
         } else {
             ApprovedOperation context{
-                this, tool, approval.operation_args, approval.requester_id};
+                this, tool, approval.operation_args,
+                RequestIdentity{approval.requester_id, approval.requester_tenant_id,
+                                approval.requester_groups,
+                                approval.requester_credential_revision_handle},
+                RequestIdentity{approver_claim ? approver_claim->principal : std::string{},
+                                approver_claim ? approver_claim->tenant_id : std::string{}, {},
+                                approver_claim ? approver_claim->credential_revision_handle
+                                         : std::string{}},
+                approval.operation,
+                approval.resource,
+                approval.handler_identity};
+            const ToolDispatch dispatch{
+                this, tool, approval.handler, context.identity,
+                approval.handler_identity, approval.approval_bound_handler};
+            RequestIdentityScope identity_scope(context.identity);
+            ToolDispatchScope dispatch_scope(dispatch);
             ApprovalScope scope(context);
             exec_result = approval.handler(approval.operation_args);
+            if (approver_claim && !context.consumed) {
+                exec_result = {{"status", "error"},
+                               {"error_code", "APPROVAL_HANDLER_NOT_CONSUMED"}};
+            }
         }
     } catch (const std::exception& e) {
         spdlog::error("AI Safety HILG: execution failed for op_id='{}': {}", operation_id, e.what());
@@ -3772,12 +4170,12 @@ json McpServer::handleAiDeny(const std::string& operation_id, const std::string&
         auto it = pending_approvals_.find(operation_id);
         if (it == pending_approvals_.end()) {
             rejection = "OPERATION_NOT_FOUND";
-        } else if (it->second.is_executed) {
+        } else if (it->second.claimed) {
             rejection = "ALREADY_EXECUTED";
         } else {
-            denied_tool = it->second.tool_name;
-            denied_session = it->second.ai_session_id;
-            requester_id = it->second.requester_id;
+            denied_tool = it->second.binding->tool_name;
+            denied_session = it->second.binding->ai_session_id;
+            requester_id = it->second.binding->requester_id;
             pending_approvals_.erase(it);
         }
     }
@@ -3821,8 +4219,9 @@ json McpServer::handleAiPendingApprovals() {
     {
         std::lock_guard<std::mutex> lock(pending_approvals_mutex_);
         expired = purgeExpiredApprovals();
-        for (const auto& [op_id, pa] : pending_approvals_) {
-            if (!pa.is_executed) {
+        for (const auto& [op_id, state] : pending_approvals_) {
+            if (!state.claimed) {
+                const auto& pa = *state.binding;
                 list.push_back({
                     {"operation_id",  pa.operation_id},
                     {"tool_name",     pa.tool_name},
@@ -3855,9 +4254,10 @@ std::vector<McpServer::ExpiredApproval> McpServer::purgeExpiredApprovals() {
     std::vector<ExpiredApproval> expired;
     const auto now = std::chrono::system_clock::now();
     for (auto it = pending_approvals_.begin(); it != pending_approvals_.end(); ) {
-        if (!it->second.is_executed && now >= it->second.expires_at) {
-            expired.push_back({it->second.operation_id, it->second.tool_name,
-                               it->second.ai_session_id, it->second.requester_id});
+        if (!it->second.claimed && now >= it->second.binding->expires_at) {
+            const auto& approval = *it->second.binding;
+            expired.push_back({approval.operation_id, approval.tool_name,
+                               approval.ai_session_id, approval.requester_id});
             it = pending_approvals_.erase(it);
         } else {
             ++it;
@@ -4192,10 +4592,15 @@ void StdioTransport::stop() {
  * @details Calls: load(), writeStdout(), dump().
  */
 void StdioTransport::send(const json& message) {
+#ifdef _WIN32
+    const auto generation = output_generation_.load(std::memory_order_acquire);
+#else
+    constexpr std::uint64_t generation = 0;
+#endif
     if (!is_running_.load(std::memory_order_acquire)) {
       return;
     }
-    writeStdout(message.dump() + "\n");
+    writeStdout(message.dump() + "\n", generation);
 }
 
 void StdioTransport::handleInputLine(const std::string& line) {
@@ -4406,7 +4811,15 @@ void StdioTransport::readStdin() {
                     else break;
                 }
                 if (std::cin.peek() == '\n') std::cin.get();
-                if (self->isCurrentWindowsStdin(current)) self->handleInputLine(line);
+                if (!self->isCurrentWindowsStdin(current)) continue;
+                const auto response = self->inputLineResponse(line);
+                if (!response.is_null()) {
+                    std::lock_guard lock(self->stdin_mutex_);
+                    if (self->stdin_state_ == current &&
+                        self->is_running_.load(std::memory_order_acquire)) {
+                        self->send(response);
+                    }
+                }
             }
         }
     });
@@ -4454,10 +4867,9 @@ void StdioTransport::readStdin() {
  * @param[in] data Input parameter.
  * @details Implements writeStdout without additional internal calls.
  */
-void StdioTransport::writeStdout(const std::string& data) {
+void StdioTransport::writeStdout(const std::string& data, [[maybe_unused]] std::uint64_t generation) {
 #ifdef _WIN32
-    windowsStdoutBroker().enqueue(
-        output_owner_id_, output_generation_.load(std::memory_order_acquire), data);
+    windowsStdoutBroker().enqueue(output_owner_id_, generation, data);
 #else
     static std::mutex stdout_mutex;
     std::lock_guard lock(stdout_mutex);
@@ -4993,67 +5405,74 @@ json McpServer::toolKgShortestPath(const json& args) {
  * @brief Tool Kg Node Properties.
  * @param[in] args Input parameter.
  * @return Return value.
- * @details Calls: contains(), empty(), spdlog::warn(), value(), toolGetEntity(), is_null(), spdlog::info(), fmt::format().
+ * @details Performs one graph-index-owned canonical node lookup. It never uses
+ *          raw entity-key access or AQL DOCUMENT() as a fallback.
  */
 json McpServer::toolKgNodeProperties(const json& args) {
     try {
-        if (!args.contains("node_id") || args["node_id"].get<std::string>().empty()) {
+        if (!args.is_object()) {
+            return {{"status", "error"}, {"error_code", "INVALID_GRAPH_IDENTIFIER"},
+                    {"message", "Tool arguments must be an object"}};
+        }
+        if (!args.contains("node_id")) {
             spdlog::warn("kg_node_properties: missing required parameter node_id");
             return {{"error", "missing parameter: node_id"}};
         }
-
-        const std::string node_id    = args["node_id"].get<std::string>();
-        const std::string collection = args.value("collection", "");
-        if (!validGraphLiteral(node_id) || !validGraphLiteral(collection)) {
+        if (!args["node_id"].is_string()) {
             return {{"status", "error"}, {"error_code", "INVALID_GRAPH_IDENTIFIER"},
-                    {"message", "Graph identifiers must be at most 1024 bytes and contain no control characters"}};
+                    {"message", "node_id must be an unqualified graph vertex primary key"}};
         }
 
-        // Delegate to get_entity first; fall back to AQL lookup
-        json entity_result = toolGetEntity({{"key", node_id}});
-        if (entity_result.value("status", "") != "success") {
-            return entity_result;
+        const std::string node_id = args["node_id"].get<std::string>();
+        if (!validGraphNodeId(node_id)) {
+            return {{"status", "error"}, {"error_code", "INVALID_GRAPH_IDENTIFIER"},
+                    {"message", "node_id must be non-empty, at most 1024 bytes, unqualified, and contain no control characters"}};
         }
 
-        if (entity_result.value("status", "") == "success" && !entity_result["value"].is_null()) {
-            spdlog::info("kg_node_properties: node={} found via get_entity", node_id);
-            return {
-                {"id",         node_id},
-                {"properties", entity_result["value"]},
-                {"collection", collection}
-            };
+        if (args.contains("collection") && !args["collection"].is_string()) {
+            return {{"status", "error"}, {"error_code", "INVALID_GRAPH_IDENTIFIER"},
+                    {"message", "collection must be a string"}};
+        }
+        if (args.contains("collection") &&
+            !args["collection"].get_ref<const std::string&>().empty()) {
+            return {{"status", "error"}, {"error_code", "COLLECTION_SCOPE_UNSUPPORTED"},
+                    {"message", "Graph-node keys do not encode collection membership"}};
         }
 
-        // Fallback: AQL document lookup
-        std::string aql = fmt::format("RETURN DOCUMENT({})", json(node_id).dump());
-        json qresult = toolQuery({{"query", aql}, {"language", "aql"}});
-
-        if (qresult.value("status", "") != "success") {
-            return qresult;
-        }
-        if (!qresult.contains("results") || !qresult["results"].is_array()) {
-            return {{"status", "error"}, {"message", "Invalid document query result"}};
-        }
-        if (!qresult["results"].empty()) {
-            auto& doc = qresult["results"][0];
-            if (!doc.is_null()) {
-                spdlog::info("kg_node_properties: node={} found via AQL DOCUMENT()", node_id);
-                return {
-                    {"id",         node_id},
-                    {"properties", doc},
-                    {"collection", collection}
-                };
-            }
+        if (!graph_mgr_) {
+            return {{"status", "error"}, {"error_code", "DATABASE_UNAVAILABLE"},
+                    {"message", "Database not attached or not open"}};
         }
 
-        return {
-            {"id",         node_id},
-            {"properties", json::object()},
-            {"collection", collection},
-            {"found",      false}
-        };
+        const auto result = graph_mgr_->getNodeProperties(node_id);
+        switch (result.status) {
+            case GraphIndexManager::NodePropertiesStatus::Found:
+                return {{"status", "success"}, {"id", node_id},
+                        {"properties", json::parse(result.properties.toJson())},
+                        {"found", true}};
+            case GraphIndexManager::NodePropertiesStatus::NotFound:
+                return {{"status", "success"}, {"id", node_id},
+                        {"properties", json::object()}, {"found", false}};
+            case GraphIndexManager::NodePropertiesStatus::InvalidInput:
+                return {{"status", "error"}, {"error_code", "INVALID_GRAPH_IDENTIFIER"},
+                        {"message", "node_id is not a valid unqualified graph vertex primary key"}};
+            case GraphIndexManager::NodePropertiesStatus::DatabaseUnavailable:
+                return {{"status", "error"}, {"error_code", "DATABASE_UNAVAILABLE"},
+                        {"message", "Database not attached or not open"}};
+            case GraphIndexManager::NodePropertiesStatus::StorageError:
+                return {{"status", "error"}, {"error_code", "STORAGE_ERROR"},
+                        {"message", "Graph node storage read failed"}};
+            case GraphIndexManager::NodePropertiesStatus::DeserializationError:
+                return {{"status", "error"}, {"error_code", "DESERIALIZATION_ERROR"},
+                        {"message", "Graph node data could not be decoded"}};
+        }
+
+        return {{"status", "error"}, {"error_code", "STORAGE_ERROR"},
+                {"message", "Graph node lookup failed"}};
     } catch (const std::exception& e) {
-        return {{"error", e.what()}};
+        spdlog::warn("kg_node_properties: lookup failed: {}", e.what());
+        return {{"status", "error"}, {"error_code", "DESERIALIZATION_ERROR"},
+                {"message", "Graph node data could not be decoded"}};
     }
 }
 

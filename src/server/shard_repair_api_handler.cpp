@@ -445,6 +445,10 @@ http::response<http::string_body> ShardRepairApiHandler::handleJobStatus(
 http::response<http::string_body> ShardRepairApiHandler::handleDashboard(
     const http::request<http::string_body>& req) {
     auto span = Tracer::startSpan("handleShardRepairDashboard");
+    http::response<http::string_body> auth_response;
+    if (!checkAuth(req, "admin:sharding:read", auth_response)) {
+        return auth_response;
+    }
     return makeResponse(http::status::ok, buildDashboardHtml(), "text/html; charset=utf-8", req);
 }
 

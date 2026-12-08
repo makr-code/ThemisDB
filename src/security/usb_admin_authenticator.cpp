@@ -160,6 +160,10 @@ bool USBAdminAuthenticator::isAdminUSBPresent() const {
      * @return Return value.
      */
     std::lock_guard<std::mutex> lock(mutex_);
+
+    if (last_usb_check_ == std::chrono::system_clock::time_point::min()) {
+        return false;
+    }
     
     // Check if we need to refresh (cache for 5 seconds to avoid constant filesystem checks)
     auto now = std::chrono::system_clock::now();
@@ -203,10 +207,9 @@ bool USBAdminAuthenticator::validateAdminOperation(const std::string& scope, con
         return false;
     }
     
-    // Refresh USB status if needed (removed const_cast - this method is non-const)
-    auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(now - last_usb_check_);
-    if (elapsed.count() > 5) {
-        refreshUSBStatus();
+    if (last_usb_check_ == std::chrono::system_clock::time_point::min() ||
+        std::chrono::duration_cast<std::chrono::seconds>(now - last_usb_check_).count() > 5) {
+        refreshUSBStatusLocked();
     }
     
     // Check if USB is present
@@ -275,7 +278,10 @@ std::optional<USBAdminLicense> USBAdminAuthenticator::getCurrentLicense() const 
  */
 bool USBAdminAuthenticator::refreshUSBStatus() {
     std::lock_guard<std::mutex> lock(mutex_);
-    
+    return refreshUSBStatusLocked();
+}
+
+bool USBAdminAuthenticator::refreshUSBStatusLocked() {
     auto now = std::chrono::system_clock::now();
     last_usb_check_ = now;
     metrics_.usb_mount_checks++;

@@ -2390,6 +2390,7 @@ set(THEMIS_CORE_SOURCES
     ../src/server/index_api_handler.cpp
     ../src/server/timeseries_api_handler.cpp
     ../src/server/entity_api_handler.cpp
+    ../src/server/tenant_entity_operation_service.cpp
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/server/content_api_handler.cpp>
     ../src/server/changefeed_api_handler.cpp
     ../src/server/chunked_response_writer.cpp

@@ -21,6 +21,7 @@
 #include <optional>
 
 namespace themis {
+class AuthMiddleware;
 namespace utils { class AuditLogger; }
 namespace auth {
 
@@ -31,6 +32,7 @@ struct ApiKeyClaims {
     std::vector<std::string> scopes; ///< Authorised scopes for this key
     std::vector<std::string> roles;  ///< Optional roles associated with this key
     std::chrono::system_clock::time_point expires_at; ///< Zero means no expiry
+    std::string credential_revision_handle; ///< Opaque current-credential revision; never a secret
 
     bool isExpired() const {
         static const std::chrono::system_clock::time_point epoch{};
@@ -89,8 +91,14 @@ public:
     // -------------------------------------------------------------------------
 
     /**
-     * @brief Add Credential.
-     * @param[in] credential Input parameter.
+     * @brief Install or replace an API-key credential.
+     * @param[in] credential Credential whose key ID must be non-empty and whose
+     *            secret hash must be a SHA-256 hex digest.
+     * @throws AuthException if the credential configuration is invalid.
+     * @throws std::runtime_error if secure randomness for the revision handle
+     *         is unavailable; no revisionless credential is installed.
+     * @note Replacing an existing key ID assigns a fresh opaque revision and
+     *       invalidates handles issued for its prior installation.
      */
     void addCredential(const ApiKeyCredential& credential);
 
@@ -126,6 +134,22 @@ public:
      */
     ApiKeyClaims authenticateCombined(const std::string& combined);
 
+    /**
+     * @brief Check whether an opaque revision still identifies a live API key.
+     * @param[in] credential_revision_handle Handle returned by authenticate().
+     * @param[in] required_scope Scope that must still be granted; empty checks
+     *            only whether the key is active and unexpired.
+     * @return True only if the installed key has this exact revision, remains
+     *         active and unexpired, and grants the requested scope.
+     * @details Removal, replacement (including reuse of the same key ID), or
+     *          scope changes invalidate prior handles. The check is synchronized
+     *          with credential management. The handle is not a credential and
+     *          must not be logged.
+     */
+    [[nodiscard]] bool validateCredentialRevision(
+        const std::string& credential_revision_handle,
+        const std::string& required_scope) const;
+
     // -------------------------------------------------------------------------
     // Static helpers
     // -------------------------------------------------------------------------
@@ -149,9 +173,15 @@ public:
     );
 
 private:
+    friend class ::themis::AuthMiddleware;
+
     Config config_;
     mutable std::mutex mutex_;
-    std::unordered_map<std::string, ApiKeyCredential> credentials_;
+    struct StoredCredential {
+        ApiKeyCredential credential;
+        std::string credential_revision_handle;
+    };
+    std::unordered_map<std::string, StoredCredential> credentials_;
     utils::AuditLogger* audit_logger_{nullptr};  ///< Non-owning; may be nullptr.
 
     /**
@@ -170,11 +200,26 @@ private:
     static std::string hexEncode(const unsigned char* data, size_t len);
 
     /**
+     * @brief Check an API-key revision for a commit fence.
+     * @details Requires a non-expiring active credential with an exact principal,
+     *          tenant, and scope match. AuthMiddleware serializes this check with
+     *          provider changes and retains its own lease through commit.
+     */
+    [[nodiscard]] bool validateCredentialCommitRequirement(
+        const std::string& credential_revision_handle,
+        const std::string& principal,
+        const std::string& tenant_id,
+        const std::string& required_scope) const;
+
+    /**
      * @brief Claims From Credential.
      * @param[in] cred Input parameter.
      * @return Return value.
      */
-    ApiKeyClaims claimsFromCredential(const ApiKeyCredential& cred) const;
+    ApiKeyClaims claimsFromCredential(
+        const ApiKeyCredential& cred,
+        const std::string& credential_revision_handle) const;
+    static std::string generateCredentialRevisionHandle();
 };
 
 } // namespace auth

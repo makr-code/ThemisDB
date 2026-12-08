@@ -1569,6 +1569,8 @@ private:
         std::string user_id;
         std::string tenant_id;
         std::vector<std::string> groups;
+        // In-memory provider revision for delayed authorization; never log it.
+        std::string credential_revision_handle;
     };
 
     /**

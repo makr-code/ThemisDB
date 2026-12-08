@@ -18,8 +18,12 @@ foreach(_src IN LISTS CDC_MODULE_TEST_SOURCES)
         ${THEMIS_ROOT_DIR}/include
         ${THEMIS_ROOT_DIR}/src
     )
+    set(_cdc_test_libs ${TEST_LIBS})
+    if(_stem STREQUAL "test_cdc_outbox")
+        list(REMOVE_ITEM _cdc_test_libs ${TEST_GMOCK_LIB})
+    endif()
     target_link_libraries(${_target} PRIVATE
-        ${TEST_LIBS}
+        ${_cdc_test_libs}
         themis_core
         spdlog::spdlog
         Threads::Threads
@@ -97,4 +101,9 @@ foreach(_src IN LISTS CDC_MODULE_TEST_SOURCES)
         TIMEOUT 120
         LABELS cdc
     )
+    if(_stem STREQUAL "test_cdc_outbox")
+        set_tests_properties(${_ctest} PROPERTIES
+            FAIL_REGULAR_EXPRESSION "completed successfully but registered no test cases"
+        )
+    endif()
 endforeach()

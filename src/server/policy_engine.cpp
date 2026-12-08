@@ -12,6 +12,7 @@
 #include "server/policy_engine.h"
 #include <algorithm>
 #include <stdexcept>
+#include <limits>
 #include "utils/audit_logger.h"
 #include "utils/logger.h"
 #include "observability/metrics_collector.h"
@@ -272,8 +273,10 @@ void PolicyEngine::setPolicies(std::vector<Policy> policies) {
     utils::AuditLogger* logger = nullptr;
     size_t count = policies.size();
     {
+        std::unique_lock<std::shared_mutex> fence_lock(authorization_fence_mutex_);
         std::lock_guard<std::mutex> lock(mutex_);
         policies_ = std::move(policies);
+        ++policy_generation_;
         logger = audit_logger_;
     }
     emitPolicyAudit(logger, "set_all",
@@ -291,6 +294,7 @@ void PolicyEngine::addPolicy(const Policy& p) {
     utils::AuditLogger* logger = nullptr;
     std::string id = p.id;
     {
+        std::unique_lock<std::shared_mutex> fence_lock(authorization_fence_mutex_);
         std::lock_guard<std::mutex> lock(mutex_);
         if (config_.max_policies > 0 && policies_.size() >= config_.max_policies) {
             throw std::length_error(
@@ -298,6 +302,7 @@ void PolicyEngine::addPolicy(const Policy& p) {
                 std::to_string(config_.max_policies) + ") reached");
         }
         policies_.push_back(p);
+        ++policy_generation_;
         logger = audit_logger_;
     }
     emitPolicyAudit(logger, "add", id);
@@ -313,18 +318,153 @@ bool PolicyEngine::removePolicy(const std::string& id) {
     utils::AuditLogger* logger = nullptr;
     bool removed = false;
     {
+        std::unique_lock<std::shared_mutex> fence_lock(authorization_fence_mutex_);
         std::lock_guard<std::mutex> lock(mutex_);
         auto size_before = policies_.size();
         policies_.erase(std::remove_if(policies_.begin(), policies_.end(),
                                        [&]([[maybe_unused]] const Policy& p){ return p.id == id; }),
                         policies_.end());
         removed = policies_.size() != size_before;
+        if (removed) {
+            ++policy_generation_;
+        }
         logger  = audit_logger_;
     }
     if (removed) {
       emitPolicyAudit(logger, "remove", id);
     }
     return removed;
+}
+
+void PolicyEngine::setOpaEvaluator(IPolicyEvaluator* evaluator) {
+    std::unique_lock<std::shared_mutex> fence_lock(authorization_fence_mutex_);
+    std::lock_guard<std::mutex> lock(mutex_);
+    opa_evaluator_ = evaluator;
+    ++policy_generation_;
+}
+
+std::optional<std::string> PolicyEngine::canonicalTenantCollectionResource(
+    std::string_view tenant_id,
+    std::string_view collection) {
+    const auto valid_component = [](std::string_view value, bool allow_colon) {
+        if (value.empty() || value.size() > 1024) {
+            return false;
+        }
+        for (const unsigned char ch : value) {
+            if (ch < 0x20 || ch == 0x7f || (!allow_colon && ch == ':')) {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (!valid_component(tenant_id, true) ||
+        !valid_component(collection, false)) {
+        return std::nullopt;
+    }
+
+    constexpr char hex[] = "0123456789abcdef";
+    const auto encode = [&](std::string_view value) {
+        std::string output;
+        output.reserve(value.size() * 2);
+        for (const unsigned char ch : value) {
+            output.push_back(hex[(ch >> 4) & 0x0f]);
+            output.push_back(hex[ch & 0x0f]);
+        }
+        return output;
+    };
+    return "tenant-collection:v1:" + encode(tenant_id) + ":" + encode(collection);
+}
+
+PolicyEngine::TenantCollectionGrantDecision
+PolicyEngine::authorizeTenantCollectionLocked(
+    std::string_view principal,
+    std::string_view tenant_id,
+    std::string_view collection,
+    std::string_view action,
+    const std::string& resource) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (principal.empty()) {
+        return {false, "principal_required", std::nullopt};
+    }
+    if (action != "read" && action != "write" && action != "delete" &&
+        action != "approve") {
+        return {false, "unsupported_action", std::nullopt};
+    }
+    if (opa_evaluator_ != nullptr) {
+        return {false, "external_policy_generation_unsupported", std::nullopt};
+    }
+    if (policies_.empty()) {
+        return {false, "no_policies_fail_closed", std::nullopt};
+    }
+
+    for (const auto& policy : policies_) {
+        if (!policy.subjects.contains(std::string(principal)) ||
+            !policy.actions.contains(std::string(action)) ||
+            std::find(policy.resources.begin(), policy.resources.end(), resource) ==
+                policy.resources.end() ||
+            !matchConditions(policy, std::nullopt, std::nullopt)) {
+            continue;
+        }
+        if (!policy.effect_allow) {
+            return {false, "explicit_policy_deny", std::nullopt};
+        }
+        TenantCollectionGrant grant;
+        grant.principal = principal;
+        grant.tenant_id = tenant_id;
+        grant.collection = collection;
+        grant.action = action;
+        grant.resource = resource;
+        grant.policy_generation = policy_generation_;
+        return {true, "explicit_exact_grant", std::move(grant)};
+    }
+    return {false, "no_matching_policy", std::nullopt};
+}
+
+PolicyEngine::TenantCollectionGrantDecision
+PolicyEngine::authorizeTenantCollection(
+    std::string_view principal,
+    std::string_view tenant_id,
+    std::string_view collection,
+    std::string_view action) const {
+    const auto resource = canonicalTenantCollectionResource(tenant_id, collection);
+    if (!resource) {
+        return {false, "invalid_tenant_or_collection", std::nullopt};
+    }
+    std::shared_lock<std::shared_mutex> fence_lock(authorization_fence_mutex_);
+    return authorizeTenantCollectionLocked(
+        principal, tenant_id, collection, action, *resource);
+}
+
+std::optional<PolicyEngine::AuthorizationCommitFence>
+PolicyEngine::acquireTenantCollectionCommitFence(
+    const TenantCollectionGrant& grant) const {
+    return acquireTenantCollectionCommitFence(
+        std::vector<TenantCollectionGrant>{grant});
+}
+
+std::optional<PolicyEngine::AuthorizationCommitFence>
+PolicyEngine::acquireTenantCollectionCommitFence(
+    const std::vector<TenantCollectionGrant>& grants) const {
+    if (grants.empty()) {
+        return std::nullopt;
+    }
+
+    std::shared_lock<std::shared_mutex> fence_lock(authorization_fence_mutex_);
+    for (const auto& grant : grants) {
+        const auto resource =
+            canonicalTenantCollectionResource(grant.tenant_id, grant.collection);
+        if (!resource || *resource != grant.resource ||
+            grant.policy_generation != policy_generation_) {
+            return std::nullopt;
+        }
+        const auto current = authorizeTenantCollectionLocked(
+            grant.principal, grant.tenant_id, grant.collection, grant.action, *resource);
+        if (!current.allowed || !current.grant ||
+            current.grant->policy_generation != grant.policy_generation) {
+            return std::nullopt;
+        }
+    }
+    return AuthorizationCommitFence(std::move(fence_lock));
 }
 
 std::vector<PolicyEngine::Policy> PolicyEngine::listPolicies() const {
@@ -396,7 +536,10 @@ PolicyEngine::Decision PolicyEngine::authorizeWithEmptyPolicyDefault(
 
     // Evaluate in order: first matching policy decides
     for (const auto& p : policies_) {
-        if (!matchSubject(p, user_id)) {
+        const bool subject_matches = exact_resource_match
+            ? p.subjects.contains(user_id)
+            : matchSubject(p, user_id);
+        if (!subject_matches) {
           continue;
         }
         if (!matchAction(p, action)) {
@@ -406,8 +549,7 @@ PolicyEngine::Decision PolicyEngine::authorizeWithEmptyPolicyDefault(
           ? !p.resources.empty() &&
                 std::any_of(p.resources.begin(), p.resources.end(),
                     [&resource_path](const std::string& policy_resource) {
-                        return policy_resource == "*" ||
-                               policy_resource == resource_path;
+                        return policy_resource == resource_path;
                     })
           : matchResource(p, resource_path);
         if (!resource_matches) {

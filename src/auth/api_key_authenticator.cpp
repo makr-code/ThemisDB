@@ -15,11 +15,15 @@
 
 #include <openssl/sha.h>
 #include <openssl/crypto.h>
+#include <openssl/rand.h>
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
+#include <array>
 #include <sstream>
 #include <iomanip>
 #include <stdexcept>
+#include <utility>
 
 namespace themis {
 namespace auth {
@@ -37,9 +41,12 @@ ApiKeyAuthenticator::ApiKeyAuthenticator(const Config& config)
 // ============================================================================
 
 /**
- * @brief Add Credential.
- * @param[in] credential Input parameter.
- * @throws AuthException if an error occurs.
+ * @brief Install or replace an API-key credential.
+ * @param[in] credential Credential whose key ID must be non-empty and whose
+ *            secret hash must be a SHA-256 hex digest.
+ * @throws AuthException if the credential configuration is invalid.
+ * @throws std::runtime_error if secure randomness for the revision handle
+ *         is unavailable; no revisionless credential is installed.
  * @details Calls: empty(), AuthError(), size(), lock(), spdlog::debug().
  */
 void ApiKeyAuthenticator::addCredential(const ApiKeyCredential& credential) {
@@ -59,8 +66,11 @@ void ApiKeyAuthenticator::addCredential(const ApiKeyCredential& credential) {
         ));
     }
 
+    StoredCredential stored;
+    stored.credential = credential;
+    stored.credential_revision_handle = generateCredentialRevisionHandle();
     std::lock_guard<std::mutex> lock(mutex_);
-    credentials_[credential.key_id] = credential;
+    credentials_[credential.key_id] = std::move(stored);
     spdlog::debug("ApiKeyAuthenticator: credential added for key_id='{}'",
                   credential.key_id);
 }
@@ -134,6 +144,7 @@ ApiKeyClaims ApiKeyAuthenticator::authenticate(const std::string& key_id,
 
     // --- Look up credential -------------------------------------------------
     ApiKeyCredential cred;
+    std::string credential_revision_handle;
     {
         /**
          * @brief Lock.
@@ -159,7 +170,8 @@ ApiKeyClaims ApiKeyAuthenticator::authenticate(const std::string& key_id,
                 "key_id not found: " + key_id
             ));
         }
-        cred = it->second;
+        cred = it->second.credential;
+        credential_revision_handle = it->second.credential_revision_handle;
     }
 
     // --- Check active flag --------------------------------------------------
@@ -246,7 +258,8 @@ ApiKeyClaims ApiKeyAuthenticator::authenticate(const std::string& key_id,
         AuthAuditLogger al(audit_logger_);
         al.logApiKeySuccess(key_id, cred.principal);
     }
-    return claimsFromCredential(cred);
+    auto claims = claimsFromCredential(cred, credential_revision_handle);
+    return claims;
 }
 
 /**
@@ -266,6 +279,80 @@ ApiKeyClaims ApiKeyAuthenticator::authenticateCombined(const std::string& combin
         ));
     }
     return authenticate(combined.substr(0, dot), combined.substr(dot + 1));
+}
+
+bool ApiKeyAuthenticator::validateCredentialRevision(
+    const std::string& credential_revision_handle,
+    const std::string& required_scope) const
+{
+    // Revision handles are generated as "ak1." followed by 256 CSPRNG bits.
+    // Reject malformed input before scanning or comparing provider state.
+    constexpr std::size_t kHandleLength = 4 + SHA256_DIGEST_LENGTH * 2;
+    if (credential_revision_handle.size() != kHandleLength ||
+        credential_revision_handle.compare(0, 4, "ak1.") != 0) {
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (const auto& entry : credentials_) {
+        const auto& stored = entry.second;
+        const auto& current_handle = stored.credential_revision_handle;
+        if (current_handle.size() != credential_revision_handle.size() ||
+            CRYPTO_memcmp(current_handle.data(), credential_revision_handle.data(),
+                          current_handle.size()) != 0) {
+            continue;
+        }
+
+        const auto& credential = stored.credential;
+        if (!credential.active) {
+            return false;
+        }
+        static const std::chrono::system_clock::time_point epoch{};
+        if (credential.expires_at != epoch &&
+            std::chrono::system_clock::now() > credential.expires_at) {
+            return false;
+        }
+        return required_scope.empty() ||
+               std::find(credential.scopes.begin(), credential.scopes.end(),
+                         required_scope) != credential.scopes.end();
+    }
+    return false;
+}
+
+bool ApiKeyAuthenticator::validateCredentialCommitRequirement(
+    const std::string& credential_revision_handle,
+    const std::string& principal,
+    const std::string& tenant_id,
+    const std::string& required_scope) const
+{
+    constexpr std::size_t kHandleLength = 4 + SHA256_DIGEST_LENGTH * 2;
+    if (credential_revision_handle.size() != kHandleLength ||
+        credential_revision_handle.compare(0, 4, "ak1.") != 0 ||
+        principal.empty() || tenant_id.empty() || required_scope.empty()) {
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (const auto& entry : credentials_) {
+        const auto& stored = entry.second;
+        if (stored.credential_revision_handle.size() !=
+                credential_revision_handle.size() ||
+            CRYPTO_memcmp(stored.credential_revision_handle.data(),
+                          credential_revision_handle.data(),
+                          credential_revision_handle.size()) != 0) {
+            continue;
+        }
+
+        const auto& credential = stored.credential;
+        static const std::chrono::system_clock::time_point epoch{};
+        return credential.active &&
+               credential.expires_at == epoch &&
+               credential.principal == principal &&
+               credential.tenant_id == tenant_id &&
+               std::find(credential.scopes.begin(), credential.scopes.end(),
+                         required_scope) != credential.scopes.end();
+    }
+    return false;
 }
 
 // ============================================================================
@@ -360,7 +447,8 @@ std::string ApiKeyAuthenticator::hexEncode(const unsigned char* data, size_t len
 }
 
 ApiKeyClaims ApiKeyAuthenticator::claimsFromCredential(
-    const ApiKeyCredential& cred) const
+    const ApiKeyCredential& cred,
+    const std::string& credential_revision_handle) const
 {
     ApiKeyClaims claims;
     claims.key_id     = cred.key_id;
@@ -369,7 +457,17 @@ ApiKeyClaims ApiKeyAuthenticator::claimsFromCredential(
     claims.scopes     = cred.scopes;
     claims.roles      = cred.roles;
     claims.expires_at = cred.expires_at;
+    claims.credential_revision_handle = credential_revision_handle;
     return claims;
+}
+
+std::string ApiKeyAuthenticator::generateCredentialRevisionHandle() {
+    std::array<unsigned char, 32> bytes{};
+    if (RAND_bytes(bytes.data(), static_cast<int>(bytes.size())) != 1) {
+        throw std::runtime_error(
+            "ApiKeyAuthenticator: credential revision generation failed");
+    }
+    return "ak1." + hexEncode(bytes.data(), bytes.size());
 }
 
 } // namespace auth

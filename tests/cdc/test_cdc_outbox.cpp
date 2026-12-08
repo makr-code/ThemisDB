@@ -13,6 +13,9 @@
 #include <thread>
 #include <stdexcept>
 #include <cstdio>
+#include <atomic>
+#include <mutex>
+#include <set>
 
 using namespace themis;
 using namespace themis::cdc;
@@ -23,12 +26,20 @@ namespace fs = std::filesystem;
 class OutboxTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        test_db_path_ = (fs::temp_directory_path() /
-            ("test_outbox_" + std::to_string(
-                std::chrono::steady_clock::now().time_since_epoch().count()))).string();
-        if (fs::exists(test_db_path_)) {
-            fs::remove_all(test_db_path_);
+        const auto suffix = std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count());
+        for (int attempt = 0; attempt < 100; ++attempt) {
+            const auto candidate = fs::temp_directory_path() /
+                ("test_outbox_" + suffix + "_" + std::to_string(attempt));
+            std::error_code error;
+            if (fs::create_directory(candidate, error)) {
+                test_db_path_ = candidate.string();
+                owns_test_db_path_ = true;
+                break;
+            }
+            ASSERT_FALSE(error) << "Cannot create isolated test directory: " << error.message();
         }
+        ASSERT_TRUE(owns_test_db_path_) << "Could not reserve an isolated test directory";
 
         openDatabaseAndComponents();
     }
@@ -72,7 +83,7 @@ protected:
             db_->close();
         }
         db_.reset();
-        if (fs::exists(test_db_path_)) {
+        if (owns_test_db_path_) {
             fs::remove_all(test_db_path_);
         }
     }
@@ -89,6 +100,7 @@ protected:
     }
 
     std::string                    test_db_path_;
+    bool                           owns_test_db_path_{false};
     std::unique_ptr<RocksDBWrapper> db_;
     rocksdb::TransactionDB*         raw_db_{nullptr};
     std::unique_ptr<Changefeed>     changefeed_;
@@ -134,6 +146,114 @@ TEST_F(OutboxTest, WriteToOutboxSequencesAreMonotonic) {
     EXPECT_LT(r1.outbox_sequence, r2.outbox_sequence);
 }
 
+TEST_F(OutboxTest, SeparateWritersReserveDistinctSequencesConcurrently) {
+    constexpr int writer_count = 8;
+    constexpr int records_per_writer = 20;
+    std::atomic<int> ready{0};
+    std::atomic<bool> start{false};
+    std::mutex result_mutex;
+    std::vector<uint64_t> sequences;
+    std::vector<std::string> errors;
+    std::vector<std::thread> threads;
+    for (int writer_id = 0; writer_id < writer_count; ++writer_id) {
+        threads.emplace_back([&, writer_id] {
+            OutboxWriter writer(raw_db_);
+            ready.fetch_add(1);
+            while (!start.load()) {
+                std::this_thread::yield();
+            }
+            for (int i = 0; i < records_per_writer; ++i) {
+                try {
+                    std::unique_ptr<rocksdb::Transaction> txn(
+                        raw_db_->BeginTransaction(rocksdb::WriteOptions{}));
+                    if (!txn) {
+                        throw std::runtime_error("transaction creation failed");
+                    }
+                    auto record = makeRecord(std::to_string(writer_id) + ":" + std::to_string(i));
+                    writer.writeToOutbox(txn.get(), record);
+                    const auto status = txn->Commit();
+                    if (!status.ok()) {
+                        throw std::runtime_error(status.ToString());
+                    }
+                    std::lock_guard lock(result_mutex);
+                    sequences.push_back(record.outbox_sequence);
+                } catch (const std::exception& error) {
+                    std::lock_guard lock(result_mutex);
+                    errors.emplace_back(error.what());
+                }
+            }
+        });
+    }
+    while (ready.load() != writer_count) {
+        std::this_thread::yield();
+    }
+    start.store(true);
+    for (auto& thread : threads) {
+        thread.join();
+    }
+    ASSERT_TRUE(errors.empty()) << (errors.empty() ? "" : errors.front());
+    ASSERT_EQ(sequences.size(), writer_count * records_per_writer);
+    const std::set<uint64_t> distinct(sequences.begin(), sequences.end());
+    EXPECT_EQ(distinct.size(), sequences.size());
+    EXPECT_EQ(relay_->listRecords(OutboxState::PENDING).size(), sequences.size());
+}
+
+TEST_F(OutboxTest, RawReservationCoordinatesWithWrappedTransaction) {
+    auto wrapped = db_->beginTransaction();
+    ASSERT_NE(wrapped, nullptr);
+    auto wrapped_record = makeRecord("wrapped");
+    writer_->writeToOutbox(*wrapped, wrapped_record);
+
+    std::atomic<bool> started{false};
+    std::string error;
+    OutboxRecord raw_record = makeRecord("raw");
+    std::thread raw_writer([&] {
+        started.store(true);
+        try {
+            std::unique_ptr<rocksdb::Transaction> txn(
+                raw_db_->BeginTransaction(rocksdb::WriteOptions{}));
+            if (!txn) {
+                throw std::runtime_error("transaction creation failed");
+            }
+            OutboxWriter other_writer(raw_db_);
+            other_writer.writeToOutbox(txn.get(), raw_record);
+            const auto status = txn->Commit();
+            if (!status.ok()) {
+                throw std::runtime_error(status.ToString());
+            }
+        } catch (const std::exception& exception) {
+            error = exception.what();
+        }
+    });
+    while (!started.load()) {
+        std::this_thread::yield();
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    const bool committed = wrapped->commit();
+    raw_writer.join();
+
+    ASSERT_TRUE(committed);
+    ASSERT_TRUE(error.empty()) << error;
+    EXPECT_NE(wrapped_record.outbox_sequence, raw_record.outbox_sequence);
+    EXPECT_EQ(relay_->listRecords(OutboxState::PENDING).size(), 2u);
+}
+
+TEST_F(OutboxTest, WrappedWriterRejectsNonDefaultColumnFamilyBeforeStaging) {
+    const auto cf = db_->getOrCreateColumnFamily("outbox-test");
+    ASSERT_TRUE(cf.has_value());
+    OutboxWriter writer(raw_db_, cf.value());
+    auto txn = db_->beginTransaction();
+    ASSERT_NE(txn, nullptr);
+    auto record = makeRecord("rejected");
+    EXPECT_THROW(writer.writeToOutbox(*txn, record), CDCException);
+    ASSERT_TRUE(txn->commit());
+
+    std::string value;
+    EXPECT_TRUE(raw_db_->Get(rocksdb::ReadOptions{}, "cdc_outbox_sequence", &value).IsNotFound());
+    EXPECT_TRUE(raw_db_->Get(rocksdb::ReadOptions{}, cf.value(), "cdc_outbox_sequence", &value).IsNotFound());
+    EXPECT_TRUE(relay_->listAllRecords().empty());
+}
+
 TEST_F(OutboxTest, WriteToOutboxPersistsRecord) {
     rocksdb::WriteOptions wo;
     auto* txn = raw_db_->BeginTransaction(wo);
@@ -165,6 +285,67 @@ TEST_F(OutboxTest, WriteToOutboxEmptyKeyThrows) {
 
     txn->Rollback();
     delete txn;
+}
+
+TEST_F(OutboxTest, InvalidSequenceCounterFailsClosedForBothWriterPaths) {
+    for (const std::string value : {"", "-1", "1junk", "18446744073709551615",
+                                    "18446744073709551616"}) {
+        SCOPED_TRACE(value);
+        ASSERT_TRUE(raw_db_->Put(rocksdb::WriteOptions{}, "cdc_outbox_sequence", value).ok());
+
+        {
+            std::unique_ptr<rocksdb::Transaction> txn(
+                raw_db_->BeginTransaction(rocksdb::WriteOptions{}));
+            ASSERT_NE(txn, nullptr);
+            auto rec = makeRecord("raw");
+            EXPECT_THROW(writer_->writeToOutbox(txn.get(), rec), CDCException);
+            ASSERT_TRUE(txn->Rollback().ok());
+        }
+
+        std::string after_raw;
+        ASSERT_TRUE(raw_db_->Get(rocksdb::ReadOptions{}, "cdc_outbox_sequence",
+                                 &after_raw).ok());
+        EXPECT_EQ(after_raw, value);
+
+        {
+            auto txn = db_->beginTransaction();
+            ASSERT_NE(txn, nullptr);
+            auto rec = makeRecord("wrapped");
+            EXPECT_THROW(writer_->writeToOutbox(*txn, rec), CDCException);
+            txn->rollback();
+        }
+
+        std::string after_wrapped;
+        ASSERT_TRUE(raw_db_->Get(rocksdb::ReadOptions{}, "cdc_outbox_sequence",
+                                 &after_wrapped).ok());
+        EXPECT_EQ(after_wrapped, value);
+        EXPECT_TRUE(relay_->listAllRecords().empty());
+    }
+}
+
+TEST_F(OutboxTest, FinalSequenceCanBeReservedWithoutWrapping) {
+    constexpr auto previous = "18446744073709551614";
+    constexpr auto last = "18446744073709551615";
+    ASSERT_TRUE(raw_db_->Put(rocksdb::WriteOptions{}, "cdc_outbox_sequence", previous).ok());
+    {
+        std::unique_ptr<rocksdb::Transaction> txn(
+            raw_db_->BeginTransaction(rocksdb::WriteOptions{}));
+        ASSERT_NE(txn, nullptr);
+        auto rec = makeRecord("raw");
+        ASSERT_NO_THROW(writer_->writeToOutbox(txn.get(), rec));
+        EXPECT_EQ(std::to_string(rec.outbox_sequence), last);
+        ASSERT_TRUE(txn->Rollback().ok());
+    }
+
+    ASSERT_TRUE(raw_db_->Put(rocksdb::WriteOptions{}, "cdc_outbox_sequence", previous).ok());
+    {
+        auto txn = db_->beginTransaction();
+        ASSERT_NE(txn, nullptr);
+        auto rec = makeRecord("wrapped");
+        ASSERT_NO_THROW(writer_->writeToOutbox(*txn, rec));
+        EXPECT_EQ(std::to_string(rec.outbox_sequence), last);
+        txn->rollback();
+    }
 }
 
 TEST_F(OutboxTest, WriteToOutboxRollbackLeavesNoRecord) {

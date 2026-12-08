@@ -127,6 +127,18 @@ void BaseEntity::ensureCache() const {
     }
 }
 
+bool BaseEntity::isParseSuccessful() const {
+    try {
+        ensureCache();
+        return true;
+    } catch (const std::runtime_error&) {
+        if (!parse_failed_) {
+            throw;
+        }
+        return false;
+    }
+}
+
 /**
  * @brief Invalidate Cache.
  * @details Calls: reset().

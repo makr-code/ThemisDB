@@ -1,8 +1,42 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-01-01"
+Last Updated: "2026-12-05"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "unknown"
+---
+
+> Exact model backend not verifiable from final document text alone.
+>
+> The source document recorded only “January 2026”; the day in `Created` is
+> normalized to the first of that month because the original day is unknown.
+
 # MCP API Specification - ThemisDB v1.4
 
 **Version:** 1.4.0  
-**Status:** ✅ Produktionsreif  
-**Aktualisiert:** Januar 2026
+**Status:** Protocol/example reference; not a current capability or production-readiness guarantee
+**Aktualisiert:** 2026-12-05
+
+> **Aktueller Sicherheits- und Release-Status (2026-12-05):** Die folgenden
+> Tool-, Resource- und Prompt-Beispiele zeigen historische Wire-Formen und
+> keine aktuell freigeschalteten Netzwerkfähigkeiten. MCP ist opt-in und
+> standardmäßig deaktiviert. Im `HttpServer` bleiben Netzwerk-Tool-,
+> Resource- und Prompt-Listen sowie deren Dispatch für alle Identitäten
+> fail-closed; Discovery und Ping bleiben verfügbar. Netzwerkzugriff
+> erfordert authentifiziertes `admin` und, wenn Richtlinien konfiguriert sind,
+> deren `mcp.request`-Freigabe sowie TLS, sofern der Listener nicht an Loopback
+> gebunden ist. Das autorisiert keine
+> Datenoperation. REST Approval liefert HTTP 503, ohne eine Operation zu
+> beanspruchen oder zu verbrauchen; Index-DDL und unscoped Index-Listing
+> bleiben gesperrt. Standalone/stdio ist prozesslokaler Zugriff und keine
+> Tenant- oder Collection-Isolationsgrenze. Maßgeblich sind
+> [`src/server/API.md`](../../../src/server/API.md) und
+> [`src/server/ROADMAP.md`](../../../src/server/ROADMAP.md); diese Referenz
+> darf nicht als Freigabe zur Aktivierung interpretiert werden.
 
 ---
 

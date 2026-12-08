@@ -38,6 +38,9 @@ http::response<http::string_body> UpdateApiHandler::handleRequest(
 ) {
     auto span = Tracer::startSpan("handleRequest");
     std::string target = std::string(req.target());
+    if (const auto query_pos = target.find('?'); query_pos != std::string::npos) {
+        target.resize(query_pos);
+    }
     auto method = req.method();
     
     // Route to appropriate handler

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-17"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-07"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -13,7 +13,7 @@ Human_Author: "ThemisDB Contributors"
 Exact model backend not verifiable from final document text alone.
 
 ---
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-07"
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
@@ -1127,6 +1127,26 @@ and storage closes exactly once.
     missing tenant, missing collection grant, mixed-batch denial, raw-import
     denial, and absence of unauthorized mutations. Full cross-transport and
     per-record migration evidence remains open.
+  - On 2026-12-07, Windows Debug server-process tests over HTTP and TLS
+    verified authorized single-tenant PUT/GET, tenant and collection denials,
+    mixed-batch and raw-import denial, and rejection of tenant-scoped MCP
+    HTTP and WebSocket requests. After terminating and restarting the server
+    against the same database, the authorized entity remained readable, the
+    rejected batch remained absent, and the MCP HTTP denial remained in
+    effect. This is a process-restart check, not a power-loss durability test;
+    it does not establish multi-tenant storage isolation, enabled MCP entity
+    tools, or MCP entity side-effect parity.
+  - The same Windows Debug process fixture also passed combined HTTP and TLS
+    tests using a local signed-JWT issuer and the pinned MCP SDK: an unscoped
+    administrator discovers MCP over SDK/HTTP and custom WebSocket, cannot
+    invoke the disabled entity write, and cannot read the tenant-owned REST
+    entity. A tenant-bound JWT can read the authorized REST entity but is
+    rejected by MCP over both transports; a different tenant cannot read it,
+    including when it spoofs the tenant header. A tampered JWT is rejected
+    over both transports; discovery,
+    disabled-write rejection and REST isolation repeat against the same
+    database after a process restart. These are fail-closed boundary checks,
+    not a successful MCP entity mutation.
 - [~] Add opt-in HttpServer JWT bootstrap using the existing AuthMiddleware and verified JWT claims (Target: Q4 2026)
   - `THEMIS_JWT_JWKS_URL` enables JWT; expected issuer and audience are mandatory and incomplete configuration fails construction.
   - `THEMIS_JWT_TENANT_CLAIM` maps a verified identity claim to tenant context; this does not establish collection grants.

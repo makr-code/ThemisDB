@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-07"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -68,6 +68,19 @@ Related issues: #7093, #7167
   secondary-index writes. A commit publishes entity/index/outbox atomically;
   rollback removes all staged effects. Post-commit relay remains a separate
   at-least-once step and is not an exactly-once downstream guarantee.
+- Entity put and erase check the relational preimage for structural parsing errors
+  before staging; a precheck failure preserves earlier writes. The index update
+  checks again, so a later failure aborts the transaction. This is not a
+  checksum or an integrity guarantee against concurrent external writers.
+- `Transaction::addEdge()` and `deleteEdge()` reject graph writes before
+  staging because these transactions lack graph-writer capability.
+  Previously staged operations remain intact; use the graph manager's own
+  write API rather than assuming these operations enlist in the transaction.
+- Entity transaction methods reject empty table or primary-key components and
+  any tenant, table or primary-key component containing `:` before accessing
+  storage. Empty batches remain no-ops. Read/version methods return `nullopt`
+  on invalid components. Existing data using such components requires an
+  explicit migration before it can be accessed through these methods.
 - `CrashRecoveryManager::logBegin()` and `logOperation()` return checked bool
   status; `logCommit()` and `logAbort()` retain bool compatibility APIs and
   have result-returning counterparts with retryable-versus-uncertain

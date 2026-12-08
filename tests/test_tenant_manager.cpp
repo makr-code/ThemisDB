@@ -1,9 +1,15 @@
 #include <gtest/gtest.h>
 #include "server/tenant_manager.h"
+#include <chrono>
+#include <future>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 using namespace themis;
+
+static_assert(std::is_move_constructible_v<TenantDirectoryCommitFence>);
+static_assert(!std::is_copy_constructible_v<TenantDirectoryCommitFence>);
 
 class TenantManagerTest : public ::testing::Test {
 protected:
@@ -155,6 +161,85 @@ TEST_F(TenantManagerTest, EnableDisableTenant) {
     
     tenant = tm.getTenant("enable-test");
     EXPECT_TRUE(tenant->enabled);
+}
+
+TEST_F(TenantManagerTest, DirectoryFenceRevalidatesTenantGeneration) {
+    auto& tm = TenantManager::instance();
+
+    TenantConfig config;
+    config.tenant_id = "directory-fence-test";
+    config.display_name = "Original";
+    ASSERT_EQ(tm.createTenant(config), TenantManager::CreateResult::Success);
+
+    const auto created = tm.getTenantSnapshot(config.tenant_id);
+    ASSERT_TRUE(created.has_value());
+    EXPECT_EQ(created->config.display_name, "Original");
+    EXPECT_GT(created->generation, 0U);
+    EXPECT_TRUE(tm.acquireTenantDirectoryCommitFence(*created).has_value());
+
+    config.display_name = "Updated";
+    ASSERT_TRUE(tm.updateTenant(config));
+    EXPECT_FALSE(tm.acquireTenantDirectoryCommitFence(*created).has_value());
+
+    const auto updated = tm.getTenantSnapshot(config.tenant_id);
+    ASSERT_TRUE(updated.has_value());
+    EXPECT_EQ(updated->config.display_name, "Updated");
+    ASSERT_TRUE(tm.setTenantEnabled(config.tenant_id, false));
+    EXPECT_FALSE(tm.acquireTenantDirectoryCommitFence(*updated).has_value());
+
+    const auto disabled = tm.getTenantSnapshot(config.tenant_id);
+    ASSERT_TRUE(disabled.has_value());
+    EXPECT_FALSE(tm.acquireTenantDirectoryCommitFence(*disabled).has_value());
+
+    ASSERT_TRUE(tm.setTenantEnabled(config.tenant_id, true));
+    const auto enabled = tm.getTenantSnapshot(config.tenant_id);
+    ASSERT_TRUE(enabled.has_value());
+    ASSERT_TRUE(tm.deleteTenant(config.tenant_id));
+    EXPECT_FALSE(tm.acquireTenantDirectoryCommitFence(*enabled).has_value());
+
+    ASSERT_EQ(tm.createTenant(config), TenantManager::CreateResult::Success);
+    EXPECT_FALSE(tm.acquireTenantDirectoryCommitFence(*enabled).has_value());
+
+    const auto recreated = tm.getTenantSnapshot(config.tenant_id);
+    ASSERT_TRUE(recreated.has_value());
+    auto manager_config = tm.getConfig();
+    tm.configure(manager_config);
+    EXPECT_FALSE(tm.acquireTenantDirectoryCommitFence(*recreated).has_value());
+}
+
+TEST_F(TenantManagerTest, DirectoryFenceWaitsForTenantMutation) {
+    auto& tm = TenantManager::instance();
+
+    TenantConfig config;
+    config.tenant_id = "directory-fence-wait-test";
+    config.display_name = "Before";
+    ASSERT_EQ(tm.createTenant(config), TenantManager::CreateResult::Success);
+    const auto snapshot = tm.getTenantSnapshot(config.tenant_id);
+    ASSERT_TRUE(snapshot.has_value());
+
+    auto fence = tm.acquireTenantDirectoryCommitFence(*snapshot);
+    ASSERT_TRUE(fence.has_value());
+
+    TenantConfig updated = config;
+    updated.display_name = "After";
+    std::promise<void> update_started;
+    auto started = update_started.get_future();
+    auto update = std::async(std::launch::async, [&tm, &updated, &update_started] {
+        update_started.set_value();
+        return tm.updateTenant(updated);
+    });
+
+    const auto started_status = started.wait_for(std::chrono::seconds(1));
+    const auto blocked_status = update.wait_for(std::chrono::milliseconds(100));
+    fence.reset();
+    const auto completed_status = update.wait_for(std::chrono::seconds(2));
+
+    EXPECT_EQ(started_status, std::future_status::ready);
+    EXPECT_EQ(blocked_status, std::future_status::timeout);
+    EXPECT_EQ(completed_status, std::future_status::ready);
+    if (completed_status == std::future_status::ready) {
+        EXPECT_TRUE(update.get());
+    }
 }
 
 // ===== Tenant Resolution Tests =====

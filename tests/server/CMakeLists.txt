@@ -456,6 +456,78 @@ if(TARGET module_server_test_mcp_network_focused AND
             SKIP_RETURN_CODE 77
             TIMEOUT 240
         )
+        foreach(_transport IN ITEMS http tls)
+            set(_disabled_options --mcp-disabled)
+            if(_transport STREQUAL "tls")
+                list(APPEND _disabled_options --tls)
+            endif()
+            add_test(
+                NAME mcp_server_disabled_${_transport}
+                COMMAND "${_mcp_sdk_python}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/test_mcp_server_startup.py"
+                    --binary "$<TARGET_FILE:themis_server>"
+                    ${_disabled_options}
+            )
+            set_tests_properties(mcp_server_disabled_${_transport} PROPERTIES
+                LABELS "module:server;server;mcp;integration"
+                WORKING_DIRECTORY "${THEMIS_ROOT_DIR}"
+                TIMEOUT 240
+            )
+            set(_transport_options --transport-only)
+            if(_transport STREQUAL "tls")
+                list(APPEND _transport_options --tls)
+            endif()
+            add_test(
+                NAME mcp_server_transport_${_transport}
+                COMMAND "${_mcp_sdk_python}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/test_mcp_server_startup.py"
+                    --binary "$<TARGET_FILE:themis_server>"
+                    ${_transport_options}
+            )
+            set_tests_properties(mcp_server_transport_${_transport} PROPERTIES
+                LABELS "module:server;server;mcp;interop;integration"
+                WORKING_DIRECTORY "${THEMIS_ROOT_DIR}"
+                SKIP_RETURN_CODE 77
+                TIMEOUT 240
+            )
+            set(_tenant_options --tenant-gates-only)
+            if(_transport STREQUAL "tls")
+                list(APPEND _tenant_options --tls)
+            endif()
+            add_test(
+                NAME mcp_server_tenant_gates_${_transport}
+                COMMAND "${_mcp_sdk_python}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/test_mcp_server_startup.py"
+                    --binary "$<TARGET_FILE:themis_server>"
+                    ${_tenant_options}
+            )
+            set_tests_properties(mcp_server_tenant_gates_${_transport} PROPERTIES
+                LABELS "module:server;server;authorization;integration"
+                WORKING_DIRECTORY "${THEMIS_ROOT_DIR}"
+                TIMEOUT 240
+            )
+            set(_combined_options --combined-e2e)
+            if(_transport STREQUAL "tls")
+                list(APPEND _combined_options --tls)
+            endif()
+            add_test(
+                NAME mcp_server_combined_e2e_${_transport}
+                COMMAND "${_mcp_sdk_python}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/test_mcp_server_startup.py"
+                    --binary "$<TARGET_FILE:themis_server>"
+                    ${_combined_options}
+            )
+            set_tests_properties(mcp_server_combined_e2e_${_transport} PROPERTIES
+                LABELS "module:server;server;mcp;interop;authorization;integration"
+                WORKING_DIRECTORY "${THEMIS_ROOT_DIR}"
+                SKIP_RETURN_CODE 77
+                TIMEOUT 240
+            )
+        endforeach()
+        unset(_disabled_options)
+        unset(_transport_options)
+        unset(_tenant_options)
+        unset(_combined_options)
     endif()
     unset(_mcp_sdk_python)
 endif()

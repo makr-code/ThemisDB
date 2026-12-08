@@ -1478,6 +1478,10 @@ HttpServer::HttpServer(
     );
     THEMIS_INFO("Index API Handler initialized");
     // Initialize Entity API Handler
+    // Create the shared engine before constructing handlers that retain a borrowed reference.
+    if (!policy_engine_) {
+        policy_engine_ = std::make_unique<themis::PolicyEngine>();
+    }
     server::EntityApiConfig entity_config;
     entity_config.feature_cdc = config_.feature_cdc;
     entity_config.feature_geo = true; // Enable geo if spatial_index exists
@@ -2140,7 +2144,9 @@ HttpServer::HttpServer(
     }
 
     // Initialize Policy Engine (Governance)
-    policy_engine_ = std::make_unique<themis::PolicyEngine>();
+    if (!policy_engine_) {
+        policy_engine_ = std::make_unique<themis::PolicyEngine>();
+    }
     try {
         // Allow overriding the policies path via env `THEMIS_POLICIES_PATH` (useful for tests)
         std::vector<std::filesystem::path> candidates = {};
@@ -2827,6 +2833,7 @@ void HttpServer::start() {
             mcp_server_ = std::make_shared<McpServer>(ioc_, mcp_config);
             mcp_server_->attachDatabase(storage_);
         }
+        THEMIS_WARN("MCP tenant entity mutations remain disabled: entity side-effect and tenant isolation parity is not established");
     }
 #else
     if (config_.enable_mcp) {
@@ -2853,6 +2860,8 @@ void HttpServer::start() {
             mcp_server_->unregisterTool("delete_entity");
             mcp_server_->unregisterTool("create_index");
             mcp_server_->unregisterTool("drop_index");
+            mcp_server_->unregisterTool("list_indexes");
+            mcp_server_->unregisterTool("vector_index_list");
         } catch (...) {
             beast::error_code close_error;
             acceptor_.close(close_error);
@@ -5567,6 +5576,26 @@ http::response<http::string_body> HttpServer::handleMcpRequest(
         return protocolError(http::status::bad_request, -32600, "Invalid Request");
     }
     const auto method = request["method"].get<std::string>();
+    if (method == "initialize") {
+        const auto response_body = mcp_server_->handleProtocolRequest(
+            request, authenticated_identity.user_id, authenticated_identity.tenant_id,
+            authenticated_identity.groups,
+            authenticated_identity.credential_revision_handle);
+        if (response_body.is_null()) {
+            auto response = http::response<http::string_body>{
+                http::status::accepted, req.version()};
+            response.keep_alive(req.keep_alive());
+            response.prepare_payload();
+            return response;
+        }
+        const auto error = response_body.value("error", json::object());
+        const int error_code = error.value("code", -32601);
+        const auto status = error_code == -32601
+            ? http::status::not_found : http::status::bad_request;
+        return protocolError(
+            status, error_code, error.value("message", std::string("Method not found")),
+            error.value("data", json(nullptr)));
+    }
     const json params = request.value("params", json::object());
     if (!params.is_object() || !params.contains("_meta") ||
         !params["_meta"].is_object()) {
@@ -5679,7 +5708,9 @@ http::response<http::string_body> HttpServer::handleMcpRequest(
                                  "MCP subscriptions require HTTP/1.1", req);
     }
     json response_body = mcp_server_->handleProtocolRequest(
-        request, authenticated_identity.user_id);
+        request, authenticated_identity.user_id, authenticated_identity.tenant_id,
+        authenticated_identity.groups,
+        authenticated_identity.credential_revision_handle);
     if (method == "subscriptions/listen" && !request_id.is_null() &&
         response_body.is_object() && response_body.contains("error") &&
         response_body["error"].value("code", 0) == -32601) {
@@ -5696,7 +5727,10 @@ http::response<http::string_body> HttpServer::handleMcpRequest(
                     return protocolError(http::status::bad_request, -32602,
                                          "Invalid subscription notification filter");
                 }
-                if (requested[field].get<bool>()) {
+                // Network resources are hidden regardless of registry changes.
+                // Do not leak those changes through subscription timing.
+                if (requested[field].get<bool>() &&
+                    std::string_view(field) != "resourcesListChanged") {
                     accepted[field] = true;
                 }
             }
@@ -5718,7 +5752,7 @@ http::response<http::string_body> HttpServer::handleMcpRequest(
     if (method == "server/discover" && response_body.contains("result")) {
         auto& capabilities = response_body["result"]["capabilities"];
         capabilities["tools"]["listChanged"] = true;
-        capabilities["resources"]["listChanged"] = true;
+        capabilities["resources"]["listChanged"] = false;
         capabilities["prompts"]["listChanged"] = true;
     }
     if (response_body.is_null()) {
@@ -7334,10 +7368,23 @@ http::response<http::string_body> HttpServer::routeRequest(
         if (code == "OPERATION_NOT_FOUND") return http::status::not_found;
         if (code == "ALREADY_EXECUTED") return http::status::conflict;
         if (code == "IDENTITY_REQUIRED") return http::status::forbidden;
-        if (code == "SNAPSHOT_FAILED") return http::status::service_unavailable;
+        if (code == "SNAPSHOT_FAILED" || code == "AUTHORIZATION_REVALIDATION_REQUIRED")
+            return http::status::service_unavailable;
         return http::status::internal_server_error;
     };
 #endif
+    const auto isLoopbackPeer = [&req, verified_peer]() {
+        if (!verified_peer) {
+            return false;
+        }
+        const auto peer = req.find("X-Themis-Peer-Addr");
+        if (peer == req.end() || peer->value().empty()) {
+            return false;
+        }
+        boost::system::error_code peer_error;
+        const auto address = net::ip::make_address(std::string(peer->value()), peer_error);
+        return !peer_error && address.is_loopback();
+    };
     try {
         switch (classifyRoute(req)) {
             case Route::McpEndpoint:
@@ -7413,8 +7460,7 @@ http::response<http::string_body> HttpServer::routeRequest(
         case Route::Metrics: {
             // HS-3: Restrict metrics to localhost or valid bearer token.
             {
-                const std::string client_ip_str = extractClientIP(req);
-                const bool from_loopback = (client_ip_str == "127.0.0.1" || client_ip_str == "::1");
+                const bool from_loopback = isLoopbackPeer();
                 bool token_ok = false;
                 if (const char* tok_env = std::getenv("THEMIS_METRICS_TOKEN")) {
                     const std::string expected_tok{tok_env};
@@ -7445,8 +7491,7 @@ http::response<http::string_body> HttpServer::routeRequest(
         case Route::MetricsHtml: {
             // W1-S11: Same localhost-or-metrics-token restriction as the Prometheus /metrics
             // endpoint — the HTML view exposes the same data.
-            const std::string client_ip_mhtml = extractClientIP(req);
-            const bool from_loopback_mhtml = (client_ip_mhtml == "127.0.0.1" || client_ip_mhtml == "::1");
+            const bool from_loopback_mhtml = isLoopbackPeer();
             bool token_ok_mhtml = false;
             if (const char* tok_env = std::getenv("THEMIS_METRICS_TOKEN")) {
                 const std::string expected_tok{tok_env};
@@ -7475,8 +7520,7 @@ http::response<http::string_body> HttpServer::routeRequest(
         case Route::PluginMetrics: {
             // W1-S11: Same localhost-or-metrics-token restriction as the Prometheus /metrics
             // endpoint — plugin metrics expose comparable operational data.
-            const std::string client_ip_pm = extractClientIP(req);
-            const bool from_loopback_pm = (client_ip_pm == "127.0.0.1" || client_ip_pm == "::1");
+            const bool from_loopback_pm = isLoopbackPeer();
             bool token_ok_pm = false;
             if (const char* tok_env = std::getenv("THEMIS_METRICS_TOKEN")) {
                 const std::string expected_tok{tok_env};
@@ -8495,6 +8539,10 @@ http::response<http::string_body> HttpServer::routeRequest(
         
         // Snapshot API (temporarily disabled - needs refactoring to Beast)
         case Route::SnapshotsTagsPost:
+            if (auto access = requireAccess(req, "admin", "snapshots.write", path_only)) {
+                response = *access;
+                break;
+            }
             if (snapshot_api_handler_) {
                 // Convert Beast → cpp-httplib types
                 auto httplib_req = HttpTypeAdapter::beastToHttplib(req);
@@ -8508,6 +8556,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::SnapshotsTagsGet:
+            if (auto access = requireAccess(req, "admin", "snapshots.read", path_only)) {
+                response = *access;
+                break;
+            }
             if (snapshot_api_handler_) {
                 // Convert Beast → cpp-httplib types
                 auto httplib_req = HttpTypeAdapter::beastToHttplib(req);
@@ -8521,6 +8573,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::SnapshotsTagGet:
+            if (auto access = requireAccess(req, "admin", "snapshots.read", path_only)) {
+                response = *access;
+                break;
+            }
             if (snapshot_api_handler_) {
                 // Convert Beast → cpp-httplib types
                 auto httplib_req = HttpTypeAdapter::beastToHttplib(req);
@@ -8534,6 +8590,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::SnapshotsTagDelete:
+            if (auto access = requireAccess(req, "admin", "snapshots.write", path_only)) {
+                response = *access;
+                break;
+            }
             if (snapshot_api_handler_) {
                 // Convert Beast → cpp-httplib types
                 auto httplib_req = HttpTypeAdapter::beastToHttplib(req);
@@ -8547,6 +8607,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::SnapshotsStatsGet:
+            if (auto access = requireAccess(req, "admin", "snapshots.read", path_only)) {
+                response = *access;
+                break;
+            }
             if (snapshot_api_handler_) {
                 // Convert Beast → cpp-httplib types
                 auto httplib_req = HttpTypeAdapter::beastToHttplib(req);
@@ -8562,6 +8626,10 @@ http::response<http::string_body> HttpServer::routeRequest(
         
         // Diff API
         case Route::DiffGet:
+            if (auto access = requireAccess(req, "data:read", "data.read", path_only)) {
+                response = *access;
+                break;
+            }
             if (diff_api_handler_) {
                 // Convert Beast → cpp-httplib types
                 auto httplib_req = HttpTypeAdapter::beastToHttplib(req);
@@ -8575,6 +8643,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::DiffCacheStatsGet:
+            if (auto access = requireAccess(req, "metrics:read", "metrics.read", path_only)) {
+                response = *access;
+                break;
+            }
             if (diff_api_handler_) {
                 // Convert Beast → cpp-httplib types
                 auto httplib_req = HttpTypeAdapter::beastToHttplib(req);
@@ -8588,6 +8660,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::DiffCacheClear:
+            if (auto access = requireAccess(req, "admin", "diff.cache.clear", path_only)) {
+                response = *access;
+                break;
+            }
             if (diff_api_handler_) {
                 // Convert Beast → cpp-httplib types
                 auto httplib_req = HttpTypeAdapter::beastToHttplib(req);
@@ -8603,6 +8679,10 @@ http::response<http::string_body> HttpServer::routeRequest(
         
         // PITR API
         case Route::PITRRestorePost:
+            if (auto access = requireAccess(req, "admin", "pitr.restore", path_only)) {
+                response = *access;
+                break;
+            }
             if (pitr_api_handler_) {
                 // Convert Beast → cpp-httplib types
                 auto httplib_req = HttpTypeAdapter::beastToHttplib(req);
@@ -8616,6 +8696,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::PITRPreviewPost:
+            if (auto access = requireAccess(req, "admin", "pitr.preview", path_only)) {
+                response = *access;
+                break;
+            }
             if (pitr_api_handler_) {
                 // Convert Beast → cpp-httplib types
                 auto httplib_req = HttpTypeAdapter::beastToHttplib(req);
@@ -8629,6 +8713,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::PITRProgressGet:
+            if (auto access = requireAccess(req, "admin", "pitr.read", path_only)) {
+                response = *access;
+                break;
+            }
             if (pitr_api_handler_) {
                 // Convert Beast → cpp-httplib types
                 auto httplib_req = HttpTypeAdapter::beastToHttplib(req);
@@ -8643,6 +8731,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             break;
         // Branch API handlers
         case Route::BranchesPost:
+            if (auto access = requireAccess(req, "admin", "branches.write", path_only)) {
+                response = *access;
+                break;
+            }
             if (branch_api_handler_) {
                 auto httplib_req = HttpTypeAdapter::beastToHttplib(req);
                 httplib::Response httplib_res;
@@ -8654,6 +8746,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::BranchesGet:
+            if (auto access = requireAccess(req, "admin", "branches.read", path_only)) {
+                response = *access;
+                break;
+            }
             if (branch_api_handler_) {
                 auto httplib_req = HttpTypeAdapter::beastToHttplib(req);
                 httplib::Response httplib_res;
@@ -8665,6 +8761,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::BranchesActiveGet:
+            if (auto access = requireAccess(req, "admin", "branches.read", path_only)) {
+                response = *access;
+                break;
+            }
             if (branch_api_handler_) {
                 auto httplib_req = HttpTypeAdapter::beastToHttplib(req);
                 httplib::Response httplib_res;
@@ -8676,6 +8776,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::BranchesStatsGet:
+            if (auto access = requireAccess(req, "admin", "branches.read", path_only)) {
+                response = *access;
+                break;
+            }
             if (branch_api_handler_) {
                 auto httplib_req = HttpTypeAdapter::beastToHttplib(req);
                 httplib::Response httplib_res;
@@ -8687,6 +8791,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::BranchGet:
+            if (auto access = requireAccess(req, "admin", "branches.read", path_only)) {
+                response = *access;
+                break;
+            }
             if (branch_api_handler_) {
                 auto httplib_req = HttpTypeAdapter::beastToHttplib(req);
                 httplib::Response httplib_res;
@@ -8698,6 +8806,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::BranchSwitchPost:
+            if (auto access = requireAccess(req, "admin", "branches.write", path_only)) {
+                response = *access;
+                break;
+            }
             if (branch_api_handler_) {
                 auto httplib_req = HttpTypeAdapter::beastToHttplib(req);
                 httplib::Response httplib_res;
@@ -8709,6 +8821,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::BranchDelete:
+            if (auto access = requireAccess(req, "admin", "branches.write", path_only)) {
+                response = *access;
+                break;
+            }
             if (branch_api_handler_) {
                 auto httplib_req = HttpTypeAdapter::beastToHttplib(req);
                 httplib::Response httplib_res;
@@ -8720,6 +8836,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::BranchesMergePost:
+            if (auto access = requireAccess(req, "admin", "branches.write", path_only)) {
+                response = *access;
+                break;
+            }
             if (branch_api_handler_) {
                 auto httplib_req = HttpTypeAdapter::beastToHttplib(req);
                 httplib::Response httplib_res;
@@ -8733,6 +8853,10 @@ http::response<http::string_body> HttpServer::routeRequest(
         
         // Merge API handlers
         case Route::MergePost:
+            if (auto access = requireAccess(req, "admin", "branches.write", path_only)) {
+                response = *access;
+                break;
+            }
             if (merge_api_handler_) {
                 auto httplib_req = HttpTypeAdapter::beastToHttplib(req);
                 httplib::Response httplib_res;
@@ -8744,6 +8868,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::MergePreviewPost:
+            if (auto access = requireAccess(req, "admin", "branches.read", path_only)) {
+                response = *access;
+                break;
+            }
             if (merge_api_handler_) {
                 auto httplib_req = HttpTypeAdapter::beastToHttplib(req);
                 httplib::Response httplib_res;
@@ -8755,6 +8883,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::MergeByTagPost:
+            if (auto access = requireAccess(req, "admin", "branches.write", path_only)) {
+                response = *access;
+                break;
+            }
             if (merge_api_handler_) {
                 auto httplib_req = HttpTypeAdapter::beastToHttplib(req);
                 httplib::Response httplib_res;
@@ -8766,6 +8898,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::MergeCanFastForwardGet:
+            if (auto access = requireAccess(req, "admin", "branches.read", path_only)) {
+                response = *access;
+                break;
+            }
             if (merge_api_handler_) {
                 auto httplib_req = HttpTypeAdapter::beastToHttplib(req);
                 httplib::Response httplib_res;
@@ -8778,6 +8914,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             break;
         
         case Route::TimeSeriesPut:
+            if (auto access = requireAccess(req, "data:write", "data.write", path_only)) {
+                response = *access;
+                break;
+            }
             if (timeseries_api_) {
                 response = timeseries_api_->handlePut(req);
             } else {
@@ -8786,6 +8926,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::TimeSeriesQuery:
+            if (auto access = requireAccess(req, "data:read", "data.read", path_only)) {
+                response = *access;
+                break;
+            }
             if (timeseries_api_) {
                 response = timeseries_api_->handleQuery(req);
             } else {
@@ -8794,6 +8938,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::TimeSeriesAggregate:
+            if (auto access = requireAccess(req, "data:read", "data.read", path_only)) {
+                response = *access;
+                break;
+            }
             if (timeseries_api_) {
                 response = timeseries_api_->handleAggregate(req);
             } else {
@@ -8802,6 +8950,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::TimeSeriesConfigGet:
+            if (auto access = requireAccess(req, "config:read", "config.read", path_only)) {
+                response = *access;
+                break;
+            }
             if (timeseries_api_) {
                 response = timeseries_api_->handleConfigGet(req);
             } else {
@@ -8810,6 +8962,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::TimeSeriesConfigPut:
+            if (auto access = requireAccess(req, "config:write", "config.write", path_only)) {
+                response = *access;
+                break;
+            }
             if (timeseries_api_) {
                 response = timeseries_api_->handleConfigPut(req);
             } else {
@@ -8818,6 +8974,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::TimeSeriesAggregatesGet:
+            if (auto access = requireAccess(req, "config:read", "config.read", path_only)) {
+                response = *access;
+                break;
+            }
             if (timeseries_api_) {
                 response = timeseries_api_->handleAggregatesGet(req);
             } else {
@@ -8826,6 +8986,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::TimeSeriesRetentionGet:
+            if (auto access = requireAccess(req, "config:read", "config.read", path_only)) {
+                response = *access;
+                break;
+            }
             if (timeseries_api_) {
                 response = timeseries_api_->handleRetentionGet(req);
             } else {
@@ -8834,6 +8998,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::TimeSeriesMetricsGet:
+            if (auto access = requireAccess(req, "metrics:read", "metrics.read", path_only)) {
+                response = *access;
+                break;
+            }
             if (timeseries_api_) {
                 response = timeseries_api_->handleMetricsGet(req);
             } else {
@@ -8842,6 +9010,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::TimeSeriesPromRemoteWrite:
+            if (auto access = requireAccess(req, "data:write", "data.write", path_only)) {
+                response = *access;
+                break;
+            }
             if (timeseries_api_) {
                 response = timeseries_api_->handlePrometheusRemoteWrite(req);
             } else {
@@ -8862,6 +9034,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             response = index_api_->handleClearPatterns(req);
             break;
         case Route::VectorIndexSavePost:
+            if (auto access = requireAccess(req, "admin", "vector.index.save", path_only)) {
+                response = *access;
+                break;
+            }
            {
                std::lock_guard<std::mutex> lock(api_handlers_mutex_);
                if (vector_api_) {
@@ -8872,6 +9048,10 @@ http::response<http::string_body> HttpServer::routeRequest(
            }
             break;
         case Route::VectorIndexLoadPost:
+           if (auto access = requireAccess(req, "admin", "vector.index.load", path_only)) {
+               response = *access;
+               break;
+           }
            {
                std::lock_guard<std::mutex> lock(api_handlers_mutex_);
                if (vector_api_) {
@@ -8882,6 +9062,10 @@ http::response<http::string_body> HttpServer::routeRequest(
            }
             break;
         case Route::VectorIndexConfigGet:
+           if (auto access = requireAccess(req, "config:read", "config.read", path_only)) {
+               response = *access;
+               break;
+           }
            {
                std::lock_guard<std::mutex> lock(api_handlers_mutex_);
                if (vector_api_) {
@@ -8892,6 +9076,10 @@ http::response<http::string_body> HttpServer::routeRequest(
            }
             break;
         case Route::VectorIndexConfigPut:
+           if (auto access = requireAccess(req, "config:write", "config.write", path_only)) {
+               response = *access;
+               break;
+           }
            {
                std::lock_guard<std::mutex> lock(api_handlers_mutex_);
                if (vector_api_) {
@@ -8902,6 +9090,10 @@ http::response<http::string_body> HttpServer::routeRequest(
            }
             break;
         case Route::VectorIndexStatsGet:
+           if (auto access = requireAccess(req, "metrics:read", "metrics.read", path_only)) {
+               response = *access;
+               break;
+           }
            {
                std::lock_guard<std::mutex> lock(api_handlers_mutex_);
                if (vector_api_) {
@@ -8912,6 +9104,11 @@ http::response<http::string_body> HttpServer::routeRequest(
            }
             break;
         case Route::VectorIndexIncrementalReindexPost:
+           if (auto access = requireAccess(req, "index:write",
+                                           "vector.incremental-reindex", path_only)) {
+               response = *access;
+               break;
+           }
            {
                std::lock_guard<std::mutex> lock(api_handlers_mutex_);
                if (vector_api_) {
@@ -8922,6 +9119,10 @@ http::response<http::string_body> HttpServer::routeRequest(
            }
             break;
         case Route::RopeConfigPost:
+            if (auto access = requireAccess(req, "vector:write", "rope.config", path_only)) {
+                response = *access;
+                break;
+            }
             if (rope_api_) {
                 response = rope_api_->handleConfigPost(req);
             } else {
@@ -8929,6 +9130,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::RopeConfigGet:
+            if (auto access = requireAccess(req, "vector:read", "rope.config", path_only)) {
+                response = *access;
+                break;
+            }
             if (rope_api_) {
                 response = rope_api_->handleConfigGet(req);
             } else {
@@ -8936,6 +9141,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::RopeConfigDelete:
+            if (auto access = requireAccess(req, "vector:write", "rope.config", path_only)) {
+                response = *access;
+                break;
+            }
             if (rope_api_) {
                 response = rope_api_->handleConfigDelete(req);
             } else {
@@ -8943,6 +9152,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::RopeAddPost:
+            if (auto access = requireAccess(req, "data:write", "rope.add", path_only)) {
+                response = *access;
+                break;
+            }
             if (rope_api_) {
                 response = rope_api_->handleAddPost(req);
             } else {
@@ -8950,6 +9163,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::RopeAddRelationalPost:
+            if (auto access = requireAccess(req, "data:write", "rope.add_relational", path_only)) {
+                response = *access;
+                break;
+            }
             if (rope_api_) {
                 response = rope_api_->handleAddRelationalPost(req);
             } else {
@@ -8957,6 +9174,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::RopeSearchPost:
+            if (auto access = requireAccess(req, "data:read", "rope.search", path_only)) {
+                response = *access;
+                break;
+            }
             if (rope_api_) {
                 const uint32_t timeout_ms =
                     request_timeout_ms_live_.load(std::memory_order_relaxed);
@@ -8968,6 +9189,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::RopeBatchAddPost:
+            if (auto access = requireAccess(req, "data:write", "rope.batch_add", path_only)) {
+                response = *access;
+                break;
+            }
             if (rope_api_) {
                 response = rope_api_->handleBatchAddPost(req);
             } else {
@@ -8975,6 +9200,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::RopeStatsGet:
+            if (auto access = requireAccess(req, "vector:read", "rope.stats", path_only)) {
+                response = *access;
+                break;
+            }
             if (rope_api_) {
                 response = rope_api_->handleStatsGet(req);
             } else {
@@ -9027,6 +9256,12 @@ http::response<http::string_body> HttpServer::routeRequest(
             response = handleClassificationTest(req);
             break;
         case Route::ReportsComplianceGet:
+            if (auto auth_err = requireAccess(req, "audit:read",
+                                              "reports.compliance.read",
+                                              "/reports/compliance")) {
+                response = *auth_err;
+                break;
+            }
             response = handleReportsCompliance(req);
             break;
         case Route::PiiListGet:
@@ -9070,12 +9305,46 @@ http::response<http::string_body> HttpServer::routeRequest(
             }
             break;
         case Route::UpdateStatusGet:
-        [[fallthrough]];
+            if (auto access = requireAccess(req, "config:read", "updates.read", path_only)) {
+                response = *access;
+                break;
+            }
+            if (update_api_) {
+                response = update_api_->handleRequest(req);
+            } else {
+                response = makeErrorResponse(http::status::service_unavailable,
+                    "Update checker not enabled", req);
+            }
+            break;
         case Route::UpdateCheckPost:
-        [[fallthrough]];
+            if (auto access = requireAccess(req, "admin", "updates.check", path_only)) {
+                response = *access;
+                break;
+            }
+            if (update_api_) {
+                response = update_api_->handleRequest(req);
+            } else {
+                response = makeErrorResponse(http::status::service_unavailable,
+                    "Update checker not enabled", req);
+            }
+            break;
         case Route::UpdateConfigGet:
-        [[fallthrough]];
+            if (auto access = requireAccess(req, "config:read", "config.read", path_only)) {
+                response = *access;
+                break;
+            }
+            if (update_api_) {
+                response = update_api_->handleRequest(req);
+            } else {
+                response = makeErrorResponse(http::status::service_unavailable,
+                    "Update checker not enabled", req);
+            }
+            break;
         case Route::UpdateConfigPut:
+            if (auto access = requireAccess(req, "config:write", "config.write", path_only)) {
+                response = *access;
+                break;
+            }
             if (update_api_) {
                 response = update_api_->handleRequest(req);
             } else {
@@ -9087,6 +9356,10 @@ http::response<http::string_body> HttpServer::routeRequest(
 #if THEMIS_ENABLE_LLM
         // Feedback API routes
         case Route::FeedbackPost:
+            if (auto access = requireAccess(req, "admin", "feedback.write", path_only)) {
+                response = *access;
+                break;
+            }
             if (feedback_api_handler_) {
                 response = feedback_api_handler_->handleCreateFeedback(req);
             } else {
@@ -9096,6 +9369,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             break;
             
         case Route::FeedbackGet:
+            if (auto access = requireAccess(req, "admin", "feedback.read", path_only)) {
+                response = *access;
+                break;
+            }
             if (feedback_api_handler_) {
                 response = feedback_api_handler_->handleListFeedback(req);
             } else {
@@ -9105,6 +9382,10 @@ http::response<http::string_body> HttpServer::routeRequest(
             break;
             
         case Route::FeedbackGetById: {
+            if (auto access = requireAccess(req, "admin", "feedback.read", path_only)) {
+                response = *access;
+                break;
+            }
             if (feedback_api_handler_) {
                 std::string path(req.target());
                 std::string id = path.substr(14); // Remove "/api/feedback/"
@@ -9121,6 +9402,10 @@ http::response<http::string_body> HttpServer::routeRequest(
         }
         
         case Route::FeedbackPut: {
+            if (auto access = requireAccess(req, "admin", "feedback.write", path_only)) {
+                response = *access;
+                break;
+            }
             if (feedback_api_handler_) {
                 std::string path(req.target());
                 std::string id = path.substr(14); // Remove "/api/feedback/"
@@ -9137,6 +9422,10 @@ http::response<http::string_body> HttpServer::routeRequest(
         }
         
         case Route::FeedbackDelete: {
+            if (auto access = requireAccess(req, "admin", "feedback.write", path_only)) {
+                response = *access;
+                break;
+            }
             if (feedback_api_handler_) {
                 std::string path(req.target());
                 std::string id = path.substr(14); // Remove "/api/feedback/"
@@ -9153,6 +9442,10 @@ http::response<http::string_body> HttpServer::routeRequest(
         }
         
         case Route::FeedbackAdapterGet: {
+            if (auto access = requireAccess(req, "admin", "feedback.read", path_only)) {
+                response = *access;
+                break;
+            }
             if (feedback_api_handler_) {
                 std::string path(req.target());
                 std::string adapter_id = path.substr(22); // Remove "/api/feedback/adapter/"
@@ -9169,6 +9462,10 @@ http::response<http::string_body> HttpServer::routeRequest(
         }
         
         case Route::FeedbackStatsGet:
+            if (auto access = requireAccess(req, "admin", "feedback.read", path_only)) {
+                response = *access;
+                break;
+            }
             if (feedback_api_handler_) {
                 response = feedback_api_handler_->handleGetStatistics(req);
             } else {
@@ -9196,15 +9493,35 @@ http::response<http::string_body> HttpServer::routeRequest(
 #endif
             
         case Route::TransactionPost:
+            if (auto access = requireAccess(
+                    req, "transaction:write", "transaction.write", path_only)) {
+                response = *access;
+                break;
+            }
             response = transaction_api_->handleTransaction(req);
             break;
         case Route::TransactionBeginPost:
+            if (auto access = requireAccess(
+                    req, "transaction:write", "transaction.write", path_only)) {
+                response = *access;
+                break;
+            }
             response = transaction_api_->handleBegin(req);
             break;
         case Route::TransactionCommitPost:
+            if (auto access = requireAccess(
+                    req, "transaction:write", "transaction.write", path_only)) {
+                response = *access;
+                break;
+            }
             response = transaction_api_->handleCommit(req);
             break;
         case Route::TransactionRollbackPost:
+            if (auto access = requireAccess(
+                    req, "transaction:write", "transaction.write", path_only)) {
+                response = *access;
+                break;
+            }
             response = transaction_api_->handleRollback(req);
             break;
         case Route::TransactionStatsGet:
@@ -9313,21 +9630,45 @@ http::response<http::string_body> HttpServer::routeRequest(
            }
             break;
         case Route::ContentFilterSchemaGet:
+            if (auto access = requireAccess(req, "config:read", "config.read", path_only)) {
+                response = *access;
+                break;
+            }
             response = content_api_->handleContentFilterSchemaGet(req);
             break;
         case Route::ContentFilterSchemaPut:
+            if (auto access = requireAccess(req, "config:write", "config.write", path_only)) {
+                response = *access;
+                break;
+            }
             response = content_api_->handleContentFilterSchemaPut(req);
             break;
         case Route::ContentConfigGet:
+            if (auto access = requireAccess(req, "config:read", "config.read", path_only)) {
+                response = *access;
+                break;
+            }
             response = content_api_->handleConfigGet(req);
             break;
         case Route::ContentConfigPut:
+            if (auto access = requireAccess(req, "config:write", "config.write", path_only)) {
+                response = *access;
+                break;
+            }
             response = content_api_->handleConfigPut(req);
             break;
         case Route::EdgeWeightConfigGet:
+            if (auto access = requireAccess(req, "config:read", "config.read", path_only)) {
+                response = *access;
+                break;
+            }
             response = content_api_->handleEdgeWeightConfigGet(req);
             break;
         case Route::EdgeWeightConfigPut:
+            if (auto access = requireAccess(req, "config:write", "config.write", path_only)) {
+                response = *access;
+                break;
+            }
             response = content_api_->handleEdgeWeightConfigPut(req);
             break;
         case Route::EncryptionSchemaGet:
@@ -9399,32 +9740,70 @@ http::response<http::string_body> HttpServer::routeRequest(
 
         // ── Geo Topology API ──────────────────────────────────────────────────
         case Route::GeoTopologyGet:
+            if (auto access = requireAccess(req, "admin", "geo.topology.read", path_only)) {
+                response = *access;
+                break;
+            }
             response = geo_topology_api_->handleTopologyGet(req);
             break;
         case Route::GeoRegionsGet:
+            if (auto access = requireAccess(req, "admin", "geo.topology.read", path_only)) {
+                response = *access;
+                break;
+            }
             response = geo_topology_api_->handleRegionsGet(req);
             break;
         case Route::GeoHealthGet:
+            if (auto access = requireAccess(req, "admin", "geo.topology.read", path_only)) {
+                response = *access;
+                break;
+            }
             response = geo_topology_api_->handleHealthGet(req);
             break;
         case Route::GeoTopologyShardPost:
+            if (auto access = requireAccess(req, "admin", "geo.topology.write", path_only)) {
+                response = *access;
+                break;
+            }
             response = geo_topology_api_->handleTopologyShardPost(req);
             break;
         case Route::GeoTopologyShardDelete:
+            if (auto access = requireAccess(req, "admin", "geo.topology.write", path_only)) {
+                response = *access;
+                break;
+            }
             response = geo_topology_api_->handleTopologyShardDelete(req);
             break;
         case Route::GeoConfigGet:
+            if (auto access = requireAccess(req, "admin", "geo.config.read", path_only)) {
+                response = *access;
+                break;
+            }
             response = geo_topology_api_->handleConfigGet(req);
             break;
         case Route::GeoConfigPut:
+            if (auto access = requireAccess(req, "admin", "geo.config.write", path_only)) {
+                response = *access;
+                break;
+            }
             response = geo_topology_api_->handleConfigPut(req);
             break;
 
         // ── Replication Topology API ──────────────────────────────────────────
         case Route::ReplicationTopologyGet:
+            if (auto access = requireAccess(req, "admin",
+                                            "replication.topology.read", path_only)) {
+                response = *access;
+                break;
+            }
             response = replication_topology_api_->handleTopologyGet(req);
             break;
         case Route::ReplicationHealthGet:
+            if (auto access = requireAccess(req, "admin",
+                                            "replication.topology.read", path_only)) {
+                response = *access;
+                break;
+            }
             response = replication_topology_api_->handleHealthGet(req);
             break;
         case Route::ReplicationTopologyUiGet:
@@ -9606,11 +9985,19 @@ http::response<http::string_body> HttpServer::routeRequest(
         }
 
         case Route::GraphQLPost: {
+            if (auto access = requireAccess(req, "admin", "graphql.execute", path_only)) {
+                response = *access;
+                break;
+            }
             response = graphql_api_handler_->handlePost(req);
             break;
         }
 
         case Route::GraphQLSchemaGet: {
+            if (auto access = requireAccess(req, "admin", "graphql.schema.read", path_only)) {
+                response = *access;
+                break;
+            }
             response = graphql_api_handler_->handleSchemaGet(req);
             break;
         }
@@ -10824,26 +11211,16 @@ http::response<http::string_body> HttpServer::routeRequest(
                                                   "/v1/ai/approve/", identity)) {
                 response = *auth_err; break;
             }
-            if (!mcp_server_) {
-                response = makeErrorResponse(http::status::service_unavailable,
-                    "MCP server not initialized", req);
-                break;
-            }
-            auto& mcp_server = *mcp_server_;
-            {
-                // Extract operation_id from /v1/ai/approve/{operation_id}
-                std::string ai_path = std::string(req.target());
-                const auto qp = ai_path.find('?');
-                if (qp != std::string::npos) {
-                  ai_path = ai_path.substr(0, qp);
-                }
-                constexpr std::size_t kApproveRouteLen = 15;  // strlen("/v1/ai/approve/")
-                const std::string op_id = ai_path.substr(kApproveRouteLen);
-                const json result = mcp_server.handleAiApprove(op_id, identity.user_id);
-                response = makeResponse(
-                    approvalStatus(result),
-                    result.dump(), req);
-            }
+            // The approver's admin grant does not authorize the queued
+            // operation's resources or revalidate its original requester.
+            // Do not inspect or claim the operation: local approval or denial
+            // must still be possible until it expires.
+            const json result = {
+                {"status", "error"},
+                {"error_code", "AUTHORIZATION_REVALIDATION_REQUIRED"},
+                {"message", "REST approval execution is unavailable"}
+            };
+            response = makeResponse(http::status::service_unavailable, result.dump(), req);
             break;
         }
 
@@ -13233,6 +13610,8 @@ std::optional<http::response<http::string_body>> HttpServer::requireAccess(
             auth_context->user_id = ar.user_id;
             auth_context->tenant_id = ar.tenant_id;
             auth_context->groups = ar.groups;
+            auth_context->credential_revision_handle =
+                ar.credential_revision_handle;
         }
     }
 

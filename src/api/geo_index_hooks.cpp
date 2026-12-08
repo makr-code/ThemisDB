@@ -539,6 +539,7 @@ bool GeoIndexHooks::onEntityDeleteAtomic(
  *            field (`geometry`, `geom_blob`, `location`, or `geom`).
  * @note Absent geometry is a no-op. Malformed geometry and sidecar removal
  *       failures are logged; the HTTP caller treats this hook as best-effort.
+ *       The hook is non-transactional and does not reconstruct encrypted geometry.
  */
 void GeoIndexHooks::onEntityDelete(
     RocksDBWrapper& db,

@@ -302,7 +302,7 @@ geo::GeometryInfo SpatialIndexManager::mbrToGeometryInfo(const geo::MBR& mbr) {
     return g;
 }
 
-void SpatialIndexManager::ensureRTree(std::string_view table) const {
+SpatialIndexManager::Status SpatialIndexManager::ensureRTree(std::string_view table) const {
     /**
      * @brief Table str.
      * @param[in] table Input parameter.
@@ -319,7 +319,7 @@ void SpatialIndexManager::ensureRTree(std::string_view table) const {
          */
         std::shared_lock<std::shared_mutex> rlock(rtree_mutex_);
         if (rtree_built_.count(table_str)) {
-          return;
+          return Status::OK();
         }
     }
 
@@ -332,11 +332,8 @@ void SpatialIndexManager::ensureRTree(std::string_view table) const {
     std::unique_lock<std::shared_mutex> lock(rtree_mutex_);
     // Double-check after acquiring write lock to avoid redundant work.
     if (rtree_built_.count(table_str)) {
-      return;
+      return Status::OK();
     }
-
-    // Mark as built before populating to block concurrent callers.
-    rtree_built_.insert(table_str);
 
     // Scan all per-PK spatial keys for this table.
     // Key format: spatial:<table>:pk:<16hex>:<primary_key>
@@ -346,14 +343,19 @@ void SpatialIndexManager::ensureRTree(std::string_view table) const {
     const std::size_t pk_strip = pk_prefix.size() + kMortonChars + 1; // +1 for ':'
 
     std::vector<std::pair<std::string, geo::GeometryInfo>> bulk_entries;
-    auto& cache = mbr_cache_[table_str];
+    std::unordered_map<std::string, geo::MBR> cache;
+    std::string parse_error;
 
-    db_.scanRange(pk_prefix, pk_prefix + "~",
+    const auto scan = db_.scanPrefixChecked(pk_prefix,
         [&](std::string_view k, std::string_view v) {
-            if (k.size() <= pk_strip) {
-                THEMIS_WARN("SpatialIndexManager::ensureRTree: malformed per-PK key "
-                            "for table='{}' (len={})", table_str,k.size());
-                return true;
+            const auto is_hex = [](char c) {
+                return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+            };
+            if (k.size() <= pk_strip || k[pk_prefix.size() + kMortonChars] != ':' ||
+                !std::all_of(k.begin() + pk_prefix.size(),
+                             k.begin() + pk_prefix.size() + kMortonChars, is_hex)) {
+                parse_error = "Malformed spatial per-PK key for table '" + table_str + "'";
+                return false;
             }
             std::string pk(k.substr(pk_strip));
             try {
@@ -364,36 +366,50 @@ void SpatialIndexManager::ensureRTree(std::string_view table) const {
                 mbr.miny = mbr_j.at("miny").get<double>();
                 mbr.maxx = mbr_j.at("maxx").get<double>();
                 mbr.maxy = mbr_j.at("maxy").get<double>();
+                if (!std::isfinite(mbr.minx) || !std::isfinite(mbr.miny) ||
+                    !std::isfinite(mbr.maxx) || !std::isfinite(mbr.maxy) ||
+                    mbr.minx > mbr.maxx || mbr.miny > mbr.maxy) {
+                    parse_error = "Invalid spatial MBR for table '" + table_str +
+                                  "', key '" + pk + "'";
+                    return false;
+                }
                 cache[pk] = mbr;
                 bulk_entries.emplace_back(pk, mbrToGeometryInfo(mbr));
             } catch (const std::exception& ex) {
-                THEMIS_WARN("SpatialIndexManager::ensureRTree: failed to parse "
-                            "sidecar for pk='{}' in table='{}': {}",
-                            pk, table_str, ex.what());
-            } catch (...) {
-                THEMIS_WARN("SpatialIndexManager::ensureRTree: unknown error "
-                            "parsing sidecar for pk='{}' in table='{}'",
-                            pk, table_str);
+                parse_error = "Invalid spatial sidecar for table '" + table_str +
+                              "', key '" + pk + "': " + ex.what();
+                return false;
             }
             return true;
         });
+    if (!scan) {
+        return Status::Error("Spatial R-tree scan failed for table '" + table_str +
+                             "': " + scan.error().message());
+    }
+    if (!parse_error.empty()) {
+        return Status::Error(std::move(parse_error));
+    }
 
+    auto& rtree = rtrees_[table_str];
+    rtree.clear();
     if (!bulk_entries.empty()) {
-        const auto status = rtrees_[table_str].bulkLoad(bulk_entries);
+        const auto status = rtree.bulkLoad(bulk_entries);
         if (status != geo::GeoErrorCode::OK) {
-            rtrees_[table_str].clear();
-            cache.clear();
-            rtree_built_.erase(table_str);
+            rtree.clear();
             THEMIS_ERROR("SpatialIndexManager::ensureRTree: rejecting index "
                          "for table='{}', geo_error={}",
                          table_str, static_cast<int>(status));
-            return;
+            return Status::Error("Failed to build spatial R-tree for table '" +
+                                 table_str + "', geo_error=" +
+                                 std::to_string(static_cast<int>(status)));
         }
         THEMIS_INFO("SpatialIndexManager: R-tree built for table='{}': "
                     "entries={}, geo_index_bytes_allocated={}",
-                    table_str, rtrees_[table_str].size(),
-                    rtrees_[table_str].memoryBytes());
+                    table_str, rtree.size(), rtree.memoryBytes());
     }
+    mbr_cache_[table_str] = std::move(cache);
+    rtree_built_.insert(table_str);
+    return Status::OK();
 }
 
 // Config persistence
@@ -744,7 +760,12 @@ SpatialIndexManager::Status SpatialIndexManager::insert(
     if (!config) {
         return Status::Error("Spatial index not found for table: " + std::string(table));
     }
-    
+
+    // Load persisted entries before publishing an incremental in-memory update.
+    if (auto status = ensureRTree(table); !status.ok) {
+        return status;
+    }
+
     // Compute Morton code for centroid
     uint64_t morton = MortonEncoder::encode2D(
         sidecar.centroid.x,
@@ -1011,7 +1032,12 @@ SpatialIndexManager::Status SpatialIndexManager::remove(
     if (!config) {
       return Status::OK();
     }
-    
+
+    // Preserve other persisted entries when removing from a cold index.
+    if (auto status = ensureRTree(table); !status.ok) {
+        return status;
+    }
+
     uint64_t morton = MortonEncoder::encode2D(
         sidecar.centroid.x,
         sidecar.centroid.y,
@@ -1150,7 +1176,9 @@ std::vector<SpatialResult> SpatialIndexManager::searchIntersects(
     // ── Fast path: use in-memory R-tree when available ───────────────────
     // ensureRTree() builds the R-tree lazily from per-PK RocksDB keys on the
     // first call; subsequent calls are no-ops (O(1) set-lookup).
-    ensureRTree(table);
+    if (auto status = ensureRTree(table); !status.ok) {
+        throw std::runtime_error(status.message);
+    }
 
     /**
      * @brief Table str.
@@ -1402,7 +1430,9 @@ std::vector<SpatialResult> SpatialIndexManager::searchContains(
     // GeoRTree::contains(x, y) issues a zero-area bounding-box query and
     // verifies MBR containment inside the tree, which is more precise than
     // the tiny-bbox workaround and avoids a redundant filter pass.
-    ensureRTree(table);
+    if (auto status = ensureRTree(table); !status.ok) {
+        throw std::runtime_error(status.message);
+    }
 
     /**
      * @brief Table str.
@@ -1540,7 +1570,9 @@ std::vector<SpatialResult> SpatialIndexManager::searchKNN(
     }
 
     // Ensure the R-tree is built before we start querying.
-    ensureRTree(table);
+    if (auto status = ensureRTree(table); !status.ok) {
+        throw std::runtime_error(status.message);
+    }
 
     const geo::MBR& bounds = config->total_bounds;
 
@@ -1598,7 +1630,9 @@ std::vector<SpatialResult> SpatialIndexManager::searchZRange(
     if (!getConfig(table)) return {};
 
     // Ensure the R-tree (and MBR cache with Z data) is populated.
-    ensureRTree(table);
+    if (auto status = ensureRTree(table); !status.ok) {
+        throw std::runtime_error(status.message);
+    }
 
     const std::string pk_prefix = getSpatialKeyPrefix(table) + "pk:";
 

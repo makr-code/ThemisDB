@@ -32,6 +32,23 @@ namespace themis {
 
 namespace {
 
+bool hasGraphIdControlCharacter(std::string_view value) {
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        const auto ch = static_cast<unsigned char>(value[i]);
+        if (ch < 0x20 || ch == 0x7f) {
+            return true;
+        }
+        // UTF-8 encoding of Unicode C1 control code points U+0080..U+009F.
+        if (ch == 0xc2 && i + 1 < value.size()) {
+            const auto next = static_cast<unsigned char>(value[i + 1]);
+            if (next >= 0x80 && next <= 0x9f) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 /**
  * @brief Parse Temporal Field For Edge.
  * @param[in] edge Input parameter.
@@ -1731,6 +1748,40 @@ std::optional<std::string> GraphIndexManager::getNodeField(
 	}
 	BaseEntity vertex = BaseEntity::deserialize(std::string(vertexId), *blob);
 	return vertex.getFieldAsString(fieldName);
+}
+
+GraphIndexManager::NodePropertiesResult GraphIndexManager::getNodeProperties(
+    std::string_view vertexId) const {
+    if (vertexId.empty() || vertexId.size() > 1024 ||
+        vertexId.find(':') != std::string_view::npos ||
+        hasGraphIdControlCharacter(vertexId)) {
+        return {NodePropertiesStatus::InvalidInput, {}};
+    }
+
+    const std::string nodeKey = KeySchema::makeGraphNodeKey(vertexId);
+    const auto read = db_.getWithStatus(nodeKey);
+    if (!read) {
+        return {read.error().code() == errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED
+                    ? NodePropertiesStatus::DatabaseUnavailable
+                    : NodePropertiesStatus::StorageError,
+                {}};
+    }
+    if (!read.value()) {
+        return {NodePropertiesStatus::NotFound, {}};
+    }
+
+    try {
+        BaseEntity entity = BaseEntity::deserialize(
+            vertexId, *read.value());
+        if (!entity.isParseSuccessful()) {
+            return {NodePropertiesStatus::DeserializationError, {}};
+        }
+        return {NodePropertiesStatus::Found, std::move(entity)};
+    } catch (const std::exception&) {
+        return {NodePropertiesStatus::DeserializationError, {}};
+    } catch (...) {
+        return {NodePropertiesStatus::DeserializationError, {}};
+    }
 }
 
 std::string GraphIndexManager::getEdgeType_(std::string_view graphId, std::string_view edgeId) const {

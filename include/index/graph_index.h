@@ -12,6 +12,7 @@
 #pragma once
 
 #include "storage/rocksdb_wrapper.h"
+#include "storage/base_entity.h"
 #include "index/temporal_graph.h"
 #include <string>
 #include <string_view>
@@ -385,6 +386,40 @@ public:
     // Returns nullopt if the edge or field does not exist.
     std::optional<std::string> getEdgeField(std::string_view edgeId,
                                             std::string_view fieldName) const;
+
+    /**
+     * @brief Result states for retrieving a graph vertex and all of its properties.
+     */
+    enum class NodePropertiesStatus {
+        Found,                 ///< Canonical graph node exists and decoded successfully.
+        NotFound,              ///< Canonical graph node key does not exist.
+        InvalidInput,          ///< Vertex ID is empty, oversized, qualified or contains controls.
+        DatabaseUnavailable,   ///< RocksDB is closed or closing.
+        StorageError,          ///< RocksDB failed with a status other than NotFound.
+        DeserializationError   ///< Stored bytes could not be decoded as a BaseEntity.
+    };
+
+    /**
+     * @brief Full graph-node lookup result.
+     * @details properties is meaningful only when status is Found.
+     */
+    struct NodePropertiesResult {
+        NodePropertiesStatus status = NodePropertiesStatus::NotFound; ///< Lookup outcome.
+        BaseEntity properties; ///< Decoded entity populated only when status is Found.
+    };
+
+    /**
+     * @brief Read all properties for one graph vertex from its canonical key.
+     * @param vertexId Unqualified, non-empty vertex primary key of at most
+     *        1024 bytes; control characters and ':' are not supported.
+     * @return Found and the decoded entity, NotFound, InvalidInput,
+     *         DatabaseUnavailable, StorageError, or DeserializationError.
+     * @note Uses only KeySchema::makeGraphNodeKey(vertexId), performs one exact
+     *       point read and one entity decode, and never scans or falls back to
+     *       another key namespace. The returned entity is owned by the result.
+     */
+    [[nodiscard]] NodePropertiesResult getNodeProperties(
+        std::string_view vertexId) const;
 
     // General string field accessor for vertex (node) entities.
     // Uses key format: "node:<vertexId>" (KeySchema::makeGraphNodeKey).

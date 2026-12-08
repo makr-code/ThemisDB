@@ -583,7 +583,7 @@ TEST(RagCollectionPolicyTest, ExactCollectionGrantDoesNotMatchPrefixSibling) {
     EXPECT_EQ(prefix_sibling.reason, "no_matching_policy");
 }
 
-TEST(RagCollectionPolicyTest, ExactResourceModeRequiresAListedCollectionOrWildcard) {
+TEST(RagCollectionPolicyTest, ExactResourceModeRequiresLiteralListedCollection) {
     PolicyEngine empty_resource_engine;
     auto broad_policy = collectionPolicy(true);
     broad_policy.resources.clear();
@@ -600,7 +600,8 @@ TEST(RagCollectionPolicyTest, ExactResourceModeRequiresAListedCollectionOrWildca
     const auto wildcard = wildcard_engine.authorizeWithEmptyPolicyDefault(
         "reader", "data.read", "docs-private", std::nullopt, std::nullopt,
         false, true);
-    EXPECT_TRUE(wildcard.allowed);
+    EXPECT_FALSE(wildcard.allowed);
+    EXPECT_EQ(wildcard.reason, "no_matching_policy");
 }
 
 TEST(RagCollectionPolicyTest, StrictAuthorizationHonorsOPAAndFailsClosedOnFallback) {
