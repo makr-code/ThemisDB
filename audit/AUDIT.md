@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-09-13
-**Last Updated:** 2026-12-01
+**Last Updated:** 2026-12-08
 **Status:** active
 **Repository Metadata:** `VERSION=2.4.0-alpha`
 **Evidence Snapshot:** v2.4.0-rc1 GA-hardening trail on `develop` *(audit-evidence snapshot; distinct from current repo `VERSION=2.4.0-alpha`)*
@@ -17,7 +17,7 @@ Human_Author: "ThemisDB Team"
 Exact model backend not verifiable from final document text alone.
 -->
 
-> **CURRENT AUDIT (2026-12-01):** The current evidence-bounded status, examined commit, findings, issue/PR reconciliation, release artifacts, checks and limitations are in [`IMPLEMENTATION_AUDIT_2026-12-01.md`](IMPLEMENTATION_AUDIT_2026-12-01.md). This dated report supersedes current-status claims below. The historical percentages, maturity table and gate PASS rows in this file are retained as snapshots only; they are not current measurements, certifications or release approvals.
+> **CURRENT AUDIT (2026-12-08):** The commit-pinned delta, F-01–F-06 reconciliation, live CI/artifact observations and evidence limits are in [`DELTA_AUDIT_2026-12-08.md`](DELTA_AUDIT_2026-12-08.md), against the [2026-12-01 reference audit](IMPLEMENTATION_AUDIT_2026-12-01.md). The delta report supersedes current-status claims below. Historical percentages, maturity tables and gate PASS rows are snapshots only, not current measurements, certifications or release approvals.
 > **BASELINE SYNC (2026-09-30):** This undated canonical document was refreshed to align with `IMPLEMENTATION_AUDIT_2026-09-30.md` and the source-verified audit baseline of that date.
 > **ROADMAP Evidence Rule (2026-08-31):** ROADMAP checkbox states are planning/documentation signals only; audit or release evidence requires source-verified traces (code paths, tests, benchmarks, or runbooks).
 
@@ -33,7 +33,7 @@ Exact model backend not verifiable from final document text alone.
 
 ## Overview
 
-> **Historical snapshot notice:** Unless explicitly linked from the 2026-12-01 dated report above, the status descriptions, figures, tables and PASS labels in the following sections reproduce older audit snapshots. Do not use them to infer current module maturity, compliance coverage, test execution or release readiness.
+> **Historical snapshot notice:** Unless explicitly revalidated by the 2026-12-08 delta report above, the status descriptions, figures, tables and PASS labels in the following sections reproduce older audit snapshots. Do not use them to infer current module maturity, compliance coverage, test execution or release readiness.
 
 This document is the **root-level security and compliance audit record** for ThemisDB. It aggregates:
 
