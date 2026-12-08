@@ -367,6 +367,10 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
     def test_llama_stage_builds_only_required_libraries(self) -> None:
         llama = extract_stage(self._dockerfile_text(), "llama", base_image="base")
         self.assertIn("-DBUILD_SHARED_LIBS=ON", llama)
+        self.assertIn(
+            'ninja -C build -j"${CMAKE_BUILD_PARALLEL_LEVEL:-4}" llama',
+            llama,
+        )
         for option in ("TESTS", "COMMON", "TOOLS", "EXAMPLES", "SERVER", "APP"):
             with self.subTest(option=option):
                 self.assertIn(f"-DLLAMA_BUILD_{option}=OFF", llama)
