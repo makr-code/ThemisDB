@@ -177,18 +177,21 @@ TEST_F(LLMPrefixCachePathTest, HandlesSymlinksSecurely) {
  */
 TEST_F(LLMPrefixCachePathTest, CacheDirectoryPermissions) {
     LLMPrefixCache::Config config;
-    config.cache_dir = test_cache_dir.string();
+    const auto created_cache_dir = test_cache_dir / "created";
+    config.cache_dir = created_cache_dir.string();
     config.enable_kv_caching = true;
     config.max_entries = 100;
     
     LLMPrefixCache cache("test_cache", config);
     
     // Verify directory was created
-    EXPECT_TRUE(fs::exists(test_cache_dir));
+    EXPECT_TRUE(fs::is_directory(created_cache_dir));
     
-    // Note: Permission checking is platform-specific
-    // Unix systems should have restrictive permissions
-    // Windows uses ACLs instead of traditional chmod
+#ifndef _WIN32
+    EXPECT_EQ(
+        fs::status(created_cache_dir).permissions(),
+        fs::perms::owner_read | fs::perms::owner_write | fs::perms::owner_exec);
+#endif
 }
 
 /**
