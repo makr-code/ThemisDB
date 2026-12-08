@@ -200,6 +200,10 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
         ):
             with self.subTest(option=option):
                 self.assertIn(f"-D{option}=OFF", llama)
+        self.assertIn(
+            'ninja -C build -j"${CMAKE_BUILD_PARALLEL_LEVEL:-4}" llama',
+            llama,
+        )
 
     def test_root_runtime_includes_built_llm_shared_libraries(self) -> None:
         root = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
