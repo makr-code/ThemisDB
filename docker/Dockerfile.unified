@@ -295,7 +295,7 @@ RUN if [ "$ENABLE_LLM" = "ON" ]; then \
             -DLLAMA_BUILD_APP=OFF \
             -DLLAMA_BUILD_SERVER=OFF \
             -DBUILD_SHARED_LIBS=ON && \
-    ninja -C build -j"${CMAKE_BUILD_PARALLEL_LEVEL:-4}" && \
+    cmake --build build --target llama --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}" && \
         echo "llama.cpp build completed"; \
     else \
         echo "LLM disabled"; \
