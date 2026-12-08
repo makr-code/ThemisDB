@@ -359,6 +359,10 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
         for option in ("TESTS", "COMMON", "TOOLS", "EXAMPLES", "SERVER", "APP"):
             with self.subTest(option=option):
                 self.assertIn(f"-DLLAMA_BUILD_{option}=OFF", llama)
+        self.assertIn(
+            'ninja -C build -j"${CMAKE_BUILD_PARALLEL_LEVEL:-4}" llama',
+            llama,
+        )
 
     def test_selected_source_preflight_rejects_wrong_llama_destination(self) -> None:
         dockerfile = self._dockerfile_text()
