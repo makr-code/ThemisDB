@@ -1696,6 +1696,7 @@ if(THEMIS_ENABLE_LLM)
     themis_validate_llama_submodule("${PROJECT_SOURCE_DIR}/llama.cpp" _THEMIS_LLAMA_CPP_COMMIT)
     
     # Configure llama.cpp build options before adding the submodule.
+    set(LLAMA_BUILD_APP OFF CACHE BOOL "Build llama app" FORCE)
     set(LLAMA_BUILD_TESTS OFF CACHE BOOL "Build llama tests" FORCE)
     set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "Build llama examples" FORCE)
     set(LLAMA_BUILD_TOOLS OFF CACHE BOOL "Build llama tools" FORCE)

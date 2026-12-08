@@ -46,7 +46,8 @@ SELECTED_SOURCE_PREFLIGHT_TESTS = (
     "DockerRuntimePackageRegressionTests.test_community_logging_dependencies_use_system_packages",
     "DockerRuntimePackageRegressionTests.test_community_manifest_includes_boost_required_by_cmake",
     "DockerRuntimePackageRegressionTests.test_community_dependency_guard_rejects_mixed_logging_providers",
-    "DockerRuntimePackageRegressionTests.test_llama_stage_builds_only_required_libraries",
+    "DockerRuntimePackageRegressionTests.test_unified_llama_stage_builds_runtime_libraries_only",
+    "DockerRuntimePackageRegressionTests.test_themis_cmake_builds_only_llama_runtime_libraries",
     "DockerRuntimePackageRegressionTests.test_runtime_stage_uses_ubuntu_2404_runtime_packages",
     "DockerRuntimePackageRegressionTests.test_runtime_checks_linker_and_rootless_loader_before_publishing",
     "DockerRuntimePackageRegressionTests.test_runtime_and_debug_include_modular_libraries_and_numa",
@@ -200,6 +201,22 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
         ):
             with self.subTest(option=option):
                 self.assertIn(f"-D{option}=OFF", llama)
+
+    def test_themis_cmake_builds_only_llama_runtime_libraries(self) -> None:
+        for relative_path in ("cmake/Dependencies.cmake", "cmake/CMakeLists.txt"):
+            with self.subTest(path=relative_path):
+                integration = (REPO_ROOT / relative_path).read_text(encoding="utf-8")
+                for option in (
+                    "LLAMA_BUILD_APP",
+                    "LLAMA_BUILD_TOOLS",
+                    "LLAMA_BUILD_COMMON",
+                    "LLAMA_BUILD_SERVER",
+                ):
+                    with self.subTest(option=option):
+                        self.assertRegex(
+                            integration,
+                            rf'set\({option} OFF CACHE BOOL "[^"]+" FORCE\)',
+                        )
 
     def test_root_runtime_includes_built_llm_shared_libraries(self) -> None:
         root = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
