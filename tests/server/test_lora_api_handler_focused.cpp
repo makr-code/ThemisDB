@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 #include "server/lora_api_handler.h"
 #include "llm/lora_framework/lora_orchestrator.h"
+#include "storage/tensor_train_decomposer.h"
 
 #include <memory>
 #include <filesystem>
@@ -246,6 +247,80 @@ TEST_F(LoraApiTrainingTest, UpdateFailsClosedWithoutFabricatingJobOrVersion) {
     EXPECT_FALSE(bodyOf(resp).contains("version"));
     EXPECT_TRUE(orch_->listJobs().empty());
     EXPECT_FALSE(orch_->exists("a1"));
+}
+
+TEST_F(LoraApiTrainingTest, TenantTensorMutationStoresVerifiedTenantAndAdapter) {
+    handler_->setTenantResolver(
+        [](const http::request<http::string_body>&)
+            -> std::optional<std::string> { return std::string{"tenant-a"}; });
+    bool called = false;
+    std::string captured_tenant;
+    std::string captured_domain;
+    std::string captured_model;
+    std::size_t captured_params = 0;
+    handler_->setAdapterTensorMutator(
+        [&](const std::string& tenant,
+            const std::string& domain,
+            const std::string& model,
+            const storage::TTTrain& train) -> bool {
+            called = true;
+            captured_tenant = tenant;
+            captured_domain = domain;
+            captured_model = model;
+            captured_params = train.totalParams();
+            return true;
+        });
+
+    const auto resp = handler_->handleRequest(makeRequest(
+        http::verb::put,
+        "/api/v1/llm/lora/adapters/model-live/tensor",
+        R"({"domain":"legal","mode_sizes":[2],"cores":[{"r_left":1,"n":2,"r_right":1,"data":[1.0,2.0]}]})"));
+    EXPECT_EQ(resp.result(), http::status::ok);
+    EXPECT_TRUE(called);
+    EXPECT_EQ(captured_tenant, "tenant-a");
+    EXPECT_EQ(captured_domain, "legal");
+    EXPECT_EQ(captured_model, "model-live");
+    EXPECT_EQ(captured_params, 2u);
+}
+
+TEST_F(LoraApiTrainingTest, TenantTensorMutationRejectsMissingTenant) {
+    handler_->setTenantResolver(
+        [](const http::request<http::string_body>&)
+            -> std::optional<std::string> { return std::nullopt; });
+    bool called = false;
+    handler_->setAdapterTensorMutator(
+        [&](const std::string&, const std::string&, const std::string&,
+            const storage::TTTrain&) -> bool {
+            called = true;
+            return true;
+        });
+
+    const auto resp = handler_->handleRequest(makeRequest(
+        http::verb::put,
+        "/api/v1/llm/lora/adapters/model-live/tensor",
+        R"({"domain":"legal","mode_sizes":[2],"cores":[{"r_left":1,"n":2,"r_right":1,"data":[1.0,2.0]}]})"));
+    EXPECT_EQ(resp.result(), http::status::forbidden);
+    EXPECT_FALSE(called);
+}
+
+TEST_F(LoraApiTrainingTest, TenantTensorMutationRejectsMalformedCore) {
+    handler_->setTenantResolver(
+        [](const http::request<http::string_body>&)
+            -> std::optional<std::string> { return std::string{"tenant-a"}; });
+    bool called = false;
+    handler_->setAdapterTensorMutator(
+        [&](const std::string&, const std::string&, const std::string&,
+            const storage::TTTrain&) -> bool {
+            called = true;
+            return true;
+        });
+
+    const auto resp = handler_->handleRequest(makeRequest(
+        http::verb::put,
+        "/api/v1/llm/lora/adapters/model-live/tensor",
+        R"({"domain":"legal","mode_sizes":[2],"cores":[{"r_left":1,"n":2,"r_right":1,"data":[1.0]}]})"));
+    EXPECT_EQ(resp.result(), http::status::bad_request);
+    EXPECT_FALSE(called);
 }
 
 // LA9: invalid input is rejected before any job is created.

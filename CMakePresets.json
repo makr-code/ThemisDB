@@ -344,6 +344,25 @@
       }
     },
     {
+      "name": "community-debug-grpc-tests",
+      "displayName": "Configure: Community Linux gRPC Tests",
+      "description": "Isolated Linux development build for gRPC and process-recovery tests. Uses system packages and a separate build directory.",
+      "inherits": "community-debug",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "binaryDir": "${sourceDir}/build-community-debug-grpc-tests",
+      "cacheVariables": {
+        "THEMIS_BUILD_TESTS": "ON",
+        "THEMIS_BUILD_BENCHMARKS": "OFF",
+        "THEMIS_ENABLE_GRPC": "ON",
+        "THEMIS_REQUIRE_SHARD_GRPC": "ON",
+        "THEMIS_CHAOS_ADMIN": "OFF"
+      }
+    },
+    {
       "name": "linux-asan",
       "displayName": "Linux x64: ASan Debug (vcpkg required)",
       "description": "Debug build with AddressSanitizer enabled. Requires: Linux, GCC 8+, Ninja, vcpkg. SEC-CC-4 companion preset.",
@@ -767,6 +786,12 @@
       "jobs": 8
     },
     {
+      "name": "community-debug-grpc-tests",
+      "configurePreset": "community-debug-grpc-tests",
+      "targets": ["test_dis10_real_transport_process_recovery"],
+      "jobs": 8
+    },
+    {
       "name": "hyperscaler-release-windows",
       "configurePreset": "hyperscaler-release-windows",
       "jobs": 16
@@ -932,6 +957,18 @@
         },
         "exclude": {
           "label": "(manual|disabled)"
+        }
+      }
+    },
+    {
+      "name": "community-debug-grpc-tests",
+      "configurePreset": "community-debug-grpc-tests",
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "include": {
+          "name": "TwoPhaseCommitParticipantRaftDbCrashRecoveryTests"
         }
       }
     },
@@ -1213,6 +1250,23 @@
         {
           "type": "test",
           "name": "community-debug"
+        }
+      ]
+    },
+    {
+      "name": "community-debug-grpc-tests",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "community-debug-grpc-tests"
+        },
+        {
+          "type": "build",
+          "name": "community-debug-grpc-tests"
+        },
+        {
+          "type": "test",
+          "name": "community-debug-grpc-tests"
         }
       ]
     },

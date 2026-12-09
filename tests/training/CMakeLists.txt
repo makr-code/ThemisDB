@@ -115,7 +115,8 @@ foreach(_src IN LISTS TRAINING_MODULE_TEST_SOURCES)
         TIMEOUT 120
         LABELS training
     )
-    if(_stem STREQUAL "test_multitask_lora_acceptance_gates")
+    if(_stem STREQUAL "test_adalora_tt_bridge_hardening" OR
+       _stem STREQUAL "test_multitask_lora_acceptance_gates")
         gtest_discover_tests(${_target}
             DISCOVERY_MODE POST_BUILD
             WORKING_DIRECTORY $<TARGET_FILE_DIR:${_target}>

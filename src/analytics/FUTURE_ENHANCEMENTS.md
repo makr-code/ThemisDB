@@ -91,6 +91,11 @@ Exact model backend not verifiable from final document text alone.
 - Model identity: `(authenticated tenant, artifact kind, opaque ID, immutable version)`; dataset identity includes collection and authoritative snapshot/revision.
 - State transitions: staged payload -> verified/published; training-run states change only through permitted transitions; deletion tombstones first and purges only after retention and references drain. The current internal run-record slice uses `training::JobStatus` and CAS transitions (`Queued -> Running|Cancelled`, `Running -> Completed|Failed|Cancelled`); terminal states do not transition.
 - The internal retention gate defaults to indefinite retention; finite positive durations assess the first recorded tombstone time only. Missing timestamps and clocks behind that time fail closed. Elapsed retention is not a purge authorization, including because clock trust, other aliases, and serving leases are not established. Conditional alias removal is available internally, not as an HTTP management operation.
+- HTTP purge is an authenticated write operation at
+  `/api/v1/ml/artifacts/{kind}/{model_id}/{version}/purge`. It requires
+  `minimum_retention_ms > 0` and a tombstoned, retention-elapsed, alias-free,
+  lease-free artifact. It deletes only the local RocksDB BaseEntity payload;
+  staged blob-provider recovery and cross-process reference coordination remain open.
 - Physical purge is implemented only for tombstoned, retention-elapsed,
   alias-free and live-lease-free BaseEntity artifacts in the local RocksDB
   store. Durable serving leases have positive TTLs and expired records are

@@ -21,7 +21,7 @@ Status: Active
 
 - Added: 0
 - Removed: 0
-- Changed: 6
+- Changed: 7
 
 ## Added
 
@@ -34,8 +34,9 @@ Status: Active
 ## Changed
 
 - ai_context/developer_llm_wiki/ANALYTICS.md
-- include/analytics/model_serving.h
-- include/llm/lora_framework/lora_orchestrator.h
+- docs/code_maturity_report.md
+- include/server/lora_api_handler.h
 - src/analytics/FUTURE_ENHANCEMENTS.md
 - src/analytics/ROADMAP.md
-- src/transaction/ROADMAP.md
+- src/distributed_tensor/TEST_EVIDENCE_COLLECTION.md
+- src/sharding/ROADMAP.md

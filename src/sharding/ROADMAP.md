@@ -299,6 +299,15 @@ The batch contract's additional open gates are:
   alone is insufficient.
 - [ ] Revalidate the strict batch suite on supported non-Windows platforms.
 
+For the Linux Participant-Crash gate, `CMakePresets.json` provides the
+`community-debug-grpc-tests` configure/build/test/workflow preset. It uses a
+separate `build-community-debug-grpc-tests` directory, enables tests and gRPC,
+disables benchmarks, and selects only
+`TwoPhaseCommitParticipantRaftDbCrashRecoveryTests`. The preset is ready for a
+dedicated WSL2/Linux CMake Tools session. It is not evidence of a passing gate;
+the test remains open until the exact Linux target has been built and the CTest
+has passed.
+
 On 2026-12-05, Windows Release strict `RaftDbStateMachineTests` passed in
 43.23 seconds. The focused result covers local real-RocksDB apply, reopen,
 rollback, canonical retry and receipt conflicts, not the open gates above.

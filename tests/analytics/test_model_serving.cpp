@@ -498,17 +498,17 @@ TEST(ModelServingEngine, RejectsMetadataOnlySnapshotWithoutReplacingRegisteredMo
     ModelServingEngine engine;
     engine.registerModel("cls", "v1", trainClassifier());
 
-    std::string blob = engine.serializeModel("cls", "v1");
-    EXPECT_FALSE(blob.empty());
-
     ModelServingEngine engine2;
-    EXPECT_THROW(engine2.loadModel("cls", "v1", blob), std::runtime_error);
+    const std::string incomplete_blob =
+        "snapshot_format=themisdb.automl.linear-regression\n";
+    EXPECT_THROW(
+        engine2.loadModel("cls", "v1", incomplete_blob),
+        std::invalid_argument);
     EXPECT_FALSE(engine2.isRegistered("cls", "v1"));
 
     DataPoint point;
     point.set("x1", 0.5);
     const auto prediction = engine.predict("cls", "v1", point);
-    EXPECT_THROW(engine.loadModel("cls", "v1", blob), std::runtime_error);
     EXPECT_EQ(engine.predict("cls", "v1", point), prediction);
 }
 
@@ -672,12 +672,12 @@ TEST(ModelServingEngine, LoadModelWithIntegrityRejectsMismatch) {
 }
 
 TEST(ModelServingEngine, LoadModelWithIntegrityRejectsIncompleteSnapshotEvenWithValidHash) {
-    ModelServingEngine source;
-    source.registerModel("cls", "v1", trainClassifier());
-    std::string blob = source.serializeModel("cls", "v1");
-
+    const std::string blob =
+        "snapshot_format=themisdb.automl.linear-regression\n";
     ModelServingEngine engine;
-    EXPECT_THROW(engine.loadModel("cls", "v1", blob, sha256Hex(blob)), std::runtime_error);
+    EXPECT_THROW(
+        engine.loadModel("cls", "v1", blob, sha256Hex(blob)),
+        std::invalid_argument);
     EXPECT_FALSE(engine.isRegistered("cls", "v1"));
 }
 

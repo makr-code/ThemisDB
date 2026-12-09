@@ -22,6 +22,9 @@
 
 // Forward declarations for LoRA components
 namespace themis {
+namespace storage {
+struct TTTrain;
+}
 namespace llm {
 namespace lora {
 class LoRAOrchestrator;
@@ -91,6 +94,20 @@ public:
      * @note Dataset snapshot training is fail-closed until this is configured.
      */
     void setTenantResolver(TenantResolver resolver);
+
+    /// @brief Persist an authorized tenant tensor adapter mutation.
+    using AdapterTensorMutator = std::function<bool(
+        const std::string& tenant_id,
+        const std::string& domain,
+        const std::string& base_model_id,
+        const storage::TTTrain& train)>;
+
+    /**
+     * @brief Bind tenant tensor mutation to the host's canonical adapter repository.
+     * @param mutator Production callback that stores under the fixed tenant scope.
+     * @note The callback must enforce tenant identity and canonical tensor validation.
+     */
+    void setAdapterTensorMutator(AdapterTensorMutator mutator);
     
     /**
      * @brief Handle Request.
@@ -164,6 +181,15 @@ private:
      * @return Return value.
      */
     http::response<http::string_body> handleUpdateAdapter(
+        const http::request<http::string_body>& req);
+
+    /**
+     * @brief PUT /api/v1/llm/lora/adapters/{base_model_id}/tensor.
+     * @param req Authenticated tenant request containing domain, mode_sizes, and TT cores.
+     * @return 204 on canonical repository mutation, 400 for invalid input,
+     *         403 for missing tenant, 503 if the production mutator is absent.
+     */
+    http::response<http::string_body> handleUpdateTensorAdapter(
         const http::request<http::string_body>& req);
     
     /**
@@ -343,6 +369,7 @@ private:
     std::shared_ptr<llm::InferenceEngineEnhanced> inference_engine_;
     RequestAuthorizer authorizer_;
     TenantResolver tenant_resolver_;
+    AdapterTensorMutator adapter_tensor_mutator_;
 };
 
 } // namespace themis::server

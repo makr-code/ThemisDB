@@ -48,6 +48,90 @@ instance. The complete focused
 (1/1, 40.56 seconds), including the new unknown-ID, missing-GGUF and successful
 registrar loading regressions.
 
+## Execution update (2026-12-09 — runtime unload lifecycle)
+
+`LoRAOrchestrator::unloadAdapter()` now consults the configured
+`MultiLoRAManager` before clearing the registry state. If a runtime slot exists,
+its unload result is authoritative: pinned or active-context rejection leaves
+both runtime and registry state intact. The force argument is forwarded to
+`MultiLoRAManager::unloadLoRA()`. Unknown adapters remain false; successful
+runtime or registry-only unload clears `is_loaded`.
+
+Four focused lifecycle regressions passed for unknown IDs, missing GGUF
+metadata, successful registrar loading and runtime/registry unload. The
+complete `test_lora_training_snapshot_provenance_LlmFocusedTests` CTest passed
+(1/1, 57.87 seconds). This remains local in-process lifecycle evidence; it does
+not detach an externally owned native context or establish Raft-authorized
+cross-shard activation.
+
+## Execution update (2026-12-09 — deletion lifecycle)
+
+`LoRAOrchestrator::deleteAdapter()` now unloads an existing runtime slot before
+removing registry state. If normal runtime unload rejects the deletion, adapter
+and version registry entries remain intact. `deleteVersion()` likewise refuses
+removal when the current runtime slot rejects normal unload. Stored artifact
+files and CAS blobs are not deleted by these registry operations.
+
+The complete lifecycle set now covers unknown IDs, missing GGUF metadata,
+successful load, runtime unload, adapter deletion and version deletion. Six
+focused lifecycle regressions passed, and
+`test_lora_training_snapshot_provenance_LlmFocusedTests` passed (1/1,
+37.81 seconds). Cross-shard publication and authority remain separate open gates.
+
+## Execution update (2026-12-09 — shard transfer store verification)
+
+The generic `ShardTransferStore`/`ShardArtifactFragmentStore` executable passed
+all 16 tests, covering durable checkpoints, identical replay, principal and
+assignment binding, chunk limits/digests, abort, missing persisted chunks,
+fragment synchronization, atomic publication/revocation and tenant-scoped
+catalog pagination. This validates local transfer/fragment machinery only.
+
+No AdaLoRA `TransferBlob`/`VerifyBlob` implementation or cross-shard owner
+fencing was added. It remains unavailable until Phase A identity/genesis
+authority is approved and the Phase C committed membership contract supplies
+fresh source/target voter and epoch proof.
+
+## Execution update (2026-12-09 — AdaLoRA and Multi-LoRA training verification)
+
+The AdaLoRA/Multi-LoRA focused targets now show:
+
+- `test_lora_adapter_application_LlmFocusedTests`: passed 2/2.
+- `test_lora_auto_binding_LlmFocusedTests`: passed 2/2.
+- `test_adalora_edge_regressions_training_FocusedTests`: passed.
+- `test_multi_adapter_concurrent_training_FocusedTests`: passed.
+
+The AdaLoRA TT-bridge hardening executable was built successfully. Its separate
+CTest rerun was not completed because the PowerShell host lost
+`C:\Program Files\PowerShell\7\pwsh.dll`; this is an execution-tool environment
+blocker, not a reported test failure.
+
+## Execution update (2026-12-09 — AdaLoRA TT bridge test-target gap)
+
+The source file `tests/training/test_adalora_tt_bridge_hardening.cpp`
+contains five AdaLoRA TT bridge GTests. Its Object file contains the
+corresponding TestBody and GTest dynamic-initializer symbols, and the target
+link rule includes that Object file. However, the built
+`module_training_test_adalora_tt_bridge_hardening_focused.exe` reports
+`Running 0 tests from 0 test suites` with `--gtest_list_tests`.
+
+This is a test-registration/link-discovery gap, not a passing 5/5 result.
+No TT bridge implementation was changed on that basis. The target requires
+GTest registration/link diagnosis before TT export, orthogonality rejection,
+storage reload and false-claim rejection can count as verified AdaLoRA
+post-training evidence.
+
+An attempted minimal CMake `gtest_discover_tests` registration for this target
+could not be verified because reconfigure started a vcpkg dependency rebuild
+and failed in dependency configuration. The CMake change was reverted; it was
+not retained as an unverified fix.
+
+The dependency blocker is `lapack-reference` on Windows/MINGW:
+`second_EXT_ETIME.f` and `second_EXT_ETIME_.f` fail to link because `etime_`
+and `etime__` are unavailable. This occurs in the vcpkg build-tree
+configuration, outside the AdaLoRA TT bridge source. It must be resolved in
+the Windows dependency/toolchain setup or treated as an explicit build
+exception; no AdaLoRA Legacy fallback or migration shim should be introduced.
+
 ## Execution update (2026-12-08 — manifest group identity check)
 
 The manifest state machine exposes its pinned group ID as a non-owning

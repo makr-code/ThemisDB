@@ -36,6 +36,9 @@
 
 // Include full definitions BEFORE http_server.h to avoid incomplete types
 #include "storage/rocksdb_wrapper.h"
+#include "storage/tensor_network_storage_engine.h"
+#include "storage/tensor_train_decomposer.h"
+#include "tensor/adapter_repository.h"
 #include "storage/base_entity.h"
 #include "storage/disk_space_monitor.h"
 #include "storage/mvcc_store.h"
@@ -289,6 +292,23 @@ void HttpServer::setLoRAOrchestrator(
                 return std::nullopt;
             }
             return identity.tenant_id;
+        });
+    lora_api_handler_->setAdapterTensorMutator(
+        [this](const std::string& tenant_id,
+               const std::string& domain,
+               const std::string& base_model_id,
+               const storage::TTTrain& train) -> bool {
+            if (!storage_) {
+                return false;
+            }
+            if (tenant_id.empty() || domain.empty() ||
+                base_model_id.empty()) {
+                return false;
+            }
+            auto backend =
+                std::make_shared<storage::RocksDBTensorBackend>(storage_);
+            tensor::AdapterRepository repository(backend, tenant_id);
+            return repository.store(domain, base_model_id, train);
         });
     THEMIS_INFO("LoRA HTTP handler wired to server authorization");
 }
@@ -3643,6 +3663,8 @@ namespace {
         ModelArtifactItemGet,
         ModelArtifactItemPut,
         ModelArtifactItemDelete,
+        ModelArtifactPurgePost,
+        ModelArtifactTrainingRunPost,
         // Beta endpoints
         CacheQueryPost,
         CachePutPost,
@@ -4238,7 +4260,16 @@ namespace {
         if (path_only == "/api/v1/ml/artifacts" && method == http::verb::get) {
           return Route::ModelArtifactCollectionGet;
         }
+        if (path_only == "/api/v1/ml/artifacts/training-runs" &&
+            method == http::verb::post) {
+          return Route::ModelArtifactTrainingRunPost;
+        }
         if (path_only.rfind("/api/v1/ml/artifacts/", 0) == 0) {
+          if (method == http::verb::post &&
+              path_only.size() >= 6 &&
+              path_only.compare(path_only.size() - 6, 6, "/purge") == 0) {
+            return Route::ModelArtifactPurgePost;
+          }
           if (method == http::verb::get) {
             return Route::ModelArtifactItemGet;
           }
@@ -7431,6 +7462,8 @@ http::response<http::string_body> HttpServer::routeRequest(
         case Route::ModelArtifactItemGet:
         case Route::ModelArtifactItemPut:
         case Route::ModelArtifactItemDelete:
+        case Route::ModelArtifactPurgePost:
+        case Route::ModelArtifactTrainingRunPost:
                  if (model_artifact_api_) {
                      response = model_artifact_api_->handle(req);
                  } else {
@@ -17592,12 +17625,16 @@ std::vector<HttpServer::RegisteredEndpoint> HttpServer::getRegisteredEndpoints()
     endpoints.push_back({"GET", "/api/v1/ml/artifacts", "List tenant-scoped ML artifacts"});
     endpoints.push_back({"GET", "/api/v1/ml/artifacts/training-runs",
                          "List tenant-scoped training-run metadata"});
+    endpoints.push_back({"POST", "/api/v1/ml/artifacts/training-runs",
+                         "Create tenant-scoped training-run metadata with explicitly unverified dataset revision"});
     endpoints.push_back({"GET", "/api/v1/ml/artifacts/{kind}/{model_id}/{version}",
                          "Read a tenant-scoped ML artifact"});
     endpoints.push_back({"PUT", "/api/v1/ml/artifacts/{kind}/{model_id}/{version}",
                          "Store an immutable ML artifact"});
     endpoints.push_back({"DELETE", "/api/v1/ml/artifacts/{kind}/{model_id}/{version}",
                          "Tombstone an ML artifact"});
+    endpoints.push_back({"POST", "/api/v1/ml/artifacts/{kind}/{model_id}/{version}/purge",
+                         "Purge a tombstoned ML artifact after retention and reference gates"});
     endpoints.push_back({"GET", "/api/v1/ml/artifacts/{kind}/{model_id}/aliases/{alias}",
                          "Resolve a tenant-scoped ML artifact alias"});
     endpoints.push_back({"PUT", "/api/v1/ml/artifacts/{kind}/{model_id}/aliases/{alias}",

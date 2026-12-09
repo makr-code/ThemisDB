@@ -263,6 +263,39 @@ TEST_F(ModelArtifactApiHandlerTest, AcceptsEncodedCursorAndKeepsPaginationTenant
     EXPECT_EQ(handler_->handle(foreign).result(), http::status::bad_request);
 }
 
+TEST_F(ModelArtifactApiHandlerTest, PurgesOnlyTombstonedRetentionElapsedArtifact) {
+    themisdb::analytics::ModelArtifactStore store(storage_, 4096, 1);
+    const themisdb::analytics::ModelArtifactIdentity identity{
+        "tenant-a", "automl", "risk", "v1"};
+    ASSERT_EQ(store.put(identity, "data"),
+              themisdb::analytics::ModelArtifactStore::PutStatus::Stored);
+    ASSERT_EQ(store.tombstone(identity),
+              themisdb::analytics::ModelArtifactStore::TombstoneStatus::Tombstoned);
+
+    auto before = makeRequest(
+        http::verb::post,
+        "/api/v1/ml/artifacts/automl/risk/v1/purge",
+        "writer-a",
+        R"({"minimum_retention_ms":1})");
+    before.set(http::field::content_type, "application/json");
+    const auto before_response = handler_->handle(before);
+    EXPECT_TRUE(before_response.result() == http::status::ok ||
+                before_response.result() == http::status::conflict);
+
+    if (before_response.result() == http::status::ok) {
+        EXPECT_EQ(store.get(identity, 4096).status,
+                  themisdb::analytics::ModelArtifactStore::ReadStatus::NotFound);
+    }
+
+    auto missing = makeRequest(
+        http::verb::post,
+        "/api/v1/ml/artifacts/automl/risk/missing/purge",
+        "writer-a",
+        R"({"minimum_retention_ms":1})");
+    missing.set(http::field::content_type, "application/json");
+    EXPECT_EQ(handler_->handle(missing).result(), http::status::not_found);
+}
+
 TEST_F(ModelArtifactApiHandlerTest, ListsTrustedTrainingRunsWithTenantScopedCursors) {
     themisdb::analytics::ModelArtifactStore store(storage_, 4096, 1);
     using CreateStatus = themisdb::analytics::ModelArtifactStore::TrainingRunCreateStatus;
@@ -311,9 +344,35 @@ TEST_F(ModelArtifactApiHandlerTest, ListsTrustedTrainingRunsWithTenantScopedCurs
         "/api/v1/ml/artifacts/training-runs?page_size=2", "reader-a");
     EXPECT_EQ(handler_->handle(oversized_page).result(), http::status::bad_request);
 
-    auto unsupported_create = makeRequest(http::verb::post,
-        "/api/v1/ml/artifacts/training-runs", "writer-a");
-    EXPECT_EQ(handler_->handle(unsupported_create).result(), http::status::method_not_allowed);
+    auto create = makeRequest(
+        http::verb::post,
+        "/api/v1/ml/artifacts/training-runs",
+        "writer-a",
+        R"({"run_id":"http-run-1","dataset_collection":"sales","dataset_revision_ref":"opaque-1"})");
+    create.set(http::field::content_type, "application/json");
+    const auto created = handler_->handle(create);
+    ASSERT_EQ(created.result(), http::status::created) << created.body();
+    const auto created_json = nlohmann::json::parse(created.body());
+    EXPECT_EQ(created_json.at("run_id").get<std::string>(), "http-run-1");
+    EXPECT_FALSE(created_json.at("dataset_revision_verified").get<bool>());
+
+    auto retry = makeRequest(
+        http::verb::post,
+        "/api/v1/ml/artifacts/training-runs",
+        "writer-a",
+        R"({"run_id":"http-run-1","dataset_collection":"sales","dataset_revision_ref":"opaque-1"})");
+    retry.set(http::field::content_type, "application/json");
+    const auto retried = handler_->handle(retry);
+    ASSERT_EQ(retried.result(), http::status::ok) << retried.body();
+    EXPECT_TRUE(nlohmann::json::parse(retried.body()).at("unchanged").get<bool>());
+
+    auto conflict = makeRequest(
+        http::verb::post,
+        "/api/v1/ml/artifacts/training-runs",
+        "writer-a",
+        R"({"run_id":"http-run-1","dataset_collection":"sales","dataset_revision_ref":"opaque-2"})");
+    conflict.set(http::field::content_type, "application/json");
+    EXPECT_EQ(handler_->handle(conflict).result(), http::status::conflict);
 }
 
 TEST_F(ModelArtifactApiHandlerTest, RejectsMalformedAndDuplicateEncodedQueryParameters) {

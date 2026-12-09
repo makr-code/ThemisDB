@@ -247,11 +247,15 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   Run IDs now act as tenant-scoped idempotency keys: a retry with the exact
   same collection and revision returns `Unchanged`, while different values
   conflict and retries do not reset later states. On 2026-12-09,
-  `module_analytics_test_model_artifact_store_focused` passed 28/28 GTests
+  `module_analytics_test_model_artifact_store_focused` passed 30/30 GTests
   in the isolated Windows build, including run idempotency/transition,
   alias removal, tombstone retention and restart coverage. Individually
   authenticated HTTP alias and training-run-listing integration tests passed
   1/1 each.
+  On 2026-12-09, `module_analytics_test_model_serving_focused` passed 44/44
+  executed `ModelServingEngine` GTests in the isolated Windows build; one
+  opt-in performance benchmark was skipped. This verifies retirement and
+  active-inference counting alongside snapshot restore and serving behavior.
   Dataset revision references are accepted only from a trusted internal caller.
   No authoritative dataset-revision provider exists, so the reference is not
   verified lineage, and HTTP run creation remains unwired. The additive
@@ -262,6 +266,12 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   gates remain outstanding; ratification does not establish a dataset provider.
   See the [storage roadmap](../storage/ROADMAP.md#in-progress) and
   [commit-version ADR](../../audit/ADR_2PC_MVCC_COMMIT_VERSION.md). The focused source
+  tests cover purge/lease/alias retention gates and are in
+  `test_model_artifact_store.cpp`. HTTP purge is exposed as authenticated
+  `POST /api/v1/ml/artifacts/{kind}/{model_id}/{version}/purge` with a positive
+  finite retention window. It fails closed unless the artifact is tombstoned,
+  retention elapsed, no alias references the exact version, and no live lease
+  record exists. HTTP run creation remains unwired until dataset lineage exists.
   tests cover allowed/denied transitions, stale-status CAS, tenant isolation,
   BaseEntity fields and RocksDB restart. The store now also provides bounded,
   key-ordered tenant-scoped run listing; focused tests cover pagination,

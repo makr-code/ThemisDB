@@ -64,13 +64,18 @@ all algorithms, model bytes, or index types are automatically integrated.
 not grant authorization or provide a second transport. MCP adapters are
 outside the current artifact-lifecycle scope.
 
+On 2026-12-09, `module_analytics_test_model_serving_focused` passed 44/44
+executed `ModelServingEngine` GTests in the isolated Windows build; one
+performance benchmark was intentionally skipped. The suite covers retirement,
+active-inference registration, snapshot restore, and existing serving behavior.
+
 ## Training-run lineage and lifecycle limits
 
 The store can persist tenant-scoped training-run metadata and validate status
 transitions. Its run ID is a tenant-scoped idempotency key: matching collection
 and revision retries return `Unchanged`, while different references conflict.
 On 2026-12-09, the isolated Windows focused executable for
-`module_analytics_test_model_artifact_store_focused` passed 28/28 GTests,
+`module_analytics_test_model_artifact_store_focused` passed 30/30 GTests,
 including retention, tombstone, alias, training-run idempotency and restart
 coverage. The live HTTP integration executable passed the authenticated
 alias and training-run-listing cases individually (1/1 each). HTTP run
@@ -95,6 +100,10 @@ retirement plus active-inference counts. These paths await focused rebuild and
 runtime execution. Shared cross-process serving leases, staged blob-provider
 recovery, and automatic loading into the in-memory serving engine remain open.
 Do not interpret elapsed retention as permission to delete or as recovery evidence.
+The HTTP purge route is authenticated and write-scoped. It accepts a positive
+finite retention window and only purges tombstoned, elapsed, alias-free,
+lease-free local BaseEntity payloads. It is not a blob-provider purge, a
+cross-process serving drain, or dataset-revision authority.
 
 ## Focused validation
 

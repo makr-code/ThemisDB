@@ -294,7 +294,8 @@ void ModelServingEngine::registerModel(const std::string &name, const std::strin
  * @return True when the operation succeeds.
  */
 bool ModelServingEngine::unregisterModel(const std::string &name, const std::string &version) {
-    return retireModel(name, version);
+    std::unique_lock lock(impl_->mu);
+    return impl_->registry.erase(std::make_pair(name, version)) > 0;
 }
 
 bool ModelServingEngine::retireModel(

@@ -19,8 +19,11 @@
 #include "llm/lora_framework/lora_training_service.h"
 #include "llm/lora_framework/lora_config.h"
 #include "llm/inference_engine_enhanced.h"
+#include "storage/tensor_train_decomposer.h"
 #include "utils/logger.h"
 #include <nlohmann/json.hpp>
+#include <cmath>
+#include <limits>
 #include <sstream>
 #include <cstdint>
 #include <regex>
@@ -64,6 +67,10 @@ void LoRAApiHandler::setRequestAuthorizer(RequestAuthorizer authorizer) {
 
 void LoRAApiHandler::setTenantResolver(TenantResolver resolver) {
     tenant_resolver_ = std::move(resolver);
+}
+
+void LoRAApiHandler::setAdapterTensorMutator(AdapterTensorMutator mutator) {
+    adapter_tensor_mutator_ = std::move(mutator);
 }
 
 namespace {
@@ -206,6 +213,9 @@ http::response<http::string_body> LoRAApiHandler::handleRequest(
         } else {
             return handleGetAdapter(req);
         }
+    } else if (target.starts_with("/api/v1/llm/lora/adapters/") &&
+               target.ends_with("/tensor") && method == http::verb::put) {
+        return handleUpdateTensorAdapter(req);
     } else if (target.starts_with("/api/v1/llm/lora/adapters/") && method == http::verb::put) {
         return handleUpdateAdapter(req);
     } else if (target.starts_with("/api/v1/llm/lora/adapters/") && method == http::verb::delete_) {
@@ -684,6 +694,183 @@ http::response<http::string_body> LoRAApiHandler::handleGetAdapter(
  * @return Return value.
  * @details Calls: Tracer::startSpan(), extractPathParameter(), target(), empty(), createErrorResponse(), parseRequestBody(), contains(), at().
  */
+http::response<http::string_body> LoRAApiHandler::handleUpdateTensorAdapter(
+    const http::request<http::string_body>& req) {
+    auto span = Tracer::startSpan("handleUpdateTensorAdapter");
+    (void)span;
+
+    if (!adapter_tensor_mutator_) {
+        return createErrorResponse(
+            http::status::service_unavailable,
+            "Tenant tensor adapter mutation is unavailable");
+    }
+    if (!tenant_resolver_) {
+        return createErrorResponse(
+            http::status::service_unavailable,
+            "Verified tenant resolver is unavailable");
+    }
+    const auto tenant = tenant_resolver_(req);
+    if (!tenant || tenant->empty()) {
+        return createErrorResponse(
+            http::status::forbidden,
+            "A verified tenant identity is required");
+    }
+
+    const std::string_view target = requestTargetView(req);
+    constexpr std::string_view prefix = "/api/v1/llm/lora/adapters/";
+    constexpr std::string_view suffix = "/tensor";
+    if (!target.starts_with(prefix) || !target.ends_with(suffix)) {
+        return createErrorResponse(http::status::bad_request,
+                                   "Malformed tensor adapter target");
+    }
+    const auto start = prefix.size();
+    const auto end = target.size() - suffix.size();
+    if (end <= start) {
+        return createErrorResponse(http::status::bad_request,
+                                   "Missing base_model_id");
+    }
+    const std::string base_model_id(target.substr(start, end - start));
+    if (base_model_id.size() > 256 ||
+        base_model_id.find('/') != std::string::npos) {
+        return createErrorResponse(http::status::bad_request,
+                                   "Invalid base_model_id");
+    }
+
+    auto body = parseRequestBody(req);
+    if (!body) {
+        return createErrorResponse(http::status::bad_request,
+                                   "Invalid JSON body");
+    }
+    if (!body->contains("domain") || !body->contains("mode_sizes") ||
+        !body->contains("cores") ||
+        !(*body)["domain"].is_string() ||
+        !(*body)["mode_sizes"].is_array() ||
+        !(*body)["cores"].is_array()) {
+        return createErrorResponse(
+            http::status::bad_request,
+            "domain, mode_sizes and cores are required");
+    }
+    const std::string domain = (*body)["domain"].get<std::string>();
+    if (domain.empty() || domain.size() > 256 ||
+        domain.find(':') != std::string::npos) {
+        return createErrorResponse(http::status::bad_request,
+                                   "Invalid domain");
+    }
+
+    const auto& mode_sizes_json = (*body)["mode_sizes"];
+    const auto& cores_json = (*body)["cores"];
+    if (mode_sizes_json.empty() || mode_sizes_json.size() > 64 ||
+        cores_json.empty() || cores_json.size() != mode_sizes_json.size() ||
+        cores_json.size() > 64) {
+        return createErrorResponse(
+            http::status::bad_request,
+            "mode_sizes and cores must contain at least one and at most 64 matching entries");
+    }
+
+    storage::TTTrain train;
+    train.mode_sizes.reserve(mode_sizes_json.size());
+    std::size_t total_elements = 0;
+    for (const auto& value : mode_sizes_json) {
+        if (!value.is_number_unsigned()) {
+            return createErrorResponse(http::status::bad_request,
+                                       "mode_sizes must contain integers");
+        }
+        const auto mode = value.get<std::uint64_t>();
+        if (mode == 0 || mode > 1048576) {
+            return createErrorResponse(http::status::bad_request,
+                                       "Invalid mode size");
+        }
+        train.mode_sizes.push_back(static_cast<std::size_t>(mode));
+    }
+
+    train.cores.reserve(cores_json.size());
+    std::size_t previous_right = 1;
+    for (std::size_t i = 0; i < cores_json.size(); ++i) {
+        const auto& core_json = cores_json[i];
+        if (!core_json.is_object() ||
+            !core_json.contains("r_left") ||
+            !core_json.contains("n") ||
+            !core_json.contains("r_right") ||
+            !core_json.contains("data") ||
+            !core_json["r_left"].is_number_unsigned() ||
+            !core_json["n"].is_number_unsigned() ||
+            !core_json["r_right"].is_number_unsigned() ||
+            !core_json["data"].is_array()) {
+            return createErrorResponse(http::status::bad_request,
+                                       "Each core requires r_left, n, r_right and data");
+        }
+        storage::TTCore core;
+        core.r_left = static_cast<std::size_t>(
+            core_json["r_left"].get<std::uint64_t>());
+        core.n = static_cast<std::size_t>(
+            core_json["n"].get<std::uint64_t>());
+        core.r_right = static_cast<std::size_t>(
+            core_json["r_right"].get<std::uint64_t>());
+        if (core.r_left == 0 || core.n == 0 || core.r_right == 0 ||
+            core.r_left > 1024 || core.n > 1048576 ||
+            core.r_right > 1024 ||
+            core.n != train.mode_sizes[i] ||
+            (i == 0 && core.r_left != 1) ||
+            (i == cores_json.size() - 1 && core.r_right != 1) ||
+            (i > 0 && core.r_left != previous_right)) {
+            return createErrorResponse(
+                http::status::bad_request,
+                "Invalid TT core dimensions or bond ranks");
+        }
+        previous_right = core.r_right;
+
+        const auto& data = core_json["data"];
+        const std::uint64_t expected = static_cast<std::uint64_t>(
+            core.r_left) * core.n * core.r_right;
+        if (expected > 1048576 || data.size() != expected) {
+            return createErrorResponse(
+                http::status::bad_request,
+                "TT core data size does not match dimensions");
+        }
+        core.data.reserve(data.size());
+        for (const auto& value : data) {
+            if (!value.is_number()) {
+                return createErrorResponse(http::status::bad_request,
+                                           "TT core data must contain numbers");
+            }
+            const float element = value.get<float>();
+            if (!std::isfinite(element)) {
+                return createErrorResponse(http::status::bad_request,
+                                           "TT core data must be finite");
+            }
+            core.data.push_back(element);
+        }
+        total_elements += core.data.size();
+        if (total_elements > 1048576) {
+            return createErrorResponse(
+                http::status::bad_request,
+                "TT train exceeds the 1,048,576 element limit");
+        }
+        train.cores.push_back(std::move(core));
+    }
+
+    try {
+        if (!adapter_tensor_mutator_(tenant->empty() ? std::string{} : *tenant,
+                                     domain, base_model_id, train)) {
+            return createErrorResponse(
+                http::status::conflict,
+                "Tensor adapter mutation was rejected");
+        }
+    } catch (const std::exception& error) {
+        return createErrorResponse(
+            http::status::internal_server_error,
+            "Tensor adapter mutation failed",
+            error.what());
+    }
+
+    return createJsonResponse(
+        json{{"adapter_id", base_model_id},
+             {"domain", domain},
+             {"tenant_id", *tenant},
+             {"status", "stored"}},
+        http::status::ok);
+}
+
 http::response<http::string_body> LoRAApiHandler::handleUpdateAdapter(
     const http::request<http::string_body>& req) {
     auto span = Tracer::startSpan("handleUpdateAdapter");

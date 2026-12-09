@@ -15,6 +15,7 @@
 #include "llm/lora_framework/lora_safetensors_package.h"
 #include "llm/lora_framework/lora_orchestrator.h"
 #include "llm/lora_framework/training_snapshot.h"
+#include "llm/multi_lora_manager.h"
 #include "security/signing.h"
 #include "storage/mvcc_snapshot_pins.h"
 #include "storage/mvcc_store.h"
@@ -1761,10 +1762,38 @@ TEST_F(SnapshotPinWriteFailureTest, UnloadAdapterClearsRuntimeAndRegistryState) 
               LoRAOrchestrator::JobStatus::Completed);
     EXPECT_TRUE(orchestrator.isLoaded("registered"));
     orchestrator.setMultiLoRAManager(
-        std::make_shared<MultiLoRAManager>(MultiLoRAManager::Config{}));
+        std::make_shared<themis::llm::MultiLoRAManager>(
+            themis::llm::MultiLoRAManager::Config{}));
     EXPECT_TRUE(orchestrator.unloadAdapter("registered", false));
     EXPECT_FALSE(orchestrator.isLoaded("registered"));
     EXPECT_FALSE(orchestrator.unloadAdapter("missing", false));
+}
+
+TEST_F(SnapshotPinWriteFailureTest, DeleteAdapterRemovesRegistryAndManagerLink) {
+    LoRAOrchestrator::Config config;
+    config.use_multi_lora_manager = false;
+    LoRAOrchestrator orchestrator(config);
+    ASSERT_FALSE(orchestrator.createVersion("registered", "v1").empty());
+    orchestrator.setMultiLoRAManager(
+        std::make_shared<themis::llm::MultiLoRAManager>(
+            themis::llm::MultiLoRAManager::Config{}));
+
+    EXPECT_TRUE(orchestrator.deleteAdapter("registered", true));
+    EXPECT_FALSE(orchestrator.exists("registered"));
+    EXPECT_FALSE(orchestrator.deleteAdapter("registered", true));
+}
+
+TEST_F(SnapshotPinWriteFailureTest, DeleteVersionRemovesOnlyRegisteredVersion) {
+    LoRAOrchestrator::Config config;
+    config.use_multi_lora_manager = false;
+    LoRAOrchestrator orchestrator(config);
+    ASSERT_FALSE(orchestrator.createVersion("registered", "v1").empty());
+    ASSERT_FALSE(orchestrator.createVersion("registered", "v2").empty());
+
+    EXPECT_TRUE(orchestrator.deleteVersion("registered", "v1"));
+    EXPECT_FALSE(orchestrator.deleteVersion("registered", "missing"));
+    EXPECT_EQ(orchestrator.getVersions("registered").size(), 1U);
+    EXPECT_EQ(orchestrator.getVersions("registered").front(), "v2");
 }
 
 TEST_F(SnapshotPinWriteFailureTest, UpdateRejectsWarmStartAndRequiresRealBackend) {

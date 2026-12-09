@@ -497,7 +497,16 @@ public:
     // DELETE Operations
     // ═══════════════════════════════════════════════════════════
     
-    bool deleteAdapter(const std::string& adapter_id, bool delete_all_versions = false);
+    /**
+     * @brief Delete an adapter after its runtime slot is safely unloaded.
+     * @param adapter_id Registered adapter identifier.
+     * @param delete_all_versions Retained registry compatibility flag; runtime
+     *        deletion is still fail-closed when a slot cannot be unloaded.
+     * @return false for unknown adapters or runtime unload rejection.
+     * @note This does not delete stored artifact files or external CAS blobs.
+     */
+    [[nodiscard]] bool deleteAdapter(
+        const std::string& adapter_id, bool delete_all_versions = false);
     
     /**
      * @brief Delete Version.
@@ -505,7 +514,17 @@ public:
      * @param[in] version Input parameter.
      * @return True when the operation succeeds.
      */
-    bool deleteVersion(const std::string& adapter_id, const std::string& version);
+    /**
+     * @brief Delete a registered version when it is not the protected runtime slot.
+     * @param adapter_id Registered adapter identifier.
+     * @param version Version identifier to remove.
+     * @return false for unknown IDs/versions or if the current runtime slot
+     *         refuses normal unload.
+     * @note Stored artifact files and CAS blobs are retained; deletion removes
+     *       only orchestrator registry state and a runtime slot for the current version.
+     */
+    [[nodiscard]] bool deleteVersion(
+        const std::string& adapter_id, const std::string& version);
     
     /**
      * @brief Unload an adapter from the registry and configured runtime manager.

@@ -716,6 +716,67 @@ host-process run.
 - This remains process/runtime evidence, not a hardware power-loss or media
   durability test.
 
+## Opt-in startup-projection refresh implementation (2026-12-09)
+
+- `src/main_server.cpp` now supports
+  `tensor_projection_publisher.refresh_interval_ms`.
+  `0` keeps startup-only behavior; positive values from `1000` through
+  `86400000` start a bounded stop-aware refresh worker after the mTLS listener
+  starts.
+- Each cycle reloads one tenant point-in-time snapshot, rebuilds the graph,
+  publishes the current projection, and keeps the previous artifact if refresh
+  fails. Controlled host shutdown requests the worker to stop and joins it
+  before ShardRPC/DB shutdown.
+- `startup_projection.h` exposes `refreshStartupProjection()` and the existing
+  concurrent-mutation GoogleTest now invokes it during source mutation.
+- Windows Debug `themis_server` rebuilt successfully after the refresh-worker
+  changes. A full Linux CMake rebuild of `test_shard_transfer_grpc` was started
+  against the mirrored source but exceeded the focused validation timebox and
+  was stopped before a CTest/result claim.
+- Live Windows Debug runtime evidence on 2026-12-09 used
+  `refresh_interval_ms: 1000` with `THEMIS_ROCKSDB_SYNC=1`. The host logged
+  45 `Refreshed startup tensor projection snapshot` cycles for the unchanged
+  artifact `tspj1-5c75fcc53e276ff8345f939897be4306b4a99345745de291d5f86e7421e9e161`.
+  `/health` returned HTTP 200 and ports `61923`/`18770` were owned by the host.
+  Stopping the process tree released both listener ports.
+- A repeated Linux refresh test and live mutation during refresh remain open.
+  The existing mTLS fixture client certificate is expired on this date, so an
+  attempted post-refresh gRPC fetch failed certificate verification rather than
+  reaching the RPC.
+
+## Fresh-certificate live refresh mTLS verification (2026-12-09)
+
+- A fresh 30-day CA/server/client fixture was generated in WSL for
+  `127.0.0.1` and SAN
+  `spiffe://themisdb.test/principal-live`.
+- The Windows Debug host ran the refresh worker with
+  `refresh_interval_ms: 1000`, sync-enabled main DB, mTLS listener
+  `127.0.0.1:61924`, and HTTP health listener `127.0.0.1:18772`.
+- `/health` returned HTTP 200. The refresh host started and continued logging
+  unchanged refresh cycles.
+- A descriptor-set-driven gRPC client authenticated with the fresh fixture.
+  `FetchTensorFragment` returned artifact
+  `tspj1-5c75fcc53e276ff8345f939897be4306b4a99345745de291d5f86e7421e9e161`,
+  129 bytes and SHA-256
+  `cbcdcd2dfec08ac3a537c58d569dd7faeee954273be0b3082cbb742c1fe643e6`.
+- A 24-hour catalog query returned zero entries because the persisted fixture
+  timestamps were older than 24 hours. The maximum 365-day window returned
+  three `tenant-live` catalog entries, including the fetched artifact.
+- Targeted process stop released ports `61924` and `18772`.
+- This verifies live refresh worker execution and a fresh-certificate mTLS
+  catalog/fetch path. It does not prove source mutation during refresh or
+  hardware power-loss durability.
+
+## Focused snapshot/store rerun (2026-12-09)
+
+- `test_adapter_repository_snapshot_tensor_FocusedTests` passed 1/1 in
+  30.54 seconds under the current Windows Debug build.
+- `ShardTransferStoreTests` passed historically 1/1 in 9.06 seconds. A new
+  parallel rerun reached the existing 60-second CTest timeout, while an isolated
+  rerun was blocked by a transient PowerShell host error
+  `C:\Program Files\PowerShell\7\pwsh.dll` not found. This is a validation
+  environment issue, not a demonstrated store-test failure.
+
 ## Three-node Raft leader-crash recovery (2026-12-07)
 
 The Linux gRPC executable in the complete mirror

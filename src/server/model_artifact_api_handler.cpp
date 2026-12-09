@@ -120,6 +120,23 @@ std::optional<themisdb::analytics::ModelArtifactAliasIdentity> parseAliasIdentit
         {}, std::string(kind), std::string(model), std::string(alias)};
 }
 
+bool isPurgeRoute(std::string_view path) noexcept {
+    constexpr std::string_view kPurgeSuffix{"/purge"};
+    return path.size() > kPurgeSuffix.size() &&
+           path.compare(path.size() - kPurgeSuffix.size(),
+                        kPurgeSuffix.size(), kPurgeSuffix) == 0;
+}
+
+std::optional<themisdb::analytics::ModelArtifactIdentity> parsePurgeIdentity(
+    std::string_view path) {
+    constexpr std::string_view kPurgeSuffix{"/purge"};
+    if (!isPurgeRoute(path)) {
+        return std::nullopt;
+    }
+    path.remove_suffix(kPurgeSuffix.size());
+    return parseIdentity(path);
+}
+
 bool isJsonContentType(std::string_view content_type) {
     const auto semicolon = content_type.find(';');
     auto media_type = content_type.substr(0, semicolon);
@@ -271,10 +288,14 @@ http::response<http::string_body> ModelArtifactApiHandler::handle(
     const bool is_collection = path == kCollectionPath;
     const bool is_training_run_collection = path == kTrainingRunCollectionPath;
     const bool is_alias = isAliasRoute(path);
-    const bool is_item = !is_alias && !is_training_run_collection &&
+    const bool is_purge = isPurgeRoute(path);
+    const bool is_training_run_create =
+        is_training_run_collection && req.method() == http::verb::post;
+    const bool is_item = !is_purge && !is_alias && !is_training_run_collection &&
                          path.size() > kItemPathPrefix.size() &&
                          path.substr(0, kItemPathPrefix.size()) == kItemPathPrefix;
-    if (!is_collection && !is_training_run_collection && !is_item && !is_alias) {
+    if (!is_collection && !is_training_run_collection &&
+        !is_item && !is_alias && !is_purge) {
         return makeErrorResponse(http::status::not_found, "Artifact route not found", req);
     }
 
@@ -283,7 +304,10 @@ http::response<http::string_body> ModelArtifactApiHandler::handle(
     const bool is_read = (is_item || is_alias) && req.method() == http::verb::get;
     const bool is_write =
         (is_item && (req.method() == http::verb::put || req.method() == http::verb::delete_)) ||
-        (is_alias && req.method() == http::verb::put);
+        (is_alias && req.method() == http::verb::put) ||
+        (is_purge && (req.method() == http::verb::post ||
+                      req.method() == http::verb::delete_)) ||
+        is_training_run_create;
     if (!is_list && !is_read && !is_write) {
         return makeErrorResponse(http::status::method_not_allowed,
             "Method is not supported for this artifact route", req);
@@ -294,6 +318,88 @@ http::response<http::string_body> ModelArtifactApiHandler::handle(
     const auto required_scope = (is_list || is_read) ? kReadScope : kWriteScope;
     if (!resolveTenant(req, required_scope, tenant_id, auth_error)) {
         return auth_error;
+    }
+
+    if (is_training_run_create) {
+        if (target.find('?') != std::string_view::npos) {
+            return makeErrorResponse(http::status::bad_request,
+                "Training-run creation does not accept query parameters", req);
+        }
+        if (req.body().size() > kMaxAliasRequestBytes) {
+            return makeErrorResponse(http::status::payload_too_large,
+                "Training-run creation request exceeds the configured maximum", req);
+        }
+        const auto content_type = req[http::field::content_type];
+        if (!isJsonContentType(
+                std::string_view(content_type.data(), content_type.size()))) {
+            return makeErrorResponse(http::status::unsupported_media_type,
+                "Content-Type must be application/json", req);
+        }
+        const auto document = json::parse(req.body(), nullptr, false);
+        if (document.is_discarded() || !document.is_object() ||
+            document.size() != 3 ||
+            !document.contains("run_id") ||
+            !document.contains("dataset_collection") ||
+            !document.contains("dataset_revision_ref") ||
+            !document["run_id"].is_string() ||
+            !document["dataset_collection"].is_string() ||
+            !document["dataset_revision_ref"].is_string()) {
+            return makeErrorResponse(http::status::bad_request,
+                "Creation body requires run_id, dataset_collection, and dataset_revision_ref", req);
+        }
+        const auto run_id =
+            document["run_id"].get<std::string>();
+        const auto collection =
+            document["dataset_collection"].get<std::string>();
+        const auto revision =
+            document["dataset_revision_ref"].get<std::string>();
+
+        const themisdb::analytics::TrainingRunIdentity identity{
+            tenant_id, run_id};
+        const themisdb::analytics::InternalDatasetRevisionRef dataset{
+            collection, revision};
+        const auto status = store_.createTrainingRun(identity, dataset);
+        using CreateStatus =
+            themisdb::analytics::ModelArtifactStore::TrainingRunCreateStatus;
+        switch (status) {
+            case CreateStatus::Created:
+                return makeResponse(http::status::created,
+                    json{{"run_id", run_id},
+                         {"dataset_revision_verified", false},
+                         {"status", "QUEUED"}}.dump(), req);
+            case CreateStatus::Unchanged:
+                {
+                    const auto existing = store_.getTrainingRun(identity);
+                    if (existing.status !=
+                            themisdb::analytics::ModelArtifactStore::TrainingRunReadStatus::Found ||
+                        !existing.run) {
+                        return makeErrorResponse(http::status::service_unavailable,
+                            "Unable to read existing training run", req);
+                    }
+                    const auto existing_status = trainingRunStatusName(existing.run->status);
+                    if (!existing_status) {
+                        return makeErrorResponse(http::status::internal_server_error,
+                            "Training run contains an unsupported status", req);
+                    }
+                    return makeResponse(http::status::ok,
+                        json{{"run_id", run_id},
+                             {"unchanged", true},
+                             {"dataset_revision_verified", false},
+                             {"status", std::string(*existing_status)}}.dump(), req);
+                }
+            case CreateStatus::Conflict:
+                return makeErrorResponse(http::status::conflict,
+                    "Run ID is already associated with a different dataset revision", req);
+            case CreateStatus::InvalidInput:
+                return makeErrorResponse(http::status::bad_request,
+                    "Invalid training-run identity or dataset reference", req);
+            case CreateStatus::Corrupt:
+                return makeErrorResponse(http::status::internal_server_error,
+                    "Existing training-run record failed integrity validation", req);
+            case CreateStatus::StorageError:
+                return makeErrorResponse(http::status::service_unavailable,
+                    "Artifact storage is unavailable", req);
+        }
     }
 
     if (is_list) {
@@ -493,6 +599,86 @@ http::response<http::string_body> ModelArtifactApiHandler::handle(
         }
         return makeErrorResponse(http::status::internal_server_error,
             "Unhandled alias promotion status", req);
+    }
+
+    if (is_purge) {
+        if (target.find('?') != std::string_view::npos) {
+            return makeErrorResponse(http::status::bad_request,
+                "Purge routes do not accept query parameters", req);
+        }
+        auto identity = parsePurgeIdentity(path);
+        if (!identity) {
+            return makeErrorResponse(http::status::bad_request,
+                "Purge path must contain valid kind, model_id, and version segments", req);
+        }
+        identity->tenant_id = tenant_id;
+
+        if (req.body().size() > kMaxAliasRequestBytes) {
+            return makeErrorResponse(http::status::payload_too_large,
+                "Purge request exceeds the configured maximum", req);
+        }
+        const auto content_type = req[http::field::content_type];
+        if (!isJsonContentType(
+                std::string_view(content_type.data(), content_type.size()))) {
+            return makeErrorResponse(http::status::unsupported_media_type,
+                "Content-Type must be application/json", req);
+        }
+        const auto document = json::parse(req.body(), nullptr, false);
+        if (document.is_discarded() || !document.is_object() ||
+            document.size() != 1 ||
+            !document.contains("minimum_retention_ms") ||
+            !document["minimum_retention_ms"].is_number_integer()) {
+            return makeErrorResponse(http::status::bad_request,
+                "Purge body must contain positive minimum_retention_ms", req);
+        }
+        int64_t retention_ms = 0;
+        try {
+            retention_ms = document["minimum_retention_ms"].get<int64_t>();
+        } catch (const json::exception&) {
+            return makeErrorResponse(http::status::bad_request,
+                "minimum_retention_ms must be a positive integer", req);
+        }
+        if (retention_ms <= 0) {
+            return makeErrorResponse(http::status::bad_request,
+                "minimum_retention_ms must be positive", req);
+        }
+
+        const auto status = store_.purge(
+            *identity, themisdb::analytics::ModelArtifactRetentionPolicy{
+                retention_ms});
+        using PurgeStatus = themisdb::analytics::ModelArtifactStore::PurgeStatus;
+        switch (status) {
+            case PurgeStatus::Purged:
+                return makeResponse(http::status::ok,
+                    json{{"purged", true}, {"minimum_retention_ms", retention_ms}}.dump(), req);
+            case PurgeStatus::AlreadyPurged:
+            case PurgeStatus::NotFound:
+                return makeErrorResponse(http::status::not_found,
+                    "Artifact not found", req);
+            case PurgeStatus::NotTombstoned:
+                return makeErrorResponse(http::status::conflict,
+                    "Artifact must be tombstoned before purge", req);
+            case PurgeStatus::RetentionBlocked:
+                return makeErrorResponse(http::status::conflict,
+                    "Artifact retention interval has not elapsed or tombstone time is unknown", req);
+            case PurgeStatus::AliasReferenced:
+                return makeErrorResponse(http::status::conflict,
+                    "Artifact is still referenced by an alias", req);
+            case PurgeStatus::ServingLeaseReferenced:
+                return makeErrorResponse(http::status::conflict,
+                    "Artifact is still referenced by an active serving lease", req);
+            case PurgeStatus::InvalidInput:
+                return makeErrorResponse(http::status::bad_request,
+                    "Invalid artifact purge request", req);
+            case PurgeStatus::Corrupt:
+                return makeErrorResponse(http::status::internal_server_error,
+                    "Artifact failed integrity validation", req);
+            case PurgeStatus::StorageError:
+                return makeErrorResponse(http::status::service_unavailable,
+                    "Artifact storage is unavailable", req);
+        }
+        return makeErrorResponse(http::status::internal_server_error,
+            "Unhandled artifact purge status", req);
     }
 
     if (target.find('?') != std::string_view::npos) {

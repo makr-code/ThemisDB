@@ -89,6 +89,8 @@ ApiAuthConfig ApiAuthConfig::createSecureDefaults() {
         {"/api/v1/ml/artifacts/*", "GET", "analytics:artifacts:read", "analytics.artifacts.read", true, 200, 30},
         {"/api/v1/ml/artifacts/*", "PUT", "analytics:artifacts:write", "analytics.artifacts.write", true, 50, 10},
         {"/api/v1/ml/artifacts/*", "DELETE", "analytics:artifacts:write", "analytics.artifacts.delete", true, 50, 10},
+        {"/api/v1/ml/artifacts/*/purge", "POST", "analytics:artifacts:write", "analytics.artifacts.purge", true, 20, 5},
+        {"/api/v1/ml/artifacts/training-runs", "POST", "analytics:artifacts:write", "analytics.artifacts.write", true, 50, 10},
         
         // Index management - require admin or data:write
         {"/index/*", "*", "data:write", "index", true, 100, 20},

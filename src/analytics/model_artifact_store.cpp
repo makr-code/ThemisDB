@@ -1149,7 +1149,8 @@ ModelArtifactStore::PurgeStatus ModelArtifactStore::purge(
     if (!alias_snapshot) {
         return PurgeStatus::StorageError;
     }
-    auto alias_iterator = storage_->newSafeIterator(std::move(alias_snapshot.value()));
+    auto alias_snapshot_handle = std::move(alias_snapshot.value());
+    auto alias_iterator = storage_->newSafeIterator(alias_snapshot_handle);
     if (!alias_iterator) {
         return PurgeStatus::StorageError;
     }
@@ -1190,7 +1191,8 @@ ModelArtifactStore::PurgeStatus ModelArtifactStore::purge(
     if (!lease_snapshot) {
         return PurgeStatus::StorageError;
     }
-    auto lease_iterator = storage_->newSafeIterator(std::move(lease_snapshot.value()));
+    auto lease_snapshot_handle = std::move(lease_snapshot.value());
+    auto lease_iterator = storage_->newSafeIterator(lease_snapshot_handle);
     if (!lease_iterator) {
         return PurgeStatus::StorageError;
     }
@@ -1256,6 +1258,53 @@ ModelArtifactStore::PurgeStatus ModelArtifactStore::purge(
     if (artifact->metadata.state != ArtifactState::Tombstoned) {
         transaction->rollback();
         return PurgeStatus::NotTombstoned;
+    }
+
+    // Recheck aliases while holding target's durable lock.  This closes the race
+    // where an alias was promoted after the earlier snapshot and before purge.
+    auto final_alias_snapshot = storage_->createSnapshot();
+    if (!final_alias_snapshot) {
+        transaction->rollback();
+        return PurgeStatus::StorageError;
+    }
+    auto final_alias_handle = std::move(final_alias_snapshot.value());
+    auto final_alias_iterator = storage_->newSafeIterator(final_alias_handle);
+    if (!final_alias_iterator) {
+        transaction->rollback();
+        return PurgeStatus::StorageError;
+    }
+    auto final_aliases = std::move(final_alias_iterator.value());
+    final_aliases.Seek(std::string(kAliasCollection));
+    while (final_aliases.Valid()) {
+        const auto key = final_aliases.key();
+        if (!startsWith(key, kAliasCollection)) {
+            break;
+        }
+        const std::vector<uint8_t> bytes(
+            final_aliases.value().begin(), final_aliases.value().end());
+        try {
+            const themis::BaseEntity entity(key, bytes);
+            const auto tenant = readEntityField<std::string>(entity, "tenant_id");
+            const auto kind = readEntityField<std::string>(entity, "artifact_kind");
+            const auto model = readEntityField<std::string>(entity, "model_id");
+            const auto version = readEntityField<std::string>(entity, "version");
+            if (tenant && kind && model && version &&
+                *tenant == identity.tenant_id &&
+                *kind == identity.artifact_kind &&
+                *model == identity.model_id &&
+                *version == identity.version) {
+                transaction->rollback();
+                return PurgeStatus::AliasReferenced;
+            }
+        } catch (const std::runtime_error&) {
+            transaction->rollback();
+            return PurgeStatus::Corrupt;
+        }
+        final_aliases.Next();
+    }
+    if (!final_aliases.statusMessage().empty()) {
+        transaction->rollback();
+        return PurgeStatus::StorageError;
     }
     for (const auto& lease_key : expired_lease_keys) {
         if (!transaction->getForUpdate(lease_key)) {

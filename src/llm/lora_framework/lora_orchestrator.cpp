@@ -1735,9 +1735,23 @@ bool LoRAOrchestrator::rollback(const std::string& adapter_id) {
  * @return True when the operation succeeds.
  * @details Calls: lock(), erase().
  */
-bool LoRAOrchestrator::deleteAdapter(const std::string& adapter_id, bool /*delete_all_versions*/) {
+bool LoRAOrchestrator::deleteAdapter(
+    const std::string& adapter_id, bool /*delete_all_versions*/) {
+    std::shared_ptr<MultiLoRAManager> manager;
+    {
+        std::shared_lock<std::shared_mutex> lock(impl_->state_mutex);
+        if (!impl_->adapters.count(adapter_id)) {
+            return false;
+        }
+        manager = impl_->lora_manager;
+    }
+    if (manager && manager->getLoRAInfo(adapter_id)) {
+        if (!manager->unloadLoRA(adapter_id, false)) {
+            return false;
+        }
+    }
     std::unique_lock<std::shared_mutex> lock(impl_->state_mutex);
-    size_t removed = impl_->adapters.erase(adapter_id);
+    const size_t removed = impl_->adapters.erase(adapter_id);
     impl_->versions.erase(adapter_id);
     return removed > 0;
 }
@@ -1750,21 +1764,49 @@ bool LoRAOrchestrator::deleteAdapter(const std::string& adapter_id, bool /*delet
  * @details Calls: lock(), find(), end(), std::remove(), begin(), erase(), empty(), back().
  */
 bool LoRAOrchestrator::deleteVersion(const std::string& adapter_id, const std::string& version) {
+    std::shared_ptr<MultiLoRAManager> manager;
+    std::string current_version;
+    bool exists = false;
+    {
+        std::shared_lock<std::shared_mutex> lock(impl_->state_mutex);
+        const auto it = impl_->versions.find(adapter_id);
+        if (it == impl_->versions.end()) {
+            return false;
+        }
+        exists = std::find(it->second.begin(), it->second.end(), version) != it->second.end();
+        if (!exists) {
+            return false;
+        }
+        if (const auto adapter = impl_->adapters.find(adapter_id);
+            adapter != impl_->adapters.end()) {
+            current_version = adapter->second.version;
+        }
+        manager = impl_->lora_manager;
+    }
+    if (manager && manager->getLoRAInfo(adapter_id) && current_version == version) {
+        if (!manager->unloadLoRA(adapter_id, false)) {
+            return false;
+        }
+    }
     std::unique_lock<std::shared_mutex> lock(impl_->state_mutex);
     auto it = impl_->versions.find(adapter_id);
     if (it == impl_->versions.end()) {
         return false;
     }
-
     auto& v = it->second;
     const auto new_end = std::remove(v.begin(), v.end(), version);
-    const bool removed = new_end != v.end();
-    v.erase(new_end, v.end());
-    if (removed && !v.empty()) {
-        impl_->adapters[adapter_id].version = v.back();
-        impl_->adapters[adapter_id].metadata.version = v.back();
+    if (new_end == v.end()) {
+        return false;
     }
-    return removed;
+    v.erase(new_end, v.end());
+    if (!v.empty()) {
+        if (const auto adapter = impl_->adapters.find(adapter_id);
+            adapter != impl_->adapters.end()) {
+            adapter->second.version = v.back();
+            adapter->second.metadata.version = v.back();
+        }
+    }
+    return true;
 }
 
 /**

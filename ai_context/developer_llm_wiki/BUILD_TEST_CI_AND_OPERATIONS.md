@@ -45,6 +45,14 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## C++ test source registration evidence (TST-03)
 
+- The 2PC/Raft participant crash gate has an isolated Linux preset
+  `community-debug-grpc-tests` in `CMakePresets.json`. It builds
+  `test_dis10_real_transport_process_recovery` and filters CTest to
+  `TwoPhaseCommitParticipantRaftDbCrashRecoveryTests`, with tests and gRPC
+  enabled and benchmarks disabled. This is an execution profile, not runtime
+  pass evidence; the gate remains open until a Linux CMake Tools build and CTest
+  produce exact results.
+
 - The reusable Linux PR components gate explicitly builds
   `module_utils_test_utils_audit_logger_hardening_focused` and runs
   `AuditLoggerPathRedactionFocusedTests` with `--no-tests=error`. The focused
