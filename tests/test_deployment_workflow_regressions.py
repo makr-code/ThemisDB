@@ -542,7 +542,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 tool.chmod(0o755)
             cpack = tools / "cpack"
             cpack.write_text(
-                '#!/bin/bash\nexit 42\n',
+                '#!/bin/bash\nprintf "%s\\n" "$@" > cpack-args.txt\nexit 42\n',
                 encoding="utf-8",
             )
             cpack.chmod(0o755)
@@ -553,13 +553,22 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 GITHUB_WORKSPACE=str(directory),
                 PACKAGE_GENERATORS="WIX",
             )
+            self.assertIn(
+                "CPACK_COMPONENTS_ALL=runtime;tools;models;documentation",
+                (directory / "cpack-args.txt").read_text().splitlines(),
+            )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("CPack WiX generator failed.", result.stdout)
 
         cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
         self.assertRegex(
             cmake,
-            r"set\(CPACK_COMPONENTS_ALL\s+runtime\s+tools\s+models\s*\)",
+            r"set\(CPACK_COMPONENTS_ALL\s+runtime\s+tools\s+models\s+documentation\s*\)",
+        )
+        msi = (ROOT / "cmake/packaging/PackageMsi.cmake").read_text(encoding="utf-8")
+        self.assertRegex(
+            msi,
+            r"set\(_themis_msi_components\s+runtime\s+tools\s+models\s+documentation\s*\)",
         )
 
     def test_invalid_release_matrix_selectors_fail_before_lane_planning(self):

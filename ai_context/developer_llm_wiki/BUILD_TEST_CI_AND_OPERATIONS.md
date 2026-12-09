@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-09"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -500,6 +500,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 ## Platform-independent release artifacts
 
 - [`release-build-matrix.yml`](../../.github/workflows/release-build-matrix.yml) validates packages per selected OS/architecture lane. If a lane fails before producing its package artifact, the runtime gate skips that lane rather than treating the missing package as a validation failure.
+- Windows CPack defaults in [`CMakeLists.txt`](../../CMakeLists.txt), the [`package-msi` target](../../cmake/packaging/PackageMsi.cmake), and the release matrix WiX override include `runtime`, `tools`, `models`, and `documentation`. The `documentation` component supplies compiled `data/docs.db`; development libraries remain excluded to bound MSI cabinet size. Mainline run `48211444528`, job `148044050399`, built ZIP/MSI successfully but failed payload validation because WiX omitted this component. Focused regressions check the generated WiX arguments and both CMake component lists; a post-fix native Windows release run remains unverified.
 - The final Windows runtime gate checks each extracted package tree against `cmake/packaging/WindowsRuntimePolicy.cmake` via CMake before executing `--version` or starting the server. Missing CMake/policy or a forbidden OS DLL fails the check; VC and third-party runtimes remain admissible. This source change is not evidence that an updated official release exists or starts successfully.
 - Corrected-source Mainline run `46497902684` built the Windows lane but failed its packaging fixture with `Runtime sync lost the source symlink`, before producing a Windows package. Its Windows runtime gate skipped validation because no package existed; a successful job status there is not a successful Windows startup test. An isolated Windows Sandbox reproduced the failure: `file(SIZE)` reported zero for a nonempty DLL symlink. The local runtime-sync fix checks the resolved target's size, retains valid symlinks and still rejects empty or dangling targets. Fresh Windows Sandbox and WSL packaging fixtures passed with symlinks, and the local MSVC dependency fixture passed without symlink privileges. A post-fix CI run and official package startup remain unverified.
 - `release-build-matrix.yml` defaults to `run_ctest: true` for existing release callers. `build-mainline.yml` sets `run_ctest: false` and runs CTest/benchmarks only through its separate reusable validation gates.
