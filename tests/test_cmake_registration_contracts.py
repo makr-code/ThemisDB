@@ -18,58 +18,69 @@ ROOT = Path(__file__).resolve().parents[1]
     "CMake, CTest and Ninja are required",
 )
 class CMakeRegistrationContracts(unittest.TestCase):
-    def test_modular_query_lora_static_link_order(self):
+    def test_query_lora_provider_static_archive_link_order(self):
         modular = (ROOT / "cmake" / "ModularBuild.cmake").read_text(encoding="utf-8")
-        query_link = modular[
-            modular.index("        # Query LoRA functions reference"):
-            modular.index("        # LLM and sharding reference")
-        ]
-        with tempfile.TemporaryDirectory(prefix="themis-query-lora-link-") as directory:
-            source = Path(directory) / "src"
-            source.mkdir()
+        query = modular[modular.index("    themis_add_module(query\n"):]
+        llm = modular[modular.index("        themis_add_module(llm\n"):]
+        self.assertIn("STATIC_MODULE", query[:query.index("    )")])
+        self.assertIn("STATIC_MODULE", llm[:llm.index("        )")])
+        self.assertIn("themis_query", llm[:llm.index("        )")])
+        self.assertIn("../src/query/functions/lora_functions.cpp", modular)
+        self.assertIn("../src/llm/lora_framework/lora_orchestrator.cpp", modular)
+
+        edge = "target_link_libraries(themis_query PUBLIC themis_llm)"
+        ext_edge = "target_link_libraries(themis_query PUBLIC themis_llm_ext)"
+        self.assertTrue(edge in llm, "query must link the full LoRA provider")
+        self.assertTrue(ext_edge in llm, "query must link the split LoRA provider")
+        with tempfile.TemporaryDirectory(prefix="themis-lora-link-") as directory:
+            source = Path(directory)
+            (source / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.20)\n"
+                "project(LoraLinkOrder CXX)\n"
+                "add_library(themis_query STATIC query.cpp)\n"
+                "add_library(themis_llm STATIC llm.cpp)\n"
+                "target_link_libraries(themis_llm PUBLIC themis_query)\n"
+                f"{edge}\n"
+                "if(SPLIT_LLM)\n"
+                "  add_library(themis_llm_ext STATIC provider.cpp)\n"
+                "  target_link_libraries(themis_llm_ext PUBLIC themis_llm themis_query)\n"
+                f"  {ext_edge}\n"
+                "else()\n"
+                "  target_sources(themis_llm PRIVATE provider.cpp)\n"
+                "endif()\n"
+                "add_executable(demo main.cpp)\n"
+                "target_link_libraries(demo PRIVATE themis_llm themis_query)\n",
+                encoding="utf-8",
+            )
             (source / "query.cpp").write_text(
-                "int lora(); int query() { return lora(); }\n", encoding="utf-8"
+                "int lora_provider(); int query() { return lora_provider(); }\n",
+                encoding="utf-8",
             )
-            (source / "helper.cpp").write_text(
-                "int helper() { return 42; }\n", encoding="utf-8"
+            (source / "llm.cpp").write_text(
+                "int llm_anchor() { return 0; }\n",
+                encoding="utf-8",
             )
-            (source / "lora.cpp").write_text(
-                "int helper(); int lora() { return helper(); }\n", encoding="utf-8"
+            (source / "provider.cpp").write_text(
+                "int lora_provider() { return 0; }\n",
+                encoding="utf-8",
             )
             (source / "main.cpp").write_text(
-                "int query(); int main() { return query() != 42; }\n", encoding="utf-8"
-            )
-            (source / "CMakeLists.txt").write_text(
-                """cmake_minimum_required(VERSION 3.20)
-project(QueryLoraLink LANGUAGES CXX)
-add_library(themis_query STATIC query.cpp helper.cpp)
-if(SPLIT_LLM)
-    add_library(themis_llm STATIC helper.cpp)
-    add_library(themis_llm_ext STATIC lora.cpp)
-    target_link_libraries(themis_llm_ext PRIVATE themis_llm themis_query)
-else()
-    add_library(themis_llm STATIC lora.cpp)
-endif()
-target_link_libraries(themis_llm PRIVATE themis_query)
-""" + query_link + """
-add_executable(link_check main.cpp)
-target_link_libraries(link_check PRIVATE themis_llm themis_query)
-""",
+                "int query(); int main() { return query(); }\n",
                 encoding="utf-8",
             )
             for split in (False, True):
-                with self.subTest(split_llm=split):
-                    build = Path(directory) / f"build-{split}"
+                with self.subTest(split=split):
+                    build = source / f"build-{split}"
                     subprocess.run(
                         ["cmake", "-S", str(source), "-B", str(build), "-G", "Ninja",
                          f"-DSPLIT_LLM={'ON' if split else 'OFF'}"],
-                        text=True, capture_output=True, check=True,
+                        check=True, text=True, capture_output=True,
                     )
                     subprocess.run(
                         ["cmake", "--build", str(build)],
-                        text=True, capture_output=True, check=True,
+                        check=True, text=True, capture_output=True,
                     )
-                    subprocess.run([str(build / "link_check")], check=True)
+                    subprocess.run([str(build / "demo")], check=True)
 
     def test_optional_openmp_dependency_is_quiet_when_unavailable(self):
         dependencies = (ROOT / "cmake" / "Dependencies.cmake").read_text(encoding="utf-8")
