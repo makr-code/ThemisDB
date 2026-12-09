@@ -46,7 +46,7 @@ SELECTED_SOURCE_PREFLIGHT_TESTS = (
     "DockerRuntimePackageRegressionTests.test_community_logging_dependencies_use_system_packages",
     "DockerRuntimePackageRegressionTests.test_community_manifest_includes_boost_required_by_cmake",
     "DockerRuntimePackageRegressionTests.test_community_dependency_guard_rejects_mixed_logging_providers",
-    "DockerRuntimePackageRegressionTests.test_llama_stage_builds_only_required_libraries",
+    "DockerRuntimePackageRegressionTests.test_unified_llama_stage_builds_runtime_libraries_only",
     "DockerRuntimePackageRegressionTests.test_runtime_stage_uses_ubuntu_2404_runtime_packages",
     "DockerRuntimePackageRegressionTests.test_runtime_checks_linker_and_rootless_loader_before_publishing",
     "DockerRuntimePackageRegressionTests.test_runtime_and_debug_include_modular_libraries_and_numa",
@@ -200,6 +200,17 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
         ):
             with self.subTest(option=option):
                 self.assertIn(f"-D{option}=OFF", llama)
+        self.assertIn(
+            'ninja -C build -j"${CMAKE_BUILD_PARALLEL_LEVEL:-4}" llama',
+            llama,
+        )
+
+    def test_selected_source_preflight_references_existing_tests(self) -> None:
+        for test_name in SELECTED_SOURCE_PREFLIGHT_TESTS:
+            class_name, method_name = test_name.split(".", 1)
+            with self.subTest(test_name=test_name):
+                self.assertEqual(class_name, self.__class__.__name__)
+                self.assertTrue(hasattr(self.__class__, method_name))
 
     def test_root_runtime_includes_built_llm_shared_libraries(self) -> None:
         root = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
@@ -350,9 +361,17 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
     def test_llama_stage_builds_only_required_libraries(self) -> None:
         llama = extract_stage(self._dockerfile_text(), "llama", base_image="base")
         self.assertIn("-DBUILD_SHARED_LIBS=ON", llama)
+        self.assertIn(
+            'ninja -C build -j"${CMAKE_BUILD_PARALLEL_LEVEL:-4}" llama',
+            llama,
+        )
         for option in ("TESTS", "COMMON", "TOOLS", "EXAMPLES", "SERVER", "APP"):
             with self.subTest(option=option):
                 self.assertIn(f"-DLLAMA_BUILD_{option}=OFF", llama)
+        self.assertIn(
+            'ninja -C build -j"${CMAKE_BUILD_PARALLEL_LEVEL:-4}" llama',
+            llama,
+        )
 
     def test_selected_source_preflight_rejects_wrong_llama_destination(self) -> None:
         dockerfile = self._dockerfile_text()
@@ -453,6 +472,8 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
         self.assertIn("-DLLAMA_BUILD_TOOLS=OFF", llama)
         self.assertIn("-DBUILD_SHARED_LIBS=ON", llama)
         self.assertNotIn("-DLLAMA_BUILD_SHARED_LIB=", llama)
+        self.assertNotIn("-DOPENSSL_ROOT_DIR=", llama)
+        self.assertNotIn("-DOpenSSL_DIR=", llama)
         build = extract_stage(dockerfile, "build", base_image="deps")
         self.assertNotIn("-DOPENSSL_ROOT_DIR=", build)
         self.assertNotIn("-DOpenSSL_DIR=", build)

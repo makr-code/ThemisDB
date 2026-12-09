@@ -2680,15 +2680,9 @@ function(themis_build_modular)
     elseif(TARGET arrow_flight_static)
         list(APPEND _themis_query_deps arrow_flight_static)
     endif()
-    # NOTE: themis_llm only includes query/adaptive_optimizer.h (header-only)
-    # for runtime registration. No compile-time link dependency needed.
-    # Excluding themis_llm from themis_query deps avoids circular dependency:
-    # themis_query → themis_llm → themis_graph would cycle back to themis_query.
     if(THEMIS_MODULE_GEO)
         list(APPEND _themis_query_deps themis_geo)
     endif()
-    # Keep the query-to-LLM implementation dependency out of this target;
-    # sharding and LLM declare their static-library dependencies below.
     if(onnxruntime_FOUND)
         list(APPEND _themis_query_deps onnxruntime::onnxruntime)
     endif()
@@ -3016,6 +3010,9 @@ function(themis_build_modular)
                 themis_security
                 themis_query
         )
+        # Query's LoRA functions use the full orchestrator implementation;
+        # declare both static-library edges so CMake repeats the archives.
+        target_link_libraries(themis_query PUBLIC themis_llm)
         target_link_libraries(themis_llm PUBLIC themis_agent_skills)
         if(THEMIS_MODULE_LLM_SPLIT AND THEMIS_LLM_EXT_SOURCES)
             themis_add_module(llm_ext
@@ -3029,6 +3026,13 @@ function(themis_build_modular)
                     themis_llm
                     themis_query
             )
+            target_link_libraries(themis_query PUBLIC themis_llm_ext)
+        endif()
+        # Query LoRA functions reference the LLM implementation. Both are static
+        # archives, so declare the cycle for CMake to repeat them at link time.
+        target_link_libraries(themis_query PRIVATE themis_llm)
+        if(TARGET themis_llm_ext)
+            target_link_libraries(themis_query PRIVATE themis_llm_ext)
         endif()
         # LLM and sharding reference each other; declaring both static-library
         # edges lets CMake repeat the archives for linkers that scan only once.

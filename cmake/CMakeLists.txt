@@ -1943,8 +1943,11 @@ if(THEMIS_ENABLE_LLM)
         message(STATUS "llama.cpp submodule target already configured")
     else()
         # Configure llama.cpp build options
+        set(LLAMA_BUILD_APP OFF CACHE BOOL "Disable llama.cpp app" FORCE)
         set(LLAMA_BUILD_TESTS OFF CACHE BOOL "Disable llama.cpp tests" FORCE)
         set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "Disable llama.cpp examples" FORCE)
+        set(LLAMA_BUILD_TOOLS OFF CACHE BOOL "Disable llama.cpp tools" FORCE)
+        set(LLAMA_BUILD_COMMON OFF CACHE BOOL "Disable llama.cpp common utils" FORCE)
         set(LLAMA_BUILD_SERVER OFF CACHE BOOL "Disable llama.cpp server" FORCE)
         set(LLAMA_STATIC ON CACHE BOOL "Build llama.cpp as static library" FORCE)
     

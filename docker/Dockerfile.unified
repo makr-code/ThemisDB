@@ -41,6 +41,7 @@ ENV VCPKG_KEEP_ENV_VARS=HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,NO_PROXY,VCPKG_ENABLE_O
 ENV CMAKE_POLICY_VERSION_MINIMUM=3.5
 
 # Install build essentials and fetch the pinned vcpkg snapshot with retries.
+# libssl-dev must stay in base because the llama stage does not inherit deps.
 # A synthetic commit lets vcpkg resolve the baseline without remote git history.
 RUN --mount=type=cache,id=apt-cache-base-${TARGETARCH},target=/var/cache/apt,sharing=locked \
     --mount=type=cache,id=apt-lib-base-${TARGETARCH},target=/var/lib/apt,sharing=locked \
@@ -295,7 +296,7 @@ RUN if [ "$ENABLE_LLM" = "ON" ]; then \
             -DLLAMA_BUILD_APP=OFF \
             -DLLAMA_BUILD_SERVER=OFF \
             -DBUILD_SHARED_LIBS=ON && \
-    ninja -C build -j"${CMAKE_BUILD_PARALLEL_LEVEL:-4}" && \
+    ninja -C build -j"${CMAKE_BUILD_PARALLEL_LEVEL:-4}" llama && \
         echo "llama.cpp build completed"; \
     else \
         echo "LLM disabled"; \

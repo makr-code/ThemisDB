@@ -104,7 +104,6 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 "project(ZlibReleaseLink C)\n"
                 "add_library(zlib_static STATIC zlib.c)\n"
                 'list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}")\n'
-                "add_library(ZLIB::ZLIB INTERFACE IMPORTED)\n"
                 'message(STATUS "Preseed ZLIB_LIBRARY=${ZLIB_LIBRARY} ZLIB_INCLUDE_DIR=${ZLIB_INCLUDE_DIR}")\n'
                 + zlib_block
                 + '\nget_target_property(_zlib_link_libraries ZLIB::ZLIB INTERFACE_LINK_LIBRARIES)\n'
@@ -542,7 +541,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 tool.chmod(0o755)
             cpack = tools / "cpack"
             cpack.write_text(
-                '#!/bin/bash\nexit 42\n',
+                '#!/bin/bash\nprintf "%s\\n" "$@" > cpack-args.txt\nexit 42\n',
                 encoding="utf-8",
             )
             cpack.chmod(0o755)
@@ -553,13 +552,22 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 GITHUB_WORKSPACE=str(directory),
                 PACKAGE_GENERATORS="WIX",
             )
+            self.assertIn(
+                "CPACK_COMPONENTS_ALL=runtime;tools;models;documentation",
+                (directory / "cpack-args.txt").read_text().splitlines(),
+            )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("CPack WiX generator failed.", result.stdout)
 
         cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
         self.assertRegex(
             cmake,
-            r"set\(CPACK_COMPONENTS_ALL\s+runtime\s+tools\s+models\s*\)",
+            r"set\(CPACK_COMPONENTS_ALL\s+runtime\s+tools\s+models\s+documentation\s*\)",
+        )
+        msi = (ROOT / "cmake/packaging/PackageMsi.cmake").read_text(encoding="utf-8")
+        self.assertRegex(
+            msi,
+            r"set\(_themis_msi_components\s+runtime\s+tools\s+models\s+documentation\s*\)",
         )
 
     def test_invalid_release_matrix_selectors_fail_before_lane_planning(self):
@@ -843,11 +851,38 @@ class DeploymentWorkflowTests(unittest.TestCase):
         self.assertEqual(values["registry"], "docker.io")
         self.assertIn("limiting publication to Docker Hub", result.stdout)
 
+    def test_dockerhub_overwrite_without_tag_uses_canonical_version(self):
+        script = step("release-docker-image.yml", "prepare-release-context", "version")["run"]
+        for release_type in ("stable", "alpha", "beta", "rc", "nightly"):
+            for dry_run in ("true", "false"):
+                with self.subTest(release_type=release_type, dry_run=dry_run), tempfile.TemporaryDirectory() as temp:
+                    directory = Path(temp)
+                    self.make_source(directory, release_type=release_type)
+                    sha = subprocess.check_output(
+                        ["git", "rev-parse", "HEAD"], cwd=directory, text=True
+                    ).strip()
+                    result, values = run_bash(
+                        script, directory, EVENT_NAME="workflow_dispatch", GIT_REF="refs/heads/develop",
+                        TAG_INPUT="", PUSH_INPUT="true", DRY_RUN=dry_run,
+                        BUILD_FROM_WORKFLOW_SOURCE="false", OVERWRITE_DOCKERHUB_IMAGE="true",
+                        REGISTRY="both", OVERRIDE_SOURCE_PREFLIGHT="false",
+                        GITHUB_EVENT_PATH="/dev/null", GITHUB_RUN_NUMBER="123",
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                    if release_type == "nightly":
+                        self.assertRegex(values["version"], r"^v9\.9\.9-nightly\.\d{8}\.123$")
+                    else:
+                        suffix = "" if release_type == "stable" else f"-{release_type}"
+                        self.assertEqual(values["version"], f"v9.9.9{suffix}")
+                    self.assertEqual(values["release_type"], release_type)
+                    self.assertEqual(values["source_sha"], sha)
+                    self.assertEqual(values["source_is_tag"], "false")
+                    self.assertEqual(values["registry"], "docker.io")
+
     def test_dockerhub_overwrite_requires_explicit_safe_dispatch_settings(self):
         script = step("release-docker-image.yml", "prepare-release-context", "version")["run"]
         cases = [
             {"EVENT_NAME": "workflow_call"},
-            {"TAG_INPUT": ""},
             {"PUSH_INPUT": "false"},
             {"REGISTRY": "ghcr.io"},
             {"BUILD_FROM_WORKFLOW_SOURCE": "true"},
@@ -1049,7 +1084,6 @@ class DeploymentWorkflowTests(unittest.TestCase):
 
     def test_manifest_requires_both_distinct_platforms_before_docker_invocation(self):
         script = step("release-docker-image.yml", "merge-image-manifest", "manifest")["run"]
-        script = script.replace("${{ needs.prepare-release-context.outputs.tag_list }}", "ghcr.io/makr-code/themisdb:2.4.0")
         for platforms, same_digest, should_pass in [
             (["linux-amd64"], False, False), (["linux-amd64", "unexpected"], False, False),
             (["linux-amd64", "linux-arm64"], False, True),
@@ -1066,19 +1100,22 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 binary = directory / "bin"
                 binary.mkdir()
                 docker = binary / "docker"
-                docker.write_text('#!/bin/sh\necho called >> "$CALL_LOG"\necho \'"sha256:abc"\'\n')
+                digest = "sha256:" + ("a" * 64)
+                docker.write_text(f'#!/bin/sh\necho called >> "$CALL_LOG"\necho \'"{digest}"\'\n')
                 docker.chmod(0o755)
+                cosign = binary / "cosign"
+                cosign.write_text("#!/bin/sh\nexit 0\n")
+                cosign.chmod(0o755)
                 log = directory / "calls"
-                result, _ = run_bash(script, directory, PATH=f"{binary}:{os.environ['PATH']}", CALL_LOG=str(log))
+                result, _ = run_bash(
+                    script, directory, PATH=f"{binary}:{os.environ['PATH']}", CALL_LOG=str(log),
+                    TAG_LIST="ghcr.io/makr-code/themisdb:2.4.0",
+                )
                 self.assertEqual(result.returncode == 0, should_pass, result.stderr + result.stdout)
                 self.assertEqual(log.exists(), should_pass)
 
     def test_manifest_retries_only_registry_protocol_errors(self):
         script = step("release-docker-image.yml", "merge-image-manifest", "manifest")["run"]
-        script = script.replace(
-            "${{ needs.prepare-release-context.outputs.tag_list }}",
-            "themisdb/themisdb:2.4.0,themisdb/themisdb:2.4",
-        )
         cases = [
             ("success", 0, 1, [], True),
             ("protocol", 1, 2, ["5"], True),
@@ -1098,9 +1135,10 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 binary = directory / "bin"
                 binary.mkdir()
                 docker = binary / "docker"
+                digest = "sha256:" + ("a" * 64)
                 docker.write_text(
                     '#!/bin/bash\n'
-                    'if [[ "$3" == "inspect" ]]; then echo \'"sha256:abc"\'; exit; fi\n'
+                    f'if [[ "$3" == "inspect" ]]; then echo \'"{digest}"\'; exit; fi\n'
                     'printf "%s\\n" "$*" >> "$CALL_LOG"\n'
                     'count=$(wc -l < "$CALL_LOG")\n'
                     'if (( count <= FAILURES )); then\n'
@@ -1111,6 +1149,9 @@ class DeploymentWorkflowTests(unittest.TestCase):
                     'fi\n'
                 )
                 docker.chmod(0o755)
+                cosign = binary / "cosign"
+                cosign.write_text("#!/bin/sh\nexit 0\n")
+                cosign.chmod(0o755)
                 sleep = binary / "sleep"
                 sleep.write_text('#!/bin/sh\necho "$1" >> "$SLEEP_LOG"\n')
                 sleep.chmod(0o755)
@@ -1119,14 +1160,16 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 result, values = run_bash(
                     script, directory, PATH=f"{binary}:{os.environ['PATH']}",
                     CALL_LOG=str(calls), SLEEP_LOG=str(sleeps),
+                    TAG_LIST="themisdb/themisdb:2.4.0,themisdb/themisdb:2.4",
                     ERROR=error, FAILURES=str(failures),
                 )
                 self.assertEqual(result.returncode, 0 if succeeds else 42, result.stdout + result.stderr)
                 invocations = calls.read_text().splitlines()
-                self.assertEqual(len(invocations), attempts)
-                self.assertEqual(len(set(invocations)), 1)
+                self.assertEqual(len(invocations), attempts + (1 if succeeds else 0))
+                candidate_attempts = invocations[:-1] if succeeds else invocations
+                self.assertEqual(len(set(candidate_attempts)), 1)
                 self.assertEqual(sleeps.read_text().splitlines() if sleeps.exists() else [], delays)
-                self.assertEqual(values.get("digest"), "sha256:abc" if succeeds else None)
+                self.assertEqual(values.get("digest"), digest if succeeds else None)
 
     def test_release_source_and_edition_are_propagated_to_builds(self):
         packaging = workflow("release-mainline.yml")["jobs"]
