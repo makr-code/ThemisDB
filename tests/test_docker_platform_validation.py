@@ -599,7 +599,7 @@ docker() {
         preflight = next(step for step in steps if step.get("id") == "docker-source-preflight")
         self.assertEqual(
             preflight["if"],
-            "${{ steps.version.outputs.source_is_tag == 'true' || github.ref_type == 'tag' || inputs.tag_name != '' || github.event_name == 'release' }}",
+            "${{ steps.version.outputs.source_is_tag == 'true' || github.ref_type == 'tag' || inputs.tag_name != '' || github.event_name == 'release' || inputs.overwrite_dockerhub_image }}",
         )
         self.assertEqual(
             preflight["env"]["OVERRIDE_SOURCE_PREFLIGHT"],
@@ -652,23 +652,25 @@ docker() {
         condition = condition.replace("github.ref_type", '"$REF_TYPE"')
         condition = condition.replace("inputs.tag_name", '"$TAG_NAME"')
         condition = condition.replace("github.event_name", '"$EVENT_NAME"')
+        condition = condition.replace("inputs.overwrite_dockerhub_image", '"$OVERWRITE" == "true"')
         for channel in ("stable", "alpha", "beta", "rc", "nightly"):
             tag = "v2.4.0" if channel == "stable" else f"v2.4.0-{channel}"
-            for ref_type, tag_name, event, source_is_tag, expected in (
-                ("branch", tag, "workflow_dispatch", "false", True),
-                ("tag", "", "workflow_dispatch", "true", True),
-                ("branch", "", "release", "true", True),
-                ("branch", "", "workflow_dispatch", "true", True),
-                ("branch", "", "workflow_call", "true", True),
-                ("branch", "", "workflow_dispatch", "false", False),
-                ("branch", "", "workflow_call", "false", False),
+            for ref_type, tag_name, event, source_is_tag, overwrite, expected in (
+                ("branch", tag, "workflow_dispatch", "false", "false", True),
+                ("tag", "", "workflow_dispatch", "true", "false", True),
+                ("branch", "", "release", "true", "false", True),
+                ("branch", "", "workflow_dispatch", "true", "false", True),
+                ("branch", "", "workflow_call", "true", "false", True),
+                ("branch", "", "workflow_dispatch", "false", "true", True),
+                ("branch", "", "workflow_dispatch", "false", "false", False),
+                ("branch", "", "workflow_call", "false", "false", False),
             ):
                 with self.subTest(channel=channel, ref_type=ref_type, tag=tag_name,
-                                  event=event, source_is_tag=source_is_tag):
+                                  event=event, source_is_tag=source_is_tag, overwrite=overwrite):
                     result = subprocess.run(
                         ["bash", "-c", f"[[ {condition} ]]"],
                         env={**os.environ, "REF_TYPE": ref_type, "TAG_NAME": tag_name,
-                             "EVENT_NAME": event, "SOURCE_IS_TAG": source_is_tag},
+                             "EVENT_NAME": event, "SOURCE_IS_TAG": source_is_tag, "OVERWRITE": overwrite},
                         capture_output=True, text=True,
                     )
                     self.assertEqual(result.returncode, 0 if expected else 1, result.stderr)

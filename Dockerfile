@@ -124,6 +124,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # LLM builds require the submodule initialized at the gitlink before building.
 # The filtered context lacks Git metadata, so CMake can validate only its API.
 # Copying the context also permits LLM-off builds without the submodule.
+COPY VERSION RELEASE_TYPE ./
 COPY . ./
 COPY --from=deps /build/vcpkg.json ./vcpkg.json
 COPY --from=deps /tmp/triplet.txt /tmp/triplet.txt

@@ -32,7 +32,6 @@ concurrency:
   # Issue markers are repository-wide, including for manual runs on other refs.
   group: ci-maintenance-build-issues
   cancel-in-progress: false
-  queue: max
 
 jobs:
   run-summary:

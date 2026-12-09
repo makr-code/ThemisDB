@@ -313,6 +313,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Initialize pinned llama.cpp submodule
+        run: git submodule update --init --depth 1 -- llama.cpp
       - name: Restore PR corpus cache
         uses: actions/cache/restore@v5
         with:
