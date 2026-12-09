@@ -18,6 +18,59 @@ ROOT = Path(__file__).resolve().parents[1]
     "CMake, CTest and Ninja are required",
 )
 class CMakeRegistrationContracts(unittest.TestCase):
+    def test_modular_query_lora_static_link_order(self):
+        modular = (ROOT / "cmake" / "ModularBuild.cmake").read_text(encoding="utf-8")
+        query_link = modular[
+            modular.index("        # Query LoRA functions reference"):
+            modular.index("        # LLM and sharding reference")
+        ]
+        with tempfile.TemporaryDirectory(prefix="themis-query-lora-link-") as directory:
+            source = Path(directory) / "src"
+            source.mkdir()
+            (source / "query.cpp").write_text(
+                "int lora(); int query() { return lora(); }\n", encoding="utf-8"
+            )
+            (source / "helper.cpp").write_text(
+                "int helper() { return 42; }\n", encoding="utf-8"
+            )
+            (source / "lora.cpp").write_text(
+                "int helper(); int lora() { return helper(); }\n", encoding="utf-8"
+            )
+            (source / "main.cpp").write_text(
+                "int query(); int main() { return query() != 42; }\n", encoding="utf-8"
+            )
+            (source / "CMakeLists.txt").write_text(
+                """cmake_minimum_required(VERSION 3.20)
+project(QueryLoraLink LANGUAGES CXX)
+add_library(themis_query STATIC query.cpp helper.cpp)
+if(SPLIT_LLM)
+    add_library(themis_llm STATIC helper.cpp)
+    add_library(themis_llm_ext STATIC lora.cpp)
+    target_link_libraries(themis_llm_ext PRIVATE themis_llm themis_query)
+else()
+    add_library(themis_llm STATIC lora.cpp)
+endif()
+target_link_libraries(themis_llm PRIVATE themis_query)
+""" + query_link + """
+add_executable(link_check main.cpp)
+target_link_libraries(link_check PRIVATE themis_llm themis_query)
+""",
+                encoding="utf-8",
+            )
+            for split in (False, True):
+                with self.subTest(split_llm=split):
+                    build = Path(directory) / f"build-{split}"
+                    subprocess.run(
+                        ["cmake", "-S", str(source), "-B", str(build), "-G", "Ninja",
+                         f"-DSPLIT_LLM={'ON' if split else 'OFF'}"],
+                        text=True, capture_output=True, check=True,
+                    )
+                    subprocess.run(
+                        ["cmake", "--build", str(build)],
+                        text=True, capture_output=True, check=True,
+                    )
+                    subprocess.run([str(build / "link_check")], check=True)
+
     def test_optional_openmp_dependency_is_quiet_when_unavailable(self):
         dependencies = (ROOT / "cmake" / "Dependencies.cmake").read_text(encoding="utf-8")
 
