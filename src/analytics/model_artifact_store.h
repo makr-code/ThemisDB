@@ -178,6 +178,33 @@ public:
         StorageError
     };
 
+    /** @brief Outcome of acquiring or renewing a serving lease for an exact artifact version. */
+    enum class ServingLeaseStatus {
+        Acquired,
+        Renewed,
+        Expired,
+        Released,
+        NotFound,
+        Tombstoned,
+        InvalidInput,
+        Corrupt,
+        StorageError
+    };
+
+    /** @brief Outcome of a fail-closed physical purge request. */
+    enum class PurgeStatus {
+        Purged,
+        AlreadyPurged,
+        NotFound,
+        NotTombstoned,
+        RetentionBlocked,
+        AliasReferenced,
+        ServingLeaseReferenced,
+        InvalidInput,
+        Corrupt,
+        StorageError
+    };
+
     /** @brief Outcomes when creating an initially Queued training-run record. */
     enum class TrainingRunCreateStatus {
         Created,
@@ -362,6 +389,45 @@ public:
     [[nodiscard]] AliasRemoveStatus removeAlias(
         const ModelArtifactAliasIdentity& identity,
         std::string_view expected_version);
+
+    /**
+     * @brief Acquires or renews a bounded serving lease for an exact active artifact.
+     * @param identity Tenant, artifact kind, model and version.
+     * @param lease_id Non-empty opaque lease identifier supplied by the serving host.
+     * @param ttl_ms Positive lease lifetime in milliseconds.
+     * @return Acquired/Renewed while the target is active, or explicit not-found,
+     *         tombstone, validation, corruption or storage status.
+     * @note Leases are durable BaseEntities and expire at a stored wall-clock deadline.
+     *       Expired leases are cleaned by purge/reconciliation; they do not block purge.
+     */
+    [[nodiscard]] ServingLeaseStatus acquireServingLease(
+        const ModelArtifactIdentity& identity,
+        std::string_view lease_id,
+        int64_t ttl_ms);
+
+    /**
+     * @brief Releases an exact serving lease.
+     * @param identity Tenant, artifact kind, model and version.
+     * @param lease_id Existing opaque lease identifier.
+     * @return Released, NotFound, or an explicit validation/corruption/storage status.
+     */
+    [[nodiscard]] ServingLeaseStatus releaseServingLease(
+        const ModelArtifactIdentity& identity,
+        std::string_view lease_id);
+
+    /**
+     * @brief Physically deletes a tombstoned artifact only after retention and all
+     *        alias/serving-reference gates pass.
+     * @param identity Tenant, artifact kind, model and version.
+     * @param policy Positive finite or indefinite retention policy.
+     * @return Purged on success or an explicit fail-closed status.
+     * @note This operation is destructive and does not use an external blob provider.
+     *       It is the production purge primitive for BaseEntity payloads stored locally
+     *       in RocksDB. It must only be called by an authorized retention operator.
+     */
+    [[nodiscard]] PurgeStatus purge(
+        const ModelArtifactIdentity& identity,
+        const ModelArtifactRetentionPolicy& policy = {});
 
     /**
      * @brief Resolves an alias to verified bytes from one consistent RocksDB snapshot.

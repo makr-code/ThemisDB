@@ -31,6 +31,23 @@ serving. `prepareAdapterArtifacts()` remains explicitly fail-closed with respect
 to artifact admission and authority; it may leave an earlier CAS blob stored when
 a later write fails.
 
+## Execution update (2026-12-09 — fail-closed runtime loading)
+
+`LoRAOrchestrator::loadAdapter()` no longer creates a synthetic loaded adapter
+for an unknown ID or sets `is_loaded` before runtime registration succeeds. A
+known adapter is loaded only through the configured registrar and the stored
+`artifact.gguf_path`; missing metadata, missing regular files, registrar
+failures and registrar exceptions produce a Failed loading job and leave the
+adapter unloaded.
+
+This closes a local false-success path in the Serving stage. It does not
+establish tenant authorization, Raft distribution, committed membership,
+cross-shard blob authority or runtime binding to a specific base-model
+instance. The complete focused
+`test_lora_training_snapshot_provenance_LlmFocusedTests` CTest passed
+(1/1, 40.56 seconds), including the new unknown-ID, missing-GGUF and successful
+registrar loading regressions.
+
 ## Execution update (2026-12-08 — manifest group identity check)
 
 The manifest state machine exposes its pinned group ID as a non-owning

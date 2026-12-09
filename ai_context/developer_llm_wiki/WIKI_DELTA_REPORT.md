@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-08"
+Last Updated: "2026-12-09"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,14 +14,14 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Delta Report
 
-Datum: 2026-12-08
+Datum: 2026-12-09
 Status: Active
 
 ## Summary
 
 - Added: 0
 - Removed: 0
-- Changed: 0
+- Changed: 6
 
 ## Added
 
@@ -33,4 +33,9 @@ Status: Active
 
 ## Changed
 
-- none
+- ai_context/developer_llm_wiki/ANALYTICS.md
+- include/analytics/model_serving.h
+- include/llm/lora_framework/lora_orchestrator.h
+- src/analytics/FUTURE_ENHANCEMENTS.md
+- src/analytics/ROADMAP.md
+- src/transaction/ROADMAP.md

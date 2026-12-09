@@ -1774,7 +1774,23 @@ bool LoRAOrchestrator::deleteVersion(const std::string& adapter_id, const std::s
  * @return True when the operation succeeds.
  * @details Calls: lock(), find(), end().
  */
-bool LoRAOrchestrator::unloadAdapter(const std::string& adapter_id, bool /*force*/) {
+bool LoRAOrchestrator::unloadAdapter(const std::string& adapter_id, bool force) {
+    std::shared_ptr<MultiLoRAManager> manager;
+    {
+        std::shared_lock<std::shared_mutex> lock(impl_->state_mutex);
+        const auto it = impl_->adapters.find(adapter_id);
+        if (it == impl_->adapters.end()) {
+            return false;
+        }
+        manager = impl_->lora_manager;
+    }
+
+    if (manager && manager->getLoRAInfo(adapter_id)) {
+        if (!manager->unloadLoRA(adapter_id, force)) {
+            return false;
+        }
+    }
+
     std::unique_lock<std::shared_mutex> lock(impl_->state_mutex);
     auto it = impl_->adapters.find(adapter_id);
     if (it == impl_->adapters.end()) {

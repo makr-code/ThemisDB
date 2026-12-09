@@ -91,6 +91,12 @@ Exact model backend not verifiable from final document text alone.
 - Model identity: `(authenticated tenant, artifact kind, opaque ID, immutable version)`; dataset identity includes collection and authoritative snapshot/revision.
 - State transitions: staged payload -> verified/published; training-run states change only through permitted transitions; deletion tombstones first and purges only after retention and references drain. The current internal run-record slice uses `training::JobStatus` and CAS transitions (`Queued -> Running|Cancelled`, `Running -> Completed|Failed|Cancelled`); terminal states do not transition.
 - The internal retention gate defaults to indefinite retention; finite positive durations assess the first recorded tombstone time only. Missing timestamps and clocks behind that time fail closed. Elapsed retention is not a purge authorization, including because clock trust, other aliases, and serving leases are not established. Conditional alias removal is available internally, not as an HTTP management operation.
+- Physical purge is implemented only for tombstoned, retention-elapsed,
+  alias-free and live-lease-free BaseEntity artifacts in the local RocksDB
+  store. Durable serving leases have positive TTLs and expired records are
+  deleted atomically with the artifact. The in-process serving registry exposes
+  retirement and active-inference counts. Staged blob recovery and external
+  serving-lease coordination remain open.
 - Dataset revision authority is not currently provided by Analytics or its connected dataset owner. The additive MVCC-v2 identity primitive is not a provider: it records per-key versions, while training snapshot reads still use the legacy namespace and ordinary write paths do not establish complete collection history. The 2PC commit-version ADR is confirmed, but its implementation and history-completeness gates are not complete. Until collection-level completeness, authorization binding and durability are established, an internal opaque revision remains unverified and HTTP run creation stays unwired. See the [storage roadmap](../storage/ROADMAP.md#in-progress) and [commit-version ADR](../../audit/ADR_2PC_MVCC_COMMIT_VERSION.md).
 - Create retries with the same idempotency key and canonical request digest return the original result; the same key with changed content conflicts.
 - Verify tenant namespace, encryption, production wiring, backend availability and cleanup before reusing `BlobStorageManager`; never use client-controlled filesystem paths as storage IDs.
@@ -98,6 +104,7 @@ Exact model backend not verifiable from final document text alone.
 
 ### Test Strategy
 - Unit tests for key isolation, schema validation, immutable versions, state transitions, idempotency, status/error mapping and pagination. The internal training-run slice has source tests for allowed/denied transitions, stale-status CAS, tenant isolation, BaseEntity representation, restart and bounded listing; CTest execution remains pending.
+- On 2026-12-09, direct isolated execution passed 28/28 model-artifact-store GTests and 1/1 each for authenticated HTTP alias ingress and authenticated training-run listing. This does not establish CTest-wrapper coverage, HTTP run creation, dataset revision authority, serving lease drain or physical purge.
 - Persistence tests must deserialize each stored artifact through `BaseEntity` and verify identity, schema, binary-payload round-trip and corruption rejection; this does not replace restart/recovery tests.
 - Integration tests with real RocksDB restart and configured blob backend, including crashes before/after blob write and metadata publish, corrupt/missing payloads, retry, tombstone and purge.
 - HTTP ingress tests for authorization, tenant isolation, payload limits, promotion and deletion; AQL tests for read-only pinned inference, collection access and model-schema mismatch.

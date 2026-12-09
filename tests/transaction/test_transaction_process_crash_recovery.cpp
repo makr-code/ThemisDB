@@ -1714,6 +1714,45 @@ TEST(TransactionProcessCrashRecovery,
 }
 
 TEST(TransactionProcessCrashRecovery,
+     HelperWalRecoversOverlappingOperationsInGlobalReverseOrder) {
+    CrashDirectory directory("local_helper_wal_global_reverse");
+    const auto db_path = std::filesystem::path(directory.path) / "db";
+    const auto wal_path =
+        std::filesystem::path(directory.path) / "helper.wal";
+
+    themis::RocksDBWrapper::Config config;
+    config.db_path = db_path.string();
+    config.enable_wal = true;
+    themis::RocksDBWrapper db(config);
+    ASSERT_TRUE(db.open());
+    ASSERT_TRUE(db.put("shared-key", std::string("final-value")));
+
+    {
+        CrashRecoveryManager writer(wal_path.string(), false);
+        ASSERT_TRUE(writer.logBegin(
+            62006, themis::IsolationLevel::READ_COMMITTED));
+        ASSERT_TRUE(writer.logOperation(
+            62006, "put", "shared-key", "base-value", "middle-value"));
+        ASSERT_TRUE(writer.logBegin(
+            62007, themis::IsolationLevel::READ_COMMITTED));
+        ASSERT_TRUE(writer.logOperation(
+            62007, "put", "shared-key", "middle-value", "final-value"));
+    }
+
+    ASSERT_TRUE(db.put("shared-key", std::string("final-value")));
+    CrashRecoveryManager recovery(wal_path.string(), false);
+    const auto result = recovery.recover(db);
+    EXPECT_TRUE(result.success) << result.message;
+    EXPECT_EQ(result.in_flight_found, 2u);
+    EXPECT_EQ(result.operations_undone, 2u);
+    EXPECT_EQ(result.rolled_back, 2u);
+
+    const auto restored = db.get("shared-key");
+    ASSERT_TRUE(restored.has_value());
+    EXPECT_EQ(std::string(restored->begin(), restored->end()), "base-value");
+}
+
+TEST(TransactionProcessCrashRecovery,
      HelperWalPruneDropsCompletedIncarnationBeforeReusedId) {
     CrashDirectory directory("local_helper_wal_prune_reuse");
     const auto wal_path =

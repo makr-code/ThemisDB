@@ -69,7 +69,13 @@ outside the current artifact-lifecycle scope.
 The store can persist tenant-scoped training-run metadata and validate status
 transitions. Its run ID is a tenant-scoped idempotency key: matching collection
 and revision retries return `Unchanged`, while different references conflict.
-This internal behavior has focused source tests but has not yet been executed.
+On 2026-12-09, the isolated Windows focused executable for
+`module_analytics_test_model_artifact_store_focused` passed 28/28 GTests,
+including retention, tombstone, alias, training-run idempotency and restart
+coverage. The live HTTP integration executable passed the authenticated
+alias and training-run-listing cases individually (1/1 each). HTTP run
+creation remains unwired because no authoritative dataset revision provider
+exists.
 The authenticated endpoint currently lists runs read-only;
 returned dataset revision references are explicitly unverified, and HTTP run
 creation remains unwired. No authoritative collection-wide dataset revision
@@ -83,9 +89,12 @@ Tombstoning retains payload bytes and records its first available wall-clock
 time. Internal retention assessment defaults to indefinite retention; finite
 durations do not pass for undated tombstones or a clock behind the tombstone.
 Conditional alias removal is internal and does not prove all references have
-drained. Physical purge, shared serving leases, staged blob-provider recovery,
-and automatic loading into the in-memory serving engine remain open. Do not
-interpret elapsed retention as permission to delete or as recovery evidence.
+drained. Source now provides durable serving leases, alias snapshot checks,
+retention-gated physical purge for BaseEntity payloads, and in-process serving
+retirement plus active-inference counts. These paths await focused rebuild and
+runtime execution. Shared cross-process serving leases, staged blob-provider
+recovery, and automatic loading into the in-memory serving engine remain open.
+Do not interpret elapsed retention as permission to delete or as recovery evidence.
 
 ## Focused validation
 

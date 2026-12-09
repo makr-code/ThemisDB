@@ -165,6 +165,17 @@ TEST(ModelServingEngine, UnregisterReturnsFalseIfNotFound) {
     EXPECT_FALSE(engine.unregisterModel("no-such", "v1"));
 }
 
+TEST(ModelServingEngine, RetireModelBlocksNewInferenceAndReportsDrain) {
+    ModelServingEngine engine;
+    engine.registerModel("m", "v1", trainClassifier());
+    EXPECT_TRUE(engine.retireModel("m", "v1"));
+    EXPECT_EQ(engine.activeInferenceCount("m", "v1"), 0u);
+    EXPECT_FALSE(engine.isRegistered("m", "v1"));
+    EXPECT_THROW(
+        engine.predict("m", "v1", makeBinaryData(1).front()),
+        std::out_of_range);
+}
+
 TEST(ModelServingEngine, RegisterEmptyNameThrows) {
     ModelServingEngine engine;
     EXPECT_THROW(engine.registerModel("", "v1", trainClassifier()),

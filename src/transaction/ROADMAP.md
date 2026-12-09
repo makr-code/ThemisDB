@@ -626,8 +626,11 @@ proven host composition and durable audit recovery.
   fault injection or power-loss durability.
   On 2026-12-09 source review hardened active/terminal transaction lifecycle
   checks, pruning of completed incarnations before ID reuse, and the corruption
-  test for a complete newline-terminated malformed JSON line. These source
-  changes are not build- or runtime-verified because CMake Tools again
+  test for a complete newline-terminated malformed JSON line. Recovery now
+  excludes operations from earlier incarnations before undoing the latest
+  in-flight BEGIN. These source
+  changes and a real-RocksDB overlapping-operation reverse test are not build-
+  or runtime-verified because CMake Tools again
   returned code -1 with empty output and CTest reported a build failure.
   Keep this P0 open: actual unreadable-file/read-error evidence, arbitrary
   corruption detection beyond parse/schema/truncation failures,

@@ -1732,6 +1732,41 @@ TEST_F(SnapshotPinWriteFailureTest, LoadAdapterRegistersStoredGgufAndMarksLoaded
     EXPECT_TRUE(orchestrator.isLoaded("registered"));
 }
 
+TEST_F(SnapshotPinWriteFailureTest, UnloadAdapterClearsRuntimeAndRegistryState) {
+    const auto root = uniqueTempDir("unload_registered");
+    const auto gguf = root / "adapter.gguf";
+    {
+        std::ofstream out(gguf, std::ios::binary);
+        out.write("GGUF", 4);
+    }
+
+    LoRAOrchestrator::Config config;
+    config.use_multi_lora_manager = false;
+    LoRAOrchestrator orchestrator(config);
+    ASSERT_FALSE(orchestrator.createVersion("registered", "v1").empty());
+    AdapterMetadata metadata;
+    metadata.adapter_id = "registered";
+    metadata.version = "v1";
+    metadata.custom_metadata = {
+        {"artifact", {{"gguf_path", gguf.string()}}}};
+    ASSERT_TRUE(orchestrator.updateMetadata("registered", metadata));
+    orchestrator.setAdapterRegistrar(
+        [](const std::string&, const std::string&, const json&, std::string&) {
+            return true;
+        });
+
+    const auto id = orchestrator.loadAdapter("registered", false);
+    ASSERT_FALSE(id.empty());
+    EXPECT_EQ(orchestrator.waitForJob(id, 1).status,
+              LoRAOrchestrator::JobStatus::Completed);
+    EXPECT_TRUE(orchestrator.isLoaded("registered"));
+    orchestrator.setMultiLoRAManager(
+        std::make_shared<MultiLoRAManager>(MultiLoRAManager::Config{}));
+    EXPECT_TRUE(orchestrator.unloadAdapter("registered", false));
+    EXPECT_FALSE(orchestrator.isLoaded("registered"));
+    EXPECT_FALSE(orchestrator.unloadAdapter("missing", false));
+}
+
 TEST_F(SnapshotPinWriteFailureTest, UpdateRejectsWarmStartAndRequiresRealBackend) {
     LoRAOrchestrator::Config config;
     config.use_multi_lora_manager = false;

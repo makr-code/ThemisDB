@@ -625,10 +625,18 @@ CrashRecoveryManager::recover(RocksDBWrapper& db) {
     for (auto txn_id : in_flight) {
         transaction_recovered[txn_id] = true;
     }
-    for (const auto& entry : scan.entries) {
+    std::unordered_map<uint64_t, size_t> latest_begin_index;
+    for (size_t index = 0; index < scan.entries.size(); ++index) {
+        const auto& entry = scan.entries[index];
+        if (entry.type == EntryType::BEGIN &&
+            in_flight.count(entry.txn_id) != 0) {
+            latest_begin_index[entry.txn_id] = index;
+        }
+    }
+    for (size_t index = 0; index < scan.entries.size(); ++index) {
+        const auto& entry = scan.entries[index];
         switch (entry.type) {
             case EntryType::CHECKPOINT:
-                ordered_ops.clear();
                 break;
             case EntryType::COMMIT:
                 [[fallthrough]];
@@ -638,7 +646,10 @@ CrashRecoveryManager::recover(RocksDBWrapper& db) {
                 break;
             case EntryType::OPERATION:
                 if (in_flight.count(entry.txn_id) != 0) {
-                    ordered_ops.emplace_back(entry.txn_id, entry.operation);
+                    const auto begin = latest_begin_index.find(entry.txn_id);
+                    if (begin != latest_begin_index.end() && index > begin->second) {
+                        ordered_ops.emplace_back(entry.txn_id, entry.operation);
+                    }
                 }
                 break;
         }

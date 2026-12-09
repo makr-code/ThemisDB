@@ -52,6 +52,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
@@ -157,6 +158,27 @@ public:
      */
     bool unregisterModel(const std::string& name,
                          const std::string& version);
+
+    /**
+     * @brief Marks a model entry as retiring and rejects new inference leases.
+     * @param name Exact registered model name.
+     * @param version Exact registered immutable version.
+     * @return true only if the entry exists and has zero active inference calls.
+     * @note A false return means at least one inference remains active or the entry
+     *       is absent. Callers must retry retirement after activeInferenceCount reaches
+     *       zero; this method never waits indefinitely.
+     */
+    [[nodiscard]] bool retireModel(
+        const std::string& name,
+        const std::string& version);
+
+    /**
+     * @brief Reports the current number of active in-process inference calls.
+     * @return Number of calls holding an entry reference, or 0 for an absent entry.
+     */
+    [[nodiscard]] std::uint64_t activeInferenceCount(
+        const std::string& name,
+        const std::string& version) const noexcept;
 
 
     /**

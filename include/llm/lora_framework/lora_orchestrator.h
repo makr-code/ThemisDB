@@ -507,7 +507,16 @@ public:
      */
     bool deleteVersion(const std::string& adapter_id, const std::string& version);
     
-    bool unloadAdapter(const std::string& adapter_id, bool force = false);
+    /**
+     * @brief Unload an adapter from the registry and configured runtime manager.
+     * @param adapter_id Registered adapter identifier.
+     * @param force Permit forced removal of a runtime-pinned adapter.
+     * @return false for unknown adapters or runtime unload rejection; true only
+     *         after the runtime slot (when present) and registry state are cleared.
+     * @note Loading or unloading active in-flight context bindings is externally
+     *       serialized. This method does not detach native inference contexts.
+     */
+    [[nodiscard]] bool unloadAdapter(const std::string& adapter_id, bool force = false);
     
     // ═══════════════════════════════════════════════════════════
     // Orchestration & Job Management

@@ -24,6 +24,8 @@ constexpr std::string_view kArtifactCollection = "_ml_model_artifacts:";
 constexpr std::string_view kArtifactEntityType = "ML_MODEL_ARTIFACT";
 constexpr std::string_view kAliasCollection = "_ml_model_artifact_aliases:";
 constexpr std::string_view kAliasEntityType = "ML_MODEL_ARTIFACT_ALIAS";
+constexpr std::string_view kLeaseCollection = "_ml_model_artifact_leases:";
+constexpr std::string_view kLeaseEntityType = "ML_MODEL_ARTIFACT_LEASE";
 constexpr std::string_view kTrainingRunCollection = "_ml_training_runs:";
 constexpr std::string_view kTrainingRunEntityType = "ML_TRAINING_RUN";
 constexpr uint64_t kMaxIdentifierBytes = 1024;
@@ -232,6 +234,72 @@ std::vector<uint8_t> encodeArtifact(
     const themis::BaseEntity entity(key, fields);
     return entity.serialize();
 }
+
+    std::string makeServingLeaseKey(
+        const ModelArtifactIdentity& identity,
+        std::string_view lease_id) {
+        std::string key(kLeaseCollection);
+        key += encodeKeyComponent(identity.tenant_id);
+        key.push_back('/');
+        key += encodeKeyComponent(identity.artifact_kind);
+        key.push_back('/');
+        key += encodeKeyComponent(identity.model_id);
+        key.push_back('/');
+        key += encodeKeyComponent(identity.version);
+        key.push_back('/');
+        key += encodeKeyComponent(lease_id);
+        return key;
+    }
+
+    std::vector<uint8_t> encodeServingLease(
+        std::string_view key,
+        const ModelArtifactIdentity& identity,
+        std::string_view lease_id,
+        int64_t expires_at_unix_ms) {
+        const themis::BaseEntity::FieldMap fields{
+            {"_type", std::string(kLeaseEntityType)},
+            {"schema_version", kEntitySchemaVersion},
+            {"tenant_id", identity.tenant_id},
+            {"artifact_kind", identity.artifact_kind},
+            {"model_id", identity.model_id},
+            {"version", identity.version},
+            {"lease_id", std::string(lease_id)},
+            {"expires_at_unix_ms", expires_at_unix_ms}
+        };
+        const themis::BaseEntity entity(key, fields);
+        return entity.serialize();
+    }
+
+    std::optional<int64_t> decodeServingLease(
+        std::string_view key,
+        std::vector<uint8_t> bytes,
+        const ModelArtifactIdentity& expected_identity,
+        std::string_view expected_lease_id) {
+        try {
+            const themis::BaseEntity entity(key, std::move(bytes));
+            const auto entity_type = readEntityField<std::string>(entity, "_type");
+            const auto schema_version = readEntityField<int64_t>(entity, "schema_version");
+            const auto tenant = readEntityField<std::string>(entity, "tenant_id");
+            const auto kind = readEntityField<std::string>(entity, "artifact_kind");
+            const auto model = readEntityField<std::string>(entity, "model_id");
+            const auto version = readEntityField<std::string>(entity, "version");
+            const auto lease_id = readEntityField<std::string>(entity, "lease_id");
+            const auto expires = readEntityField<int64_t>(entity, "expires_at_unix_ms");
+            if (!entity_type || std::string_view(*entity_type) != kLeaseEntityType ||
+                !schema_version || *schema_version != kEntitySchemaVersion ||
+                !tenant || *tenant != expected_identity.tenant_id ||
+                !kind || *kind != expected_identity.artifact_kind ||
+                !model || *model != expected_identity.model_id ||
+                !version || *version != expected_identity.version ||
+                !lease_id || *lease_id != expected_lease_id ||
+                !expires || *expires <= 0 || entity.hasField("payload")) {
+                return std::nullopt;
+            }
+            return expires;
+        } catch (const std::runtime_error&) {
+            return std::nullopt;
+        }
+    }
 
 std::vector<uint8_t> encodeAlias(
     std::string_view key,
@@ -920,6 +988,290 @@ ModelArtifactStore::AliasRemoveStatus ModelArtifactStore::removeAlias(
         return AliasRemoveStatus::StorageError;
     }
     return AliasRemoveStatus::Removed;
+}
+
+ModelArtifactStore::ServingLeaseStatus ModelArtifactStore::acquireServingLease(
+    const ModelArtifactIdentity& identity,
+    std::string_view lease_id,
+    int64_t ttl_ms) {
+    if (!validIdentity(identity) || !validIdentifier(lease_id) ||
+        ttl_ms <= 0) {
+        return ServingLeaseStatus::InvalidInput;
+    }
+    if (!storage_ || !storage_->isOpen()) {
+        return ServingLeaseStatus::StorageError;
+    }
+
+    const auto artifact_key = artifactKey(identity);
+    const auto lease_key = makeServingLeaseKey(identity, lease_id);
+    auto transaction = storage_->beginDurableTransaction(
+        themis::RocksDBWrapper::TransactionIsolationLevel::Snapshot);
+    if (!transaction || !transaction->isActive() ||
+        !transaction->getForUpdate(artifact_key) ||
+        !transaction->getForUpdate(lease_key)) {
+        if (transaction) transaction->rollback();
+        return ServingLeaseStatus::StorageError;
+    }
+
+    auto artifact_read = transaction->getChecked(artifact_key);
+    if (!artifact_read) {
+        transaction->rollback();
+        return ServingLeaseStatus::StorageError;
+    }
+    if (!*artifact_read) {
+        transaction->rollback();
+        return ServingLeaseStatus::NotFound;
+    }
+    const auto artifact = decodeArtifact(
+        artifact_key, std::move(**artifact_read), identity, false);
+    if (!artifact) {
+        transaction->rollback();
+        return ServingLeaseStatus::Corrupt;
+    }
+    if (artifact->metadata.state != ArtifactState::Active) {
+        transaction->rollback();
+        return ServingLeaseStatus::Tombstoned;
+    }
+
+    const auto now = currentUnixMillis();
+    if (now <= 0) {
+        transaction->rollback();
+        return ServingLeaseStatus::StorageError;
+    }
+    if (ttl_ms > std::numeric_limits<int64_t>::max() - now) {
+        transaction->rollback();
+        return ServingLeaseStatus::InvalidInput;
+    }
+
+    auto lease_read = transaction->getChecked(lease_key);
+    if (!lease_read) {
+        transaction->rollback();
+        return ServingLeaseStatus::StorageError;
+    }
+    ServingLeaseStatus status = ServingLeaseStatus::Acquired;
+    if (*lease_read) {
+        const auto expires = decodeServingLease(
+            lease_key, std::move(**lease_read), identity, lease_id);
+        if (!expires) {
+            transaction->rollback();
+            return ServingLeaseStatus::Corrupt;
+        }
+        status = *expires <= now
+            ? ServingLeaseStatus::Acquired
+            : ServingLeaseStatus::Renewed;
+    }
+
+    const auto expires_at = now + ttl_ms;
+    const auto entity_bytes = encodeServingLease(
+        lease_key, identity, lease_id, expires_at);
+    if (!transaction->put(lease_key, entity_bytes) || !transaction->commit()) {
+        transaction->rollback();
+        return ServingLeaseStatus::StorageError;
+    }
+    return status;
+}
+
+ModelArtifactStore::ServingLeaseStatus ModelArtifactStore::releaseServingLease(
+    const ModelArtifactIdentity& identity,
+    std::string_view lease_id) {
+    if (!validIdentity(identity) || !validIdentifier(lease_id)) {
+        return ServingLeaseStatus::InvalidInput;
+    }
+    if (!storage_ || !storage_->isOpen()) {
+        return ServingLeaseStatus::StorageError;
+    }
+
+    const auto lease_key = makeServingLeaseKey(identity, lease_id);
+    auto transaction = storage_->beginDurableTransaction(
+        themis::RocksDBWrapper::TransactionIsolationLevel::Snapshot);
+    if (!transaction || !transaction->isActive() ||
+        !transaction->getForUpdate(lease_key)) {
+        if (transaction) transaction->rollback();
+        return ServingLeaseStatus::StorageError;
+    }
+    auto lease_read = transaction->getChecked(lease_key);
+    if (!lease_read) {
+        transaction->rollback();
+        return ServingLeaseStatus::StorageError;
+    }
+    if (!*lease_read) {
+        transaction->rollback();
+        return ServingLeaseStatus::NotFound;
+    }
+    if (!decodeServingLease(
+            lease_key, std::move(**lease_read), identity, lease_id)) {
+        transaction->rollback();
+        return ServingLeaseStatus::Corrupt;
+    }
+    if (!transaction->del(lease_key) || !transaction->commit()) {
+        transaction->rollback();
+        return ServingLeaseStatus::StorageError;
+    }
+    return ServingLeaseStatus::Released;
+}
+
+ModelArtifactStore::PurgeStatus ModelArtifactStore::purge(
+    const ModelArtifactIdentity& identity,
+    const ModelArtifactRetentionPolicy& policy) {
+    if (!validIdentity(identity)) {
+        return PurgeStatus::InvalidInput;
+    }
+    if (!storage_ || !storage_->isOpen()) {
+        return PurgeStatus::StorageError;
+    }
+
+    const auto retention = assessRetention(identity, policy);
+    switch (retention) {
+        case RetentionStatus::Elapsed:
+            break;
+        case RetentionStatus::Retained:
+        case RetentionStatus::UnknownTombstoneTime:
+            return PurgeStatus::RetentionBlocked;
+        case RetentionStatus::NotTombstoned:
+            return PurgeStatus::NotTombstoned;
+        case RetentionStatus::NotFound:
+            return PurgeStatus::NotFound;
+        case RetentionStatus::InvalidInput:
+            return PurgeStatus::InvalidInput;
+        case RetentionStatus::Corrupt:
+            return PurgeStatus::Corrupt;
+        case RetentionStatus::StorageError:
+            return PurgeStatus::StorageError;
+    }
+
+    const auto now = currentUnixMillis();
+    if (now <= 0) {
+        return PurgeStatus::RetentionBlocked;
+    }
+
+    // No alias may still point at this exact target version.
+    auto alias_snapshot = storage_->createSnapshot();
+    if (!alias_snapshot) {
+        return PurgeStatus::StorageError;
+    }
+    auto alias_iterator = storage_->newSafeIterator(std::move(alias_snapshot.value()));
+    if (!alias_iterator) {
+        return PurgeStatus::StorageError;
+    }
+    auto aliases = std::move(alias_iterator.value());
+    aliases.Seek(std::string(kAliasCollection));
+    while (aliases.Valid()) {
+        const auto key = aliases.key();
+        if (!startsWith(key, kAliasCollection)) {
+            break;
+        }
+        const std::vector<uint8_t> bytes(aliases.value().begin(), aliases.value().end());
+        try {
+            const themis::BaseEntity entity(key, bytes);
+            const auto tenant = readEntityField<std::string>(entity, "tenant_id");
+            const auto kind = readEntityField<std::string>(entity, "artifact_kind");
+            const auto model = readEntityField<std::string>(entity, "model_id");
+            const auto version = readEntityField<std::string>(entity, "version");
+            if (tenant && kind && model && version &&
+                *tenant == identity.tenant_id &&
+                *kind == identity.artifact_kind &&
+                *model == identity.model_id &&
+                *version == identity.version) {
+                return PurgeStatus::AliasReferenced;
+            }
+        } catch (const std::runtime_error&) {
+            return PurgeStatus::Corrupt;
+        }
+        aliases.Next();
+    }
+    if (!aliases.statusMessage().empty()) {
+        return PurgeStatus::StorageError;
+    }
+
+    // Expired lease records are stale and will be deleted atomically with the payload.
+    // Live lease records block purge.
+    std::vector<std::string> expired_lease_keys;
+    auto lease_snapshot = storage_->createSnapshot();
+    if (!lease_snapshot) {
+        return PurgeStatus::StorageError;
+    }
+    auto lease_iterator = storage_->newSafeIterator(std::move(lease_snapshot.value()));
+    if (!lease_iterator) {
+        return PurgeStatus::StorageError;
+    }
+    auto leases = std::move(lease_iterator.value());
+    leases.Seek(std::string(kLeaseCollection));
+    while (leases.Valid()) {
+        const auto key = leases.key();
+        if (!startsWith(key, kLeaseCollection)) {
+            break;
+        }
+        const std::vector<uint8_t> bytes(leases.value().begin(), leases.value().end());
+        try {
+            const themis::BaseEntity entity(key, bytes);
+            const auto tenant = readEntityField<std::string>(entity, "tenant_id");
+            const auto kind = readEntityField<std::string>(entity, "artifact_kind");
+            const auto model = readEntityField<std::string>(entity, "model_id");
+            const auto version = readEntityField<std::string>(entity, "version");
+            const auto expires = readEntityField<int64_t>(entity, "expires_at_unix_ms");
+            if (!tenant || !kind || !model || !version || !expires) {
+                return PurgeStatus::Corrupt;
+            }
+            if (*tenant == identity.tenant_id &&
+                *kind == identity.artifact_kind &&
+                *model == identity.model_id &&
+                *version == identity.version) {
+                if (*expires > now) {
+                    return PurgeStatus::ServingLeaseReferenced;
+                }
+                expired_lease_keys.push_back(std::string(key));
+            }
+        } catch (const std::runtime_error&) {
+            return PurgeStatus::Corrupt;
+        }
+        leases.Next();
+    }
+    if (!leases.statusMessage().empty()) {
+        return PurgeStatus::StorageError;
+    }
+
+    const auto artifact_key = artifactKey(identity);
+    auto transaction = storage_->beginDurableTransaction(
+        themis::RocksDBWrapper::TransactionIsolationLevel::Snapshot);
+    if (!transaction || !transaction->isActive() ||
+        !transaction->getForUpdate(artifact_key)) {
+        if (transaction) transaction->rollback();
+        return PurgeStatus::StorageError;
+    }
+    auto artifact_read = transaction->getChecked(artifact_key);
+    if (!artifact_read) {
+        transaction->rollback();
+        return PurgeStatus::StorageError;
+    }
+    if (!*artifact_read) {
+        transaction->rollback();
+        return PurgeStatus::NotFound;
+    }
+    const auto artifact = decodeArtifact(
+        artifact_key, std::move(**artifact_read), identity, false);
+    if (!artifact) {
+        transaction->rollback();
+        return PurgeStatus::Corrupt;
+    }
+    if (artifact->metadata.state != ArtifactState::Tombstoned) {
+        transaction->rollback();
+        return PurgeStatus::NotTombstoned;
+    }
+    for (const auto& lease_key : expired_lease_keys) {
+        if (!transaction->getForUpdate(lease_key)) {
+            transaction->rollback();
+            return PurgeStatus::StorageError;
+        }
+        if (!transaction->del(lease_key)) {
+            transaction->rollback();
+            return PurgeStatus::StorageError;
+        }
+    }
+    if (!transaction->del(artifact_key) || !transaction->commit()) {
+        transaction->rollback();
+        return PurgeStatus::StorageError;
+    }
+    return PurgeStatus::Purged;
 }
 
 ModelArtifactStore::AliasReadResult ModelArtifactStore::getAlias(

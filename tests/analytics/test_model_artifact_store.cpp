@@ -715,6 +715,72 @@ TEST_F(ModelArtifactStoreTest, RemovesOnlyExpectedAliasEvenWhenTargetIsTombstone
     EXPECT_EQ(store_->get(id, 1024).status, ModelArtifactStore::ReadStatus::Tombstoned);
 }
 
+TEST_F(ModelArtifactStoreTest, ServingLeasesBlockPurgeAndExpireWithoutBlocking) {
+    using Policy = themisdb::analytics::ModelArtifactRetentionPolicy;
+    const ModelArtifactIdentity id{"tenant-a", "automl", "model", "v1"};
+    ASSERT_EQ(store_->put(id, "payload"), ModelArtifactStore::PutStatus::Stored);
+    ASSERT_EQ(store_->tombstone(id), ModelArtifactStore::TombstoneStatus::Tombstoned);
+
+    const auto key = artifactKey(id);
+    auto entity = themis::BaseEntity::deserialize(
+        key, *db_->get(key));
+    entity.setField("tombstoned_at_unix_ms", int64_t{1});
+    ASSERT_TRUE(db_->put(key, entity.serialize()));
+
+    EXPECT_EQ(store_->acquireServingLease(id, "lease-live", 60 * 1000),
+              ModelArtifactStore::ServingLeaseStatus::Tombstoned);
+
+    ASSERT_EQ(store_->put(
+                  {"tenant-a", "automl", "model", "v2"}, "payload"),
+              ModelArtifactStore::PutStatus::Stored);
+    EXPECT_EQ(store_->acquireServingLease(
+                  {"tenant-a", "automl", "model", "v2"}, "lease-live", 60 * 1000),
+              ModelArtifactStore::ServingLeaseStatus::Acquired);
+    ASSERT_EQ(store_->tombstone({"tenant-a", "automl", "model", "v2"}),
+              ModelArtifactStore::TombstoneStatus::Tombstoned);
+
+    auto v2_key = artifactKey({"tenant-a", "automl", "model", "v2"});
+    auto v2_entity = themis::BaseEntity::deserialize(
+        v2_key, *db_->get(v2_key));
+    v2_entity.setField("tombstoned_at_unix_ms", int64_t{1});
+    ASSERT_TRUE(db_->put(v2_key, v2_entity.serialize()));
+    EXPECT_EQ(store_->purge(
+                  {"tenant-a", "automl", "model", "v2"}, Policy{1}),
+              ModelArtifactStore::PurgeStatus::ServingLeaseReferenced);
+    EXPECT_EQ(store_->releaseServingLease(
+                  {"tenant-a", "automl", "model", "v2"}, "lease-live"),
+              ModelArtifactStore::ServingLeaseStatus::Released);
+    EXPECT_EQ(store_->purge(
+                  {"tenant-a", "automl", "model", "v2"}, Policy{1}),
+              ModelArtifactStore::PurgeStatus::Purged);
+    EXPECT_EQ(store_->get(
+                  {"tenant-a", "automl", "model", "v2"}, 1024).status,
+              ModelArtifactStore::ReadStatus::NotFound);
+}
+
+TEST_F(ModelArtifactStoreTest, PurgeRejectsAliasReferenceAndAllowsAliasFreeArtifact) {
+    using Policy = themisdb::analytics::ModelArtifactRetentionPolicy;
+    const ModelArtifactIdentity id{"tenant-a", "automl", "model", "v1"};
+    const ModelArtifactAliasIdentity alias{
+        "tenant-a", "automl", "model", "production"};
+    ASSERT_EQ(store_->put(id, "payload"), ModelArtifactStore::PutStatus::Stored);
+    ASSERT_EQ(store_->promoteAlias(alias, "v1", std::nullopt),
+              ModelArtifactStore::AliasPromoteStatus::Promoted);
+    ASSERT_EQ(store_->tombstone(id), ModelArtifactStore::TombstoneStatus::Tombstoned);
+
+    const auto key = artifactKey(id);
+    auto entity = themis::BaseEntity::deserialize(key, *db_->get(key));
+    entity.setField("tombstoned_at_unix_ms", int64_t{1});
+    ASSERT_TRUE(db_->put(key, entity.serialize()));
+
+    EXPECT_EQ(store_->purge(id, Policy{1}),
+              ModelArtifactStore::PurgeStatus::AliasReferenced);
+    EXPECT_EQ(store_->removeAlias(alias, "v1"),
+              ModelArtifactStore::AliasRemoveStatus::Removed);
+    EXPECT_EQ(store_->purge(id, Policy{1}),
+              ModelArtifactStore::PurgeStatus::Purged);
+}
+
 TEST_F(ModelArtifactStoreTest, EnforcesPayloadAndReadLimitsAndDetectsCorruption) {
     const ModelArtifactIdentity identity{"tenant-a", "automl", "model", "v1"};
     EXPECT_EQ(store_->put(identity, std::string(1025, 'x')),

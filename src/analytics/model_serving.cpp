@@ -53,6 +53,7 @@
 #include "analytics/model_serving.h"
 
 #include <cctype>
+#include <atomic>
 #include <deque>
 #include <iomanip>
 #include <mutex>
@@ -70,6 +71,8 @@ struct ModelServingEntry {
     AutoMLModel model;
     ModelInfo info;
     ModelHealthMetrics health;
+    std::atomic<uint64_t> active_inference_count{0};
+    std::atomic<bool> retiring{false};
 
     // Latency window - protected by its own mutex so concurrent inference
     // threads can update metrics without needing the global exclusive lock.
@@ -208,7 +211,7 @@ std::shared_ptr<ModelServingEntry> ModelServingEngine::lookupEntryOrThrow_(const
     std::shared_lock lock(impl_->mu);
     const auto key = std::make_pair(name, version);
     auto it               = impl_->registry.find(key);
-    if (it == impl_->registry.end()) {
+    if (it == impl_->registry.end() || it->second->retiring.load(std::memory_order_acquire)) {
         throw std::out_of_range("ModelServingEngine: model not found: " + makeModelKey(name, version));
     }
     return it->second;
@@ -218,7 +221,7 @@ std::shared_ptr<ModelServingEntry> ModelServingEngine::lookupEntryOrNull_(const 
                                                                           const std::string &version) const noexcept {
     std::shared_lock lock(impl_->mu);
     auto it = impl_->registry.find(std::make_pair(name, version));
-    if (it == impl_->registry.end()) {
+    if (it == impl_->registry.end() || it->second->retiring.load(std::memory_order_acquire)) {
         return nullptr;
     }
     return it->second;
@@ -291,8 +294,35 @@ void ModelServingEngine::registerModel(const std::string &name, const std::strin
  * @return True when the operation succeeds.
  */
 bool ModelServingEngine::unregisterModel(const std::string &name, const std::string &version) {
+    return retireModel(name, version);
+}
+
+bool ModelServingEngine::retireModel(
+    const std::string &name,
+    const std::string &version) {
     std::unique_lock lock(impl_->mu);
-    return impl_->registry.erase(std::make_pair(name, version)) > 0;
+    const auto key = std::make_pair(name, version);
+    auto it = impl_->registry.find(key);
+    if (it == impl_->registry.end()) {
+        return false;
+    }
+    it->second->retiring.store(true, std::memory_order_release);
+    if (it->second->active_inference_count.load(std::memory_order_acquire) != 0) {
+        return false;
+    }
+    impl_->registry.erase(it);
+    return true;
+}
+
+std::uint64_t ModelServingEngine::activeInferenceCount(
+    const std::string &name,
+    const std::string &version) const noexcept {
+    std::shared_lock lock(impl_->mu);
+    auto it = impl_->registry.find(std::make_pair(name, version));
+    if (it == impl_->registry.end()) {
+        return 0;
+    }
+    return it->second->active_inference_count.load(std::memory_order_acquire);
 }
 
 // ============================================================================
@@ -302,6 +332,13 @@ bool ModelServingEngine::unregisterModel(const std::string &name, const std::str
 std::string ModelServingEngine::predict(const std::string &name, const std::string &version,
                                         const DataPoint &point) const {
     auto ep = lookupEntryOrThrow_(name, version);
+    ep->active_inference_count.fetch_add(1, std::memory_order_acq_rel);
+    struct InferenceGuard {
+        std::atomic<uint64_t>& counter;
+        ~InferenceGuard() {
+            counter.fetch_sub(1, std::memory_order_acq_rel);
+        }
+    } inference_guard{ep->active_inference_count};
 
     // Run inference outside the registry lock so that concurrent
     // registerModel() / unregisterModel() callers are not starved.
@@ -336,6 +373,13 @@ std::vector<std::string> ModelServingEngine::predictBatch(const std::string &nam
     }
 
     auto ep = lookupEntryOrThrow_(name, version);
+    ep->active_inference_count.fetch_add(1, std::memory_order_acq_rel);
+    struct InferenceGuard {
+        std::atomic<uint64_t>& counter;
+        ~InferenceGuard() {
+            counter.fetch_sub(1, std::memory_order_acq_rel);
+        }
+    } inference_guard{ep->active_inference_count};
 
     // Run batch inference outside the registry lock.
     ModelServingEntry &e = *ep;
@@ -369,6 +413,13 @@ std::vector<std::map<std::string, double>> ModelServingEngine::predictProba(cons
     }
 
     auto ep = lookupEntryOrThrow_(name, version);
+    ep->active_inference_count.fetch_add(1, std::memory_order_acq_rel);
+    struct InferenceGuard {
+        std::atomic<uint64_t>& counter;
+        ~InferenceGuard() {
+            counter.fetch_sub(1, std::memory_order_acq_rel);
+        }
+    } inference_guard{ep->active_inference_count};
 
     // Run inference outside the registry lock.
     ModelServingEntry &e = *ep;
