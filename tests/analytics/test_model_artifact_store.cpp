@@ -3,6 +3,7 @@
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -635,6 +636,85 @@ TEST_F(ModelArtifactStoreTest, TombstoneHidesArtifactAndPreventsRecreation) {
     EXPECT_TRUE(page.artifacts.front().tombstoned);
 }
 
+TEST_F(ModelArtifactStoreTest, RetentionGateIsFailClosedAndSurvivesRestart) {
+    using Status = ModelArtifactStore::RetentionStatus;
+    using Policy = themisdb::analytics::ModelArtifactRetentionPolicy;
+    const ModelArtifactIdentity id{"tenant-a", "automl", "model", "v1"};
+    ASSERT_EQ(store_->put(id, "payload"), ModelArtifactStore::PutStatus::Stored);
+    EXPECT_EQ(store_->assessRetention(id), Status::NotTombstoned);
+    EXPECT_EQ(store_->assessRetention(id, Policy{0}), Status::InvalidInput);
+    ASSERT_EQ(store_->tombstone(id), ModelArtifactStore::TombstoneStatus::Tombstoned);
+
+    const auto key = artifactKey(id);
+    const auto bytes = db_->get(key);
+    ASSERT_TRUE(bytes);
+    auto entity = themis::BaseEntity::deserialize(key, *bytes);
+    const auto timestamp = entity.getFieldAsInt("tombstoned_at_unix_ms");
+    ASSERT_TRUE(timestamp);
+    EXPECT_GT(*timestamp, 0);
+    EXPECT_EQ(store_->tombstone(id), ModelArtifactStore::TombstoneStatus::AlreadyTombstoned);
+    const auto retry_bytes = db_->get(key);
+    ASSERT_TRUE(retry_bytes);
+    EXPECT_EQ(*retry_bytes, *bytes);
+    EXPECT_EQ(store_->assessRetention(id), Status::Retained);
+    EXPECT_EQ(store_->assessRetention(id, Policy{std::numeric_limits<int64_t>::max()}),
+              Status::Retained);
+
+    entity.setField("tombstoned_at_unix_ms", int64_t{1});
+    ASSERT_TRUE(db_->put(key, entity.serialize()));
+    store_.reset();
+    db_.reset();
+    ASSERT_TRUE(openDatabase());
+    store_ = std::make_unique<ModelArtifactStore>(db_, 1024, 2);
+    EXPECT_EQ(store_->assessRetention(id, Policy{1}), Status::Elapsed);
+    EXPECT_EQ(store_->assessRetention(id), Status::Retained);
+    EXPECT_EQ(store_->get(id, 1024).status, ModelArtifactStore::ReadStatus::Tombstoned);
+
+    entity.setField("tombstoned_at_unix_ms", std::numeric_limits<int64_t>::max());
+    ASSERT_TRUE(db_->put(key, entity.serialize()));
+    EXPECT_EQ(store_->assessRetention(id, Policy{1}), Status::UnknownTombstoneTime);
+    entity.setField("tombstoned_at_unix_ms", std::string("invalid"));
+    ASSERT_TRUE(db_->put(key, entity.serialize()));
+    EXPECT_EQ(store_->assessRetention(id, Policy{1}), Status::Corrupt);
+}
+
+TEST_F(ModelArtifactStoreTest, UndatedTombstonesDoNotPassFiniteRetention) {
+    using Status = ModelArtifactStore::RetentionStatus;
+    const ModelArtifactIdentity id{"tenant-a", "automl", "model", "v1"};
+    ASSERT_EQ(store_->put(id, "payload"), ModelArtifactStore::PutStatus::Stored);
+    const auto key = artifactKey(id);
+    const auto bytes = db_->get(key);
+    ASSERT_TRUE(bytes);
+    auto entity = themis::BaseEntity::deserialize(key, *bytes);
+    entity.setField("state", std::string("TOMBSTONED"));
+    ASSERT_TRUE(db_->put(key, entity.serialize()));
+    EXPECT_EQ(store_->assessRetention(id, {1}), Status::UnknownTombstoneTime);
+    EXPECT_EQ(store_->assessRetention(id), Status::Retained);
+    EXPECT_EQ(store_->assessRetention({"other", "automl", "model", "v1"}, {1}),
+              Status::NotFound);
+}
+
+TEST_F(ModelArtifactStoreTest, RemovesOnlyExpectedAliasEvenWhenTargetIsTombstoned) {
+    using Status = ModelArtifactStore::AliasRemoveStatus;
+    const ModelArtifactIdentity id{"tenant-a", "automl", "model", "v1"};
+    const ModelArtifactAliasIdentity alias{"tenant-a", "automl", "model", "prod"};
+    const ModelArtifactAliasIdentity other{"tenant-b", "automl", "model", "prod"};
+    ASSERT_EQ(store_->put(id, "payload"), ModelArtifactStore::PutStatus::Stored);
+    ASSERT_EQ(store_->promoteAlias(alias, "v1", std::nullopt),
+              ModelArtifactStore::AliasPromoteStatus::Promoted);
+    ASSERT_EQ(store_->tombstone(id), ModelArtifactStore::TombstoneStatus::Tombstoned);
+    EXPECT_EQ(store_->removeAlias(alias, "v2"), Status::Conflict);
+    EXPECT_EQ(store_->removeAlias(other, "v1"), Status::NotFound);
+    EXPECT_EQ(store_->removeAlias(alias, ""), Status::InvalidInput);
+    EXPECT_EQ(store_->removeAlias(alias, "v1"), Status::Removed);
+    store_.reset();
+    db_.reset();
+    ASSERT_TRUE(openDatabase());
+    store_ = std::make_unique<ModelArtifactStore>(db_, 1024, 2);
+    EXPECT_EQ(store_->removeAlias(alias, "v1"), Status::NotFound);
+    EXPECT_EQ(store_->get(id, 1024).status, ModelArtifactStore::ReadStatus::Tombstoned);
+}
+
 TEST_F(ModelArtifactStoreTest, EnforcesPayloadAndReadLimitsAndDetectsCorruption) {
     const ModelArtifactIdentity identity{"tenant-a", "automl", "model", "v1"};
     EXPECT_EQ(store_->put(identity, std::string(1025, 'x')),
@@ -828,7 +908,7 @@ TEST_F(ModelArtifactStoreTest, PersistsTenantScopedTrainingRunAsBaseEntityAcross
     ASSERT_EQ(store_->createTrainingRun(identity, dataset),
               ModelArtifactStore::TrainingRunCreateStatus::Created);
     EXPECT_EQ(store_->createTrainingRun(identity, dataset),
-              ModelArtifactStore::TrainingRunCreateStatus::Conflict);
+              ModelArtifactStore::TrainingRunCreateStatus::Unchanged);
 
     const auto key = trainingRunKey(identity);
     const auto entity_bytes = db_->get(key);
@@ -880,6 +960,36 @@ TEST_F(ModelArtifactStoreTest, PersistsTenantScopedTrainingRunAsBaseEntityAcross
     EXPECT_EQ(restored.run->dataset.revision, dataset.revision);
     EXPECT_EQ(restored.run->status, JobStatus::Running);
     EXPECT_GE(restored.run->updated_at_unix_ms, restored.run->created_at_unix_ms);
+}
+
+TEST_F(ModelArtifactStoreTest, IdempotentTrainingRunCreationSurvivesTransitionAndRestart) {
+    using Create = ModelArtifactStore::TrainingRunCreateStatus;
+    using Transition = ModelArtifactStore::TrainingRunTransitionStatus;
+    using themis::training::JobStatus;
+    const TrainingRunIdentity identity{"tenant-a", "request-001"};
+    const InternalDatasetRevisionRef dataset{"sales", "revision-1"};
+
+    ASSERT_EQ(store_->createTrainingRun(identity, dataset), Create::Created);
+    EXPECT_EQ(store_->createTrainingRun(identity, dataset), Create::Unchanged);
+    EXPECT_EQ(store_->createTrainingRun(identity, {"sales", "revision-2"}),
+              Create::Conflict);
+    EXPECT_EQ(store_->createTrainingRun(identity, {"other", "revision-1"}),
+              Create::Conflict);
+    EXPECT_EQ(store_->createTrainingRun(identity, {"", "revision-1"}),
+              Create::InvalidInput);
+    EXPECT_EQ(store_->createTrainingRun({"tenant-b", "request-001"}, dataset),
+              Create::Created);
+    ASSERT_EQ(store_->transitionTrainingRun(identity, JobStatus::Queued, JobStatus::Running),
+              Transition::Updated);
+
+    store_.reset();
+    db_.reset();
+    ASSERT_TRUE(openDatabase());
+    store_ = std::make_unique<ModelArtifactStore>(db_, 1024, 2);
+    EXPECT_EQ(store_->createTrainingRun(identity, dataset), Create::Unchanged);
+    const auto restored = store_->getTrainingRun(identity);
+    ASSERT_TRUE(restored.run);
+    EXPECT_EQ(restored.run->status, JobStatus::Running);
 }
 
 TEST_F(ModelArtifactStoreTest, ListsTrainingRunsInBoundedTenantScopedPages) {
@@ -934,6 +1044,8 @@ TEST_F(ModelArtifactStoreTest, CorruptTrainingRunListingReturnsNoPartialPage) {
     ASSERT_TRUE(db_->put(
         trainingRunKey({"tenant-a", "run-002"}),
         std::vector<uint8_t>{0x01, 0x02}));
+    EXPECT_EQ(store_->createTrainingRun({"tenant-a", "run-002"}, dataset),
+              ModelArtifactStore::TrainingRunCreateStatus::Corrupt);
 
     const auto page = store_->listTrainingRuns("tenant-a", 2);
     EXPECT_EQ(page.status, ModelArtifactStore::TrainingRunListStatus::Corrupt);

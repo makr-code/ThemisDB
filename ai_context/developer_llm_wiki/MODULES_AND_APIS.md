@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-08"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Modules and APIs
 
-Datum: 2026-12-07
+Datum: 2026-12-08
 Status: Active
 
 ## Curated module contexts
@@ -727,7 +727,7 @@ consumer wiring from core checker-coverage acceptance.
 
 ## include/analytics/ml_serving.h
 - Kategorie: modules_and_api
-- Hash: `f6d95ae7884c2fdb`
+- Hash: `d9c615fb763bd347`
 - Titel: (binary or unreadable)
 
 ## include/analytics/model_serving.h

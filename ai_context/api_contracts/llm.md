@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-29"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-07"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # LLM Module Contract
 
-Datum: 2026-10-29
+Datum: 2026-12-07
 **Status:** Active  
 **Module:** llm (LLM inference, model switching, context mgmt)  
 **Primary:** include/llm/inference_engine.h, src/llm/ROADMAP.md
@@ -30,6 +30,19 @@ for failure and retention limits.
 metadata and tensor-data binding before that preparation. The signing helper,
 bounded profile, source immutability and authority limits are in the same
 module API.
+
+### Query LoRA orchestrator provider
+
+`initializeLoRAOrchestratorFactory()` is implemented by the full LLM module and
+registers a shared `LoRAOrchestratorAdapter` for Query's built-in LoRA AQL
+functions. `themis_server` calls it during startup when `THEMIS_ENABLE_LLM` is
+enabled, before accepting requests. Other hosts using the full module must
+initialize the factory before query execution; a host-specific provider may be
+registered afterward because initialization replaces any earlier registration.
+The lightweight API-only module does not provide the concrete initializer.
+Without a registered provider, `createLoRAOrchestrator()` returns `nullptr` and
+the AQL functions return their explicit unavailable-provider result. Factory
+registration and lookup are synchronized; the callback runs outside the lock.
 
 ### RAG knowledge and generation boundary
 
@@ -269,4 +282,4 @@ evidence of a latency or throughput gate.
 
 ---
 
-**Zuletzt geprueft (LLM contracts):** 2026-08-03
+**Zuletzt geprueft (LLM contracts):** 2026-12-07

@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <iostream>
 #include <limits>
+#include <set>
 #include <stdexcept>
 
 namespace themisdb {
@@ -25,7 +26,7 @@ namespace sharding {
 namespace {
 
 struct VoterHealthCount {
-    size_t healthy = 0;
+    std::set<std::string> healthy_voters;
     bool local_present = false;
 };
 
@@ -49,8 +50,7 @@ void validateNonOverlappingPrefixes(
     }
 }
 
-// The caller holds replica_mutex_. RaftState validates membership at construction
-// and does not permit replacing it during the lifetime of the instance.
+// The caller holds replica_mutex_. RaftState validates membership at construction.
 VoterHealthCount countVoterHealth(
     const std::vector<std::string>& members,
     const std::string& local_id,
@@ -60,7 +60,7 @@ VoterHealthCount countVoterHealth(
     for (const auto& member : members) {
         if (!local_id.empty() && member == local_id) {
             count.local_present = true;
-            ++count.healthy;
+            count.healthy_voters.insert(member);
             continue;
         }
         const auto replica = replicas.find(member);
@@ -68,7 +68,7 @@ VoterHealthCount countVoterHealth(
             (replica->second.health == ReplicaHealth::HEALTHY ||
              replica->second.health == ReplicaHealth::DEGRADED);
         if (reachable) {
-            ++count.healthy;
+            count.healthy_voters.insert(member);
             if (status) {
                 status->reachable_nodes.push_back(member);
             }
@@ -259,8 +259,7 @@ std::optional<uint64_t> RaftConsensus::proposeWithIndexAdmitted(
         }
     }
 
-    int acks = 1;  // Leader counts as one acknowledgment
-    int required = static_cast<int>(raft_state_.getQuorumSize());
+    std::set<std::string> acknowledgements{raft_state_.getNodeId()};
 
     if (cb) {
         for (const auto& member : raft_state_.getClusterMembers()) {
@@ -293,15 +292,15 @@ std::optional<uint64_t> RaftConsensus::proposeWithIndexAdmitted(
             // replicateToFollower returns only the prefix verified by this batch.
             if (response.term == request.term && response.success &&
                 response.match_index >= captured_entry.index) {
-                acks++;
-                if (acks >= required) {
+                acknowledgements.insert(member);
+                if (raft_state_.hasQuorum(acknowledgements)) {
                     break;
                 }
             }
         }
     }
 
-    if (acks < required) {
+    if (!raft_state_.hasQuorum(acknowledgements)) {
         THEMIS_WARN("[RaftConsensus] proposal {} did not reach quorum", captured_entry.index);
         return std::nullopt;
     }
@@ -1249,7 +1248,8 @@ PartitionStatus RaftConsensus::detectPartition() {
     status.reachable_nodes.reserve(members.size());
     status.unreachable_nodes.reserve(members.size());
     const auto count = countVoterHealth(members, local_id, replica_states_, &status);
-    status.has_quorum = count.local_present && count.healthy >= (members.size() / 2 + 1);
+    status.has_quorum =
+        count.local_present && raft_state_.hasQuorum(count.healthy_voters);
     
     // Partition detected if we can't reach quorum
     if (!status.has_quorum) {
@@ -1288,7 +1288,7 @@ bool RaftConsensus::checkQuorum() const {
     const auto local_id = raft_state_.getNodeId();
     std::lock_guard<std::mutex> lock(replica_mutex_);
     const auto count = countVoterHealth(members, local_id, replica_states_, nullptr);
-    return count.local_present && count.healthy >= (members.size() / 2 + 1);
+    return count.local_present && raft_state_.hasQuorum(count.healthy_voters);
 }
 
 /**

@@ -19,7 +19,7 @@ Human_Author: "ThemisDB Contributors"
 **Status: confirmed; production contract ratified.** The additive MVCC-v2
 primitive and primary-version 2PC batch slice are partial implementation
 evidence, not by themselves completion of production readiness. Ratification
-of this contract authorizes implementation and integration work for the
+authorizes implementation and integration work for the
 Participant-to-Raft-to-MVCC apply bridge and timestamp-bounded reads only after
 all required implementation, migration, and validation gates below pass.
 

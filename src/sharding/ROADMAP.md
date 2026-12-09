@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-12-07
+Last Updated: 2026-12-08
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -78,6 +78,43 @@ Related_Milestone: DOC-WEEKLY-2026-W48
 
 ## Current Status
 
+On 2026-12-08, tenant-bound LoRA training HTTP admission is not itself a shard
+distribution capability. The process host now captures only MVCC snapshots and
+signs admitted artifacts; no `RaftShardManager` LoRA publish/activate API, Blob
+transfer authorization or cross-node runtime reconciler is production-wired.
+The existing `AdapterManifestStateMachine` and manifest RPC remain local,
+tested components. `TransferBlob`/`VerifyBlob` and cross-shard owner fencing
+remain blocked until independently committed membership and source/target
+authority are available.
+
+On 2026-12-08, election, proposal-acknowledgement, and replica-health quorum
+checks now evaluate distinct voter-ID sets through `RaftConfiguration` rather
+than scalar counts. Runtime evaluation is still constructed from the
+caller-supplied stable voter list; joint rules are not activated by committed
+Raft entries. Direct replacement remains disabled, and durable configuration
+replay, learner catch-up, and replica-state reconciliation are open.
+
+On 2026-12-08, `RaftShardManager` gained a manifest publish apply proof that
+requires local leadership/quorum, proposes the strict manifest codec, and waits
+for the registered adapter-manifest consumer cursor to match the committed
+index/term. This proves local commit/apply plumbing only; it does not grant
+publisher authority, transfer CAS bytes or activate replicas.
+The focused Windows snapshot-before-suffix startup test now also exercises
+`proposeAndVerifyAdapterManifest()` after leader election and passed.
+Manifest-consumer resolution is validated before Raft construction/start and
+before one-shot genesis permission consumption. The manager generates the
+apply/snapshot consumer from the exact resolved state machine; callers must
+provide its delegated prefix and must not register a second manifest consumer.
+Null/throwing resolvers, missing prefix, and conflicting explicit registration
+fail without a partially registered shard. This closes the local resolver /
+consumer identity gap only; it does not provide authorization or membership.
+The resolver's state machine must also report the exact requested shard ID;
+mismatches fail before Raft startup or replay.
+The Windows `test_raft_db_state_machine` startup/manifest filter passes 22/22,
+including resolver-created apply/snapshot binding and rejection of duplicate
+consumer configuration. A wrong-shard resolver rejection is covered alongside
+the other focused startup cases.
+
 ### Raft proposal and follower-prefix recovery (2026-11-22)
 
 An uncommitted tail is preserved on quorum failure without blocking all later
@@ -112,7 +149,7 @@ run passed all 88 tests from 3 suites, including the snapshot-before-suffix
 startup replay, MVCC identity-conflict rollback, and shared-RocksDB-wrapper
 ownership rejection regressions. The CMake Tools CTest wrapper could not set
 or retain an active configure preset and reported a generic build error; this
-88/88 result is direct GTest evidence, not CTest evidence or a distributed
+94/94 result is direct GTest evidence, not CTest evidence or a distributed
 process-crash result.
 An earlier concurrent run failed one existing follower-ACK timing
 case; it passed five isolated repetitions and the subsequent full isolated
@@ -218,6 +255,19 @@ with the same normalized DB path and reuse of one database generation across
 different active Raft groups. These process-local composition guards do not
 detect cross-process reuse or volume aliases outside their manager; they do
 not satisfy Phase D ownership acceptance.
+The manager also resolves and reserves normalized Raft journal paths per group.
+It rejects a shared file-backed journal before constructing the second group
+and keeps a group's path assignment for the manager lifetime, including after
+removal. This prevents accidental same-manager log sharing but is not a durable
+cluster-wide mapping or protection against another process/host reusing the
+path. Production DB ownership and readiness gates remain open.
+On 2026-12-08, Windows Debug
+`SeparateGroupsPreserveDatabaseAndJournalIdentityAcrossManagerRestart` passed.
+It closes and reopens two distinct RocksDB roots, reconstructs the manager from
+the same per-group journal assignments, and verifies both groups' entity data,
+2PC receipts, generations and applied watermarks after startup replay. This
+remains single-process recovery evidence; it does not simulate process death,
+test distributed peers, or close the durable ownership-authority gate.
 `RocksDBWrapper::open()` now acquires a permanent,
 `.themis-rocksdb.lock` file lease before listing or opening RocksDB column
 families. The RAII lease is retained for the complete wrapper lifetime and
@@ -226,7 +276,7 @@ the direct ownership regressions passed 4/4, including same-process second
 wrapper rejection. A separate Windows process harness proved cross-process
 second-holder rejection and lease release after both graceful close and
 hard termination. The complete `test_raft_db_state_machine` executable passed
-88/88 tests. This does not establish volume aliases, network mounts or
+94/94 tests. This does not establish volume aliases, network mounts or
 cluster-wide assignment authority.
 Coordinated DB/Raft/2PC snapshot activation, crash-atomic recovery,
 multi-process recovery evidence, and RAID/Raft writes remain open; the
@@ -240,8 +290,10 @@ The batch contract's additional open gates are:
 
 - [ ] Wire Participant/server COMMIT data to the batch command without changing
   the authoritative Participant/WAL decision contract.
-- [ ] Prove multi-process crashes between Raft commit, RocksDB batch apply,
-  receipt persistence, and restart recovery.
+- [x] Prove follower restart replay after SIGKILL following durable Raft commit
+  index persistence and before the committed batch reaches RocksDB.
+- [ ] Complete the process-crash matrix for DB batch/receipt persistence and
+  Participant COMMIT WAL integration.
 - [ ] Define and test a coordinated snapshot boundary containing receipt state,
   application DB state, and the matching Raft watermark; a Raft index/term pair
   alone is insufficient.
@@ -252,22 +304,44 @@ On 2026-12-05, Windows Release strict `RaftDbStateMachineTests` passed in
 rollback, canonical retry and receipt conflicts, not the open gates above.
 The current source adds exact primary-version/tombstone persistence, replay,
 rollback and same-timestamp identity-conflict assertions. On 2026-12-07 the
-Windows Debug target built successfully and the direct executable passed 88/88
+Windows Debug target built successfully and the direct executable passed 94/94
 tests across 3 suites, including these MVCC assertions and the ownership guards.
 This is direct GTest evidence, not CTest or distributed process-crash evidence.
 The CMake Tools CTest wrapper still could not retain an active configure preset
 and did not provide CTest evidence.
 The Linux three-process `RaftDbPeerGrpc.ThreeProcessDbApplyQuorumLossAndStartupReplay`
 source now also applies one timestamped 2PC batch and checks its primary v2
-version after replica reopen and committed-prefix replay. This source has not
-been built or run in the current worktree and does not cover Participant COMMIT
-or a crash between quorum commit and RocksDB apply. The active CMake Tools
-configuration is Windows/MSVC, where the Linux-only target and CTest are absent;
-the build attempt returned `-1` without output and the diagnostics panel was
-empty. A Linux-host run remains required.
-The successful Participant apply bridge remains intentionally absent. Open
-contract work remains blocked pending ratification of the
-[`2PC-to-MVCC commit-version proposal`](../../audit/ADR_2PC_MVCC_COMMIT_VERSION.md).
+version after replica reopen and committed-prefix replay. On 2026-12-08, an
+isolated WSL2 Linux Debug diagnostic/system-package build of the registered
+`test_shard_transfer_grpc` target succeeded. Strict CTest
+`RaftDbPeerGrpcTests` passed 1/1 (8.42 seconds), executing this exact
+three-process case. It covers mTLS, separate process-local DBs and journals,
+quorum loss, startup replay and primary v2 version verification after reopen.
+Replay starts from a deliberately restored closed genesis DB, not a proven
+crash-atomic restore. This does not cover Participant COMMIT or a crash between
+quorum commit and RocksDB apply; production wiring and durable ownership remain
+open.
+On 2026-12-08, the new registered Linux CTest
+`RaftDbPeerCrashApplyRecoveryTests` passed (1/1, 4.72 seconds). Its three-process
+case SIGKILLs a follower after its journal commit index is durable but before
+the DB-apply callback proceeds. Before restart, it verifies the genesis
+watermark, absent entity/version and absent 2PC receipt; after restart, the
+same journal replays the batch and the test verifies entity, receipt, MVCC-v2
+version and watermark. The combined strict CTest selection
+`RaftDbPeerGrpcTests|RaftDbPeerCrashApplyRecoveryTests` passed 2/2 (10.85
+seconds). The crash CTest also passed three consecutive
+`--repeat until-fail:3` executions (3/3, 13.80 seconds). This closes only the
+follower pre-apply replay case: it is not
+Participant COMMIT/WAL crash recovery, a DB-apply interruption test,
+coordinated snapshot activation, production server wiring, durable ownership,
+or RAID evidence.
+The opt-in `RaftShardManager` 2PC apply proof and
+`TwoPhaseCommitParticipant` apply callback adapter are now source-implemented.
+They return success only after quorum commit, matching DB watermark and
+persistent receipt. Normal server composition, external callback lifetime,
+multi-process crash recovery and the Linux 2PC/Raft E2E gate remain open.
+The contract is confirmed in
+[`2PC-to-MVCC commit-version contract`](../../audit/ADR_2PC_MVCC_COMMIT_VERSION.md).
 The batch now stages primary MVCC-v2 versions, but versioned secondary-index
 membership and timestamp-bounded primary/index reads remain unimplemented.
 The proposal now also requires a durable history-completeness boundary: current
@@ -337,6 +411,14 @@ after reconstruction, including failed-apply crash windows. The focused mTLS
 test performs coordinator, Raft and participant object/WAL reconstruction in
 one process; it does not establish multi-process production crash proof or a
 production participant apply adapter.
+The Windows Debug
+`TwoPhaseCommitCoordinatorParticipantRaftApplyAndWalRecovery` regression now
+also drives a real `TwoPhaseCommitCoordinator` and `TwoPhaseCommitParticipant`
+through the opt-in Raft DB callback, verifies the receipt/watermark before
+COMMITTED, and reopens the participant and coordinator WALs. This remains
+in-process test composition: production server wiring, multi-process apply/crash
+recovery, versioned secondary-index history and RAID/Raft integration remain
+open.
 Participant commit binding is persisted as shared-enum `COMMIT_INTENT` WAL
 type 9 from an authoritative positive timestamp, and new participant
 instances read and write under the exclusive `PARTICIPANT_2PC` domain.
@@ -1554,14 +1636,28 @@ pending deterministic parity commands and separately specified recovery. Keep
   apply boundary; verify partitions/quorum loss never create two voter
   configurations; and prove a new node cannot vote before verified catch-up
   and committed configuration.
+  `RaftConfiguration::applyConfiguration()` now provides a local transition
+  guard: it accepts only a joint entry based on current stable members, then a
+  stable entry matching that joint target; exact replay is idempotent and
+  conflicting transitions leave state unchanged. This helper is not wired to
+  Raft commit/apply, election quorums, durable snapshots, or membership
+  authorization, so Phase C remains open.
 - [ ] **Phase D — per-group/member shared-nothing DB and index ownership.**
   - [~] In-process ownership guards now reject the same `RocksDBWrapper`
     instance, the same normalized database path, and reuse of one database
-    generation across different active Raft groups. Direct Windows Debug
+    generation across different active Raft groups. The manager also reserves
+    normalized per-group Raft journal paths for its lifetime and rejects path
+    collisions or reassignment. Direct Windows Debug
     `test_raft_db_state_machine` evidence passed 3/3 focused ownership cases
-    and 88/88 tests overall on 2026-12-07. These guards do not reserve roots
-    across processes or hosts, do not bind a cluster-wide topology owner, and
-    do not establish coordinated snapshot/readiness/2PC activation.
+    and 94/94 tests overall on 2026-12-07. On 2026-12-08, the focused journal
+    and DB-isolation/restart filter passed 7/7. The full executable ran 99
+    tests: 98 passed and the pre-existing
+    `CommittedPutReplacesMalformedEntityValue` failure reproduced separately;
+    rerunning all other tests passed 98/98. The failure is outside this change
+    and also reproduces when run alone.
+    These guards do not reserve roots across processes or hosts, bind a
+    cluster-wide topology owner, or establish coordinated
+    snapshot/readiness/2PC activation.
   Compose distinct local DB/index handles and non-overlapping data roots with
   durable generation and coordinated snapshot/replay/readiness; route CRUD and
   index mutations through Raft without direct bypasses or shared writable

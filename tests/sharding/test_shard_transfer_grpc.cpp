@@ -103,6 +103,7 @@ constexpr char kReceiverMode[] = "--shard-transfer-receiver";
 constexpr char kRaftReceiverMode[] = "--raft-peer-receiver";
 constexpr char kRaftManualRestartReceiverMode[] = "--raft-manual-restart-peer-receiver";
 constexpr char kRaftDbReceiverMode[] = "--raft-db-peer-receiver";
+constexpr char kRaftDbCrashReceiverMode[] = "--raft-db-crash-peer-receiver";
 constexpr char kRaftLeaderMode[] = "--raft-leader-process";
 constexpr char kSource[] = "source-shard";
 constexpr char kTarget[] = "target-shard";
@@ -357,7 +358,12 @@ public:
         const std::map<std::string, std::string>& peer_addresses = {},
         std::optional<std::string> forced_port = std::nullopt,
         bool db_apply = false,
-        ElectionMode election_mode = ElectionMode::Normal) {
+        ElectionMode election_mode = ElectionMode::Normal,
+        bool pause_before_db_apply = false) {
+        if (pause_before_db_apply && !db_apply) {
+            throw std::invalid_argument(
+                "the DB-apply crash gate requires a DB-backed Raft peer");
+        }
         if (election_mode == ElectionMode::ManualRestart &&
             (db_apply || !peer_addresses.empty())) {
             throw std::invalid_argument("manual restart mode requires a standalone Raft peer");
@@ -385,11 +391,15 @@ public:
         }
 
         // Exec instead of forking a live gRPC runtime on restart.
+        const char* receiver_mode =
+            pause_before_db_apply ? kRaftDbCrashReceiverMode
+            : db_apply ? kRaftDbReceiverMode
+            : election_mode == ElectionMode::ManualRestart
+                ? kRaftManualRestartReceiverMode
+                : kRaftReceiverMode;
         char* const argv[] = {
             const_cast<char*>("/proc/self/exe"),
-            const_cast<char*>(db_apply ? kRaftDbReceiverMode
-                : election_mode == ElectionMode::ManualRestart
-                    ? kRaftManualRestartReceiverMode : kRaftReceiverMode),
+            const_cast<char*>(receiver_mode),
             const_cast<char*>(path.c_str()),
             const_cast<char*>(port.c_str()),
             const_cast<char*>(node_id.c_str()),
@@ -736,7 +746,8 @@ public:
 
 [[nodiscard]] int runRaftDbReceiver(
     const fs::path& root, const std::string& port, const std::string& node_id,
-    const std::vector<std::string>& members, pid_t parent) {
+    const std::vector<std::string>& members, pid_t parent,
+    bool pause_before_db_apply) {
     if (::prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || ::getppid() != parent) {
         return EXIT_FAILURE;
     }
@@ -759,6 +770,62 @@ public:
     const auto raft = manager.getRaftInstance(kRaftGroup);
     if (!raft) {
         return EXIT_FAILURE;
+    }
+    if (pause_before_db_apply) {
+        const auto gate_path = root / (node_id + ".before-db-apply");
+        const auto machine = db.machine;
+        raft->setCommittedEntriesCallback(
+            [machine, gate_path](const themisdb::sharding::RaftLog& log,
+                                 std::string& error) {
+                const auto watermark = machine->getAppliedWatermark();
+                if (!watermark.successful() || !watermark.watermark) {
+                    error = "cannot read DB watermark before committed apply: " +
+                            watermark.error;
+                    return false;
+                }
+
+                if (log.getCommitIndex() > watermark.watermark->index) {
+                    const auto next_entry =
+                        log.getEntry(watermark.watermark->index + 1);
+                    if (!next_entry) {
+                        error = "committed apply gate cannot read the next log entry";
+                        return false;
+                    }
+                    if (next_entry->command.starts_with(
+                            "themisdb.db.2pc-batch.v1:")) {
+                        auto temporary_path = gate_path;
+                        temporary_path += ".tmp";
+                        std::ofstream gate(temporary_path, std::ios::trunc);
+                        gate << log.getCommitIndex() << ' ' << next_entry->term << ' '
+                             << watermark.watermark->index << '\n';
+                        gate.close();
+                        if (!gate) {
+                            error = "cannot publish committed apply crash gate";
+                            return false;
+                        }
+                        std::error_code rename_error;
+                        fs::rename(temporary_path, gate_path, rename_error);
+                        if (rename_error) {
+                            error = "cannot publish committed apply crash gate: " +
+                                    rename_error.message();
+                            return false;
+                        }
+
+                        // The parent SIGKILLs this process after observing the
+                        // durable Raft commit index and the still-old DB watermark.
+                        while (true) {
+                            std::this_thread::sleep_for(10ms);
+                        }
+                    }
+                }
+
+                const auto applied = machine->applyCommittedEntries(log);
+                if (!applied.successful()) {
+                    error = applied.error;
+                    return false;
+                }
+                return true;
+            });
     }
     ShardRPCServer::Config server_config;
     server_config.listen_address = "127.0.0.1:" + port;
@@ -1392,6 +1459,15 @@ TEST(ShardFragmentGrpc, StartupProjectionUsesAtomicTenantSnapshotDuringMutations
         const auto manifest = dt::detail::publishStartupProjection(
             db, "shard-a", "node2", kMaxBytes, "principal-a", tenant,
             "source-" + std::to_string(run), "alpha", "query", kCandidates, adapters);
+        const auto refreshed = dt::detail::refreshStartupProjection(
+            db, "shard-a", "node2", kMaxBytes, "principal-a", tenant,
+            "refresh-source-" + std::to_string(run), "alpha", "query", kCandidates);
+        const auto refreshed_fragment = store.read(
+            "principal-a", "shard-a", refreshed.artifact_id(), kMaxBytes);
+        ASSERT_TRUE(refreshed_fragment);
+        EXPECT_EQ(refreshed_fragment->bytes,
+                  old_generation ? old_payload : new_payload)
+            << "periodic refresh did not preserve the returned snapshot generation";
         const auto fragment = store.read(
             "principal-a", "shard-a", manifest.artifact_id(), kMaxBytes);
         ASSERT_TRUE(fragment);
@@ -2981,6 +3057,152 @@ TEST(RaftDbPeerGrpc, ThreeProcessDbApplyQuorumLossAndStartupReplay) {
     }
 }
 
+TEST(RaftDbPeerGrpc, FollowerCrashBeforeDbApplyReplaysCommittedBatch) {
+    const FixtureDirectory root(fs::temp_directory_path());
+    const std::vector<std::string> members{"node1", "node2", "node3"};
+    const auto certificates = writeRaftCertificates(root.path, members);
+    for (const auto& member : members) {
+        LocalRaftDb db(root.path / (member + ".db"), true);
+        ASSERT_TRUE(db.index->createIndex("users", "email", true).ok);
+        ASSERT_NO_FATAL_FAILURE(checkRaftDb(db, 0, 0, std::nullopt));
+    }
+
+    RaftPeerProcess follower2;
+    RaftPeerProcess follower3;
+    const auto address2 = follower2.start(
+        root.path, "node2", members, {}, {}, true,
+        RaftPeerProcess::ElectionMode::Normal, true);
+    const auto address3 =
+        follower3.start(root.path, "node3", members, {}, {}, true);
+    ASSERT_TRUE(waitForRaftPeer(address2, certificates, "node1", "node2"));
+    ASSERT_TRUE(waitForRaftPeer(address3, certificates, "node1", "node3"));
+
+    constexpr std::int64_t commit_timestamp_ns = 1'700'000'000'234'567'890LL;
+    const std::string coordinator_id = "coordinator-crash-window";
+    const std::string transaction_id = "transaction-before-db-apply";
+    const std::string entity_json =
+        R"({"email":"crash-replay@example.test","name":"Alice"})";
+    const auto command =
+        themisdb::sharding::RaftDbStateMachine::encodeTwoPhaseCommitBatchCommand(
+            coordinator_id, transaction_id, commit_timestamp_ns,
+            {{themisdb::sharding::RaftDbStateMachine::TwoPhaseCommitBatchOperation::Type::PUT,
+              "users", "alice", entity_json}});
+
+    std::uint64_t committed_index = 0;
+    std::uint64_t committed_term = 0;
+    std::optional<std::vector<std::uint8_t>> committed_entity;
+    {
+        LocalRaftDb db(root.path / "node1.db", false);
+        const std::map<std::string, std::string> addresses{
+            {"node2", address2}, {"node3", address3}};
+        auto config = raftManagerConfig(root.path, members, addresses);
+        config.raft_db_state_machine_resolver =
+            [machine = db.machine](const std::string& group) {
+                return group == kRaftGroup ? machine : nullptr;
+            };
+        themisdb::sharding::RaftShardManager manager(config);
+        ASSERT_TRUE(manager.initializeShard(kRaftGroup, members));
+        ASSERT_TRUE(manager.startShard(kRaftGroup));
+        const auto leader = manager.getRaftInstance(kRaftGroup);
+        ASSERT_NE(leader, nullptr);
+        const auto election_deadline = std::chrono::steady_clock::now() + 5s;
+        while (!leader->isLeader() &&
+               std::chrono::steady_clock::now() < election_deadline) {
+            std::this_thread::sleep_for(10ms);
+        }
+        ASSERT_TRUE(leader->isLeader());
+
+        ASSERT_TRUE(manager.proposeWrite(kRaftGroup, command).get());
+        committed_index = leader->getRaftState().getLog().getCommitIndex();
+        ASSERT_GT(committed_index, 0u);
+        const auto entry = leader->getRaftState().getLog().getEntry(committed_index);
+        ASSERT_TRUE(entry.has_value());
+        committed_term = entry->term;
+        ASSERT_GT(committed_term, 0u);
+        committed_entity = db.storage->get(
+            themis::KeySchema::makeRelationalKey("users", "alice"));
+        ASSERT_TRUE(committed_entity.has_value());
+        ASSERT_NO_FATAL_FAILURE(checkRaftDb(
+            db, committed_index, committed_term, committed_entity,
+            "crash-replay@example.test"));
+        ASSERT_NO_FATAL_FAILURE(checkCommitted2pcVersion(
+            db, commit_timestamp_ns, coordinator_id, transaction_id, entity_json));
+
+        const auto gate_path = root.path / "node2.before-db-apply";
+        ASSERT_TRUE(waitForFile(gate_path, 10s))
+            << "follower did not expose the committed-before-apply gate; "
+            << follower2.unexpectedExit().value_or("process running");
+        std::ifstream gate(gate_path);
+        std::uint64_t follower_commit_index = 0;
+        std::uint64_t follower_commit_term = 0;
+        std::uint64_t follower_db_index = 0;
+        ASSERT_TRUE(static_cast<bool>(
+            gate >> follower_commit_index >> follower_commit_term >> follower_db_index));
+        EXPECT_EQ(follower_commit_index, committed_index);
+        EXPECT_EQ(follower_commit_term, committed_term);
+        EXPECT_EQ(follower_db_index, 0u);
+        ASSERT_TRUE(follower2.crash())
+            << "follower did not exit after SIGKILL inside committed apply";
+
+        {
+            themisdb::sharding::RaftLog follower_journal(
+                (root.path / "node2.journal").string());
+            EXPECT_EQ(follower_journal.getCommitIndex(), committed_index);
+            const auto durable_entry = follower_journal.getEntry(committed_index);
+            ASSERT_TRUE(durable_entry.has_value());
+            EXPECT_EQ(durable_entry->term, committed_term);
+            EXPECT_EQ(durable_entry->command, command);
+        }
+
+        {
+            LocalRaftDb follower_db(root.path / "node2.db", false);
+            ASSERT_NO_FATAL_FAILURE(
+                checkRaftDb(follower_db, 0, 0, std::nullopt));
+            auto transaction = follower_db.storage->beginTransaction();
+            ASSERT_TRUE(transaction);
+            themis::MVCCStore mvcc_store(follower_db.storage);
+            EXPECT_FALSE(mvcc_store.getVersionInTxn(
+                *transaction,
+                themis::KeySchema::makeRelationalKey("users", "alice"),
+                themis::HLCTimestamp::fromUnixNanoseconds(commit_timestamp_ns),
+                {coordinator_id, transaction_id}).has_value());
+            transaction->rollback();
+            const auto receipt = follower_db.machine->getTwoPhaseCommitReceipt(
+                coordinator_id, transaction_id);
+            EXPECT_EQ(receipt.status,
+                      themisdb::sharding::RaftDbStateMachine::Status::REJECTED);
+            EXPECT_FALSE(receipt.receipt.has_value());
+        }
+
+        const auto restarted_address =
+            follower2.start(root.path, "node2", members, {}, {}, true);
+        ASSERT_TRUE(waitForRaftPeer(
+            restarted_address, certificates, "node1", "node2"));
+        ASSERT_TRUE(waitForDbWatermarks(
+            root.path, follower2, follower3, raftDbObservation(db), 10s));
+        ASSERT_TRUE(follower2.crash());
+        ASSERT_TRUE(follower3.crash());
+    }
+
+    {
+        LocalRaftDb recovered(root.path / "node2.db", false);
+        ASSERT_NO_FATAL_FAILURE(checkRaftDb(
+            recovered, committed_index, committed_term, committed_entity,
+            "crash-replay@example.test"));
+        const auto receipt = recovered.machine->getTwoPhaseCommitReceipt(
+            coordinator_id, transaction_id);
+        ASSERT_EQ(receipt.status,
+                  themisdb::sharding::RaftDbStateMachine::Status::READY)
+            << receipt.error;
+        ASSERT_TRUE(receipt.receipt.has_value());
+        EXPECT_EQ(receipt.receipt->first_index, committed_index);
+        EXPECT_EQ(receipt.receipt->first_term, committed_term);
+        ASSERT_NO_FATAL_FAILURE(checkCommitted2pcVersion(
+            recovered, commit_timestamp_ns, coordinator_id, transaction_id,
+            entity_json));
+    }
+}
+
 TEST(RaftPeerGrpc, LeaderProcessCrashAndRestartPreservesJournalCommit) {
     const FixtureDirectory root;
     const std::vector<std::string> members{"node1", "node2", "node3"};
@@ -3367,7 +3589,8 @@ int main(int argc, char** argv) {
     }
     if (argc == 8 && (std::string_view(argv[1]) == kRaftReceiverMode ||
                       std::string_view(argv[1]) == kRaftManualRestartReceiverMode ||
-                      std::string_view(argv[1]) == kRaftDbReceiverMode)) {
+                      std::string_view(argv[1]) == kRaftDbReceiverMode ||
+                      std::string_view(argv[1]) == kRaftDbCrashReceiverMode)) {
         try {
             std::vector<std::string> members;
             std::string member_list(argv[5]);
@@ -3388,8 +3611,11 @@ int main(int argc, char** argv) {
                 throw std::invalid_argument("Raft peer membership must not be empty");
             }
             const auto parent = static_cast<pid_t>(std::stol(argv[7]));
-            if (std::string_view(argv[1]) == kRaftDbReceiverMode) {
-                return runRaftDbReceiver(argv[2], argv[3], argv[4], members, parent);
+            if (std::string_view(argv[1]) == kRaftDbReceiverMode ||
+                std::string_view(argv[1]) == kRaftDbCrashReceiverMode) {
+                return runRaftDbReceiver(
+                    argv[2], argv[3], argv[4], members, parent,
+                    std::string_view(argv[1]) == kRaftDbCrashReceiverMode);
             }
             return runRaftReceiver(
                 argv[2], argv[3], argv[4], members, argv[6], parent,

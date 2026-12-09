@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-08"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -369,10 +369,21 @@ proven host composition and durable audit recovery.
   this correction, including participant restart and prepared/durable
   decision matrices. `TransactionFinalizationFocusedTests` and
   `TransactionManagerFocusedTests` also passed in the combined verification.
+  Updated verification on 2026-12-08: the existing Windows Debug
+  `test_transaction_process_crash_recovery.exe` passed all 7 process tests
+  directly (23.47 seconds); its registered
+  `TransactionProcessCrashRecoveryTests` CTest also passed 1/1 (32.28 seconds).
+  Cases include durable participant decisions, lost acknowledgements,
+  coordinator/participant restarts and replica crash matrices. This binary was
+  already present before this run; a fresh target build could not be confirmed
+  because CMake regeneration returned `-1` without a build diagnostic. This
+  distributed 2PC evidence does not establish process-reopen recovery of the
+  separate local `CrashRecoveryManager` helper WAL.
   Recovery-log open failure before output is now injected and verified as
-  retryable; ambiguous write/flush/close/fsync fault injection, exact-once
-  durable recovery of a failed undo, and process-reopen verification of the
-  local helper WAL itself remain open.
+  retryable; ambiguous write/flush/close/fsync fault injection and exact-once
+  durable recovery of a failed undo remain open. Local helper-WAL
+  process-reopen evidence was added separately as described below, but it does
+  not close those ownership or durability gaps.
   Verified on 2026-12-05: `TransactionProcessCrashRecoveryTests`,
   `TransactionFinalizationFocusedTests`, `TransactionManagerFocusedTests`, and
   the filtered live-HTTP `test_api_integration_server_FocusedTests` passed
@@ -404,15 +415,32 @@ proven host composition and durable audit recovery.
   `cleanup_status: failed_or_unknown`; unknown-ID and repeated-COMMIT cases
   assert 404 and 409 respectively. The registered server CTest passed 1/1 in
   38.40 seconds, and the focused server integration target rebuilt successfully.
+  Updated verification on 2026-12-08: `TransactionFinalizationFocusedTests`
+  passed 1/1 in the Windows Debug build (5.48 seconds). The suite provides
+  real-RocksDB coverage for concurrent commit/rollback, inactive and unknown
+  transactions, winning and repeated terminal decisions, recovery-record
+  retry, commit and rollback storage faults, HTTP rollback responses, persisted
+  data absence/presence, manager counters, and exactly one recovery record.
+  On the same date, `TransactionManagerFocusedTests` passed 1/1 in 0.55 seconds
+  and covers the built transaction-manager surface including commit, rollback,
+  concurrent terminal decisions, timeout handling, MVCC/OCC behavior,
+  statistics and explain output. Together with the finalization suite this
+  verifies the local single-node manager behavior, not process-restart or
+  multi-node prepare/delivery guarantees.
+  This does not by itself complete P0 until the remaining prepared/commit
+  policy, process-restart, close-order and full RPC-enlistment evidence is
+  added.
   Existing SAGA compensation still runs after an indeterminate commit, even
   though the commit may have persisted; its side-effect semantics need review.
   The record-open-failure retry contract is in-memory only and does not
-  establish helper-log durability/replay across process restart. No
+  establish helper-log durability. A manually logged helper-WAL process crash
+  test now provides bounded reopen/replay evidence, but there is still no
   deterministic post-open recovery-record write/flush/close/fsync failure
-  injection or process-crash/restart test exists; the production server does not enable
-  `CrashRecoveryManager`. Recovery-log ownership/replay, ambiguous-publication
-  reconciliation, and the other single-owner P0 acceptance gaps above remain
-  open. Keep this P0 `[~]`; no full closure is supported.
+  injection, and the production server does not enable
+  `CrashRecoveryManager`. Recovery-log ownership, production operation-logging
+  coverage, ambiguous-publication reconciliation, and the other single-owner
+  P0 acceptance gaps above remain open. Keep this P0 `[~]`; no full closure is
+  supported.
   The mutable `getSaga()` reference also
   remains outside the operation mutex; callers must not access it concurrently
   with transaction operations or finalization. No full P0 closure is
@@ -522,16 +550,29 @@ proven host composition and durable audit recovery.
   lifecycle actions. No `src` caller of `logOperation` was found; direct
   `begin()` also bypasses the session logging path. Consequently this log
   cannot be assumed to contain transaction undo data. The helper is separate
-  from RocksDB's WAL and the distributed coordinator logs; `sync_on_write`
-  calls `ofstream::flush`, not an explicit filesystem durability primitive.
-  `appendLine` warns on open failure and does not propagate append/flush
-  errors. A missing or unreadable log is treated as an empty scan, and
-  malformed entries are skipped. Recovery continues after a failed undo,
-  writes abort/checkpoint records and reports success. `pruneLog` rewrites
-  the log with truncation without checking output errors. Additionally,
-  manager IDs restart at 1; `scanInFlight` subtracts every terminal ID in
-  the checkpoint epoch from all begins, so a reused ID with an older terminal
-  record can hide a later unfinished transaction.
+  from RocksDB's WAL and the distributed coordinator logs. Its append path
+  classifies pre-output failures separately from uncertain write/flush/close
+  or optional sync failures; this does not establish a broader power-loss
+  durability guarantee. A missing log is the clean initial state; an existing log is now
+  fully parsed before recovery or pruning. Invalid JSON, truncated final
+  lines, invalid base64 and missing/invalid required fields block recovery:
+  `needsRecovery()` returns true for both in-flight work and a WAL requiring
+  attention, while `recover()` fails diagnostically before any RocksDB undo
+  or terminal/checkpoint append. `pruneLog` does not rewrite a blocked WAL;
+  valid pruning uses a sibling temporary file, checks write/flush/close, and
+  replaces the original only after output succeeds. The latest source change
+  distinguishes a genuinely missing path from an existing non-regular or
+  dangling path, rejects unsupported isolation and operation values before
+  appending, and removes a duplicate BEGIN publication in the tenant-scoped
+  `TransactionManager` path. Focused tests were added for unsupported writer
+  values, a directory at the WAL path, successful pruning and exactly one
+  tenant BEGIN; they are not yet build- or runtime-verified. Recovery still
+  continues after a failed undo for other in-flight records, so failed-undo
+  evidence and failure-safe retry semantics remain open. Additionally,
+  manager IDs restart at 1, so the log must interpret a reused ID
+  chronologically: a later BEGIN and its operations form a new incarnation,
+  and an earlier terminal record must not hide or contribute operations to
+  it.
   Decide whether RocksDB recovery alone owns local atomicity or this helper
   has a separately justified role; do not merely add operation logging:
   direct undo of old values after a committed RocksDB transaction or a newer
@@ -547,8 +588,52 @@ proven host composition and durable audit recovery.
   `tests/test_crash_recovery_manager.cpp` uses direct test-written values and
   explicitly recreates the helper rather than killing a process; its primary
   fixture skips Windows. `tests/transaction/test_coordinator_crash_recovery.cpp`
-  includes detection-only simulated crash cases. Neither is by itself
-  end-to-end evidence for this local transaction path.
+  includes detection-only simulated crash cases.
+  Verified on 2026-12-08 in isolated directory
+  `build-crash-recovery-helper-e2e`: a fresh Windows Debug build of
+  `test_transaction_process_crash_recovery` completed, the focused
+  `HelperWalReplaysLatestIdIncarnationAfterProcessKill` test passed in
+  17.09 seconds, and the registered `TransactionProcessCrashRecoveryTests`
+  CTest passed 1/1 in 125.99 seconds. The added case uses real isolated
+  RocksDB and a real terminated/restarted subprocess. The child publishes a
+  BEGIN and OPERATION records through the helper's manual contract and changes
+  persisted RocksDB values; the parent verifies those mutations before
+  recovery, then reopens a fresh manager and verifies restoration/deletion, one
+  ABORT and one CHECKPOINT, and a second clean reopen with no additional WAL
+  publication. The case also reuses an ID after an older COMMIT and verifies
+  that stale operations are not replayed. This is evidence for the helper-WAL
+  process-crash contract with `sync_on_write=false`, not power-loss durability,
+  production `TransactionManager::logOperation` coverage, or general
+  transaction-manager undo ownership.
+  Updated verification on 2026-12-08: the isolated Windows Debug
+  `build-crash-recovery-helper-e2e` target rebuilt successfully. Three focused
+  direct GTests passed for missing-WAL clean state, process-kill replay of the
+  latest reused ID incarnation, and blocked invalid JSON/missing required
+  fields/unterminated valid-final-record tails. The corruption case uses real
+  isolated RocksDB and verifies `needsRecovery()` is non-clean,
+  `recover()` is unsuccessful without changing the persisted key or WAL bytes,
+  and `pruneLog()` returns zero without incrementing prune metrics. The full
+  process-recovery executable then passed 11/11 in 68.38 seconds; that run
+  predates the latest writer/path/prune and tenant-BEGIN changes. After those
+  changes, `Build_CMakeTools` was attempted for
+  `test_transaction_process_crash_recovery` and
+  `test_transaction_finalization_focused`; both the combined build and the
+  process target alone returned result code -1 with empty output.
+  `GetDiagnostics_CMakeTools` reported no diagnostics, so the new tests have
+  not run and the latest changes are not build-verified. No terminal CTest
+  fallback was used. The earlier results cover parse-failure blocking,
+  not arbitrary bit corruption, read-error injection, failed undo, prune I/O
+  fault injection or power-loss durability.
+  On 2026-12-09 source review hardened active/terminal transaction lifecycle
+  checks, pruning of completed incarnations before ID reuse, and the corruption
+  test for a complete newline-terminated malformed JSON line. These source
+  changes are not build- or runtime-verified because CMake Tools again
+  returned code -1 with empty output and CTest reported a build failure.
+  Keep this P0 open: actual unreadable-file/read-error evidence, arbitrary
+  corruption detection beyond parse/schema/truncation failures,
+  post-output write/flush/sync fault injection, partial undo failure,
+  prune I/O fault injection, retained/newer committed values, authoritative
+  commit decisions, and startup/ownership policy remain unproven.
 
 - [~] Issue #7552 — Durable decisions and fail-closed recovery are implemented; HTTP distributed-transaction startup/readiness now consumes the runtime coordinator state, while the full coordinator/participant/replica crash matrix and CI evidence remain open (Target: WS1/WS2)
   - DTM and GlobalTransactionManager confirm WAL append+flush before Phase-2 decision delivery; delivery/completion failures remain unresolved.

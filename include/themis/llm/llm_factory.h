@@ -13,6 +13,10 @@
 namespace themis {
 namespace llm {
 
+namespace lora {
+class LoRAOrchestrator;
+}
+
 using DocsAssistantFactory = std::function<std::shared_ptr<IDocsAssistant>()>;
 using EmbeddedLLMFactory = std::function<std::shared_ptr<IEmbeddedLLM>()>;
 using ThemisHelpLoRAFactory = std::function<std::shared_ptr<IThemisHelpLoRA>()>;
@@ -31,6 +35,29 @@ void registerLlamaWrapperFactory(LlamaWrapperFactory f);
 void registerLLMModelAuditLoggerFactory(LLMModelAuditLoggerFactory f);
 void registerLLMPluginManagerFactory(LLMPluginManagerFactory f);
 void registerLoRAOrchestratorFactory(LoRAOrchestratorFactory f);
+
+/**
+ * @brief Register the built-in LoRA orchestrator factory.
+ *
+ * The factory is backed by the full LLM module and returns one shared,
+ * thread-safe orchestrator adapter for the lifetime of the process.
+ * Registration is idempotent with respect to the provider returned by the
+ * factory and overwrites any previously registered LoRA factory.
+ *
+ * @thread_safety May be called concurrently with factory registration and
+ *                creation.
+ */
+void initializeLoRAOrchestratorFactory();
+
+/**
+ * @brief Bind the lightweight factory to an existing concrete orchestrator.
+ * @param orchestrator Process-shared LoRA orchestrator used by HTTP and factory consumers.
+ * @return Nothing.
+ * @throws std::bad_alloc if the factory adapter allocation fails.
+ * @note Passing nullptr clears the registered LoRA factory.
+ */
+void initializeLoRAOrchestratorFactory(
+    std::shared_ptr<lora::LoRAOrchestrator> orchestrator);
 
 // Create functions return a shared_ptr or `nullptr` if no factory is
 // registered. Consumers must handle absence of implementations at runtime.

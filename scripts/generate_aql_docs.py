@@ -547,6 +547,20 @@ def generate_markdown(entries: list) -> str:
     now = datetime.now(timezone.utc).strftime('%Y-%m-%d')
 
     lines = [
+        '---',
+        'Author: "ThemisDB Contributors"',
+        'Created: "2026-02-23"',
+        f'Last Updated: "{now}"',
+        'Status: "active"',
+        'AI_Used: true',
+        'AI_Models: "unknown"',
+        'AI_Contributor: "GitHub Copilot"',
+        'Human_Review: false',
+        'Human_Author: "ThemisDB Contributors"',
+        '---',
+        '',
+        'Exact model backend not verifiable from final document text alone.',
+        '',
         '# AQL Functions Reference',
         '',
         f'**Generated:** {now}  ',

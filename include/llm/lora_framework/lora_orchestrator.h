@@ -145,6 +145,7 @@ public:
         std::string base_model_gguf_sha256;  ///< Optional SHA-256 of the base GGUF (compatibility check).
         std::string work_root = "data/lora_training";     ///< Job-private scratch directories.
         std::string artifact_root = "data/lora_artifacts"; ///< Versioned artifact store root.
+        std::string cas_root = "data/lora_adapter_cas";    ///< Immutable adapter CAS root.
         AdapterTrainingMethod method = AdapterTrainingMethod::AdaLoRA;
         AdaLoRAScheduleParams adalora;       ///< AdaLoRA budget schedule.
         double holdout_fraction = 0.1;       ///< (0, 0.5]
@@ -512,7 +513,18 @@ public:
     // Orchestration & Job Management
     // ═══════════════════════════════════════════════════════════
     
-    std::string loadAdapter(const std::string& adapter_id, bool async = false);
+    /**
+     * @brief Load a stored adapter through the configured runtime registrar.
+     * @param adapter_id Registered adapter identifier with stored GGUF metadata.
+     * @param async Reserved loading-hint; loading is currently synchronous and
+     *        returns a terminal job after registrar completion.
+     * @return Loading job id, or an empty string for an unknown or unregistrable adapter.
+     * @throws No exceptions for unknown/missing runtime state; registrar and
+     *         file failures are returned in a Failed job.
+     * @note The adapter is marked loaded only after registrar success. No
+     *       synthetic loaded state or fallback registration is created.
+     */
+    [[nodiscard]] std::string loadAdapter(const std::string& adapter_id, bool async = false);
     
     /**
      * @brief Get Job.

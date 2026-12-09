@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-05"
+Last Updated: "2026-12-07"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -769,7 +769,7 @@ sys.exit(1 if failed else 0)
 |---|---|
 | Search reranking | Search exposes an injected LLM reranker/backend interface; see [search architecture](../search/ARCHITECTURE.md) and [`search/llm_reranker.h`](../../include/search/llm_reranker.h). |
 | Storage-backed state | LLM sources include storage interfaces for selected persisted state/model paths; see [storage architecture](../storage/ARCHITECTURE.md). |
-| Query integration | Query has LLM/LoRA function interfaces; this is a caller integration, not ownership of the query engine. See [query architecture](../query/ARCHITECTURE.md). |
+| Query LoRA functions | `query/functions/lora_functions.cpp` obtains `ILoRAOrchestrator` through the lightweight factory API. The full LLM module implements `initializeLoRAOrchestratorFactory()`, and `main_server.cpp` calls it before serving requests when LLM support is enabled. Query-only/API-only builds without that provider return the functions' explicit unavailable-provider results. See [query architecture](../query/ARCHITECTURE.md) and [`llm_factory.h`](../../include/themis/llm/llm_factory.h). |
 
 ## Verweise
 

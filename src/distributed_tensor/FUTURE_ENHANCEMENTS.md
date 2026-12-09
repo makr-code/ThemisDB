@@ -52,8 +52,10 @@ Exact model backend not verifiable from final document text alone.
   first-publication timestamps, freshness filtering, and durable local
   revocation are implemented. Catalog time is not an exact source revision or
   producer-authenticity proof. The host starts the ShardRPC listener only after
-  publisher configuration validation and startup publication succeed; refresh,
-  cluster-wide revocation, and multi-shard publication remain future work.
+  publisher configuration validation and startup publication succeed. An opt-in
+  periodic refresh reloads one tenant point-in-time snapshot and publishes any
+  changed projection; cluster-wide revocation and multi-shard publication remain
+  future work.
 
 ## Implementation Notes
 
@@ -102,8 +104,8 @@ Exact model backend not verifiable from final document text alone.
   passed in a fresh modular CMake build; `ShardTransferGrpcTests` passed 1/1 in
   the mirrored Debug/diagnostic configuration. The earlier `/mnt/c` configure
   remains blocked on WSL filesystem I/O, but the mirrored-source build and CTest
-  completed. The publisher does not refresh on writes; its source snapshot
-  field is an explicit operator label, not an exact source revision.
+  completed. The publisher can run an opt-in bounded refresh interval; its source
+  snapshot field remains an explicit operator label, not an exact source revision.
   Publications without catalog timestamps are intentionally undiscoverable and
   require republication.
 - `GraphSummaryProjectionCodec` defines the bounded `TSPJ` version-1 adapter-similarity payload and the planner merges decoded candidates before `GraphTruthValidator`. Unknown or invalid formats remain fail-closed; arbitrary tensor weights are not projectable through this contract

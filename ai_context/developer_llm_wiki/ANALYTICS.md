@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-07"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-08"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -67,18 +67,25 @@ outside the current artifact-lifecycle scope.
 ## Training-run lineage and lifecycle limits
 
 The store can persist tenant-scoped training-run metadata and validate status
-transitions. The authenticated endpoint currently lists runs read-only;
+transitions. Its run ID is a tenant-scoped idempotency key: matching collection
+and revision retries return `Unchanged`, while different references conflict.
+This internal behavior has focused source tests but has not yet been executed.
+The authenticated endpoint currently lists runs read-only;
 returned dataset revision references are explicitly unverified, and HTTP run
 creation remains unwired. No authoritative collection-wide dataset revision
 provider is connected. The additive MVCC-v2 per-key identity primitive does
 not establish complete collection history or make those references
-authoritative; its commit-version contract remains under review. Do not treat
+authoritative; the confirmed commit-version contract still has outstanding
+implementation and history-completeness gates. Do not treat
 an opaque caller-supplied revision as verified lineage.
 
-Tombstoning retains payload bytes. Retention policy, reference draining,
-physical purge, staged blob-provider recovery, and automatic loading into the
-in-memory serving engine remain open. Do not add destructive purge behavior or
-claim recovery guarantees until those contracts and evidence exist.
+Tombstoning retains payload bytes and records its first available wall-clock
+time. Internal retention assessment defaults to indefinite retention; finite
+durations do not pass for undated tombstones or a clock behind the tombstone.
+Conditional alias removal is internal and does not prove all references have
+drained. Physical purge, shared serving leases, staged blob-provider recovery,
+and automatic loading into the in-memory serving engine remain open. Do not
+interpret elapsed retention as permission to delete or as recovery evidence.
 
 ## Focused validation
 

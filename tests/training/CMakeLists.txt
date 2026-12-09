@@ -27,7 +27,8 @@ foreach(_src IN LISTS TRAINING_MODULE_TEST_SOURCES)
         ${THEMIS_ROOT_DIR}/src
     )
     set(_training_test_libs ${TEST_LIBS})
-    if(_stem STREQUAL "test_incremental_lora_db_training")
+    if(_stem STREQUAL "test_incremental_lora_db_training" OR
+       _stem STREQUAL "test_adalora_edge_regressions")
         list(REMOVE_ITEM _training_test_libs GTest::gmock gmock::gmock)
     endif()
     set(_extra_sources)

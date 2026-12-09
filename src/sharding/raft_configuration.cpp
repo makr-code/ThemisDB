@@ -110,6 +110,30 @@ void RaftConfiguration::applyConfiguration(const ConfigurationEntry& entry) {
     }
 
     std::lock_guard<std::mutex> lock(mutex_);
+
+    if (entry.is_joint_consensus) {
+        if (is_joint_consensus_) {
+            if (old_members_ == entry.old_members &&
+                new_members_ == entry.new_members) {
+                return;
+            }
+            throw std::invalid_argument(
+                "Cannot replace an active joint Raft configuration");
+        }
+        if (new_members_.empty() || entry.old_members != new_members_) {
+            throw std::invalid_argument(
+                "Joint Raft configuration must start from the current stable members");
+        }
+    } else if (is_joint_consensus_) {
+        if (entry.new_members != new_members_) {
+            throw std::invalid_argument(
+                "Stable Raft configuration must finalize the active joint target");
+        }
+    } else if (!new_members_.empty() && entry.new_members != new_members_) {
+        throw std::invalid_argument(
+            "Stable Raft configuration cannot replace current members directly");
+    }
+
     old_members_ = entry.old_members;
     new_members_ = entry.new_members;
     is_joint_consensus_ = entry.is_joint_consensus;

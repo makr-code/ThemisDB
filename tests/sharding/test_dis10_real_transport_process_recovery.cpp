@@ -5,11 +5,18 @@
 
 #if defined(__linux__)
 
+#include "index/secondary_index.h"
+#include "sharding/raft_db_state_machine.h"
+#include "sharding/raft_shard_manager.h"
 #include "sharding/shard_rpc_client_adapter.h"
 #include "sharding/shard_rpc_server.h"
 #include "sharding/two_phase_commit_coordinator.h"
 #include "sharding/two_phase_commit_participant.h"
 #include "sharding/wal_manager.h"
+#include "storage/hlc.h"
+#include "storage/key_schema.h"
+#include "storage/mvcc_store.h"
+#include "storage/rocksdb_wrapper.h"
 
 #include "../test_crypto_material_utils.h"
 
@@ -275,6 +282,28 @@ private:
         ++count;
     }
     return count;
+}
+
+[[nodiscard]] std::vector<WALEntry> readParticipantWal(
+    const fs::path& wal_directory) {
+    WALManagerConfig config;
+    config.wal_directory = wal_directory.string();
+    WALManager wal(config, themis::sharding::WALTypeDomain::PARTICIPANT_2PC);
+    if (!wal.hasCompleteRecoveryReplay()) {
+        throw std::runtime_error("participant WAL replay is incomplete");
+    }
+    return wal.readRange(wal.getOldestLSN());
+}
+
+[[nodiscard]] std::size_t countParticipantWalEntries(
+    const fs::path& wal_directory,
+    const std::string& transaction_id,
+    const WALEntryType type) {
+    const auto entries = readParticipantWal(wal_directory);
+    return static_cast<std::size_t>(std::count_if(
+        entries.begin(), entries.end(), [&](const WALEntry& entry) {
+            return entry.transaction_id == transaction_id && entry.type == type;
+        }));
 }
 
 [[nodiscard]] bool waitForWalPredicate(const fs::path& wal_directory,
@@ -720,6 +749,94 @@ void writeCryptoMaterial(const fs::path& root) {
     writePem(root / "participant-e-key.pem", participant_e_tls.private_key_pem);
 }
 
+[[nodiscard]] std::string participantRaftGroupId(
+    const std::string& shard_id) {
+    return "raft-group-" + shard_id;
+}
+
+class ParticipantRaftDatabase {
+public:
+    ParticipantRaftDatabase(const fs::path& root,
+                            const std::string& shard_id,
+                            const bool initialize_genesis) {
+        themis::RocksDBWrapper::Config config;
+        config.db_path = (root / (shard_id + "-db")).string();
+        config.memtable_size_mb = 16;
+        config.block_cache_size_mb = 16;
+        storage = std::make_shared<themis::RocksDBWrapper>(config);
+        if (!storage->open()) {
+            throw std::runtime_error("could not open participant DB");
+        }
+        index = std::make_shared<themis::SecondaryIndexManager>(*storage);
+        machine = std::make_shared<themisdb::sharding::RaftDbStateMachine>(
+            storage, index,
+            themisdb::sharding::RaftDbStateMachine::Config{
+                participantRaftGroupId(shard_id),
+                "dis10-generation-" + shard_id});
+        if (initialize_genesis) {
+            const auto result = machine->initializeEmptyDatabase();
+            if (!result.successful()) {
+                throw std::runtime_error(
+                    "could not initialize participant DB: " + result.error);
+            }
+        }
+    }
+
+    ParticipantRaftDatabase(const ParticipantRaftDatabase&) = delete;
+    ParticipantRaftDatabase& operator=(const ParticipantRaftDatabase&) = delete;
+
+    ~ParticipantRaftDatabase() {
+        machine.reset();
+        index.reset();
+        if (storage) {
+            storage->close();
+        }
+    }
+
+    std::shared_ptr<themis::RocksDBWrapper> storage;
+    std::shared_ptr<themis::SecondaryIndexManager> index;
+    std::shared_ptr<themisdb::sharding::RaftDbStateMachine> machine;
+};
+
+[[nodiscard]] std::shared_ptr<themisdb::sharding::RaftShardManager>
+startParticipantRaftManager(
+    const fs::path& root,
+    const std::string& shard_id,
+    const std::shared_ptr<themisdb::sharding::RaftDbStateMachine>& machine) {
+    const auto group_id = participantRaftGroupId(shard_id);
+    const std::string node_id = "participant-node-" + shard_id;
+    themisdb::sharding::RaftShardManager::Config config;
+    config.enable_auto_start = false;
+    config.replication_factor = 1;
+    config.raft_config.raft_config.node_id = node_id;
+    config.raft_config.raft_config.persistence_path =
+        (root / (shard_id + "-raft.journal")).string();
+    config.raft_config.raft_config.election_timeout_min_ms = 100;
+    config.raft_config.raft_config.election_timeout_max_ms = 150;
+    config.raft_config.raft_config.heartbeat_interval_ms = 50;
+    config.raft_db_state_machine_resolver =
+        [group_id, machine](const std::string& requested_group) {
+            return requested_group == group_id ? machine :
+                std::shared_ptr<themisdb::sharding::RaftDbStateMachine>{};
+        };
+
+    auto manager =
+        std::make_shared<themisdb::sharding::RaftShardManager>(config);
+    if (!manager->initializeShard(group_id, {node_id}) ||
+        !manager->startShard(group_id)) {
+        throw std::runtime_error("could not start participant Raft group");
+    }
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (!manager->isShardLeader(group_id) &&
+           std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(10ms);
+    }
+    if (!manager->isShardLeader(group_id)) {
+        throw std::runtime_error("participant Raft group did not elect a leader");
+    }
+    return manager;
+}
+
 int runParticipantProcess(const fs::path& root,
                           const std::string& shard_id,
                           const std::string& port,
@@ -734,6 +851,25 @@ int runParticipantProcess(const fs::path& root,
     participant_config.wal_directory = (root / (shard_id + "-wal")).string();
     participant_config.prepare_timeout = 5000ms;
 
+    std::unique_ptr<ParticipantRaftDatabase> raft_db;
+    std::shared_ptr<themisdb::sharding::RaftShardManager> raft_manager;
+    std::function<bool(const std::string&, const std::string&,
+                       const nlohmann::json&, int64_t)> raft_apply;
+    const bool uses_raft_db =
+        behavior == "raft_db_crash_after_apply" || behavior == "raft_db";
+    if (uses_raft_db) {
+        raft_db = std::make_unique<ParticipantRaftDatabase>(
+            root, shard_id, behavior == "raft_db_crash_after_apply");
+        raft_manager = startParticipantRaftManager(
+            root, shard_id, raft_db->machine);
+        raft_apply =
+            raft_manager->makeTwoPhaseCommitParticipantApplyCallback(
+                participantRaftGroupId(shard_id));
+        if (!raft_apply) {
+            return 105;
+        }
+    }
+
     themis::sharding::EpochFencingConfig fencing;
     fencing.shard_id = shard_id;
     fencing.node_id = "participant-node-" + shard_id;
@@ -746,9 +882,36 @@ int runParticipantProcess(const fs::path& root,
         shard_id,
         participant_config,
         [](const std::string&, const nlohmann::json&) { return true; },
-        [&](const std::string& coordinator_id, const std::string&,
-            const nlohmann::json&, int64_t) {
-            EXPECT_EQ(coordinator_id, std::string(kCoordinatorId));
+        [&](const std::string& coordinator_id,
+            const std::string& transaction_id,
+            const nlohmann::json& operations, int64_t timestamp_ns) {
+            if (coordinator_id != kCoordinatorId) {
+                return false;
+            }
+            if (raft_apply) {
+                if (transaction_id != "dis10-participant-raft-db-crash" ||
+                    timestamp_ns != 123456789 ||
+                    !raft_apply(coordinator_id, transaction_id,
+                                operations, timestamp_ns)) {
+                    return false;
+                }
+                if (behavior == "raft_db_crash_after_apply" && first_commit) {
+                    first_commit = false;
+                    std::ofstream marker(
+                        root / "shard-b-raft-db-applied",
+                        std::ios::trunc);
+                    marker << "durable\n";
+                    marker.close();
+                    if (!marker) {
+                        throw std::runtime_error(
+                            "could not publish post-apply crash marker");
+                    }
+                    for (;;) {
+                        ::pause();
+                    }
+                }
+                return true;
+            }
             if (behavior == "signal_then_hang_on_commit" && first_commit) {
                 first_commit = false;
                 writePem(root / "participant-a-commit-entered", "S");
@@ -863,7 +1026,14 @@ int runCoordinatorProcess(const fs::path& root,
     }
 
     const nlohmann::json ops_a = nlohmann::json::array({{{"type", "put"}, {"key", "alpha"}, {"value", "A"}}});
-    const nlohmann::json ops_b = nlohmann::json::array({{{"type", "put"}, {"key", "beta"}, {"value", "B"}}});
+    const nlohmann::json ops_b =
+        mode == "commit_raft_db"
+            ? nlohmann::json::array({nlohmann::json{
+                  {"type", "put"},
+                  {"table", "users"},
+                  {"key", "beta"},
+                  {"entity", nlohmann::json{{"name", "B"}}}}})
+            : nlohmann::json::array({{{"type", "put"}, {"key", "beta"}, {"value", "B"}}});
     std::map<std::string, nlohmann::json> operations{
         {std::string{kShardA}, ops_a},
         {std::string{kShardB}, ops_b}
@@ -1009,6 +1179,176 @@ TEST(DIS10RealTransportProcessRecovery, HealsParticipantUnavailabilityAfterResta
     EXPECT_EQ(countWalEntries(coordinator_wal, transaction_id, WALEntryType::COMMIT_TX, "complete"), 1u);
     EXPECT_TRUE(waitForParticipantCommit(fixture.path() / (std::string{kShardA} + "-wal"), transaction_id));
     EXPECT_TRUE(waitForParticipantCommit(fixture.path() / (std::string{kShardB} + "-wal"), transaction_id));
+}
+
+TEST(DIS10RealTransportProcessRecovery,
+     ParticipantCrashAfterRaftDbReceiptApplyRecoversExactlyOnce) {
+    const FixtureDirectory fixture("dis10-participant-raft-db-crash");
+    writeCryptoMaterial(fixture.path());
+
+    ParticipantProcess participant_a(
+        fixture.path(), std::string{kShardA}, "normal");
+    ParticipantProcess participant_b(
+        fixture.path(), std::string{kShardB}, "raft_db_crash_after_apply");
+
+    const std::string transaction_id = "dis10-participant-raft-db-crash";
+    CoordinatorRunner coordinator(
+        fixture.path(), transaction_id, "commit_raft_db",
+        participant_a.endpoint(), participant_b.endpoint());
+
+    const auto coordinator_wal = fixture.path() / "coordinator-wal";
+    ASSERT_TRUE(waitForCoordinatorDecision(coordinator_wal, transaction_id));
+    ASSERT_TRUE(waitForFile(
+        fixture.path() / "shard-b-raft-db-applied", 20000ms));
+    ASSERT_TRUE(participant_b.crash())
+        << "participant did not exit after SIGKILL between DB apply and COMMIT_TX";
+
+    int coordinator_status = 0;
+    ASSERT_TRUE(coordinator.waitForExit(20000, &coordinator_status));
+    ASSERT_TRUE(WIFEXITED(coordinator_status));
+    ASSERT_EQ(WEXITSTATUS(coordinator_status), 2)
+        << "coordinator must retain the durable COMMIT decision as in-doubt";
+
+    EXPECT_EQ(countWalEntries(
+                  coordinator_wal, transaction_id,
+                  WALEntryType::COMMIT_TX, "decision"),
+              1u);
+    EXPECT_EQ(countWalEntries(
+                  coordinator_wal, transaction_id,
+                  WALEntryType::COMMIT_TX, "complete"),
+              0u);
+
+    const auto participant_wal =
+        fixture.path() / (std::string{kShardB} + "-wal");
+    EXPECT_EQ(countParticipantWalEntries(
+                  participant_wal, transaction_id,
+                  WALEntryType::COMMIT_INTENT),
+              1u);
+    EXPECT_EQ(countParticipantWalEntries(
+                  participant_wal, transaction_id, WALEntryType::COMMIT_TX),
+              0u);
+    EXPECT_EQ(countParticipantWalEntries(
+                  participant_wal, transaction_id, WALEntryType::ABORT_TX),
+              0u);
+
+    std::optional<
+        themisdb::sharding::RaftDbStateMachine::TwoPhaseCommitReceipt>
+        original_receipt;
+    std::optional<
+        themisdb::sharding::RaftDbStateMachine::AppliedWatermark>
+        original_watermark;
+    std::optional<std::vector<uint8_t>> original_mvcc_version;
+    {
+        ParticipantRaftDatabase database(
+            fixture.path(), std::string{kShardB}, false);
+        const auto receipt = database.machine->getTwoPhaseCommitReceipt(
+            kCoordinatorId, transaction_id);
+        ASSERT_EQ(receipt.status,
+                  themisdb::sharding::RaftDbStateMachine::Status::READY)
+            << receipt.error;
+        ASSERT_TRUE(receipt.receipt.has_value());
+        ASSERT_TRUE(receipt.watermark.has_value());
+        EXPECT_EQ(receipt.receipt->commit_timestamp_ns, 123456789);
+        EXPECT_EQ(receipt.watermark->index, receipt.receipt->first_index);
+        EXPECT_GT(receipt.receipt->first_term, 0u);
+        original_receipt = receipt.receipt;
+        original_watermark = receipt.watermark;
+
+        const auto entity = database.storage->get(
+            themis::KeySchema::makeRelationalKey("users", "beta"));
+        ASSERT_TRUE(entity.has_value());
+        EXPECT_EQ(std::string(entity->begin(), entity->end()),
+                  R"({"name":"B"})");
+
+        const auto entity_key =
+            themis::KeySchema::makeRelationalKey("users", "beta");
+        auto transaction = database.storage->beginTransaction();
+        ASSERT_TRUE(transaction);
+        themis::MVCCStore mvcc_store(database.storage);
+        const auto mvcc_version = mvcc_store.getVersionInTxn(
+            *transaction, entity_key,
+            themis::HLCTimestamp::fromUnixNanoseconds(123456789),
+            {std::string(kCoordinatorId), transaction_id});
+        ASSERT_TRUE(mvcc_version.has_value());
+        original_mvcc_version = mvcc_version;
+        transaction->rollback();
+    }
+
+    ParticipantProcess restarted_b(
+        fixture.path(), std::string{kShardB}, "raft_db",
+        participant_b.port());
+    CoordinatorRunner recovery(
+        fixture.path(), transaction_id, "recover",
+        participant_a.endpoint(), restarted_b.endpoint());
+
+    int recovery_status = 0;
+    ASSERT_TRUE(recovery.waitForExit(20000, &recovery_status));
+    ASSERT_TRUE(WIFEXITED(recovery_status));
+    ASSERT_EQ(WEXITSTATUS(recovery_status), 0)
+        << "coordinator did not redrive the persisted COMMIT decision";
+    ASSERT_TRUE(restarted_b.crash());
+
+    EXPECT_EQ(countWalEntries(
+                  coordinator_wal, transaction_id,
+                  WALEntryType::COMMIT_TX, "decision"),
+              1u);
+    EXPECT_EQ(countWalEntries(
+                  coordinator_wal, transaction_id,
+                  WALEntryType::COMMIT_TX, "complete"),
+              1u);
+    EXPECT_EQ(countParticipantWalEntries(
+                  participant_wal, transaction_id,
+                  WALEntryType::COMMIT_INTENT),
+              1u);
+    EXPECT_EQ(countParticipantWalEntries(
+                  participant_wal, transaction_id, WALEntryType::COMMIT_TX),
+              1u);
+    EXPECT_EQ(countParticipantWalEntries(
+                  participant_wal, transaction_id, WALEntryType::ABORT_TX),
+              0u);
+
+    {
+        ParticipantRaftDatabase database(
+            fixture.path(), std::string{kShardB}, false);
+        const auto receipt = database.machine->getTwoPhaseCommitReceipt(
+            kCoordinatorId, transaction_id);
+        ASSERT_EQ(receipt.status,
+                  themisdb::sharding::RaftDbStateMachine::Status::READY)
+            << receipt.error;
+        ASSERT_TRUE(receipt.receipt.has_value());
+        ASSERT_TRUE(receipt.watermark.has_value());
+        ASSERT_TRUE(original_receipt.has_value());
+        ASSERT_TRUE(original_watermark.has_value());
+        EXPECT_EQ(receipt.receipt->commit_timestamp_ns, 123456789);
+        EXPECT_EQ(receipt.receipt->first_index,
+                  original_receipt->first_index);
+        EXPECT_EQ(receipt.receipt->first_term,
+                  original_receipt->first_term);
+        EXPECT_EQ(receipt.receipt->payload_sha256,
+                  original_receipt->payload_sha256);
+        EXPECT_GT(receipt.watermark->index, original_watermark->index)
+            << "replayed receipt must advance the DB watermark at its new Raft index";
+
+        const auto entity = database.storage->get(
+            themis::KeySchema::makeRelationalKey("users", "beta"));
+        ASSERT_TRUE(entity.has_value());
+        EXPECT_EQ(std::string(entity->begin(), entity->end()),
+                  R"({"name":"B"})");
+
+        const auto entity_key =
+            themis::KeySchema::makeRelationalKey("users", "beta");
+        auto transaction = database.storage->beginTransaction();
+        ASSERT_TRUE(transaction);
+        themis::MVCCStore mvcc_store(database.storage);
+        const auto mvcc_version = mvcc_store.getVersionInTxn(
+            *transaction, entity_key,
+            themis::HLCTimestamp::fromUnixNanoseconds(123456789),
+            {std::string(kCoordinatorId), transaction_id});
+        ASSERT_TRUE(mvcc_version.has_value());
+        ASSERT_TRUE(original_mvcc_version.has_value());
+        EXPECT_EQ(mvcc_version, original_mvcc_version);
+        transaction->rollback();
+    }
 }
 
 TEST(DIS10RealTransportProcessRecovery, RecoversCommitAfterTcpPartitionHeals) {

@@ -1015,10 +1015,14 @@ public:
                               bool sync_on_write = true);
 
     /**
-     * @brief Needs Crash Recovery.
-     * @return True when the operation succeeds.
+     * @brief Query local helper-WAL recovery state.
+     * @return False when crash recovery is disabled, the WAL is absent, or the
+     *         WAL is valid and has no in-flight work. True for in-flight work
+     *         or an existing WAL that cannot be completely read and validated.
+     * @note The boolean combines replay-required and blocked/attention-required
+     *       states; crashRecover() supplies the diagnostic on recovery failure.
      */
-    bool needsCrashRecovery() const;
+    [[nodiscard]] bool needsCrashRecovery() const;
 
     /**
      * @brief Crash Recover.

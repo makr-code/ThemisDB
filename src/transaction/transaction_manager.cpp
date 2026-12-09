@@ -671,10 +671,6 @@ TransactionManager::TransactionId TransactionManager::beginTransaction(
                isolation == IsolationLevel::SERIALIZABLE      ? "SERIALIZABLE"      :
                                                                 "UNKNOWN");
 
-    if (crash_recovery_mgr_) {
-        crash_recovery_mgr_->logBegin(txn_id, isolation);
-    }
-
     return txn_id;
 }
 

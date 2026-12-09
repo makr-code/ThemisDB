@@ -2,6 +2,8 @@
 #include "sharding/epoch_fencing.h"
 #include "sharding/two_phase_commit_participant.h"
 #include "sharding/two_phase_commit_coordinator.h"
+#include "storage/rocksdb_wrapper.h"
+#include "transaction/crash_recovery_manager.h"
 #include "transaction/lock_manager.h"
 
 #include <gtest/gtest.h>
@@ -142,6 +144,34 @@ void notifyAndWait(ProcessDescriptor descriptor, char marker) {
         ::pause();
     }
 #endif
+}
+
+int runHelperWalCrashChild(
+    const std::string& db_path,
+    const std::string& wal_path,
+    ProcessDescriptor control_fd
+) {
+    themis::RocksDBWrapper::Config config;
+    config.db_path = db_path;
+    config.enable_wal = true;
+    themis::RocksDBWrapper db(config);
+    if (!db.open()) {
+        return 51;
+    }
+
+    CrashRecoveryManager recovery(wal_path, false);
+    constexpr uint64_t transaction_id = 61001;
+    if (!recovery.logBegin(transaction_id, themis::IsolationLevel::READ_COMMITTED) ||
+        !recovery.logOperation(
+            transaction_id, "put", "process-restore", "old-value", "new-value") ||
+        !db.put("process-restore", std::string("new-value")) ||
+        !recovery.logOperation(
+            transaction_id, "put", "process-delete", std::nullopt, "created") ||
+        !db.put("process-delete", std::string("created"))) {
+        return 52;
+    }
+    notifyAndWait(control_fd, 'H');
+    return 53;
 }
 
 int runCoordinatorChild(
@@ -584,6 +614,14 @@ ChildProcessGuard startCoordinatorChild(
         {"--dtm-crash-child", stage, coordinator_wal, participant_wal}, {});
 }
 
+ChildProcessGuard startHelperWalChild(
+    const std::string& db_path,
+    const std::string& wal_path
+) {
+    return startPipeChild(
+        {"--helper-wal-crash-child", db_path, wal_path}, {});
+}
+
 ChildProcessGuard startParticipantChild(
     const std::string& stage,
     const std::string& participant_wal,
@@ -770,6 +808,46 @@ ChildProcessGuard startReplicaChild(
             const_cast<char*>(stage.c_str()),
             const_cast<char*>(replica_wal.c_str()),
             const_cast<char*>(transaction_id.c_str()),
+            const_cast<char*>(fd.c_str()),
+            nullptr
+        };
+        ::execv(g_executable_path.c_str(), arguments);
+        ::_exit(127);
+    }
+
+    ::close(pipe_fds[1]);
+    return ChildProcessGuard(pid, pipe_fds[0]);
+}
+
+ChildProcessGuard startHelperWalChild(
+    const std::string& db_path,
+    const std::string& wal_path
+) {
+    int pipe_fds[2];
+    if (::pipe(pipe_fds) != 0) {
+        throw std::runtime_error("could not create helper-WAL control pipe");
+    }
+    const int flags = ::fcntl(pipe_fds[1], F_GETFD);
+    if (flags < 0 || ::fcntl(pipe_fds[1], F_SETFD, flags & ~FD_CLOEXEC) < 0) {
+        ::close(pipe_fds[0]);
+        ::close(pipe_fds[1]);
+        throw std::runtime_error("could not preserve helper-WAL control pipe");
+    }
+
+    const pid_t pid = ::fork();
+    if (pid < 0) {
+        ::close(pipe_fds[0]);
+        ::close(pipe_fds[1]);
+        throw std::runtime_error("could not fork helper-WAL crash child");
+    }
+    if (pid == 0) {
+        ::close(pipe_fds[0]);
+        const auto fd = std::to_string(pipe_fds[1]);
+        char* const arguments[] = {
+            const_cast<char*>(g_executable_path.c_str()),
+            const_cast<char*>("--helper-wal-crash-child"),
+            const_cast<char*>(db_path.c_str()),
+            const_cast<char*>(wal_path.c_str()),
             const_cast<char*>(fd.c_str()),
             nullptr
         };
@@ -1414,6 +1492,354 @@ public:
 };
 } // namespace
 
+TEST(TransactionProcessCrashRecovery, HelperWalReplaysLatestIdIncarnationAfterProcessKill) {
+    CrashDirectory directory("local_helper_wal");
+    const auto db_path = std::filesystem::path(directory.path) / "db";
+    const auto wal_path = std::filesystem::path(directory.path) / "helper.wal";
+    constexpr uint64_t transaction_id = 61001;
+
+    {
+        themis::RocksDBWrapper::Config config;
+        config.db_path = db_path.string();
+        config.enable_wal = true;
+        themis::RocksDBWrapper db(config);
+        ASSERT_TRUE(db.open());
+        ASSERT_TRUE(db.put("process-restore", std::string("old-value")));
+
+        // Establish an older terminal incarnation of the same ID. Recovery
+        // must not subtract this COMMIT from the child's later unfinished BEGIN.
+        CrashRecoveryManager prior(wal_path.string(), false);
+        ASSERT_TRUE(prior.logBegin(
+            transaction_id, themis::IsolationLevel::READ_COMMITTED));
+        ASSERT_TRUE(prior.logOperation(
+            transaction_id, "put", "process-restore",
+            "stale-old-value", "stale-new-value"));
+        ASSERT_TRUE(prior.logCommit(transaction_id));
+    }
+
+    auto child = startHelperWalChild(db_path.string(), wal_path.string());
+    char marker = '\0';
+    const auto ready = child.waitForMarker(marker);
+    ASSERT_TRUE(ready) << "helper child exit code="
+                       << (child.exitCode()
+                               ? std::to_string(*child.exitCode())
+                               : "still-running");
+    ASSERT_EQ(marker, 'H');
+    child.terminateAndReap();
+
+    {
+        themis::RocksDBWrapper::Config config;
+        config.db_path = db_path.string();
+        config.enable_wal = true;
+        themis::RocksDBWrapper db(config);
+        ASSERT_TRUE(db.open());
+
+        const auto restore_before = db.get("process-restore");
+        const auto delete_before = db.get("process-delete");
+        ASSERT_TRUE(restore_before.has_value());
+        ASSERT_TRUE(delete_before.has_value());
+        EXPECT_EQ(
+            std::string(restore_before->begin(), restore_before->end()),
+            "new-value");
+        EXPECT_EQ(
+            std::string(delete_before->begin(), delete_before->end()),
+            "created");
+
+        CrashRecoveryManager recovery(wal_path.string(), false);
+        ASSERT_TRUE(recovery.needsRecovery());
+        EXPECT_EQ(recovery.getInFlightTransactionIds(),
+                  std::vector<uint64_t>({transaction_id}));
+        const auto result = recovery.recover(db);
+        EXPECT_TRUE(result.success) << result.message;
+        EXPECT_EQ(result.in_flight_found, 1u);
+        EXPECT_EQ(result.rolled_back, 1u);
+        EXPECT_EQ(result.operations_undone, 2u);
+        EXPECT_EQ(result.rolled_back_ids,
+                  std::vector<uint64_t>({transaction_id}));
+        EXPECT_FALSE(recovery.needsRecovery());
+        EXPECT_EQ(recovery.pendingTransactionCount(), 0u);
+
+        const auto restored = db.get("process-restore");
+        ASSERT_TRUE(restored.has_value());
+        EXPECT_EQ(
+            std::string(restored->begin(), restored->end()), "old-value");
+        EXPECT_FALSE(db.get("process-delete").has_value());
+
+        size_t aborts = 0;
+        size_t checkpoints = 0;
+        for (const auto& entry : recovery.readAllEntries()) {
+            aborts += entry.type == CrashRecoveryManager::EntryType::ABORT &&
+                      entry.txn_id == transaction_id;
+            checkpoints += entry.type ==
+                           CrashRecoveryManager::EntryType::CHECKPOINT;
+        }
+        EXPECT_EQ(aborts, 1u);
+        EXPECT_EQ(checkpoints, 1u);
+    }
+
+    {
+        themis::RocksDBWrapper::Config config;
+        config.db_path = db_path.string();
+        config.enable_wal = true;
+        themis::RocksDBWrapper db(config);
+        ASSERT_TRUE(db.open());
+        CrashRecoveryManager restarted(wal_path.string(), false);
+        const auto entry_count = restarted.readAllEntries().size();
+        ASSERT_FALSE(restarted.needsRecovery());
+        const auto result = restarted.recover(db);
+        EXPECT_TRUE(result.success);
+        EXPECT_EQ(result.in_flight_found, 0u);
+        EXPECT_EQ(result.rolled_back, 0u);
+        EXPECT_EQ(result.operations_undone, 0u);
+        EXPECT_EQ(restarted.readAllEntries().size(), entry_count);
+
+        const auto restored = db.get("process-restore");
+        ASSERT_TRUE(restored.has_value());
+        EXPECT_EQ(
+            std::string(restored->begin(), restored->end()), "old-value");
+        EXPECT_FALSE(db.get("process-delete").has_value());
+    }
+}
+
+TEST(TransactionProcessCrashRecovery, HelperWalMissingIsCleanInitialState) {
+    CrashDirectory directory("local_helper_wal_missing");
+    const auto db_path = std::filesystem::path(directory.path) / "db";
+    const auto wal_path = std::filesystem::path(directory.path) / "missing.wal";
+
+    themis::RocksDBWrapper::Config config;
+    config.db_path = db_path.string();
+    config.enable_wal = true;
+    themis::RocksDBWrapper db(config);
+    ASSERT_TRUE(db.open());
+
+    CrashRecoveryManager recovery(wal_path.string(), false);
+    EXPECT_FALSE(recovery.needsRecovery());
+    const auto result = recovery.recover(db);
+    EXPECT_TRUE(result.success) << result.message;
+    EXPECT_EQ(result.in_flight_found, 0u);
+    EXPECT_EQ(recovery.pruneLog(), 0u);
+    EXPECT_EQ(recovery.getMetrics().wal_prune_count, 0u);
+    EXPECT_FALSE(std::filesystem::exists(wal_path));
+}
+
+TEST(TransactionProcessCrashRecovery, HelperWalRejectsUnsupportedRecordsBeforeAppend) {
+    CrashDirectory directory("local_helper_wal_writer_schema");
+    const auto wal_path =
+        std::filesystem::path(directory.path) / "helper.wal";
+    CrashRecoveryManager recovery(wal_path.string(), false);
+
+    EXPECT_FALSE(recovery.logBegin(
+        62002, static_cast<themis::IsolationLevel>(2)));
+    EXPECT_FALSE(std::filesystem::exists(wal_path));
+    ASSERT_TRUE(recovery.logBegin(
+        62002, themis::IsolationLevel::READ_COMMITTED));
+    EXPECT_FALSE(recovery.logOperation(
+        62002, "update", "schema-key", std::nullopt, "new-value"));
+    ASSERT_TRUE(recovery.logCommit(62002));
+
+    EXPECT_FALSE(recovery.needsRecovery());
+    const auto entries = recovery.readAllEntries();
+    ASSERT_EQ(entries.size(), 2u);
+    EXPECT_EQ(entries[0].type, CrashRecoveryManager::EntryType::BEGIN);
+    EXPECT_EQ(entries[1].type, CrashRecoveryManager::EntryType::COMMIT);
+    EXPECT_EQ(recovery.getMetrics().total_begins_logged, 1u);
+    EXPECT_EQ(recovery.getMetrics().total_operations_logged, 0u);
+}
+
+TEST(TransactionProcessCrashRecovery,
+     HelperWalRejectsDuplicateAndOrphanTerminalLifecycleRecords) {
+    CrashDirectory directory("local_helper_wal_lifecycle");
+    const auto wal_path =
+        std::filesystem::path(directory.path) / "helper.wal";
+    CrashRecoveryManager recovery(wal_path.string(), false);
+
+    EXPECT_FALSE(recovery.logOperation(
+        62010, "put", "orphan-key", std::nullopt, "orphan-value"));
+    EXPECT_EQ(recovery.logCommitResult(62010),
+              CrashRecoveryManager::PublicationResult::UncertainFailure);
+    EXPECT_EQ(recovery.logAbortResult(62010),
+              CrashRecoveryManager::PublicationResult::UncertainFailure);
+
+    ASSERT_TRUE(recovery.logBegin(
+        62010, themis::IsolationLevel::READ_COMMITTED));
+    EXPECT_FALSE(recovery.logBegin(
+        62010, themis::IsolationLevel::SERIALIZABLE));
+    ASSERT_TRUE(recovery.logOperation(
+        62010, "put", "active-key", std::nullopt, "active-value"));
+    EXPECT_EQ(recovery.logCommitResult(62010),
+              CrashRecoveryManager::PublicationResult::Published);
+    EXPECT_FALSE(recovery.logAbort(62010));
+
+    EXPECT_FALSE(recovery.logOperation(
+        62010, "del", "terminal-key", "terminal-value", std::nullopt));
+    EXPECT_EQ(recovery.logCommitResult(62010),
+              CrashRecoveryManager::PublicationResult::Published);
+
+    const auto entries = recovery.readAllEntries();
+    ASSERT_EQ(entries.size(), 3u);
+    EXPECT_EQ(entries[0].type, CrashRecoveryManager::EntryType::BEGIN);
+    EXPECT_EQ(entries[1].type, CrashRecoveryManager::EntryType::OPERATION);
+    EXPECT_EQ(entries[2].type, CrashRecoveryManager::EntryType::COMMIT);
+}
+
+TEST(TransactionProcessCrashRecovery,
+     HelperWalPruneReplacesValidWalAndPreservesInFlightRecords) {
+    CrashDirectory directory("local_helper_wal_prune_success");
+    const auto wal_path =
+        std::filesystem::path(directory.path) / "helper.wal";
+    CrashRecoveryManager recovery(wal_path.string(), false);
+
+    ASSERT_TRUE(recovery.logBegin(
+        62003, themis::IsolationLevel::READ_COMMITTED));
+    ASSERT_TRUE(recovery.logOperation(
+        62003, "put", "completed-key", std::nullopt, "completed-value"));
+    ASSERT_TRUE(recovery.logCommit(62003));
+    ASSERT_TRUE(recovery.logBegin(
+        62004, themis::IsolationLevel::READ_COMMITTED));
+    ASSERT_TRUE(recovery.logOperation(
+        62004, "put", "in-flight-key", "old-value", "new-value"));
+
+    EXPECT_EQ(recovery.pruneLog(), 3u);
+    EXPECT_EQ(recovery.getMetrics().wal_prune_count, 1u);
+    const auto entries = recovery.readAllEntries();
+    ASSERT_EQ(entries.size(), 2u);
+    EXPECT_EQ(entries[0].txn_id, 62004u);
+    EXPECT_EQ(entries[0].type, CrashRecoveryManager::EntryType::BEGIN);
+    EXPECT_EQ(entries[1].txn_id, 62004u);
+    EXPECT_EQ(entries[1].type, CrashRecoveryManager::EntryType::OPERATION);
+    EXPECT_TRUE(recovery.needsRecovery());
+    const auto in_flight = recovery.getInFlightTransactionIds();
+    ASSERT_EQ(in_flight.size(), 1u);
+    EXPECT_EQ(in_flight.front(), 62004u);
+}
+
+TEST(TransactionProcessCrashRecovery,
+     HelperWalPruneDropsCompletedIncarnationBeforeReusedId) {
+    CrashDirectory directory("local_helper_wal_prune_reuse");
+    const auto wal_path =
+        std::filesystem::path(directory.path) / "helper.wal";
+    CrashRecoveryManager recovery(wal_path.string(), false);
+
+    ASSERT_TRUE(recovery.logBegin(
+        62005, themis::IsolationLevel::READ_COMMITTED));
+    ASSERT_TRUE(recovery.logOperation(
+        62005, "put", "old-key", std::nullopt, "old-value"));
+    ASSERT_TRUE(recovery.logCommit(62005));
+    ASSERT_TRUE(recovery.logBegin(
+        62005, themis::IsolationLevel::READ_COMMITTED));
+    ASSERT_TRUE(recovery.logOperation(
+        62005, "put", "new-key", "before", "after"));
+
+    EXPECT_EQ(recovery.pruneLog(), 3u);
+    const auto entries = recovery.readAllEntries();
+    ASSERT_EQ(entries.size(), 2u);
+    EXPECT_EQ(entries[0].txn_id, 62005u);
+    EXPECT_EQ(entries[0].type, CrashRecoveryManager::EntryType::BEGIN);
+    EXPECT_EQ(entries[1].txn_id, 62005u);
+    EXPECT_EQ(entries[1].type, CrashRecoveryManager::EntryType::OPERATION);
+}
+
+TEST(TransactionProcessCrashRecovery,
+     HelperWalExistingDirectoryAtPathFailsClosed) {
+    CrashDirectory directory("local_helper_wal_non_file");
+    const auto db_path = std::filesystem::path(directory.path) / "db";
+    const auto wal_path =
+        std::filesystem::path(directory.path) / "directory.wal";
+    ASSERT_TRUE(std::filesystem::create_directory(wal_path));
+
+    themis::RocksDBWrapper::Config config;
+    config.db_path = db_path.string();
+    config.enable_wal = true;
+    themis::RocksDBWrapper db(config);
+    ASSERT_TRUE(db.open());
+
+    CrashRecoveryManager recovery(wal_path.string(), false);
+    EXPECT_TRUE(recovery.needsRecovery());
+    const auto result = recovery.recover(db);
+    EXPECT_FALSE(result.success);
+    EXPECT_FALSE(result.message.empty());
+    EXPECT_EQ(recovery.pruneLog(), 0u);
+    EXPECT_TRUE(std::filesystem::is_directory(wal_path));
+}
+
+TEST(TransactionProcessCrashRecovery,
+     HelperWalCorruptionBlocksRecoveryAndPruningWithoutMutation) {
+    CrashDirectory directory("local_helper_wal_corruption");
+    const auto db_path = std::filesystem::path(directory.path) / "db";
+    constexpr uint64_t transaction_id = 62001;
+
+    themis::RocksDBWrapper::Config config;
+    config.db_path = db_path.string();
+    config.enable_wal = true;
+    themis::RocksDBWrapper db(config);
+    ASSERT_TRUE(db.open());
+    ASSERT_TRUE(db.put("corruption-key", std::string("persisted-value")));
+
+    const std::vector<std::pair<std::string, std::string>> corrupt_tails = {
+        {"invalid-json", "{\"t\":\n"},
+        {"missing-required-field",
+         "{\"t\":1,\"txn\":62001,\"type\":1,\"op\":\"put\","
+         "\"key\":\"Y29ycnVwdGlvbi1rZXk=\",\"had_old\":true}\n"},
+        {"unterminated-valid-record",
+         "{\"t\":1,\"txn\":62001,\"type\":2}"},
+    };
+
+    size_t index = 0;
+    for (const auto& [name, tail] : corrupt_tails) {
+        SCOPED_TRACE(name);
+        const auto wal_path =
+            std::filesystem::path(directory.path) /
+            ("corrupt-" + std::to_string(index++) + ".wal");
+        {
+            CrashRecoveryManager writer(wal_path.string(), false);
+            ASSERT_TRUE(writer.logBegin(
+                transaction_id, themis::IsolationLevel::READ_COMMITTED));
+            ASSERT_TRUE(writer.logOperation(
+                transaction_id, "put", "corruption-key",
+                "older-value", "persisted-value"));
+        }
+        {
+            std::ofstream corrupt(wal_path, std::ios::binary | std::ios::app);
+            ASSERT_TRUE(corrupt.is_open());
+            corrupt.write(tail.data(),
+                          static_cast<std::streamsize>(tail.size()));
+            ASSERT_TRUE(corrupt.good());
+        }
+
+        std::ifstream input(wal_path, std::ios::binary);
+        ASSERT_TRUE(input.is_open());
+        const std::string original_bytes(
+            (std::istreambuf_iterator<char>(input)),
+            std::istreambuf_iterator<char>());
+
+        CrashRecoveryManager recovery(wal_path.string(), false);
+        EXPECT_TRUE(recovery.needsRecovery());
+        const auto result = recovery.recover(db);
+        EXPECT_FALSE(result.success);
+        EXPECT_EQ(result.operations_undone, 0u);
+        EXPECT_EQ(result.rolled_back, 0u);
+        EXPECT_FALSE(result.message.empty());
+
+        const auto persisted = db.get("corruption-key");
+        ASSERT_TRUE(persisted.has_value());
+        EXPECT_EQ(
+            std::string(persisted->begin(), persisted->end()),
+            "persisted-value");
+
+        EXPECT_EQ(recovery.pruneLog(), 0u);
+        EXPECT_EQ(recovery.getMetrics().wal_prune_count, 0u);
+
+        std::ifstream after(wal_path, std::ios::binary);
+        ASSERT_TRUE(after.is_open());
+        const std::string after_bytes(
+            (std::istreambuf_iterator<char>(after)),
+            std::istreambuf_iterator<char>());
+        EXPECT_EQ(after_bytes, original_bytes);
+        EXPECT_EQ(after_bytes.find("\"type\":3"), std::string::npos);
+        EXPECT_EQ(after_bytes.find("\"type\":4"), std::string::npos);
+    }
+}
+
 TEST(TransactionProcessCrashRecovery, ReportsCanonicalParticipantRocksDbStartupFailure) {
     CrashDirectory directory("canonical_startup_diagnostic");
     {
@@ -1995,6 +2421,15 @@ int main(int argc, char** argv) {
 #if !defined(_WIN32)
     ::signal(SIGPIPE, SIG_IGN);
 #endif
+    if (argc == 5 && std::string(argv[1]) == "--helper-wal-crash-child") {
+        try {
+            return runHelperWalCrashChild(
+                argv[2], argv[3], parseHandleArgument(argv[4]));
+        } catch (const std::exception& error) {
+            std::cerr << "helper WAL crash child: " << error.what() << '\n';
+            return 54;
+        }
+    }
     if (argc == 8 && std::string(argv[1]) == "--canonical-participant") {
         try {
             return runCanonicalParticipant(

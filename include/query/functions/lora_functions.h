@@ -12,7 +12,6 @@
 #pragma once
 
 #include "query/functions/function_registry.h"
-#include "llm/lora_framework/lora_orchestrator.h"
 #include "themis/llm/lora_orchestrator_interface.h"
 #include <nlohmann/json.hpp>
 #include <memory>
@@ -190,10 +189,12 @@ public:
 void registerLoRAFunctions(FunctionRegistry& registry);
 
 /**
- * @brief Get Lo RAOrchestrator.
- * @return Return value.
+ * @brief Get the registered LoRA orchestrator implementation.
+ * @return The registered implementation, or nullptr when no factory is registered.
+ * @note Callers must handle an unavailable implementation; this function does not
+ *       construct a local fallback.
  */
-std::shared_ptr<themis::llm::lora::ILoRAOrchestrator> getLoRAOrchestrator();
+[[nodiscard]] std::shared_ptr<themis::llm::lora::ILoRAOrchestrator> getLoRAOrchestrator();
 
 } // namespace functions
 } // namespace query

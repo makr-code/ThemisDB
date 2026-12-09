@@ -86,6 +86,15 @@ def _write_wave_a_roadmaps(repo: Path, *, omit_marker_for: str | None = None) ->
 
 
 class MaturityExitCriteriaTests(unittest.TestCase):
+    def test_extract_int_metric_accepts_repository_label_spelling(self) -> None:
+        report = (
+            "| GA-Blocker technisch | 0 |\n"
+            "| GA-Blocker Governance | 1 (§9 human sign-off closure) |\n"
+        )
+
+        self.assertEqual(checker._extract_int_metric(report, "GA-Blocker (technisch)"), 0)
+        self.assertEqual(checker._extract_int_metric(report, "GA-Blocker (Governance)"), 1)
+
     def test_evaluate_passes_when_all_criteria_green(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "repo"

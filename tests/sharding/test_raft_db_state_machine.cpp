@@ -6,6 +6,9 @@
 #include "sharding/raft_log.h"
 #include "sharding/raft_shard_manager.h"
 #include "sharding/raft_two_phase_commit_decision_store.h"
+#include "sharding/epoch_fencing.h"
+#include "sharding/two_phase_commit_coordinator.h"
+#include "sharding/two_phase_commit_participant.h"
 #include "sharding/static_federation_config.h"
 #include "llm/lora_framework/adapter_manifest_command.h"
 #include "llm/lora_framework/adapter_manifest_state_machine.h"
@@ -324,6 +327,15 @@ protected:
         return themis::KeySchema::makeRelationalKey(table, pk);
     }
 
+    void usePerGroupJournalPaths(RaftShardManager::Config& config) const {
+        const auto root = database_directory_;
+        config.raft_journal_path_resolver =
+            [root](const std::string& shard_id)
+                -> std::optional<std::string> {
+                return (root / (shard_id + "-raft.wal")).string();
+            };
+    }
+
     std::shared_ptr<AdapterManifestStateMachine> makeManifestStateMachine(
         std::shared_ptr<const themis::sharding::StaticFederationConfig> federation,
         std::string shard_id = "group-a") {
@@ -468,9 +480,10 @@ TEST_F(RaftDbStateMachineTest,
     config.raft_config.raft_config.persistence_path = raft_path.string();
     config.delegated_command_prefixes = {
         std::string(AdapterManifestCommand::kPrefix)};
-    config.committed_entry_consumers.push_back(
-        AdapterManifestStateMachine::makeCommittedEntriesConsumer(
-            state_machine));
+    config.adapter_manifest_state_machine_resolver =
+        [state_machine](const std::string& shard_id) {
+            return shard_id == "group-a" ? state_machine : nullptr;
+        };
     config.raft_snapshot_manager_resolver =
         [snapshots](const std::string&) { return snapshots; };
     RaftShardManager manager(config);
@@ -486,6 +499,146 @@ TEST_F(RaftDbStateMachineTest,
     EXPECT_EQ(alias.at("publication_high_water"), 1U);
     EXPECT_EQ(alias.at("versions").at("1").at("receipts")
                   .at("node-a").at("seq"), 0U);
+    ASSERT_TRUE(manager.startShard("group-a"));
+    const auto raft = manager.getRaftInstance("group-a");
+    ASSERT_NE(raft, nullptr);
+    const auto leader_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds{5};
+    while (std::chrono::steady_clock::now() < leader_deadline &&
+           (!raft->isLeader() || !raft->hasQuorum())) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+    }
+    ASSERT_TRUE(raft->isLeader());
+    ASSERT_TRUE(raft->hasQuorum());
+    const auto publish_payload =
+        makePublishPayload(*federation, manifestRequestId(28));
+    const auto publish =
+        manager.proposeAndVerifyAdapterManifest(
+            "group-a", publish_payload, std::chrono::milliseconds{5000});
+    EXPECT_TRUE(publish.applied) << publish.error;
+    EXPECT_GT(publish.raft_index, 2U);
+    EXPECT_GT(publish.raft_term, 0U);
+    if (publish.applied) {
+        EXPECT_EQ(publish.projection.at("cursor").at("index").get<uint64_t>(),
+                  publish.raft_index);
+    }
+}
+
+TEST_F(RaftDbStateMachineTest,
+       ManifestResolverFailuresDoNotPublishOrStartPartialShard) {
+    const auto federation = makeFederationConfig("group-a", {"node-a"});
+    const auto state_machine = makeManifestStateMachine(federation);
+
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = true;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path =
+        (database_directory_ / "manifest-resolver-startup.wal").string();
+    config.delegated_command_prefixes = {
+        std::string(AdapterManifestCommand::kPrefix)};
+
+    std::size_t resolver_attempts = 0;
+    config.adapter_manifest_state_machine_resolver =
+        [&state_machine, &resolver_attempts](const std::string& shard_id) {
+            EXPECT_EQ(shard_id, "group-a");
+            ++resolver_attempts;
+            if (resolver_attempts == 1) {
+                return std::shared_ptr<AdapterManifestStateMachine>{};
+            }
+            if (resolver_attempts == 2) {
+                throw std::runtime_error("manifest resolver startup failure");
+            }
+            return state_machine;
+        };
+
+    RaftShardManager manager(config);
+    EXPECT_FALSE(manager.initializeShard("group-a", {"node-a"}));
+    EXPECT_EQ(manager.getRaftInstance("group-a"), nullptr);
+
+    EXPECT_FALSE(manager.initializeShard("group-a", {"node-a"}));
+    EXPECT_EQ(manager.getRaftInstance("group-a"), nullptr);
+
+    ASSERT_TRUE(manager.initializeShard("group-a", {"node-a"}));
+    EXPECT_EQ(resolver_attempts, 3U);
+    const auto raft = manager.getRaftInstance("group-a");
+    ASSERT_NE(raft, nullptr);
+    const auto leader_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds{5};
+    while (std::chrono::steady_clock::now() < leader_deadline &&
+           (!raft->isLeader() || !raft->hasQuorum())) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+    }
+    ASSERT_TRUE(raft->isLeader());
+    ASSERT_TRUE(raft->hasQuorum());
+    const auto publish = manager.proposeAndVerifyAdapterManifest(
+        "group-a", makePublishPayload(*federation, manifestRequestId(29)));
+    EXPECT_TRUE(publish.applied) << publish.error;
+    EXPECT_EQ(state_machine->readProjection().cursor.index, publish.raft_index);
+}
+
+TEST_F(RaftDbStateMachineTest,
+       ManifestResolverRequiresDelegatedPrefixBeforeRaftStartup) {
+    const auto federation = makeFederationConfig("group-a", {"node-a"});
+    const auto state_machine = makeManifestStateMachine(federation);
+
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = true;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path =
+        (database_directory_ / "manifest-consumer-startup.wal").string();
+    config.adapter_manifest_state_machine_resolver =
+        [state_machine](const std::string&) { return state_machine; };
+
+    RaftShardManager manager(config);
+    EXPECT_FALSE(manager.initializeShard("group-a", {"node-a"}));
+    EXPECT_EQ(manager.getRaftInstance("group-a"), nullptr);
+}
+
+TEST_F(RaftDbStateMachineTest,
+       ManifestResolverRejectsExplicitManifestConsumerRegistration) {
+    const auto federation = makeFederationConfig("group-a", {"node-a"});
+    const auto state_machine = makeManifestStateMachine(federation);
+
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = true;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path =
+        (database_directory_ / "manifest-duplicate-consumer.wal").string();
+    config.delegated_command_prefixes = {
+        std::string(AdapterManifestCommand::kPrefix)};
+    config.committed_entry_consumers.push_back(
+        AdapterManifestStateMachine::makeCommittedEntriesConsumer(state_machine));
+    config.adapter_manifest_state_machine_resolver =
+        [state_machine](const std::string&) { return state_machine; };
+
+    RaftShardManager manager(config);
+    EXPECT_FALSE(manager.initializeShard("group-a", {"node-a"}));
+    EXPECT_EQ(manager.getRaftInstance("group-a"), nullptr);
+}
+
+TEST_F(RaftDbStateMachineTest,
+       ManifestResolverRejectsStateMachineForDifferentShardBeforeStartup) {
+    const auto federation = makeFederationConfig("group-b", {"node-a"});
+    const auto state_machine =
+        makeManifestStateMachine(federation, "group-b");
+
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = true;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path =
+        (database_directory_ / "manifest-wrong-shard.wal").string();
+    config.delegated_command_prefixes = {
+        std::string(AdapterManifestCommand::kPrefix)};
+    config.adapter_manifest_state_machine_resolver =
+        [state_machine](const std::string&) { return state_machine; };
+
+    RaftShardManager manager(config);
+    EXPECT_FALSE(manager.initializeShard("group-a", {"node-a"}));
+    EXPECT_EQ(manager.getRaftInstance("group-a"), nullptr);
 }
 
 TEST_F(RaftDbStateMachineTest, MalformedManifestAndIndexGapDoNotAdvanceCursor) {
@@ -2841,6 +2994,12 @@ TEST_F(RaftDbStateMachineTest, ManagerProvesTwoPhaseCommitBatchApplyAndReceipt) 
 
     ASSERT_TRUE(manager.initializeShard("group-a", {"node-a"}));
     ASSERT_TRUE(manager.startShard("group-a"));
+    const auto election_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds{5};
+    while (!manager.isShardLeader("group-a") &&
+           std::chrono::steady_clock::now() < election_deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+    }
     ASSERT_TRUE(manager.isShardLeader("group-a"));
 
     using Operation = RaftDbStateMachine::TwoPhaseCommitBatchOperation;
@@ -2870,6 +3029,235 @@ TEST_F(RaftDbStateMachineTest, ManagerProvesTwoPhaseCommitBatchApplyAndReceipt) 
     EXPECT_EQ(
         std::string(entity->begin(), entity->end()),
         R"({"email":"alice@example.test","name":"Alice"})");
+
+    const auto retry = manager.proposeAndVerifyTwoPhaseCommitBatch(
+        "group-a", "coordinator-a", "transaction-proof",
+        424242, operations);
+    ASSERT_TRUE(retry.applied) << retry.error;
+    ASSERT_TRUE(retry.watermark.has_value());
+    ASSERT_TRUE(retry.receipt.has_value());
+    EXPECT_GT(retry.raft_index, proof.raft_index);
+    EXPECT_EQ(retry.watermark->index, retry.raft_index);
+    EXPECT_EQ(retry.receipt->transaction_id, "transaction-proof");
+    EXPECT_EQ(retry.receipt->commit_timestamp_ns, 424242);
+    EXPECT_EQ(retry.receipt->first_index, proof.raft_index);
+    EXPECT_EQ(retry.receipt->first_term, proof.raft_term);
+}
+
+TEST_F(RaftDbStateMachineTest,
+       ParticipantApplyCallbackRequiresProofAndFailsWhenManagerIsRemoved) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path =
+        (database_directory_ / "participant-apply-proof.wal").string();
+    config.raft_db_state_machine_resolver =
+        [group_a = machine_](const std::string& shard_id) {
+            return shard_id == "group-a" ? group_a :
+                   std::shared_ptr<RaftDbStateMachine>{};
+        };
+    auto manager = std::make_shared<RaftShardManager>(config);
+
+    ASSERT_TRUE(manager->initializeShard("group-a", {"node-a"}));
+    ASSERT_TRUE(manager->startShard("group-a"));
+    const auto election_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds{5};
+    while (!manager->isShardLeader("group-a") &&
+           std::chrono::steady_clock::now() < election_deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+    }
+    ASSERT_TRUE(manager->isShardLeader("group-a"));
+
+    const auto callback =
+        manager->makeTwoPhaseCommitParticipantApplyCallback("group-a");
+    ASSERT_TRUE(callback);
+    const nlohmann::json operations = nlohmann::json::array({
+        nlohmann::json{
+            {"type", "put"},
+            {"table", "users"},
+            {"key", "alice"},
+            {"entity", nlohmann::json{
+                {"email", "alice@example.test"},
+                {"name", "Alice"}}}
+        }
+    });
+    EXPECT_TRUE(callback(
+        "coordinator-a", "transaction-callback", operations, 424242));
+
+    const nlohmann::json malformed = nlohmann::json::array({
+        nlohmann::json{{"type", "unknown"},
+                       {"table", "users"},
+                       {"key", "alice"}}
+    });
+    EXPECT_FALSE(callback(
+        "coordinator-a", "transaction-malformed", malformed, 424243));
+
+    const nlohmann::json put_with_unknown_field = nlohmann::json::array({
+        nlohmann::json{
+            {"type", "put"},
+            {"table", "users"},
+            {"key", "bob"},
+            {"entity", nlohmann::json{{"name", "Bob"}}},
+            {"ignored", true}
+        }
+    });
+    EXPECT_FALSE(callback(
+        "coordinator-a", "transaction-extra-put-field",
+        put_with_unknown_field, 424244));
+
+    const nlohmann::json erase_with_unknown_field = nlohmann::json::array({
+        nlohmann::json{
+            {"type", "erase"},
+            {"table", "users"},
+            {"key", "alice"},
+            {"ignored", true}
+        }
+    });
+    EXPECT_FALSE(callback(
+        "coordinator-a", "transaction-extra-erase-field",
+        erase_with_unknown_field, 424245));
+    EXPECT_FALSE(storage_->get(entityKey("users", "bob")).has_value());
+
+    manager.reset();
+    EXPECT_FALSE(callback(
+        "coordinator-a", "transaction-stale", operations, 424246));
+
+    RaftShardManager stack_manager(config);
+    EXPECT_FALSE(
+        stack_manager.makeTwoPhaseCommitParticipantApplyCallback("group-a"));
+}
+
+TEST_F(RaftDbStateMachineTest,
+       TwoPhaseCommitCoordinatorParticipantRaftApplyAndWalRecovery) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+
+    RaftShardManager::Config raft_config;
+    raft_config.replication_factor = 1;
+    raft_config.enable_auto_start = false;
+    raft_config.raft_config.raft_config.node_id = "node-a";
+    raft_config.raft_config.raft_config.persistence_path =
+        (database_directory_ / "participant-e2e-raft.wal").string();
+    raft_config.raft_db_state_machine_resolver =
+        [state_machine = machine_](const std::string& shard_id) {
+            return shard_id == "group-a" ? state_machine :
+                   std::shared_ptr<RaftDbStateMachine>{};
+        };
+    auto raft_manager = std::make_shared<RaftShardManager>(raft_config);
+    ASSERT_TRUE(raft_manager->initializeShard("group-a", {"node-a"}));
+    ASSERT_TRUE(raft_manager->startShard("group-a"));
+    const auto election_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds{5};
+    while (!raft_manager->isShardLeader("group-a") &&
+           std::chrono::steady_clock::now() < election_deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+    }
+    ASSERT_TRUE(raft_manager->isShardLeader("group-a"));
+
+    constexpr char kTransactionId[] = "transaction-participant-e2e";
+    constexpr int64_t kCommitTimestampNs = 424242;
+    const nlohmann::json operations = nlohmann::json::array({
+        nlohmann::json{
+            {"type", "put"},
+            {"table", "users"},
+            {"key", "e2e-user"},
+            {"entity", nlohmann::json{{"name", "E2E"}}}
+        }
+    });
+
+    themis::sharding::TwoPhaseCommitParticipant::Config participant_config;
+    participant_config.wal_directory =
+        (database_directory_ / "participant-e2e-wal").string();
+    participant_config.sync_wal_writes = true;
+    themis::sharding::EpochFencingConfig fencing_config;
+    fencing_config.shard_id = "group-a";
+    fencing_config.node_id = "coordinator-a";
+    fencing_config.auto_stonith = false;
+    participant_config.fencing_manager =
+        std::make_shared<themis::sharding::EpochFencingManager>(
+            fencing_config);
+
+    themis::sharding::TwoPhaseCommitCoordinator::Config coordinator_config;
+    coordinator_config.wal_directory =
+        (database_directory_ / "coordinator-e2e-wal").string();
+    coordinator_config.sync_wal_writes = true;
+    coordinator_config.fencing_token_provider =
+        [](const std::string& shard_id) {
+            return std::optional<themis::sharding::EpochToken>{
+                themis::sharding::EpochToken{
+                    1, "coordinator-a", shard_id,
+                    std::chrono::system_clock::now()}};
+        };
+    coordinator_config.commit_timestamp_provider =
+        [](const std::string&) {
+            return std::optional<int64_t>{kCommitTimestampNs};
+        };
+
+    bool participant_lock_held = false;
+    const auto apply_callback =
+        raft_manager->makeTwoPhaseCommitParticipantApplyCallback("group-a");
+    ASSERT_TRUE(apply_callback);
+    {
+        themis::sharding::TwoPhaseCommitParticipant participant(
+            "group-a", participant_config,
+            [&participant_lock_held, &operations](
+                const std::string&, const nlohmann::json& prepared_operations) {
+                if (participant_lock_held ||
+                    prepared_operations != operations) {
+                    return false;
+                }
+                participant_lock_held = true;
+                return true;
+            },
+            apply_callback,
+            [&participant_lock_held](const std::string&) {
+                participant_lock_held = false;
+            });
+        themis::sharding::TwoPhaseCommitCoordinator coordinator(
+            "coordinator-a", coordinator_config);
+        coordinator.registerParticipant("group-a", &participant);
+
+        const auto outcome = coordinator.commit(
+            kTransactionId, {{"group-a", operations}});
+        ASSERT_TRUE(outcome.committed()) << outcome.reason;
+        EXPECT_EQ(
+            participant.getTransactionState(kTransactionId),
+            themis::sharding::ParticipantTxnState::COMMITTED);
+        EXPECT_EQ(
+            coordinator.getTransactionState(kTransactionId),
+            themis::sharding::CoordinatorTxnState::COMPLETED);
+        EXPECT_FALSE(participant_lock_held);
+
+        const auto entity = storage_->get(entityKey("users", "e2e-user"));
+        ASSERT_TRUE(entity.has_value());
+        EXPECT_EQ(std::string(entity->begin(), entity->end()), R"({"name":"E2E"})");
+
+        const auto receipt = machine_->getTwoPhaseCommitReceipt(
+            "coordinator-a", kTransactionId);
+        ASSERT_EQ(receipt.status, RaftDbStateMachine::Status::READY);
+        ASSERT_TRUE(receipt.receipt.has_value());
+        EXPECT_EQ(
+            receipt.receipt->commit_timestamp_ns, kCommitTimestampNs);
+        const auto watermark = machine_->getAppliedWatermark();
+        ASSERT_EQ(watermark.status, RaftDbStateMachine::Status::READY);
+        ASSERT_TRUE(watermark.watermark.has_value());
+        EXPECT_EQ(watermark.watermark->index, receipt.receipt->first_index);
+    }
+
+    themis::sharding::TwoPhaseCommitParticipant recovered_participant(
+        "group-a", participant_config);
+    EXPECT_EQ(
+        recovered_participant.getTransactionState(kTransactionId),
+        themis::sharding::ParticipantTxnState::COMMITTED);
+    themis::sharding::TwoPhaseCommitCoordinator recovered_coordinator(
+        "coordinator-a", coordinator_config);
+    EXPECT_EQ(
+        recovered_coordinator.getTransactionState(kTransactionId),
+        themis::sharding::CoordinatorTxnState::COMPLETED);
 }
 
 TEST_F(RaftDbStateMachineTest, RocksDbDirectoryLockRejectsSecondWrapperInSameProcess) {
@@ -2901,6 +3289,7 @@ TEST_F(RaftDbStateMachineTest, ManagerRejectsSeparateWrappersSharingDatabasePath
     config.raft_config.raft_config.node_id = "node-a";
     config.raft_config.raft_config.persistence_path =
         (database_directory_ / "shared-path-owner-guard.wal").string();
+    usePerGroupJournalPaths(config);
     config.raft_db_state_machine_resolver =
         [group_a = machine_, group_b_machine](const std::string& shard_id) {
             if (shard_id == "group-a") {
@@ -2916,6 +3305,74 @@ TEST_F(RaftDbStateMachineTest, ManagerRejectsSeparateWrappersSharingDatabasePath
     ASSERT_TRUE(manager.initializeShard("group-a", {"node-a"}));
     EXPECT_FALSE(manager.initializeShard("group-b", {"node-a"}));
     EXPECT_EQ(manager.getRaftInstance("group-b"), nullptr);
+}
+
+TEST_F(RaftDbStateMachineTest, ManagerRejectsSharedJournalPathAcrossGroups) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+
+    themis::RocksDBWrapper::Config other_config;
+    other_config.db_path = (database_directory_ / "group-b-database").string();
+    auto other_storage =
+        std::make_shared<themis::RocksDBWrapper>(other_config);
+    ASSERT_TRUE(other_storage->open());
+    auto other_index =
+        std::make_shared<themis::SecondaryIndexManager>(*other_storage);
+    auto group_b_machine = std::make_shared<RaftDbStateMachine>(
+        other_storage, other_index,
+        RaftDbStateMachine::Config{"group-b", "generation-b"});
+    ASSERT_EQ(group_b_machine->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path =
+        (database_directory_ / "shared-group-journal.wal").string();
+    config.raft_db_state_machine_resolver =
+        [group_a = machine_, group_b_machine](const std::string& shard_id) {
+            if (shard_id == "group-a") {
+                return group_a;
+            }
+            if (shard_id == "group-b") {
+                return group_b_machine;
+            }
+            return std::shared_ptr<RaftDbStateMachine>{};
+        };
+    RaftShardManager manager(config);
+
+    ASSERT_TRUE(manager.initializeShard("group-a", {"node-a"}));
+    EXPECT_FALSE(manager.initializeShard("group-b", {"node-a"}));
+    EXPECT_EQ(manager.getRaftInstance("group-b"), nullptr);
+}
+
+TEST_F(RaftDbStateMachineTest, ManagerRetainsJournalAssignmentAfterGroupRemoval) {
+    const auto assigned_path =
+        std::make_shared<std::string>(
+            (database_directory_ / "reserved-group-journal.wal").string());
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_journal_path_resolver =
+        [assigned_path](const std::string&)
+            -> std::optional<std::string> {
+            return *assigned_path;
+        };
+    RaftShardManager manager(config);
+
+    ASSERT_TRUE(manager.initializeShard("group-a", {"node-a"}));
+    manager.removeShard("group-a");
+    EXPECT_FALSE(manager.getRaftInstance("group-a"));
+
+    EXPECT_FALSE(manager.initializeShard("group-b", {"node-a"}));
+    EXPECT_EQ(manager.getRaftInstance("group-b"), nullptr);
+
+    *assigned_path =
+        (database_directory_ / "changed-group-journal.wal").string();
+    EXPECT_FALSE(manager.initializeShard("group-a", {"node-a"}));
+    EXPECT_EQ(manager.getRaftInstance("group-a"), nullptr);
 }
 
 TEST_F(RaftDbStateMachineTest, ManagerRejectsDatabaseGenerationReuseAcrossGroups) {
@@ -2938,6 +3395,7 @@ TEST_F(RaftDbStateMachineTest, ManagerRejectsDatabaseGenerationReuseAcrossGroups
     config.raft_config.raft_config.node_id = "node-a";
     config.raft_config.raft_config.persistence_path =
         (database_directory_ / "generation-owner-guard.wal").string();
+    usePerGroupJournalPaths(config);
     config.raft_db_state_machine_resolver =
         [group_a = machine_, group_b_machine](const std::string& shard_id) {
             if (shard_id == "group-a") {
@@ -2996,6 +3454,7 @@ TEST_F(RaftDbStateMachineTest, ManagerRejectsSharedRocksDbWrapperAcrossGroups) {
     config.raft_config.raft_config.node_id = "node-a";
     config.raft_config.raft_config.persistence_path =
         (database_directory_ / "shared-wrapper-owner-guard.wal").string();
+    usePerGroupJournalPaths(config);
     config.raft_db_state_machine_resolver =
         [group_a = machine_, group_b_machine](const std::string& shard_id) {
             if (shard_id == "group-a") {
@@ -3015,6 +3474,259 @@ TEST_F(RaftDbStateMachineTest, ManagerRejectsSharedRocksDbWrapperAcrossGroups) {
     ASSERT_EQ(unchanged_group_b_state.status, RaftDbStateMachine::Status::READY);
     ASSERT_TRUE(unchanged_group_b_state.watermark.has_value());
     EXPECT_EQ(unchanged_group_b_state.watermark->index, 0);
+}
+
+TEST_F(RaftDbStateMachineTest, SeparateGroupsApplyToIsolatedDatabasesAndJournals) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+
+    themis::RocksDBWrapper::Config other_config;
+    other_config.db_path = (database_directory_ / "group-b-database").string();
+    auto other_storage =
+        std::make_shared<themis::RocksDBWrapper>(other_config);
+    ASSERT_TRUE(other_storage->open());
+    auto other_index =
+        std::make_shared<themis::SecondaryIndexManager>(*other_storage);
+    auto group_b_machine = std::make_shared<RaftDbStateMachine>(
+        other_storage, other_index,
+        RaftDbStateMachine::Config{"group-b", "generation-b"});
+    ASSERT_EQ(group_b_machine->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    usePerGroupJournalPaths(config);
+    config.raft_db_state_machine_resolver =
+        [group_a = machine_, group_b_machine](const std::string& shard_id) {
+            if (shard_id == "group-a") {
+                return group_a;
+            }
+            if (shard_id == "group-b") {
+                return group_b_machine;
+            }
+            return std::shared_ptr<RaftDbStateMachine>{};
+        };
+    RaftShardManager manager(config);
+
+    ASSERT_TRUE(manager.initializeShard("group-a", {"node-a"}));
+    ASSERT_TRUE(manager.initializeShard("group-b", {"node-a"}));
+    ASSERT_TRUE(manager.startShard("group-a"));
+    ASSERT_TRUE(manager.startShard("group-b"));
+    const auto election_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds{5};
+    while ((!manager.isShardLeader("group-a") ||
+            !manager.isShardLeader("group-b")) &&
+           std::chrono::steady_clock::now() < election_deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+    }
+    ASSERT_TRUE(manager.isShardLeader("group-a"));
+    ASSERT_TRUE(manager.isShardLeader("group-b"));
+
+    using Operation = RaftDbStateMachine::TwoPhaseCommitBatchOperation;
+    const std::vector<Operation> group_a_operations{{
+        Operation::Type::PUT, "users", "same-key",
+        nlohmann::json{{"owner", "group-a"}}.dump()
+    }};
+    const auto group_a_proof = manager.proposeAndVerifyTwoPhaseCommitBatch(
+        "group-a", "coordinator-a", "transaction-a", 424242,
+        group_a_operations);
+    ASSERT_TRUE(group_a_proof.applied) << group_a_proof.error;
+
+    const auto group_a_entity = storage_->get(entityKey("users", "same-key"));
+    ASSERT_TRUE(group_a_entity.has_value());
+    EXPECT_FALSE(other_storage->get(entityKey("users", "same-key")).has_value());
+
+    const std::vector<Operation> group_b_operations{{
+        Operation::Type::PUT, "users", "same-key",
+        nlohmann::json{{"owner", "group-b"}}.dump()
+    }};
+    const auto group_b_proof = manager.proposeAndVerifyTwoPhaseCommitBatch(
+        "group-b", "coordinator-b", "transaction-b", 424243,
+        group_b_operations);
+    ASSERT_TRUE(group_b_proof.applied) << group_b_proof.error;
+
+    const auto group_a_after_group_b_write =
+        storage_->get(entityKey("users", "same-key"));
+    const auto group_b_entity = other_storage->get(
+        entityKey("users", "same-key"));
+    ASSERT_TRUE(group_a_after_group_b_write.has_value());
+    ASSERT_TRUE(group_b_entity.has_value());
+    EXPECT_EQ(
+        std::string(group_a_after_group_b_write->begin(),
+                    group_a_after_group_b_write->end()),
+        R"({"owner":"group-a"})");
+    EXPECT_EQ(
+        std::string(group_b_entity->begin(), group_b_entity->end()),
+        R"({"owner":"group-b"})");
+}
+
+TEST_F(RaftDbStateMachineTest,
+       SeparateGroupsPreserveDatabaseAndJournalIdentityAcrossManagerRestart) {
+    struct GroupDatabase {
+        std::shared_ptr<themis::RocksDBWrapper> storage;
+        std::shared_ptr<themis::SecondaryIndexManager> index;
+        std::shared_ptr<RaftDbStateMachine> machine;
+    };
+
+    const auto group_root = database_directory_ / "restart-isolation";
+    const auto open_group = [&group_root](
+                                const std::string& shard_id,
+                                const std::string& generation)
+        -> std::shared_ptr<GroupDatabase> {
+        auto group = std::make_shared<GroupDatabase>();
+        themis::RocksDBWrapper::Config storage_config;
+        storage_config.db_path =
+            (group_root / shard_id / "db").string();
+        group->storage =
+            std::make_shared<themis::RocksDBWrapper>(storage_config);
+        if (!group->storage->open()) {
+            return {};
+        }
+        group->index =
+            std::make_shared<themis::SecondaryIndexManager>(*group->storage);
+        group->machine = std::make_shared<RaftDbStateMachine>(
+            group->storage, group->index,
+            RaftDbStateMachine::Config{shard_id, generation});
+        return group;
+    };
+    const auto make_manager = [this](
+                                  const std::shared_ptr<GroupDatabase>& group_a,
+                                  const std::shared_ptr<GroupDatabase>& group_b) {
+        RaftShardManager::Config config;
+        config.replication_factor = 1;
+        config.enable_auto_start = false;
+        config.raft_config.raft_config.node_id = "node-a";
+        usePerGroupJournalPaths(config);
+        config.raft_db_state_machine_resolver =
+            [group_a, group_b](const std::string& shard_id) {
+                if (shard_id == "group-a") {
+                    return group_a->machine;
+                }
+                if (shard_id == "group-b") {
+                    return group_b->machine;
+                }
+                return std::shared_ptr<RaftDbStateMachine>{};
+            };
+        return std::make_unique<RaftShardManager>(config);
+    };
+    const auto wait_for_leaders = [](RaftShardManager& manager) {
+        const auto election_deadline =
+            std::chrono::steady_clock::now() + std::chrono::seconds{5};
+        while ((!manager.isShardLeader("group-a") ||
+                !manager.isShardLeader("group-b")) &&
+               std::chrono::steady_clock::now() < election_deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{10});
+        }
+        return manager.isShardLeader("group-a") &&
+               manager.isShardLeader("group-b");
+    };
+
+    auto group_a = open_group("group-a", "generation-a");
+    auto group_b = open_group("group-b", "generation-b");
+    ASSERT_TRUE(group_a);
+    ASSERT_TRUE(group_b);
+    ASSERT_EQ(group_a->machine->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    ASSERT_EQ(group_b->machine->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+
+    uint64_t group_a_committed_index = 0;
+    uint64_t group_b_committed_index = 0;
+    {
+        auto manager = make_manager(group_a, group_b);
+        ASSERT_TRUE(manager->initializeShard("group-a", {"node-a"}));
+        ASSERT_TRUE(manager->initializeShard("group-b", {"node-a"}));
+        ASSERT_TRUE(manager->startShard("group-a"));
+        ASSERT_TRUE(manager->startShard("group-b"));
+        ASSERT_TRUE(wait_for_leaders(*manager));
+
+        using Operation = RaftDbStateMachine::TwoPhaseCommitBatchOperation;
+        const std::vector<Operation> group_a_operations{{
+            Operation::Type::PUT, "users", "same-key",
+            nlohmann::json{{"owner", "group-a"}}.dump()
+        }};
+        const auto group_a_proof = manager->proposeAndVerifyTwoPhaseCommitBatch(
+            "group-a", "coordinator-a", "restart-transaction-a", 424242,
+            group_a_operations);
+        ASSERT_TRUE(group_a_proof.applied) << group_a_proof.error;
+        group_a_committed_index = group_a_proof.raft_index;
+
+        const std::vector<Operation> group_b_operations{{
+            Operation::Type::PUT, "users", "same-key",
+            nlohmann::json{{"owner", "group-b"}}.dump()
+        }};
+        const auto group_b_proof = manager->proposeAndVerifyTwoPhaseCommitBatch(
+            "group-b", "coordinator-b", "restart-transaction-b", 424243,
+            group_b_operations);
+        ASSERT_TRUE(group_b_proof.applied) << group_b_proof.error;
+        group_b_committed_index = group_b_proof.raft_index;
+    }
+
+    group_a->machine.reset();
+    group_a->index.reset();
+    group_a->storage->close();
+    group_a->storage.reset();
+    group_b->machine.reset();
+    group_b->index.reset();
+    group_b->storage->close();
+    group_b->storage.reset();
+
+    group_a = open_group("group-a", "generation-a");
+    group_b = open_group("group-b", "generation-b");
+    ASSERT_TRUE(group_a);
+    ASSERT_TRUE(group_b);
+    {
+        auto manager = make_manager(group_a, group_b);
+        ASSERT_TRUE(manager->initializeShard("group-a", {"node-a"}));
+        ASSERT_TRUE(manager->initializeShard("group-b", {"node-a"}));
+        ASSERT_TRUE(manager->startShard("group-a"));
+        ASSERT_TRUE(manager->startShard("group-b"));
+        ASSERT_TRUE(wait_for_leaders(*manager));
+
+        const auto group_a_entity =
+            group_a->storage->get(entityKey("users", "same-key"));
+        ASSERT_TRUE(group_a_entity.has_value());
+        EXPECT_EQ(
+            std::string(group_a_entity->begin(), group_a_entity->end()),
+            R"({"owner":"group-a"})");
+        const auto group_a_receipt =
+            group_a->machine->getTwoPhaseCommitReceipt(
+                "coordinator-a", "restart-transaction-a");
+        ASSERT_EQ(group_a_receipt.status, RaftDbStateMachine::Status::READY)
+            << group_a_receipt.error;
+        ASSERT_TRUE(group_a_receipt.receipt.has_value());
+        ASSERT_TRUE(group_a_receipt.watermark.has_value());
+        EXPECT_EQ(group_a_receipt.receipt->commit_timestamp_ns, 424242);
+        EXPECT_EQ(group_a_receipt.receipt->first_index,
+                  group_a_committed_index);
+        EXPECT_EQ(group_a_receipt.watermark->database_generation,
+                  "generation-a");
+        EXPECT_GE(group_a_receipt.watermark->index,
+                  group_a_committed_index);
+
+        const auto group_b_entity =
+            group_b->storage->get(entityKey("users", "same-key"));
+        ASSERT_TRUE(group_b_entity.has_value());
+        EXPECT_EQ(
+            std::string(group_b_entity->begin(), group_b_entity->end()),
+            R"({"owner":"group-b"})");
+        const auto group_b_receipt =
+            group_b->machine->getTwoPhaseCommitReceipt(
+                "coordinator-b", "restart-transaction-b");
+        ASSERT_EQ(group_b_receipt.status, RaftDbStateMachine::Status::READY)
+            << group_b_receipt.error;
+        ASSERT_TRUE(group_b_receipt.receipt.has_value());
+        ASSERT_TRUE(group_b_receipt.watermark.has_value());
+        EXPECT_EQ(group_b_receipt.receipt->commit_timestamp_ns, 424243);
+        EXPECT_EQ(group_b_receipt.receipt->first_index,
+                  group_b_committed_index);
+        EXPECT_EQ(group_b_receipt.watermark->database_generation,
+                  "generation-b");
+        EXPECT_GE(group_b_receipt.watermark->index,
+                  group_b_committed_index);
+    }
 }
 
 TEST_F(RaftDbStateMachineTest, FollowerApplyFailureRequiresStartupReplayBeforeAck) {

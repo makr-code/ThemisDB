@@ -95,7 +95,7 @@ namespace fs = std::filesystem;
         fs::permissions(
             path,
             fs::perms::owner_read | fs::perms::owner_write | fs::perms::owner_exec,
-            fs::perms::replace,
+            fs::perm_options::replace,
             ec);
         if (ec) {
             return false;

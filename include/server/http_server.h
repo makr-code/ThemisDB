@@ -98,6 +98,8 @@ namespace themis { namespace server { class FeedbackAPIHandler; } }
 // Docs: docs/de/security/ai_safety/AI_SAFETY_OPERATION_GUARD.md
 namespace themis { namespace server { class McpServer; } }
 namespace themis { namespace server { class ModelArtifactApiHandler; } }
+namespace themis { namespace server { class LoRAApiHandler; } }
+namespace themis { namespace llm { namespace lora { class LoRAOrchestrator; } } }
 namespace themis::server::detail { class McpSubscriptionManager; }
 namespace themis::performance::phase3 { class BaoOptimizer; }
 namespace themis::performance { class WorkloadAdaptiveOptimizer; }
@@ -520,6 +522,23 @@ public:
     }
 
     /**
+     * @brief Return the server-owned cryptographic key provider.
+     * @return Shared key provider, or nullptr if security initialization failed.
+     * @note The provider is initialized before the HTTP server is published.
+     */
+    [[nodiscard]] std::shared_ptr<themis::KeyProvider> getKeyProvider() const {
+        return key_provider_;
+    }
+
+    /**
+     * @brief Return the process MVCC store used for snapshot-bound workflows.
+     * @return Shared MVCC store, or nullptr before MVCC initialization.
+     */
+    [[nodiscard]] std::shared_ptr<themis::MVCCStore> getMvccStore() const {
+        return mvcc_store_;
+    }
+
+    /**
      * @brief Set Shard Repair Engine.
      * @param[in] engine Input parameter.
      * @details Calls: std::move(), setRepairEngine(), setPrometheusMetrics(), setShardingMetrics().
@@ -587,6 +606,17 @@ public:
      * @param[in] mcp_server Input parameter.
      */
     void setMcpServer(std::shared_ptr<themis::server::McpServer> mcp_server);
+
+    /**
+     * @brief Attach the process LoRA orchestrator to HTTP LoRA routes.
+     * @param orchestrator Concrete orchestrator used by the LoRA API handler.
+     * @return Nothing.
+     * @throws std::bad_alloc if route-handler allocation fails.
+     * @note Installs the server's requireAccess() callback and fail-closes
+     *       LoRA routes when no orchestrator is available.
+     */
+    void setLoRAOrchestrator(
+        std::shared_ptr<themis::llm::lora::LoRAOrchestrator> orchestrator);
 
 
     struct RegisteredEndpoint {
@@ -1700,6 +1730,7 @@ private:
     // LLM Interaction Store (Sprint A)
     std::shared_ptr<LLMInteractionStore> llm_store_;
     rocksdb::ColumnFamilyHandle* llm_cf_handle_ = nullptr;
+    std::shared_ptr<themis::server::LoRAApiHandler> lora_api_handler_;
     // Prompt Manager for managing prompt templates (in-memory or RocksDB-backed)
     std::shared_ptr<themis::prompt_engineering::PromptManager> prompt_manager_;
     rocksdb::ColumnFamilyHandle* prompt_cf_handle_ = nullptr;

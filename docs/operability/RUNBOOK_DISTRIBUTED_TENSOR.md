@@ -133,7 +133,15 @@ sharding:
     domain: "legal"
     base_model_id: "llama3-8b"
     top_k: 10
+    refresh_interval_ms: 60000
 ```
+
+`refresh_interval_ms: 0` preserves one-shot startup-only publication.
+Positive values must be in the inclusive range `[1000, 86400000]`.
+Each refresh loads a new tenant snapshot and publishes a manifest-bound
+projection without re-reading individual adapter records during graph
+construction. Refresh failures are logged and leave the previously published
+local artifact intact; the worker stops during controlled host shutdown.
 
 The exact `principal_id`/`tenant_id` pair must occur in
 `tensor_fragment_rpc.identity_bindings`; certificate-to-principal presence

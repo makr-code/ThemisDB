@@ -40,6 +40,7 @@ struct Metadata {
     uint64_t payload_size = 0;
     std::string sha256;
     ArtifactState state = ArtifactState::Active;
+    std::optional<int64_t> tombstoned_at_unix_ms;
 };
 
 struct DecodedArtifact {
@@ -181,6 +182,15 @@ std::optional<DecodedArtifact> decodeArtifact(
         } else {
             return std::nullopt;
         }
+        if (entity.hasField("tombstoned_at_unix_ms")) {
+            artifact.metadata.tombstoned_at_unix_ms =
+                readEntityField<int64_t>(entity, "tombstoned_at_unix_ms");
+            if (!artifact.metadata.tombstoned_at_unix_ms ||
+                *artifact.metadata.tombstoned_at_unix_ms <= 0 ||
+                artifact.metadata.state != ArtifactState::Tombstoned) {
+                return std::nullopt;
+            }
+        }
 
         if (include_payload &&
             artifact.metadata.payload_size <= payload_limit) {
@@ -203,7 +213,7 @@ std::vector<uint8_t> encodeArtifact(
     const Metadata& metadata,
     std::string_view payload) {
     const std::vector<uint8_t> payload_bytes(payload.begin(), payload.end());
-    const themis::BaseEntity::FieldMap fields{
+    themis::BaseEntity::FieldMap fields{
         {"_type", std::string(kArtifactEntityType)},
         {"schema_version", kEntitySchemaVersion},
         {"tenant_id", identity.tenant_id},
@@ -216,6 +226,9 @@ std::vector<uint8_t> encodeArtifact(
             metadata.state == ArtifactState::Active ? kActiveState : kTombstonedState)},
         {"payload", payload_bytes}
     };
+    if (metadata.tombstoned_at_unix_ms) {
+        fields.emplace("tombstoned_at_unix_ms", *metadata.tombstoned_at_unix_ms);
+    }
     const themis::BaseEntity entity(key, fields);
     return entity.serialize();
 }
@@ -715,6 +728,10 @@ ModelArtifactStore::TombstoneStatus ModelArtifactStore::tombstone(
     }
 
     artifact->metadata.state = ArtifactState::Tombstoned;
+    const auto now = currentUnixMillis();
+    if (now > 0) {
+        artifact->metadata.tombstoned_at_unix_ms = now;
+    }
     const auto entity_bytes = encodeArtifact(
         key, identity, artifact->metadata, byteView(*artifact->payload));
     if (!transaction->put(key, entity_bytes) || !transaction->commit()) {
@@ -722,6 +739,55 @@ ModelArtifactStore::TombstoneStatus ModelArtifactStore::tombstone(
         return TombstoneStatus::StorageError;
     }
     return TombstoneStatus::Tombstoned;
+}
+
+ModelArtifactStore::RetentionStatus ModelArtifactStore::assessRetention(
+    const ModelArtifactIdentity& identity,
+    const ModelArtifactRetentionPolicy& policy) const {
+    if (!validIdentity(identity) ||
+        (policy.minimum_retention_ms && *policy.minimum_retention_ms <= 0)) {
+        return RetentionStatus::InvalidInput;
+    }
+    if (!storage_ || !storage_->isOpen()) {
+        return RetentionStatus::StorageError;
+    }
+
+    const auto key = artifactKey(identity);
+    auto transaction = storage_->beginTransaction(
+        themis::RocksDBWrapper::TransactionIsolationLevel::Snapshot);
+    if (!transaction || !transaction->isActive()) {
+        if (transaction) {
+            transaction->rollback();
+        }
+        return RetentionStatus::StorageError;
+    }
+    auto entity_read = transaction->getChecked(key);
+    transaction->rollback();
+    if (!entity_read) {
+        return RetentionStatus::StorageError;
+    }
+    if (!*entity_read) {
+        return RetentionStatus::NotFound;
+    }
+    const auto artifact = decodeArtifact(
+        key, std::move(**entity_read), identity, false);
+    if (!artifact) {
+        return RetentionStatus::Corrupt;
+    }
+    if (artifact->metadata.state != ArtifactState::Tombstoned) {
+        return RetentionStatus::NotTombstoned;
+    }
+    if (!policy.minimum_retention_ms) {
+        return RetentionStatus::Retained;
+    }
+    const auto now = currentUnixMillis();
+    if (!artifact->metadata.tombstoned_at_unix_ms || now <= 0 ||
+        now < *artifact->metadata.tombstoned_at_unix_ms) {
+        return RetentionStatus::UnknownTombstoneTime;
+    }
+    return now - *artifact->metadata.tombstoned_at_unix_ms >= *policy.minimum_retention_ms
+        ? RetentionStatus::Elapsed
+        : RetentionStatus::Retained;
 }
 
 ModelArtifactStore::AliasPromoteStatus ModelArtifactStore::promoteAlias(
@@ -810,6 +876,50 @@ ModelArtifactStore::AliasPromoteStatus ModelArtifactStore::promoteAlias(
         return AliasPromoteStatus::StorageError;
     }
     return AliasPromoteStatus::Promoted;
+}
+
+ModelArtifactStore::AliasRemoveStatus ModelArtifactStore::removeAlias(
+    const ModelArtifactAliasIdentity& identity,
+    std::string_view expected_version) {
+    if (!validAliasIdentity(identity) || !validIdentifier(expected_version)) {
+        return AliasRemoveStatus::InvalidInput;
+    }
+    if (!storage_ || !storage_->isOpen()) {
+        return AliasRemoveStatus::StorageError;
+    }
+    const auto key = aliasKey(identity);
+    auto transaction = storage_->beginDurableTransaction(
+        themis::RocksDBWrapper::TransactionIsolationLevel::Snapshot);
+    if (!transaction || !transaction->isActive() ||
+        !transaction->getForUpdate(key)) {
+        if (transaction) {
+            transaction->rollback();
+        }
+        return AliasRemoveStatus::StorageError;
+    }
+    auto alias_read = transaction->getChecked(key);
+    if (!alias_read) {
+        transaction->rollback();
+        return AliasRemoveStatus::StorageError;
+    }
+    if (!*alias_read) {
+        transaction->rollback();
+        return AliasRemoveStatus::NotFound;
+    }
+    const auto current = decodeAlias(key, std::move(**alias_read), identity);
+    if (!current) {
+        transaction->rollback();
+        return AliasRemoveStatus::Corrupt;
+    }
+    if (*current != expected_version) {
+        transaction->rollback();
+        return AliasRemoveStatus::Conflict;
+    }
+    if (!transaction->del(key) || !transaction->commit()) {
+        transaction->rollback();
+        return AliasRemoveStatus::StorageError;
+    }
+    return AliasRemoveStatus::Removed;
 }
 
 ModelArtifactStore::AliasReadResult ModelArtifactStore::getAlias(
@@ -1002,11 +1112,16 @@ ModelArtifactStore::TrainingRunCreateStatus ModelArtifactStore::createTrainingRu
         return TrainingRunCreateStatus::StorageError;
     }
     if (*existing) {
-        if (!decodeTrainingRun(key, std::move(**existing), identity)) {
+        const auto run = decodeTrainingRun(key, std::move(**existing), identity);
+        if (!run) {
             transaction->rollback();
             return TrainingRunCreateStatus::Corrupt;
         }
         transaction->rollback();
+        if (run->dataset.collection == dataset.collection &&
+            run->dataset.revision == dataset.revision) {
+            return TrainingRunCreateStatus::Unchanged;
+        }
         return TrainingRunCreateStatus::Conflict;
     }
 

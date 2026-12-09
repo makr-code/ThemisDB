@@ -223,6 +223,9 @@ pending.
 - [x] sync-enabled Windows Release tensor host: the main database startup log
   reported `write_options_->sync=true`, then mTLS publication/fetch remained
   healthy with the same 129-byte verified payload (Target: Q4 2026)
+- [~] opt-in periodic startup-projection refresh: source implementation exists;
+  refresh interval validation, stop ordering, and snapshot-mutation tests are
+  under build verification (Target: Q4 2026)
 - [~] tensor artifact manifest schema: ArtifactManifest + ManifestStore wiring (Target: Q3 2026)
 - [x] derived-artifact lifecycle and staleness management: LifecycleState FSM, ArtifactClassifier, manifest fields, invalidation manager (issue #5442, Target: Q3 2026)
 - [x] phase-4 distributed contract and fault-path coverage expansion beyond the focused regression suite (Target: Q4 2026)

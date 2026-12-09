@@ -19,6 +19,7 @@
 #include <mutex>
 #include <random>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 #include "sharding/raft_log.h"
@@ -447,9 +448,10 @@ private:
 
     /**
      * @brief Check if have enough votes to become leader
-        * @return True when granted votes satisfy current quorum size.
+        * @return True when granted voter IDs satisfy the active configuration quorum.
      */
     bool hasQuorum() const;
+    bool hasQuorum(const std::set<std::string>& voter_ids) const;
 
     // Configuration
     RaftConfig config_;

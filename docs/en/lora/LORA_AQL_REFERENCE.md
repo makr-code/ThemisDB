@@ -1,6 +1,30 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-02-10"
+Last Updated: "2026-12-07"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # LoRA AQL Function Reference
 
 Complete reference for LoRA (Low-Rank Adaptation) functions in ThemisDB's ArangoDB Query Language (AQL).
+
+## Availability
+
+The built-in LoRA AQL functions obtain their provider through the LLM factory.
+`themis_server` registers the shared built-in orchestrator during startup when
+the full LLM module is compiled. Other hosts using that module must initialize
+the factory before executing AQL; they may register a host-specific provider
+afterward. Query/API-only builds without a registered provider return an
+explicit unavailable-provider error payload rather than silently succeeding.
+Inspect each function's result for its `error`/`reason` fields.
 
 ## Overview
 

@@ -62,6 +62,10 @@ void LoRAApiHandler::setRequestAuthorizer(RequestAuthorizer authorizer) {
     authorizer_ = std::move(authorizer);
 }
 
+void LoRAApiHandler::setTenantResolver(TenantResolver resolver) {
+    tenant_resolver_ = std::move(resolver);
+}
+
 namespace {
 std::string_view
 requestTargetView(const http::request<http::string_body> &req) noexcept {
@@ -482,7 +486,6 @@ http::response<http::string_body> LoRAApiHandler::handleCreateAdapter(
         }
 
         if (!dataset_id.empty()) {
-            // This handler has no verified tenant context.
             if (!llm::lora::LoRADatasetLoader::isValidCollectionName(dataset_id)) {
                 return createErrorResponse(http::status::bad_request, "Invalid 'dataset_id'",
                                            "dataset_id must match ^[A-Za-z_][A-Za-z0-9_]{0,127}$");
@@ -500,8 +503,29 @@ http::response<http::string_body> LoRAApiHandler::handleCreateAdapter(
                     "limit must be an integer in [1, " +
                         std::to_string(llm::lora::LoRADatasetLoader::kMaxSamples) + "]");
             }
-            return createErrorResponse(http::status::service_unavailable,
-                                       "Tenant-bound snapshot training is unavailable");
+            if (!tenant_resolver_) {
+                return createErrorResponse(
+                    http::status::service_unavailable,
+                    "Tenant-bound snapshot training is unavailable",
+                    "The HTTP server has no verified tenant resolver");
+            }
+            const auto tenant = tenant_resolver_(req);
+            if (!tenant || tenant->empty()) {
+                return createErrorResponse(
+                    http::status::forbidden,
+                    "Forbidden",
+                    "Dataset training requires an authenticated tenant");
+            }
+            json hp_json = body->contains("hyperparameters") &&
+                                   (*body)["hyperparameters"].is_object()
+                               ? (*body)["hyperparameters"]
+                               : json::object();
+            const auto hp = hyperparamsFrom(hp_json);
+            const std::string job_id =
+                orchestrator_->createAdapterFromSnapshot(
+                    adapter_id, *tenant, dataset_id,
+                    limit_j.get<std::uint64_t>(), hp, true);
+            return submittedJobResponse(adapter_id, job_id);
         } else if (samples != nullptr) {
             if (!samples->is_array()) {
                 return createErrorResponse(http::status::bad_request, "'samples' must be an array");

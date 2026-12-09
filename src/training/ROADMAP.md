@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-07"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -21,6 +21,36 @@ Exact model backend not verifiable from final document text alone.
 ## Current Status
 
 The module implements labeling, enrichment, LoRA/AdaLoRA training, checkpoint handling, provenance, data selection, and pipeline orchestration. Selected-ID DB training now filters before applying its row bound and rejects incomplete selections; the AdaLoRA-TT bridge preserves effective scaling, validates its orthogonality claim, and persists serialized exports through the configured tensor-storage backend. That bridge is post-training conversion/compression, not LoRETTA, SuperLoRA, or TRAC training. GaLore and these named tensorized methods have no implementation or validated serving path in this module. Deployment authorization/signing, representative performance evidence, backend-specific restart verification, and operational release gates remain incomplete. Treat this as a production-candidate subsystem, not an independently production-approved training service.
+
+The standalone native `AdaLoRAAdapter` now implements P·Λ·Q training state,
+sensitivity EMA, cubic rank budgeting/masking, orthogonality regularization,
+plain-LoRA export and v3 checkpoints; its focused adapter and edge suites
+passed 62/62 and 13/13 on 2026-12-07. The training pipeline still targets only
+`output.weight`, and this unit evidence does not establish backend integration,
+signed admission, Raft distribution or serving activation.
+
+On 2026-12-08, host startup also wired the existing PEFT subprocess backend
+and Safetensors→GGUF converter into the process-shared LoRA orchestrator.
+Activation is conditional on real trainer/converter script paths and is
+fail-closed when either path is absent. HTTP dataset/inline training remains
+blocked without tenant-bound snapshot provenance. The PEFT subprocess suite
+passed 30/32 tests with two platform-only skips.
+
+Host provenance admission now optionally wires the existing KeyProvider-backed
+signer/verifier for `THEMIS_LORA_SIGN_KEY_ID`. The focused snapshot
+provenance suite passed 57/57 tests and the signed portable preparation suite
+passed 13/13 tests. An absent key or signing failure remains fail-closed for
+training, import and hot-load.
+
+Dataset-based HTTP training now resolves the authenticated tenant and submits
+through `createAdapterFromSnapshot()` only when the configured reader and
+tenant match. Inline samples remain rejected. The LoRA HTTP handler suite
+passed 17/17 tests after removing GMock from this no-Mock target.
+
+Completed final GGUF/Safetensors artifacts are now staged in the existing
+durable adapter CAS and described by canonical chunk/Merkle metadata in the
+artifact manifest. CAS locality does not establish Raft publication, transfer
+authority or runtime activation.
 
 ## In Progress
 

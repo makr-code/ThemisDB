@@ -9,14 +9,13 @@
  */
 
 #include "query/functions/lora_functions.h"
-#include "llm/lora_framework/lora_orchestrator.h"
-#include "llm/lora_framework/lora_storage_service.h"
 #include "llm/lora_framework/lora_training_service.h"
 #include <set>
 #include <sstream>
 #include <unordered_set>
 #include <cmath>
 #include <ctime>
+#include "llm/llm_plugin_interface.h"
 #include "themis/llm/llm_plugin_manager.h"
 #include "themis/llm/llm_factory.h"
 #include "utils/logger.h"
@@ -32,31 +31,16 @@ namespace functions {
 using json = nlohmann::json;
 
 // ============================================================================
-// Singleton LoRA Orchestrator
+// Factory-backed LoRA Orchestrator
 // ============================================================================
 
-namespace {
-    std::mutex g_orchestrator_mutex = {};
-    std::shared_ptr<themis::llm::lora::ILoRAOrchestrator> g_fallback_orchestrator;
-}
-
 /**
- * @brief Get Lo RAOrchestrator.
- * @return Return value.
- * @details Calls: lock(), themis::llm::createLoRAOrchestrator().
+ * @brief Get the registered LoRA orchestrator implementation.
+ * @return The registered implementation, or nullptr when none is available.
+ * @details Calls: themis::llm::createLoRAOrchestrator().
  */
 std::shared_ptr<themis::llm::lora::ILoRAOrchestrator> getLoRAOrchestrator() {
-    std::lock_guard<std::mutex> lock(g_orchestrator_mutex);
-    auto orchestrator = themis::llm::createLoRAOrchestrator();
-    if (orchestrator) {
-        return orchestrator;
-    }
-    if (!g_fallback_orchestrator) {
-        g_fallback_orchestrator =
-            std::make_shared<themis::llm::lora::LoRAOrchestratorAdapter>(
-                std::make_shared<themis::llm::lora::LoRAOrchestrator>());
-    }
-    return g_fallback_orchestrator;
+    return themis::llm::createLoRAOrchestrator();
 }
 
 // ============================================================================

@@ -2,6 +2,9 @@
 #include "themis/llm/llm_plugin_manager.h"
 #include "themis/llm/lora_orchestrator_interface.h"
 
+#include <mutex>
+#include <utility>
+
 namespace themis {
 namespace llm {
 
@@ -12,6 +15,7 @@ static LlamaWrapperFactory g_llama_factory = nullptr;
 static LLMModelAuditLoggerFactory g_audit_factory = nullptr;
 static LLMPluginManagerFactory g_plugin_manager_factory = nullptr;
 static LoRAOrchestratorFactory g_lora_orchestrator_factory = nullptr;
+static std::mutex g_lora_orchestrator_factory_mutex;
 
 /**
  * @brief Register Docs Assistant Factory.
@@ -54,7 +58,10 @@ void registerLLMPluginManagerFactory(LLMPluginManagerFactory f) { g_plugin_manag
  * @param[in] f Input parameter.
  * @details Calls: std::move().
  */
-void registerLoRAOrchestratorFactory(LoRAOrchestratorFactory f) { g_lora_orchestrator_factory = std::move(f); }
+void registerLoRAOrchestratorFactory(LoRAOrchestratorFactory f) {
+    std::lock_guard<std::mutex> lock(g_lora_orchestrator_factory_mutex);
+    g_lora_orchestrator_factory = std::move(f);
+}
 
 /**
  * @brief Create Docs Assistant.
@@ -134,10 +141,12 @@ std::shared_ptr<themis::llm::ILLMPluginManager> createLLMPluginManager() {
  * @details Calls: g_lora_orchestrator_factory().
  */
 std::shared_ptr<themis::llm::lora::ILoRAOrchestrator> createLoRAOrchestrator() {
-    if (g_lora_orchestrator_factory) {
-      return g_lora_orchestrator_factory();
+    LoRAOrchestratorFactory factory;
+    {
+        std::lock_guard<std::mutex> lock(g_lora_orchestrator_factory_mutex);
+        factory = g_lora_orchestrator_factory;
     }
-    return nullptr;
+    return factory ? factory() : nullptr;
 }
 
 } // namespace llm

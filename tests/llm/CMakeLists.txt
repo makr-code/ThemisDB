@@ -602,6 +602,7 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
         endif()
     endif()
     if((_stem STREQUAL "test_lora_adapters"
+        OR _stem STREQUAL "test_lora_factory_initialization"
         OR _stem STREQUAL "test_real_embeddings"
         OR _stem STREQUAL "test_training_data_iterator"
         OR _stem STREQUAL "test_lora_training_snapshot_provenance"

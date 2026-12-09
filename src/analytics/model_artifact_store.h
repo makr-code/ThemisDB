@@ -41,6 +41,14 @@ struct ModelArtifactSummary {
 };
 
 /**
+ * @brief Retention gate policy; the default retains tombstones indefinitely.
+ * @note A finite duration must be positive and does not authorize physical deletion.
+ */
+struct ModelArtifactRetentionPolicy {
+    std::optional<int64_t> minimum_retention_ms;
+};
+
+/**
  * @brief Identifies a serving alias within one tenant and model namespace.
  * @note Tenant identity must come from the authenticated host context, not a request field.
  */
@@ -109,6 +117,18 @@ public:
         StorageError
     };
 
+    /** @brief Retention-only assessment; it does not check aliases or serving leases. */
+    enum class RetentionStatus {
+        Elapsed,
+        Retained,
+        UnknownTombstoneTime,
+        NotTombstoned,
+        NotFound,
+        InvalidInput,
+        Corrupt,
+        StorageError
+    };
+
     enum class ListStatus {
         Ok,
         InvalidInput,
@@ -148,13 +168,24 @@ public:
         StorageError
     };
 
+    /** @brief Outcomes of conditional removal of an alias reference. */
+    enum class AliasRemoveStatus {
+        Removed,
+        NotFound,
+        Conflict,
+        InvalidInput,
+        Corrupt,
+        StorageError
+    };
+
     /** @brief Outcomes when creating an initially Queued training-run record. */
     enum class TrainingRunCreateStatus {
         Created,
         Conflict,
         InvalidInput,
         Corrupt,
-        StorageError
+        StorageError,
+        Unchanged
     };
 
     /** @brief Outcomes when reading a tenant-scoped training-run record. */
@@ -276,10 +307,28 @@ public:
      *         NotFound when no metadata exists, TooLarge when the stored payload exceeds
      *         the configured bound, or an explicit validation/storage error.
      * @throws std::runtime_error if SHA-256 computation fails while validating the entity.
-     * @note Payload bytes are retained. This operation does not implement retention,
-     *       reference draining, in-flight serving leases or physical purge.
+     * @note Payload bytes are retained. The first tombstone records its wall-clock
+     *       time when available; retries do not reset it. This operation does not
+     *       drain references or implement physical purge.
      */
     [[nodiscard]] TombstoneStatus tombstone(const ModelArtifactIdentity& identity);
+
+    /**
+     * @brief Assess only whether the tombstone retention interval has elapsed.
+     * @param identity Tenant, artifact kind, model and immutable version identity.
+     * @param policy Infinite retention by default; a finite duration must be positive.
+     * @return Elapsed only for a dated tombstone after the configured duration;
+     *         Retained for indefinite or unexpired retention, UnknownTombstoneTime
+     *         when its time is absent or the local clock is unavailable or behind,
+     *         or a distinct state, input, corruption or storage error.
+     * @note This snapshot assessment is not permission to purge: aliases,
+     *       in-flight references and clock trust are not established here.
+     *       The caller must enforce authorization. Payload bytes are neither
+     *       integrity-verified nor deleted by this assessment.
+     */
+    [[nodiscard]] RetentionStatus assessRetention(
+        const ModelArtifactIdentity& identity,
+        const ModelArtifactRetentionPolicy& policy = {}) const;
 
     /**
      * @brief Compare-and-swaps a tenant-scoped serving alias to one verified version.
@@ -298,6 +347,21 @@ public:
         const ModelArtifactAliasIdentity& identity,
         std::string_view version,
         std::optional<std::string> expected_version);
+
+    /**
+     * @brief Remove one alias only if it still points at the expected version.
+     * @param identity Tenant, kind, model and non-empty alias identity.
+     * @param expected_version Non-empty exact current version.
+     * @return Removed, NotFound, Conflict for a changed target, or an explicit
+     *         validation, corruption or storage error.
+     * @note This is an atomic durable compare-and-delete, including for aliases
+     *       whose target is tombstoned. It does not prove that other aliases or
+     *       in-flight serving references have drained. Authorization is the host's
+     *       responsibility.
+     */
+    [[nodiscard]] AliasRemoveStatus removeAlias(
+        const ModelArtifactAliasIdentity& identity,
+        std::string_view expected_version);
 
     /**
      * @brief Resolves an alias to verified bytes from one consistent RocksDB snapshot.
@@ -334,12 +398,13 @@ public:
      * @brief Creates a tenant-scoped training-run record in the Queued state.
      * @param identity Non-empty tenant and opaque run identifiers, each at most 1024 bytes.
      * @param dataset Internal dataset collection/revision reference from a trusted caller.
-     * @return Created, Conflict for an existing run identity, or an explicit validation,
-     *         corruption, or storage error.
-     * @note This stores lineage metadata only; it does not schedule or execute training.
-     *       The reference is not checked against an authoritative revision provider, and
-     *       no HTTP creation route is wired. Do not treat caller-supplied values as
-     *       authoritative dataset lineage.
+     * @return Created, Unchanged for the same tenant/run ID and exact dataset reference,
+     *         Conflict for a different reference, or a validation, corruption, or storage error.
+     * @note The run ID is the tenant-scoped idempotency key. A retry never resets a
+     *       transitioned run. This stores metadata only; it does not schedule training,
+     *       authorize the caller, or verify, retain, or make the revision readable.
+     *       Concurrent attempts may return StorageError and require retry. No HTTP
+     *       creation route or authoritative revision provider is wired.
      */
     [[nodiscard]] TrainingRunCreateStatus createTrainingRun(
         const TrainingRunIdentity& identity,

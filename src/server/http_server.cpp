@@ -123,6 +123,8 @@
 #include "server/feedback_api_handler.h"
 #include "server/http_type_adapter.h"  // TECHNICAL DEBT: cpp-httplib migration in progress; adapter required until complete (see HTTP_SERVER_REFACTORING_ACTION_PLAN.md)
 #include "server/mcp_server.h"
+#include "server/lora_api_handler.h"
+
 #ifdef THEMIS_ENABLE_MCP
 #include "mcp_subscription_stream.h"
 #endif
@@ -175,6 +177,8 @@ static inline void portable_gmtime_r_impl(const time_t* t, std::tm* out) {
 #include "server/pii_api_handler.h"
 #if THEMIS_ENABLE_LLM
 #include "aql/llm_aql_handler.h"
+#include "server/lora_api_handler.h"
+#include "llm/lora_framework/lora_orchestrator.h"
 #include "core/concerns/w3c_trace_context_propagator.h"
 #include "server/feedback_api_handler.h"
 #include "llm/docs_assistant.h"
@@ -257,6 +261,38 @@ using json = nlohmann::json;
 
 namespace themis {
 namespace server {
+
+#if THEMIS_ENABLE_LLM
+void HttpServer::setLoRAOrchestrator(
+    std::shared_ptr<themis::llm::lora::LoRAOrchestrator> orchestrator) {
+    if (!orchestrator) {
+        lora_api_handler_.reset();
+        THEMIS_INFO("LoRA HTTP handler removed");
+        return;
+    }
+
+    lora_api_handler_ = std::make_shared<LoRAApiHandler>(std::move(orchestrator));
+    lora_api_handler_->setRequestAuthorizer(
+        [this](const http::request<http::string_body>& req, bool admin)
+            -> std::optional<http::response<http::string_body>> {
+            const std::string resource(req.target());
+            if (admin) {
+                return requireAccess(req, "admin", "admin.lora", resource);
+            }
+            return requireAccess(req, "llm", "llm.lora", resource);
+        });
+    lora_api_handler_->setTenantResolver(
+        [this](const http::request<http::string_body>& req)
+            -> std::optional<std::string> {
+            const AuthContext identity = extractAuthContext(req);
+            if (identity.tenant_id.empty()) {
+                return std::nullopt;
+            }
+            return identity.tenant_id;
+        });
+    THEMIS_INFO("LoRA HTTP handler wired to server authorization");
+}
+#endif
 
 namespace {
 
@@ -7234,19 +7270,12 @@ http::response<http::string_body> HttpServer::routeRequest(
                     return response;
                 }
 
-                if (path_only == "/api/v1/llm/lora/adapters" && method == http::verb::post) {
-                    // Snapshot keys are scoped, but the standalone orchestrator's
-                    // adapter and job ownership are not. Do not submit until
-                    // trusted identity and lifecycle authorization are fenced.
+                if (llm_path.rfind("/api/v1/llm/lora/", 0) == 0) {
+                    if (lora_api_handler_) {
+                        return lora_api_handler_->handleRequest(req);
+                    }
                     auto response = makeErrorResponse(http::status::service_unavailable,
-                        "LoRA training is unavailable on this HTTP server", req);
-                    applyGovernanceHeaders(req, response);
-                    return response;
-                }
-                if (path_only.rfind("/api/v1/llm/lora/jobs/", 0) == 0 &&
-                    method == http::verb::get) {
-                    auto response = makeErrorResponse(http::status::service_unavailable,
-                        "LoRA job status is unavailable on this HTTP server", req);
+                        "LoRA API is unavailable on this HTTP server", req);
                     applyGovernanceHeaders(req, response);
                     return response;
                 }

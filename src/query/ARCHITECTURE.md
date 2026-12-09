@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-07"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -459,7 +459,7 @@ write API is designed.
 | Security | `aql_runner.cpp` includes row-level security/access-control interfaces; see [security architecture](../security/ARCHITECTURE.md). |
 | Sharding | `query_federation.cpp` requires `sharding::ShardRouter`; see [sharding architecture](../sharding/ARCHITECTURE.md). |
 | Observability | `query_optimizer.cpp` uses the metrics collector and query has profiler sources; see [observability architecture](../observability/ARCHITECTURE.md). |
-| LLM | Query exposes LLM-related functions and LoRA integration headers; see [LLM architecture](../llm/ARCHITECTURE.md). |
+| LLM | `functions/lora_functions.cpp` resolves its `ILoRAOrchestrator` via the lightweight LLM factory and returns an explicit unavailable-provider result if none is registered. `themis_server` initializes the full LLM provider before serving requests; query/API-only builds do not construct a local fallback. See [LLM architecture](../llm/ARCHITECTURE.md) and [`llm_factory.h`](../../include/themis/llm/llm_factory.h). |
 
 ## References
 

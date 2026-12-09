@@ -1,23 +1,18 @@
 {
   "tool": "ai-dev-llm-wiki-sync",
   "version": "1.0.0",
-  "generated_at": "2026-12-07T16:43:38+00:00",
+  "generated_at": "2026-12-08T20:37:56+00:00",
   "mode": "full_sync",
-  "source_count": 9634,
-  "source_hash": "806e3e23631b571bb05c485150147fcf218436b88503ae17d835fd2e78c740ce",
+  "source_count": 9636,
+  "source_hash": "568ecc5fd65310f52baecf61167d8731b06f111375cd1f89fc1720042b499e3c",
   "delta": {
     "added_count": 0,
     "removed_count": 0,
-    "changed_count": 4,
+    "changed_count": 0,
     "added_preview": [],
     "removed_preview": [],
-    "changed_preview": [
-      "src/analytics/ROADMAP.md",
-      "src/distributed_tensor/ROADMAP.md",
-      "src/distributed_tensor/TEST_EVIDENCE_COLLECTION.md",
-      "src/sharding/ROADMAP.md"
-    ]
+    "changed_preview": []
   },
   "manifest_path": "ai_context/developer_llm_wiki/SOURCE_MANIFEST.json",
-  "manifest_sha256": "4a248f65734bd494cbef5dedae5e8c990ae227eaf9b4e3c74efc0d1b8c946ee1"
+  "manifest_sha256": "98104eed9b8304847742a8b7bc1237ed18157078a83b9d3408f4aed7e49dc0ed"
 }

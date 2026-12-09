@@ -107,8 +107,8 @@ TEST(TrainingAdaLoRAEdgeRegressions, CubicScheduleUsesFlooredCubicBudget) {
     adapter.setBudgetSchedule(10, 2, 2, 2, 10, 2);
 
     EXPECT_EQ(adapter.budgetAt(2, 10), 10u);
-    EXPECT_EQ(adapter.budgetAt(4, 10), 5u);
-    EXPECT_EQ(adapter.budgetAt(6, 10), 3u);
+    EXPECT_EQ(adapter.budgetAt(4, 10), 4u);
+    EXPECT_EQ(adapter.budgetAt(6, 10), 2u);
     EXPECT_EQ(adapter.budgetAt(8, 10), 2u);
 }
 

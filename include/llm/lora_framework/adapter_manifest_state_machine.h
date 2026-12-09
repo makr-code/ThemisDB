@@ -121,6 +121,16 @@ public:
     explicit AdapterManifestStateMachine(Config config);
 
     /**
+     * @brief Return the logical Raft group owned by this manifest state machine.
+     * @return Non-owning group ID view, valid for the lifetime of this object.
+     * @note Callers must match this identity to the Raft group before wiring
+     *       apply or snapshot callbacks.
+     */
+    [[nodiscard]] std::string_view shardId() const noexcept {
+        return config_.shard_id;
+    }
+
+    /**
      * @brief Apply one already-committed Raft entry in contiguous index order.
      * @param entry Entry with nonzero index/term and complete command bytes.
      * @return APPLIED, RECORDED_REJECTION, or ALREADY_APPLIED when durable;

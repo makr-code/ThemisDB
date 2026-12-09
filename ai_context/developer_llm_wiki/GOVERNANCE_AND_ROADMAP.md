@@ -1,6 +1,6 @@
 # Developer LLM Wiki — Governance and Roadmap
 
-Datum: 2026-12-07
+Datum: 2026-12-08
 Status: Active
 
 ## AI_WIKI_INTEGRATION_PLAYBOOK.md
@@ -68,7 +68,7 @@ Status: Active
 
 ## ROADMAP.md
 - Kategorie: governance_and_docs
-- Hash: `18bc566fe2f650b3`
+- Hash: `8b51c9ec0ce670c1`
 - Titel: ThemisDB Project Roadmap
 - Auszug:
   - ---
@@ -320,12 +320,12 @@ Status: Active
 
 ## ai_context/api_contracts/auth.md
 - Kategorie: governance_and_docs
-- Hash: `f0e3e4b4365011de`
+- Hash: `7ab94c2fea92a0f2`
 - Titel: Auth Module Contract
 - Auszug:
-  - Datum: 2026-10-29
-  - **Status:** Active
-  - **Module:** auth (Authentication, authorization, principal contracts)
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-10-29"
 
 ## ai_context/api_contracts/excerpt_api_contracts.md
 - Kategorie: governance_and_docs
@@ -347,7 +347,7 @@ Status: Active
 
 ## ai_context/api_contracts/llm.md
 - Kategorie: governance_and_docs
-- Hash: `99dff4a2efd3e980`
+- Hash: `d6fa871e37fd3f62`
 - Titel: LLM Module Contract
 - Auszug:
   - ---
@@ -365,7 +365,7 @@ Status: Active
 
 ## ai_context/api_contracts/transaction.md
 - Kategorie: governance_and_docs
-- Hash: `ad88e0ef81ab3da5`
+- Hash: `1edba63052aae26a`
 - Titel: Transaction Module Contract
 - Auszug:
   - ---
@@ -392,7 +392,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/ANALYTICS.md
 - Kategorie: governance_and_docs
-- Hash: `9b45b2c41fea4e97`
+- Hash: `2d16dbc76d8a6eca`
 - Titel: Analytics — Developer LLM Wiki
 - Auszug:
   - ---

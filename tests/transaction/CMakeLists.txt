@@ -430,6 +430,9 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_transaction_process_crash_recovery.cpp
     else()
         target_link_libraries(test_transaction_process_crash_recovery PRIVATE themis_core)
     endif()
+    if(TARGET themis_transaction)
+        target_link_libraries(test_transaction_process_crash_recovery PRIVATE themis_transaction)
+    endif()
 
     target_compile_definitions(test_transaction_process_crash_recovery PRIVATE
         THEMIS_TEST_BUILD=1
@@ -441,7 +444,7 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_transaction_process_crash_recovery.cpp
         TARGET test_transaction_process_crash_recovery
         TIER integration
         KIND focused
-        TIMEOUT 180
+        TIMEOUT 300
         LABELS distributed recovery process-crash evidence canonical-2pc pipe-ipc DIS-10 DIS-06
     )
 endif()

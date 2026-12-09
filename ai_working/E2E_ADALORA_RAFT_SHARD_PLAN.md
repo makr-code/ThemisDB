@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-26"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-09"
 Status: "draft"
 AI_Used: true
 AI_Models: "unknown"
@@ -13,6 +13,228 @@ Human_Author: "ThemisDB Team"
 # E2E plan: AdaLoRA training → Raft-committed shard distribution → Multi-LoRA serving
 
 Exact model backend not verifiable from final document text alone.
+
+## Execution update (2026-12-09 — CAS and AdaLoRA edge verification)
+
+The existing Windows focused suites for adapter blob storage, canonical manifest
+commands, signed portable preparation, and AdaLoRA edge regressions pass:
+
+- `test_adapter_blob_store_LlmFocusedTests`
+- `test_adapter_manifest_command_LlmFocusedTests`
+- `test_adapter_signed_portable_preparation_LlmFocusedTests`
+- `test_adalora_edge_regressions_training_FocusedTests`
+
+This verifies local CAS integrity, manifest encoding, signed portable binding,
+and AdaLoRA edge behavior in the current build. It does not add transfer
+authority, publication, committed membership, runtime activation, or cross-shard
+serving. `prepareAdapterArtifacts()` remains explicitly fail-closed with respect
+to artifact admission and authority; it may leave an earlier CAS blob stored when
+a later write fails.
+
+## Execution update (2026-12-08 — manifest group identity check)
+
+The manifest state machine exposes its pinned group ID as a non-owning
+read-only view. `RaftShardManager::initializeShard()` rejects a resolver result
+whose group ID differs from the requested Raft group before Raft construction,
+startup, or committed-prefix replay. This prevents a correctly bound consumer
+from applying one group's committed stream into another group's projection.
+
+This is local wiring validation only; it does not prove durable committed
+membership or authorize a source/target transfer.
+
+## Execution update (2026-12-08 — joint-quorum evaluator wiring)
+
+Election quorum evaluation now passes granted voter IDs to
+`RaftConfiguration::hasQuorum()`; proposal acknowledgements and replica-health
+checks likewise evaluate distinct voter IDs instead of scalar counts. The
+runtime evaluator is constructed from the existing caller-supplied stable voter
+list; peer authorization remains tied to that list.
+
+This is not committed membership: no log entry or snapshot installs a new
+configuration, joint rules are not activated in runtime, learner catch-up and
+replica-state reconciliation are absent, and `setClusterMembers()` remains
+fail-closed. The Windows Debug build of
+`test_raft_consensus_focused` and `test_raft_configuration_focused` succeeded.
+The CMake Tools test runner returned `Fehler beim Buildvorgang` for both
+registered suites, with no CMake diagnostics; test execution is therefore
+unverified for this change.
+
+## Execution update (2026-12-08 — membership transition guard)
+
+`RaftConfiguration::applyConfiguration()` now enforces adjacent stable→joint
+and joint→stable transitions against its current member sets. Exact replay is
+idempotent; stale, replaced, or mismatched transitions fail without mutating
+the current configuration. Focused tests cover these boundaries.
+
+This is only a local configuration-helper invariant. `RaftState` still
+initializes its quorum evaluator from caller-supplied voters, and the helper
+is not connected to committed log apply, durable membership snapshots, or
+learner catch-up. Transfer authorization remains disabled.
+
+## Execution update (2026-12-08 — exact manifest consumer binding)
+
+When `adapter_manifest_state_machine_resolver` is configured,
+`RaftShardManager` now builds the manifest apply/snapshot consumer from the
+exact returned state machine before Raft replay/start. The caller supplies the
+delegated prefix but cannot separately register the reserved manifest consumer;
+conflicting registration fails before group startup. This eliminates the
+previous configuration in which the resolver could track one instance while
+Raft applied entries to another.
+
+The change remains local wiring evidence. It does not establish committed
+membership, publisher/target authority, blob transfer, or multi-node serving.
+The Windows `test_raft_db_state_machine` target builds, and
+`--gtest_filter=RaftDbStateMachineTest.*Startup*:RaftDbStateMachineTest.Manifest*`
+passes 22/22 tests, including rejection of a resolver state machine bound to a
+different Raft group before startup or replay.
+The Developer LLM Wiki still has no curated sharding context; module API and
+roadmap sources remain canonical, and this curation gap is recorded here.
+
+## Execution update (2026-12-08 — manifest resolver startup boundary)
+
+The initial startup fix resolved the adapter-manifest state machine before Raft
+construction/start and before one-shot genesis permission consumption; null or
+throwing resolvers left no registered shard. Its requirement for a separately
+configured matching consumer was superseded by the exact-consumer binding
+update above. The initial focused startup/manifest filter passed 20/20 tests.
+
+This closes a local partial-startup defect only; neither startup update
+establishes committed membership, source/target authority, blob transfer or
+multi-node serving.
+
+## Execution update (2026-12-08 — Raft manifest publish apply proof)
+
+`RaftShardManager` now has `proposeAndVerifyAdapterManifest()` for one strict
+manifest payload: leader/quorum preflight, `proposeWithIndex`, committed entry
+lookup, and a bounded wait until the registered local
+`AdapterManifestStateMachine` cursor reaches exactly the committed index/term.
+A configurable manifest resolver retains the state machine per shard.
+
+This is a real Raft proposal/apply proof, not a blob or runtime activation
+path. It still does not authorize a publisher, prove cross-shard owner
+authority, stage CAS blobs on followers or switch `MultiLoRAManager` aliases.
+The modified `themis_sharding` and `themis_server` targets compile. The Raft
+suite ran 99 tests: 98 passed; `CommittedPutReplacesMalformedEntityValue`
+reproduces an independent existing MVCC corruption rollback failure and remains
+outside this manifest-publish change.
+The focused
+`ManifestRaftShardStartupRestoresSnapshotBeforeSuffixReplay` test also passed
+after a real single-voter leader election and proposed a subsequent publish
+through `proposeAndVerifyAdapterManifest()`, proving commit/apply cursor parity.
+
+## Execution update (2026-12-08 — finalized artifact CAS integration)
+
+The process-shared LoRA orchestrator now stores verified GGUF and Safetensors
+outputs in the existing `AdapterBlobStore` after final provenance/artifact
+validation. The convenience artifact manifest records CAS role, format,
+whole-file SHA-256, size, chunk count and chunk Merkle root. The default CAS
+root is `data/lora_adapter_cas` and can be replaced with
+`THEMIS_LORA_CAS_ROOT`.
+
+This closes local CAS preparation for completed training artifacts; it does
+not create a publication grant, propose a manifest, authorize a target shard,
+transfer blobs across nodes or activate runtime aliases. The CAS suite passes
+32/32, manifest codec 15/15, snapshot provenance 57/57, and `themis_server`
+rebuilds successfully.
+
+## Execution update (2026-12-08 — tenant-bound snapshot HTTP admission)
+
+`LoRAApiHandler` now resolves a verified tenant from `HttpServer` auth context
+and calls `LoRAOrchestrator::createAdapterFromSnapshot()` for dataset-based
+training. Inline samples remain rejected because they have no snapshot
+provenance. The host binds `TrainingSnapshotReader` to
+`THEMIS_LORA_TRAIN_TENANT` and the existing MVCC store only when that
+configuration is present. Reader and authenticated tenant must match; a missing
+reader or mismatched tenant creates no pollable artifact/job bypass.
+
+The focused HTTP suite had previously been a false-positive 0-test binary
+because Windows linked GMock separately. The server CMake target now removes
+GMock for `test_lora_api_handler_focused`; the rebuilt suite passes 17/17,
+including the verified tenant resolver and dataset/inline fail-close cases.
+`themis_server` also rebuilt successfully with tenant snapshot wiring.
+
+## Execution update (2026-12-08 — provenance signer/verifier host wiring)
+
+`themis_server` now exposes its server-owned `KeyProvider` to the LoRA host
+and, only with `THEMIS_LORA_SIGN_KEY_ID`, creates the existing
+`AdapterProvenanceSigner`/`AdapterProvenanceVerifier` pair for the shared
+orchestrator. The signature policy remains fail-closed for signed imports,
+hot-load and training and binds the trusted key id to the configured key.
+No signer means no signed deployment, even though the HTTP handler remains
+registered and can answer health/status/provenance requests.
+
+Verified suites:
+
+- `module_llm_test_lora_training_snapshot_provenance_focused.exe` — 57/57 passed.
+- `module_llm_test_adapter_signed_portable_preparation_focused.exe` — 13/13 passed.
+- `themis_server` rebuilt successfully after PEFT and provenance wiring.
+
+This closes the local provenance/snapshot component boundary, not Raft
+membership, source-to-target transfer authorization or multi-node serving.
+
+## Execution update (2026-12-08 — PEFT host backend)
+
+`themis_server` now installs the existing `PeftSubprocessTrainingBackend` and
+binds its Safetensors→GGUF converter to the process-shared orchestrator only
+when `THEMIS_LORA_TRAIN_SCRIPT`/the repository trainer and
+`THEMIS_LORA_CONVERT_SCRIPT`/the llama.cpp converter are regular files. Host
+defaults are `scripts/lora/themis_lora_train.py`,
+`llama.cpp/convert_lora_to_gguf.py`, `data/lora_training`,
+`tinyllama-1.1b` and `models/default.gguf`; Python can be overridden with
+`THEMIS_LORA_PYTHON`, model paths with `THEMIS_LORA_BASE_MODEL`/
+`THEMIS_LORA_BASE_GGUF`.
+
+The PEFT backend is production subprocess logic, not a simulation, and remains
+behind the orchestrator's existing training/provenance flow. HTTP
+dataset/inline submission still fails closed until tenant-bound snapshot
+provenance exists. The PEFT subprocess suite passed 30/32 with two
+platform-only skips (symlink privilege and child-only process-limit case).
+`themis_server` rebuilt successfully after the backend/converter wiring.
+
+## Execution update (2026-12-08 — process-host LoRA wiring)
+
+`themis_server` now creates one concrete `LoRAOrchestrator` at startup,
+registers that exact instance with the lightweight LoRA factory and attaches
+it to `HttpServer::setLoRAOrchestrator()`. `/api/v1/llm/lora/*` routes now
+delegate to the existing `LoRAApiHandler` instead of returning the previous
+HTTP-local unavailable stub. The handler uses `HttpServer::requireAccess()`:
+normal LoRA actions require the `llm` scope and admin regeneration/pin actions
+require `admin`.
+
+This is real process wiring, but it is not training or publication completion:
+HTTP dataset/inline training remains tenant-snapshot-gated, no PEFT/native
+backend is installed by this host block, and Raft transfer/publisher activation
+is not added. The focused factory test verifies process-shared identity and
+factory clearing; `themis_server` and `themis_network` compiled successfully
+with the host changes.
+
+## Execution update (2026-12-07 — native AdaLoRA core and regression tests)
+
+The native `AdaLoRAAdapter` implements P·Λ·Q factors, sensitivity EMA and
+triplet scoring, cubic budget scheduling, deterministic rank masking and
+reactivation, orthogonality-regularized training, masked-factor export, and
+v3-only checkpointing. The focused adapter suite passes 62/62 tests. The
+separate edge suite previously linked GoogleMock without using it, causing its
+executable to report zero tests; the training test target now omits that
+dependency, and the activated suite passes 13/13 tests. Its floored schedule
+expectations now match the exact cubic formula. The Multi-LoRA identity checks
+pass; that suite ran 32 tests, with 27 passing and five model-dependent
+integration tests skipped because `THEMIS_TEST_MODEL_PATH` was not set.
+
+Verification:
+
+- `cmake --build .\build-msvc-windows-debug-copilot-11bf8a43 --parallel 4 --target module_training_test_ada_lora_adapter_focused module_training_test_adalora_edge_regressions_focused module_llm_test_lora_adapters_focused` — passed.
+- `.\build-msvc-windows-debug-copilot-11bf8a43\bin\tests_by_module\training\Debug\module_training_test_ada_lora_adapter_focused.exe` — passed, 62/62.
+- `.\build-msvc-windows-debug-copilot-11bf8a43\bin\tests_by_module\training\Debug\module_training_test_adalora_edge_regressions_focused.exe` — passed, 13/13.
+- `.\build-msvc-windows-debug-copilot-11bf8a43\bin\tests_by_module\llm\Debug\module_llm_test_lora_adapters_focused.exe` — passed, 27/32; five model-dependent tests were skipped.
+
+This closes WP-T1's standalone AdaLoRA core, not WP-T2 backend integration.
+These are local unit tests; they do not prove signed admission, Raft
+authorization/transfer, reconciliation, or multi-node serving.
+The Developer LLM Wiki has no curated training/AdaLoRA page; its status was
+generated at 2026-12-07T16:43Z and predates this roadmap update. The module
+roadmap remains canonical, and the wiki refresh is an outstanding documentation
+gap.
 
 ## Execution update (2026-12-07 — legacy LoRA C-API shim removal)
 
@@ -431,6 +653,11 @@ existing trainer does not apply them; the rest of WP-T1 remains open.
 The adapter also computes an exact cubic rank-budget schedule, but neither
 training nor rank allocation consumes it. Configured schedules cannot be saved
 in the existing v2 checkpoint; checkpoint v3 and resume semantics remain open.
+These earlier review notes predate the completed WP-T1 implementation recorded
+in the 2026-12-07 execution update above. The standalone adapter now consumes
+its schedule and orthogonality term during optimizer steps and persists schedule
+state in checkpoint v3. Wiring it into `AdaLoRATrainingPipeline` remains a
+separate WP-T2 contract gap.
 Native pipeline checkpoint reuse now compares ordered shard names, dimensions,
 maximum ranks and alpha with the model-derived layout before training. An
 isolated adapter run passed 58 tests; the model-backed pipeline regression was
@@ -517,7 +744,7 @@ Relation to existing working plans:
 
 - Supersedes the distribution part of [E2E_LORA_PIPELINE_PLAN.md](E2E_LORA_PIPELINE_PLAN.md)
   (packages A, C, D, H stay valid and are reused).
-- Absorbs the open items B (AdaLoRA math), L (legacy LoRA shim), S (server wiring) and P
+- Absorbs the open items B (AdaLoRA math; WP-T1 now complete), L (legacy LoRA shim), S (server wiring) and P
   (signature policy) from [E2E_LORA_BLOCKED_ITEMS.md](E2E_LORA_BLOCKED_ITEMS.md). Item E
   (scheduler `stepTokens`/`eraseActive`) is implemented
   (`src/llm/continuous_batch_scheduler.cpp:285,304`).
@@ -563,13 +790,13 @@ Non-goals (explicitly deferred, not stubbed):
 
 ---
 
-## 2. Current state (verified 2026-11-26)
+## 2. Current state (verified 2026-12-07)
 
 | Area | Finding | Evidence |
 |------|---------|----------|
 | Native training | Trains only `output_shard_N` blocks of `output.weight`; exports GGUF `output.weight.lora_a/b` with `adapter.type=lora` | `src/training/adalora_training_pipeline.cpp:252,359-372` |
 | Native training | Pipeline exports GGUF only; the former direct-load side effect is removed so training cannot bypass admission and distribution | Completed by #8652 (2026-12-02); see the bounded-removal update above |
-| AdaLoRA math | `updateImportanceFromGradients`, `setSensitivityBetas`, `getTripletScores`, `setBudgetSchedule`, `budgetAt`, `orthogonalityPenalty(Gradients)` are declared but **not defined**. Model is `B·A` without Λ. Checkpoint `kFormatVersion = 2` | `include/training/ada_lora_adapter.h:164-258`, `src/training/ada_lora_adapter.cpp:770-797,899` |
+| AdaLoRA math | Standalone native adapter implements P·Λ·Q, sensitivity/uncertainty EMA and triplet scoring, cubic budget scheduling, masked rank reallocation/reactivation, orthogonality-regularized training, plain-LoRA export and v3-only checkpoints | `include/training/ada_lora_adapter.h:80,164-303`, `src/training/ada_lora_adapter.cpp:1119,1181,1222,1566`, `tests/test_ada_lora_adapter.cpp`, `tests/training/test_adalora_edge_regressions.cpp`; focused suites passed 62/62 and 13/13 on 2026-12-07 |
 | PEFT engine | Real `peft.AdaLoraConfig` (P·Λ·Q, sensitivity EMA, orth reg, cubic schedule), fold to plain LoRA, GGUF conversion | `scripts/lora/themis_lora_train.py:369-445,981-1121`, `src/llm/lora_framework/peft_subprocess_backend.cpp:963-988` |
 | Orchestrator | Real async jobs; the registrar callback writes to the in-memory registry; registration failure only sets `registered=false` | `include/llm/lora_framework/lora_orchestrator.h:122,223-229`, `src/llm/lora_framework/lora_orchestrator.cpp:559,779-846` |
 | Server | `LoRAApiHandler` / `LLMApiHandler` are **never constructed**. `HttpServer` answers `POST /api/v1/llm/lora/adapters` with a fabricated `"queued"` job. `main_server.cpp` has no LoRA wiring | `src/server/http_server.cpp:6392-6438`; no `make_shared<LoRAApiHandler>` in `src/` |
@@ -586,7 +813,7 @@ Non-goals (explicitly deferred, not stubbed):
 | Raft membership | `RaftShardManager` groups take `cluster_members` from the **local** replica list (`raft_shard_manager.cpp:539`). There is no replicated configuration in those groups. Joint consensus exists only in `RaftConsensusAdapter`, where `CONFIG_JOINT`/`CONFIG_NEW` are proposed but `applyConfiguration` and `setClusterMembers` run leader-locally. `proposeWithIndex` states it "does not provide safe membership changes" | `src/sharding/raft_shard_manager.cpp:539`, `src/sharding/raft_consensus_adapter.cpp:354-430,469-552`, `include/sharding/raft_consensus.h:155-158`, `include/sharding/raft_state.h:62,263-270` |
 | Raft time | Proposals append `LogEntry(term, index, command)` with the default `timestamp_ns = 0`, so log entries carry no replicated time | `src/sharding/raft_log.cpp:837`, `include/sharding/raft_log.h:45-49` |
 | Raft snapshot | The 2PC decision store creates snapshots that contain **only its own** extension; there is no shared snapshot owner | `src/sharding/raft_two_phase_commit_decision_store.cpp:552-570` |
-| Runtime identity | `MultiLoRAManager::loadLoRA` returns a cache hit by `lora_id` **without comparing the path**, so reusing an id silently serves old weights | `src/llm/multi_lora_manager.cpp:539-572` |
+| Runtime identity | Cache hits require matching canonical path, SHA-256, base-model id, scale, requested quantization/configuration and placement; changed bytes or a reused id with another artifact fail closed | `src/llm/multi_lora_manager.cpp:2464-2540`, `tests/llm/test_lora_adapters.cpp:216-228,365-379`; identity assertions passed in the focused suite (27 passed, 5 model-dependent tests skipped) on 2026-12-07 |
 | Runtime memory | `unloadLoRA` detaches but keeps the handle in `bound_adapter_handles_`; `llama_adapter_lora_free` is a no-op in b7974 (freed only with the model) | `src/llm/multi_lora_manager.cpp:625-629`, `llama.cpp/src/llama-adapter.cpp:474-476` |
 | Ingress paths | More than ten ingress paths copy a raw adapter id into `InferenceRequest::lora_adapter_id` (HTTP RAG, `LLMApiHandler`, gRPC, AQL handler, AQL `LORA_*`, `AIOrchestrator`, ingestion bridge, mode specs, help app, `LoRAApiHandler`). Three call `LoRAOrchestrator::loadAdapter` synchronously. Binding happens once in `LlamaWrapper` | `src/server/http_server.cpp:5993,6103-6104`, `src/server/llm_api_handler.cpp:396,724`, `src/server/llm_grpc_service.cpp:143,230`, `src/aql/llm_aql_handler.cpp:932,1133,1380`, `src/query/functions/lora_functions.cpp:283-296`, `src/llm/applications/themis_help_lora.cpp:228,495,584,676`, `src/server/lora_api_handler.cpp:957,1240`, `src/llm/llama_wrapper.cpp:3045-3047,3315-3317` |
 
@@ -1111,16 +1338,16 @@ parallel where interfaces permit.
 
 **WP-T1: Native AdaLoRA math** (`include/training/ada_lora_adapter.h`, `src/training/ada_lora_adapter.cpp`)
 
-- [ ] Layer state (Target: Q1 2027): `P (out×r)`, `Λ (r)`, `Q (r×in)`, scale `alpha/(r_init+1e-5)` (same as `themis_lora_train.py:75,427`), mask, `Ī/Ū` for P, Λ and Q, and the step counter.
-- [ ] Define every declared method (Target: Q1 2027):
+- [x] Layer state: `P (out×r)`, `Λ (r)`, `Q (r×in)`, scale `alpha/(r_init+1e-5)` (same as `themis_lora_train.py:75,427`), mask, `Ī/Ū` for P, Λ and Q, and the step counter. (Verified 2026-12-07.)
+- [x] Define every declared method:
   - `updateImportanceFromGradients` (sensitivity `I=|w·g|`, EMA `Ī=β1Ī+(1−β1)I`, `Ū=β2Ū+(1−β2)|I−Ī|`, score `S_i = s(λ_i) + mean_j s(P_ji) + mean_j s(Q_ij)`, `s=Ī·Ū`);
   - `setSensitivityBetas` ([0,1));
   - `getTripletScores`;
   - `setBudgetSchedule` / `budgetAt` (cubic; the edge rules from `E2E_LORA_BLOCKED_ITEMS.md` §B.6);
   - `orthogonalityPenalty` (`‖PᵀP−I‖²_F + ‖QQᵀ−I‖²_F`) and its gradients (`4P(PᵀP−I)`, `4(QQᵀ−I)Q`).
-- [ ] Every `deltaT` steps inside the budget phase, `reallocateRanks(budget)` **masks** λ for low scores (a global top-b across layers with a deterministic tie-break; each layer keeps ≥ 1). P and Q keep training, so triplets can be reactivated. `finalize()` compacts to the active prefix and fixes `rank_pattern` (Target: Q1 2027)
-- [ ] Export fold `ΔW = c·P·diag(Λ_masked)·Q` → plain LoRA `lora_a/lora_b` with `alpha = target_alpha`, identical to `adalora_to_lora_lists` (Target: Q1 2027)
-- [ ] Checkpoint v3 (Target: Q1 2027):
+- [x] Every `deltaT` steps inside the budget phase, `reallocateRanks(budget)` **masks** λ for low scores (a global top-b across layers with a deterministic tie-break; each layer keeps ≥ 1). P and Q keep training, so triplets can be reactivated. `finalize()` compacts to the active prefix and fixes `rank_pattern`. (Verified 2026-12-07.)
+- [x] Export fold `ΔW = c·P·diag(Λ_masked)·Q` → plain LoRA `lora_a/lora_b` with `alpha = target_alpha`, identical to `adalora_to_lora_lists`. (Verified 2026-12-07.)
+- [x] Checkpoint v3:
   - contents: P, Λ, Q, mask, EMA state, schedule, step, betas, `orth_reg_weight`, `delta_t`, alpha;
   - `loadFromFile` parses into a fresh `Impl` and swaps only on success;
   - every other version is rejected;
@@ -1720,7 +1947,7 @@ classified content in its training set.
 |---|-------------|----------|------------------------|------|
 | S-1 | Planning baseline: trainable-LoRA patch existed only in an ignored local clone; CI fetched upstream b7974 | Baseline `.gitignore:262`, `cmake/Dependencies.cmake:1736-1754`; original three-file patch +290 | Tested fork submodule; integration PR #8410 | 0.1 |
 | S-2 | `LlamaCppTrainingBackend` is a 23-line stub | `src/llm/llamacpp_training_backend.cpp:10` | Real `llama_opt_*` LoRA trainer behind `ILoRATrainingBackend` | 2.1 |
-| S-3 | AdaLoRA paper math missing (sensitivity EMA, triplet scores, budget schedule) | `include/training/ada_lora_adapter.h:440` | WP-T1 | 2.2 |
+| S-3 | AdaLoRA paper math (historical gap; resolved 2026-12-07) | `src/training/ada_lora_adapter.cpp:1119-1222,1566`; focused adapter and edge tests | WP-T1 complete | 2.2 |
 | S-4 | `AdaLoraTTBridge::TrainingStepFn` static injection (STUB #271, Phase 4) | `include/training/adalora_tt_bridge.h:304-312,407-428` | Direct call from the native trainer's rank-reallocation step; delete the injection hook | 2.3 |
 | S-5 | `AdaLoraTTBridge::MapAdapterFn` / `mapAdapter()` (STUB #271, Phase 3) | `include/training/adalora_tt_bridge.h:365-405` | Delete. Serving uses signed GGUF + `MultiLoRAManager`; TT is a storage/transfer/dedup format only (§16, §18.1) | 2.3 |
 | S-6 | No committed-entry apply in `RaftConsensus` (only transport callbacks) | `include/sharding/raft_consensus.h:89-98,207-247` | WP-R1 committed-prefix dispatcher | 1.1 |
@@ -1818,9 +2045,10 @@ stub #304, OCR placeholder samples.
   `ITrainingSampleProvider`; `llama_opt_epoch` with cancel/progress callbacks; save with
   `llama_adapter_lora_save`. Deterministic seed. Delete the old header-only stub API
   (`trainingStep`/`computeGradients`/`applyOptimizerStep`) and implement `ILoRATrainingBackend`.
-- [ ] **2.2 WP-T1 AdaLoRA math** (S-3): importance EMA (sensitivity × uncertainty), cubic budget
-  schedule, per-epoch rank masking on the LoRA rank dimension, orthogonality regularizer as an
-  extra loss term where the graph supports it; otherwise rank reallocation only (documented).
+- [x] **2.2 WP-T1 AdaLoRA math** (S-3): standalone `AdaLoRAAdapter` implements sensitivity EMA,
+  cubic budget scheduling, mask/re-activation and orthogonality-regularized optimizer steps;
+  focused adapter and edge suites passed 62/62 and 13/13 on 2026-12-07. This does not implement
+  the separate `LlamaCppTrainingBackend` Attention/MLP integration (S-2, step 2.1 / WP-T2).
 - [ ] **2.3 TT bridge into the trainer** (S-4, S-5): between epochs the trainer calls
   `AdaLoraTTBridge::roundAndReallocate()` directly for the globally optimal rank cut; after the final
   epoch it exports TT for dedup/similarity at admission. Delete `TrainingStepFn`,

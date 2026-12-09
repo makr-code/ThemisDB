@@ -74,8 +74,12 @@ public:
      * @param entry Configuration entry to install atomically.
      * @throws std::invalid_argument If required member sets are empty or contain
      *         empty IDs, a stable entry has old members, or a joint entry has
-     *         identical old and new members.
+     *         identical old and new members; also if a joint entry does not
+     *         extend the current stable members, a joint transition is replaced,
+     *         or a stable entry does not finalize the active joint target.
      * @note Invalid entries leave the current configuration unchanged.
+     *       Re-applying the exact current entry is idempotent. This local helper
+     *       does not prove that the entry was committed or authenticated.
      */
     void applyConfiguration(const ConfigurationEntry& entry);
 

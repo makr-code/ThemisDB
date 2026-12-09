@@ -62,6 +62,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND THEMIS_ENABLE_GRPC
         ARGS --gtest_filter=RaftDbPeerGrpc.ThreeProcessDbApplyQuorumLossAndStartupReplay
         ENVIRONMENT THEMIS_CTEST_STRICT_EVIDENCE=1 THEMIS_CTEST_DISABLE_ON_DEMAND_BUILD=1
         LABELS raft db-apply transport mtls process recovery)
+    themis_register_module_focused_test(MODULE sharding NAME RaftDbPeerCrashApplyRecoveryTests
+        TARGET test_shard_transfer_grpc TIER integration TIMEOUT 90
+        ARGS --gtest_filter=RaftDbPeerGrpc.FollowerCrashBeforeDbApplyReplaysCommittedBatch
+        ENVIRONMENT THEMIS_CTEST_STRICT_EVIDENCE=1 THEMIS_CTEST_DISABLE_ON_DEMAND_BUILD=1
+        LABELS raft db-apply crash process recovery)
     themis_register_module_focused_test(MODULE sharding NAME RaftLeaderCrashRecoveryTests
         TARGET test_shard_transfer_grpc TIER integration TIMEOUT 90
         ARGS --gtest_filter=RaftPeerGrpc.LeaderProcessCrashAndRestartPreservesJournalCommit
@@ -89,6 +94,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND THEMIS_ENABLE_GRPC
         LABELS DIS-10 DIS-11 2pc grpc mtls process crash-recovery
                network-fault-injection asymmetric-partition latency
                semantic-rpc-ordering)
+    themis_register_module_focused_test(
+        MODULE sharding
+        NAME TwoPhaseCommitParticipantRaftDbCrashRecoveryTests
+        TARGET test_dis10_real_transport_process_recovery
+        TIER integration
+        TIMEOUT 90
+        ARGS --gtest_filter=DIS10RealTransportProcessRecovery.ParticipantCrashAfterRaftDbReceiptApplyRecoversExactlyOnce
+        LABELS DIS-10 2pc participant raft db-apply receipt crash-recovery)
 endif()
 
 add_executable(test_dis10_concurrent_serializability

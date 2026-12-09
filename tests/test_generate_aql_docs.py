@@ -403,7 +403,17 @@ class TestGenerateMarkdown:
 
     def test_produces_markdown(self):
         md = gen.generate_markdown(self._sample_entries())
-        assert md.startswith('# AQL Functions Reference')
+        assert md.startswith('---\n')
+        assert '# AQL Functions Reference' in md
+
+    def test_includes_documentation_metadata(self):
+        md = gen.generate_markdown(self._sample_entries())
+        assert 'Author: "ThemisDB Contributors"' in md
+        assert 'Created: "2026-02-23"' in md
+        assert 'Status: "active"' in md
+        assert 'AI_Used: true' in md
+        assert 'AI_Models: "unknown"' in md
+        assert 'Exact model backend not verifiable from final document text alone.' in md
 
     def test_contains_function_names(self):
         md = gen.generate_markdown(self._sample_entries())

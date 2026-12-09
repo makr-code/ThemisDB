@@ -223,6 +223,20 @@ TEST_F(LoraApiTrainingTest, LA8_DatasetWithoutVerifiedTenant_Returns503) {
     EXPECT_TRUE(orch_->listJobs().empty());
 }
 
+TEST_F(LoraApiTrainingTest, VerifiedTenantResolverUsesSnapshotAdmission) {
+    handler_->setTenantResolver(
+        [](const http::request<http::string_body>&)
+            -> std::optional<std::string> { return std::string{"tenant-a"}; });
+    auto resp = handler_->handleRequest(makeRequest(
+        http::verb::post,
+        "/api/v1/llm/lora/adapters",
+        R"({"adapter_id":"snapshot-a","dataset_id":"qa_pairs","limit":10})"));
+    EXPECT_EQ(resp.result(), http::status::service_unavailable);
+    const auto j = bodyOf(resp);
+    ASSERT_TRUE(j.is_object());
+    EXPECT_NE(j.value("error", std::string{}).find("snapshot"), std::string::npos);
+}
+
 TEST_F(LoraApiTrainingTest, UpdateFailsClosedWithoutFabricatingJobOrVersion) {
     auto resp = handler_->handleRequest(makeRequest(
         http::verb::put, "/api/v1/llm/lora/adapters/a1",

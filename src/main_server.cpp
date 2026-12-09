@@ -151,6 +151,14 @@
 #include "llm/model_downloader.h"
 #include "llm/ai_orchestrator.h"
 #include "llm/mode_spec_bootstrap.h"
+#include "themis/llm/llm_factory.h"
+#include "llm/lora_framework/lora_orchestrator.h"
+#include "llm/lora_framework/peft_subprocess_backend.h"
+#include "llm/lora_framework/adapter_provenance.h"
+#include "llm/lora_framework/training_snapshot.h"
+#include "storage/mvcc_store.h"
+#include "security/signing.h"
+#include "server/lora_api_handler.h"
 #endif
 
 #include <iostream>
@@ -1676,6 +1684,81 @@ int main(int argc, char* argv[]) {
         }
 
 #ifdef THEMIS_ENABLE_LLM
+        // Register the full-module LoRA provider before any request handlers can
+        // resolve the lightweight factory API.
+        themis::llm::lora::LoRAOrchestrator::Config lora_config;
+        if (const char* cas_root = std::getenv("THEMIS_LORA_CAS_ROOT")) {
+            lora_config.training.cas_root = cas_root;
+        }
+        auto lora_orchestrator =
+            std::make_shared<themis::llm::lora::LoRAOrchestrator>(lora_config);
+        {
+            themis::llm::lora::PeftSubprocessBackendConfig peft_config;
+            if (const char* python = std::getenv("THEMIS_LORA_PYTHON")) {
+                peft_config.python_executable = python;
+            } else {
+                peft_config.python_executable =
+#ifdef _WIN32
+                    "python";
+#else
+                    "python3";
+#endif
+            }
+
+            const auto script_env = std::getenv("THEMIS_LORA_TRAIN_SCRIPT");
+            peft_config.script_path = script_env
+                ? script_env
+                : std::filesystem::absolute("scripts/lora/themis_lora_train.py").string();
+            const auto convert_env = std::getenv("THEMIS_LORA_CONVERT_SCRIPT");
+            peft_config.convert_script_path = convert_env
+                ? convert_env
+                : std::filesystem::absolute("llama.cpp/convert_lora_to_gguf.py").string();
+            peft_config.work_root = std::getenv("THEMIS_LORA_WORK_ROOT")
+                ? std::getenv("THEMIS_LORA_WORK_ROOT")
+                : "data/lora_training";
+            peft_config.base_model = std::getenv("THEMIS_LORA_BASE_MODEL")
+                ? std::getenv("THEMIS_LORA_BASE_MODEL")
+                : std::string{"tinyllama-1.1b"};
+            peft_config.base_model_gguf = std::getenv("THEMIS_LORA_BASE_GGUF")
+                ? std::getenv("THEMIS_LORA_BASE_GGUF")
+                : std::string{"models/default.gguf"};
+
+            if (cfg && cfg->contains("llm")) {
+                const auto& llm_cfg = (*cfg)["llm"];
+                peft_config.base_model =
+                    llm_cfg.value("model_id", peft_config.base_model);
+                peft_config.base_model_gguf =
+                    llm_cfg.value("model_path", peft_config.base_model_gguf);
+            }
+
+            const bool scripts_available =
+                std::filesystem::is_regular_file(peft_config.script_path) &&
+                std::filesystem::is_regular_file(peft_config.convert_script_path);
+            if (scripts_available) {
+                auto peft_backend =
+                    std::make_shared<themis::llm::lora::PeftSubprocessTrainingBackend>(
+                        peft_config);
+                lora_orchestrator->setTrainingBackend(peft_backend);
+                lora_orchestrator->setAdapterConverter(
+                    [peft_backend](const std::string& peft_dir,
+                                   const nlohmann::json& metadata,
+                                   const std::string& output_gguf)
+                        -> themis::llm::lora::TrainingJobResult {
+                        std::atomic<bool> cancel{false};
+                        return peft_backend->convertSafetensorsToGguf(
+                            peft_dir, metadata, output_gguf, cancel);
+                    });
+                THEMIS_INFO(
+                    "LoRA PEFT subprocess backend wired (trainer='{}', converter='{}')",
+                    peft_config.script_path, peft_config.convert_script_path);
+            } else {
+                THEMIS_WARN(
+                    "LoRA PEFT backend unavailable: trainer='{}' or converter='{}' missing",
+                    peft_config.script_path, peft_config.convert_script_path);
+            }
+        }
+        themis::llm::initializeLoRAOrchestratorFactory(lora_orchestrator);
+
         // Initialize EmbeddedLLM if enabled in config
         if (cfg && cfg->contains("llm")) {
             const auto& llm_cfg = (*cfg)["llm"];
@@ -1850,6 +1933,16 @@ int main(int argc, char* argv[]) {
     std::shared_ptr<themis::sharding::ShardArtifactFragmentStore> tensor_fragment_store;
     std::unique_ptr<themis::sharding::ShardRPCServer> tensor_fragment_rpc_server;
     std::string tensor_fragment_rpc_listen_address;
+    std::jthread tensor_projection_refresh_thread;
+    uint64_t tensor_projection_refresh_interval_ms = 0;
+    std::string tensor_projection_principal_id;
+    std::string tensor_projection_tenant_id;
+    std::string tensor_projection_source_id;
+    std::string tensor_projection_node_id;
+    std::string tensor_projection_domain;
+    std::string tensor_projection_model;
+    uint64_t tensor_projection_max_fragment_bytes = 64ULL * 1024ULL * 1024ULL;
+    uint64_t tensor_projection_top_k = 10;
 #endif
     if (cfg && cfg->contains("sharding") &&
         (*cfg)["sharding"].contains("tensor_fragment_rpc")) {
@@ -1999,6 +2092,30 @@ int main(int argc, char* argv[]) {
             const auto query_model =
                 publisher_cfg.value("base_model_id", std::string{});
             const auto top_k = publisher_cfg.value("top_k", uint64_t{10});
+            const auto refresh_interval_ms =
+                publisher_cfg.value("refresh_interval_ms", uint64_t{0});
+            if (!publisher_cfg.contains("refresh_interval_ms") ||
+                publisher_cfg["refresh_interval_ms"].is_number_unsigned()) {
+                if (refresh_interval_ms != 0 &&
+                    (refresh_interval_ms < 1000 || refresh_interval_ms > 86400000)) {
+                    THEMIS_CRITICAL(
+                        "tensor_projection_publisher.refresh_interval_ms must be 0 or "
+                        "between 1000 and 86400000");
+                    return 1;
+                }
+            } else {
+                THEMIS_CRITICAL(
+                    "tensor_projection_publisher.refresh_interval_ms must be a non-negative integer");
+                return 1;
+            }
+            tensor_projection_refresh_interval_ms = refresh_interval_ms;
+            tensor_projection_principal_id = principal_id;
+            tensor_projection_tenant_id = tenant_id;
+            tensor_projection_source_id = source_snapshot_id;
+            tensor_projection_node_id = node_id;
+            tensor_projection_domain = query_domain;
+            tensor_projection_model = query_model;
+            tensor_projection_top_k = top_k;
             const auto& identity_bindings =
                 sharding_cfg["tensor_fragment_rpc"]["identity_bindings"];
             const bool principal_tenant_is_authorized = identity_bindings.is_array() &&
@@ -2027,6 +2144,7 @@ int main(int argc, char* argv[]) {
                     sharding_cfg["tensor_fragment_rpc"].value(
                         "max_tensor_fragment_bytes",
                         uint64_t{64ULL * 1024ULL * 1024ULL});
+                tensor_projection_max_fragment_bytes = max_fragment_bytes;
                 const auto manifest =
                     themis::distributed_tensor::detail::publishStartupProjection(
                         db, local_shard_id, node_id, max_fragment_bytes,
@@ -2061,6 +2179,60 @@ int main(int argc, char* argv[]) {
         THEMIS_INFO(
             "Tensor fragment ShardRPC server listening on {} for shard {}",
             tensor_fragment_rpc_listen_address, local_shard_id);
+
+        if (tensor_projection_refresh_interval_ms > 0) {
+            tensor_projection_refresh_thread =
+                std::jthread([db,
+                              local_shard_id,
+                              principal_id = tensor_projection_principal_id,
+                              tenant_id = tensor_projection_tenant_id,
+                              source_id = tensor_projection_source_id,
+                              node_id = tensor_projection_node_id,
+                              domain = tensor_projection_domain,
+                              model = tensor_projection_model,
+                              top_k = tensor_projection_top_k,
+                              max_fragment_bytes =
+                                  tensor_projection_max_fragment_bytes,
+                              interval = std::chrono::milliseconds(
+                                  tensor_projection_refresh_interval_ms)]
+                             (std::stop_token stop) {
+                    auto next_refresh = std::chrono::steady_clock::now() + interval;
+                    while (!stop.stop_requested()) {
+                        const auto now = std::chrono::steady_clock::now();
+                        if (now < next_refresh) {
+                            const auto remaining = next_refresh - now;
+                            std::this_thread::sleep_for(
+                                remaining > std::chrono::milliseconds(100)
+                                    ? std::chrono::milliseconds(100)
+                                    : remaining);
+                            continue;
+                        }
+                        try {
+                            const auto manifest =
+                                themis::distributed_tensor::detail::
+                                    refreshStartupProjection(
+                                        db, local_shard_id, node_id,
+                                        max_fragment_bytes, principal_id,
+                                        tenant_id, source_id, domain, model,
+                                        static_cast<std::size_t>(top_k));
+                            THEMIS_INFO(
+                                "Refreshed startup tensor projection snapshot {} "
+                                "for tenant {} on shard {}",
+                                manifest.artifact_id(), tenant_id, local_shard_id);
+                        } catch (const std::exception& error) {
+                            THEMIS_ERROR(
+                                "Periodic tensor projection refresh failed; "
+                                "keeping the previous local publication: {}",
+                                error.what());
+                        }
+                        next_refresh = std::chrono::steady_clock::now() + interval;
+                    }
+                });
+            THEMIS_INFO(
+                "Started tensor projection refresh every {} ms for tenant {}",
+                tensor_projection_refresh_interval_ms,
+                tensor_projection_tenant_id);
+        }
     }
 #endif
 
@@ -2577,6 +2749,71 @@ int main(int argc, char* argv[]) {
             hash_ring,
             shard_topology
         );
+#ifdef THEMIS_ENABLE_LLM
+        g_server->setLoRAOrchestrator(lora_orchestrator);
+        if (const char* tenant_env = std::getenv("THEMIS_LORA_TRAIN_TENANT")) {
+            const std::string tenant_id = tenant_env;
+            if (!tenant_id.empty()) {
+                const auto mvcc_store = g_server->getMvccStore();
+                if (!mvcc_store) {
+                    THEMIS_WARN(
+                        "LoRA tenant snapshot reader unavailable: HttpServer MVCC store is not initialized");
+                } else {
+                    lora_orchestrator->setTrainingSnapshotReader(
+                        std::make_shared<themis::llm::lora::TrainingSnapshotReader>(
+                            mvcc_store, tenant_id));
+                    THEMIS_INFO(
+                        "LoRA tenant snapshot reader wired (tenant='{}')", tenant_id);
+                }
+            }
+        } else {
+            THEMIS_WARN(
+                "LoRA tenant snapshot training disabled: set THEMIS_LORA_TRAIN_TENANT");
+        }
+
+        if (const char* key_id_env = std::getenv("THEMIS_LORA_SIGN_KEY_ID")) {
+            const std::string key_id = key_id_env;
+            if (!key_id.empty()) {
+                auto key_provider = g_server->getKeyProvider();
+                if (!key_provider) {
+                    THEMIS_WARN(
+                        "LoRA provenance signer unavailable: HttpServer key provider is not initialized");
+                } else {
+                    try {
+                        const auto key = key_provider->get_key(key_id);
+                        if (key.empty()) {
+                            throw std::runtime_error("configured signing key is empty");
+                        }
+                        auto signing_service =
+                            themis::createKeyProviderSigningService(key_provider);
+                        lora_orchestrator->setAdapterSigner(
+                            std::make_shared<themis::llm::lora::AdapterProvenanceSigner>(
+                                signing_service, key_id));
+                        lora_orchestrator->setAdapterProvenanceVerifier(
+                            std::make_shared<themis::llm::lora::AdapterProvenanceVerifier>(
+                                signing_service, std::set<std::string>{key_id}));
+                        auto policy = lora_orchestrator->getAdapterSignaturePolicy();
+                        policy.key_id = key_id;
+                        policy.trusted_key_ids = {key_id};
+                        policy.require_signed_imports = true;
+                        policy.require_signed_hot_load = true;
+                        policy.require_signed_training = true;
+                        lora_orchestrator->setAdapterSignaturePolicy(policy);
+                        THEMIS_INFO(
+                            "LoRA adapter provenance signer/verifier wired (key_id='{}')",
+                            key_id);
+                    } catch (const std::exception& error) {
+                        THEMIS_WARN(
+                            "LoRA provenance signer unavailable for key_id '{}': {}",
+                            key_id, error.what());
+                    }
+                }
+            }
+        } else {
+            THEMIS_WARN(
+                "LoRA provenance signing disabled: set THEMIS_LORA_SIGN_KEY_ID for signed training/import/hot-load");
+        }
+#endif
         // Inject live ShardingManager so /v1/admin/shards/* endpoints are functional
         g_server->setShardingManager(&themis::sharding::ShardingManager::GetInstance());
         // Inject ShardRepairEngine (non-null only when RAID is enabled)
@@ -3730,6 +3967,11 @@ int main(int argc, char* argv[]) {
         THEMIS_INFO("Shutdown signal received, initiating graceful shutdown...");
 
 #ifdef THEMIS_ENABLE_GRPC
+        if (tensor_projection_refresh_thread.joinable()) {
+            THEMIS_INFO("Stopping tensor projection refresh worker...");
+            tensor_projection_refresh_thread.request_stop();
+            tensor_projection_refresh_thread.join();
+        }
         if (tensor_fragment_rpc_server) {
             THEMIS_INFO("Stopping tensor fragment ShardRPC server...");
             tensor_fragment_rpc_server->stop();

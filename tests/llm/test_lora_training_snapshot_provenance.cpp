@@ -1672,8 +1672,64 @@ TEST_F(SnapshotPinWriteFailureTest, WaitRejectsUnmanagedNonterminalJob) {
     config.use_multi_lora_manager = false;
     LoRAOrchestrator orchestrator(config);
     const auto id = orchestrator.loadAdapter("unmanaged", true);
-    EXPECT_THROW(orchestrator.waitForJob(id), std::logic_error);
+    EXPECT_TRUE(id.empty());
+    const auto missing = orchestrator.waitForJob(id);
+    EXPECT_EQ(missing.status, LoRAOrchestrator::JobStatus::Failed);
+    EXPECT_EQ(missing.error_message, "Job not found");
     EXPECT_FALSE(orchestrator.cancelJob(id));
+}
+
+TEST_F(SnapshotPinWriteFailureTest, LoadAdapterRejectsMissingStoredGguf) {
+    LoRAOrchestrator::Config config;
+    config.use_multi_lora_manager = false;
+    LoRAOrchestrator orchestrator(config);
+    ASSERT_FALSE(orchestrator.createVersion("registered", "v1").empty());
+    orchestrator.setAdapterRegistrar(
+        [](const std::string&, const std::string&, const json&, std::string&) {
+            return true;
+        });
+
+    const auto id = orchestrator.loadAdapter("registered", false);
+    ASSERT_FALSE(id.empty());
+    const auto job = orchestrator.waitForJob(id, 1);
+    EXPECT_EQ(job.status, LoRAOrchestrator::JobStatus::Failed);
+    EXPECT_FALSE(orchestrator.isLoaded("registered"));
+}
+
+TEST_F(SnapshotPinWriteFailureTest, LoadAdapterRegistersStoredGgufAndMarksLoaded) {
+    const auto root = uniqueTempDir("load_registered");
+    const auto gguf = root / "adapter.gguf";
+    {
+        std::ofstream out(gguf, std::ios::binary);
+        out.write("GGUF", 4);
+    }
+
+    LoRAOrchestrator::Config config;
+    config.use_multi_lora_manager = false;
+    LoRAOrchestrator orchestrator(config);
+    ASSERT_FALSE(orchestrator.createVersion("registered", "v1").empty());
+    AdapterMetadata metadata;
+    metadata.adapter_id = "registered";
+    metadata.version = "v1";
+    metadata.custom_metadata = {
+        {"artifact", {{"gguf_path", gguf.string()}}}};
+    ASSERT_TRUE(orchestrator.updateMetadata("registered", metadata));
+
+    orchestrator.setAdapterRegistrar(
+        [&gguf](const std::string& adapter_id, const std::string& path,
+                const json&, std::string& error) {
+            if (adapter_id != "registered" || path != gguf.string()) {
+                error = "unexpected adapter registration";
+                return false;
+            }
+            return true;
+        });
+
+    const auto id = orchestrator.loadAdapter("registered", false);
+    ASSERT_FALSE(id.empty());
+    EXPECT_EQ(orchestrator.waitForJob(id, 1).status,
+              LoRAOrchestrator::JobStatus::Completed);
+    EXPECT_TRUE(orchestrator.isLoaded("registered"));
 }
 
 TEST_F(SnapshotPinWriteFailureTest, UpdateRejectsWarmStartAndRequiresRealBackend) {

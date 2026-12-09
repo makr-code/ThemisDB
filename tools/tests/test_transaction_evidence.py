@@ -328,6 +328,10 @@ class TransactionWorkflowTests(unittest.TestCase):
                     build_tree.mkdir(parents=True, exist_ok=True)
                     for filename in ("CMakeCache.txt", "CTestTestfile.cmake", "build.ninja"):
                         (build_tree / filename).touch()
+                    if job_name == "validate-benchmarks":
+                        benchmark_binary = build_tree / "bin" / "bench_dk_release_gates"
+                        benchmark_binary.parent.mkdir(parents=True, exist_ok=True)
+                        benchmark_binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
                     bin_dir = root / "bin"
                     bin_dir.mkdir()
                     ctest = bin_dir / "ctest"

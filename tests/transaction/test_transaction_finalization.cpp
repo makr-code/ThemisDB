@@ -390,6 +390,26 @@ TEST_F(TransactionFinalizationTest, DirectFenceAndRollbackWinner) {
     EXPECT_FALSE(called);
 }
 
+TEST_F(TransactionFinalizationTest, TenantBeginPublishesOneRecoveryRecord) {
+    const auto wal_path = test_dir_ / "tenant-begin.log";
+    manager_->enableCrashRecovery(wal_path.string(), false);
+    const auto id = manager_->beginTransaction(
+        "tenant-begin", IsolationLevel::READ_COMMITTED);
+
+    const auto* recovery = manager_->getCrashRecoveryManager();
+    ASSERT_NE(recovery, nullptr);
+    const auto entries = recovery->readAllEntries();
+    EXPECT_EQ(std::count_if(entries.begin(), entries.end(),
+                            [id](const auto& entry) {
+                                return entry.txn_id == id &&
+                                    entry.type ==
+                                        transaction::CrashRecoveryManager::
+                                            EntryType::BEGIN;
+                            }),
+              1);
+    EXPECT_EQ(recovery->getMetrics().total_begins_logged, 1u);
+}
+
 TEST_F(TransactionFinalizationTest, FencedCommitRecoveryRetryDoesNotReauthorize) {
     const auto wal = test_dir_ / "fenced-pending.log";
     const auto saved = test_dir_ / "fenced-pending.begin";

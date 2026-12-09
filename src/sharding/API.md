@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-08"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -326,6 +326,17 @@ membership proof or blob-transfer authorization. The current main-server RPC
 composition does not configure these AdaLoRA resolvers, so the endpoint remains
 unavailable there until application wiring supplies the actual consumer.
 
+`RaftShardManager::initializeShard()` resolves its configured adapter-manifest
+state machine before Raft construction/start and before consuming one-shot
+genesis bootstrap permission. It creates and registers the named apply/snapshot
+consumer from that exact instance. Callers must configure the delegated command
+prefix and must not separately register an adapter-manifest consumer in
+`committed_entry_consumers`; conflicting configuration, resolver failure or a
+missing prefix returns `false` without registering or starting the group. The
+resolved state's logical shard ID must also exactly match the requested group.
+This removes resolver/consumer-instance and group-identity mismatch at startup,
+but grants no cross-shard authority or membership.
+
 ### AdaLoRA CAS blob transfer status
 
 `RaftShardManager::Config::genesis_signature_check` is an explicit opt-in
@@ -378,8 +389,15 @@ migration path.
 No AdaLoRA `TransferBlob` path is enabled until source authorization can be
 proven. `RaftConsensus`/`RaftState` currently accept initial membership from
 caller configuration and document that it is not durable committed
-membership; `RaftConfiguration` does not persist or establish committed
-membership. The `AdapterManifestStateMachine` projection is committed and
+membership. Election, proposal-acknowledgement, and health quorum checks now
+pass distinct voter identity sets through `RaftConfiguration::hasQuorum()`
+instead of accepting a scalar acknowledgement count. Runtime quorum evaluation
+is still constructed from the caller-supplied stable voter list;
+`RaftConfiguration`'s joint rules are not activated by committed Raft entries.
+Configuration entries are not applied, snapshotted, or replayed, and learner
+catch-up is absent. Direct `setClusterMembers()` still fails closed.
+`RaftConfiguration` does not persist or establish committed membership. The
+`AdapterManifestStateMachine` projection is committed and
 cursor-checked, but its version `voters` field is validated against pinned
 static federation configuration. That field therefore cannot independently
 prove the source group's actual committed voter set. `GetLoRAManifestState`
@@ -423,8 +441,11 @@ duplicate member lists, blank member IDs, and a member list that omits the local
 node before constructing Raft state. `RaftConfiguration` rejects empty initial
 sets, malformed stable/joint configurations, duplicate additions, absent
 removals, and removal of the final voter without changing its prior state.
-These checks validate local configuration input only; they do not authenticate
-the node, perform leader admission, or replicate committed membership changes.
+`applyConfiguration()` now accepts only an adjacent stable→joint→stable
+transition based on the current member sets; exact replay is idempotent and
+conflicting transitions leave state unchanged. This helper remains local: it
+does not authenticate the node, perform leader admission, or replicate or prove
+committed membership changes.
 `RaftConfiguration::getQuorumSize()` now throws `std::logic_error` for a joint
 or uninitialized configuration instead of returning a misleading scalar. This
 is a behavioral incompatibility for callers using those states. Use
@@ -509,7 +530,7 @@ and 93 two-phase commit cases. This includes a concurrent leader-failure and
 follower-apply acknowledgement regression.
 On 2026-12-07, the Windows Debug preset configured successfully and built
 `test_raft_db_state_machine` successfully. The direct GTest executable passed
-88/88 tests across Raft DB state-machine, MVCC, and membership/fencing suites.
+94/94 tests across Raft DB state-machine, MVCC, and membership/fencing suites.
 This run verifies the snapshot-before-suffix startup replay, MVCC identity
 conflict rollback, and rejection of shared wrapper objects, normalized DB paths,
 and reused database generations across Raft groups. These ownership checks are
@@ -521,6 +542,14 @@ after graceful close or hard termination. Volume-alias, network-mount and
 cluster-wide fencing remain outside this claim. The run is direct GTest evidence,
 not CTest, process-crash, distributed, or RAID evidence. The CMake Tools CTest wrapper remained unable
 to retain an active configure preset and could not produce CTest evidence.
+On 2026-12-08, the same Windows Debug target rebuilt successfully and the direct
+GTest executable passed 95/95. The new
+`TwoPhaseCommitCoordinatorParticipantRaftApplyAndWalRecovery` test composes the
+real coordinator, participant, participant WAL, one-voter Raft manager and
+RocksDB-backed state machine. It verifies the DB receipt and watermark before
+the participant reaches COMMITTED, then reconstructs coordinator and participant
+from their separate WALs. This is in-process recovery evidence, not normal-server
+wiring, multi-process crash evidence, distributed quorum evidence or RAID proof.
 
 `ShardRaftInfo::last_applied` is an optional database applied index and is
 unavailable until a durable DB state machine supplies it. It no longer reports
@@ -597,6 +626,22 @@ This is only an in-process identity
 guard within one `RaftShardManager`: it does not detect separate wrapper objects
 opened on the same path/volume, another manager or process, or establish durable
 shard-to-database ownership.
+For Raft journals, `raft_journal_path_resolver` supplies each group's durable
+path when multiple file-backed groups are managed. The manager normalizes and
+reserves each assignment for its lifetime, including after `removeShard()`;
+duplicate paths across groups and path changes for an existing group reject
+before Raft construction. Without the resolver, a configured base journal path
+can serve only one group. This manager-local guard does not bind the path to a
+durable cluster assignment, detect cross-process reuse or all volume aliases,
+or replace the still-missing durable shard-to-database mapping.
+On 2026-12-08, Windows Debug
+`SeparateGroupsPreserveDatabaseAndJournalIdentityAcrossManagerRestart` passed:
+two one-voter groups applied separate 2PC batches to different local DB and
+journal roots, both RocksDB wrappers were closed and reopened, and a new manager
+replayed each group before verifying its entity, receipt, generation and
+watermark. This is an in-process manager reconstruction with explicit database
+close/reopen, not a process crash, distributed quorum, or production ownership
+proof.
 This manager-level DB apply/replay wiring is implemented but opt-in. Production
 server resolver wiring is blocked specifically by the absence of durable,
 distinct shard-to-database ownership and a stable database-generation lifecycle.
@@ -649,15 +694,26 @@ Consumers must
 rebuild against the new C++ ABI and implement the full four-argument callback;
 there is no legacy overload or fallback.
 
-The local batch/receipt contract is not exposed as the Participant's successful
-four-argument `ApplyOperationsCallback`. That callback documents `commit_ts` as
-the MVCC commit timestamp. The local batch path now maps the coordinator's
-positive nanosecond timestamp exactly into HLC and stages primary MVCC-v2
-history, but the mapping is not a ratified cross-system timestamp contract and
-the participant callback does not yet invoke that path. The batch does not
-define timestamped secondary-index behavior and has no canonical operation
-schema shared with all Participant PREPARE producers. Participant wiring
-therefore remains blocked. A future adapter must additionally prove
+`RaftShardManager::proposeAndVerifyTwoPhaseCommitBatch()` now proposes a batch,
+waits for DB apply, and requires an exact Receipt and matching
+`(database_generation, index, term)` watermark before reporting success.
+`makeTwoPhaseCommitParticipantApplyCallback()` exposes that proof as an opt-in
+canonical JSON `ApplyOperationsCallback` adapter. Its JSON contract accepts
+only `put(table,key,entity)` and `erase(table,key)` objects; unknown fields,
+malformed operations, duplicate targets and stale manager references fail
+closed. Each operation object must have exactly the fields shown; the factory
+returns an empty callback unless the manager is owned by `std::shared_ptr`.
+The callback does not release or complete Participant COMMIT by itself:
+the caller must install it on the Participant and retain the existing WAL
+terminal record ordering. Normal server composition remains opt-in and external
+wiring/multi-process crash evidence remains open. The batch still does not
+define timestamped secondary-index behavior or a complete migration/cutover
+path. The Windows Debug integration test
+`TwoPhaseCommitCoordinatorParticipantRaftApplyAndWalRecovery` verifies the
+actual coordinator-to-participant callback path through a one-voter Raft group,
+DB receipt/watermark verification, and separate coordinator/participant WAL
+reopen. This does not wire the normal server or establish multi-process crash
+behavior. A future server adapter must additionally prove
 external quorum commit, durable local receipt/application, consistent MVCC
 primary/index timestamps, and callback registration lifetime across shard
 removal/reinitialization; proposal success alone is insufficient. No always-false
@@ -784,7 +840,23 @@ a deliberately restored closed genesis DB, not a proven crash-atomic restore.
 Five repetitions passed in a fresh direct-source Linux diagnostic build on
 2026-11-29. An earlier manually driven variant passed an isolated adapter using
 the repository's CTest registration and runner scripts; the normal repository
-target build remains unverified. An isolated follower
+target build was subsequently verified on 2026-12-08: an isolated WSL2 Linux
+Debug diagnostic/system-package build of `test_shard_transfer_grpc` succeeded,
+and strict CTest `RaftDbPeerGrpcTests` passed 1/1 in 8.42 seconds. This is the
+registered repository target and CTest path, not only direct-source evidence.
+On 2026-12-08, the registered Linux
+`RaftDbPeerCrashApplyRecoveryTests` also passed 1/1 (4.72 seconds). A real
+follower process is SIGKILLed after durable commit-index persistence and before
+DB apply; the test verifies the entity and MVCC version are absent, the
+watermark remains at genesis and no receipt exists, then restarts the follower
+with its journal and verifies committed-batch replay.
+The combined CTest selection for this case and
+`RaftDbPeerGrpcTests` passed 2/2 (10.85 seconds). This is one tested crash
+window, repeated three consecutive times via
+`--repeat until-fail:3` (3/3, 13.80 seconds), not crash-atomic DB/receipt writes,
+Participant COMMIT recovery,
+coordinated snapshot restore, production server wiring or durable ownership.
+An isolated follower
 election caused a reproduced same-term restart-test failure; the test now
 delays that election and checks response terms and persisted votes. The
 restart filter passed 10/10 and the transport filter 7/7 in the adapter before
@@ -812,7 +884,10 @@ extends the test source only: it is not current execution evidence and does
 not exercise Participant COMMIT or a crash between quorum commit and DB apply.
 The current CMake Tools Windows/MSVC configuration lists neither its
 Linux-only build target nor test; the attempted target build returned `-1` with
-empty output and no CMake diagnostics. A Linux-host run remains required.
+empty output and no CMake diagnostics. These Windows/MSVC and older-snapshot
+observations are historical: the current source was subsequently built in WSL2
+Linux Debug and its registered `RaftDbPeerGrpcTests` passed, as recorded above.
+The Windows configuration still does not expose this Linux-only target.
 Entity, unique-index and watermark observations remain test-only, not a
 linearizable read API or replicated schema provisioning. Direct-source
 repetitions were intermittent (8/10 and

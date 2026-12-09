@@ -29,11 +29,16 @@
 #include <mutex>
 #include <optional>
 #include <functional>
+#include <nlohmann/json.hpp>
 #include <set>
 #include <vector>
 
 namespace themis::sharding {
 class RaftTwoPhaseCommitDecisionStore;
+}
+
+namespace themis::llm::lora {
+class AdapterManifestStateMachine;
 }
 
 namespace themisdb {
@@ -70,7 +75,7 @@ struct ShardRaftInfo {
  * - Handle leader elections and failover
  * - Provide Raft health/metrics per shard
  */
-class RaftShardManager {
+class RaftShardManager : public std::enable_shared_from_this<RaftShardManager> {
 public:
     /**
      * @brief Signed initial-voter statement, not a group authorization.
@@ -169,8 +174,12 @@ public:
          * @brief Resolve a distinct durable Raft journal path for a logical group.
          * @param shard_id Group ID whose journal path is required.
          * @return A non-empty per-group path, or `std::nullopt` to reject startup.
-         * @note Required when `genesis_signature_check` is configured. The
-         *       manager never derives paths or reuses a shared path implicitly.
+         * @note Required when `genesis_signature_check` is configured and when
+         *       multiple file-backed groups are managed. The manager validates
+         *       normalized paths and retains each assignment for its lifetime;
+         *       it never derives paths or reuses a shared path implicitly.
+         *       This process-local check does not establish cross-process or
+         *       cluster-wide ownership and cannot detect every volume alias.
          */
         std::function<std::optional<std::string>(const std::string& shard_id)>
             raft_journal_path_resolver;
@@ -219,6 +228,22 @@ public:
             const std::string& shard_id)> raft_db_state_machine_resolver;
 
         /**
+         * @brief Resolve the local adapter-manifest consumer for a Raft group.
+         * @param shard_id Logical group ID.
+         * @return Shared state machine, or nullptr to reject shard initialization.
+         * @note Invoked before Raft construction/start and before consuming any
+         *       one-shot genesis bootstrap permission. The manager creates and
+         *       registers the named adapter-manifest consumer from this exact
+         *       state machine; callers must include its delegated command prefix
+         *       and must not also register the manifest consumer explicitly.
+         *       A null result, resolver exception, missing delegated prefix, or
+         *       conflicting consumer leaves no Raft instance registered or started.
+         *       The resolver does not establish cross-shard authority or membership.
+         */
+        std::function<std::shared_ptr<themis::llm::lora::AdapterManifestStateMachine>(
+            const std::string& shard_id)> adapter_manifest_state_machine_resolver;
+
+        /**
          * @brief Reserved command prefixes that must have exactly one consumer.
          * @note Prefix declarations are independent of callbacks so startup
          *       fails closed when a required consumer is absent. Prefixes may
@@ -232,7 +257,9 @@ public:
          *       `delegated_command_prefixes`, a unique snapshot extension, and
          *       exact-boundary capture/restore hooks. Restore callbacks must be
          *       idempotent because failed initialization may retry the same
-         *       persisted snapshot.
+         *       persisted snapshot. When an adapter-manifest resolver is set,
+         *       omit its consumer here; the manager binds it to the resolved
+         *       state machine itself.
          */
         std::vector<RaftConsensus::CommittedEntriesConsumer>
             committed_entry_consumers;
@@ -276,6 +303,9 @@ public:
     /**
      * @brief Remove Raft instance for a shard
      * @param shard_id Shard identifier
+     * @note A durable journal path remains reserved for this group until the
+     *       manager is destroyed. Reinitialization must use the same normalized
+     *       path; another group cannot reuse the reservation.
      */
     void removeShard(const std::string& shard_id);
     
@@ -347,6 +377,50 @@ public:
         const std::vector<RaftDbStateMachine::TwoPhaseCommitBatchOperation>&
             operations,
         std::chrono::milliseconds timeout = std::chrono::milliseconds{5000});
+
+    /**
+     * @brief Commit and verify one LoRA adapter manifest command.
+     * @param shard_id Registered Raft group that must apply the command.
+     * @param payload Strict manifest command payload.
+     * @param timeout Maximum time to observe local consumer apply.
+     * @return Committed index/term and explicit local apply state.
+     * @throws std::invalid_argument for malformed payload construction.
+     * @note Requires local leadership/quorum and a registered manifest consumer.
+     *       It does not authorize the publisher, prove cross-shard membership,
+     *       transfer blob bytes or activate runtime aliases.
+     */
+    struct AdapterManifestApplyProof {
+        bool applied = false;
+        uint64_t raft_index = 0;
+        uint64_t raft_term = 0;
+        nlohmann::json projection;
+        std::string error;
+    };
+    [[nodiscard]] AdapterManifestApplyProof
+    proposeAndVerifyAdapterManifest(
+        const std::string& shard_id,
+        const nlohmann::json& payload,
+        std::chrono::milliseconds timeout = std::chrono::milliseconds{5000});
+
+    /**
+     * @brief Create an opt-in Participant ApplyOperationsCallback.
+     * @param shard_id Managed Raft group that owns the participant database.
+     * @return Callback that accepts canonical operation JSON and returns true
+     *         only after quorum commit, DB apply, receipt and watermark proof.
+     *         Returns an empty callback when this manager is not owned by a
+     *         `std::shared_ptr`.
+     * @note The canonical operation array uses objects:
+     *       `{"type":"put","table":"users","key":"alice","entity":{...}}`
+     *       and `{"type":"erase","table":"users","key":"alice"}`.
+     *       These objects must contain exactly the listed fields. Unknown
+     *       fields, foreign types, malformed operations or duplicate targets
+     *       reject before proposal. The callback holds a weak manager reference,
+     *       so stale callbacks after manager destruction fail closed.
+     */
+    [[nodiscard]] std::function<bool(
+        const std::string&, const std::string&, const nlohmann::json&, int64_t)>
+    makeTwoPhaseCommitParticipantApplyCallback(
+        const std::string& shard_id);
     
     /**
      * @brief Get Raft info for a shard
@@ -446,6 +520,11 @@ private:
     std::map<std::string, std::shared_ptr<RaftConsensus>> raft_instances_; ///< Managed Raft instances per shard.
     std::map<std::string, std::shared_ptr<RaftDbStateMachine>>
         db_state_machines_; ///< Optional local DB appliers retained per shard.
+    std::map<std::string,
+        std::shared_ptr<themis::llm::lora::AdapterManifestStateMachine>>
+        adapter_manifest_state_machines_;
+    std::map<std::string, std::string>
+        raft_journal_paths_; ///< Normalized durable path reservations for this manager's lifetime.
     mutable std::map<std::string, std::vector<std::weak_ptr<
         themis::sharding::RaftTwoPhaseCommitDecisionStore>>> active_decision_stores_;
     mutable std::mutex mutex_;                                              ///< Protects instance map and lifecycle operations.

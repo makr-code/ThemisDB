@@ -10,6 +10,7 @@
 
 
 #include "sharding/raft_state.h"
+#include "sharding/raft_configuration.h"
 #include <spdlog/spdlog.h>
 #include <algorithm>
 #include <iostream>
@@ -773,13 +774,20 @@ std::chrono::milliseconds RaftState::getRandomElectionTimeout() {
 }
 
 bool RaftState::hasQuorum() const {
-    size_t votes = 0;
+    std::set<std::string> granted_voters;
     for (const auto& vote : votes_received_) {
         if (vote.second) {
-            votes++;
+            granted_voters.insert(vote.first);
         }
     }
-    return votes >= getQuorumSize();
+    return hasQuorum(granted_voters);
+}
+
+bool RaftState::hasQuorum(const std::set<std::string>& voter_ids) const {
+    const themis::sharding::RaftConfiguration membership(
+        std::set<std::string>(
+            config_.cluster_members.begin(), config_.cluster_members.end()));
+    return membership.hasQuorum(voter_ids);
 }
 
 void RaftState::compactLogForSnapshot(uint64_t index, uint64_t term) {

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-06"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-08"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -226,20 +226,33 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   but does not copy payload fields into the page result; scan performance is
   not measured. The host must supply positive payload/page limits; SHA-256 is
   integrity checking, not signer provenance. It does not implement the planned
-  blob-provider staging/reconciliation contract. Tenant-key separation is not
+  blob-provider staging/reconciliation contract. A tombstone now records its
+  first available wall-clock time; the internal retention assessment defaults
+  to indefinite retention and supports explicit positive durations. Undated
+  tombstones and a backward/unavailable clock cannot pass a finite interval.
+  This assessment alone is not permission to purge. An internal compare-and-
+  delete operation can remove a specific alias even after tombstoning, without
+  removing a concurrently changed alias; it does not prove all aliases have
+  drained. No HTTP purge or alias deletion is exposed. Reference tracking across
+  serving instances and crash recovery remain open. Tenant-key separation is not
   request authentication/authorization. An internal run-record slice now
   persists tenant-scoped metadata as one BaseEntity, starts in the shared
   `training::JobStatus::Queued` state and uses compare-and-swap transitions:
   `Queued -> Running|Cancelled` and
   `Running -> Completed|Failed|Cancelled`; terminal states cannot transition.
+  Run IDs now act as tenant-scoped idempotency keys: a retry with the exact
+  same collection and revision returns `Unchanged`, while different values
+  conflict and retries do not reset later states. This internal change has
+  focused source tests but has not yet been built or executed.
   Dataset revision references are accepted only from a trusted internal caller.
   No authoritative dataset-revision provider exists, so the reference is not
   verified lineage, and HTTP run creation remains unwired. The additive
   MVCC-v2 identity primitive is not that provider: it records per-key versions,
   while the training snapshot reader still selects from the legacy namespace;
   ordinary write paths and collection-wide history completeness are not
-  covered. Its 2PC contract remains a proposal under review, not production
-  authority. See the [storage roadmap](../storage/ROADMAP.md#in-progress) and
+  covered. The 2PC ADR is confirmed, but its implementation and completeness
+  gates remain outstanding; ratification does not establish a dataset provider.
+  See the [storage roadmap](../storage/ROADMAP.md#in-progress) and
   [commit-version ADR](../../audit/ADR_2PC_MVCC_COMMIT_VERSION.md). The focused source
   tests cover allowed/denied transitions, stale-status CAS, tenant isolation,
   BaseEntity fields and RocksDB restart. The store now also provides bounded,

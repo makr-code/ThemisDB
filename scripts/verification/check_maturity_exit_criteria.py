@@ -50,20 +50,20 @@ def _resolve_maturity_report(repo_root: Path, maturity_report_arg: str | None) -
 
 
 def _extract_int_metric(markdown: str, metric_name: str) -> int:
-    patterns = [
-        re.compile(
-            rf"\|\s*\*\*{re.escape(metric_name)}\*\*\s*\|\s*\*\*(\d+)\*\*",
-            re.IGNORECASE,
-        ),
-        re.compile(
-            rf"\|\s*{re.escape(metric_name)}\s*\|\s*(\d+)\s*(?:\||$)",
-            re.IGNORECASE,
-        ),
-    ]
-    for pattern in patterns:
-        match = pattern.search(markdown)
-        if match:
-            return int(match.group(1))
+    expected_label = re.sub(r"[^a-z0-9]+", "", metric_name.casefold())
+    for line in markdown.splitlines():
+        if not line.lstrip().startswith("|"):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) < 2:
+            continue
+        label = re.sub(r"[*`]", "", cells[0]).strip()
+        normalized_label = re.sub(r"[^a-z0-9]+", "", label.casefold())
+        if normalized_label != expected_label:
+            continue
+        value = re.search(r"\d+", cells[1])
+        if value:
+            return int(value.group())
     raise ValueError(f"Metric not found: {metric_name}")
 
 

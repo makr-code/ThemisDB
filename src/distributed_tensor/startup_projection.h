@@ -68,4 +68,31 @@ inline ArtifactManifest publishStartupProjection(
         graph, principal_id, tenant_id, source_id, domain, model, top_k);
 }
 
+/// @brief Loads a fresh tenant snapshot and synchronously publishes the current projection.
+/// @param db Open database wrapper kept alive for snapshot, graph, and publication.
+/// @param shard_id Local shard identifier.
+/// @param node_id Local node identifier.
+/// @param max_fragment_bytes Maximum encoded artifact fragment size.
+/// @param principal_id Verified RPC principal.
+/// @param tenant_id Verified tenant scope.
+/// @param source_id Operator-supplied source snapshot label.
+/// @param domain Adapter domain used for graph projection.
+/// @param model Query base model identifier.
+/// @param top_k Maximum projected candidate count.
+/// @return Manifest for the atomically published current snapshot.
+/// @throws std::runtime_error if snapshot loading or publication fails.
+/// @note This helper deliberately performs one new point-in-time snapshot and does
+///       not retain adapter state between refresh cycles.
+inline ArtifactManifest refreshStartupProjection(
+      const std::shared_ptr<RocksDBWrapper>& db, const std::string& shard_id,
+      const std::string& node_id, uint64_t max_fragment_bytes,
+      const std::string& principal_id, const std::string& tenant_id,
+      const std::string& source_id, const std::string& domain,
+      const std::string& model, std::size_t top_k) {
+    const auto adapters = loadStartupAdaptersSnapshot(db, tenant_id);
+    return publishStartupProjection(
+        db, shard_id, node_id, max_fragment_bytes, principal_id, tenant_id,
+        source_id, domain, model, top_k, adapters);
+}
+
 }  // namespace themis::distributed_tensor::detail

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-17"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-08"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -13,7 +13,6 @@ Human_Author: "ThemisDB Contributors"
 Exact model backend not verifiable from final document text alone.
 
 ---
-Last Updated: "2026-12-07"
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
@@ -29,6 +28,33 @@ Human_Author: "unknown"
 
 ## Current Status
 The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL wire, gRPC, and GraphQL components. PostgreSQL wire is currently only an opt-in session implementation: the inspected host composition has no listener or `PostgresSession` construction, and its existing tests do not establish end-to-end database behavior; see [SVR-PG-01](#in-progress). Native MCP networking is opt-in and wired into `HttpServer` startup, but MCP is not production-ready and remains disabled by default until its security, cancellation, transport, and interoperability gates pass.
+
+On 2026-12-08, `themis_server` began constructing one process-shared
+`LoRAOrchestrator`, registering it with the lightweight LoRA factory and
+attaching the existing `LoRAApiHandler` to `HttpServer`. `/api/v1/llm/lora/*`
+routes now delegate to that handler and use server `requireAccess()` scopes.
+This closes the former HTTP-local unavailable route seam; it does not add
+tenant-authorized training, a production training backend, Raft publication or
+multi-node serving, which remain separate roadmap work.
+
+The same server block now also installs the real PEFT subprocess backend and
+Safetensors→GGUF converter when configured trainer/converter scripts exist;
+missing scripts leave the backend unavailable instead of using a fallback.
+Tenant-bound snapshot training, Raft publication and multi-node serving remain
+separate acceptance gates.
+
+On 2026-12-08, the server also exposes its initialized `KeyProvider` through
+`HttpServer::getKeyProvider()` and optionally wires
+`AdapterProvenanceSigner`/`AdapterProvenanceVerifier` into the LoRA
+orchestrator through `THEMIS_LORA_SIGN_KEY_ID`. Signed imports, hot-load and
+training remain mandatory; an absent or unusable key fails closed.
+
+The server now also resolves the authenticated tenant through
+`HttpServer::extractAuthContext()` and wires `THEMIS_LORA_TRAIN_TENANT` to
+the existing MVCC `TrainingSnapshotReader`. Dataset POST submission uses
+`createAdapterFromSnapshot()` and rejects reader/tenant mismatch or missing
+durable pins; inline samples remain unavailable. The LoRA HTTP suite passed
+17/17 tests after removing the separate GMock DLL from that no-Mock target.
 
 Cross-module provider/consumer status is tracked centrally in
 [PROVIDER_CONSUMER_WIRING_GAPS.md](../PROVIDER_CONSUMER_WIRING_GAPS.md).
@@ -597,6 +623,19 @@ and storage closes exactly once.
   CTest passed (1/1, 38.40 seconds) after these changes. The test explicitly
   enables the helper and is in-process evidence, not production-default or
   process-restart recovery evidence.
+  Updated verification on 2026-12-08: `TransactionFinalizationFocusedTests`
+  passed 1/1 in 5.48 seconds and includes direct HTTP-handler rollback cases,
+  real-RocksDB persisted-data checks, unknown and completed IDs, competing
+  terminal decisions, cleanup faults, recovery-record retry and exactly once
+  manager/counter/record publication. This verifies the local HTTP contract
+  but not a production-process restart or all aggregate/storage failure paths.
+  Additional verification on 2026-12-08: the filtered
+  `test_api_integration_server_FocusedTests` CTest passed 1/1 in 20.51 seconds;
+  its direct GTest run passed 10/10 cases in 18.29 seconds, including live
+  HTTP rollback-record retry and aggregate rollback results. The first CTest
+  attempt failed transiently before the direct run and successful CTest retry.
+  The executable predated this run (timestamp 2026-12-07); CMake regeneration
+  returned `-1`, so this is execution evidence, not a fresh server-target build.
 - [ ] **P1: Verify cache-admin authorization at actual HTTP ingress**
   (Target: v2.5.0). Reclassified from P0 because source verifies the
   auth-enabled host's pre-dispatch policy gate; no HTTP bypass is established.

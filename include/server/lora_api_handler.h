@@ -80,6 +80,17 @@ public:
      * local JWT validator performs no role/scope check (fail closed).
      */
     void setRequestAuthorizer(RequestAuthorizer authorizer);
+
+    /// @brief Resolve the authorized tenant identity for one HTTP request.
+    using TenantResolver = std::function<std::optional<std::string>(
+        const http::request<http::string_body>& req)>;
+
+    /**
+     * @brief Bind tenant resolution to the hosting server's verified auth context.
+     * @param resolver Callback returning a verified tenant id, or nullopt.
+     * @note Dataset snapshot training is fail-closed until this is configured.
+     */
+    void setTenantResolver(TenantResolver resolver);
     
     /**
      * @brief Handle Request.
@@ -331,6 +342,7 @@ private:
     std::unique_ptr<auth::JWTValidator> jwt_validator_;
     std::shared_ptr<llm::InferenceEngineEnhanced> inference_engine_;
     RequestAuthorizer authorizer_;
+    TenantResolver tenant_resolver_;
 };
 
 } // namespace themis::server

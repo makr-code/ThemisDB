@@ -110,22 +110,28 @@ public:
 
 
     /**
-     * @brief Log Begin.
-     * @param[in] txn_id Identifier of the txn.
-     * @param[in] isolation Input parameter.
+     * @brief Append a BEGIN record for a supported transaction isolation level.
+     * @param[in] txn_id Transaction identifier.
+     * @param[in] isolation One of READ_UNCOMMITTED, READ_COMMITTED,
+     *            REPEATABLE_READ, or SERIALIZABLE.
+     * @return True only when the record was published; false for an unsupported
+     *         isolation value, a duplicate active BEGIN, a terminal transaction
+     *         identifier, or a publication failure. Invalid input is not
+     *         appended to the WAL.
      */
-    /// @return true only when the BEGIN record was written and synchronized.
     bool logBegin(uint64_t txn_id, IsolationLevel isolation);
 
     /**
-     * @brief Log Operation.
-     * @param[in] txn_id Identifier of the txn.
-     * @param[in] op Input parameter.
-     * @param[in] key Input parameter.
-     * @param[in] old_value Input parameter.
-     * @param[in] new_value Input parameter.
+     * @brief Append an undo record for a supported key operation.
+     * @param[in] txn_id Transaction identifier.
+     * @param[in] op Operation name; must be "put" or "del".
+     * @param[in] key Key affected by the operation.
+     * @param[in] old_value Previous value, or empty when the key did not exist.
+     * @param[in] new_value Value written by the operation, if any.
+     * @return True only when the record was published; false for an unsupported
+     *         operation, an unknown or terminal transaction, or a publication
+     *         failure. Invalid input is not appended.
      */
-    /// @return true only when the operation record was written and synchronized.
     bool logOperation(uint64_t txn_id,
                       const std::string& op,
                       const std::string& key,
@@ -169,15 +175,27 @@ public:
 
 
     /**
-     * @brief Needs Recovery.
-     * @return True when the operation succeeds.
+     * @brief Determine whether the helper WAL needs recovery or operator attention.
+     * @return False only when the WAL is absent or is fully readable, valid, and
+     *         has no in-flight transaction. True for either in-flight work or
+     *         an existing WAL that cannot be completely validated.
+     * @note True deliberately combines "replay required" and "blocked by WAL
+     *       integrity/read status" because this boolean API cannot expose a
+     *       richer status. Call recover() for a diagnostic failure result.
      */
-    bool needsRecovery() const;
+    [[nodiscard]] bool needsRecovery() const;
 
     /**
-     * @brief Recover.
-     * @param[in,out] db Input/output parameter.
-     * @return Return value.
+     * @brief Replay the latest unfinished helper-WAL incarnation into the database.
+     * @param db Database whose uncommitted helper-WAL changes are undone.
+     * @return Recovery counts and success state. A failed undo or terminal-record
+     *         publication is reported as unsuccessful.
+     * @note Reused transaction identifiers are interpreted chronologically:
+     *       a new BEGIN resets operations from an earlier incarnation, while a
+     *       terminal record closes the incarnation seen before it.
+     * @note This is recovery of the manually logged helper-WAL contract. It does
+     *       not establish transaction-manager operation logging or RocksDB WAL
+     *       ownership.
      */
     RecoveryResult recover(RocksDBWrapper& db);
 
@@ -189,10 +207,16 @@ public:
 
 
     /**
-     * @brief Prune Log.
-     * @return Return value.
+     * @brief Rewrite the helper WAL without completed transaction records.
+     * @return Number of records removed, or zero if no prune was performed.
+     * @note A missing, unreadable, or malformed WAL is not rewritten. Output is
+     *       first completed in a sibling temporary file; the original WAL is
+     *       replaced only after a successful flush, close and platform rename.
+     * @note Records belonging only to completed incarnations are removed; when
+     *       an identifier is reused, only records after the latest in-flight
+     *       BEGIN are retained for that identifier.
      */
-    size_t pruneLog();
+    [[nodiscard]] size_t pruneLog();
 
     /**
      * @brief Get Metrics.
@@ -241,11 +265,21 @@ private:
      */
     [[nodiscard]] PublicationResult appendLine(const std::string& json_line);
 
+    struct WalScanResult {
+        bool readable_and_valid{false};
+        bool absent{false};
+        std::string diagnostic;
+        std::vector<std::string> lines;
+        std::vector<LogEntry> entries;
+        std::unordered_set<uint64_t> in_flight;
+    };
+
     /**
-     * @brief Scan In Flight.
-     * @return Return value.
+     * @brief Read and validate the complete helper WAL.
+     * @return Structured in-memory view used by recovery and pruning.
+     * @note Missing files are the only clean open-failure case.
      */
-    std::unordered_set<uint64_t> scanInFlight() const;
+    [[nodiscard]] WalScanResult scanWal() const;
 
     /**
      * @brief Serialize.
@@ -273,7 +307,8 @@ private:
      * @param[in] s Input parameter.
      * @return Return value.
      */
-    static std::string base64Decode(const std::string& s);
+    [[nodiscard]] static std::optional<std::string> base64Decode(
+        const std::string& s);
 
     /**
      * @brief Now Ms.

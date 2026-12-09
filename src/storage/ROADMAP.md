@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-07-19"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-08"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -537,6 +537,13 @@ roadmap until executed host evidence exists.
   `TransactionWrapper` users or verify concurrent close/new-transaction,
   sanitizer, prepared-rollback fault, or process-crash scenarios; keep this
   P0 item open.
+  Updated verification on 2026-12-08: the Windows Debug
+  `TransactionFinalizationFocusedTests` CTest passed 1/1 in 5.48 seconds. It
+  proves real-RocksDB rollback cleanup, concurrent terminal decisions,
+  unknown/already-finished IDs, WAL-append commit faults, recovery-record
+  retry, persisted data, manager state and exactly-once terminal records. It
+  does not add prepared-rollback or close/new-transaction fault evidence,
+  and the P0 close-order item remains open.
   The process host now releases its HTTP server and manager before its explicit
   `db->close()`, retaining the indexes through manager cleanup. An isolated
   live-HTTP test passed for a normal active session, including an ABORT record

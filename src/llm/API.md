@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-07"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -29,6 +29,17 @@ The canonical public interfaces are defined in:
 - `include/llm/model_router.h`
 - `include/llm/prompt_policy.h`
 - `include/llm/llm_plugin_manager.h`
+
+### Query LoRA orchestrator provider
+
+`initializeLoRAOrchestratorFactory()` is implemented by the full LLM module and
+registers one shared `LoRAOrchestratorAdapter` for Query's built-in LoRA AQL
+functions. `themis_server` calls it during startup when `THEMIS_ENABLE_LLM` is
+enabled, before accepting requests. Other hosts using the full module must call
+it before query execution; a host-specific factory can be registered afterward.
+The lightweight API-only module does not provide the concrete initializer.
+Without a registered provider, `createLoRAOrchestrator()` returns `nullptr` and
+the AQL functions return their explicit unavailable-provider result.
 
 ### Local adapter artifact preparation
 

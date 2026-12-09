@@ -11,9 +11,11 @@
 
 #include "llm/lora_framework/lora_orchestrator.h"
 #include "llm/lora_framework/lora_safetensors_package.h"
+#include "llm/lora_framework/adapter_artifact_preparation.h"
 #include "llm/lora_framework/lora_dataset_loader.h"
 #include "llm/llama_lora_adapter.h"
 #include "llm/decision_record_yaml_processor.h"
+#include "themis/llm/llm_factory.h"
 
 #include <algorithm>
 #include <array>
@@ -912,6 +914,38 @@ void LoRAOrchestrator::Impl::runJob(WorkItem& item) {
         fail_job(art.error);
         return;
     }
+    try {
+        const std::string gguf_sha =
+            art.adapter_meta.value("artifact", json::object()).value("gguf_sha256", std::string{});
+        const std::string safetensors_sha =
+            SafetensorsPackageValidator::sha256OfFile(art.safetensors);
+        if (gguf_sha.empty() || safetensors_sha.empty()) {
+            throw std::runtime_error("cannot derive whole-file CAS digests");
+        }
+        AdapterBlobStore cas_store(item.defaults.cas_root);
+        const json cas_artifacts = prepareAdapterArtifacts(
+            cas_store,
+            AdapterArtifactInput{art.gguf, gguf_sha},
+            AdapterArtifactInput{art.safetensors, safetensors_sha});
+        art.adapter_meta["artifact"]["cas_artifacts"] = cas_artifacts;
+        art.adapter_meta["artifact"]["cas_root"] =
+            fs::weakly_canonical(item.defaults.cas_root).lexically_normal().string();
+
+        json manifest = art.adapter_meta;
+        manifest["note"] =
+            "Convenience copy. Source of truth: themis.* keys embedded in the safetensors "
+            "__metadata__ header and in the GGUF KV store.";
+        std::ofstream out(art.version_dir / kStoredManifest, std::ios::trunc);
+        out << manifest.dump(2);
+        if (!out) {
+            throw std::runtime_error("cannot update adapter manifest with CAS descriptors");
+        }
+    } catch (const std::exception& error) {
+        std::error_code ec;
+        fs::remove_all(art.version_dir, ec);
+        fail_job(std::string("adapter CAS preparation failed: ") + error.what());
+        return;
+    }
     lease_guard.keep = true;
 
     std::string reg_error;
@@ -1758,25 +1792,76 @@ bool LoRAOrchestrator::unloadAdapter(const std::string& adapter_id, bool /*force
  * @details Calls: lock(), count(), makeAdapterInfo(), push_back(), Clock::now(), makeJobId(), submit(), std::move().
  */
 std::string LoRAOrchestrator::loadAdapter(const std::string& adapter_id, bool async) {
-    std::unique_lock<std::shared_mutex> lock(impl_->state_mutex);
-    if (!impl_->adapters.count(adapter_id)) {
-        impl_->adapters[adapter_id] = makeAdapterInfo(adapter_id, "v1.0");
-        impl_->versions[adapter_id].push_back("v1.0");
+    AdapterInfo info;
+    AdapterRegistrar registrar;
+    {
+        std::shared_lock<std::shared_mutex> lock(impl_->state_mutex);
+        const auto adapter = impl_->adapters.find(adapter_id);
+        if (adapter == impl_->adapters.end()) {
+            return {};
+        }
+        info = adapter->second;
+        registrar = impl_->registrar;
     }
-
-    AdapterInfo& info = impl_->adapters[adapter_id];
-    info.is_loaded = true;
-    info.metadata.updated_at = Clock::now();
 
     JobInfo job;
     job.job_id = makeJobId("load");
     job.type = JobType::Loading;
-    job.status = async ? JobStatus::Running : JobStatus::Completed;
+    job.status = JobStatus::Running;
     job.adapter_id = adapter_id;
-    job.progress = async ? 0.1f : 1.0f;
+    job.progress = 0.1f;
     job.started_at = Clock::now();
     job.updated_at = job.started_at;
-    impl_->jobs[job.job_id] = job;
+    {
+        std::unique_lock<std::shared_mutex> lock(impl_->state_mutex);
+        impl_->jobs[job.job_id] = job;
+    }
+
+    std::string error;
+    bool registered = false;
+    const auto& artifact = info.metadata.custom_metadata.find("artifact");
+    if (!registrar) {
+        error = "no adapter registrar configured";
+    } else if (artifact == info.metadata.custom_metadata.end() ||
+               !artifact->is_object() ||
+               !artifact->contains("gguf_path") ||
+               !(*artifact)["gguf_path"].is_string()) {
+        error = "adapter has no stored GGUF artifact metadata";
+    } else {
+        const auto gguf_path = (*artifact)["gguf_path"].get<std::string>();
+        std::error_code ec;
+        if (gguf_path.empty() ||
+            !std::filesystem::is_regular_file(std::filesystem::path(gguf_path), ec) ||
+            ec) {
+            error = "stored GGUF artifact is missing or is not a regular file";
+        } else {
+            try {
+                registered = registrar(adapter_id, gguf_path,
+                                       info.metadata.custom_metadata, error);
+            } catch (const std::exception& e) {
+                error = std::string("adapter registrar threw: ") + e.what();
+                registered = false;
+            }
+        }
+    }
+
+    {
+        std::unique_lock<std::shared_mutex> lock(impl_->state_mutex);
+        auto job_it = impl_->jobs.find(job.job_id);
+        if (job_it != impl_->jobs.end()) {
+            job_it->second.status =
+                registered ? JobStatus::Completed : JobStatus::Failed;
+            job_it->second.progress = 1.0f;
+            job_it->second.updated_at = Clock::now();
+            job_it->second.error_message = registered ? "" : error;
+        }
+        auto adapter = impl_->adapters.find(adapter_id);
+        if (adapter != impl_->adapters.end()) {
+            adapter->second.is_loaded = registered;
+            adapter->second.metadata.updated_at = Clock::now();
+        }
+    }
+    (void)async;
 
     // Emit LOOP_TRIGGER decision record (non-blocking)
     if (impl_->dr_processor) {
@@ -2162,5 +2247,30 @@ void LoRAOrchestrator::setDecisionRecordProcessor(
 }
 
 } // namespace lora
+} // namespace llm
+} // namespace themis
+
+namespace themis {
+namespace llm {
+
+void initializeLoRAOrchestratorFactory() {
+    static const std::shared_ptr<lora::LoRAOrchestrator> concrete =
+        std::make_shared<lora::LoRAOrchestrator>();
+    initializeLoRAOrchestratorFactory(concrete);
+}
+
+void initializeLoRAOrchestratorFactory(
+    std::shared_ptr<lora::LoRAOrchestrator> orchestrator) {
+    if (!orchestrator) {
+        registerLoRAOrchestratorFactory(LoRAOrchestratorFactory{});
+        return;
+    }
+    const std::shared_ptr<lora::ILoRAOrchestrator> adapter =
+        std::make_shared<lora::LoRAOrchestratorAdapter>(orchestrator);
+    registerLoRAOrchestratorFactory([adapter] {
+        return adapter;
+    });
+}
+
 } // namespace llm
 } // namespace themis

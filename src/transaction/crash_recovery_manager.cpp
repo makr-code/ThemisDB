@@ -21,6 +21,7 @@
 #include <stdexcept>
 #include <cstring>
 #include <array>
+#include <filesystem>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -45,9 +46,16 @@ using json = nlohmann::json;
         std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
-// Simple RFC 4648 base64 (no-padding variant for compactness)
+// Padded RFC 4648 base64, matching the current serializer's four-byte groups.
 static constexpr const char* B64_CHARS =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+static constexpr bool isValidIsolationLevelValue(int64_t value) noexcept {
+    return value == static_cast<int64_t>(IsolationLevel::READ_UNCOMMITTED) ||
+           value == static_cast<int64_t>(IsolationLevel::READ_COMMITTED) ||
+           value == static_cast<int64_t>(IsolationLevel::REPEATABLE_READ) ||
+           value == static_cast<int64_t>(IsolationLevel::SERIALIZABLE);
+}
 
 /*static*/ std::string CrashRecoveryManager::base64Encode(const std::string& s) {
     std::string out = {};
@@ -74,8 +82,12 @@ static constexpr const char* B64_CHARS =
     return out;
 }
 
-/*static*/ std::string CrashRecoveryManager::base64Decode(const std::string& s) {
-    // Build decode LUT: valid b64 char → 6-bit value; 0xFF = invalid
+/*static*/ std::optional<std::string>
+CrashRecoveryManager::base64Decode(const std::string& s) {
+    if (s.size() % 4 != 0) {
+        return std::nullopt;
+    }
+
     std::array<unsigned char, 256> lut;
     lut.fill(0xFF);
     for (int i = 0; i < 64; ++i)
@@ -85,12 +97,17 @@ static constexpr const char* B64_CHARS =
     std::string out = {};
     out.reserve((s.size() / 4) * 3);
     for (size_t i = 0; i + 3 < s.size(); i += 4) {
+        const bool is_last = i + 4 == s.size();
         unsigned char a = lut[static_cast<unsigned char>(s[i])];
         unsigned char b = lut[static_cast<unsigned char>(s[i+1])];
         unsigned char c = lut[static_cast<unsigned char>(s[i+2])];
         unsigned char d = lut[static_cast<unsigned char>(s[i+3])];
-        if (a == 0xFF || b == 0xFF) {
-          break;
+        if (a == 0xFF || b == 0xFF ||
+            (s[i + 2] != '=' && c == 0xFF) ||
+            (s[i + 3] != '=' && d == 0xFF) ||
+            (!is_last && (s[i + 2] == '=' || s[i + 3] == '=')) ||
+            (s[i + 2] == '=' && s[i + 3] != '=')) {
+            return std::nullopt;
         }
         out += static_cast<char>((a << 2) | (b >> 4));
         if (s[i+2] != '=') {
@@ -99,6 +116,9 @@ static constexpr const char* B64_CHARS =
         if (s[i+3] != '=') {
           out += static_cast<char>((c << 6) | d);
         }
+    }
+    if (base64Encode(out) != s) {
+        return std::nullopt;
     }
     return out;
 }
@@ -129,26 +149,75 @@ static constexpr const char* B64_CHARS =
 
 /*static*/ std::optional<CrashRecoveryManager::LogEntry>
 CrashRecoveryManager::deserialize(const std::string& line) {
-    if (line.empty()) {
-      return std::nullopt;
-    }
     try {
-        auto j = json::parse(line);
+        const auto j = json::parse(line);
+        if (!j.is_object() ||
+            !j.contains("t") || !j.at("t").is_number_integer() ||
+            !j.contains("txn") || !j.at("txn").is_number_unsigned() ||
+            !j.contains("type") || !j.at("type").is_number_integer()) {
+            return std::nullopt;
+        }
+
+        const auto encoded_type = j.at("type").get<int64_t>();
+        if (encoded_type < static_cast<int64_t>(EntryType::BEGIN) ||
+            encoded_type > static_cast<int64_t>(EntryType::CHECKPOINT)) {
+            return std::nullopt;
+        }
+
         LogEntry e;
-        e.timestamp_ms = j.value("t",   int64_t{0});
-        e.txn_id       = j.value("txn", uint64_t{0});
-        e.type         = static_cast<EntryType>(j.value("type", 0));
+        e.timestamp_ms = j.at("t").get<int64_t>();
+        e.txn_id       = j.at("txn").get<uint64_t>();
+        e.type         = static_cast<EntryType>(encoded_type);
 
         if (e.type == EntryType::BEGIN) {
-            e.isolation = static_cast<IsolationLevel>(j.value("iso", 1));
+            if (!j.contains("iso") || !j.at("iso").is_number_integer()) {
+                return std::nullopt;
+            }
+            const auto isolation = j.at("iso").get<int64_t>();
+            if (!isValidIsolationLevelValue(isolation)) {
+                return std::nullopt;
+            }
+            e.isolation = static_cast<IsolationLevel>(isolation);
         } else if (e.type == EntryType::OPERATION) {
-            e.operation.op        = j.value("op", std::string{});
-            e.operation.key       = base64Decode(j.value("key", std::string{}));
-            e.operation.had_old   = j.value("had_old", false);
-            if (e.operation.had_old && j.contains("old"))
-                e.operation.old_value = base64Decode(j["old"].get<std::string>());
-            if (j.contains("new"))
-                e.operation.new_value = base64Decode(j["new"].get<std::string>());
+            if (!j.contains("op") || !j.at("op").is_string() ||
+                !j.contains("key") || !j.at("key").is_string() ||
+                !j.contains("had_old") || !j.at("had_old").is_boolean()) {
+                return std::nullopt;
+            }
+            e.operation.op = j.at("op").get<std::string>();
+            if (e.operation.op != "put" && e.operation.op != "del") {
+                return std::nullopt;
+            }
+            const auto key = base64Decode(j.at("key").get<std::string>());
+            if (!key) {
+                return std::nullopt;
+            }
+            e.operation.key = *key;
+            e.operation.had_old = j.at("had_old").get<bool>();
+            if (e.operation.had_old) {
+                if (!j.contains("old") || !j.at("old").is_string()) {
+                    return std::nullopt;
+                }
+                const auto old_value =
+                    base64Decode(j.at("old").get<std::string>());
+                if (!old_value) {
+                    return std::nullopt;
+                }
+                e.operation.old_value = *old_value;
+            } else if (j.contains("old")) {
+                return std::nullopt;
+            }
+            if (j.contains("new")) {
+                if (!j.at("new").is_string()) {
+                    return std::nullopt;
+                }
+                const auto new_value =
+                    base64Decode(j.at("new").get<std::string>());
+                if (!new_value) {
+                    return std::nullopt;
+                }
+                e.operation.new_value = *new_value;
+            }
         }
         return e;
     } catch (const json::exception& e) {
@@ -246,9 +315,19 @@ CrashRecoveryManager::appendLine(const std::string& json_line) {
  * @details Calls: lk(), emplace(), erase(), nowMs(), appendLine(), serialize(), fetch_add().
  */
 bool CrashRecoveryManager::logBegin(uint64_t txn_id, IsolationLevel isolation) {
+    if (!isValidIsolationLevelValue(static_cast<int64_t>(isolation))) {
+        THEMIS_ERROR("CrashRecoveryManager: invalid isolation level for txn {}",
+                     txn_id);
+        return false;
+    }
+
     std::lock_guard<std::mutex> lk(mutex_);
     if (committed_ids_.count(txn_id) != 0 || aborted_ids_.count(txn_id) != 0) {
         THEMIS_ERROR("CrashRecoveryManager: cannot BEGIN terminal txn {}", txn_id);
+        return false;
+    }
+    if (pending_ops_.count(txn_id) != 0) {
+        THEMIS_ERROR("CrashRecoveryManager: duplicate BEGIN for active txn {}", txn_id);
         return false;
     }
 
@@ -261,7 +340,7 @@ bool CrashRecoveryManager::logBegin(uint64_t txn_id, IsolationLevel isolation) {
         return false;
     }
 
-    pending_ops_.emplace(txn_id, std::vector<OperationEntry>{});
+    pending_ops_.insert_or_assign(txn_id, std::vector<OperationEntry>{});
     committed_ids_.erase(txn_id);
     aborted_ids_.erase(txn_id);
     metric_begins_.fetch_add(1, std::memory_order_relaxed);
@@ -283,12 +362,23 @@ bool CrashRecoveryManager::logOperation(
     const std::optional<std::string>& old_value,
     const std::optional<std::string>& new_value)
 {
+    if (op != "put" && op != "del") {
+        THEMIS_ERROR("CrashRecoveryManager: unsupported operation '{}' for txn {}",
+                     op, txn_id);
+        return false;
+    }
+
     /**
      * @brief Lk.
      * @param[in] mutex_ Input parameter.
      * @return Return value.
      */
     std::lock_guard<std::mutex> lk(mutex_);
+    if (pending_ops_.count(txn_id) == 0) {
+        THEMIS_ERROR("CrashRecoveryManager: operation for unknown or terminal txn {}",
+                     txn_id);
+        return false;
+    }
 
     OperationEntry oe;
     oe.op        = op;
@@ -335,6 +425,10 @@ CrashRecoveryManager::logCommitResult([[maybe_unused]] uint64_t txn_id) {
         THEMIS_WARN("CrashRecoveryManager: duplicate COMMIT for txn {}", txn_id);
         return PublicationResult::Published;
     }
+    if (pending_ops_.count(txn_id) == 0) {
+        THEMIS_ERROR("CrashRecoveryManager: COMMIT for unknown or terminal txn {}", txn_id);
+        return PublicationResult::UncertainFailure;
+    }
 
     LogEntry e;
     e.timestamp_ms = nowMs();
@@ -371,6 +465,10 @@ CrashRecoveryManager::logAbortResult([[maybe_unused]] uint64_t txn_id) {
         THEMIS_WARN("CrashRecoveryManager: duplicate ABORT for txn {}", txn_id);
         return PublicationResult::Published;
     }
+    if (pending_ops_.count(txn_id) == 0) {
+        THEMIS_ERROR("CrashRecoveryManager: ABORT for unknown or terminal txn {}", txn_id);
+        return PublicationResult::UncertainFailure;
+    }
 
     LogEntry e;
     e.timestamp_ms = nowMs();
@@ -391,51 +489,82 @@ CrashRecoveryManager::logAbortResult([[maybe_unused]] uint64_t txn_id) {
 // Recovery
 // ─────────────────────────────────────────────────────────────────────────────
 
-std::unordered_set<uint64_t>
-CrashRecoveryManager::scanInFlight() const {
-    // mutex_ must NOT be held (we take a shared view of the file)
-    std::unordered_set<uint64_t> begun;
-    std::unordered_set<uint64_t> finished;
+CrashRecoveryManager::WalScanResult
+CrashRecoveryManager::scanWal() const {
+    WalScanResult result;
+    std::error_code status_error;
+    const auto link_status =
+        std::filesystem::symlink_status(wal_path_, status_error);
+    if (status_error) {
+        result.diagnostic = "Cannot inspect helper WAL '" + wal_path_ +
+                            "' (" + status_error.message() + ")";
+        return result;
+    }
+    if (link_status.type() == std::filesystem::file_type::not_found) {
+        result.readable_and_valid = true;
+        result.absent = true;
+        return result;
+    }
+    const auto file_status = std::filesystem::status(wal_path_, status_error);
+    if (!std::filesystem::is_regular_file(file_status) ||
+        status_error) {
+        result.diagnostic =
+            "Existing helper WAL is not a readable regular file: " + wal_path_;
+        if (status_error) {
+            result.diagnostic += " (" + status_error.message() + ")";
+        }
+        return result;
+    }
 
-    /**
-     * @brief F.
-     * @param[in] wal_path_ Input parameter.
-     * @param[in] binary Input parameter.
-     * @return Return value.
-     */
     std::ifstream f(wal_path_, std::ios::binary);
-    if (!f.is_open()) return {};
+    if (!f.is_open()) {
+        result.diagnostic = "Existing WAL cannot be opened for validation: " +
+                            wal_path_;
+        return result;
+    }
 
-    std::string line = {};
+    std::string line;
+    size_t line_number = 0;
     while (std::getline(f, line)) {
+        ++line_number;
+        if (f.eof()) {
+            result.diagnostic =
+                "WAL record " + std::to_string(line_number) +
+                " is not newline-terminated (truncated final record): " +
+                wal_path_;
+            return result;
+        }
         auto entry = deserialize(line);
         if (!entry) {
-          continue;
+            result.diagnostic =
+                "Malformed WAL record " + std::to_string(line_number) +
+                " in " + wal_path_;
+            return result;
         }
+        result.lines.push_back(line);
+        result.entries.push_back(*entry);
         switch (entry->type) {
             case EntryType::BEGIN:
-                begun.insert(entry->txn_id);
+                result.in_flight.insert(entry->txn_id);
                 break;
             case EntryType::COMMIT:
                 [[fallthrough]];
             case EntryType::ABORT:
-                finished.insert(entry->txn_id);
+                result.in_flight.erase(entry->txn_id);
                 break;
             case EntryType::CHECKPOINT:
-                // Everything before a CHECKPOINT is already clean; reset.
-                begun.clear();
-                finished.clear();
+                result.in_flight.clear();
                 break;
             default:
                 break;
         }
     }
-
-    // In-flight = begun but not finished
-    for (auto id : finished) {
-      begun.erase(id);
+    if (!f.eof() || f.bad()) {
+        result.diagnostic = "WAL read failed during validation: " + wal_path_;
+        return result;
     }
-    return begun;
+    result.readable_and_valid = true;
+    return result;
 }
 
 bool CrashRecoveryManager::needsRecovery() const {
@@ -445,9 +574,15 @@ bool CrashRecoveryManager::needsRecovery() const {
      * @return Return value.
      */
     std::lock_guard<std::mutex> lk(mutex_);
-    auto in_flight = scanInFlight();
-    last_in_flight_ids_.assign(in_flight.begin(), in_flight.end());
-    return !in_flight.empty();
+    const auto scan = scanWal();
+    if (!scan.readable_and_valid) {
+        last_in_flight_ids_.clear();
+        THEMIS_ERROR("CrashRecoveryManager: {}", scan.diagnostic);
+        return true;
+    }
+    last_in_flight_ids_.assign(
+        scan.in_flight.begin(), scan.in_flight.end());
+    return !scan.in_flight.empty();
 }
 
 CrashRecoveryManager::RecoveryResult
@@ -461,8 +596,15 @@ CrashRecoveryManager::recover(RocksDBWrapper& db) {
 
     RecoveryResult result;
 
-    // 1. Find in-flight transactions from the WAL file
-    std::unordered_set<uint64_t> in_flight = scanInFlight();
+    const auto scan = scanWal();
+    if (!scan.readable_and_valid) {
+        last_in_flight_ids_.clear();
+        result.message = scan.diagnostic;
+        THEMIS_ERROR("CrashRecoveryManager: {}", result.message);
+        return result;
+    }
+
+    const auto& in_flight = scan.in_flight;
     result.in_flight_found = in_flight.size();
     last_in_flight_ids_.assign(in_flight.begin(), in_flight.end());
 
@@ -476,88 +618,65 @@ CrashRecoveryManager::recover(RocksDBWrapper& db) {
     THEMIS_WARN("CrashRecoveryManager: {} in-flight transaction(s) found; beginning crash recovery.",
                 in_flight.size());
 
-    // 2. Collect per-transaction operation lists from the WAL file
-    std::unordered_map<uint64_t, std::vector<OperationEntry>> ops_by_txn;
-    for (auto id : in_flight) ops_by_txn[id] = {};
-
-    {
-        /**
-         * @brief F.
-         * @param[in] wal_path_ Input parameter.
-         * @param[in] binary Input parameter.
-         * @return Return value.
-         */
-        std::ifstream f(wal_path_, std::ios::binary);
-        if (!f.is_open()) {
-            result.message = "Cannot open WAL file for recovery: " + wal_path_;
-            THEMIS_ERROR("CrashRecoveryManager: {}", result.message);
-            return result;
+    // Collect operations from the already validated snapshot. Recovery never
+    // reopens the WAL between validation and the first RocksDB mutation.
+    std::vector<std::pair<uint64_t, OperationEntry>> ordered_ops;
+    std::unordered_map<uint64_t, bool> transaction_recovered;
+    for (auto txn_id : in_flight) {
+        transaction_recovered[txn_id] = true;
+    }
+    for (const auto& entry : scan.entries) {
+        switch (entry.type) {
+            case EntryType::CHECKPOINT:
+                ordered_ops.clear();
+                break;
+            case EntryType::COMMIT:
+                [[fallthrough]];
+            case EntryType::ABORT:
+                break;
+            case EntryType::BEGIN:
+                break;
+            case EntryType::OPERATION:
+                if (in_flight.count(entry.txn_id) != 0) {
+                    ordered_ops.emplace_back(entry.txn_id, entry.operation);
+                }
+                break;
         }
-
-        std::string line = {};
-        std::vector<std::string> all_lines = {};
-
-        while (std::getline(f, line)) {
-          all_lines.push_back(line);
-        }
-
-        // Walk forward, but reset on CHECKPOINT (same logic as scanInFlight)
-        std::unordered_map<uint64_t, std::vector<OperationEntry>> tmp_ops;
-        for (const auto& ln : all_lines) {
-            auto entry = deserialize(ln);
-            if (!entry) {
-              continue;
-            }
-            if (entry->type == EntryType::CHECKPOINT) {
-                tmp_ops.clear();
-                continue;
-            }
-            if (entry->type == EntryType::OPERATION &&
-                in_flight.count(entry->txn_id)) {
-                tmp_ops[entry->txn_id].push_back(entry->operation);
-            }
-        }
-        ops_by_txn = std::move(tmp_ops);
     }
 
-    // 3. Undo each in-flight transaction in reverse operation order
+    // 3. Undo the latest incarnation in global reverse operation order.
     result.success = true;
-    for (auto txn_id : in_flight) {
-        auto& ops = ops_by_txn[txn_id];
-        bool transaction_recovered = true;
-        // Reverse: undo last operation first
-        for (auto rit = ops.rbegin(); rit != ops.rend(); ++rit) {
-            const auto& op = *rit;
-            bool ok = false;
-            if (op.had_old) {
-                // Restore old value
-                std::vector<uint8_t> bytes(op.old_value.begin(), op.old_value.end());
-                ok = db.put(op.key, bytes);
-                THEMIS_DEBUG("CrashRecoveryManager: undo txn={} key='{}' → restored old value",
-                             txn_id, op.key);
-            } else {
-                // Key did not exist before – delete it
-                ok = db.del(op.key);
-                THEMIS_DEBUG("CrashRecoveryManager: undo txn={} key='{}' → deleted (was new)",
-                             txn_id, op.key);
-            }
-            if (ok) {
-                ++result.operations_undone;
-            } else {
-                transaction_recovered = false;
-                THEMIS_ERROR("CrashRecoveryManager: undo op for txn={} key='{}' failed",
-                             txn_id, op.key);
-            }
+    for (auto rit = ordered_ops.rbegin(); rit != ordered_ops.rend(); ++rit) {
+        const auto txn_id = rit->first;
+        const auto& op = rit->second;
+        bool ok = false;
+        if (op.had_old) {
+            std::vector<uint8_t> bytes(op.old_value.begin(), op.old_value.end());
+            ok = db.put(op.key, bytes);
+            THEMIS_DEBUG("CrashRecoveryManager: undo txn={} key='{}' → restored old value",
+                         txn_id, op.key);
+        } else {
+            ok = db.del(op.key);
+            THEMIS_DEBUG("CrashRecoveryManager: undo txn={} key='{}' → deleted (was new)",
+                         txn_id, op.key);
         }
-
-        if (!transaction_recovered) {
+        if (ok) {
+            ++result.operations_undone;
+        } else {
+            transaction_recovered[txn_id] = false;
             result.success = false;
+            THEMIS_ERROR("CrashRecoveryManager: undo op for txn={} key='{}' failed",
+                         txn_id, op.key);
+        }
+    }
+
+    for (auto txn_id : in_flight) {
+        if (!transaction_recovered[txn_id]) {
             result.message = "Crash recovery undo failed for transaction " +
                              std::to_string(txn_id);
             THEMIS_ERROR("CrashRecoveryManager: {}", result.message);
             continue;
         }
-
         result.rolled_back_ids.push_back(txn_id);
         ++result.rolled_back;
 
@@ -622,52 +741,108 @@ CrashRecoveryManager::getInFlightTransactionIds() const {
 /**
  * @brief Prune Log.
  * @return Return value.
- * @details Calls: lk(), scanInFlight(), f(), is_open(), std::getline(), deserialize(), push_back(), count().
+ * @details Validates the complete WAL before writing a sibling temporary file,
+ *          then replaces the original only after output and close succeed.
  */
 size_t CrashRecoveryManager::pruneLog() {
     std::lock_guard<std::mutex> lk(mutex_);
 
-    // Scan once to find in-flight ids
-    std::unordered_set<uint64_t> in_flight = scanInFlight();
-
-    std::ifstream f(wal_path_, std::ios::binary);
-    if (!f.is_open()) {
-      return 0;
+    const auto scan = scanWal();
+    if (!scan.readable_and_valid) {
+        THEMIS_ERROR("CrashRecoveryManager: prune blocked: {}", scan.diagnostic);
+        return 0;
+    }
+    if (scan.absent) {
+        return 0;
     }
 
     std::vector<std::string> keep_lines;
-    size_t total = 0, removed = 0;
-
-    std::string line = {};
-    while (std::getline(f, line)) {
-        ++total;
-        auto entry = deserialize(line);
-        if (!entry) {
-            // Keep malformed lines to avoid data loss
-            keep_lines.push_back(line);
-            continue;
+    size_t removed = 0;
+    std::unordered_map<uint64_t, size_t> latest_begin_index;
+    for (size_t index = 0; index < scan.entries.size(); ++index) {
+        const auto& entry = scan.entries[index];
+        if (entry.type == EntryType::BEGIN &&
+            scan.in_flight.count(entry.txn_id) != 0) {
+            latest_begin_index[entry.txn_id] = index;
         }
-        // Keep entries for in-flight transactions and CHECKPOINTs
-        if (entry->type == EntryType::CHECKPOINT ||
-            in_flight.count(entry->txn_id)) {
+    }
+    for (size_t index = 0; index < scan.entries.size(); ++index) {
+        const auto& entry = scan.entries[index];
+        const auto& line = scan.lines[index];
+        const auto begin = latest_begin_index.find(entry.txn_id);
+        if (entry.type == EntryType::CHECKPOINT ||
+            (scan.in_flight.count(entry.txn_id) != 0 &&
+             begin != latest_begin_index.end() &&
+             index >= begin->second)) {
             keep_lines.push_back(line);
         } else {
             ++removed;
         }
     }
-    f.close();
 
-    // Rewrite file
-    std::ofstream out(wal_path_, std::ios::trunc | std::ios::binary);
-    for (const auto& l : keep_lines) {
-      out << l << '\n';
+    if (removed == 0) {
+        return 0;
     }
-    if (sync_on_write_) {
-      out.flush();
+
+    static std::atomic<uint64_t> prune_sequence{0};
+    const std::string temporary_path =
+        wal_path_ + ".prune." + std::to_string(nowMs()) + "." +
+        std::to_string(
+            prune_sequence.fetch_add(1, std::memory_order_relaxed));
+    std::ofstream out(temporary_path, std::ios::trunc | std::ios::binary);
+    if (!out.is_open()) {
+        THEMIS_ERROR("CrashRecoveryManager: cannot open prune temporary WAL '{}'",
+                     temporary_path);
+        return 0;
+    }
+    for (const auto& l : keep_lines) {
+        out << l << '\n';
+    }
+    if (!out.good()) {
+        THEMIS_ERROR("CrashRecoveryManager: prune temporary WAL write failed '{}'",
+                     temporary_path);
+        out.close();
+        std::error_code ignored;
+        std::filesystem::remove(temporary_path, ignored);
+        return 0;
+    }
+    out.flush();
+    if (!out.good()) {
+        THEMIS_ERROR("CrashRecoveryManager: prune temporary WAL flush failed '{}'",
+                     temporary_path);
+        out.close();
+        std::error_code ignored;
+        std::filesystem::remove(temporary_path, ignored);
+        return 0;
+    }
+    out.close();
+    if (out.fail()) {
+        THEMIS_ERROR("CrashRecoveryManager: prune temporary WAL close failed '{}'",
+                     temporary_path);
+        std::error_code ignored;
+        std::filesystem::remove(temporary_path, ignored);
+        return 0;
+    }
+
+    bool replaced = false;
+#ifdef _WIN32
+    replaced = ::MoveFileExA(
+        temporary_path.c_str(), wal_path_.c_str(),
+        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+    replaced = ::rename(temporary_path.c_str(), wal_path_.c_str()) == 0;
+#endif
+    if (!replaced) {
+        THEMIS_ERROR("CrashRecoveryManager: prune WAL replacement failed for '{}'",
+                     wal_path_);
+        std::error_code ignored;
+        std::filesystem::remove(temporary_path, ignored);
+        return 0;
     }
 
     metric_prunes_.fetch_add(1, std::memory_order_relaxed);
-    THEMIS_INFO("CrashRecoveryManager::pruneLog: removed {} of {} entries", removed, total);
+    THEMIS_INFO("CrashRecoveryManager::pruneLog: removed {} of {} entries",
+                removed, scan.entries.size());
     return removed;
 }
 

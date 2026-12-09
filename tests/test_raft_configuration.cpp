@@ -186,6 +186,75 @@ TEST(RaftConfiguration, RejectsMalformedAppliedConfigurationAtomically) {
     EXPECT_EQ(cfg.getMembers(), original_members);
 }
 
+TEST(RaftConfiguration, RejectsJointConfigurationNotBasedOnCurrentMembers) {
+    RaftConfiguration cfg({"node1", "node2", "node3"});
+    const auto original_members = cfg.getMembers();
+
+    EXPECT_THROW(cfg.applyConfiguration({
+                     {"node1", "node2", "node4"},
+                     {"node1", "node2", "node3", "node4"},
+                     true}),
+                 std::invalid_argument);
+
+    EXPECT_FALSE(cfg.isInTransition());
+    EXPECT_EQ(cfg.getMembers(), original_members);
+}
+
+TEST(RaftConfiguration, RejectsReplacingActiveJointTransitionAtomically) {
+    RaftConfiguration cfg({"node1", "node2", "node3"});
+    const ConfigurationEntry active_joint{
+        {"node1", "node2", "node3"},
+        {"node1", "node2", "node3", "node4"},
+        true};
+    cfg.applyConfiguration(active_joint);
+
+    EXPECT_THROW(cfg.applyConfiguration({
+                     {"node1", "node2", "node3"},
+                     {"node1", "node2", "node3", "node5"},
+                     true}),
+                 std::invalid_argument);
+
+    EXPECT_TRUE(cfg.isJointConsensus());
+    EXPECT_EQ(cfg.getOldMembers(),
+              (std::set<std::string>{"node1", "node2", "node3"}));
+    EXPECT_EQ(cfg.getNewMembers(),
+              (std::set<std::string>{"node1", "node2", "node3", "node4"}));
+}
+
+TEST(RaftConfiguration, RejectsFinalConfigurationDifferentFromJointTarget) {
+    RaftConfiguration cfg({"node1", "node2", "node3"});
+    cfg.applyConfiguration({
+        {"node1", "node2", "node3"},
+        {"node1", "node2", "node3", "node4"},
+        true});
+
+    EXPECT_THROW(cfg.applyConfiguration({
+                     {},
+                     {"node1", "node2", "node3", "node5"},
+                     false}),
+                 std::invalid_argument);
+
+    EXPECT_TRUE(cfg.isJointConsensus());
+    EXPECT_EQ(cfg.getNewMembers(),
+              (std::set<std::string>{"node1", "node2", "node3", "node4"}));
+}
+
+TEST(RaftConfiguration, ReapplyingCurrentConfigurationIsIdempotent) {
+    RaftConfiguration cfg({"node1", "node2", "node3"});
+    const ConfigurationEntry joint{
+        {"node1", "node2", "node3"},
+        {"node1", "node2", "node3", "node4"},
+        true};
+
+    cfg.applyConfiguration(joint);
+    EXPECT_NO_THROW(cfg.applyConfiguration(joint));
+    cfg.applyConfiguration({{}, joint.new_members, false});
+    EXPECT_NO_THROW(
+        cfg.applyConfiguration({{}, joint.new_members, false}));
+    EXPECT_FALSE(cfg.isJointConsensus());
+    EXPECT_EQ(cfg.getMembers(), joint.new_members);
+}
+
 // ---------------------------------------------------------------------------
 // hasQuorum – simple configuration
 // ---------------------------------------------------------------------------
@@ -241,7 +310,6 @@ TEST(RaftConfiguration, QuorumSizeFiveNodes) {
 
 TEST(RaftConfiguration, JointConsensusRejectsScalarQuorumSize) {
     RaftConfiguration cfg({"node1", "node2", "node3"});
-    cfg.addNode("node4");
     cfg.applyConfiguration({
         {"node1", "node2", "node3"},
         {"node1", "node2", "node3", "node4", "node5"},
