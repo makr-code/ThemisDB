@@ -48,6 +48,7 @@ SELECTED_SOURCE_PREFLIGHT_TESTS = (
     "DockerRuntimePackageRegressionTests.test_community_dependency_guard_rejects_mixed_logging_providers",
     "DockerRuntimePackageRegressionTests.test_unified_llama_stage_builds_runtime_libraries_only",
     "DockerRuntimePackageRegressionTests.test_runtime_stage_uses_ubuntu_2404_runtime_packages",
+    "DockerRuntimePackageRegressionTests.test_runtime_apt_refresh_recovers_and_fails_closed",
     "DockerRuntimePackageRegressionTests.test_runtime_checks_linker_and_rootless_loader_before_publishing",
     "DockerRuntimePackageRegressionTests.test_runtime_and_debug_include_modular_libraries_and_numa",
     "DockerRuntimePackageRegressionTests.test_selected_source_preflight_rejects_missing_runtime_dependencies",
@@ -521,9 +522,15 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
         shell_commands = """
             calls=0
             apt_get() {
-                calls=$((calls + 1))
                 printf 'APT: %s\\n' "$*"
-                [ "$calls" -gt "$FAILURES" ]
+                if [ "$1" = "update" ]; then
+                    calls=$((calls + 1))
+                    [ "$calls" -gt "$FAILURES" ]
+                elif [ "$1" = "upgrade" ]; then
+                    return "$UPGRADE_STATUS"
+                else
+                    return 1
+                fi
             }
             rm() { printf 'CLEAN: %s\\n' "$*"; }
             sleep() { printf 'SLEEP: %s\\n' "$*"; }
@@ -535,35 +542,45 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
             alias apt-get=apt_get
         """
         manifest = REPO_ROOT / "scripts/release/runtime-dependencies-ubuntu-24.04.txt"
-        for failures, install_status in ((0, 0), (2, 0), (5, 0), (0, 123)):
-            with self.subTest(failures=failures, install_status=install_status):
+        for failures, upgrade_status, install_status in (
+            (0, 0, 0), (2, 0, 0), (5, 0, 0), (0, 42, 0), (2, 42, 0), (0, 0, 123)
+        ):
+            with self.subTest(failures=failures, upgrade_status=upgrade_status,
+                              install_status=install_status):
                 result = subprocess.run(
                     ["/bin/sh", "-c", shell_commands + command.replace(
                         "/tmp/runtime-dependencies.txt", f'"{manifest}"'
                     )],
                     env={**os.environ, "FAILURES": str(failures),
+                         "UPGRADE_STATUS": str(upgrade_status), "ENABLE_MCP": "OFF",
                          "INSTALL_STATUS": str(install_status)},
                     capture_output=True, text=True, timeout=10,
                 )
                 exhausted = failures >= 5
-                expected_status = 100 if exhausted else install_status
+                expected_status = 100 if exhausted else upgrade_status or install_status
                 self.assertEqual(result.returncode, expected_status, result.stderr)
                 lines = result.stdout.splitlines()
                 self.assertEqual(
                     lines.count("APT: update --error-on=any"), min(failures + 1, 5)
                 )
                 self.assertEqual(lines.count("SLEEP: 15"), min(failures, 4))
+                upgrade_line = "APT: upgrade -y --no-install-recommends"
+                self.assertEqual(lines.count(upgrade_line), int(not exhausted))
                 self.assertEqual(
                     sum(line.startswith("CLEAN: ") for line in lines),
                     min(failures, 4) + int(expected_status == 0),
                 )
                 self.assertEqual(
                     "INSTALL: -r apt-get install -y --no-install-recommends" in lines,
-                    not exhausted,
+                    not exhausted and upgrade_status == 0,
                 )
                 if exhausted:
                     self.assertIn("failed after 5 attempts", result.stderr)
-                else:
+                elif upgrade_status == 0:
+                    self.assertLess(
+                        lines.index(upgrade_line),
+                        lines.index("INSTALL: -r apt-get install -y --no-install-recommends"),
+                    )
                     for package in manifest.read_text(encoding="utf-8").split():
                         self.assertIn(package, result.stdout)
 

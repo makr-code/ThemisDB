@@ -17,6 +17,17 @@ Human_Author: "ThemisDB Team"
 Datum: 2026-12-09
 Status: Active
 
+## Docker runtime base-package security
+
+- The release runtime stage in `docker/Dockerfile.unified` upgrades inherited
+  Ubuntu packages after its bounded APT index refresh and before dependency
+  installation. Installing dependencies alone can leave base packages such as
+  `libc-bin` at vulnerable versions from the pinned image.
+- `tests/test_docker_runtime_package_regressions.py` checks refresh retry
+  exhaustion, upgrade ordering, and fail-closed upgrade/install behavior in the
+  selected-source preflight. The release Trivy gate remains blocking for OS
+  packages; bundled upstream monitoring findings remain advisory.
+
 ## CHIMERA benchmark target boundary (2026-12-03)
 
 - `THEMIS_BUILD_CHIMERA` is for focused-test source wiring only; it must not
