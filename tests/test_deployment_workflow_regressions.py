@@ -104,7 +104,6 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 "project(ZlibReleaseLink C)\n"
                 "add_library(zlib_static STATIC zlib.c)\n"
                 'list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}")\n'
-                "add_library(ZLIB::ZLIB INTERFACE IMPORTED)\n"
                 'message(STATUS "Preseed ZLIB_LIBRARY=${ZLIB_LIBRARY} ZLIB_INCLUDE_DIR=${ZLIB_INCLUDE_DIR}")\n'
                 + zlib_block
                 + '\nget_target_property(_zlib_link_libraries ZLIB::ZLIB INTERFACE_LINK_LIBRARIES)\n'
@@ -1085,7 +1084,6 @@ class DeploymentWorkflowTests(unittest.TestCase):
 
     def test_manifest_requires_both_distinct_platforms_before_docker_invocation(self):
         script = step("release-docker-image.yml", "merge-image-manifest", "manifest")["run"]
-        script = script.replace("${{ needs.prepare-release-context.outputs.tag_list }}", "ghcr.io/makr-code/themisdb:2.4.0")
         for platforms, same_digest, should_pass in [
             (["linux-amd64"], False, False), (["linux-amd64", "unexpected"], False, False),
             (["linux-amd64", "linux-arm64"], False, True),
@@ -1102,19 +1100,22 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 binary = directory / "bin"
                 binary.mkdir()
                 docker = binary / "docker"
-                docker.write_text('#!/bin/sh\necho called >> "$CALL_LOG"\necho \'"sha256:abc"\'\n')
+                digest = "sha256:" + ("a" * 64)
+                docker.write_text(f'#!/bin/sh\necho called >> "$CALL_LOG"\necho \'"{digest}"\'\n')
                 docker.chmod(0o755)
+                cosign = binary / "cosign"
+                cosign.write_text("#!/bin/sh\nexit 0\n")
+                cosign.chmod(0o755)
                 log = directory / "calls"
-                result, _ = run_bash(script, directory, PATH=f"{binary}:{os.environ['PATH']}", CALL_LOG=str(log))
+                result, _ = run_bash(
+                    script, directory, PATH=f"{binary}:{os.environ['PATH']}", CALL_LOG=str(log),
+                    TAG_LIST="ghcr.io/makr-code/themisdb:2.4.0",
+                )
                 self.assertEqual(result.returncode == 0, should_pass, result.stderr + result.stdout)
                 self.assertEqual(log.exists(), should_pass)
 
     def test_manifest_retries_only_registry_protocol_errors(self):
         script = step("release-docker-image.yml", "merge-image-manifest", "manifest")["run"]
-        script = script.replace(
-            "${{ needs.prepare-release-context.outputs.tag_list }}",
-            "themisdb/themisdb:2.4.0,themisdb/themisdb:2.4",
-        )
         cases = [
             ("success", 0, 1, [], True),
             ("protocol", 1, 2, ["5"], True),
@@ -1134,9 +1135,10 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 binary = directory / "bin"
                 binary.mkdir()
                 docker = binary / "docker"
+                digest = "sha256:" + ("a" * 64)
                 docker.write_text(
                     '#!/bin/bash\n'
-                    'if [[ "$3" == "inspect" ]]; then echo \'"sha256:abc"\'; exit; fi\n'
+                    f'if [[ "$3" == "inspect" ]]; then echo \'"{digest}"\'; exit; fi\n'
                     'printf "%s\\n" "$*" >> "$CALL_LOG"\n'
                     'count=$(wc -l < "$CALL_LOG")\n'
                     'if (( count <= FAILURES )); then\n'
@@ -1147,6 +1149,9 @@ class DeploymentWorkflowTests(unittest.TestCase):
                     'fi\n'
                 )
                 docker.chmod(0o755)
+                cosign = binary / "cosign"
+                cosign.write_text("#!/bin/sh\nexit 0\n")
+                cosign.chmod(0o755)
                 sleep = binary / "sleep"
                 sleep.write_text('#!/bin/sh\necho "$1" >> "$SLEEP_LOG"\n')
                 sleep.chmod(0o755)
@@ -1155,14 +1160,16 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 result, values = run_bash(
                     script, directory, PATH=f"{binary}:{os.environ['PATH']}",
                     CALL_LOG=str(calls), SLEEP_LOG=str(sleeps),
+                    TAG_LIST="themisdb/themisdb:2.4.0,themisdb/themisdb:2.4",
                     ERROR=error, FAILURES=str(failures),
                 )
                 self.assertEqual(result.returncode, 0 if succeeds else 42, result.stdout + result.stderr)
                 invocations = calls.read_text().splitlines()
-                self.assertEqual(len(invocations), attempts)
-                self.assertEqual(len(set(invocations)), 1)
+                self.assertEqual(len(invocations), attempts + (1 if succeeds else 0))
+                candidate_attempts = invocations[:-1] if succeeds else invocations
+                self.assertEqual(len(set(candidate_attempts)), 1)
                 self.assertEqual(sleeps.read_text().splitlines() if sleeps.exists() else [], delays)
-                self.assertEqual(values.get("digest"), "sha256:abc" if succeeds else None)
+                self.assertEqual(values.get("digest"), digest if succeeds else None)
 
     def test_release_source_and_edition_are_propagated_to_builds(self):
         packaging = workflow("release-mainline.yml")["jobs"]
