@@ -516,7 +516,7 @@ endif()
                 self.assertIn("cmake --install", windows["validation_command"])
                 self.assertIn("cpack --config", windows["validation_command"])
                 self.assertIn(
-                    'CPACK_COMPONENTS_ALL=runtime;tools;models',
+                    'CPACK_COMPONENTS_ALL=runtime;tools;models;documentation',
                     windows["validation_command"],
                 )
                 self.assertIn("validate_runtime_payload.py", windows["validation_command"])
