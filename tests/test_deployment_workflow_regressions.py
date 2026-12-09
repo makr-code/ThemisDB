@@ -852,11 +852,38 @@ class DeploymentWorkflowTests(unittest.TestCase):
         self.assertEqual(values["registry"], "docker.io")
         self.assertIn("limiting publication to Docker Hub", result.stdout)
 
+    def test_dockerhub_overwrite_without_tag_uses_canonical_version(self):
+        script = step("release-docker-image.yml", "prepare-release-context", "version")["run"]
+        for release_type in ("stable", "alpha", "beta", "rc", "nightly"):
+            for dry_run in ("true", "false"):
+                with self.subTest(release_type=release_type, dry_run=dry_run), tempfile.TemporaryDirectory() as temp:
+                    directory = Path(temp)
+                    self.make_source(directory, release_type=release_type)
+                    sha = subprocess.check_output(
+                        ["git", "rev-parse", "HEAD"], cwd=directory, text=True
+                    ).strip()
+                    result, values = run_bash(
+                        script, directory, EVENT_NAME="workflow_dispatch", GIT_REF="refs/heads/develop",
+                        TAG_INPUT="", PUSH_INPUT="true", DRY_RUN=dry_run,
+                        BUILD_FROM_WORKFLOW_SOURCE="false", OVERWRITE_DOCKERHUB_IMAGE="true",
+                        REGISTRY="both", OVERRIDE_SOURCE_PREFLIGHT="false",
+                        GITHUB_EVENT_PATH="/dev/null", GITHUB_RUN_NUMBER="123",
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                    if release_type == "nightly":
+                        self.assertRegex(values["version"], r"^v9\.9\.9-nightly\.\d{8}\.123$")
+                    else:
+                        suffix = "" if release_type == "stable" else f"-{release_type}"
+                        self.assertEqual(values["version"], f"v9.9.9{suffix}")
+                    self.assertEqual(values["release_type"], release_type)
+                    self.assertEqual(values["source_sha"], sha)
+                    self.assertEqual(values["source_is_tag"], "false")
+                    self.assertEqual(values["registry"], "docker.io")
+
     def test_dockerhub_overwrite_requires_explicit_safe_dispatch_settings(self):
         script = step("release-docker-image.yml", "prepare-release-context", "version")["run"]
         cases = [
             {"EVENT_NAME": "workflow_call"},
-            {"TAG_INPUT": ""},
             {"PUSH_INPUT": "false"},
             {"REGISTRY": "ghcr.io"},
             {"BUILD_FROM_WORKFLOW_SOURCE": "true"},
