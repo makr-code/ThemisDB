@@ -500,7 +500,7 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
         self.assertRegex(
             cmake,
             r"find_package\(CURL QUIET CONFIG\)\s+"
-            r"if\(NOT CURL_FOUND\)\s+find_package\(CURL\)\s+endif\(\)",
+            r"if\(NOT CURL_FOUND\)\s+find_package\(CURL QUIET\)\s+endif\(\)",
         )
 
     def test_compose_base_installs_python_autoreconf_prerequisites(self) -> None:
